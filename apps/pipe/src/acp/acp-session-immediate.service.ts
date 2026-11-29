@@ -164,7 +164,7 @@ function handleStatusImmediateControl(
   return false;
 }
 
-/** Sets the mode, in `agy` too when it has one of that name (`agyModeOf`); a mode `agy` refuses is not set. */
+/** Sets the mode, and the `agy` mode that goes with it (`agyModeOf`); a mode `agy` refuses is not set. */
 async function handleSetPermissionMode(
   state: AcpSessionState,
   requestId: string,

@@ -123,3 +123,18 @@ test("a session taken out of bypass asks Desktop again from the next request on"
   expect(world.answers[0]).toEqual({ id: 1, result: selected("allow") });
   expect(asksDesktop(world.emitted)).toEqual(["run-2"]);
 });
+
+test("dontAsk set after acceptEdits puts agy back in the mode in which it asks, so the bridge is asked and rejects", async () => {
+  const world = startSession("acceptEdits");
+  world.stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run it" } });
+  await waitUntil(() => asksDesktop(world.emitted).length > 0);
+  world.stdin.push(controlLine("mode-1", { subtype: "set_permission_mode", mode: "dontAsk" }));
+  await waitUntil(() => findControlReply(world.emitted, "mode-1") !== undefined);
+  world.stdin.end();
+  await world.running;
+
+  const modes = world.agy.calls
+    .filter((call) => call.method === "session/set_mode")
+    .map((call) => call.params.modeId);
+  expect(modes).toEqual(["accept-edits", "default"]);
+});

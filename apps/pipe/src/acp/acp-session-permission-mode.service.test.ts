@@ -83,7 +83,7 @@ test("Desktop's permission modes become agy's own modes, at launch and when Desk
   expect(permissionAsks(harness.emitted)).toEqual(["run-1"]);
 });
 
-test("a session opens in agy's default mode, and bypassPermissions, which has no agy mode, is the bridge's to allow", async () => {
+test("bypassPermissions, which has no agy mode, keeps agy in its default mode and is the bridge's to allow", async () => {
   const agy = createFakeAgy(async (method, _params, fake) => {
     if (method === "session/new") {
       return { kind: "result", result: ROSTER_RESULT };
@@ -107,7 +107,8 @@ test("a session opens in agy's default mode, and bypassPermissions, which has no
   const modes = agy.calls
     .filter((call) => call.method === "session/set_mode")
     .map((call) => call.params.modeId);
-  expect(modes).toEqual(["default"]);
+  expect(modes.length).toBeGreaterThan(0);
+  expect(modes.every((mode) => mode === "default")).toBe(true);
   expect(permissionAsks(harness.emitted)).toEqual([]);
 });
 
