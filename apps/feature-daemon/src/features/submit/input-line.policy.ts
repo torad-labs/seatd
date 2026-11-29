@@ -229,6 +229,12 @@ export function showsInputBox(frame: string, box: InputBox): boolean {
   return live !== undefined && bottomRuleOf(rows, live.top, box) !== -1;
 }
 
+/** Whether the live input box is drawn scrolled past the start of its text, so what it shows is only the end. */
+export function isInputBoxScrolled(frame: string, box: InputBox): boolean {
+  const rows = frame.split("\n").map((row) => row.trimEnd());
+  return liveBoxTopOf(rows, box)?.isScrolled === true;
+}
+
 /**
  * The input region of a frame. When the seat's harness draws an input box, it is the text inside the
  * box, the rows between the two rules around its prompt, with the prompt, the indent and the empty

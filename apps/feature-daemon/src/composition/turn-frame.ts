@@ -2,7 +2,12 @@ import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
 import { isDialogShowing } from "#features/harnesses/pane-dialog.policy.ts";
 import type { TurnActivity, TurnBox } from "#features/messaging/turn-entry.port.ts";
 import type { ScreenService } from "#features/screen/screen.service.ts";
-import { isInputEmpty, readInputLine, showsInputBox } from "#features/submit/input-line.policy.ts";
+import {
+  isInputBoxScrolled,
+  isInputEmpty,
+  readInputLine,
+  showsInputBox,
+} from "#features/submit/input-line.policy.ts";
 import type { InputCells } from "#features/submit/submit.types.ts";
 import type { EntryView } from "#features/submit/turn-entry.types.ts";
 import type { TurnPieceRule } from "#features/submit/turn-pieces.policy.ts";
@@ -87,15 +92,6 @@ function boxTextOf(screens: Screens, seat: SeatName, turn: TurnFrame): string {
   return readInputLine(turn.frame, { readCells, box: turn.box, composer: undefined });
 }
 
-/** Whether the box scrolled past the start of its text, so what it shows is only the end. */
-function isScrolled(turn: TurnFrame): boolean {
-  const { scrolledRule } = turn.box;
-  if (scrolledRule === undefined) {
-    return false;
-  }
-  return turn.frame.split("\n").some((row) => scrolledRule.test(row.trimEnd()));
-}
-
 /** What the box shows: nothing, text (partial when it scrolled), or no box drawn. */
 function boxOf(screens: Screens, seat: SeatName, turn: TurnFrame): TurnBox {
   if (!showsInputBox(turn.frame, turn.box)) {
@@ -105,7 +101,7 @@ function boxOf(screens: Screens, seat: SeatName, turn: TurnFrame): TurnBox {
   if (isInputEmpty(text)) {
     return { kind: "empty" };
   }
-  return { kind: "text", text, isPartial: isScrolled(turn) };
+  return { kind: "text", text, isPartial: isInputBoxScrolled(turn.frame, turn.box) };
 }
 
 /** What a text's pieces are cut by on this screen: the fold rule, the rows the program keeps, what the box can show. */
@@ -132,4 +128,4 @@ function rowsNeededOf(box: InputBox): number {
 }
 
 export type { TurnFrame };
-export { activityOf, boxOf, frameOf, isScrolled, isWorking, matches, rowsNeededOf, ruleOf, viewOf };
+export { activityOf, boxOf, frameOf, isWorking, matches, rowsNeededOf, ruleOf, viewOf };
