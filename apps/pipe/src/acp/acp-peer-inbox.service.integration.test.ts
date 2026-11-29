@@ -31,6 +31,8 @@ test("daemonless session advertises a working socket before agy opens, queues a 
     expect(await Bun.file(world.recordPath).json()).toMatchObject({
       messagingSocketPath: world.socketPath,
       peerProtocol: 1,
+      name: "peer-test-lead",
+      nameSince: expect.any(Number),
       pidDomain: expect.any(String),
       procStart: expect.any(String),
     });

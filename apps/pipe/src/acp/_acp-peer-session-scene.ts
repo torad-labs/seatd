@@ -174,6 +174,7 @@ async function startPeerSession(
     version: "2.1.331",
     hostSessionId: undefined,
     canNamePeerSocket: true,
+    sessionName: "peer-test-lead",
   });
   const store = sceneStore(record, {
     published,
