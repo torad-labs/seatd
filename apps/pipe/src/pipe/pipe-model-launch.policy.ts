@@ -98,7 +98,7 @@ function replacementArgvOf(
     readonly wrapper: readonly string[];
     readonly initial: InitialProgram;
     readonly sessionId: string | undefined;
-    /** The mode Desktop set since the first launch, when it set one. */
+    /** The mode the session moved to since the first launch, by Desktop's word or the program's, when it moved. */
     readonly permissionMode: string | undefined;
     /** The one-time bypass arguments the first launch ended with (32-pipe-seats.md section 3), when it had any. */
     readonly firstLaunchSuffix: readonly string[];

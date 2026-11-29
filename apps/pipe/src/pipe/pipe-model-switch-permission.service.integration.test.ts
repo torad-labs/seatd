@@ -162,3 +162,28 @@ test("a mode Desktop sets after the program said one is the mode its replacement
     expect(await running).toBe(0);
   });
 });
+
+test("a mode the program moves to while it is being stopped for the switch is the mode its replacement starts in", async () => {
+  await inScene({ pipeSpawn: switchPlan(PROGRAM, BYPASS_ARGS) }, async ({ daemon, host, deps }) => {
+    wireHost(host);
+    // This program ends when the test says, not at once on SIGTERM: it has a last word first.
+    host.onSignal(() => undefined);
+    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+    host.send(`${INITIALIZE}\n`);
+    const running = runPipe(cliArgv(daemon.root, PROGRAM, BYPASS_ARGS), desktop.deps);
+    await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");
+    const [first] = host.started;
+
+    host.send(`${SET_TRANSLATOR}\n`);
+    await until(() => first?.signals.includes("SIGTERM") === true, "the program was told to stop");
+    first?.say(modeSaid("plan"));
+    await until(() => desktop.seen().includes(modeSaid("plan")), "the program's mode reached Desktop");
+    first?.end({ code: undefined, signal: "SIGTERM" });
+    await until(() => host.started.length === SECOND_LAUNCH, "the translator started");
+    const [, translator] = host.started;
+    expect(translator?.argv.at(-1)).toBe("--permission-mode=plan");
+
+    translator?.end({ code: 0, signal: undefined });
+    expect(await running).toBe(0);
+  });
+});

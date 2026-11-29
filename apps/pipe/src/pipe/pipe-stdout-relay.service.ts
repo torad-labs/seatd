@@ -60,9 +60,6 @@ function flushQueued(buffer: RelayBuffer): void {
 }
 
 function scanChunkLines(buffer: RelayBuffer, chunk: Uint8Array): void {
-  if (buffer.learnedSessionId !== undefined && buffer.onLine === undefined) {
-    return;
-  }
   buffer.lineBuffer += buffer.decoder.decode(chunk, { stream: true });
   let newline = buffer.lineBuffer.indexOf("\n");
   while (newline !== -1) {

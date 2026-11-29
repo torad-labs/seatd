@@ -54,7 +54,7 @@ interface DesktopOutputFacade {
     onChildStarted(child: PipeChild): void;
     onInterceptControl(line: string): boolean;
     readonly openTurn: OpenTurnWatch;
-    readonly output: Pick<StdoutRelay, "sessionId" | "takeModeSaid">;
+    readonly stdoutRelay: Pick<StdoutRelay, "sessionId" | "takeModeSaid">;
   };
 }
 
@@ -290,7 +290,7 @@ function createDesktopOutputFacade(
       onInterceptControl: (line: string): boolean =>
         baseChildSeats.tryInterceptControl(line) || interceptor.tryInterceptStdin(line),
       openTurn,
-      output: stdout,
+      stdoutRelay: stdout,
     },
   };
 }

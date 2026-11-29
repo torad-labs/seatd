@@ -46,7 +46,7 @@ interface ControllerInput {
   onChildStarted?(child: PipeChild): void;
   onInterceptControl?(line: string): boolean;
   readonly openTurn?: Pick<OpenTurnWatch, "onControlLine" | "onUserLine" | "endUnstarted"> | undefined;
-  readonly output?: Pick<StdoutRelay, "sessionId" | "takeModeSaid"> | undefined;
+  readonly stdoutRelay?: Pick<StdoutRelay, "sessionId" | "takeModeSaid"> | undefined;
 }
 
 interface SwitchState {
@@ -62,7 +62,7 @@ interface SwitchState {
   readonly onChildStarted: ((child: PipeChild) => void) | undefined;
   readonly onInterceptControl: ((line: string) => boolean) | undefined;
   readonly openTurn: ControllerInput["openTurn"];
-  readonly output: ControllerInput["output"];
+  readonly stdoutRelay: ControllerInput["stdoutRelay"];
   readonly finished: PromiseWithResolvers<ChildExit>;
   readonly swapsAllowed: PromiseWithResolvers<void>;
   current: PipeChild;
@@ -71,7 +71,7 @@ interface SwitchState {
   childId: string;
   cancelScope: string | undefined;
   sessionId: string | undefined;
-  /** The mode Desktop last set on the running program, which a replacement starts in. */
+  /** The mode the session is in, by Desktop's last word or the program's own, which a replacement starts in. */
   permissionMode: string | undefined;
   readonly firstLaunchSuffix: readonly string[];
   isNoSessionSaid: boolean;
@@ -128,6 +128,8 @@ async function startReplacement(
       state.sessionId !== undefined &&
       state.deps.hasTranscript !== undefined &&
       (await state.deps.hasTranscript(state.sessionId, state.env)) === false;
+    // The stopped program may have changed its mode after the switch was decided: its last word still counts.
+    state.permissionMode = state.stdoutRelay?.takeModeSaid() ?? state.permissionMode;
     const argv = replacementArgvOf(state, { model, nextSwitch, isFreshSession: isFresh });
     const next = state.deps.start(argv, {
       cwd: state.deps.cwd,
@@ -163,7 +165,7 @@ async function performSwap(
 ): Promise<RelaySink | undefined> {
   await state.swapsAllowed.promise;
   const old = state.current;
-  state.sessionId ??= (await state.deps.sessionIdOfPid(old.pid)) ?? state.output?.sessionId();
+  state.sessionId ??= (await state.deps.sessionIdOfPid(old.pid)) ?? state.stdoutRelay?.sessionId();
   if (nextSwitch === undefined && state.sessionId === undefined && !state.isStartedOnTranslator) {
     sayNoSession(state, model);
     state.openTurn?.onControlLine(line, true);
@@ -202,7 +204,7 @@ async function performSwap(
 
 function decideControl(state: SwitchState, line: string): ControlDecision {
   // The program changes its mode itself too, and says so: the last word, Desktop's or the program's, is the mode.
-  const said = state.output?.takeModeSaid();
+  const said = state.stdoutRelay?.takeModeSaid();
   state.permissionMode = permissionModeOfControlLine(line) ?? said ?? state.permissionMode;
   if (state.onInterceptControl?.(line) === true) {
     state.openTurn?.onControlLine(line, false);
@@ -265,7 +267,7 @@ function createModelSwitchController(input: ControllerInput): ModelSwitchControl
     onChildStarted: input.onChildStarted,
     onInterceptControl: input.onInterceptControl,
     openTurn: input.openTurn,
-    output: input.output,
+    stdoutRelay: input.stdoutRelay,
     finished: Promise.withResolvers<ChildExit>(),
     swapsAllowed: Promise.withResolvers<void>(),
     current: firstChild,
