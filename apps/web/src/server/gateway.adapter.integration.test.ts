@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
-import { lstatControlPath } from "../adapters/host-files/control-path.adapter.ts";
 import { requestWebLink, revokeWebAccess } from "../control/web-control-client.adapter.ts";
 import { createGatewayWorld, PUBLIC_ORIGIN } from "./_gateway-world.adapter.ts";
 import { startGateway } from "./gateway.adapter.ts";
@@ -232,9 +231,9 @@ test.serial(
   async () => {
     const world = await createGatewayWorld();
     try {
-      const socket = await lstatControlPath(`${world.options.rootDir}/web.sock`);
-      expect(socket?.isSocket).toBe(true);
-      expect((socket?.mode ?? 0) % PERMISSION_BITS).toBe(OWNER_ONLY);
+      const socket = await Bun.file(`${world.options.rootDir}/web.sock`).stat();
+      expect(socket.isSocket()).toBe(true);
+      expect(socket.mode % PERMISSION_BITS).toBe(OWNER_ONLY);
     } finally {
       await world.stop();
     }
