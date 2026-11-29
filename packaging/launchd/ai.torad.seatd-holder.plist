@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  seatd-holder, the terminal holder, as a launchd agent of the logged-in user (docs/deployment.md).
+  It holds every seat's pseudo-terminal and process, so the feature daemon can restart without ending a seat. It is
+  packaging/systemd/seatd-holder.service on a Mac, and each key below keeps that unit's reason.
+
+  The program is the release's seatd-holder copied to ~/.local/lib/seatd (docs/getting-started.md). launchd
+  expands neither ~ nor a variable in a path, so the program is started by one line of /bin/sh that does: it moves the
+  last holder.log aside to holder.log.1, says in holder.log which folder to install into when the program is missing
+  and exits 78, and otherwise becomes the holder through exec, so the process launchd watches is the holder itself.
+
+  Settings go in EnvironmentVariables, such as SEATD_HOLDER_REPLAY_BYTES. A SEATD_ROOT given to ai.torad.seatd must be
+  given here too, or the two look in different folders; holder.log is written in that root. After an edit, run
+  launchctl bootout and launchctl bootstrap for this job, which ends every seat.
+
+  launchd has no ordering between jobs and needs none: the daemon waits for the holder's socket at its start.
+  Restarting the holder ends every seat. Restarting the daemon never touches the holder.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>ai.torad.seatd-holder</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>root="${SEATD_ROOT:-$HOME/.local/state/seatd}"; log="$root/holder.log"; program="$HOME/.local/lib/seatd/seatd-holder"; mkdir -p -m 0700 "$root" || exit 78; mv -f "$log" "$log.1" 2&gt;/dev/null; if [ ! -x "$program" ]; then echo "seatd-holder: launchd found no program at $program: copy the release's files into $HOME/.local/lib/seatd (docs/getting-started.md, Install the programs)" &gt;&gt; "$log"; exit 78; fi; exec "$program" &gt;&gt; "$log" 2&gt;&amp;1</string>
+  </array>
+
+  <!-- Started when the user logs in, and when the job is bootstrapped. -->
+  <key>RunAtLoad</key>
+  <true/>
+
+  <!--
+    Started again when it ends by a crash or a signal, and not after a stop that was asked for, which exits 0: the
+    unit's Restart=on-failure. RestartSec=2s is the throttle: launchd starts a job no sooner than this many seconds
+    after its last start, 10 unless the plist says otherwise.
+  -->
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>2</integer>
+
+  <!--
+    SIGTERM goes to the holder alone: it closes every terminal, which sends each seat's process SIGHUP, reports each
+    exit, sends SIGKILL to what is left after 10 s, and exits 0. That takes at most 14 s (server/holder-stop.service.ts);
+    the unit's TimeoutStopSec=45s is the time launchd waits before its own SIGKILL. Each seat leads a session of its
+    own, so launchd's kill of the job's process group reaches no seat, and nothing sweeps what the holder could not end,
+    where the unit's KillMode=mixed does.
+  -->
+  <key>ExitTimeOut</key>
+  <integer>45</integer>
+
+  <!--
+    Every seat's terminal passes through this one process, so it asks launchd not to throttle it, as the unit's
+    CPUWeight=1000 does. No SoftResourceLimits: Bun raises its own open file limit at start.
+  -->
+  <key>ProcessType</key>
+  <string>Interactive</string>
+</dict>
+</plist>

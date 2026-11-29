@@ -1,0 +1,11 @@
+id: boolean-prefix
+language: TypeScript
+severity: error
+message: A boolean is named is, has, can or should followed by what it asserts.
+rule:
+  any:
+    - kind: property_identifier
+      inside: { kind: property_signature, field: name, has: { kind: type_annotation, has: { kind: predefined_type, regex: "^boolean$" } } }
+    - kind: identifier
+      inside: { kind: required_parameter, field: pattern, has: { kind: type_annotation, has: { kind: predefined_type, regex: "^boolean$" } } }
+  not: { regex: "^(is|has|can|should)[A-Z]" }

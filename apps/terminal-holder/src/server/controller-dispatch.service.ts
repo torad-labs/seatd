@@ -1,0 +1,153 @@
+import {
+  type EncodedFrame,
+  encodeSpawned,
+  encodeSpawnFailed,
+  encodeWaitObserved,
+} from "@seatd/holder-protocol/holder-encoders";
+import type { RawFrame } from "@seatd/holder-protocol/holder-frames";
+import type {
+  ControllerMessage,
+  ObserveWaitMessage,
+  SpawnMessage,
+} from "@seatd/holder-protocol/holder-messages.types";
+import { readControllerFrame } from "@seatd/holder-protocol/holder-readers";
+import type { TerminalRefusal } from "#features/terminals/terminal.types.ts";
+import type { TerminalTable } from "#features/terminals/terminal-table.service.ts";
+import type { Logger } from "#kernel/logger.port.ts";
+import type { Result } from "#kernel/result.ts";
+import { fitsHandOver } from "./hand-over.policy.ts";
+
+/*
+ * What the holder does with each frame its controller sends once it has said `hello` (doc 20 section 4). A spawn is
+ * answered by `spawned` or `spawnFailed`, and an evidence request by `waitObserved`. Other requests have no answer
+ * frame, so a request the table refuses is logged. A frame of a kind the holder does not know is read past.
+ */
+
+function _logRefusal(context: DispatchContext, kind: string, done: Result<void, TerminalRefusal>): void {
+  if (!done.ok) {
+    context.logger.warn("a controller request was refused", { kind, reason: done.error.reason });
+  }
+}
+
+function _refuseSpawn(context: DispatchContext, request: number, reason: string): void {
+  context.logger.warn("a spawn started nothing", { request, reason });
+  context.answer(encodeSpawnFailed({ request, reason }));
+}
+
+async function _spawn(context: DispatchContext, message: SpawnMessage): Promise<void> {
+  if (!fitsHandOver(message.tag)) {
+    _refuseSpawn(context, message.request, "the tag is too large for the terminal frame that hands it back");
+    return;
+  }
+  const started = await context.table.spawn(
+    {
+      argv: message.argv,
+      cwd: message.cwd,
+      env: message.env,
+      size: { cols: message.cols, rows: message.rows },
+      terminalName: message.terminalName,
+      tag: message.tag,
+    },
+    { canLaunch: context.isController },
+  );
+  if (started.ok) {
+    context.answer(encodeSpawned({ request: message.request, id: started.value.id, pid: started.value.pid }));
+    return;
+  }
+  _refuseSpawn(context, message.request, started.error.reason);
+}
+
+async function _observeWait(context: DispatchContext, message: ObserveWaitMessage): Promise<void> {
+  if (!context.canObserveWait || message.holderInstance !== context.holderInstance) {
+    context.answer(
+      encodeWaitObserved({
+        ...message,
+        sampledAt: 0,
+        cpuTicks: null,
+        hasTerminalInputWait: false,
+        reason: "The holder wait capability or instance does not match this connection.",
+      }),
+    );
+    return;
+  }
+  const observed = await context.table.observeInput(message.id, {
+    pid: message.pid,
+    startIdentity: message.startIdentity,
+  });
+  context.answer(encodeWaitObserved({ ...message, ...observed }));
+}
+
+function _dispatch(context: DispatchContext, message: ControllerMessage): void {
+  const { table } = context;
+  switch (message.kind) {
+    case "hello":
+      context.logger.warn("a second hello on the same connection is read past");
+      return;
+    case "spawn":
+      void _spawn(context, message);
+      return;
+    case "observeWait":
+      void _observeWait(context, message);
+      return;
+    case "write":
+      _logRefusal(context, message.kind, table.write(message.id, message.bytes));
+      return;
+    case "resize":
+      _logRefusal(
+        context,
+        message.kind,
+        table.resize(message.id, { cols: message.cols, rows: message.rows }),
+      );
+      return;
+    case "signal":
+      _logRefusal(context, message.kind, table.signal(message.id, message.signal));
+      return;
+    case "checkpoint":
+      _logRefusal(
+        context,
+        message.kind,
+        table.checkpoint(message.id, {
+          offset: message.offset,
+          size: { cols: message.cols, rows: message.rows },
+          screen: message.screen,
+        }),
+      );
+      return;
+    case "release":
+      _logRefusal(context, message.kind, table.release(message.id));
+      return;
+    case "detach":
+      context.detach();
+      return;
+    default:
+      context.logger.warn("a controller frame of a kind the holder does not handle is read past");
+  }
+}
+
+/** What one frame may do beyond the table: answer on the connection, or end it. */
+export interface DispatchContext {
+  isController(): boolean;
+  readonly holderInstance: string;
+  readonly canObserveWait: boolean;
+  readonly table: TerminalTable;
+  readonly logger: Logger;
+  answer(frame: EncodedFrame): void;
+  /** The controller said `detach`: the connection ends and every terminal is kept. */
+  detach(): void;
+}
+
+/** Handles one frame from the controller. */
+export function dispatchControllerFrame(context: DispatchContext, frame: RawFrame): void {
+  const read = readControllerFrame(frame);
+  if (!read.ok) {
+    const { frameKind, reason, request } = read.error;
+    context.logger.warn("a controller frame could not be read", { kind: frameKind, reason });
+    if (frameKind === "spawn" && request !== undefined) {
+      context.answer(encodeSpawnFailed({ request, reason }));
+    }
+    return;
+  }
+  if (read.value !== undefined) {
+    _dispatch(context, read.value);
+  }
+}

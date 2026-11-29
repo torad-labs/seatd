@@ -1,0 +1,136 @@
+import type { SeatdClient } from "@seatd/client/seatd-client";
+import type { Membership } from "@seatd/host/containment-membership.port";
+import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
+import type { Result } from "@seatd/protocol/protocol-result";
+import type { Environment } from "@seatd/protocol/variable-names";
+import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
+import type { DesktopOutput } from "./pipe-desktop.port.ts";
+import type { RelayOptions, RelaySink } from "./pipe-relay.service.ts";
+
+/** How the program ended: its exit code, or the name of the signal that ended it. */
+export interface ChildExit {
+  readonly code: number | undefined;
+  readonly signal: string | undefined;
+}
+
+/** The program, started with the launcher's own standard output and error, and its input as it was asked for. */
+export interface PipeChild {
+  readonly pid: number;
+  /** The program's input when the launcher relays it; undefined when it has the launcher's own. */
+  readonly input: RelaySink | undefined;
+  /** The program's stdout stream when `isStdoutRelayed` was requested; undefined when inherited directly. */
+  readonly output?: AsyncIterable<Uint8Array> | undefined;
+  readonly exited: Promise<ChildExit>;
+  signal(signal: string): void;
+}
+
+export interface ModelSwitchController {
+  readonly relayOptions: RelayOptions | undefined;
+  readonly exited: Promise<ChildExit>;
+  pid(): number;
+  childId(): string;
+  cancelScope(): string | undefined;
+  signal(signal: string): void;
+  allowSwaps(): void;
+}
+
+export type ModelSwitchDeps = Pick<
+  PipeRunDeps,
+  | "self"
+  | "cwd"
+  | "env"
+  | "err"
+  | "sleep"
+  | "start"
+  | "hasTranscript"
+  | "membershipOf"
+  | "releaseScope"
+  | "sessionIdOfPid"
+>;
+
+/** What `seatd-pipe` runs over: its process's environment and folder, the daemon, and the program. */
+export interface PipeRunDeps {
+  readonly env: Environment;
+  readonly cwd: string;
+  /** The running launcher's own translator command, resolved when taking a local plan. */
+  self(): SelfCommand;
+  /** A line for standard error, which the caller logs. Standard output is the program's alone. */
+  err(line: string): void;
+  /** A connection to seatd, or why there is none. */
+  connect(root: string | undefined): Promise<Result<SeatdClient, string>>;
+  /**
+   * Starts the program, its standard output and error the launcher's own, and its input the launcher's own too, or,
+   * with `isRelayed`, a pipe the launcher writes. Throws when it cannot be started.
+   */
+  start(
+    argv: readonly string[],
+    options: {
+      readonly cwd: string;
+      readonly env: Record<string, string>;
+      readonly isRelayed?: boolean;
+      readonly isStdoutRelayed?: boolean;
+    },
+  ): PipeChild;
+  /** Desktop stream-json output and the bridge's frame/session policy. */
+  readonly desktop?: DesktopOutput;
+  /** Writes version output, or mirrors raw stdout for a recorded session without a Desktop bridge. */
+  writeStdout?(bytes: Uint8Array): void;
+  /** Appends one serialized NDJSON record line when `--record <dir>` is enabled. */
+  appendRecordLine?(filePath: string, text: string): void;
+  /** Wall-clock milliseconds for protocol recording timestamps (defaults to `Date.now`). */
+  now?(): number;
+  /** The launcher's own standard input, its caller's bytes as they come, read only for a relayed program. */
+  callerInput(): AsyncIterable<Uint8Array>;
+  /** The command's absolute path, from the folder for a path and the PATH for a bare name; undefined when none. */
+  resolve(command: string): string | undefined;
+  /** The name a seat gets that was not given one, free among the seats `client` lists. */
+  nameFor(input: { readonly program: string; readonly client: SeatdClient }): Promise<string>;
+  /** Hands each signal the launcher is sent, that would end it, to `forward`. */
+  onSignal(forward: (signal: string) => void): void;
+  /**
+   * Whether the process is in the containment the plan named, as the host's ContainmentMembership answers for it as
+   * its own leader: `outside` once it has ended, and `unknown` when the host does not say.
+   */
+  membershipOf(scope: string, pid: number): Membership;
+  /** The host's signals by name, each with its number there (`@seatd/host/signal-numbers`). */
+  readonly signals: ReadonlyMap<string, number>;
+  /** The session id the running process recorded for `pid`, when the launch argv named no session to resume. */
+  sessionIdOfPid(pid: number): Promise<string | undefined>;
+  /** Whether a non-empty Claude transcript file already exists on disk for `sessionId` in `cwd`. */
+  hasTranscript?(sessionId: string, env?: Readonly<Record<string, string | undefined>>): Promise<boolean>;
+  /** Stops lingering descendants and unloads a transient scope unit before a swap reuses its unit name. */
+  releaseScope?(scope: string, env: Record<string, string>): Promise<void>;
+  sleep(ms: number): Promise<void>;
+}
+
+/** What the launcher asks of the host it runs on, chosen for its platform once, at its start. */
+export interface PipeHost extends Pick<PipeRunDeps, "membershipOf" | "signals"> {
+  readonly linuxLauncherPid?: number;
+}
+
+/** One seat's registration while its program runs: the plan seatd answered, and the connection it is held on. */
+export interface Registration {
+  readonly plan: PipeSpawnResult;
+  /** The program and its arguments as seatd was first asked to run them, which a registration again names. */
+  readonly executable: string;
+  readonly args: readonly string[];
+  /** The group the seat was asked to run in (28-seat-groups.md), which a registration again asks for too. */
+  readonly group: string | undefined;
+  /** The root the launcher was told to use, if any, so a reconnect finds the same daemon. */
+  readonly root: string | undefined;
+  /** The Claude Desktop session that started the launcher, which a registration again names too. */
+  readonly hostSession: string | undefined;
+  client: SeatdClient | undefined;
+  /**
+   * The pid of the program running now. A model switch replaces the program under the seat, and the daemon finds the
+   * session's transcript and signals the process by this pid, so a registration again names the current one.
+   */
+  pid: number;
+  isDone: boolean;
+  /** Whether the launcher already said seatd is gone, so a reconnect that keeps failing says it once. */
+  isOutageSaid: boolean;
+  /** Whether a model switch replaced the program, so a reconnect says the current pid to a daemon that still holds it. */
+  hasReplaced: boolean;
+  /** Set while a model switch is stopping the outgoing child and starting its replacement, so reconnect waits for the new pid. */
+  swapInFlight?: Promise<void> | undefined;
+}

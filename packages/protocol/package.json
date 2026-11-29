@@ -1,0 +1,11 @@
+{
+  "name": "@seatd/protocol",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@seatd/pipe-plan": "workspace:*"
+  },
+  "exports": {
+    "./*": "./src/*.ts"
+  }
+}

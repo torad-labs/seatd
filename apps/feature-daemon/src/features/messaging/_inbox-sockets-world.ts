@@ -1,0 +1,89 @@
+import { createMemoryLogger } from "#kernel/logger.memory.ts";
+import { createManualClock } from "#kernel/manual-clock.memory.ts";
+import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { digestOf } from "./_turn-queue-world.ts";
+import { createInboxFolderMemory } from "./inbox-folder.memory.ts";
+import { createInboxListenerMemory } from "./inbox-listener.memory.ts";
+import type { InboxSeat, InboxSeats } from "./inbox-seats.port.ts";
+import { createInboxSockets } from "./inbox-sockets.service.ts";
+import { createPipeSessionMemory } from "./pipe-session.memory.ts";
+import { createTurnEntryMemory } from "./turn-entry.memory.ts";
+import { createTurnInboxRepositoryMemory } from "./turn-inbox.repository.memory.ts";
+
+/* The inbox sockets as a test drives them: memory folder, listener, box and pipe session at the seams, a manual clock. */
+
+const encoder = new TextEncoder();
+const ROOT = "/run/seatd";
+const START_MS = 1_795_125_845_000;
+const SETTLE_TURNS = 50;
+const OWNER_ONLY_FOLDER = 0o700;
+const OWNER_ONLY_SOCKET = 0o600;
+
+function seatNamed(raw: string): SeatName {
+  const parsed = parseSeatName(raw);
+  if (!parsed.ok) {
+    throw new Error(`test seat name ${raw} is not canonical`);
+  }
+  return parsed.value;
+}
+
+function takingTurns(raw: string, names: readonly string[] = [raw]): InboxSeat {
+  return { key: seatNamed(raw), run: 1, names, canTakeTurns: true, isPipe: false };
+}
+
+interface World {
+  readonly seats: InboxSeat[];
+  readonly folder: ReturnType<typeof createInboxFolderMemory>;
+  readonly listener: ReturnType<typeof createInboxListenerMemory>;
+  readonly entry: ReturnType<typeof createTurnEntryMemory>;
+  readonly pipeSession: ReturnType<typeof createPipeSessionMemory>;
+  readonly inbox: ReturnType<typeof createTurnInboxRepositoryMemory>;
+  readonly sockets: ReturnType<typeof createInboxSockets>;
+}
+
+function world(
+  seats: InboxSeat[],
+  options: {
+    readonly inbox?: ReturnType<typeof createTurnInboxRepositoryMemory>;
+    readonly isPipeRunAlive?: NonNullable<InboxSeats["isPipeRunAlive"]>;
+  } = {},
+): World {
+  const folder = createInboxFolderMemory({ root: ROOT });
+  const listener = createInboxListenerMemory();
+  const entry = createTurnEntryMemory();
+  const pipeSession = createPipeSessionMemory();
+  const inbox = options.inbox ?? createTurnInboxRepositoryMemory();
+  let lastId = 0;
+  const sockets = createInboxSockets({
+    seats: {
+      list: (): readonly InboxSeat[] => seats,
+      ...(options.isPipeRunAlive !== undefined && { isPipeRunAlive: options.isPipeRunAlive }),
+    },
+    listener,
+    folder,
+    entry,
+    pipeSession,
+    inbox,
+    sha256: digestOf,
+    newId: (): string => {
+      lastId += 1;
+      return `uuid-${lastId}`;
+    },
+    clock: createManualClock({ startMs: START_MS }),
+    logger: createMemoryLogger(),
+    isReady: (): boolean => true,
+  });
+  return { seats, folder, listener, entry, pipeSession, inbox, sockets };
+}
+
+function line(value: unknown): Uint8Array {
+  return encoder.encode(`${JSON.stringify(value)}\n`);
+}
+
+async function settle(): Promise<void> {
+  for (let turn = 0; turn < SETTLE_TURNS; turn += 1) {
+    await Promise.resolve();
+  }
+}
+
+export { line, OWNER_ONLY_FOLDER, OWNER_ONLY_SOCKET, ROOT, seatNamed, settle, takingTurns, world };

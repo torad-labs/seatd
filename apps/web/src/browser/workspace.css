@@ -1,0 +1,293 @@
+@layer work {
+  .workspace-toolbar,
+  #pane-navigation {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    padding: 7px 14px;
+    background: var(--rag);
+    color: var(--ink);
+    flex: none;
+  }
+  .workspace-toolbar label,
+  #pane-navigation label {
+    font-size: 0.9rem;
+    color: var(--muted);
+  }
+  #workspace-select,
+  #pane-select {
+    min-inline-size: 0;
+    max-inline-size: 24rem;
+    flex: 1;
+    border: 0;
+    padding: 8px 0;
+    background: transparent;
+  }
+  .context-menu {
+    position: relative;
+  }
+  .context-menu summary {
+    cursor: pointer;
+    padding: 10px 8px;
+    font-size: 0.9rem;
+  }
+  .context-menu summary:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: 2px;
+  }
+  .menu-content {
+    position: absolute;
+    inset-inline-end: 0;
+    inset-block-start: 100%;
+    inline-size: 220px;
+    max-block-size: 70dvh;
+    overflow: auto;
+    z-index: 4;
+    padding: 8px;
+    background: var(--rag);
+    color: var(--ink);
+    box-shadow: 0 10px 30px rgb(0 0 0 / 0.25);
+    border-radius: 4px;
+  }
+  .menu-content button {
+    display: block;
+    inline-size: 100%;
+    text-align: start;
+  }
+  .work .menu-content button:hover {
+    background: rgb(226 222 206);
+  }
+  .work #pane-navigation button:hover {
+    background: rgb(226 222 206);
+  }
+  .watch-note {
+    margin: 6px;
+    font-size: 0.9rem;
+    line-height: 1.5;
+    color: var(--muted);
+  }
+  .work[data-access="control"] .watch-note,
+  .work[data-access="watch"] .control-only {
+    display: none;
+  }
+  .charged {
+    color: rgb(148 54 35);
+  }
+  #window-bar {
+    padding: 0 10px;
+    background: rgb(34 41 31);
+    flex: none;
+  }
+  #window-tabs {
+    display: flex;
+    overflow-x: auto;
+    gap: 12px;
+  }
+  #window-tabs button {
+    border-radius: 0;
+    white-space: nowrap;
+    color: rgb(177 185 169);
+  }
+  #window-tabs button[aria-selected="true"] {
+    color: rgb(227 229 216);
+    border-block-end: 2px solid rgb(131 179 197);
+  }
+  #pane-canvas {
+    display: flex;
+    flex: 1;
+    min-block-size: 0;
+    min-inline-size: 0;
+    padding: 4px;
+    overflow: hidden;
+  }
+  [data-split] {
+    display: flex;
+    gap: 4px;
+    min-inline-size: 0;
+    min-block-size: 0;
+    flex: 1;
+  }
+  [data-split][data-axis="vertical"] {
+    flex-direction: column;
+  }
+  [data-pane] {
+    display: flex;
+    flex-direction: column;
+    min-inline-size: 0;
+    min-block-size: 0;
+    flex: 1;
+    overflow: hidden;
+    outline: 1px solid rgb(49 58 45);
+    outline-offset: -1px;
+  }
+  [data-pane][data-focused="true"] {
+    outline: 2px solid rgb(131 179 197);
+    outline-offset: -2px;
+  }
+  [data-pane-heading] {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    padding: 0 8px;
+    min-block-size: 34px;
+    background: rgb(34 41 31);
+    flex: none;
+  }
+  #pane-canvas [data-pane-heading] button {
+    font: 12px monospace;
+    min-block-size: 32px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  [data-pane-state] {
+    max-inline-size: 12rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-inline-start: auto;
+    color: rgb(177 185 169);
+    font: 11px monospace;
+    white-space: nowrap;
+  }
+  [data-pane-scroll] {
+    flex: 1;
+    min-inline-size: 0;
+    min-block-size: 0;
+    overflow: auto;
+    padding: 8px;
+    overscroll-behavior: contain;
+  }
+  [data-pane-terminal] {
+    block-size: 100%;
+    min-block-size: 40px;
+  }
+  .terminal-toolbar #activity {
+    max-inline-size: 18rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #workspace-dialog {
+    inline-size: min(620px, calc(100vw - 24px));
+    block-size: auto;
+    max-block-size: 90dvh;
+    overflow: auto;
+  }
+  #workspace-fields {
+    display: grid;
+    gap: 16px;
+    margin: 20px 0;
+  }
+  #workspace-fields label {
+    display: grid;
+    gap: 6px;
+  }
+  #workspace-fields input,
+  #workspace-fields textarea,
+  #workspace-fields select {
+    inline-size: 100%;
+    min-inline-size: 0;
+    padding: 10px;
+    border: 1px solid var(--edge);
+    background: rgb(250 247 238);
+    border-radius: 3px;
+  }
+  #workspace-fields textarea {
+    min-block-size: 64px;
+    font: 13px / 1.5 monospace;
+  }
+  #workspace-fields fieldset {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 12px;
+  }
+  #workspace-fields legend {
+    padding: 0;
+    margin-block-end: 12px;
+  }
+  [data-argument-row],
+  [data-environment-row] {
+    display: flex;
+    align-items: start;
+    gap: 8px;
+  }
+  #workspace-fields [data-argument-row] label,
+  #workspace-fields [data-environment-row] label {
+    flex: 1;
+    min-inline-size: 0;
+  }
+  #workspace-form-state {
+    color: var(--muted);
+    line-height: 1.5;
+    white-space: pre-wrap;
+  }
+  #workspace-submit {
+    color: rgb(255 255 255);
+    background: var(--blue);
+    margin-inline-start: auto;
+  }
+
+  @supports (resize: vertical) {
+    #workspace-fields textarea {
+      resize: vertical;
+    }
+  }
+
+  #pane-canvas button:focus-visible,
+  .terminal-toolbar summary:focus-visible {
+    outline-color: rgb(131 179 197);
+  }
+
+  #workspace-form > .dialog-tools:first-child {
+    position: sticky;
+    inset-block-start: -20px;
+    padding-block: 12px;
+    background: var(--rag);
+    z-index: 1;
+  }
+}
+@layer responsive {
+  @media (max-width: 700px) {
+    .workspace-toolbar,
+    #pane-navigation {
+      gap: 8px;
+      padding: 4px 10px;
+    }
+    .terminal-toolbar {
+      flex-wrap: wrap;
+    }
+    .terminal-toolbar .tools {
+      margin-inline-start: auto;
+    }
+    .terminal-toolbar #activity {
+      max-inline-size: 8rem;
+    }
+    #pane-canvas {
+      padding: 3px;
+    }
+    [data-pane-scroll] {
+      padding: 8px;
+    }
+    .context-menu summary {
+      font-size: 0.8rem;
+      padding: 8px 5px;
+    }
+  }
+
+  @media (max-width: 700px) {
+    [data-argument-row],
+    [data-environment-row] {
+      flex-direction: column;
+      gap: 6px;
+      margin-block-end: 12px;
+    }
+    #workspace-fields [data-argument-row] label,
+    #workspace-fields [data-environment-row] label {
+      inline-size: 100%;
+    }
+    #workspace-fields textarea {
+      font-size: 16px;
+    }
+  }
+}

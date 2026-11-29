@@ -1,0 +1,23 @@
+{
+  "name": "@seatd/client",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./client-failure": "./src/client-failure.ts",
+    "./connection-failure": "./src/connection-failure.policy.ts",
+    "./fleet-connection": "./src/fleet-connection.adapter.ts",
+    "./fleet-root": "./src/fleet-root.policy.ts",
+    "./folder-place": "./src/folder-place.service.ts",
+    "./git-files": "./src/git-files.adapter.ts",
+    "./git-files-policy": "./src/git-files.policy.ts",
+    "./inbox": "./src/inbox-client.service.ts",
+    "./root-finder": "./src/root-finder.ts",
+    "./seat-name": "./src/seat-name.policy.ts",
+    "./seat-naming": "./src/seat-naming.service.ts",
+    "./seatd-client": "./src/seatd-client.ts",
+    "./working-directory": "./src/working-directory.policy.ts"
+  },
+  "dependencies": {
+    "@seatd/protocol": "workspace:*"
+  }
+}

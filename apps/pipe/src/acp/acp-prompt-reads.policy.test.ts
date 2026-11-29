@@ -1,0 +1,133 @@
+import { expect, test } from "bun:test";
+import type { JsonRecord } from "./acp.types.ts";
+import {
+  bodyOfPrompt,
+  bodyOfRead,
+  createPromptReads,
+  isAwaitingRead,
+  type PromptReads,
+  withPromptSent,
+  withRead,
+} from "./acp-prompt-reads.policy.ts";
+
+/*
+ * Which prompt a read in `agy`'s transcript is the read of. The answer decides what a sender is told, so it may not
+ * be wrong: a prompt is called read only when `agy` read it, and where the transcript cannot say, no prompt is. The
+ * same rule over generated schedules is in `acp-prompt-reads-schedules.policy.test.ts`.
+ */
+
+const OPEN = "<USER_REQUEST>";
+const CLOSE = "</USER_REQUEST>";
+const NOTE_OPEN = "<ADDITIONAL_METADATA>";
+const NOTE = `${NOTE_OPEN}\nThe current local time is: 2026-11-27T10:00:00-06:00.\n</ADDITIONAL_METADATA>`;
+const REPORT = "Also write a report";
+const KEPT = 64;
+
+interface Step {
+  readonly content: string | undefined;
+  readonly isTruncated: boolean;
+}
+
+function text(words: string): JsonRecord {
+  return { type: "text", text: words };
+}
+
+/** The step `agy` writes when it reads a prompt whose text is `body`. */
+function stepOf(body: string): Step {
+  return { content: `${OPEN}\n${body}\n${CLOSE}\n${NOTE}`, isTruncated: false };
+}
+
+function sent(reads: PromptReads, uuid: string, words: string): PromptReads {
+  return withPromptSent(reads, uuid, [text(words)]);
+}
+
+test("the text agy writes for a prompt is every text block of it, joined with nothing between them", () => {
+  const prompt = [text("The rules first.\n\n"), text("Run it"), { type: "image", data: "aGk=" }];
+
+  expect(bodyOfPrompt(prompt)).toBe("The rules first.\n\nRun it");
+});
+
+test("a read gives back the prompt's own text, with or without the note agy adds after it", () => {
+  expect(bodyOfRead(stepOf(REPORT))).toBe(REPORT);
+  expect(bodyOfRead({ content: `${OPEN}\n${REPORT}\n${CLOSE}`, isTruncated: false })).toBe(REPORT);
+  expect(bodyOfRead(stepOf(""))).toBe("");
+});
+
+test("a prompt that itself holds agy's closing marks is read back whole", () => {
+  const body = `see\n${CLOSE}\n${NOTE_OPEN}\nabove`;
+
+  expect(bodyOfRead(stepOf(body))).toBe(body);
+});
+
+test("a read agy cut short, or one in no shape the bridge knows, gives back no text", () => {
+  expect(bodyOfRead({ content: `${OPEN}\nAlso wri…port\n${CLOSE}`, isTruncated: true })).toBeUndefined();
+  expect(bodyOfRead({ content: REPORT, isTruncated: false })).toBeUndefined();
+  expect(bodyOfRead({ content: `${OPEN}\n${CLOSE}`, isTruncated: false })).toBeUndefined();
+  expect(bodyOfRead({ content: undefined, isTruncated: false })).toBeUndefined();
+});
+
+test("a read holding exactly one prompt's text is that prompt's read, and the others still await theirs", () => {
+  let reads = sent(createPromptReads(), "a", "Run the mac suite");
+  reads = sent(reads, "b", REPORT);
+
+  const seen = withRead(reads, stepOf(REPORT));
+
+  expect(seen.read).toBe("b");
+  expect(isAwaitingRead(seen.reads, "a")).toBe(true);
+  expect(isAwaitingRead(seen.reads, "b")).toBe(false);
+});
+
+test("a short prompt is not the read of a longer prompt that holds its text", () => {
+  let reads = sent(createPromptReads(), "long", "Step 1 of 12: run the mac suite");
+  reads = sent(reads, "short", "1");
+
+  const seen = withRead(reads, stepOf("Step 1 of 12: run the mac suite"));
+
+  expect(seen.read).toBe("long");
+  expect(isAwaitingRead(seen.reads, "short")).toBe(true);
+});
+
+test("a read that two prompts' text both match is neither's, however many such reads are seen", () => {
+  let reads = sent(createPromptReads(), "first", "ok");
+  reads = sent(reads, "second", "ok");
+
+  const once = withRead(reads, stepOf("ok"));
+  const twice = withRead(once.reads, stepOf("ok"));
+
+  expect([once.read, twice.read]).toEqual([undefined, undefined]);
+  expect(isAwaitingRead(twice.reads, "first")).toBe(true);
+  expect(isAwaitingRead(twice.reads, "second")).toBe(true);
+});
+
+test("a read agy cut short, and a read of nothing the bridge gave, are no prompt's", () => {
+  const reads = sent(createPromptReads(), "a", REPORT);
+
+  const cut = withRead(reads, { content: `${OPEN}\nAlso…`, isTruncated: true });
+  const stray = withRead(reads, stepOf("Run the linux suite"));
+
+  expect([cut.read, stray.read]).toEqual([undefined, undefined]);
+  expect(isAwaitingRead(cut.reads, "a")).toBe(true);
+  expect(isAwaitingRead(stray.reads, "a")).toBe(true);
+});
+
+test("a prompt given again takes the place of its earlier attempt, so the one read of it is its read", () => {
+  const again = sent(sent(createPromptReads(), "a", REPORT), "a", REPORT);
+
+  const seen = withRead(again, stepOf(REPORT));
+
+  expect(again.sent).toHaveLength(1);
+  expect(seen.read).toBe("a");
+});
+
+test("only the newest prompts are kept, and a read of one let go is no prompt's", () => {
+  let reads = sent(createPromptReads(), "oldest", "the oldest words");
+  for (let index = 0; index < KEPT; index += 1) {
+    reads = sent(reads, `later-${index}`, `words ${index}`);
+  }
+
+  const seen = withRead(reads, stepOf("the oldest words"));
+
+  expect(reads.sent).toHaveLength(KEPT);
+  expect(seen.read).toBeUndefined();
+  expect(isAwaitingRead(reads, "oldest")).toBe(false);
+});

@@ -1,0 +1,180 @@
+import type { FrameDecoder } from "@seatd/protocol/frame-codec";
+import type { JsonObject } from "@seatd/protocol/json-value.types";
+import type { WireFailure } from "@seatd/protocol/protocol-result";
+import type { SeatEvent } from "#features/events/event.types.ts";
+import type { EventSubscription } from "#features/events/events.service.ts";
+import type { SeatObserver } from "#features/events/seat-observer.port.ts";
+import type { Clock, TimerId } from "#kernel/clock.port.ts";
+import type { EpisodeId } from "#kernel/episode-id.ts";
+import type { GridSize } from "#kernel/grid-size.ts";
+import type { Logger } from "#kernel/logger.port.ts";
+import type { Principal } from "#kernel/principal.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
+import type { ConnectionInput, ConnectionState } from "./connection.types.ts";
+import type { Dispatcher } from "./dispatch.service.ts";
+import type { FeaturePorts } from "./feature-ports.port.ts";
+import type { Transport } from "./socket-listener.port.ts";
+
+/**
+ * What the daemon server holds across connections: the unauthenticated slots, the live
+ * token-to-connection bindings behind `bindSession`, and the shared inbound budget whose tail
+ * only authenticated peers may spend. The connection never touches another connection except
+ * through `destroyPrincipals`, which the kill verb answers with.
+ */
+export interface ConnectionHost {
+  unauthenticatedCount(): number;
+  acquireUnauthenticatedSlot(): void;
+  releaseUnauthenticatedSlot(): void;
+  /**
+   * Binds this connection to its token. A host, gym or orchestrator token takes any number of
+   * concurrent bindings (15-fleet-commands.md section 6); a seat or attach token takes exactly
+   * one, and a second presentation answers `false`. The host owns that rule, never the caller.
+   */
+  bindSession(binding: {
+    readonly token: string;
+    readonly principal: Principal;
+    readonly control: ConnectionControl;
+  }): boolean;
+  /** Drops this one connection's binding and no other connection's on the same token. */
+  unbindSession(token: string, control: ConnectionControl): void;
+  chargeInbound(byteLength: number, isAuthenticated: boolean): boolean;
+  releaseInbound(byteLength: number): void;
+  destroyPrincipals(principals: readonly Principal[]): void;
+}
+
+/** Another seat's kill revokes this connection's token, so the host destroys it from outside. */
+export interface ConnectionControl {
+  destroy(): void;
+}
+
+export interface ServerConnectionDeps {
+  readonly features: FeaturePorts;
+  readonly dispatcher: Dispatcher;
+  readonly clock: Clock;
+  readonly host: ConnectionHost;
+  readonly transport: Transport;
+  readonly logger: Logger;
+}
+
+export type StreamFlavor =
+  | { readonly kind: "raw"; readonly shouldRestoreInputModes?: boolean }
+  /** A detailed subscriber hears the exit's end, pid and labels, and a retained exit after its ack. */
+  | { readonly kind: "subscriber"; readonly isExitDetailed: boolean }
+  // The crop is per connection, never per seat: a resize retargets only the streams on the
+  // socket that asked (`SocketServer.kt:1160-1217`), so the field is reassigned on retarget.
+  | {
+      readonly kind: "viewport";
+      viewport: GridSize;
+      paintDigest: number | undefined;
+      readonly shouldRestoreInputModes?: boolean;
+      /** Last focus state queued for this viewer, initially unknown even when the desired state is off. */
+      isFocusReporting?: boolean;
+    };
+
+/** A stream is its own `SeatObserver`: the events service delivers to it and reports its drain through it. */
+export interface ActiveStream extends SeatObserver {
+  /** The seat the stream reads, by the name its process was launched under. */
+  readonly seat: SeatName;
+  /** The name its frames carry: the one the caller opened it by (33-session-names.md section 5). */
+  readonly label: SeatName;
+  readonly flavor: StreamFlavor;
+  readonly decoder: TextDecoder;
+  subscription: EventSubscription | undefined;
+  /** Drops the screen revision watch; set for viewport streams once their ack is queued. */
+  unwatchRevision: (() => void) | undefined;
+  queuedBytes: number;
+  queuedFrames: number;
+  shouldReportDrain: boolean;
+  shouldResyncPaint: boolean;
+  /**
+   * The stream overflowed its caps, so it takes no output until its queue drains, the rule the
+   * events service keeps for the live path. The stream keeps it too, because a replay it held
+   * overflows where the events service cannot see it. A subscriber also drops its hash-change
+   * notifications meanwhile, as the legacy's paused subscriber sends nothing at all.
+   */
+  isDroppingOutput: boolean;
+  isGone: boolean;
+  /**
+   * The events service delivers retained history synchronously inside `subscribe`, so until the
+   * ack has entered the outbound FIFO the stream holds what it is given in `held`.
+   */
+  isHolding: boolean;
+  readonly held: SeatEvent[];
+}
+
+export interface OutboundEntry {
+  readonly bytes: Uint8Array;
+  offset: number;
+  readonly owner: ActiveStream | undefined;
+}
+
+export type PendingEntry =
+  | { readonly kind: "malformed"; readonly reason: string }
+  | {
+      readonly kind: "verb";
+      readonly verb: string;
+      /** The registered verb the frame names, once the guard admitted it. */
+      readonly verbName: string | undefined;
+      readonly args: JsonObject | undefined;
+      readonly failure: WireFailure | undefined;
+    };
+
+export type VerbEntry = Extract<PendingEntry, { readonly kind: "verb" }>;
+
+/** The three timers a connection runs: the auth deadline, the idle lease and the incomplete-frame deadline. */
+export interface ConnectionTimers {
+  auth: TimerId | undefined;
+  idle: TimerId | undefined;
+  incomplete: TimerId | undefined;
+}
+
+export type TimerName = keyof ConnectionTimers;
+
+/**
+ * How the files that act on a connection reach the machine and the drain without importing the
+ * files that hold them: the machine's effects run those files, so a direct import would be a cycle.
+ */
+export interface ConnectionSteering {
+  feed(input: ConnectionInput): void;
+  drainEdges(): void;
+}
+
+/**
+ * Everything one live socket holds (06-state-machines.md section 5). The machine decides, the
+ * services beside this file run, and every one of them reads and writes this one record.
+ */
+export interface ConnectionContext extends ServerConnectionDeps {
+  readonly control: ConnectionControl;
+  readonly steer: ConnectionSteering;
+  readonly decoder: FrameDecoder;
+  readonly timers: ConnectionTimers;
+  readonly pending: PendingEntry[];
+  readonly outbound: OutboundEntry[];
+  readonly streams: ActiveStream[];
+  /**
+   * The episode generations this connection spawned, by episode identity. Stamped
+   * `faultTruncated` when the connection is lost, so a later generation reusing a seat name is
+   * never touched (`server/SocketServer.kt:1193-1206,1629-1642`).
+   */
+  readonly ownedEpisodes: EpisodeId[];
+  /**
+   * Aborted when the connection is released, which ends the waiting extension call it runs
+   * (09-wire-protocol.md, Waiting verbs). Its signal goes with each verb to the dispatch.
+   */
+  readonly lifetime: AbortController;
+  state: ConnectionState;
+  isEnded: boolean;
+  hasReleased: boolean;
+  isDestroyed: boolean;
+  principal: Principal | undefined;
+  boundToken: string | undefined;
+  isPumping: boolean;
+  activeEntry: VerbEntry | undefined;
+  outboundBytes: number;
+  /** Synchronous state/reply commits hold every flush until their whole outbound batch is queued. */
+  outboundBatchDepth: number;
+  isFlushing: boolean;
+  isDrainingEdges: boolean;
+  pendingStream: ActiveStream | undefined;
+  chargedBytes: number;
+}

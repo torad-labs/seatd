@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="light dark">
+    <meta name="referrer" content="no-referrer">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
+    <title>Seats · Torad</title>
+    <link rel="stylesheet" href="./terminal.css">
+    <link rel="stylesheet" href="./base.css">
+    <link rel="stylesheet" href="./work.css">
+    <link rel="stylesheet" href="./responsive.css">
+    <link rel="stylesheet" href="./workspace.css">
+    <script type="module" src="./main.ts"></script>
+  </head>
+  <body>
+    <header class="masthead">
+      <a class="wordmark" href="/" aria-label="Seats home">torad<span> / seats</span></a>
+      <span id="connection" role="status">Connect to your terminal</span>
+      <button type="button" id="reconnect" hidden>Reconnect</button>
+      <button type="button" id="logout" hidden>Sign out</button>
+    </header>
+    <main>
+      <section id="pairing" class="pairing" aria-labelledby="pair-title">
+        <p class="eyebrow">Your terminals, wherever you are</p>
+        <h1 id="pair-title">Take your seat.</h1>
+        <p>Open an invitation from this server, or enter its invitation code.</p>
+        <form id="pair-form">
+          <label for="pair-code">Invitation code</label>
+          <div class="pair-input"><input id="pair-code" name="code" autocomplete="off" autocapitalize="none" spellcheck="false" required><button type="submit">Connect</button></div>
+        </form>
+      </section>
+      <section id="workspace" class="workspace" hidden aria-label="Remote seats">
+        <aside class="roster">
+          <div class="roster-title"><h1>Seats</h1><span id="seat-count">0</span></div>
+          <label class="sr-only" for="seat-filter">Find a seat</label>
+          <input id="seat-filter" type="search" placeholder="Find a seat" autocomplete="off">
+          <nav id="seat-list" aria-label="Seats"></nav>
+          <p id="empty-list" class="empty" hidden>No seats are running.</p>
+          <p id="access" class="access"></p>
+        </aside>
+        <section id="work" class="work" aria-label="Terminal">
+          <div class="workspace-toolbar">
+            <label for="workspace-select">Workspace</label><select id="workspace-select"><option value="">Single seat</option></select>
+            <details id="workspace-menu" class="context-menu"><summary>Workspace</summary><div class="menu-content">
+              <button type="button" data-workspace-action="create" class="control-only">New workspace</button>
+              <button type="button" data-workspace-action="renameWorkspace" data-needs-workspace class="control-only">Rename workspace</button>
+              <button type="button" data-workspace-action="newWindow" data-needs-workspace class="control-only">New window</button>
+              <button type="button" data-workspace-action="renameWindow" data-needs-workspace class="control-only">Rename window</button>
+              <button type="button" data-workspace-action="closeWindow" data-needs-workspace class="control-only">Close window</button>
+              <button type="button" data-workspace-action="saveLayout" data-needs-workspace class="control-only">Save layout</button>
+              <button type="button" data-workspace-action="restoreLayout" data-needs-workspace class="control-only">Restore layout</button>
+              <button type="button" data-workspace-action="deleteLayout" data-needs-workspace class="control-only">Delete saved layout</button>
+              <button type="button" data-workspace-action="deleteWorkspace" data-needs-workspace class="control-only">Delete workspace</button>
+              <p class="watch-note">Watch access · Layout changes require Control.</p>
+            </div></details>
+          </div>
+          <div id="window-bar" hidden><div id="window-tabs" role="tablist" aria-label="Windows"></div></div>
+          <div class="terminal-toolbar">
+            <div class="seat-heading"><label class="sr-only" for="seat-select">Seat</label><select id="seat-select" aria-label="Seat"><option value="">Choose a seat</option></select><strong id="seat-name">Choose a seat</strong><span id="activity">—</span></div>
+            <div class="tools"><details id="pane-menu" class="context-menu" hidden><summary>Pane</summary><div class="menu-content">
+              <button type="button" data-workspace-action="splitRight" class="control-only">Split right</button>
+              <button type="button" data-workspace-action="splitBelow" class="control-only">Split below</button>
+              <button type="button" data-workspace-action="resizePane" class="control-only">Resize pane</button>
+              <button type="button" id="pane-zoom">Zoom pane</button>
+              <button type="button" data-workspace-action="closePane" class="control-only">Remove pane</button>
+              <button type="button" data-workspace-action="stopProgram" class="control-only charged">Stop program</button>
+            </div></details><button type="button" id="inspect" disabled>Inspect</button><button type="button" id="history" disabled>History</button><button type="button" id="keyboard" hidden>Keyboard</button></div>
+          </div>
+          <div id="pane-navigation" hidden><label for="pane-select">Pane</label><select id="pane-select"></select><button type="button" id="pane-previous" aria-label="Previous pane">←</button><button type="button" id="pane-next" aria-label="Next pane">→</button></div>
+          <div id="terminal-scroll"><div id="terminal"></div><p id="terminal-empty">Select a seat to open its terminal.</p></div>
+          <div id="pane-canvas" hidden role="tabpanel" aria-label="Workspace terminals"></div>
+          <section id="touch-keys" class="touch-keys" hidden aria-label="Terminal keys">
+            <button type="button" data-key="escape">Esc</button><button type="button" data-key="tab">Tab</button><button type="button" id="ctrl" aria-pressed="false">Ctrl</button><button type="button" data-key="interrupt">C-c</button><button type="button" data-key="up" aria-label="Up arrow">↑</button><button type="button" data-key="down" aria-label="Down arrow">↓</button><button type="button" data-key="enter">Enter</button>
+          </section>
+          <div class="proof-strip"><span id="mode">Watch</span><span id="dimensions">Independent viewport</span></div>
+        </section>
+      </section>
+      <p id="notice" class="notice" role="alert" hidden></p>
+    </main>
+    <dialog id="history-dialog" aria-labelledby="history-title">
+      <div class="dialog-tools"><h2 id="history-title">History</h2><button type="button" id="history-copy">Copy</button><button type="button" id="history-refresh">Refresh</button><button type="button" id="history-close">Close</button></div>
+      <p id="history-state" role="status"></p><pre id="history-text" ></pre>
+    </dialog>
+    <dialog id="inspector-dialog" aria-labelledby="inspector-title">
+      <div class="dialog-tools"><h2 id="inspector-title">Inspect seat</h2><button type="button" id="inspector-refresh">Refresh</button><button type="button" id="inspector-close">Close</button></div>
+      <p id="inspector-state" role="status"></p>
+      <h3>Activity</h3><pre id="inspector-activity"></pre>
+      <h3>Session</h3><pre id="inspector-session"></pre>
+      <label for="inspector-candidates">Live session candidates</label>
+      <select id="inspector-candidates" disabled></select>
+      <p>Session selection applies to status, messaging and resume. Your program keeps running.</p>
+      <div class="dialog-tools"><button type="button" id="inspector-bind" disabled>Use selected session</button><button type="button" id="inspector-clear" disabled>Clear saved selection</button></div>
+    </dialog>
+    <dialog id="workspace-dialog" aria-labelledby="workspace-dialog-title">
+      <form id="workspace-form"><div class="dialog-tools"><h2 id="workspace-dialog-title">Workspace</h2><button type="button" id="workspace-dialog-close">Cancel</button></div>
+        <p id="workspace-form-state" role="status"></p><div id="workspace-fields"></div>
+        <div class="dialog-tools"><button id="workspace-submit" type="submit">Apply</button></div>
+      </form>
+    </dialog>
+  </body>
+</html>

@@ -1,0 +1,23 @@
+{
+  "name": "@seatd/feature-daemon",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@seatd/holder-protocol": "workspace:*",
+    "@seatd/pipe-plan": "workspace:*",
+    "@seatd/protocol": "workspace:*",
+    "@seatd/screen-engine": "workspace:*",
+    "@seatd/client": "workspace:*",
+    "@seatd/host": "workspace:*"
+  },
+  "imports": {
+    "#kernel/*": "./src/kernel/*",
+    "#features/*": "./src/features/*",
+    "#adapters/*": "./src/adapters/*",
+    "#server/*": "./src/server/*",
+    "#composition/*": "./src/composition/*"
+  },
+  "devDependencies": {
+    "@xterm/xterm": "6.0.0"
+  }
+}

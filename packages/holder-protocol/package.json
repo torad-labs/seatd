@@ -1,0 +1,15 @@
+{
+  "name": "@seatd/holder-protocol",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@seatd/protocol": "workspace:*"
+  },
+  "exports": {
+    "./holder-protocol": "./src/holder-protocol.ts",
+    "./holder-messages.types": "./src/holder-messages.types.ts",
+    "./holder-frames": "./src/holder-frames.ts",
+    "./holder-encoders": "./src/holder-encoders.ts",
+    "./holder-readers": "./src/holder-readers.ts"
+  }
+}

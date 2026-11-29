@@ -1,0 +1,24 @@
+# Optional background mirror syncing standalone `agy` CLI transcripts into the transcript folder Claude Code and
+# desktop harnesses share (`~/.claude/projects/` and `~/.claude/sessions/acp-map-*.json`).
+#
+# Install and start:
+#   cp seatd-agy-mirror.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now seatd-agy-mirror.service
+#
+# Stop and remove:
+#   systemctl --user disable --now seatd-agy-mirror.service
+#   rm -f ~/.config/systemd/user/seatd-agy-mirror.service && systemctl --user daemon-reload
+[Unit]
+Description=seatd agy-to-Claude shared transcript mirror
+After=default.target
+
+[Service]
+Type=exec
+WorkingDirectory=%h
+ExecStart=%h/.local/lib/seatd/seatd-pipe --sync-agy --watch
+Restart=on-failure
+RestartSec=2s
+UMask=0077
+
+[Install]
+WantedBy=default.target

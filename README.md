@@ -1,0 +1,195 @@
+# seatd
+
+**seatd is an agent-native PTY and pipe session daemon. It is written in Bun, uses a Rust rio-vt screen engine, and
+replaces tmux for long-lived terminals and AI coding-agent fleets.**
+
+Each program runs in a named *seat*. Terminal seats have a PTY and a parsed screen. Pipe seats keep the caller's
+standard streams and have no PTY or screen.
+You can start, type into, read, watch, attach to and stop seats from the `seatd` CLI, from your own code over a
+Unix domain socket, or from a browser. seatd is built to run dozens of agent CLIs (Claude Code, Codex and others)
+side by side. With the separate holder running, the PTYs it owns survive a daemon restart or upgrade. Pipe seats'
+launchers keep their processes running and can re-register them, if admitted, when the daemon returns.
+
+## Why seatd instead of tmux
+
+| | tmux | seatd |
+|---|---|---|
+| Screen | Pane text you scrape with `capture-pane` | Terminal seats have a PTY and a native VT screen model (rio-vt, in Rust), readable as plain or styled text with a change hash. Pipe seats have no PTY or screen |
+| Programmatic access | Shell out and parse text | Structured JSON protocol over a Unix domain socket, a TypeScript client (`@seatd/client`), and `--json` on most non-interactive commands (not on interactive attach) |
+| Containment | Child processes of the server | Linux: each seat runs normally in a capped systemd scope, with optional group slices (memory, CPU and task caps). macOS: seatd tracks seat processes and measures usage without enforcing caps |
+| Daemon restart | Restarting the server kills every session | With the separate holder (`seatd-holder`) running, the PTYs it owns survive a daemon restart or crash. Pipe seats' launchers keep their processes running and can re-register if admitted |
+| Launching | A single command string goes through a shell; launch commands also accept direct argv | argv only, with zero shell evaluation. Programs on `PATH`, absolute paths and relative paths just work |
+| Program knowledge | None | Reloadable JSON harness profiles (`SIGHUP`, no restart) that describe how to resume, read and message each agent CLI |
+| Agent awareness | None | Per-seat `working` / `idle` / `waiting` / `dead` / `unknown` state, `seatd wait`, event streams, and a tracked message queue (`sendMessage`, turn inbox) |
+
+You also get tmux-style workspaces (split panes, windows, saved layouts), a live roster (`seatd top`), remote use over
+SSH (`--remote user@host`), and a loopback browser gateway (`seatd-web`) for watching a seat from your phone.
+
+## Status and platforms
+
+seatd is **pre-1.0** (version 0.1.0). Wire protocol 1 is kept backward-compatible. The CLI and configuration may still change between
+releases.
+
+The runtime floors below are for the release archives. A build from source depends on its own toolchain and the
+library symbols the resulting binaries reference.
+
+| Platform | Supported | Runtime requirements |
+|---|---|---|
+| Linux x86_64 | Yes | glibc ≥ 2.39, libstdc++, a systemd user session for capped seats |
+| Linux arm64 (aarch64) | Yes | glibc ≥ 2.41, libstdc++, a systemd user session for capped seats |
+| macOS arm64 (Apple silicon) | Yes | macOS 13 or newer. Runs under launchd. Group caps are measured, not enforced |
+| macOS x86_64 (Intel) | Built, unproven | A release archive is built for it, cross-built on Apple silicon and only run under Rosetta 2 before release. No Intel Mac has proven it, and its macOS floor is unmeasured |
+| Windows | No | |
+
+The compiled programs carry their own Bun runtime. You only need Bun (1.4.5) and Rust (1.94.1, which rustup installs
+automatically from the pinned toolchain) to **build** seatd. On macOS the build also needs the Xcode Command Line Tools.
+
+## 60-second quickstart
+
+Here's the Linux path with systemd. For macOS, use the launchd steps in [docs/deployment.md](docs/deployment.md).
+
+```sh
+# 1. Build (makes the programs, the screen library and the service files in dist/)
+git clone https://github.com/torad-labs/seatd.git && cd seatd
+bun install --frozen-lockfile --ignore-scripts
+bun run build
+```
+
+Then install and start the services in one step. It runs in a subshell with `set -e`, so a failed copy stops
+everything before any service is enabled, without closing your terminal:
+
+```sh
+(
+  set -e
+  cd dist
+  # Multi-call seatd binary, its applet symlinks, and the screen library beside it
+  install -d ~/.local/lib/seatd ~/.local/bin ~/.config/systemd/user
+  install -m 0755 seatd ~/.local/lib/seatd/
+  for app in seatd-daemon seatd-holder seat seatd-attach seatd-send seatd-pipe seatd-web; do
+    ln -sf seatd "$HOME/.local/lib/seatd/$app"
+  done
+  install -m 0644 libseatd_screen.* ~/.local/lib/seatd/
+  for bin in seat seatd seatd-attach seatd-send seatd-pipe seatd-web; do
+    ln -sf "$HOME/.local/lib/seatd/$bin" "$HOME/.local/bin/$bin"
+  done
+  # The terminal holder and the daemon as user services
+  install -m 0644 seatd.service seatd-holder.service ~/.config/systemd/user/
+  systemctl --user daemon-reload
+  systemctl --user enable --now seatd-holder seatd
+  ~/.local/bin/seatd doctor
+)
+export PATH="$HOME/.local/bin:$PATH"   # add this line to your shell profile too
+```
+
+To try seatd without services, run `~/.local/lib/seatd/seatd-daemon` in a terminal. It starts a holder for itself.
+On Linux without `systemd-run`, start the daemon with `SEATD_ALLOW_UNCAPPED=1` to allow uncapped seats. If
+`systemd-run` exists but can't reach your user manager, fix the user session: this setting doesn't bypass it.
+
+Now run something in a seat. A seat starts in your current folder, so go to one of your own projects first. `seat` is
+the quick launcher: it attaches when stdin is a terminal unless you pass `--detach`. The second example needs Claude
+Code's `claude` on your `PATH`; any other program works the same way.
+
+```console
+$ cd ~/projects/shop
+$ seat --name demo --detach -- top
+✓ started demo
+  pid   48213
+  wake  not sent
+
+$ seatd start worker-1 --provider claude --work-dir "$PWD"
+✓ started worker-1
+  pid   48297
+  wake  not sent
+
+$ seatd list --by none
+SEAT      REPO       WORK  ACTIVITY   STATE    PID    EPISODE  RECENT
+demo      acme/shop  main  ● working  running  48213  -        ·····························●
+worker-1  acme/shop  main  ◐ waiting  running  48297  -        ·····························◐
+
+$ seatd readScreen demo
+top - 14:02:11 up 3 days,  2:41,  1 user,  load average: 0.42, 0.37, 0.31
+Tasks: 312 total,   1 running, 311 sleeping,   0 stopped,   0 zombie
+…
+
+$ seatd attach worker-1          # Ctrl-A then d detaches. Ctrl-C goes to the program.
+$ seatd stop demo
+✓ stopped demo
+```
+
+`seatd start` stores a durable *declaration* (program, folder, environment), so `seatd start worker-1`,
+`seatd resume worker-1` and `seatd recover` can bring the seat back later. Arguments after `--` are passed to the
+program as argv. Most non-interactive commands take `--json` and print one success or error envelope,
+`{"ok":true,"command":…,"result":…}`, with stable exit codes. `subscribe --json` prints the acknowledgement and then
+one JSON line per event. Interactive attach doesn't accept `--json`.
+
+In an interactive attach, `Ctrl-A` `[` enters copy mode (select with your terminal) and `Ctrl-A` `]` returns to live.
+Copy mode isn't available in `--read-only` attaches or when Escape is the prefix. `Ctrl-A` `Ctrl-A` sends a literal
+Ctrl-A only outside copy mode.
+
+## Architecture at a glance
+
+```mermaid
+flowchart LR
+  cli["seatd / seat CLI<br/>seatd-send · seatd-attach"]
+  agents["Agents and scripts<br/>(@seatd/client)"]
+  browser["Browser"]
+  web["seatd-web gateway"]
+  pipe["seatd-pipe<br/>(pipe seats, e.g. Claude Desktop sessions)"]
+
+  subgraph daemon["seatd-daemon"]
+    verbs["Verbs · declarations · status<br/>messaging · SQLite"]
+    engine["rio-vt screen engine<br/>(Rust cdylib via bun:ffi)"]
+  end
+
+  holder["seatd-holder<br/>(owns PTYs + output replay)"]
+  seats["PTY seats<br/>(Linux: normally capped systemd scopes / macOS: tracked processes)"]
+
+  cli -->|"seatd.sock · wire protocol 1"| daemon
+  agents -->|"seatd.sock · wire protocol 1"| daemon
+  browser -->|"HTTP / WebSocket"| web
+  web -->|"seatd.sock"| daemon
+  pipe -->|"register + report"| daemon
+  verbs --- engine
+  daemon -->|"holder.sock"| holder
+  holder --> seats
+```
+
+`seatd-daemon` serves the length-prefixed JSON protocol on `seatd.sock` and handles every verb. It feeds each
+PTY seat's output through the Rust rio-vt engine to keep a live screen model. `seatd-holder` is a deliberately small
+second process that only owns PTYs and a replay of recent output. With the separate holder running, a daemon restart
+or crash ends none of the PTYs it owns: the next daemon adopts them. Restarting the holder ends the PTYs it owns.
+Pipe seats (`seatd-pipe`) keep their caller's stdin and stdout, with no PTY or screen. Their wrapper owns the program,
+keeps it running through a daemon restart and can re-register it, if admitted, when the daemon returns. They are listed and stoppable like any other seat,
+which is how Claude Desktop's Code sessions become seats.
+
+## Documentation
+
+| Guide | What's in it |
+|---|---|
+| [Getting started](docs/getting-started.md) | Requirements, building, installing from a release, your first seats |
+| [Deployment](docs/deployment.md) | systemd and launchd services, configuration reference, state files, seat groups and limits, upgrades, reboot behavior, remote and browser access, security |
+| [CLI reference](docs/cli-reference.md) | Every `seat`, `seatd`, `seatd-send`, `seatd-attach`, `seatd-pipe` and `seatd-web` command, option and exit code |
+| [Agent integration](docs/agent-integration.md) | Driving seats from programs: JSON output, events, `wait`, messaging, the turn inbox, the socket protocol |
+| [Harness profiles](docs/harness-profiles.md) | `harness-profiles.json`: teaching seatd about an agent CLI, field by field |
+| [Architecture](docs/architecture.md) | Processes, the wire protocol, the screen engine, the code layout, developing seatd |
+
+The [wiki](wiki/Home.md) has task-oriented pages:
+
+- [Quickstart](wiki/Quickstart.md): Linux and macOS, start to finish
+- [Migration from tmux](wiki/Migration-from-tmux.md): the tmux → seatd command map
+- [CLI cheat sheet](wiki/CLI-Cheat-Sheet.md): the commands and keys you'll use most
+- [Agent fleet recipes](wiki/Agent-Fleet-Recipes.md): running and coordinating many agents
+- [Desktop pipe seats](wiki/Desktop-Pipe-Seats.md): making Claude Desktop sessions into seats
+- [Troubleshooting](wiki/Troubleshooting.md) and [FAQ](wiki/FAQ.md)
+
+## Contributing, security and license
+
+- **Contributing:** see [CONTRIBUTING.md](https://github.com/torad-labs/seatd/blob/main/CONTRIBUTING.md). To develop
+  from source, run `bun install --frozen-lockfile --ignore-scripts`, `bun run build-native`, then
+  `bun apps/feature-daemon/src/main.ts`. The full project check is `bun run check` (Biome, dependency-cruiser, knip,
+  ast-grep, TypeScript and the tests). No Node binary is needed or used.
+- **Security:** please report vulnerabilities privately as described in
+  [SECURITY.md](https://github.com/torad-labs/seatd/blob/main/SECURITY.md).
+- **Code of conduct:** [CODE_OF_CONDUCT.md](https://github.com/torad-labs/seatd/blob/main/CODE_OF_CONDUCT.md).
+- **License:** see [LICENSE](https://github.com/torad-labs/seatd/blob/main/LICENSE). The vendored
+  [rio-vt](packages/screen-engine/native/vendor/rio-vt) terminal crate is MIT-licensed.

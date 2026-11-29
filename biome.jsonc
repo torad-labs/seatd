@@ -1,0 +1,378 @@
+// Biome formats and lints seatd. Every lint group is on at error, correctness and nursery included, so that Biome,
+// knip and dependency-cruiser together hold every rule the project can state (Oct 19, 2026). A rule that cannot apply
+// here is turned off below, each with its reason, and only where it cannot apply. Biome owns no import rules:
+// dependency-cruiser holds them all.
+// The check runs Biome on the files changed against main, and on the whole tree when this file or Biome's
+// version changes (scripts/check.ts). See CONTRIBUTING.md.
+{
+  "$schema": "https://biomejs.dev/schemas/2.5.15/schema.json",
+  "files": {
+    // The tree's top-level dot folders hold local agent and tool state, agent worktrees among them, each a checkout with
+    // its own biome.jsonc, which Biome would take as a second root; the forced ignore keeps its scanner out of them all.
+    "includes": ["apps/**", "packages/**", "scripts/**", "!**/native/target", "!fixtures", "!!.*"]
+  },
+  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 110 },
+  // Bun is the runtime, and its global is declared by bun-types.
+  "javascript": { "globals": ["Bun"] },
+  "linter": {
+    // seatd uses no UI or database framework, so only the project, test and types domains apply.
+    "domains": {
+      "astro": "none",
+      "drizzle": "none",
+      "next": "none",
+      "playwright": "none",
+      "project": "all",
+      "qwik": "none",
+      "react": "none",
+      "reactNative": "none",
+      "solid": "none",
+      "svelte": "none",
+      "tailwind": "none",
+      "test": "all",
+      "turborepo": "none",
+      "types": "all",
+      "vue": "none"
+    },
+    "rules": {
+      "a11y": "error",
+      "complexity": "error",
+      "correctness": "error",
+      "nursery": "error",
+      "performance": "error",
+      "security": "error",
+      "style": "error",
+      "suspicious": "error"
+    }
+  },
+  "overrides": [
+    {
+      // SSH relays any numeric child exit status; undefined alone means local routing. The nursery
+      // analyzer misses relay()'s returned status and narrows this union incorrectly. TypeScript and
+      // the real SSH transport tests check the contract; keep this exception at the adapter boundary.
+      "includes": ["apps/cli/src/cli/remote-ssh.adapter.ts"],
+      "linter": { "rules": { "nursery": { "noMisleadingReturnType": "off" } } }
+    },
+    {
+      // Biome treats private flags as their constructor values across asynchronous callbacks.
+      // These guards change after awaited attach, and in WebSocket close/error/deadline handlers.
+      // The viewport parser also retains paste state across separate streaming input invocations.
+      "includes": [
+        "apps/web/src/browser/browser-wire.adapter.ts",
+        "apps/web/src/browser/browser-session.service.ts",
+        "apps/web/src/browser/browser-pane.service.ts",
+        "apps/web/src/browser/browser-workspace-canvas.service.ts",
+        "apps/web/src/browser/terminal-view.adapter.ts",
+        "packages/protocol/src/viewport-input.ts"
+      ],
+      "linter": { "rules": { "suspicious": { "noUnnecessaryConditions": "off" } } }
+    },
+    {
+      // Bun's HTML loader supplies a default HTMLBundle; Biome parses HTML as markup, not a TS module.
+      "includes": ["apps/web/src/web-entry.ts", "apps/web/src/server/_gateway-world.adapter.ts"],
+      "linter": { "rules": { "correctness": { "noUnresolvedImports": "off" } } }
+    },
+    {
+      // These packages expose named exports through conditional CJS/ESM entrypoints that Biome's
+      // module analyzer cannot resolve. TypeScript and the actual Bun/browser build check their exports.
+      "includes": [
+        "apps/web/src/browser/terminal-view.adapter.ts",
+        "apps/feature-daemon/src/composition/server-world/server-connection-focus.integration.test.ts",
+        "apps/feature-daemon/src/composition/server-world/server-connection-raw-continuity.integration.test.ts",
+        "apps/feature-daemon/src/composition/server-world/_focus-cli.ts",
+        "apps/feature-daemon/src/composition/server-world/_local-resize-cli.ts",
+        "apps/web/e2e/_terminal-journey.adapter.ts",
+        "apps/web/e2e/_terminal-modes.adapter.ts",
+        "apps/web/e2e/_terminal-crop.adapter.ts",
+        "apps/web/e2e/_terminal-focus.adapter.ts",
+        "apps/web/e2e/_browser-reconnect.adapter.ts",
+        "apps/web/e2e/_browser-lifecycle.adapter.ts",
+        "apps/web/e2e/_terminal-size.adapter.ts",
+        "apps/web/e2e/_terminal-resize.adapter.ts",
+        "apps/web/e2e/remote-journey.e2e.test.ts",
+        "apps/web/e2e/seat-inspector-journey.e2e.test.ts",
+        "apps/web/e2e/workspace-journey.e2e.test.ts",
+        "apps/web/e2e/browser-navigation-journey.e2e.test.ts",
+        "apps/web/e2e/_browser-navigation.adapter.ts",
+        "apps/web/e2e/_workspace-journey.adapter.ts",
+        "apps/web/e2e/_workspace-behavior.adapter.ts",
+        "apps/web/e2e/_workspace-modes.adapter.ts",
+        "apps/web/e2e/_workspace-input.adapter.ts",
+        "apps/web/e2e/_workspace-watch.adapter.ts",
+        "apps/web/e2e/terminal-modes-journey.e2e.test.ts",
+        "apps/web/e2e/terminal-crop-journey.e2e.test.ts",
+        "apps/web/e2e/terminal-focus-journey.e2e.test.ts",
+        "apps/web/e2e/browser-reconnect-journey.e2e.test.ts",
+        "apps/web/e2e/browser-lifecycle-journey.e2e.test.ts",
+        "apps/web/e2e/terminal-size-journey.e2e.test.ts",
+        "apps/web/e2e/terminal-resize-journey.e2e.test.ts"
+      ],
+      "linter": { "rules": { "correctness": { "noUnresolvedImports": "off" } } }
+    },
+    {
+      // A group set to "error" takes no options, so the rules that need options, and the ones that cannot
+      // apply anywhere in seatd, are set here, for every file. The overrides after this one refine it by folder.
+      "includes": ["**"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            // `void` marks a promise left unawaited on purpose, the form noFloatingPromises accepts, so the two
+            // cannot both hold.
+            "noVoid": "off"
+          },
+          "correctness": {
+            // seatd uses no Qwik, and the domains above say so, but the group's level still turns this one on.
+            "useQwikValidLexicalScope": "off",
+            // dependency-cruiser holds where node:fs may be imported, the one exception in CONTRIBUTING.md.
+            "noNodejsModules": "off",
+            // Its fix imports node:process, which the Bun-native policy refuses. noRestrictedGlobals below says
+            // where process is reached.
+            "noProcessGlobal": "off"
+          },
+          "nursery": {
+            // seatd is Bun-native (CLAUDE.md, "Bun only"), and dependency-cruiser holds where each bun: module
+            // may be imported.
+            "noBunModules": "off",
+            // A nursery rule bound to a domain comes on only when it is named, so each is named here.
+            "noBaseToString": "error",
+            "noConditionalExpect": "error",
+            "noFloatingPromises": "error",
+            "noIdenticalTestTitle": "error",
+            "noMeaninglessVoidOperator": "error",
+            "noMisleadingReturnType": "error",
+            "noMisusedPromises": "error",
+            "noSelfImport": "error",
+            "noUnsafePlusOperands": "error",
+            "noUntrustedLicenses": "error",
+            "noUselessTypeConversion": "error",
+            "useAwaitThenable": "error",
+            "useDisposables": "error",
+            "useExhaustiveSwitchCases": "error",
+            "useExpect": "error",
+            "useIncludes": "error",
+            "useNullishCoalescing": "error",
+            "useRegexpExec": "error",
+            "useStrictBooleanExpressions": "error",
+            "useStringStartsEndsWith": "error",
+            "useTestHooksInOrder": "error",
+            "useTestHooksOnTop": "error",
+            "useValidTestTitle": "error",
+            // seatd's functions are declarations, and an arrow stays an arrow where it is a value.
+            "useConsistentFunctionStyle": {
+              "level": "error",
+              "options": { "allowArrowFunctions": true, "style": "declaration" }
+            },
+            // Bun's runner names a test test(), inside a describe and out of one.
+            "useConsistentTestIt": {
+              "level": "error",
+              "options": { "function": "test", "withinDescribe": "test" }
+            }
+          },
+          "style": {
+            // Configuration is read at the edges: entries, adapters, the composition root, scripts and e2e tests.
+            // The overrides below hold it at error in the core (CONTRIBUTING.md).
+            "noProcessEnv": "off",
+            "noRestrictedGlobals": {
+              "level": "error",
+              "options": { "deniedGlobals": { "Buffer": "Use Uint8Array." } }
+            },
+            // seatd's ports and interfaces declare their operations as methods.
+            "useConsistentMethodSignatures": { "level": "error", "options": { "style": "method" } },
+            "useFilenamingConvention": {
+              "level": "error",
+              "options": { "filenameCases": ["kebab-case"], "requireAscii": true, "strictCase": true }
+            },
+            "useNamingConvention": { "level": "error", "options": { "strictCase": true } }
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "apps/cli/src/**",
+        "apps/pipe/src/**",
+        "packages/client/src/**",
+        "!**/main.ts",
+        "!**/*-entry.ts",
+        "!**/adapters/**",
+        "!**/*.adapter.ts",
+        // The platform is read once, in each app's composition/platform.ts, as ast-grep's
+        // platform-read-in-composition-only says; this makes the two rules agree for that one file.
+        "!apps/cli/src/composition/platform.ts",
+        "!apps/pipe/src/composition/platform.ts",
+        "!**/*.integration.test.ts"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedGlobals": {
+              "level": "error",
+              "options": {
+                "deniedGlobals": {
+                  "Buffer": "Use Uint8Array.",
+                  "process": "The process is reached from main.ts, an entry file or an adapter (CONTRIBUTING.md)."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "apps/*/src/features/**",
+        "apps/*/src/extensions/**",
+        "apps/*/src/kernel/**",
+        "packages/protocol/**",
+        "packages/holder-protocol/**",
+        "packages/pipe-plan/**"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noProcessEnv": "error",
+            "noRestrictedGlobals": {
+              "level": "error",
+              "options": {
+                "deniedGlobals": {
+                  "Buffer": "Use Uint8Array.",
+                  "Bun": "Runtime APIs live in adapters.",
+                  "process": "Configuration arrives through Deps.",
+                  "Date": "Time comes from the Clock port.",
+                  "performance": "Time comes from the Clock port.",
+                  "setTimeout": "Timers come from the Clock port.",
+                  "setInterval": "Timers come from the Clock port.",
+                  "queueMicrotask": "Scheduling belongs to the caller.",
+                  "crypto": "Randomness comes from the IdSource port.",
+                  "fetch": "I/O lives in adapters."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      // Delivery services stay runtime-free. The separate web process's named adapters own HTTP/WS I/O.
+      "includes": [
+        "apps/*/src/server/**",
+        "!apps/web/src/server/**/*.adapter.ts",
+        "!apps/web/src/server/**/*.integration.test.ts"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noProcessEnv": "error",
+            "noRestrictedGlobals": {
+              "level": "error",
+              "options": {
+                "deniedGlobals": {
+                  "Buffer": "Use Uint8Array.",
+                  "Bun": "The socket is an adapter. Delivery sees the Transport port.",
+                  "process": "Configuration arrives through Deps.",
+                  "Date": "Time comes from the Clock port.",
+                  "crypto": "Randomness comes from the IdSource port."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      // A command's output is its console: these are the command-line entries, the CLI's output adapter and
+      // the repository's scripts.
+      "includes": [
+        "scripts/**",
+        "apps/feature-daemon/src/daemon-entry.ts",
+        "apps/cli/src/attach-entry.ts",
+        "apps/web/src/web-entry.ts",
+        "apps/cli/src/cli/process-environment.adapter.ts"
+      ],
+      "linter": { "rules": { "suspicious": { "noConsole": "off" } } }
+    },
+    {
+      // Each pass needs what the one before it saw: a state machine's next input, a transition's effects in
+      // the machine's order, a stream read after the last read, a retry after a refusal, a poll on the last
+      // look, one seat's messages in order until one waits, and the agy mirror's sequential watch passes
+      // and geometrically growing tail reads.
+      "includes": [
+        "apps/feature-daemon/src/adapters/systemd/run-control-command.ts",
+        "apps/feature-daemon/src/composition/screen-observer-bridge.ts",
+        "apps/feature-daemon/src/features/daemon/daemon-effects.service.ts",
+        "apps/feature-daemon/src/features/declarations/declarations-admission.service.ts",
+        "apps/feature-daemon/src/features/declarations/declarations-recover.service.ts",
+        "apps/feature-daemon/src/features/messaging/messaging-actuation.service.ts",
+        "apps/feature-daemon/src/features/submit/submit.service.ts",
+        "apps/feature-daemon/src/features/submit/turn-entry.service.ts",
+        "apps/web/src/browser/browser-input.service.ts",
+        "apps/pipe/src/acp/agy-mirror.service.ts",
+        "apps/cli/src/cli/delivery-wait.service.ts",
+        "packages/client/src/event-queue.ts",
+        "packages/host/src/linux/sd-notify.adapter.ts"
+      ],
+      "linter": { "rules": { "performance": { "noAwaitInLoops": "off" } } }
+    },
+    {
+      // A script's steps run one after another: the check installs before the tools and builds the native
+      // library before the tests, the build stops at the first failed compile, and the corpus recorder types
+      // and erases keys with delays between them.
+      "includes": ["scripts/build.ts", "scripts/check.ts", "scripts/freeze-corpus.ts"],
+      "linter": { "rules": { "performance": { "noAwaitInLoops": "off" } } }
+    },
+    {
+      // Tests drive a daemon through time: they step a manual clock, drain microtask turns, poll until a
+      // condition holds, and send frames, spawns and cleanups in an order the test checks. The memory
+      // driver is the server's test world's own clock driver.
+      "includes": [
+        "**/*.test.ts",
+        "**/*.contract.ts",
+        "**/_*.ts",
+        "apps/feature-daemon/e2e/**",
+        "apps/feature-daemon/src/composition/server-world/memory-driving.memory.ts"
+      ],
+      "linter": { "rules": { "performance": { "noAwaitInLoops": "off" } } }
+    },
+    {
+      // These read fields packed into bits: the native library's attributes, cursor and modes, a packed
+      // color's channels, termios and permission bits, and FNV-1a, which is defined by xor and a 32-bit wrap.
+      "includes": [
+        "apps/feature-daemon/e2e/daemon.e2e.test.ts",
+        "apps/feature-daemon/src/adapters/rio-screen/rio-screen.integration.test.ts",
+        "apps/feature-daemon/src/features/screen/content-hash.policy.ts",
+        "apps/cli/src/session/attach-terminal.service.integration.test.ts",
+        "packages/screen-engine/src/_screen-test-support.ts",
+        "packages/screen-engine/src/rio-screen.ts",
+        "packages/screen-engine/src/rio-screen-cells.ts"
+      ],
+      "linter": { "rules": { "suspicious": { "noBitwiseOperators": "off" } } }
+    },
+    {
+      // noSecrets reads terminal escape strings, a seat's shell script, and the names argsNotAnObject and
+      // MemorySwapMax as secrets by their entropy. These files hold no credential.
+      "includes": [
+        "apps/feature-daemon/e2e/_terminal-codes.ts",
+        "apps/feature-daemon/src/adapters/bun-terminal/seat-launcher.integration.test.ts",
+        "apps/feature-daemon/src/adapters/systemd/_seat-scopes-fixtures.ts",
+        "apps/feature-daemon/src/features/screen/memory-screen-parser.memory.ts",
+        "apps/feature-daemon/src/features/screen/screen-engine-factory.contract.ts",
+        "apps/feature-daemon/src/features/screen/screen-viewport.service.test.ts",
+        "apps/feature-daemon/src/features/screen/screen-waiting.service.test.ts",
+        "packages/protocol/src/frame-guard.ts",
+        "packages/protocol/src/frame-guard.test.ts",
+        "packages/protocol/src/frame-guard-hand-back.test.ts"
+      ],
+      "linter": { "rules": { "security": { "noSecrets": "off" } } }
+    },
+    {
+      // Biome counts no assertion inside Bun's test.serial as placed. These cases spawn children, and
+      // test.serial keeps them one at a time under bunfig.toml's concurrent glob.
+      "includes": [
+        "apps/web/src/server/gateway.adapter.integration.test.ts",
+        "packages/host/src/socket-lease.contract.ts",
+        "packages/host/src/linux/abstract-socket-lease.adapter.integration.test.ts",
+        "packages/host/src/posix/socket-settle.integration.test.ts"
+      ],
+      "linter": { "rules": { "suspicious": { "noMisplacedAssertion": "off" } } }
+    }
+  ]
+}

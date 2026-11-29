@@ -1,0 +1,112 @@
+import type { ContainmentMembership, Membership } from "@seatd/host/containment-membership.port";
+import { createDarwinHostFacts } from "@seatd/host/darwin/host-facts.adapter";
+import { createDarwinProcessFacts } from "@seatd/host/darwin/process-facts.adapter";
+import { type HostPlatform, hostPlatformOf } from "@seatd/host/host-platform";
+import { createCgroupMembership } from "@seatd/host/linux/cgroup-membership.adapter";
+import { createLinuxHostFacts } from "@seatd/host/linux/host-facts.adapter";
+import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
+import type { ProcessFacts } from "@seatd/host/process-facts.port";
+import { createSessionMembership } from "@seatd/host/session-membership";
+import { signalNumbersOf } from "@seatd/host/signal-numbers";
+import { createPipeEscapeDeps } from "../pipe/pipe-escape.adapter.ts";
+import { createPipeEscape, type PipeEscape } from "../pipe/pipe-escape.service.ts";
+import type { PipeHost } from "../pipe/pipe-run.types.ts";
+import { signalExitOf } from "../pipe/pipe-signals.policy.ts";
+
+const NOT_SAID: Membership = "unknown";
+
+/** Who is in a containment on `platform`: the cgroup on Linux, the placement variable and its evidence on macOS. */
+function membershipOn(platform: HostPlatform): ContainmentMembership {
+  if (platform === "linux") {
+    return createCgroupMembership();
+  }
+  return createSessionMembership({ facts: createDarwinProcessFacts() });
+}
+
+/**
+ * The Linux no-new-privileges escape for this launch (37-splice-bundled-seatd.md section 6.2): the platform is
+ * read here, once, and handed on as a fact with the host's signal exits, so the escape exists on Linux alone and
+ * the darwin path never reads `/proc` or looks for a user bus. Where the platform is neither seatd runs on,
+ * Linux's numbers stand in, as in `pipeHost`, and the escape never uses them.
+ */
+function pipeEscape(): PipeEscape {
+  const platform = hostPlatformOf(process.platform);
+  const signals = signalNumbersOf(platform ?? "linux");
+  return createPipeEscape(
+    createPipeEscapeDeps({
+      isLinux: platform === "linux",
+      signalExit: (signal: string): number => signalExitOf(signals, signal),
+    }),
+  );
+}
+
+/**
+ * The host `seatd-pipe` runs on, read once at its start and nowhere else (.dev/plans/macos-support, milestones 01 and
+ * 07): whether a process is in the containment its plan named, asked of the platform's ContainmentMembership as the
+ * daemon asks it, and the platform's signal numbers: the cgroup on Linux, and on macOS session membership's evidence
+ * over libproc's facts (milestone 10), which a launch with no wrapper, all a Mac makes, never asks. On a platform
+ * seatd does not run on the program still runs, as the launcher always runs it: the host says nothing of its
+ * containment, and Linux's signal numbers stand in, which hold for the four the launcher sends on (POSIX fixes them).
+ */
+function pipeHost(): PipeHost {
+  const platform = hostPlatformOf(process.platform);
+  if (platform === undefined) {
+    return { membershipOf: (): Membership => NOT_SAID, signals: signalNumbersOf("linux") };
+  }
+  const membership = membershipOn(platform);
+  return {
+    membershipOf: (scope: string, pid: number): Membership =>
+      membership.membership({ id: scope, leader: pid }, pid),
+    signals: signalNumbersOf(platform),
+    ...(platform === "linux" && { linuxLauncherPid: process.pid }),
+  };
+}
+
+let cachedProcessFacts: { readonly platform: HostPlatform; readonly facts: ProcessFacts } | null | undefined;
+let cachedPidDomain: string | null | undefined;
+
+function hostProcessFacts(): { readonly platform: HostPlatform; readonly facts: ProcessFacts } | undefined {
+  if (cachedProcessFacts !== undefined) {
+    return cachedProcessFacts ?? undefined;
+  }
+  const platform = hostPlatformOf(process.platform);
+  if (platform === "linux") {
+    cachedProcessFacts = { platform, facts: createLinuxProcessFacts() };
+  } else if (platform === "darwin") {
+    cachedProcessFacts = { platform, facts: createDarwinProcessFacts() };
+  } else {
+    cachedProcessFacts = null;
+  }
+  return cachedProcessFacts ?? undefined;
+}
+
+/** Returns the host's PID namespace domain (`HostFacts.pidDomain`) for Claude session records. */
+function hostPidDomain(): string | undefined {
+  if (cachedPidDomain !== undefined) {
+    return cachedPidDomain ?? undefined;
+  }
+  const platform = hostPlatformOf(process.platform);
+  if (platform === "linux") {
+    cachedPidDomain = createLinuxHostFacts().pidDomain() ?? null;
+  } else if (platform === "darwin") {
+    cachedPidDomain = createDarwinHostFacts().pidDomain() ?? null;
+  } else {
+    cachedPidDomain = null;
+  }
+  return cachedPidDomain ?? undefined;
+}
+
+/** Reads `pid`'s recorded process start in Claude Code's platform format (Linux ticks, macOS UTC ctime). */
+function readProcStart(pid: number): Promise<string | undefined> {
+  const host = hostProcessFacts();
+  const identity = host?.facts.identity(pid);
+  if (host === undefined || identity?.kind !== "known") {
+    return Promise.resolve(undefined);
+  }
+  if (host.platform === "darwin") {
+    return Promise.resolve(host.facts.startAs(identity.value.start, "utc-ctime-seconds"));
+  }
+  return Promise.resolve(identity.value.start);
+}
+
+export { hostPidDomain, pipeEscape, pipeHost, readProcStart };

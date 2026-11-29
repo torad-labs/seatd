@@ -1,0 +1,161 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    env:
+      NO_COLOR: "1"
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      # The pin as every script reads it (scripts/bun-pin.sh), not setup-bun's own reading of .tool-versions. The
+      # assignment fails the step when the tree names none; an empty version would have setup-bun take the latest.
+      - name: Read the Bun pin
+        id: bun-pin
+        run: |
+          version=$(sh scripts/bun-pin.sh)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ steps.bun-pin.outputs.version }}
+
+      - name: Cache Bun downloads
+        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+
+      - name: Cache Cargo downloads
+        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/screen-engine/native/Cargo.lock', 'packages/screen-engine/native/rust-toolchain.toml') }}
+
+      - name: Install dependencies
+        id: install
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Install Rust
+        working-directory: packages/screen-engine/native
+        # Without a toolchain argument, rustup uses the crate's rust-toolchain.toml (1.94.1, minimal).
+        run: rustup toolchain install --no-self-update
+
+      - name: Build libseatd_screen
+        id: native
+        run: bun run build-native
+
+      # These are the commands from scripts/check.ts. Lint the whole tree here so
+      # a shallow checkout or a workflow-only change never limits Biome coverage.
+      - name: Biome
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun --bun x --no-install biome ci --colors=off --no-errors-on-unmatched --files-ignore-unknown=true .
+
+      - name: ast-grep
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun --bun x --no-install ast-grep scan apps packages scripts
+
+      - name: dependency-cruiser
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun --bun x --no-install depcruise --config .dependency-cruiser.mjs apps packages scripts
+
+      - name: knip
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun --bun x --no-install knip
+
+      - name: Typecheck workspace
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun --bun x --no-install tsc --noEmit -p tsconfig.json
+
+      - name: Typecheck package declarations
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun --bun x --no-install tsc --noEmit -p packages/tsconfig.json
+
+      - name: Set up Linux test services
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        # The real scope and daemon capacity suites need a cgroup-delegated systemd
+        # user manager; the runner's non-login shell doesn't set its bus variables.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dbus-user-session tmux
+          uid="$(id -u)"
+          sudo loginctl enable-linger "$(id -un)"
+          sudo systemctl start "user@$uid.service"
+          {
+            printf 'XDG_RUNTIME_DIR=/run/user/%s\n' "$uid"
+            printf 'DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%s/bus\n' "$uid"
+          } >> "$GITHUB_ENV"
+
+      - name: Set up macOS test tools
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: command -v tmux >/dev/null || brew install tmux
+
+      - name: Install gitleaks
+        if: ${{ !cancelled() }}
+        # The public export's tests (scripts/export-oss/_export-oss-rig.ts) run the real gitleaks, which no hosted
+        # runner ships. Pinned version; each archive is checked against its release's sha256.
+        env:
+          GITLEAKS_VERSION: 8.30.1
+        run: |
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64) asset=linux_x64 sum=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb ;;
+            macOS-ARM64) asset=darwin_arm64 sum=b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5 ;;
+          esac
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -fsSL -o "$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION/gitleaks_${GITLEAKS_VERSION}_$asset.tar.gz"
+          printf '%s  %s\n' "$sum" "$archive" | shasum -a 256 -c -
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          printf '%s\n' "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
+
+      - name: Unit, integration, and end-to-end tests
+        if: ${{ !cancelled() && steps.native.outcome == 'success' }}
+        # Hosted VMs provide PTYs and Chrome. The suite registers platform-specific
+        # tests only on their OS. turn-inbox-claude.e2e.test.ts is opt-in and needs
+        # an authenticated Claude Code installation, so it is not enabled here.
+        run: |
+          report="$RUNNER_TEMP/seatd-tests.xml"
+          test_status=0
+          bun test --timeout=30000 --reporter=junit --reporter-outfile="$report" || test_status=$?
+          report_status=0
+          bun -e '
+            import { describeSkipped, skippedTests } from "./scripts/skipped-tests.ts";
+            const skipped = skippedTests(await Bun.file(process.argv[1]).text());
+            if (skipped.length) {
+              console.error(describeSkipped(skipped));
+              process.exitCode = 1;
+            }
+          ' "$report" || report_status=$?
+          exit "$((test_status != 0 ? test_status : report_status))"
+
+      - name: Terminal screen parity
+        if: ${{ !cancelled() && steps.native.outcome == 'success' }}
+        run: bun run parity

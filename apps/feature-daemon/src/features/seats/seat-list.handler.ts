@@ -1,0 +1,101 @@
+import type { JsonObject } from "@seatd/protocol/json-value.types";
+import type { VerbReply } from "@seatd/protocol/verb-reply.types";
+import type { ActivityState } from "#kernel/activity-record.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
+import type { VerbContext } from "#kernel/verb-handler.ts";
+import type { SeatService, SeatSummary } from "./seat.service.ts";
+import { signalNumberOf } from "./seat-signal.policy.ts";
+
+/**
+ * A `list` row: the legacy's fields first, as they always were, then what this port added after them, so a
+ * client built before reads the row as it did (19-contracts.md section 3.1).
+ */
+function listRowOf(row: SeatSummary, listed: ListedActivityOfRow, inbox: string | undefined): JsonObject {
+  // A seat renamed while its process runs is listed by the name it is called by (33-session-names.md section 5).
+  let json: JsonObject = { seat: row.name, pid: row.pid ?? 0, exited: row.hasExited };
+  if (row.episodeLabel !== undefined) {
+    json = { ...json, episodeLabel: row.episodeLabel };
+  }
+  if (row.exit?.code !== undefined) {
+    json = { ...json, exitCode: row.exit.code };
+  }
+  if (row.exit?.signal !== undefined) {
+    json = { ...json, signal: signalNumberOf(row.exit.signal) };
+  }
+  if (row.workDir !== undefined) {
+    json = { ...json, workDir: row.workDir };
+  }
+  if (row.group !== undefined) {
+    json = { ...json, group: row.group };
+  }
+  json = { ...json, activity: listed.reported };
+  if (row.work !== undefined) {
+    json = { ...json, work: row.work };
+  }
+  if (row.isPipe) {
+    json = { ...json, io: "pipe" };
+  }
+  if (row.name !== row.seat) {
+    // The name its process carries in SEATD_SEAT, which still reaches it (33-session-names.md section 5).
+    json = { ...json, launchedAs: row.seat };
+  }
+  if (listed.assessed !== undefined) {
+    // What the daemon assessed, `unknown` included, where `activity` says working for it.
+    json = { ...json, assessedActivity: listed.assessed };
+  }
+  if (inbox !== undefined) {
+    // The seat's turn-inbox socket under the name the row shows (34-seat-inbox.md), last of the added fields.
+    json = { ...json, inbox };
+  }
+  if (row.hostSession !== undefined) {
+    // The Claude Desktop session that started a pipe seat, which reaches it (32-pipe-seats.md), appended last.
+    json = { ...json, hostSession: row.hostSession };
+  }
+  if (row.launch?.requester !== undefined) {
+    // The principal that spawned this seat (e.g. `seat:<parent>`), appended after hostSession.
+    json = { ...json, requester: row.launch.requester };
+  }
+  if (row.id !== undefined) {
+    // Stable episode-scoped identifier (`seat_<episode>`), appended after requester.
+    json = { ...json, id: row.id };
+  }
+  return json;
+}
+
+/** The two states a row carries for a seat, from one reading: the protocol-1 word and the assessed one. */
+interface ListedActivityOfRow {
+  readonly reported: ActivityState;
+  readonly assessed: ActivityState | undefined;
+}
+
+/**
+ * What `list` reads: the seats the service holds, the activity `status` reports for each of them, and where
+ * each one's turn-inbox socket is. A daemon with no inbox sockets gives no `inboxOf`, and no row has the field.
+ */
+export interface SeatListPorts {
+  readonly seats: Pick<SeatService, "list">;
+  readonly status: {
+    listedActivitiesOf(seats: readonly SeatName[]): Promise<readonly ListedActivityOfRow[]>;
+  };
+  inboxOf?(name: SeatName): string | undefined;
+}
+
+/**
+ * The legacy's list (`server/Dispatch.kt`, `pty/Lifecycle.kt:897`): protocol 1 always carries `pid`
+ * as a number, and 0 when the seat has none yet, a spawning row before its process exists. `status`
+ * is a port verb whose absent fields are all `null`, so it reports the same missing pid as `null`
+ * (15-fleet-commands.md section 5). A caller of list treats 0 as "no pid", never as a kill target.
+ * The signal is the number the seat died from, by the same table as an attach's exit frame. Each row's
+ * activity is the state `status` would report, read here for every seat at once (with the assessed state beside it when the daemon took a reading), so one call answers
+ * for the whole fleet and no caller asks `status` seat by seat. Each row answers its own seat's newest
+ * reading, whichever seat's reading the call waited for.
+ */
+export async function runList(context: VerbContext<SeatListPorts>): Promise<VerbReply> {
+  const { seats, status, inboxOf } = context.features;
+  const summaries = seats.list();
+  const activities = await status.listedActivitiesOf(summaries.map((row) => row.seat));
+  const rows = summaries.map((row, index) =>
+    listRowOf(row, activities[index] ?? { reported: "unknown", assessed: undefined }, inboxOf?.(row.name)),
+  );
+  return { kind: "reply", result: { seats: rows } };
+}

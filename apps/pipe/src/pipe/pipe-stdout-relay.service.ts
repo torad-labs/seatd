@@ -1,0 +1,140 @@
+import { isPlainRecord, stringProperty } from "./pipe-child-seats.policy.ts";
+
+/*
+ * Newline-safe stdout serializer for Desktop pipe seats: passes every child stdout byte through unchanged while
+ * learning the live stream-json `session_id` and inserting synthetic lines (such as child-seat task frames)
+ * strictly at newline boundaries across child process swaps.
+ */
+
+const NEWLINE = 0x0a;
+const encoder = new TextEncoder();
+const LINE_END = new Uint8Array([NEWLINE]);
+
+interface StdoutRelay {
+  attach(source: AsyncIterable<Uint8Array>): Promise<void>;
+  insertLine(line: string): void;
+  sessionId(): string | undefined;
+}
+
+interface RelayBuffer {
+  writeStdout(bytes: Uint8Array): void;
+  readonly onLine: ((line: string) => void) | undefined;
+  readonly queued: Uint8Array[];
+  isAtBoundary: boolean;
+  learnedSessionId: string | undefined;
+  readonly decoder: TextDecoder;
+  lineBuffer: string;
+}
+
+function learnSessionId(buffer: RelayBuffer, rawLine: string): void {
+  if (buffer.learnedSessionId !== undefined || !rawLine.includes("session_id")) {
+    return;
+  }
+  try {
+    const parsed: unknown = JSON.parse(rawLine);
+    if (isPlainRecord(parsed)) {
+      const candidate = stringProperty(parsed, "session_id");
+      if (candidate !== undefined && candidate.length > 0) {
+        buffer.learnedSessionId = candidate;
+      }
+    }
+  } catch {
+    // Non-JSON line; ignore.
+  }
+}
+
+function flushQueued(buffer: RelayBuffer): void {
+  if (!buffer.isAtBoundary) {
+    return;
+  }
+  for (const next of buffer.queued.splice(0)) {
+    buffer.writeStdout(next);
+  }
+}
+
+function scanChunkLines(buffer: RelayBuffer, chunk: Uint8Array): void {
+  if (buffer.learnedSessionId !== undefined && buffer.onLine === undefined) {
+    return;
+  }
+  buffer.lineBuffer += buffer.decoder.decode(chunk, { stream: true });
+  let newline = buffer.lineBuffer.indexOf("\n");
+  while (newline !== -1) {
+    const line = buffer.lineBuffer.slice(0, newline).trim();
+    buffer.lineBuffer = buffer.lineBuffer.slice(newline + 1);
+    if (line.length > 0) {
+      learnSessionId(buffer, line);
+      buffer.onLine?.(line);
+    }
+    newline = buffer.lineBuffer.indexOf("\n");
+  }
+}
+
+function writeChunk(buffer: RelayBuffer, chunk: Uint8Array): void {
+  if (chunk.length === 0) {
+    return;
+  }
+  scanChunkLines(buffer, chunk);
+  let at = 0;
+  while (at < chunk.length) {
+    const end = chunk.indexOf(NEWLINE, at);
+    if (end === -1) {
+      buffer.isAtBoundary = false;
+      buffer.writeStdout(chunk.subarray(at));
+      return;
+    }
+    buffer.writeStdout(chunk.subarray(at, end + 1));
+    buffer.isAtBoundary = true;
+    flushQueued(buffer);
+    at = end + 1;
+  }
+}
+
+/** Creates a stdout relay that writes child output unchanged and inserts synthetic lines at newline boundaries. */
+function createStdoutRelay(
+  writeStdout: (bytes: Uint8Array) => void,
+  options?: {
+    readonly initialSessionId?: string | undefined;
+    readonly onLine?: ((line: string) => void) | undefined;
+  },
+): StdoutRelay {
+  const buffer: RelayBuffer = {
+    writeStdout,
+    onLine: options?.onLine,
+    queued: [],
+    isAtBoundary: true,
+    learnedSessionId: options?.initialSessionId,
+    decoder: new TextDecoder(),
+    lineBuffer: "",
+  };
+  return {
+    attach: async (source: AsyncIterable<Uint8Array>): Promise<void> => {
+      try {
+        for await (const chunk of source) {
+          writeChunk(buffer, chunk);
+        }
+      } catch {
+        // Ignore stream errors on child exit.
+      } finally {
+        if (!buffer.isAtBoundary) {
+          buffer.writeStdout(LINE_END);
+        }
+        buffer.isAtBoundary = true;
+        buffer.lineBuffer = "";
+        buffer.decoder.decode();
+        flushQueued(buffer);
+      }
+    },
+    insertLine: (line: string): void => {
+      const encoded = encoder.encode(`${line}\n`);
+      if (buffer.isAtBoundary) {
+        buffer.writeStdout(encoded);
+        return;
+      }
+      buffer.queued.push(encoded);
+    },
+    sessionId: (): string | undefined => buffer.learnedSessionId,
+  };
+}
+
+export type { StdoutRelay };
+export { createStdoutRelay };

@@ -1,0 +1,259 @@
+import { expect, test } from "bun:test";
+import { updateEnvelope } from "./_acp-fake.ts";
+import {
+  BACKGROUND_TASK,
+  createSteerableAgy,
+  emitReply,
+  promptCalls,
+  queueFollowUp,
+  SETTLE_MS,
+  type SteerWorld,
+  sendSuiteToBackground,
+  sessionStates,
+  startTurn,
+  wasDrawn,
+} from "./_acp-steer-scene.ts";
+import { waitUntil } from "./_acp-wait.ts";
+import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+
+/*
+ * Behavior tests for the edges of a Desktop turn that ends at `agy`'s reply while `agy` holds `session/prompt` open:
+ * a reply step of `agy`'s own work that lands after the next turn began, a call still running when a turn closes,
+ * ACP and the transcript arriving in either order, and parallel calls of which one goes to the background.
+ */
+
+/** Long enough for an idle-timed turn of `agy`'s own to close in a test. */
+const OWN_TURN_IDLE_MS = 20;
+/** The turns of the first test: the first, `agy`'s own work after it, and the next message's. */
+const THREE_TURNS = 3;
+/** The turns ended before the next message was read: the first and `agy`'s own. */
+const TURNS_BEFORE_READ = 2;
+
+function resultsOf(world: SteerWorld): readonly JsonRecord[] {
+  return world.harness.emitted.filter((line) => line.type === "result");
+}
+
+function answersTo(world: SteerWorld, toolCallId: string): readonly JsonRecord[] {
+  return world.harness.emitted.filter(
+    (line) => line.type === "user" && JSON.stringify(line).includes(`"tool_use_id":"${toolCallId}"`),
+  );
+}
+
+function assistantFramesWith(world: SteerWorld, text: string): readonly JsonRecord[] {
+  return world.harness.emitted.filter(
+    (line) => line.type === "assistant" && JSON.stringify(line).includes(text),
+  );
+}
+
+/** A turn whose reply leaves the suite running, so it ends at the reply while `agy` holds the first prompt. */
+async function endFirstTurnAtReply(options: {
+  later?(index: number): Promise<AcpAnswer> | AcpAnswer;
+  readonly unsolicitedIdleMs?: number;
+}): Promise<{ readonly world: SteerWorld; readonly firstPrompt: PromiseWithResolvers<AcpAnswer> }> {
+  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  // As agy does, a later prompt makes it answer the one it held at once.
+  const agy = createSteerableAgy(firstPrompt, (index: number): Promise<AcpAnswer> | AcpAnswer => {
+    firstPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+    return options.later?.(index) ?? { kind: "result", result: { stopReason: "end_turn" } };
+  });
+  const world = await startTurn(agy, {
+    firstPrompt,
+    canSteerTurns: true,
+    ...(options.unsolicitedIdleMs !== undefined && { unsolicitedIdleMs: options.unsolicitedIdleMs }),
+  });
+  sendSuiteToBackground(world);
+  await emitReply(world, "The suite runs in the background.");
+  await waitUntil(() => resultsOf(world).length === 1);
+  return { world, firstPrompt };
+}
+
+async function finish(world: SteerWorld): Promise<void> {
+  await Bun.sleep(SETTLE_MS);
+  world.stdin.end();
+  await world.running;
+}
+
+test("agy's own reply step landing after the next turn began does not end that turn before agy read its message", async () => {
+  const secondPrompt = Promise.withResolvers<AcpAnswer>();
+  const { world } = await endFirstTurnAtReply({ later: () => secondPrompt.promise });
+  world.agy.emit(
+    updateEnvelope({
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "Half the suite passed." },
+    }),
+  );
+  await waitUntil(() => wasDrawn(world, "Half the suite passed."));
+  queueFollowUp(world);
+  await waitUntil(() => promptCalls(world.agy).length === 2);
+  world.wakeup.emit({
+    kind: "planner",
+    thinking: "",
+    content: "Half the suite passed.",
+    toolCalls: [],
+    usage: undefined,
+  });
+  await Bun.sleep(SETTLE_MS);
+  const resultsBeforeRead = resultsOf(world).length;
+  world.wakeup.emit({ kind: "user_input" });
+  await emitReply(world, "Linux checked.");
+  await waitUntil(() => resultsOf(world).length === THREE_TURNS);
+  secondPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+  await finish(world);
+
+  expect(resultsBeforeRead).toBe(TURNS_BEFORE_READ);
+  expect(resultsOf(world)).toHaveLength(THREE_TURNS);
+  expect(sessionStates(world)).toEqual(["running", "idle", "running", "idle", "running", "idle"]);
+});
+
+test("a turn of agy's own closed by a new message answers the call it was running, and only once", async () => {
+  const { world } = await endFirstTurnAtReply({});
+  world.agy.emit(
+    updateEnvelope({
+      sessionUpdate: "tool_call",
+      toolCallId: "cmd-own",
+      title: "git status",
+      kind: "execute",
+    }),
+  );
+  await waitUntil(() => wasDrawn(world, "cmd-own"));
+  queueFollowUp(world);
+  await waitUntil(() => promptCalls(world.agy).length === 2);
+  await waitUntil(() => answersTo(world, "cmd-own").length === 1);
+  world.agy.emit(
+    updateEnvelope({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "cmd-own",
+      status: "completed",
+      rawOutput: "clean",
+    }),
+  );
+  await finish(world);
+
+  const { emitted } = world.harness;
+  expect(answersTo(world, "cmd-own")).toHaveLength(1);
+  const isFollowUp = (line: JsonRecord): boolean => line.type === "user" && line.uuid === "u-2";
+  const answerAt = emitted.findIndex((line) => answersTo(world, "cmd-own").includes(line));
+  expect(answerAt).toBeLessThan(emitted.findIndex(isFollowUp));
+});
+
+test("a reply step read before ACP's last chunk ends the turn with the whole reply, and the late chunk is not a turn", async () => {
+  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const agy = createSteerableAgy(firstPrompt, () => ({ kind: "result", result: { stopReason: "end_turn" } }));
+  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  sendSuiteToBackground(world);
+  agy.emit(
+    updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: " The suite " } }),
+  );
+  await waitUntil(() => wasDrawn(world, " The suite "));
+  // The step holds all its text, the scene's first chunk with it.
+  const reply = "Suite started. The suite runs in the background.";
+  world.wakeup.emit({ kind: "planner", thinking: "", content: reply, toolCalls: [], usage: undefined });
+  await waitUntil(() => resultsOf(world).length === 1);
+  agy.emit(
+    updateEnvelope({
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "runs in the background." },
+    }),
+  );
+  await finish(world);
+
+  expect(resultsOf(world)).toHaveLength(1);
+  expect(sessionStates(world)).toEqual(["running", "idle"]);
+  expect(assistantFramesWith(world, "runs in the background.")).toHaveLength(1);
+});
+
+test("a late chunk starting on a word-boundary space matches the drawn tail and opens no second turn", async () => {
+  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const agy = createSteerableAgy(firstPrompt, () => ({ kind: "result", result: { stopReason: "end_turn" } }));
+  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  sendSuiteToBackground(world);
+  agy.emit(
+    updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: " The suite" } }),
+  );
+  await waitUntil(() => wasDrawn(world, " The suite"));
+  const reply = "Suite started. The suite runs in the background.";
+  world.wakeup.emit({ kind: "planner", thinking: "", content: reply, toolCalls: [], usage: undefined });
+  await waitUntil(() => resultsOf(world).length === 1);
+  agy.emit(
+    updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: " runs" } }),
+  );
+  agy.emit(
+    updateEnvelope({
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: " in the background." },
+    }),
+  );
+  await finish(world);
+
+  expect(resultsOf(world)).toHaveLength(1);
+  expect(sessionStates(world)).toEqual(["running", "idle"]);
+  expect(assistantFramesWith(world, "runs in the background.")).toHaveLength(1);
+});
+
+test("while agy holds a prompt open, its own step read first from the transcript is drawn once, from ACP", async () => {
+  const { world } = await endFirstTurnAtReply({ unsolicitedIdleMs: OWN_TURN_IDLE_MS });
+  world.wakeup.emit({
+    kind: "wakeup_message",
+    sender: BACKGROUND_TASK,
+    taskId: BACKGROUND_TASK,
+    status: "completed",
+    summary: "All tests passed.",
+  });
+  world.wakeup.emit({
+    kind: "planner",
+    thinking: "",
+    content: "Mac passed.",
+    toolCalls: [],
+    usage: undefined,
+  });
+  world.agy.emit(
+    updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Mac passed." } }),
+  );
+  await waitUntil(() => resultsOf(world).length === 2);
+  await finish(world);
+
+  expect(assistantFramesWith(world, "Mac passed.")).toHaveLength(1);
+  expect(sessionStates(world)).toEqual(["running", "idle", "running", "idle"]);
+});
+
+test("of parallel calls, the one the transcript names goes to the background, and the others keep their own results", async () => {
+  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const agy = createSteerableAgy(firstPrompt, () => ({ kind: "result", result: { stopReason: "end_turn" } }));
+  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  agy.emit(
+    updateEnvelope({ sessionUpdate: "tool_call", toolCallId: "read-1", title: "README.md", kind: "read" }),
+  );
+  agy.emit(
+    updateEnvelope({ sessionUpdate: "tool_call", toolCallId: "cmd-a", title: "bun test", kind: "execute" }),
+  );
+  agy.emit(
+    updateEnvelope({ sessionUpdate: "tool_call", toolCallId: "cmd-b", title: "mac suite", kind: "execute" }),
+  );
+  await waitUntil(() => wasDrawn(world, "cmd-b"));
+  sendSuiteToBackground(world);
+  agy.emit(
+    updateEnvelope({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "cmd-a",
+      status: "completed",
+      rawOutput: "12 pass",
+    }),
+  );
+  agy.emit(
+    updateEnvelope({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "read-1",
+      status: "completed",
+      rawOutput: "# seatd",
+    }),
+  );
+  await waitUntil(() => answersTo(world, "read-1").length === 1);
+  firstPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+  await waitUntil(() => resultsOf(world).length === 1);
+  await finish(world);
+
+  expect(JSON.stringify(answersTo(world, "cmd-b"))).toContain("running as a background task");
+  expect(JSON.stringify(answersTo(world, "cmd-a"))).toContain("12 pass");
+  expect(JSON.stringify(answersTo(world, "read-1"))).toContain("# seatd");
+  expect(answersTo(world, "cmd-a")).toHaveLength(1);
+});

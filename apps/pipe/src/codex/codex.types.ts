@@ -1,0 +1,124 @@
+import type {
+  AcpConnection,
+  AcpMcpServer,
+  AcpSessionMapStore,
+  AgyRoster,
+  ClaudeLaunchArgs,
+  JsonRecord,
+  JsonValue,
+  ParsedMcpServers,
+  SdkBridgeHandle,
+  SdkBridgeOptions,
+  SdkMcpManifest,
+  SessionRecordStore,
+  TranscriptStore,
+  TurnUsage,
+} from "../acp/acp.types.ts";
+import type { AppliedMcpServer } from "../acp/acp-mcp-status.types.ts";
+import type { TurnDrawer } from "../acp/acp-turn.service.ts";
+import type { CodexCompactionLog } from "./codex-compaction.types.ts";
+
+/*
+ * Edge ports, session dependencies, and shared runtime state shapes for `seatd-pipe --codex`.
+ */
+
+interface CodexStartOptions {
+  readonly launch: ClaudeLaunchArgs;
+  readonly mcpServers: readonly AcpMcpServer[];
+}
+
+interface CodexSessionDeps {
+  readonly cwd: string;
+  readonly prefix: string;
+  readonly launch: ClaudeLaunchArgs;
+  readonly pid?: number | undefined;
+  readonly shutdown?: AbortSignal;
+  now(): number;
+  uuid(): string;
+  writeLine(line: JsonRecord): void;
+  log(line: string): void;
+  startCodex(
+    options: CodexStartOptions,
+  ): Promise<{ readonly connection: AcpConnection | undefined; readonly reason: string }>;
+  startSdkBridge(options: SdkBridgeOptions): Promise<SdkBridgeHandle>;
+  openTranscript(sessionId: string): TranscriptStore;
+  openSessionRecord(sessionId: string): SessionRecordStore;
+  readonly sessionMap?: AcpSessionMapStore;
+  listGatewayModels?(): Promise<readonly string[]>;
+  /** The end of a Codex rollout file, where a compaction Codex just wrote is; undefined when it cannot be read. */
+  readRolloutTail?(path: string): Promise<string | undefined>;
+  /** Where a session's Claude transcript is, named after a compaction as where the earlier turns can be read. */
+  transcriptPathOf?(sessionId: string): string | undefined;
+}
+
+interface PendingMcp {
+  readonly rpcId: JsonValue | undefined;
+  readonly deferred: PromiseWithResolvers<JsonRecord | undefined>;
+}
+
+interface TurnOutcome {
+  readonly status: string | undefined;
+  readonly error: string | undefined;
+}
+
+interface LiveCodex {
+  readonly connection: AcpConnection;
+  readonly threadId: string;
+  readonly sessionId: string;
+  readonly transcript: TranscriptStore;
+  readonly sessionRecord: SessionRecordStore;
+  readonly drawer: TurnDrawer;
+  readonly roster: AgyRoster;
+}
+
+type QueuedCodexAction =
+  | { readonly kind: "control"; readonly requestId: string; readonly request: JsonRecord }
+  | { readonly kind: "user"; readonly line: JsonRecord; readonly uuid: string; readonly isQueued: boolean };
+
+interface CodexState {
+  readonly deps: CodexSessionDeps;
+  readonly pendingApprovals: Map<string, JsonValue>;
+  readonly pendingMcp: Map<string, PendingMcp>;
+  readonly sdkManifests: Map<string, SdkMcpManifest>;
+  readonly queued: QueuedCodexAction[];
+  /** `<config>/sessions/<pid>.json`, written from startup until EOF whether or not codex is live. */
+  readonly sessionRecord: SessionRecordStore;
+  /** The Desktop session id the record carries until a thread opens (`--resume`, `--session-id` or a fresh id). */
+  readonly earlySessionId: string;
+  live: LiveCodex | undefined;
+  unusableReason: string | undefined;
+  bridge: SdkBridgeHandle | undefined;
+  appliedMcp: readonly AppliedMcpServer[];
+  lastParsedMcp: ParsedMcpServers;
+  resumeSessionId: string | undefined;
+  resumeThreadId: string | undefined;
+  hasEmittedSystemInit: boolean;
+  hasAnsweredInitialize: boolean;
+  currentModel: string;
+  effort: string | undefined;
+  permissionMode: string;
+  pendingHandoff: string | undefined;
+  pendingGuidance: string | undefined;
+  gatewayModelsNote: string | undefined;
+  activeTurnId: string | undefined;
+  isInterruptAsked: boolean;
+  activeTurnDone: PromiseWithResolvers<TurnOutcome> | undefined;
+  lastUsage: TurnUsage;
+  /** What the thread held before Codex last reported it shrank, until that compaction is written. */
+  preCompactionTokens: number | undefined;
+  compactions: CodexCompactionLog;
+  contextWindow: number;
+  isTurnRunning: boolean;
+  isDesktopInputClosed: boolean;
+  isClosed: boolean;
+}
+
+export type {
+  CodexSessionDeps,
+  CodexStartOptions,
+  CodexState,
+  LiveCodex,
+  PendingMcp,
+  QueuedCodexAction,
+  TurnOutcome,
+};

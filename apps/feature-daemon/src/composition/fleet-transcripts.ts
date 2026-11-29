@@ -1,0 +1,210 @@
+import type { SeatReader } from "#adapters/transcripts/seat-reader.types.ts";
+import { createTranscriptAdapter } from "#adapters/transcripts/transcript.adapter.ts";
+import type { SeatProcess } from "#adapters/transcripts/transcript-locator.adapter.ts";
+import type {
+  BoundSessionChoice,
+  TranscriptAdapterDeps,
+} from "#adapters/transcripts/transcript-seats.types.ts";
+import type { DeclarationRead } from "#features/declarations/declaration.types.ts";
+import type { DeclarationsService } from "#features/declarations/declarations.service.ts";
+import type { TranscriptLayout } from "#features/harnesses/harness.types.ts";
+import type { Logger } from "#kernel/logger.port.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
+import type { RootBase } from "./daemon-base.ts";
+import type { DaemonConfig } from "./daemon-config.ts";
+import type { SeatsGraph } from "./daemon-seats.ts";
+import { createSeatProcessReader, type TranscriptLookup } from "./fleet-bridges.ts";
+import { buildSeatReader } from "./seat-reading.ts";
+
+/*
+ * The fleet's transcripts: the deps its transcript lookup is built over, the lookup messaging confirms against, and
+ * the seat reader that reads status's activity and assistant text off the main loop from the same deps.
+ */
+
+/** What the fleet's transcripts are built from. */
+interface TranscriptSources {
+  readonly config: DaemonConfig;
+  readonly base: RootBase;
+  readonly seatsGraph: SeatsGraph;
+  readonly transcriptHomeDir: string | undefined;
+  readonly stack: AsyncDisposableStack;
+}
+
+type DeclarationRows = ReturnType<TranscriptAdapterDeps["getDeclaration"]>;
+type ReadDeclaration = (seat: SeatName) => DeclarationRead | undefined;
+type Recorder = (seat: SeatName, sessionId: string, process: SeatProcess) => void;
+
+function bindingTemplateOf(declaration: DeclarationRead & { readonly ok: true }): string {
+  const { harnessSessionId: _session, updatedAt: _updated, ...template } = declaration.value;
+  return JSON.stringify(template);
+}
+
+/** What a stored declaration tells the transcript lookup: its provider and place, and a session it pins. */
+function declarationRowOf(read: DeclarationRead | undefined): DeclarationRows {
+  if (read === undefined || !read.ok) {
+    return undefined;
+  }
+  const declaration = read.value;
+  if (declaration.harnessSessionId === undefined) {
+    return {
+      provider: declaration.provider,
+      workDir: declaration.workDir,
+      bindingTemplate: bindingTemplateOf(read),
+    };
+  }
+  return {
+    provider: declaration.provider,
+    workDir: declaration.workDir,
+    harnessSessionId: declaration.harnessSessionId,
+    bindingTemplate: bindingTemplateOf(read),
+  };
+}
+
+/** A raw spawn still has immutable launch metadata, even when no resume template was declared. */
+function launchedRowOf(base: RootBase, seat: SeatName): DeclarationRows {
+  const known = base.seatProcesses.list().findLast((entry) => entry.seat === seat && entry.isRunning);
+  const provider = known?.place?.provider;
+  const workDir = known?.place?.workDir;
+  if (known === undefined || provider === undefined || workDir === undefined) {
+    return undefined;
+  }
+  const bindingTemplate = JSON.stringify(["launch", known.process.pid, known.process.startedAtMs]);
+  if (known.launchedSessionId === undefined) {
+    return { provider, workDir, bindingTemplate };
+  }
+  return { provider, workDir, bindingTemplate, harnessSessionId: known.launchedSessionId };
+}
+
+/**
+ * The row of a seat the process log never saw launched: a pipe seat, whose caller starts its process
+ * (32-pipe-seats.md), or a process an earlier run of the daemon started. The seat service knows its program and
+ * folder, so its transcript is still found where its profile says, and its deliveries are confirmed against it.
+ */
+function runningRowOf(deps: TranscriptSources, seat: SeatName): DeclarationRows {
+  const { seats } = deps.seatsGraph;
+  const provider = seats.executableOf(seat);
+  const workDir = seats.summary(seat)?.workDir;
+  const process = createSeatProcessReader({ seats, episodes: deps.base.seatProcesses.episodes })(seat);
+  if (provider === undefined || workDir === undefined || process === undefined) {
+    return undefined;
+  }
+  return {
+    provider,
+    workDir,
+    bindingTemplate: JSON.stringify(["running", process.pid, process.startedAtMs]),
+  };
+}
+
+/**
+ * Tells the declarations service the session a seat's process runs. The lookup goes on without it,
+ * and the next look that finds the session tries again.
+ */
+function recorderOf(declarations: DeclarationsService, logger: Logger): Recorder {
+  return (seat: SeatName, sessionId: string, process: SeatProcess): void => {
+    try {
+      declarations.recordRunningSession(seat, sessionId, process);
+    } catch (recordError) {
+      logger.warn("the session a seat runs could not be recorded", { seat, error: recordError });
+    }
+  };
+}
+
+/**
+ * What the transcript lookup is built over, once. Messaging confirms deliveries against the daemon's lookup, and
+ * the seat reader's own lookup reads its seat table from the same deps, for status's activity and newest assistant
+ * text, so a seat has exactly one idea of where its transcript is. It reads each provider's transcripts where its
+ * profile says they are, and sees every seat process the log above keeps, running or exited, where each works, so a
+ * rollout two would claim is answered as neither one's. A damaged declaration reads as none here: its row names no
+ * pin the lookup could use.
+ */
+function transcriptDepsOf(
+  deps: TranscriptSources,
+  readDeclaration: ReadDeclaration,
+  record: Recorder,
+): TranscriptAdapterDeps {
+  const { config, base, seatsGraph } = deps;
+  const { episodes } = base.seatProcesses;
+  const openedProcessOf = createSeatProcessReader({ seats: seatsGraph.seats, episodes });
+  const datedProcessOf = createSeatProcessReader({
+    seats: seatsGraph.seats,
+    episodes,
+    leaderStart: base.leaderStart,
+  });
+  return {
+    processObserver: base.processObserver,
+    sessionBindings: base.storage.sessionBindings,
+    persistBoundSession: (seat: SeatName, choice: BoundSessionChoice): void => {
+      const read = base.storage.declarations.get(seat);
+      if (
+        read?.ok === true &&
+        bindingTemplateOf(read) === choice.template &&
+        read.value.harnessSessionId === choice.expectedSessionId
+      ) {
+        base.storage.declarations.put({
+          ...read.value,
+          harnessSessionId: choice.sessionId,
+          updatedAt: base.clock.now(),
+        });
+      }
+    },
+    homeDir: deps.transcriptHomeDir ?? config.trustSettings.homeDir,
+    layoutOf: (provider: string): TranscriptLayout | undefined =>
+      (
+        config.harnesses.profileOf(provider) ??
+        config.harnesses.profileOfLaunch({ executable: provider, isShell: false })
+      )?.transcripts,
+    getDeclaration: (seat: SeatName): DeclarationRows => {
+      const read = readDeclaration(seat);
+      if (read !== undefined) {
+        return declarationRowOf(read);
+      }
+      return launchedRowOf(base, seat) ?? runningRowOf(deps, seat);
+    },
+    getLaunchEnv: (seat: SeatName): Readonly<Record<string, string>> => {
+      const actual = base.seatProcesses.environmentOf(seat);
+      if (actual !== undefined) {
+        return actual;
+      }
+      const read = readDeclaration(seat);
+      if (read?.ok === true) {
+        return { ...config.seatEnv, ...read.value.env };
+      }
+      return config.seatEnv;
+    },
+    getProcess: datedProcessOf,
+    listSeatProcesses: () =>
+      base.seatProcesses.list().map((known) => {
+        // The log knows a process by its episode's start; the lookup dates it by the kernel's where that is earlier.
+        const current = openedProcessOf(known.seat);
+        if (current?.pid === known.process.pid && current.startedAtMs === known.process.startedAtMs) {
+          return { ...known, process: datedProcessOf(known.seat) ?? current };
+        }
+        return known;
+      }),
+    recordRunningSession: record,
+  };
+}
+
+/** The deps, the daemon's own lookup over them, and the seat reader, whose seat table is read from them. */
+function fleetTranscriptsOf(
+  sources: TranscriptSources,
+  options: { readonly readDeclaration: ReadDeclaration; readonly record: Recorder },
+): { readonly lookup: TranscriptLookup; readonly reader: SeatReader } {
+  const { base, seatsGraph } = sources;
+  const deps = transcriptDepsOf(sources, options.readDeclaration, options.record);
+  const reader = buildSeatReader(
+    {
+      logger: base.logger,
+      transcripts: deps,
+      seats: (): SeatName[] => [
+        ...seatsGraph.seats.list().map((row) => row.seat),
+        ...base.seatProcesses.list().map((known) => known.seat),
+      ],
+      managerVariables: sources.config.managerVariables,
+    },
+    sources.stack,
+  );
+  return { lookup: createTranscriptAdapter(deps), reader };
+}
+
+export { fleetTranscriptsOf, recorderOf };

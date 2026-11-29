@@ -1,0 +1,136 @@
+import type { WriteEncoding } from "./capabilities.ts";
+import type { ErrorCode } from "./error-codes.ts";
+import type { JsonObject, JsonValue } from "./json-value.types.ts";
+import type { ProtocolVersion } from "./protocol-version.ts";
+import type { OrUnknown } from "./result-field-readers.ts";
+import type { ViewportInput, ViewportPaintPhase } from "./viewport-input.ts";
+
+/* ── what a client sends ─────────────────────────────────────────────────────────────────────── */
+
+/** The first frame on every connection. There is no hello verb (`server/SocketServer.kt:1607`). */
+export interface TokenFrame {
+  readonly token: string;
+}
+
+/** Every later frame. Requests carry no id; replies come back in request order. */
+export interface VerbFrame {
+  readonly verb: string;
+  readonly args?: JsonObject;
+}
+
+/* ── what the daemon sends back ──────────────────────────────────────────────────────────────── */
+
+/** A success. `result` is the verb's own shape, or the hello's (`server/SocketServer.kt:460`). */
+export interface OkResponseFrame {
+  readonly ok: true;
+  readonly result: JsonValue;
+}
+
+/**
+ * A refusal. Both fields are always present (`server/SocketServer.kt:445-448`). A client reads a code it does
+ * not know as `"unknown"`, with the reason untouched, so a newer daemon may add a code (19-contracts.md section 3.3).
+ */
+export interface ErrorResponseFrame {
+  readonly ok: false;
+  readonly error: OrUnknown<ErrorCode>;
+  readonly reason: string;
+}
+
+export type ResponseFrame = OkResponseFrame | ErrorResponseFrame;
+
+/* ── events ──────────────────────────────────────────────────────────────────────────────────── */
+
+/**
+ * An event off the wire. The wire carries `{"type":"event","event":<kind>,"seat":<seat>}` plus, on
+ * the attach lane only, a payload.
+ *
+ * The two lanes differ and the difference is the protocol:
+ *   - **subscribe** sends notifications with no payload, whatever the kind
+ *     (`server/SocketServer.kt:472-475`, called at `:1243`).
+ *   - **attach** sends `output` and `exit` with payload, and forwards nothing else
+ *     (`server/SocketServer.kt:480-497`), plus `diverged` when an observer's queue overflows. One
+ *     exception: a viewport stream the daemon cannot paint ends with a payload-free `exit`, which
+ *     says the stream ended while the seat runs on.
+ *
+ * `chunk` carries the wire key `data`. The kinds keep their wire spelling.
+ */
+export type SeatEventMessage =
+  | {
+      readonly kind: "output";
+      readonly seat: string;
+      readonly chunk?: string;
+      readonly viewportInput?: ViewportInput;
+      readonly viewportPaint?: ViewportPaintPhase;
+    }
+  | {
+      readonly kind: "exit";
+      readonly seat: string;
+      readonly exitCode?: number;
+      readonly signal?: number;
+      /** A detailed subscriber's (`exit-detail`): the episode's end, null when it had none. */
+      readonly end?: string | null;
+      /** A detailed subscriber's: the generation's pid, null when it had no process. */
+      readonly pid?: number | null;
+      /** A detailed subscriber's: the labels the spawn stamped, less any `omittedLabels` names. */
+      readonly labels?: Readonly<Record<string, string>>;
+      /**
+       * A detailed subscriber's, present only when the exit left labels out to fit one frame: their
+       * keys, in the map's order. Only protocol 1's unbounded fields can stamp a label that long.
+       */
+      readonly omittedLabels?: readonly string[];
+    }
+  | { readonly kind: "screen-hash-change"; readonly seat: string }
+  | { readonly kind: "diverged"; readonly seat: string }
+  /** A kind this build does not know. A client ignores it rather than failing, so a daemon may
+   *  add one without breaking an old peer. `unknown` is the legacy's own fallback for an event
+   *  with no type (`server/SocketServer.kt:1230`). */
+  | { readonly kind: "unrecognized"; readonly eventName: string; readonly seat: string };
+
+/* ── a frame, before it is known to be one of the above ──────────────────────────────────────── */
+
+/**
+ * What a decoded frame turned out to be. A client reads responses and events off one stream, and
+ * the `type` key is what tells them apart (`attach/SeatdSocketClient.kt`).
+ */
+export type InboundMessage =
+  | { readonly kind: "response"; readonly response: ResponseFrame }
+  | { readonly kind: "event"; readonly event: SeatEventMessage };
+
+/* ── the hello, and the acknowledgements that open a stream ──────────────────────────────────── */
+
+/**
+ * The reply to the token frame, as a client reads it. `capabilities` is a list of plain strings,
+ * not the closed union `HelloResult` advertises: a newer daemon may name one this build has never
+ * heard of, and dropping it would hide from the caller what the daemon just offered.
+ */
+export interface HelloMessage {
+  readonly isAuthenticated: true;
+  readonly protocolVersion: ProtocolVersion;
+  readonly capabilities: readonly string[];
+  readonly writeEncodings: readonly WriteEncoding[];
+}
+
+/** `subscribe`'s acknowledgement, wire `{subscribed:true,seat}` (`server/Dispatch.kt:1422-1423`). */
+export interface SubscribeAck {
+  readonly isSubscribed: true;
+  readonly seat: string;
+}
+
+/** The grid a viewport attach is looking through (`server/Dispatch.kt:1544-1549`). */
+export interface ViewportAck {
+  readonly cols: number;
+  readonly rows: number;
+  readonly canonicalCols: number;
+  readonly canonicalRows: number;
+}
+
+/**
+ * `attach`'s acknowledgement, wire `{attached:true,seat,writeEnc}`, and for a viewport attach the
+ * additional `viewport` (`server/Dispatch.kt:1468-1473,1534-1550`).
+ */
+export interface AttachAck {
+  readonly isAttached: true;
+  readonly seat: string;
+  readonly writeEncodings: readonly WriteEncoding[];
+  readonly viewport?: ViewportAck;
+}

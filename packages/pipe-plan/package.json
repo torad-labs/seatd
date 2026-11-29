@@ -1,0 +1,12 @@
+{
+  "name": "@seatd/pipe-plan",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/pipe-plan.ts",
+    "./local-plan": "./src/pipe-local-plan.policy.ts",
+    "./model-switch": "./src/pipe-model-switch.policy.ts",
+    "./profile": "./src/pipe-profile.policy.ts",
+    "./profile-fields": "./src/pipe-profile-fields.policy.ts"
+  }
+}

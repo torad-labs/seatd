@@ -1,0 +1,36 @@
+Running as unit: seatd-spawn-fixture-ddfcf0ad.scope; invocation ID: 9e8b82b69e3f4df99d7cfa7eb2305450
+WARNING: proceeding, even though we could not create PATH aliases: Refusing to create helper binarie
+s under temporary dir "/tmp" (codex_home: AbsolutePathBuf("/tmp/codex-state-cases-ssRTvG/home/codex"
+))
+
+  >_ OpenAI Codex (v0.169.0)
+     /tmp/codex-state-cases-ssRTvG/work
+
+  Tip: Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra performance at a lower
+  cost.
+
+
+› Ask Codex to do anything
+
+  gpt-5.4 default · /tmp/codex-state-cases-ssRTvG/work
+  ← for agents · ? for shortcuts
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,9 @@
+id: agy-state-confined
+language: TypeScript
+severity: error
+message: Construct Gemini state paths only in the agy-state adapter.
+files: ["apps/pipe/src/**/*.ts", "apps/cli/src/**/*.ts"]
+ignores: ["apps/pipe/src/adapters/agy-state/**/*.ts"]
+rule:
+  kind: string_fragment
+  regex: '(^|/)\.gemini(/|$)'

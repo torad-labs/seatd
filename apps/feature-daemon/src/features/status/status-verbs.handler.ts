@@ -1,0 +1,147 @@
+import type { JsonObject } from "@seatd/protocol/json-value.types";
+import type { WireFailure } from "@seatd/protocol/protocol-result";
+import { writeSeatLaunchSection } from "@seatd/protocol/seat-launch";
+import type { VerbReply } from "@seatd/protocol/verb-reply.types";
+import type { SeatArguments } from "@seatd/protocol/verbs-seat-or-nothing";
+import { invalidSeatNameFailure, renderScreenHash, seatUnknownFailure } from "@seatd/protocol/wire-refusals";
+import { keepTail } from "#kernel/json-string-bytes.ts";
+import { parseSeatName } from "#kernel/seat-name.ts";
+import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
+import type { StatusService } from "./status.service.ts";
+import type {
+  StatusEpisodeSnapshot,
+  StatusFailure,
+  StatusResult,
+  StatusScreenSnapshot,
+  StoredDeclaration,
+} from "./status.types.ts";
+import { reportedStateOf } from "./status-activity.policy.ts";
+
+type StatusContext = VerbContext<StatusVerbPorts>;
+
+/** The most `status` answers of the newest assistant text, its end kept (15-fleet-commands.md §5), 64 KiB. */
+const MAX_LAST_ASSISTANT_BYTES = 65_536;
+
+/** Leads a `lastAssistant.text` whose beginning was cut to fit `MAX_LAST_ASSISTANT_BYTES`. */
+const LAST_ASSISTANT_CUT_MARKER = "[earlier text cut] ";
+
+function screenSectionOf(screen: StatusScreenSnapshot | undefined): JsonObject | null {
+  if (screen === undefined) {
+    return null;
+  }
+  return { hash: renderScreenHash(screen.hash) };
+}
+
+function episodeSectionOf(episode: StatusEpisodeSnapshot | undefined): JsonObject | null {
+  if (episode === undefined) {
+    return null;
+  }
+  return { label: episode.label ?? null, startedAt: episode.startedAt };
+}
+
+function declarationSectionOf(declaration: StoredDeclaration | undefined): JsonObject | null {
+  if (declaration === undefined) {
+    return null;
+  }
+  return {
+    provider: declaration.provider,
+    workDir: declaration.workDir,
+    model: declaration.model ?? null,
+    effort: declaration.effort,
+  };
+}
+
+/**
+ * One status object (§5), every section beside the source that produced it. An absent section is
+ * `null` and its source says `none`. The declaration section names provider, working directory,
+ * model and effort only. The argv a seat runs is answered in `launch` instead, as its process was executed with
+ * it and held to a budget: every process of this user reads it in `/proc/<pid>/cmdline` already, and a seat
+ * whose program draws nothing can be told apart by nothing else. The assistant text comes from a transcript
+ * tail of up to 4 MiB, so it is held to `MAX_LAST_ASSISTANT_BYTES`: its newest end is kept, led by
+ * `LAST_ASSISTANT_CUT_MARKER` when anything was cut.
+ */
+function statusObjectOf(status: StatusResult): JsonObject {
+  const { process, screen, episode, declaration } = status;
+  const result: JsonObject = {
+    seat: status.seat,
+    process: {
+      pid: process.pid ?? null,
+      hasExited: process.hasExited,
+      exitCode: process.exitCode ?? null,
+      signal: process.signal ?? null,
+    },
+    processSource: status.processSource,
+    screen: screenSectionOf(screen),
+    screenSource: status.screenSource,
+    episode: episodeSectionOf(episode),
+    episodeSource: status.episodeSource,
+    declaration: declarationSectionOf(declaration),
+    declarationSource: status.declarationSource,
+    lastAssistant: {
+      text: keepTail(status.lastAssistant.text, {
+        maxBytes: MAX_LAST_ASSISTANT_BYTES,
+        marker: LAST_ASSISTANT_CUT_MARKER,
+      }),
+      source: status.lastAssistant.source,
+    },
+  };
+  if (status.activity === undefined) {
+    return { ...result, work: status.work ?? null, launch: writeSeatLaunchSection(status.launch) };
+  }
+  return {
+    ...result,
+    activity: {
+      // Protocol 1 clients know only the original four states; evidence carries an unknown assessment.
+      state: reportedStateOf(status.activity.state),
+      source: status.activity.source,
+      observedAt: status.activity.observedAt,
+      lastOutputAt: status.activity.lastOutputAt ?? null,
+      evidence: {
+        state: status.activity.evidence.state,
+        reason: status.activity.evidence.reason,
+        coverage: status.activity.evidence.coverage,
+        sampledAt: status.activity.evidence.sampledAt,
+        processCount: status.activity.evidence.processCount,
+        cpuDeltaTicks: status.activity.evidence.cpuDeltaTicks ?? null,
+        terminalInputCount: status.activity.evidence.terminalInputCount,
+        uncertainties: [...status.activity.evidence.uncertainties],
+      },
+    },
+    // Behind `work-label`, after every field a client built before it reads.
+    work: status.work ?? null,
+    // What the seat runs and who started it, after `work` (15-fleet-commands.md §5).
+    launch: writeSeatLaunchSection(status.launch),
+  };
+}
+
+async function runStatus(context: StatusContext, args: SeatArguments): Promise<VerbReply> {
+  const { features } = context;
+  const seat = parseSeatName(args.seat);
+  if (!seat.ok) {
+    return Promise.resolve({ kind: "refused", failure: invalidSeatNameFailure(args.seat) });
+  }
+  const status = await features.status.status(seat.value);
+  if (!status.ok) {
+    return Promise.resolve({ kind: "refused", failure: statusFailureOf(status.error) });
+  }
+  return Promise.resolve({ kind: "reply", result: statusObjectOf(status.value) });
+}
+
+/** `status` on a seat the daemon has no process for (15-fleet-commands.md §5). */
+export function statusFailureOf(failure: StatusFailure): WireFailure {
+  return seatUnknownFailure(failure.seat);
+}
+
+/** The status block: one seat's sourced status object (15-fleet-commands.md §5), over the status service. */
+export interface StatusVerbPorts {
+  readonly status: Pick<StatusService, "status">;
+}
+
+/** The status block's verbs, keyed by the protocol table's names. */
+export interface StatusVerbs {
+  readonly status: VerbHandler<SeatArguments, VerbReply>;
+}
+
+export function statusVerbs(features: StatusVerbPorts): StatusVerbs {
+  return { status: handlerOf(features, { run: runStatus }) };
+}

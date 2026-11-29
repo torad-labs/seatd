@@ -1,0 +1,334 @@
+# Harness profiles
+
+A harness profile is reloadable JSON data that tells seatd how a program names and resumes
+sessions, draws its terminal UI, writes transcripts, or accepts messages. It is not a plugin:
+seatd loads no code from a profile. Add or update program knowledge without rebuilding seatd.
+
+You don't need a profile to run a program. By default, an authorized caller can launch a command
+on PATH, by absolute path, or relative to the seat's working directory. Arguments are passed as
+literal argv, not evaluated as shell source. An unknown program gets a plain terminal: you can
+attach and read its output, but seatd has no program-specific UI or session rules for it. For
+terminal behavior, seatd matches the basename of the executable it launched, not the shell's
+foreground child. A wrapper launched as `claude` gets the Claude profile; a different basename
+needs a matching profile or one of its `executableAliases`.
+
+## Built-in profiles
+
+| Provider | What the shipped profile adds |
+| --- | --- |
+| `claude` | Claude Code session pinning (`--session-id`), resume (`--resume`), and naming (`--name`); composer and dialog recognition; transcript and live-session discovery; native peer messaging (pipe seats) and pipe integrations. |
+| `codex` | Codex session and directory argument recognition, `resume {session}`, screen-state rules, and transcript and session-name lookup. |
+| `openclaw` | OpenClaw terminal rules and an optional `OPENAI_BASE_URL` endpoint. Its executable rule is `localHarness` with basename `openclaw`. |
+
+`shell` and `local` are not built-ins. For a shell, launch the executable itself, for example
+`seat sh`.
+
+## Where to put the file and how to reload it
+
+Write a JSON **array** to `<root>/harness-profiles.json`. The daemon only reads it. To choose
+the location, set `SEATD_ROOT` to an absolute directory **in the daemon's environment** and
+put the file there. Without an explicit root, an existing regular `$HOME/.torad/host.token`
+selects the older installation's `$HOME/.torad` root. Otherwise, the root is
+`$XDG_STATE_HOME/seatd` if `XDG_STATE_HOME` is absolute, or `~/.local/state/seatd`.
+The file name is fixed; CLI `--root` only selects which running daemon to contact.
+Configure a separate terminal holder with the same root.
+
+The daemon starts with the shipped profiles, applies the startup JSON array in
+`SEATD_HARNESS_PROFILES` if set, then applies the file. Prefer the file: the environment
+variable is read only at startup and logs a warning when in use. Each file entry matches an
+existing provider or executable basename, or adds a new profile. Omitted fields stay as
+they were, nested objects merge field by field, arrays replace rather than append, and
+`null` clears an optional section that accepts it. For example, this changes only Claude's
+prompt glyph and makes sure it sends no wake text:
+
+```json
+[
+  { "provider": "claude", "inputBox": { "prompt": ">" }, "wakeText": null }
+]
+```
+
+Unknown keys, including nested keys in defined sections, warn and are ignored. A known field
+with an invalid value can make the file unusable. An unreadable or invalid file prevents
+startup; on reload the daemon logs the problem and keeps the last good catalog. Removing the
+file and reloading removes its overrides, leaving the built-ins and any startup overrides.
+`seatd doctor` asks the running daemon to validate the file without applying it.
+
+Send **SIGHUP to the feature daemon**, not the holder. This rereads the file without stopping or
+relaunching any seat:
+
+```sh
+# Linux, using the shipped systemd user unit
+systemctl --user reload seatd
+
+# macOS, using the shipped LaunchAgent
+launchctl kill SIGHUP gui/$(id -u)/ai.torad.seatd
+```
+
+For a manually started daemon, use `kill -HUP "$daemon_pid"` with that daemon's PID.
+Changing the root or other startup environment settings requires a daemon restart.
+
+## Profile schema
+
+A new profile requires `provider` and `executable`. The other top-level fields are optional.
+Patterns below use `{ "source": "...", "flags": "..." }`: `source` is a JavaScript regular
+expression without slash delimiters; optional `flags` can contain `i`, `m`, `s` and `u` once
+each. Escape backslashes for JSON, for example `"\\d+"`.
+
+### Launch and protocol fields
+
+| Field | Meaning |
+| --- | --- |
+| `provider` | Catalog and declaration name. A plain name of at most 64 characters: ASCII letters, digits, `.`, `_` and `-`, starting with a letter or digit. |
+| `executable` | Executable name string, or an object with `kind`: `"bareName"` takes `name`, `"loginShell"` uses the daemon's absolute `SHELL` or its configured `fallback`, and `"localHarness"` takes a `basename`. |
+| `executableAliases` | Additional executable basenames whose terminal UI follows this profile. A profile with an exact executable match takes precedence. |
+| `choiceFlags` | `model` and `effort` name the corresponding argv flags for a declared start, e.g. `"--model"`. An explicit flag in launch args before `--` takes precedence. |
+| `workingDirectory` | How to infer the program's effective working directory from argv. Use a nonempty `flags` list, e.g. `["-C", "--cwd"]`, or the subcommand-aware form described below. |
+| `endpointEnv` | Name of an environment variable for an optional declared endpoint, not an endpoint value. Use `http://` or `https://` with `127.0.0.1`, `localhost`, or `[::1]` and an explicit port, or use `unix:/absolute/path`. The variable must not be denied or daemon-controlled. With no declared endpoint, the program uses its own configuration. |
+| `sessions` | Session argv and naming rules. See [Sessions and transcripts](#sessions-and-transcripts). |
+| `transcripts` | Transcript location and optional process identity fields. See [Sessions and transcripts](#sessions-and-transcripts). |
+| `sessionRegistry` | Live-session records consulted before an explicit resume. See [Sessions and transcripts](#sessions-and-transcripts). |
+| `wakeText` | Nonempty text seatd can type and submit for a lifecycle wake on a declared seat. Omit it or use `null` to send none. All shipped profiles default to no wake. |
+| `interruptKeys` | Nonempty literal key sequence for interrupting a running PTY turn, e.g. `"\u001b"` for Escape. |
+| `inputBox` | Composer recognition and paste behavior. See [Terminal UI and activity](#terminal-ui-and-activity). |
+| `dialogs` | Array of dialogs, each a nonempty array of patterns that must all match. A recognized dialog can hold automatic submission. |
+| `status` | Screen patterns and program records used in runtime activity assessment. |
+| `screenState` | Rules for a conservative verdict on a single rendered screen. |
+| `messageChannel` | `"claudePeer"` enables native inbox delivery of agent messages (`sendMessage`) to **pipe seats** only. With no peer socket, a verified `seatd-pipe` bridge can receive a configured `pipeTurn` line instead. Omit or set to `null` to refuse agent messages to pipe seats on the default route. `sendMessage --delivery terminal` or `--verbatim` can still deliver a `pipeTurn` line to a pipe seat whose profile defines it. The separate `pipeInbox` for user turns is unaffected. Terminal seats are typed into regardless of this field. Native inbox delivery never falls back to typing. |
+| `messagePacing` | Native-channel limits: `minIntervalMs` between sends, `duplicateWindowMs` for suppressing repeats, and `maxOutstanding` for the number of outstanding messages. All three are required: a positive interval, a nonnegative duplicate window, and a positive integer count. A `claudePeer` channel refuses messages without `messagePacing`. |
+| `pipeTurn` | JSON object template for a pipe turn, with exactly one string value equal to `"{text}"`. |
+| `pipeInbox` | JSON line templates and transcript evidence for a pipe-seat inbox. |
+| `pipeModelSwitch` | Single pipe model route, for compatibility. |
+| `pipeModelSwitches` | Nonempty array of pipe model routes. |
+| `pipeHarnessMap` | Optional external config for choosing pipe model routes by model family. |
+| `bypassArgs` | Nonempty array of argv words for a pipe launch that explicitly requests a one-shot bypass. It is not applied to ordinary launches. |
+
+The subcommand-aware `workingDirectory` form uses `shortFlag` and `longFlag` for the
+directory option, `worktreeFlag` for an option that makes the final directory unknown at launch,
+`execSubcommands` and `sessionSubcommands` to locate the relevant part of argv, and
+`rootOptions` for the option grammar described below. All six fields are required.
+
+### Sessions and transcripts
+
+`sessions` can contain:
+
+| Field | Meaning |
+| --- | --- |
+| `pin` | Nonempty argv template containing `{session}`; appends a newly generated ID to a fresh start when no argument already selects a session. |
+| `resume` | Nonempty argv template containing `{session}`, replaced by the ID to resume. Omit if the program cannot resume. |
+| `continue` | Nonempty argv for resuming without a known ID. Requires `resume` and must not contain `{session}`. Without it, an ID-less, picker-only resume is refused. |
+| `idFlags` | Flags that name a session in the next word or after `=`. |
+| `switches` | Flags that select a session without taking an ID. Existing session-selection arguments are kept on fresh starts and replaced as needed on resume. |
+| `attachedIdFlags` | Flags whose session ID can immediately follow the flag in the same word. |
+| `forkSwitches` | Flags indicating a fork; the original session ID is not treated as the identity of the resulting conversation. |
+| `grammar` | Optional subcommand and option grammar for identifying a session in raw launch argv. An unrecognized argument can leave the ID unknown, but does not block a launch. |
+| `isRunningSessionAsked` | Boolean: when restarting a live seat without an explicit session ID, ask for its running session before stopping it. Defaults to true for resumable `dayFolders` and `sessionFiles` profiles and false otherwise. |
+| `name` | Optional rules for sharing the seat name with the program's session name. |
+
+`sessions.grammar.levels` must supply all four option objects: `root`, `exec`, `resume`,
+and `exec resume`. Each option object recognizes `values` (flags with values), `switches`
+(flags without values), `exits` (flags such as help that don't start a session), `imageFlags`
+(flags taking image arguments), and `images` (how many words an image flag without an attached
+value takes: `"one"`, the default, or `"every"`, all following words up to the next flag).
+`resumeSubcommand` (the word that enters resume) and `sessionIdFormat` (`"uuid"` or `"text"`)
+are required. The remaining lists default to empty: `execSubcommands` (enter the exec level),
+`sessionSubcommands` (session-related subcommands), `otherRoot` and `otherExec` (other
+commands at those levels), and `lastFlags` (select the latest session, not an explicit ID).
+
+`sessions.name` uses `launch` (optional argv containing `{name}`) and `flags` (existing name
+flags that take precedence). `file` is `"transcript"` or a path template for a shared JSONL
+index. `match` is a map of literal string fields identifying name entries. `sessionField` and
+`nameField` identify the ID and title fields. `entry` is the string-valued object to append;
+put `{session}` and `{name}` in their respective fields, and optionally `{now}` in a timestamp
+value. Set `isFirstEntryOwn` to true if a session's first name entry is the program's automatic
+title rather than a user-assigned name.
+
+`transcripts.format` selects one of these layouts:
+
+| Format | Other fields |
+| --- | --- |
+| `processRecords` | `recordsDir` holds process records and `projectsDir` holds project transcripts. Optional `pidField` and `procStartField` name the identity fields in a record; both are needed for process-record ownership evidence. `procStartForms` specifies the accepted start formats. |
+| `dayFolders` | `roots` is a nonempty list of directories containing date-organized transcripts. A complete `*` path segment matches a directory at that level. |
+| `sessionFiles` | `path` is a single file template containing `{session}` and ending in `.jsonl`. It can also use `{workDir}` or `{workDirSlug}`. The slug replaces non-alphanumeric characters with hyphens and is not unique, so use a unique session ID. |
+
+Transcript path templates can use `~/` and `${VAR:-default}`. seatd uses the launch environment
+for the associated seat, so different launches can use different `CLAUDE_CONFIG_DIR` or
+`CODEX_HOME` values. Per-launch environment is retained for recovery. For `procStartForms`,
+`"start"` (the default form if omitted) is the host's process-start value; `"utc-ctime-seconds"`
+is the UTC `ctime` format at second resolution.
+
+`sessionRegistry` is separate from transcripts. Its required `roots` is a nonempty list of
+directories or globs, absolute or relative to the daemon user's home, with no environment
+templates. Records are files named `<pid>.json` directly under a root. `sessionIdField` is
+the required JSON field that names the session. Optional `pidField` names a field that must
+equal the PID in the filename. `procStartField` names the process-start field, and
+`procStartForms` describes its format as above.
+
+Before `seatd resume NAME` launches a known conversation, it checks the configured registry
+roots. Claude's built-in profile searches `~/.claude*/sessions`. A matching live process
+causes `SPAWN_FAILED` with a reason naming its PID; it is not stopped, and the declaration
+is unchanged. A dead process's record does not reserve the conversation. This is a check
+at admission, not a global lock against another process starting later.
+
+### Terminal UI and activity
+
+`inputBox` describes a bordered composer:
+
+- `rule` is the border glyph and `prompt` is the prompt text; both are required. `indent` is the
+  number of leading spaces for wrapped input rows (default `0`).
+- `rulePattern` recognizes a more complex border row; `scrolledRule` recognizes the top border
+  of a scrolled composer whose beginning is out of view; `echoPattern` recognizes text echoed
+  after submission.
+- `placeholder` matches static hint text. `placeholderStyle` may be `"dim"` to require dim styling
+  or `"pattern"` to use the pattern alone. `suggestion` recognizes suggested input, treated as empty
+  only with dim styling on the suggestion text.
+- `pasteFold` describes when the program folds a paste instead of displaying it all. Supply all
+  four numbers: `maxChars` (positive UTF-16 length limit), `maxNewlines` (newline limit),
+  `reservedRows` (rows unavailable for the paste, so the effective newline limit is
+  `min(maxNewlines, screenRows - reservedRows)`), and `settleMs` (wait after a piece whose text
+  cannot be observed, such as whitespace). The last three are nonnegative integers.
+- `modePrefixes` lists distinct single characters the program consumes as a leading mode
+  switch. `continuationSuffix` marks a suffix that makes Enter insert a newline instead
+  of submitting.
+- `visibleRows` lets seatd split long messages so each piece can be observed before the next.
+  Supply `minRows`, `screenDivisor` (both positive integers) and `reservedRows`
+  (nonnegative). The capacity is `max(minRows, floor(screenRows / screenDivisor) - reservedRows)`.
+
+`status` describes activity, not just how the current frame looks. `working`, `waiting`, and
+`idle` are arrays of patterns (or regex strings, compiled with `iu`). `idleAfterMs` is the
+recent-output window in milliseconds (default `2000` in a status section); silence beyond
+that window is **not** proof of idleness. `transcript` reads activity records from the seat's
+JSONL transcript and `record` reads the validated live process record. Each has a `timestamp`
+field name and a `rules` array of `{ "state": "...", "match": { ... } }` objects. States are
+`working`, `idle` and `waiting`; `match` compares literal top-level string fields, not text
+embedded in user content. Both transcript and process-record timestamps can be ISO strings
+or epoch milliseconds. An exited process is always `dead`.
+
+`screenState` classifies a rendered snapshot independently of `status`. It requires a
+`placeholder` pattern and a `rules` array; optional `defaultContext` must account for the full
+frame prefix before a rule's match unless that rule supplies its own `restContext`.
+
+| Screen rule field | Meaning |
+| --- | --- |
+| `state` | `prompt`, `working`, `question`, `approval`, `menu`, or `unknown`. |
+| `pattern` | Pattern for the visible UI at the end of the frame. Use a named `input` capture to identify the composer when applicable. |
+| `rejectBefore` | Reject the match if any preceding row matches this pattern. |
+| `restContext` | Pattern that must account for the entire prefix before the match, overriding `defaultContext` for this rule. |
+| `requiresEmpty` | Boolean requiring proof that the composer is empty. A `prompt` rule must set it to true and supply `restContext`. Only a dim-styled placeholder matched by `screenState.placeholder` and captured as `input` proves emptiness. A blank or plain-text composer does not. |
+| `selection` | Optional consistency check for menu choices: `pattern` finds the rows, `ordinalCapture` names the number capture (consecutive from `first`), and `selectedCapture` must participate in exactly one row. |
+| `numbers` | Optional array of numeric checks. `capture` names a number, `min` is its nonnegative minimum, and optional `maxCapture` names an inclusive upper bound from the same match. |
+
+No rules or ambiguous evidence gives `unknown`. Use `seatd screenState --seat NAME` for a
+live PTY or `seatd screenState --provider PROGRAM < frame.txt` to test a saved rendered
+frame, not a raw PTY byte stream. See the [CLI reference](cli-reference.md#screenstate).
+
+### Pipe integrations
+
+A `pipeInbox` line template is a JSON object. Each listed placeholder must occur exactly
+once as a whole string value, and the other placeholders must not occur:
+
+| Field | Placeholders and purpose |
+| --- | --- |
+| `message` | `{text}` and `{uuid}`: deliver a message. |
+| `sendNow` | `{text}` and `{uuid}`: deliver immediately. |
+| `cancel` | `{uuid}` and `{request}`: cancel an identified message. |
+| `interrupt` | Optional; `{request}`: interrupt the current turn. |
+| `detach` | Optional; `{toolUse}` and `{request}`: detach a running tool use. |
+| `cancelSettleMs` | Positive integer milliseconds to wait for the cancellation to settle. |
+| `queuedAfterMs` | Positive integer milliseconds a message must remain untaken in the program's queue before it counts as queued mid-turn. |
+| `records` | Transcript rules for confirming what happened, as described below. |
+
+`records` requires lists for `started` (a new turn, by UUID), `absorbed` (taken into the
+current turn, by UUID), `dropped` (discarded, by UUID), and `queued` (placed in the queue,
+by message text). Optional lists `dequeued`, `toolStarted` and `toolEnded` observe removal
+from the queue and tool-use start/end. A rule's `match` maps field paths to literal strings;
+`field` is the path to the value to extract. Optional `each` names a list and `where`
+filters its items before reading `field` on each match. Dotted paths can traverse objects.
+`dequeued` only uses `match` and extracts no value.
+
+A route in `pipeModelSwitch` or `pipeModelSwitches` contains `prefix` (model-name prefix),
+`translator` (absolute or `~/` executable path), optional `translatorArgs` (argv for the
+translator), and `standInFlag` (a long flag that takes the executable being replaced). When
+more than one route matches, the longest prefix takes precedence.
+
+`pipeHarnessMap.file` is the absolute or `~/` path to an external model-family map.
+`program` names the profile's own program in that map, `families` lists the family IDs to read,
+and `harnesses` maps target IDs to route definitions. Those definitions take `prefixes`
+(a nonempty list) instead of `prefix`, plus the same `translator`, `translatorArgs` and
+`standInFlag`. A `null` entry removes a target definition. This is separate from PTY profile
+matching.
+
+## Environment and execution policy
+
+`SEATD_ENV_DENYLIST` is a startup setting: a JSON array of exact names or prefixes ending in
+`*`, such as `["LD_*","DYLD_*","BASH_FUNC_*","MY_PRIVATE_TOKEN"]`. It **replaces**, not extends,
+the default `["LD_*","DYLD_*","BASH_FUNC_*"]`. Seat identity, service-manager environment and
+seatd authority paths are controlled separately; relaxing this list doesn't let callers set
+them. For ordinary launches, seatd chooses one search path: `SEATD_SEAT_PATH` if set,
+otherwise the launch's `PATH`, otherwise the daemon's `PATH` (default `/usr/local/bin:/usr/bin:/bin`).
+
+Set `SEATD_EXEC_POLICY=profiles` in the daemon's environment only if you want the opt-in
+allowlist. Bare profiled executable names are resolved in trusted directories rather than
+the caller's PATH. `SEATD_PROVIDER_BIN_DIR` can name a trusted provider directory;
+`SEATD_LOCAL_HARNESS_BIN` is a canonical absolute-path override used by declarations for
+the `localHarness` executable (basename `openclaw` with the built-ins). The `profiles`
+policy also recognizes that configured path. Terminal aliases are not in themselves
+entries on the execution allowlist. Neither policy evaluates shell
+text or changes who can open the daemon socket.
+
+## Worked example: give a new program a working-state rule
+
+This example uses a small demo program. With the default execution policy, create and launch
+it by its path; it needs no install in a system directory:
+
+```sh
+demo_dir=$(mktemp -d)
+cat > "$demo_dir/quill-demo" <<'SH'
+#!/bin/sh
+printf 'Quill ready\n'
+while printf 'quill> ' && IFS= read -r line; do
+  [ "$line" = quit ] && break
+  printf 'Quill working\n'
+  sleep 2
+  printf 'Done: %s\n' "$line"
+done
+SH
+chmod +x "$demo_dir/quill-demo"
+```
+
+Add this object to the array in `<root>/harness-profiles.json`. If the file doesn't exist,
+use the full array below. This profile describes only what the demo actually exposes:
+a distinctive working line at the bottom of the frame. It does not restrict earlier rows,
+which can include a systemd startup line, infer idleness, or enable a lifecycle wake.
+
+```json
+[
+  {
+    "provider": "quill-demo",
+    "executable": "quill-demo",
+    "screenState": {
+      "placeholder": { "source": "(?!)" },
+      "rules": [
+        {
+          "state": "working",
+          "pattern": { "source": "^Quill working$", "flags": "m" }
+        }
+      ]
+    }
+  }
+]
+```
+
+Run `seatd doctor`, then send SIGHUP using the command for your platform above. Test a
+matching frame and a frame with no working evidence. When stdout is piped, the CLI prints
+only the verdict word, as shown below; on a terminal, it also describes the evidence:
+
+```sh
+printf '%s\n' 'Quill ready' 'quill> hello' 'Quill working' | seatd screenState --provider quill-demo
+# working
+printf '%s\n' 'Quill ready' 'quill>' | seatd screenState --provider quill-demo
+# unknown
+```
+
+Finally, run `seat "$demo_dir/quill-demo"` and enter `hello` to see the activity line in a
+real PTY. Enter `quit` to exit the demo. To take the profile out of use, remove its object
+from the JSON array and reload again.

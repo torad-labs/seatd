@@ -1,0 +1,78 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "workspaces": {
+    ".": {
+      "entry": [
+        "scripts/{check,build,build-native,parity,bench-screen,freeze-corpus}.ts",
+        "scripts/seatd-multicall.ts",
+        "scripts/lint-scope/biome-scope.ts",
+        "scripts/systemd-acceptance/accept-systemd-scopes.ts",
+        "scripts/export-oss/export-oss.ts",
+        "scripts/**/*.test.ts"
+      ],
+      "project": [
+        "scripts/**/*.ts"
+      ]
+    },
+    "apps/feature-daemon": {
+      "entry": [
+        "src/main.ts",
+        "src/adapters/transcripts/_session-identity-program.ts",
+        "e2e/_durable-inbox-box.ts",
+        "src/**/*.test.ts",
+        "e2e/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts",
+        "e2e/**/*.ts"
+      ]
+    },
+    "apps/terminal-holder": {
+      "entry": [
+        "src/main.ts",
+        "e2e/_holder-without-evidence.ts",
+        "src/**/*.test.ts",
+        "e2e/**/*.e2e.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts",
+        "e2e/**/*.ts"
+      ]
+    },
+    "apps/cli": {
+      "entry": [
+        "src/{launch/main,cli/seatd-entry,main,send/main}.ts!",
+        "src/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts!"
+      ]
+    },
+    "apps/pipe": {
+      "entry": ["src/**/*.test.ts"],
+      "project": ["src/**/*.ts!"]
+    },
+    "apps/web": {
+      "entry": [
+        "src/browser/main.ts",
+        "e2e/_paste-receiver-program.ts",
+        "src/**/*.test.ts",
+        "e2e/**/*.test.ts"
+      ],
+      "project": ["src/**/*.ts", "e2e/**/*.ts"]
+    },
+    "packages/*": {
+      "entry": [
+        "src/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts"
+      ]
+    }
+  },
+  "ignoreDependencies": [
+    "@biomejs/biome",
+    "@ast-grep/cli"
+  ],
+  "ignoreExportsUsedInFile": true
+}

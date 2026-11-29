@@ -1,0 +1,82 @@
+import { err, ok, type Result } from "@seatd/protocol/protocol-result";
+import { pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
+import type { Environment } from "@seatd/protocol/variable-names";
+import type { ConnectionFailure, TokenUnreadable } from "./connection-failure.policy.ts";
+import { chooseTokenSource, type TokenSource } from "./fleet-root.policy.ts";
+import { fileErrorCause, isMissingFile, placeRoot } from "./root-finder.ts";
+import { createSeatdClient, type SeatdClient } from "./seatd-client.ts";
+
+/** The path of the token file that is not there: the one the source names, or the host token in the root. */
+function missingTokenPath(source: TokenSource, root: string): string {
+  if (source.kind === "hostFile") {
+    return source.path;
+  }
+  return pathInRoot(root, ROOT_FILE.hostToken);
+}
+
+/**
+ * The token a source names. `ok(undefined)` is the one case of no token: the file is not there. A file that
+ * cannot be read, is a folder, sits under a path that is not a folder, or is empty fails with the cause and
+ * the path, because "is the daemon running?" would send the caller after the wrong thing.
+ */
+async function readToken(source: TokenSource): Promise<Result<string | undefined, TokenUnreadable>> {
+  if (source.kind === "env") {
+    return ok(source.token);
+  }
+  let text: string;
+  try {
+    text = await Bun.file(source.path).text();
+  } catch (error) {
+    if (isMissingFile(error)) {
+      return ok(undefined);
+    }
+    return err({ tokenPath: source.path, cause: fileErrorCause(error) });
+  }
+  const token = text.trim();
+  if (token === "") {
+    return err({ tokenPath: source.path, cause: "the file is empty" });
+  }
+  return ok(token);
+}
+
+/** The daemon's socket inside its root folder. */
+function socketPathIn(root: string): string {
+  return pathInRoot(root, ROOT_FILE.socket);
+}
+
+/**
+ * Finds the daemon the way the daemon finds its own root and connects as the token says: the root, the
+ * socket in it, and the seat's token or the host token beside the socket. `seatd` and `seatd-pipe` both connect
+ * through it, from `HOME` alone (19-contracts.md 2.1). A failure here says which of those was missing, which two
+ * names disagree, or why the token could not be read, and never what the token was.
+ */
+async function connectToDaemon(input: {
+  readonly env: Environment;
+  readonly rootFlag: string | undefined;
+}): Promise<Result<SeatdClient, ConnectionFailure>> {
+  const placed = await placeRoot({ rootFlag: input.rootFlag, env: input.env });
+  if (!placed.ok) {
+    return err({ kind: "root", refusal: placed.error });
+  }
+  const root = placed.value;
+  const chosen = chooseTokenSource({ env: input.env, root, mode: "command" });
+  if (!chosen.ok) {
+    return err({ kind: "nameConflict", conflict: chosen.error });
+  }
+  const source = chosen.value;
+  const found = await readToken(source);
+  if (!found.ok) {
+    return err({ kind: "tokenUnreadable", ...found.error });
+  }
+  const token = found.value;
+  if (token === undefined) {
+    return err({ kind: "noToken", tokenPath: missingTokenPath(source, root) });
+  }
+  const connected = await createSeatdClient({ socketPath: socketPathIn(root), token });
+  if (connected.ok) {
+    return ok(connected.value);
+  }
+  return err({ kind: "client", failure: connected.error });
+}
+
+export { connectToDaemon, readToken, socketPathIn };

@@ -1,0 +1,78 @@
+import type { Clock } from "#kernel/clock.port.ts";
+import type { SeatInputGate } from "#kernel/seat-input-gate.ts";
+import type { DeliveryRepository } from "./delivery.repository.ts";
+import type { MessageChannel } from "./message-channel.port.ts";
+import type { SubmitPort } from "./submit.port.ts";
+import type { TranscriptPort } from "./transcript.port.ts";
+
+/** The text of one transcript the claim cache answers for: the file and the normalized message in it. */
+interface ClaimKey {
+  readonly path: string;
+  readonly normalized: string;
+}
+
+export interface ClaimStore {
+  /** The ordinals already taken on this text in this file. */
+  takenOrdinals(transcript: ClaimKey): Set<number>;
+}
+
+/**
+ * What every part of the messaging service works on: the ports it was given, the claim cache, and the one
+ * piece of memory it keeps. The parts are functions of this state, so each can be read and tested alone.
+ */
+export interface MessagingState {
+  readonly pasteConfirmWindowMs: number;
+  readonly modalHoldWindowMs: number;
+  readonly inputWaitWindowMs: number;
+  readonly repository: DeliveryRepository;
+  readonly clock: Clock;
+  readonly submit: SubmitPort;
+  readonly channels: MessageChannel | undefined;
+  readonly transcripts: TranscriptPort;
+  /** The gate every writer to a seat's input takes its turn in. */
+  readonly seatInput: SeatInputGate;
+  readonly claims: ClaimStore;
+  /**
+   * The transcript file each unfinished row's baseline was read from. Memory only: the outbox keeps the
+   * baseline's size and match count, so a row that outlives a restart falls back to the size (see priorMatches).
+   */
+  readonly baselinePaths: Map<string, string>;
+  /**
+   * When this daemon first found each waiting row's seat without its input box. Memory only: a restart gives the
+   * row a new wait, and nothing was typed while it waited.
+   */
+  readonly inputWaitSince: Map<string, number>;
+}
+
+/**
+ * The transcript occurrences confirmed rows have already taken (15-fleet-commands.md §4.4: one claim per
+ * outbox row, ever). The claims live on the confirmed rows themselves, so a restart loses nothing: the first
+ * time this run needs a key it reads that key's taken ordinals from the outbox. The map is only a cache of
+ * those reads, holding at most `maxClaimKeys` keys. A full cache drops the key used longest ago, and a key
+ * that is needed again is simply read again, so a daemon that runs for days never stops confirming.
+ */
+export function createClaimStore(repository: DeliveryRepository, maxClaimKeys: number): ClaimStore {
+  const takenByKey = new Map<string, Set<number>>();
+
+  function takenOrdinals(transcript: ClaimKey): Set<number> {
+    const key = `${transcript.path}::${transcript.normalized}`;
+    const known = takenByKey.get(key);
+    if (known !== undefined) {
+      // Re-inserted last, so the first key in the map is always the one used longest ago.
+      takenByKey.delete(key);
+      takenByKey.set(key, known);
+      return known;
+    }
+    if (takenByKey.size >= maxClaimKeys) {
+      const leastRecent = takenByKey.keys().next();
+      if (leastRecent.done !== true) {
+        takenByKey.delete(leastRecent.value);
+      }
+    }
+    const taken = new Set(repository.claimedOrdinals(transcript.path, transcript.normalized));
+    takenByKey.set(key, taken);
+    return taken;
+  }
+
+  return { takenOrdinals };
+}

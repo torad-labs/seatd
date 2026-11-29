@@ -1,0 +1,154 @@
+import { findPeerKey, isPrivatePeerSocket } from "../adapters/host-files/peer-files.adapter.ts";
+import type { PeerOutcome, PeerWireMessage } from "./acp-peer.types.ts";
+import { encodePeerReceipt } from "./acp-peer-wire.policy.ts";
+
+const RETURN_TIMEOUT_MS = 2000;
+const RETURN_IDLE_SECONDS = 2;
+const MAX_INFLIGHT_RECEIPTS = 128;
+const ADDRESS_PREFIX = "uds:";
+
+function peerSocketHash(path: string): string {
+  return new Bun.CryptoHasher("sha256").update(path).digest("hex");
+}
+
+function receiptTarget(address: string, parent: string): string | undefined {
+  const prefix = `${ADDRESS_PREFIX}${parent}/`;
+  if (!address.startsWith(prefix)) {
+    return undefined;
+  }
+  const name = address.slice(prefix.length);
+  if (name.length === 0 || name.includes("/") || name.includes("\0")) {
+    return undefined;
+  }
+  const path = address.slice(ADDRESS_PREFIX.length);
+  if (isPrivatePeerSocket(path, parent)) {
+    return path;
+  }
+  return undefined;
+}
+
+function writeReceipt(
+  path: string,
+  options: { readonly parent: string; readonly wire: string },
+): Promise<boolean> {
+  const completed = Promise.withResolvers<boolean>();
+  const bytes = new TextEncoder().encode(options.wire);
+  let offset = 0;
+  let connection: Bun.Socket | undefined;
+  let finished = false;
+  const timer = setTimeout(() => finish(false), RETURN_TIMEOUT_MS);
+  function finish(isSent: boolean): void {
+    if (finished) {
+      return;
+    }
+    finished = true;
+    clearTimeout(timer);
+    if (isSent) {
+      connection?.end();
+    } else {
+      connection?.terminate();
+    }
+    completed.resolve(isSent);
+  }
+  function flush(socket: Bun.Socket): void {
+    if (finished) {
+      return;
+    }
+    const written = socket.write(bytes.subarray(offset));
+    if (written < 0) {
+      finish(false);
+      return;
+    }
+    offset += written;
+    if (offset === bytes.length) {
+      finish(true);
+    }
+  }
+  void Bun.connect({
+    unix: path,
+    socket: {
+      open(socket: Bun.Socket): void {
+        connection = socket;
+        socket.timeout(RETURN_IDLE_SECONDS);
+        if (finished || !isPrivatePeerSocket(path, options.parent)) {
+          socket.terminate();
+          finish(false);
+          return;
+        }
+        flush(socket);
+      },
+      drain: flush,
+      data(): void {
+        /* The receipt is one-way. */
+      },
+      error: (): void => finish(false),
+      close: (): void => finish(false),
+    },
+  }).catch(() => finish(false));
+  return completed.promise;
+}
+
+function returnPeerReceipt(
+  message: PeerWireMessage,
+  options: {
+    readonly outcome: PeerOutcome;
+    readonly socketPath: string;
+    readonly parent: string;
+    readonly sessionsDirs: readonly string[];
+  },
+): Promise<boolean> {
+  if (message.id === undefined || message.address === undefined) {
+    return Promise.resolve(true);
+  }
+  const path = receiptTarget(message.address, options.parent);
+  if (path === undefined) {
+    return Promise.resolve(false);
+  }
+  let auth = "";
+  if (options.outcome.status !== "denied") {
+    const suffix = `.${peerSocketHash(path)}.key`;
+    for (const dir of options.sessionsDirs) {
+      const token = findPeerKey(dir, suffix);
+      if (token !== undefined) {
+        auth = `${JSON.stringify({ type: "auth", token })}\n`;
+        break;
+      }
+    }
+  }
+  const wire = encodePeerReceipt({
+    id: crypto.randomUUID(),
+    originalId: message.id,
+    address: `${ADDRESS_PREFIX}${options.socketPath}`,
+    outcome: options.outcome,
+  });
+  return writeReceipt(path, { parent: options.parent, wire: auth + wire });
+}
+
+/** Sends a receipt unless the in-flight receipt set is already past capacity. */
+async function sendBoundedPeerReceipt(
+  inflightCount: number,
+  context: {
+    readonly message: PeerWireMessage;
+    readonly outcome: PeerOutcome;
+    readonly socketPath: string;
+    readonly parent: string;
+    readonly sessionsDirs: readonly string[];
+    log(line: string): void;
+  },
+): Promise<void> {
+  if (inflightCount > MAX_INFLIGHT_RECEIPTS) {
+    context.log("seatd-pipe: peer receipt queue full; dropping receipt");
+    return;
+  }
+  const sent = await returnPeerReceipt(context.message, {
+    outcome: context.outcome,
+    socketPath: context.socketPath,
+    parent: context.parent,
+    sessionsDirs: context.sessionsDirs,
+  });
+  if (!sent) {
+    context.log("seatd-pipe: peer receipt could not be sent");
+  }
+}
+
+export { MAX_INFLIGHT_RECEIPTS, peerSocketHash, returnPeerReceipt, sendBoundedPeerReceipt };

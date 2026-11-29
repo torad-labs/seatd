@@ -1,0 +1,178 @@
+import type { DesktopRecord, DesktopTurnFrames } from "./pipe-desktop.port.ts";
+import { seatLineOf } from "./pipe-open-turn.policy.ts";
+import type { PipeChild } from "./pipe-run.types.ts";
+import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
+
+/*
+ * What a Desktop pipe seat's program has open with Desktop, as its lines in both directions show it: a turn, from the
+ * first line a turn draws until the `result` that ends it; the control requests Desktop sent it that it has not
+ * answered; and the requests it sent Desktop, such as a permission prompt, that Desktop has not answered. Desktop's
+ * model picker can replace the program while any of these is open, and the program that is stopped closes none of
+ * them, so Desktop went on waiting and queued every later message behind a turn that no longer existed. When a
+ * replacement takes over, the launcher closes what the stopped program left open, once its output has been read to
+ * its end, and only then relays the replacement's output, so Desktop sees the stopped program's lines, the end of its
+ * turn, and the replacement's lines, in that order. When no replacement could be started, it closes the same, saying
+ * so, before the launcher ends. A turn is open from the moment a user line goes to the program, as the relay tells it,
+ * so a swap before the program has echoed the line or drawn its first token ends that turn too.
+ */
+
+const STOPPED_BY_SWITCH = "The model was changed while this turn was running, so the turn was stopped.";
+const UNANSWERED_BY_SWITCH = "The model was changed before the program answered, so it was not done.";
+const INTERRUPT_SUBTYPE = "interrupt";
+/** How a user message line opens, as Desktop and seatd write it. */
+const USER_LINE_PREFIX = '{"type":"user"';
+
+/** What Desktop is told when the launcher closes what a stopped program left open. */
+interface ClosingWords {
+  /** The `result` that ends an open turn. */
+  readonly turn: string;
+  /** The error that answers a request of Desktop's the program never answered. */
+  readonly unanswered: string;
+}
+
+const SWITCHED: ClosingWords = { turn: STOPPED_BY_SWITCH, unanswered: UNANSWERED_BY_SWITCH };
+
+function unstartedWords(model: string): ClosingWords {
+  const unstarted = `The program for ${model} could not be started`;
+  return {
+    turn: `${unstarted}, so the turn was stopped and the model was not changed.`,
+    unanswered: `${unstarted}, so this was not done.`,
+  };
+}
+
+/** What one program under the seat has open with Desktop. */
+interface Ledger {
+  isTurnOpen: boolean;
+  /** Desktop's requests to the program, by id, with each one's subtype. */
+  readonly desktopAsked: Map<string, string>;
+  /** The program's requests to Desktop, by id. */
+  readonly programAsked: Set<string>;
+}
+
+interface OpenTurnWatch {
+  /** One line of the program's output. */
+  onChildLine(line: string): void;
+  /** One of Desktop's control lines, and whether it went to the running program or the launcher took it. */
+  onControlLine(line: string, isPassed: boolean): void;
+  /** A user message line went to the running program. */
+  onUserLine(): void;
+  /** Relays `child`'s output once its predecessor's has ended, closing what the predecessor left open. */
+  attach(child: PipeChild): void;
+  /**
+   * No program for `model` could be started after the running one was stopped: once its output has ended, closes what
+   * it left open and answers `line`, the request that asked for the switch, and resolves when Desktop has been told.
+   */
+  endUnstarted(line: string, model: string): Promise<void>;
+}
+
+function newLedger(): Ledger {
+  return { isTurnOpen: false, desktopAsked: new Map(), programAsked: new Set() };
+}
+
+function readOutput(ledger: Ledger, line: string): void {
+  const read = seatLineOf(line);
+  if (read.kind === "turn") {
+    ledger.isTurnOpen = true;
+  } else if (read.kind === "result") {
+    ledger.isTurnOpen = false;
+  } else if (read.kind === "request") {
+    ledger.programAsked.add(read.requestId);
+  } else if (read.kind === "response") {
+    ledger.desktopAsked.delete(read.requestId);
+  } else if (read.kind === "cancel") {
+    ledger.programAsked.delete(read.requestId);
+  }
+}
+
+/** The answer Desktop gets for a request the stopped program left: an interrupt did stop the turn; the rest failed. */
+function answerOf(
+  frames: DesktopTurnFrames,
+  answer: { readonly requestId: string; readonly subtype: string; readonly error: string },
+): DesktopRecord {
+  const { requestId, subtype, error } = answer;
+  if (subtype === INTERRUPT_SUBTYPE) {
+    return frames.controlOk(requestId);
+  }
+  return frames.controlError(requestId, error);
+}
+
+function closeOut(
+  stdout: StdoutRelay,
+  ledger: Ledger,
+  closing: { uuid(): string; readonly words: ClosingWords; readonly frames: DesktopTurnFrames },
+): void {
+  const { uuid, words, frames } = closing;
+  for (const [requestId, subtype] of ledger.desktopAsked) {
+    stdout.insertLine(JSON.stringify(answerOf(frames, { requestId, subtype, error: words.unanswered })));
+  }
+  for (const requestId of ledger.programAsked) {
+    stdout.insertLine(JSON.stringify(frames.controlCancelRequest(requestId)));
+  }
+  ledger.desktopAsked.clear();
+  ledger.programAsked.clear();
+  if (!ledger.isTurnOpen) {
+    return;
+  }
+  ledger.isTurnOpen = false;
+  const context = { sessionId: stdout.sessionId() ?? "", uuid };
+  stdout.insertLine(JSON.stringify(frames.errorResultFrame(context, words.turn)));
+  stdout.insertLine(JSON.stringify(frames.sessionStateChangedFrame(context, "idle")));
+}
+
+function outputOf(stdout: StdoutRelay, child: PipeChild): Promise<void> {
+  if (child.output === undefined) {
+    return Promise.resolve();
+  }
+  return stdout.attach(child.output);
+}
+
+function createOpenTurnWatch(
+  stdout: StdoutRelay,
+  options: { readonly frames: DesktopTurnFrames; uuid?(): string },
+): OpenTurnWatch {
+  const { frames, uuid = (): string => crypto.randomUUID() } = options;
+  let running = newLedger();
+  let reading = running;
+  let drained: Promise<void> | undefined;
+  return {
+    onChildLine: (line: string): void => readOutput(reading, line),
+    onUserLine: (): void => {
+      running.isTurnOpen = true;
+    },
+    onControlLine: (line: string, isPassed: boolean): void => {
+      const read = seatLineOf(line);
+      if (read.kind === "request" && isPassed) {
+        running.desktopAsked.set(read.requestId, read.subtype);
+      } else if (read.kind === "response") {
+        running.programAsked.delete(read.requestId);
+        reading.programAsked.delete(read.requestId);
+      }
+    },
+    attach: (child: PipeChild): void => {
+      const previous = drained;
+      if (previous === undefined) {
+        drained = outputOf(stdout, child);
+        return;
+      }
+      const left = running;
+      const next = newLedger();
+      running = next;
+      drained = previous.then(() => {
+        closeOut(stdout, left, { frames, uuid, words: SWITCHED });
+        reading = next;
+        return outputOf(stdout, child);
+      });
+    },
+    endUnstarted: async (line: string, model: string): Promise<void> => {
+      const asked = seatLineOf(line);
+      if (asked.kind === "request") {
+        running.desktopAsked.set(asked.requestId, asked.subtype);
+      }
+      await drained;
+      closeOut(stdout, running, { frames, uuid, words: unstartedWords(model) });
+    },
+  };
+}
+
+export type { OpenTurnWatch };
+export { createOpenTurnWatch, USER_LINE_PREFIX };

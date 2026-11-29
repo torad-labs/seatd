@@ -1,0 +1,148 @@
+import { hostFacts } from "#adapters/transcripts/_process-scope-fixtures.ts";
+
+/*
+ * The real terminal holder, `seatd-holder`, run from its source on a test's own root, beside the feature
+ * daemon a test boots over the same root (20-terminal-holder.md section 8).
+ */
+
+const HOLDER_MAIN = `${import.meta.dir}/../../terminal-holder/src/main.ts`;
+/** How long the holder has to say it listens, and a process to end once it is told to. */
+const WAIT_MS = 8000;
+/** How often a wait asks again. */
+const POLL_MS = 20;
+
+async function collect(
+  stream: ReadableStream<Uint8Array>,
+  sink: { text: string; wake(): void },
+): Promise<void> {
+  const decoder = new TextDecoder();
+  for await (const chunk of stream) {
+    sink.text += decoder.decode(chunk, { stream: true });
+    sink.wake();
+  }
+}
+
+/** Test children must be reaped even when readiness or graceful termination times out. */
+async function stopStartedHolder(holder: Bun.Subprocess<"ignore", "ignore", "pipe">): Promise<void> {
+  if (holder.exitCode !== null) {
+    await holder.exited;
+    return;
+  }
+  holder.kill("SIGTERM");
+  try {
+    await within(holder.exited, "the holder to exit");
+  } catch {
+    holder.kill("SIGKILL");
+    await within(holder.exited, "the killed holder to exit");
+  }
+}
+
+/** One holder process on a root. */
+export interface RealHolder {
+  /** The holder's log lines so far, which are JSON. */
+  logs(): string;
+  /** Ends this test's holder and waits for its exit, forcing it if a graceful stop times out. */
+  stop(): Promise<void>;
+}
+
+/** Fails with `what` when `promise` has not settled in time. */
+export function within<T>(promise: Promise<T>, what: string): Promise<T> {
+  return new Promise<T>((settle: (value: T) => void, fail: (reason: Error) => void): void => {
+    const timer = setTimeout((): void => fail(new Error(`timed out waiting for ${what}`)), WAIT_MS);
+    promise.then(
+      (value: T): void => {
+        clearTimeout(timer);
+        settle(value);
+      },
+      (reason: unknown): void => {
+        clearTimeout(timer);
+        fail(new Error(`failed waiting for ${what}: ${String(reason)}`));
+      },
+    );
+  });
+}
+
+/** Starts the holder on `root`, and settles once it logs that it listens. */
+export async function startRealHolder(root: string): Promise<RealHolder> {
+  const sink = { text: "", wake: (): void => undefined };
+  const holder = Bun.spawn({
+    cmd: [process.execPath, HOLDER_MAIN],
+    env: Object.fromEntries([
+      ["SEATD_ROOT", root],
+      ["PATH", "/usr/bin:/bin"],
+    ]),
+    stdin: "ignore",
+    stdout: "ignore",
+    stderr: "pipe",
+  });
+  const listening = new Promise<void>((settle: () => void): void => {
+    sink.wake = (): void => {
+      if (sink.text.includes("the holder is listening")) {
+        settle();
+      }
+    };
+  });
+  void collect(holder.stderr, sink);
+  try {
+    await within(Promise.race([listening, holder.exited.then(() => undefined)]), "the holder to listen");
+    if (holder.exitCode !== null) {
+      throw new Error(`the holder exited ${holder.exitCode} before it listened: ${sink.text}`);
+    }
+  } catch (error) {
+    await stopStartedHolder(holder);
+    throw error;
+  }
+  return {
+    logs: (): string => sink.text,
+    stop: (): Promise<void> => stopStartedHolder(holder),
+  };
+}
+
+/**
+ * The parent of a process, read through the host's own facts, and whether it leads a session of its own, as `ps`
+ * marks one with `s` on Linux and macOS alike (neither prints a session's id there the same way).
+ */
+export async function lineageOf(
+  pid: number,
+): Promise<{ readonly parent: number; readonly isSessionLeader: boolean }> {
+  const fact = hostFacts().fact(pid);
+  if (fact.kind !== "known") {
+    throw new Error(`process ${pid} has no lineage to read: ${fact.kind}`);
+  }
+  const shown = Bun.spawn(["ps", "-o", "stat=", "-p", String(pid)], { stdout: "pipe", stderr: "ignore" });
+  const [state] = await Promise.all([new Response(shown.stdout).text(), shown.exited]);
+  return { parent: fact.value.parent, isSessionLeader: state.includes("s") };
+}
+
+/** Whether a process of this pid still runs: the host reads it, and a zombie waiting to be reaped reads as absent. */
+export function isRunning(pid: number): Promise<boolean> {
+  return Promise.resolve(hostFacts().fact(pid).kind === "known");
+}
+
+/** Ends a holder this test did not start itself, such as one a daemon started, and waits until it is gone. */
+export async function stopHolderProcess(pid: number): Promise<void> {
+  if (!(await isRunning(pid))) {
+    return;
+  }
+  process.kill(pid, "SIGTERM");
+  try {
+    await waitUntil(async () => !(await isRunning(pid)), `holder ${pid} to exit`);
+  } catch {
+    if (await isRunning(pid)) {
+      process.kill(pid, "SIGKILL");
+    }
+    await waitUntil(async () => !(await isRunning(pid)), `killed holder ${pid} to exit`);
+  }
+}
+
+/** Settles once `condition` holds, asking again every little while, and fails with `what` past the wait. */
+export function waitUntil(condition: () => Promise<boolean>, what: string): Promise<void> {
+  return within(
+    (async (): Promise<void> => {
+      while (!(await condition())) {
+        await Bun.sleep(POLL_MS);
+      }
+    })(),
+    what,
+  );
+}

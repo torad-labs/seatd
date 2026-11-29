@@ -1,0 +1,123 @@
+import type { InboxActionAnswer } from "@seatd/protocol/inbox";
+import type { Clock, TimerId } from "#kernel/clock.port.ts";
+import type { Logger } from "#kernel/logger.port.ts";
+import type { PipeTarget } from "#kernel/pipe-target.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
+import type { PipeMark, PipeSession } from "./pipe-session.port.ts";
+import type { PipeFacts } from "./turn-inbox.types.ts";
+import type {
+  AnsweredMessage,
+  AnsweringState,
+  InboxFollower,
+  StoringDeps,
+} from "./turn-queue-state.service.ts";
+
+/**
+ * Where a pipe seat's message is (34-seat-inbox.md section 14). `waiting`: in seatd, not yet written. `sending`: its
+ * line is being handed to the launcher. `inSession`: written into the program's input, and not yet seen taken.
+ * `cancelling`: the program was asked to take it back, and the transcript is being read for what it did. `done`: it
+ * was entered, or it ended.
+ */
+export type PipePhase = "waiting" | "sending" | "inSession" | "cancelling" | "done";
+
+/**
+ * Whether the program was seen acting on a cancel: `none` while no cancel is written; `watching` from just before
+ * its line goes; `seen` once a read after that showed a message leave the program's queue, which ends the wait.
+ */
+export type PipeDequeue = "none" | "watching" | "seen";
+
+/** Whoever waits for an action's answer. */
+export interface PipeAsker {
+  answer(answer: InboxActionAnswer): void;
+}
+
+/** A cancel or a Send now written for a message, being judged, and the action's answer once it is. */
+export interface PipeCancel extends PipeAsker {
+  readonly intent: "cancel" | "now";
+  /** When the program has had time to show what it did: silence counts as withdrawn only for a native child. */
+  readonly judgeAt: number;
+}
+
+/**
+ * How far its line got to the launcher, as its row keeps it (35-durable-turn-inbox.md section 4): `handed` is stored
+ * before the line is offered, `written` or `unconfirmed` once the launcher answers.
+ */
+export type PipeLineWrite = "none" | "handed" | "written" | "unconfirmed";
+
+export interface PipeMessage extends AnsweredMessage {
+  /** The uuid its line went in under; a Send now sends it again under a new one. */
+  uuid: string;
+  /** The child this line was first offered to, including any UUID-cancel capability. */
+  target: PipeTarget | undefined;
+  phase: PipePhase;
+  /** It goes, or went again, ahead of the running turn. */
+  isNow: boolean;
+  /** The launcher was handed its line and never said it wrote it, by then: past it, seatd cannot tell. */
+  unconfirmedUntil: number | undefined;
+  /** When the transcript first showed its words waiting in the program's queue; undefined while it has not. */
+  queuedSince: number | undefined;
+  /** How long its words wait untaken before they count as queued mid-turn (the program's profile). */
+  queuedAfterMs: number;
+  cancel: PipeCancel | undefined;
+  dequeue: PipeDequeue;
+  /** A Send now's answer, written once its line is. */
+  nowAsker: PipeAsker | undefined;
+  /** How far its line, under its uuid now, got to the launcher. */
+  write: PipeLineWrite;
+  /** Where the transcript ended before its line was handed over; undefined while none was. */
+  handedAt: PipeMark | undefined;
+  /** What the cancel being written for it asks, while it is `cancelling`. */
+  cancelIntent: "cancel" | "now";
+}
+
+export interface PipeQueueDeps extends StoringDeps {
+  readonly seat: SeatName;
+  readonly session: PipeSession;
+  readonly clock: Clock;
+  readonly logger: Logger;
+  /** Whether the daemon serves: nothing is written while it does not. */
+  isReady(): boolean;
+}
+
+export interface PipeState extends PipeQueueDeps, AnsweringState {
+  readonly messages: PipeMessage[];
+  readonly byId: Map<string, PipeMessage>;
+  readonly seatFollowers: Set<InboxFollower>;
+  /** The pass in flight, which an action waits for, and whether something asked for another meanwhile. */
+  busy: Promise<void> | undefined;
+  isDirty: boolean;
+  isEnded: boolean;
+  isDetached: boolean;
+  /** Restored work waits until the re-registered launcher first asks. */
+  isWaitingForLauncher: boolean;
+  /** Every line goes to the launcher one at a time, since it takes one line of a seat at a time. */
+  writing: Promise<unknown>;
+  /** Where the transcript was read to, while a message is in the session; undefined while none is. */
+  mark: PipeMark | undefined;
+  /** The next quick look while a cancel is judged; undefined while none is set. */
+  cancelLook: TimerId | undefined;
+  /** Reads the transcript often until every cancel written is judged, so a re-send follows the program at once. */
+  lookSoon(): void;
+}
+
+/** What a pipe message's row keeps of its seam (35-durable-turn-inbox.md section 4). */
+export function pipeFactsOf(message: PipeMessage): PipeFacts {
+  let cancel: PipeFacts["cancel"];
+  if (message.phase === "cancelling") {
+    cancel = {
+      intent: message.cancel?.intent ?? message.cancelIntent,
+      isWritten: message.cancel !== undefined,
+      judgeAt: message.cancel?.judgeAt,
+    };
+  }
+  return {
+    kind: "pipe",
+    uuid: message.uuid,
+    target: message.target,
+    phase: message.phase,
+    isNow: message.isNow,
+    mark: message.handedAt,
+    write: message.write,
+    cancel,
+  };
+}

@@ -1,0 +1,216 @@
+import type { JsonObject, JsonValue } from "./json-value.types.ts";
+import { ok, type ParseResult } from "./protocol-result.ts";
+import {
+  isNumber,
+  isString,
+  type OrUnknown,
+  objectOf,
+  requireMember,
+  requireNullable,
+  requireNumber,
+  requireString,
+} from "./result-field-readers.ts";
+
+/** One of a closed set, or null; the daemon always sends the field. A string outside the set reads as `"unknown"`. */
+function requireNullableMember<Member extends string>(
+  result: JsonObject,
+  key: string,
+  members: readonly Member[],
+): ParseResult<OrUnknown<Member> | undefined> {
+  if (result[key] === null) {
+    return ok(undefined);
+  }
+  return requireMember(result, key, { members });
+}
+
+function requireDeliveryState(result: JsonObject): ParseResult<DeliveryState> {
+  return requireMember(result, "state", { members: DELIVERY_STATES });
+}
+
+/** The part of a delivery's row that says which message it is, and from whom to whom. */
+type DeliveryIdentity = Pick<
+  DeliveryStatusResult,
+  "messageId" | "sender" | "recipient" | "text" | "normalizedHash" | "idempotencyKey"
+>;
+
+/** The part of a delivery's row that says how far the message has got. */
+type DeliveryProgress = Pick<
+  DeliveryStatusResult,
+  | "state"
+  | "attempts"
+  | "failureReason"
+  | "baselineBytes"
+  | "priorMatches"
+  | "enqueuedAt"
+  | "updatedAt"
+  | "lastCheck"
+>;
+
+function readDeliveryIdentity(result: JsonObject): ParseResult<DeliveryIdentity> {
+  const messageId = requireString(result, "messageId");
+  if (!messageId.ok) {
+    return messageId;
+  }
+  const sender = requireString(result, "sender");
+  if (!sender.ok) {
+    return sender;
+  }
+  const recipient = requireString(result, "recipient");
+  if (!recipient.ok) {
+    return recipient;
+  }
+  const text = requireString(result, "text");
+  if (!text.ok) {
+    return text;
+  }
+  const normalizedHash = requireString(result, "normalizedHash");
+  if (!normalizedHash.ok) {
+    return normalizedHash;
+  }
+  const idempotencyKey = requireNullable(result, "idempotencyKey", { isValue: isString });
+  if (!idempotencyKey.ok) {
+    return idempotencyKey;
+  }
+  return ok({
+    messageId: messageId.value,
+    sender: sender.value,
+    recipient: recipient.value,
+    text: text.value,
+    normalizedHash: normalizedHash.value,
+    idempotencyKey: idempotencyKey.value,
+  });
+}
+
+function readDeliveryProgress(result: JsonObject): ParseResult<DeliveryProgress> {
+  const state = requireDeliveryState(result);
+  if (!state.ok) {
+    return state;
+  }
+  const attempts = requireNumber(result, "attempts");
+  if (!attempts.ok) {
+    return attempts;
+  }
+  const failureReason = requireNullable(result, "failureReason", { isValue: isString });
+  if (!failureReason.ok) {
+    return failureReason;
+  }
+  const baselineBytes = requireNullable(result, "baselineBytes", { isValue: isNumber });
+  if (!baselineBytes.ok) {
+    return baselineBytes;
+  }
+  const priorMatches = requireNumber(result, "priorMatches");
+  if (!priorMatches.ok) {
+    return priorMatches;
+  }
+  const enqueuedAt = requireNumber(result, "enqueuedAt");
+  if (!enqueuedAt.ok) {
+    return enqueuedAt;
+  }
+  const updatedAt = requireNumber(result, "updatedAt");
+  if (!updatedAt.ok) {
+    return updatedAt;
+  }
+  const lastCheck = requireNullableMember(result, "lastCheck", DELIVERY_CHECKS);
+  if (!lastCheck.ok) {
+    return lastCheck;
+  }
+  return ok({
+    state: state.value,
+    attempts: attempts.value,
+    failureReason: failureReason.value,
+    baselineBytes: baselineBytes.value,
+    priorMatches: priorMatches.value,
+    enqueuedAt: enqueuedAt.value,
+    updatedAt: updatedAt.value,
+    lastCheck: lastCheck.value,
+  });
+}
+
+/** The six states of the delivery outbox (§4.2) this build knows. The last three are terminal. */
+export const DELIVERY_STATES = [
+  "queued",
+  "actuating",
+  "actuated",
+  "confirmed",
+  "unverifiable",
+  "failed",
+] as const;
+
+/** One of the six, or `"unknown"` for a state a newer daemon added, which no caller may take for a final one. */
+export type DeliveryState = OrUnknown<(typeof DELIVERY_STATES)[number]>;
+
+/** `state` is `queued` on accept, and the row's current state on an idempotent repeat. */
+export interface SendMessageResult {
+  readonly messageId: string;
+  readonly state: DeliveryState;
+}
+
+/**
+ * Why the daemon's last confirmation poll left a row `actuated` (15-fleet-commands.md §4.4): no transcript
+ * file to read yet, a file that could not be read, a file read with no new occurrence of the message, or an
+ * occurrence the outbox could not tell was free.
+ */
+export const DELIVERY_CHECKS = [
+  "transcript-missing",
+  "transcript-unreadable",
+  "no-new-match",
+  "claims-unreadable",
+] as const;
+
+/** One of the four, or `"unknown"` for a reason a newer daemon added. */
+export type DeliveryCheck = OrUnknown<(typeof DELIVERY_CHECKS)[number]>;
+
+/** One outbox row (§4.1), in the wire's camelCase. Times are the daemon's wall milliseconds. */
+export interface DeliveryStatusResult {
+  readonly messageId: string;
+  readonly sender: string;
+  readonly recipient: string;
+  /** The stamped text: the sender, a colon, and the caller's text with its whitespace collapsed. */
+  readonly text: string;
+  readonly normalizedHash: string;
+  readonly idempotencyKey: string | undefined;
+  readonly state: DeliveryState;
+  readonly attempts: number;
+  readonly failureReason: string | undefined;
+  readonly baselineBytes: number | undefined;
+  readonly priorMatches: number;
+  readonly enqueuedAt: number;
+  readonly updatedAt: number;
+  /**
+   * The reason the last confirmation poll recorded. Absent while the row has not been polled and once it
+   * confirmed: the daemon sends it as null then.
+   */
+  readonly lastCheck: DeliveryCheck | undefined;
+}
+
+export function readSendMessageResult(result: JsonValue): ParseResult<SendMessageResult> {
+  const shape = objectOf(result);
+  if (!shape.ok) {
+    return shape;
+  }
+  const messageId = requireString(shape.value, "messageId");
+  if (!messageId.ok) {
+    return messageId;
+  }
+  const state = requireDeliveryState(shape.value);
+  if (!state.ok) {
+    return state;
+  }
+  return ok({ messageId: messageId.value, state: state.value });
+}
+
+export function readDeliveryStatusResult(result: JsonValue): ParseResult<DeliveryStatusResult> {
+  const shape = objectOf(result);
+  if (!shape.ok) {
+    return shape;
+  }
+  const identity = readDeliveryIdentity(shape.value);
+  if (!identity.ok) {
+    return identity;
+  }
+  const progress = readDeliveryProgress(shape.value);
+  if (!progress.ok) {
+    return progress;
+  }
+  return ok({ ...identity.value, ...progress.value });
+}

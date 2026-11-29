@@ -1,0 +1,46 @@
+import { describe, expect, test } from "bun:test";
+import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
+import { seatEnvOf } from "./pipe-seat-env.policy.ts";
+
+const PLAN: PipeSpawnResult = {
+  seat: "demo",
+  token: "fresh-token",
+  argv: ["claude-pipe"],
+  env: Object.fromEntries([
+    ["SEATD_SEAT", "demo"],
+    ["SEATD_SEAT_TOKEN", "fresh-token"],
+    ["TORAD_SEAT", "demo"],
+    ["TORAD_SEAT_TOKEN", "fresh-token"],
+  ]),
+  scope: undefined,
+};
+
+describe("pipe seat environment", () => {
+  test("strips current and legacy seatd authority variables while keeping ordinary caller env and applying plan env", () => {
+    const callerEnv = Object.fromEntries([
+      ["HOME", "/tmp/example-home"],
+      ["CUSTOM_FLAG", "yes"],
+      ["SEATD_ROOT", "/tmp/outer"],
+      ["SEATD_SEAT_TOKEN", "outer-token"],
+      ["TORAD_SEAT", "outer-seat"],
+      ["TORAD_SEAT_TOKEN", "outer-seat-token"],
+      ["TORAD_SEAT_MODEL", "outer-model"],
+      ["TORAD_ATTACH_TOKEN", "outer-attach-token"],
+      ["TORAD_ATTACH_PREFIX", "^B"],
+      ["TORAD_FLEET_ROOT", "/tmp/fleet"],
+      ["TORAD_SEATD_ROOT", "/tmp/legacy-root"],
+      ["TORAD_SEAT_MEMORY_MAX", "2G"],
+    ]);
+
+    expect(seatEnvOf(callerEnv, PLAN)).toEqual(
+      Object.fromEntries([
+        ["HOME", "/tmp/example-home"],
+        ["CUSTOM_FLAG", "yes"],
+        ["SEATD_SEAT", "demo"],
+        ["SEATD_SEAT_TOKEN", "fresh-token"],
+        ["TORAD_SEAT", "demo"],
+        ["TORAD_SEAT_TOKEN", "fresh-token"],
+      ]),
+    );
+  });
+});

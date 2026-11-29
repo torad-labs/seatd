@@ -1,0 +1,216 @@
+import { socketPathIn } from "@seatd/client/fleet-connection";
+import { chooseTokenSource, describeTokenSource } from "@seatd/client/fleet-root";
+import { fileErrorCause, isMissingFile, placeRoot } from "@seatd/client/root-finder";
+import { createSeatdClient } from "@seatd/client/seatd-client";
+import { err, type Result } from "@seatd/protocol/protocol-result";
+import { pathInRoot, ROOT_FILE, type RootRefusal } from "@seatd/protocol/root-folder";
+import { describeVariableConflict } from "@seatd/protocol/variable-names";
+import type { Environment } from "../cli/cli-environment.types.ts";
+import { type DoctorCheck, type DoctorStatus, missingCapabilities } from "../cli/doctor.policy.ts";
+import { withRemediation } from "../cli/doctor-remediation.policy.ts";
+import { failureOf, rootFailureOf } from "../cli/exit-codes.policy.ts";
+import { findToken } from "../cli/fleet-connection.adapter.ts";
+import { hostPlatform } from "../composition/platform.ts";
+import { holderAnswers, userBus } from "./diagnostics-host.adapter.ts";
+import { daemonProfilesCheck, offlineProfilesCheck } from "./doctor-profiles.service.ts";
+
+/*
+ * `seatd doctor`'s checks, in order: socket, token, hello, capabilities and profiles, then the terminal holder and the
+ * user's systemd, which a seat needs to start. A check that needs an earlier one that failed is skipped, and each
+ * check that failed or warned carries what a new user does about it (doctor-remediation.policy.ts).
+ */
+
+/** The terminal holder's socket in the root (20-terminal-holder.md section 4). */
+const HOLDER_SOCKET = "holder.sock";
+
+function check(name: DoctorCheck["name"], status: DoctorStatus, detail: string): DoctorCheck {
+  return { name, status, detail };
+}
+
+/** Why a socket at `socketPath` cannot be looked at: nothing is there, or the system said what is wrong. */
+function socketUnreadableReason(error: unknown, socketPath: string): string {
+  if (isMissingFile(error)) {
+    return `no socket at ${socketPath}; is the daemon running?`;
+  }
+  return `the socket at ${socketPath} cannot be checked: ${fileErrorCause(error)}`;
+}
+
+/** What is at `socketPath`: a socket, something else, or why nothing can be said. */
+async function socketAt(socketPath: string): Promise<Result<true, string>> {
+  try {
+    const stats = await Bun.file(socketPath).stat();
+    if (stats.isSocket()) {
+      return { ok: true, value: true };
+    }
+    return err(`${socketPath} exists but is not a socket`);
+  } catch (error) {
+    return err(socketUnreadableReason(error, socketPath));
+  }
+}
+
+/**
+ * Whether the root's socket is one the daemon could be listening on, and if not, why. Only a path with
+ * nothing at it is "no socket"; a path that cannot be looked at says what the system said. A root that
+ * cannot be placed fails here, with what to fix.
+ */
+async function socketCheck(root: Result<string, string>): Promise<DoctorCheck> {
+  if (!root.ok) {
+    return check("socket", "fail", root.error);
+  }
+  const socketPath = socketPathIn(root.value);
+  const found = await socketAt(socketPath);
+  if (found.ok) {
+    return check("socket", "ok", socketPath);
+  }
+  return check("socket", "fail", found.error);
+}
+
+/** The token check, and the token itself when it resolved, so the handshake does not read it a second time. */
+interface TokenReading {
+  readonly check: DoctorCheck;
+  readonly token: string | undefined;
+}
+
+/** Whether a token resolves. It names where the token came from, never what it is. */
+async function readTokenFor(env: Environment, root: Result<string, string>): Promise<TokenReading> {
+  if (!root.ok) {
+    return { check: check("token", "skipped", "needs the root"), token: undefined };
+  }
+  const chosen = chooseTokenSource({ env, root: root.value, mode: "command" });
+  if (!chosen.ok) {
+    return { check: check("token", "fail", describeVariableConflict(chosen.error)), token: undefined };
+  }
+  const found = await findToken(chosen.value);
+  if (!found.ok) {
+    return { check: check("token", "fail", found.error.reason), token: undefined };
+  }
+  if (found.value === undefined) {
+    const missing = `no host token at ${pathInRoot(root.value, ROOT_FILE.hostToken)}`;
+    return { check: check("token", "fail", missing), token: undefined };
+  }
+  return { check: check("token", "ok", describeTokenSource(chosen.value)), token: found.value };
+}
+
+/** The capabilities check: whether the daemon advertised every capability the CLI needs. */
+function capabilitiesCheck(advertised: readonly string[]): DoctorCheck {
+  const missing = missingCapabilities(advertised);
+  if (missing.length === 0) {
+    return check("capabilities", "ok", `${advertised.length} advertised, every required one present`);
+  }
+  return check("capabilities", "fail", `missing ${missing.join(", ")}`);
+}
+
+/** The handshake, the capabilities it advertised, and the daemon's verdict on its profiles when it gives one. */
+interface Handshake {
+  readonly checks: readonly DoctorCheck[];
+  readonly profiles: DoctorCheck | undefined;
+  readonly isAnswered: boolean;
+}
+
+async function handshakeChecks(input: { readonly root: string; readonly token: string }): Promise<Handshake> {
+  const connected = await createSeatdClient({ socketPath: socketPathIn(input.root), token: input.token });
+  if (!connected.ok) {
+    const failure = failureOf(connected.error);
+    return {
+      checks: [
+        check("hello", "fail", `${failure.error}: ${failure.reason}`),
+        check("capabilities", "skipped", "needs the hello"),
+      ],
+      profiles: undefined,
+      isAnswered: false,
+    };
+  }
+  const client = connected.value;
+  try {
+    return {
+      checks: [
+        check("hello", "ok", `protocol ${client.hello.protocolVersion}`),
+        capabilitiesCheck(client.hello.capabilities),
+      ],
+      profiles: await daemonProfilesCheck(client),
+      isAnswered: true,
+    };
+  } finally {
+    client.close();
+  }
+}
+
+/**
+ * The terminal holder, which must be listening before the daemon starts. A daemon that answers with no holder's
+ * socket in its root runs without one (`SEATD_TERMINAL_HOLDER=off`), which works but ends its seats when it stops.
+ */
+async function holderCheck(root: Result<string, string>, isDaemonAnswering: boolean): Promise<DoctorCheck> {
+  if (!root.ok) {
+    return check("holder", "skipped", "needs the root");
+  }
+  const holderPath = pathInRoot(root.value, HOLDER_SOCKET);
+  if (await holderAnswers(holderPath)) {
+    return check("holder", "ok", holderPath);
+  }
+  if (isDaemonAnswering) {
+    return check("holder", "warn", `no holder at ${holderPath}; the daemon runs without one`);
+  }
+  return check("holder", "fail", `no holder at ${holderPath}; seatd-holder starts first, then seatd-daemon`);
+}
+
+/**
+ * The user's systemd as this shell reaches it, which every Linux seat's scope is started through; a Mac's seats need
+ * none. The daemon starts scopes from its own environment, so a bus this shell cannot reach only warns: it never
+ * changes doctor's verdict.
+ */
+async function systemdCheck(env: Environment): Promise<DoctorCheck> {
+  const bus = await userBus(env);
+  switch (bus.kind) {
+    case "notLinux":
+      return check("systemd", "ok", "not needed: seats here run in session containment");
+    case "noSystemdRun":
+      return check("systemd", "warn", "systemd-run is not installed, so seats cannot be capped");
+    case "unreachable":
+      return check("systemd", "warn", `this shell cannot reach the user's systemd: ${bus.reason}`);
+    default:
+      return check("systemd", "ok", `user manager at ${bus.via}`);
+  }
+}
+
+/** The root as the checks read it: the folder, or the words that say why it cannot be placed. */
+function rootForChecks(placed: Result<string, RootRefusal>): Result<string, string> {
+  if (placed.ok) {
+    return placed;
+  }
+  return err(rootFailureOf(placed.error).reason);
+}
+
+/** What the handshake waits on when it cannot run: the token when the socket is fine, the socket otherwise. */
+function blockerOf(socket: DoctorCheck): "token" | "socket" {
+  if (socket.status === "ok") {
+    return "token";
+  }
+  return "socket";
+}
+
+/** Every check in order, each that failed or warned with what to do about it on this host. */
+export async function runChecks(input: {
+  readonly env: Environment;
+  readonly rootFlag: string | undefined;
+}): Promise<readonly DoctorCheck[]> {
+  const root = rootForChecks(await placeRoot({ rootFlag: input.rootFlag, env: input.env }));
+  const socket = await socketCheck(root);
+  const reading = await readTokenFor(input.env, root);
+  const checks: DoctorCheck[] = [socket, reading.check];
+  let handshake: Handshake = {
+    checks: [
+      check("hello", "skipped", `needs the ${blockerOf(socket)}`),
+      check("capabilities", "skipped", "needs the hello"),
+    ],
+    profiles: undefined,
+    isAnswered: false,
+  };
+  if (root.ok && socket.status === "ok" && reading.token !== undefined) {
+    handshake = await handshakeChecks({ root: root.value, token: reading.token });
+  }
+  checks.push(...handshake.checks);
+  checks.push(handshake.profiles ?? (await offlineProfilesCheck(root, input.env)));
+  checks.push(await holderCheck(root, handshake.isAnswered), await systemdCheck(input.env));
+  const platform = hostPlatform();
+  return checks.map((entry) => withRemediation(entry, platform));
+}

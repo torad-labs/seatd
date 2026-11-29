@@ -1,0 +1,72 @@
+import type { AcpSessionDeps, ClaudeLaunchArgs } from "./acp.types.ts";
+import type { AcpBridgeConfig } from "./acp-bridge-config.policy.ts";
+import { createBunAcpConnection } from "./acp-channel.adapter.ts";
+import type { HookTable } from "./acp-hook-edge.types.ts";
+import { childEnvWith } from "./acp-hook-env.policy.ts";
+import { createHookRunner } from "./acp-hook-run.adapter.ts";
+import { readHookTable } from "./acp-hook-settings.adapter.ts";
+
+/*
+ * The Claude Code settings hooks of a `seatd-pipe --acp` process, and the `agy` it starts with what SessionStart's
+ * hooks exported. `agy`'s environment is the translator's and the session's `hookEnv`, each stripped of the
+ * translator's credentials before they are merged (`acp-hook-env.policy.ts`), so no hook can bring a credential back.
+ */
+
+const DEFAULT_TEMP_DIR = "/tmp";
+
+/** Where a `CLAUDE_ENV_FILE`'s private folder goes: the user's runtime folder, else the temporary one, only absolute. */
+function runtimeFolderOf(env: Readonly<Record<string, string | undefined>>): string {
+  for (const folder of [env.XDG_RUNTIME_DIR, env.TMPDIR]) {
+    if (folder?.startsWith("/") === true) {
+      return folder;
+    }
+  }
+  return DEFAULT_TEMP_DIR;
+}
+
+interface HookProcessOptions {
+  readonly bridge: AcpBridgeConfig;
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly configDir: string | undefined;
+  transcriptPathOf(sessionId: string): string | undefined;
+  log(line: string): void;
+  /** The real path a settings file is read at, or none when it may not be read (`--agy-reads=off`). */
+  resolve(path: string): Promise<string | undefined>;
+}
+
+/** The session's hooks, read once at start; none when no settings source has any. */
+async function hookEdgesOf(options: HookProcessOptions): Promise<Pick<AcpSessionDeps, "hooks" | "startAgy">> {
+  const { bridge, cwd, env } = options;
+  const table: HookTable = await readHookTable({
+    cwd,
+    configDir: options.configDir,
+    homeDir: env.HOME,
+    claudeArgs: bridge.restArgv,
+    extraSettingsPaths: bridge.extraSettingsPaths,
+    log: options.log,
+    resolve: options.resolve,
+  });
+  const startAgy: AcpSessionDeps["startAgy"] = (
+    launch: ClaudeLaunchArgs,
+    started?: { readonly hookEnv: Readonly<Record<string, string>> },
+  ) =>
+    Promise.resolve(
+      createBunAcpConnection(launch, { bridge, cwd, env: childEnvWith(env, started?.hookEnv ?? {}) }),
+    );
+  if (Object.keys(table).length === 0) {
+    return { startAgy, hooks: undefined };
+  }
+  const runner = createHookRunner({ cwd, parentEnv: env, tempDir: runtimeFolderOf(env) });
+  const override = Number(env.CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS);
+  let sessionEndOverrideMs: number | undefined;
+  if (Number.isFinite(override) && override > 0) {
+    sessionEndOverrideMs = override;
+  }
+  return {
+    startAgy,
+    hooks: { table, runner, transcriptPathOf: options.transcriptPathOf, sessionEndOverrideMs },
+  };
+}
+
+export { hookEdgesOf };

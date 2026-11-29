@@ -1,0 +1,188 @@
+import type { AbsolutePath } from "#kernel/absolute-path.ts";
+import type { TimerId } from "#kernel/clock.port.ts";
+import type { EpisodeId } from "#kernel/episode-id.ts";
+import type { JournalBody, JournalKind } from "#kernel/journal.repository.ts";
+import type { LabelMap } from "#kernel/label-map.ts";
+import type { Result } from "#kernel/result.ts";
+import type { ScopeName } from "#kernel/scope-name.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
+import type { TerminalStamp } from "./episode.repository.ts";
+import type { ReplyFields } from "./episode-extensions.port.ts";
+import type { EpisodeEnd, SpawnRequest } from "./seat.types.ts";
+import type { SeatProcess } from "./seat-launcher.port.ts";
+import type { OutputLogSink } from "./seat-output-log.port.ts";
+import type { ExternalLaunch } from "./seat-pipe.port.ts";
+import type { SeatServiceDeps, SpawnFailure } from "./seat-service-deps.port.ts";
+import type { TerminalReplay } from "./terminal-holder.port.ts";
+
+/**
+ * What one generation's process was started as: the argv it was executed with, the profile's arguments included,
+ * and when it started on the wall clock. An adopted seat's comes from its terminal's tag and the holder's spawn time,
+ * so it survives a restart of the daemon (20-terminal-holder.md section 6.2).
+ */
+export interface SeatLaunched {
+  readonly argv: readonly string[];
+  /** Epoch milliseconds. */
+  readonly startedAt: number;
+}
+
+/** What the service holds for one generation of a seat beside its record. */
+export interface SeatRuntime {
+  /** Set once the generation's process exists; undefined while it is still being launched, or never was. */
+  launched: SeatLaunched | undefined;
+  process: SeatProcess | undefined;
+  token: string | undefined;
+  extensionFields: ReplyFields;
+  isScreenOpen: boolean;
+  /** False once the screen's parser failed, so no further chunk reaches it. */
+  isFeeding: boolean;
+  stopTimer: TimerId | undefined;
+  /** The scope stop most recently started; a kill waits for it to answer. */
+  pendingStop: Promise<void> | undefined;
+  /** The labels the spawn stamps on this generation's episode (17-evaluation-layer.md section 1.4). */
+  readonly labels: LabelMap;
+  /**
+   * What rebuilds an adopted seat's screen, held from its adoption until `restoreScreen` opens the
+   * screen with it (20-terminal-holder.md section 6.2). Undefined for a seat this daemon spawned.
+   */
+  replay: TerminalReplay | undefined;
+  /** The screen revision the last checkpoint drew, so an unchanged screen is not drawn again. */
+  checkpointedRevision: number | undefined;
+  /**
+   * The spawn this generation came from, which `respawn` starts the seat again from. Undefined for a seat
+   * adopted from the terminal holder, whose spawn an earlier daemon took.
+   */
+  readonly request: SpawnRequest | undefined;
+  /**
+   * The folder the seat's program was launched in: its spawn's, or the daemon's own when the spawn named none,
+   * or, for an adopted seat, the one its terminal's tag says it was launched in. `list` shows it as `workDir`.
+   */
+  readonly workDir: AbsolutePath;
+  /** The seat stays, its screen readable, once its process exits, until it is killed or respawned. */
+  readonly isRetainedOnExit: boolean;
+  /** Where every byte the process writes is copied, while a log is set (`logOutput`). */
+  outputLog: OutputLogSink | undefined;
+  /**
+   * A pipe seat's launch, whose caller starts and keeps the process with its own input and output
+   * (32-pipe-seats.md). Undefined for a seat on a terminal.
+   */
+  readonly external?: ExternalLaunch | undefined;
+}
+
+export type Admission = Result<{ readonly runtime: SeatRuntime }, SpawnFailure>;
+
+/** An episode's terminal stamp as the service decided it, kept until its write lands. */
+export interface DecidedStamp {
+  readonly seat: SeatName;
+  readonly episode: EpisodeId;
+  readonly terminal: TerminalStamp;
+}
+
+/**
+ * What the seat service keeps between calls: its ports and the state its closures held before the
+ * service was split by concern. Every field is the service's alone, and the service is one turn at a
+ * time, so none of it is guarded.
+ */
+export interface SeatCore {
+  readonly deps: SeatServiceDeps;
+  readonly runtimes: Map<SeatName, SeatRuntime>;
+  /**
+   * The settled natural exits kept for `list`, oldest first. A name leaves the moment its record is
+   * reaped, so a respawned name is never counted twice and an old entry never reaps a newer exit.
+   */
+  readonly tombstones: Set<SeatName>;
+  readonly rejectionMarkers: Set<string>;
+  readonly settleWaiters: Set<() => void>;
+  /**
+   * Terminal stamps decided but not yet written, by episode, oldest first. A stamp's transaction that
+   * threw was undone whole, so its episode is still open on disk and its journal has no line for it.
+   * The stamp waits here and is written again before every later stamp and labeled admission, on a
+   * timer, and at drain. Until it lands its episode counts as unsettled, so the daemon withholds the
+   * graceful marker and the next start recovers the episode. The seat's teardown never waits on it.
+   */
+  readonly pendingStamps: Map<EpisodeId, DecidedStamp>;
+  /**
+   * How each episode ended, by the stamp that won, written or still pending, kept until its
+   * generation's exit is published with it. The exit reads the end from here, never from storage,
+   * so a disk that stops reading after the stamp landed cannot take the end from the exit
+   * (17-evaluation-layer.md section 4).
+   */
+  readonly winningEnds: Map<EpisodeId, EpisodeEnd>;
+  /** Every spawn not yet answered, by seat: what `awaitSpawns` waits on. */
+  readonly spawnsInFlight: Map<SeatName, Set<Promise<unknown>>>;
+  /** The last survivors a scan that answered found. A failed scan leaves them standing. */
+  survivors: readonly ScopeName[];
+  /**
+   * Whether `survivors` came from a scan that answered. Until one does, every admission scans first,
+   * so an unknown set is never trusted as zero (`pty/Lifecycle.kt:959-1013`; `server/Dispatch.kt:876-884`).
+   */
+  isSurvivorSetKnown: boolean;
+  /** The scan in flight, which concurrent admissions join instead of starting another. */
+  survivorScan: Promise<void> | undefined;
+  isDraining: boolean;
+  /**
+   * Whether the drain under way hands the seats to the terminal holder for the next daemon instead
+   * of ending them (20-terminal-holder.md section 6.3). It stays set once the handover is done.
+   */
+  isHandingOver: boolean;
+  stampRetry: TimerId | undefined;
+  /**
+   * What each renamed seat is called, by the name its process was launched under, which stays its key here for the
+   * process's life (33-session-names.md section 5).
+   */
+  readonly callings: Map<SeatName, SeatCalling>;
+  /** The launched name of the seat each new name calls. */
+  readonly keysByName: Map<SeatName, SeatName>;
+}
+
+/** What a renamed seat is called, beside the name its process was launched under (seat-names.service.ts). */
+export interface SeatCalling {
+  name: SeatName;
+  /** The episode that was running at the rename, which a later daemon checks before calling the seat so again. */
+  readonly episode: EpisodeId;
+  /** Every name the seat was called by since its launch, the launched one first. */
+  readonly earlier: SeatName[];
+  /** The process ended and what the seat is declared as moved to `name`; the alias lasts while its record does. */
+  isFolded: boolean;
+}
+
+/** One generation of one seat, as the lifecycle events and effects address it. */
+export interface SeatGeneration {
+  readonly core: SeatCore;
+  readonly seat: SeatName;
+  readonly runtime: SeatRuntime;
+}
+
+export function createSeatCore(deps: SeatServiceDeps): SeatCore {
+  return {
+    deps,
+    runtimes: new Map<SeatName, SeatRuntime>(),
+    tombstones: new Set<SeatName>(),
+    rejectionMarkers: new Set<string>(),
+    settleWaiters: new Set<() => void>(),
+    pendingStamps: new Map<EpisodeId, DecidedStamp>(),
+    winningEnds: new Map<EpisodeId, EpisodeEnd>(),
+    spawnsInFlight: new Map<SeatName, Set<Promise<unknown>>>(),
+    survivors: [],
+    isSurvivorSetKnown: false,
+    survivorScan: undefined,
+    isDraining: false,
+    isHandingOver: false,
+    stampRetry: undefined,
+    callings: new Map<SeatName, SeatCalling>(),
+    keysByName: new Map<SeatName, SeatName>(),
+  };
+}
+
+/** Whether `runtime` is still the generation the seat's name maps to. */
+export function isCurrent(generation: SeatGeneration): boolean {
+  return generation.core.runtimes.get(generation.seat) === generation.runtime;
+}
+
+export function appendJournal(
+  core: SeatCore,
+  kind: JournalKind,
+  entry: { seat: SeatName; episode: EpisodeId | undefined; body: JournalBody },
+): void {
+  core.deps.journal.append({ kind, seat: entry.seat, episode: entry.episode, body: entry.body });
+}

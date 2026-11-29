@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": { "lib": ["ES2024", "ESNext.Disposable", "DOM", "DOM.Iterable"] },
+  "include": ["apps/*/src/**/*.ts", "apps/*/e2e/**/*.ts", "packages/*/src/**/*.ts", "scripts/**/*.ts"]
+}

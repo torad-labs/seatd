@@ -1,0 +1,48 @@
+# seatd-holder, the terminal holder, as a systemd user service (docs/deployment.md).
+# It holds every seat's pseudo-terminal and process, so the feature daemon can restart without ending a seat.
+#
+# ExecStart expects the output of `bun run build` copied to ~/.local/lib/seatd, beside seatd-daemon. Installed
+# anywhere else, change ExecStart with `systemctl --user edit seatd-holder`.
+# That command is also where the holder's one setting goes, as an Environment= line in a drop-in:
+#
+#   [Service]
+#   Environment=SEATD_HOLDER_REPLAY_BYTES=2097152
+#
+# The setting's old name, TORAD_SEATD_HOLDER_REPLAY_BYTES, still works. The holder finds its root as the daemon does,
+# so a root setting given to seatd.service must be given here too, or the two look in different folders.
+#
+# The holder is enabled independently. seatd.service also has Wants= and After= on it, so starting seatd starts
+# the holder first. Restarting seatd leaves this unit running; restarting the holder never restarts seatd,
+# which reconnects instead (docs/deployment.md).
+# Restarting the holder ends every seat.
+
+[Unit]
+Description=seatd-holder, the terminal holder that keeps seatd's seats across a daemon restart
+
+[Service]
+# The holder says READY=1 once it listens and has written holder.token, and STOPPING=1 when told to stop, by
+# sending a Unix datagram directly from its own process; no helper needs to be scheduled under load.
+Type=notify
+NotifyAccess=main
+# Every seat's terminal passes through this one process, so it gets the weight seatd.service has, for its reason.
+CPUWeight=1000
+# systemd --user's unprivileged OOM floor (-500 without CAP_SYS_RESOURCE): clamps this tiny process to score 0 and
+# ranks it ahead of seatd.service (-400) so the stateful terminal holder survives host memory pressure.
+OOMScoreAdjust=-500
+# Full notification queues retry for 15 s; leave headroom for startup on a loaded host.
+TimeoutStartSec=45s
+Restart=on-failure
+RestartSec=2s
+# Every seat's process is the holder's child, in this unit's cgroup. SIGTERM goes to the holder alone: it closes
+# every terminal, which sends each seat's process SIGHUP, reports each exit, sends SIGKILL to what is left after
+# 10 s, and exits 0. With mixed, systemd's own SIGKILL then reaches only what the holder could not end, such as a
+# process that left its terminal behind.
+KillMode=mixed
+# The holder's stop takes at most 14 s: 10 s before its SIGKILL, 2 s for the killed to exit, and 2 s to flush the
+# controller (server/holder-stop.service.ts), after a notification retry budget of up to 15 s.
+# This leaves room before systemd kills it.
+TimeoutStopSec=45s
+ExecStart=%h/.local/lib/seatd/seatd-holder
+
+[Install]
+WantedBy=default.target

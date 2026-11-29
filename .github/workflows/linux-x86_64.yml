@@ -1,0 +1,28 @@
+# Builds seatd's Linux x86_64 release archive on GitHub's runner. It runs the same build scripts/release.sh runs:
+# scripts/build-pinned.sh with its bun .tool-versions pin and Rust rust-toolchain.toml pin, packing through
+# scripts/pack-release.sh, and uploads the archive and its .sha256 as the run's artifacts. This is a check build, named
+# by the commit it was built from; a release's own archives are named by version and come from scripts/release.sh, which
+# does not use this workflow.
+#
+#   gh workflow run linux-x86_64.yml --ref <branch>
+#
+# The runner is pinned to ubuntu-24.04, whose glibc is the 2.39 the release notes state as the floor, so a newer
+# runner image cannot silently raise what the archive runs on.
+name: linux-x86_64 release build
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: scripts/build-pinned.sh --archive "seatd-${GITHUB_SHA::7}-linux-x86_64"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: seatd-${{ github.sha }}-linux-x86_64
+          path: dist/rig-archive

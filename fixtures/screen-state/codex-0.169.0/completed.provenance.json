@@ -1,0 +1,9 @@
+{
+  "version": "codex-cli 0.169.0",
+  "capturedAt": "2026-11-16T17:50:05.121Z",
+  "source": "actual Codex CLI; fresh isolated HOME and CODEX_HOME; owned loopback Responses fixture; no credentials or existing conversations; complete assistant response delivered, no tool call or human approval",
+  "cols": 100,
+  "rows": 36,
+  "expected": "prompt",
+  "captureProgram": "synthetic capture script run for this corpus"
+}

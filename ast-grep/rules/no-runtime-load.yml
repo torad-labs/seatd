@@ -1,0 +1,149 @@
+id: no-runtime-load
+language: TypeScript
+severity: error
+message: No runtime module loading or string execution in governed source. Every module edge must be one dependency-cruiser can see (03-layers-and-boundaries.md).
+note: dependency-cruiser extracts only string-literal and placeholderless-template first arguments, so a nonliteral dynamic import or require produces no edge at all, and no module rule can reject what it loads. Rather than chase spellings, this rule removes every object that carries a loader or executes strings, in every statically named form. The banned surface was enumerated from Bun 1.4.3's own declarations (globals.d.ts and bun.d.ts, 2026-10-17) — the loader globals, the loader-bearing property names on any receiver, the native environments that run source text (ShadowRealm, Worker, ModuleGraph, WebView, Transpiler-by-name), and the bun module's loader exports. A Bun upgrade re-opens that enumeration; re-run the sweep then. Dynamic import is banned. import.meta and Bun may only appear as the object of a member read, so neither can escape into an alias, a destructure or reflection; import.meta's readable members are its data members (url, dir, path). Escaped literals are banned in every position these branches compare by name, because a regex sees raw text while the language decodes. The stated boundary — computed nonliteral access stays legal, as ordinary code — means the rule keeps honest code inside the extracted graph; it does not pretend to stop deliberately obfuscated loading, which no syntax rule can.
+files: ["apps/*/src/**/*.ts", "packages/*/src/**/*.ts", "apps/*/e2e/**/*.ts", "scripts/**/*.ts"]
+rule:
+  any:
+    - pattern: import($A)
+    - pattern: import($A, $B)
+    - pattern: Bun.plugin
+    # import.meta read only as import.meta.url / .dir / .path.
+    - kind: meta_property
+      not:
+        inside:
+          kind: member_expression
+          all:
+            - has: { field: object, kind: meta_property }
+            - has: { field: property, kind: property_identifier, regex: "^(url|dir|path)$" }
+    # Bun only as the object of a member read: never aliased, destructured or passed along.
+    # Its namespace types (Bun.BunFile, Bun.Subprocess) are type syntax and stay allowed.
+    - kind: identifier
+      regex: "^Bun$"
+      not:
+        any:
+          - inside:
+              kind: member_expression
+              has: { field: object, kind: identifier, regex: "^Bun$" }
+          - inside: { kind: nested_type_identifier }
+    # The loader-bearing and string-executing globals, however they are reached by name.
+    # ShadowRealm and Worker are native environments that run source text the graph never sees.
+    - kind: identifier
+      regex: "^(require|module|Reflect|eval|Function|globalThis|global|ShadowRealm|Worker|ModuleGraph)$"
+    # Loader-bearing property names, extracted in any statically named form.
+    - kind: property_identifier
+      regex: "^(constructor|require|getBuiltinModule|createRequire|dlopen|plugin|getOwnPropertyDescriptor|getOwnPropertyDescriptors|importValue|ModuleGraph|import|Transpiler|WebView)$"
+      inside: { kind: member_expression }
+    - kind: pair_pattern
+      has:
+        field: key
+        any:
+          - { kind: property_identifier, regex: "^(constructor|require|getBuiltinModule|createRequire|dlopen|plugin|getOwnPropertyDescriptor|getOwnPropertyDescriptors|evaluate|importValue|ModuleGraph|import|Transpiler|WebView)$" }
+          - { kind: string, regex: "^[\"'](constructor|require|getBuiltinModule|createRequire|dlopen|plugin|getOwnPropertyDescriptor|getOwnPropertyDescriptors|evaluate|importValue|ModuleGraph|import|Transpiler|WebView)[\"']$" }
+          - { kind: template_string, regex: "^`(constructor|require|getBuiltinModule|createRequire|dlopen|plugin|getOwnPropertyDescriptor|getOwnPropertyDescriptors|evaluate|importValue|ModuleGraph|import|Transpiler|WebView)`$" }
+    - kind: shorthand_property_identifier_pattern
+      regex: "^(constructor|require|getBuiltinModule|createRequire|dlopen|plugin|getOwnPropertyDescriptor|getOwnPropertyDescriptors|evaluate|importValue|ModuleGraph|import|Transpiler|WebView)$"
+    - kind: subscript_expression
+      has:
+        field: index
+        any:
+          - { kind: string, regex: "^[\"'](constructor|require|getBuiltinModule|createRequire|dlopen|plugin|getOwnPropertyDescriptor|getOwnPropertyDescriptors|evaluate|importValue|ModuleGraph|import|Transpiler|WebView)[\"']$" }
+          - { kind: template_string, regex: "^`(constructor|require|getBuiltinModule|createRequire|dlopen|plugin|getOwnPropertyDescriptor|getOwnPropertyDescriptors|evaluate|importValue|ModuleGraph|import|Transpiler|WebView)`$" }
+    # The plugin registrar and the module graph imported by name from the "bun" module, matched
+    # on the specifier's name field so a quoted imported name is covered too (namespace and
+    # default forms reach them only through a member read or destructure, banned above).
+    - kind: import_specifier
+      has:
+        field: name
+        any:
+          - { kind: identifier, regex: "^(plugin|ModuleGraph|Transpiler|WebView)$" }
+          - { kind: string, regex: "^[\"'](plugin|ModuleGraph|Transpiler|WebView)[\"']$" }
+      inside:
+        kind: named_imports
+        inside:
+          kind: import_clause
+          inside:
+            kind: import_statement
+            has: { kind: string, regex: "^[\"']bun[\"']$" }
+    # An escaped literal in any position the branches above compare by name. A regex sees raw
+    # source text; the language decodes escapes, so "plugin" as an imported name and
+    # "bun" as a module source would both slip past a spelling comparison. No governed
+    # import or named key needs an escape, so the escape itself is banned there.
+    - kind: string
+      regex: "\\\\"
+      inside: { kind: import_statement }
+    - kind: string
+      regex: "\\\\"
+      inside:
+        kind: pair_pattern
+        has:
+          field: key
+          any:
+            - { kind: string }
+            - { kind: template_string }
+    - kind: template_string
+      regex: "\\\\"
+      inside:
+        kind: pair_pattern
+        has:
+          field: key
+          any:
+            - { kind: string }
+            - { kind: template_string }
+    - kind: string
+      regex: "\\\\"
+      inside:
+        kind: subscript_expression
+        has:
+          field: index
+          any:
+            - { kind: string }
+            - { kind: template_string }
+    - kind: template_string
+      regex: "\\\\"
+      inside:
+        kind: subscript_expression
+        has:
+          field: index
+          any:
+            - { kind: string }
+            - { kind: template_string }
+
+---
+id: no-runtime-evaluate
+language: TypeScript
+severity: error
+message: Runtime string evaluation is forbidden outside the exact browser callback helper.
+note: The browser helper's static Clipboard and DOM function callbacks run through Playwright, not inside the daemon. Every other evaluate property stays forbidden, including aliases and computed spellings under no-runtime-load.
+files: ["apps/*/src/**/*.ts", "packages/*/src/**/*.ts", "apps/*/e2e/**/*.ts", "scripts/**/*.ts"]
+ignores: ["apps/web/e2e/_terminal-journey.adapter.ts"]
+rule:
+  kind: property_identifier
+  regex: "^evaluate$"
+  inside: { kind: member_expression }
+---
+id: browser-evaluate-callback
+language: TypeScript
+severity: error
+message: Browser evaluation must be a direct call with a statically written function callback.
+note: Only this public browser test helper may call evaluate, with a literal arrow/function callback as its first argument. String source, runtime function values and escaped evaluator references remain forbidden.
+files: ["apps/web/e2e/_terminal-journey.adapter.ts"]
+rule:
+  kind: property_identifier
+  regex: "^evaluate$"
+  inside: { kind: member_expression }
+  not:
+    inside:
+      kind: member_expression
+      inside:
+        kind: call_expression
+        field: function
+        has:
+          field: arguments
+          kind: arguments
+          has:
+            nthChild: 1
+            any:
+              - kind: arrow_function
+              - kind: function_expression

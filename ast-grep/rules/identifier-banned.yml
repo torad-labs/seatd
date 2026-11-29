@@ -1,0 +1,27 @@
+id: identifier-banned
+language: TypeScript
+severity: error
+message: This name says nothing about what the value is. Name it for its role.
+note: "A method may be named info, as a log level is (the Logger port in 03-layers-and-boundaries.md). A name taken from another shape is bound under a name of its own, as in `const { data: chunk } = event`."
+rule:
+  any:
+    - all:
+        - regex: "^(data|info|item|items|handle|manager|temp|tmp|obj|val|stuff|thing)$"
+        - any:
+            - { kind: identifier, inside: { kind: variable_declarator, field: name } }
+            - { kind: identifier, inside: { kind: required_parameter, field: pattern } }
+            - { kind: identifier, inside: { kind: optional_parameter, field: pattern } }
+            - { kind: property_identifier, inside: { kind: property_signature, field: name } }
+            - { kind: identifier, inside: { kind: function_declaration, field: name } }
+            # Every other place a name is bound: { data }, { key: data }, [data], ...data, a
+            # default (`{ data = x }`, `[data = x]`), for (const data of ...), catch (data).
+            - kind: shorthand_property_identifier_pattern
+            - { kind: identifier, inside: { kind: pair_pattern, field: value } }
+            - { kind: identifier, inside: { kind: array_pattern } }
+            - { kind: identifier, inside: { kind: rest_pattern } }
+            - { kind: identifier, inside: { kind: assignment_pattern, field: left } }
+            - { kind: identifier, inside: { kind: for_in_statement, field: left } }
+            - { kind: identifier, inside: { kind: catch_clause, field: parameter } }
+    - all:
+        - regex: "^(data|item|items|handle|manager|temp|tmp|obj|val|stuff|thing)$"
+        - { kind: property_identifier, inside: { kind: method_signature, field: name } }

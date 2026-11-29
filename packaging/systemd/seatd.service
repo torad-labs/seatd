@@ -1,0 +1,54 @@
+# seatd, the PTY session daemon, as a systemd user service. README.md says how to install it.
+#
+# ExecStart expects the output of `bun run build` copied to ~/.local/lib/seatd, with libseatd_screen.so beside
+# seatd-daemon. Installed anywhere else, change ExecStart with `systemctl --user edit seatd`.
+# That command is also where the daemon's settings go, as Environment= lines in a drop-in:
+#
+#   [Service]
+#   Environment=SEATD_MAX_SEATS=32
+#   Environment=SEATD_WATCHDOG_TIMEOUT_MS=15000
+#   WatchdogSec=60s
+#
+# Each setting's old TORAD_* name still works; docs/deployment.md lists both names. No extension ships, so setting
+# SEATD_EXTENSIONS stops the daemon at start.
+#
+# The harness profiles live in harness-profiles.json in seatd's root (see docs/deployment.md and
+# docs/harness-profiles.md), and `systemctl --user reload seatd` reads the file again with no seat ended.
+#
+[Unit]
+Description=seatd, the PTY session daemon for agent seats
+# Starting seatd starts the terminal holder first. Wants= rather than Requires=, so a restart of the holder never
+# restarts seatd, which reconnects instead (docs/deployment.md).
+Wants=seatd-holder.service
+After=seatd-holder.service
+
+[Service]
+# The daemon says READY=1 once it listens and has written its token files, and WATCHDOG=1 every third of
+# WatchdogSec, through a nonblocking datagram sent inside the main process. Set WatchdogSec in a service
+# drop-in to tune the watchdog window; keep it at least 15 s (60 s leaves room for a loaded host).
+Type=notify
+NotifyAccess=main
+WatchdogSec=60s
+# Every seat waits on this one process, and a loaded host may run many cgroups beside it at the default weight of
+# 100, builds and seats alike. A larger share keeps a busy host from starving its watchdog beat; its own steady-state
+# work is a few percent of one CPU.
+CPUWeight=1000
+# Keep the session daemon at score 0 under host memory pressure, just behind seatd-holder.service (-500).
+OOMScoreAdjust=-400
+# Readiness retries a full notification queue for SEATD_WATCHDOG_TIMEOUT_MS (15 s by default).
+TimeoutStartSec=45s
+Restart=on-failure
+RestartSec=2s
+# The daemon's working directory is where a seat starts when nothing else names a folder.
+WorkingDirectory=%h
+ExecStart=%h/.local/lib/seatd/seatd-daemon
+# A reload reads the harness profiles file again (docs/harness-profiles.md). One the
+# daemon cannot use leaves the profiles it had, and the journal says why. Every other setting needs a restart.
+ExecReload=/bin/kill -HUP $MAINPID
+# What the daemon creates in its root is its owner's alone. The daemon makes seatd.db and its token files 0600
+# itself; this keeps anything it adds later the same. The holder starts the seats, so they keep the holder's umask;
+# with SEATD_TERMINAL_HOLDER=off they run in this process and start under this one.
+UMask=0077
+
+[Install]
+WantedBy=default.target

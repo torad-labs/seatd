@@ -1,0 +1,48 @@
+import type { Result } from "@seatd/protocol/protocol-result";
+import type { DeliveryStatusResult, SendMessageResult } from "@seatd/protocol/verb-results-messaging";
+import { readDeliveryStatusResult } from "@seatd/protocol/verb-results-messaging";
+import type { IdentifyResult } from "@seatd/protocol/verb-results-session";
+import type { StatusResult } from "@seatd/protocol/verb-results-status";
+import { VERBATIM_TURN_CAPABILITY } from "@seatd/protocol/verbs-messaging";
+import type { ClientFailure } from "./client-failure.ts";
+import { unadvertisedFailure } from "./launch-capabilities.service.ts";
+import type { SeatdClient, SendMessageRequest } from "./seatd-client.types.ts";
+import type { SeatdConnection } from "./seatd-connection.service.ts";
+import { argsOf } from "./verb-arguments.policy.ts";
+
+type Reply<Value> = Promise<Result<Value, ClientFailure>>;
+type MessagingVerbs = Pick<SeatdClient, "sendMessage" | "deliveryStatus" | "status" | "identify">;
+
+/** The client's messaging verbs: a message, its delivery, a seat's status and who a token is. */
+export function messagingVerbsOf(connection: SeatdConnection): MessagingVerbs {
+  return {
+    sendMessage(request: SendMessageRequest): Reply<SendMessageResult> {
+      // A daemon that does not read `verbatim` would stamp the text and fold its lines: never sent to one.
+      if (request.verbatim === true && !connection.hello.capabilities.includes(VERBATIM_TURN_CAPABILITY)) {
+        return Promise.resolve({ ok: false, error: unadvertisedFailure(VERBATIM_TURN_CAPABILITY) });
+      }
+      return connection.sendVerb(
+        "sendMessage",
+        argsOf({
+          seat: request.seat,
+          text: request.text,
+          idempotencyKey: request.idempotencyKey,
+          delivery: request.delivery,
+          verbatim: request.verbatim,
+        }),
+      );
+    },
+    deliveryStatus(messageId: string): Reply<DeliveryStatusResult> {
+      return connection.sendVerbReadBy("deliveryStatus", {
+        args: argsOf({ messageId }),
+        read: readDeliveryStatusResult,
+      });
+    },
+    status(seat: string): Reply<StatusResult> {
+      return connection.sendVerb("status", argsOf({ seat }));
+    },
+    identify(token: string): Reply<IdentifyResult> {
+      return connection.sendVerb("identify", { token });
+    },
+  };
+}

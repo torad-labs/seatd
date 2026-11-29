@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Optional remote frontend, packaging/systemd/seatd-web.service on a Mac. The daemon socket remains local and
+  authenticated. It binds 127.0.0.1:8789; expose that through private HTTPS, never through Funnel.
+
+  Set SEATD_WEB_ORIGIN below to your HTTPS origin, such as https://your-tailnet-host:9443, and SEATD_ROOT to the
+  daemon's root when ai.torad.seatd sets one. web.log is written in that root, with the last one moved to web.log.1.
+  After an edit, run launchctl bootout and launchctl bootstrap for this job.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>ai.torad.seatd-web</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>root="${SEATD_ROOT:-$HOME/.local/state/seatd}"; log="$root/web.log"; program="$HOME/.local/lib/seatd/seatd-web"; mkdir -p -m 0700 "$root" || exit 78; mv -f "$log" "$log.1" 2&gt;/dev/null; if [ ! -x "$program" ]; then echo "seatd-web: launchd found no program at $program: copy the release's files into $HOME/.local/lib/seatd (docs/getting-started.md, Install the programs)" &gt;&gt; "$log"; exit 78; fi; cd "$HOME" &amp;&amp; exec "$program" serve --public-origin "$SEATD_WEB_ORIGIN" &gt;&gt; "$log" 2&gt;&amp;1</string>
+  </array>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>SEATD_WEB_ORIGIN</key>
+    <string>http://127.0.0.1:8789</string>
+  </dict>
+
+  <key>RunAtLoad</key>
+  <true/>
+
+  <!-- The unit's Restart=on-failure and RestartSec=2s. -->
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>2</integer>
+
+  <!-- The unit's UMask=0077, in decimal as launchd reads it. -->
+  <key>Umask</key>
+  <integer>63</integer>
+</dict>
+</plist>

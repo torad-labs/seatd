@@ -1,0 +1,136 @@
+/**
+ * Reads the transcript files the seats' harnesses write, in the format and folders each one's profile
+ * names, for messaging's confirmation and status's last reply (15-fleet-commands.md §4.4, §5,
+ * 16-provider-profiles.md section 4). Reads stream in 1 MiB chunks, cache matched line offsets, and tail
+ * assistant replies so no transcript read blocks the daemon's main loop.
+ */
+
+import type { SessionInspection } from "@seatd/protocol/verb-session-identity";
+import type { TranscriptPort, TranscriptSource } from "#features/messaging/transcript.port.ts";
+import type { SessionTarget } from "#features/sessions/session-identity.port.ts";
+import type { ActivityRecord, ActivityRecordRules } from "#kernel/activity-record.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
+import { harnessProcessOf } from "./harness-record.adapter.ts";
+import { createRolloutState, processOf } from "./seat-rollout.adapter.ts";
+import { bindInspectedSession } from "./session-binding.adapter.ts";
+import { inspectSession, inspectSessionTarget } from "./session-inspection.adapter.ts";
+import { normalizeTranscriptText } from "./transcript.policy.ts";
+import { readActivityRecord } from "./transcript-activity.adapter.ts";
+import { byteSize } from "./transcript-bytes.adapter.ts";
+import { createTurnCounter } from "./transcript-counter.adapter.ts";
+import type { SeatProcess } from "./transcript-locator.adapter.ts";
+import type { RolloutState, TranscriptAdapterDeps } from "./transcript-seats.types.ts";
+import { locateSource, lookupOf, runningSessionOf, sessionQueryOf } from "./transcript-sources.adapter.ts";
+import { readLatestAssistant } from "./transcript-tail.adapter.ts";
+
+// Only a provider known to keep no transcript the daemon reads keeps nothing to read. A seat with no
+// declaration yet, or one whose declaration cannot be read, has an unknown provider, which the row
+// waits out.
+function keepsTranscript(deps: TranscriptAdapterDeps, seat: SeatName): boolean {
+  try {
+    const declaration = deps.getDeclaration(seat);
+    return declaration === undefined || deps.layoutOf(declaration.provider) !== undefined;
+  } catch {
+    return true;
+  }
+}
+
+function readLatestReply(path: string): string | undefined {
+  try {
+    return readLatestAssistant(path);
+  } catch {
+    return undefined;
+  }
+}
+
+function readProcessActivity(
+  state: RolloutState,
+  seat: SeatName,
+  rules: ActivityRecordRules,
+): ActivityRecord | undefined {
+  const query = lookupOf(state.deps, seat);
+  const process = processOf(state.deps, seat);
+  if (query?.layout?.format !== "processRecords" || process === undefined) {
+    return undefined;
+  }
+  const record = state.locator.readProcessRecord(query.layout, {
+    ...query.lookup,
+    process: harnessProcessOf(state, { layout: query.layout, lookup: query.lookup, process }),
+  });
+  if (record === undefined || !query.isCurrent()) {
+    return undefined;
+  }
+  return readActivityRecord(record.text, rules);
+}
+
+function createTranscriptAdapter(deps: TranscriptAdapterDeps): TranscriptPort & {
+  readProcessActivity(seat: SeatName, rules: ActivityRecordRules): ActivityRecord | undefined;
+  inspectSession(seat: SeatName): SessionInspection;
+  sessionTarget(seat: SeatName): SessionTarget;
+  bindSession(
+    seat: SeatName,
+    options: { readonly selection: string; readonly sessionId?: string | undefined },
+  ):
+    | { readonly ok: true; readonly result: SessionInspection }
+    | { readonly ok: false; readonly reason: string };
+  /** Undefined when the file holds no reply in reach, or cannot be read: status then falls back to the screen. */
+  readLatestAssistantText(path: string): string | undefined;
+  /**
+   * The session a `dayFolders` or `sessionFiles` seat runs now, found as `locate` finds it, and recorded
+   * the same way when found from the process.
+   */
+  runningSession(
+    seat: SeatName,
+  ): { readonly sessionId: string; readonly process: SeatProcess | undefined } | undefined;
+} {
+  const state = createRolloutState(deps);
+  const counter = createTurnCounter();
+  const port: TranscriptPort = {
+    normalize: (text: string): string => normalizeTranscriptText(text),
+    keepsTranscript: (seat: SeatName): boolean => keepsTranscript(deps, seat),
+    locate: (seat: SeatName, sessionId?: string): TranscriptSource | undefined =>
+      locateSource(state, seat, sessionId),
+    size: (path: string): number | undefined => byteSize(path),
+    countMatches: (
+      path: string,
+      options: {
+        readonly fromByte: number;
+        readonly toByte: number;
+        readonly normalized: string;
+        readonly nativeMessageId?: string | undefined;
+      },
+    ): number =>
+      counter.countUserTurns(path, {
+        from: Math.max(0, options.fromByte),
+        to: options.toByte,
+        normalized: options.normalized,
+        nativeMessageId: options.nativeMessageId,
+      }),
+  };
+  return Object.assign(Object.create(null), port, {
+    readProcessActivity: (seat: SeatName, rules: ActivityRecordRules): ActivityRecord | undefined =>
+      readProcessActivity(state, seat, rules),
+    inspectSession: (seat: SeatName): SessionInspection =>
+      inspectSession(state, seat, { query: sessionQueryOf(deps, seat) }).result,
+    sessionTarget: (seat: SeatName): SessionTarget =>
+      inspectSessionTarget(state, seat, { query: sessionQueryOf(deps, seat) }),
+    bindSession: (
+      seat: SeatName,
+      options: { readonly selection: string; readonly sessionId?: string | undefined },
+    ):
+      | { readonly ok: true; readonly result: SessionInspection }
+      | { readonly ok: false; readonly reason: string } =>
+      bindInspectedSession(state, seat, {
+        ...options,
+        query: sessionQueryOf(deps, seat),
+      }),
+    runningSession: (
+      seat: SeatName,
+    ): { readonly sessionId: string; readonly process: SeatProcess | undefined } | undefined =>
+      runningSessionOf(state, seat),
+    readLatestAssistantText: (path: string): string | undefined => readLatestReply(path),
+  });
+}
+
+export type { KnownSeatProcess, ProcessPlace, TranscriptAdapterDeps } from "./transcript-seats.types.ts";
+export { createTranscriptAdapter };

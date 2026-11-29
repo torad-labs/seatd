@@ -1,0 +1,137 @@
+const NO_FLAGS: readonly string[] = [];
+
+const DECLARATION_FLAGS = [
+  "--provider",
+  "--work-dir",
+  "--model",
+  "--effort",
+  "--group",
+  "--work",
+  "--env",
+] as const;
+
+/** Each cap `groupSet` takes, by its flag, and the cap's name on the wire (28-seat-groups.md). */
+const GROUP_CAP_TABLE = {
+  "--memory-high": "memoryHigh",
+  "--memory-max": "memoryMax",
+  "--cpu-quota": "cpuQuota",
+  "--tasks-max": "tasksMax",
+  "--cpu-weight": "cpuWeight",
+  "--io-weight": "ioWeight",
+} as const;
+
+/** A command's spec: what the parts leave out is nothing required, no flags and no tail. */
+function spec(parts: Partial<CommandSpec>): CommandSpec {
+  return {
+    operands: [],
+    isVariadic: false,
+    isOperandList: false,
+    valueFlags: NO_FLAGS,
+    repeatableValueFlags: NO_FLAGS,
+    switchFlags: NO_FLAGS,
+    tail: "none",
+    ...parts,
+  };
+}
+
+const SPEC_TABLE = {
+  declare: spec({
+    operands: ["seat"],
+    valueFlags: [...DECLARATION_FLAGS, "--harness-session", "--endpoint"],
+    repeatableValueFlags: ["--env"],
+    switchFlags: ["--if-absent", "--clear-work"],
+    tail: "extraArgs",
+  }),
+  undeclare: spec({ operands: ["seat"] }),
+  start: spec({
+    operands: ["seat"],
+    valueFlags: [...DECLARATION_FLAGS, "--session"],
+    repeatableValueFlags: ["--env"],
+    switchFlags: ["--attach", "--raw", "--safe", "--read-only", "--clear-work"],
+    tail: "extraArgs",
+  }),
+  stop: spec({ operands: ["seat"], valueFlags: ["--episode-label"] }),
+  rename: spec({ operands: ["seat", "to"] }),
+  resize: spec({ operands: ["seat", "size"] }),
+  resume: spec({ operands: ["seat"], valueFlags: ["--session"] }),
+  restart: spec({ operands: ["seat"], valueFlags: ["--session"] }),
+  bypassOnFirstLaunch: spec({ operands: ["sessionId"] }),
+  recover: spec({}),
+  spawn: spec({}),
+  respawn: spec({}),
+  logOutput: spec({ isOperandList: true, valueFlags: ["--max-bytes"], switchFlags: ["--off"] }),
+  waitFor: spec({ isOperandList: true, valueFlags: ["--timeout"] }),
+  signalChannel: spec({ isOperandList: true }),
+  legacy: spec({}),
+  list: spec({ valueFlags: ["--by"] }),
+  top: spec({ valueFlags: ["--by", "--interval"] }),
+  attach: spec({ operands: ["seat"], switchFlags: ["--raw", "--safe", "--unsafe-raw", "--read-only"] }),
+  sendMessage: spec({
+    operands: ["seat"],
+    isVariadic: true,
+    valueFlags: ["--delivery", "--idempotency-key"],
+    switchFlags: ["--wait", "--verbatim"],
+    tail: "words",
+  }),
+  deliveryStatus: spec({ operands: ["messageId"] }),
+  status: spec({ operands: ["seat"] }),
+  seatInfo: spec({ operands: ["seat"] }),
+  seatProcessCheck: spec({ operands: ["seat", "pid", "procStart"] }),
+  readStyledScreen: spec({ operands: ["seat"] }),
+  screenState: spec({ valueFlags: ["--seat", "--provider"] }),
+  sessionInspect: spec({ operands: ["seat"] }),
+  sessionBind: spec({ operands: ["seat", "sessionId", "selection"] }),
+  sessionClear: spec({ operands: ["seat", "selection"] }),
+  resolve: spec({ valueFlags: ["--seat", "--desktop", "--session"] }),
+  readScreen: spec({ operands: ["seat"], valueFlags: ["--since"] }),
+  capture: spec({ operands: ["seat"], valueFlags: ["--lines"] }),
+  subscribe: spec({ operands: ["seat"], switchFlags: ["--until-stdin-closes"] }),
+  wait: spec({ operands: ["seat"], valueFlags: ["--until", "--timeout"] }),
+  sendKey: spec({ operands: ["seat", "key"] }),
+  sendKeys: spec({ operands: ["seat"], isVariadic: true }),
+  type: spec({ operands: ["seat"], isVariadic: true, switchFlags: ["--paste", "--enter"], tail: "words" }),
+  interrupt: spec({ operands: ["seat"] }),
+  groupSet: spec({ operands: ["group"], valueFlags: Object.keys(GROUP_CAP_TABLE) }),
+  groupStatus: spec({ operands: ["group"] }),
+  seatUsage: spec({ isOperandList: true }),
+  activityHistory: spec({ isOperandList: true, valueFlags: ["--since"] }),
+  whoami: spec({}),
+  doctor: spec({}),
+  version: spec({}),
+};
+
+type CommandName = keyof typeof SPEC_TABLE;
+
+function isCommandName(word: string | undefined): word is CommandName {
+  return word !== undefined && Object.hasOwn(SPEC_TABLE, word);
+}
+
+/** What a command takes beyond the global options. */
+export interface CommandSpec {
+  /** The operands that must be present, in order. */
+  readonly operands: readonly string[];
+  /** True when operands beyond those are the message's words. */
+  readonly isVariadic: boolean;
+  /** True when operands beyond those are more of one kind, such as seat names, with the flags read wherever they sit. */
+  readonly isOperandList: boolean;
+  readonly valueFlags: readonly string[];
+  /** Value flags whose occurrences are collected in order instead of refused as duplicates. */
+  readonly repeatableValueFlags: readonly string[];
+  readonly switchFlags: readonly string[];
+  /** What follows a bare `--`: nothing is allowed, extra arguments for the provider, or message words. */
+  readonly tail: "none" | "extraArgs" | "words";
+}
+
+/** A flag is `--name`; a lone `-` and single-dash words are operands, so `-` can mean standard input. */
+export function isFlagToken(token: string): boolean {
+  return token.startsWith("--") && token.length > 2;
+}
+
+/** What each `seatd <command>` takes, by the command's name. */
+export const COMMAND_SPECS: Readonly<Record<CommandName, CommandSpec>> = SPEC_TABLE;
+
+/** Each cap `groupSet` takes, by its flag, and the cap's name on the wire. */
+export const GROUP_CAP_FLAGS: Readonly<Record<string, string>> = GROUP_CAP_TABLE;
+
+export type { CommandName };
+export { isCommandName };

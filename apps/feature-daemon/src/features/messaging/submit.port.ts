@@ -1,0 +1,58 @@
+import type { Result } from "#kernel/result.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
+
+export type ScreenHash = number;
+
+export interface SeatGone {
+  readonly kind: "seatGone";
+  readonly seat: SeatName;
+}
+
+/** A pipe seat's launcher took no line, so nothing reached the program and a resend is safe (32-pipe-seats.md). */
+export interface InputNotTaken {
+  readonly kind: "inputNotTaken";
+  readonly reason: string;
+}
+
+export type SubmitFailure = SeatGone | { readonly kind: "pasteMarkerInText" } | InputNotTaken;
+
+export interface SubmitReceipt {
+  /** How the closed loop ended (`SubmitOutcome` in the submit feature): `submitted`, `clearNotObserved` and the rest. */
+  readonly outcome: { readonly kind: string; readonly attempts: number };
+  readonly screenHash: ScreenHash;
+}
+
+/**
+ * Messaging feature -> submit path (15-fleet-commands.md §8).
+ * Mirrors SubmitService + the shell wall probe; the verbatim signature builders on both sides code to.
+ */
+export interface SubmitPort {
+  /** `sent.at` is when the message was enqueued: a pipe seat takes a turn only from after its session started. */
+  submit(
+    seat: SeatName,
+    text: string,
+    sent?: { readonly at: number },
+  ): Promise<Result<SubmitReceipt, SubmitFailure>>;
+  isShellSeat(seat: SeatName): boolean;
+  /** True for a pipe seat, whose input belongs to the program that started it (32-pipe-seats.md). Absent means none is. */
+  isPipeSeat?(seat: SeatName): boolean;
+  /**
+   * True for a pipe seat whose program reads a person's own turn as a line its launcher writes between its caller's
+   * lines (its profile's `pipeTurn`); `submit` then hands that line over. Absent means none does.
+   */
+  takesPipeTurns?(seat: SeatName): boolean;
+  /** True when the seat's frame currently shows a modal that should hold delivery (15-fleet-commands.md §4.5). Absent means never held. */
+  isModalHeld?(seat: SeatName): boolean;
+  /**
+   * False while the seat's harness profile names an input box and its frame draws none yet, as while the program
+   * starts (15-fleet-commands.md §4.5). True for a seat whose harness draws none, and for a frame that cannot be
+   * read, which the closed loop then reports. Absent means the input is always shown.
+   */
+  isInputShown?(seat: SeatName): boolean;
+  /**
+   * True while no paste may start on any seat, as while the daemon stops (15-fleet-commands.md §4.5). A row's
+   * turn then writes nothing and ends, so the row stays queued or held as it was for the next daemon, and no
+   * modal hold is stamped or timed for it. Absent means pastes may always start.
+   */
+  isPaused?(): boolean;
+}

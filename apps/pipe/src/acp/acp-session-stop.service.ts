@@ -1,0 +1,72 @@
+import type { JsonRecord } from "./acp.types.ts";
+import { controlError, controlOk } from "./acp-control-frames.policy.ts";
+import { stringField } from "./acp-json.policy.ts";
+import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+
+/*
+ * Desktop's `stop_task` on `agy`, as a native session answers it: the one task stops, the turn and every other task
+ * go on, and Desktop sees the task end as stopped. A subagent is its own `agy` conversation, which `session/cancel`
+ * with its id stops alone (measured with agy 1.5.15, November 24, 2026). A command is stopped by signalling the
+ * process group `agy` runs it in. The reply says what was done, and an error says why nothing was.
+ */
+
+function stoppedReply(state: AcpSessionState, requestId: string, taskId: string): void {
+  state.live?.drawer.endStoppedTask(taskId);
+  state.deps.writeLine(controlOk(requestId));
+}
+
+async function stopCommandTask(
+  state: AcpSessionState,
+  requestId: string,
+  target: { readonly taskId: string; readonly command: string | undefined },
+): Promise<void> {
+  if (target.command === undefined || state.deps.stopCommand === undefined) {
+    state.deps.writeLine(controlError(requestId, "stop_task: this command's process cannot be found"));
+    return;
+  }
+  const outcome = await state.deps.stopCommand(target.command);
+  if (outcome === "ambiguous") {
+    state.deps.writeLine(
+      controlError(requestId, "stop_task: two running commands match this one, so neither was stopped"),
+    );
+    return;
+  }
+  if (outcome !== "stopped") {
+    state.deps.writeLine(controlError(requestId, "stop_task: the command is no longer running"));
+    return;
+  }
+  stoppedReply(state, requestId, target.taskId);
+}
+
+/** Stops the task Desktop names, and ends it as stopped (`endStoppedTask`). */
+async function handleStopTaskControl(
+  state: AcpSessionState,
+  requestId: string,
+  request: JsonRecord,
+): Promise<void> {
+  const taskId = stringField(request, "task_id");
+  if (taskId === undefined || taskId.length === 0) {
+    state.deps.writeLine(controlError(requestId, "stop_task: task_id must be a string"));
+    return;
+  }
+  const { live } = state;
+  const target = live?.drawer.taskToStop(taskId);
+  if (live === undefined || target === undefined || target.kind === "not_found") {
+    state.deps.writeLine(controlError(requestId, `stop_task: no running task ${taskId}`));
+    return;
+  }
+  if (target.kind === "command") {
+    await stopCommandTask(state, requestId, target);
+    return;
+  }
+  if (target.conversationId === undefined) {
+    state.deps.writeLine(
+      controlError(requestId, "stop_task: the subagent has not started yet; stop it again"),
+    );
+    return;
+  }
+  live.connection.notify("session/cancel", { sessionId: target.conversationId });
+  stoppedReply(state, requestId, target.taskId);
+}
+
+export { handleStopTaskControl };

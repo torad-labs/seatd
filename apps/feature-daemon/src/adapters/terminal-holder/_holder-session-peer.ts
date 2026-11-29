@@ -1,0 +1,184 @@
+import { type EncodedFrame, encodeHeldEnd, encodeWelcome } from "@seatd/holder-protocol/holder-encoders";
+import { createHolderFrameDecoder } from "@seatd/holder-protocol/holder-frames";
+import type { ControllerMessage } from "@seatd/holder-protocol/holder-messages.types";
+import { readControllerFrame } from "@seatd/holder-protocol/holder-readers";
+import type { HolderDisconnect, HolderEvents } from "#features/seats/terminal-holder.port.ts";
+import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
+import type { ChildLaunch } from "#kernel/child-launch.ts";
+import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
+import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
+import { waitFor } from "./_holder-wait-peer.ts";
+
+interface ReceivingPeer {
+  readonly view: SessionPeer;
+  receive(bytes: Uint8Array): void;
+  closed(): void;
+}
+
+function socketPeer(socket: Bun.Socket<undefined>): ReceivingPeer {
+  const decoder = createHolderFrameDecoder();
+  const messages: ControllerMessage[] = [];
+  const state = { isClosed: false };
+  const send = (frame: EncodedFrame): void => {
+    if (!frame.ok) {
+      throw new Error("The fixture's frame exceeded the holder limit");
+    }
+    socket.write(frame.value);
+  };
+  const welcome = (protocol = 1): void => {
+    send(
+      encodeWelcome({
+        protocol,
+        holder: { pid: 4242, instance: "fixture-holder", startedAt: 1 },
+        capabilities: [],
+        replayBytes: 1024,
+      }),
+    );
+  };
+  return {
+    view: {
+      messages,
+      get isClosed(): boolean {
+        return state.isClosed;
+      },
+      send,
+      welcome,
+      handOver: (): void => {
+        welcome();
+        send(encodeHeldEnd());
+      },
+      close: (): void => socket.terminate(),
+    },
+    receive: (bytes: Uint8Array): void => {
+      const pushed = decoder.push(bytes);
+      if (pushed.failure !== undefined) {
+        throw new Error(`The controller sent a broken frame: ${pushed.failure.kind}`);
+      }
+      for (const frame of pushed.frames) {
+        const read = readControllerFrame(frame);
+        if (!read.ok || read.value === undefined) {
+          throw new Error("The controller sent an unreadable frame");
+        }
+        messages.push(read.value);
+      }
+    },
+    closed: (): void => {
+      state.isClosed = true;
+    },
+  };
+}
+
+function listen(socketPath: string, peers: SessionPeer[]): Disposable {
+  const sockets = new Map<Bun.Socket<undefined>, ReceivingPeer>();
+  const server = Bun.listen<undefined>({
+    unix: socketPath,
+    socket: {
+      open: (socket: Bun.Socket<undefined>): void => {
+        const peer = socketPeer(socket);
+        peers.push(peer.view);
+        sockets.set(socket, peer);
+      },
+      data: (socket: Bun.Socket<undefined>, bytes: Uint8Array): void => sockets.get(socket)?.receive(bytes),
+      close: (socket: Bun.Socket<undefined>): void => {
+        sockets.get(socket)?.closed();
+        sockets.delete(socket);
+      },
+    },
+  });
+  return {
+    [Symbol.dispose]: (): void => {
+      for (const socket of sockets.keys()) {
+        socket.terminate();
+      }
+      server.stop(true);
+    },
+  };
+}
+
+async function makeRoot(stack: AsyncDisposableStack): Promise<AbsolutePath> {
+  const root = parseAbsolutePath(`/tmp/seatd-holder-session-${crypto.randomUUID()}`);
+  if (!root.ok) {
+    throw new Error("The fixture needs an absolute root");
+  }
+  const rootDir = root.value;
+  if ((await Bun.spawn(["mkdir", "-m", "700", rootDir]).exited) !== 0) {
+    throw new Error("The holder fixture root could not be created");
+  }
+  stack.defer(async () => {
+    if ((await Bun.spawn(["rm", "-rf", rootDir]).exited) !== 0) {
+      throw new Error("The holder fixture root could not be removed");
+    }
+  });
+  return rootDir;
+}
+
+export interface SessionPeer {
+  readonly messages: readonly ControllerMessage[];
+  readonly isClosed: boolean;
+  send(frame: EncodedFrame): void;
+  welcome(protocol?: number): void;
+  handOver(): void;
+  close(): void;
+}
+
+export interface SessionPeerRig extends AsyncDisposable {
+  readonly rootDir: AbsolutePath;
+  /** A launch no test here takes: they run as a systemd service, whose daemon never starts a holder. */
+  readonly launch: ChildLaunch;
+  readonly socketPath: string;
+  readonly token: string;
+  readonly clock: ManualClock;
+  readonly logger: MemoryLogger;
+  readonly events: HolderEvents;
+  readonly disconnected: readonly HolderDisconnect[];
+  readonly output: readonly Uint8Array[];
+  peer(index?: number): Promise<SessionPeer>;
+}
+
+/** A framed Unix peer, without a PTY or child process. Each connection has its own decoder. */
+export async function sessionPeerRig(): Promise<SessionPeerRig> {
+  const stack = new AsyncDisposableStack();
+  try {
+    const rootDir = await makeRoot(stack);
+    const socketPath = `${rootDir}/holder.sock`;
+    const token = "fixture-token";
+    const peers: SessionPeer[] = [];
+    const clock = createManualClock();
+    const logger = createMemoryLogger();
+    const disconnected: HolderDisconnect[] = [];
+    const output: Uint8Array[] = [];
+    await Bun.write(`${rootDir}/holder.token`, token);
+    stack.use(listen(socketPath, peers));
+    return {
+      rootDir,
+      launch: { command: ["false"], env: {} },
+      socketPath,
+      token,
+      clock,
+      logger,
+      disconnected,
+      output,
+      events: {
+        output: (_id: number, bytes: Uint8Array): void => {
+          output.push(bytes);
+        },
+        exited: (): void => undefined,
+        stopping: (): void => undefined,
+        disconnected: (cause: HolderDisconnect): void => {
+          disconnected.push(cause);
+        },
+      },
+      peer: (index = 0): Promise<SessionPeer> =>
+        waitFor(() => {
+          const peer = peers[index];
+          if (peer?.messages.some((message) => message.kind === "hello")) {
+            return peer;
+          }
+        }),
+      [Symbol.asyncDispose]: (): Promise<void> => stack.disposeAsync(),
+    };
+  } catch (error) {
+    await stack.disposeAsync();
+    throw error;
+  }
+}

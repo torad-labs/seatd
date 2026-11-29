@@ -1,0 +1,112 @@
+import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
+import { switchForModel } from "@seatd/pipe-plan/model-switch";
+import {
+  modelSwitchesOf,
+  type PipeModelSwitch,
+  type PipeSpawnResult,
+} from "@seatd/protocol/verb-pipe-seat-results";
+import {
+  type InitialProgram,
+  initialProgramOf,
+  modelOfArgs,
+  returnArgs,
+  translatorArgvOf,
+} from "./pipe-model-switch.policy.ts";
+
+/*
+ * Launch argv derivation for `seatd-pipe` model switches: splits the containment wrapper from the planned
+ * command and routes initial launches whose `--model` belongs to a translator straight onto that translator.
+ */
+
+const ACP_MODE_FLAG = "--acp";
+
+/** Match a bridge executable before interpreting its mode flag; a plain program can have a flag of the same name. */
+function usesAcpMode(
+  command: readonly string[],
+  options: { readonly self: SelfCommand; readonly switches: readonly PipeModelSwitch[] },
+): boolean {
+  const [executable, ...args] = command;
+  const { self, switches } = options;
+  if (
+    executable !== self.path &&
+    executable?.split("/").at(-1) !== "seatd-pipe" &&
+    !switches.some((entry) => entry.translator === executable)
+  ) {
+    return false;
+  }
+  if (self.leadingArgs.every((word, index) => args[index] === word)) {
+    return args[self.leadingArgs.length] === ACP_MODE_FLAG;
+  }
+  return args[0] === ACP_MODE_FLAG;
+}
+
+function wrapperOf(plan: PipeSpawnResult, executable: string, args: readonly string[]): readonly string[] {
+  const at = plan.argv.length - args.length - 1;
+  if (at >= 0 && plan.argv[at] === executable) {
+    return plan.argv.slice(0, at);
+  }
+  return [];
+}
+
+/**
+ * Rewrites the first launch onto a matching translator directly when the caller started the plain program with a
+ * `--model=<prefix>...` argument, keeping containment and any extra appended flags intact.
+ */
+function initialLaunchArgvOf(
+  plan: PipeSpawnResult,
+  options: {
+    readonly executable: string;
+    readonly args: readonly string[];
+    readonly extraSuffix: readonly string[];
+  },
+): readonly string[] {
+  const switches = modelSwitchesOf(plan);
+  const [firstSwitch] = switches;
+  if (firstSwitch === undefined) {
+    return [...plan.argv, ...options.extraSuffix];
+  }
+  const initial = initialProgramOf({
+    executable: options.executable,
+    args: options.args,
+    standInFlag: firstSwitch.standInFlag,
+  });
+  const matched: PipeModelSwitch | undefined = switchForModel(switches, modelOfArgs(options.args));
+  if (initial.isTranslating || matched === undefined) {
+    return [...plan.argv, ...options.extraSuffix];
+  }
+  return translatorArgvOf({
+    wrapper: wrapperOf(plan, options.executable, options.args),
+    settings: matched,
+    plainExecutable: options.executable,
+    args: [...options.args, ...options.extraSuffix],
+  });
+}
+
+/** Build a replacement from the saved plain argv; only a translator route adds the translator prefix. */
+function replacementArgvOf(
+  launch: {
+    readonly wrapper: readonly string[];
+    readonly initial: InitialProgram;
+    readonly sessionId: string | undefined;
+  },
+  target: {
+    readonly model: string;
+    readonly nextSwitch: PipeModelSwitch | undefined;
+    readonly isFreshSession: boolean;
+  },
+): readonly string[] {
+  const { wrapper, initial, sessionId } = launch;
+  const { model, nextSwitch, isFreshSession } = target;
+  const args = returnArgs(initial.plainArgs, model, sessionId, { isFreshSession });
+  if (nextSwitch !== undefined) {
+    return translatorArgvOf({
+      wrapper,
+      settings: nextSwitch,
+      plainExecutable: initial.plainExecutable,
+      args,
+    });
+  }
+  return [...wrapper, initial.plainExecutable, ...args];
+}
+
+export { ACP_MODE_FLAG, initialLaunchArgvOf, replacementArgvOf, usesAcpMode, wrapperOf };

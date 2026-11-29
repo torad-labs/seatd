@@ -1,0 +1,84 @@
+@layer responsive {
+  @media (max-width: 700px) {
+    .masthead {
+      block-size: 57px;
+      padding: 0 14px;
+      gap: 7px;
+    }
+    .wordmark {
+      font-size: 1.4rem;
+    }
+    .wordmark span {
+      font-size: 0.95rem;
+    }
+    #connection {
+      font-size: 12px;
+      max-inline-size: 120px;
+    }
+    .masthead button {
+      font-size: 0.8rem;
+      padding: 5px;
+    }
+    .workspace {
+      display: block;
+      block-size: calc(100dvh - 57px);
+      padding: 0 0 env(safe-area-inset-bottom);
+    }
+    .roster {
+      display: none;
+    }
+    .work {
+      block-size: 100%;
+      border-radius: 0;
+    }
+    .terminal-toolbar {
+      padding: 8px;
+      gap: 4px;
+    }
+    .seat-heading {
+      flex: 1;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    #seat-select {
+      display: block;
+      max-inline-size: calc(100vw - 170px);
+      background: rgb(34 41 31);
+      color: rgb(227 229 216);
+      border: 0;
+      padding: 8px 2px;
+      font: 12px monospace;
+    }
+    #seat-name {
+      display: none;
+    }
+    #activity {
+      font-size: 12px;
+    }
+    .tools button {
+      font-size: 0.8rem;
+      padding: 5px;
+    }
+    #terminal-scroll {
+      padding: 8px;
+    }
+    .proof-strip {
+      padding: 7px 10px;
+    }
+    .touch-keys {
+      justify-content: space-between;
+    }
+    .pairing {
+      margin: 7vh auto;
+    }
+    .dialog-tools {
+      flex-wrap: wrap;
+    }
+    dialog {
+      padding: 14px;
+    }
+    #history-text {
+      font-size: 12px;
+    }
+  }
+}

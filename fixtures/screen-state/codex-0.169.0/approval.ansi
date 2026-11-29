@@ -1,0 +1,36 @@
+
+[0m[39m[48;2;40;40;40m                                                                                                    [0m
+[0;1;2m[39m[48;2;40;40;40m› [0m[39m[48;2;40;40;40mSynthetic fixture turn.                                                                           [0m
+[0m[39m[48;2;40;40;40m                                                                                                    [0m
+
+[0m[38;2;153;153;153m[49m■ Conversation interrupted - use /feedback if something went wrong[0m
+
+[0;2m[39m[49m• [0m[39m[49mModel changed to gpt-5.4 medium for Plan mode.
+
+[0m[39m[48;2;40;40;40m                                                                                                    [0m
+[0;1;2m[39m[48;2;40;40;40m› [0m[39m[48;2;40;40;40mAsk the synthetic color question.                                                                 [0m
+[0m[39m[48;2;40;40;40m                                                                                                    [0m
+
+[0m[38;2;153;153;153m[49m■ Conversation interrupted - use /feedback if something went wrong[0m
+
+[0m[39m[48;2;40;40;40m                                                                                                    [0m
+[0;1;2m[39m[48;2;40;40;40m› [0m[39m[48;2;40;40;40mShow the synthetic approval request.                                                              [0m
+[0m[39m[48;2;40;40;40m                                                                                                    [0m
+
+[0;1m[38;2;255;255;255m[49m•[0m[39m[49m [0;1m[39m[49mRunning[0m[39m[49m [0m[38;2;137;180;250m[49mprintf[0m[38;2;205;214;244m[49m [0m[38;2;166;227;161m[49m'SYNTHETIC_APPROVAL_ONLY\n'[0m
+
+[0m[39m[48;2;30;30;30m                                                                                                    [0m
+[0m[39m[48;2;30;30;30m  [0;1m[39m[48;2;30;30;30mWould you like to run the following command?[0m[39m[48;2;30;30;30m                                                      [0m
+[0m[39m[48;2;30;30;30m                                                                                                    [0m
+[0m[39m[48;2;30;30;30m  Environment: [0;1m[39m[48;2;30;30;30mlocal[0m[39m[48;2;30;30;30m                                                                                [0m
+[0m[39m[48;2;30;30;30m                                                                                                    [0m
+[0m[39m[48;2;30;30;30m  Reason: [0;3m[39m[48;2;30;30;30mAllow the owned synthetic approval fixture command?[0m[39m[48;2;30;30;30m                                       [0m
+[0m[39m[48;2;30;30;30m                                                                                                    [0m
+[0m[39m[48;2;30;30;30m  $ [0m[38;2;137;180;250m[48;2;30;30;30mprintf[0m[38;2;205;214;244m[48;2;30;30;30m [0m[38;2;166;227;161m[48;2;30;30;30m'SYNTHETIC_APPROVAL_ONLY\n'[0m[39m[48;2;30;30;30m                                                              [0m
+[0m[39m[48;2;30;30;30m                                                                                                    [0m
+[0m[39m[48;2;30;30;30m                                                                                                    [0m
+[0;1m[38;2;0;0;46m[48;2;99;168;248m› 1. Yes, proceed ([0;1m[38;2;59;59;59m[48;2;99;168;248my[0;1m[38;2;0;0;46m[48;2;99;168;248m)                                                                               [0m
+[0m[39m[48;2;30;30;30m  2. Yes, and don't ask again for commands that start with `printf "SYNTHETIC_APPROVAL_ONLY\\n"` ([0;1m[38;2;255;255;255m[48;2;30;30;30mp[0m[39m[48;2;30;30;30m)[0m
+[0m[39m[48;2;30;30;30m  3. No, and tell Codex what to do differently ([0;1m[38;2;255;255;255m[48;2;30;30;30mesc[0m[39m[48;2;30;30;30m)                                                [0m
+[0m[39m[48;2;30;30;30m                                                                                                    [0m
+  [0;2m[39m[49mPress [0;1m[38;2;255;255;255m[49menter[0;2m[39m[49m to confirm or [0;1m[38;2;255;255;255m[49mesc[0;2m[39m[49m to cancel                                                           [0m

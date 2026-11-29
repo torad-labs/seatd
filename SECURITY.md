@@ -1,0 +1,289 @@
+# Security policy
+
+seatd is a PTY session daemon: an authorized caller asks it to run a program
+in a pseudo-terminal, and clients then type into, read, watch and attach to
+that program over a Unix socket. That purpose shapes its threat model, which
+this document states plainly so that operators and reporters can tell a
+vulnerability from intended behavior.
+
+## Reporting a vulnerability
+
+Report vulnerabilities privately through GitHub Security Advisories: open
+the repository's **Security** tab and choose **Report a vulnerability**, or
+go to <https://github.com/torad-labs/seatd/security/advisories/new>.
+
+Do not open a public issue, pull request or discussion for a vulnerability,
+and do not disclose it publicly until a fix is available and we have agreed
+on a disclosure date with you.
+
+Please include, as far as you can:
+
+- The version or commit you tested, your operating system (Linux or macOS)
+  and your Bun version (`bun --version`).
+- A description of the issue and the security boundary it crosses (see the
+  threat model below).
+- Steps to reproduce, ideally a minimal proof of concept against a daemon
+  you run yourself.
+- The impact as you see it: who gains what over whom.
+
+### What to expect
+
+- We aim to acknowledge a report within 3 business days.
+- We aim to give an initial assessment, whether we accept it as a
+  vulnerability and its severity, within 7 business days.
+- Fix timelines depend on severity and complexity. We will keep you informed
+  in the private advisory, credit you in the published advisory unless you
+  ask us not to, and coordinate the disclosure date with you.
+- If a report turns out to describe intended behavior under the threat model
+  below, we will say so with the reasoning, and a hardening suggestion is
+  still welcome as a regular issue.
+
+## Supported versions
+
+seatd is pre-1.0 (current version 0.1.0). Security fixes land on
+the latest `main` only. There are no maintained release branches and no
+guaranteed backports until 1.0. If you run seatd, run a current build of
+`main` or the newest release built from it.
+
+## Threat model
+
+This section states the guarantees seatd makes. How they are implemented,
+including root discovery, program lookup and frame handling, is documented in
+[`docs/architecture.md`](docs/architecture.md) and
+[`docs/deployment.md`](docs/deployment.md).
+
+### The socket is the boundary
+
+seatd listens on a Unix socket, `seatd.sock`, in its root folder. The root
+folder is created mode 0700 and the token files in it mode 0600, and it is
+the root's permissions that decide who can reach the socket: a user who
+cannot traverse the root cannot reach anything inside it. The socket file's
+own mode is not the gate. Do not loosen the root's mode and do not move the
+live socket out of the root; either one gives the socket to other users.
+
+Filesystem permissions therefore decide who can reach seatd. A connection
+must then present a valid token before it may call any verb, and promptly:
+unauthenticated connections are capped and time-limited.
+
+Whoever can reach the socket and present a host, role or seat token may
+launch arbitrary programs as the user the daemon runs as. **That is by
+design**, exactly as anyone who can reach a tmux server's socket can run
+commands in it. seatd is a single-user daemon: run one daemon per user, do
+not loosen the root's permissions, do not share token files, and do not
+forward the socket to machines or users you would not give a shell as that
+user. There is no mode in which an untrusted party may safely be given
+socket access.
+
+### Principals: host, role, seat and attach tokens
+
+A token resolves to one of four principals, and authorization is decided
+per verb and per target seat:
+
+- The **host** (the token in `host.token`) and each configured **role** may
+  call every verb on any seat.
+- A **seat token** names the seat whose process holds it. A seat token also
+  refuses nothing: it may call every verb on any seat, so that one agent
+  session can drive another, the way tmux allows. A program running in a
+  seat is therefore fully trusted with the daemon, as it already runs
+  arbitrary code as the same user.
+- An **attach token** is the one narrow credential. It is minted for one
+  seat, is single-use, and may call only the interactive attach verbs
+  (`attach`, `readScreen`, `write`, `resize`, `watch`, `watchResize`,
+  `activityHistory`), and only on its own seat. It cannot spawn, submit,
+  stop or inspect other seats, and it cannot mint further attach tokens.
+  Mint an attach token when something needs to look at one seat and nothing
+  more.
+
+Host and role tokens are newly issued at each daemon start, and the previous
+run's tokens no longer resolve. A seat recovered across a restart keeps the
+seat token its process already holds.
+
+### Seat identity is daemon-controlled
+
+The daemon alone sets a seat's identity in its environment (`SEATD_SEAT` and
+`SEATD_SEAT_TOKEN`). A caller's environment can never override seat
+identity, so a seat cannot be made to believe it is another seat, or handed
+a token of the caller's choosing, by passing crafted variables at launch.
+
+PTY launches and the stock pipe launcher strip inherited environment
+variables matching `SEATD_*`, `TORAD_FLEET_*`, `TORAD_SEATD_*`,
+`TORAD_SEAT_MEMORY_*`, and `TORAD_ATTACH_TOKEN` (and `TORAD_ATTACH_*` in the
+pipe launcher).
+
+### Caller environment and the denylist
+
+On top of the always-stripped set, the environment a caller supplies with a
+PTY spawn passes through a configurable denylist, `SEATD_ENV_DENYLIST`. By
+default it strips `LD_*`, `DYLD_*` and `BASH_FUNC_*`, so dynamic-loader
+variables and exported shell functions from the caller cannot ride into a
+seat and change how its program starts. Operators can replace the list, for
+example to keep named secrets out of every PTY seat. The denylist does not
+apply to a PTY seat's `PATH`: the daemon deliberately uses `SEATD_SEAT_PATH`
+if set, otherwise the caller's `PATH`, the daemon's `PATH`, or a built-in
+default, in that order.
+
+Ordinary caller variables that aren't filtered are passed through, because
+a seat's program generally needs its caller's environment. If your shell
+exports a secret, a PTY seat you launch from that shell can read it unless
+the launch names its environment explicitly (see `--env`) or the name is on
+the denylist. Secrets passed as command-line arguments can also be visible
+to other processes of the same user through `ps`; that is a property of
+argv, not of seatd.
+
+Pipe seats are different. A pipe seat's program is started by the
+`seatd-pipe` launcher as its own child, and the daemon takes no environment
+from the caller for the launch: the stock launcher sends none, and an
+environment supplied by a custom caller is ignored. The denylist therefore
+does not govern a pipe program's inherited environment; the stock launcher
+applies the prefix and identity exclusions above.
+
+### Execution policy
+
+By default (`SEATD_EXEC_POLICY=any`) an authorized caller may run any
+program: one on `PATH`, an absolute path, or a path relative to the
+requested working directory. No profile is required.
+
+An operator who wants stricter behavior can set
+`SEATD_EXEC_POLICY=profiles`, which restricts which programs may be selected
+for launch to allowlisted programs, trusted shells and the local harness,
+resolves `PATH` from trusted directories only (unless `SEATD_SEAT_PATH`
+overrides it), extends the default environment denylist with interpreter
+preload variables (`NODE_OPTIONS`, `BUN_OPTIONS`, `PYTHONPATH`,
+`PYTHONSTARTUP`, `RUBYOPT`, `PERL5OPT`), and ignores `$HOME` harness maps.
+This is defense in depth for shared setups, not a requirement for safe
+single-user operation: the socket and token boundaries above are unchanged
+either way.
+
+### Arguments are argv, never shell source
+
+Programs are launched from an argv array. seatd never builds or evaluates a
+command string, so shell metacharacters, newlines and quoting in an argument
+reach the program as literal text. If a caller chooses to launch a shell,
+what that shell then does with its input is the caller's decision, as with
+any shell.
+
+### Paste-end-marker refusal
+
+seatd submits text into a seat as a bracketed paste, and refuses any text
+that embeds the bracketed-paste END marker (`ESC [201~`). Without the
+refusal, a crafted message could end the paste early and have the remainder
+treated as freshly typed input, for example shell commands after an injected
+newline, by a program that honors bracketed paste. Whether a receiving
+program honors bracketed paste is that program's business; the refusal is
+seatd's guarantee. A bypass of it is a vulnerability (see below).
+
+### Frame and resource limits
+
+Wire frames have a maximum size (256 KiB body) and each connection's inbound
+queue is bounded. Oversize frames are refused, a connection that floods the
+daemon is ended, and an observer that falls behind loses output rather than
+stalling the daemon or other observers.
+
+### Profiles are data
+
+What seatd knows about a program lives in JSON profile data. Profile data
+never names code; it carries values and regex patterns. The one setting
+that names native code, `SEATD_SCREEN_ENGINE_LIBRARY`, is part of the
+daemon's own environment, which is operator authority.
+Whoever can write profile data inside the 0700 root is the operator, and a
+profile's influence over how a named program is launched is operator
+authority, not a privilege boundary.
+
+### The optional browser gateway
+
+`seatd-web` is a separate, optional program that bridges a browser to the
+same socket. It binds loopback (`127.0.0.1`) by default, and browser access
+is granted through short-lived, single-use invitation links that the
+operator mints. Treat anyone who can use the gateway with control access
+as having the seat access described above: serve it only over a private,
+authenticated HTTPS route if you expose it beyond loopback, never as a
+public unauthenticated endpoint.
+
+### What seatd does not protect against
+
+- Other processes running as the same user. Anything running as your user
+  can already read your files and run your programs; seatd adds no boundary
+  inside one user's account, and a seat's program is such a process.
+- A malicious or compromised program that an authorized caller chooses to
+  run in a seat. It runs with that user's full privileges, as it would in
+  tmux or a plain terminal.
+- The operator's own configuration choices: loosening the root's mode,
+  widening `SEATD_SEAT_PATH` to a world-writable folder, emptying
+  `SEATD_ENV_DENYLIST` (which re-admits loader variables without changing
+  seat identity or the `SEATD_` and `TORAD_FLEET_` prefix exclusions), or
+  binding the web gateway beyond loopback without authentication.
+- Resource use by authorized callers within the caps the operator set.
+
+## Scope
+
+### In scope
+
+Reports we treat as vulnerabilities include:
+
+- Calling a verb, or reaching a seat, with no token, an expired token, or a
+  token of a lower principal: in particular, any way for an attach token to
+  act on another seat, call a verb outside its set, or mint further tokens.
+- Escaping the daemon user's privileges: acting as another user, or reading
+  or writing files the daemon user cannot.
+- Overriding a PTY seat's daemon-controlled identity or passing through a
+  variable the prefix exclusions or configured `SEATD_ENV_DENYLIST` would
+  strip, including through crafted variable names. The deliberately
+  selected `PATH` is not subject to the denylist.
+- Getting text containing the bracketed-paste END marker typed into a seat,
+  or otherwise breaking out of a bracketed paste so submitted text executes
+  as input.
+- Crashing the daemon, the terminal holder or another seat, or exhausting
+  daemon memory, through protocol input that stays within what a connected
+  client may send: frame-parser and limit bypasses, unbounded queues,
+  malformed frames.
+- Memory safety or panics in the Rust screen library (`libseatd_screen`)
+  reachable from terminal output or client input.
+- Token or other secret material appearing in logs, error messages, or
+  verb replies, except for tokens intentionally returned by verbs that
+  issue them (such as `spawn` and attach-token minting); or secret material
+  readable outside the 0700 root.
+- Profile data causing code execution inside the daemon, rather than merely
+  configuring the launch of an operator-named program.
+
+### Out of scope
+
+- "A host, role or seat token can run arbitrary programs." That is the
+  product working as designed; protect the tokens and the root folder.
+- Attacks that require already running code as the same user, physical
+  access, or a compromised operator account.
+- A seat's program reading the user's files, network or environment as that
+  user. Use the denylist, explicit `--env` launches, and ordinary OS user
+  separation when a seat's program must see less.
+- Denial of service by an authorized caller within configured seat and
+  resource caps.
+- Vulnerabilities in programs seatd runs (shells, agent harnesses) or in
+  tmux; report those to their own projects. A seatd bug that makes such a
+  program receive input it was never sent is in scope.
+- Findings that only apply to unsupported versions (anything but the latest
+  `main` while seatd is pre-1.0), or to configurations this document lists
+  as unsafe operator choices.
+- Automated scanner output with no demonstrated effect on seatd.
+
+## Hardening checklist for operators
+
+- Keep the root folder at mode 0700 and the token files in it at 0600. Do
+  not loosen the root, move the live socket out of it, or copy a token
+  somewhere readable by other users.
+- On systemd, consider `UMask=0077` for the daemon service so newly created
+  files are private by default.
+- Configure the daemon with `SEATD_` settings rather than the legacy
+  `TORAD_SEATD_*` or `TORAD_SEAT_MEMORY_*` names (seatd strips those legacy
+  prefixes alongside `SEATD_*`, `TORAD_FLEET_*` and `TORAD_ATTACH_TOKEN` from
+  both PTY and pipe seat environments by default).
+- Run one daemon per OS user. Give each person or service that needs seatd
+  its own user account and daemon.
+- Prefer minted attach tokens over host or seat tokens when handing a
+  single seat to a tool or a person.
+- Set `SEATD_EXEC_POLICY=profiles` to restrict launches to allowlisted
+  programs, trusted shells and the local harness, and extend
+  `SEATD_ENV_DENYLIST` with the names of secrets your environment exports,
+  to keep them out of caller-supplied PTY environments.
+- Keep `seatd-web` on loopback, or behind an authenticated private HTTPS
+  route, and revoke browser access when it is not needed.
+- Update from `main` regularly while seatd is pre-1.0; security fixes are
+  not backported.

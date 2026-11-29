@@ -1,0 +1,17 @@
+{
+  "program": "claude-code",
+  "families": ["openai", "antigravity"],
+  "defaultHarness": "antigravity",
+  "harnesses": {
+    "antigravity": {
+      "prefixes": ["claude-antigravity--"],
+      "translatorArgs": ["--acp"],
+      "standInFlag": "--stands-in-for"
+    },
+    "codex": {
+      "prefixes": ["claude-codex--", "claude-openai--", "claude-oai--"],
+      "translatorArgs": ["--codex"],
+      "standInFlag": "--stands-in-for"
+    }
+  }
+}

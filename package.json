@@ -1,0 +1,23 @@
+{
+  "name": "seatd-workspace",
+  "private": true,
+  "type": "module",
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "check": "bun scripts/check.ts",
+    "build": "bun scripts/build.ts",
+    "build-native": "bun scripts/build-native.ts",
+    "parity": "bun scripts/parity.ts",
+    "bench-screen": "bun scripts/bench-screen.ts",
+    "freeze-corpus": "bun scripts/freeze-corpus.ts"
+  },
+  "devDependencies": {
+    "@ast-grep/cli": "0.51.0",
+    "@biomejs/biome": "2.5.15",
+    "@types/bun": "1.4.5",
+    "dependency-cruiser": "18.6.0",
+    "fast-check": "4.10.3",
+    "knip": "6.41.0",
+    "typescript": "6.0.3"
+  }
+}

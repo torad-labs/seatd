@@ -1,0 +1,116 @@
+/**
+ * The launcher's options end at the command or `--`; the command's arguments pass through verbatim.
+ */
+
+const PIPE_USAGE =
+  "usage: seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--root PATH] [--record DIR] [--harness-map FILE] [--extra-settings PATH]... [--agy-reads=session|off] [--] COMMAND [ARGUMENT ...] | seatd-pipe --version|-V";
+
+interface LauncherOptions {
+  name: string | undefined;
+  program: string | undefined;
+  group: string | undefined;
+  root: string | undefined;
+  record: string | undefined;
+  harnessMap: string | undefined;
+  extraSettings: string[];
+  agyReads: "session" | "off" | undefined;
+}
+
+interface PipeOptions extends Omit<Readonly<LauncherOptions>, "extraSettings"> {
+  readonly extraSettings: readonly string[];
+  readonly command: string;
+  readonly args: readonly string[];
+}
+
+const VALUE_OPTIONS = new Map<string, "name" | "program" | "group" | "root" | "record" | "harnessMap">([
+  ["--name", "name"],
+  ["--program", "program"],
+  ["--group", "group"],
+  ["--root", "root"],
+  ["--record", "record"],
+  ["--harness-map", "harnessMap"],
+]);
+
+const DEFAULT_OPTIONS = {
+  name: undefined,
+  program: undefined,
+  group: undefined,
+  root: undefined,
+  record: undefined,
+  harnessMap: undefined,
+  agyReads: undefined,
+};
+
+const TERMINAL_OPTIONS = new Map<string, "help" | "version">([
+  ["--help", "help"],
+  ["-h", "help"],
+  ["--version", "version"],
+  ["-V", "version"],
+]);
+
+const OPTION_AND_VALUE = 2;
+
+function takeOption(
+  taken: LauncherOptions,
+  { word, value }: { readonly word: string; readonly value: string | undefined },
+): "command" | "usage" | 1 | typeof OPTION_AND_VALUE {
+  const isJoinedAgyReads = word.startsWith("--agy-reads=");
+  if (word === "--agy-reads" || isJoinedAgyReads) {
+    let mode = value;
+    let words: 1 | typeof OPTION_AND_VALUE = OPTION_AND_VALUE;
+    if (isJoinedAgyReads) {
+      mode = word.slice("--agy-reads=".length);
+      words = 1;
+    }
+    if (mode !== "session" && mode !== "off") {
+      return "usage";
+    }
+    taken.agyReads = mode;
+    return words;
+  }
+  const key = VALUE_OPTIONS.get(word);
+  if (key === undefined && word !== "--extra-settings") {
+    return "command";
+  }
+  if (value === undefined || value.length === 0) {
+    return "usage";
+  }
+  if (key === undefined) {
+    taken.extraSettings.push(value);
+  } else {
+    taken[key] = value;
+  }
+  return OPTION_AND_VALUE;
+}
+
+function pipeOptionsOf(argv: readonly string[]): PipeOptions | "help" | "usage" | "version" {
+  const taken: LauncherOptions = { ...DEFAULT_OPTIONS, extraSettings: [] };
+  let index = 0;
+  while (index < argv.length) {
+    const word = argv[index] ?? "";
+    if (word === "--") {
+      index += 1;
+      break;
+    }
+    const terminal = TERMINAL_OPTIONS.get(word);
+    if (terminal !== undefined) {
+      return terminal;
+    }
+    const step = takeOption(taken, { word, value: argv[index + 1] });
+    if (step === "command") {
+      break;
+    }
+    if (step === "usage") {
+      return step;
+    }
+    index += step;
+  }
+  const command = argv[index];
+  if (command === undefined || command.length === 0) {
+    return "usage";
+  }
+  return { ...taken, command, args: argv.slice(index + 1) };
+}
+
+export type { PipeOptions };
+export { PIPE_USAGE, pipeOptionsOf };

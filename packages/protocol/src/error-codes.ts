@@ -1,0 +1,36 @@
+/** The legacy's five error codes, plus later protocol-1 additions appended without moving them. */
+export const ERROR_CODE = {
+  malformed: "MALFORMED",
+  principalDenied: "PRINCIPAL_DENIED",
+  unknownSeat: "UNKNOWN_SEAT",
+  spawnFailed: "SPAWN_FAILED",
+  backendDenied: "BACKEND_DENIED",
+  declarationExists: "DECLARATION_EXISTS",
+} as const;
+
+export type ErrorCode = (typeof ERROR_CODE)[keyof typeof ERROR_CODE];
+
+/** The error codes as a frozen list: the legacy's order, then protocol-1 additions. */
+export const ERROR_CODES: readonly ErrorCode[] = Object.freeze([
+  ERROR_CODE.malformed,
+  ERROR_CODE.principalDenied,
+  ERROR_CODE.unknownSeat,
+  ERROR_CODE.spawnFailed,
+  ERROR_CODE.backendDenied,
+  ERROR_CODE.declarationExists,
+]);
+
+export function isErrorCode(value: unknown): value is ErrorCode {
+  return typeof value === "string" && ERROR_CODES.some((code) => code === value);
+}
+
+/**
+ * Two refusal reasons a client acts on, since their codes are shared with refusals that mean something else.
+ * `quiesced` is every verb a quiesced daemon refuses (`server/Dispatch.kt:60`), and `invalidToken` a token no
+ * running daemon has issued (`server/SocketServer.kt:1518`), which a stale host token is while the next daemon
+ * starts. Both pass once the next daemon serves, so a stop waits them out (15-fleet-commands.md section 7).
+ */
+export const REFUSAL_REASON = {
+  quiesced: "server is quiesced — not accepting new frames",
+  invalidToken: "invalid or missing token",
+} as const;

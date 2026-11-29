@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  seatd, the PTY session daemon, as a launchd agent of the logged-in user. README.md says how to install it. It is
+  packaging/systemd/seatd.service on a Mac, and each key below keeps that unit's reason.
+
+  The program is the release's seatd-daemon copied to ~/.local/lib/seatd, with libseatd_screen.dylib beside it.
+  launchd expands neither ~ nor a variable in a path, so the program is started by one line of /bin/sh that does: it
+  moves the last daemon.log aside to daemon.log.1, says in daemon.log which folder to install into when the program is
+  missing and exits 78, and otherwise starts the daemon in the home folder, where a seat starts when nothing else
+  names a folder, through exec, so the process launchd watches is the daemon itself.
+
+  Settings go in EnvironmentVariables below, one key and one string each, such as SEATD_MAX_SEATS. Each setting's old
+  TORAD_* name still works. A SEATD_ROOT set here must be set in ai.torad.seatd-holder too; daemon.log is written in
+  that root. After an edit, run launchctl bootout and launchctl bootstrap for this job, which ends no seat.
+
+  launchd gives a job the PATH /usr/bin:/bin:/usr/sbin:/sbin. A seat takes its caller's PATH, so one started from a
+  shell finds what that shell finds. A seat the daemon starts with no caller needs SEATD_SEAT_PATH, an absolute list
+  such as /Users/you/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin, which then is every seat's PATH. Keep
+  Documents, Desktop and Downloads out of it: macOS asks the person at the screen before a seat looks in them.
+
+  The harness profiles live in harness-profiles.json in seatd's root, and launchctl kill SIGHUP for this job reads
+  the file again with no seat ended.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>ai.torad.seatd</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>root="${SEATD_ROOT:-$HOME/.local/state/seatd}"; log="$root/daemon.log"; program="$HOME/.local/lib/seatd/seatd-daemon"; mkdir -p -m 0700 "$root" || exit 78; mv -f "$log" "$log.1" 2&gt;/dev/null; if [ ! -x "$program" ]; then echo "seatd: launchd found no program at $program: copy the release's files into $HOME/.local/lib/seatd (docs/getting-started.md, Install the programs)" &gt;&gt; "$log"; exit 78; fi; cd "$HOME" &amp;&amp; exec "$program" &gt;&gt; "$log" 2&gt;&amp;1</string>
+  </array>
+
+  <!--
+    WATCHDOG_USEC is the unit's WatchdogSec=60s. The daemon arms a kernel alarm at this limit and arms it again at each
+    beat, a third of it, so a main thread held this long is ended by SIGALRM and launchd starts the daemon again. Keep
+    it at least 15 s; 60 s leaves room for a loaded host.
+  -->
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>WATCHDOG_USEC</key>
+    <string>60000000</string>
+  </dict>
+
+  <!-- Started when the user logs in, and when the job is bootstrapped. The daemon waits for the holder's socket. -->
+  <key>RunAtLoad</key>
+  <true/>
+
+  <!--
+    Started again when it ends by a crash, a signal or its alarm, and not after a stop that was asked for, which exits
+    0: the unit's Restart=on-failure. RestartSec=2s is the throttle: launchd starts a job no sooner than this many
+    seconds after its last start, 10 unless the plist says otherwise.
+  -->
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>2</integer>
+
+  <!--
+    The daemon's stop hands every seat to the holder and exits within 15 s (SHUTDOWN_DEADLINE_MS). This is the time
+    launchd waits before its SIGKILL. The daemon's seat readers are in its process group and end with it.
+  -->
+  <key>ExitTimeOut</key>
+  <integer>30</integer>
+
+  <!--
+    Every seat waits on this one process, so it asks launchd not to throttle it, as the unit's CPUWeight=1000 does. No
+    SoftResourceLimits: Bun raises its own open file limit at start.
+  -->
+  <key>ProcessType</key>
+  <string>Interactive</string>
+
+  <!-- The unit's UMask=0077, in decimal as launchd reads it. -->
+  <key>Umask</key>
+  <integer>63</integer>
+</dict>
+</plist>

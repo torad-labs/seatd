@@ -1,0 +1,205 @@
+import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
+import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
+import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import { parseWorkspaceEdit } from "@seatd/protocol/verb-workspace";
+import type { Workspace } from "@seatd/protocol/workspace.types";
+import { editWorkspace } from "@seatd/protocol/workspace-edit";
+import { fieldsOf, textOf } from "../session/_stand-in-wire.ts";
+
+const TOKEN_LENGTH = 64;
+const ACCEPTED: JsonValue = { ok: true, result: {} };
+const INITIAL_WORKSPACE: Workspace = {
+  id: "workspace",
+  name: "native",
+  revision: 1,
+  windows: [
+    {
+      id: "window",
+      name: "main",
+      root: {
+        kind: "split",
+        id: "split",
+        axis: "horizontal",
+        ratio: 0.5,
+        first: { kind: "pane", id: "left-pane", seat: "left" },
+        second: { kind: "pane", id: "right-pane", seat: "right" },
+      },
+    },
+  ],
+  layouts: [],
+};
+interface Peer {
+  readonly decoder: FrameDecoder;
+  readonly socket: Bun.Socket<undefined>;
+  seat: string | undefined;
+}
+function send(peer: Peer, payload: JsonValue): void {
+  const frame = encodeFrame(payload);
+  if (!frame.ok) {
+    throw new Error(JSON.stringify(frame.error));
+  }
+  peer.socket.write(frame.value);
+}
+function snapshot(workspace: Workspace): JsonValue {
+  const serialized: JsonValue = JSON.parse(JSON.stringify(workspace));
+  return serialized;
+}
+function paint(peer: Peer): void {
+  send(peer, {
+    type: "event",
+    event: "output",
+    seat: peer.seat ?? "",
+    data: `\u001b[H\u001b[2J${peer.seat ?? ""} ready`,
+    viewportPaint: "complete",
+    viewportInput: { col: 0, row: 0, mouseEncoding: "sgr" },
+    // The client associates the acknowledged local viewport generation with this event.
+  });
+}
+function status(seat: string): JsonValue {
+  return {
+    ok: true,
+    result: {
+      seat,
+      process: { pid: 1, hasExited: false, exitCode: null, signal: null },
+      processSource: "process",
+      screen: null,
+      screenSource: "none",
+      episode: null,
+      episodeSource: "none",
+      declaration: null,
+      declarationSource: "none",
+      lastAssistant: { text: "", source: "none" },
+    },
+  };
+}
+/** A multi-connection socket edge with ordered status/edit replies that can share one read. */
+class WorkspaceDaemon implements Disposable {
+  workspace: Workspace = INITIAL_WORKSPACE;
+  readonly requests: JsonObject[] = [];
+  readonly writes: Array<{ readonly seat: string; readonly text: string }> = [];
+  readonly heldStatuses: Array<() => void> = [];
+  readonly state: { shouldHoldStatuses: boolean } = { shouldHoldStatuses: false };
+  private readonly heldEdits: Array<() => void> = [];
+  private readonly peers = new Map<Bun.Socket<undefined>, Peer>();
+  private readonly socketPath = `/tmp/seatd-workspace-${crypto.randomUUID()}.sock`;
+  private readonly server = Bun.listen({
+    unix: this.socketPath,
+    socket: {
+      binaryType: "uint8array",
+      open: (socket: Bun.Socket<undefined>): void => {
+        this.peers.set(socket, { socket, decoder: new FrameDecoder(), seat: undefined });
+      },
+      data: (socket: Bun.Socket<undefined>, bytes: Uint8Array): void => {
+        const peer = this.peers.get(socket);
+        if (peer === undefined) {
+          return;
+        }
+        for (const frame of peer.decoder.push(bytes).frames) {
+          if (frame.kind === "payload") {
+            this.answer(peer, fieldsOf(frame.payload));
+          }
+        }
+      },
+      close: (socket: Bun.Socket<undefined>): void => {
+        this.peers.delete(socket);
+      },
+    },
+  });
+  async open(): Promise<SeatdClient> {
+    const opened = await createSeatdClient({ socketPath: this.socketPath, token: "a".repeat(TOKEN_LENGTH) });
+    if (!opened.ok) {
+      throw new Error(opened.error.reason);
+    }
+    return opened.value;
+  }
+  releaseStatuses(): void {
+    this.state.shouldHoldStatuses = false;
+    for (const reply of [...this.heldStatuses.splice(0), ...this.heldEdits.splice(0)]) {
+      reply();
+    }
+  }
+  drop(seat: string): void {
+    for (const peer of this.peers.values()) {
+      if (peer.seat === seat) {
+        peer.socket.end();
+      }
+    }
+  }
+  [Symbol.dispose](): void {
+    this.server.stop(true);
+  }
+  private answer(peer: Peer, request: JsonObject): void {
+    if (typeof request.token === "string") {
+      send(peer, {
+        ok: true,
+        result: { authenticated: true, protocolVersion: 1, capabilities: [], writeEnc: ["latin1"] },
+      });
+      return;
+    }
+    this.requests.push(request);
+    const args = fieldsOf(request.args);
+    switch (request.verb) {
+      case "attach":
+        peer.seat = textOf(args.seat);
+        send(peer, {
+          ok: true,
+          result: { attached: true, seat: peer.seat, viewport: args.viewport ?? null, writeEnc: ["latin1"] },
+        });
+        break;
+      case "resize":
+        send(peer, ACCEPTED);
+        paint(peer);
+        break;
+      case "workspaceGet":
+        send(peer, { ok: true, result: { workspace: snapshot(this.workspace) } });
+        break;
+      case "status": {
+        const reply = (): void => send(peer, status(textOf(args.seat)));
+        if (this.state.shouldHoldStatuses) {
+          this.heldStatuses.push(reply);
+        } else {
+          reply();
+        }
+        break;
+      }
+      case "workspaceEdit": {
+        this.edit(peer, args);
+        break;
+      }
+      case "write": {
+        const bytes = textOf(args.bytes);
+        const raw = Uint8Array.from(bytes, (character) => character.charCodeAt(0));
+        this.writes.push({ seat: textOf(args.seat), text: new TextDecoder().decode(raw) });
+        send(peer, ACCEPTED);
+        break;
+      }
+      default:
+        send(peer, { ok: false, error: "MALFORMED", reason: "unsupported test request" });
+    }
+  }
+  private edit(peer: Peer, args: JsonObject): void {
+    const parsed = parseWorkspaceEdit(args);
+    if (!parsed.ok) {
+      throw new Error(parsed.error.reason);
+    }
+    const edited = editWorkspace(this.workspace, {
+      edit: parsed.value.edit,
+      ids: { paneId: "new-pane", windowId: "new-window", splitId: "new-split" },
+    });
+    if (!edited.ok) {
+      throw new Error(edited.error.reason);
+    }
+    this.workspace = edited.value;
+    const reply = (): void => send(peer, { ok: true, result: { workspace: snapshot(edited.value) } });
+    if (this.state.shouldHoldStatuses) {
+      this.heldEdits.push(reply);
+    } else {
+      reply();
+    }
+  }
+}
+function startWorkspaceDaemon(): WorkspaceDaemon {
+  return new WorkspaceDaemon();
+}
+
+export { startWorkspaceDaemon };

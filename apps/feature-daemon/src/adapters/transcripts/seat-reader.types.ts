@@ -1,0 +1,126 @@
+import type { TranscriptLayout } from "#features/harnesses/harness.types.ts";
+import type { SessionBinding } from "#features/sessions/session-binding.repository.ts";
+import type { ActivityRecord, ActivityRecordRules } from "#kernel/activity-record.ts";
+import type { ChildLaunch } from "#kernel/child-launch.ts";
+import type { Logger } from "#kernel/logger.port.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
+import type { ProcessObservation, ProcessOwner } from "./process-observation.types.ts";
+import type { SeatProcess } from "./transcript-locator.adapter.ts";
+import type { KnownSeatProcess, TranscriptAdapterDeps } from "./transcript-seats.types.ts";
+
+/*
+ * What the daemon and its seat reader say to each other over the reader's IPC channel (10-hot-path-and-performance.md,
+ * Reading the seats). The reader is a child process of the daemon that does every read of what a seat is doing, so
+ * none of them runs on the daemon's main loop.
+ */
+
+/** One seat's row in the seat table, as the daemon's transcript lookup reads it. */
+interface SeatTableRow {
+  readonly declaration: ReturnType<TranscriptAdapterDeps["getDeclaration"]>;
+  readonly launchEnv: Readonly<Record<string, string>> | undefined;
+  readonly process: SeatProcess | undefined;
+  readonly binding: SessionBinding | undefined;
+}
+
+/**
+ * The daemon's seats as its transcript lookup sees them at one moment: each seat's declaration, launch environment,
+ * process and session binding, every seat process it knows, and the transcript layout of every provider any of them
+ * names. The reader's own lookup reads them from here, so it finds each seat's transcript as the daemon's would.
+ */
+interface SeatTable {
+  readonly seats: Readonly<Record<string, SeatTableRow>>;
+  readonly seatProcesses: readonly KnownSeatProcess[];
+  /** By provider; null for a provider whose transcripts the daemon does not read. */
+  readonly layouts: Readonly<Record<string, TranscriptLayout | null>>;
+}
+
+/** What a transcript order asks of one seat's transcript. */
+interface TranscriptAsk {
+  /** The seat profile's rules for its transcript's lifecycle records. */
+  readonly turn?: ActivityRecordRules | undefined;
+  /** The seat profile's rules for the record its live process keeps. */
+  readonly record?: ActivityRecordRules | undefined;
+  /** Whether the newest assistant text is read too. */
+  readonly hasAssistant: boolean;
+}
+
+/** What one seat's transcript says. */
+interface TranscriptEvidence {
+  readonly turn: ActivityRecord | undefined;
+  readonly program: ActivityRecord | undefined;
+  /** Undefined when it was not asked, or the transcript holds none in reach. */
+  readonly assistant: string | undefined;
+}
+
+/** One read the reader is asked for: one seat's processes, or one seat's transcript. */
+type SeatOrder =
+  | {
+      readonly kind: "processes";
+      readonly seat: SeatName;
+      readonly owner: ProcessOwner;
+      readonly isFresh: boolean;
+    }
+  | { readonly kind: "transcript"; readonly seat: SeatName; readonly ask: TranscriptAsk };
+
+/** The daemon to the reader. */
+type ReaderRequest =
+  /** Sent once, first: where transcripts are kept. */
+  | { readonly kind: "start"; readonly homeDir: string }
+  /** Orders the reader answers one by one, in order; the table comes with any batch that has a transcript order. */
+  | { readonly kind: "read"; readonly table: SeatTable | undefined; readonly orders: readonly SeatOrder[] };
+
+/** The reader to the daemon. */
+type ReaderAnswer =
+  /** The reader took its start, and answers orders from now on. */
+  | { readonly kind: "ready" }
+  /** The answer to the oldest order not yet answered, and how long the reader spent on it by its own clock. */
+  | { readonly kind: "processes"; readonly observation: ProcessObservation; readonly tookMs: number }
+  | { readonly kind: "transcript"; readonly evidence: TranscriptEvidence; readonly tookMs: number }
+  | { readonly kind: "failed"; readonly reason: string; readonly tookMs: number }
+  /** Not an answer: the reader's lookup found the session a seat's process runs, for the daemon to record. */
+  | {
+      readonly kind: "runningSession";
+      readonly seat: SeatName;
+      readonly sessionId: string;
+      readonly process: { readonly pid: number; readonly startedAtMs: number };
+    };
+
+/** What the daemon's seat reader is built with (seat-reader.adapter.ts). */
+interface SeatReaderDeps {
+  /** How to start a reader: the daemon's own build with the reader's flag. */
+  readonly launch: ChildLaunch;
+  readonly homeDir: string;
+  readonly logger: Logger;
+  /** The daemon's seats as its transcript lookup sees them now, taken for each batch that reads a transcript. */
+  tableOf(): SeatTable;
+  /** Told the session a seat's process runs, found by the reader's lookup, for the daemon to record. */
+  recordRunningSession(
+    seat: SeatName,
+    sessionId: string,
+    process: { readonly pid: number; readonly startedAtMs: number },
+  ): void;
+}
+
+/** The daemon's seat reader: each read answers undefined when the reader cannot make it now. */
+interface SeatReader {
+  /** The seat's processes. */
+  processes(
+    seat: SeatName,
+    request: { readonly owner: ProcessOwner; readonly isFresh: boolean },
+  ): Promise<ProcessObservation | undefined>;
+  /** What the seat's transcript says. */
+  transcript(seat: SeatName, ask: TranscriptAsk): Promise<TranscriptEvidence | undefined>;
+  close(): Promise<void>;
+}
+
+export type {
+  ReaderAnswer,
+  ReaderRequest,
+  SeatOrder,
+  SeatReader,
+  SeatReaderDeps,
+  SeatTable,
+  SeatTableRow,
+  TranscriptAsk,
+  TranscriptEvidence,
+};

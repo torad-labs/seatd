@@ -1,0 +1,185 @@
+import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import { userReplayFrame } from "./acp-frames.policy.ts";
+import { takeHookContextBlocks } from "./acp-hook-admission.policy.ts";
+import { isInboxEntry, notePromptSent } from "./acp-inbox-cancel.service.ts";
+import { recordField } from "./acp-json.policy.ts";
+import type { LiveSession } from "./acp-open.service.ts";
+import { bridgeGuidanceBlockOf, promptBlocksOf } from "./acp-prompt-blocks.policy.ts";
+import { noteFirstPrompt } from "./acp-session-context.service.ts";
+import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { expandedContentOf } from "./acp-skill-invocation.policy.ts";
+import { messageTextOf } from "./acp-transcript.policy.ts";
+import type { QueueOperationRecord } from "./acp-turn-drawer.types.ts";
+import type { QueuedUserAction, TurnSteerState } from "./acp-turn-steer.types.ts";
+import { isTypedTurn } from "./acp-typed-turn.policy.ts";
+
+/*
+ * Turns one queued Desktop user message into what `agy` and Desktop see: the queue `dequeue` record, the user
+ * replay frame and transcript line (once per message, even when a refused steer re-queues it), and the
+ * `session/prompt` blocks with the bridge's one-shot guidance and cross-model handoff context prepended, and a
+ * typed Claude skill given as its body (`acp-skill-invocation.policy.ts`): what was typed expands, decided on
+ * Desktop's content as sent and only when the user typed it (`acp-typed-turn.policy.ts`), before the content is
+ * rewritten into prompt blocks.
+ */
+
+/** Builds the prompt blocks, consuming any pending guidance and handoff so each is sent exactly once. */
+function promptForUserMessage(
+  state: AcpSessionState,
+  live: LiveSession,
+  entry: QueuedUserAction,
+): JsonRecord[] {
+  const message = recordField(entry.line, "message") ?? { role: "user", content: "" };
+  let { content } = message;
+  // Until `agy` announces its roster or answers a prompt it may still own the typed name, so nothing expands yet.
+  if (isTypedTurn(entry) && state.isRosterSettled) {
+    content = expandedContentOf(content, {
+      commands: state.discovered?.commands ?? [],
+      nativeNames: new Set(state.commands.map((command) => command.name)),
+    });
+  }
+  const blocks = promptBlocksOf(content, { canTakeImages: live.canTakeImages });
+  const guidance = state.pendingBridgeGuidance;
+  state.pendingBridgeGuidance = undefined;
+  const handoff = state.pendingHandoff;
+  state.pendingHandoff = undefined;
+  const prefix: JsonRecord[] = [];
+  if (guidance !== undefined && !live.hasNativeSystemPromptAppend && live.isFreshAgySession) {
+    prefix.push(bridgeGuidanceBlockOf(guidance));
+  }
+  if (handoff !== undefined) {
+    if (!live.isFreshAgySession && handoff.peerUuids.length > 0) {
+      state.deps.log(
+        `seatd-pipe: replaying ${handoff.peerUuids.length} peer message(s); no read recorded for this agy conversation`,
+      );
+    }
+    prefix.push({ type: "text", text: handoff.text });
+  }
+  prefix.push(...takeHookContextBlocks(state.hookState, entry.line));
+  const prompt = [...prefix, ...blocks];
+  noteFirstPrompt(state, live, prompt);
+  return prompt;
+}
+
+/** Shows Desktop the message it is about to run and returns its `message` record. */
+function presentUserEntry(state: AcpSessionState, live: LiveSession, entry: QueuedUserAction): Promise<void> {
+  const message = recordField(entry.line, "message") ?? { role: "user", content: "" };
+  if (entry.isReplayed === true) {
+    return Promise.resolve();
+  }
+  if (entry.isQueued && !isInboxEntry(entry)) {
+    live.drawer.recordQueueOperation({
+      operation: "dequeue",
+      commandUuid: entry.uuid,
+      content: undefined,
+      reason: undefined,
+    });
+  }
+  state.deps.writeLine(userReplayFrame(live.sessionId, entry.line, { uuid: entry.uuid }));
+  let origin = recordField(entry.line, "origin");
+  if (isInboxEntry(entry)) {
+    // A new conversation needs the history; the native conversation that took it already has these words.
+    origin = { ...origin, seatdInbox: true, agySessionId: live.acpSessionId };
+    if (entry.isProvisional === true) {
+      origin = { ...origin, inboxIntake: "pending" };
+    }
+  }
+  return live.drawer.persistUser(entry.uuid, message, { origin });
+}
+
+/**
+ * Ends the wait for `agy`'s roster at its first answer to a prompt. `agy` announces a roster after `session/new`,
+ * and whether it does after `session/resume` is not known; it writes a prompt's updates before the prompt's answer,
+ * so a roster not heard by then is none, and a resumed session expands local skills from its second message on. A
+ * roster heard later still takes its names for `agy`. An `agy` that ended answered nothing.
+ */
+function settleRosterAt(state: AcpSessionState, answer: AcpAnswer): void {
+  if (answer.kind !== "ended") {
+    state.isRosterSettled = true;
+  }
+}
+
+function sendUserPrompt(
+  state: AcpSessionState,
+  live: LiveSession,
+  entry: QueuedUserAction,
+): Promise<AcpAnswer> {
+  const prompt = promptForUserMessage(state, live, entry);
+  // Before it goes: `agy` may write that it read the prompt at any moment after.
+  notePromptSent(state, entry.uuid, prompt);
+  const answered = live.connection.request("session/prompt", { sessionId: live.acpSessionId, prompt });
+  void answered.then((answer: AcpAnswer): void => settleRosterAt(state, answer));
+  return answered;
+}
+
+/** A peer is given its prompt only after its user line is written; the returned answer may still be pending. */
+async function submitPeerPrompt(
+  state: AcpSessionState,
+  live: LiveSession,
+  entry: QueuedUserAction,
+  delivery: NonNullable<QueuedUserAction["peerDelivery"]>,
+): Promise<{ readonly answer: Promise<AcpAnswer> } | undefined> {
+  let submitted: { readonly answer: Promise<AcpAnswer> } | undefined;
+  await delivery.deliver(
+    (): Promise<void> => presentUserEntry(state, live, entry),
+    (): boolean => {
+      state.wakeup?.beforeUserTurn();
+      submitted = { answer: sendUserPrompt(state, live, entry) };
+      return true;
+    },
+  );
+  return submitted;
+}
+
+function takeUnshownSteer(steer: TurnSteerState, entry: QueuedUserAction): boolean {
+  const index = steer.unshown.indexOf(entry);
+  if (index < 0) {
+    return false;
+  }
+  steer.unshown.splice(index, 1);
+  return true;
+}
+
+/** Keep confirmed and displayed distinct: a foreground tool's result must precede its steered peer user line. */
+function showSteered(state: AcpSessionState): void {
+  const { live } = state;
+  if (live === undefined || state.steer.openForegroundTools.size > 0) {
+    return;
+  }
+  for (const entry of state.steer.unshown.splice(0)) {
+    live.drawer.flushOpenMessage("end_turn");
+    presentUserEntry(state, live, entry).catch((): void =>
+      state.deps.log("seatd-pipe: could not write a steered user message's line"),
+    );
+  }
+}
+
+/**
+ * Records a message queued during a turn, as Claude Code does. A peer's record is the one a steer during a foreground
+ * tool waits for, so it is written as a required line and its promise kept; a typed one's is not waited for.
+ */
+function recordEnqueued(
+  live: LiveSession,
+  queued: { readonly parsed: JsonRecord; readonly uuid: string; readonly isPeer: boolean },
+): Promise<void> | undefined {
+  let origin = recordField(queued.parsed, "origin");
+  if (queued.parsed.seatdInbox === true && !queued.isPeer) {
+    origin = { ...origin, seatdInbox: true };
+  }
+  const record: QueueOperationRecord = {
+    operation: "enqueue",
+    commandUuid: queued.uuid,
+    content: messageTextOf(recordField(queued.parsed, "message")),
+    reason: undefined,
+    origin,
+  };
+  if (!queued.isPeer) {
+    live.drawer.recordQueueOperation(record);
+    return undefined;
+  }
+  const written = live.drawer.persistQueueOperation(record);
+  // Only a steer waits for it; a record that could not be written is that steer's to answer.
+  written.catch(() => undefined);
+  return written;
+}
+
+export { presentUserEntry, recordEnqueued, sendUserPrompt, showSteered, submitPeerPrompt, takeUnshownSteer };

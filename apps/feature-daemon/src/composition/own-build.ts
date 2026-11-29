@@ -1,0 +1,99 @@
+import { ROOT_VARIABLE } from "@seatd/protocol/root-folder";
+import { SEAT_READER_FLAG } from "#adapters/transcripts/seat-reader-child.adapter.ts";
+import type { AbsolutePath } from "#kernel/absolute-path.ts";
+import type { ChildLaunch } from "#kernel/child-launch.ts";
+
+declare const SEATD_MULTICALL: boolean | undefined;
+
+/*
+ * How the daemon starts a program of its own build: run compiled, the program's executable beside the daemon's, or
+ * the multi-call `seatd` binary itself with its applet subcommand; run from source, Bun on the program's entry in the
+ * source tree.
+ */
+
+/** A compiled daemon's own modules sit under this root inside its executable. */
+const COMPILED_MODULE_ROOT = "/$bunfs/";
+/** The source tree's apps folder, from this file's folder. */
+const APPS_FROM_HERE = "../../..";
+const STANDALONE_DAEMON_NAME = "seatd-daemon";
+
+function isMulticallBinary(): boolean {
+  return typeof SEATD_MULTICALL === "boolean" && SEATD_MULTICALL;
+}
+
+/** A program of the daemon's build. */
+interface OwnProgram {
+  /** Its executable beside a standalone compiled daemon, or undefined when it is the daemon's own executable. */
+  readonly executable: string | undefined;
+  /** Its subcommand on the multi-call `seatd` binary. */
+  readonly multicallSubcommand: string;
+  /** Its entry in the source tree, from the apps folder. */
+  readonly sourceEntry: string;
+  readonly args: readonly string[];
+  /** The daemon's variables it is not given. */
+  readonly without: readonly string[];
+}
+
+interface OwnBuildRuntime {
+  readonly execPath: string;
+  readonly moduleDir: string;
+  readonly isMulticall: boolean;
+}
+
+function ownCommandOf(program: OwnProgram, runtime: OwnBuildRuntime): string[] {
+  const { execPath: daemon, moduleDir, isMulticall } = runtime;
+  if (!moduleDir.startsWith(COMPILED_MODULE_ROOT)) {
+    return [daemon, `${moduleDir}/${APPS_FROM_HERE}/${program.sourceEntry}`, ...program.args];
+  }
+  const basename = daemon.slice(daemon.lastIndexOf("/") + 1);
+  if (isMulticall && basename !== STANDALONE_DAEMON_NAME) {
+    return [daemon, program.multicallSubcommand, ...program.args];
+  }
+  if (program.executable === undefined) {
+    return [daemon, ...program.args];
+  }
+  return [`${daemon.slice(0, daemon.lastIndexOf("/"))}/${program.executable}`, ...program.args];
+}
+
+function launchOf(program: OwnProgram): ChildLaunch {
+  const without = new Set(program.without);
+  const env = Object.fromEntries(
+    Object.entries(Bun.env).filter(
+      (entry): entry is [string, string] => entry[1] !== undefined && !without.has(entry[0]),
+    ),
+  );
+  const command = ownCommandOf(program, {
+    execPath: process.execPath,
+    moduleDir: import.meta.dir,
+    isMulticall: isMulticallBinary(),
+  });
+  return { command, env };
+}
+
+/**
+ * The terminal holder (`seatd-holder` or `seatd holder`), told the root as this daemon found it, under the root's
+ * current name alone, so it never reads a former one first.
+ */
+function holderLaunch(rootDir: AbsolutePath, managerVariables: readonly string[]): ChildLaunch {
+  const launch = launchOf({
+    executable: "seatd-holder",
+    multicallSubcommand: "holder",
+    sourceEntry: "terminal-holder/src/main.ts",
+    args: [],
+    without: [...ROOT_VARIABLE.former, ...managerVariables],
+  });
+  return { command: launch.command, env: { ...launch.env, [ROOT_VARIABLE.current]: rootDir } };
+}
+
+/** The seat reader: the daemon's own executable with SEAT_READER_FLAG. */
+function seatReaderLaunch(managerVariables: readonly string[]): ChildLaunch {
+  return launchOf({
+    executable: undefined,
+    multicallSubcommand: "daemon",
+    sourceEntry: "feature-daemon/src/main.ts",
+    args: [SEAT_READER_FLAG],
+    without: managerVariables,
+  });
+}
+
+export { holderLaunch, ownCommandOf, seatReaderLaunch };

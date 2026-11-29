@@ -1,0 +1,111 @@
+import type { ProcessStart, StartForm } from "./process-start.ts";
+
+/*
+ * What the operating system says about a process (.dev/plans/macos-support, milestone 02): the primitive reads, one
+ * contract for every platform, with the algorithms that walk processes written once above it. Each platform's
+ * adapter is in its own folder; the contract's suite is process-facts.contract.ts.
+ */
+
+/** A read never guesses. `absent`: no such live process. `unreadable`: it may exist, and the host did not answer. */
+export type Read<Value> =
+  | { readonly kind: "known"; readonly value: Value }
+  | { readonly kind: "absent" }
+  | { readonly kind: "unreadable"; readonly reason: string };
+
+/** `blocked` is a wait no signal interrupts, usually disk. A dead or zombie process is `absent`, not a state. */
+export type RunState = "running" | "sleeping" | "blocked" | "stopped";
+
+/**
+ * Which life of a pid a process is, and where it stands: what a walk up a process's parents needs. A host answers it
+ * for any process it can name, another user's included, where it may refuse that process's fact (macOS does).
+ */
+export interface ProcessIdentity {
+  readonly pid: number;
+  readonly start: ProcessStart;
+  /** Its parent's pid, 0 for the first process. */
+  readonly parent: number;
+  /** The device number of its controlling terminal, 0 when it has none. */
+  readonly terminal: number;
+}
+
+export interface ProcessFact extends ProcessIdentity {
+  /** Its process group. */
+  readonly group: number;
+  /** That terminal's foreground process group, 0 when it has no terminal. */
+  readonly foregroundGroup: number;
+  readonly run: RunState;
+  /** CPU time it has used, user and system together, in units of 10 ms on every platform. */
+  readonly cpuTicks: number;
+  /** Its short command name, as the kernel keeps it. */
+  readonly command: string;
+}
+
+/** One regular file a process holds open. */
+export interface OpenFile {
+  readonly descriptor: number;
+  readonly isWritable: boolean;
+  readonly device: bigint;
+  readonly inode: bigint;
+  /** The path the host records for it, which may be stale after a rename. */
+  readonly path: string;
+}
+
+/** A process's open regular files, read as one consistent table. */
+export interface OpenFiles {
+  readonly files: readonly OpenFile[];
+  /** Every descriptor read to answer, regular file or not, in every table read: the work a caller's budget counts. */
+  readonly descriptors: number;
+}
+
+/** What one process uses now. */
+export interface ProcessUse {
+  /** Memory charged to this process alone, in bytes: its proportional share on Linux, its footprint on macOS. */
+  readonly memoryBytes: number;
+  /** CPU time it has used, in microseconds, in user mode and in the kernel. */
+  readonly cpuUserUsec: number;
+  readonly cpuSystemUsec: number;
+}
+
+export interface ProcessFacts {
+  /**
+   * Whether a process's children and open files are read thread by thread, so that a thread that starts or ends
+   * between two reads can change what they saw: true on Linux, where each thread keeps its own children list and may
+   * keep its own descriptor table. False where both belong to the process (macOS), and a change in its threads says
+   * nothing about either, so a walk that reads a process twice compares its threads only where this is true.
+   */
+  readonly isReadByThread: boolean;
+  /** One read of the host for one process: synchronous, since a walk reads a process twice and compares. */
+  fact(pid: number): Read<ProcessFact>;
+  /**
+   * Its identity and place, the same as its fact's wherever its fact is known. A host answers it for another user's
+   * process too, whose fact it may refuse (macOS keeps that process's run state and CPU time from this user).
+   */
+  identity(pid: number): Read<ProcessIdentity>;
+  /** Its threads, each an opaque id, sorted: compared and counted, never read. A read of its own, as it costs more. */
+  threads(pid: number): Read<readonly string[]>;
+  /** Its direct children, sorted. */
+  children(pid: number): Read<readonly number[]>;
+  /** True only when the host proves it is blocked reading its controlling terminal. False proves nothing. */
+  hasTerminalInputWait(fact: ProcessFact): boolean;
+  /**
+   * Its open regular files. More than `limit` descriptors to read, or a table that moved while it was read, is
+   * `unreadable`, never a partial list.
+   */
+  openFiles(pid: number, limit: number): Read<OpenFiles>;
+  /**
+   * The named variables of its environment, `undefined` for a name it does not have, and never a name not asked
+   * for. An environment longer than 65,536 bytes is `unreadable`: it is never read whole.
+   */
+  environment(pid: number, names: readonly string[]): Read<ReadonlyMap<string, string | undefined>>;
+  /** What it uses now. */
+  use(pid: number): Read<ProcessUse>;
+  /** Every live process whose controlling terminal is this device, sorted. Device 0 is no terminal and lists none. */
+  onTerminal(device: number): Read<readonly number[]>;
+  /** Every live process of the user this process runs as, sorted. */
+  ofUser(): Read<readonly number[]>;
+  /**
+   * One of this host's starts as a program writes it in `form`, so a record another program wrote can be compared
+   * with it: undefined for a form this host does not write its starts in. The `start` form is the start itself.
+   */
+  startAs(start: ProcessStart, form: StartForm): string | undefined;
+}

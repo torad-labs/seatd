@@ -1,0 +1,51 @@
+{
+  "version": "codex-cli 0.169.0",
+  "capturedAt": "2026-11-16T16:37:19.084Z",
+  "source": "actual Codex CLI rendering; owned fresh synthetic session; isolated HOME and CODEX_HOME; loopback-only Responses fixture server",
+  "cols": 100,
+  "rows": 36,
+  "saved": {
+    "initial": {
+      "expected": "prompt",
+      "why": "Fresh synthetic session; no turn submitted; empty composer at rest.",
+      "ansi": "initial.ansi",
+      "plain": "initial.txt"
+    },
+    "typed": {
+      "expected": "unknown",
+      "why": "Unsubmitted ordinary typed input.",
+      "ansi": "typed.ansi",
+      "plain": "typed.txt"
+    },
+    "typed-placeholder": {
+      "expected": "unknown",
+      "why": "Literal typed text exactly matching the dim empty-composer placeholder.",
+      "ansi": "typed-placeholder.ansi",
+      "plain": "typed-placeholder.txt"
+    },
+    "menu": {
+      "expected": "menu",
+      "why": "Opened the local model picker; no selection made.",
+      "ansi": "menu.ansi",
+      "plain": "menu.txt"
+    },
+    "working": {
+      "expected": "working",
+      "why": "Synthetic turn in flight against a stalled loopback-only model endpoint.",
+      "ansi": "working.ansi",
+      "plain": "working.txt"
+    },
+    "question": {
+      "expected": "question",
+      "why": "Loopback-only model requested synthetic color input in plan mode. No answer submitted.",
+      "ansi": "question.ansi",
+      "plain": "question.txt"
+    },
+    "approval": {
+      "expected": "approval",
+      "why": "Loopback-only model requested an owned synthetic shell command with require_escalated. Captured without answering approval.",
+      "ansi": "approval.ansi",
+      "plain": "approval.txt"
+    }
+  }
+}

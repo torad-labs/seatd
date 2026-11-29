@@ -1,0 +1,6 @@
+id: file-name-banned
+language: TypeScript
+severity: error
+message: Name the file after what it does. index, utils, helpers, common, misc and shared say nothing.
+rule: { kind: program }
+files: ["**/{index,utils,helpers,common,misc,shared}.ts", "**/{index,utils,helpers,common,misc,shared}.*.ts"]

@@ -1,0 +1,36 @@
+Running as unit: seatd-spawn-fixture-ddfcf0ad.scope; invocation ID: 9e8b82b69e3f4df99d7cfa7eb2305450
+WARNING: proceeding, even though we could not create PATH aliases: Refusing to create helper binarie
+s under temporary dir "/tmp" (codex_home: AbsolutePathBuf("/tmp/codex-state-cases-ssRTvG/home/codex"
+))
+
+  [0m[38;2;99;168;248m[49m>_ [0;1m[39m[49mOpenAI Codex[0;2m[39m[49m (v0.169.0)[0m
+     [0;2m[39m[49m/tmp/codex-state-cases-ssRTvG/work[0m
+
+  [0;1m[38;2;243;139;168m[49mTip:[0m[39m[49m Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra performance at a lower
+  cost.
+
+[0m[39m[48;2;30;30;30m                                                                                                    [0m
+[0m[39m[48;2;30;30;30m  [0;1m[39m[48;2;30;30;30mSelect Model and Effort[0m[39m[48;2;30;30;30m                                                                           [0m
+[0m[39m[48;2;30;30;30m                                                                                                    [0m
+[0m[39m[48;2;30;30;30m                                                                                                    [0m
+[0;1m[38;2;0;0;46m[48;2;99;168;248m› 1. GPT-6.1-Sol    [0m[38;2;0;0;46m[48;2;99;168;248mLatest workhorse model for coding and everyday work.[0;1m[38;2;0;0;46m[48;2;99;168;248m                            [0m
+[0m[39m[48;2;30;30;30m  2. GPT-6-Astra    [0;2m[39m[48;2;30;30;30mFrontier intelligence for the most demanding work.[0m[39m[48;2;30;30;30m                              [0m
+[0m[39m[48;2;30;30;30m  3. GPT-6-Sol      [0;2m[39m[48;2;30;30;30mPrevious generation workhorse model.[0m[39m[48;2;30;30;30m                                            [0m
+[0m[39m[48;2;30;30;30m  4. GPT-6-Luna     [0;2m[39m[48;2;30;30;30mFast and affordable model for easier tasks.[0m[39m[48;2;30;30;30m                                     [0m
+[0m[39m[48;2;30;30;30m  5. GPT-5.6-Sol    [0;2m[39m[48;2;30;30;30mOlder generation workhorse model.[0m[39m[48;2;30;30;30m                                               [0m
+[0m[39m[48;2;30;30;30m  6. GPT-6.1 Terra  [0;2m[39m[48;2;30;30;30mGPT-6.1 Terra Codex model.[0m[39m[48;2;30;30;30m                                                      [0m
+[0m[39m[48;2;30;30;30m  7. GPT-5.6-Terra  [0;2m[39m[48;2;30;30;30mOlder balanced model for straightforward work.[0m[39m[48;2;30;30;30m                                  [0m
+[0m[39m[48;2;30;30;30m  8. GPT-5.6-Luna   [0;2m[39m[48;2;30;30;30mOlder fast and efficient model.[0m[39m[48;2;30;30;30m                                                 [0m
+[0m[38;2;99;168;248m[48;2;30;30;30m↓[0m[39m[48;2;30;30;30m                                                                                                   [0m
+  [0;1m[38;2;255;255;255m[49menter[0;2m[39m[49m select · [0;1m[38;2;255;255;255m[49mesc[0;2m[39m[49m back                                                                           [0m
+
+
+
+
+
+
+
+
+
+
+

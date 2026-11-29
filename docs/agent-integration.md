@@ -1,0 +1,558 @@
+# Agent integration
+
+seatd is built to be driven by programs: AI coding agents that start and supervise other agents, orchestrators that
+run fleets of seats, and scripts that need a terminal they can read. This guide covers the three ways in, from the
+simplest to the lowest level:
+
+1. [The CLI with `--json`](#1-the-cli-with---json) — works from any language that can run a process.
+2. [The TypeScript client `@seatd/client`](#2-the-typescript-client) — a typed connection for Bun programs.
+3. [Wire protocol 1](#3-wire-protocol-1) — the socket protocol itself, for clients in other languages.
+
+Then: [messaging a seat](#4-messaging-a-seat), [reading screens and detecting state](#5-reading-screens-and-detecting-state),
+and [teaching an agent to drive seatd](#6-teaching-an-agent-to-drive-seatd).
+
+Every command is documented in [cli-reference.md](cli-reference.md). Program-specific knowledge (how a harness shows
+it is busy, how it resumes a session) lives in [harness-profiles.md](harness-profiles.md). The daemon's design is in
+[architecture.md](architecture.md).
+
+## Contents
+
+- [Concepts in one minute](#concepts-in-one-minute)
+- [1. The CLI with --json](#1-the-cli-with---json)
+- [2. The TypeScript client](#2-the-typescript-client)
+- [3. Wire protocol 1](#3-wire-protocol-1)
+- [4. Messaging a seat](#4-messaging-a-seat)
+- [5. Reading screens and detecting state](#5-reading-screens-and-detecting-state)
+- [6. Teaching an agent to drive seatd](#6-teaching-an-agent-to-drive-seatd)
+- [Patterns](#patterns)
+
+## Concepts in one minute
+
+- A **seat** is one long-lived program in its own PTY (or, for a *pipe seat*, with its caller's stdio). seatd keeps a
+  live model of every PTY seat's screen.
+- A **declared** seat has a durable launch record, so it can be stopped, started and recovered after a reboot.
+  Resuming a conversation requires profile support and either a known session ID or a configured ID-less continuation. A **spawned** seat is a
+  one-off literal launch.
+- The main Unix socket is `<root>/seatd.sock`. Who can reach it is decided by filesystem permissions: the root is mode
+  0700 and token files are 0600.
+- By default, a separate terminal holder owns the PTYs, so seats survive daemon restarts and upgrades. With
+  `SEATD_TERMINAL_HOLDER=off`, the daemon owns them itself.
+- Programs are launched as **argv**, never through a shell. A message inside argv is data.
+- Inside every seat, seatd sets `SEATD_SEAT` (the seat's name) and `SEATD_SEAT_TOKEN` (its credential), and the CLI
+  uses that token automatically. An agent running in a seat can therefore call `seatd` and act on any seat — like
+  tmux, a seat may drive other seats. Pass `--root PATH` if the daemon's root cannot be discovered from inside the seat.
+
+## 1. The CLI with --json
+
+Put `--json` before the command. Ordinary commands print one envelope; help stays text and `subscribe` streams. `type` and `sendMessage` reject a separate `--json` word after free-form text unless it follows the literal `--` separator (where it is message text). `inbox send` still recognizes it anywhere before that separator. Example: `seatd --json status worker-1`. A success or error envelope looks like:
+
+```json
+{"ok":true,"command":"readScreen","result":{"frame":"$ npm test\n...","hash":"662da74e"}}
+```
+
+```json
+{"ok":false,"command":"readScreen","error":"UNKNOWN_SEAT","reason":"..."}
+```
+
+Help remains text, and `subscribe` streams event lines and can finish with an error envelope. Parse the envelope,
+branch on `ok`, then on `error`. Use the exit code as a second signal:
+
+| Exit | Meaning | Typical reaction |
+|---|---|---|
+| 0 | Success | Use `result`. |
+| 2 | Usage error; no command verb was sent | Fix the command line. |
+| 3 | Unknown seat / message id / unresolved reference | Seat is gone or misnamed. |
+| 4 | Refused, or daemon unreachable | Read `error` and `reason`. `DECLARATION_EXISTS` means "name taken". |
+| 5 | `wait` timed out; delivery failed, was unverifiable, or did not settle; or inbox send reported `uncertain` | Check status later; don't blindly resend. |
+
+Notes for robust parsing:
+
+- `result` keys are the daemon's wire names. Some unset fields are `null`; optional fields such as `activity` in a
+  `status` result, or `activity.evidence`, can be omitted.
+- A refusal can still carry a `result` (for example `doctor`'s per-check list).
+- `recover` can report `"ok":true` with a non-empty `failed` list and exit 4.
+- Interactive commands (`attach`, `start --attach`, `workspace attach`, `top`) refuse `--json`.
+
+Start a fresh worker, send a message, and read its latest status:
+
+```sh
+set -e
+seatd --json declare worker-1 --if-absent --provider claude --work-dir /path/to/project --env "PATH=$PATH"
+seatd --json start worker-1 --env "PATH=$PATH"
+seatd --json wait worker-1 --until idle,waiting --timeout 5m >/dev/null
+seatd --json sendMessage worker-1 --wait "Run the test suite and summarize failures."
+status=$(seatd --json wait worker-1 --until idle,waiting --timeout 30m)
+printf '%s\n' "$status" | jq -r '.result.matched, .result.status.lastAssistant.text'
+```
+
+From Python:
+
+```python
+import json, subprocess
+
+def seatd(*args, stdin=None):
+    p = subprocess.run(["seatd", "--json", *args], input=stdin, capture_output=True, text=True)
+    envelope = json.loads(p.stdout.splitlines()[0])
+    return p.returncode, envelope
+
+code, env = seatd("status", "worker-1")
+if env["ok"]:
+    print((env["result"].get("activity") or {}).get("state", "unknown"))
+elif code == 3:
+    print("no such seat")
+```
+
+### Launching from a program
+
+For a literal launch, send a JSON request on stdin to `spawn`. Arguments are passed as argv, not interpreted as shell
+text. `workDir` must be absolute or `.`, and the request must fit the 256 KiB protocol frame.
+
+```sh
+printf '%s\n' '{"seat":"review-1","argv":["claude","--model","opus","Review the diff in HEAD"],"workDir":"/path/to/project","remainOnExit":true}' \
+  | seatd --json spawn
+# {"ok":true,"command":"spawn","result":{"seat":"review-1","pid":61234}}
+```
+
+For a launch record you can use after a reboot, use `declare` + `start` (or `seat --detach --json PROGRAM`).
+Automatic conversation recovery is opt-in; see [Deployment](deployment.md#restart-crash-and-reboot-behavior). Use
+`declare --if-absent` when generating names: it refuses with `DECLARATION_EXISTS` instead of updating somebody else's
+seat, and the client checks the daemon supports it first.
+
+### Running remotely
+
+`seatd --remote user@host --json COMMAND ...` runs the same command on another machine over SSH and forwards stdout
+and SSH's exit status. An SSH failure can exit 255 without a JSON envelope. See
+[cli-reference.md#remote](cli-reference.md#remote).
+
+## 2. The TypeScript client
+
+`@seatd/client` is the typed Bun client used by the CLI itself. It is a workspace package in this repository (ESM,
+imported by subpath, not published to a registry); use it from a Bun program inside a checkout, or vendor both
+`@seatd/client` and `@seatd/protocol`.
+
+### Selected subpaths
+
+| Import | Provides |
+|---|---|
+| `@seatd/client/seatd-client` | `createSeatdClient`, `callWaiting`, the `SeatdClient` interface and request types. |
+| `@seatd/client/root-finder` | `placeRoot({ rootFlag, env })` (the CLI's root discovery), `findRoot(env)`. |
+| `@seatd/client/client-failure` | `describeFailure(failure)` and the `ClientFailure` type. |
+| `@seatd/client/inbox` | Turn inbox helpers: `inboxSocketPathIn`, `sendInboxTurn`, `listInboxPending`, `runInboxAction`. |
+| `@seatd/client/seat-naming`, `@seatd/client/seat-name` | Automatic seat naming (`seatNameAt`, see below). |
+| `@seatd/client/working-directory` | `resolveWorkDir({ path, cwd })`. |
+| `@seatd/client/folder-place`, `@seatd/client/git-files`, `@seatd/client/git-files-policy` | Git/folder helpers used by naming and the roster. |
+
+`seatNameAt({ cwd, session, taken? })` uses the repository or folder name, the branch basename when present, and the
+session name. Empty and duplicate parts are omitted; the `seat` CLI supplies the program basename as the session and
+adds a numeric suffix on a roster collision. This is not an atomic reservation.
+
+### Connecting
+
+`createSeatdClient({ socketPath, token, handshakeTimeoutMs?, replyTimeoutMs? })` returns
+`Promise<Result<SeatdClient, ClientFailure>>`; RPC methods likewise return promises of a `Result`. It does **no**
+environment lookup of its own — you supply the socket and token. Defaults: 10 s for connect + handshake, 300 s per
+reply.
+
+A `Result` is `{ ok: true, value }` or `{ ok: false, error }`, where `error.kind` is `refused`, `transport`,
+`protocol` or `closed`. A refusal carries `error.error` (such as `UNKNOWN_SEAT`) and `error.reason`; it may also be
+raised by the client before a request is sent (for example a missing capability). Unknown daemon codes read as
+`unknown`. Calls do not throw for refusals.
+
+### Example
+
+This mirrors the CLI's token selection (seat token, its legacy alias, then `host.token`; conflicting values refused):
+
+```ts
+import { describeFailure } from "@seatd/client/client-failure";
+import { placeRoot } from "@seatd/client/root-finder";
+import { createSeatdClient } from "@seatd/client/seatd-client";
+import { pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
+import { describeVariableConflict, readVariable } from "@seatd/protocol/variable-names";
+
+const root = await placeRoot({ rootFlag: undefined, env: Bun.env });
+if (!root.ok) throw new Error(`no seatd root: ${root.error.kind}`);
+
+const seatToken = readVariable(Bun.env, {
+  current: "SEATD_SEAT_TOKEN",
+  former: ["TORAD_SEAT_TOKEN"],
+});
+if (!seatToken.ok) throw new Error(describeVariableConflict(seatToken.error));
+const token = seatToken.value?.value ??
+  (await Bun.file(pathInRoot(root.value, ROOT_FILE.hostToken)).text()).trim();
+
+const opened = await createSeatdClient({
+  socketPath: pathInRoot(root.value, ROOT_FILE.socket),
+  token,
+});
+if (!opened.ok) throw new Error(describeFailure(opened.error));
+const client = opened.value;
+
+try {
+  const status = await client.status("worker-1");
+  if (!status.ok) throw new Error(describeFailure(status.error));
+  console.log("activity:", status.value.activity?.state ?? "unknown");
+
+  const screen = await client.readScreen("worker-1");
+  if (screen.ok && "frame" in screen.value) console.log(screen.value.frame);
+
+  const sent = await client.sendMessage({ seat: "worker-1", text: "Please rebase on main." });
+  if (sent.ok) console.log("queued", sent.value.messageId, sent.value.state);
+} finally {
+  client.close();
+}
+```
+
+Never log the token.
+
+### Method overview
+
+| Area | Methods |
+|---|---|
+| Connection | `hello` (`protocolVersion`, `capabilities`, `writeEncodings`), `hasCapability(name)`, `isOpen`, `failure`, `close()` |
+| Events | `subscribe(seat, { isExitDetailed? })`, `attach(request)`, then `for await (const e of client.events())`; `pauseReads()` / `resumeReads()` for back-pressure |
+| Launch | `spawn`, `declare`, `undeclare`, `start`, `stop(seat)`, `kill(seat, episodeLabel?)`, `resume(seat, sessionId?)`, `restart(seat, sessionId?)`, `recover()`, `quiesce()`, `bypassOnFirstLaunch(session)` |
+| Terminal | `write({ seat, bytes, encoding? })`, `submit({ seat, text })`, `readScreen(seat, sinceHash?)`, `resize`, `signal(seat, sig)` |
+| Inspection | `list()`, `alive(seat)`, `status(seat)`, `whoami()`, `seatUsage(seats?)`, `activityHistory(request?)`, `sessionInspect`, `sessionBind`, `sessionClear` |
+| Messaging | `sendMessage(request)`, `deliveryStatus(messageId)`, `resolveSession(ref)`, `inboxStatus(seat, id)` |
+| Groups & names | `groupSet(group, caps)`, `groupStatus(group)`, `seatRename(seat, to)` |
+| Workspaces | `workspaceList`, `workspaceGet`, `workspaceCreate`, `workspaceEdit`, `workspaceDelete` |
+| Attach tokens | `mintAttachToken(seat)`, `identify(token)` |
+| Anything else | `call(verb, { args, read })` — e.g. `capture`, `readStyledScreen`, `seatInfo`, `seatProcessCheck` |
+
+`events()` has a single consumer and ends when the socket closes. For blocking verbs such as `waitFor`, use the free
+function `callWaiting({ socketPath, token, handshakeTimeoutMs? }, { verb, args?, timeoutMs, read, signal?, replySlackMs? })`.
+It uses a dedicated connection and adds `timeoutMs` to the wire arguments. For `waitFor`, pass `args: { channel }` and
+`read: readWaitForResult` from `@seatd/protocol/verb-channels`.
+
+Check `client.hasCapability(name)` before relying on an additive feature; newer features are advertised as
+capabilities rather than implied by the protocol number.
+
+## 3. Wire protocol 1
+
+Use this when writing a client in another language. The protocol is small and stable.
+
+### Finding the socket and token
+
+The CLI resolves the root folder in this order:
+
+1. An explicit root (`--root`).
+2. `SEATD_ROOT` (or its legacy compatibility alias `TORAD_FLEET_ROOT`). Blank values are ignored; conflicting values
+   or a relative root are refused.
+3. Without either, an absolute `HOME` is required. The CLI reads `root` from `client.json` under an absolute
+   `XDG_CONFIG_HOME`, or `$HOME/.config`: `.../seatd/client.json`. A missing file or key falls through; an
+   unreadable or invalid config is refused.
+4. `$HOME/.torad`, if `$HOME/.torad/host.token` is a regular file (older installs).
+5. `$XDG_STATE_HOME/seatd` if `XDG_STATE_HOME` is absolute, else `$HOME/.local/state/seatd`.
+
+Then connect to `<root>/seatd.sock`. The CLI authenticates with `SEATD_SEAT_TOKEN` (legacy alias `TORAD_SEAT_TOKEN`)
+before `host.token`; attach tries `SEATD_ATTACH_TOKEN` (legacy alias `TORAD_ATTACH_TOKEN`) first. Conflicting values
+in a consulted pair are refused.
+
+| Token | Where | Scope |
+|---|---|---|
+| Host | `<root>/host.token` (0600) | Every verb on every seat. Regenerated at each daemon start. |
+| Role | `<root>/<role>.token` for each configured role | Every verb on every seat. Regenerated at each start. |
+| Seat | `SEATD_SEAT_TOKEN` inside the seat | Names the seat as the caller; every verb on every seat. Survives daemon restarts for holder-backed seats. |
+| Attach | Minted with `attach_token_mint` | One authenticated connection to one seat. Present it within 60 s of minting by default; that deadline does not end an established connection. Allowed verbs: `attach`, `readScreen`, `write`, `resize`, `watch`, `watchResize`, `activityHistory`. Give it only to someone allowed to type into and resize that seat. |
+
+Tokens are 64 hex characters. Reaching the socket is the access boundary; keep token files private and never print
+them. Unix socket paths are limited to about 107 bytes on Linux and 103 on macOS, so keep roots short.
+
+### Framing
+
+Each message is a **4-byte unsigned big-endian length** followed by that many bytes of UTF-8 JSON. Not newline
+delimited. A frame may span reads, and one read may hold several frames.
+
+- Frame bodies must be 1–262,144 bytes. A BOM, `null` or invalid JSON receives `MALFORMED` after authentication. A
+  zero or oversized length discards the unread bytes from that decoder read.
+- A malformed token frame or invalid token receives `PRINCIPAL_DENIED` followed by a close. An expired authentication
+  deadline closes without a reply.
+
+### Handshake
+
+The first frame is the token:
+
+```json
+{"token":"<64 hex chars>"}
+```
+
+The reply:
+
+```json
+{"ok":true,"result":{"authenticated":true,"protocolVersion":1,"capabilities":["attach-event-diverged","attach-stream","viewport-attach","write-enc","..."],"writeEnc":["latin1","base64"]}}
+```
+
+### Requests, replies and events
+
+```json
+{"verb":"readScreen","args":{"seat":"worker-1"}}
+```
+
+```json
+{"ok":true,"result":{"frame":"...","hash":"662da74e"}}
+{"ok":false,"error":"UNKNOWN_SEAT","reason":"..."}
+```
+
+There are no request ids: **replies come back in request order**. Events may be interleaved and carry
+`"type":"event"`:
+
+```json
+{"type":"event","event":"output","seat":"worker-1"}
+```
+
+Ignore event names you don't know. Plain `subscribe` events carry no payload. With `exitDetail: true` (capability
+`exit-detail`), an exit can include `end`, `pid` and `labels`, and a retained exit can follow the acknowledgement. An
+attach output frame carries `data`, a JSON string containing decoded terminal output or a viewport paint (the
+TypeScript client calls it `chunk`). An attach exit carries `exitCode` and `signal`.
+
+`write` takes `{"seat","bytes"}` as UTF-8 text, or `"enc":"latin1"` / `"enc":"base64"` for raw bytes.
+
+Error codes: `MALFORMED`, `PRINCIPAL_DENIED`, `UNKNOWN_SEAT`, `SPAWN_FAILED`, `BACKEND_DENIED`, `DECLARATION_EXISTS`.
+Treat unknown codes as a generic refusal and always keep the `reason`.
+
+### Limits
+
+| Limit | Value |
+|---|---|
+| Frame body | 1–262,144 bytes (256 KiB) |
+| JSON depth / nodes | 64 / 100,000 (requests; not the token frame) |
+| Unauthenticated connections | 32 at once |
+| Handshake and partial-frame deadline | 5 s each; further partial reads do not extend it |
+| Idle authenticated connection | 300 s; suspended while streaming or answering a verb |
+| Shared inbound buffer | 2 MiB, the last 256 KiB reserved for authenticated peers |
+| Inbound frames per daemon read | 1,024; more bytes after that cap close the connection |
+| Outbound buffer per connection | 4 MiB |
+| Observer queue | 512 KiB / 256 frames. On overflow, raw attach reports `diverged`, viewport streams repaint, and plain subscribers drop `output` and `screen-hash-change` until the queue drains. The `exit` frame is not dropped by that queue. |
+| Queued requests per connection | 256 |
+| `waitFor` timeout | Whole milliseconds 0–300,000; omitted or `null` means 300,000, plus up to 1 s of reply grace |
+
+### Verbs
+
+| Family | Verbs |
+|---|---|
+| Launch & lifecycle | `spawn`, `respawn`, `declare`, `undeclare`, `start`, `stop`, `resume`, `restart`, `recover`, `kill`, `quiesce`, `bypassOnFirstLaunch` |
+| Terminal & streams | `write`, `submit`, `readScreen`, `readStyledScreen`, `resize`, `signal`, `attach`, `subscribe`, `capture`, `watch`, `watchResize`, `logOutput` |
+| Inspection | `list`, `alive`, `whoami`, `identify`, `attach_token_mint`, `status`, `seatInfo`, `seatProcessCheck`, `screenState`, `seatUsage`, `activityHistory`, `sessionInspect`, `sessionBind`, `sessionClear`, `seatRename`, `harnessProfilesCheck` |
+| Messaging | `sendMessage`, `deliveryStatus`, `waitFor`, `signalChannel`, `resolveSession`, `inboxStatus` |
+| Workspaces & groups | `workspaceList`, `workspaceGet`, `workspaceCreate`, `workspaceEdit`, `workspaceDelete`, `groupSet`, `groupStatus` |
+| Pipe seats | `pipeSpawn`, `pipeReport`, `pipeInput` |
+
+`doctor`, `wait`, `inbox` and `legacy` are CLI compositions, not verbs. For exact wire shapes, use the
+`parseArguments` and `readResult` functions in `packages/protocol/src/verbs.ts`. Names can differ from CLI flags and
+TypeScript fields: `readScreen` takes `sinceHash`, TypeScript `write.encoding` is wire `enc`, and
+`subscribe.isExitDetailed` is `exitDetail`.
+
+### Minimal client (Python)
+
+```python
+import json, os, socket, struct
+
+root = os.environ.get("SEATD_ROOT") or os.path.expanduser("~/.local/state/seatd")
+token = os.environ.get("SEATD_SEAT_TOKEN") or open(f"{root}/host.token").read().strip()
+
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect(f"{root}/seatd.sock")
+
+def send(obj):
+    body = json.dumps(obj).encode()
+    s.sendall(struct.pack(">I", len(body)) + body)
+
+def recv_exact(n):
+    buf = b""
+    while len(buf) < n:
+        chunk = s.recv(n - len(buf))
+        if not chunk:
+            raise ConnectionError("closed")
+        buf += chunk
+    return buf
+
+def recv():
+    (n,) = struct.unpack(">I", recv_exact(4))
+    return json.loads(recv_exact(n))
+
+send({"token": token})
+hello = recv()
+assert hello["ok"], hello
+
+send({"verb": "readScreen", "args": {"seat": "worker-1"}})
+reply = recv()
+while reply.get("type") == "event":   # skip events interleaved with replies
+    reply = recv()
+print(reply["result"]["frame"] if reply["ok"] else reply)
+```
+
+This example skips `client.json` and legacy discovery. Set `SEATD_ROOT` to the resolved root before running it on a
+non-default installation.
+
+## 4. Messaging a seat
+
+There are three paths, and they mean different things:
+
+| Path | CLI | Semantics |
+|---|---|---|
+| Keystrokes | `seatd type`, `sendKey`, `sendKeys`, `interrupt`, `seatd-send` | Bytes into the PTY right now, wherever the cursor is. Acknowledges the write, not that the program accepted a turn. |
+| Fleet outbox | `seatd sendMessage`, `deliveryStatus` | Agent-to-agent message: stored, normally stamped with the sender, delivered by the daemon, state tracked. |
+| Turn inbox | `seatd inbox send/pending/cancel/now/stop`, `seatd-send --inbox` | A whole prompt is queued and entered only when the seat can take it (for a PTY, without clobbering a draft or dialog). |
+
+### Fleet outbox
+
+```sh
+set -e
+reply=$(seatd --json sendMessage worker-1 --idempotency-key task-42 "Rebase on main and rerun tests.")
+# {"ok":true,"command":"sendMessage","result":{"messageId":"...","state":"queued"}}
+message_id=$(printf '%s\n' "$reply" | jq -er '.result.messageId')
+seatd --json deliveryStatus "$message_id"
+```
+
+- The outbox normally normalizes whitespace and stamps the authenticated sender (host, role or calling seat). It
+  chooses the terminal or a supported native channel. `--verbatim` (needs `verbatim-turn`) preserves the body
+  without a stamp: a bracketed paste on a PTY, or a turn line on a pipe seat that supports it.
+- **Without `--wait`, exit 0 means accepted, not delivered.** `--wait` polls every 500 ms with a 210 s deadline and up to 500 ms for the final poll:
+  0 means `confirmed`; 5 means failed, unverifiable or unsettled. If no status row could be read, the CLI reports that
+  read error with the acceptance receipt.
+- States: `queued`, `actuating`, `actuated`, `confirmed`, `unverifiable`, `failed`. A native-channel `unverifiable`
+  can later become `confirmed` — query the existing id rather than resending.
+- A valid repeat with the same recipient and `--idempotency-key` returns the original id and current state (blank
+  text or a blank key is refused before deduplication).
+- Limits count UTF-8 bytes after JSON escaping (excluding quotes): 1,024 for the key, 65,536 for the stored text
+  including any stamp.
+
+### Turn inbox
+
+Each eligible live seat has a local socket at `<root>/inbox/<seat>.sock` (directory 0700, socket 0600; no token, the
+file permissions are the access control). A non-shell PTY seat needs a profile with `inputBox`; a supported pipe seat
+needs `pipeInbox` and receives input through its program. Use `seatd --json resolve --seat NAME` to find the socket —
+it also handles renamed seats.
+
+```sh
+seatd inbox send worker-1 --id review-1 --from reviewer --wait - < prompt.md
+seatd --json inbox pending worker-1
+seatd inbox now worker-1 review-1      # request promotion ahead of the running turn
+seatd inbox stop worker-1              # interrupt the running turn (the seat keeps running)
+```
+
+The inbox socket speaks **one JSON object per line** (LF-terminated; not protocol-1 framing). The entire request,
+including metadata, must fit in 65,536 UTF-8 bytes excluding the LF:
+
+```json
+{"v":1,"id":"task-1","text":"Please summarize the test output","from":"reviewer"}
+{"v":1,"status":"task-1"}
+{"v":1,"cancel":"task-1"}
+{"v":1,"now":"task-1"}
+{"v":1,"stop":true}
+{"v":1,"pending":true}
+```
+
+Item receipts include `accepted` (with `ahead`), `held` (with a reason), `entering`, `entered`, `returned`, and finals
+`settled`, `unconfirmed`, `uncertain`, `handled-at-desk`, `cancelled` and `refused`; not every item produces every
+receipt. Control replies use `done` or `refused`. `send` normally returns on `accepted`; `--wait` returns on `entered`
+or an earlier final receipt, not on the agent's reply. A `now` promotion can be refused while the item stays queued.
+In `pending`, `count` counts non-final items while `messages` holds receipt records and can contain more entries.
+Cancelling a returned PTY item leaves its words in the input box. Disconnecting does not cancel a queued item. Over
+the main socket, `inboxStatus(seat, id)` (capability `durable-inbox`) replays stored answers even after the seat has
+ended. From TypeScript use `@seatd/client/inbox`. Continuing from the earlier TypeScript example, after checking
+`root.ok`:
+
+```ts
+import { inboxSocketPathIn, sendInboxTurn } from "@seatd/client/inbox";
+
+const sent = await sendInboxTurn({
+  socketPath: inboxSocketPathIn(root.value, "worker-1"),
+  id: crypto.randomUUID(),
+  text: "Summarize the failing tests.",
+  from: "orchestrator",
+  isWaiting: true,
+});
+if (sent.ok) console.log(sent.value.receipt, sent.value.holds);
+```
+
+### Rendezvous channels
+
+`seatd waitFor CHANNEL` and `seatd signalChannel CHANNEL` let cooperating seats synchronize without polling: a signal
+wakes current waiters or is kept for the next one. Wait timeouts are at most 5 minutes. A timeout is a successful
+reply (exit 0) with `"signaled":false`, so automation must check `.result.signaled`, not just the exit code:
+
+```sh
+set -e
+reply=$(seatd --json waitFor task-42-done --timeout 5m)
+if printf '%s\n' "$reply" | jq -e '.ok and .result.signaled' >/dev/null; then
+  echo "task-42 finished"        # release the worker
+else
+  echo "task-42 not signalled yet"  # timed out: wait again or inspect the seat
+fi
+```
+
+## 5. Reading screens and detecting state
+
+| Need | Use |
+|---|---|
+| What a person would see now | `readScreen SEAT` → `{frame, hash}` |
+| Cheap change detection | `readScreen SEAT --since HASH` → `{unchanged:true, hash}` when nothing changed |
+| Scrollback as text | `capture SEAT --lines N` → `{text, isTruncated}` (≤ 128 KiB) |
+| Colors and attributes | `readStyledScreen SEAT` → `{text, hash}` |
+| Is it busy? | `status SEAT` → `activity.state`: `working`, `idle`, `waiting`, `dead` |
+| Wait until the seat reports a target activity state | `wait SEAT --until idle,waiting --timeout 30m` |
+| Know when to look | `subscribe SEAT` → content-free `output` / `screen-hash-change` / `exit` events |
+| The latest assistant text | `status SEAT` → `lastAssistant.text` (source `transcript`, `screen` or `none`) |
+| Classify an arbitrary frame | `screenState --provider claude < frame.txt` |
+
+How state detection works:
+
+- `status` combines several sources and names each one: process facts, screen patterns from the program's profile,
+  and recent output. `activity.source` says which decided, and `activity.evidence` (when present) says why, including
+  any uncertainty. An unknown assessment is reported as `working` for compatibility, with `unknown` kept in
+  `activity.evidence.state`. **Silence alone is never treated as idle.**
+- Programs without a profile still get process and output evidence; a [harness profile](harness-profiles.md) adds
+  screen patterns (busy spinners, input prompts, dialogs) and transcript locations for `lastAssistant`.
+- `wait` is event-driven with a 2.5 s recheck while waiting for a live state, and returns the status at the match.
+  `lastAssistant` is the latest assistant text found in the transcript, the last non-blank screen line, or a
+  placeholder; it is not correlated to the message you just sent. `waiting` can simply mean the program is reading
+  terminal input.
+
+An "ask and wait" loop:
+
+```sh
+set -e
+seatd --json sendMessage worker-1 --wait "Implement the TODO in src/parser.ts"
+result=$(seatd --json wait worker-1 --until idle,waiting --timeout 45m)
+printf '%s\n' "$result" | jq -er '.result.matched, .result.status.lastAssistant.text'
+```
+
+If `matched` is `waiting`, inspect the screen before typing an answer with `sendKeys` or `type`.
+
+## 6. Teaching an agent to drive seatd
+
+The following checklist summarizes how to teach an agent to drive seatd instead of tmux. (The repository's own skill
+file, `skill/SKILL.md`, follows the same outline.) Cover:
+
+- **Seeing what is running**: `list`, `status` (and how to read `activity.state` and its evidence), `readScreen`,
+  `capture`, `seatInfo`, `attach --read-only`, `subscribe`.
+- **Starting seats**: `seat --name ... --detach` for any command; `declare` + `start` for agent sessions that must
+  return after a restart; `spawn` JSON for programs; `resume`; groups for shared budgets.
+- **Naming**: readable `<project>-<worktree>-<purpose>` names, no hashes or timestamps, `--work` labels to group
+  related seats in `list`.
+- **Talking to seats**: `sendMessage` for agent-to-agent messages, `type --paste --enter -` for multi-line text,
+  `sendKeys` / `sendKey` / `interrupt`, and `resize`.
+- **Stopping**: `stop` keeps the declaration; `undeclare` forgets it.
+- **Troubleshooting**: `doctor`, the service log, and the exit codes.
+
+## Patterns
+
+**Supervisor of a worker fleet.** Declare each worker with `--if-absent` and a shared `--work` label. Send one task
+per worker with an idempotency key and keep its message ID. Use `wait` or `subscribe` to decide when to inspect the
+seat. Assign the next task only after a completion signal tied to the current task, such as a dedicated channel the
+worker signals: run `seatd --json waitFor task-42-done` and release the worker only when `.ok` and `.result.signaled`
+are both true (a timeout exits 0 with `signaled:false`; see [Rendezvous channels](#rendezvous-channels)). Never
+release on `idle` alone, since `wait` can match before the new
+turn starts and `lastAssistant` is not tied to your message.
+
+**Agent spawning a helper.** From inside a seat, `SEATD_SEAT_TOKEN` is already set, so `seatd spawn` and
+`seat --detach` just work. A literal `seatd spawn` records `seat:<parent>` as `requester` in `list` and
+`launch.requester` in `status`; `seat --detach` uses `start`, whose launch record says `host`.
+
+**Giving a human a live view.** `seatd attach SEAT --read-only` on the same machine, `seatd --remote host attach SEAT
+--read-only` over SSH, or a one-use browser link from `seatd-web link`. Use `watch` for a program-controlled viewer. A
+minted attach token limits the credential to one seat, but does not make it read-only.
+
+**Clean shutdown of a task.** `seatd stop SEAT` (declaration kept for later `start`), then `seatd undeclare SEAT` when
+it will not come back, so the roster shows only work in progress.

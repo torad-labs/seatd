@@ -1,0 +1,5 @@
+# The toolchain the screen engine's crate is built with. Edition 2024 needs Rust 1.85 or newer; this is the release
+# the crate was last built and tested on. rustup installs it the first time cargo runs here.
+[toolchain]
+channel = "1.94.1"
+profile = "minimal"

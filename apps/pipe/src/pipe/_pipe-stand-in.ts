@@ -1,0 +1,228 @@
+import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
+import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
+import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import { err, ok, type Result } from "@seatd/protocol/protocol-result";
+import { pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
+import {
+  PIPE_PEER_SOCKET_CAPABILITY,
+  PIPE_SWAP_REPORTS_CAPABILITY,
+  type PipeReportEvent,
+  parsePipeReport,
+} from "@seatd/protocol/verb-pipe-seat";
+
+/*
+ * A stand-in seatd for `seatd-pipe`'s tests: a few lines that speak protocol 1 on a real unix socket and answer
+ * `list`, `pipeSpawn`, `pipeReport`, `identify` and `pipeInput` as each scenario scripts them. It can go away, closing every
+ * connection, and come back as a new daemon with a script of its own, as a restart of seatd does.
+ */
+
+const HOST_TOKEN_DIGITS = 64;
+const HOST_TOKEN = "a".repeat(HOST_TOKEN_DIGITS);
+/** The hello: a daemon scripted with lines for the program says it sends them. */
+function helloOf(script: Script): JsonValue {
+  const capabilities = ["pipe-seats", "token-identify"];
+  if (script.pipeInput !== undefined) {
+    capabilities.push("pipe-input");
+  }
+  if (script.hasSwapReports !== false) {
+    capabilities.push(PIPE_SWAP_REPORTS_CAPABILITY);
+  }
+  if (script.hasPeerSocket !== false) {
+    capabilities.push(PIPE_PEER_SOCKET_CAPABILITY);
+  }
+  return {
+    ok: true,
+    result: { authenticated: true, protocolVersion: 1, capabilities, writeEnc: ["latin1"] },
+  };
+}
+const ACCEPTED: JsonValue = { ok: true, result: {} };
+const NO_SEATS: JsonValue = { ok: true, result: { seats: [] } };
+
+/** What a daemon that no longer holds the seat answers when asked who holds its token. */
+const UNKNOWN_TOKEN: JsonValue = {
+  ok: false,
+  error: "UNKNOWN_SEAT",
+  reason: "no live seat holds that token",
+};
+
+/** One request the stand-in daemon was sent: its verb and its arguments. */
+interface Request {
+  readonly verb: string;
+  readonly args: JsonObject;
+}
+
+/** How one daemon answers: `pipeSpawn` and `identify` as the scenario says, the rest as a daemon up and empty does. */
+interface Script {
+  /** The plan, or `never` to leave the request unanswered, as a daemon stuck under load does. */
+  readonly pipeSpawn: JsonValue | "never";
+  readonly identify?: JsonValue;
+  readonly hasSwapReports?: boolean;
+  /** False for a daemon from before the peer-socket route rule, which a current launcher must not tell a bridge of. */
+  readonly hasPeerSocket?: boolean;
+  /**
+   * The answers to `pipeInput`, one per ask, oldest first; once they run out an ask is held unanswered, as a daemon
+   * with no line holds it. Absent, the daemon sends no lines.
+   */
+  readonly pipeInput?: JsonValue[];
+}
+
+/** A daemon on the root's socket, one generation after another, each with its own script. */
+interface StandIn {
+  readonly root: string;
+  /** The arguments of each request of one verb, oldest first. */
+  sent(verb: string): readonly JsonObject[];
+  /** What each `pipeReport` said became of the program, as the daemon reads it. */
+  reports(): readonly PipeReportEvent[];
+  /** A line for the program comes to the daemon: it answers the ask it holds, or the next ask. */
+  offer(answer: JsonValue): void;
+  /** The daemon goes away, closing every connection, and a new one with `script` answers in its place. */
+  restart(script: Script): void;
+  end(): void;
+}
+
+interface StandInState {
+  readonly requests: Request[];
+  script: Script;
+  /** The connections whose ask for a line is held, oldest first. */
+  readonly heldAsks: Bun.Socket<FrameDecoder>[];
+}
+
+function answerTo(request: Request, script: Script): JsonValue | "never" {
+  switch (request.verb) {
+    case "list":
+      return NO_SEATS;
+    case "pipeSpawn":
+      return script.pipeSpawn;
+    case "identify":
+      return script.identify ?? UNKNOWN_TOKEN;
+    case "pipeInput":
+      return script.pipeInput?.shift() ?? "never";
+    default:
+      return ACCEPTED;
+  }
+}
+
+/** The hello a client opens with carries its token and names no verb. */
+function answerOf(
+  payload: JsonValue,
+  state: StandInState,
+  socket: Bun.Socket<FrameDecoder>,
+): JsonValue | "never" {
+  if (!isJsonObjectValue(payload)) {
+    return "never";
+  }
+  if (typeof payload.token === "string" && payload.verb === undefined) {
+    return helloOf(state.script);
+  }
+  if (typeof payload.verb !== "string") {
+    return "never";
+  }
+  const { args: given } = payload;
+  let args: JsonObject = {};
+  if (isJsonObjectValue(given)) {
+    args = given;
+  }
+  const request = { verb: payload.verb, args };
+  state.requests.push(request);
+  const answer = answerTo(request, state.script);
+  if (answer === "never" && request.verb === "pipeInput") {
+    state.heldAsks.push(socket);
+  }
+  return answer;
+}
+
+function reply(socket: Bun.Socket<FrameDecoder>, answer: JsonValue | "never"): void {
+  if (answer === "never") {
+    return;
+  }
+  const encoded = encodeFrame(answer);
+  if (encoded.ok) {
+    socket.write(encoded.value);
+  }
+}
+
+function listen(root: string, state: StandInState): Bun.UnixSocketListener<FrameDecoder> {
+  return Bun.listen<FrameDecoder>({
+    unix: `${root}/seatd.sock`,
+    socket: {
+      binaryType: "uint8array",
+      open(socket: Bun.Socket<FrameDecoder>): void {
+        socket.data = new FrameDecoder();
+      },
+      data(socket: Bun.Socket<FrameDecoder>, chunk: Uint8Array): void {
+        for (const frame of socket.data.push(chunk).frames) {
+          if (frame.kind === "payload") {
+            reply(socket, answerOf(frame.payload, state, socket));
+          }
+        }
+      },
+    },
+  });
+}
+
+function reportsIn(requests: readonly Request[]): readonly PipeReportEvent[] {
+  return requests
+    .filter((request) => request.verb === "pipeReport")
+    .map((request) => {
+      const parsed = parsePipeReport(request.args);
+      if (!parsed.ok) {
+        throw new Error(`a report the daemon cannot read: ${JSON.stringify(request.args)}`);
+      }
+      return parsed.value.event;
+    });
+}
+
+/** A root folder of its own, with a host token in it, and a daemon on its socket answering by `script`. */
+async function standIn(script: Script): Promise<StandIn> {
+  const made = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-pipe-run.XXXXXX"]);
+  if (made.exitCode !== 0) {
+    throw new Error(made.stderr.toString());
+  }
+  const root = made.stdout.toString().trim();
+  await Bun.write(`${root}/host.token`, HOST_TOKEN);
+  const requests: Request[] = [];
+  const state: StandInState = { requests, script, heldAsks: [] };
+  let server = listen(root, state);
+  return {
+    root,
+    sent: (verb: string): readonly JsonObject[] =>
+      requests.filter((request) => request.verb === verb).map((request) => request.args),
+    reports: (): readonly PipeReportEvent[] => reportsIn(requests),
+    offer: (answer: JsonValue): void => {
+      const held = state.heldAsks.shift();
+      if (held === undefined) {
+        state.script.pipeInput?.push(answer);
+        return;
+      }
+      reply(held, answer);
+    },
+    restart: (next: Script): void => {
+      server.stop(true);
+      state.heldAsks.splice(0);
+      state.script = next;
+      server = listen(root, state);
+    },
+    end: (): void => {
+      server.stop(true);
+      Bun.spawnSync(["rm", "-rf", "--", root]);
+    },
+  };
+}
+
+async function connectToStandIn(root: string | undefined): Promise<Result<SeatdClient, string>> {
+  if (root === undefined) {
+    return err("the pipe test did not name its daemon root");
+  }
+  const connected = await createSeatdClient({
+    socketPath: pathInRoot(root, ROOT_FILE.socket),
+    token: HOST_TOKEN,
+  });
+  if (connected.ok) {
+    return ok(connected.value);
+  }
+  return err(connected.error.reason);
+}
+
+export type { Script, StandIn };
+export { connectToStandIn, HOST_TOKEN, standIn, UNKNOWN_TOKEN };

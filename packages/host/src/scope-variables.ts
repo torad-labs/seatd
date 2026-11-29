@@ -1,0 +1,47 @@
+import type { ProcessFacts, Read } from "./process-facts.port.ts";
+
+/*
+ * The placement a session containment gives a seat's processes (.dev/plans/macos-support, milestone 10): two variables
+ * only the daemon sets, which every descendant inherits on any terminal, in any session, whoever its parent now is.
+ * A caller's `SEATD_` variables never reach a seat's launch (spawn-env.policy.ts). Nothing here holds a platform.
+ */
+
+/** The id of the seat scope a process was placed in. */
+const SCOPE_VARIABLE = "SEATD_SCOPE";
+/** The group that scope runs in, for a seat in a group. */
+const SCOPE_GROUP_VARIABLE = "SEATD_SCOPE_GROUP";
+const SCOPE_VARIABLES: readonly string[] = [SCOPE_VARIABLE, SCOPE_GROUP_VARIABLE];
+
+/** Where one process says it was placed: each undefined where its environment does not carry it. */
+interface Placement {
+  readonly scope: string | undefined;
+  readonly group: string | undefined;
+}
+
+/**
+ * Where `pid` was placed, as its environment says. An environment the host will not show (macOS hides a restricted
+ * binary's) is unreadable, never a process placed nowhere.
+ */
+function placementOf(facts: ProcessFacts, pid: number): Read<Placement> {
+  const read = facts.environment(pid, SCOPE_VARIABLES);
+  if (read.kind !== "known") {
+    return read;
+  }
+  return {
+    kind: "known",
+    value: { scope: read.value.get(SCOPE_VARIABLE), group: read.value.get(SCOPE_GROUP_VARIABLE) },
+  };
+}
+
+/** The variables a launch into scope `scope` sets, and the group's for a seat in a group. */
+function launchVariablesOf(scope: string, group?: string): Readonly<Record<string, string>> {
+  // Pairs, since the keys are variable names the naming rule would read as property names.
+  const pairs: [string, string][] = [[SCOPE_VARIABLE, scope]];
+  if (group !== undefined) {
+    pairs.push([SCOPE_GROUP_VARIABLE, group]);
+  }
+  return Object.fromEntries(pairs);
+}
+
+export type { Placement };
+export { launchVariablesOf, placementOf, SCOPE_GROUP_VARIABLE, SCOPE_VARIABLE, SCOPE_VARIABLES };

@@ -1,0 +1,151 @@
+import type { ActivityRecord, ActivityState } from "#kernel/activity-record.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
+
+export type ScreenHash = number;
+
+export interface NoScreen {
+  readonly kind: "noScreen";
+  readonly seat: SeatName;
+}
+
+export interface StoredDeclaration {
+  readonly seat: SeatName;
+  readonly provider: string;
+  readonly workDir: string;
+  readonly model: string | undefined;
+  readonly effort: string;
+  readonly extraArgs: readonly string[];
+  readonly harnessSessionId: string | undefined;
+}
+
+/**
+ * A seat's declaration as status reads it: the stored row, a row that is stored but damaged and cannot
+ * be read back, or none, for a seat that never had one (15-fleet-commands.md §5).
+ */
+export type StatusDeclarationRead =
+  | { readonly kind: "declared"; readonly declaration: StoredDeclaration }
+  | { readonly kind: "damaged" }
+  | { readonly kind: "none" };
+
+/** What the seat runs, where, who asked for it and since when, as the seats service keeps it (`seat-launch.ts`). */
+export interface StatusLaunchSnapshot {
+  readonly argv: readonly string[] | undefined;
+  readonly workDir: string;
+  /** The requester's principal spelling; undefined when the daemon does not know it. */
+  readonly requester: string | undefined;
+  readonly startedAt: number | undefined;
+}
+
+export interface StatusProcessSnapshot {
+  readonly pid: number | undefined;
+  readonly hasExited: boolean;
+  readonly exitCode: number | undefined;
+  readonly signal: string | undefined;
+  /** The seat's work label, read with its process; status answers it beside the process section, not in it. */
+  readonly work?: string | undefined;
+  /** The seat's launch, read with its process and answered after `work`. */
+  readonly launch?: StatusLaunchSnapshot | undefined;
+}
+
+export interface StatusScreenSnapshot {
+  readonly hash: ScreenHash;
+}
+
+export interface StatusEpisodeSnapshot {
+  readonly label: string | undefined;
+  readonly startedAt: number;
+}
+
+export interface StatusAssistantSnapshot {
+  readonly text: string;
+  readonly source: "transcript" | "screen" | "none";
+}
+
+export type StatusActivityState = ActivityState;
+
+/** Both states a list row carries for a seat, from the one reading: the protocol-1 word and the assessed one. */
+export interface ListedActivity {
+  /** What `activity` says: an assessment that is unknown is reported as working (`reportedStateOf`). */
+  readonly reported: StatusActivityState;
+  /** What the daemon assessed, `unknown` included; undefined when no reading was taken. */
+  readonly assessed: StatusActivityState | undefined;
+}
+
+/** Cheap observations of the owned process set, independent of transcript descriptor inspection. */
+export interface StatusProcessActivityObservation {
+  readonly sampledAt: number;
+  readonly coverage: "scope" | "tree" | "unknown";
+  readonly processCount: number;
+  readonly cpuDeltaTicks: number | undefined;
+  readonly hasRunnable: boolean;
+  readonly hasIoWait: boolean;
+  /** Any nonterminal wait or unobserved sibling thread can still be doing I/O behind a prompt. */
+  readonly hasUnresolvedWaits: boolean;
+  readonly terminalInputCount: number;
+  readonly terminalInputOrigin?: "holder";
+  readonly isComplete: boolean;
+  readonly uncertainties: readonly string[];
+}
+
+export interface StatusActivityEvidence {
+  readonly state: StatusActivityState;
+  readonly reason: string;
+  readonly coverage: "scope" | "tree" | "unknown";
+  readonly sampledAt: number;
+  readonly processCount: number;
+  readonly cpuDeltaTicks: number | undefined;
+  readonly terminalInputCount: number;
+  readonly uncertainties: readonly string[];
+}
+
+/** Optional program knowledge supplied by the reloadable profile. */
+export interface StatusPatterns {
+  readonly working: readonly RegExp[];
+  readonly idle: readonly RegExp[];
+  readonly waiting: readonly RegExp[];
+  readonly idleAfterMs: number;
+}
+
+export interface StatusActivityObservation {
+  readonly observedAt: number;
+  readonly openedAt: number | undefined;
+  readonly startedAt?: number | undefined;
+  readonly lastOutputAt: number | undefined;
+  readonly frame: string | undefined;
+  readonly patterns: StatusPatterns | undefined;
+  readonly processes?: StatusProcessActivityObservation | undefined;
+  readonly turn?: ActivityRecord | undefined;
+  readonly program?: ActivityRecord | undefined;
+}
+
+export interface StatusActivity {
+  readonly state: StatusActivityState;
+  readonly source: "process" | "profile" | "output";
+  readonly observedAt: number;
+  readonly lastOutputAt: number | undefined;
+  readonly evidence: StatusActivityEvidence;
+}
+
+export interface StatusResult {
+  readonly seat: SeatName;
+  readonly process: StatusProcessSnapshot;
+  readonly processSource: "process";
+  readonly screen: StatusScreenSnapshot | undefined;
+  readonly screenSource: "screen" | "none";
+  readonly episode: StatusEpisodeSnapshot | undefined;
+  readonly episodeSource: "episode" | "none";
+  /** Absent when the seat has no row, or its row is damaged; the source says which. */
+  readonly declaration: StoredDeclaration | undefined;
+  readonly declarationSource: "declaration" | "damaged" | "none";
+  readonly lastAssistant: StatusAssistantSnapshot;
+  readonly activity?: StatusActivity | undefined;
+  /** The work the seat is part of, as its caller labelled it; undefined when none did. */
+  readonly work: string | undefined;
+  /** What the seat runs and who started it; undefined for a seat with no generation of its own. */
+  readonly launch?: StatusLaunchSnapshot | undefined;
+}
+
+export interface StatusFailure {
+  readonly kind: "unknownSeat";
+  readonly seat: SeatName;
+}

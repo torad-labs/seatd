@@ -1,0 +1,251 @@
+import type { AcpAnswer } from "./acp.types.ts";
+import { isHeldByHooks } from "./acp-hook-admission.policy.ts";
+import {
+  confirmInboxPrompt,
+  finishInboxPrompt,
+  isInboxEntry,
+  isPromptNotAdmitted,
+  readSettled,
+  stillAdmitted,
+} from "./acp-inbox-cancel.service.ts";
+import { stringField } from "./acp-json.policy.ts";
+import type { LiveSession } from "./acp-open.service.ts";
+import { isAwaitingRead } from "./acp-prompt-reads.policy.ts";
+import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { isNativeEndTurn, omitPrompt } from "./acp-turn-end.service.ts";
+import { recordEnqueued, showSteered, takeUnshownSteer } from "./acp-turn-prompt.service.ts";
+import type { ActivePrompt, InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
+
+/*
+ * What becomes of a message steered into a running turn once `agy` answers the request that carried it, plus
+ * queue-ordering helpers that keep `priority: "now"` prompts ahead of waiting user prompts. Typed and peer messages
+ * `agy` turns away go back in send order and come out again if `agy`'s transcript shows it read them; a `seatd` inbox
+ * message is settled by its read (`acp-inbox-cancel.service.ts`) or by its request's answer.
+ */
+
+/**
+ * Puts a steered message `agy` turned away back ahead of waiting non-`now` user messages, never ahead of a queued
+ * control or `priority: "now"` interrupt, keeping send order among refused steers.
+ */
+function requeueInSendOrder(state: AcpSessionState, entry: QueuedUserAction): void {
+  const order = entry.steerOrder ?? 0;
+  const at = state.queuedActions.findIndex((queued) => {
+    if (queued.kind !== "user" || stringField(queued.line, "priority") === "now") {
+      return false;
+    }
+    return queued.steerOrder === undefined || queued.steerOrder > order;
+  });
+  if (at < 0) {
+    state.queuedActions.push(entry);
+  } else {
+    state.queuedActions.splice(at, 0, entry);
+  }
+}
+
+/**
+ * Picks the next action `runNextAction` may start now: when idle every action starts immediately (and awaits its own
+ * hooks inside `runUserTurn`), while during an active `selfTurn` only hook-held or hook-blocked prompts wait.
+ */
+function nextRunnableActionIndex(state: AcpSessionState): number {
+  if (state.wakeup?.isSelfTurnActive() !== true) {
+    if (state.queuedActions.length > 0) {
+      return 0;
+    }
+    return -1;
+  }
+  return state.queuedActions.findIndex(
+    (action) => action.kind === "control" || !isHeldByHooks(state.hookState, action.line),
+  );
+}
+
+/**
+ * If an admitted `priority: "now"` prompt arrived while this normal turn was still opening or awaiting hooks, yields
+ * to it by placing this entry right behind the waiting `now` prompts so Send now runs first without interrupting.
+ */
+function yieldToWaitingNow(
+  state: AcpSessionState,
+  entry: QueuedUserAction,
+  pending: InboxPrompt | undefined,
+): boolean {
+  if (stringField(entry.line, "priority") === "now") {
+    return false;
+  }
+  let lastNow = -1;
+  for (let index = 0; index < state.queuedActions.length; index += 1) {
+    const action = state.queuedActions[index];
+    if (
+      action?.kind === "user" &&
+      stringField(action.line, "priority") === "now" &&
+      !isHeldByHooks(state.hookState, action.line)
+    ) {
+      lastNow = index;
+    }
+  }
+  if (lastNow < 0) {
+    return false;
+  }
+  if (pending !== undefined) {
+    state.steer.inboxPrompts.delete(entry.uuid);
+  }
+  state.queuedActions.splice(lastNow + 1, 0, entry);
+  return true;
+}
+
+/** Records `enqueue` for any non-`now` user prompt already waiting when a turn starts so the inbox marks it `held`. */
+function markWaitingEnqueued(state: AcpSessionState, live: LiveSession): void {
+  for (let index = 0; index < state.queuedActions.length; index += 1) {
+    const action = state.queuedActions[index];
+    if (action?.kind === "user" && !action.isQueued && stringField(action.line, "priority") !== "now") {
+      const enqueued = recordEnqueued(live, {
+        parsed: action.line,
+        uuid: action.uuid,
+        isPeer: action.peerDelivery !== undefined,
+      });
+      const updated: QueuedUserAction = { ...action, isQueued: true, enqueued };
+      state.queuedActions[index] = updated;
+      observeQueuedPeerDrop(state, { entry: updated, live });
+    }
+  }
+}
+
+/** Removes a queued peer entry and records `peer_delivery_dropped` if its delivery expires before submission. */
+function observeQueuedPeerDrop(
+  state: AcpSessionState,
+  options: { readonly entry: QueuedUserAction; readonly live: LiveSession },
+): void {
+  const { entry, live } = options;
+  entry.peerDelivery?.onDrop((): void => {
+    const position = state.queuedActions.indexOf(entry);
+    if (position >= 0) {
+      state.queuedActions.splice(position, 1);
+    }
+    live.drawer.recordQueueOperation({
+      operation: "remove",
+      commandUuid: entry.uuid,
+      content: undefined,
+      reason: "peer_delivery_dropped",
+    });
+  });
+}
+
+/** Awaits any held background prompt whose `session/cancel` is still settling before sending a new prompt. */
+async function waitForCancellingPrompt(state: AcpSessionState): Promise<void> {
+  if (state.steer.cancellingPrompt !== undefined) {
+    await state.steer.cancellingPrompt;
+  }
+}
+
+function leaveTurn(state: AcpSessionState, prompt: ActivePrompt, refusal: AcpAnswer): void {
+  omitPrompt(state.steer, prompt);
+  const unreadAt = state.steer.unreadPrompts.lastIndexOf(prompt.uuid);
+  if (isPromptNotAdmitted(refusal) && unreadAt >= 0) {
+    state.steer.unreadPrompts.splice(unreadAt, 1);
+  }
+}
+
+function retireRefusedSteer(
+  state: AcpSessionState,
+  refused: { readonly entry: QueuedUserAction; readonly reason: string; readonly shouldRetry: boolean },
+): void {
+  const isUnshown = takeUnshownSteer(state.steer, refused.entry);
+  if (refused.shouldRetry) {
+    let requeued = refused.entry;
+    if (!isUnshown) {
+      requeued = { ...requeued, isQueued: false, isReplayed: true };
+    }
+    requeueInSendOrder(state, requeued);
+    state.kickActions();
+  }
+  state.deps.log(`seatd-pipe: agy refused a steered prompt (${refused.reason})`);
+}
+
+interface InboxSteer {
+  readonly live: LiveSession;
+  readonly prompt: ActivePrompt;
+  readonly entry: QueuedUserAction;
+  readonly pending: InboxPrompt;
+}
+
+async function settleByRead(state: AcpSessionState, steer: InboxSteer, settled: AcpAnswer): Promise<void> {
+  await readSettled(state, settled);
+  if (!stillAdmitted(state, steer.pending)) {
+    return;
+  }
+  finishInboxPrompt(state, steer.pending, { live: steer.live, isRejected: false });
+  if (settled.kind === "refused") {
+    retireRefusedSteer(state, { entry: steer.entry, reason: settled.message, shouldRetry: false });
+  } else {
+    takeUnshownSteer(state.steer, steer.entry);
+  }
+}
+
+/** Settles a `seatd` inbox message steered into a running turn from its request answer or transcript read. */
+function settleInboxSteer(state: AcpSessionState, steer: InboxSteer, settled: AcpAnswer): void {
+  if (settled.kind === "refused") {
+    leaveTurn(state, steer.prompt, settled);
+  }
+  if (!stillAdmitted(state, steer.pending)) {
+    return;
+  }
+  if (isNativeEndTurn(settled)) {
+    confirmInboxPrompt(state, steer.entry.uuid);
+    return;
+  }
+  if (settled.kind === "refused" && isPromptNotAdmitted(settled)) {
+    const canRetry = state.live === steer.live && !state.isClosed && steer.pending.cancels.length === 0;
+    if (canRetry) {
+      state.steer.inboxPrompts.delete(steer.pending.uuid);
+    } else {
+      finishInboxPrompt(state, steer.pending, { live: steer.live, isRejected: true });
+    }
+    retireRefusedSteer(state, { entry: steer.entry, reason: settled.message, shouldRetry: canRetry });
+    return;
+  }
+  settleByRead(state, steer, settled).catch((): void =>
+    state.deps.log("seatd-pipe: could not settle a steered message agy did not take to the turn's end"),
+  );
+}
+
+/** Re-queues a typed or peer steer `agy` refused unless `agy`'s transcript already recorded reading it. */
+function retireSteer(
+  state: AcpSessionState,
+  refused: {
+    readonly prompt: ActivePrompt;
+    readonly entry: QueuedUserAction;
+    readonly refusal: Extract<AcpAnswer, { readonly kind: "refused" }>;
+  },
+): void {
+  leaveTurn(state, refused.prompt, refused.refusal);
+  if (!isAwaitingRead(state.steer.reads, refused.entry.uuid)) {
+    return;
+  }
+  retireRefusedSteer(state, { entry: refused.entry, reason: refused.refusal.message, shouldRetry: true });
+  state.wakeup
+    ?.reconcileNow()
+    .catch((): void => state.deps.log("seatd-pipe: could not look for a refused message's read"));
+}
+
+/** Withdraws a re-queued typed or peer steer once `agy`'s transcript shows it already read that prompt. */
+function withdrawReadSteer(state: AcpSessionState, uuid: string): void {
+  const at = state.queuedActions.findIndex((action) => action.kind === "user" && action.uuid === uuid);
+  const queued = state.queuedActions[at];
+  if (queued?.kind !== "user" || isInboxEntry(queued)) {
+    return;
+  }
+  state.queuedActions.splice(at, 1);
+  if (queued.isReplayed !== true) {
+    state.steer.unshown.push(queued);
+    showSteered(state);
+  }
+}
+
+export {
+  markWaitingEnqueued,
+  nextRunnableActionIndex,
+  observeQueuedPeerDrop,
+  retireSteer,
+  settleInboxSteer,
+  waitForCancellingPrompt,
+  withdrawReadSteer,
+  yieldToWaitingNow,
+};

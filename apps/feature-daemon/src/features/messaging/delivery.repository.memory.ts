@@ -1,0 +1,229 @@
+import type { SeatName } from "#kernel/seat-name.ts";
+import type { ChannelPacing, DeliveryRepository } from "./delivery.repository.ts";
+import type { DeliveryStateKind, StoredDelivery } from "./delivery.types.ts";
+
+interface Outbox {
+  readonly byId: Map<string, StoredDelivery>;
+  /** `recipient::key` to the id of the message that holds that idempotency key. */
+  readonly idempotencyIndex: Map<string, string>;
+  readonly channelPacing: Map<SeatName, RecipientPacing>;
+  readonly insertionOrder: Map<string, number>;
+  nextInsertionOrder: number;
+}
+
+interface CachedReceipt {
+  readonly messageId: string;
+  readonly text: string;
+  readonly at: number;
+  readonly order: number;
+}
+
+interface RecipientPacing {
+  readonly outstanding: Set<string>;
+  readonly confirmed: Map<string, CachedReceipt>;
+  latest: CachedReceipt | undefined;
+}
+
+function idempotencyKeyFor(recipient: SeatName, key: string): string {
+  return `${recipient}::${key}`;
+}
+
+function restore<Key, Value>(target: Map<Key, Value>, saved: ReadonlyMap<Key, Value>): void {
+  target.clear();
+  for (const [key, value] of saved) {
+    target.set(key, value);
+  }
+}
+
+function recipientPacing(outbox: Outbox, recipient: SeatName): RecipientPacing {
+  let pacing = outbox.channelPacing.get(recipient);
+  if (pacing === undefined) {
+    pacing = { outstanding: new Set(), confirmed: new Map(), latest: undefined };
+    outbox.channelPacing.set(recipient, pacing);
+  }
+  return pacing;
+}
+
+function isChannelActuated(delivery: StoredDelivery): boolean {
+  return delivery.delivery === "channel" && delivery.state === "actuated";
+}
+
+function isChannelConfirmed(delivery: StoredDelivery): boolean {
+  return delivery.delivery === "channel" && delivery.state === "confirmed";
+}
+
+function laterReceipt(left: CachedReceipt, right: CachedReceipt): CachedReceipt {
+  if (left.at > right.at || (left.at === right.at && left.order > right.order)) {
+    return left;
+  }
+  return right;
+}
+
+function refreshLatest(pacing: RecipientPacing): void {
+  let latest: CachedReceipt | undefined;
+  for (const receipt of pacing.confirmed.values()) {
+    if (latest === undefined) {
+      latest = receipt;
+    } else {
+      latest = laterReceipt(latest, receipt);
+    }
+  }
+  pacing.latest = latest;
+}
+
+function removePacing(outbox: Outbox, delivery: StoredDelivery): void {
+  if (isChannelActuated(delivery)) {
+    const pacing = recipientPacing(outbox, delivery.recipient);
+    pacing.outstanding.delete(delivery.messageId);
+  }
+  if (isChannelConfirmed(delivery)) {
+    const pacing = recipientPacing(outbox, delivery.recipient);
+    pacing.confirmed.delete(delivery.messageId);
+    refreshLatest(pacing);
+  }
+}
+
+function addPacing(outbox: Outbox, delivery: StoredDelivery): void {
+  if (isChannelActuated(delivery)) {
+    recipientPacing(outbox, delivery.recipient).outstanding.add(delivery.messageId);
+  }
+  if (isChannelConfirmed(delivery)) {
+    const receipt: CachedReceipt = {
+      messageId: delivery.messageId,
+      text: delivery.text,
+      at: delivery.updatedAt,
+      order: outbox.insertionOrder.get(delivery.messageId) ?? 0,
+    };
+    const pacing = recipientPacing(outbox, delivery.recipient);
+    pacing.confirmed.set(delivery.messageId, receipt);
+    if (pacing.latest === undefined) {
+      pacing.latest = receipt;
+    } else {
+      pacing.latest = laterReceipt(pacing.latest, receipt);
+    }
+  }
+}
+
+function insertDelivery(outbox: Outbox, delivery: StoredDelivery): void {
+  if (outbox.byId.has(delivery.messageId)) {
+    throw new Error(`delivery ${delivery.messageId} is already stored`);
+  }
+  if (delivery.idempotencyKey !== undefined) {
+    const indexKey = idempotencyKeyFor(delivery.recipient, delivery.idempotencyKey);
+    if (outbox.idempotencyIndex.has(indexKey)) {
+      throw new Error(`idempotency ${indexKey} is already stored`);
+    }
+    outbox.idempotencyIndex.set(indexKey, delivery.messageId);
+  }
+  outbox.byId.set(delivery.messageId, delivery);
+  outbox.insertionOrder.set(delivery.messageId, outbox.nextInsertionOrder);
+  outbox.nextInsertionOrder += 1;
+  addPacing(outbox, delivery);
+}
+
+function findByIdempotencyIn(outbox: Outbox, recipient: SeatName, key: string): StoredDelivery | undefined {
+  const indexKey = idempotencyKeyFor(recipient, key);
+  const messageId = outbox.idempotencyIndex.get(indexKey);
+  if (messageId === undefined) {
+    return undefined;
+  }
+  return outbox.byId.get(messageId);
+}
+
+function updateDelivery(outbox: Outbox, delivery: StoredDelivery): void {
+  const previous = outbox.byId.get(delivery.messageId);
+  if (previous === undefined) {
+    throw new Error(`delivery ${delivery.messageId} is not stored`);
+  }
+  removePacing(outbox, previous);
+  outbox.byId.set(delivery.messageId, delivery);
+  addPacing(outbox, delivery);
+}
+
+/** The deliveries `matches` accepts, oldest enqueued first. */
+function listWhere(outbox: Outbox, matches: (row: StoredDelivery) => boolean): readonly StoredDelivery[] {
+  return [...outbox.byId.values()].filter(matches).sort((left, right) => left.enqueuedAt - right.enqueuedAt);
+}
+
+function channelPacingOf(outbox: Outbox, recipient: SeatName): ChannelPacing {
+  const pacing = outbox.channelPacing.get(recipient);
+  if (pacing === undefined) {
+    return { outstanding: 0 };
+  }
+  if (pacing.latest === undefined) {
+    return { outstanding: pacing.outstanding.size };
+  }
+  return {
+    outstanding: pacing.outstanding.size,
+    receipt: { text: pacing.latest.text, at: pacing.latest.at },
+  };
+}
+
+function claimedOrdinalsOf(outbox: Outbox, path: string, normalizedHash: string): readonly number[] {
+  return [...outbox.byId.values()].flatMap((row: StoredDelivery): number[] => {
+    if (row.claim?.path === path && row.normalizedHash === normalizedHash) {
+      return [row.claim.ordinal];
+    }
+    return [];
+  });
+}
+
+// The single thread cannot interleave a synchronous `run`, so atomicity here is only the undo:
+// a throw puts both maps back as they were when this call began, nesting included.
+function runInTransaction<Outcome>(outbox: Outbox, run: () => Outcome): Outcome {
+  const savedRows = new Map(outbox.byId);
+  const savedIndex = new Map(outbox.idempotencyIndex);
+  const savedPacing = new Map(
+    [...outbox.channelPacing].map(([recipient, pacing]) => [
+      recipient,
+      {
+        outstanding: new Set(pacing.outstanding),
+        confirmed: new Map(pacing.confirmed),
+        latest: pacing.latest,
+      },
+    ]),
+  );
+  const savedOrder = new Map(outbox.insertionOrder);
+  const savedNextOrder = outbox.nextInsertionOrder;
+  try {
+    return run();
+  } catch (error) {
+    restore(outbox.byId, savedRows);
+    restore(outbox.idempotencyIndex, savedIndex);
+    restore(outbox.channelPacing, savedPacing);
+    restore(outbox.insertionOrder, savedOrder);
+    outbox.nextInsertionOrder = savedNextOrder;
+    throw error;
+  }
+}
+
+/** The outbox in memory. Idempotency is enforced by the UNIQUE(recipient, idempotency_key) rule. */
+export function createDeliveryRepositoryMemory(): DeliveryRepository {
+  const outbox: Outbox = {
+    byId: new Map(),
+    idempotencyIndex: new Map(),
+    channelPacing: new Map(),
+    insertionOrder: new Map(),
+    nextInsertionOrder: 0,
+  };
+
+  return {
+    insert: (delivery: StoredDelivery): void => {
+      insertDelivery(outbox, delivery);
+    },
+    get: (messageId: string): StoredDelivery | undefined => outbox.byId.get(messageId),
+    findByIdempotency: (recipient: SeatName, key: string): StoredDelivery | undefined =>
+      findByIdempotencyIn(outbox, recipient, key),
+    update: (delivery: StoredDelivery): void => {
+      updateDelivery(outbox, delivery);
+    },
+    listByState: (state: DeliveryStateKind): readonly StoredDelivery[] =>
+      listWhere(outbox, (row) => row.state === state),
+    listForRecipient: (recipient: SeatName): readonly StoredDelivery[] =>
+      listWhere(outbox, (row) => row.recipient === recipient),
+    channelPacingOf: (recipient: SeatName): ChannelPacing => channelPacingOf(outbox, recipient),
+    claimedOrdinals: (path: string, normalizedHash: string): readonly number[] =>
+      claimedOrdinalsOf(outbox, path, normalizedHash),
+    transaction: <Outcome>(run: () => Outcome): Outcome => runInTransaction(outbox, run),
+  };
+}

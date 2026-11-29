@@ -1,0 +1,27 @@
+id: positional-parameters
+language: TypeScript
+severity: error
+message: At most two positional parameters, then an options object.
+note: A third parameter is the options object when it is the last one and its type is an object type, written out or named for options (`FooOptions`). Anything else in third place, and any fourth parameter, is a positional one too many.
+rule:
+  kind: formal_parameters
+  has:
+    all:
+      - any: [{ kind: required_parameter }, { kind: optional_parameter }]
+      - any:
+          - nthChild: "n+4"
+          - all:
+              - nthChild: 3
+              - not:
+                  has:
+                    field: type
+                    kind: type_annotation
+                    has:
+                      any:
+                        - kind: object_type
+                        - { kind: type_identifier, regex: "Options$" }
+  inside:
+    any:
+      - { kind: function_declaration, inside: { kind: export_statement } }
+      - { kind: arrow_function, inside: { kind: variable_declarator, inside: { kind: lexical_declaration, inside: { kind: export_statement } } } }
+      - { kind: method_signature }

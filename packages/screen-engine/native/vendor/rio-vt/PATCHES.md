@@ -1,0 +1,48 @@
+# seatd's patches to rio-vt 0.5.28
+
+This is the crates.io rio-vt 0.5.28 source with four seatd patches, wired in through
+`[patch.crates-io]` in `../../Cargo.toml`. Reapply these edits when the rio-vt version moves.
+
+**Overline (SGR 53/55).** rio-vt's SGR table has no 53/55, so the attribute the legacy screen
+preserves (`legacy/src/jsMain/kotlin/ai/torad/fleet/seatd/screen/Viewport.kt` at commit `7bbbbca`) could not reach a
+cell. The patch teaches the real parser, so overline applies at the SGR execution point, including
+inside synchronized updates and their deadline flush, and extended-color operands are never mistaken
+for attributes:
+
+- `src/crosswords/style.rs`: `StyleFlags::OVERLINE = 1 << 13` (the first free bit).
+- `src/crosswords/attr.rs`: `Attr::Overline` and `Attr::CancelOverline`.
+- `src/performer/handler.rs` (`attrs_from_sgr_parameters`): `[53] => Attr::Overline`,
+  `[55] => Attr::CancelOverline`.
+- `src/crosswords/mod.rs` (`terminal_attribute`): the two arms insert/remove the flag on the
+  template style. `Attr::Reset` already restores `Style::default()`, so SGR 0 clears it.
+
+Each edit is marked with a `seatd patch` comment at the site.
+
+**Alternate scroll starts off.** rio-vt turns mode 1007 on by default, as a terminal window would. A
+headless screen generates no input, so the mode serves only to say what the program asked for: the
+attach mirrors it onto the person's terminal, and a wheel step becomes an arrow there only when the
+program turned alternate scroll on itself.
+
+- `src/crosswords/mod.rs`: `Mode::default()` and `Crosswords::new` leave out `Mode::ALTERNATE_SCROLL`,
+  so a full reset (RIS) turns it off again too.
+
+**urxvt mouse coordinates (1015).** rio-vt ignores mode 1015, so a program that asked for urxvt
+reports before an attach began had them lost from the attach's input-mode checkpoint.
+
+- `src/crosswords/mod.rs`: `Mode::URXVT_MOUSE = 1 << 25` (the first free bit); `set_private_mode` and
+  `unset_private_mode` handle `PrivateMode::Unknown(1015)`, setting it clears UTF-8 and SGR, and setting
+  either of those clears it, so the three encodings are one choice as in xterm; `report_private_mode`
+  answers it.
+
+**Headless resource bounds and graphics exclusion.** `seatd-daemon` parses untrusted terminal output
+headlessly with no GPU or window, so graphics protocols and unbounded string accumulators are disabled
+or bounded:
+
+- `src/crosswords/mod.rs`: `kitty_chunking_state_mut` returns `None` (preventing Kitty graphics `t=f`/`t=t`/`t=s`
+  host file/SHM access, `S=` chunk reservations, and zlib decompression) and `sixel_graphic_start` is a no-op;
+  `MAX_ZEROWIDTH_PER_CELL = 16` caps combining marks per cell in `attach_to_prev_cell` and `try_cluster_append`;
+  `MAX_TITLE_BYTES = 4096` and `TITLE_STACK_MAX_DEPTH = 16` bound window titles; `set_user_var` is bounded to
+  64 entries (`<= 256` name bytes, `<= 4096` value bytes) and cleared on `reset_state`.
+- `src/performer/parser/mod.rs`: `OscBuffer` caps accumulation at `MAX_OSC_BYTES = 65_536`.
+- `src/performer/handler.rs`: APC accumulation (`apc_start`/`apc_put`/`apc_put_slice`/`apc_end`) is a no-op,
+  and `XtgettcapState::buffer` is capped at `MAX_XTGETTCAP_BYTES = 16_384`.

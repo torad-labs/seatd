@@ -1,0 +1,12 @@
+id: platform-read-in-composition-only
+language: TypeScript
+severity: error
+message: Only an app's composition/platform.ts asks which platform this is; a test that belongs to one platform registers through testsOn (packages/host/src/_platform-tests.ts).
+note: Each app reads the platform once, at start, and its composition root picks the adapters for it (.dev/plans/macos-support, milestone 01). A read anywhere else is a second, hidden switch, and a feature that knows its platform has stopped being one core for both. Destructured or aliased reads of process are already refused by Biome's noRestrictedGlobals where process is restricted; this rule holds the member read the module graph cannot see.
+files: ["apps/*/src/**/*.ts", "apps/*/e2e/**/*.ts", "packages/*/src/**/*.ts"]
+ignores: ["apps/*/src/composition/platform.ts", "packages/host/src/_platform-tests.ts"]
+rule:
+  kind: member_expression
+  all:
+    - has: { field: object, regex: "^process$" }
+    - has: { field: property, regex: "^platform$" }

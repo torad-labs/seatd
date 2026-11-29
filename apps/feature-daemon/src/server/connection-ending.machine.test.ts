@@ -1,0 +1,211 @@
+import { describe, expect, test } from "bun:test";
+import {
+  authenticated,
+  closed,
+  closingAfterAuth,
+  closingFromPreAuth,
+  destroy,
+  observerRegistered,
+  observerRegistrationFailed,
+  outbound,
+  preAuth,
+  type Row,
+  resolvedToken,
+  streaming,
+  verb,
+  verbSettled,
+} from "./_connection-machine-world.ts";
+import { transitionConnection } from "./connection.machine.ts";
+
+const rows: readonly Row[] = [
+  {
+    name: "a verb that settles while the connection is ending changes nothing",
+    from: closingAfterAuth,
+    event: verbSettled,
+    to: closingAfterAuth,
+    effects: [],
+  },
+  {
+    name: "a verb that settles after the release changes nothing",
+    from: closed,
+    event: verbSettled,
+    to: closed,
+    effects: [],
+  },
+  {
+    name: "a registration that lands once the idle deadline has fired changes nothing, the close releases it",
+    from: closingAfterAuth,
+    event: observerRegistered,
+    to: closingAfterAuth,
+    effects: [],
+  },
+  {
+    name: "a refused registration that lands while the connection is ending changes nothing",
+    from: closingAfterAuth,
+    event: observerRegistrationFailed,
+    to: closingAfterAuth,
+    effects: [],
+  },
+  {
+    name: "an observer registered after the connection was released is released on its own",
+    from: closed,
+    event: observerRegistered,
+    to: closed,
+    effects: [{ kind: "releaseLateObserver" }],
+  },
+  {
+    name: "a refused registration that lands after the release changes nothing",
+    from: closed,
+    event: observerRegistrationFailed,
+    to: closed,
+    effects: [],
+  },
+  {
+    name: "a reply written while the connection is ending renews nothing",
+    from: closingAfterAuth,
+    event: outbound(true),
+    to: closingAfterAuth,
+    effects: [],
+  },
+  {
+    name: "a reply that finishes after the release renews nothing",
+    from: closed,
+    event: outbound(true),
+    to: closed,
+    effects: [],
+  },
+  {
+    name: "the idle deadline replies the idle timeout and destroys",
+    from: authenticated,
+    event: { kind: "idleDeadline" },
+    to: closingAfterAuth,
+    effects: [{ kind: "sendIdleTimeout" }, destroy],
+  },
+  {
+    name: "a revoked token destroys an authenticated connection",
+    from: authenticated,
+    event: { kind: "tokenRevoked" },
+    to: closingAfterAuth,
+    effects: [destroy],
+  },
+  {
+    name: "a revoked token destroys a streaming connection",
+    from: streaming,
+    event: { kind: "tokenRevoked" },
+    to: closingAfterAuth,
+    effects: [destroy],
+  },
+  {
+    name: "the server's close destroys a peer that has not sent its token yet",
+    from: preAuth,
+    event: { kind: "tokenRevoked" },
+    to: closingFromPreAuth,
+    effects: [destroy],
+  },
+  {
+    name: "the server's close destroys a refused peer that never closed its end",
+    from: closingFromPreAuth,
+    event: { kind: "tokenRevoked" },
+    to: closingFromPreAuth,
+    effects: [destroy],
+  },
+  {
+    name: "a revocation while the connection is ending destroys it again, which is idempotent",
+    from: closingAfterAuth,
+    event: { kind: "tokenRevoked" },
+    to: closingAfterAuth,
+    effects: [destroy],
+  },
+  {
+    name: "an inbound flood before the token destroys the connection",
+    from: preAuth,
+    event: { kind: "limitExceeded", limit: "inboundBudget" },
+    to: closingFromPreAuth,
+    effects: [destroy],
+  },
+  {
+    name: "an outbound buffer over its cap destroys an authenticated connection",
+    from: authenticated,
+    event: { kind: "limitExceeded", limit: "outboundBuffer" },
+    to: closingAfterAuth,
+    effects: [destroy],
+  },
+  {
+    name: "too many frames in one chunk destroys a streaming connection",
+    from: streaming,
+    event: { kind: "limitExceeded", limit: "framesPerChunk" },
+    to: closingAfterAuth,
+    effects: [destroy],
+  },
+  {
+    name: "a closing connection ignores a pipelined verb frame",
+    from: closingFromPreAuth,
+    event: verb("write"),
+    to: closingFromPreAuth,
+    effects: [],
+  },
+  {
+    name: "a closing connection never reads another frame as a token",
+    from: closingFromPreAuth,
+    event: resolvedToken,
+    to: closingFromPreAuth,
+    effects: [],
+  },
+  {
+    name: "a refused peer that never closes is destroyed at its auth deadline",
+    from: closingFromPreAuth,
+    event: { kind: "authDeadline" },
+    to: closingFromPreAuth,
+    effects: [destroy],
+  },
+  {
+    name: "the socket closing after a refusal frees the unauthenticated slot",
+    from: closingFromPreAuth,
+    event: { kind: "socketClosed" },
+    to: closed,
+    effects: [{ kind: "releaseConnection", hasUnauthenticatedSlot: true }],
+  },
+  {
+    name: "the socket closing after authentication releases observers and the session",
+    from: closingAfterAuth,
+    event: { kind: "socketClosed" },
+    to: closed,
+    effects: [{ kind: "releaseConnection", hasUnauthenticatedSlot: false }],
+  },
+  {
+    name: "a peer hanging up before its token frees the unauthenticated slot",
+    from: preAuth,
+    event: { kind: "socketClosed" },
+    to: closed,
+    effects: [{ kind: "releaseConnection", hasUnauthenticatedSlot: true }],
+  },
+  {
+    name: "a peer hanging up while authenticated releases the connection",
+    from: authenticated,
+    event: { kind: "socketClosed" },
+    to: closed,
+    effects: [{ kind: "releaseConnection", hasUnauthenticatedSlot: false }],
+  },
+  {
+    name: "a peer hanging up while streaming releases the connection",
+    from: streaming,
+    event: { kind: "socketClosed" },
+    to: closed,
+    effects: [{ kind: "releaseConnection", hasUnauthenticatedSlot: false }],
+  },
+  {
+    name: "the close that follows a destroy releases nothing twice",
+    from: closed,
+    event: { kind: "socketClosed" },
+    to: closed,
+    effects: [],
+  },
+];
+
+describe("connection machine: ending and late events", () => {
+  for (const row of rows) {
+    test(`${row.name}`, () => {
+      expect(transitionConnection(row.from, row.event)).toEqual({ state: row.to, effects: row.effects });
+    });
+  }
+});

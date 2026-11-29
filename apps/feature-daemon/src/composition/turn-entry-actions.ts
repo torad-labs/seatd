@@ -1,0 +1,84 @@
+import type { TurnErase, TurnInterrupt } from "#features/messaging/turn-entry.port.ts";
+import { splitTurnText, squeezed } from "#features/submit/turn-pieces.policy.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
+import type { Bridge } from "./turn-bridge-state.ts";
+import { boxOf, frameOf, isWorking, ruleOf, type TurnFrame, viewOf } from "./turn-frame.ts";
+
+const encoder = new TextEncoder();
+
+/** What to erase: a whole text, or the first `typedPieces` pieces of it that an interrupted entry left in the box. */
+interface EraseOf {
+  readonly text: string;
+  readonly typedPieces?: number | undefined;
+}
+
+/**
+ * The text in the box that erasing may take: what the message is, or the pieces of it typed so far, cut by the rule
+ * the screen gives now, as the entry that resumes them cuts it.
+ */
+function eraseTarget(turn: TurnFrame, of: EraseOf): string {
+  const rule = ruleOf(turn);
+  if (of.typedPieces === undefined || rule === undefined) {
+    return of.text;
+  }
+  const pieces = splitTurnText(of.text, rule) ?? [of.text];
+  return pieces.slice(0, of.typedPieces).join("");
+}
+
+function notErased(detail: string): TurnErase {
+  return { kind: "notErased", detail };
+}
+
+function interruptRefusal(reason: string): TurnInterrupt {
+  return { kind: "refused", reason };
+}
+
+async function eraseExact(bridge: Bridge, seat: SeatName, of: EraseOf): Promise<TurnErase> {
+  const turn = frameOf(bridge.deps.screens, seat, bridge.deps.harnessOf(seat));
+  if (turn === undefined || bridge.deps.seats.summary(seat) === undefined) {
+    return { kind: "seatGone" };
+  }
+  if (viewOf(turn) !== "clear") {
+    return notErased("a dialog is open, or the box is not drawn: no key is sent");
+  }
+  const shown = boxOf(bridge.deps.screens, seat, turn);
+  const target = eraseTarget(turn, of);
+  const isSame = shown.kind === "text" && squeezed(shown.text) === squeezed(target);
+  const isPartialEnd =
+    shown.kind === "text" && shown.isPartial && squeezed(target).endsWith(squeezed(shown.text));
+  if (!(isSame || isPartialEnd)) {
+    return notErased("the box holds more than that text");
+  }
+  const erased = await bridge.service.eraseInHeldTurn(seat, target);
+  if (erased === "seatGone") {
+    return { kind: "seatGone" };
+  }
+  if (erased === "erased") {
+    return { kind: "erased" };
+  }
+  return notErased("the box did not read empty after the erase");
+}
+
+function interruptNow(bridge: Bridge, seat: SeatName): TurnInterrupt {
+  const turn = frameOf(bridge.deps.screens, seat, bridge.deps.harnessOf(seat));
+  if (turn === undefined || bridge.deps.seats.summary(seat) === undefined) {
+    return interruptRefusal("seat-gone");
+  }
+  if (viewOf(turn) === "dialog") {
+    return interruptRefusal("question-open");
+  }
+  const keys = turn.profile.interruptKeys;
+  if (keys === undefined) {
+    return interruptRefusal("no-interrupt");
+  }
+  if (!isWorking(turn)) {
+    return interruptRefusal("not-working");
+  }
+  const sent = bridge.deps.seats.writeNow(seat, encoder.encode(keys));
+  if (!sent.ok) {
+    return interruptRefusal("seat-gone");
+  }
+  return { kind: "sent" };
+}
+
+export { eraseExact, interruptNow };

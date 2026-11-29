@@ -1,0 +1,121 @@
+import { transitionDelivery } from "./delivery.machine.ts";
+import type { DeliveryState, StoredDelivery } from "./delivery.types.ts";
+import type { MessagingState } from "./messaging-state.service.ts";
+import { isTooShortToMatch, keepsTranscript } from "./messaging-transcript.service.ts";
+
+/** What a submit answered for a row, which settles it in the outbox. */
+interface SettleOptions {
+  readonly attempts: number;
+  readonly screenHash: number | undefined;
+  readonly actuatedAt: number;
+  readonly isSubmitSeen: boolean;
+}
+
+/** The row in state `to`, with what the submit answered written into it. */
+function settledAs(delivery: StoredDelivery, answered: SettleOptions, to: DeliveryState): StoredDelivery {
+  return {
+    ...delivery,
+    state: to.kind,
+    failureReason: to.reason,
+    attempts: answered.attempts,
+    screenHash: answered.screenHash,
+    actuatedAt: answered.actuatedAt,
+    updatedAt: answered.actuatedAt,
+  };
+}
+
+/** Writes a row, and forgets its baseline file once the row can no longer be confirmed. */
+export function commit(state: MessagingState, next: StoredDelivery): void {
+  state.repository.update(next);
+  if (next.state === "confirmed" || next.state === "unverifiable" || next.state === "failed") {
+    state.baselinePaths.delete(next.messageId);
+  }
+}
+
+/** Writes the row into `to` with `changes`; every driver write goes through here. */
+export function advance(
+  state: MessagingState,
+  delivery: StoredDelivery,
+  options: { readonly to: DeliveryState; readonly changes?: Partial<StoredDelivery> },
+): StoredDelivery {
+  const { to, changes } = options;
+  const next: StoredDelivery = {
+    ...delivery,
+    updatedAt: state.clock.now(),
+    ...changes,
+    state: to.kind,
+    failureReason: to.reason,
+  };
+  commit(state, next);
+  return next;
+}
+
+/** The row's state inside its turn: a queued row starts actuating (15-fleet-commands.md §4.2), a held one is. */
+export function actuating(delivery: StoredDelivery): DeliveryState {
+  if (delivery.state === "queued") {
+    return transitionDelivery({ kind: "queued" }, { kind: "actuationStarted" }).state;
+  }
+  return { kind: delivery.state };
+}
+
+/** Fails the row with `reason`; a queued row passes through `actuating` on the way, in the same write. */
+export function refuse(
+  state: MessagingState,
+  delivery: StoredDelivery,
+  options: { readonly reason: string },
+): void {
+  const { reason } = options;
+  advance(state, delivery, {
+    to: transitionDelivery(actuating(delivery), { kind: "actuationRefused", reason }).state,
+  });
+}
+
+/**
+ * The row once its submit was answered: confirmed or unverifiable right away when no transcript can say, else
+ * actuated. A body under 4 characters is inside too many turns for a transcript to tell its own
+ * (15-fleet-commands.md §4.4), so no file is read for it: the closed loop's answer decides, confirmed when the
+ * loop saw the text submitted and unverifiable when it did not.
+ */
+export function settleActuated(
+  state: MessagingState,
+  delivery: StoredDelivery,
+  answered: SettleOptions,
+): StoredDelivery {
+  const actuated = transitionDelivery({ kind: "actuating" }, { kind: "actuationOk" }).state;
+  if (isTooShortToMatch(state, delivery)) {
+    return settledAs(
+      delivery,
+      answered,
+      transitionDelivery(actuated, { kind: "tooShort", isSubmitSeen: answered.isSubmitSeen }).state,
+    );
+  }
+  if (!keepsTranscript(state, delivery.recipient)) {
+    return settledAs(
+      delivery,
+      answered,
+      transitionDelivery(actuated, { kind: "providerNotConfirmable" }).state,
+    );
+  }
+  return settledAs(delivery, answered, actuated);
+}
+
+/**
+ * A row found `actuating` with no hold stamp: its daemon stopped between the intent write and the write of
+ * the outcome, so the paste may or may not have landed. It is never submitted again, because a second paste is
+ * a message the seat reads twice. It is resolved the way every other actuation is: as actuated at the last
+ * moment the row was written, with no closed loop known to have seen it submitted. The transcript confirms it if
+ * the text is there, on a look past the 180 s window too, since a row past its window gets one last look, and it
+ * is settled unverifiable if the text is not. A body too short to match has no loop's answer to go on, so it is
+ * unverifiable at once.
+ */
+export function settleInterrupted(state: MessagingState, row: StoredDelivery): void {
+  commit(
+    state,
+    settleActuated(state, row, {
+      attempts: row.attempts,
+      screenHash: row.screenHash,
+      actuatedAt: row.updatedAt,
+      isSubmitSeen: false,
+    }),
+  );
+}

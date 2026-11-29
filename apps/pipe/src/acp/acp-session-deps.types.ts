@@ -1,0 +1,62 @@
+import type {
+  AgyCatalogServer,
+  AgyTranscriptHead,
+  ContextBaselineStore,
+  MemoryFileText,
+} from "./acp-context.types.ts";
+import type { SettingsHooks } from "./acp-hook-edge.types.ts";
+import type { McpShare } from "./acp-mcp-share.types.ts";
+import type { OwnMcpServer } from "./acp-mcp-status.types.ts";
+import type { PeerEdges } from "./acp-peer.types.ts";
+
+/*
+ * The edges of a `seatd-pipe --acp` session beyond `acp.types.ts`'s `AcpSessionDeps`, which extends this: what the
+ * session holds `agy`'s tool budget to, the process table through which a Desktop `stop_task` stops a command `agy`
+ * runs, and what `get_context_usage` reads of `agy`'s context.
+ */
+
+/** What stopping a command did: signalled its group, found it not running, or found two running it alike. */
+type CommandStop = "stopped" | "none" | "ambiguous";
+
+interface AcpSessionEdges extends PeerEdges {
+  /** The Claude Code settings hooks the session runs (`acp-hooks.service.ts`); none runs none. */
+  readonly hooks?: SettingsHooks | undefined;
+  /** What each MCP server gets of `agy`'s tool budget, read once at start (`--acp-mcp-share`). */
+  readonly mcpShare?: McpShare | undefined;
+  /**
+   * Stops the command `agy` runs as `bash -c <command>` among this process's descendants, by signalling its process
+   * group; what it did.
+   */
+  stopCommand?(command: string): Promise<CommandStop>;
+  /** The context size at which the agent compacts on its own (`--acp-compact-at`); none when it is not known to. */
+  readonly compactAt?: number | undefined;
+  /** Each conversation's measured baseline, so a resumed bridge has it. */
+  readonly contextBaselines?: ContextBaselineStore | undefined;
+  /** The head of the conversation's own transcript. */
+  readAgyTranscriptHead?(agySessionId: string): Promise<AgyTranscriptHead | undefined>;
+  /** The catalog folders `agy` wrote for these servers. */
+  readAgyCatalog?(
+    serverNames: readonly string[],
+    options?: { readonly isDescribed: boolean },
+  ): Promise<readonly AgyCatalogServer[]>;
+  /** The rule files `agy` loads itself for this session's folder. */
+  readAgyRuleFiles?(): Promise<readonly MemoryFileText[]>;
+  /** The servers in `agy`'s own MCP config (`--acp-own-mcp-config`), read once at start, names and transports only. */
+  readonly ownMcpServers?: readonly OwnMcpServer[] | undefined;
+  /** Re-reads `agy`'s own MCP config when Desktop refreshes or reconnects servers, names and transports only. */
+  readOwnMcpServers?(): Promise<readonly OwnMcpServer[] | undefined>;
+  /** Claude's memory files for this session's folder that `agy` does not load itself. */
+  readClaudeMemory?(): Promise<readonly MemoryFileText[]>;
+  /**
+   * Grace window (ms) after a no-tool-call reply step with no tracked drawer tasks before treating an unanswered
+   * `session/prompt` as held open by hidden background work (e.g. `send_message` to an existing subagent or timer).
+   */
+  readonly replySettleMs?: number | undefined;
+  /**
+   * How long (ms) a message whose request `agy` answered without saying what became of it waits for `agy`'s
+   * transcript to show its read, which `agy` can write after the answer (`acp-inbox-cancel.service.ts`).
+   */
+  readonly readSettleMs?: number | undefined;
+}
+
+export type { AcpSessionEdges, CommandStop };

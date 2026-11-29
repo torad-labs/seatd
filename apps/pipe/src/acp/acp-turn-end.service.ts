@@ -1,0 +1,164 @@
+import type { AcpAnswer } from "./acp.types.ts";
+import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import type { ActivePrompt, TurnSteerState } from "./acp-turn-steer.types.ts";
+
+/*
+ * Where a running `agy acp` turn ends for Desktop: on the newest steered prompt's answer, or at `agy`'s reply once
+ * only background work holds that prompt open (`acp-turn-steer.service.ts` says why). A prompt the turn ended at its
+ * reply on is held until `agy` answers it, so the next Desktop turn knows `agy` still has it.
+ */
+
+/** The answer a Desktop turn ends on when `agy` gave its reply and background work holds the prompt open. */
+const REPLIED: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
+
+/**
+ * True while `agy` has not read a prompt the turn still waits on. A prompt whose request `agy` refused is no longer
+ * one of those, read or not: nothing more comes of that request.
+ */
+function awaitsRead(steer: TurnSteerState): boolean {
+  let waited = steer.activePrompt;
+  while (waited !== undefined) {
+    if (steer.unreadPrompts.includes(waited.uuid)) {
+      return true;
+    }
+    waited = waited.previous;
+  }
+  return false;
+}
+
+/**
+ * True when `agy` has read every prompt the turn waits on, no foreground tool or permission prompt is open, and `agy`
+ * can accept a fresh `session/prompt` if the Desktop turn closes while `agy` holds the current prompt open.
+ */
+function isReplyReadyToEnd(state: AcpSessionState): boolean {
+  const { steer } = state;
+  return (
+    state.isTurnRunning &&
+    !awaitsRead(steer) &&
+    state.deps.canSteerTurns === true &&
+    steer.replied !== undefined &&
+    steer.openForegroundTools.size === 0 &&
+    state.pendingPermissions.size === 0
+  );
+}
+
+/**
+ * True when a step with no tool calls ends the Desktop turn immediately: `agy` has read every prompt of the turn and
+ * the drawer already knows background work is holding `session/prompt` open.
+ */
+function isReplyTheTurnsEnd(state: AcpSessionState): boolean {
+  return isReplyReadyToEnd(state) && state.live?.drawer.hasBackgroundWork() === true;
+}
+
+/** Ends the Desktop turn at `agy`'s reply: from here what `agy` streams is its own, never this turn's. */
+function endTurnAtReply(state: AcpSessionState): void {
+  if (isReplyTheTurnsEnd(state)) {
+    state.isTurnRunning = false;
+    state.steer.replied?.resolve();
+  }
+}
+
+/**
+ * Ends the Desktop turn after a no-tool-call reply step settled with no `session/prompt` answer (hidden background
+ * work such as `send_message` to an existing subagent, a scheduled timer, or a task resumed across restarts).
+ */
+function endTurnAtSettledReply(state: AcpSessionState): void {
+  if (isReplyReadyToEnd(state)) {
+    state.isTurnRunning = false;
+    state.steer.replied?.resolve();
+  }
+}
+
+/** True while the running turn still waits on the prompt: its newest one, or one a later steer came after. */
+function isPromptOfTurn(steer: TurnSteerState, prompt: ActivePrompt): boolean {
+  let waited = steer.activePrompt;
+  while (waited !== undefined) {
+    if (waited === prompt) {
+      return true;
+    }
+    waited = waited.previous;
+  }
+  return false;
+}
+
+function omitPrompt(steer: TurnSteerState, refused: ActivePrompt): void {
+  if (steer.activePrompt === refused) {
+    steer.activePrompt = refused.previous;
+    return;
+  }
+  let later = steer.activePrompt;
+  while (later !== undefined) {
+    if (later.previous === refused) {
+      later.previous = refused.previous;
+      return;
+    }
+    later = later.previous;
+  }
+}
+
+/**
+ * Resolves with the answer that ends the running Desktop turn: the newest prompt's. A prompt superseded by a steer
+ * resolves silently, and after a refused steer the turn goes on waiting for the prompt before it.
+ */
+async function settledPromptAnswer(state: AcpSessionState): Promise<AcpAnswer> {
+  const current = state.steer.activePrompt;
+  if (current === undefined) {
+    return { kind: "ended" };
+  }
+  const answer = await current.answer;
+  if (state.steer.activePrompt !== current) {
+    return await settledPromptAnswer(state);
+  }
+  return answer;
+}
+
+/** Keeps the prompt `agy` holds open after the turn ended at its reply, until `agy` answers it. */
+function holdPrompt(state: AcpSessionState, held: ActivePrompt | undefined): void {
+  state.steer.heldPrompt = held;
+  void held?.answer.then((settled: AcpAnswer): void => {
+    if (state.steer.heldPrompt === held) {
+      state.steer.heldPrompt = undefined;
+    }
+    if (settled.kind !== "result") {
+      state.deps.log(`seatd-pipe: the prompt agy held open after its reply ended as ${settled.kind}`);
+    }
+  });
+}
+
+/** True while `agy` holds open a prompt whose Desktop turn ended at its reply. */
+function isPromptHeld(state: AcpSessionState): boolean {
+  return state.steer.heldPrompt !== undefined;
+}
+
+/**
+ * Resolves with the answer that ends the running Desktop turn: the newest prompt's, or the reply's end once `agy` has
+ * given its reply and only background work holds the prompt open.
+ */
+async function turnAnswer(state: AcpSessionState): Promise<AcpAnswer> {
+  const { replied } = state.steer;
+  if (replied === undefined) {
+    return await settledPromptAnswer(state);
+  }
+  const answer = await Promise.race([settledPromptAnswer(state), replied.promise.then(() => REPLIED)]);
+  if (answer === REPLIED) {
+    holdPrompt(state, state.steer.activePrompt);
+  }
+  return answer;
+}
+
+/** The reply timer's synthetic end-turn result is not a native acknowledgment. */
+function isNativeEndTurn(answer: AcpAnswer): boolean {
+  return answer !== REPLIED && answer.kind === "result" && answer.result.stopReason === "end_turn";
+}
+
+export {
+  endTurnAtReply,
+  endTurnAtSettledReply,
+  isNativeEndTurn,
+  isPromptHeld,
+  isPromptOfTurn,
+  isReplyReadyToEnd,
+  isReplyTheTurnsEnd,
+  omitPrompt,
+  turnAnswer,
+};

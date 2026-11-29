@@ -1,0 +1,8 @@
+@layer vendor, base, work, responsive, visibility;
+@import "@xterm/xterm/css/xterm.css" layer(vendor);
+
+@layer visibility {
+  [hidden] {
+    display: none;
+  }
+}

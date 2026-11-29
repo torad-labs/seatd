@@ -1,0 +1,22 @@
+# Optional remote frontend. The daemon socket remains local and authenticated.
+# Set the same root as seatd and your HTTPS origin with `systemctl --user edit seatd-web`:
+#   [Service]
+#   Environment=SEATD_ROOT=/absolute/path/to/seatd/root
+#   Environment=SEATD_WEB_ORIGIN=https://your-tailnet-host:9443
+# Expose 127.0.0.1:8789 through private HTTPS; do not use Funnel for private access.
+[Unit]
+Description=seatd browser terminal gateway
+Wants=seatd.service
+After=seatd.service
+
+[Service]
+Type=exec
+WorkingDirectory=%h
+Environment=SEATD_WEB_ORIGIN=http://127.0.0.1:8789
+ExecStart=%h/.local/lib/seatd/seatd-web serve --public-origin ${SEATD_WEB_ORIGIN}
+Restart=on-failure
+RestartSec=2s
+UMask=0077
+
+[Install]
+WantedBy=default.target

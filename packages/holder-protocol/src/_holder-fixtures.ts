@@ -1,0 +1,123 @@
+import type { ControllerMessage, HolderMessage } from "./holder-messages.types.ts";
+import { FRAME_KIND_BYTES, FRAME_LENGTH_BYTES } from "./holder-protocol.ts";
+
+/*
+ * One message of every kind, for the package's tests. The tag stands for whatever the feature daemon writes, and
+ * the data frame carries every byte value, so a byte-carrying frame is shown to be raw and never UTF-8 text.
+ */
+
+const textEncoder = new TextEncoder();
+
+/** Every byte value once, 0 to 255: invalid as UTF-8, so only a raw frame carries it intact. */
+const EVERY_BYTE = Uint8Array.from({ length: 256 }, (_unused: unknown, index: number) => index);
+
+const SEAT_TAG = { seat: "builder-a", episode: 12, scope: "seatd-builder-a.scope", flags: [true, null] };
+
+export const CONTROLLER_FIXTURES: readonly ControllerMessage[] = [
+  { kind: "hello", protocol: 1, token: "holder-token-for-tests", capabilities: [] },
+  {
+    kind: "spawn",
+    request: 7,
+    argv: ["/bin/sh", "-c", "printf hi"],
+    cwd: "/tmp",
+    env: Object.fromEntries([
+      ["PATH", "/usr/bin:/bin"],
+      ["TERM", "xterm-256color"],
+    ]),
+    cols: 120,
+    rows: 40,
+    terminalName: "xterm-256color",
+    tag: SEAT_TAG,
+  },
+  { kind: "write", id: 3, bytes: textEncoder.encode("ls\r") },
+  { kind: "resize", id: 3, cols: 100, rows: 30 },
+  { kind: "signal", id: 3, signal: "SIGINT" },
+  {
+    kind: "checkpoint",
+    id: 3,
+    offset: 4096,
+    cols: 100,
+    rows: 30,
+    screen: textEncoder.encode("a redrawn screen"),
+  },
+  { kind: "release", id: 3 },
+  { kind: "detach" },
+  {
+    kind: "observeWait",
+    request: 12,
+    id: 3,
+    pid: 5150,
+    startIdentity: "12345",
+    holderInstance: "holder-instance-one",
+  },
+];
+
+export const HOLDER_FIXTURES: readonly HolderMessage[] = [
+  {
+    kind: "welcome",
+    protocol: 1,
+    capabilities: [],
+    holder: { pid: 4242, instance: "holder-instance-one", startedAt: 1_760_900_000_000 },
+    replayBytes: 1_048_576,
+  },
+  { kind: "refused", reason: "the token does not match holder.token" },
+  { kind: "superseded" },
+  {
+    kind: "terminal",
+    id: 3,
+    pid: 5150,
+    cols: 100,
+    rows: 30,
+    tag: SEAT_TAG,
+    spawnedAt: 1_760_900_000_500,
+    offset: 8192,
+    exit: { code: undefined, signal: "SIGHUP" },
+    replay: { cols: 80, rows: 24, isTruncated: true },
+  },
+  { kind: "replayData", id: 3, bytes: textEncoder.encode("the replay, in order\r\n") },
+  { kind: "replayResize", id: 3, cols: 100, rows: 30 },
+  { kind: "replayEnd", id: 3 },
+  { kind: "heldEnd" },
+  { kind: "spawned", request: 7, id: 3, pid: 5150 },
+  { kind: "spawnFailed", request: 8, reason: "no such file or directory: /nope" },
+  { kind: "data", id: 0xff_ff_ff_ff, bytes: EVERY_BYTE },
+  { kind: "exited", id: 3, code: 0, signal: undefined },
+  { kind: "stopping", deadlineMs: 10_000 },
+  {
+    kind: "waitObserved",
+    request: 12,
+    id: 3,
+    pid: 5150,
+    startIdentity: "12345",
+    holderInstance: "holder-instance-one",
+    sampledAt: 1_760_900_000_500,
+    cpuTicks: 42,
+    hasTerminalInputWait: true,
+    reason: "The holder confirmed its owned PTY input wait.",
+  },
+];
+
+/** Bytes laid end to end. */
+export function concatBytes(chunks: readonly Uint8Array[]): Uint8Array {
+  const total = chunks.reduce((sum: number, chunk: Uint8Array) => sum + chunk.byteLength, 0);
+  const joined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    joined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return joined;
+}
+
+/** A frame built by hand: a 4-byte big-endian length, the kind byte, and the payload. */
+export function handFrame(kind: number, payload: Uint8Array | string): Uint8Array {
+  let body = payload;
+  if (typeof body === "string") {
+    body = textEncoder.encode(body);
+  }
+  const frame = new Uint8Array(FRAME_LENGTH_BYTES + FRAME_KIND_BYTES + body.byteLength);
+  new DataView(frame.buffer).setUint32(0, FRAME_KIND_BYTES + body.byteLength, false);
+  frame[FRAME_LENGTH_BYTES] = kind;
+  frame.set(body, FRAME_LENGTH_BYTES + FRAME_KIND_BYTES);
+  return frame;
+}

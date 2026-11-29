@@ -1,0 +1,91 @@
+[2m╭─────────────────────────────────────────────────────────╮[0m
+[2m│ >_ [0;1mOpenAI Codex[0;2m (v0.142.5)                              │[0m
+[2m│                                                         │[0m
+[2m│ model:       [0mgpt-5.5 xhigh[2m   [0m[38;5;6m/model[2m[39m to change           │[0m
+[2m│ directory:   [0m~/Documents/…/local-group/local-group-main[2m │[0m
+[2m│ permissions: [0;1m[38;5;5mYOLO mode[0;2m                                  │[0m
+[2m╰─────────────────────────────────────────────────────────╯[0m
+
+  [1mTip:[0m [tui.keymap] in ~/.codex/config.toml lets you rebind supported shortcuts.
+
+[38;5;3m⚠ failed to parse hooks config /home/tester/.codex/hooks.json: unknown field[39m
+  [38;5;3m`PreToolUse`, expected `hooks` at line 56 column 14[39m
+
+[38;5;3m⚠ MCP client for `workarea-workspaces` failed to start: MCP startup failed: No such file
+[39m  [38;5;3mor directory (os error 2)[39m
+
+[1m[38;2;138;138;138m•[0m [1m[38;2;128;128;128mStarting [38;2;138;138;138mM[38;2;167;167;167mC[38;2;202;202;202mP[38;2;231;231;231m [38;2;242;242;242ms[38;2;231;231;231me[38;2;202;202;202mr[38;2;167;167;167mv[38;2;138;138;138me[38;2;128;128;128mrs (2/5): codex_apps, mcp-brain, exa[0m [2m(0s • esc to interrupt)[0m
+
+
+[1m›[0m [2mFind and fix a bug in @filename[0m
+
+  [38;2;246;226;183mgpt-5.5 xhigh[2m[39m · [0m[38;2;171;223;167m~/Documents/dev/workarea/local-group/local-group-main[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

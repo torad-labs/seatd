@@ -1,0 +1,132 @@
+{
+  "capturedAt": "2026-11-19T00:04:15-06:00",
+  "method": "seatd readStyledScreen <seat> --json and seatd readScreen <seat> --json, read-only; nothing was typed into any seat",
+  "frames": [
+    {
+      "file": "claude-2.1.328-api-error-suggestion.ansi",
+      "seat": "workplan-bench-researcher",
+      "program": "Claude Code 2.1.328",
+      "cols": 200,
+      "rows": 13,
+      "sourceRows": 51,
+      "firstRow": 38,
+      "shows": "tool output (⎿), an API error row (401), then the dim suggestion `Once fixed, resend your message` under Claude Code's own cursor, an inverse cell over its first glyph",
+      "input": ""
+    },
+    {
+      "file": "claude-2.1.328-empty.ansi",
+      "seat": "workplan-bench-coordinator",
+      "program": "Claude Code 2.1.328",
+      "cols": 200,
+      "rows": 13,
+      "sourceRows": 51,
+      "firstRow": 38,
+      "shows": "an agent tool's output (⎿), a reply and the Worked for row, then an empty prompt with an inverse blank for the cursor",
+      "input": ""
+    },
+    {
+      "file": "claude-2.1.327-tool-output-empty.ansi",
+      "seat": "samplehost-rebalance-build",
+      "program": "Claude Code 2.1.327",
+      "cols": 113,
+      "rows": 20,
+      "sourceRows": 41,
+      "firstRow": 21,
+      "shows": "a diff, the `(files that changed while this command ran ...)` tool output, an update notice beside the token count, then an empty prompt",
+      "input": ""
+    },
+    {
+      "file": "claude-2.1.328-permission-dialog.ansi",
+      "seat": "bridge-console-night-file-build",
+      "program": "Claude Code 2.1.328",
+      "cols": 200,
+      "rows": 14,
+      "sourceRows": 51,
+      "firstRow": 37,
+      "shows": "a Bash permission dialog, unanswered, in place of the input box",
+      "input": "not empty: no input box is drawn"
+    },
+    {
+      "file": "codex-0.170.0-idle-after-tools.ansi",
+      "seat": "codex-workplan-5",
+      "program": "Codex CLI 0.170.0",
+      "cols": 179,
+      "rows": 98,
+      "sourceRows": 98,
+      "firstRow": 0,
+      "shows": "a Conversation interrupted row, a user turn drawn on a background, Explored and Ran tool rows with └ output, the answer and its Worked for row, then the idle composer with its dim placeholder and the status rows",
+      "input": ""
+    },
+    {
+      "file": "codex-0.170.0-working-tools.ansi",
+      "seat": "codex-workplan-4",
+      "program": "Codex CLI 0.170.0",
+      "cols": 179,
+      "rows": 32,
+      "sourceRows": 98,
+      "firstRow": 66,
+      "shows": "Edited tool rows with diffs, a Working row with background terminals and a Tip, then the empty composer and the status rows",
+      "input": ""
+    },
+    {
+      "file": "claude-2.1.328-39-cols-name-cut.ansi",
+      "seat": "bridge-console-night-file-coordinator-2",
+      "program": "Claude Code 2.1.328",
+      "capturedAt": "2026-11-19T00:21:10-06:00",
+      "cols": 39,
+      "rows": 16,
+      "sourceRows": 49,
+      "firstRow": 33,
+      "shows": "an idle prompt at 39 columns, where the seat name is longer than the top rule: Claude Code cuts it with an ellipsis and draws no rule glyph before it, so the top rule starts with a space (` bridge-console-night-file-coordinat… ─`)",
+      "input": ""
+    },
+    {
+      "file": "claude-2.1.328-39-cols-name-fills.ansi",
+      "seat": "bridge-custom-provider-coordinator-2",
+      "program": "Claude Code 2.1.328",
+      "capturedAt": "2026-11-19T00:21:10-06:00",
+      "cols": 39,
+      "rows": 16,
+      "sourceRows": 49,
+      "firstRow": 33,
+      "shows": "an idle prompt at 39 columns, where the seat name leaves no room for a rule glyph before it: the top rule is ` bridge-custom-provider-coordinator-2 ─`",
+      "input": ""
+    },
+    {
+      "file": "claude-2.1.328-39-cols-name-two-glyphs.ansi",
+      "seat": "bridge-custom-provider-coordinator",
+      "program": "Claude Code 2.1.328",
+      "capturedAt": "2026-11-19T00:21:10-06:00",
+      "cols": 39,
+      "rows": 16,
+      "sourceRows": 24,
+      "firstRow": 8,
+      "shows": "an idle prompt at 39 columns with two rule glyphs before the seat name: `── bridge-custom-provider-coordinator ─`",
+      "input": ""
+    },
+    {
+      "file": "claude-2.1.328-frozen-after-resize.ansi",
+      "seat": "sample-new-motion-right-coordinator-2",
+      "program": "Claude Code 2.1.328",
+      "capturedAt": "2026-11-19T00:21:10-06:00",
+      "cols": 119,
+      "rows": 32,
+      "sourceRows": 32,
+      "firstRow": 0,
+      "shows": "a seat the host froze (its scope's cgroup.freeze was 1), resized to 119x31 while frozen: what it last drew at 34 columns stays, cut at 34, and the rows under its prompt are gone, the bottom rule and status rows among them. The PTY and the screen are both 119x31; only the program has not drawn since",
+      "input": "not empty: no whole box is drawn"
+    },
+    {
+      "file": "claude-2.1.328-frozen-working-after-resize.ansi",
+      "seat": "sample-new-motion-right-build",
+      "program": "Claude Code 2.1.328",
+      "capturedAt": "2026-11-19T00:21:10-06:00",
+      "cols": 359,
+      "rows": 74,
+      "sourceRows": 100,
+      "firstRow": 26,
+      "shows": "a working seat the host froze mid-turn (Ruminating… 22m 10s), resized to 359x99 while frozen: its last drawing is 110 columns wide and ends at its prompt row, with no bottom rule",
+      "input": "not empty: no whole box is drawn"
+    }
+  ]
+}

@@ -1,0 +1,755 @@
+# Deployment
+
+This guide covers running seatd as a long-lived service: the systemd user units on Linux, the launchd agents on
+macOS, what survives a restart, a crash or a reboot, resource limits, where state lives, every setting, and the
+security model.
+
+If you haven't built and installed the programs yet, start with [getting-started.md](getting-started.md).
+
+## Contents
+
+- [Supported platforms](#supported-platforms)
+- [The two processes](#the-two-processes)
+- [Linux: systemd user services](#linux-systemd-user-services)
+- [macOS: launchd agents](#macos-launchd-agents)
+- [Restart, crash and reboot behavior](#restart-crash-and-reboot-behavior)
+- [Upgrading or restarting the daemon without losing seats](#upgrading-or-restarting-the-daemon-without-losing-seats)
+- [cgroup limits and seat groups](#cgroup-limits-and-seat-groups)
+- [Remote access](#remote-access)
+- [Runtime filesystem layout](#runtime-filesystem-layout)
+- [Environment variable reference](#environment-variable-reference)
+- [Security and permissions model](#security-and-permissions-model)
+- [Uninstalling](#uninstalling)
+
+## Supported platforms
+
+| Platform | Release archive | Runtime floor | Service manager | Resource caps |
+|---|---|---|---|---|
+| Linux x86_64 | `seatd-<version>-linux-x86_64.tar.gz` | glibc 2.39, `libstdc++` | systemd user session | enforced (systemd scopes and slices) |
+| Linux aarch64 | `seatd-<version>-linux-aarch64.tar.gz` | glibc 2.41, `libstdc++` | systemd user session | enforced |
+| macOS on Apple silicon (arm64) | `seatd-<version>-darwin-arm64.tar.gz` | macOS 13 | launchd (per-user agents) | measured, not enforced |
+| macOS on Intel (x86_64) | `seatd-<version>-darwin-x86_64.tar.gz` | unmeasured | launchd (per-user agents) | measured, not enforced |
+
+`<version>` is the release's version, the one `seatd-pipe --version` prints.
+
+The runtime floors are for the release archives. A source build's runtime floor depends on its toolchain and the
+library symbols the resulting binaries reference.
+The Intel Mac archive is cross-built on an Apple-silicon Mac and its programs are only run under Rosetta 2 before
+release; no Intel Mac proves it natively, and nothing measures its macOS floor, so treat that platform as built but
+unproven. Windows and musl Linux are not built. Bun and Rust are only needed to build; the compiled programs carry their own runtime.
+
+On Linux, seatd also uses:
+
+- `systemd-run --user` to start each seat in its own transient scope. If `systemd-run` is not installed, seats
+  start only when `SEATD_ALLOW_UNCAPPED=1` is set, and run without caps. If it exists but can't reach your user
+  manager, seats are refused: fix the user session, since this setting doesn't bypass it.
+- `choom`, optionally, to set each seat's OOM score. Without it, seats are still capped, with no OOM score change.
+
+## The two processes
+
+| Process | Job |
+|---|---|
+| `seatd-holder` | When enabled (the default), owns every terminal seat's PTY and process, and keeps a replay of recent output for each. It parses nothing and knows no commands. |
+| `seatd-daemon` | Serves the client socket and every command, parses each terminal seat's screen, stores declarations, messages and history in SQLite, and talks to the holder over `holder.sock`. |
+
+Terminal seats have a PTY and a parsed screen. With the default separate holder running, **its PTYs survive a
+daemon restart or crash**: the next daemon takes them back. With the holder disabled, a daemon stop ends the PTYs
+it owns directly. **Restarting the holder ends the PTYs it owns.** For that reason, the holder is installed and
+enabled as a service of its own.
+
+Pipe seats, made with `seatd-pipe`, have no PTY or screen and are not in the holder: their launcher keeps the
+program running while the daemon is away and can register it again if the daemon admits it. A holder restart
+doesn't end them.
+
+On Linux, seats normally run in a capped systemd scope (uncapped only when `SEATD_ALLOW_UNCAPPED=1` and `systemd-run` is missing). On macOS, launchd manages the services, while seatd tracks seat
+processes and measures their usage without enforcing caps.
+
+- A daemon started by hand, outside a service manager, starts a holder itself when it finds none, detached in its
+  own session.
+- A daemon run by systemd or launchd never starts a holder. It waits up to 10 seconds for `holder.sock`, then exits
+  1 saying the holder service is not running, and its service manager restarts it.
+- One daemon and one holder run per root. A second one for the same root refuses to start.
+- `SEATD_TERMINAL_HOLDER=off` keeps the PTYs inside the daemon instead. Then a daemon stop ends every terminal
+  seat.
+
+## Linux: systemd user services
+
+The units are in [`packaging/systemd/`](../packaging/systemd/), and `bun run build` copies them into `dist/`. Each
+expects the programs in `~/.local/lib/seatd` (see
+[getting-started.md](getting-started.md#install-the-programs)).
+
+| Unit | Required | What it runs |
+|---|---|---|
+| [`seatd-holder.service`](../packaging/systemd/seatd-holder.service) | yes | `%h/.local/lib/seatd/seatd-holder`. `Type=notify`, `Restart=on-failure` after 2 s, `KillMode=mixed`, `OOMScoreAdjust=-500`, `CPUWeight=1000`. |
+| [`seatd.service`](../packaging/systemd/seatd.service) | yes | `%h/.local/lib/seatd/seatd-daemon` in `WorkingDirectory=%h`. `Type=notify` with `WatchdogSec=60s`, `Restart=on-failure` after 2 s, `OOMScoreAdjust=-400`, `CPUWeight=1000`. `Wants=` and `After=seatd-holder.service`. `ExecReload` sends SIGHUP. |
+| [`seatd-web.service`](../packaging/systemd/seatd-web.service) | optional | The browser gateway, `seatd-web serve` on `127.0.0.1:8789`. See [Remote access](#remote-access). |
+| [`seatd-agy-mirror.service`](../packaging/systemd/seatd-agy-mirror.service) | optional | `seatd-pipe --sync-agy --watch`, which copies standalone `agy` CLI transcripts into `~/.claude/projects/` so tools that read Claude Code transcripts see them. |
+
+All are `WantedBy=default.target`, so an enabled unit starts with your user manager.
+
+### Install
+
+From `dist/` or an unpacked release folder:
+
+```sh
+install -d ~/.config/systemd/user
+install -m 0644 seatd.service seatd-holder.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now seatd-holder seatd
+seatd doctor
+```
+
+Enable `seatd-holder` on its own, as above, and not only as a dependency. `seatd.service` uses `Wants=` rather than
+`Requires=` on the holder, so starting seatd starts the holder first, restarting seatd leaves the holder running,
+and restarting the holder never restarts seatd, which reconnects instead.
+
+Both units use `Type=notify`. The daemon reports ready once it is listening and has written its token files, then
+sends a watchdog heartbeat every third of `WatchdogSec`. A daemon whose main thread stalls for 60 seconds is killed
+and restarted, and its seats stay in the holder. Keep `WatchdogSec` at 15 seconds or more.
+
+### Settings
+
+Settings are environment variables, given in a drop-in:
+
+```sh
+systemctl --user edit seatd
+```
+
+```ini
+[Service]
+Environment=SEATD_MAX_SEATS=32
+Environment=SEATD_SEAT_PATH=/home/you/.local/bin:/usr/local/bin:/usr/bin:/bin
+```
+
+Then `systemctl --user restart seatd`. That ends no seat. The holder has one setting of its own,
+`SEATD_HOLDER_REPLAY_BYTES`, set with `systemctl --user edit seatd-holder`, which takes effect at the holder's next
+restart (and that ends every terminal seat).
+
+If you set `SEATD_ROOT` (or `XDG_STATE_HOME`) for one unit, set the same value for both, or the daemon and the holder
+look in different folders. The same command, `systemctl --user edit seatd`, changes `ExecStart` if you installed
+the programs elsewhere.
+
+`systemctl --user reload seatd` sends SIGHUP, which rereads `harness-profiles.json` and ends no seat. Every other
+setting is read once at start and needs a restart. See [harness-profiles.md](harness-profiles.md).
+
+### Logs
+
+The daemon logs one JSON object per line to stderr, which the journal keeps:
+
+```sh
+journalctl --user -u seatd -f
+journalctl --user -u seatd-holder
+```
+
+### After logout
+
+A user service stops when your last session ends, unless lingering is on:
+
+```sh
+loginctl enable-linger "$USER"
+```
+
+Lingering starts the enabled services at boot and keeps the user manager running after logout. Seats come back
+under the [recovery rules](#restart-crash-and-reboot-behavior).
+
+### Reaching the user's systemd
+
+Each seat's scope is made with `systemd-run --user --scope`, which finds your user manager through
+`XDG_RUNTIME_DIR` (its `systemd/private` socket) or `DBUS_SESSION_BUS_ADDRESS`. Either one is enough to identify
+the user manager, and the user unit gets both from it. A daemon started another way, for example from a script with
+a clean environment, needs one of them.
+With neither, the daemon uses `/run/user/<uid>` when that folder belongs to its user. With none of these, it says
+so once at start and refuses every seat that needs a scope, naming both variables.
+
+## macOS: launchd agents
+
+The agents are in [`packaging/launchd/`](../packaging/launchd/), and a macOS build copies them into `dist/`. Each is
+a per-user agent in the `gui/<uid>` domain and expects the programs in `~/.local/lib/seatd`.
+
+| File | Label | Required | What it runs |
+|---|---|---|---|
+| [`ai.torad.seatd-holder.plist`](../packaging/launchd/ai.torad.seatd-holder.plist) | `ai.torad.seatd-holder` | yes | `seatd-holder`, logging to `holder.log` (see [Logs](#logs-1)) |
+| [`ai.torad.seatd.plist`](../packaging/launchd/ai.torad.seatd.plist) | `ai.torad.seatd` | yes | `seatd-daemon` in your home folder, logging to `daemon.log` |
+| [`ai.torad.seatd-web.plist`](../packaging/launchd/ai.torad.seatd-web.plist) | `ai.torad.seatd-web` | optional | `seatd-web serve` on `127.0.0.1:8789`, logging to `web.log` |
+
+Each agent starts at login and when bootstrapped (`RunAtLoad`). After an unsuccessful exit (a crash or a signal)
+launchd relaunches it, subject to a two-second launch throttle; a stop that was asked for exits 0 and isn't
+restarted (`KeepAlive` with `SuccessfulExit=false`, `ThrottleInterval=2`). Each runs
+its program through one line of `/bin/sh`, which moves the previous log to `<name>.log.1`. If the program is
+missing, it writes a line naming the folder to install into and exits 78.
+
+The daemon's 60-second watchdog is a kernel alarm it arms itself from the agent's `WATCHDOG_USEC`, so a hung daemon
+ends and launchd starts it again.
+
+### Install
+
+From `dist/` or an unpacked release folder:
+
+```sh
+install -d ~/Library/LaunchAgents
+install -m 0644 ai.torad.seatd-holder.plist ai.torad.seatd.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai.torad.seatd-holder.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai.torad.seatd.plist
+sleep 1; seatd doctor
+```
+
+`launchctl bootstrap` returns at once, so give the daemon a second to listen before `doctor`. launchd keeps no
+order between jobs, and none is needed: the daemon waits up to 10 seconds for the holder's socket. Bootstrap the
+holder's job too, so its terminals survive a daemon restart or crash.
+
+### Settings
+
+Add each variable to the installed plist's `EnvironmentVariables` dictionary, for example
+`<key>SEATD_MAX_SEATS</key><string>32</string>`. Editing by hand keeps the plist's comments; `plutil -insert` works
+but drops them. launchd reads a plist only when the job is bootstrapped, so unload the job, wait until launchd no
+longer lists it, and load it again:
+
+```sh
+launchctl bootout gui/$(id -u)/ai.torad.seatd
+while launchctl print gui/$(id -u)/ai.torad.seatd > /dev/null 2>&1; do sleep 0.2; done
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai.torad.seatd.plist
+```
+
+A bootstrap while the old daemon is still stopping fails with `Bootstrap failed: 5: Input/output error`, which is
+why the loop waits. Doing this for the daemon ends no seat. Doing the same for `ai.torad.seatd-holder` ends every terminal
+seat. A `SEATD_ROOT` set for one job must be set for both.
+
+To reread `harness-profiles.json` without a restart:
+
+```sh
+launchctl kill SIGHUP gui/$(id -u)/ai.torad.seatd
+```
+
+### PATH under launchd
+
+launchd gives a job `PATH=/usr/bin:/bin:/usr/sbin:/sbin`. For daemon-launched PTY seats, `PATH` comes from
+`SEATD_SEAT_PATH`, then the caller, then the daemon. So a seat started from your shell finds what your shell finds,
+and a restored declaration can keep the `PATH` it was saved with. Without `SEATD_SEAT_PATH`, a seat started with
+no caller `PATH` gets the daemon's `PATH`, which under launchd is launchd's. Set `SEATD_SEAT_PATH` in the daemon's plist to give every daemon-launched PTY seat one `PATH`, which is
+also used to look up bare program names (under the default exec policy). Pipe seats keep their wrapper's `PATH`:
+
+```xml
+<key>SEATD_SEAT_PATH</key>
+<string>/Users/you/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+```
+
+### Privacy prompts
+
+macOS asks the person at the screen before a program reads `~/Documents`, `~/Desktop`, `~/Downloads` or a removable
+disk, and a seat's program is asked about as `seatd-holder`, the job that started it. Until someone answers, the
+read waits, and no command can answer it. On a Mac that runs seats unattended, keep seat folders, the `PATH` they
+search, and what their shells' startup files touch out of those folders. Or give
+`~/.local/lib/seatd/seatd` (which `seatd-holder` links to) Full Disk Access in System Settings, Privacy & Security. Because the programs are
+signed ad hoc, that grant holds for one build: grant it again after an upgrade that changes the binary.
+
+### Logs
+
+launchd keeps no journal. The packaged agents write logs to `SEATD_ROOT` when it is set in the plist, otherwise to
+`~/.local/state/seatd`. That can differ from the root the program resolves (for example under `XDG_STATE_HOME`), so
+set the same explicit `SEATD_ROOT` on every job to keep logs and state together:
+
+```sh
+tail -f ~/.local/state/seatd/daemon.log
+```
+
+`holder.log` and `web.log` sit beside it. Each start moves the previous file to `.1`, so a crash's lines are still
+there after launchd restarts the job.
+
+### Login, sleep and containment
+
+- **No lingering.** The agents run in your login session, where keychain items such as an agent CLI's sign-in can be
+  read. Seats run while you are logged in at the Mac and stop at logout. To bring seats back after a power cut on an
+  unattended Mac, the user must be logged in automatically (System Settings, Users & Groups), which macOS refuses
+  while FileVault is on. seatd changes neither setting.
+- **Sleep.** A sleeping Mac stops every seat's clock. `sudo pmset -a sleep 0`, or System Settings, Energy, keeps it
+  awake.
+- **Caps are measured, not held.** macOS has no per-user process grouping like cgroups, so memory, CPU and task
+  use are measured but not limited. A spawn's `limits` and `seatd groupSet` are refused, and `seatUsage` labels CPU
+  `CPU (LIVE)`. Leave `SEATD_ALLOW_UNCAPPED` unset.
+
+## Restart, crash and reboot behavior
+
+| Event | What happens to seats |
+|---|---|
+| Daemon restart (`systemctl --user restart seatd`) | With the separate holder running, the PTYs it owns keep running: the daemon hands them to the holder, exits within 15 seconds, and the new daemon takes them back. Pipe seats' launchers can re-register them if admitted. |
+| Daemon crash or watchdog kill | With the separate holder running, the PTYs it owns keep running. systemd restarts the daemon after its configured delay (2 seconds in the shipped unit); launchd relaunches it subject to its two-second launch throttle. The new daemon takes the seats over. |
+| Holder restart (graceful stop: `systemctl --user restart seatd-holder`, or `launchctl bootout` / `kickstart -k` of the holder job) | The PTYs the holder owns end: the holder announces its stop, closes each PTY (SIGHUP to each seat), sends SIGKILL to anything left after 10 seconds, and exits. Pipe seats are not affected. Terminal seats are restored as described below once the new holder answers. |
+| Holder crash (no announced stop) | The PTYs the holder owns end. Nothing resumes automatically. `seatd recover` attempts a fresh start of every declared seat that isn't live. |
+| Reboot or shutdown | On Linux, the daemon detects that the whole user manager is stopping, ends its seats itself, and records the stop. On either platform, the daemon records the kernel boot identity, and a changed boot identity restores eligible interrupted declarations when the next daemon serves. |
+| Logout without reboot | On Linux, shutdown recovery applies if the user manager stops; lingering keeps it running, and then nothing stops. On macOS, the daemon can't tell a logout from a daemon restart, so seats are not restored automatically. After logging back in, use `seatd resume NAME` to continue a supported conversation, `seatd start NAME` for a selected fresh launch, or `seatd recover` for bulk fresh launches. |
+
+**What comes back.** Only *declared* seats come back. `seat` and `seatd start` declare the seats they start.
+
+- Eligible plain programs and shells restart fresh from their declarations: same program, arguments and folder.
+- A seat with a conversation (a program whose [harness profile](harness-profiles.md) resumes a session, or sets a
+  wake text) is controlled by `SEATD_RESUME_AFTER_DRAIN`:
+  - `off`, the default: it stays stopped, with its declaration kept, until you bring it back by hand (below). The log
+    names each one. A resume continues a conversation with nobody asked, and seatd can't see what that costs, so it
+    is opt-in.
+  - `on`: a resumable seat resumes in its own session, which needs a stored or declared session ID; one with none
+    stays stopped and the log says why. A seat whose profile only sets a wake text starts from its declaration.
+- Seats you stopped by hand, failed launches and commands that finished on their own stay stopped.
+- Eligible interrupted declarations are restored after a changed boot, even after a forced reboot.
+- To bring seats back by hand after an interruption, use `seatd resume NAME` to continue a supported conversation
+  (with a known session ID or a profile's configured ID-less continuation; the session-ID requirement applies only
+  to automatic recovery), `seatd start NAME` for a selected fresh launch (including a
+  wake-only seat), or `seatd recover` for bulk fresh launches of every declared seat that isn't live.
+- A busy host or a failed launch retries with waits from 1 second up to 30 seconds. The intent to restore stays in
+  the database until the seat runs, or is stopped or undeclared, so a daemon crash in between loses nothing.
+
+## Upgrading or restarting the daemon without losing seats
+
+1. Build again, or fetch and unpack the new release.
+2. From its folder, reinstall the programs:
+
+   ```sh
+   install -m 0755 seatd ~/.local/lib/seatd/
+   for app in seatd-daemon seatd-holder seat seatd-attach seatd-send seatd-pipe seatd-web; do
+     ln -sf seatd ~/.local/lib/seatd/$app
+   done
+   install -m 0644 libseatd_screen.* ~/.local/lib/seatd/
+   ```
+
+   `install` replaces each file instead of writing into it, so the running processes keep the files they have
+   open. These lines copy programs only, never units or plists, so your settings stay.
+3. Restart the daemon:
+
+   ```sh
+   systemctl --user restart seatd                          # Linux
+   launchctl kickstart -k gui/$(id -u)/ai.torad.seatd      # macOS
+   ```
+
+   With the separate holder running, none of the PTYs it owns ends: the new daemon takes them back. Pipe seats'
+   launchers can re-register them if admitted.
+4. Run `seatd doctor`.
+
+The new **holder** takes effect only at the holder's next restart, and restarting the holder ends the PTYs it
+owns. Choose when to do that:
+
+```sh
+systemctl --user restart seatd-holder                          # Linux
+launchctl kickstart -k gui/$(id -u)/ai.torad.seatd-holder      # macOS
+```
+
+Eligible plain programs restart fresh. Automatic recovery of resumable or wake-enabled declarations is off by
+default; with `SEATD_RESUME_AFTER_DRAIN=on`, a resumable seat needs a stored or declared session ID, and a wake-only
+seat starts fresh. Otherwise use `seatd resume NAME` or `seatd start NAME`, as above.
+
+`SEATD_EXTENSIONS` must be unset: no extension ships, and a daemon given any refuses to start.
+
+## cgroup limits and seat groups
+
+On Linux each seat normally runs in its own capped transient systemd scope, made with `systemd-run --user --scope`, with these caps:
+
+| Cap | Default | Setting |
+|---|---|---|
+| `MemoryHigh` | `4G` | `SEATD_SEAT_MEMORY_HIGH` |
+| `MemoryMax` | `6G` | `SEATD_SEAT_MEMORY_MAX` |
+| `MemorySwapMax` | `1G` | `SEATD_SEAT_MEMORY_SWAP_MAX` |
+| `CPUQuota` | `800%` | `SEATD_SEAT_CPU_QUOTA` |
+| `TasksMax` | `4096` | `SEATD_SEAT_TASKS_MAX` |
+| OOM score adjust | `300` | `SEATD_SEAT_OOM_SCORE_ADJUST` |
+| `CPUWeight` | systemd's default (100) | `SEATD_SEAT_CPU_WEIGHT` |
+| `IOWeight` | systemd's default (100) | `SEATD_SEAT_IO_WEIGHT` |
+
+A spawn's own `limits` may ask for less than these caps, never more. The daemon passes `XDG_RUNTIME_DIR` and
+`DBUS_SESSION_BUS_ADDRESS` to capped seats itself; a caller can't set them.
+
+**Seat groups** are systemd user slices that hold several seats under shared caps. Put a seat in a group with
+`--group` on `seat`, `seatd declare` or `seatd start`, or `group` in a JSON `spawn`. Then cap the group:
+
+```sh
+seatd groupSet batch --memory-max 16G --cpu-quota 400% --tasks-max 2000
+seatd groupSet batch --cpu-quota none      # remove one cap
+seatd groupStatus batch                    # usage, caps, and the seats in it
+```
+
+Sizes are written like `512M` or `8G`, a quota as a percentage of one CPU, and weights from 1 to 10000. Caps are
+runtime properties: they last until the user manager stops, so reapply them after it starts again. Group names nest: `batch-nightly` lives inside `batch`. The operator bounds what `groupSet` may ask for
+with the `SEATD_GROUP_*_CEILING` settings; a cap above a ceiling is refused.
+
+On macOS, see [Login, sleep and containment](#login-sleep-and-containment): nothing is capped.
+
+## Remote access
+
+The daemon's socket is local only. There are two ways to reach seats from another machine.
+
+**Over SSH.** `seatd --remote user@host <command>` and `seat --remote user@host <command>` run the CLI installed on
+the remote host through SSH. Attach uses a TTY; other commands use pipes. The root, tokens and launch environment
+are the remote host's, and SSH handles authentication and host keys.
+
+**In a browser.** `seatd-web` is an optional gateway that serves a terminal page. It listens on `127.0.0.1:8789` by
+default. Install it like the other units:
+
+```sh
+install -m 0644 seatd-web.service ~/.config/systemd/user/
+systemctl --user edit seatd-web     # set SEATD_ROOT if you changed it, and SEATD_WEB_ORIGIN
+systemctl --user enable --now seatd-web
+```
+
+Keep it on loopback and put a private HTTPS reverse proxy in front of it, for example
+`tailscale serve --bg --https=9443 http://127.0.0.1:8789` with `SEATD_WEB_ORIGIN=https://your-host:9443`. Don't
+expose it to the public internet (for example with Tailscale Funnel). The unit passes `SEATD_WEB_ORIGIN` to
+`seatd-web serve --public-origin`.
+
+Access is by invitation:
+
+```sh
+seatd-web link              # a one-use URL, valid for 60 seconds, watch-only
+seatd-web link --control    # one that may also type into seats
+seatd-web revoke            # close every browser session; seats keep running
+```
+
+Treat an invitation URL as a credential. Browser sessions last at most 8 hours and end when the gateway restarts.
+See [cli-reference.md](cli-reference.md#seatd-web).
+
+## Runtime filesystem layout
+
+Everything seatd keeps is in one **root** folder. Each process finds it like this, first match wins:
+
+1. `--root DIR`, where supported: `seatd`, `seat`, `seatd-pipe` and `seatd-web`. `seatd-web` requires an absolute
+   path.
+2. `SEATD_ROOT` (legacy name `TORAD_FLEET_ROOT`), which must be absolute. Every process honors it.
+3. `root` in `$XDG_CONFIG_HOME/seatd/client.json` (default `~/.config/seatd/client.json`), read by the CLI and
+   `seatd-web` only, never by the daemon or the holder.
+4. The legacy root `~/.torad`, when `~/.torad/host.token` is a regular file.
+5. `$XDG_STATE_HOME/seatd`, when `XDG_STATE_HOME` is absolute.
+6. `~/.local/state/seatd`.
+
+Steps 3 to 6 need an absolute `HOME`, and the daemon requires `HOME` even with an explicit root. A relative
+`SEATD_ROOT` is refused; so are the two root variable names set to different values (`NAME_CONFLICT`). The CLI
+exits 4 when it can't place a root. A systemd user service may not see your login shell's `XDG_STATE_HOME`, so the
+daemon and your shell can disagree. Set it in `~/.config/environment.d/`, or set `SEATD_ROOT` for both the services and
+your shell.
+
+| Path in the root | Mode | What it is |
+|---|---|---|
+| `./` | `0700` | The root itself, created or tightened before any socket binds. |
+| `seatd.sock` | | The client socket. While holding the lease, seatd removes a stale socket it owns when a connection probe is refused. A probe that times out is treated as live, and the socket is left in place. |
+| `host.token` | `0600` | The host token: 64 lowercase hex characters, no newline. Rewritten at every daemon start. |
+| `<role>.token` | `0600` | One per role named in `SEATD_ROLES`. |
+| `holder.sock`, `holder.token` | `0600` token | The holder's socket and the token the daemon uses on it. |
+| `seatd.db`, `seatd.db-wal`, `seatd.db-shm` | | SQLite (WAL): declarations, queued messages, history. The schema is not a public interface. |
+| `inbox/`, `inbox/<seat>.sock` | `0700`, `0600` | Each seat's turn-inbox socket. |
+| `harness-profiles.json` | yours | Your profile overrides. The daemon only reads it. See [harness-profiles.md](harness-profiles.md). |
+| `daemon.log`, `holder.log`, `web.log` and their `.1` | | macOS only, and only when the job's explicit `SEATD_ROOT` (or the default `~/.local/state/seatd`) is this root. |
+| `seatd.sock.lock`, `holder.sock.lock` | | macOS only: the one-daemon and one-holder locks, left in place. |
+
+On Linux, the one-daemon and one-holder locks are abstract Unix sockets and leave no files.
+
+Unix socket paths are limited to 107 bytes on Linux and 103 on macOS, and the limit applies to each full socket
+path. Leave room for `/holder.sock` and for each seat's `/inbox/<name>.sock`: the root's bytes, plus 12, plus the
+seat name's UTF-8 bytes must fit. A daemon whose own sockets don't fit refuses to start, and a seat name whose inbox
+socket wouldn't fit is refused.
+
+### Moving off the legacy root
+
+A daemon that finds the legacy root `~/.torad` (with a `host.token` in it) keeps using it; nothing moves it
+automatically. To move to the standard root:
+
+1. Stop both services before backing up or moving data. This ends every terminal seat.
+   - Linux: `systemctl --user stop seatd seatd-holder`
+   - macOS: `launchctl bootout gui/$(id -u)/ai.torad.seatd` and
+     `launchctl bootout gui/$(id -u)/ai.torad.seatd-holder`
+2. Back up `~/.torad/seatd.db` and its `-wal` and `-shm` files.
+3. Find the new root: `$XDG_STATE_HOME/seatd` when both the daemon and holder jobs see an absolute
+   `XDG_STATE_HOME`, else `~/.local/state/seatd`. This holds on both platforms. Check what the jobs see on Linux with
+   `systemctl --user show-environment` and `systemctl --user cat seatd seatd-holder` (each unit and its drop-ins:
+   look at `Environment=` and `EnvironmentFile=`), or the plists' `EnvironmentVariables` and
+   `launchctl getenv XDG_STATE_HOME` on macOS. Confirm that the daemon, the holder and your client (shell
+   environment and any `client.json`) will all resolve this same folder. Make sure it holds no `seatd.db`,
+   `seatd.db-wal` or `seatd.db-shm`, so nothing is overwritten.
+4. Create it with mode `0700` and move `seatd.db`, `seatd.db-wal` and `seatd.db-shm` (those present) into it.
+5. Remove `~/.torad/host.token`, and only that file: other files in `~/.torad` may belong to other programs. Old
+   `<role>.token` files there stop working; remove each by name once nothing reads it.
+6. Bring both services back, holder first, with the same root: `systemctl --user start seatd-holder seatd` on
+   Linux, or `launchctl bootstrap` the installed holder plist and then the daemon plist on macOS. Run
+   `seatd doctor`. The daemon writes new token files in the new
+   root. Repoint any client configured with the old socket or token paths.
+
+If `SEATD_ROOT` is set, the root is that path and none of this applies. Changing `SEATD_ROOT` does not move an
+existing database: it only changes which folder is used.
+
+### Install locations
+
+Programs live in `~/.local/lib/seatd` with links in `~/.local/bin`; units in `~/.config/systemd/user`; agents in
+`~/Library/LaunchAgents`.
+
+## Environment variable reference
+
+Daemon settings are read at startup, so change them and restart; the profiles file, `harness-profiles.json`, can
+be reloaded with SIGHUP. A blank value counts as unset. Validation is setting-specific: most malformed values stop
+the daemon with a message naming the variable, but some (such as `SEATD_ALLOW_UNCAPPED`) simply treat anything
+other than the enabling value as off.
+
+Some settings accept a legacy alias, listed under [Legacy aliases](#legacy-aliases). If a setting and its alias are
+both set to different values, the daemon refuses to start (the CLI reports `NAME_CONFLICT`, exit 4), naming both.
+
+### Daemon: core
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SEATD_ROOT` | see [the root rule](#runtime-filesystem-layout) | Absolute path of the root. Must match the holder's. |
+| `HOME` | required | The daemon refuses to start without it. |
+| `XDG_STATE_HOME` | | Used by the root rule. |
+| `SEATD_MAX_SEATS` | `64` | Most seats running at once, 1 to 256. |
+| `SEATD_LOG_LEVEL` | `info` | `info`, `warn` or `error`. |
+| `SEATD_ROLES` | none | Comma-separated client roles. Each must match `^[a-z][a-z0-9-]{0,31}$`, be unique, and not be `host`, `seat` or `attach`. Each gets `<role>.token` in the root. |
+| `SEATD_TERMINAL_HOLDER` | `on` | `on` keeps PTYs in `seatd-holder`. `off` keeps them in the daemon, so a daemon stop ends every terminal seat. |
+| `SEATD_RESUME_AFTER_DRAIN` | `off` | `on` turns on automatic recovery of resumable (with a stored or declared session ID) and wake-enabled declarations that a graceful stop or reboot ended. See [Restart, crash and reboot behavior](#restart-crash-and-reboot-behavior). |
+| `SEATD_SCREEN_ENGINE_LIBRARY` | beside `seatd-daemon` | Path to `libseatd_screen.so` / `.dylib`. When set, it is the only place looked. |
+| `SEATD_EXTENSIONS` | unset | Must stay unset: no extension ships, and any value refuses the start. |
+
+### Daemon: launching programs
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SEATD_EXEC_POLICY` | `any` | `any`: an authorized caller may run any program on `PATH`, by absolute path, or relative to the requested working folder. `profiles`: only allowlisted provider names resolved in trusted directories, trusted system shell paths, and the local harness. Anything else refuses the start. |
+| `SEATD_SEAT_PATH` | the caller's `PATH`, else the daemon's | Overrides the `PATH` of daemon-launched PTY seats, and under `any` the lookup of bare program names (`profiles` resolves executables in trusted directories). A restored declaration otherwise keeps its saved `PATH`. |
+| `SEATD_ENV_DENYLIST` | `["LD_*","DYLD_*","BASH_FUNC_*"]` | JSON array of exact names, or prefixes ending in `*`, stripped from the caller's environment of daemon-launched PTY seats. Replaces the default list. |
+| `SEATD_ALLOW_UNCAPPED` | off | `1` lets seats start with no scope when `systemd-run` is not installed (Linux). Any other value is off. It does not bypass an unreachable user manager. |
+| `SEATD_HARNESS_PROFILES` | none | A JSON array of profiles, applied after the built-ins and before `harness-profiles.json`. Read at start only, and logs a warning while set: prefer the file. |
+| `SEATD_LOCAL_HARNESS_BIN` | none | Canonical absolute path of the local-harness executable. Its basename must match the local-harness profile's; with the built-in profiles that is `openclaw`. |
+| `SEATD_PROVIDER_BIN_DIR` | none | Under `profiles`, a canonical absolute folder searched first among the trusted directories. Not used under `any`. |
+
+### Daemon: per-seat caps (Linux)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SEATD_SEAT_MEMORY_HIGH` | `4G` | Each seat's `MemoryHigh`. |
+| `SEATD_SEAT_MEMORY_MAX` | `6G` | Each seat's `MemoryMax`. |
+| `SEATD_SEAT_MEMORY_SWAP_MAX` | `1G` | Each seat's `MemorySwapMax`; `0` is allowed. |
+| `SEATD_SEAT_CPU_QUOTA` | `800%` | Each seat's `CPUQuota`. |
+| `SEATD_SEAT_TASKS_MAX` | `4096` | Each seat's `TasksMax`. |
+| `SEATD_SEAT_OOM_SCORE_ADJUST` | `300` | Each seat's OOM score adjustment (minimum -1000), set through `choom`. |
+| `SEATD_SEAT_CPU_WEIGHT` | unset (systemd's 100) | Each seat's `CPUWeight`, 1 to 10000; also the most a spawn may ask for. |
+| `SEATD_SEAT_IO_WEIGHT` | unset (systemd's 100) | Each seat's `IOWeight`, 1 to 10000. |
+| `SEATD_SCOPE_STOP_ATTEMPTS` | `5` | Attempts to stop a scope. |
+| `SEATD_SCOPE_STOP_RETRY_MS` | `2000` | Wait between scope-stop attempts. |
+| `SEATD_SURVIVOR_SCAN_TIMEOUT_MS` | `5000` | Time allowed for the scan for seats that outlived a daemon. If it misses, the first spawn is refused until a scan answers. |
+
+### Daemon: group ceilings (Linux)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SEATD_GROUP_MEMORY_HIGH_CEILING` | none | Most a group's `MemoryHigh` may be set to. |
+| `SEATD_GROUP_MEMORY_MAX_CEILING` | none | Most a group's `MemoryMax` may be set to. |
+| `SEATD_GROUP_CPU_QUOTA_CEILING` | none | Most a group's `CPUQuota` may be set to, e.g. `800%`. |
+| `SEATD_GROUP_TASKS_MAX_CEILING` | none | Most a group's `TasksMax` may be set to. |
+| `SEATD_GROUP_CPU_WEIGHT_CEILING` | `100` | Most a group's `CPUWeight` may be set to. |
+| `SEATD_GROUP_IO_WEIGHT_CEILING` | `100` | Most a group's `IOWeight` may be set to. |
+
+### Daemon: screens, delivery and timing
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SEATD_SCOPE_STOP_TIMEOUT_SECONDS` | `8` | Grace period when stopping a seat's process group (its scope on Linux, its tracked processes on macOS). |
+| `SEATD_SCROLLBACK_LINES` | `10000` | History rows kept per seat (minimum 0). |
+| `SEATD_CHECKPOINT_INTERVAL_MS` | `30000` | How often screens are checkpointed to the holder. |
+| `SEATD_ACTIVITY_HISTORY_ENTRIES` | `1440` | Activity changes kept per seat. |
+| `SEATD_SUBMIT_MAX_ATTEMPTS` | `3` | Attempts to submit a message. |
+| `SEATD_SUBMIT_WAIT_MS` | `2000` | Each wait for the input box to change. |
+| `SEATD_SUBMIT_POLL_MS` | `5` | How often the input box is checked. |
+| `SEATD_PASTE_CONFIRM_WINDOW_MS` | `180000` | Time to confirm a message in the program's transcript. |
+| `SEATD_DIALOG_HOLD_WINDOW_MS` | `20000` | Time to wait for a dialog to clear. |
+| `SEATD_INPUT_WAIT_WINDOW_MS` | `60000` | Time a message waits for an input box. |
+| `SEATD_WATCHDOG_TIMEOUT_MS` | `15000` | Retry budget for readiness and watchdog notifications (minimum 15000). |
+
+### Holder
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SEATD_ROOT` (and the rest of the root rule) | | Must match the daemon's. |
+| `SEATD_HOLDER_REPLAY_BYTES` | `1048576` (1 MiB) | Output kept per terminal since its last checkpoint, at most 1 GiB. |
+
+### CLI
+
+| Variable | Meaning |
+|---|---|
+| `SEATD_ROOT` | The root, below `--root`. |
+| `XDG_CONFIG_HOME` | Where `seatd/client.json` is read for a `root`. |
+| `SEATD_SEAT_TOKEN` | Token to use instead of `<root>/host.token`. Set inside every seat. |
+| `SEATD_ATTACH_TOKEN` | A single-use attach token; `attach` uses it first. |
+| `SEATD_ATTACH_PREFIX` | Attach prefix key: `^A`, `C-a` or a raw control character. Default Ctrl-A. |
+| `SEATD_ATTACH_SIZE_FILE` | A file containing `COLSxROWS`, `COLS,ROWS` or `COLS ROWS`; a valid file overrides the terminal-reported size. |
+| `SEATD_ASCII` | `1` draws ASCII marks instead of Unicode. |
+| `NO_COLOR`, `TERM=dumb` | Turn off color under the default `--color auto`. |
+| `SEATD_LEGACY_TMUX_BIN` | The `tmux` binary that `seatd legacy` passes through to. Default `tmux`. |
+| `COLUMNS`, `LINES` | Fallback terminal size. |
+
+`seatd-web` reads no variables of its own beyond the root rule. The service files pass `SEATD_WEB_ORIGIN` to it as
+`--public-origin`.
+
+### Set by the service manager
+
+`NOTIFY_SOCKET`, `WATCHDOG_USEC` and `WATCHDOG_PID` carry readiness and the watchdog. `XDG_RUNTIME_DIR` and
+`DBUS_SESSION_BUS_ADDRESS` let `systemd-run --user` reach your user manager. You don't normally set any of them; on
+macOS the daemon's plist sets `WATCHDOG_USEC`.
+
+### Set inside every seat
+
+For daemon-launched PTY seats, the daemon controls these identity variables, and a caller can't set or override
+them:
+
+| Variable | Value |
+|---|---|
+| `SEATD_SEAT` | The seat's name. |
+| `SEATD_SEAT_TOKEN` | The seat's token, minted at spawn and revoked when the process exits. |
+| `SEATD_SEAT_MODEL` | The seat's model, when one was given. |
+
+`PATH` is resolved by the daemon: `SEATD_SEAT_PATH`, then the caller's `PATH`, then the daemon's.
+
+The seat identity is also set under the legacy names `TORAD_SEAT`, `TORAD_SEAT_TOKEN` and `TORAD_SEAT_MODEL`.
+`TERM` and `COLORTERM` are overridable defaults: `xterm-256color` and `truecolor` unless the caller sets its own.
+
+A seated pipe wrapper (`seatd-pipe`) handles its own environment: it removes inherited seatd authority and identity
+variables (`SEATD_*`, `TORAD_FLEET_*`, the legacy seat identity names), then overlays the new seat identity and any
+containment variables the daemon supplies.
+
+### Legacy aliases
+
+These older names are still read. Use the current name in new configuration.
+
+| Current name | Legacy alias |
+|---|---|
+| `SEATD_ROOT` | `TORAD_FLEET_ROOT` |
+| `SEATD_MAX_SEATS` | `TORAD_SEATD_MAX_SEATS` |
+| `SEATD_LOG_LEVEL` | `TORAD_SEATD_LOG_LEVEL` |
+| `SEATD_ROLES` | `TORAD_SEATD_ROLES` |
+| `SEATD_EXTENSIONS` | `TORAD_SEATD_EXTENSIONS` |
+| `SEATD_HARNESS_PROFILES` | `TORAD_SEATD_HARNESS_PROFILES` |
+| `SEATD_LOCAL_HARNESS_BIN` | `TORAD_SEATD_LOCAL_HARNESS_BIN` |
+| `SEATD_PROVIDER_BIN_DIR` | `TORAD_SEATD_PROVIDER_BIN_DIR` |
+| `SEATD_SEAT_MEMORY_HIGH` | `TORAD_SEAT_MEMORY_HIGH` |
+| `SEATD_SEAT_MEMORY_MAX` | `TORAD_SEAT_MEMORY_MAX` |
+| `SEATD_SEAT_MEMORY_SWAP_MAX` | `TORAD_SEAT_MEMORY_SWAP_MAX` |
+| `SEATD_ALLOW_UNCAPPED` | `TORAD_SEATD_ALLOW_UNCAPPED`, `TORAD_SEATD_ALLOW_UNCAPED` |
+| `SEATD_SCREEN_ENGINE_LIBRARY` | `TORAD_SEATD_SCREEN_ENGINE_LIBRARY` |
+| `SEATD_HOLDER_REPLAY_BYTES` | `TORAD_SEATD_HOLDER_REPLAY_BYTES` |
+| `SEATD_SEAT_TOKEN` | `TORAD_SEAT_TOKEN` |
+| `SEATD_ATTACH_TOKEN` | `TORAD_ATTACH_TOKEN` |
+| `SEATD_ATTACH_PREFIX` | `TORAD_ATTACH_PREFIX` |
+| `SEATD_ATTACH_SIZE_FILE` | `TORAD_ATTACH_SIZE_FILE` |
+
+## Security and permissions model
+
+seatd is a local, single-user daemon. Its design rests on two checks: the socket's permissions decide **who can
+reach** the daemon, and a valid token decides **what a connection may do**. A host, role or seat token may launch
+programs; an attach token may not.
+
+### Who can reach the daemon
+
+The root folder is created or tightened to `0700` before any socket binds, so only the user the daemon runs as can
+reach `seatd.sock`, whatever the socket file's own mode. The socket is never exposed on a network; remote access
+goes through SSH or the authenticated web gateway.
+
+Reaching the socket is not enough: every connection must present a valid token in its first frame, within 5
+seconds, and at most 32 connections may be unauthenticated at once. An unknown token is refused with
+`PRINCIPAL_DENIED`.
+
+### Tokens and what each may do
+
+| Principal | Token | May |
+|---|---|---|
+| host | `<root>/host.token`, rewritten at every daemon start | Everything. |
+| role | `<root>/<role>.token`, for each name in `SEATD_ROLES` | Everything the host may. Use a role to give a client its own token. |
+| seat | `SEATD_SEAT_TOKEN` in the seat's environment, minted at spawn and revoked at exit | Everything the host may, **on any seat**. Like tmux, one seat can drive the others. |
+| attach | single-use, minted on request | Only `attach`, `readScreen`, `write`, `resize`, `watch`, `watchResize` and `activityHistory`, and only on **its own seat**. |
+
+An attach token must be presented within 60 seconds and works once. At most 2 may be outstanding per seat, 64 in
+all, and minting is rate-limited.
+
+Seats run as the same Unix user as the daemon, so seatd doesn't promise that a seat can't act as the host. What it
+guarantees is that seatd's own authority isn't handed to seats by accident; see below.
+
+### What gets run
+
+- **Argv, never shell source.** A launch is a program and an argument vector, passed as is. seatd never evaluates a
+  command string, never interprets an argument as shell text, and never loads runtime code. A NUL in the program is
+  refused. To run a pipeline, launch a shell and pass it the script as an argument, for example
+  `seat -- sh -c 'make 2>&1 | tee build.log'`, which makes the shell's role explicit.
+- **Exec policy.** By default (`SEATD_EXEC_POLICY=any`) an authorized caller may run any program: on `PATH`, by
+  absolute path, or relative to the requested working folder. No profile is needed, and a program with no
+  profile gets a plain terminal. `SEATD_EXEC_POLICY=profiles` opts into an allowlist: allowlisted provider names (from the
+  [harness profiles](harness-profiles.md)) resolved in trusted directories, trusted system shell paths, and the
+  local harness.
+- **Arguments can be seen.** Other local processes can read a process's arguments. Don't pass secrets in `--env` or
+  argv on a shared machine.
+
+### What a seat's environment holds
+
+This section is about seats the daemon launches in a PTY. A seated pipe wrapper manages its own caller's
+environment: it removes inherited seatd authority and identity variables, then overlays the new seat identity and
+any containment variables the daemon supplies.
+
+A PTY seat starts from its caller's environment. The daemon sets the seat identity and the resolved `PATH` itself;
+`TERM` and `COLORTERM` are overridable defaults. It strips from the caller's environment:
+
+- **The denylist** (PTY seats only; it doesn't apply to pipe wrappers), by default every variable beginning with `LD_`, `DYLD_` or `BASH_FUNC_`, which could inject code
+  into the program or its shell. `SEATD_ENV_DENYLIST` replaces this list.
+- **seatd's own authority, always**: every `SEATD_*` and `TORAD_FLEET_*` variable, including `SEATD_ROOT` and
+  `TORAD_FLEET_ROOT`. Changing the denylist can't let them through, so the daemon's root and settings never reach a
+  seat from a caller.
+- **Seat identity, always**: `SEATD_SEAT`, `SEATD_SEAT_TOKEN`, `SEATD_SEAT_MODEL` and their legacy names
+  `TORAD_SEAT`, `TORAD_SEAT_TOKEN`, `TORAD_SEAT_MODEL`. The daemon sets these itself.
+- **The service manager's variables** that the platform recognizes, such as `NOTIFY_SOCKET`, `WATCHDOG_*`, `INVOCATION_ID`, `JOURNAL_STREAM` and
+  `LISTEN_*`.
+- **A calling agent session's own identity**, such as `CLAUDECODE`, `CLAUDE_CODE_SESSION_ID` and `ANTHROPIC_MODEL`,
+  so a seat started from inside an agent session doesn't inherit that session.
+- Malformed entries: an empty name, or a name containing `=` or NUL.
+
+For capped seats, `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` come from the daemon, not the caller.
+
+### Protocol limits
+
+Frames are a 4-byte big-endian length followed by JSON:
+
+| Limit | Value |
+|---|---|
+| Frame body | 256 KiB |
+| JSON nesting depth | 64 |
+| JSON nodes per frame | 100,000 |
+| Time to finish a partial frame | 5 seconds |
+| Authenticated idle connection, excluding streams | 300 seconds, re-armed by traffic either way |
+| Inbound buffer | 2 MiB total, 256 KiB of it reserved for authenticated peers |
+| Outbound buffer | 4 MiB per connection |
+| Queued verb frames | 256 per connection |
+
+Input that contains the bracketed-paste end marker (`ESC [ 201 ~`) is refused by message submission and turn entry,
+and by `seatd type --paste`, so pasted text can't break out of a paste and be read as typed keys.
+
+### Files
+
+The root is `0700`, which keeps everything inside it private to the daemon's user. Token files are written through
+`0600` temporary files and renamed into place. Other objects inside the root, such as the socket and the database,
+need not themselves be `0600`; the root's mode is what protects them.
+
+## Uninstalling
+
+Stop and remove the services, then remove the files. The root, with its database, stays until you remove it too.
+
+Linux. First disable each optional unit you installed, then the daemon and the holder:
+
+```sh
+systemctl --user disable --now seatd-web            # if installed
+systemctl --user disable --now seatd-agy-mirror     # if installed
+systemctl --user disable --now seatd seatd-holder
+```
+
+Then delete `~/.local/lib/seatd`, the links in `~/.local/bin` (`seat`, `seatd`, `seatd-attach`, `seatd-send`,
+`seatd-pipe`, `seatd-web`), and the seatd units in `~/.config/systemd/user`, and run `systemctl --user daemon-reload`.
+
+macOS. First unload the web agent if you installed it, since it restarts itself otherwise, then the daemon and
+the holder:
+
+```sh
+launchctl bootout gui/$(id -u)/ai.torad.seatd-web   # if installed
+launchctl bootout gui/$(id -u)/ai.torad.seatd
+launchctl bootout gui/$(id -u)/ai.torad.seatd-holder
+```
+
+Then delete `~/.local/lib/seatd`, the links in `~/.local/bin`, and the `ai.torad.seatd*.plist` files in
+`~/Library/LaunchAgents`. Afterwards `launchctl list | grep ai.torad.seatd` prints nothing.
+
+See also: [Troubleshooting](../wiki/Troubleshooting.md), [FAQ](../wiki/FAQ.md),
+[architecture.md](architecture.md).

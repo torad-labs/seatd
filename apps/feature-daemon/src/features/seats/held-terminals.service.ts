@@ -1,0 +1,224 @@
+import { err, ok, type Result } from "#kernel/result.ts";
+import {
+  claim,
+  clearRetry,
+  createEntry,
+  dropUnclaimed,
+  finish,
+  forget,
+  type HeldTerminalsDeps,
+  type Holding,
+  type HoldingLimits,
+} from "./held-terminal-entries.service.ts";
+import { bind, openLink } from "./holder-link.service.ts";
+import type { HoldingListener, SeatHolding, TakenTerminal } from "./seat-holding.port.ts";
+import type { ProcessSpawnFailure, ProcessSpec, SeatLauncher, SeatProcess } from "./seat-launcher.port.ts";
+import type { ScreenDrawing } from "./seat-screens.port.ts";
+import { writeSeatTag } from "./seat-tag.policy.ts";
+import type { HeldTerminal, TerminalSpawn } from "./terminal-holder.port.ts";
+import type { TerminalWaitObservation } from "./terminal-wait.port.ts";
+
+/*
+ * The seat processes the terminal holder keeps, driven over one connection at a time
+ * (20-terminal-holder.md section 6). Each process is a terminal the holder holds: what this daemon
+ * writes goes to the holder, and what the terminal reads comes back as the connection's events. When
+ * the connection drops, this reconnects, and decides from what the holder still lists which processes
+ * lived through it (section 6.4).
+ */
+
+/** The terminfo name a seat's terminal advertises, and the defaults a caller's own `TERM` and `COLORTERM` override. */
+const TERMINAL_NAME = "xterm-256color";
+const DEFAULT_TERMINAL_ENV: readonly (readonly [string, string])[] = [
+  ["TERM", TERMINAL_NAME],
+  ["COLORTERM", "truecolor"],
+];
+
+const UNREACHABLE = "the terminal holder is unreachable";
+const HANDED_OVER = "this daemon has handed its seats to the terminal holder for the next one";
+
+function terminalSpawnOf(spec: ProcessSpec): TerminalSpawn {
+  return {
+    argv: [...(spec.scope?.argvPrefix ?? []), spec.executable, ...spec.args],
+    cwd: spec.cwd,
+    env: Object.fromEntries([...DEFAULT_TERMINAL_ENV, ...Object.entries(spec.env)]),
+    size: spec.size,
+    terminalName: TERMINAL_NAME,
+    tag: writeSeatTag({
+      ...spec.owner,
+      executable: spec.executable,
+      args: spec.args,
+      cwd: spec.cwd,
+      env: spec.env,
+    }),
+  };
+}
+
+function takenOf(holding: Holding, terminal: HeldTerminal): TakenTerminal {
+  const entry = createEntry(holding, terminal);
+  entry.offset = terminal.offset;
+  if (terminal.exit !== undefined) {
+    finish(entry, terminal.exit);
+  }
+  return { terminal, process: entry.process };
+}
+
+async function takeOver(
+  holding: Holding,
+): Promise<Result<readonly TakenTerminal[], { readonly reason: string }>> {
+  const { state, deps } = holding;
+  const { link, events } = openLink(holding);
+  const connected = await deps.holder.connect(events);
+  if (!connected.ok) {
+    state.link = undefined;
+    return err({ reason: connected.error.reason });
+  }
+  const connection = connected.value;
+  const { identity } = connection;
+  deps.logger.info("connected to the terminal holder", {
+    instance: identity.instance,
+    pid: identity.pid,
+    startedAt: identity.startedAt,
+    replayBytes: identity.replayBytes,
+    heldTerminals: connection.held.length,
+  });
+  state.instance = identity.instance;
+  const taken = connection.held.map((terminal) => takenOf(holding, terminal));
+  bind(holding, { link, connection });
+  return ok(taken);
+}
+
+async function spawn(holding: Holding, spec: ProcessSpec): Promise<Result<SeatProcess, ProcessSpawnFailure>> {
+  const { connection, isDetached } = holding.state;
+  if (isDetached) {
+    return err({ kind: "launchFailed", reason: HANDED_OVER });
+  }
+  if (connection === undefined) {
+    return err({ kind: "launchFailed", reason: UNREACHABLE });
+  }
+  const { state } = holding;
+  state.pendingSpawns += 1;
+  const started = await connection.spawn(terminalSpawnOf(spec));
+  state.pendingSpawns -= 1;
+  if (!started.ok) {
+    dropUnclaimed(holding);
+    return err({ kind: "launchFailed", reason: started.error.reason });
+  }
+  const claimed = ok(claim(holding, createEntry(holding, started.value)));
+  dropUnclaimed(holding);
+  return claimed;
+}
+
+function checkpoint(holding: Holding, process: SeatProcess, drawing: ScreenDrawing): void {
+  const entry = holding.state.byProcess.get(process);
+  const { connection, isDetached } = holding.state;
+  if (entry === undefined || connection === undefined || isDetached || entry.hasExited) {
+    return;
+  }
+  connection.checkpoint(entry.id, { offset: entry.offset, size: drawing.size, screen: drawing.screen });
+}
+
+function detach(holding: Holding): void {
+  const { state } = holding;
+  if (state.isDetached) {
+    return;
+  }
+  state.isDetached = true;
+  clearRetry(holding);
+  state.connection?.detach();
+  state.connection = undefined;
+  state.link = undefined;
+}
+
+async function observeInput(
+  holding: Holding,
+  pid: number,
+  startIdentity: string,
+  cpuTicks: number,
+): Promise<TerminalWaitObservation> {
+  const { state } = holding;
+  const { connection, instance } = state;
+  const matches = [...state.entries.values()].filter(
+    (candidate) => candidate.process.pid === pid && !candidate.hasExited,
+  );
+  const [entry] = matches;
+  const unknown = (): TerminalWaitObservation => ({
+    sampledAt: holding.deps.clock.now(),
+    cpuTicks: null,
+    hasTerminalInputWait: false,
+    reason: "No matching live holder connection can observe this terminal leader.",
+  });
+  if (
+    state.isDetached ||
+    matches.length !== 1 ||
+    entry === undefined ||
+    connection?.observeInput === undefined ||
+    instance !== connection.identity.instance
+  ) {
+    return unknown();
+  }
+  const observed = await connection.observeInput({ id: entry.id, pid, startIdentity, cpuTicks });
+  if (
+    state.isDetached ||
+    state.connection !== connection ||
+    state.instance !== instance ||
+    state.entries.get(entry.id) !== entry ||
+    entry.hasExited
+  ) {
+    return unknown();
+  }
+  return observed;
+}
+
+export const DEFAULT_HOLDING_LIMITS: HoldingLimits = Object.freeze({
+  reconnectWindowMs: 10_000,
+  retryMs: 250,
+  backgroundRetryMs: 1000,
+});
+
+export interface HeldTerminals extends SeatHolding {
+  observeInput(
+    pid: number,
+    startIdentity: string,
+    options: { readonly cpuTicks: number },
+  ): Promise<TerminalWaitObservation>;
+  /** The launcher the seat service starts processes through: each one on a terminal the holder holds. */
+  readonly launcher: SeatLauncher;
+}
+
+export function createHeldTerminals(deps: HeldTerminalsDeps): HeldTerminals {
+  const holding: Holding = {
+    deps,
+    state: {
+      link: undefined,
+      connection: undefined,
+      instance: undefined,
+      entries: new Map(),
+      byProcess: new Map(),
+      released: new Set(),
+      pendingSpawns: 0,
+      unclaimed: new Map(),
+      outage: undefined,
+      retry: undefined,
+      isConnecting: false,
+      isDetached: false,
+      listener: undefined,
+    },
+  };
+  return {
+    observeInput: (pid: number, identity: string, options: { readonly cpuTicks: number }) =>
+      observeInput(holding, pid, identity, options.cpuTicks),
+    launcher: { spawn: (spec: ProcessSpec) => spawn(holding, spec) },
+    listen: (listener: HoldingListener): void => {
+      holding.state.listener = listener;
+    },
+    takeOver: () => takeOver(holding),
+    leave: (process: SeatProcess): void => {
+      const entry = holding.state.byProcess.get(process);
+      if (entry !== undefined) {
+        forget(holding, entry);
+      }
+    },
+    checkpoint: (process: SeatProcess, drawing: ScreenDrawing): void => checkpoint(holding, process, drawing),
+    detach: (): void => detach(holding),
+  };
+}

@@ -1,0 +1,17 @@
+{
+  "name": "@seatd/terminal-holder",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@seatd/holder-protocol": "workspace:*",
+    "@seatd/protocol": "workspace:*",
+    "@seatd/host": "workspace:*"
+  },
+  "imports": {
+    "#kernel/*": "./src/kernel/*",
+    "#features/*": "./src/features/*",
+    "#adapters/*": "./src/adapters/*",
+    "#server/*": "./src/server/*",
+    "#composition/*": "./src/composition/*"
+  }
+}

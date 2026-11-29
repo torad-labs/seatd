@@ -1,0 +1,50 @@
+import { isFields, readFields, readText } from "@seatd/pipe-plan/profile-fields";
+import type { ActivityRecordRules } from "#kernel/activity-record.ts";
+import { err, ok, type Result } from "#kernel/result.ts";
+import { ACTIVITY_RECORD_KEYS, ACTIVITY_RULE_KEYS } from "./profile-keys.policy.ts";
+
+function readMatch(raw: unknown): Result<Readonly<Record<string, string>>, string> {
+  if (!isFields(raw) || Object.keys(raw).length === 0) {
+    return err("status.transcript.rules[].match must be a nonempty object of literal string fields");
+  }
+  const strings: Record<string, string> = Object.create(null);
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value !== "string") {
+      return err("status.transcript.rules[].match values must be strings");
+    }
+    strings[key] = value;
+  }
+  return ok(strings);
+}
+
+/** Event field values are literal strings, not regexes against serialized user content. */
+export function readActivityRecords(raw: unknown): Result<ActivityRecordRules, string> {
+  const fields = readFields(raw, { at: "status.transcript", keys: ACTIVITY_RECORD_KEYS });
+  if (!fields.ok) {
+    return fields;
+  }
+  const timestamp = readText(fields.value.timestamp, "status.transcript.timestamp");
+  if (!timestamp.ok) {
+    return timestamp;
+  }
+  if (!Array.isArray(fields.value.rules)) {
+    return err("status.transcript.rules must be a list");
+  }
+  const rules: ActivityRecordRules["rules"][number][] = [];
+  for (const rawRule of fields.value.rules) {
+    const rule = readFields(rawRule, { at: "status.transcript.rules[]", keys: ACTIVITY_RULE_KEYS });
+    if (!rule.ok) {
+      return rule;
+    }
+    const { state } = rule.value;
+    if (state !== "working" && state !== "idle" && state !== "waiting") {
+      return err("status.transcript.rules[].state must be working, idle or waiting");
+    }
+    const match = readMatch(rule.value.match);
+    if (!match.ok) {
+      return match;
+    }
+    rules.push({ state, match: match.value });
+  }
+  return ok({ timestamp: timestamp.value, rules });
+}

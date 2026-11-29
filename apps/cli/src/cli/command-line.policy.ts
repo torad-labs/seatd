@@ -1,0 +1,299 @@
+import type { DeclareRequest } from "@seatd/client/seatd-client";
+import { ok, type Result } from "@seatd/protocol/protocol-result";
+import type { ColorChoice } from "../style/look.policy.ts";
+import { buildCapture, type CaptureCommand } from "./capture-command.policy.ts";
+import { resolveCommandName } from "./command-alias.policy.ts";
+import { buildDeclare, groupCapsOf } from "./command-requests.policy.ts";
+import { COMMAND_SPECS, type CommandName, type CommandSpec, isCommandName } from "./command-spec.policy.ts";
+import { type CommandTokens, operandAt, splitAtTerminator, tokenize } from "./command-tokens.policy.ts";
+import { takeGlobalOptions } from "./global-options.policy.ts";
+import { commandHelpRefusal, type HelpPage, helpPageOf } from "./help-topic.policy.ts";
+import { buildKeyboardCommand, type KeyboardCommand } from "./keyboard-command.policy.ts";
+import { buildReading, isReadingName, type ReadingCommand } from "./reading-commands.policy.ts";
+import { buildResize, type ResizeCommand } from "./resize-command.policy.ts";
+import { buildScreenState, type ScreenStateCommand } from "./screen-state-command.policy.ts";
+import { buildSeatProcessCheck, type SeatProcessCheckCommand } from "./seat-process-check-command.policy.ts";
+import { buildSendMessageCommand, type SendMessageCommand } from "./send-message-command.policy.ts";
+import {
+  buildSessionIdentityCommand,
+  type SessionIdentityCommand,
+} from "./session-identity-command.policy.ts";
+import { type AttachChoice, attachChoiceOf, buildStart, type StartCommand } from "./start-command.policy.ts";
+import { buildStop, type StopCommand } from "./stop-command.policy.ts";
+import {
+  buildLogOutput,
+  buildSignalChannel,
+  buildWaitFor,
+  type TerminalToolInvocation,
+} from "./terminal-tools-command.policy.ts";
+import { buildWaitCommand, type WaitCommand } from "./wait-command.policy.ts";
+
+const BARE_COMMANDS = ["recover", "spawn", "respawn", "legacy", "whoami", "doctor", "version"] as const;
+
+function isBareCommand(name: CommandName): name is (typeof BARE_COMMANDS)[number] {
+  const names: readonly string[] = BARE_COMMANDS;
+  return names.includes(name);
+}
+
+function legacyNameOf(word: string): CommandName | undefined {
+  const legacy = resolveCommandName(word);
+  if (isCommandName(legacy)) {
+    return legacy;
+  }
+  return undefined;
+}
+
+function messageSpecOf(word: string): CommandSpec | undefined {
+  const name = legacyNameOf(word);
+  if (name !== undefined && COMMAND_SPECS[name].isVariadic) {
+    return COMMAND_SPECS[name];
+  }
+  return undefined;
+}
+
+function buildToolOrWait(
+  name: "logOutput" | "waitFor" | "signalChannel" | "wait",
+  tokens: CommandTokens,
+  cwd: string,
+): Result<ParsedCommand, string> {
+  switch (name) {
+    case "logOutput":
+      return buildLogOutput(tokens, cwd);
+    case "waitFor":
+      return buildWaitFor(tokens);
+    case "signalChannel":
+      return buildSignalChannel(tokens);
+    default:
+      return buildWaitCommand(tokens);
+  }
+}
+
+function buildSeatTargeted(
+  name: Exclude<
+    CommandName,
+    | (typeof BARE_COMMANDS)[number]
+    | ReadingCommand["name"]
+    | "rename"
+    | "resize"
+    | "logOutput"
+    | "waitFor"
+    | "signalChannel"
+    | "wait"
+    | "declare"
+    | "start"
+    | "stop"
+    | "screenState"
+    | "seatProcessCheck"
+    | "sessionInspect"
+    | "sessionBind"
+    | "sessionClear"
+    | "deliveryStatus"
+    | "bypassOnFirstLaunch"
+    | "sendMessage"
+    | "capture"
+    | "groupSet"
+    | "groupStatus"
+    | "sendKey"
+    | "sendKeys"
+    | "type"
+  >,
+  tokens: CommandTokens,
+): ParsedCommand {
+  const seat = operandAt(tokens, 0);
+  if (name === "subscribe") {
+    return { name, seat, isUntilStdinCloses: tokens.switches.has("--until-stdin-closes") };
+  }
+  if (name === "resume" || name === "restart") {
+    return { name, seat, sessionId: tokens.values.get("--session") };
+  }
+  if (name === "attach") {
+    return { name, seat, attach: attachChoiceOf(tokens) };
+  }
+  if (name === "readScreen") {
+    return { name, seat, sinceHash: tokens.values.get("--since") };
+  }
+  return { name, seat };
+}
+
+function buildCommand(
+  name: Exclude<CommandName, (typeof BARE_COMMANDS)[number] | ReadingCommand["name"] | "rename" | "resize">,
+  tokens: CommandTokens,
+  cwd: string,
+): Result<ParsedCommand, string> {
+  if (name === "logOutput" || name === "waitFor" || name === "signalChannel" || name === "wait") {
+    return buildToolOrWait(name, tokens, cwd);
+  }
+  const first = operandAt(tokens, 0);
+  switch (name) {
+    case "declare":
+      return buildDeclare(tokens, cwd);
+    case "start":
+      return buildStart(tokens, cwd);
+    case "stop":
+      return ok(buildStop(tokens));
+    case "screenState":
+      return buildScreenState(tokens);
+    case "seatProcessCheck":
+      return buildSeatProcessCheck(tokens);
+    case "sessionInspect":
+    case "sessionBind":
+    case "sessionClear":
+      return ok(buildSessionIdentityCommand(name, tokens));
+    case "deliveryStatus":
+      return ok({ name, messageId: first });
+    case "bypassOnFirstLaunch":
+      return ok({ name, sessionId: first });
+    case "sendMessage":
+      return buildSendMessageCommand(tokens);
+    case "capture":
+      return buildCapture(tokens);
+    case "groupSet":
+      return ok({ name, group: first, caps: groupCapsOf(tokens) });
+    case "groupStatus":
+      return ok({ name, group: first });
+    case "sendKey":
+    case "sendKeys":
+    case "type":
+      return buildKeyboardCommand(name, tokens);
+    default:
+      return ok(buildSeatTargeted(name, tokens));
+  }
+}
+
+function usageOf(options: GlobalOptions, command: CommandName | undefined, reason: string): CommandLine {
+  return { kind: "usage", options, command, reason };
+}
+
+function helpTopicLine(options: GlobalOptions, words: readonly string[]): CommandLine {
+  const page = helpPageOf(words);
+  if (!page.ok) {
+    return usageOf(options, undefined, page.error);
+  }
+  return { kind: "help", options, command: page.value };
+}
+
+function commandLineOf(input: {
+  readonly options: GlobalOptions;
+  readonly name: CommandName;
+  readonly words: readonly string[];
+  readonly tail: readonly string[] | undefined;
+  readonly cwd: string;
+}): CommandLine {
+  const { options, name } = input;
+  const tokens = tokenize({ words: input.words, spec: COMMAND_SPECS[name], tail: input.tail });
+  if (!tokens.ok) {
+    return usageOf(options, name, tokens.error);
+  }
+  let built: Result<ParsedCommand, string>;
+  if (isReadingName(name)) {
+    built = buildReading(name, tokens.value);
+  } else if (isBareCommand(name)) {
+    built = ok({ name });
+  } else if (name === "rename") {
+    built = ok({ name, seat: operandAt(tokens.value, 0), to: operandAt(tokens.value, 1) });
+  } else if (name === "resize") {
+    built = buildResize(tokens.value);
+  } else {
+    built = buildCommand(name, tokens.value, input.cwd);
+  }
+  if (!built.ok) {
+    return usageOf(options, name, built.error);
+  }
+  const command = built.value;
+  const isInteractive =
+    command.name === "attach" || (command.name === "start" && command.attach !== undefined);
+  if (isInteractive && options.isJson) {
+    return usageOf(options, name, "--json cannot be combined with an attached terminal");
+  }
+  return { kind: "run", options, command };
+}
+
+/** Options every command takes, wherever they sit on the line. */
+interface GlobalOptions {
+  readonly isJson: boolean;
+  readonly root: string | undefined;
+  /** Whether output is colored: by the stream, always, or never. */
+  readonly color: ColorChoice;
+}
+
+type ParsedCommand =
+  | { readonly name: "declare"; readonly request: DeclareRequest }
+  | { readonly name: "undeclare"; readonly seat: string }
+  | { readonly name: "rename"; readonly seat: string; readonly to: string }
+  | ResizeCommand
+  | StartCommand
+  | StopCommand
+  | { readonly name: "resume"; readonly seat: string; readonly sessionId: string | undefined }
+  | { readonly name: "restart"; readonly seat: string; readonly sessionId: string | undefined }
+  | { readonly name: "bypassOnFirstLaunch"; readonly sessionId: string }
+  | { readonly name: "recover" }
+  | { readonly name: "legacy" }
+  | TerminalToolInvocation
+  | ReadingCommand
+  | { readonly name: "attach"; readonly seat: string; readonly attach: AttachChoice }
+  | SendMessageCommand
+  | { readonly name: "deliveryStatus"; readonly messageId: string }
+  | { readonly name: "status"; readonly seat: string }
+  | { readonly name: "seatInfo"; readonly seat: string }
+  | ScreenStateCommand
+  | SeatProcessCheckCommand
+  | { readonly name: "readStyledScreen"; readonly seat: string }
+  | SessionIdentityCommand
+  | { readonly name: "readScreen"; readonly seat: string; readonly sinceHash: string | undefined }
+  | CaptureCommand
+  | { readonly name: "subscribe"; readonly seat: string; readonly isUntilStdinCloses: boolean }
+  | WaitCommand
+  | KeyboardCommand
+  | { readonly name: "interrupt"; readonly seat: string }
+  | { readonly name: "groupSet"; readonly group: string; readonly caps: Readonly<Record<string, string>> }
+  | { readonly name: "groupStatus"; readonly group: string }
+  | { readonly name: "whoami" }
+  | { readonly name: "doctor" }
+  | { readonly name: "version" };
+
+type CommandOf<Name extends ParsedCommand["name"]> = Extract<ParsedCommand, { readonly name: Name }>;
+
+type CommandLine =
+  | { readonly kind: "run"; readonly options: GlobalOptions; readonly command: ParsedCommand }
+  | { readonly kind: "help"; readonly options: GlobalOptions; readonly command: HelpPage }
+  | {
+      readonly kind: "usage";
+      readonly options: GlobalOptions;
+      readonly command: CommandName | undefined;
+      readonly reason: string;
+    };
+
+function parseCommandLine(input: { readonly argv: readonly string[]; readonly cwd: string }): CommandLine {
+  const { head, tail } = splitAtTerminator(input.argv);
+  const taken = takeGlobalOptions(head, messageSpecOf, { isAtArgvEnd: tail === undefined });
+  const options: GlobalOptions = { isJson: taken.isJson, root: taken.root, color: taken.color };
+  if (taken.failure !== undefined) {
+    return usageOf(options, undefined, taken.failure);
+  }
+  const [word, ...words] = taken.rest;
+  if (word === undefined) {
+    if (taken.isHelp) {
+      return { kind: "help", options, command: undefined };
+    }
+    return usageOf(options, undefined, "missing command");
+  }
+  if (word === "help") {
+    return helpTopicLine(options, words);
+  }
+  const name = legacyNameOf(word);
+  if (name === undefined) {
+    return usageOf(options, undefined, `unknown command ${word}`);
+  }
+  if (taken.isHelp) {
+    const refusal = commandHelpRefusal({ name, words, tail });
+    if (refusal !== undefined) {
+      return usageOf(options, name, refusal);
+    }
+    return { kind: "help", options, command: name };
+  }
+  return commandLineOf({ options, name, words, tail, cwd: input.cwd });
+}
+
+export type { CommandName } from "./command-spec.policy.ts";
+export type { CommandLine, CommandOf, GlobalOptions, ParsedCommand };
+export { parseCommandLine };

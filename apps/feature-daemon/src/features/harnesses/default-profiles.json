@@ -1,0 +1,719 @@
+[
+  {
+    "provider": "claude",
+    "executable": "claude",
+    "executableAliases": [
+      "claude-bonsai",
+      "claude-bonsai-second",
+      "claude-bonsai-vast",
+      "claude-deepseek",
+      "claude-glml53",
+      "claude-grok",
+      "claude-kimi",
+      "claude-muse",
+      "claudeor",
+      "claudex"
+    ],
+    "sessions": {
+      "pin": ["--session-id", "{session}"],
+      "idFlags": ["--session-id", "--resume", "-r"],
+      "attachedIdFlags": ["-r"],
+      "switches": ["--continue", "-c", "--fork-session"],
+      "forkSwitches": ["--fork-session"],
+      "resume": ["--resume", "{session}"],
+      "continue": ["-c"],
+      "name": {
+        "launch": ["--name", "{name}"],
+        "flags": ["--name", "-n"],
+        "file": "transcript",
+        "match": { "type": "custom-title" },
+        "sessionField": "sessionId",
+        "nameField": "customTitle",
+        "entry": { "type": "custom-title", "customTitle": "{name}", "sessionId": "{session}" }
+      }
+    },
+    "wakeText": null,
+    "messageChannel": "claudePeer",
+    "pipeTurn": {
+      "type": "user",
+      "message": { "role": "user", "content": "{text}" },
+      "parent_tool_use_id": null,
+      "priority": "next"
+    },
+    "pipeInbox": {
+      "message": {
+        "type": "user",
+        "message": { "role": "user", "content": "{text}" },
+        "parent_tool_use_id": null,
+        "priority": "next",
+        "uuid": "{uuid}"
+      },
+      "sendNow": {
+        "type": "user",
+        "message": { "role": "user", "content": "{text}" },
+        "parent_tool_use_id": null,
+        "priority": "now",
+        "uuid": "{uuid}"
+      },
+      "cancel": {
+        "type": "control_request",
+        "request_id": "{request}",
+        "request": { "subtype": "cancel_async_message", "message_uuid": "{uuid}" }
+      },
+      "interrupt": {
+        "type": "control_request",
+        "request_id": "{request}",
+        "request": { "subtype": "interrupt" }
+      },
+      "detach": {
+        "type": "control_request",
+        "request_id": "{request}",
+        "request": { "subtype": "background_tasks", "tool_use_id": "{toolUse}" }
+      },
+      "cancelSettleMs": 2000,
+      "queuedAfterMs": 500,
+      "records": {
+        "started": [
+          { "match": { "type": "user" }, "field": "uuid" },
+          {
+            "match": { "type": "queue-operation", "operation": "remove", "reason": "inbox_entered" },
+            "field": "commandUuid"
+          }
+        ],
+        "provisional": [{ "match": { "type": "user", "origin.inboxIntake": "pending" } }],
+        "withdrawn": [
+          {
+            "match": { "type": "queue-operation", "operation": "remove", "reason": "cleared_on_cancel" },
+            "field": "commandUuid"
+          }
+        ],
+        "uncertain": [
+          {
+            "match": { "type": "queue-operation", "operation": "remove", "reason": "inbox_unconfirmed" },
+            "field": "commandUuid"
+          }
+        ],
+        "absorbed": [
+          {
+            "match": { "type": "attachment", "attachment.type": "queued_command" },
+            "field": "attachment.source_uuid"
+          },
+          {
+            "match": { "type": "queue-operation", "operation": "remove", "reason": "absorbed_mid_turn" },
+            "field": "commandUuid"
+          }
+        ],
+        "dropped": [
+          {
+            "match": { "type": "queue-operation", "operation": "remove", "reason": "inbox_rejected" },
+            "field": "commandUuid"
+          },
+          {
+            "match": { "type": "queue-operation", "operation": "remove", "reason": "cleared_on_cancel" },
+            "field": "commandUuid"
+          },
+          {
+            "match": { "type": "queue-operation", "operation": "remove", "reason": "dropped_by_hook" },
+            "field": "commandUuid"
+          }
+        ],
+        "queued": [{ "match": { "type": "queue-operation", "operation": "enqueue" }, "field": "content" }],
+        "queuedUuidField": "commandUuid",
+        "dequeued": [{ "match": { "type": "queue-operation", "operation": "dequeue" } }],
+        "toolStarted": [
+          {
+            "match": { "type": "assistant" },
+            "each": "message.content",
+            "where": { "type": "tool_use", "name": "Bash" },
+            "field": "id"
+          },
+          {
+            "match": { "type": "assistant" },
+            "each": "message.content",
+            "where": { "type": "tool_use", "name": "PowerShell" },
+            "field": "id"
+          },
+          {
+            "match": { "type": "assistant" },
+            "each": "message.content",
+            "where": { "type": "tool_use", "name": "Agent" },
+            "field": "id"
+          },
+          {
+            "match": { "type": "assistant" },
+            "each": "message.content",
+            "where": { "type": "tool_use", "name": "Task" },
+            "field": "id"
+          }
+        ],
+        "toolEnded": [
+          {
+            "match": { "type": "user" },
+            "each": "message.content",
+            "where": { "type": "tool_result" },
+            "field": "tool_use_id"
+          }
+        ]
+      }
+    },
+    "pipeModelSwitch": {
+      "prefix": "claude-antigravity--",
+      "translator": "~/.local/bin/seatd-pipe",
+      "translatorArgs": ["--acp"],
+      "standInFlag": "--stands-in-for"
+    },
+    "pipeModelSwitches": [
+      {
+        "prefix": "claude-antigravity--",
+        "translator": "~/.local/bin/seatd-pipe",
+        "translatorArgs": ["--acp"],
+        "standInFlag": "--stands-in-for"
+      }
+    ],
+    "pipeHarnessMap": {
+      "file": "~/.splice/state/desktop-harnesses.json",
+      "program": "claude-code",
+      "families": ["openai", "antigravity"],
+      "harnesses": {
+        "antigravity": {
+          "prefixes": ["claude-antigravity--"],
+          "translator": "~/.local/bin/seatd-pipe",
+          "translatorArgs": ["--acp"],
+          "standInFlag": "--stands-in-for"
+        },
+        "codex": {
+          "prefixes": ["claude-codex--", "claude-openai--", "claude-oai--"],
+          "translator": "~/.local/bin/seatd-pipe",
+          "translatorArgs": ["--codex"],
+          "standInFlag": "--stands-in-for"
+        }
+      }
+    },
+    "messagePacing": {
+      "minIntervalMs": 2000,
+      "duplicateWindowMs": 30000,
+      "maxOutstanding": 1
+    },
+    "inputBox": {
+      "rule": "─",
+      "prompt": "❯",
+      "indent": 2,
+      "placeholder": {
+        "source": "^Try \".*\"$",
+        "flags": "u"
+      },
+      "rulePattern": {
+        "source": "^(?:─{3,}(?: .+ ─+)?|─{0,2} \\S.* ─+)$",
+        "flags": "u"
+      },
+      "scrolledRule": {
+        "source": "^─{3,} ↑ \\d+ more ─+$",
+        "flags": "u"
+      },
+      "placeholderStyle": "pattern",
+      "suggestion": { "source": "[\\s\\S]", "flags": "u" },
+      "echoPattern": {
+        "source": "^\\[Pasted text #\\d+(?: \\+\\d+ lines?)?\\]$",
+        "flags": "u"
+      },
+      "pasteFold": { "maxChars": 800, "maxNewlines": 2, "reservedRows": 10, "settleMs": 150 },
+      "modePrefixes": ["!"],
+      "continuationSuffix": "\\",
+      "visibleRows": { "minRows": 3, "screenDivisor": 2, "reservedRows": 5 }
+    },
+    "interruptKeys": "\u001b",
+    "choiceFlags": { "model": "--model", "effort": "--effort" },
+    "dialogs": [
+      [
+        {
+          "source": "^\\s*\\u276F\\s*\\d+[).:]\\s",
+          "flags": "mu"
+        },
+        {
+          "source": "^\\s*\\d+[).:]\\s.+",
+          "flags": "mu"
+        }
+      ],
+      [
+        {
+          "source": "Do you trust the files in this folder\\?|Do you want to trust this folder\\?|Yes,?\\s+I trust this folder|Enter to confirm|shift\\+tab to approve",
+          "flags": "iu"
+        }
+      ],
+      [
+        {
+          "source": "approve with this feedback|^\\s*\\u276F\\s*1[).:]\\s+Yes,? proceed\\b",
+          "flags": "imu"
+        }
+      ],
+      [
+        {
+          "source": "You've been away .+ and this conversation is .+ tokens\\.",
+          "flags": "u"
+        },
+        {
+          "source": "Send message as a new conversation",
+          "flags": "u"
+        }
+      ]
+    ],
+    "transcripts": {
+      "format": "processRecords",
+      "recordsDir": "${CLAUDE_CONFIG_DIR:-~/.claude}/sessions",
+      "projectsDir": "${CLAUDE_CONFIG_DIR:-~/.claude}/projects",
+      "pidField": "pid",
+      "procStartField": "procStart",
+      "procStartForms": ["start", "utc-ctime-seconds"]
+    },
+    "sessionRegistry": {
+      "roots": ["~/.claude*/sessions"],
+      "sessionIdField": "sessionId",
+      "pidField": "pid",
+      "procStartField": "procStart",
+      "procStartForms": ["start", "utc-ctime-seconds"]
+    },
+    "status": {
+      "record": {
+        "timestamp": "statusUpdatedAt",
+        "rules": [
+          { "state": "working", "match": { "status": "busy" } },
+          { "state": "idle", "match": { "status": "idle" } }
+        ]
+      },
+      "transcript": {
+        "timestamp": "timestamp",
+        "rules": [
+          { "state": "working", "match": { "type": "user" } },
+          { "state": "working", "match": { "type": "assistant" } },
+          { "state": "working", "match": { "type": "progress" } },
+          { "state": "idle", "match": { "type": "system", "subtype": "turn_duration" } }
+        ]
+      },
+      "waiting": [
+        {
+          "source": "Quick safety check:|Enter to confirm",
+          "flags": "iu"
+        }
+      ],
+      "idle": [
+        {
+          "source": "^❯[ \\u00a0](?:Try \".*\")?[ \\t]*$",
+          "flags": "mu"
+        }
+      ],
+      "working": [
+        {
+          "source": "^\\S [^\\n]+… \\(\\d+s\\)$",
+          "flags": "mu"
+        }
+      ]
+    }
+  },
+  {
+    "provider": "codex",
+    "screenState": {
+      "placeholder": {
+        "source": "^Ask Codex to do anything$",
+        "flags": "u"
+      },
+      "defaultContext": {
+        "source": "^(?:(?:Running as unit: [^\\n]+\\n)?(?:WARNING: proceeding, even though we could not create PATH aliases: Refusing to create helper binarie\\ns under temporary dir [^\\n]+\\n\\)\\)\\n)?\\n*  >_ OpenAI Codex \\(v0\\.169\\.0\\)\\n     [^\\n]+\\n\\n  Tip: Maximize usage with [^\\n]+\\n  cost\\.\\n+)?\\n*(?:› [^\\n]+\\n+(?:(?:■ Conversation interrupted - use /feedback if something went wrong|• Model changed to [^\\n]+ for Plan mode\\.|• Running [^\\n]+)\\n+)*)*$",
+        "flags": "u"
+      },
+      "rules": [
+        {
+          "state": "prompt",
+          "pattern": {
+            "source": "(?:^|\\n)› (?<input>[^\\n]*)\\n\\n  [A-Za-z0-9][^\\n]* · [^\\n]+\\n  ← for agents · \\? for shortcuts[^\\n]*",
+            "flags": "u"
+          },
+          "requiresEmpty": true,
+          "restContext": {
+            "source": "^(?!\\n*$)(?:(?:Running as unit: [^\\n]+\\n)?(?:WARNING: proceeding, even though we could not create PATH aliases: Refusing to create helper binarie\\ns under temporary dir [^\\n]+\\n\\)\\)\\n)?\\n*  >_ OpenAI Codex \\(v0\\.169\\.0\\)\\n     [^\\n]+\\n\\n  Tip: Maximize usage with [^\\n]+\\n  cost\\.)?\\n*(?:› [^\\n]+\\n+• (?!Working \\()[^\\n]+\\n+  Worked for <?\\d+[hms](?: \\d+[ms])? • \\d{1,2}:\\d{2} (?:AM|PM)\\n+)*$",
+            "flags": "u"
+          }
+        },
+        {
+          "state": "working",
+          "pattern": {
+            "source": "(?:^|\\n)• Working \\(\\d+s • esc to interrupt\\)\\n\\n\\n› (?<input>[^\\n]*)\\n\\n  [A-Za-z0-9][^\\n]* · [^\\n]+\\n  ← for agents · \\? for shortcuts[^\\n]*",
+            "flags": "u"
+          }
+        },
+        {
+          "state": "question",
+          "pattern": {
+            "source": "(?:^|\\n)  Question (?<current>\\d+)/(?<total>\\d+) \\((?<unanswered>\\d+) unanswered\\)\\n  [^\\n]+\\n\\n(?:  › \\d+\\. [^\\n]+\\n|    \\d+\\. [^\\n]+\\n){2,}\\n  tab to add notes \\| enter to submit answer \\| esc to interrupt",
+            "flags": "u"
+          },
+          "selection": {
+            "pattern": {
+              "source": "^  (?:(?<chosen>› )|  )(?<ordinal>\\d+)\\. [^\\n]+$",
+              "flags": "mu"
+            },
+            "selectedCapture": "chosen",
+            "ordinalCapture": "ordinal",
+            "first": 1
+          },
+          "numbers": [
+            {
+              "capture": "current",
+              "min": 1,
+              "maxCapture": "total"
+            },
+            {
+              "capture": "total",
+              "min": 1
+            },
+            {
+              "capture": "unanswered",
+              "min": 1,
+              "maxCapture": "total"
+            }
+          ]
+        },
+        {
+          "state": "approval",
+          "pattern": {
+            "source": "(?:^|\\n)  Would you like to run the following command\\?\\n\\n  Environment: [^\\n]+\\n\\n  Reason: [^\\n]+\\n\\n  \\$ [^\\n]+\\n\\n\\n› 1\\. Yes, proceed \\(y\\)\\n  2\\. Yes, and don't ask again[^\\n]*\\n  3\\. No, and tell Codex what to do differently \\(esc\\)\\n\\n  Press enter to confirm or esc to cancel",
+            "flags": "u"
+          }
+        },
+        {
+          "state": "menu",
+          "pattern": {
+            "source": "(?:^|\\n)  Select Model and Effort\\n\\n\\n(?:› \\d+\\. [^\\n]+\\n|  \\d+\\. [^\\n]+\\n){2,}(?:↓\\n)?  enter select · esc back",
+            "flags": "u"
+          },
+          "selection": {
+            "pattern": { "source": "^(?:(?<chosen>› )|  )(?<ordinal>\\d+)\\. [^\\n]+$", "flags": "mu" },
+            "selectedCapture": "chosen",
+            "ordinalCapture": "ordinal",
+            "first": 1
+          }
+        }
+      ]
+    },
+    "executable": "codex",
+    "sessions": {
+      "resume": ["resume", "{session}"],
+      "name": {
+        "file": "${CODEX_HOME:-~/.codex}/session_index.jsonl",
+        "sessionField": "id",
+        "nameField": "thread_name",
+        "entry": { "id": "{session}", "thread_name": "{name}", "updated_at": "{now}" },
+        "isFirstEntryOwn": true
+      },
+      "grammar": {
+        "levels": {
+          "root": {
+            "values": [
+              "-c",
+              "--config",
+              "--enable",
+              "--disable",
+              "--remote",
+              "--remote-auth-token-env",
+              "-a",
+              "--ask-for-approval",
+              "-m",
+              "--model",
+              "--local-provider",
+              "-p",
+              "--profile",
+              "-s",
+              "--sandbox",
+              "-C",
+              "--cd",
+              "--add-dir"
+            ],
+            "switches": [
+              "--strict-config",
+              "--search",
+              "--no-alt-screen",
+              "--no-daemon",
+              "--oss",
+              "--approve-for-me",
+              "--not-so-yolo",
+              "--dangerously-bypass-approvals-and-sandbox",
+              "--yolo",
+              "--dangerously-bypass-hook-trust",
+              "--worktree"
+            ],
+            "images": "every",
+            "exits": ["-h", "--help", "-V", "--version"],
+            "imageFlags": ["-i", "--image"]
+          },
+          "exec": {
+            "values": [
+              "-c",
+              "--config",
+              "--enable",
+              "--disable",
+              "-m",
+              "--model",
+              "--local-provider",
+              "-p",
+              "--profile",
+              "-s",
+              "--sandbox",
+              "-C",
+              "--cd",
+              "--add-dir",
+              "--thread-source",
+              "--output-schema",
+              "-o",
+              "--output-last-message",
+              "--color"
+            ],
+            "switches": [
+              "--oss",
+              "--approve-for-me",
+              "--not-so-yolo",
+              "--dangerously-bypass-approvals-and-sandbox",
+              "--yolo",
+              "--dangerously-bypass-hook-trust",
+              "--worktree",
+              "--strict-config",
+              "--skip-git-repo-check",
+              "--ephemeral",
+              "--ignore-user-config",
+              "--ignore-rules",
+              "--json",
+              "--experimental-json"
+            ],
+            "images": "every",
+            "exits": ["-h", "--help", "-V", "--version"],
+            "imageFlags": ["-i", "--image"]
+          },
+          "resume": {
+            "values": [
+              "-c",
+              "--config",
+              "--enable",
+              "--disable",
+              "--remote",
+              "--remote-auth-token-env",
+              "-a",
+              "--ask-for-approval",
+              "-m",
+              "--model",
+              "--local-provider",
+              "-p",
+              "--profile",
+              "-s",
+              "--sandbox",
+              "-C",
+              "--cd",
+              "--add-dir"
+            ],
+            "switches": [
+              "--strict-config",
+              "--search",
+              "--no-alt-screen",
+              "--no-daemon",
+              "--oss",
+              "--approve-for-me",
+              "--not-so-yolo",
+              "--dangerously-bypass-approvals-and-sandbox",
+              "--yolo",
+              "--dangerously-bypass-hook-trust",
+              "--worktree",
+              "--last",
+              "--all",
+              "--include-non-interactive"
+            ],
+            "images": "every",
+            "exits": ["-h", "--help", "-V", "--version"],
+            "imageFlags": ["-i", "--image"]
+          },
+          "exec resume": {
+            "values": [
+              "-c",
+              "--config",
+              "--enable",
+              "--disable",
+              "-m",
+              "--model",
+              "--thread-source",
+              "--output-schema",
+              "-o",
+              "--output-last-message"
+            ],
+            "switches": [
+              "--dangerously-bypass-approvals-and-sandbox",
+              "--yolo",
+              "--dangerously-bypass-hook-trust",
+              "--worktree",
+              "--strict-config",
+              "--skip-git-repo-check",
+              "--ephemeral",
+              "--ignore-user-config",
+              "--ignore-rules",
+              "--json",
+              "--experimental-json",
+              "--last",
+              "--all"
+            ],
+            "images": "one",
+            "exits": ["-h", "--help"],
+            "imageFlags": ["-i", "--image"]
+          }
+        },
+        "execSubcommands": ["exec", "e"],
+        "sessionSubcommands": ["resume", "fork"],
+        "resumeSubcommand": "resume",
+        "otherRoot": [
+          "agents",
+          "tcp-tunnel",
+          "review",
+          "login",
+          "logout",
+          "mcp",
+          "plugin",
+          "app-server",
+          "remote-control",
+          "completion",
+          "update",
+          "doctor",
+          "sandbox",
+          "debug",
+          "execpolicy",
+          "apply",
+          "a",
+          "queue",
+          "archive",
+          "delete",
+          "migrate-rollouts",
+          "unarchive",
+          "cloud",
+          "cloud-tasks",
+          "responses-api-proxy",
+          "stdio-to-uds",
+          "exec-server",
+          "features",
+          "help"
+        ],
+        "otherExec": ["review", "help"],
+        "lastFlags": ["--last", "--worktree"],
+        "sessionIdFormat": "uuid"
+      }
+    },
+    "wakeText": null,
+    "dialogs": [
+      [
+        {
+          "source": "^\\s*\\u276F\\s*\\d+[).:]\\s",
+          "flags": "mu"
+        },
+        {
+          "source": "^\\s*\\d+[).:]\\s.+",
+          "flags": "mu"
+        }
+      ],
+      [
+        {
+          "source": "Do you trust the files in this folder\\?|Do you want to trust this folder\\?|Yes,?\\s+I trust this folder|Enter to confirm|shift\\+tab to approve",
+          "flags": "iu"
+        }
+      ],
+      [
+        {
+          "source": "approve with this feedback|^\\s*\\u276F\\s*1[).:]\\s+Yes,? proceed\\b",
+          "flags": "imu"
+        }
+      ]
+    ],
+    "transcripts": {
+      "format": "dayFolders",
+      "roots": ["${CODEX_HOME:-~/.codex}/sessions", ".openclaw/agents/*/agent/codex-home/sessions"]
+    },
+    "workingDirectory": {
+      "shortFlag": "-C",
+      "longFlag": "--cd",
+      "worktreeFlag": "--worktree",
+      "execSubcommands": ["exec", "e"],
+      "sessionSubcommands": ["resume", "fork"],
+      "rootOptions": {
+        "values": [
+          "-c",
+          "--config",
+          "--enable",
+          "--disable",
+          "--remote",
+          "--remote-auth-token-env",
+          "-a",
+          "--ask-for-approval",
+          "-m",
+          "--model",
+          "--local-provider",
+          "-p",
+          "--profile",
+          "-s",
+          "--sandbox",
+          "-C",
+          "--cd",
+          "--add-dir"
+        ],
+        "switches": [
+          "--strict-config",
+          "--search",
+          "--no-alt-screen",
+          "--no-daemon",
+          "--oss",
+          "--approve-for-me",
+          "--not-so-yolo",
+          "--dangerously-bypass-approvals-and-sandbox",
+          "--yolo",
+          "--dangerously-bypass-hook-trust",
+          "--worktree"
+        ],
+        "images": "every",
+        "exits": ["-h", "--help", "-V", "--version"],
+        "imageFlags": ["-i", "--image"]
+      }
+    }
+  },
+  {
+    "provider": "openclaw",
+    "executable": {
+      "kind": "localHarness",
+      "basename": "openclaw"
+    },
+    "wakeText": null,
+    "endpointEnv": "OPENAI_BASE_URL",
+    "inputBox": {
+      "rule": "─",
+      "prompt": "❯",
+      "indent": 2,
+      "placeholder": {
+        "source": "^Try \".*\"$",
+        "flags": "u"
+      }
+    },
+    "dialogs": [
+      [
+        {
+          "source": "^\\s*\\u276F\\s*\\d+[).:]\\s",
+          "flags": "mu"
+        },
+        {
+          "source": "^\\s*\\d+[).:]\\s.+",
+          "flags": "mu"
+        }
+      ],
+      [
+        {
+          "source": "Do you trust the files in this folder\\?|Do you want to trust this folder\\?|Yes,?\\s+I trust this folder|Enter to confirm|shift\\+tab to approve",
+          "flags": "iu"
+        }
+      ],
+      [
+        {
+          "source": "approve with this feedback|^\\s*\\u276F\\s*1[).:]\\s+Yes,? proceed\\b",
+          "flags": "imu"
+        }
+      ]
+    ]
+  }
+]

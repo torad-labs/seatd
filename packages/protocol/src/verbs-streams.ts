@@ -1,0 +1,79 @@
+import { argumentsOf, isJsonObjectValue, rawField } from "./field-readers.ts";
+import type { JsonObject } from "./json-value.types.ts";
+import { malformed, ok, type ParseResult } from "./protocol-result.ts";
+import type { RawGridArguments } from "./verbs-seat-input.ts";
+
+/**
+ * `subscribe` and `attach` are answered at the socket layer, which names the missing argument its
+ * own way (`server/SocketServer.kt:1216,1437`).
+ */
+function requireStreamSeat(args: JsonObject | undefined, verb: string): ParseResult<string> {
+  const seat = rawField(argumentsOf(args), "seat");
+  if (typeof seat !== "string") {
+    return malformed(`${verb} requires seat arg`);
+  }
+  return ok(seat);
+}
+
+export interface SubscribeArguments {
+  readonly seat: string;
+  /**
+   * `exitDetail: true`, behind `exit-detail`: the exit event names how the episode ended, its pid
+   * and labels, and the seat's retained exit follows the ack (17-evaluation-layer.md section 4).
+   */
+  readonly isExitDetailed: boolean;
+}
+
+export interface AttachArguments {
+  readonly seat: string;
+  /** `inputModes: true` opts this frontend into generated canonical input-mode checkpoints. */
+  readonly shouldRestoreInputModes: boolean;
+  /** Present selects viewport mode, and its grid is then checked against the viewport tier. */
+  readonly viewport: RawGridArguments | undefined;
+}
+
+/**
+ * A `viewport` that is present but not an object still asks for viewport mode, and its absent
+ * axes then fail the grid validator with the same reason a missing one would
+ * (`server/SocketServer.kt:515-518`).
+ */
+export function parseViewportStream(
+  args: JsonObject | undefined,
+  verb: string,
+): ParseResult<AttachArguments> {
+  const seat = requireStreamSeat(args, verb);
+  if (!seat.ok) {
+    return seat;
+  }
+  const inputModes = rawField(argumentsOf(args), "inputModes");
+  if (inputModes !== undefined && typeof inputModes !== "boolean") {
+    return malformed(`${verb} inputModes must be a boolean`);
+  }
+  const shouldRestoreInputModes = inputModes === true;
+  const viewport = rawField(argumentsOf(args), "viewport");
+  if (viewport === undefined || viewport === null) {
+    return ok({ seat: seat.value, shouldRestoreInputModes, viewport: undefined });
+  }
+  let grid: RawGridArguments = { cols: undefined, rows: undefined };
+  if (isJsonObjectValue(viewport)) {
+    grid = { cols: rawField(viewport, "cols"), rows: rawField(viewport, "rows") };
+  }
+  return ok({ seat: seat.value, shouldRestoreInputModes, viewport: grid });
+}
+
+export function parseAttach(args: JsonObject | undefined): ParseResult<AttachArguments> {
+  return parseViewportStream(args, "attach");
+}
+
+/** `exitDetail` is a boolean when present, and `null` is not one. */
+export function parseSubscribe(args: JsonObject | undefined): ParseResult<SubscribeArguments> {
+  const seat = requireStreamSeat(args, "subscribe");
+  if (!seat.ok) {
+    return seat;
+  }
+  const exitDetail = rawField(argumentsOf(args), "exitDetail");
+  if (exitDetail !== undefined && typeof exitDetail !== "boolean") {
+    return malformed("subscribe exitDetail must be a boolean");
+  }
+  return ok({ seat: seat.value, isExitDetailed: exitDetail === true });
+}

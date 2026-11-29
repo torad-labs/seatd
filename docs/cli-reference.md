@@ -1,0 +1,1118 @@
+# CLI reference
+
+This is the complete reference for seatd's command-line programs. For a guided first run, start with
+[getting-started.md](getting-started.md). For programs that drive seatd, see
+[agent-integration.md](agent-integration.md).
+
+## Contents
+
+- [Programs](#programs)
+- [Conventions](#conventions)
+  - [Global options](#global-options)
+  - [Argument rules](#argument-rules)
+  - [Finding the daemon](#finding-the-daemon)
+  - [Exit codes](#exit-codes)
+  - [JSON output](#json-output)
+- [Lifecycle](#lifecycle)
+  - [seat: launch any command](#seat-launch-any-command)
+  - [declare](#declare) · [undeclare](#undeclare) · [start](#start) · [stop](#stop)
+  - [resume and restart](#resume-and-restart) · [recover](#recover)
+  - [rename](#rename) · [resize](#resize)
+  - [spawn and respawn (JSON)](#spawn-and-respawn-json)
+  - [bypassOnFirstLaunch](#bypassonfirstlaunch)
+- [Inspection](#inspection)
+  - [list](#list) · [top](#top) · [status](#status) · [seatInfo](#seatinfo)
+  - [readScreen and readStyledScreen](#readscreen-and-readstyledscreen) · [capture](#capture)
+  - [screenState](#screenstate) · [subscribe](#subscribe) · [wait](#wait)
+  - [seatProcessCheck](#seatprocesscheck) · [seatUsage and activityHistory](#seatusage-and-activityhistory)
+  - [sessionInspect, sessionBind, sessionClear](#sessioninspect-sessionbind-sessionclear)
+  - [resolve](#resolve) · [whoami](#whoami)
+- [Input and messaging](#input-and-messaging)
+  - [Direct keystrokes: type, sendKey, sendKeys, interrupt](#direct-keystrokes)
+  - [seatd-send](#seatd-send)
+  - [sendMessage and deliveryStatus (outbox)](#sendmessage-and-deliverystatus)
+  - [inbox (turn inbox)](#inbox)
+  - [waitFor and signalChannel](#waitfor-and-signalchannel)
+- [Attach](#attach)
+  - [seatd attach](#seatd-attach)
+  - [seatd-attach](#seatd-attach-1)
+  - [Prefix key, detach and copy mode](#prefix-key-detach-and-copy-mode)
+  - [Workspaces](#workspaces)
+- [Groups and resources](#groups-and-resources)
+- [Remote](#remote)
+  - [--remote over SSH](#--remote-over-ssh)
+  - [seatd-web](#seatd-web)
+- [Pipe seats: seatd-pipe](#pipe-seats-seatd-pipe)
+- [Maintenance](#maintenance)
+  - [doctor](#doctor) · [version](#version) · [logOutput](#logoutput) · [legacy](#legacy)
+  - [seatd-daemon and seatd-holder](#seatd-daemon-and-seatd-holder)
+- [Environment variables read by the CLI](#environment-variables-read-by-the-cli)
+
+## Programs
+
+| Program | Purpose |
+|---|---|
+| `seatd` | The general client: every command in this document unless noted otherwise. |
+| `seat` | Launch any command in a durable seat, attaching by default on a terminal. |
+| `seatd-attach` | A minimal standalone attach program (same attach runtime as `seatd attach`, narrower options). |
+| `seatd-send` | Type a line into a seat, or post it to the seat's turn inbox. |
+| `seatd-pipe` | Run a program as a *pipe seat*: on the roster, but with its caller's stdin/stdout instead of a PTY. |
+| `seatd-web` | Optional loopback browser gateway. |
+| `seatd-daemon` | The daemon (a service, configured by environment). |
+| `seatd-holder` | The terminal holder that keeps PTYs alive across daemon restarts (a service). |
+
+In a compiled multi-call build, `seat`, `seatd-attach`, `seatd-send`, `seatd-pipe`, `seatd-web`, `seatd-daemon` and `seatd-holder` are symlinks to `seatd` (and `seatd daemon`, `seatd holder`, `seatd pipe` and `seatd web` dispatch the corresponding service or gateway subcommand directly). Installation and services are covered in [deployment.md](deployment.md).
+
+## Conventions
+
+### Global options
+
+These apply to `seatd` (and, where noted, `seat`):
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--json` | off | Machine-readable output. Put `--json` before the command; a `--json` that ends the command line also counts, even after free-form text. Ordinary commands and help print one envelope; `subscribe` streams. `type` and `sendMessage` reject a separate `--json` word in the middle of free-form text unless it follows the literal `--` separator (where it is message text). `inbox send` still recognizes it anywhere before that separator. Not accepted with `attach`, `start --attach`, `workspace attach` or `top`. |
+| `--root DIR`, `--root=DIR` | discovered | Use this daemon root for this invocation. Pass an absolute path. Repeated, the last value wins. |
+| `--color auto\|always\|never` | `auto` | Human styling. `auto` colors only a TTY and honors `NO_COLOR` and `TERM=dumb`. `--no-color` is the same as `--color never`. Not available on `seat`. |
+| `--remote DEST` | none | Run the same command on another host over SSH. Also on `seat`. See [Remote](#remote). |
+| `-h`, `--help` | | Human help; exit 0. |
+
+`seatd help`, `seatd help COMMAND`, `seatd COMMAND --help` all print help, and so does a bare `seatd` (exit 0).
+`seatd help --json` prints the whole command index as one envelope, and `seatd help COMMAND --json` one command's
+entry: its names, synopsis, flags, exit codes and examples.
+
+### Argument rules
+
+- Every command has a kebab-case canonical name, the one help lists: `read-screen`, `send-message`, `seat-info`. The
+  legacy camelCase names (`readScreen`, `sendMessage`, `seatInfo`) keep working as aliases, `--json` envelopes and
+  error lines still name the legacy command, and `seatd help --json` lists both spellings. Names are
+  case-sensitive. An unknown command exits 2 with a did-you-mean suggestion (`suggestion` under `--json`). There is
+  no top-level `send`, `kill`, `turn` or `--version` (use `version`).
+- Most command-specific value flags accept `--flag VALUE` or `--flag=VALUE`; `workspace` action flags require a
+  separate value. Long flags are never abbreviated. The common parser rejects a repeated command flag, except `--env`,
+  which accumulates; repeated global `--root` and `--color` use the last value.
+- A lone `-` is an operand (it means "read standard input" where a command accepts text).
+- A bare `--` can introduce program argv (`declare`, `start`, `seat`, `workspace window-launch`,
+  `workspace pane-launch`) or literal text (`type`, `sendMessage`, `inbox send`). See each command's synopsis.
+- Put options — including `--json` — before free text.
+- Seat programs are launched as argv, not shell source. The SSH relay (`--remote`) quotes each argument for the
+  remote POSIX shell.
+
+### Finding the daemon
+
+The CLI finds the root folder in this order; the first rule that applies wins:
+
+1. `--root DIR`.
+2. `SEATD_ROOT` (or its legacy compatibility alias `TORAD_FLEET_ROOT`). Blank values are ignored; conflicting values
+   or a relative root are refused.
+3. Without either, an absolute `HOME` is required. `root` in `client.json` under an absolute `XDG_CONFIG_HOME`, or
+   `$HOME/.config` (`.../seatd/client.json`). A missing file or key falls through; an unreadable or invalid config is
+   refused.
+4. `$HOME/.torad`, when `$HOME/.torad/host.token` is a regular file (compatibility with older installs).
+5. `$XDG_STATE_HOME/seatd` when `XDG_STATE_HOME` is absolute, else `$HOME/.local/state/seatd`.
+
+The socket is `<root>/seatd.sock`. A command authenticates with `SEATD_SEAT_TOKEN` (legacy alias `TORAD_SEAT_TOKEN`)
+when set — it is set inside every seat — otherwise with `<root>/host.token`. Attach tries `SEATD_ATTACH_TOKEN`
+(legacy alias `TORAD_ATTACH_TOKEN`) first. Conflicting values in a consulted pair are refused. Run `seatd doctor` to
+see which socket was chosen.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Success; help; attach ended by detach or seat exit; `subscribe` ended because its reader went away; `version` (even when the daemon is unreachable). |
+| `1` | Attach setup failed or the connection was lost while attached; uncaught program error. |
+| `2` | Usage: invalid command, flags or standard input. No command verb was sent (a connection may already have been attempted). |
+| `3` | Unknown seat (`UNKNOWN_SEAT`), unknown message id, or a `resolve` reference that names no seat. |
+| `4` | Any other refusal; no root, no token, unreachable daemon, protocol failure; failed `doctor`; any failed row in `recover`; lost `wait`/`subscribe` connection; missing inbox. |
+| `5` | `wait` timed out (`WAIT_TIMEOUT`); delivery failed, was unverifiable, or did not settle (`sendMessage --wait`); or inbox send reported `uncertain`. |
+| `255` / other | With `--remote`: SSH could not be started (255, with no JSON envelope), otherwise the remote command's exit status as SSH reports it. |
+
+Some programs keep their own conventions; they are listed in their sections (`seatd-attach`, `seatd-send`,
+`seatd-pipe`, `seatd-web`).
+
+### JSON output
+
+With `--json` placed before the command, an ordinary invocation prints one envelope line:
+
+```json
+{"ok":true,"command":"declare","result":{"seat":"worker-1","updated":false}}
+```
+
+```json
+{"ok":false,"command":"declare","error":"DECLARATION_EXISTS","reason":"declaration already exists: worker-1"}
+```
+
+- `command` is the known command name, or `null` if none could be identified. `seat` launches report
+  `"command":"start"`.
+- `error` is the daemon's error code (`UNKNOWN_SEAT`, `SPAWN_FAILED`, `BACKEND_DENIED`, `PRINCIPAL_DENIED`,
+  `MALFORMED`, `DECLARATION_EXISTS`) or a CLI code. Examples: `USAGE`, `NO_ROOT`, `NO_TOKEN`, `TOKEN_UNREADABLE`,
+  `NAME_CONFLICT`, `UNREACHABLE`, `PROTOCOL`, `REFUSED`, `WAIT_TIMEOUT`, `DELIVERY_FAILED`, `DELIVERY_UNVERIFIABLE`,
+  `DELIVERY_UNSETTLED`, `DOCTOR_FAILED`, `LEGACY_START_FAILED`, `LEGACY_FAILED`, and the named `resolve` and inbox
+  refusals. The list is not exhaustive: read the code first and the `reason` for detail.
+- A refusal can still carry `result` (for example `doctor`'s checks, the row of a failed delivery, or the detail of a
+  `resolve` refusal).
+- A refusal with a known next step adds `"hint"`: `NO_TOKEN` and `UNREACHABLE` name the start order (`seatd-holder`,
+  then `seatd-daemon`) and `seatd doctor`. A `USAGE` refusal for an unknown command adds `"suggestion"`.
+- Parsed `workspace` and `inbox` actions add `"action"` (for example `"action":"send"`); family-level usage errors may
+  omit it.
+- `result` keys are the daemon's wire names. Some unset fields are `null`; others are omitted.
+- `subscribe` is a stream: one envelope, then one bare event line per event, and it can end with
+  an error envelope.
+- `recover` can print `"ok":true` and still exit 4 when any seat failed.
+
+## Lifecycle
+
+seatd has two ways to start a program:
+
+- **Declared seats** (`seat`, `declare` + `start`): the launch is stored durably, so the seat can be restarted and
+  recovered after a reboot. Resuming a conversation requires profile support and either a known session ID or a configured ID-less continuation.
+- **Literal launches** (`spawn`): one-off launches from a JSON request, for programs that start seats themselves.
+
+### seat: launch any command
+
+```
+seat [OPTIONS] [--] PROGRAM [ARGS...]
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--name`, `-n`, `-s NAME` | generated | Seat name. |
+| `--work-dir`, `-C DIR` | current directory | Working directory. |
+| `--group`, `-g GROUP` | keep stored, otherwise none | Resource group. |
+| `--work`, `-w LABEL` | keep stored, otherwise none | Work label shown in `list`. |
+| `--model`, `-m MODEL` | keep for the same provider, otherwise none | Model, for programs whose profile uses one. |
+| `--effort EFFORT` | keep stored, otherwise `high` | Effort, for programs whose profile uses one. |
+| `--env`, `-e KEY=VALUE` | caller's environment | Repeatable; see [Environment for declared seats](#environment-for-declared-seats). |
+| `--detach`, `-d` | attach on a TTY | Start without attaching. |
+| `--read-only` | off | Attach as a watcher (requires attaching). |
+| `--json` | off | Print the launch envelope; implies detach. |
+| `--root PATH` | discovered | Daemon root. |
+| `--remote DEST` | none | Launch on another host over SSH. |
+| `-h`, `--help` | | Help. |
+
+Put `seat` options before `PROGRAM`; everything after `PROGRAM` is its own argv. Local long value options accept
+`=`. For SSH, put `--remote DEST` first and give the other option values as separate words.
+
+```sh
+seat htop                                   # attach to a new seat running htop
+seat --name api-server --detach bun run dev # start detached under a chosen name
+seat -C /path/to/project claude             # agent session in a project folder
+seat ./scripts/build.sh --release           # relative paths resolve against the work dir
+```
+
+- `seat` is a durable launch: it runs `seatd start NAME --provider PROGRAM --work-dir DIR ... -- ARGS...`, so the seat
+  can later be `stop`ped, `start`ed, `restart`ed and `recover`ed.
+- **Naming.** Without `--name`, the name is built from the repository (or folder) name, the branch basename when
+  there is one, and the program basename; empty and duplicate parts are omitted. A numeric suffix (`-2`, `-3`, ...)
+  is added when the name is in use on the roster. This reads the roster; it is not an atomic reservation.
+- **Attach.** On a TTY `seat` attaches after starting; with non-TTY stdin, `--detach` or `--json` it does not.
+- Programs on `PATH`, absolute paths and paths relative to the working directory all work without any profile
+  (with the default execution policy; `SEATD_EXEC_POLICY=profiles` restricts lookup).
+- The `seat` parser prints text usage and exits 2; argument errors reported by `seatd start` can also emit a JSON
+  envelope.
+
+### declare
+
+```
+seatd declare SEAT --provider PROGRAM [--work-dir DIR] [--model MODEL] [--effort EFFORT]
+              [--harness-session ID] [--endpoint URL] [--group GROUP] [--work LABEL | --clear-work]
+              [--env KEY=VALUE]... [--if-absent] [-- ARGS...]
+```
+
+Stores or updates a durable declaration. It does **not** launch anything.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--provider PROGRAM` | required | The program: a name on `PATH`, an absolute path, a path relative to the seat's working directory, or a profiled harness such as `claude` or `codex`. `SEATD_EXEC_POLICY=profiles` restricts lookup. |
+| `--work-dir DIR` | current directory | Working directory; relative paths resolve against the current directory. |
+| `--model MODEL` | keep for the same provider, otherwise none | Stored model. The program's profile decides whether and how it reaches argv. |
+| `--effort EFFORT` | keep stored, otherwise `high` | Stored effort, expressed in argv by the profile if at all. |
+| `--harness-session ID` | keep for the same provider, otherwise none | The conversation identity to store for later `resume`. Not a launch request. |
+| `--endpoint URL` | keep for the same provider, otherwise none | Only for profiles that support an endpoint: a loopback `http(s)://localhost\|127.0.0.1\|[::1]:PORT` URL with an explicit port, or `unix:/absolute/path`. |
+| `--group GROUP` | keep stored | Resource group. |
+| `--work LABEL` | keep stored | Work label: 1–64 characters of lowercase letters, digits and `._/-`, starting with a letter or digit. |
+| `--clear-work` | | Remove the work label. Not with `--work`. |
+| `--env KEY=VALUE` | caller's environment | Repeatable. |
+| `--if-absent` | off | Create only; see below. |
+| `-- ARGS...` | keep stored | Program arguments, stored as argv. |
+
+Changing `--provider` drops the old provider-specific fields (model, argv, session, endpoint) and keeps shared ones
+(effort, env, group, work label).
+
+**Create without touching an existing seat.** `--if-absent` creates the declaration only when no stored declaration,
+live seat or in-flight launch already holds the name. On conflict nothing is updated or started, and the command
+refuses with `DECLARATION_EXISTS` (exit 4) — including for stopped or never-started declarations that do not appear in
+`seatd list`. A tool generating names can retry with another name on exactly that error; an explicit user-chosen name
+should be reported, not silently renamed. The client checks the daemon's `declare-if-absent` capability before sending,
+so an older daemon can never treat the request as an update. The declaration persists if a later `start` fails.
+
+JSON result: `{"seat":"worker-1","updated":false}` (`updated` is `true` if a declaration already existed, even if its fields were unchanged).
+
+#### Environment for declared seats
+
+`declare`, `start` and `seat` accept repeated `--env KEY=VALUE`:
+
+- Names match `[A-Za-z_][A-Za-z0-9_]*`. The value is everything after the first `=` — spaces, more `=` signs and empty
+  strings are kept literally; there is no shell expansion. A repeated name keeps its last value.
+- **With at least one `--env`, only those assignments are forwarded.** Without any, the CLI forwards your current
+  exports.
+- Supplied names merge into the stored environment; omitted names keep their stored value (they are not unset).
+
+```sh
+seatd declare worker-1 --provider claude --work-dir "$PWD" \
+  --env "CLAUDE_CONFIG_DIR=$HOME/.claude-work" --env "PATH=$PATH"
+seatd start worker-1 --env "PATH=$PATH" --attach
+```
+
+Pass `--env` on every later `declare` or `start` when a seat must keep specific settings: a command without it
+forwards that command's exports again and can overwrite stored `HOME`, `PATH` or configuration-directory variables,
+including the values used by later recovery. In explicit mode your shell's `PATH` is not copied: an omitted `PATH`
+keeps the stored value or falls back to the daemon's search path. `SEATD_SEAT_PATH`, when set on the daemon, overrides
+both executable lookup and the child's `PATH`. The daemon still applies its own environment policy (it strips `LD_*`, `DYLD_*` and
+`BASH_FUNC_*` by default) and always controls seat identity variables. Don't put secrets in command-line values on a
+shared machine: argv can be visible to other processes.
+
+### undeclare
+
+```
+seatd undeclare SEAT
+```
+
+Removes the stored declaration (also forgets a retained exited row). A running process keeps running.
+JSON result: `{"seat":"worker-1","removed":true}`.
+
+### start
+
+```
+seatd start SEAT [--provider PROGRAM] [--work-dir DIR] [--model MODEL] [--effort EFFORT]
+            [--group GROUP] [--work LABEL | --clear-work] [--session ID] [--env KEY=VALUE]...
+            [--attach [--raw] [--safe] [--read-only]] [-- ARGS...]
+```
+
+Starts a seat fresh from its declaration, applying any fields given here first. `start` does not add resume
+arguments.
+
+- A new name needs **both** `--provider` and `--work-dir` (there is no default working directory for `start`).
+- A live seat is refused. Supplied fields are saved before the launch, so they persist even if the launch fails.
+- A non-blank `--session` is validated and then ignored, with a warning on success; use
+  [`resume`](#resume-and-restart). Program session flags you pass after `--` still apply.
+- `--attach` attaches after a successful start; `--raw`, `--safe` and `--read-only` are only valid with it (see
+  [seatd attach](#seatd-attach)). `--json` cannot be combined with `--attach`.
+
+JSON result (also for `resume` and `restart`):
+
+```json
+{"ok":true,"command":"start","result":{"seat":"worker-1","pid":48213,"wakeSent":false,"warnings":[]}}
+```
+
+The seat's own token is never included.
+
+### stop
+
+```
+seatd stop SEAT [--episode-label LABEL]
+```
+
+Terminates the seat's process. The declaration survives, so `seatd start SEAT` brings it back. `stop` can return
+before the process has exited.
+
+- `--episode-label` returns `{"killed":false}` if the current generation differs or the seat is absent. A daemon that
+  cannot honor the guard refuses.
+- If the daemon restarts mid-command, `stop` reconnects and retries for up to 60 seconds. If an unguarded stop loses
+  its reply and the retry finds the seat unknown, the result is `{"killed":true,"confirmed":false}`.
+
+JSON result: `{"killed":true}`.
+
+### resume and restart
+
+```
+seatd resume SEAT [--session ID]
+seatd restart SEAT [--session ID]
+```
+
+Both need a declaration. An explicit `--session` takes precedence. Otherwise, `restart` may first refresh the stored
+session from the running process if the profile requests it. Both then use the stored session, falling back to the
+session named in the declared arguments. The program's profile removes old session arguments and appends its own
+resume arguments without rewriting the stored argv.
+
+- **`resume`** refuses a live seat. **It does not duplicate a live conversation:** when a concrete session is selected
+  and the program's profile describes a session registry, `resume` checks it before launching. A live holder of that
+  conversation is refused with `SPAWN_FAILED` and a reason naming its PID; the holder and the declaration are left
+  alone. A record for a dead process does not block. The shipped Claude profile searches `~/.claude*/sessions`; other
+  programs describe theirs through the reloadable `sessionRegistry` profile field (see
+  [harness-profiles.md](harness-profiles.md)). This is an admission-time check, not a global lock.
+- **`restart`** plans the launch, stops a live seat, then starts it with resume arguments. It does not perform
+  `resume`'s registry check. For a program without resume support, `restart` without `--session` is a fresh launch.
+
+### recover
+
+```
+seatd recover
+```
+
+Tries fresh launches for declarations that aren't live. JSON result:
+
+```json
+{"ok":true,"command":"recover","result":{"recovered":[{"seat":"build","pid":5120,"wakeSent":false}],"failed":[{"seat":"worker-2","reason":"..."}]}}
+```
+
+Exit 4 when `failed` is non-empty, even though `ok` is `true`.
+
+### rename
+
+```
+seatd rename SEAT TO
+```
+
+Changes the display name. A running process keeps its launch identity (`launchedAs` in `list`). On exit, the daemon
+moves the declaration to the new name unless another declaration already holds that name; in that case it keeps the
+old declaration and logs a warning. A declaration with no tracked seat moves immediately. `sessionNamed` is `true` only if naming the
+program's session succeeded. JSON result: `{"seat":"...","from":"...","launchedAs":"...","sessionNamed":true}`.
+
+### resize
+
+```
+seatd resize SEAT COLSxROWS
+```
+
+Resizes the seat's real PTY and screen (every viewer sees it, and the program redraws). Separate decimal dimensions
+with lowercase `x`: 2–1000 columns, 1–500 rows, and at most 200,000 cells. Example: `seatd resize worker-1 200x60`. JSON result: `{"seat":"worker-1","cols":200,"rows":60}`.
+
+### spawn and respawn (JSON)
+
+```
+seatd spawn   < request.json
+seatd respawn < request.json
+```
+
+Both read exactly one JSON object from standard input and take no other arguments. Invalid JSON or a non-object
+exits 2; fields the daemon refuses as malformed exit 4.
+
+**spawn** fields:
+
+| Field | Meaning |
+|---|---|
+| `seat` | Seat name (required). |
+| `argv` | Non-empty literal argv; takes precedence over `provider` / `extraArgs`. |
+| `provider`, `extraArgs` | Older form: program plus arguments. |
+| `workDir` | Working directory (default `.` on the daemon side; pass an absolute path). |
+| `env`, `unsetEnv` | Environment to set; up to 64 names to remove. |
+| `model`, `episodeLabel`, `labels` | Metadata. |
+| `group`, `limits`, `work` | Group placement, per-seat caps (for example `{"memoryMax":"2G"}`), work label. |
+| `cols`, `rows` | Initial grid size; supply both or neither. |
+| `remainOnExit` | Keep the ended seat and its final screen. |
+| `outputLog`, `outputLogMaxBytes` | Absolute append-only log file; optional byte bound (non-negative, requires `outputLog`). |
+| `detached` | The CLI sends `true` unless you set it. |
+
+**respawn** takes `seat` and optionally a replacement `argv`, `workDir`, `env` (replaces, not merges) and the shared
+options (`cols`, `rows`, `unsetEnv`, `remainOnExit`, `outputLog`, `outputLogMaxBytes`, `detached`). When the prior
+launch request is available, omitted settings keep their prior values, except that the old episode label is dropped
+and the CLI defaults `detached` to `true`. If it is unavailable, supply `argv` and the settings you need. Pipe seats
+cannot be respawned.
+
+```sh
+printf '%s\n' '{"seat":"job-1","argv":["/usr/bin/printf","%s\\n","literal; text"],"remainOnExit":true}' | seatd --json spawn
+printf '%s\n' '{"seat":"job-1","argv":["/usr/bin/printf","replacement\\n"]}' | seatd --json respawn
+printf '%s\n' '{"seat":"batch-1","argv":["/usr/bin/sleep","600"],"group":"batch-nightly","limits":{"memoryMax":"2G"}}' | seatd --json spawn
+```
+
+JSON result: `{"seat":"job-1","pid":51234}` — never the seat's token. The `;` in the first example is plain data:
+there is no shell.
+
+### bypassOnFirstLaunch
+
+```
+seatd bypassOnFirstLaunch SESSION_ID
+```
+
+Records a one-shot request for the next matching [pipe-seat](#pipe-seats-seatd-pipe) launch of that session. The
+matching pipe launcher appends the profile's `bypassArgs` or, if absent, its built-in
+`--permission-mode bypassPermissions` fallback. The request expires after 10 minutes or on daemon restart.
+
+## Inspection
+
+### list
+
+```
+seatd list [--by LEVELS]
+```
+
+The roster: live seats, plus exited seats the daemon still tracks. Human output groups seats by `--by` (default
+`repo,work`): one or two of `repo`, `work`, `group`, outer first, comma-separated, or `none` for a flat list. "work"
+is the seat's work label, otherwise the git branch or short detached commit when known.
+
+`--json` prints the daemon's list reply unchanged:
+
+```json
+{"ok":true,"command":"list","result":{"seats":[{"seat":"api-server","pid":40211,"exited":false,"workDir":"/path/to/project","activity":"working","assessedActivity":"working","work":"checkout"}]}}
+```
+
+Row fields include `seat`, `pid`, `episodeLabel`, `exited`, `exitCode`, `signal`, `workDir`, `group`, `activity`,
+`assessedActivity`, `work`, `io` (`"pipe"` for pipe seats), `launchedAs`, `inbox`, `hostSession` and `requester`; absent fields were
+not reported by the daemon.
+
+### top
+
+```
+seatd top [--by LEVELS] [--interval SECONDS]
+```
+
+A full-screen live roster (needs a TTY; no `--json`). Refresh every 2 s by default (minimum 0.5).
+
+| Key | Action |
+|---|---|
+| `↑`/`↓`, `j`/`k` | Move selection |
+| `Enter` | View the selected seat read-only |
+| `s` | Status panel |
+| `/` | Filter (Enter applies the filter; Escape clears it) |
+| `g` | Cycle grouping: repo/work, repo, work, group, flat |
+| `?` | Key help |
+| `Escape` | Clear filter or close panel |
+| `q` | Quit (outside filter editing) |
+| `Ctrl-C` | Quit (also while editing a filter) |
+
+### status
+
+```
+seatd status SEAT
+```
+
+Seat status summary, each part naming its source:
+
+```json
+{"ok":true,"command":"status","result":{
+  "seat":"worker-1",
+  "process":{"pid":48213,"hasExited":false,"exitCode":null,"signal":null},"processSource":"process",
+  "screen":{"hash":"9f2c"},"screenSource":"screen",
+  "episode":null,"episodeSource":"none",
+  "declaration":{"provider":"claude","workDir":"/path/to/project","model":null,"effort":"high"},"declarationSource":"declaration",
+  "lastAssistant":{"text":"All tests pass.","source":"transcript"},
+  "activity":{"state":"idle","source":"profile","observedAt":1795500000000,"lastOutputAt":1795499999000,"evidence":{"state":"idle","reason":"The configured transcript records a completed or waiting turn.","coverage":"scope","sampledAt":1795500000000,"processCount":1,"cpuDeltaTicks":0,"terminalInputCount":1,"uncertainties":[]}},
+  "work":null,
+  "launch":{"argv":["claude"],"isArgvCut":false,"workDir":"/path/to/project","requester":"host","startedAt":1795499900000}}}
+```
+
+(Shown wrapped; the real output is one line.) `activity.state` is `working`, `idle`, `waiting` or `dead`, with its
+source (`process`, `profile` or `output`) and, when available, `evidence`. An unknown assessment is reported as
+`working` for compatibility, with `unknown` retained in `activity.evidence.state`. Timestamps are milliseconds since
+the epoch. `lastAssistant` is the latest assistant text from the transcript, the last non-blank screen line, or a
+placeholder; its `source` is `transcript`, `screen` or `none`. Program profiles improve activity detection; see [harness-profiles.md](harness-profiles.md).
+
+### seatInfo
+
+```
+seatd seatInfo SEAT
+```
+
+The process, the foreground program, current viewers and whether the final screen is retained.
+
+### readScreen and readStyledScreen
+
+```
+seatd readScreen SEAT [--since HASH]
+seatd readStyledScreen SEAT
+```
+
+`readScreen` returns the visible screen as plain text: `{"frame":"...","hash":"..."}`. With `--since HASH` and an
+unchanged screen it returns `{"unchanged":true,"hash":"..."}` — cheap polling. `readStyledScreen` returns
+`{"text":"...","hash":"..."}` with styling escapes in `text`; the hash is for the plain frame. Hashes are short hex
+strings. Human output escapes terminal control characters.
+
+### capture
+
+```
+seatd capture SEAT [--lines COUNT]
+```
+
+Plain text of scrollback plus screen, the latest 1000 rows by default (`--lines` 1–10000), bounded to 128 KiB.
+JSON result: `{"text":"...","isTruncated":false}`.
+
+### screenState
+
+```
+seatd screenState --seat SEAT
+seatd screenState --provider PROGRAM < frame.txt
+```
+
+Classifies a screen with the program's profile. Exactly one source: an available seat frame (including a retained
+final screen), or with `--provider`, raw UTF-8 text (plain or ANSI, not JSON) on non-TTY stdin. JSON result:
+`{"state":"..."}` (possibly `unknown`). Without JSON, a non-TTY stdout prints only the state.
+
+### subscribe
+
+```
+seatd subscribe SEAT [--until-stdin-closes]
+```
+
+Follows a seat's events so a program need not poll. It prints an acknowledgement, then one line per event:
+
+```
+$ seatd --json subscribe worker-1
+{"ok":true,"command":"subscribe","result":{"seat":"worker-1","subscribed":true}}
+{"event":"output","seat":"worker-1"}
+{"event":"screen-hash-change","seat":"worker-1"}
+{"event":"exit","seat":"worker-1"}
+```
+
+- The daemon sends `output`, `screen-hash-change` and `exit`; the CLI passes through any other event name it
+  receives. Lines carry no terminal content — read `readScreen`, `capture` or `status` when one arrives. Each line is
+  flushed immediately.
+- The daemon ends the seat's stream after `exit`, but the CLI does not exit on that event: stop the process, or close
+  its stdin pipe when using `--until-stdin-closes`. It exits **0** when its stdout reader goes away (detected only on
+  a write), and **4** when the connection ends (for example a daemon restart), possibly with a final JSON error
+  envelope — subscribe again. An unknown seat is exit 3.
+- `--until-stdin-closes` also exits 0 as soon as standard input reaches EOF. Hand it a pipe from the parent process so
+  the subscription dies with it. (Not the default: an already-closed stdin, as under `nohup` or a service, would end it
+  immediately.)
+
+### wait
+
+```
+seatd wait SEAT [--until STATES] [--timeout DURATION]
+```
+
+Blocks until the seat's activity matches one of `STATES` (default `idle,waiting,dead`; any of
+`idle,waiting,working,dead`, with `exited` as an alias for `dead`). No timeout unless given. Event-driven, with a
+2.5-second status recheck while waiting for a live state.
+
+- `DURATION`: a positive integer with optional `ms`, `s`, `m` or `h` (bare number = milliseconds), up to `24h`.
+- Result: `{"seat":"worker-1","matched":"idle","status":{...}}`, where `status` is the [`status`](#status) summary
+  at the match (human output previews `lastAssistant`). A match reports the activity state only; it does not prove
+  that a task is finished, and `lastAssistant` is not correlated to any message you sent. `waiting` can simply mean
+  the program is reading terminal input.
+- Timeout: `WAIT_TIMEOUT`, exit 5. Lost connection: exit 4.
+
+```sh
+seatd --json wait worker-1 --until idle --timeout 10m
+```
+
+### seatProcessCheck
+
+```
+seatd seatProcessCheck SEAT PID PROC_START
+```
+
+Checks whether a PID with that start identity belongs to the seat's freshly observed process scope/tree. `PROC_START`
+is the Linux start time in clock ticks (`/proc/<pid>/stat`, field 22) or, on macOS, the start time in microseconds
+since the epoch. Requires the `seat-process-check` capability. Result: `state` `owned`, `not-owned` or `unknown`, and
+`isForeground` `true`, `false` or `null` (membership in the terminal's foreground process group). A snapshot, not
+permission for a later action.
+
+### seatUsage and activityHistory
+
+```
+seatd seatUsage [SEAT...]
+seatd activityHistory [SEAT...] [--since MINUTES]
+```
+
+No seats means all. `seatUsage` reports current memory, configured memory thresholds or caps, CPU time and task
+counts. `activityHistory` reports activity changes; its human one-cell-per-minute strip defaults to 60 minutes, while
+JSON without `--since` returns all retained changes.
+
+### sessionInspect, sessionBind, sessionClear
+
+```
+seatd sessionInspect SEAT
+seatd sessionBind SEAT SESSION_ID SELECTION
+seatd sessionClear SEAT SELECTION
+```
+
+Inspect which conversation a live seat is running and the candidate sessions; bind one without restarting, or clear
+the binding to return to automatic discovery. `SELECTION` is the current selection token from `sessionInspect`.
+
+### resolve
+
+```
+seatd resolve [--seat NAME] [--desktop LOCAL_ID] [--session ID]
+```
+
+Resolves one or more references to the live seat: its launch name (`seat`), current name, run, I/O kind (PTY or
+pipe), inbox socket and known session ids. Seat and Desktop references must identify the same seat; a session
+mismatch is refused when the seat's session is known. Types nothing. Requires `durable-inbox`.
+
+| Refusal | Exit |
+|---|---|
+| `session-not-held`, `no-such-seat`, `no-such-desktop-session` | 3 |
+| `session-ambiguous`, `ref-mismatch`, `no-inbox` | 4 |
+
+A session running in tmux, or one whose seat ended, is not held by seatd.
+
+### whoami
+
+```
+seatd whoami
+```
+
+Which identity the current token is: `host`, a role name, or a seat's current name, in `seat`
+(`{"seat":"host"}`). When present, `kind` distinguishes `host`, `role` and `seat`. Attach tokens cannot call it.
+
+## Input and messaging
+
+There are three different ways to send text to a seat. They are not interchangeable:
+
+| Path | Commands | Use when |
+|---|---|---|
+| Direct keystrokes | `type`, `sendKey`, `sendKeys`, `interrupt`, `seatd-send` | You want bytes typed right now, wherever the cursor is. Acknowledges the write, not that the program accepted a turn. |
+| Fleet outbox | `sendMessage`, `deliveryStatus` | One agent messages another: queued, normally stamped with the sender, delivery tracked. |
+| Turn inbox | `seatd inbox ...`, `seatd-send --inbox` | You want a whole prompt entered only when the seat can take it (for a PTY, without clobbering a draft or dialog). |
+
+### Direct keystrokes
+
+```
+seatd type SEAT [--paste] [--enter] [TEXT... | -]
+seatd sendKey SEAT KEY
+seatd sendKeys SEAT KEY...
+seatd interrupt SEAT
+```
+
+- **`type`** writes text as typed. Words are joined with spaces. A lone `-` reads stdin to EOF, even on a TTY; with
+  no text words, `type` reads stdin only if it is not a TTY. `--paste` wraps the text in bracketed paste (keeps
+  newlines as one paste); `--enter` adds a carriage return after it. Empty text is refused, and a paste containing
+  the bracketed-paste end marker is refused. JSON result: `{"seat":"...","characters":42,"isPaste":true,"isEnter":true}`
+  (`characters` counts UTF-16 code units).
+- **`sendKey`** sends one key and then Enter, unless the key already encodes a carriage return (`Enter`, `Return`,
+  `C-m`). **`sendKeys`** sends the listed keys in order, without an added Enter. JSON result: `{"seat":"...","key":"..."}`.
+- **`interrupt`** writes one Ctrl-C byte (the program's own cancel key); it does not send a process signal directly.
+
+Key names (case-insensitive): `Enter`/`Return`, `Escape`/`Esc`, `Tab`, `BTab`, `Space`, `BSpace`/`Backspace`,
+`Up`, `Down`, `Left`, `Right`, `Home`, `End`, `PageUp`/`PPage`, `PageDown`/`NPage`, `Delete`/`DC`; any single printable
+character. `C-x` accepts ASCII `@` through `_`, lowercase letters, and `?` for DEL; `M-x` sends Escape followed by one
+printable ASCII character.
+
+```sh
+seatd type worker-1 --paste --enter - < brief.md
+seatd sendKeys worker-1 Down Down Enter
+seatd sendKey worker-1 y
+seatd interrupt worker-1
+```
+
+### seatd-send
+
+```
+seatd-send [--inbox] [--] SEAT TEXT...
+```
+
+Types the words (joined with spaces) and one Enter into the seat's terminal, authenticating with `host.token`. Every
+word after `SEAT` is text, including ones starting with `-`; options go before the seat. No stdin and no JSON.
+
+`--inbox` instead posts the text to the seat's [turn inbox](#inbox) with a generated id and returns once accepted.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Sent (or accepted), or help |
+| 2 | Bad invocation |
+| 3 | Unknown seat (direct write) |
+| 4 | Any other failure, including a seat without an inbox |
+
+### sendMessage and deliveryStatus
+
+```
+seatd sendMessage SEAT [--verbatim] [--delivery terminal] [--wait] [--idempotency-key KEY] [TEXT... | -]
+seatd deliveryStatus MESSAGE_ID
+```
+
+Queues a message in the daemon's outbox. Text words are joined with spaces; `-` reads stdin to EOF; no words reads
+non-TTY stdin. Blank text is a usage error. Put options first, and option-like text after `--`.
+
+- The outbox normally normalizes whitespace and stamps the authenticated sender (host, role or calling seat). It
+  chooses the terminal or a supported native messaging channel.
+- `--delivery terminal` forces the terminal route.
+- `--verbatim` (needs the `verbatim-turn` capability) preserves the body without a stamp: a bracketed paste on a PTY,
+  or a turn line on a pipe seat that supports it.
+- `--idempotency-key KEY`: a valid repeat with the same recipient and key returns the original id and current state
+  instead of queueing another.
+- Limits count UTF-8 bytes after JSON escaping, excluding quotes: 1,024 for the key, 65,536 for the stored text
+  including any stamp.
+- Result: `{"messageId":"...","state":"queued"}`. **Without `--wait`, exit 0 means accepted, not delivered.**
+- `--wait` polls every 500 ms with a 210 s deadline and up to 500 ms for the final poll: `confirmed` exits 0 with the
+  row; failed, unverifiable or unsettled exits 5 (`DELIVERY_FAILED`, `DELIVERY_UNVERIFIABLE`, `DELIVERY_UNSETTLED`).
+  If no status row could be read, the CLI reports that read error with the acceptance receipt. A native-channel
+  `unverifiable` can later become `confirmed`, and an unsettled message may still land — query the existing id with
+  `deliveryStatus` rather than sending again.
+
+`deliveryStatus` prints the outbox row:
+
+```json
+{"ok":true,"command":"deliveryStatus","result":{"messageId":"...","sender":"host","recipient":"worker-1","text":"...","normalizedHash":"...","idempotencyKey":null,"state":"confirmed","attempts":1,"failureReason":null,"baselineBytes":null,"priorMatches":0,"enqueuedAt":1760000000000,"updatedAt":1760000001000,"lastCheck":null}}
+```
+
+States: `queued`, `actuating`, `actuated`, `confirmed`, `unverifiable`, `failed`. Timestamps are milliseconds since
+the epoch. An unknown message id is exit 3.
+
+### inbox
+
+```
+seatd inbox send SEAT [--id KEY] [--from LABEL] [--now] [--wait] [TEXT... | -]
+seatd inbox pending SEAT
+seatd inbox cancel SEAT ID
+seatd inbox now SEAT ID
+seatd inbox stop SEAT
+```
+
+The turn inbox is a per-seat local socket (`<root>/inbox/<seat>.sock`) for eligible live seats: a non-shell PTY seat
+whose profile has `inputBox`, or a supported pipe seat whose profile has `pipeInbox` (which receives input through its
+program). For a PTY it holds a whole prompt while a draft or a question on screen would be disrupted, and enters it
+when the input box or turn state allows. It uses filesystem permissions, not a token. Help: `seatd inbox --help`.
+
+- **send**: `--id` defaults to a UUID, `--from` to `inbox` (both accept `=`). Words are joined; `-` or no words reads
+  stdin to EOF. Blank text is exit 2. The entire LF-delimited JSON request, including metadata, must fit in 65,536 UTF-8 bytes excluding the LF. Normally returns on `accepted`;
+  `--wait` returns on `entered` or an earlier final receipt (not on the agent's reply). `--now` requests promotion
+  ahead of the running turn after acceptance; it can be refused while leaving the item queued.
+- **pending**: `count` counts non-final items; `messages` holds receipt records and can contain more entries.
+- **cancel** an item, request promotion with **now**, or ask the running turn to stop with **stop** (an interrupt
+  through the inbox; the seat keeps running). Cancelling a returned PTY item leaves its words in the input box.
+  Control replies use `done` or `refused`.
+
+```json
+{"ok":true,"command":"inbox","action":"send","result":{"seat":"worker-1","id":"review-1","receipt":"accepted","ahead":0,"holds":[]}}
+{"ok":true,"command":"inbox","action":"pending","result":{"seat":"worker-1","count":1,"messages":[{"...":"..."}]}}
+```
+
+Item receipts include `accepted`, `held`, `entering`, `entered`, `returned`, and finals `settled`, `unconfirmed`,
+`uncertain`, `handled-at-desk`, `cancelled` and `refused`; not every item produces every receipt. An `uncertain`
+outcome is exit 5.
+
+### waitFor and signalChannel
+
+```
+seatd waitFor CHANNEL [--timeout DURATION]
+seatd signalChannel CHANNEL
+seatd waitFor < request.json
+seatd signalChannel < request.json
+```
+
+Named rendezvous channels for scripts. A signal wakes current waiters, or stays pending for the next waiter.
+Channel names: 1–128 characters, first an ASCII letter or digit, then letters, digits or `._:-`.
+
+- With no operands and no flags, each reads a JSON object from stdin: `{"channel":"ready","timeoutMs":5000}` for
+  `waitFor`, `{"channel":"ready"}` for `signalChannel`.
+- Wait timeout: default and maximum 300000 ms (5 minutes). A timeout is a result (`"signaled":false`), not an error.
+- Results: `{"channel":"ready","signaled":true}` and `{"channel":"ready","woken":1}`.
+
+```sh
+seatd --json waitFor build-done --timeout 2m &
+seatd signalChannel build-done
+```
+
+## Attach
+
+### seatd attach
+
+```
+seatd attach SEAT [--raw] [--safe] [--read-only]
+```
+
+Takes over your terminal and connects it to the seat, with your terminal's native scrollback and mouse behavior.
+
+| Option | Meaning |
+|---|---|
+| (default) | Interactive raw stream: your keystrokes go to the program. Opening or resizing any interactive attach can resize the shared PTY. |
+| `--raw` | Explicit spelling of the default (`--unsafe-raw` is an older alias). |
+| `--safe` | Sanitize output before it reaches your terminal (for example, filters program clipboard requests that raw attach passes through). Still interactive. |
+| `--read-only` | Watch only: input is dropped (except the detach chord) and the shared grid is not resized; uses an independent viewport. |
+
+Several clients can view the same seat at once. After a disconnect (for example a daemon restart), the CLI attempts
+to reconnect unless it used a single-use attach token; input is dropped while reconnecting, and it gives up if the
+returning daemon reports the seat unknown for about 10 seconds. `--json` is not accepted.
+
+### seatd-attach
+
+```
+seatd-attach [--raw] [--safe] [--unsafe-raw] SEAT
+```
+
+The same attach runtime with a smaller parser: exactly one seat, switches before or after it. No `--root`, `--remote`,
+`--json`, `--read-only` or help. Exit 0 on detach or seat exit, 1 on setup failure or lost connection, 2 on bad
+invocation.
+
+### Prefix key, detach and copy mode
+
+The prefix key is **Ctrl-A** unless `SEATD_ATTACH_PREFIX` sets another: `^B`, `C-b`, or a non-whitespace literal
+control byte (use `C-i` rather than a literal Tab). A plain printable letter is not accepted, and anything invalid
+falls back to Ctrl-A.
+
+| Chord | Action |
+|---|---|
+| `Ctrl-A` `d` | Detach (also works in copy mode). SIGINT/SIGTERM/SIGHUP to the CLI also detach. |
+| `Ctrl-A` `Ctrl-A` | Send one literal Ctrl-A to the program. |
+| `Ctrl-A` `[` | Enter local copy mode. |
+| `Ctrl-A` `]` | Leave copy mode and return to live. |
+| `Ctrl-A` then other key | Forwards both keys. A lone prefix is forwarded after 1 second. |
+| `Ctrl-C` | Goes to the program on an interactive attach (never a detach); dropped on a read-only attach. |
+
+**Copy and paste while attached:**
+
+1. Press **Ctrl-A, then `[`**. The display stops updating for this viewer and application mouse modes are switched off,
+   so your terminal can select text with the mouse.
+2. Select and copy with your terminal's shortcut (usually **Ctrl-Shift-C**). Copy mode itself does not access the
+   clipboard.
+3. Press **Ctrl-A, then `]`** to return to live, then paste with your terminal's shortcut (usually **Ctrl-Shift-V** or
+   **Shift-Insert**).
+
+Copy mode freezes only your viewer; the program and other viewers keep running. Keys and pastes typed in copy mode
+stay local. Outside copy mode the mouse belongs to the program, as in a plain terminal. Bracketed pastes are passed
+through intact — text that looks like a chord inside a paste is never treated as one. Copy mode works on interactive
+attaches with a non-Escape prefix; it is not available on `--read-only` attaches, nor when Escape is the prefix
+(Escape + `[` begins ordinary terminal sequences). Whether
+bracketed paste is active is up to the program.
+
+### Workspaces
+
+```
+seatd workspace ACTION ...
+```
+
+Saved, tmux-like layouts of windows and panes over existing seats. Workspaces and windows are named by id or name;
+pane and split ids come from `show`. Workspace options take a separate value (no `=`). Help:
+`seatd workspace --help`.
+
+| Action | Arguments |
+|---|---|
+| `list` | Human output shows panes per window; JSON returns workspace summaries with window counts. |
+| `show WS` | Show one workspace's tree, ids and layouts. |
+| `create NAME SEAT [--window NAME]` | New workspace on an existing seat (window default `main`). |
+| `rename WS NAME`, `delete WS` | Rename or delete (seats keep running). |
+| `window-new WS NAME SEAT` | New window on an existing seat. |
+| `window-launch WS NAME SEAT [--cwd DIR] -- PROGRAM ARGS...` | Start a durable seat and open it in a new window (`--cwd` defaults to the caller's directory). |
+| `window-rename WS WINDOW NAME`, `window-close WS WINDOW` | Rename or close a window (the program keeps running). |
+| `pane-split WS PANE SEAT [--axis horizontal\|vertical] [--ratio R]` | Split a pane (default horizontal = side by side, ratio 0.5, range 0.1–0.9). |
+| `pane-launch WS PANE SEAT [--axis ...] [--ratio R] [--cwd DIR] -- PROGRAM ARGS...` | Start a seat in a new split. |
+| `pane-resize WS SPLIT RATIO`, `pane-close WS PANE` | Resize a split or close a pane. A workspace keeps at least one window and each window at least one pane; use `window-close` to remove a window's final pane. |
+| `layout-save WS NAME`, `layout-restore WS NAME`, `layout-delete WS NAME` | Named layouts. |
+| `attach WS [--window ID_OR_NAME] [--pane ID_OR_SEAT] [--read-only]` | Open the workspace interactively. `--read-only` allows navigation and zoom, not writing, resizing shared PTYs or editing the layout. |
+
+For launch actions the seat starts before the workspace is edited, so a refused edit can leave the new seat running.
+
+Keys inside `workspace attach` (after the prefix):
+
+| Key | Action | Key | Action |
+|---|---|---|---|
+| `d` | Detach | `?` | Help |
+| `o` / `O` | Next / previous pane | `h` `j` `k` `l` | Focus left/down/up/right |
+| `n` / `p` | Next / previous window | `1`–`8` | Select window |
+| `z` | Zoom pane | `c` | New window (prompts for a name and an existing seat) |
+| `%` | Split right (prompts for an existing seat) | `"` | Split below (prompts for an existing seat) |
+| `!` | Launch (prompts for `{"seat":"job","argv":["program","arg"]}`, optional `workDir`) | `H`/`L`, `K`/`J` | Move horizontal / vertical divider |
+| `s` / `r` | Save / restore layout | `x` / `&` | Close pane / window (type `yes` to confirm) |
+
+Escape cancels a prompt; any key closes help.
+
+## Groups and resources
+
+```
+seatd groupSet GROUP [--memory-high SIZE] [--memory-max SIZE] [--cpu-quota PERCENT]
+               [--tasks-max N] [--cpu-weight N] [--io-weight N]
+seatd groupStatus GROUP
+```
+
+Groups place seats under a shared resource budget (a systemd user slice on Linux). Put seats in a group with
+`--group` on `declare`, `start`, `seat` or in a `spawn` request.
+
+- Group names: lowercase letters, digits and `_`, in dash-separated parts, at most 64 characters. Dashes form a
+  hierarchy: `batch-nightly` is inside `batch`, so `batch`'s caps hold both.
+- `SIZE`: positive whole bytes, or with base-1024 `K`, `M`, `G`, `T` suffixes (`512M`, `8G`). `PERCENT`: a whole
+  percent of one CPU, 1%–100000% (`400%`). Weights: whole numbers 1–10000 before ceilings.
+- The daemon enforces ceilings and refuses a cap above one, naming the setting. CPU and I/O weight ceilings default to
+  100.
+- An omitted cap is unchanged. `none` removes a limit or resets a weight to 100, only if the result is within the
+  ceiling.
+- Caps last until the user's service manager stops (for example a reboot); set them again afterwards.
+- On macOS caps are not enforced; usage is measured only and `groupSet` is refused.
+
+`groupStatus` shows caps, current use, and the seats in the group and its descendants.
+
+```sh
+seatd groupSet batch --memory-high 8G --memory-max 12G --cpu-quota 400% --cpu-weight 50
+seatd groupSet batch --cpu-quota none
+seatd --json groupStatus batch
+```
+
+## Remote
+
+### --remote over SSH
+
+```
+seatd --remote DEST COMMAND ...
+seat --remote DEST PROGRAM ...
+```
+
+Runs the same program installed on the remote host through OpenSSH, with the remote host's `PATH`, configuration,
+working directory and credentials. Nothing is copied or installed, and no local token is forwarded. SSH keeps its
+normal authentication and host-key checks. The relay quotes each argument for the remote POSIX shell; seat programs
+themselves are still launched as argv.
+
+- `DEST` is an OpenSSH destination (`user@host` or a configured alias); it may not start with `-`. Use
+  `--remote DEST` or `--remote=DEST` before literal arguments or free-form text.
+- Attach commands (`attach`, `start --attach`, `workspace attach`) request a TTY (`ssh -tt`); `seat` does so with
+  terminal stdin unless detached, in JSON mode or showing help. Other commands use `ssh -T`, so run `top` from an
+  interactive SSH session instead.
+- Variables starting with `SEATD_`, `TORAD_FLEET_`, `TORAD_SEAT` and `TORAD_ATTACH_` are dropped before SSH runs.
+- Invalid selectors exit 2 locally. Otherwise the exit status is SSH's (the remote command's), or 255 if SSH cannot
+  start — in which case there may be no JSON envelope.
+
+```sh
+seatd --remote user@build-host --json list
+seat --remote user@build-host htop
+```
+
+### seatd-web
+
+```
+seatd-web serve  [--root ABS_PATH] [--hostname ADDRESS] [--port PORT] [--public-origin ORIGIN]
+seatd-web link   [--root ABS_PATH] [--role ROLE] [--control]
+seatd-web revoke [--root ABS_PATH]
+```
+
+An optional browser gateway. The verb comes first; flags take a separate value. Bare `seatd-web`, `seatd-web help`,
+`seatd-web -h` and `seatd-web --help` print usage.
+
+- **serve** listens on `127.0.0.1:8789` by default. `--public-origin` takes a scheme, host and optional port, with no
+  path, query or fragment (default `http://127.0.0.1:PORT`). HTTP is allowed on loopback only; for remote access use
+  the HTTPS origin of your private reverse proxy.
+- **link** prints a one-use invitation URL valid for 60 seconds. By default it watches as the `host` role;
+  `--control` allows the actions the selected daemon role permits, not just typing; `--role` selects a configured
+  daemon role. Browser sessions last at most 8 hours and end when the
+  gateway restarts. Treat invitations as credentials.
+- **revoke** disconnects all browser invitations and sessions; seats keep running. Prints the count.
+
+Exit 0 on success or help, 1 on any error (including bad usage). No JSON output. Setup is covered in
+[deployment.md](deployment.md).
+
+## Pipe seats: seatd-pipe
+
+```
+seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--root PATH] [--] PROGRAM [ARGS...]
+```
+
+Runs `PROGRAM` without a PTY while registering it on the roster as a *pipe seat*: listed, stoppable, and reachable
+through the turn inbox where supported. The launcher relays stdin, normally inherits stdout and stderr, and relays
+stdout for supported Desktop sessions.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--name NAME` | generated | Full seat name. |
+| `--program WORD` | program name | The program part of a generated name (does not change what runs). |
+| `--group GROUP` | ungrouped | Resource group. |
+| `--root PATH` | discovered | Daemon root. |
+
+Options take a separate value (no `=`) and go before the program. Absolute paths are used as given, relative paths
+containing `/` resolve from the working directory, and bare names use `PATH`. No shell is used; the daemon's launch
+plan can wrap the command or add arguments.
+
+- If admission fails or no plan arrives within 5 seconds, a warning goes to stderr and the program starts
+  **unseated**. If the start report is refused, the already-started child runs on unseated.
+- The seated child's environment is yours minus `SEATD_*`, `TORAD_FLEET_*` and old seat-identity variables, plus the
+  daemon's plan.
+- SIGTERM, SIGINT, SIGHUP and SIGQUIT are forwarded. After a daemon restart, the launcher tries to re-register a
+  still-running child; a permanent refusal ends those attempts.
+
+| Exit | Meaning |
+|---|---|
+| program's code | Normal exit |
+| 128 + n | Program died from signal n |
+| 0 | Help (`-h`, `--help`, printed on stderr) |
+| 2 | Bad invocation |
+| 127 | Program not found, or could not be spawned unseated |
+
+A leading `--acp` or `--codex` selects a Desktop bridge mode instead; a leading `--sync-agy [--watch]` mirrors
+transcripts without launching a pipe seat. See the [Desktop Pipe Seats](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats) wiki page.
+
+## Maintenance
+
+### doctor
+
+```
+seatd doctor
+```
+
+Runs seven checks in order and lists all failures:
+
+| Check | What it verifies |
+|---|---|
+| `socket` | A root was chosen and `<root>/seatd.sock` exists and is a socket. |
+| `token` | The selected token source exists and is readable (its value is never printed). |
+| `hello` | An authenticated protocol 1 handshake succeeds. |
+| `capabilities` | The daemon advertises `attach-event-diverged`, `attach-stream`, `viewport-attach`, `write-enc`, `seat-lifecycle`, `seat-messaging` and `seat-status` (the three `seat-*` capabilities also accept their older `fleet-*` names). |
+| `profiles` | Harness profiles: a verdict, the profile count, and any warnings or model switches — from the daemon's own `harnessProfilesCheck` when available; otherwise, when the root is known, a local check of the built-in names, `SEATD_HARNESS_PROFILES` and `<root>/harness-profiles.json`, labeled as not the daemon's verdict. |
+| `holder` | The terminal holder answers at `<root>/holder.sock`. It fails when neither it nor the daemon is running, and warns when the daemon answers without one (`SEATD_TERMINAL_HOLDER=off`). |
+| `systemd` | On Linux, this shell reaches the user's systemd, through which every seat's scope starts. An unreachable bus or a missing `systemd-run` warns; a Mac needs none. |
+
+A check that depends on a failed one is `skipped`; a warning does not fail `doctor`. Each failing or warning check
+carries a `remediation` that names what to run on this host, and the result lists the `startOrder`. `doctor` does
+not reload profiles or start a test program.
+
+```json
+{"ok":false,"command":"doctor","error":"DOCTOR_FAILED","reason":"3 of 7 checks failed: socket, token, holder","result":{"checks":[{"name":"socket","status":"fail","detail":"no socket at .../seatd.sock; is the daemon running?","remediation":"start the daemon, holder first: ..."},{"name":"token","status":"fail","detail":"no host token at .../host.token","remediation":"start the daemon, which writes host.token; ..."},{"name":"hello","status":"skipped","detail":"needs the socket","remediation":null},{"name":"capabilities","status":"skipped","detail":"needs the hello","remediation":null},{"name":"profiles","status":"ok","detail":"built-in profiles (no harness-profiles.json) (read here: no daemon answered to judge them)","remediation":null},{"name":"holder","status":"fail","detail":"no holder at .../holder.sock; seatd-holder starts first, then seatd-daemon","remediation":"start the terminal holder before the daemon: ..."},{"name":"systemd","status":"ok","detail":"not needed: seats here run in session containment","remediation":null}],"startOrder":["seatd-holder","seatd-daemon"]}}
+```
+
+Exit 4 if any check fails, otherwise 0.
+
+### version
+
+```
+seatd version
+```
+
+Human output prints the CLI version and the daemon's protocol version and capability count, or why the daemon was
+unreachable. JSON adds this build's `commit`, `platform`, `arch`, `bun` and the `protocol` it speaks, and lists the
+daemon's capability names; an unreachable daemon is `{"reachable":false,"reason":"...","hint":"...",...}`.
+`daemon.version` is `null`, because the daemon's hello carries no version. Always exit 0.
+
+```json
+{"ok":true,"command":"version","result":{"version":"...","commit":"...","platform":"linux","arch":"x64","bun":"...","protocol":1,"daemon":{"reachable":true,"protocolVersion":1,"capabilities":["attach-event-diverged","attach-stream","..."],"version":null,"protocol":1}}}
+```
+
+### logOutput
+
+```
+seatd logOutput SEAT PATH [--max-bytes N]
+seatd logOutput SEAT [--off]
+seatd logOutput < request.json
+```
+
+Appends a seat's raw output to a file. A relative `PATH` resolves against the current directory. No path, or `--off`,
+stops logging. `--max-bytes N` (positive; requires a path) keeps only the first N bytes of the whole file — including
+bytes already there — while all output still reaches the terminal; existing content is never truncated, and a file
+already larger than the bound is refused. With no arguments, reads `{"seat":"...","path":"...","maxBytes":N}` from
+stdin (`maxBytes` may be 0 there). A bound requires the daemon's `bounded-output-log` capability.
+
+JSON result: `{"seat":"worker-1","outputLog":"/path/to/worker-1.log"}` (`null` when stopped).
+
+### legacy
+
+```
+seatd legacy < request.json
+```
+
+Explicitly runs a tmux command for seats still in tmux during migration. Input:
+`{"args":["capture-pane","-p","-t","%1"],"socket":"NAME","input":"..."}` (`socket` and `input` optional). The result
+carries tmux's exit code, stdout and stderr; the CLI exits 4 if tmux failed. It is never used as an automatic fallback.
+`SEATD_LEGACY_TMUX_BIN` names a different executable. See
+[Migration from tmux](https://github.com/torad-labs/seatd/wiki/Migration-from-tmux).
+
+### seatd-daemon and seatd-holder
+
+Both are services configured entirely through environment variables; see [deployment.md](deployment.md).
+`seatd-daemon --help` or `-h` and `seatd-holder --help` or `-h` print help and exit 0; unsupported arguments exit 64 without starting.
+
+## Environment variables read by the CLI
+
+| Variable | Effect |
+|---|---|
+| `SEATD_ROOT` | Daemon root (absolute). |
+| `HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` | Default root discovery. `HOME` must be absolute when no root is named. |
+| `SEATD_SEAT_TOKEN` | Token to use instead of `host.token` (set automatically inside seats). |
+| `SEATD_ATTACH_TOKEN` | Single-seat attach token, tried first by attach. |
+| `SEATD_ATTACH_PREFIX` | Attach and workspace prefix key (default Ctrl-A). |
+| `SEATD_ATTACH_SIZE_FILE` | File holding `COLSxROWS` (or `COLS,ROWS`, `COLS ROWS`) used as the attach size. A valid size file overrides the terminal's reported size; if the file is absent or invalid, the terminal size or the usual fallback is used. |
+| `COLUMNS`, `LINES`, `ROWS` | Layout width and fallback terminal size. |
+| `NO_COLOR`, `TERM` | A non-empty `NO_COLOR`, or `TERM=dumb`, disables automatic color (`TERM=dumb` also disables live styling). |
+| `LC_ALL`, `LC_CTYPE`, `LANG`, `SEATD_ASCII` | Unicode glyphs only with a UTF-8 locale; a non-empty `SEATD_ASCII` other than `0` forces ASCII. |
+| `SEATD_HARNESS_PROFILES` | Extra profiles for `doctor`'s offline profile check. |
+| `SEATD_LEGACY_TMUX_BIN` | Executable for `seatd legacy` (default `tmux`). |
+| `PATH` | Program lookup for `seat`, `seatd-pipe`, SSH and tmux; forwarded to declared seats unless `--env` is used. |
+
+Legacy compatibility aliases are read for some of these: `TORAD_FLEET_ROOT`, `TORAD_SEAT_TOKEN`,
+`TORAD_ATTACH_TOKEN`, `TORAD_ATTACH_PREFIX`, `TORAD_ATTACH_SIZE_FILE` and `TORAD_SEATD_HARNESS_PROFILES`. Conflicting
+non-blank values are refused when the corresponding pair is consulted.

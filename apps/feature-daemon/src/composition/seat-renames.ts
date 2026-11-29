@@ -1,0 +1,177 @@
+import type { Workspace } from "@seatd/protocol/workspace.types";
+import type { DeclarationRepository } from "#features/declarations/declaration.repository.ts";
+import type {
+  RenameCause,
+  SeatRenameFailure,
+  SeatRenameOutcome,
+  SeatRenaming,
+} from "#features/names/seat-renaming.port.ts";
+import type { SeatSessionNames } from "#features/names/seat-session-names.port.ts";
+import type { EpisodeRepository } from "#features/seats/episode.repository.ts";
+import type { SeatNameFold, SeatRenameRefusal, SeatService } from "#features/seats/seat.service.ts";
+import type { WorkspaceRepository } from "#features/workspaces/workspace.repository.ts";
+import { workspaceWithSeatRenamed } from "#features/workspaces/workspace-panes.service.ts";
+import type { Logger } from "#kernel/logger.port.ts";
+import { err, ok, type Result } from "#kernel/result.ts";
+import { newSeatNameRefusal, newSeatNameRefusalReason, type SeatName } from "#kernel/seat-name.ts";
+
+/*
+ * A seat's rename and everything that follows its name (33-session-names.md sections 3 to 5): the seat service
+ * calls a running seat by its new name, the workspace panes that show it are rewritten, a caller's rename names the
+ * seat's harness session too, and once a renamed seat's process ends its declaration moves to the new name, so its
+ * next episode runs under it. A declared seat that is not running is renamed in its declaration.
+ */
+
+interface SeatRenamesParts {
+  readonly seats: SeatService;
+  readonly declarations: DeclarationRepository;
+  readonly workspaces: WorkspaceRepository;
+  /** Names a running seat's harness session; absent, no session is named. */
+  readonly sessions?: SeatSessionNames | undefined;
+  readonly logger: Logger;
+  /** The longest name a new seat may have under the daemon's root, as its inbox socket allows; absent, 64 bytes. */
+  readonly nameMaxBytes?: number | undefined;
+  now(): number;
+}
+
+function failureOf(refusal: SeatRenameRefusal): SeatRenameFailure {
+  if (refusal.kind === "nameRefused") {
+    return { kind: "nameRefused", reason: newSeatNameRefusalReason(refusal.refusal) };
+  }
+  return refusal;
+}
+
+/** Moves the declaration of `from` to `to`, unless `to` has one of its own. Answers whether it moved. */
+function moveDeclaration(
+  parts: Pick<SeatRenamesParts, "declarations" | "now">,
+  rename: { readonly from: SeatName; readonly to: SeatName },
+): boolean {
+  const { declarations } = parts;
+  const read = declarations.get(rename.from);
+  if (read === undefined || !read.ok) {
+    return false;
+  }
+  if (!declarations.insertIfAbsent({ ...read.value, seat: rename.to, updatedAt: parts.now() })) {
+    return false;
+  }
+  declarations.remove(rename.from);
+  return true;
+}
+
+function savePanes(
+  parts: Pick<SeatRenamesParts, "workspaces" | "logger">,
+  change: {
+    readonly workspace: Workspace;
+    readonly renamed: Workspace;
+    readonly rename: { readonly from: SeatName; readonly to: SeatName };
+  },
+): void {
+  const { workspace, renamed, rename } = change;
+  const stored = parts.workspaces.put({ workspace: renamed, expectedRevision: workspace.revision });
+  if (stored !== "saved") {
+    parts.logger.warn("a workspace's panes kept a renamed seat's old name", {
+      workspace: workspace.id,
+      stored,
+      ...rename,
+    });
+  }
+}
+
+/** Every workspace pane that shows `from` shows `to`, each workspace saved at its next revision. */
+function renamePanes(
+  parts: Pick<SeatRenamesParts, "workspaces" | "logger">,
+  rename: { readonly from: SeatName; readonly to: SeatName },
+): void {
+  for (const workspace of parts.workspaces.list()) {
+    const renamed = workspaceWithSeatRenamed(workspace, rename);
+    if (renamed !== undefined) {
+      savePanes(parts, { workspace, renamed, rename });
+    }
+  }
+}
+
+function renameDeclared(
+  parts: SeatRenamesParts,
+  rename: { readonly from: SeatName; readonly to: SeatName },
+): Result<SeatRenameOutcome, SeatRenameFailure> {
+  const { from, to } = rename;
+  if (!parts.declarations.has(from)) {
+    return err({ kind: "seatGone", seat: from });
+  }
+  const refusal = newSeatNameRefusal(to, parts.nameMaxBytes);
+  if (refusal !== undefined) {
+    return err({ kind: "nameRefused", reason: newSeatNameRefusalReason(refusal) });
+  }
+  if (from === to) {
+    return ok({ seat: to, from, to, isSessionNamed: false });
+  }
+  if (parts.seats.isNameTaken(to) || !moveDeclaration(parts, rename)) {
+    return err({ kind: "nameTaken", name: to });
+  }
+  renamePanes(parts, rename);
+  return ok({ seat: to, from, to, isSessionNamed: false });
+}
+
+function renameRunning(
+  parts: SeatRenamesParts,
+  rename: { readonly seat: SeatName; readonly to: SeatName; readonly cause: RenameCause },
+): Result<SeatRenameOutcome, SeatRenameFailure> {
+  const { seat, to, cause } = rename;
+  const isOwnName = to === seat || to === parts.seats.nameOf(seat);
+  if (!isOwnName && parts.declarations.has(to)) {
+    return err({ kind: "nameTaken", name: to });
+  }
+  const renamed = parts.seats.rename(seat, to);
+  if (!renamed.ok) {
+    return err(failureOf(renamed.error));
+  }
+  const { from } = renamed.value;
+  if (from === to) {
+    return ok({ seat, from, to, isSessionNamed: false });
+  }
+  renamePanes(parts, { from, to });
+  // A rename the session asked for keeps the person's own wording in the session (section 4).
+  let isSessionNamed = false;
+  if (cause === "caller") {
+    isSessionNamed = parts.sessions?.nameSession(seat, to) === true;
+  }
+  return ok({ seat, from, to, isSessionNamed });
+}
+
+/**
+ * Once a renamed seat's process ended, its episode is recorded under the name the seat is called by and its
+ * declaration moves there, so its next start, a resume after a drain or a reboot among them, runs under that name.
+ */
+function foldRenamedSeat(
+  parts: Pick<SeatRenamesParts, "declarations" | "logger" | "now"> & {
+    readonly episodes: Pick<EpisodeRepository, "renameSeat">;
+  },
+  fold: SeatNameFold,
+): void {
+  parts.episodes.renameSeat(fold.episode, fold.name);
+  if (parts.declarations.has(fold.seat) && !moveDeclaration(parts, { from: fold.seat, to: fold.name })) {
+    parts.logger.warn("a renamed seat's declaration stays under its old name: the new one is declared", {
+      seat: fold.seat,
+      name: fold.name,
+    });
+  }
+}
+
+/** Seat renames, by a caller or by a person who renamed the seat's session. */
+function createSeatRenames(parts: SeatRenamesParts): SeatRenaming {
+  return {
+    rename: (
+      name: SeatName,
+      change: { readonly to: SeatName; readonly cause: RenameCause },
+    ): Promise<Result<SeatRenameOutcome, SeatRenameFailure>> => {
+      const seat = parts.seats.seatOf(name);
+      if (parts.seats.summary(seat) === undefined) {
+        return Promise.resolve(renameDeclared(parts, { from: name, to: change.to }));
+      }
+      return Promise.resolve(renameRunning(parts, { seat, ...change }));
+    },
+  };
+}
+
+export type { SeatRenamesParts };
+export { createSeatRenames, foldRenamedSeat };

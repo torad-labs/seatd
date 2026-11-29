@@ -1,0 +1,31 @@
+import type { SeatName } from "#kernel/seat-name.ts";
+
+/**
+ * Each running seat's harness session, as the names that follow it see it (33-session-names.md sections 2 to 4).
+ * Composition reads it from the seat's bound session, its harness profile's `sessions.name`, and the files the
+ * harness keeps its names in.
+ */
+export interface SeatSessionNames {
+  /** The running seats whose harness names its sessions, by the names their processes were launched under. */
+  seats(): readonly SeatName[];
+  /**
+   * The newest name a person gave the seat's session, never one its harness made up nor one seatd gave it; undefined
+   * while there is none, or while the seat's session or its names cannot be read.
+   */
+  personNameOf(seat: SeatName): string | undefined;
+  /**
+   * Gives the seat's session `name`, as `--name` or `/rename` would: a harness that names a session only by an entry
+   * gets one written. False when its session is not known yet or the entry could not be written.
+   */
+  nameSession(seat: SeatName, name: SeatName): boolean;
+  /**
+   * Names the seat's session after the seat once, when its harness names a session only by an entry and seatd has
+   * found the session (Codex, whose launch takes no name). Nothing for a session already named so.
+   */
+  nameNewSession(seat: SeatName): void;
+  /**
+   * The name the standard gives the seat for a session `session`, `<project>-<worktree>-<session>` where the seat
+   * works, counted past every name another seat holds or answers to (33-session-names.md section 1).
+   */
+  seatNameFor(seat: SeatName, session: string): Promise<SeatName | undefined>;
+}

@@ -1,0 +1,202 @@
+import type { Clock, TimerId } from "#kernel/clock.port.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
+import type { SeatExit, SeatSignal } from "./seat.types.ts";
+import type { SeatProcess } from "./seat-launcher.port.ts";
+import {
+  isLeaderRunning,
+  type LeaderObservationDeps,
+  type LeaderWatch,
+  type PipeLeader,
+  signalLeader,
+  watchOf,
+} from "./seat-pipe-leader.service.ts";
+
+/*
+ * A pipe seat's process (32-pipe-seats.md): its caller started it and keeps its standard streams, so the daemon
+ * holds only its pid, bound to the process's start. Its exit is what the caller reports, or, when no report comes,
+ * its leader's absence from its scope once it was seen there, or its pid's end, looked for on a timer. A write is
+ * refused, since its input is its caller's; a signal goes to the process the pid named, never to a later one.
+ */
+
+const VANISHED: SeatExit = { code: undefined, signal: undefined };
+/** Grace before an unfinished replacement resumes watching the old leader. */
+const PIPE_REPLACE_GRACE_MS = 30_000;
+
+interface PipeProcessDeps extends LeaderObservationDeps {
+  readonly livenessPollMs: number;
+}
+
+/** A started pipe process, and the latch that ends it with the exit its caller reports. */
+interface RunningPipe {
+  readonly process: SeatProcess;
+  finish(exit: SeatExit): void;
+  beginReplace(): void;
+  replace(leader: PipeLeader): void;
+}
+
+interface ExitLatch {
+  readonly exited: Promise<SeatExit>;
+  isDone(): boolean;
+  finish(exit: SeatExit): void;
+}
+
+function exitLatch(onFinish: () => void): ExitLatch {
+  let settle: (exit: SeatExit) => void = () => undefined;
+  const exited = new Promise<SeatExit>((resolve) => {
+    settle = resolve;
+  });
+  let isDone = false;
+  return {
+    exited,
+    isDone: () => isDone,
+    finish: (exit: SeatExit): void => {
+      if (isDone) {
+        return;
+      }
+      isDone = true;
+      onFinish();
+      settle(exit);
+    },
+  };
+}
+
+/** Looks for the leader on a timer until the latch settles, and settles it when the leader is gone. */
+function watchLeader(
+  deps: PipeProcessDeps,
+  watch: LeaderWatch,
+  latch: ExitLatch,
+  isActive: () => boolean,
+): () => void {
+  const { clock, logger } = deps;
+  const { leader } = watch;
+  let timer: TimerId | undefined;
+  const lookAgain = (): void => {
+    if (isActive() && !latch.isDone()) {
+      timer = clock.setTimer(deps.livenessPollMs, look);
+    }
+  };
+  const answered = (isThere: boolean): void => {
+    if (isThere) {
+      lookAgain();
+      return;
+    }
+    let what = "a pipe seat's leader left its scope with no exit reported";
+    if (leader.scope !== undefined && !watch.isSeenInScope) {
+      what = "a pipe seat's leader ended, or never reached its scope, with no exit reported";
+    }
+    logger.info(what, { seat: leader.seat, pid: leader.pid });
+    latch.finish(VANISHED);
+  };
+  function look(): void {
+    timer = undefined;
+    if (!isActive() || latch.isDone()) {
+      return;
+    }
+    void isLeaderRunning(deps, watch).then(
+      (isThere) => {
+        if (isActive()) {
+          answered(isThere);
+        }
+      },
+      (lookError: unknown) => {
+        logger.warn("a pipe seat's leader could not be looked for", {
+          seat: leader.seat,
+          error: String(lookError),
+        });
+        lookAgain();
+      },
+    );
+  }
+  lookAgain();
+  return (): void => {
+    if (timer !== undefined) {
+      clock.clearTimer(timer);
+      timer = undefined;
+    }
+  };
+}
+
+function pipeInputRefusal(seat: SeatName): string {
+  return `seat ${seat} is a pipe seat: its input and output belong to the program that started it, so nothing can be typed into it`;
+}
+
+interface PipeSlot {
+  watch: LeaderWatch;
+  stopWatching(): void;
+  replaceTimer: TimerId | undefined;
+  currentPid: number;
+}
+
+function clearReplaceTimer(clock: Clock, slot: PipeSlot): void {
+  if (slot.replaceTimer !== undefined) {
+    clock.clearTimer(slot.replaceTimer);
+    slot.replaceTimer = undefined;
+  }
+}
+
+function watchSlot(deps: PipeProcessDeps, slot: PipeSlot, latch: ExitLatch, next: LeaderWatch): void {
+  slot.watch = next;
+  slot.stopWatching = watchLeader(deps, next, latch, () => slot.watch === next);
+}
+
+function pauseForReplace(deps: PipeProcessDeps, slot: PipeSlot, latch: ExitLatch): void {
+  const oldLeader = slot.watch.leader;
+  slot.stopWatching();
+  clearReplaceTimer(deps.clock, slot);
+  const paused = watchOf(deps, oldLeader);
+  slot.watch = paused;
+  slot.replaceTimer = deps.clock.setTimer(PIPE_REPLACE_GRACE_MS, () => {
+    slot.replaceTimer = undefined;
+    if (!latch.isDone() && slot.watch === paused) {
+      watchSlot(deps, slot, latch, watchOf(deps, oldLeader));
+    }
+  });
+}
+
+/** Starts holding the leader as a seat process. `onDisposed` hears the machine let it go. */
+function startPipeProcess(
+  deps: PipeProcessDeps,
+  leader: PipeLeader,
+  options: { onDisposed(): void },
+): RunningPipe {
+  const slot: PipeSlot = {
+    watch: watchOf(deps, leader),
+    stopWatching: () => undefined,
+    replaceTimer: undefined,
+    currentPid: leader.pid,
+  };
+  const stopAll = (): void => {
+    slot.stopWatching();
+    clearReplaceTimer(deps.clock, slot);
+  };
+  const latch = exitLatch(stopAll);
+  watchSlot(deps, slot, latch, slot.watch);
+  return {
+    finish: latch.finish,
+    beginReplace: (): void => pauseForReplace(deps, slot, latch),
+    replace: (nextLeader: PipeLeader): void => {
+      stopAll();
+      slot.currentPid = nextLeader.pid;
+      watchSlot(deps, slot, latch, watchOf(deps, nextLeader));
+    },
+    process: {
+      get pid(): number {
+        return slot.currentPid;
+      },
+      write: (): void => {
+        throw new Error(pipeInputRefusal(leader.seat));
+      },
+      resize: (): void => undefined,
+      signal: (signal: SeatSignal): void => signalLeader(deps, slot.watch, signal),
+      onData: (): void => undefined,
+      exited: latch.exited,
+      [Symbol.dispose]: (): void => {
+        stopAll();
+        options.onDisposed();
+      },
+    },
+  };
+}
+
+export type { PipeProcessDeps, RunningPipe };
+export { pipeInputRefusal, startPipeProcess };

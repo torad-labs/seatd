@@ -1,0 +1,9 @@
+node_modules/
+**/native/target/
+spike/screen-engine/target/
+spike/screen-engine/node_modules/
+*.tsbuildinfo
+dist/
+
+# The pinned bun and Rust scripts/build-pinned.sh fetches where it builds, kept between builds.
+.toolchain/

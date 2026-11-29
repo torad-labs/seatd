@@ -1,0 +1,150 @@
+import { expect, test } from "bun:test";
+import {
+  CHECKPOINT_STEP,
+  compact,
+  endTurn,
+  finishCommand,
+  isResultOf,
+  PRE_TOKENS,
+  runCommand,
+  say,
+  startTurn,
+  transcriptRecords,
+} from "./_acp-compaction-world.ts";
+import { updateEnvelope } from "./_acp-fake.ts";
+import { waitUntil } from "./_acp-wait.ts";
+import type { JsonRecord } from "./acp.types.ts";
+import { wireObject } from "./acp-json.policy.ts";
+import { fullCheckpointSummaryOf, parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
+
+/*
+ * Behavior tests for `agy` compacting its own context mid-conversation: the Claude transcript of the same
+ * conversation ends there too, with `agy`'s summary as the start of what a model resuming it reads, so the
+ * transcript never outgrows what `agy` itself holds. The compaction never lands between a tool call and its result.
+ */
+
+const PRE_TOKENS_OF_LINE = 520_585;
+const UNWRITTEN_STEP = 999;
+
+function indexWhere(records: readonly JsonRecord[], predicate: (line: JsonRecord) => boolean): number {
+  return records.findIndex(predicate);
+}
+
+test("the transcript ends where agy compacted, and what follows continues from agy's summary", async () => {
+  const world = await startTurn();
+  await runCommand(world, "cmd-1");
+  await finishCommand(world, "cmd-1");
+  compact(world);
+  await say(world, "Linux next.");
+  await endTurn(world);
+
+  const records = transcriptRecords(world);
+  const boundaryAt = indexWhere(records, (line) => line.subtype === "compact_boundary");
+  const boundary = records[boundaryAt];
+  const before = records[boundaryAt - 1];
+  const summary = records[boundaryAt + 1];
+  const after = records[boundaryAt + 2];
+  expect(isResultOf(before ?? {}, "cmd-1")).toBe(true);
+  expect(boundary).toMatchObject({
+    type: "system",
+    parentUuid: null,
+    logicalParentUuid: before?.uuid,
+    compactMetadata: { trigger: "auto", preTokens: PRE_TOKENS },
+  });
+  expect(summary).toMatchObject({ type: "user", isCompactSummary: true, parentUuid: boundary?.uuid });
+  expect(JSON.stringify(summary?.message)).toContain("The mac suite passed; linux is next.");
+  expect(after).toMatchObject({ type: "assistant", parentUuid: summary?.uuid });
+  expect(JSON.stringify(after?.message)).toContain("Linux next.");
+  expect(
+    world.harness.emitted.filter((line) => line.type === "system" && line.subtype === "compact_boundary"),
+  ).toEqual([
+    expect.objectContaining(
+      wireObject([
+        [
+          "compact_metadata",
+          wireObject([
+            ["trigger", "auto"],
+            ["pre_tokens", PRE_TOKENS],
+          ]),
+        ],
+      ]),
+    ),
+  ]);
+});
+
+test("a tool call still running when agy compacts is one agy no longer holds: the compaction lands at once and the late result stays out of the transcript", async () => {
+  const world = await startTurn();
+  await runCommand(world, "cmd-1");
+  compact(world);
+  await waitUntil(() => transcriptRecords(world).some((line) => line.isCompactSummary === true));
+  const whenCompacted = transcriptRecords(world);
+  world.agy.emit(
+    updateEnvelope({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "cmd-1",
+      status: "completed",
+      rawOutput: "ok",
+    }),
+  );
+  await waitUntil(() => world.harness.emitted.some((line) => isResultOf(line, "cmd-1")));
+  await say(world, "Linux next.");
+  await endTurn(world);
+
+  const records = transcriptRecords(world);
+  const callAt = indexWhere(records, (line) => JSON.stringify(line.message ?? {}).includes('"id":"cmd-1"'));
+  const boundaryAt = indexWhere(records, (line) => line.subtype === "compact_boundary");
+  expect(whenCompacted.at(-1)).toMatchObject({ type: "user", isCompactSummary: true });
+  expect(callAt).toBeGreaterThanOrEqual(0);
+  expect(boundaryAt).toBeGreaterThan(callAt);
+  expect(records.filter((line) => isResultOf(line, "cmd-1"))).toEqual([]);
+  expect(records.at(-1)).toMatchObject({ type: "assistant", parentUuid: records[boundaryAt + 1]?.uuid });
+  expect(records.filter((line) => line.subtype === "compact_boundary")).toHaveLength(1);
+});
+
+test("what agy drew after it compacted stays after the boundary when the compaction is seen late", async () => {
+  const world = await startTurn();
+  await say(world, "Linux next.");
+  await runCommand(world, "cmd-2");
+  compact(world, 0);
+  await finishCommand(world, "cmd-2");
+  await endTurn(world);
+
+  const records = transcriptRecords(world);
+  const boundaryAt = indexWhere(records, (line) => line.subtype === "compact_boundary");
+  const callAt = indexWhere(records, (line) => JSON.stringify(line.message ?? {}).includes('"id":"cmd-2"'));
+  const resultAt = indexWhere(records, (line) => isResultOf(line, "cmd-2"));
+  expect(boundaryAt).toBeGreaterThanOrEqual(0);
+  expect(callAt).toBeGreaterThan(boundaryAt);
+  expect(resultAt).toBeGreaterThan(callAt);
+  expect(JSON.stringify(records[callAt]?.message)).toContain("Linux next.");
+  expect(records[callAt]).toMatchObject({ parentUuid: records[boundaryAt + 1]?.uuid });
+});
+
+test("agy's CHECKPOINT line reads as a compaction with what it held before and whether its summary was cut", () => {
+  const line =
+    '{"step_index":446,"source":"SYSTEM","type":"CHECKPOINT","created_at":"2026-11-22T13:01:16Z","input_tokens":20309,"cache_read_tokens":500276,' +
+    '"content":"# Resuming from a compaction","truncated_fields":["content"]}';
+
+  expect(parseWakeupStepsFromChunk(line)).toEqual([
+    {
+      kind: "checkpoint",
+      stepIndex: CHECKPOINT_STEP,
+      summary: "# Resuming from a compaction",
+      isTruncated: true,
+      preTokens: PRE_TOKENS_OF_LINE,
+      createdAtMs: Date.parse("2026-11-22T13:01:16Z"),
+    },
+  ]);
+});
+
+test("a cut summary is read whole from the full transcript, by its own step", () => {
+  const full = [
+    "ed line of an earlier step",
+    '{"step_index":174,"type":"CHECKPOINT","content":"older summary"}',
+    '{"step_index":446,"type":"CHECKPOINT","content":"the whole summary"}',
+    '{"step_index":447,"type":"PLANNER_RESPONSE","content":"mentions CHECKPOINT"}',
+  ].join("\n");
+
+  expect(fullCheckpointSummaryOf(full, CHECKPOINT_STEP)).toBe("the whole summary");
+  expect(fullCheckpointSummaryOf(full, UNWRITTEN_STEP)).toBeUndefined();
+});

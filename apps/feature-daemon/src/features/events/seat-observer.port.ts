@@ -1,0 +1,21 @@
+import type { DeliveryOutcome, SeatEvent } from "./event.types.ts";
+
+/**
+ * One consumer of a seat's events. A connection in `server/` implements it, and owns the queue and
+ * the socket behind it (05-ports.md, Events).
+ *
+ * `shouldReceiveOutput` separates the two kinds of consumer the legacy has: an attach observer
+ * receives the output bytes, a subscriber receives only the event kinds
+ * (`server/SocketServer.kt:472-498`). The events service delivers the output event to both; the
+ * server layer encodes the subscriber's copy through the payload-free `eventFrame`
+ * (`server/SocketServer.kt:1229-1244`, shape at `:472-475`).
+ *
+ * `deliver` returns `overflow` when this observer cannot hold what it was given. The observer drops
+ * its own queued output at that moment, and the events service then sends it one `diverged` event
+ * and stops sending it output until `observerDrained` reports its socket drained
+ * (`server/SocketServer.kt:1263-1302,1343-1364`).
+ */
+export interface SeatObserver {
+  readonly shouldReceiveOutput: boolean;
+  deliver(event: SeatEvent): DeliveryOutcome;
+}

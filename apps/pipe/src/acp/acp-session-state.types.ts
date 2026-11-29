@@ -1,0 +1,55 @@
+import type { JsonRecord, JsonValue } from "./acp.types.ts";
+import type { ContextMcpTool } from "./acp-context.types.ts";
+import type { PendingElicitation } from "./acp-elicitation.types.ts";
+import type { LiveSession } from "./acp-open.service.ts";
+
+/*
+ * The parts of a `seatd-pipe --acp` session's state (`AcpSessionState` in `acp-session-mcp.service.ts`) that are its
+ * own small records: a permission question and an MCP call waiting on Desktop, what `agy` was served of a relayed
+ * server, and the wakeup coordinator's hooks.
+ */
+
+/** The last `tools/list` this session's loopback answered `agy` for a relayed server: when, and each tool's size. */
+interface RelayedListing {
+  readonly at: number;
+  readonly tools: readonly ContextMcpTool[];
+}
+
+type PendingPermission =
+  | {
+      readonly kind: "permission";
+      readonly agyRequestId: JsonValue;
+      readonly options: readonly JsonValue[];
+    }
+  | PendingElicitation;
+
+interface PendingMcpCall {
+  readonly rpcId: JsonValue | undefined;
+  readonly deferred: PromiseWithResolvers<JsonRecord | undefined>;
+}
+
+interface WakeupHooks {
+  beforeUserTurn(): void;
+  /** True while an unsolicited `agy` wakeup turn is actively running between user turns. */
+  isSelfTurnActive(): boolean;
+  /** Ends the running Desktop turn immediately if a reply step already arrived and background work now holds it. */
+  onTurnReadyToEnd(): void;
+  /** Ends an active unsolicited self-turn or pending reply-settle hold when Desktop holds a queued message. */
+  onHostMessageWaiting(): void;
+  /** Reads what `agy` has written of the turn so far, so a compaction it made is drawn before the turn's end. */
+  beforeTurnEnd(): Promise<void>;
+  afterUserTurn(): Promise<void>;
+  /** Reads what `agy` has written of the transcript now; resolves once it has. */
+  reconcileNow(): Promise<void>;
+  onInterrupt(): void;
+}
+
+/** The wakeup coordinator in full: the session's hooks, and what the live session and its updates give it. */
+interface WakeupCoordinator extends WakeupHooks {
+  attachLive(live: LiveSession): void;
+  onTurnAcpUpdate(update: JsonRecord): void;
+  onUnsolicitedAcpUpdate(update: JsonRecord): void;
+  close(): void;
+}
+
+export type { PendingMcpCall, PendingPermission, RelayedListing, WakeupCoordinator, WakeupHooks };

@@ -1,0 +1,123 @@
+name: Bug report
+description: Report a reproducible problem in the daemon, CLI, client, screen engine or web frontend
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Please fill in every section you can: a
+        report that we can reproduce gets fixed fastest.
+
+        **Security vulnerabilities are not bugs to file here.** If this
+        crosses a security boundary, stop and report it privately as
+        described in SECURITY.md instead of opening this issue.
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: The release, or the commit you built from (git rev-parse HEAD). seatd is pre-1.0, so fixes land on the latest main only.
+      placeholder: e.g. 0.1.0 or 3ffe1a5b
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Linux (systemd user session)
+        - Linux (no systemd user session)
+        - macOS (Apple silicon)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: OS version and distribution
+      placeholder: e.g. Ubuntu 24.04, Fedora 41, macOS 15.x
+    validations:
+      required: true
+  - type: input
+    id: bun-version
+    attributes:
+      label: Bun version
+      description: The output of bun --version. This repository pins Bun 1.4.5; say so if you built with another version.
+      placeholder: e.g. 1.4.5
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Daemon (seatd-daemon)
+        - Terminal holder (seatd-holder)
+        - CLI (seat, seatd, seatd-attach, seatd-send, seatd-pipe)
+        - Client or wire protocol
+        - Screen engine (libseatd_screen)
+        - Browser frontend (apps/web, seatd-web)
+        - Build, checks or tooling
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened
+      description: A clear description of the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The shortest sequence that shows the problem, including the exact commands or client calls and any seatd settings (SEATD_* variables, harness-profiles.json entries) that matter.
+      placeholder: |
+        1. Start the daemon with ...
+        2. Run `seatd ...`
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and diagnostics
+      description: |
+        Paste the relevant log lines and, if the daemon was involved, the output of `seatd doctor`.
+        On Linux the daemon logs to the journal (journalctl --user -u seatd). On macOS, daemon.log in the root (~/.local/state/seatd unless SEATD_ROOT says otherwise).
+        Remove tokens and secrets before pasting: never paste the contents of host.token or any *.token file.
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Anything else that may matter, and whether the problem also happens on the latest main.
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched the existing issues and this is not a duplicate.
+          required: true
+        - label: This is not a security vulnerability (those go to the private reporting route in SECURITY.md).
+          required: true
+        - label: I removed tokens and secrets from anything pasted above.
+          required: true

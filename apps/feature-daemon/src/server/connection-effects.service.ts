@@ -1,0 +1,184 @@
+import { buildErrorFrame, buildHelloFrame } from "@seatd/protocol/frame-builders";
+import type { ConnectionEffect } from "./connection.types.ts";
+import type { ConnectionContext } from "./connection-context.types.ts";
+import { releaseEverything } from "./connection-release.service.ts";
+import { armAuthDeadline, armIdleLease, clearTimerNamed } from "./connection-timers.service.ts";
+import { enqueueFrame } from "./outbound-queue.service.ts";
+import { removeStream } from "./stream-registry.service.ts";
+import { helloCapabilitiesOf } from "./verb-extensions.policy.ts";
+import { runActiveVerb } from "./verb-pump.service.ts";
+import { idleTimeoutFailure, tokenRefusalFailure } from "./wire-errors.policy.ts";
+
+type LeaseEffect = Extract<
+  ConnectionEffect,
+  {
+    readonly kind:
+      | "holdUnauthenticatedSlot"
+      | "releaseUnauthenticatedSlot"
+      | "armAuthDeadline"
+      | "cancelAuthDeadline"
+      | "armIdleLease"
+      | "suspendIdleLease";
+  }
+>;
+
+type ReplyEffect = Extract<
+  ConnectionEffect,
+  { readonly kind: "sendHello" | "refuseToken" | "sendIdleTimeout" | "refuseVerb" }
+>;
+
+type VerbEffect = Extract<
+  ConnectionEffect,
+  { readonly kind: "dispatch" | "startStream" | "releaseLateObserver" }
+>;
+
+type SocketEffect = Extract<
+  ConnectionEffect,
+  { readonly kind: "endSocket" | "destroy" | "releaseConnection" | "bindSession" | "rejected" }
+>;
+
+function runLeaseEffect(ctx: ConnectionContext, effect: LeaseEffect): void {
+  switch (effect.kind) {
+    case "holdUnauthenticatedSlot":
+      ctx.host.acquireUnauthenticatedSlot();
+      return;
+    case "releaseUnauthenticatedSlot":
+      ctx.host.releaseUnauthenticatedSlot();
+      return;
+    case "armAuthDeadline":
+      armAuthDeadline(ctx, effect.ms);
+      return;
+    case "cancelAuthDeadline":
+      clearTimerNamed(ctx, "auth");
+      return;
+    case "armIdleLease":
+      armIdleLease(ctx, effect.ms);
+      return;
+    case "suspendIdleLease":
+      clearTimerNamed(ctx, "idle");
+      return;
+    default: {
+      const unreachable: never = effect;
+      throw new Error(`unreachable lease effect ${JSON.stringify(unreachable)}`);
+    }
+  }
+}
+
+function runReplyEffect(ctx: ConnectionContext, effect: ReplyEffect): void {
+  switch (effect.kind) {
+    case "sendHello":
+      enqueueFrame(ctx, buildHelloFrame(helloCapabilitiesOf(ctx.features.extensions)));
+      return;
+    case "refuseToken":
+      enqueueFrame(ctx, buildErrorFrame(tokenRefusalFailure(effect.refusal)));
+      return;
+    case "sendIdleTimeout":
+      enqueueFrame(ctx, buildErrorFrame(idleTimeoutFailure()));
+      return;
+    case "refuseVerb": {
+      const refusal = ctx.activeEntry?.failure;
+      ctx.activeEntry = undefined;
+      if (refusal !== undefined) {
+        enqueueFrame(ctx, buildErrorFrame(refusal));
+      }
+      return;
+    }
+    default: {
+      const unreachable: never = effect;
+      throw new Error(`unreachable reply effect ${JSON.stringify(unreachable)}`);
+    }
+  }
+}
+
+function runVerbEffect(ctx: ConnectionContext, effect: VerbEffect): void {
+  switch (effect.kind) {
+    case "dispatch":
+      void runActiveVerb(ctx, false);
+      return;
+    case "startStream":
+      void runActiveVerb(ctx, true);
+      return;
+    case "releaseLateObserver": {
+      const late = ctx.pendingStream;
+      ctx.pendingStream = undefined;
+      if (late !== undefined) {
+        late.subscription?.unsubscribe();
+        removeStream(ctx, late);
+      }
+      return;
+    }
+    default: {
+      const unreachable: never = effect;
+      throw new Error(`unreachable verb effect ${JSON.stringify(unreachable)}`);
+    }
+  }
+}
+
+function runSocketEffect(ctx: ConnectionContext, effect: SocketEffect): void {
+  switch (effect.kind) {
+    case "endSocket":
+      ctx.transport.end();
+      return;
+    case "destroy":
+      clearTimerNamed(ctx, "auth");
+      clearTimerNamed(ctx, "idle");
+      clearTimerNamed(ctx, "incomplete");
+      if (!ctx.isDestroyed) {
+        ctx.isDestroyed = true;
+        ctx.transport.destroy();
+      }
+      return;
+    case "releaseConnection":
+      releaseEverything(ctx, effect.hasUnauthenticatedSlot);
+      return;
+    case "bindSession":
+    case "rejected":
+      return;
+    default: {
+      const unreachable: never = effect;
+      throw new Error(`unreachable socket effect ${JSON.stringify(unreachable)}`);
+    }
+  }
+}
+
+function runEffect(ctx: ConnectionContext, effect: ConnectionEffect): void {
+  switch (effect.kind) {
+    case "holdUnauthenticatedSlot":
+    case "releaseUnauthenticatedSlot":
+    case "armAuthDeadline":
+    case "cancelAuthDeadline":
+    case "armIdleLease":
+    case "suspendIdleLease":
+      runLeaseEffect(ctx, effect);
+      return;
+    case "sendHello":
+    case "refuseToken":
+    case "sendIdleTimeout":
+    case "refuseVerb":
+      runReplyEffect(ctx, effect);
+      return;
+    case "dispatch":
+    case "startStream":
+    case "releaseLateObserver":
+      runVerbEffect(ctx, effect);
+      return;
+    case "endSocket":
+    case "destroy":
+    case "releaseConnection":
+    case "bindSession":
+    case "rejected":
+      runSocketEffect(ctx, effect);
+      return;
+    default: {
+      const unreachable: never = effect;
+      throw new Error(`unreachable connection effect ${JSON.stringify(unreachable)}`);
+    }
+  }
+}
+
+/** Runs the effects a transition asked for, in the order it listed them. */
+export function runEffects(ctx: ConnectionContext, effects: readonly ConnectionEffect[]): void {
+  for (const effect of effects) {
+    runEffect(ctx, effect);
+  }
+}

@@ -1,0 +1,144 @@
+import type { SeatName } from "#kernel/seat-name.ts";
+
+/** Wall ms from the daemon's Clock. */
+export type WallMs = number;
+
+/** The six outbox states. Unverifiable never replays; a queried late native receipt may confirm it. */
+export type DeliveryStateKind = "queued" | "actuating" | "actuated" | "confirmed" | "unverifiable" | "failed";
+
+export interface DeliveryState {
+  readonly kind: DeliveryStateKind;
+  /** Only failed carries a reason. */
+  readonly reason?: string;
+}
+
+/** Inputs the pure machine handles (15-fleet-commands.md §4.2 table). */
+export type DeliveryEvent =
+  | { readonly kind: "actuationStarted" }
+  | { readonly kind: "actuationOk" }
+  | { readonly kind: "actuationUncertain" }
+  | { readonly kind: "actuationRefused"; readonly reason: string }
+  /**
+   * The message's body is too short to tell its turn from another's in a transcript (15-fleet-commands.md §4.4),
+   * so the closed loop's own answer decides: confirmed when it saw the text submitted, unverifiable when it did not.
+   */
+  | { readonly kind: "tooShort"; readonly isSubmitSeen: boolean }
+  | { readonly kind: "providerNotConfirmable" }
+  | { readonly kind: "transcriptMatch" }
+  /** Positive late native receipt may resolve uncertainty, never replay it. */
+  | { readonly kind: "lateNativeTranscriptMatch" }
+  | { readonly kind: "confirmExpired" }
+  | { readonly kind: "seatGone" };
+
+export interface DeliveryEffect {
+  readonly kind: "rejected";
+  readonly event: DeliveryEvent["kind"];
+  readonly state: DeliveryStateKind;
+}
+
+export interface DeliveryTransition {
+  readonly state: DeliveryState;
+  readonly effects: readonly DeliveryEffect[];
+}
+
+/** One row of message_outbox (15-fleet-commands.md §4.1). */
+export interface StoredDelivery {
+  readonly messageId: string;
+  readonly sender: string;
+  readonly recipient: SeatName;
+  /** The stamped text `${sender}: ${collapsed}` (15-fleet-commands.md §4.3). */
+  readonly text: string;
+  /** Terminal: normalized stamped text or hash. Native: daemon-generated frame id, matched against peer origin metadata. */
+  readonly normalizedHash: string;
+  readonly idempotencyKey: string | undefined;
+  /** The resolved route; undefined is reserved for rows without a route choice. */
+  readonly delivery?: "terminal" | "channel" | undefined;
+  /**
+   * The registered Claude session selected before native intent was persisted. A receipt always reads this
+   * session's transcript after a restart; rows written before native target persistence fall back to the seat.
+   */
+  readonly nativeSessionId?: string | undefined;
+  readonly state: DeliveryStateKind;
+  readonly attempts: number;
+  readonly failureReason: string | undefined;
+  /**
+   * The transcript's byte size when the baseline was taken (15-fleet-commands.md §4.4): at enqueue, or for a row
+   * that had none then, just before its paste or at the first poll that finds the file. 0 when the seat's
+   * transcript path was known and nothing was written to it yet. Undefined while no transcript could be attributed
+   * to the seat at all, which is an unknown baseline, never an empty one.
+   */
+  readonly baselineBytes: number | undefined;
+  /** The message's occurrences already in the transcript when the baseline was taken; 0 while it is unknown. */
+  readonly priorMatches: number;
+  readonly enqueuedAt: WallMs;
+  readonly updatedAt: WallMs;
+  readonly screenHash: number | undefined;
+  readonly actuatedAt: WallMs | undefined;
+  /**
+   * Driver state: the first wall ms the actuation was held for a modal (15-fleet-commands.md §4.5). It is
+   * persisted, so the 20 s GIVEUP window survives a restart. It is also the proof that nothing was pasted: a
+   * row turns `actuating` without it only in the intent write, the last write before the paste, inside the
+   * seat's input turn. So an `actuating` row that still carries it was never submitted, and one that does not
+   * may have been.
+   */
+  readonly heldAt?: WallMs | undefined;
+  /** Driver state: the reason the hold gives up with if it outlasts its window, persisted beside `heldAt`. */
+  readonly holdReason?: HoldReason | undefined;
+  /**
+   * Driver state: the transcript occurrence this row confirmed on (15-fleet-commands.md §4.4, one claim per
+   * outbox row, ever). Persisted, so a restart cannot hand an occurrence a confirmed row already took to a
+   * later message with the same text.
+   */
+  readonly claim?: DeliveryClaim | undefined;
+  /**
+   * Why the last confirmation poll left this row `actuated` (15-fleet-commands.md §4.4). Written only when it
+   * changes, kept when the deadline settles the row `unverifiable`, and cleared when the row confirms.
+   */
+  readonly lastCheck?: DeliveryCheck | undefined;
+}
+
+/**
+ * What one confirmation poll found when it could not confirm the row (15-fleet-commands.md §4.4):
+ *
+ * - `transcript-missing`: there is no transcript file to read yet: none is located for the seat, or the
+ *   located file is not written.
+ * - `transcript-unreadable`: the file is there but could not be sized or read (its permissions, or a
+ *   rotation in the middle of the read). It is never counted as zero matches.
+ * - `no-new-match`: the file was read, and holds no occurrence of the message past its baseline that a
+ *   confirmed row has not already taken.
+ * - `claims-unreadable`: a new occurrence is there, but the outbox could not say which occurrences confirmed
+ *   rows already hold, so none can be taken.
+ */
+export type DeliveryCheck =
+  | "transcript-missing"
+  | "transcript-unreadable"
+  | "no-new-match"
+  | "claims-unreadable";
+
+/**
+ * Why a held row is held, which is the failure reason it ends with when the hold gives up (15-fleet-commands.md
+ * §4.5): `modal-held` once any probe of this hold saw a modal, `modal-probe-failed` while every probe of it
+ * failed to read the frame. A frame that could never be read is not reported as a modal.
+ */
+export type HoldReason = "modal-held" | "modal-probe-failed";
+
+/** One transcript occurrence of a message's normalized text: the file and which match it was (1-based). */
+export interface DeliveryClaim {
+  readonly path: string;
+  readonly ordinal: number;
+}
+
+/** Accepted receipt — never claims delivered (15-fleet-commands.md §3.2). */
+export interface SendReceipt {
+  readonly messageId: string;
+  readonly state: DeliveryStateKind;
+}
+
+/**
+ * Why `sendMessage` refused a message: only a malformed one. A recipient the daemon does not know is refused
+ * by dispatch before messaging is asked (15-fleet-commands.md §3.4), since only dispatch knows the live seats.
+ */
+export interface SendFailure {
+  readonly kind: "malformed";
+  readonly reason: string;
+}

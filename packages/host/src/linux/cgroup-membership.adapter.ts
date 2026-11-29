@@ -1,0 +1,167 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import type {
+  ContainmentKey,
+  ContainmentMembership,
+  MemberBudget,
+  Members,
+  Membership,
+} from "../containment-membership.port.ts";
+import type { Read } from "../process-facts.port.ts";
+import { scopeCgroupPathOf } from "./cgroup-path.ts";
+
+/*
+ * ContainmentMembership on Linux, where a seat's containment is a systemd scope's cgroup (cgroups(7)). A process is in
+ * it when its own `/proc/<pid>/cgroup` names the scope at the place the leader's does. Reads are synchronous, as the
+ * scan reads a scope twice and compares, and node:fs is the one way Bun reads a file synchronously
+ * (11-bun-native-policy.md).
+ */
+
+/** The nested cgroups one read of a scope walks at most. */
+const MAX_GROUPS = 128;
+const POSITIVE_ID = /^[1-9]\d*$/u;
+const SPACE = /\s+/u;
+const UNIFIED_RECORD = "0::/";
+
+/** The pids `cgroup.procs` lists, sorted and once each; anything else in it is no list this reader trusts. */
+function processIds(contents: string): number[] {
+  const trimmed = contents.trim();
+  if (trimmed === "") {
+    return [];
+  }
+  const ids = trimmed.split(SPACE);
+  if (ids.some((id) => !(POSITIVE_ID.test(id) && Number.isSafeInteger(Number(id))))) {
+    throw new Error("process ids are unreadable");
+  }
+  return [...new Set(ids.map(Number))].sort((left, right) => left - right);
+}
+
+/** Every pid in `folder` and the cgroups nested in it, within the budget, or a throw that says which ran out. */
+function memberPids(folder: string, budget: MemberBudget): number[] {
+  const pending = [folder];
+  const pids = new Set<number>();
+  for (const group of pending) {
+    if (Date.now() > budget.until || pending.length > MAX_GROUPS) {
+      throw new Error("scope scan budget exceeded");
+    }
+    for (const pid of processIds(readFileSync(`${group}/cgroup.procs`, "utf8"))) {
+      pids.add(pid);
+    }
+    if (pids.size > budget.processes) {
+      throw new Error("scope process budget exceeded");
+    }
+    for (const entry of readdirSync(group, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        pending.push(`${group}/${entry.name}`);
+      }
+    }
+  }
+  return [...pids].sort((left, right) => left - right);
+}
+
+/**
+ * Whether a process's own record proves it elsewhere than scope `id`: a unified record that climbs with no `..` and has
+ * no segment of the scope's name. Anything else, as the scope's name at another place, proves neither.
+ */
+function isProvenElsewhere(records: string, id: string): boolean {
+  const unified = records
+    .trim()
+    .split("\n")
+    .find((line) => line.startsWith(UNIFIED_RECORD));
+  if (unified === undefined) {
+    return false;
+  }
+  const segments = unified.slice(UNIFIED_RECORD.length - 1).split("/");
+  return !(segments.includes("..") || segments.includes(id));
+}
+
+function isMissingFile(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "ENOENT";
+}
+
+function reasonOf(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
+/**
+ * ContainmentMembership over `procRoot` and `cgroupRoot`, which are /proc and /sys/fs/cgroup but for this adapter's
+ * own tests. A process cannot leave its cgroup on its own, so membership is proof.
+ */
+export function createCgroupMembership(
+  options: { readonly procRoot?: string; readonly cgroupRoot?: string } = {},
+): ContainmentMembership {
+  const procRoot = options.procRoot ?? "/proc";
+  const cgroupRoot = options.cgroupRoot ?? "/sys/fs/cgroup";
+  const recordsOf = (pid: number): string => readFileSync(`${procRoot}/${pid}/cgroup`, "utf8");
+  /** The scope's cgroup folder as the leader's own record names it; a leader outside it throws why. */
+  const folderOf = ({ id, leader }: ContainmentKey): string => {
+    const path = scopeCgroupPathOf(recordsOf(leader), id);
+    if (!path.ok) {
+      throw new Error(path.error);
+    }
+    return `${cgroupRoot}${path.value}`;
+  };
+  /**
+   * The leader's own placement, from its own record: inside where it names the scope, outside where it proves another
+   * group or the process has ended, and unknown for a pid that names no process or a record that proves neither.
+   */
+  const leaderPlacement = (id: string, pid: number): Membership => {
+    if (pid <= 0) {
+      return "unknown";
+    }
+    let records: string;
+    try {
+      records = recordsOf(pid);
+    } catch (error) {
+      if (isMissingFile(error)) {
+        return "outside";
+      }
+      return "unknown";
+    }
+    if (scopeCgroupPathOf(records, id).ok) {
+      return "inside";
+    }
+    if (isProvenElsewhere(records, id)) {
+      return "outside";
+    }
+    return "unknown";
+  };
+  return {
+    canLeave: false,
+    members: (containment: ContainmentKey, budget: MemberBudget): Read<Members> => {
+      try {
+        const folder = folderOf(containment);
+        const record = statSync(folder, { bigint: true });
+        const pids = memberPids(folder, budget);
+        if (!pids.includes(containment.leader)) {
+          return { kind: "unreadable", reason: "the scope scan did not include the leader" };
+        }
+        return { kind: "known", value: { mark: `${record.dev}:${record.ino}`, pids } };
+      } catch (error) {
+        return { kind: "unreadable", reason: reasonOf(error) };
+      }
+    },
+    membership: (containment: ContainmentKey, pid: number): Membership => {
+      const { id } = containment;
+      if (pid === containment.leader) {
+        return leaderPlacement(id, pid);
+      }
+      try {
+        const folder = folderOf(containment);
+        const records = recordsOf(pid);
+        const path = scopeCgroupPathOf(records, id);
+        if (path.ok && `${cgroupRoot}${path.value}` === folder) {
+          return "inside";
+        }
+        if (!path.ok && isProvenElsewhere(records, id)) {
+          return "outside";
+        }
+        return "unknown";
+      } catch {
+        return "unknown";
+      }
+    },
+  };
+}

@@ -1,0 +1,128 @@
+import { expect, test } from "bun:test";
+import { pipeBindings } from "../composition/pipe-bindings.ts";
+import { createOpenTurnWatch } from "./pipe-open-turn.service.ts";
+import type { PipeChild } from "./pipe-run.types.ts";
+import { createStdoutRelay } from "./pipe-stdout-relay.service.ts";
+
+/*
+ * Behavior tests for a model switch that replaces a pipe seat's program while its turn runs: Desktop is told the
+ * turn ended, after the stopped program's last line, so the next message is taken instead of queued behind a turn
+ * that no longer exists. A turn that ended on its own, and a seat's first program, get nothing added.
+ */
+
+const encoder = new TextEncoder();
+const ASSISTANT_LINE = '{"type":"assistant","message":{"role":"assistant","content":[]},"session_id":"s-1"}';
+const RESULT_LINE = '{"type":"result","subtype":"success","is_error":false,"session_id":"s-1"}';
+const INIT_LINE = '{"type":"system","subtype":"init","session_id":"s-1"}';
+
+interface Program {
+  readonly child: PipeChild;
+  say(line: string): void;
+  stop(): void;
+}
+
+function createProgram(pid: number): Program {
+  let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+  const output = new ReadableStream<Uint8Array>({
+    start: (started: ReadableStreamDefaultController<Uint8Array>): void => {
+      controller = started;
+    },
+  });
+  const child: PipeChild = {
+    pid,
+    exited: Promise.withResolvers<never>().promise,
+    signal: (): void => undefined,
+    input: undefined,
+    output,
+  };
+  return {
+    child,
+    say: (line: string): void => controller?.enqueue(encoder.encode(`${line}\n`)),
+    stop: (): void => controller?.close(),
+  };
+}
+
+function createSeat(): { lines(): readonly string[]; attach(program: Program): void } {
+  const written: string[] = [];
+  let watch: ReturnType<typeof createOpenTurnWatch> | undefined;
+  const stdout = createStdoutRelay(
+    (bytes: Uint8Array): void => {
+      written.push(new TextDecoder().decode(bytes));
+    },
+    { onLine: (line: string): void => watch?.onChildLine(line) },
+  );
+  watch = createOpenTurnWatch(stdout, {
+    frames: pipeBindings.process.desktop.frames,
+    uuid: () => "uuid-1",
+  });
+  return {
+    lines: (): readonly string[] =>
+      written
+        .join("")
+        .split("\n")
+        .filter((line) => line.length > 0),
+    attach: (program: Program): void => watch.attach(program.child),
+  };
+}
+
+async function settle(): Promise<void> {
+  await Bun.sleep(1);
+}
+
+test("a program replaced while its turn runs leaves Desktop a turn that ended, after its last line", async () => {
+  const seat = createSeat();
+  const first = createProgram(1);
+  const second = createProgram(2);
+  seat.attach(first);
+  first.say(INIT_LINE);
+  first.say(ASSISTANT_LINE);
+  await settle();
+  first.stop();
+  seat.attach(second);
+  await settle();
+  second.say(INIT_LINE);
+  await settle();
+
+  const [init, assistant, ended, idle, ...afterSwitch] = seat.lines();
+  expect([init, assistant]).toEqual([INIT_LINE, ASSISTANT_LINE]);
+  expect(ended).toStartWith('{"type":"result","subtype":"error_during_execution","is_error":true');
+  expect(ended).toContain("The model was changed while this turn was running");
+  expect(ended).toContain('"session_id":"s-1"');
+  expect(idle).toStartWith('{"type":"system","subtype":"session_state_changed","state":"idle"');
+  expect(afterSwitch).toEqual([INIT_LINE]);
+});
+
+test("a program replaced after its turn ended has nothing added", async () => {
+  const seat = createSeat();
+  const first = createProgram(1);
+  const second = createProgram(2);
+  seat.attach(first);
+  first.say(ASSISTANT_LINE);
+  first.say(RESULT_LINE);
+  await settle();
+  first.stop();
+  seat.attach(second);
+  await settle();
+  second.say(INIT_LINE);
+  await settle();
+
+  expect(seat.lines()).toEqual([ASSISTANT_LINE, RESULT_LINE, INIT_LINE]);
+});
+
+test("a turn the replacement runs to its end is not ended twice", async () => {
+  const seat = createSeat();
+  const first = createProgram(1);
+  const second = createProgram(2);
+  seat.attach(first);
+  first.say(ASSISTANT_LINE);
+  await settle();
+  first.stop();
+  seat.attach(second);
+  await settle();
+  second.say(ASSISTANT_LINE);
+  second.say(RESULT_LINE);
+  await settle();
+
+  expect(seat.lines().filter((line) => line.startsWith('{"type":"result"'))).toHaveLength(2);
+  expect(seat.lines().at(-1)).toBe(RESULT_LINE);
+});

@@ -1,0 +1,94 @@
+import { compactBoundaryFrame, compactingStatusFrame, compactionLinesOf } from "./acp-compaction.policy.ts";
+import type { Compaction } from "./acp-compaction.types.ts";
+import type { DrawerState } from "./acp-turn-drawer.types.ts";
+import { closeMessage, queueRawTranscriptLine } from "./acp-turn-stream.service.ts";
+
+/*
+ * Ends the Claude transcript where `agy` compacted its own context, so both hold the same conversation. The
+ * compaction is written the moment it is seen, never later: a boundary written after newer steps would cut those
+ * steps out of what a model resuming the transcript reads. A message opened before `agy` began compacting is closed
+ * before the boundary. One fact then decides each running tool call: a call whose message is written lies before
+ * the boundary and is one `agy` no longer holds, so its result, when it comes, is shown and kept out of the
+ * transcript, where it would be a result with no call; a call still in the open message is written after the
+ * boundary with its result. A call and its result are never split across it.
+ */
+
+/** When `agy` began compacting, by the stamp it gave; now when it gave none. */
+function cutoffOf(state: DrawerState, compaction: Compaction): number {
+  return compaction.createdAtMs ?? state.deps.now();
+}
+
+function closeMessageDrawnBefore(state: DrawerState, cutoff: number): void {
+  if (state.messageId === undefined || state.messageOpenedAt > cutoff) {
+    return;
+  }
+  let stopReason = "end_turn";
+  if (state.messageBlocks.some((block) => block.type === "tool_use")) {
+    stopReason = "tool_use";
+  }
+  closeMessage(state, stopReason);
+}
+
+/**
+ * The calls already written, and so before the boundary, are ones `agy` no longer holds: their results stay out of
+ * the transcript. A call still in the open message is written after the boundary, and keeps its result.
+ */
+function forgetWrittenToolUses(state: DrawerState): void {
+  const stillOpen = new Set<string>();
+  if (state.messageId !== undefined) {
+    for (const block of state.messageBlocks) {
+      if (block.type === "tool_use" && typeof block.id === "string") {
+        stillOpen.add(block.id);
+      }
+    }
+  }
+  for (const toolCallId of state.unansweredToolUses) {
+    if (!stillOpen.has(toolCallId)) {
+      state.unansweredToolUses.delete(toolCallId);
+      state.compactedToolUses.add(toolCallId);
+    }
+  }
+}
+
+/**
+ * `agy` compacts before it answers this turn, which takes it a minute or more with nothing to draw: Desktop is told,
+ * so the wait reads as a compaction and not as a session that stopped.
+ */
+function showCompacting(state: DrawerState): void {
+  state.isCompactingShown = true;
+  state.deps.writeLine(compactingStatusFrame(state.frameContext, "compacting"));
+}
+
+/** The compaction Desktop was told of is over: `agy` made it, or it drew or ended the turn without one seen. */
+function endCompactingShown(state: DrawerState, outcome: "compacted" | "over"): void {
+  if (!state.isCompactingShown) {
+    return;
+  }
+  state.isCompactingShown = false;
+  state.deps.writeLine(compactingStatusFrame(state.frameContext, outcome));
+}
+
+/** `agy` compacted: the transcript ends there too, with `agy`'s summary as the start of what follows. */
+function compactTranscript(state: DrawerState, compaction: Compaction): void {
+  endCompactingShown(state, "compacted");
+  closeMessageDrawnBefore(state, cutoffOf(state, compaction));
+  forgetWrittenToolUses(state);
+  const boundaryUuid = state.deps.uuid();
+  const summaryUuid = state.deps.uuid();
+  const lines = compactionLinesOf({
+    owner: state.deps.owner,
+    previousUuid: state.parentUuid,
+    boundaryUuid,
+    summaryUuid,
+    timestamp: new Date(state.deps.now()).toISOString(),
+    summary: compaction.summary,
+    preTokens: compaction.preTokens,
+  });
+  for (const line of lines) {
+    void queueRawTranscriptLine(state, line);
+  }
+  state.parentUuid = summaryUuid;
+  state.deps.writeLine(compactBoundaryFrame(state.frameContext, compaction.preTokens));
+}
+
+export { compactTranscript, endCompactingShown, showCompacting };

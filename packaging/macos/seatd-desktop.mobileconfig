@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  seatd: turns Claude Desktop's Code-session launcher on, on a Mac.
+
+  Desktop on macOS reads claudeCodeProcessWrapperEnabled only from the managed preferences for
+  com.anthropic.claudefordesktop (/Library/Managed Preferences/com.anthropic.claudefordesktop.plist),
+  which a configuration profile fills — a preference written by hand with `defaults write` is not
+  read.
+
+  Install: open this file (double-click, or `open packaging/macos/seatd-desktop.mobileconfig`), then
+  System Settings asks for an administrator's password, because the profile is system-scoped. Or
+  deliver it through your device manager like any custom payload. Desktop must be quit and reopened
+  after it is installed.
+
+  Remove: System Settings, Privacy & Security, Profiles, select "seatd: Claude Desktop's Code
+  launcher", remove (an administrator's password again).
+-->
+<plist version="1.0">
+<dict>
+	<key>PayloadContent</key>
+	<array>
+		<dict>
+			<key>PayloadType</key>
+			<string>com.anthropic.claudefordesktop</string>
+			<key>PayloadIdentifier</key>
+			<string>ai.torad.seatd.desktop-launcher</string>
+			<key>PayloadUUID</key>
+			<string>38711562-48C1-4630-BE06-99C63AB90E1A</string>
+			<key>PayloadVersion</key>
+			<integer>1</integer>
+			<key>PayloadEnabled</key>
+			<true/>
+			<key>PayloadDisplayName</key>
+			<string>seatd: Claude Code's corporate launcher</string>
+			<key>claudeCodeProcessWrapperEnabled</key>
+			<true/>
+		</dict>
+	</array>
+	<key>PayloadDisplayName</key>
+	<string>seatd: Claude Desktop's Code launcher</string>
+	<key>PayloadIdentifier</key>
+	<string>ai.torad.seatd.desktop-launcher</string>
+	<key>PayloadOrganization</key>
+	<string>Torad Labs</string>
+	<key>PayloadRemovalDisallowed</key>
+	<false/>
+	<key>PayloadScope</key>
+	<string>System</string>
+	<key>PayloadType</key>
+	<string>Configuration</string>
+	<key>PayloadUUID</key>
+	<string>F225F111-1E1C-4902-AC6F-792AB3FF2CC3</string>
+	<key>PayloadVersion</key>
+	<integer>1</integer>
+</dict>
+</plist>

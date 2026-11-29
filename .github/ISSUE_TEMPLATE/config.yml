@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/torad-labs/seatd/security/advisories/new
+    about: Report vulnerabilities privately through GitHub Security Advisories, never as a public issue. See SECURITY.md for the threat model and what to include.
+  - name: Contributing guide
+    url: https://github.com/torad-labs/seatd/blob/main/CONTRIBUTING.md
+    about: Setup, checks and conventions for proposing a change yourself.
+  - name: Architecture documentation
+    url: https://github.com/torad-labs/seatd/blob/main/docs/architecture.md
+    about: How seatd is designed, its parts and the contract it keeps.

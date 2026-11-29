@@ -1,0 +1,163 @@
+import { afterAll, expect, test } from "bun:test";
+import { peerMessage, readyWithin, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
+import {
+  type Bridge,
+  ended,
+  OPEN_TOOL,
+  occurrences,
+  peerViewOf,
+  recordOf,
+  SEAT_IDENTITY,
+  SESSION,
+  startBridge,
+  transcriptRecords,
+} from "./_acp-peer-seated-scene.ts";
+import type { JsonRecord } from "./acp.types.ts";
+import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
+
+/*
+ * The two doors into a `seatd-pipe --acp` session a seatd daemon seat holds: the seat's pipe input, which the daemon
+ * fills with a line of its own carrying the identity it verified, and the peer socket, which every other program
+ * reaches by the session record. Each message arrives once, through its own door, and only the daemon's door can say
+ * who sent it. A daemon from before `pipe-peer-socket` is told nothing by the launcher, so its bridge names no socket
+ * and that daemon keeps the one door it has always had (37-splice-bundled-seatd.md section 8).
+ */
+
+const PEER_TEXT = "the cache is stale";
+const DAEMON_TEXT = "operator: ship it";
+const DAEMON_MESSAGE_ID = "daemon-m1";
+/** A process start the daemon stamps on its own line, as the daemon reads it from the host's facts. */
+const VERIFIED_START = "32713329";
+/** Each case runs a real bridge and a scripted agent to its end, which the default per-test deadline does not cover. */
+const SEATED_TEST_MS = 30_000;
+
+const roots: string[] = [];
+afterAll(async () => {
+  await Promise.all(roots.map((root) => Bun.$`rm -rf ${root}`.quiet()));
+});
+
+function start(options: {
+  readonly identity: readonly (readonly [string, string])[];
+  readonly agent?: string;
+  readonly peerSocket?: "on" | "off" | undefined;
+}): Promise<Bridge> {
+  return startBridge({
+    ...options,
+    trackRoot: (root: string): void => {
+      roots.push(root);
+    },
+  });
+}
+
+/**
+ * The line seatd's daemon puts into a pipe seat's input for a message of its own: the Claude profile's `pipeTurn`
+ * (`default-profiles.json`) filled with the envelope, and the peer origin the daemon verified itself.
+ */
+function daemonPipeTurnLine(pid: number): string {
+  const origin = wireObject([
+    ["kind", "peer"],
+    ["msg_id", DAEMON_MESSAGE_ID],
+    ["verifiedPeerPid", pid],
+    ["verifiedPeerProcStart", VERIFIED_START],
+  ]);
+  return JSON.stringify(
+    wireObject([
+      ["type", "user"],
+      [
+        "message",
+        {
+          role: "user",
+          content: `<cross-session-message from-name="seatd">\n${DAEMON_TEXT}\n</cross-session-message>`,
+        },
+      ],
+      ["parent_tool_use_id", null],
+      ["priority", "next"],
+      ["origin", origin],
+    ]),
+  );
+}
+
+test(
+  "a seated session whose launcher says nothing names no socket in its record, and the daemon's own line still reaches agy",
+  async () => {
+    const bridge = await start({ identity: SEAT_IDENTITY });
+    try {
+      const record = await recordOf(bridge);
+      expect(record).toMatchObject({ pid: bridge.child.pid, bridge: "seatd-pipe", sessionId: SESSION });
+      // A daemon from before the route rule would take a socket it found here and lose the sender's verified
+      // identity with it, so under such a daemon the record says exactly what it always said.
+      expect([record.messagingSocketPath, record.peerProtocol]).toEqual([undefined, undefined]);
+
+      bridge.child.stdin.write(`${daemonPipeTurnLine(bridge.child.pid)}\n`);
+      await readyWithin(
+        async () => (await bridge.prompts()).includes(DAEMON_TEXT),
+        "the daemon's own line reaching agy",
+      );
+      expect(occurrences(await bridge.prompts(), DAEMON_TEXT)).toBe(1);
+    } finally {
+      await ended(bridge);
+    }
+  },
+  SEATED_TEST_MS,
+);
+
+test(
+  "a seated session takes both doors in one agy turn: the daemon's line through its input and a peer's through the socket, each once",
+  async () => {
+    const bridge = await start({ identity: SEAT_IDENTITY, agent: "open-turn", peerSocket: "on" });
+    try {
+      const peer = await peerViewOf(bridge);
+      const sender = await receivePeerReceipt(bridge.root);
+      try {
+        // A typed turn opens, and stays open on a foreground tool, so both messages arrive while it runs.
+        bridge.child.stdin.write(
+          `${JSON.stringify({ type: "user", message: { role: "user", content: "run the build" } })}\n`,
+        );
+        await readyWithin(() => bridge.said().includes(OPEN_TOOL), "the turn opening on its tool");
+
+        bridge.child.stdin.write(`${daemonPipeTurnLine(bridge.child.pid)}\n`);
+        await sendPeerLines(peer.socketPath, [
+          peer.auth,
+          peerMessage(bridge.root, "socket-m1", PEER_TEXT),
+          "",
+        ]);
+
+        await readyWithin(async () => {
+          const prompts = await bridge.prompts();
+          return prompts.includes(DAEMON_TEXT) && prompts.includes(PEER_TEXT);
+        }, "both doors' messages reaching agy");
+        const prompts = await bridge.prompts();
+        expect([occurrences(prompts, DAEMON_TEXT), occurrences(prompts, PEER_TEXT)]).toEqual([1, 1]);
+        expect(await sender.receipt).toMatchObject({
+          status: "delivered",
+          ...wireObject([["orig_msg_id", "socket-m1"]]),
+        });
+      } finally {
+        sender.close();
+      }
+
+      // Each message's own origin is in the transcript: the daemon's receipt reads the identity it verified, and
+      // the peer's reads the id its sender gave.
+      const origins = (await transcriptRecords(bridge))
+        .map((record) => recordField(record, "origin"))
+        .filter((origin) => stringField(origin, "kind") === "peer");
+      const originOf = (id: string): JsonRecord | undefined =>
+        origins.find((origin) => stringField(origin, "msg_id") === id);
+      expect(originOf(DAEMON_MESSAGE_ID)).toMatchObject({
+        verifiedPeerPid: bridge.child.pid,
+        verifiedPeerProcStart: VERIFIED_START,
+      });
+      // Only the daemon's door carries an identity the daemon verified itself. A peer at the socket is never
+      // stamped with one, so no receipt of the daemon's can ever read a socket delivery as its own message.
+      const overSocket = originOf("socket-m1");
+      expect(overSocket).toBeDefined();
+      expect([overSocket?.verifiedPeerPid, overSocket?.verifiedPeerProcStart]).toEqual([
+        undefined,
+        undefined,
+      ]);
+    } finally {
+      await ended(bridge);
+    }
+  },
+  SEATED_TEST_MS,
+);

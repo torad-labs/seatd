@@ -1,0 +1,73 @@
+import { removeFileIfThereSync } from "../adapters/host-files/peer-files.adapter.ts";
+import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
+import { hostPidDomain, readProcStart } from "../composition/platform.ts";
+import type { SessionRecordStore } from "./acp.types.ts";
+import { peerRecordFields } from "./acp-peer-record.policy.ts";
+
+/*
+ * The session record `seatd-pipe --acp` keeps at `<config>/sessions/<pid>.json` while it runs: what Claude Desktop,
+ * seatd's daemon and any peer read to find this session, written again at each change of its status and withdrawn
+ * when it ends. Its path comes from `acp-files.adapter.ts`.
+ */
+
+const ENTRYPOINT = "claude-desktop";
+const BRIDGE_KIND = "seatd-pipe";
+
+function createSessionRecordStore(options: {
+  readonly path: string | undefined;
+  readonly cwd: string;
+  readonly version: string;
+  readonly hostSessionId: string | undefined;
+  /** Whether the record names the socket this session serves, if it serves one (`acp-peer-record.policy.ts`). */
+  readonly canNamePeerSocket: boolean;
+}): SessionRecordStore {
+  let socketPath: string | undefined;
+  const startedAt = Date.now();
+  const procStartPromise = readProcStart(process.pid);
+  const pidDomain = hostPidDomain();
+  return {
+    setPeerSocket: (path: string): void => {
+      if (options.canNamePeerSocket) {
+        socketPath = path;
+      }
+    },
+    write: async (input: { readonly isBusy: boolean; readonly sessionId: string }): Promise<void> => {
+      if (options.path === undefined) {
+        return;
+      }
+      const now = Date.now();
+      const procStart = await procStartPromise;
+      let status = "idle";
+      if (input.isBusy) {
+        status = "busy";
+      }
+      const record: Record<string, string | number> = {
+        pid: process.pid,
+        sessionId: input.sessionId,
+        cwd: options.cwd,
+        startedAt,
+        version: options.version,
+        kind: "interactive",
+        entrypoint: ENTRYPOINT,
+        bridge: BRIDGE_KIND,
+        status,
+        updatedAt: now,
+        statusUpdatedAt: now,
+        ...peerRecordFields({ socketPath, procStart, pidDomain }),
+      };
+      if (options.hostSessionId !== undefined && options.hostSessionId.length > 0) {
+        record.hostSessionId = options.hostSessionId;
+      }
+      try {
+        replacePrivateFileSync(options.path, JSON.stringify(record));
+      } catch {
+        // Ignore session record write errors so Desktop turns continue uninterrupted.
+      }
+    },
+    remove: (): Promise<void> => Promise.resolve(removeFileIfThereSync(options.path)),
+    // At once, so a forced exit can withdraw it too.
+    removeSync: (): void => removeFileIfThereSync(options.path),
+  };
+}
+
+export { createSessionRecordStore };

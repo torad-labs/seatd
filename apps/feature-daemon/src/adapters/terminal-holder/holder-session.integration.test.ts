@@ -1,0 +1,197 @@
+import { expect, test } from "bun:test";
+import {
+  encodeData,
+  encodeHeldEnd,
+  encodeRefused,
+  encodeReplayData,
+  encodeReplayEnd,
+  encodeSpawned,
+  encodeSpawnFailed,
+  encodeTerminal,
+} from "@seatd/holder-protocol/holder-encoders";
+import { MAX_HOLDER_FRAME_BYTES } from "@seatd/holder-protocol/holder-protocol";
+import type { TerminalSpawn } from "#features/seats/terminal-holder.port.ts";
+import { type SessionPeerRig, sessionPeerRig } from "./_holder-session-peer.ts";
+import { waitFor } from "./_holder-wait-peer.ts";
+import { openSession } from "./holder-session.ts";
+
+const HANDOVER_MS = 1000;
+const ENV_ENTRY_BYTES = 65_536;
+
+function connect(rig: SessionPeerRig): ReturnType<typeof openSession> {
+  return openSession({
+    ...rig,
+    deadline: rig.clock.monotonicMs() + HANDOVER_MS,
+  });
+}
+
+/** The failure must settle while the peer remains open, rather than relying on fixture teardown. */
+async function settled<T>(promise: Promise<T>): Promise<T> {
+  const answer: { value?: { readonly result: T } } = {};
+  void promise.then((result) => {
+    answer.value = { result };
+  });
+  return (await waitFor(() => answer.value)).result;
+}
+
+function spawnRequest(rig: SessionPeerRig): TerminalSpawn {
+  return {
+    argv: ["arbitrary-command", "literal;argument"],
+    cwd: rig.rootDir,
+    env: {},
+    size: { cols: 80, rows: 24 },
+    terminalName: "xterm-256color",
+    tag: { fixture: true },
+  };
+}
+
+test("an oversized accumulated environment is refused, and later valid spawns still settle", async () => {
+  await using rig = await sessionPeerRig();
+  const connecting = connect(rig);
+  const peer = await rig.peer();
+  peer.handOver();
+  const connected = await connecting;
+  if (!connected.ok) {
+    throw new Error(connected.error.reason);
+  }
+  const connection = connected.value;
+  const request = spawnRequest(rig);
+  const env = Object.fromEntries(
+    Array.from({ length: MAX_HOLDER_FRAME_BYTES / ENV_ENTRY_BYTES + 1 }, (_unused, index) => [
+      `ENTRY_${index}`,
+      "x".repeat(ENV_ENTRY_BYTES),
+    ]),
+  );
+  expect(await settled(connection.spawn({ ...request, env }))).toMatchObject({
+    ok: false,
+    error: { reason: expect.stringContaining("too large") },
+  });
+  expect(peer.messages.filter((message) => message.kind === "spawn")).toHaveLength(0);
+  expect(peer.isClosed).toBe(false);
+
+  const refused = connection.spawn(request);
+  const first = await waitFor(() => peer.messages.find((message) => message.kind === "spawn"));
+  peer.send(encodeSpawnFailed({ request: first.request, reason: "fixture refusal" }));
+  expect(await refused).toEqual({ ok: false, error: { reason: "fixture refusal" } });
+  const good = connection.spawn(request);
+  const next = await waitFor(() =>
+    peer.messages.find((message) => message.kind === "spawn" && message.request !== first.request),
+  );
+  if (next.kind !== "spawn") {
+    throw new Error("The fixture needs the next spawn");
+  }
+  peer.send(encodeSpawned({ request: next.request, id: 1, pid: 5150 }));
+  expect(await good).toEqual({ ok: true, value: { id: 1, pid: 5150 } });
+  const closing = connection.spawn(request);
+  peer.close();
+  expect(await settled(closing)).toMatchObject({
+    ok: false,
+    error: { reason: expect.stringContaining("connection") },
+  });
+});
+
+test.each(["greeting", "handing"])(
+  "a silent %s expires at its handover deadline and permits a new session",
+  async (phase) => {
+    await using rig = await sessionPeerRig();
+    const connecting = connect(rig);
+    const peer = await rig.peer();
+    if (phase === "handing") {
+      rig.clock.advance(HANDOVER_MS / 2);
+      peer.welcome();
+      await waitFor(() =>
+        rig.logger.lines().find((line) => line.message === "the terminal holder welcomed this daemon"),
+      );
+    }
+    rig.clock.advance(HANDOVER_MS - rig.clock.monotonicMs() - 1);
+    expect(rig.clock.pendingTimers).toBe(1);
+    expect(peer.isClosed).toBe(false);
+    rig.clock.advance(1);
+    expect(await settled(connecting)).toMatchObject({
+      ok: false,
+      error: { kind: "unreachable", reason: expect.stringContaining("deadline") },
+    });
+    await waitFor(() => peer.isClosed || undefined);
+    expect(rig.clock.pendingTimers).toBe(0);
+    expect(rig.disconnected).toEqual([]);
+    expect(peer.messages.map((message) => message.kind)).toEqual(["hello"]);
+
+    const retrying = connect(rig);
+    const retry = await rig.peer(1);
+    retry.handOver();
+    const reconnected = await retrying;
+    if (!reconnected.ok) {
+      throw new Error(reconnected.error.reason);
+    }
+    reconnected.value.write(1, new TextEncoder().encode("still usable"));
+    await waitFor(() => retry.messages.find((message) => message.kind === "write"));
+    reconnected.value.detach();
+    expect(rig.clock.pendingTimers).toBe(0);
+  },
+);
+
+test("a completed handover keeps its replay and cancels the deadline for the live connection", async () => {
+  await using rig = await sessionPeerRig();
+  const connecting = connect(rig);
+  const peer = await rig.peer();
+  peer.welcome();
+  const replay = new TextEncoder().encode("held output");
+  peer.send(
+    encodeTerminal({
+      id: 7,
+      pid: 5150,
+      cols: 80,
+      rows: 24,
+      tag: { fixture: true },
+      spawnedAt: 1,
+      offset: replay.byteLength,
+      exit: undefined,
+      replay: { cols: 80, rows: 24, isTruncated: false },
+    }),
+  );
+  peer.send(encodeReplayData({ id: 7, bytes: replay }));
+  peer.send(encodeReplayEnd({ id: 7 }));
+  // Complete the same handover after its replay, without another welcome.
+  peer.send(encodeHeldEnd());
+  const connected = await connecting;
+  if (!connected.ok) {
+    throw new Error(connected.error.reason);
+  }
+  expect(connected.value.held).toMatchObject([
+    { id: 7, pid: 5150, replay: { steps: [{ kind: "output", bytes: replay }] } },
+  ]);
+  expect(rig.clock.pendingTimers).toBe(0);
+  rig.clock.advance(HANDOVER_MS * 2);
+  peer.send(encodeData({ id: 7, bytes: replay }));
+  await waitFor(() => rig.output[0]);
+  expect(rig.disconnected).toEqual([]);
+  connected.value.detach();
+  await waitFor(() => peer.isClosed || undefined);
+  expect(peer.messages.map((message) => message.kind)).toEqual(["hello", "detach"]);
+});
+
+test.each(["refused", "protocol", "closed"])("a %s handover settles and clears its timer", async (ending) => {
+  await using rig = await sessionPeerRig();
+  const connecting = connect(rig);
+  const peer = await rig.peer();
+  if (ending === "refused") {
+    peer.send(encodeRefused({ reason: "fixture refused the token" }));
+  } else if (ending === "protocol") {
+    peer.welcome(2);
+  } else {
+    peer.close();
+  }
+  const answer = await settled(connecting);
+  let kind = "refused";
+  if (ending === "closed") {
+    kind = "unreachable";
+  }
+  expect(answer).toMatchObject({
+    ok: false,
+    error: { kind },
+  });
+  expect(rig.clock.pendingTimers).toBe(0);
+  rig.clock.advance(HANDOVER_MS * 2);
+  expect(rig.disconnected).toEqual([]);
+  await waitFor(() => peer.isClosed || undefined);
+});

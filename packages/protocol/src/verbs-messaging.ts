@@ -1,0 +1,71 @@
+import {
+  argumentsOf,
+  requireStringField,
+  strictOptionalBooleanField,
+  strictOptionalStringField,
+} from "./field-readers.ts";
+import type { JsonObject } from "./json-value.types.ts";
+import { malformed, ok, type ParseResult } from "./protocol-result.ts";
+
+export interface SendMessageArguments {
+  readonly seat: string;
+  readonly text: string;
+  /** A repeat with the same seat and key answers with the first message rather than a second. */
+  readonly idempotencyKey: string | undefined;
+  /** Use the terminal for the sender's own authoritative turn instead of the configured message channel. */
+  readonly delivery: "terminal" | undefined;
+  /**
+   * Behind `verbatim-turn`: the text is a person's own turn, delivered as it was written, its newlines kept and no
+   * sender stamp before it, through the terminal (15-fleet-commands.md section 4.3).
+   */
+  readonly verbatim: boolean | undefined;
+}
+
+/** The hello lists it when `sendMessage` takes `verbatim`; a daemon without it would stamp the text. */
+export const VERBATIM_TURN_CAPABILITY = "verbatim-turn";
+
+export interface DeliveryStatusArguments {
+  readonly messageId: string;
+}
+
+export function parseSendMessage(args: JsonObject | undefined): ParseResult<SendMessageArguments> {
+  const present = argumentsOf(args);
+  const seat = requireStringField(present, "seat");
+  if (!seat.ok) {
+    return seat;
+  }
+  const text = requireStringField(present, "text");
+  if (!text.ok) {
+    return text;
+  }
+  const idempotencyKey = strictOptionalStringField(present, "idempotencyKey");
+  if (!idempotencyKey.ok) {
+    return idempotencyKey;
+  }
+  const delivery = strictOptionalStringField(present, "delivery");
+  if (!delivery.ok) {
+    return delivery;
+  }
+  if (delivery.value !== undefined && delivery.value !== "terminal") {
+    return malformed("delivery must be terminal");
+  }
+  const verbatim = strictOptionalBooleanField(present, "verbatim");
+  if (!verbatim.ok) {
+    return verbatim;
+  }
+  return ok({
+    seat: seat.value,
+    text: text.value,
+    idempotencyKey: idempotencyKey.value,
+    delivery: delivery.value,
+    verbatim: verbatim.value,
+  });
+}
+
+export function parseDeliveryStatus(args: JsonObject | undefined): ParseResult<DeliveryStatusArguments> {
+  const messageId = requireStringField(argumentsOf(args), "messageId");
+  if (!messageId.ok) {
+    return messageId;
+  }
+  return ok({ messageId: messageId.value });
+}

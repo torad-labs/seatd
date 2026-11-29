@@ -1,0 +1,25 @@
+import type { SeatName } from "#kernel/seat-name.ts";
+import type { DeclarationRead, StoredDeclaration } from "./declaration.types.ts";
+
+/**
+ * Durable seat declarations, one row per seat (§2.1). Synchronous like every repository.
+ *
+ * A row that no longer reads back as a declaration is reported as a failed read for its own seat,
+ * never repaired and never replaced by defaults: the stored cell stays as the operator left it
+ * until `put` or `remove` is called on purpose.
+ */
+export interface DeclarationRepository {
+  get(seat: SeatName): DeclarationRead | undefined;
+  /** Every row in insertion order, a damaged one as a failed read so the rest stay reachable. */
+  list(): readonly DeclarationRead[];
+  /**
+   * Inserts or replaces the row for the seat. Its environment is stored without seatd's authority
+   * (`storableLaunchEnv`), whatever the writer copied into it, so no write path keeps a caller's tokens.
+   */
+  put(declaration: StoredDeclaration): void;
+  /** Inserts only when no row, healthy or damaged, already names the seat, its environment stored as `put` stores it. */
+  insertIfAbsent(declaration: StoredDeclaration): boolean;
+  /** Deletes the row, damaged or not. Returns true when a row was present. */
+  remove(seat: SeatName): boolean;
+  has(seat: SeatName): boolean;
+}

@@ -1,0 +1,49 @@
+import { err, type Result } from "#kernel/result.ts";
+import type { ScopeName } from "#kernel/scope-name.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
+import type { SeatExit, SeatGone, SeatState } from "./seat.types.ts";
+
+/** The process id a live or killing seat holds, and nothing for any other state. */
+export function pidOf(state: SeatState): number | undefined {
+  if (state.kind === "live" || state.kind === "killing") {
+    return state.pid;
+  }
+  return undefined;
+}
+
+export function scopeOf(state: SeatState): ScopeName | undefined {
+  switch (state.kind) {
+    case "live":
+    case "killing":
+      return state.scope;
+    case "exitedAwaitingScope":
+    case "stuck":
+      return state.scope;
+    default:
+      return undefined;
+  }
+}
+
+export function exitOf(state: SeatState): SeatExit | undefined {
+  switch (state.kind) {
+    case "exitedAwaitingScope":
+    case "settled":
+    case "stuck":
+      return state.exit;
+    default:
+      return undefined;
+  }
+}
+
+export function hasExited(state: SeatState): boolean {
+  return exitOf(state) !== undefined;
+}
+
+/** The leader completed before shutdown; scope cleanup still decides its final natural or fault stamp. */
+export function isNaturalEndPending(state: SeatState): boolean {
+  return state.kind === "exitedAwaitingScope" && state.deferredStamp === "natural";
+}
+
+export function seatGone(seat: SeatName): Result<never, SeatGone> {
+  return err({ kind: "seatGone", seat });
+}

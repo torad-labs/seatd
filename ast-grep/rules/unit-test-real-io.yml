@@ -1,0 +1,123 @@
+id: unit-test-real-io
+language: TypeScript
+severity: error
+message: A *.test.ts uses in-memory ports and a manual clock. Real I/O is for *.integration.test.ts and *.e2e.test.ts (12-tooling-and-conventions.md).
+note: dependency-cruiser's unit-test-touches-real-io rule holds the runtime modules a unit test imports. Bun's I/O is also reached through the Bun global, which no module graph sees, so this rule holds that half. Bun may be named only as the object of a member read, so it is never aliased, destructured, passed along or indexed by a computed name. An I/O member of Bun (Bun.spawn, Bun.write, Bun.file, Bun.$, Bun.stdout.write and the rest) may be used only where an edge fake takes its place, which is as the target of an assignment, in a typeof type, or saved to a variable that the same file assigns back and uses for nothing else. A call, an argument, a return or a stored copy is refused, and a cast or parentheses around one change nothing. The rule holds names and not data flow, so it does not see Bun reached under another name (globalThis.Bun) or an assignment used as a value.
+files: ["apps/**/*.test.ts", "packages/**/*.test.ts", "scripts/**/*.test.ts"]
+ignores: ["**/*.integration.test.ts", "**/*.e2e.test.ts"]
+utils:
+  # Bun.spawn, Bun.write, Bun.$, Bun.Terminal and the rest of Bun's I/O functions.
+  bun-io-member:
+    kind: member_expression
+    all:
+      - has: { field: object, kind: identifier, regex: "^Bun$" }
+      - has:
+          field: property
+          kind: property_identifier
+          regex: "^(spawn|spawnSync|listen|connect|serve|udpSocket|file|write|mmap|openInEditor|\\$|Terminal|S3Client|RedisClient|SQL)$"
+  # Bun.stdout, Bun.dns and the rest of the objects whose members do I/O.
+  bun-io-namespace:
+    kind: member_expression
+    all:
+      - has: { field: object, kind: identifier, regex: "^Bun$" }
+      - has: { field: property, kind: property_identifier, regex: "^(stdin|stdout|stderr|dns|s3|sql|redis)$" }
+  bun-io-node:
+    any:
+      - matches: bun-io-member
+      - matches: bun-io-namespace
+  # A node that is, or contains, one of Bun's I/O members: the left side of a put-back.
+  holds-bun-io:
+    any:
+      - matches: bun-io-node
+      - has: { stopBy: end, matches: bun-io-node }
+  # What a cast, a pair of parentheses or a non-null mark wraps without changing the value inside.
+  value-wrapper:
+    any:
+      - kind: parenthesized_expression
+      - kind: as_expression
+      - kind: satisfies_expression
+      - kind: non_null_expression
+      - kind: type_assertion
+  # The identifier $SAVED as the whole right side of an assignment to an I/O member: the put-back of a save.
+  put-back:
+    kind: identifier
+    pattern: $SAVED
+    inside:
+      stopBy: { not: { matches: value-wrapper } }
+      kind: assignment_expression
+      field: right
+      has: { field: left, matches: holds-bun-io }
+  # Checked at the node that stands for an I/O function. It is allowed in the two places an edge fake
+  # puts it: as the target of an assignment (Bun.listen = fake), or saved to a variable ($SAVED) that
+  # the file assigns back to an I/O member and mentions nowhere else but its declaration and its
+  # assignments. Casts and parentheses between the node and its place do not change the place.
+  fake-position:
+    any:
+      - inside:
+          stopBy: { not: { matches: value-wrapper } }
+          kind: assignment_expression
+          field: left
+      - all:
+          # The save: const $SAVED = Bun.listen, or $SAVED = Bun.listen.
+          - any:
+              - inside:
+                  stopBy: { not: { matches: value-wrapper } }
+                  kind: variable_declarator
+                  field: value
+                  has: { field: name, kind: identifier, pattern: $SAVED }
+              - inside:
+                  stopBy: { not: { matches: value-wrapper } }
+                  kind: assignment_expression
+                  field: right
+                  has: { field: left, kind: identifier, pattern: $SAVED }
+          # The put-back: Bun.listen = $SAVED, somewhere in the file.
+          - inside:
+              stopBy: end
+              kind: program
+              has: { stopBy: end, matches: put-back }
+          # And no other mention of $SAVED, so the saved function is never called, passed or stored.
+          # An object's shorthand property ({ saved }) is a mention too, though it parses as its own kind.
+          - not:
+              inside:
+                stopBy: end
+                kind: program
+                has:
+                  stopBy: end
+                  any:
+                    - { kind: identifier, pattern: $SAVED }
+                    - { kind: shorthand_property_identifier, pattern: $SAVED }
+                  not:
+                    any:
+                      - inside: { kind: variable_declarator, field: name }
+                      - inside: { kind: assignment_expression, field: left }
+                      - matches: put-back
+rule:
+  any:
+    # Bun.spawn(...), Bun.write(...), Bun.$`...`, new Bun.Terminal(...), and any other use of the
+    # member as a value: const launch = Bun.spawn, run(Bun.spawn), return Bun.write.
+    - matches: bun-io-member
+      not:
+        any:
+          - inside: { stopBy: end, kind: type_query }
+          - matches: fake-position
+    # Bun.stdin.text(), Bun.dns.lookup(...), const out = Bun.stdout, const { write } = Bun.stdout.
+    # The namespace is read only to reach a member, and that member must be in a fake position:
+    # (Bun.stdout as Writer).write = fake.
+    - matches: bun-io-namespace
+      not:
+        any:
+          - inside: { stopBy: end, kind: type_query }
+          - inside:
+              stopBy: { not: { matches: value-wrapper } }
+              kind: member_expression
+              field: object
+              matches: fake-position
+    # Bun itself, anywhere but as the object of a member read: const { spawn } = Bun, const B = Bun,
+    # (Bun as any).spawn(...), Bun["spawn"](...), run(Bun). Bun's namespace types (Bun.Subprocess)
+    # are type syntax and stay allowed.
+    - kind: identifier
+      regex: "^Bun$"
+      not:
+        any:
+          - inside: { kind: member_expression, has: { field: object, kind: identifier, regex: "^Bun$" } }
+          - inside: { kind: nested_type_identifier }

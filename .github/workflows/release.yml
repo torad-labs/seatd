@@ -1,0 +1,246 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Validate release tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Check out tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Verify version, main ancestry, and non-existing release
+        id: version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          case "$REF_NAME" in
+            v*) version="${REF_NAME#v}" ;;
+            *)
+              printf 'release: expected a v* tag, got %s\n' "$REF_NAME" >&2
+              exit 1
+              ;;
+          esac
+          if ! printf '%s\n' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'; then
+            printf 'release: invalid semantic version %s\n' "$version" >&2
+            exit 1
+          fi
+          if ! git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then
+            printf 'release: refs/remotes/origin/main was not fetched\n' >&2
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            printf 'release: tagged commit %s is not on main\n' "$GITHUB_SHA" >&2
+            exit 1
+          fi
+          if gh release view "v${version}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            printf 'release: v%s is already published; refusing to overwrite an existing release\n' "$version" >&2
+            exit 1
+          fi
+          for manifest in apps/pipe/package.json apps/cli/package.json apps/web/package.json; do
+            found="$(LC_ALL=C sed -n 's/^  "version": "\([A-Za-z0-9._+-]*\)",\{0,1\}$/\1/p' "$manifest")"
+            if [ "$found" != "$version" ]; then
+              printf 'release: %s has version %s, expected %s\n' "$manifest" "${found:-<none>}" "$version" >&2
+              exit 1
+            fi
+          done
+          cargo_version="$(LC_ALL=C sed -n 's/^version = "\([A-Za-z0-9._+-]*\)"$/\1/p' packages/screen-engine/native/Cargo.toml)"
+          if [ "$cargo_version" != "$version" ]; then
+            printf 'release: Cargo.toml has version %s, expected %s\n' "${cargo_version:-<none>}" "$version" >&2
+            exit 1
+          fi
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build (${{ matrix.platform }})
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+          - platform: linux-aarch64
+            runner: ubuntu-24.04-arm
+          - platform: darwin-arm64
+            runner: macos-15
+          - platform: darwin-x86_64
+            runner: macos-15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Ensure Rosetta 2 for Intel macOS smoke
+        if: ${{ matrix.platform == 'darwin-x86_64' }}
+        shell: bash
+        run: |
+          if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+            sudo softwareupdate --install-rosetta --agree-to-license
+          fi
+
+      - name: Build and verify release archives
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          full="seatd-${VERSION}-${PLATFORM}"
+          slim="seatd-pipe-${VERSION}-${PLATFORM}"
+          build_args=()
+          if [ "$PLATFORM" = "darwin-x86_64" ]; then
+            build_args+=(--arch darwin-x86_64)
+          fi
+          SEATD_RELEASE_COMMIT="$GITHUB_SHA" CARGO_BUILD_JOBS=4 \
+            scripts/build-pinned.sh "${build_args[@]}" --archive "$full" --pipe-archive "$slim"
+          proof="$(mktemp -d "${RUNNER_TEMP}/seatd-proof.XXXXXX")"
+          trap 'rm -rf -- "$proof"' EXIT
+          mkdir -p "$proof/slim"
+          tar -xzf "dist/rig-archive/${full}.tar.gz" -C "$proof"
+          tar -xzf "dist/rig-archive/${slim}.tar.gz" -C "$proof/slim"
+          exec_prefix=()
+          lib_suffix="so"
+          case "$PLATFORM" in
+            darwin-x86_64)
+              exec_prefix=(/usr/bin/arch -x86_64)
+              lib_suffix="dylib"
+              ;;
+            darwin-arm64)
+              lib_suffix="dylib"
+              ;;
+          esac
+          env -i "${exec_prefix[@]}" "$proof/slim/seatd-pipe" --help >/dev/null
+          env -i BUN_BE_BUN=1 "${exec_prefix[@]}" "$proof/${full}/seatd-daemon" -e '
+            import { dlopen } from "bun:ffi";
+            const name = process.argv.at(-1);
+            const lib = dlopen(name, {
+              sd_new: { args: ["u32", "u32", "u32"], returns: "ptr" },
+              sd_free: { args: ["ptr"], returns: "void" },
+            });
+            const screen = lib.symbols.sd_new(80, 24, 0);
+            if (!screen) throw new Error("the screen engine did not allocate a screen");
+            lib.symbols.sd_free(screen);
+            lib.close();
+          ' "$proof/${full}/libseatd_screen.${lib_suffix}"
+          for applet in seatd-daemon seatd-holder seatd-attach seatd-send seat seatd-pipe seatd-web; do
+            if [ ! -L "$proof/${full}/${applet}" ] || [ "$(readlink "$proof/${full}/${applet}")" != "seatd" ]; then
+              printf 'release: %s must be a relative symlink to seatd\n' "$applet" >&2
+              exit 1
+            fi
+          done
+          for notice in "$proof/${full}/LICENSE" "$proof/${full}/THIRD_PARTY_NOTICES.md" "$proof/slim/LICENSE" "$proof/slim/THIRD_PARTY_NOTICES.md"; do
+            if [ ! -f "$notice" ] || [ -L "$notice" ]; then
+              printf 'release: missing notice file %s\n' "$notice" >&2
+              exit 1
+            fi
+          done
+          case "$PLATFORM" in
+            darwin-*)
+              codesign -v "$proof/${full}/seatd"
+              codesign -v "$proof/${full}/libseatd_screen.dylib"
+              codesign -v "$proof/slim/seatd-pipe"
+              ;;
+          esac
+
+      - name: Upload platform archives
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ matrix.platform }}
+          path: dist/rig-archive/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Attest and publish release
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download platform archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+
+      - name: Assemble and verify sha256sums.txt
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          platforms=(linux-x86_64 linux-aarch64 darwin-arm64 darwin-x86_64)
+          archives=()
+          for platform in "${platforms[@]}"; do
+            archives+=("seatd-${VERSION}-${platform}.tar.gz" "seatd-pipe-${VERSION}-${platform}.tar.gz")
+          done
+          (
+            cd dist
+            for archive in "${archives[@]}"; do
+              if [ ! -f "$archive" ] || [ -L "$archive" ]; then
+                printf 'release: missing expected archive %s\n' "$archive" >&2
+                exit 1
+              fi
+            done
+            actual_count="$(find . -maxdepth 1 -mindepth 1 | wc -l | tr -d ' ')"
+            if [ "$actual_count" -ne "${#archives[@]}" ]; then
+              printf 'release: unexpected file count in dist (%s)\n' "$actual_count" >&2
+              exit 1
+            fi
+            sha256sum "${archives[@]}" > sha256sums.txt
+            sha256sum -c sha256sums.txt
+          )
+
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: dist/sha256sums.txt
+
+      - name: Create GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          if gh release view "v${VERSION}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            printf 'release: v%s already exists; refusing to overwrite\n' "$VERSION" >&2
+            exit 1
+          fi
+          gh release create "v${VERSION}" \
+            dist/*.tar.gz dist/sha256sums.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "seatd v${VERSION}" \
+            --generate-notes

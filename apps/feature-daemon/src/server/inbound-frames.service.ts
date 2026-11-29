@@ -1,0 +1,136 @@
+import type { DecodedFrame } from "@seatd/protocol/frame-codec";
+import type { JsonValue } from "@seatd/protocol/json-value.types";
+import { INCOMPLETE_FRAME_DEADLINE_MS, MAX_QUEUED_VERB_FRAMES } from "@seatd/protocol/limits";
+import type { AuthenticationFailure } from "#features/access/access.service.ts";
+import type { TokenRefusal } from "./connection.types.ts";
+import type { ConnectionContext } from "./connection-context.types.ts";
+import { destroyForLimit } from "./connection-limit.service.ts";
+import { clearTimerNamed } from "./connection-timers.service.ts";
+import { textFieldOf } from "./frame-fields.policy.ts";
+import { pump, queueVerbFrame } from "./verb-pump.service.ts";
+
+/**
+ * The shared budget bounds buffered input, not lifetime traffic (09-wire-protocol.md:161,
+ * SocketServer.kt:1578-1583): after every decode the connection holds only the decoder's
+ * retained tail, and only that remainder is released on close. Malformed frames and the
+ * frame-cap drop land here too, since the reconcile runs on every push.
+ */
+function refundConsumedInbound(ctx: ConnectionContext): void {
+  const retained = ctx.decoder.bufferedByteLength;
+  const refund = ctx.chargedBytes - retained;
+  if (refund > 0) {
+    ctx.chargedBytes = retained;
+    ctx.host.releaseInbound(refund);
+  }
+}
+
+function noteBuffered(ctx: ConnectionContext): void {
+  if (ctx.decoder.bufferedByteLength === 0) {
+    clearTimerNamed(ctx, "incomplete");
+    return;
+  }
+  if (ctx.timers.incomplete === undefined && !ctx.isEnded) {
+    ctx.timers.incomplete = ctx.clock.setTimer(INCOMPLETE_FRAME_DEADLINE_MS, (): void => {
+      ctx.timers.incomplete = undefined;
+      destroyForLimit(ctx, "incompleteFrame");
+    });
+  }
+}
+
+/**
+ * The peer hears the legacy's one text for every bad token (`server/SocketServer.kt:1516-1521`).
+ * The log keeps why, so an operator can tell an expired attach token from an unknown or empty one.
+ * The token itself is never logged.
+ */
+function refuseToken(
+  ctx: ConnectionContext,
+  refusal: TokenRefusal,
+  cause: AuthenticationFailure["kind"] | "malformedFrame" | "noToken" | "alreadyConnected",
+): void {
+  ctx.logger.warn("token refused", { cause });
+  ctx.steer.feed({ kind: "tokenFrame", outcome: { kind: "refused", refusal } });
+}
+
+function handleTokenFrame(ctx: ConnectionContext, payload: JsonValue): void {
+  const token = textFieldOf(payload, "token");
+  if (token === undefined) {
+    refuseToken(ctx, "invalidToken", "noToken");
+    return;
+  }
+  const authenticated = ctx.features.access.authenticate(token);
+  if (!authenticated.ok) {
+    refuseToken(ctx, "invalidToken", authenticated.error.kind);
+    return;
+  }
+  const principal = authenticated.value;
+  if (!ctx.host.bindSession({ token, principal, control: ctx.control })) {
+    refuseToken(ctx, "alreadyConnected", "alreadyConnected");
+    return;
+  }
+  ctx.principal = principal;
+  ctx.boundToken = token;
+  ctx.steer.feed({ kind: "tokenFrame", outcome: { kind: "resolved", principal, token } });
+}
+
+function handleMalformedFrame(ctx: ConnectionContext): void {
+  if (ctx.state.kind === "preAuth") {
+    refuseToken(ctx, "invalidToken", "malformedFrame");
+    return;
+  }
+  if (ctx.pending.length >= MAX_QUEUED_VERB_FRAMES) {
+    destroyForLimit(ctx, "pendingFrames");
+    return;
+  }
+  ctx.pending.push({ kind: "malformed", reason: "malformed frame" });
+  pump(ctx);
+}
+
+function handlePayload(ctx: ConnectionContext, payload: JsonValue): void {
+  if (ctx.state.kind === "preAuth") {
+    handleTokenFrame(ctx, payload);
+    return;
+  }
+  if (ctx.pending.length >= MAX_QUEUED_VERB_FRAMES) {
+    destroyForLimit(ctx, "pendingFrames");
+    return;
+  }
+  queueVerbFrame(ctx, payload);
+}
+
+function handleFrames(ctx: ConnectionContext, frames: readonly DecodedFrame[]): void {
+  for (const frame of frames) {
+    if (ctx.isEnded || ctx.hasReleased) {
+      return;
+    }
+    if (frame.kind === "malformed") {
+      handleMalformedFrame(ctx);
+    } else {
+      handlePayload(ctx, frame.payload);
+    }
+  }
+}
+
+/**
+ * A chunk of bytes arrived: charged to the shared inbound budget, decoded, the consumed part
+ * refunded, and every whole frame handled in order. A frame that is no token before
+ * authentication, and a verb before the token, never reach the pump.
+ */
+export function receiveChunk(ctx: ConnectionContext, chunk: Uint8Array): void {
+  if (ctx.isEnded || ctx.hasReleased) {
+    return;
+  }
+  const isAuthenticated = ctx.state.kind === "authenticated" || ctx.state.kind === "streaming";
+  if (!ctx.host.chargeInbound(chunk.byteLength, isAuthenticated)) {
+    destroyForLimit(ctx, "inboundBudget");
+    return;
+  }
+  ctx.chargedBytes += chunk.byteLength;
+  const outcome = ctx.decoder.push(chunk);
+  refundConsumedInbound(ctx);
+  if (outcome.hasHitFrameCap) {
+    destroyForLimit(ctx, "framesPerChunk");
+    return;
+  }
+  noteBuffered(ctx);
+  handleFrames(ctx, outcome.frames);
+}

@@ -1,0 +1,76 @@
+import { expect, test } from "bun:test";
+import { agyFixturePathOf } from "../adapters/agy-state/_agy-state-fixture.ts";
+import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
+import { readAgyCatalog } from "./acp-context.adapter.ts";
+
+/*
+ * Integration test for reading `agy`'s MCP catalog on a real folder tree: a server is found in the folder `agy` names
+ * after it (`Claude Browser` in `Claude_Browser`), under the name Desktop gave it, and the folders listed as the
+ * servers `agy` knows, which the `--sync-agy` mirror tells a direct call's server by.
+ */
+
+const NAVIGATE_BYTES = 30;
+
+// Integration tests run concurrently (bunfig.toml), so each test makes and removes its own folder.
+async function inTempRoot(run: (root: string) => Promise<void>): Promise<void> {
+  const root = `/tmp/seatd-acp-catalog-${crypto.randomUUID()}`;
+  try {
+    await run(root);
+  } finally {
+    await Bun.$`rm -rf ${root}`.quiet();
+  }
+}
+
+test("a server whose name agy rewrites is read from the folder agy wrote, under Desktop's name", async () => {
+  await inTempRoot(async (root) => {
+    await Bun.write(
+      `${agyFixturePathOf(root, "antigravity-cli/mcp")}/Claude_Browser/navigate.json`,
+      JSON.stringify({ description: "Opens a page" }),
+    );
+    await Bun.write(
+      `${agyFixturePathOf(root, "antigravity-cli/mcp")}/Desktop_Commander/read_file.json`,
+      JSON.stringify({ description: "Reads a file" }),
+    );
+    const catalog = await readAgyCatalog(createTranslatorAgyState(root, "session"), [
+      "Claude Browser",
+      "Desktop Commander",
+      "never connected",
+    ]);
+    expect(catalog.map((server) => [server.name, server.tools.map((tool) => tool.description)])).toEqual([
+      ["Claude Browser", ["Opens a page"]],
+      ["Desktop Commander", ["Reads a file"]],
+    ]);
+  });
+});
+
+test("a status read takes each tool file's size and write time alone, never its text", async () => {
+  await inTempRoot(async (root) => {
+    await Bun.write(
+      `${agyFixturePathOf(root, "antigravity-cli/mcp")}/Claude_Browser/navigate.json`,
+      JSON.stringify({ description: "Opens a page" }),
+    );
+    const [server] = await readAgyCatalog(createTranslatorAgyState(root, "session"), ["Claude Browser"], {
+      isDescribed: false,
+    });
+    expect(server?.tools).toEqual([{ name: "navigate", bytes: NAVIGATE_BYTES }]);
+    expect(server?.writtenAtMs ?? 0).toBeGreaterThan(0);
+  });
+});
+
+test("the servers agy knows are its catalog's folders that hold a tool, named as agy names them", async () => {
+  await inTempRoot(async (root) => {
+    await Bun.write(`${agyFixturePathOf(root, "antigravity-cli/mcp")}/Claude_Browser/navigate.json`, "{}");
+    await Bun.write(`${agyFixturePathOf(root, "antigravity-cli/mcp")}/team-memory/recall.json`, "{}");
+    await Bun.write(`${agyFixturePathOf(root, "antigravity-cli/mcp")}/team-memory/instructions.md`, "Memory");
+    await Bun.write(
+      `${agyFixturePathOf(root, "antigravity-cli/mcp")}/never_declared/instructions.md`,
+      "No tools",
+    );
+    expect(await createTranslatorAgyState(root, "session").listCatalogServers()).toEqual([
+      "Claude_Browser",
+      "team-memory",
+    ]);
+    expect(await createTranslatorAgyState(`${root}/missing`, "session").listCatalogServers()).toEqual([]);
+    expect(await createTranslatorAgyState(undefined, "session").listCatalogServers()).toEqual([]);
+  });
+});

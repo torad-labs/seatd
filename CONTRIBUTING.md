@@ -1,0 +1,433 @@
+# Contributing to seatd
+
+Thanks for your interest in seatd. This guide covers setting up a development
+checkout, running the checks, and the conventions a pull request is held to.
+
+## What seatd is
+
+seatd is a PTY session daemon: it runs long-lived terminal programs, usually
+agent command lines, each in its own pseudo-terminal, and gives clients one
+Unix socket to start, stop, type into, read, watch and attach to a program.
+It keeps a model of every screen, so a client can read what a person would
+see. It replaces tmux for driving many terminal sessions on one machine.
+
+seatd is written in TypeScript on [Bun](https://bun.sh). The terminal screen
+is parsed natively by [rio-vt](https://crates.io/crates/rio-vt) through a
+small Rust library with a C ABI, loaded via `bun:ffi`. Clients speak wire
+protocol 1 over the socket. An optional browser frontend lives in `apps/web`.
+
+Layout at a glance:
+
+```
+apps/
+  feature-daemon/    the daemon: the socket, every verb and every feature
+  cli/               seat, seatd, seatd-attach and seatd-send
+  pipe/              seatd-pipe: the Claude Desktop launcher and its ACP and Codex translators
+  terminal-holder/   keeps seats' terminals alive across daemon restarts
+  web/               the optional browser gateway and frontend
+packages/
+  protocol/          wire protocol 1: framing, frames, verbs, error codes
+  client/            the TypeScript client of wire protocol 1
+  screen-engine/     rio-vt behind a C ABI, loaded through bun:ffi
+  host/              host platform contracts (Linux and macOS)
+  holder-protocol/   the daemon-to-holder protocol
+  pipe-plan/         the pure pipe model-switch plan
+scripts/             the check, the builds, the parity corpus, the hooks
+fixtures/            the frozen tmux parity screens and screen recordings
+```
+
+The architecture is documented in [`docs/architecture.md`](docs/architecture.md);
+read it before building anything non-trivial. The PTY server security contract is
+in [`SECURITY.md`](SECURITY.md), the client, CLI and wire-protocol contracts are
+in [`docs/agent-integration.md`](docs/agent-integration.md) and
+[`docs/cli-reference.md`](docs/cli-reference.md), and the root configs govern how
+code is written and checked:
+
+- [`.dependency-cruiser.mjs`](.dependency-cruiser.mjs): layer boundaries, module
+  isolation, and which runtime APIs may be used where.
+- [`biome.jsonc`](biome.jsonc), [`knip.json`](knip.json) and
+  [`sgconfig.yml`](sgconfig.yml) (`ast-grep/rules/`): formatting, lint, unused
+  code, role suffixes and naming conventions.
+
+## Prerequisites
+
+| Need | Version | Where it is pinned |
+|---|---|---|
+| Bun | 1.4.5 | `.tool-versions` |
+| Rust | 1.94.1 | `packages/screen-engine/native/rust-toolchain.toml` |
+| Git | any recent version | |
+
+Supported development and runtime platforms:
+
+- **Linux** with a systemd user session. Seats run in transient scopes made
+  with `systemd-run --user`, and the daemon runs as a `Type=notify` user
+  service. Running the built daemon also needs glibc and `libstdc++`, which
+  the screen library links.
+- **macOS 13 or newer on Apple silicon**, where launchd runs the daemon and
+  the terminal holder for the logged-in user. A release also carries an Intel
+  Mac archive, cross-built on Apple silicon and only run under Rosetta 2
+  before release, so no Intel Mac has proven it; develop on Apple silicon.
+
+Bun and Rust are needed to build, not to run the compiled programs. Build
+the Rust crate with the pinned 1.94.1 toolchain from
+`packages/screen-engine/native/rust-toolchain.toml`; that is the toolchain
+the crate is built and tested with. With rustup, it installs itself on the
+first Cargo run in `packages/screen-engine/native/`. The first native build
+also fetches the crate's dependencies from crates.io. No Node.js
+installation is required or used at any point.
+
+## Setup
+
+Install the toolchain, then clone and install dependencies. Linux and macOS
+use the same commands after the first two steps.
+
+### 1. Install Bun 1.4.5
+
+The installers in this section need `curl`. Bun's installer also needs
+`unzip`, which minimal Linux installations often lack; on Debian and Ubuntu,
+install both first:
+
+```sh
+sudo apt-get install curl unzip
+```
+
+Linux and macOS, using Bun's installer:
+
+```sh
+curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.5"
+```
+
+The installer puts Bun in `~/.bun/bin` and offers to add it to your shell's
+startup file. Start a new shell afterwards, or add `~/.bun/bin` to `PATH`
+in the current one, then confirm the install before going on:
+
+```sh
+command -v bun
+bun --version   # 1.4.5
+```
+
+On macOS, Homebrew also works (`brew install oven-sh/bun/bun`), but check
+that `bun --version` prints 1.4.5, the version this repository pins.
+
+### 2. Install Rust with rustup
+
+```sh
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+rustup puts `cargo` and `rustc` in `~/.cargo/bin` and offers to add it to
+your shell's startup file. Start a new shell afterwards, or run
+`source "$HOME/.cargo/env"` in the current one, and confirm
+`command -v cargo` finds it.
+
+You do not need to select a toolchain by hand. The first Cargo command run
+inside `packages/screen-engine/native/` installs the pinned 1.94.1 toolchain
+from that directory's `rust-toolchain.toml`, and that pin is the toolchain
+the crate is built and tested with.
+
+On macOS you also need the Xcode Command Line Tools (`xcode-select --install`)
+for the system linker. On Linux, use your distribution's usual C toolchain
+package (for example `build-essential` on Debian and Ubuntu).
+
+### 3. Clone and install
+
+```sh
+git clone https://github.com/torad-labs/seatd.git
+cd seatd
+bun install --frozen-lockfile --ignore-scripts
+```
+
+`--ignore-scripts` is deliberate: no dependency is trusted to run install
+scripts. One tool's postinstall would need Node.js, and seatd runs no Node
+binary, ever (see the architecture rules below).
+
+### 4. Build the native screen library
+
+```sh
+bun run build-native
+```
+
+This runs `scripts/build-native.ts`, which builds
+`packages/screen-engine/native/` with `cargo build --release`. The result is
+`libseatd_screen.so` on Linux (`.dylib` on macOS) under
+`packages/screen-engine/native/target/release/`, where the `bun:ffi` binding
+loads it from. Integration tests and the parity check load this library, so
+build it before running tests. The full check and `bun run build` build it
+for you when it is missing or older than its sources.
+
+### 5. Build everything (optional)
+
+```sh
+bun run build
+```
+
+This compiles each program into a single file in `dist/`, with the screen
+library beside it. [`docs/deployment.md`](docs/deployment.md) (and the README's
+[60-second quickstart](README.md#60-second-quickstart) on Linux) covers
+installing the daemon `seatd-daemon`, the holder `seatd-holder` and the
+commands as systemd user services on Linux or launchd agents on macOS.
+
+### 6. Install the pre-commit hook
+
+```sh
+ln -sf ../../scripts/pre-commit.sh .git/hooks/pre-commit
+```
+
+The hook runs Biome and ast-grep on the staged files alone, so a commit stays
+fast. It needs `bun` on `PATH` and refuses the commit with the reason when it
+cannot check.
+
+## Running the checks
+
+Everything below runs on your own machine. Each JavaScript tool runs through
+the project's runner, `bun --bun x --no-install <tool>`, so a package's `node`
+shebang runs on Bun and a tool missing from `node_modules` fails instead of
+being fetched at an unpinned version.
+
+### The full check
+
+```sh
+bun run check
+```
+
+`scripts/check.ts` runs, in order: `bun install --frozen-lockfile
+--ignore-scripts`, Biome, dependency-cruiser, knip, ast-grep, `tsc --noEmit`
+over the whole tree, `tsc --noEmit` over the packages alone (for
+`isolatedDeclarations`), the native build, `bun test` over every test, and
+the tmux parity corpus. It reports every failure rather than stopping at the
+first. Run it before opening a pull request.
+
+CI (`.github/workflows/ci.yml`) does not invoke `bun run check` itself. It
+runs the same tools as named steps on `ubuntu-latest` and `macos-latest`:
+the install, the native build, Biome in CI mode over the whole tree,
+ast-grep, dependency-cruiser, knip, both type checks, the full test suite
+(followed by the same skipped-test check), and parity. `bun run check` is
+the closest single local equivalent, and CI must be green on both systems
+before a change merges.
+
+The full test suite needs two more programs installed:
+
+- **tmux**, found on `PATH`. The legacy compatibility integration tests
+  drive a real tmux server. CI installs it with `apt-get install tmux` on
+  Linux and `brew install tmux` on macOS. `SEATD_LEGACY_TMUX_BIN` names a
+  nondefault tmux executable.
+- **Chrome or Chromium**, launched by absolute path, not looked up on
+  `PATH`. The browser end-to-end tests in `apps/web` drive a real browser
+  through Playwright and launch it from `/usr/bin/google-chrome` on Linux
+  or `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` on
+  macOS (`apps/web/e2e/_browser-lifetime.adapter.ts`). When your browser
+  lives elsewhere, including a Chromium build installed off the default
+  path, set `SEATD_WEB_TEST_CHROMIUM` to its full executable path.
+
+On Linux the scope and daemon suites also need a running systemd user
+manager with its bus variables set. A normal desktop login provides one. In
+a bare shell or container, copy what CI does: install `dbus-user-session`,
+run `loginctl enable-linger` for your user, start `user@$(id -u).service`,
+and export `XDG_RUNTIME_DIR=/run/user/$(id -u)` and
+`DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus`.
+
+### Individual tools
+
+While you work, run the scoped form of each tool on what you changed:
+
+```sh
+# Biome: formatting and lint, on the files you touched
+bun --bun x --no-install biome check path/to/file.ts
+
+# ast-grep: the structural rules Biome cannot express
+bun --bun x --no-install ast-grep scan path/to/file.ts
+bun --bun x --no-install ast-grep scan apps packages scripts
+
+# dependency-cruiser: every import rule
+bun --bun x --no-install depcruise --config .dependency-cruiser.mjs apps packages scripts
+
+# knip: unused files, exports, types and dependencies
+bun --bun x --no-install knip
+
+# TypeScript: the whole tree, then the packages' isolated declarations
+bun --bun x --no-install tsc --noEmit -p tsconfig.json
+bun --bun x --no-install tsc --noEmit -p packages/tsconfig.json
+```
+
+### Tests
+
+Run the test files that cover your change by naming them:
+
+```sh
+bun test path/to/file.test.ts
+bun test path/to/file.integration.test.ts
+bun test path/to/file.e2e.test.ts
+```
+
+The suffix says how much of the world a test touches: `*.test.ts` is a unit
+test over in-memory ports, `*.integration.test.ts` touches a real edge (a
+socket, a database, a process), and `*.e2e.test.ts` drives the daemon end to
+end. Tests must not be skipped or left as todo: the full check fails on any
+test that did not run, because a test that does not run checks nothing.
+Integration and end-to-end tests spawn real processes, so they need the
+supported platform from the prerequisites above: a systemd user session on
+Linux, launchd on macOS.
+
+### Parity
+
+```sh
+bun run parity
+```
+
+This replays the frozen tmux parity screens and the screen recordings in
+`fixtures/` through the Rust screen engine and compares every frame. Run it
+after touching `packages/screen-engine` or the screen code.
+
+## Coding and architecture rules
+
+These are enforced by the tools above wherever a tool can hold them; see
+[`docs/architecture.md`](docs/architecture.md), [`biome.jsonc`](biome.jsonc),
+[`.dependency-cruiser.mjs`](.dependency-cruiser.mjs), [`knip.json`](knip.json)
+and [`sgconfig.yml`](sgconfig.yml) for the exact rules.
+
+- **Bun only. No Node binary runs, ever.** Every tool runs as
+  `bun --bun x <tool>` or through `bun run <script>`. Runtime capabilities
+  come from Bun, from web-standard globals Bun ships, or from our own native
+  library.
+- **No runtime npm dependencies in the daemon or the gateway server.** No
+  non-workspace package may appear in `dependencies`. The root
+  `devDependencies` hold only the pinned workspace tools and property-test
+  runner: `@biomejs/biome`, `dependency-cruiser`, `knip`, `@ast-grep/cli`,
+  `typescript`, `@types/bun` and `fast-check`. The one exception is the separate browser frontend in
+  `apps/web`, which carries xterm, its fit addon and Playwright as browser
+  dev dependencies: the xterm packages bundle into static assets at build
+  time, Playwright only drives browser acceptance tests under Bun, and none
+  of them may be imported by server code.
+- **The screen engine is Rust.** `packages/screen-engine` wraps rio-vt in a
+  C ABI loaded through `bun:ffi`, with a surface of integers and
+  caller-owned byte buffers only. There is no other native code.
+- **Each rule has exactly one owner.** Biome formats and lints.
+  dependency-cruiser holds every import rule. knip finds unused code.
+  ast-grep holds the file suffixes and naming rules Biome cannot express.
+  TypeScript checks types with `tsc --noEmit`.
+- **No rule suppressions.** Do not switch a rule off in a file, add a
+  disable comment, or widen an ignore list to get past a finding. If a rule
+  seems to forbid what the design needs, either the design changes, or the
+  rule changes openly in the same pull request, in its config, with its
+  reason stated beside it.
+- **Imports follow the layer map.** Features meet only in the composition
+  root, through ports; domain files stay pure; `node:*` imports and
+  `bun:ffi` are confined to the adapters the Bun-native policy names. When
+  in doubt, dependency-cruiser's error names the rule and the document
+  section that explains it.
+- **Programs are described by data, not code.** Anything seatd knows about a
+  program it runs (its flags, session handling, dialogs, transcript paths,
+  wake text) belongs in reloadable JSON profile data: the built-in defaults
+  in `default-profiles.json`, overridden field by field by an operator's
+  `harness-profiles.json`, re-read on SIGHUP. New flags, model names,
+  environment variables, paths and program UI changes must need only launch
+  arguments or configuration, never a seatd release. No runtime code is
+  loaded: profiles are never scripts, plugins or expressions to evaluate.
+- **The PTY contract holds.** seatd runs the executable and arguments an
+  authorized caller gives it, as an argv array, never as shell source.
+  Unknown programs get a plain terminal with no profile. Do not add program
+  allowlists, argument grammar checks or compiled-in UI knowledge outside
+  profile data. The security invariants in [SECURITY.md](SECURITY.md) (frame
+  limits, the attach token's one-seat scope, daemon-controlled seat
+  identity, the environment denylist, paste-end-marker refusal) are not
+  negotiable in an ordinary change.
+
+## Test rules
+
+- Tests check **behavior**, never which function was called or how often.
+- Tests never mock our own code. The `*.memory.ts` implementations are real
+  implementations of their ports, used in tests at full strength. Fakes sit
+  only at the edges: the PTY, systemd, the clock and the socket.
+- Each state machine (`*.machine.ts`; summarized in
+  [`docs/architecture.md`](docs/architecture.md#state-machines)) is tested row by
+  row in its companion `*.machine.test.ts`: every transition is a case. Change a
+  machine, update its transition table and tests together.
+- A test that cannot say what behavior it protects does not belong in the
+  tree.
+- When a change deliberately changes behavior, the tests that pinned the old
+  behavior are rewritten or deleted in the same change.
+
+## Submitting a change
+
+### Before you start
+
+- For anything beyond a small fix, open an issue first describing the
+  problem and the change you have in mind. That is where design discussion
+  happens, and it saves rework when the change touches the wire protocol,
+  the PTY contract or a state machine.
+- Security vulnerabilities are never public issues. Follow
+  [SECURITY.md](SECURITY.md).
+
+### Branches and commits
+
+- Fork the repository (or branch, if you have write access) and base your
+  work on the latest `main`.
+- Keep each pull request small and focused on one change. A behavior change,
+  its tests and its documentation belong in the same pull request; unrelated
+  cleanup belongs in another.
+- Commit subjects follow the conventional format used throughout the history:
+  a lowercase type, a scope naming the area, then a description of the
+  behavior that changed.
+
+  ```
+  feat(seats): a spawn may name its seat group
+  fix(submit): refuse text holding the bracketed-paste end marker
+  docs(architecture): record the decision and its evidence
+  test(screen): every row of the resize table is a case
+  ```
+
+  Common types are `feat`, `fix`, `docs`, `test`, `refactor` and `chore`.
+  The scope is the feature, package or document area touched, as in
+  `git log --oneline`. Write the subject so a reader knows what the change
+  does without opening it.
+
+### The pull request
+
+- Fill in the pull request template and link the issue it closes.
+- `bun run check` must pass, and CI must be green on Linux and macOS.
+- Update the documentation the change moves: `README.md` and the relevant guide
+  in `docs/` for user-facing or architectural changes, and state-machine test
+  tables for machine changes.
+- Expect review to check the change against the rules above, especially: no
+  new runtime dependencies, no rule suppressions, no program-specific
+  knowledge outside profile data, and no weakening of a security invariant.
+
+## What is in scope, and what is not
+
+Welcome changes include:
+
+- Bug fixes with a test that fails before and passes after.
+- New or corrected built-in profile data for a program, as JSON.
+- Protocol-compatible improvements to the daemon, the CLI, the client, the
+  screen engine and the browser frontend.
+- Performance work on the PTY and screen hot path, with measurements.
+- Documentation, examples and diagnostics (`seatd doctor`) improvements.
+- Portability fixes that keep Linux/systemd and macOS/launchd both working.
+
+Out of scope, and likely to be declined:
+
+- **Weakening a security invariant**: widening the attach token beyond its
+  one seat, letting a caller set daemon-controlled seat identity, removing
+  frame limits, the environment denylist or paste-end-marker refusal, or
+  exposing the socket to other users. See [SECURITY.md](SECURITY.md).
+- **Adding Node.js or runtime npm dependencies** to the daemon or gateway,
+  or a second native runtime for terminal emulation.
+- **Hardcoding program-specific knowledge** (flags, model names, prompt or
+  dialog text, file paths) in TypeScript where profile data can carry it.
+- **Runtime code loading** of any kind: plugins, evaluated configuration,
+  shell command strings. Arguments are argv, never shell source.
+- Breaking wire protocol 1 compatibility without a capability-gated design
+  agreed in an issue first.
+
+## License of contributions
+
+No contributor license agreement (CLA) and no Developer Certificate of
+Origin (DCO) sign-off is required. By submitting a contribution to this
+repository, you agree that your contribution is licensed under the project's
+license, the MIT License (see [LICENSE](LICENSE)), and that you have the
+right to submit it under that license.
+
+## Code of conduct
+
+Participation in this project is governed by the
+[Code of Conduct](CODE_OF_CONDUCT.md).

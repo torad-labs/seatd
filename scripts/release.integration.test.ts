@@ -1,0 +1,214 @@
+import { expect, setDefaultTimeout, test } from "bun:test";
+import {
+  environmentOf,
+  PLATFORMS,
+  RELEASED_VERSION,
+  runnerSetting,
+  withReleaseTree,
+} from "./_release-fixtures.ts";
+import { runToEnd, setUp, withTree } from "./_temp-tree.ts";
+import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
+
+setDefaultTimeout(TEST_TIMEOUT_MS);
+
+const PINNED_BUILD = Bun.fileURLToPath(new URL("build-pinned.sh", import.meta.url));
+const USAGE_REFUSED = 64;
+const RUNNER_UNAVAILABLE = 75;
+const RELEASE_SHORT_LENGTH = 7;
+const DOCKER_BUILD_ARGS =
+  /^--platform linux\/arm64 --build-arg BUN_VERSION=1\.4\.5 --tag seatd-check:[0-9a-f]{12}-bun1\.4\.5-arm64 scripts\/check-machine\n$/u;
+const DOCKER_RUN_ARGS =
+  /^--rm --pull=never --platform linux\/arm64 --cpus 4 --memory 8g --user \d+:\d+ --env HOME=\/tmp --volume .+:\/w --workdir \/w seatd-check:[0-9a-f]{12}-bun1\.4\.5-arm64\n$/u;
+
+function byName(a: string, b: string): number {
+  return a.localeCompare(b);
+}
+
+test("both pinned Intel build spellings refuse the same non-Mac host; unknown targets are refused as options", async () => {
+  await withTree(
+    {
+      "edge/uname": "#!/bin/sh\ncase $1 in -s) printf 'Linux\\n';; -m) printf 'x86_64\\n';; esac\n",
+    },
+    async (tree) => {
+      const env = environmentOf(tree);
+      const options = { cwd: tree, env };
+      await setUp(["chmod", "+x", "edge/uname"], options);
+      const canonical = await runToEnd(["bash", PINNED_BUILD, "--arch", "darwin-x86_64"], options);
+      const alias = await runToEnd(["bash", PINNED_BUILD, "--arch", "darwin-x64"], options);
+      expect(canonical.exit).toBe(USAGE_REFUSED);
+      expect(canonical.stderr).toContain("darwin-x86_64 needs a macOS host");
+      expect(alias).toEqual(canonical);
+
+      const unknown = await runToEnd(["bash", PINNED_BUILD, "--arch", "darwin-i386"], options);
+      expect(unknown.exit).toBe(USAGE_REFUSED);
+      expect(unknown.stderr).toContain("not 'darwin-i386'");
+    },
+  );
+});
+
+test("dry-run exports the requested commit once, returns four full and slim archives and one manifest, and never contacts GitHub", async () => {
+  await withReleaseTree(async (tree, commit, options) => {
+    options.env.EXPORT_STATUS = "1";
+    const run = await runToEnd(["bash", "scripts/release.sh", "--dry-run", commit], options);
+    expect(run.exit, run.stderr).toBe(0);
+    expect(run.stdout + run.stderr).toContain("HIT\tfixture-marker\tselected");
+    expect(await Bun.file(`${tree}/scratch/exports`).text()).toBe("called\n");
+    expect(await Bun.file(`${tree}/scratch/gh`).exists()).toBe(false);
+    expect(await Bun.file(`${tree}/scratch/docker-build`).text()).toMatch(DOCKER_BUILD_ARGS);
+    expect(await Bun.file(`${tree}/scratch/docker-run`).text()).toMatch(DOCKER_RUN_ARGS);
+    expect((await Bun.file(`${tree}/scratch/lanes`).text()).trim().split("\n").sort(byName)).toEqual(
+      PLATFORMS.map((platform) => `${platform} ${commit}`).sort(byName),
+    );
+    const short = commit.slice(0, RELEASE_SHORT_LENGTH);
+    const cwd = `${tree}/dist/release-${short}`;
+    const archives = PLATFORMS.flatMap((platform) => [
+      `seatd-${RELEASED_VERSION}-${platform}.tar.gz`,
+      `seatd-pipe-${RELEASED_VERSION}-${platform}.tar.gz`,
+    ]);
+    const output = new Bun.Glob("*").scanSync({ cwd, dot: true, onlyFiles: false });
+    expect([...output].sort(byName)).toEqual([...archives, "sha256sums.txt"].sort(byName));
+    const sums = await Bun.file(`${cwd}/sha256sums.txt`).text();
+    const names = sums
+      .trim()
+      .split("\n")
+      .map((line) => line.split("  ").at(-1) ?? "");
+    expect(names.sort(byName)).toEqual(archives.sort(byName));
+    expect((await runToEnd(["shasum", "-a", "256", "-c", "sha256sums.txt"], { cwd })).exit).toBe(0);
+    for (const platform of PLATFORMS) {
+      const listed = await setUp(["tar", "-tzf", `seatd-pipe-${RELEASED_VERSION}-${platform}.tar.gz`], {
+        cwd,
+      });
+      expect(listed.trim().split("\n").sort(byName)).toEqual([
+        "LICENSE",
+        "seatd-pipe",
+        "THIRD_PARTY_NOTICES.md",
+      ]);
+      const folder = `seatd-${RELEASED_VERSION}-${platform}`;
+      const full = await setUp(["tar", "-tzf", `${folder}.tar.gz`], { cwd });
+      expect(
+        full
+          .trim()
+          .split("\n")
+          .every((member) => member.startsWith(`${folder}/`)),
+      ).toBe(true);
+    }
+  });
+});
+
+for (const { mode, args, status } of [
+  { mode: "strict preparation", args: [], status: "1" },
+  { mode: "the dry-run", args: ["--dry-run"], status: "2" },
+]) {
+  test(`an export exit ${status} stops ${mode} before any lane runs`, async () => {
+    await withReleaseTree(async (tree, commit, options) => {
+      options.env.EXPORT_STATUS = status;
+      const run = await runToEnd(["bash", "scripts/release.sh", ...args, commit], options);
+      expect(run.exit).toBe(Number(status));
+      expect(await Bun.file(`${tree}/scratch/lanes`).exists()).toBe(false);
+      expect(await Bun.file(`${tree}/scratch/gh`).exists()).toBe(false);
+    });
+  });
+}
+
+test("a release whose export has no pipe version refuses before any lane runs", async () => {
+  await withReleaseTree(async (tree, commit, options) => {
+    options.env.EXPORT_WITHOUT_VERSION = "1";
+    const run = await runToEnd(["bash", "scripts/release.sh", "--dry-run", commit], options);
+    expect(run.exit, run.stderr).toBe(1);
+    expect(run.stderr).toContain("no single version");
+    expect(await Bun.file(`${tree}/scratch/lanes`).exists()).toBe(false);
+  });
+});
+
+// A name is the only thing the version becomes, so a version that cannot be one stops the release rather than
+// reaching a lane, where a build host's own shell would decide what to do with it.
+const UNUSABLE_VERSIONS: ReadonlyArray<readonly [string, string]> = [
+  ["a version that cannot begin a file name", '{\n  "version": ".1.0",\n  "name": "@seatd/pipe"\n}'],
+  ["two versions", '{\n  "version": "1.2.3",\n  "name": "@seatd/pipe",\n  "version": "4.5.6"\n}'],
+];
+for (const [what, manifest] of UNUSABLE_VERSIONS) {
+  test(`a release whose export names ${what} refuses before any lane runs`, async () => {
+    await withReleaseTree(async (tree, commit, options) => {
+      options.env.EXPORT_MANIFEST_TEXT = manifest;
+      const run = await runToEnd(["bash", "scripts/release.sh", "--dry-run", commit], options);
+      expect(run.exit, run.stderr).toBe(1);
+      expect(run.stderr).toContain("no single version");
+      expect(await Bun.file(`${tree}/scratch/lanes`).exists()).toBe(false);
+    });
+  });
+}
+
+test("a missing runner setting refuses before export or any lane starts", async () => {
+  await withReleaseTree(async (tree, commit, options) => {
+    const setting = runnerSetting("darwin-x86_64");
+    delete options.env[setting];
+    const run = await runToEnd(["bash", "scripts/release.sh", "--dry-run", commit], options);
+    expect(run.exit, run.stderr).toBe(USAGE_REFUSED);
+    expect(run.stderr).toContain(setting);
+    expect(await Bun.file(`${tree}/scratch/exports`).exists()).toBe(false);
+    expect(await Bun.file(`${tree}/scratch/lanes`).exists()).toBe(false);
+  });
+});
+
+test("dry-run does not send an export with a possible credential to a runner", async () => {
+  await withReleaseTree(async (tree, commit, options) => {
+    options.env.EXPORT_STATUS = "1";
+    options.env.EXPORT_HIT_CLASS = "gitleaks:fixture-rule";
+    const run = await runToEnd(["bash", "scripts/release.sh", "--dry-run", commit], options);
+    expect(run.exit, run.stderr).toBe(1);
+    expect(run.stderr).toContain("possible credentials");
+    expect(await Bun.file(`${tree}/scratch/lanes`).exists()).toBe(false);
+  });
+});
+
+test("a received library for the wrong architecture fails before finalizing", async () => {
+  await withReleaseTree(async (tree, commit, options) => {
+    options.env.WRONG_ARCH_LANE = "linux-aarch64";
+    const run = await runToEnd(["bash", "scripts/release.sh", "--dry-run", commit], options);
+    expect(run.exit, run.stderr).toBe(1);
+    expect(run.stderr).toContain("libseatd_screen.so");
+    expect(run.stderr).toContain("not a linux-aarch64 binary");
+    const cwd = `${tree}/dist/release-${commit.slice(0, RELEASE_SHORT_LENGTH)}`;
+    expect((await runToEnd(["test", "-e", cwd], { cwd: tree })).exit).toBe(1);
+  });
+});
+
+test("a lane that cannot start leaves no finalized directory or manifest", async () => {
+  await withReleaseTree(async (tree, commit, options) => {
+    options.env.REFUSE_LANE = "darwin-x86_64";
+    const run = await runToEnd(["bash", "scripts/release.sh", "--dry-run", commit], options);
+    expect(run.exit, run.stderr).toBe(RUNNER_UNAVAILABLE);
+    expect(run.stderr).toContain("runner unavailable");
+    const cwd = `${tree}/dist/release-${commit.slice(0, RELEASE_SHORT_LENGTH)}`;
+    expect((await runToEnd(["test", "-e", cwd], { cwd: tree })).exit).toBe(1);
+  });
+});
+
+test("the linux-aarch64 guest refuses an export with no bun pin before building its check image", async () => {
+  await withReleaseTree(async (tree, commit, options) => {
+    options.env.EXPORT_WITHOUT_BUN_PIN = "1";
+    const run = await runToEnd(["bash", "scripts/release.sh", "--dry-run", commit], options);
+    expect(run.exit, run.stderr).toBe(USAGE_REFUSED);
+    expect(run.stderr).toContain("no bun pin in ");
+    expect(await Bun.file(`${tree}/scratch/docker-build`).exists()).toBe(false);
+    const cwd = `${tree}/dist/release-${commit.slice(0, RELEASE_SHORT_LENGTH)}`;
+    expect((await runToEnd(["test", "-e", cwd], { cwd: tree })).exit).toBe(1);
+  });
+});
+
+test("the linux-aarch64 guest reuses a warm linux/arm64 image and rebuilds when a cached tag is linux/amd64", async () => {
+  await withReleaseTree(async (tree, commit, options) => {
+    options.env.DOCKER_IMAGE_ARCH = "linux/arm64";
+    const warm = await runToEnd(["bash", "scripts/release.sh", "--dry-run", commit], options);
+    expect(warm.exit, warm.stderr).toBe(0);
+    expect(await Bun.file(`${tree}/scratch/docker-build`).exists()).toBe(false);
+    expect(await Bun.file(`${tree}/scratch/docker-run`).text()).toMatch(DOCKER_RUN_ARGS);
+  });
+  await withReleaseTree(async (tree, commit, options) => {
+    options.env.DOCKER_IMAGE_ARCH = "linux/amd64";
+    const wrongArch = await runToEnd(["bash", "scripts/release.sh", "--dry-run", commit], options);
+    expect(wrongArch.exit, wrongArch.stderr).toBe(0);
+    expect(await Bun.file(`${tree}/scratch/docker-build`).text()).toMatch(DOCKER_BUILD_ARGS);
+    expect(await Bun.file(`${tree}/scratch/docker-run`).text()).toMatch(DOCKER_RUN_ARGS);
+  });
+});

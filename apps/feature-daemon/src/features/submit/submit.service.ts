@@ -1,0 +1,228 @@
+import type { Clock } from "#kernel/clock.port.ts";
+import { err, ok, type Result } from "#kernel/result.ts";
+import type { SeatInputGate } from "#kernel/seat-input-gate.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
+import type { ScreenObserver } from "./screen-observer.port.ts";
+import type { SeatKeyboard } from "./seat-keyboard.port.ts";
+import { transitionSubmit } from "./submit.machine.ts";
+import type {
+  ScreenHash,
+  SeatGone,
+  SubmitEffect,
+  SubmitInput,
+  SubmitLimits,
+  SubmitOutcome,
+  SubmitState,
+} from "./submit.types.ts";
+
+type AwaitInput = Extract<SubmitEffect, { kind: "awaitInput" }>;
+
+/** What the keyboard's answer to a send is as the machine reads it. */
+type SentInput = Extract<SubmitInput, { kind: "bytesSent" | "seatGone" }>;
+
+/** What a wait on the screen ends in. */
+type ObservedInput = Extract<SubmitInput, { kind: "observed" | "deadline" | "seatGone" }>;
+
+/** One wait the machine asked for: its deadline on the monotonic clock, and whether it has looked yet. */
+interface Waiting {
+  readonly deadlineMs: number;
+  readonly pollMs: number;
+  hasLooked: boolean;
+}
+
+/** What one step's effects came to: the wait now open, the input they produced at once, or the end of the loop. */
+interface EffectsRun {
+  readonly waiting: Waiting | undefined;
+  readonly next: SubmitInput | undefined;
+  readonly concluded: Result<SubmitReceipt, SubmitFailure> | undefined;
+}
+
+const encoder = new TextEncoder();
+
+function send(deps: SubmitServiceDeps, seat: SeatName, keys: string): SentInput {
+  const sent = deps.keyboard.sendBytes(seat, encoder.encode(keys));
+  if (sent.ok) {
+    return { kind: "bytesSent" };
+  }
+  return { kind: "seatGone" };
+}
+
+/** Resolves when the frame changes or the next tick is due; false when the seat went away. */
+async function nextTick(deps: SubmitServiceDeps, seat: SeatName, waiting: Waiting): Promise<boolean> {
+  const { clock, screen } = deps;
+  const remaining = waiting.deadlineMs - clock.monotonicMs();
+  if (remaining <= 0) {
+    return true;
+  }
+  const stop = new AbortController();
+  const timer = clock.setTimer(Math.min(waiting.pollMs, remaining), () => stop.abort());
+  const changed = await screen.waitForChange(seat, { signal: stop.signal });
+  clock.clearTimer(timer);
+  return changed.ok || changed.error.kind === "cancelled";
+}
+
+async function observe(deps: SubmitServiceDeps, seat: SeatName, waiting: Waiting): Promise<ObservedInput> {
+  if (waiting.hasLooked && !(await nextTick(deps, seat, waiting))) {
+    return { kind: "seatGone" };
+  }
+  waiting.hasLooked = true;
+  const reading = deps.screen.readInputLine(seat);
+  if (!reading.ok) {
+    return { kind: "seatGone" };
+  }
+  if (deps.clock.monotonicMs() >= waiting.deadlineMs) {
+    return { kind: "deadline", inputLine: reading.value };
+  }
+  return { kind: "observed", inputLine: reading.value };
+}
+
+function startWaiting(deps: SubmitServiceDeps, effect: AwaitInput): Waiting {
+  return { deadlineMs: deps.clock.monotonicMs() + effect.timeoutMs, pollMs: effect.pollMs, hasLooked: false };
+}
+
+function conclude(
+  deps: SubmitServiceDeps,
+  seat: SeatName,
+  outcome: SubmitOutcome,
+): Result<SubmitReceipt, SubmitFailure> {
+  switch (outcome.kind) {
+    case "seatGone":
+      return err({ kind: "seatGone", seat });
+    case "pasteMarkerInText": {
+      // The legacy looks the screen up before it checks the text (`server/Dispatch.kt:982-984`).
+      const hash = deps.screen.readHash(seat);
+      if (!hash.ok) {
+        return err(hash.error);
+      }
+      return err({ kind: "pasteMarkerInText" });
+    }
+    default: {
+      const hash = deps.screen.readHash(seat);
+      if (!hash.ok) {
+        return err(hash.error);
+      }
+      return ok({ outcome: { kind: outcome.kind, attempts: outcome.attempts }, screenHash: hash.value });
+    }
+  }
+}
+
+/** Carries out one step's effects in order, until one of them ends the loop. */
+function runEffects(
+  deps: SubmitServiceDeps,
+  seat: SeatName,
+  effects: readonly SubmitEffect[],
+  waitingBefore: Waiting | undefined,
+): EffectsRun {
+  let waiting = waitingBefore;
+  let next: SubmitInput | undefined;
+  for (const effect of effects) {
+    switch (effect.kind) {
+      case "sendKeys":
+        waiting = undefined;
+        next = send(deps, seat, effect.keys);
+        break;
+      case "awaitInput":
+        waiting = startWaiting(deps, effect);
+        break;
+      case "finish":
+        return { waiting, next, concluded: conclude(deps, seat, effect.outcome) };
+      case "rejected":
+        throw new Error(`submit machine rejected ${effect.event} in ${effect.state}`);
+      default: {
+        const unreachable: never = effect;
+        throw new Error(`unreachable submit effect ${JSON.stringify(unreachable)}`);
+      }
+    }
+  }
+  return { waiting, next, concluded: undefined };
+}
+
+/** The input the machine gets next: what the effects produced, or else what the open wait sees. */
+async function nextInputOf(
+  deps: SubmitServiceDeps,
+  seat: SeatName,
+  state: SubmitState,
+  run: EffectsRun,
+): Promise<SubmitInput> {
+  if (run.next !== undefined) {
+    return run.next;
+  }
+  if (run.waiting === undefined) {
+    throw new Error(`submit machine stopped in ${state.kind} with nothing to wait for`);
+  }
+  return await observe(deps, seat, run.waiting);
+}
+
+async function runLoop(
+  deps: SubmitServiceDeps,
+  seat: SeatName,
+  text: string,
+): Promise<Result<SubmitReceipt, SubmitFailure>> {
+  let state: SubmitState = { kind: "idle" };
+  let input: SubmitInput = {
+    kind: "submitRequested",
+    request: { text, limits: deps.limits, echoPattern: deps.echoPatternOf?.(seat) },
+  };
+  let waiting: Waiting | undefined;
+  for (;;) {
+    const { state: nextState, effects } = transitionSubmit(state, input);
+    state = nextState;
+    const run = runEffects(deps, seat, effects, waiting);
+    if (run.concluded !== undefined) {
+      return run.concluded;
+    }
+    ({ waiting } = run);
+    input = await nextInputOf(deps, seat, state, run);
+  }
+}
+
+export interface SubmitServiceDeps {
+  /** Types without taking the seat's input turn: the loop holds that turn already, or its caller does. */
+  readonly keyboard: SeatKeyboard;
+  readonly screen: ScreenObserver;
+  readonly clock: Clock;
+  readonly limits: SubmitLimits;
+  /** Optional profile data for a program that summarizes long pasted input. */
+  echoPatternOf?(seat: SeatName): RegExp | undefined;
+  /** The one gate every writer to a seat shares, so no other writer's keys land inside a loop. */
+  readonly seatInput: SeatInputGate;
+}
+
+/** The outcomes the verb answers with `ok: true` and its `submitted` flag (`server/Dispatch.kt:990-996`). */
+export interface SubmitReceiptOutcome extends SubmitOutcome {
+  readonly kind: Exclude<SubmitOutcome["kind"], "seatGone" | "pasteMarkerInText">;
+}
+
+export interface SubmitReceipt {
+  readonly outcome: SubmitReceiptOutcome;
+  /** The frame's hash once the loop ended, as the legacy reads it last (`submit/ClosedLoop.kt:166-171`). */
+  readonly screenHash: ScreenHash;
+}
+
+/** The outcomes that are not a submit reply: the seat is gone, or the text would break out of paste mode. */
+export type SubmitFailure = SeatGone | { readonly kind: "pasteMarkerInText" };
+
+export interface SubmitService {
+  /** The closed loop in the seat's input turn: it starts once every earlier writer is done, and none types into it. */
+  submit(seat: SeatName, text: string): Promise<Result<SubmitReceipt, SubmitFailure>>;
+  /**
+   * The same loop for a caller that already holds the seat's input turn, as the messaging pump does around its
+   * whole actuation. Taking the turn again from inside it would wait on itself forever.
+   */
+  submitInHeldTurn(seat: SeatName, text: string): Promise<Result<SubmitReceipt, SubmitFailure>>;
+}
+
+/**
+ * Runs the closed-loop submit machine (06-state-machines.md section 3) against one seat: it sends the
+ * keys the machine asks for and feeds back what the screen shows. A wait reads the input line at once,
+ * as the legacy checks before it sleeps (`submit/ClosedLoop.kt:67-71`), then again on each frame change
+ * or poll tick, and once more at the deadline.
+ */
+export function createSubmitService(deps: SubmitServiceDeps): SubmitService {
+  return {
+    submit: (seat: SeatName, text: string): Promise<Result<SubmitReceipt, SubmitFailure>> =>
+      deps.seatInput.exclusive(seat, () => runLoop(deps, seat, text)),
+    submitInHeldTurn: (seat: SeatName, text: string): Promise<Result<SubmitReceipt, SubmitFailure>> =>
+      runLoop(deps, seat, text),
+  };
+}

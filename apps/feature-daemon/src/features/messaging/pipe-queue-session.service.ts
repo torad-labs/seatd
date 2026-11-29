@@ -1,0 +1,187 @@
+import { INBOX_HOLD, type InboxActionAnswer } from "@seatd/protocol/inbox";
+import type { PipeMessage, PipeState } from "./pipe-queue-state.service.ts";
+import type { PipeRead } from "./pipe-session.port.ts";
+import { emit, hold } from "./turn-queue-answers.service.ts";
+import { keepOrLog } from "./turn-queue-store.service.ts";
+
+const WRITE_UNCONFIRMED = "write-unconfirmed";
+const ALREADY_ENTERED = "already-entered";
+const ALREADY_FINAL = "already-final";
+
+/** An action's refusal, keyed by the action's own name. */
+function refusal(
+  intent: "cancel" | "now",
+  id: string,
+  why: { readonly reason: string; readonly detail?: string | undefined },
+): InboxActionAnswer {
+  if (intent === "cancel") {
+    return { cancel: id, receipt: "refused", ...why };
+  }
+  return { now: id, receipt: "refused", ...why };
+}
+
+/** The program took the message: a turn of its own began on it, or the running turn took it in. */
+function enter(state: PipeState, message: PipeMessage, isSeatIdle: boolean): void {
+  message.phase = "done";
+  message.status = "entered";
+  message.hold = undefined;
+  // Watched for the length of one answer, so `settled` reaches whoever heard `entered`.
+  message.isWatched = true;
+  emit(state, message, { id: message.id, receipt: "entered", seatWasIdle: isSeatIdle });
+  message.isWatched = false;
+  emit(state, message, { id: message.id, receipt: "settled" });
+  const { cancel } = message;
+  message.cancel = undefined;
+  cancel?.answer(refusal(cancel.intent, message.id, { reason: ALREADY_ENTERED }));
+}
+
+function endCancelled(state: PipeState, message: PipeMessage, detail?: string): void {
+  message.phase = "done";
+  message.status = "final";
+  message.hold = undefined;
+  // It reached the session's queue and the session let it go unrun: a cancel it took, or a Stop at the desk.
+  emit(state, message, { id: message.id, receipt: "cancelled", left: "dropped", detail });
+}
+
+function endUnconfirmed(state: PipeState, message: PipeMessage, detail: string): void {
+  const { cancel } = message;
+  message.phase = "done";
+  message.status = "final";
+  message.hold = undefined;
+  message.cancel = undefined;
+  message.dequeue = "none";
+  emit(state, message, { id: message.id, receipt: "uncertain", reason: WRITE_UNCONFIRMED, detail });
+  cancel?.answer(refusal(cancel.intent, message.id, { reason: WRITE_UNCONFIRMED, detail }));
+}
+
+function dropped(state: PipeState, message: PipeMessage): void {
+  endCancelled(state, message, "the session dropped it from its queue unrun");
+  const { cancel } = message;
+  message.cancel = undefined;
+  if (cancel?.intent === "cancel") {
+    cancel.answer({ cancel: message.id, receipt: "done" });
+  } else {
+    cancel?.answer(refusal("now", message.id, { reason: ALREADY_FINAL }));
+  }
+}
+
+/** Native cancel infers withdrawal; a scoped bridge must confirm it before Send now can send a new UUID. */
+function judgeCancel(state: PipeState, message: PipeMessage): void {
+  const { cancel } = message;
+  if (cancel === undefined || (message.dequeue !== "seen" && state.clock.now() < cancel.judgeAt)) {
+    return;
+  }
+  if (message.target?.cancelScope !== undefined && message.dequeue !== "seen") {
+    endUnconfirmed(state, message, "the original bridge did not confirm whether it took the message back");
+    return;
+  }
+  message.cancel = undefined;
+  message.dequeue = "none";
+  if (cancel.intent === "cancel") {
+    endCancelled(state, message);
+    cancel.answer({ cancel: message.id, receipt: "done" });
+    return;
+  }
+  message.uuid = state.newId();
+  message.isNow = true;
+  message.queuedSince = undefined;
+  message.phase = "waiting";
+  message.status = "waiting";
+  message.write = "none";
+  message.handedAt = undefined;
+  message.nowAsker = cancel;
+  // Its new uuid is stored before its line is handed over, and again with the `handed` mark.
+  keepOrLog(state, message);
+  state.isDirty = true;
+}
+
+/** A matching removal while the cancel is on the wire can arrive before the launcher acknowledges its write. */
+function droppedOrTakenBack(state: PipeState, message: PipeMessage): void {
+  if (message.phase === "cancelling" && (message.cancel !== undefined || message.dequeue !== "none")) {
+    message.dequeue = "seen";
+    judgeCancel(state, message);
+    return;
+  }
+  dropped(state, message);
+}
+
+/**
+ * Whether the transcript shows the message waiting in the program's queue. Claude Code writes the enqueue of a
+ * prompt it holds without its words or its uuid, so for a line the launcher said it wrote, an enqueue that names no
+ * message is taken as its own: the program is holding messages, and this one is neither begun nor taken in. A line
+ * no launcher confirmed needs its own words shown, since an unnamed enqueue could be anyone's.
+ */
+function isShownQueued(message: PipeMessage, read: PipeRead): boolean {
+  if (message.target?.cancelScope !== undefined) {
+    return read.queuedUuids?.has(message.uuid) === true;
+  }
+  return read.queued.has(message.text) || (message.write === "written" && read.queuedUnnamed > 0);
+}
+
+function judgeOutcome(
+  state: PipeState,
+  message: PipeMessage,
+  outcome: { readonly read: PipeRead; readonly hasLostTarget: boolean },
+): boolean {
+  const { read, hasLostTarget } = outcome;
+  const isStarted = read.started.has(message.uuid);
+  const isAbsorbed = read.absorbed.has(message.uuid);
+  if (isStarted || isAbsorbed) {
+    // Idle when a turn of its own began on it and it was never held: an enqueue seen a moment before is no wait.
+    enter(state, message, isStarted && !isAbsorbed && message.hold === undefined);
+    return true;
+  }
+  if (read.dropped.has(message.uuid)) {
+    if (message.target?.cancelScope !== undefined && read.withdrawn?.has(message.uuid) !== true) {
+      dropped(state, message);
+    } else {
+      droppedOrTakenBack(state, message);
+    }
+    return true;
+  }
+  if (read.uncertain?.has(message.uuid) === true) {
+    endUnconfirmed(state, message, "the bridge could not confirm whether the prompt entered");
+    return true;
+  }
+  if (hasLostTarget) {
+    endUnconfirmed(state, message, "the original bridge was replaced before confirming the message");
+    return true;
+  }
+  return false;
+}
+
+function judge(
+  state: PipeState,
+  message: PipeMessage,
+  outcome: { readonly read: PipeRead; readonly hasLostTarget: boolean },
+): void {
+  if (judgeOutcome(state, message, outcome)) {
+    return;
+  }
+  const { read } = outcome;
+  if (isShownQueued(message, read)) {
+    message.queuedSince ??= state.clock.now();
+    message.unconfirmedUntil = undefined;
+  }
+  if (message.phase === "cancelling") {
+    if (message.target?.cancelScope === undefined && read.dequeued > 0 && message.dequeue === "watching") {
+      message.dequeue = "seen";
+    }
+    judgeCancel(state, message);
+    return;
+  }
+  if (message.queuedSince !== undefined && state.clock.now() - message.queuedSince >= message.queuedAfterMs) {
+    // Claude Code holds it in its queue while a turn runs: the bridge shows "Queued while it works".
+    hold(state, message, { reason: INBOX_HOLD.queuedMidTurn });
+    return;
+  }
+  if (message.unconfirmedUntil !== undefined && state.clock.now() >= message.unconfirmedUntil) {
+    endUnconfirmed(
+      state,
+      message,
+      "the launcher never said it wrote the line, and the transcript never showed it",
+    );
+  }
+}
+
+export { dropped, endUnconfirmed, judge, refusal };

@@ -1,0 +1,12 @@
+{
+  "name": "@seatd/screen-engine",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/rio-screen.ts",
+    "./recording": "./src/recording.ts",
+    "./rio-screen-library": "./src/rio-screen-library.ts",
+    "./rio-screen.types": "./src/rio-screen.types.ts",
+    "./terminal-style": "./src/terminal-style.policy.ts"
+  }
+}

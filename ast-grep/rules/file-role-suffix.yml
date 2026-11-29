@@ -1,0 +1,42 @@
+# A file's base name is its name less `.ts` and less a trailing `.test`, `.integration.test` or
+# `.e2e.test`. A base with a dot in it must end in a role suffix. A glob cannot say "no dot in the
+# base", so the rule is three: sources, unit tests, and integration and e2e tests, each matching
+# only names whose base is dotted and ignoring the ones that end in a role.
+id: file-role-suffix
+language: TypeScript
+severity: error
+message: A dotted file name must end in a role suffix listed in 02-workspace-layout.md.
+note: Allowed are .types .machine .policy .port .repository .service .handler .adapter .memory .sqlite .contract, optionally followed by .test, .integration.test or .e2e.test.
+rule: { kind: program }
+files: ["apps/**/*.*.ts", "packages/**/*.*.ts"]
+ignores:
+  - "**/*.{types,machine,policy,port,repository,service,handler,adapter,memory,sqlite,contract}.ts"
+  - "**/*.test.ts"
+  - "**/*.d.ts"
+---
+id: file-role-suffix-test
+language: TypeScript
+severity: error
+message: A dotted file name must end in a role suffix listed in 02-workspace-layout.md.
+note: A unit test of a dotted file keeps the file's role before .test, as in seat.service.test.ts.
+rule: { kind: program }
+files: ["apps/**/*.*.test.ts", "packages/**/*.*.test.ts"]
+ignores:
+  - "**/*.{types,machine,policy,port,repository,service,handler,adapter,memory,sqlite,contract}.test.ts"
+  - "**/*.integration.test.ts"
+  - "**/*.e2e.test.ts"
+---
+id: file-role-suffix-integration-test
+language: TypeScript
+severity: error
+message: A dotted file name must end in a role suffix listed in 02-workspace-layout.md.
+note: An integration or e2e test of a dotted file keeps the file's role before .integration.test or .e2e.test, as in tty.adapter.integration.test.ts.
+rule: { kind: program }
+files:
+  - "apps/**/*.*.integration.test.ts"
+  - "packages/**/*.*.integration.test.ts"
+  - "apps/**/*.*.e2e.test.ts"
+  - "packages/**/*.*.e2e.test.ts"
+ignores:
+  - "**/*.{types,machine,policy,port,repository,service,handler,adapter,memory,sqlite,contract}.integration.test.ts"
+  - "**/*.{types,machine,policy,port,repository,service,handler,adapter,memory,sqlite,contract}.e2e.test.ts"

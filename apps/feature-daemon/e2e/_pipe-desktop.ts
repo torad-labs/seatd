@@ -1,0 +1,125 @@
+import { childEnvironment } from "./_cli.ts";
+import type { FleetDaemon } from "./_fleet.ts";
+import { claudeTranscriptPath } from "./_harness.ts";
+
+/*
+ * Claude Desktop's side of a pipe seat, for the e2e tests: `seatd-pipe` runs the Claude Code stand-in
+ * (_pipe-claude.ts) as seat `desk`, the test writes Desktop's lines to its input, and reads what the stand-in read
+ * and wrote.
+ */
+
+const PIPE_ENTRY = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
+const STAND_IN = Bun.fileURLToPath(new URL("./_pipe-claude.ts", import.meta.url));
+const DESKTOP_FIRST =
+  '{"type":"control_request","request_id":"desktop-1","request":{"subtype":"initialize"}}';
+/** Owner may read, write and run it; the rest may read and run it. */
+const EXECUTABLE = "755";
+
+interface DesktopScene {
+  readonly daemon: FleetDaemon;
+  readonly workDir: string;
+  readonly transcriptHome: string;
+}
+
+interface DesktopSession {
+  readonly process: Bun.Subprocess<"pipe", "pipe", "pipe">;
+  readonly transcript: string;
+  /** Writes one of Desktop's lines to the session's input. */
+  write(line: string): Promise<void>;
+  /** Closes the session's input, as Desktop closing the session, and answers everything the stand-in wrote out. */
+  end(): Promise<{ readonly code: number; readonly stdout: string }>;
+}
+
+/** A program named `claude`, so Claude's profile is its own, that runs the stand-in. */
+async function claudeAt(dir: string, args: readonly string[]): Promise<string> {
+  const path = `${dir}/claude`;
+  const quoted = [process.execPath, STAND_IN, ...args].map((word) => `'${word}'`).join(" ");
+  await Bun.write(path, `#!/bin/sh\nexec ${quoted}\n`);
+  await Bun.spawn(["chmod", EXECUTABLE, path]).exited;
+  return path;
+}
+
+/** The environment naming the Desktop session that started the seat, when it is named. */
+function hostSessionEnv(hostSession: string | undefined): ReadonlyArray<readonly [string, string]> {
+  if (hostSession === undefined) {
+    return [];
+  }
+  return [["CLAUDE_CODE_HOST_SESSION_ID", hostSession]];
+}
+
+/**
+ * Desktop's start of a Code session as seat `desk`, with Desktop's first line written. `hostSession`, a `local_…` id,
+ * is the Desktop session that started it, as Desktop names it in the environment; absent, the seat has none.
+ */
+async function desktopSession(
+  scene: DesktopScene,
+  sessionId: string,
+  hostSession?: string,
+): Promise<DesktopSession> {
+  const { daemon, workDir, transcriptHome } = scene;
+  const transcript = claudeTranscriptPath({ transcriptHome, workDir, sessionId });
+  const program = await claudeAt(`${workDir}/.bin`, [
+    `${transcriptHome}/.claude/sessions`,
+    transcript,
+    sessionId,
+  ]);
+  const desktop = Bun.spawn([process.execPath, PIPE_ENTRY, "--name", "desk", "--", program], {
+    cwd: workDir,
+    env: childEnvironment({ env: hostSessionEnv(hostSession) }, daemon.home.rootDir),
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const write = async (line: string): Promise<void> => {
+    desktop.stdin.write(`${line}\n`);
+    await desktop.stdin.flush();
+  };
+  await write(DESKTOP_FIRST);
+  return {
+    process: desktop,
+    transcript,
+    write,
+    end: async (): Promise<{ readonly code: number; readonly stdout: string }> => {
+      await desktop.stdin.end();
+      const [code, stdout] = await Promise.all([desktop.exited, new Response(desktop.stdout).text()]);
+      return { code, stdout };
+    },
+  };
+}
+
+/** The records the stand-in wrote to its transcript, parsed. */
+async function transcriptRecords(path: string): Promise<readonly Readonly<Record<string, unknown>>[]> {
+  const file = Bun.file(path);
+  if (!(await file.exists())) {
+    return [];
+  }
+  return (await file.text())
+    .split("\n")
+    .filter((line) => line.length > 0)
+    .map((line) => JSON.parse(line));
+}
+
+/** The lines the stand-in read, in order, parsed, from what it wrote out. */
+function linesRead(stdout: string): readonly Readonly<Record<string, unknown>>[] {
+  return stdout
+    .trim()
+    .split("\n")
+    .map((answer) => JSON.parse(answer))
+    .filter((answer) => answer.type === "read")
+    .map((answer) => JSON.parse(answer.line));
+}
+
+/** The lines the stand-in read, in order, parsed, each with when it read it. */
+function linesReadAt(
+  stdout: string,
+): readonly { readonly at: number; readonly line: Readonly<Record<string, unknown>> }[] {
+  return stdout
+    .trim()
+    .split("\n")
+    .map((answer) => JSON.parse(answer))
+    .filter((answer) => answer.type === "read")
+    .map((answer) => ({ at: Number(answer.at), line: JSON.parse(answer.line) }));
+}
+
+export type { DesktopSession };
+export { DESKTOP_FIRST, desktopSession, linesRead, linesReadAt, transcriptRecords };

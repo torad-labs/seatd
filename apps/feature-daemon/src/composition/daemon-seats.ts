@@ -1,0 +1,230 @@
+import type { ContainmentMembership } from "@seatd/host/containment-membership.port";
+import type { PipeModelSwitch } from "@seatd/pipe-plan/model-switch";
+import { createExecutableLookup } from "#adapters/host-files/executable-lookup.adapter.ts";
+import { createOutputLogs } from "#adapters/host-files/output-log.adapter.ts";
+import { createProcForeground } from "#adapters/process-observation/foreground.adapter.ts";
+import { createSeatProcessInspection } from "#adapters/process-observation/seat-process-inspection.adapter.ts";
+import { createPidControl } from "#adapters/process-signals/pid-control.adapter.ts";
+import { createSessionNameLines } from "#adapters/transcripts/session-name-lines.adapter.ts";
+import { createTranscriptLocator } from "#adapters/transcripts/transcript-locator.adapter.ts";
+import { createEventService, type EventService } from "#features/events/events.service.ts";
+import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
+import type { ScreenService } from "#features/screen/screen.service.ts";
+import type { EpisodeExtensions } from "#features/seats/episode-extensions.port.ts";
+import { createSeatRepositoryMemory } from "#features/seats/seat.repository.memory.ts";
+import {
+  createSeatService,
+  type SeatNameFold,
+  type SeatService,
+  type SeatServiceDeps,
+} from "#features/seats/seat.service.ts";
+import type { SeatCredentials } from "#features/seats/seat-credentials.port.ts";
+import type { SeatScopes } from "#features/seats/seat-scopes.port.ts";
+import type { SubmitService } from "#features/submit/submit.service.ts";
+import type { AbsolutePath } from "#kernel/absolute-path.ts";
+import type { ScopeName } from "#kernel/scope-name.ts";
+import { createSeatInputGate, type SeatInputGate } from "#kernel/seat-input-gate.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
+import type { Containment } from "./containment.ts";
+import { createSeatCredentials } from "./daemon-access.ts";
+import type { RootBase } from "./daemon-base.ts";
+import type { DaemonConfig } from "./daemon-config.ts";
+import { harnessOfSeat } from "./fleet-bridges.ts";
+import { type LaunchNamingParts, launchArgumentsOf } from "./launch-naming.ts";
+import type { ModelSwitchSource } from "./model-switch-source.ts";
+import { cleanCancelledRecoveryScopes } from "./recovery-scopes.ts";
+import {
+  createReplySlot,
+  createSeatChangeFeed,
+  createSeatScreenService,
+  createSeatSubmit,
+  type SeatChangeFeed,
+  seatNoticesOf,
+  seatScreensOf,
+} from "./seat-bridges.ts";
+import { foldRenamedSeat } from "./seat-renames.ts";
+
+/** What the seat service is built from, beside the base every part stands on. */
+interface SeatServiceParts {
+  readonly config: DaemonConfig;
+  readonly base: RootBase;
+  readonly events: EventService;
+  readonly screens: ScreenService;
+  readonly credentials: SeatCredentials;
+  readonly seatInput: SeatInputGate;
+  readonly scopes: SeatScopes;
+  readonly membership: ContainmentMembership;
+  readonly episodes: EpisodeExtensions;
+  readonly seatChanges: SeatChangeFeed;
+  /** A pipe seat's model switches, its profile's with the Splice map it names laid over them. */
+  readonly modelSwitches: ModelSwitchSource;
+  /** Where the harnesses' transcripts are, which a launch reads its session's names from; absent, the daemon's home. */
+  readonly transcriptHomeDir: string | undefined;
+  cleanupRecoveryScopes(): Promise<boolean>;
+}
+
+/**
+ * How seats are named (33-session-names.md): a launch names its harness session after the seat, a rename of a
+ * running seat is kept for the next daemon, and a renamed seat whose process ended moves its episode and its
+ * declaration to the name it is called by.
+ */
+function seatNamingOf(
+  config: DaemonConfig,
+  base: RootBase,
+  transcriptHomeDir: string | undefined,
+): Pick<SeatServiceDeps, "seatNames" | "onNameFolded" | "launchArguments"> {
+  const launchNaming: LaunchNamingParts = {
+    profileOfLaunch: (launch: Parameters<LaunchNamingParts["profileOfLaunch"]>[0]) =>
+      config.harnesses.profileOfLaunch(launch),
+    homeDir: transcriptHomeDir ?? config.trustSettings.homeDir,
+    lines: createSessionNameLines(),
+    locator: createTranscriptLocator(),
+  };
+  return {
+    seatNames: base.storage.seatNames,
+    onNameFolded: (fold: SeatNameFold): void => {
+      foldRenamedSeat(
+        {
+          declarations: base.storage.declarations,
+          episodes: base.storage.episodes,
+          logger: base.logger,
+          now: (): number => base.clock.now(),
+        },
+        fold,
+      );
+    },
+    launchArguments: (
+      launch: Parameters<NonNullable<SeatServiceDeps["launchArguments"]>>[0],
+    ): readonly string[] => launchArgumentsOf(launchNaming, launch),
+  };
+}
+
+function createSeats(parts: SeatServiceParts): SeatService {
+  const { config, base, events, screens, seatChanges } = parts;
+  return createSeatService({
+    launcher: base.seatProcesses.launcher,
+    outputLogs: createOutputLogs(),
+    foreground: createProcForeground({ facts: base.processFacts }),
+    processInspector: createSeatProcessInspection({
+      observer: base.processObserver,
+      facts: base.processFacts,
+    }),
+    pids: createPidControl({ facts: base.processFacts }),
+    pipeModelSwitchOf: (executable: AbsolutePath): PipeModelSwitch | undefined =>
+      parts.modelSwitches.planSwitchesOf(executable).modelSwitch,
+    pipeModelSwitchesOf: (executable: AbsolutePath): readonly PipeModelSwitch[] | undefined =>
+      parts.modelSwitches.planSwitchesOf(executable).modelSwitches,
+    holding: base.holding,
+    scopes: parts.scopes,
+    membership: parts.membership,
+    registry: seatChanges.registryOf(createSeatRepositoryMemory()),
+    episodes: base.seatProcesses.episodes,
+    journal: base.storage.journal,
+    storage: base.storage.seatStorage,
+    credentials: parts.credentials,
+    screens: seatChanges.screensOf(seatScreensOf(screens)),
+    // What the extensions answer for an episode, the spawn reply appends after the core's keys.
+    extensions: parts.episodes,
+    notices: seatNoticesOf(events),
+    trust: { settings: config.trustSettings, files: createExecutableLookup() },
+    clock: base.clock,
+    logger: base.logger,
+    limits: config.seatLimits,
+    seatInput: parts.seatInput,
+    isRecoveryCancelled: (seat: SeatName, attempt: string): boolean =>
+      base.storage.recovery.isAttemptCancelled(seat, attempt),
+    isRecoveryPending: (seat: SeatName, attempt: string): boolean =>
+      base.storage.recovery.isAttemptPending(seat, attempt),
+    recordRecoveryScope: (launch: {
+      readonly seat: SeatName;
+      readonly attempt: string;
+      readonly scope: ScopeName;
+    }): boolean => base.storage.recovery.recordScope(launch.seat, launch.attempt, { scope: launch.scope }),
+    cleanupCancelledRecoveryScopes: parts.cleanupRecoveryScopes,
+    ...seatNamingOf(config, base, parts.transcriptHomeDir),
+  });
+}
+
+export interface SeatsDeps {
+  readonly config: DaemonConfig;
+  readonly base: RootBase;
+  /** The containment seats run in, as composition/containment.ts chose it. */
+  readonly containment: Pick<Containment, "scopes" | "membership">;
+  /** The home folder the harnesses' transcripts are under, as the fleet reads them, absent the daemon's own. */
+  readonly edges: {
+    readonly transcriptHomeDir?: string | undefined;
+  };
+  /** What the extensions this daemon runs answer for an episode that opens. */
+  readonly episodes: EpisodeExtensions;
+  /** A pipe seat's model switches (model-switch-source.ts). */
+  readonly modelSwitches: ModelSwitchSource;
+}
+
+/** The features that stand on seats: events, screens, the seat service, and submit. */
+export interface SeatsGraph {
+  readonly events: EventService;
+  readonly screens: ScreenService;
+  readonly seats: SeatService;
+  /** One input gate for every writer to a seat (kernel/seat-input-gate.ts). */
+  readonly seatInput: SeatInputGate;
+  readonly submit: SubmitService;
+  /** Every change to a seat's record or screen, which the server's waiting calls watch. */
+  readonly seatChanges: SeatChangeFeed;
+  /** A seat's screen is read as the harness its executable is, declared or not (16-provider-profiles.md section 4). */
+  harnessOf(seat: SeatName): HarnessProfile | undefined;
+  cleanupRecoveryScopes(): Promise<boolean>;
+}
+
+/**
+ * Events needs nothing from the seats: the seat service's notices reach it, and a screen fault reaches
+ * the seat machine from the seat service's own data listener. Each path that types
+ * into a seat takes the input gate's turn once: the seat service's write for the write and sendKey
+ * verbs and the wake turn, the submit service's submit for the submit verb, and messaging around the
+ * pump's whole actuation. The submit loop and the pump's bridge type through the turnless paths below
+ * their turn.
+ */
+export function buildSeats(deps: SeatsDeps): SeatsGraph {
+  const { config, base } = deps;
+  const events = createEventService({ limits: config.eventLimits });
+  const replies = createReplySlot();
+  const screens = createSeatScreenService({
+    engines: base.screenEngines,
+    events,
+    replies,
+    clock: base.clock,
+    logger: base.logger,
+  });
+  const credentials = createSeatCredentials(base.access, base.revocation);
+  const seatInput = createSeatInputGate();
+  const seatChanges = createSeatChangeFeed(base.logger);
+  const { scopes, membership } = deps.containment;
+  const cleanupRecoveryScopes = (): Promise<boolean> =>
+    cleanCancelledRecoveryScopes({ recovery: base.storage.recovery, scopes, logger: base.logger });
+  const seats = createSeats({
+    config,
+    base,
+    events,
+    screens,
+    credentials,
+    transcriptHomeDir: deps.edges.transcriptHomeDir,
+    seatInput,
+    scopes,
+    membership,
+    episodes: deps.episodes,
+    seatChanges,
+    modelSwitches: deps.modelSwitches,
+    cleanupRecoveryScopes,
+  });
+  replies.sink = seats;
+  const harnessOf = (seat: SeatName): HarnessProfile | undefined =>
+    harnessOfSeat(seat, { seats, harnesses: config.harnesses });
+  const submit = createSeatSubmit({
+    seats,
+    screens,
+    seatInput,
+    harnessOf,
+    clock: base.clock,
+    limits: config.submitLimits,
+  });
+  return { events, screens, seats, seatInput, submit, seatChanges, harnessOf, cleanupRecoveryScopes };
+}
