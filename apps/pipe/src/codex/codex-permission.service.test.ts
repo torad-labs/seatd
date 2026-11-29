@@ -37,10 +37,18 @@ const TURN_COMPLETED: JsonRecord = {
   params: { turn: { id: "turn-1", status: "completed" } },
 };
 
+/** The user's Codex config as `config/read` reports it: a workspace sandbox with the network and one more root. */
+const USER_CONFIG: JsonRecord = JSON.parse(
+  '{"sandbox_workspace_write": {"network_access": true, "writable_roots": ["/data/cache"]}}',
+);
+
 function fakeCodex(isTurnHeld: boolean): FakeAgy {
   return createFakeAgy((method, _params, self) => {
     if (method === "thread/start") {
       return { kind: "result", result: { thread: { id: "thread-1" } } };
+    }
+    if (method === "config/read") {
+      return { kind: "result", result: { config: USER_CONFIG } };
     }
     if (method === "turn/start" && !isTurnHeld) {
       self.emit(TURN_COMPLETED);
@@ -157,7 +165,13 @@ test("leaving bypass takes the thread out of full access from the next turn on",
   );
   const [first, second, third] = world.turnStarts();
   expect(first?.sandboxPolicy).toBeUndefined();
-  expect(second).toMatchObject({ approvalPolicy: "on-request", sandboxPolicy: { type: "workspaceWrite" } });
+  // The workspace sandbox comes back as the user configured it, not as the strict default.
+  expect(second?.approvalPolicy).toBe("on-request");
+  expect(second?.sandboxPolicy).toEqual({
+    type: "workspaceWrite",
+    networkAccess: true,
+    writableRoots: ["/data/cache"],
+  });
   // The thread is in the workspace sandbox now, so the turn after sends no move.
   expect(third?.sandboxPolicy).toBeUndefined();
 });
