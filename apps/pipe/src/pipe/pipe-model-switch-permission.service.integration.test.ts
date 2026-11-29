@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
+import { pipeBindings } from "../composition/pipe-bindings.ts";
+import { asDesktop } from "./_pipe-desktop.ts";
 import { inScene, PROGRAM, until } from "./_pipe-scene.ts";
 import { cliArgv, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
+import { DESKTOP_SESSION } from "./_pipe-turn-scene.ts";
 import { runPipe } from "./pipe-run.service.ts";
 
 /*
@@ -80,6 +83,80 @@ test("a mode set since the first launch supersedes that launch's bypass, in what
     const [, translator] = host.started;
     expect(translator?.argv.at(-1)).toBe("--permission-mode=plan");
     expect(translator?.argv).not.toContain(PROFILE_BYPASS);
+
+    translator?.end({ code: 0, signal: undefined });
+    expect(await running).toBe(0);
+  });
+});
+
+/** What a program writes Desktop each time its own mode changes, whoever changed it. */
+function modeSaid(mode: string): string {
+  return `{"type":"system","subtype":"status","status":null,"permissionMode":"${mode}","session_id":"${SESSION_ID}"}`;
+}
+
+test("a program that put itself in plan mode hands plan to its replacement, not the launch's bypass", async () => {
+  await inScene({ pipeSpawn: switchPlan(PROGRAM, BYPASS_ARGS) }, async ({ daemon, host, deps }) => {
+    wireHost(host);
+    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+    host.send(`${INITIALIZE}\n`);
+    const running = runPipe(cliArgv(daemon.root, PROGRAM, BYPASS_ARGS), desktop.deps);
+    await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");
+    const [first] = host.started;
+    first?.say(modeSaid("plan"));
+    await until(() => desktop.seen().includes(modeSaid("plan")), "the program's mode reached Desktop");
+
+    host.send(`${SET_TRANSLATOR}\n`);
+    await until(() => host.started.length === SECOND_LAUNCH, "the translator started");
+    const [, translator] = host.started;
+    expect(translator?.argv.at(-1)).toBe("--permission-mode=plan");
+    expect(translator?.argv).not.toContain("bypassPermissions");
+
+    translator?.end({ code: 0, signal: undefined });
+    expect(await running).toBe(0);
+  });
+});
+
+test("the mode a program moved to after Desktop set one is the mode its replacement starts in", async () => {
+  await inScene({ pipeSpawn: switchPlan(PROGRAM, BYPASS_ARGS) }, async ({ daemon, host, deps }) => {
+    wireHost(host);
+    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+    host.send(`${INITIALIZE}\n`);
+    const running = runPipe(cliArgv(daemon.root, PROGRAM, BYPASS_ARGS), desktop.deps);
+    await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");
+    const [first] = host.started;
+    host.send(`${SET_PLAN}\n`);
+    await until(() => first?.read?.join("").includes(SET_PLAN) === true, "the program was told plan");
+    // The person approves the plan, and the program leaves plan mode on its own.
+    first?.say(modeSaid("acceptEdits"));
+    await until(() => desktop.seen().includes(modeSaid("acceptEdits")), "the program's mode reached Desktop");
+
+    host.send(`${SET_TRANSLATOR}\n`);
+    await until(() => host.started.length === SECOND_LAUNCH, "the translator started");
+    const [, translator] = host.started;
+    expect(translator?.argv.at(-1)).toBe("--permission-mode=acceptEdits");
+
+    translator?.end({ code: 0, signal: undefined });
+    expect(await running).toBe(0);
+  });
+});
+
+test("a mode Desktop sets after the program said one is the mode its replacement starts in", async () => {
+  await inScene({ pipeSpawn: switchPlan(PROGRAM, BYPASS_ARGS) }, async ({ daemon, host, deps }) => {
+    wireHost(host);
+    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+    host.send(`${INITIALIZE}\n`);
+    const running = runPipe(cliArgv(daemon.root, PROGRAM, BYPASS_ARGS), desktop.deps);
+    await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");
+    const [first] = host.started;
+    first?.say(modeSaid("acceptEdits"));
+    await until(() => desktop.seen().includes(modeSaid("acceptEdits")), "the program's mode reached Desktop");
+    host.send(`${SET_PLAN}\n`);
+    await until(() => first?.read?.join("").includes(SET_PLAN) === true, "the program was told plan");
+
+    host.send(`${SET_TRANSLATOR}\n`);
+    await until(() => host.started.length === SECOND_LAUNCH, "the translator started");
+    const [, translator] = host.started;
+    expect(translator?.argv.at(-1)).toBe("--permission-mode=plan");
 
     translator?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);

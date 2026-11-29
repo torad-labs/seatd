@@ -30,6 +30,7 @@ import type {
 } from "./pipe-run.types.ts";
 import { arrivalIn } from "./pipe-scope.service.ts";
 import { seatEnvOf } from "./pipe-seat-env.policy.ts";
+import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
 
 // A model change can replace the child, but keeps the Desktop session, scope, and seat (doc 32 section 2.1).
 interface ControllerInput {
@@ -45,7 +46,7 @@ interface ControllerInput {
   onChildStarted?(child: PipeChild): void;
   onInterceptControl?(line: string): boolean;
   readonly openTurn?: Pick<OpenTurnWatch, "onControlLine" | "onUserLine" | "endUnstarted"> | undefined;
-  sessionIdFromOutput?(): string | undefined;
+  readonly output?: Pick<StdoutRelay, "sessionId" | "takeModeSaid"> | undefined;
 }
 
 interface SwitchState {
@@ -61,7 +62,7 @@ interface SwitchState {
   readonly onChildStarted: ((child: PipeChild) => void) | undefined;
   readonly onInterceptControl: ((line: string) => boolean) | undefined;
   readonly openTurn: ControllerInput["openTurn"];
-  readonly sessionIdFromOutput: (() => string | undefined) | undefined;
+  readonly output: ControllerInput["output"];
   readonly finished: PromiseWithResolvers<ChildExit>;
   readonly swapsAllowed: PromiseWithResolvers<void>;
   current: PipeChild;
@@ -162,7 +163,7 @@ async function performSwap(
 ): Promise<RelaySink | undefined> {
   await state.swapsAllowed.promise;
   const old = state.current;
-  state.sessionId ??= (await state.deps.sessionIdOfPid(old.pid)) ?? state.sessionIdFromOutput?.();
+  state.sessionId ??= (await state.deps.sessionIdOfPid(old.pid)) ?? state.output?.sessionId();
   if (nextSwitch === undefined && state.sessionId === undefined && !state.isStartedOnTranslator) {
     sayNoSession(state, model);
     state.openTurn?.onControlLine(line, true);
@@ -200,7 +201,9 @@ async function performSwap(
 }
 
 function decideControl(state: SwitchState, line: string): ControlDecision {
-  state.permissionMode = permissionModeOfControlLine(line) ?? state.permissionMode;
+  // The program changes its mode itself too, and says so: the last word, Desktop's or the program's, is the mode.
+  const said = state.output?.takeModeSaid();
+  state.permissionMode = permissionModeOfControlLine(line) ?? said ?? state.permissionMode;
   if (state.onInterceptControl?.(line) === true) {
     state.openTurn?.onControlLine(line, false);
     return "consume";
@@ -262,7 +265,7 @@ function createModelSwitchController(input: ControllerInput): ModelSwitchControl
     onChildStarted: input.onChildStarted,
     onInterceptControl: input.onInterceptControl,
     openTurn: input.openTurn,
-    sessionIdFromOutput: input.sessionIdFromOutput,
+    output: input.output,
     finished: Promise.withResolvers<ChildExit>(),
     swapsAllowed: Promise.withResolvers<void>(),
     current: firstChild,
