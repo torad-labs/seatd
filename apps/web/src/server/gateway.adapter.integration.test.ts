@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
+import { lstatControlPath } from "../adapters/host-files/control-path.adapter.ts";
 import { requestWebLink, revokeWebAccess } from "../control/web-control-client.adapter.ts";
 import { createGatewayWorld, PUBLIC_ORIGIN } from "./_gateway-world.adapter.ts";
 import { startGateway } from "./gateway.adapter.ts";
@@ -15,6 +16,8 @@ const CLOSE_ABNORMAL = 1006;
 const TEST_TIMEOUT_MS = 30_000;
 const HISTORY_LINES = 200;
 const BYTE_MAX = 255;
+const PERMISSION_BITS = 0o1000;
+const OWNER_ONLY = 0o600;
 const MALFORMED_HEADER = new Uint8Array([BYTE_MAX, BYTE_MAX, BYTE_MAX, BYTE_MAX]);
 
 function sessionHeaders(credential: string, origin = PUBLIC_ORIGIN): Headers {
@@ -219,6 +222,21 @@ test.serial(
     } finally {
       await world.stop();
       await Bun.$`rm -rf ${scratch}`.quiet();
+    }
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test.serial(
+  "the management socket is owner-only, whatever umask the gateway was started under",
+  async () => {
+    const world = await createGatewayWorld();
+    try {
+      const socket = await lstatControlPath(`${world.options.rootDir}/web.sock`);
+      expect(socket?.isSocket).toBe(true);
+      expect((socket?.mode ?? 0) % PERMISSION_BITS).toBe(OWNER_ONLY);
+    } finally {
+      await world.stop();
     }
   },
   TEST_TIMEOUT_MS,

@@ -35,5 +35,15 @@ async function lstatControlPath(path: string): Promise<ControlPathStats | undefi
   }
 }
 
+const OWNER_ONLY_SOCKET_MODE = 0o600;
+
+/**
+ * Seals the management socket owner-only, as the daemon seals its own: a socket is created with the process's
+ * umask, and whoever can connect to this one is given browser sessions without a token.
+ */
+async function sealControlSocket(path: string): Promise<void> {
+  await promises.chmod(path, OWNER_ONLY_SOCKET_MODE);
+}
+
 export type { ControlPathStats };
-export { lstatControlPath };
+export { lstatControlPath, sealControlSocket };

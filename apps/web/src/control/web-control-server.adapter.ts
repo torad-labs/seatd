@@ -2,7 +2,7 @@ import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { pathInRoot } from "@seatd/protocol/root-folder";
-import { lstatControlPath } from "../adapters/host-files/control-path.adapter.ts";
+import { lstatControlPath, sealControlSocket } from "../adapters/host-files/control-path.adapter.ts";
 import { isWebRole } from "../web-options.policy.ts";
 import type { WebAccessStore } from "./web-access.memory.ts";
 import type { WebAccessMode } from "./web-access.types.ts";
@@ -237,17 +237,24 @@ function createControlHandlers(
 async function startWebControl(options: ControlOptions): Promise<{ stop(): Promise<void> }> {
   await settleControlPath(options.rootDir);
   const peers = new Set<ManagementSocket>();
-  const listener = Bun.listen<ManagementPeer>({
-    unix: `${options.rootDir}/web.sock`,
-    socket: createControlHandlers(options, peers),
-  });
+  const path = `${options.rootDir}/web.sock`;
+  const listener = Bun.listen<ManagementPeer>({ unix: path, socket: createControlHandlers(options, peers) });
+  try {
+    await sealControlSocket(path);
+  } catch (error) {
+    listener.stop(true);
+    await Bun.file(path)
+      .delete()
+      .catch(() => undefined);
+    throw error;
+  }
   return {
     async stop(): Promise<void> {
       listener.stop(true);
       for (const peer of peers) {
         peer.terminate();
       }
-      await Bun.file(`${options.rootDir}/web.sock`)
+      await Bun.file(path)
         .delete()
         .catch(() => undefined);
     },
