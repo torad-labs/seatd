@@ -103,7 +103,7 @@ function createSeats(parts: SeatServiceParts): SeatService {
   const { config, base, events, screens, seatChanges } = parts;
   return createSeatService({
     launcher: base.seatProcesses.launcher,
-    outputLogs: createOutputLogs(),
+    outputLogs: createOutputLogs(config.rootDir),
     foreground: createProcForeground({ facts: base.processFacts }),
     processInspector: createSeatProcessInspection({
       observer: base.processObserver,

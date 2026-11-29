@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import type { OutputLogSink } from "#features/seats/seat-output-log.port.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { createOutputLogs } from "./output-log.adapter.ts";
@@ -24,6 +24,14 @@ function logPathInNewFolder(): AbsolutePath {
   const parsed = parseAbsolutePath(`${folder}/seat.out`);
   if (!parsed.ok) {
     throw new Error(`test path refused: ${folder}`);
+  }
+  return parsed.value;
+}
+
+function absolute(path: string): AbsolutePath {
+  const parsed = parseAbsolutePath(path);
+  if (!parsed.ok) {
+    throw new Error(`test path refused: ${path}`);
   }
   return parsed.value;
 }
@@ -73,5 +81,23 @@ describe("a seat output log", () => {
       throw new Error("fifo path rejected");
     }
     expect(createOutputLogs().open(parsedFifo.value, SHARED_CAP).ok).toBe(false);
+  });
+
+  test("refuses a log in the daemon's own folder, named directly or through a linked folder, and creates nothing", () => {
+    const own = mkdtempSync("/tmp/seatd-output-log-root-");
+    const outside = mkdtempSync("/tmp/seatd-output-log-outside-");
+    folders.push(own, outside);
+    symlinkSync(own, `${outside}/into-root`);
+    const logs = createOutputLogs(absolute(own));
+
+    expect(logs.open(absolute(`${own}/forged.token`), SHARED_CAP).ok).toBe(false);
+    expect(logs.open(absolute(`${outside}/into-root/forged.token`), SHARED_CAP).ok).toBe(false);
+    expect(existsSync(`${own}/forged.token`)).toBe(false);
+
+    const beside = logs.open(absolute(`${outside}/seat.out`), SHARED_CAP);
+    expect(beside.ok).toBe(true);
+    if (beside.ok) {
+      beside.value.close();
+    }
   });
 });

@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, openSync, writeSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, realpathSync, writeSync } from "node:fs";
 import type {
   OutputLogFailure,
   OutputLogSink,
@@ -62,11 +62,32 @@ function sinkOf(path: AbsolutePath, descriptor: number, maxBytes: number | undef
   };
 }
 
-/** The append descriptor and owner-only creation mode require the confined node:fs adapter. */
-export function createOutputLogs(): SeatOutputLogs {
+/**
+ * Whether the log would land in the daemon's own folder, where its tokens, sockets and records are: a seat's output
+ * appended there could forge a token or spoil a record. The folder holding the log is judged with every link
+ * followed, since the open refuses a link only in the path's last name.
+ */
+function isInOwnFolder(path: AbsolutePath, ownFolder: AbsolutePath | undefined): boolean {
+  if (ownFolder === undefined) {
+    return false;
+  }
+  // The folder holding the log: the path up to its last name, or the root for a name directly under it.
+  const holder = realpathSync(path.slice(0, Math.max(1, path.lastIndexOf("/"))));
+  const own = realpathSync(ownFolder);
+  return holder === own || holder.startsWith(`${own}/`);
+}
+
+/**
+ * The append descriptor and owner-only creation mode require the confined node:fs adapter. `ownFolder` is the
+ * daemon's root, which no log may be written into.
+ */
+export function createOutputLogs(ownFolder?: AbsolutePath): SeatOutputLogs {
   return {
     open: (path: AbsolutePath, maxBytes?: number): Result<OutputLogSink, OutputLogFailure> => {
       try {
+        if (isInOwnFolder(path, ownFolder)) {
+          throw new Error("the output log would be written into seatd's own folder");
+        }
         const descriptor = openSync(path, APPEND_FLAGS, OWNER_ONLY);
         try {
           const stats = fstatSync(descriptor);
