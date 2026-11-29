@@ -6,6 +6,7 @@ test("child credentials are omitted without changing the translator environment"
     Object.fromEntries([
       ["ANTHROPIC_API_KEY", "synthetic"],
       ["ANTHROPIC_AUTH_TOKEN", "synthetic"],
+      ["ANTHROPIC_CUSTOM_HEADERS", "x-api-key: synthetic"],
       ["ANTHROPIC_FOUNDRY_API_KEY", "synthetic"],
       ["CLAUDE_CODE_OAUTH_TOKEN", "synthetic"],
       ["CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "synthetic"],
