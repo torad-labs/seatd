@@ -3,6 +3,8 @@
 **seatd is an agent-native PTY and pipe session daemon. It is written in Bun, uses a Rust rio-vt screen engine, and
 replaces tmux for long-lived terminals and AI coding-agent fleets.**
 
+Seatd is built by [Torad Labs](https://torad.ai/). The [Seatd project page](https://torad.ai/seatd) shows how seats run on Linux and macOS.
+
 Each program runs in a named *seat*. Terminal seats have a PTY and a parsed screen. Pipe seats keep the caller's
 standard streams and have no PTY or screen.
 You can start, type into, read, watch, attach to and stop seats from the `seatd` CLI, from your own code over a
