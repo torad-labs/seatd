@@ -10,6 +10,8 @@ const STRIPPED_STDIO_PREFIXES: readonly string[] = [
   "TORAD_",
   "CODEX_MCP_",
 ];
+/** Matches every synthetic slot below; Codex compares exclude patterns as case-insensitive globs. */
+const SLOT_EXCLUDE = "CODEX_MCP_*";
 
 function tomlKey(key: string): string {
   if (SAFE_SERVER_NAME.test(key)) {
@@ -94,8 +96,15 @@ function encodeStdioMcpServer(
  * for `codex app-server`. Connector secrets and settings live in synthetic `CODEX_MCP_ENV_<n>` / `CODEX_MCP_HDR_<n>`
  * slots (`0400` in `/proc/<pid>/environ`, never on `argv` and never overriding `codex app-server`'s own environment),
  * and loader/seatd authority variables (`LD_*`, `DYLD_*`, `SEATD_*`) are stripped.
+ *
+ * Codex hands its own environment to every command the model runs unless a name is excluded, so the slots are
+ * excluded by `shell_environment_policy.exclude`. That override replaces the user's list, so `shellExcludes` (the
+ * user's own patterns) is carried into it.
  */
-function codexMcpLaunchOf(servers: readonly AcpMcpServer[]): CodexMcpLaunch {
+function codexMcpLaunchOf(
+  servers: readonly AcpMcpServer[],
+  shellExcludes: readonly string[] = [],
+): CodexMcpLaunch {
   const state: McpEncodeState = {
     args: [],
     envEntries: [],
@@ -109,6 +118,13 @@ function codexMcpLaunchOf(servers: readonly AcpMcpServer[]): CodexMcpLaunch {
     } else {
       encodeStdioMcpServer(base, server, state);
     }
+  }
+  if (state.envEntries.length > 0) {
+    const excludes = [...new Set([...shellExcludes, SLOT_EXCLUDE])];
+    state.args.push(
+      "-c",
+      `shell_environment_policy.exclude=[${excludes.map((name) => JSON.stringify(name)).join(",")}]`,
+    );
   }
   return { args: state.args, env: Object.fromEntries(state.envEntries) };
 }

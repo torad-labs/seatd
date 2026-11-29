@@ -3,7 +3,7 @@ import { EMPTY_USAGE } from "../acp/acp-control.policy.ts";
 import { isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexState, LiveCodex, TurnOutcome } from "./codex.types.ts";
 import { detachDeadCodexSession, dropApprovals } from "./codex-events.service.ts";
-import { approvalPolicyOf } from "./codex-open.service.ts";
+import { approvalPolicyOf, sandboxModeOf, sandboxPolicyOf } from "./codex-permission.policy.ts";
 import { upstreamCodexModelOf } from "./codex-protocol.policy.ts";
 import { interruptCodexTurn } from "./codex-session-controls.service.ts";
 
@@ -43,12 +43,15 @@ async function runTurnOnCodex(
   state.activeTurnDone = done;
   state.isTurnRunning = true;
   live.drawer.beginTurn({ model: options.turnModel, isSilent: options.isSilent });
+  // A permission mode set since the thread's last turn moves the thread to that mode's sandbox, from this turn on.
+  const sandbox = sandboxModeOf(state.permissionMode);
   const started = await live.connection.request("turn/start", {
     threadId: live.threadId,
     input: options.input,
     model: upstreamCodexModelOf(options.turnModel, live.roster, state.deps.prefix),
     ...(state.effort !== undefined && { effort: state.effort }),
     approvalPolicy: approvalPolicyOf(state.permissionMode),
+    ...(sandbox !== live.sandbox && { sandboxPolicy: sandboxPolicyOf(sandbox) }),
   });
   if (started.kind !== "result") {
     state.activeTurnDone = undefined;
@@ -63,6 +66,7 @@ async function runTurnOnCodex(
     }
     return { status: "failed", error };
   }
+  live.sandbox = sandbox;
   if (state.activeTurnDone === done) {
     state.activeTurnId = stringField(recordField(started.result, "turn"), "id");
     if (state.isInterruptAsked) {

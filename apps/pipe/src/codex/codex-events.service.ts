@@ -7,6 +7,7 @@ import {
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexState, LiveCodex } from "./codex.types.ts";
 import { compactCodexThread } from "./codex-compaction.service.ts";
+import { unpromptedDecisionOf } from "./codex-permission.policy.ts";
 import { codexApprovalCardOf, codexItemResultOf, codexToolUpdateOf } from "./codex-protocol.policy.ts";
 import { codexUsageOf, contextTokensOf } from "./codex-usage.policy.ts";
 
@@ -14,7 +15,6 @@ import { codexUsageOf, contextTokensOf } from "./codex-usage.policy.ts";
  * Incoming `codex app-server` event/request handling and approval/MCP bridge helpers for `seatd-pipe --codex`.
  */
 
-const BYPASS_MODE = "bypassPermissions";
 const JSON_RPC_INTERNAL_ERROR = -32_603;
 
 function dropApprovals(state: CodexState): void {
@@ -49,8 +49,9 @@ function handleCodexApproval(state: CodexState, method: string, rpcId: JsonValue
     live.connection.respond(rpcId, { decision: "decline" });
     return;
   }
-  if (state.permissionMode === BYPASS_MODE) {
-    live.connection.respond(rpcId, { decision: "accept" });
+  const decision = unpromptedDecisionOf(state.permissionMode);
+  if (decision !== undefined) {
+    live.connection.respond(rpcId, { decision });
     return;
   }
   const card = codexApprovalCardOf(method, params);

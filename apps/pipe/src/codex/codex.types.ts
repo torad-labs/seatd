@@ -17,6 +17,7 @@ import type {
 import type { AppliedMcpServer } from "../acp/acp-mcp-status.types.ts";
 import type { TurnDrawer } from "../acp/acp-turn.service.ts";
 import type { CodexCompactionLog } from "./codex-compaction.types.ts";
+import type { CodexSandboxMode } from "./codex-permission.policy.ts";
 
 /*
  * Edge ports, session dependencies, and shared runtime state shapes for `seatd-pipe --codex`.
@@ -69,6 +70,8 @@ interface LiveCodex {
   readonly sessionRecord: SessionRecordStore;
   readonly drawer: TurnDrawer;
   readonly roster: AgyRoster;
+  /** The sandbox the thread's commands run in now: the one it opened with, or the last a turn moved it to. */
+  sandbox: CodexSandboxMode;
 }
 
 type QueuedCodexAction =
