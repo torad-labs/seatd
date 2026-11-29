@@ -9,22 +9,31 @@ const BRIDGED: AcpMcpServer = {
   headers: [{ name: "authorization", value: "Bearer tok-val" }],
 };
 
-test("keeps MCP secret slots out of the commands Codex runs", () => {
-  const launch = codexMcpLaunchOf([BRIDGED]);
-  expect(Object.keys(launch.env)).toEqual(["CODEX_MCP_HDR_0"]);
-  expect(launch.args.slice(-2)).toEqual(["-c", 'shell_environment_policy.exclude=["CODEX_MCP_*"]']);
-});
+const STDIO: AcpMcpServer = {
+  name: "local",
+  command: "/usr/bin/tool",
+  args: [],
+  env: [{ name: "API_KEY", value: "key-val" }],
+};
 
-test("carries the user's own shell excludes into the override that replaces their list", () => {
-  expect(codexMcpLaunchOf([BRIDGED], ["AWS_*", "CODEX_MCP_*"]).args.at(-1)).toBe(
-    'shell_environment_policy.exclude=["AWS_*","CODEX_MCP_*"]',
-  );
-});
-
-test("leaves the user's shell excludes alone when no secret slot is in the environment", () => {
-  const plain: AcpMcpServer = { name: "plain", command: "/usr/bin/env", args: [], env: [] };
-  expect(codexMcpLaunchOf([plain], ["AWS_*"]).args).toEqual([
-    "-c",
-    'mcp_servers.plain.command="/usr/bin/env"',
+test("every secret slot is given an empty value in the commands Codex runs", () => {
+  const launch = codexMcpLaunchOf([BRIDGED, STDIO]);
+  expect(Object.entries(launch.env)).toEqual([
+    ["CODEX_MCP_HDR_0", "Bearer tok-val"],
+    ["CODEX_MCP_ENV_0", "key-val"],
   ]);
+  expect(launch.args.filter((arg) => arg.startsWith("shell_environment_policy."))).toEqual([
+    'shell_environment_policy.set.CODEX_MCP_HDR_0=""',
+    'shell_environment_policy.set.CODEX_MCP_ENV_0=""',
+  ]);
+});
+
+test("the user's own shell policy is never replaced: no exclude list is passed", () => {
+  const launch = codexMcpLaunchOf([BRIDGED, STDIO]);
+  expect(launch.args.some((arg) => arg.startsWith("shell_environment_policy.exclude"))).toBe(false);
+});
+
+test("a launch with no secret slot passes no shell policy at all", () => {
+  const plain: AcpMcpServer = { name: "plain", command: "/usr/bin/env", args: [], env: [] };
+  expect(codexMcpLaunchOf([plain]).args).toEqual(["-c", 'mcp_servers.plain.command="/usr/bin/env"']);
 });

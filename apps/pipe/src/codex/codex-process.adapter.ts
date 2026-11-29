@@ -19,7 +19,6 @@ import { createCodexChannel } from "./codex-channel.adapter.ts";
 import { codexMcpLaunchOf } from "./codex-mcp.policy.ts";
 import { readCodexRolloutTail } from "./codex-rollout.adapter.ts";
 import { runCodexSession } from "./codex-session.service.ts";
-import { readCodexShellExcludes } from "./codex-shell-env.adapter.ts";
 import { createCodexShutdown } from "./codex-shutdown.policy.ts";
 
 /*
@@ -41,11 +40,10 @@ function startCodexProcess(
     readonly cwd: string;
     readonly env: Readonly<Record<string, string | undefined>>;
     readonly children: Set<CodexProcess>;
-    readonly shellExcludes?: readonly string[];
   },
 ): { readonly connection: AcpConnection | undefined; readonly reason: string } {
   const codexBinary = Bun.which(options.binary) ?? options.binary;
-  const mcpLaunch = codexMcpLaunchOf(start.mcpServers, options.shellExcludes);
+  const mcpLaunch = codexMcpLaunchOf(start.mcpServers);
   const cmd: string[] = [codexBinary, "app-server", ...mcpLaunch.args];
   let proc: CodexProcess;
   try {
@@ -236,9 +234,13 @@ function sessionDeps(
       if (options.signal.aborted) {
         return Promise.resolve({ connection: undefined, reason: "codex bridge is stopping" });
       }
-      const { children } = options.resources;
-      return readCodexShellExcludes(Bun.env).then((shellExcludes) =>
-        startCodexProcess(start, { binary: bridge.binary, cwd, env: Bun.env, children, shellExcludes }),
+      return Promise.resolve(
+        startCodexProcess(start, {
+          binary: bridge.binary,
+          cwd,
+          env: Bun.env,
+          children: options.resources.children,
+        }),
       );
     },
     startSdkBridge: startSdkMcpBridge,

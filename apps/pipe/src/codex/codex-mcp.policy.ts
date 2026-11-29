@@ -10,8 +10,6 @@ const STRIPPED_STDIO_PREFIXES: readonly string[] = [
   "TORAD_",
   "CODEX_MCP_",
 ];
-/** Matches every synthetic slot below; Codex compares exclude patterns as case-insensitive globs. */
-const SLOT_EXCLUDE = "CODEX_MCP_*";
 
 function tomlKey(key: string): string {
   if (SAFE_SERVER_NAME.test(key)) {
@@ -97,14 +95,12 @@ function encodeStdioMcpServer(
  * slots (`0400` in `/proc/<pid>/environ`, never on `argv` and never overriding `codex app-server`'s own environment),
  * and loader/seatd authority variables (`LD_*`, `DYLD_*`, `SEATD_*`) are stripped.
  *
- * Codex hands its own environment to every command the model runs unless a name is excluded, so the slots are
- * excluded by `shell_environment_policy.exclude`. That override replaces the user's list, so `shellExcludes` (the
- * user's own patterns) is carried into it.
+ * Codex hands its own environment to every command the model runs, so each slot is given an empty value there
+ * (`shell_environment_policy.set.<slot>=""`). A `set` entry is one key added to the user's own policy: their
+ * `exclude` and `set`, from whichever config layer, stay as they wrote them, where an `exclude` override would
+ * replace their list. Codex itself still reads the slots from its own environment.
  */
-function codexMcpLaunchOf(
-  servers: readonly AcpMcpServer[],
-  shellExcludes: readonly string[] = [],
-): CodexMcpLaunch {
+function codexMcpLaunchOf(servers: readonly AcpMcpServer[]): CodexMcpLaunch {
   const state: McpEncodeState = {
     args: [],
     envEntries: [],
@@ -119,12 +115,8 @@ function codexMcpLaunchOf(
       encodeStdioMcpServer(base, server, state);
     }
   }
-  if (state.envEntries.length > 0) {
-    const excludes = [...new Set([...shellExcludes, SLOT_EXCLUDE])];
-    state.args.push(
-      "-c",
-      `shell_environment_policy.exclude=[${excludes.map((name) => JSON.stringify(name)).join(",")}]`,
-    );
+  for (const [slot] of state.envEntries) {
+    state.args.push("-c", `shell_environment_policy.set.${slot}=""`);
   }
   return { args: state.args, env: Object.fromEntries(state.envEntries) };
 }
