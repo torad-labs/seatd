@@ -165,6 +165,7 @@ async function createAcpProcessDeps(options: AcpProcessOptions): Promise<AcpSess
         version: launch.version,
         hostSessionId: Bun.env.CLAUDE_CODE_HOST_SESSION_ID,
         canNamePeerSocket: canNamePeerSocket({ mode: bridge.peerSocket, seat: Bun.env.SEATD_SEAT }),
+        sessionName: Bun.env.CLAUDE_CODE_SESSION_NAME,
       }),
     peerEnv: Bun.env,
     openPeerInbox: (env: PeerEnv, inbox: PeerInboxOptions): Promise<PeerInbox | undefined> =>

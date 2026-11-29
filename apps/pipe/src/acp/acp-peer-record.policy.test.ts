@@ -12,6 +12,7 @@ import { canNamePeerSocket, peerRecordFields } from "./acp-peer-record.policy.ts
 
 const SEAT = "seatd-dev-desktop";
 const SOCKET = "/run/user/1000/cc-socks/41.sock";
+const NAMED_AT = 1_795_975_081_138;
 
 test.each([
   ["a session no daemon holds", { mode: undefined, seat: undefined }],
@@ -41,4 +42,31 @@ test("the fields a peer reads are the socket's path and the protocol it speaks, 
     procStart: "32713329",
     pidDomain: "boot-1",
   });
+});
+
+test("a record that names a socket carries the name peers address the session by", () => {
+  const named = { name: "qgre-lead", since: NAMED_AT };
+  expect(peerRecordFields({ socketPath: SOCKET, procStart: undefined, pidDomain: undefined, named })).toEqual(
+    {
+      messagingSocketPath: SOCKET,
+      peerProtocol: 1,
+      name: "qgre-lead",
+      nameSince: NAMED_AT,
+    },
+  );
+});
+
+test.each([
+  ["no socket to reach it at", { socketPath: undefined, name: "qgre-lead" }],
+  ["no name", { socketPath: SOCKET, name: undefined }],
+  ["a blank name", { socketPath: SOCKET, name: "  " }],
+] as const)("a record with %s carries no name", (_what, given) => {
+  const fields = peerRecordFields({
+    socketPath: given.socketPath,
+    procStart: undefined,
+    pidDomain: undefined,
+    named: { name: given.name, since: NAMED_AT },
+  });
+  expect(fields.name).toBeUndefined();
+  expect(fields.nameSince).toBeUndefined();
 });

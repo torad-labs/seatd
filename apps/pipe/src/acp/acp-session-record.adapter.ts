@@ -20,6 +20,8 @@ function createSessionRecordStore(options: {
   readonly hostSessionId: string | undefined;
   /** Whether the record names the socket this session serves, if it serves one (`acp-peer-record.policy.ts`). */
   readonly canNamePeerSocket: boolean;
+  /** The name peers address this session by (`CLAUDE_CODE_SESSION_NAME`), written with the socket. */
+  readonly sessionName?: string | undefined;
 }): SessionRecordStore {
   let socketPath: string | undefined;
   const startedAt = Date.now();
@@ -53,7 +55,12 @@ function createSessionRecordStore(options: {
         status,
         updatedAt: now,
         statusUpdatedAt: now,
-        ...peerRecordFields({ socketPath, procStart, pidDomain }),
+        ...peerRecordFields({
+          socketPath,
+          procStart,
+          pidDomain,
+          named: { name: options.sessionName, since: startedAt },
+        }),
       };
       if (options.hostSessionId !== undefined && options.hostSessionId.length > 0) {
         record.hostSessionId = options.hostSessionId;
