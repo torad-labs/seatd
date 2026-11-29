@@ -10,7 +10,6 @@ import type { PeerSocketMode } from "./acp-peer-record.policy.ts";
 const DEFAULT_ACP_BINARY = "agy";
 const DEFAULT_ACP_ARGS = ["acp"] as const;
 const DEFAULT_ACP_ADD_DIR_FLAG = "--add-dir";
-const DEFAULT_ACP_BYPASS_FLAG = "--dangerously-skip-permissions";
 const DEFAULT_CODEX_BINARY = "codex";
 const DEFAULT_CODEX_PREFIX = "claude-oai--";
 const HOME_PREFIX = "~/";
@@ -48,6 +47,11 @@ interface AcpBridgeConfig {
   readonly binary: string;
   readonly binaryArgs: readonly string[];
   readonly addDirFlag: string | undefined;
+  /**
+   * A flag the agent is started with in bypass mode (`--acp-bypass-flag`), for an agent that needs one. `agy` gets
+   * none: the bridge allows each request itself while the mode is bypass, so a mode set later still takes hold. An
+   * agent started with such a flag approves on its own for as long as it runs, whatever mode Desktop sets after.
+   */
   readonly bypassFlag: string | undefined;
   readonly isDefaultAgy: boolean;
   /** A JSON file laid over the built-in MCP share of `agy`'s tool budget (`acp-mcp-share.policy.ts`). */
@@ -209,10 +213,7 @@ function parseAcpBridgeConfig(argv: readonly string[], homeDir?: string | undefi
   if (addDirFlag === undefined && isDefaultAgy) {
     addDirFlag = DEFAULT_ACP_ADD_DIR_FLAG;
   }
-  let bypassFlag = lastNonEmpty(values.get("--acp-bypass-flag"));
-  if (bypassFlag === undefined && isDefaultAgy) {
-    bypassFlag = DEFAULT_ACP_BYPASS_FLAG;
-  }
+  const bypassFlag = lastNonEmpty(values.get("--acp-bypass-flag"));
   const configPath = lastNonEmpty(values.get("--acp-own-mcp-config"));
   let ownMcpConfigPath: string | undefined;
   if (configPath !== undefined) {

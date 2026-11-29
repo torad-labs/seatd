@@ -12,7 +12,7 @@ test("parseAcpBridgeConfig keeps default agy settings when no --acp-* flags are 
     binary: "agy",
     binaryArgs: ["acp"],
     addDirFlag: "--add-dir",
-    bypassFlag: "--dangerously-skip-permissions",
+    bypassFlag: undefined,
     isDefaultAgy: true,
     compactAt: AGY_COMPACT_AT,
     ownMcpConfigPath: undefined,

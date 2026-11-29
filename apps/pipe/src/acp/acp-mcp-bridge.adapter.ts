@@ -220,6 +220,10 @@ async function handlePost(
   });
 }
 
+function isTurnedOff(bridge: SdkBridgeOptions, serverName: string): boolean {
+  return bridge.share !== undefined && shareOfServer(bridge.share, serverName).isOff;
+}
+
 /** Starts a loopback HTTP server on an ephemeral port bridging `agy`'s MCP calls to Desktop's `sdk` channel. */
 function startSdkMcpBridge(bridge: SdkBridgeOptions): Promise<SdkBridgeHandle> {
   const token = randomBearerToken();
@@ -243,7 +247,8 @@ function startSdkMcpBridge(bridge: SdkBridgeOptions): Promise<SdkBridgeHandle> {
         return new Response("unauthorized", { status: HTTP_UNAUTHORIZED });
       }
       const serverName = serverNameFromPath(pathname);
-      if (serverName === undefined) {
+      // A server the share turns off is not handed to `agy`, and its path answers as one that is not there.
+      if (serverName === undefined || isTurnedOff(bridge, serverName)) {
         return new Response("not found", { status: HTTP_NOT_FOUND });
       }
       if (request.method === "DELETE") {

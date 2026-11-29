@@ -15,6 +15,8 @@ const CLOSE_ABNORMAL = 1006;
 const TEST_TIMEOUT_MS = 30_000;
 const HISTORY_LINES = 200;
 const BYTE_MAX = 255;
+const PERMISSION_BITS = 0o1000;
+const OWNER_ONLY = 0o600;
 const MALFORMED_HEADER = new Uint8Array([BYTE_MAX, BYTE_MAX, BYTE_MAX, BYTE_MAX]);
 
 function sessionHeaders(credential: string, origin = PUBLIC_ORIGIN): Headers {
@@ -219,6 +221,21 @@ test.serial(
     } finally {
       await world.stop();
       await Bun.$`rm -rf ${scratch}`.quiet();
+    }
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test.serial(
+  "the management socket is owner-only, whatever umask the gateway was started under",
+  async () => {
+    const world = await createGatewayWorld();
+    try {
+      const socket = await Bun.file(`${world.options.rootDir}/web.sock`).stat();
+      expect(socket.isSocket()).toBe(true);
+      expect(socket.mode % PERMISSION_BITS).toBe(OWNER_ONLY);
+    } finally {
+      await world.stop();
     }
   },
   TEST_TIMEOUT_MS,

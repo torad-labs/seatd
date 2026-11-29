@@ -95,6 +95,15 @@ export function isSeatAlive(core: SeatCore, seat: SeatName): boolean {
 }
 
 /**
+ * Whether a new attach token may be minted for `seat`: its process is starting or running. A seat being killed has
+ * had its tokens revoked already, and one minted after that would outlive it into the next seat of that name.
+ */
+export function isSeatAttachable(core: SeatCore, seat: SeatName): boolean {
+  const kind = core.deps.registry.get(seat)?.state.kind;
+  return kind === "spawning" || kind === "live";
+}
+
+/**
  * Whether a new declaration must not take `seat`: a live generation, or a spawn waiting before it can register.
  * The latter has no registry row yet, but `startSpawn` tracks it synchronously before control returns.
  */

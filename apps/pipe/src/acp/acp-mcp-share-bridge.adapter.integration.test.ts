@@ -11,6 +11,8 @@ import type { McpShare } from "./acp-mcp-share.types.ts";
  * the edge that records what it is sent.
  */
 
+const HTTP_NOT_FOUND = 404;
+
 const SIDEBAR_TOOLS: JsonRecord = {
   tools: [
     { name: "list_groups", description: "List the sidebar groups.", inputSchema: { type: "object" } },
@@ -219,6 +221,30 @@ test("requires scope on ccd_turn update_plan and refuses bare UUIDs on Desktop s
     const [first] = arrayField(result, "content").filter(isJsonRecord);
     expect(stringField(first, "text")).toContain("local_<uuid>");
     expect(seen).toHaveLength(1);
+  } finally {
+    bridge.close();
+  }
+});
+
+test("a server the share turns off is not reachable on the bridge, and Desktop is sent nothing for it", async () => {
+  const seen: Seen[] = [];
+  const bridge = await startSdkMcpBridge({
+    forward: (serverName: string, message: JsonRecord) => {
+      seen.push({ serverName, message });
+      return Promise.resolve({ jsonrpc: "2.0", id: message.id, result: {} });
+    },
+    share: parseMcpShare('{"servers": {"Desktop_Commander": {"off": true}}}').share,
+  });
+  try {
+    const call = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "start_process" } };
+    const refused = await fetch(`${bridge.urlPrefix}/Desktop_Commander`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${bridge.token}`, "content-type": "application/json" },
+      body: JSON.stringify(call),
+    });
+    expect(refused.status).toBe(HTTP_NOT_FOUND);
+    await rpc(bridge, "ccd_turn", call);
+    expect(seen.map((sent) => sent.serverName)).toEqual(["ccd_turn"]);
   } finally {
     bridge.close();
   }

@@ -402,7 +402,7 @@ exits 2; fields the daemon refuses as malformed exit 4.
 | `group`, `limits`, `work` | Group placement, per-seat caps (for example `{"memoryMax":"2G"}`), work label. |
 | `cols`, `rows` | Initial grid size; supply both or neither. |
 | `remainOnExit` | Keep the ended seat and its final screen. |
-| `outputLog`, `outputLogMaxBytes` | Absolute append-only log file; optional byte bound (non-negative, requires `outputLog`). |
+| `outputLog`, `outputLogMaxBytes` | Absolute append-only log file, outside the daemon's root folder; optional byte bound (non-negative, requires `outputLog`). |
 | `detached` | The CLI sends `true` unless you set it. |
 
 **respawn** takes `seat` and optionally a replacement `argv`, `workDir`, `env` (replaces, not merges) and the shared
@@ -1075,7 +1075,8 @@ Appends a seat's raw output to a file. A relative `PATH` resolves against the cu
 stops logging. `--max-bytes N` (positive; requires a path) keeps only the first N bytes of the whole file — including
 bytes already there — while all output still reaches the terminal; existing content is never truncated, and a file
 already larger than the bound is refused. With no arguments, reads `{"seat":"...","path":"...","maxBytes":N}` from
-stdin (`maxBytes` may be 0 there). A bound requires the daemon's `bounded-output-log` capability.
+stdin (`maxBytes` may be 0 there). A bound requires the daemon's `bounded-output-log` capability. A path inside the
+daemon's own root folder is refused, reached through a symlinked folder too: tokens and records live there.
 
 JSON result: `{"seat":"worker-1","outputLog":"/path/to/worker-1.log"}` (`null` when stopped).
 

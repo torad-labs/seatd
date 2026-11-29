@@ -15,6 +15,8 @@ function switchPlan(
   executable: string,
   args: readonly string[],
   options?: { readonly modelSwitches: readonly JsonObject[] },
+  /** More of the plan, such as `firstLaunchBypass` and the profile's `bypassArgs`. */
+  more: JsonObject = {},
 ): JsonValue {
   return {
     ok: true,
@@ -36,6 +38,7 @@ function switchPlan(
         },
       }),
       ...options,
+      ...more,
     },
   };
 }

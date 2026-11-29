@@ -32,14 +32,26 @@ interface Scan {
   spec: CommandSpec | undefined;
   command: string | undefined;
   replacement: IndexedWord | undefined;
+  /** The first word after the command: for `inbox`, its action. */
+  action: string | undefined;
   operands: number;
   isJson: boolean;
   isDetached: boolean;
   isHelp: boolean;
 }
 
+/** `inbox send <seat>`: the words that come before a message's text. */
+const INBOX_SEND_OPERANDS = 2;
+
+/** Whether `word` begins a message's text, after which every word is the sender's and none is an option. */
 function isFreeText(word: string, scan: Scan): boolean {
-  return scan.spec?.isVariadic === true && scan.operands >= scan.spec.operands.length && !isFlagToken(word);
+  if (isFlagToken(word)) {
+    return false;
+  }
+  if (scan.command === "inbox") {
+    return scan.action === "send" && scan.operands >= INBOX_SEND_OPERANDS;
+  }
+  return scan.spec?.isVariadic === true && scan.operands >= scan.spec.operands.length;
 }
 
 function hasValue(word: string, program: RemoteProgram, scan: Scan): boolean {
@@ -74,6 +86,9 @@ function commandWord(token: IndexedWord, scan: Scan): void {
       }
       return;
     }
+  }
+  if (scan.operands === 0) {
+    scan.action = word;
   }
   scan.operands += 1;
 }
@@ -203,6 +218,7 @@ function remoteInvocationOf(input: {
     spec: undefined,
     command: undefined,
     replacement: undefined,
+    action: undefined,
     operands: 0,
     isJson: false,
     isDetached: false,

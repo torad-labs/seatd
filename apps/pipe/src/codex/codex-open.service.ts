@@ -10,6 +10,7 @@ import { lastUuidOfTranscript } from "../acp/acp-transcript.policy.ts";
 import { createTurnDrawer } from "../acp/acp-turn.service.ts";
 import type { CodexState, LiveCodex } from "./codex.types.ts";
 import { drainCodexIncoming, forwardSdkToDesktop } from "./codex-events.service.ts";
+import { approvalPolicyOf, type CodexSandboxMode, sandboxModeOf } from "./codex-permission.policy.ts";
 import {
   CODEX_DEFAULT_CONTEXT_WINDOW,
   codexRosterOf,
@@ -21,22 +22,6 @@ import {
  * Codex `app-server` startup and thread opening/resuming for `seatd-pipe --codex`.
  */
 
-const BYPASS_MODE = "bypassPermissions";
-
-function approvalPolicyOf(permissionMode: string): "never" | "on-request" {
-  if (permissionMode === BYPASS_MODE) {
-    return "never";
-  }
-  return "on-request";
-}
-
-function sandboxModeOf(permissionMode: string): "danger-full-access" | "workspace-write" {
-  if (permissionMode === BYPASS_MODE) {
-    return "danger-full-access";
-  }
-  return "workspace-write";
-}
-
 async function openCodexThread(
   state: CodexState,
   connection: AcpConnection,
@@ -45,12 +30,14 @@ async function openCodexThread(
   readonly threadId: string | undefined;
   readonly isResumed: boolean;
   readonly error: string | undefined;
+  readonly sandbox: CodexSandboxMode;
 }> {
+  const sandbox = sandboxModeOf(state.permissionMode);
   const common: JsonRecord = {
     cwd: state.deps.cwd,
     model: options.model,
     approvalPolicy: approvalPolicyOf(state.permissionMode),
-    sandbox: sandboxModeOf(state.permissionMode),
+    sandbox,
     ...(state.pendingGuidance !== undefined && { developerInstructions: state.pendingGuidance }),
   };
   if (options.resumeThreadId !== undefined) {
@@ -60,7 +47,7 @@ async function openCodexThread(
     });
     if (resumed.kind === "result") {
       const id = stringField(recordField(resumed.result, "thread"), "id") ?? options.resumeThreadId;
-      return { threadId: id, isResumed: true, error: undefined };
+      return { threadId: id, isResumed: true, error: undefined, sandbox };
     }
   }
   const started = await connection.request("thread/start", common);
@@ -69,12 +56,13 @@ async function openCodexThread(
     if (started.kind === "refused") {
       reason = started.message;
     }
-    return { threadId: undefined, isResumed: false, error: reason };
+    return { threadId: undefined, isResumed: false, error: reason, sandbox };
   }
   return {
     threadId: stringField(recordField(started.result, "thread"), "id"),
     isResumed: false,
     error: undefined,
+    sandbox,
   };
 }
 
@@ -105,6 +93,7 @@ async function finalizeLiveCodex(
     readonly lastSyncedUuid: string | null | undefined;
     readonly roster: AgyRoster;
     readonly appliedMcp: readonly AppliedMcpServer[];
+    readonly sandbox: CodexSandboxMode;
   },
 ): Promise<LiveCodex> {
   const resumeId = state.resumeSessionId ?? state.deps.launch.resume;
@@ -141,6 +130,7 @@ async function finalizeLiveCodex(
     sessionRecord,
     drawer,
     roster: options.roster,
+    sandbox: options.sandbox,
   };
   state.live = live;
   if (!state.hasEmittedSystemInit) {
@@ -240,6 +230,7 @@ async function ensureLiveCodex(
     isResumed: opened.isResumed,
     lastSyncedUuid: mapped?.lastSyncedUuid,
     roster,
+    sandbox: opened.sandbox,
     appliedMcp: effectiveMcp.allNames.map((name) => ({ name, status: "connected" })),
   });
 }
@@ -252,4 +243,4 @@ async function codexRosterFrom(connection: AcpConnection): Promise<AgyRoster> {
   return { models: [], contextWindow: CODEX_DEFAULT_CONTEXT_WINDOW, current: undefined };
 }
 
-export { approvalPolicyOf, ensureLiveCodex };
+export { ensureLiveCodex };

@@ -5,7 +5,7 @@ import { namesHeldBy, readListResult } from "@seatd/protocol/verb-results-roster
 import type { CliEnvironment } from "../cli/cli-environment.types.ts";
 import { connectToDaemon } from "../cli/fleet-connection.adapter.ts";
 import { runRemoteIfRequested } from "../cli/remote-ssh.adapter.ts";
-import { runSeatd } from "../cli/seatd-run.service.ts";
+import { runSeatdHere } from "../cli/seatd-run.service.ts";
 import { SEAT_SWITCH_OPTIONS, SEAT_VALUE_OPTIONS } from "./launch-options.policy.ts";
 
 const USAGE =
@@ -246,7 +246,11 @@ async function runSeat(input: {
     return 2;
   }
   const name = await nameOf(options, command, environment);
-  return await runSeatd({ argv: commandLineOf(options, argv, { cwd: environment.cwd, name }), environment });
+  // `--remote` was read above from the words the person typed; the line built here holds only their values.
+  return await runSeatdHere({
+    argv: commandLineOf(options, argv, { cwd: environment.cwd, name }),
+    environment,
+  });
 }
 
 export { runSeat };

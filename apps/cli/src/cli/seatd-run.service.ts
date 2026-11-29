@@ -121,11 +121,22 @@ export async function runSeatd(input: {
   readonly argv: readonly string[];
   readonly environment: CliEnvironment;
 }): Promise<number> {
-  const { argv } = input;
   const remote = await runRemoteIfRequested({ ...input, program: "seatd" });
   if (remote !== undefined) {
     return remote;
   }
+  return await runSeatdHere(input);
+}
+
+/**
+ * Runs the line on this machine, never over SSH: for a line another command wrote, whose words (a seat's name, a
+ * program's arguments) are values and must not be read as a choice of machine.
+ */
+export async function runSeatdHere(input: {
+  readonly argv: readonly string[];
+  readonly environment: CliEnvironment;
+}): Promise<number> {
+  const { argv } = input;
   const family = await runFamily(argv, input.environment);
   if (family !== undefined) {
     return family;

@@ -62,6 +62,7 @@ const LOCAL_ALIASES = [
     "unknown option --remote",
   ],
   [["send-keys", "builder-a", "Enter", "--remote", HOST], "unknown option --remote"],
+  [["inbox", "send", "builder-a", "please", "deploy", "--remote", HOST], "--remote follows the message text"],
   [["read-screen", "builder-a", "--since", "--remote", HOST], "--since needs a value"],
 ] as const;
 
@@ -74,6 +75,16 @@ for (const [args, reason] of LOCAL_ALIASES) {
     expect(result.err).toContain(reason);
   });
 }
+
+test("seat does not start SSH for a seat name that reads as --remote", async () => {
+  await using fixture = await sshFixture();
+  const result = await pipedRemote(fixture, "seat", {
+    args: ["--json", "--name", `--remote=${HOST}`, "claude"],
+  });
+  // The far side's stand-in answers on stdout with what SSH carried; nothing reached it.
+  expect(result.out).not.toContain("isolated-transport");
+  expect(result.code).not.toBe(0);
+});
 
 test("SSH forwards legacy names for older remote seatd without rewriting adjacent words", async () => {
   await using fixture = await sshFixture();

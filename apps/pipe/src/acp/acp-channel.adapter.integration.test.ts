@@ -44,3 +44,35 @@ test("the ACP child receives none of the translator's Claude credentials", async
   );
   expect(answer).toEqual({ kind: "result", result: { present: ["SEATD_TEST_KEEP"] } });
 });
+
+/** A child that answers its first request with the word after its script: the shell's own name when none was added. */
+const REPORT_ADDED_WORD = `IFS= read -r request || exit 1; printf '{"jsonrpc":"2.0","id":1,"result":{"added":"%s"}}\\n' "$0"`;
+
+async function wordAddedInBypass(bridgeArgs: readonly string[]): Promise<unknown> {
+  const { connection } = createBunAcpConnection(parseClaudeArgs(["--permission-mode=bypassPermissions"]), {
+    bridge: parseAcpBridgeConfig([
+      "--acp-bin=/bin/sh",
+      "--acp-arg=-c",
+      `--acp-arg=${REPORT_ADDED_WORD}`,
+      ...bridgeArgs,
+    ]),
+    cwd: "/tmp",
+    env: Object.fromEntries([["PATH", Bun.env.PATH ?? "/usr/bin:/bin"]]),
+  });
+  try {
+    return await connection?.request("probe", {});
+  } finally {
+    connection?.close();
+  }
+}
+
+test("a session in bypass starts the agent with no flag of the bridge's own: approvals stay the bridge's to answer", async () => {
+  expect(await wordAddedInBypass([])).toEqual({ kind: "result", result: { added: "/bin/sh" } });
+});
+
+test("a session in bypass starts the agent with the approve-everything flag the launch names", async () => {
+  expect(await wordAddedInBypass(["--acp-bypass-flag=--yolo"])).toEqual({
+    kind: "result",
+    result: { added: "--yolo" },
+  });
+});

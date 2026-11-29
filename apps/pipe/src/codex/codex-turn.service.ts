@@ -3,7 +3,12 @@ import { EMPTY_USAGE } from "../acp/acp-control.policy.ts";
 import { isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexState, LiveCodex, TurnOutcome } from "./codex.types.ts";
 import { detachDeadCodexSession, dropApprovals } from "./codex-events.service.ts";
-import { approvalPolicyOf } from "./codex-open.service.ts";
+import {
+  approvalPolicyOf,
+  type CodexSandboxMode,
+  sandboxModeOf,
+  sandboxPolicyOf,
+} from "./codex-permission.policy.ts";
 import { upstreamCodexModelOf } from "./codex-protocol.policy.ts";
 import { interruptCodexTurn } from "./codex-session-controls.service.ts";
 
@@ -31,6 +36,30 @@ function userInputBlocksOf(content: JsonValue | undefined): JsonRecord[] {
   return parts;
 }
 
+/**
+ * The `sandboxPolicy` that moves the thread to the sandbox of the permission mode set since its last turn, or
+ * undefined when it is already there. The workspace sandbox is sent with the user's own settings, asked of Codex
+ * (`config/read`, every config layer applied); a Codex that does not answer leaves the strict one.
+ */
+async function sandboxMoveOf(
+  state: CodexState,
+  live: LiveCodex,
+  sandbox: CodexSandboxMode,
+): Promise<JsonRecord | undefined> {
+  if (sandbox === live.sandbox) {
+    return undefined;
+  }
+  if (sandbox !== "workspace-write") {
+    return sandboxPolicyOf(sandbox);
+  }
+  const read = await live.connection.request("config/read", { cwd: state.deps.cwd });
+  let workspace: JsonRecord | undefined;
+  if (read.kind === "result") {
+    workspace = recordField(recordField(read.result, "config"), "sandbox_workspace_write");
+  }
+  return sandboxPolicyOf(sandbox, workspace);
+}
+
 async function runTurnOnCodex(
   state: CodexState,
   live: LiveCodex,
@@ -43,12 +72,16 @@ async function runTurnOnCodex(
   state.activeTurnDone = done;
   state.isTurnRunning = true;
   live.drawer.beginTurn({ model: options.turnModel, isSilent: options.isSilent });
+  // A permission mode set since the thread's last turn moves the thread to that mode's sandbox, from this turn on.
+  const sandbox = sandboxModeOf(state.permissionMode);
+  const sandboxPolicy = await sandboxMoveOf(state, live, sandbox);
   const started = await live.connection.request("turn/start", {
     threadId: live.threadId,
     input: options.input,
     model: upstreamCodexModelOf(options.turnModel, live.roster, state.deps.prefix),
     ...(state.effort !== undefined && { effort: state.effort }),
     approvalPolicy: approvalPolicyOf(state.permissionMode),
+    ...(sandboxPolicy !== undefined && { sandboxPolicy }),
   });
   if (started.kind !== "result") {
     state.activeTurnDone = undefined;
@@ -63,6 +96,7 @@ async function runTurnOnCodex(
     }
     return { status: "failed", error };
   }
+  live.sandbox = sandbox;
   if (state.activeTurnDone === done) {
     state.activeTurnId = stringField(recordField(started.result, "turn"), "id");
     if (state.isInterruptAsked) {

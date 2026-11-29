@@ -21,6 +21,7 @@ import { arrayField, recordField, stringField } from "./acp-json.policy.ts";
 import { sessionCardServerNamesOf, withLaunchMcpConfigs } from "./acp-mcp.policy.ts";
 import { appliedListOf } from "./acp-mcp-status.policy.ts";
 import { type LiveSession, openLiveAcpSession } from "./acp-open.service.ts";
+import { unpromptedAnswerOf } from "./acp-permission-mode.policy.ts";
 import { loadClaudeMemory, noteContextSize } from "./acp-session-context.service.ts";
 import { detachDeadAcpSession } from "./acp-session-immediate.service.ts";
 import {
@@ -37,8 +38,6 @@ import { observeTurnUpdate } from "./acp-turn-steer.service.ts";
  * that turn and retried on the next), drains its notifications into the turn drawer, wakeup coordinator and steering
  * state, asks Desktop about its permission requests, and offers Desktop agy's commands plus the skills on disk.
  */
-
-const BYPASS_MODE = "bypassPermissions";
 
 /** agy's own commands first, then the skills and commands discovered on disk. */
 function slashCommandsOf(state: AcpSessionState): readonly AgyCommand[] {
@@ -64,11 +63,11 @@ function handlePermissionRequest(
   }
   const options = arrayField(request.params, "options");
   const call = recordField(request.params, "toolCall");
-  const isBypassing = state.permissionMode === BYPASS_MODE;
-  if (isBypassing || call === undefined) {
+  const unprompted = unpromptedAnswerOf(state.permissionMode);
+  if (unprompted !== undefined || call === undefined) {
     let picked: string | undefined;
-    if (isBypassing) {
-      picked = pickPermissionOption(options, "allow");
+    if (unprompted !== undefined) {
+      picked = pickPermissionOption(options, unprompted);
     }
     live.connection.respond(request.id, permissionOutcomeOf(picked));
     return;

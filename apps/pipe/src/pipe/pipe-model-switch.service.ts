@@ -6,7 +6,7 @@ import {
   type PipeSpawnResult,
 } from "@seatd/protocol/verb-pipe-seat-results";
 import { stopOutgoingChild } from "./pipe-child-stop.service.ts";
-import { interceptOnlyOptions } from "./pipe-intercept-only.service.ts";
+import { fixedChildController } from "./pipe-intercept-only.service.ts";
 import { replacementArgvOf, usesAcpMode, wrapperOf } from "./pipe-model-launch.policy.ts";
 import {
   CONTROL_PREFIXES,
@@ -15,6 +15,7 @@ import {
   initialProgramOf,
   isInitializeControlLine,
   modelOfControlLine,
+  permissionModeOfControlLine,
   sessionIdOf,
 } from "./pipe-model-switch.policy.ts";
 import { type OpenTurnWatch, USER_LINE_PREFIX } from "./pipe-open-turn.service.ts";
@@ -69,6 +70,9 @@ interface SwitchState {
   childId: string;
   cancelScope: string | undefined;
   sessionId: string | undefined;
+  /** The mode Desktop last set on the running program, which a replacement starts in. */
+  permissionMode: string | undefined;
+  readonly firstLaunchSuffix: readonly string[];
   isNoSessionSaid: boolean;
   failedExit: ChildExit | undefined;
 }
@@ -196,6 +200,7 @@ async function performSwap(
 }
 
 function decideControl(state: SwitchState, line: string): ControlDecision {
+  state.permissionMode = permissionModeOfControlLine(line) ?? state.permissionMode;
   if (state.onInterceptControl?.(line) === true) {
     state.openTurn?.onControlLine(line, false);
     return "consume";
@@ -225,22 +230,6 @@ function relayOptionsOf(state: SwitchState): RelayOptions {
     isInitLine: isInitializeControlLine,
     userPrefix: USER_LINE_PREFIX,
     onUserLine: (): void => state.openTurn?.onUserLine(),
-  };
-}
-
-function fixedChildController(
-  input: ControllerInput,
-  target: { readonly childId: string; readonly cancelScope: string | undefined },
-): ModelSwitchController {
-  const { firstChild, onInterceptControl } = input;
-  return {
-    relayOptions: interceptOnlyOptions(onInterceptControl),
-    exited: firstChild.exited,
-    pid: () => firstChild.pid,
-    childId: (): string => target.childId,
-    cancelScope: (): string | undefined => target.cancelScope,
-    signal: (signal: string): void => firstChild.signal(signal),
-    allowSwaps: (): void => undefined,
   };
 }
 
@@ -282,6 +271,8 @@ function createModelSwitchController(input: ControllerInput): ModelSwitchControl
     cancelScope,
     childId,
     sessionId: sessionIdOf(initial.plainArgs),
+    permissionMode: undefined,
+    firstLaunchSuffix: input.extraSuffix ?? [],
     isNoSessionSaid: false,
     failedExit: undefined,
   };

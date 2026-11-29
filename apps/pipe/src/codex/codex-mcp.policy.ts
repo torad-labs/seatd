@@ -94,6 +94,11 @@ function encodeStdioMcpServer(
  * for `codex app-server`. Connector secrets and settings live in synthetic `CODEX_MCP_ENV_<n>` / `CODEX_MCP_HDR_<n>`
  * slots (`0400` in `/proc/<pid>/environ`, never on `argv` and never overriding `codex app-server`'s own environment),
  * and loader/seatd authority variables (`LD_*`, `DYLD_*`, `SEATD_*`) are stripped.
+ *
+ * Codex hands its own environment to every command the model runs, so each slot is given an empty value there
+ * (`shell_environment_policy.set.<slot>=""`). A `set` entry is one key added to the user's own policy: their
+ * `exclude` and `set`, from whichever config layer, stay as they wrote them, where an `exclude` override would
+ * replace their list. Codex itself still reads the slots from its own environment.
  */
 function codexMcpLaunchOf(servers: readonly AcpMcpServer[]): CodexMcpLaunch {
   const state: McpEncodeState = {
@@ -109,6 +114,9 @@ function codexMcpLaunchOf(servers: readonly AcpMcpServer[]): CodexMcpLaunch {
     } else {
       encodeStdioMcpServer(base, server, state);
     }
+  }
+  for (const [slot] of state.envEntries) {
+    state.args.push("-c", `shell_environment_policy.set.${slot}=""`);
   }
   return { args: state.args, env: Object.fromEntries(state.envEntries) };
 }
