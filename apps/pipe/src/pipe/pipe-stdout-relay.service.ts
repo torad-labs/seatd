@@ -1,9 +1,10 @@
 import { isPlainRecord, stringProperty } from "./pipe-child-seats.policy.ts";
+import { permissionModeSaidBy } from "./pipe-permission-mode.policy.ts";
 
 /*
  * Newline-safe stdout serializer for Desktop pipe seats: passes every child stdout byte through unchanged while
- * learning the live stream-json `session_id` and inserting synthetic lines (such as child-seat task frames)
- * strictly at newline boundaries across child process swaps.
+ * learning the live stream-json `session_id` and the permission mode the program last said it is in, and inserting
+ * synthetic lines (such as child-seat task frames) strictly at newline boundaries across child process swaps.
  */
 
 const NEWLINE = 0x0a;
@@ -14,6 +15,11 @@ interface StdoutRelay {
   attach(source: AsyncIterable<Uint8Array>): Promise<void>;
   insertLine(line: string): void;
   sessionId(): string | undefined;
+  /**
+   * The permission mode the program said it moved to since this was last asked, once: whoever asks holds the mode
+   * from then on, so a mode Desktop sets later is not undone by an older word of the program's.
+   */
+  takeModeSaid(): string | undefined;
 }
 
 interface RelayBuffer {
@@ -22,6 +28,7 @@ interface RelayBuffer {
   readonly queued: Uint8Array[];
   isAtBoundary: boolean;
   learnedSessionId: string | undefined;
+  modeSaid: string | undefined;
   readonly decoder: TextDecoder;
   lineBuffer: string;
 }
@@ -53,9 +60,6 @@ function flushQueued(buffer: RelayBuffer): void {
 }
 
 function scanChunkLines(buffer: RelayBuffer, chunk: Uint8Array): void {
-  if (buffer.learnedSessionId !== undefined && buffer.onLine === undefined) {
-    return;
-  }
   buffer.lineBuffer += buffer.decoder.decode(chunk, { stream: true });
   let newline = buffer.lineBuffer.indexOf("\n");
   while (newline !== -1) {
@@ -63,6 +67,7 @@ function scanChunkLines(buffer: RelayBuffer, chunk: Uint8Array): void {
     buffer.lineBuffer = buffer.lineBuffer.slice(newline + 1);
     if (line.length > 0) {
       learnSessionId(buffer, line);
+      buffer.modeSaid = permissionModeSaidBy(line) ?? buffer.modeSaid;
       buffer.onLine?.(line);
     }
     newline = buffer.lineBuffer.indexOf("\n");
@@ -103,6 +108,7 @@ function createStdoutRelay(
     queued: [],
     isAtBoundary: true,
     learnedSessionId: options?.initialSessionId,
+    modeSaid: undefined,
     decoder: new TextDecoder(),
     lineBuffer: "",
   };
@@ -133,6 +139,11 @@ function createStdoutRelay(
       buffer.queued.push(encoded);
     },
     sessionId: (): string | undefined => buffer.learnedSessionId,
+    takeModeSaid: (): string | undefined => {
+      const said = buffer.modeSaid;
+      buffer.modeSaid = undefined;
+      return said;
+    },
   };
 }
 
