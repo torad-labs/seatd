@@ -114,30 +114,34 @@ jobs:
           set -euo pipefail
           full="seatd-${VERSION}-${PLATFORM}"
           slim="seatd-pipe-${VERSION}-${PLATFORM}"
-          build_args=()
           if [ "$PLATFORM" = "darwin-x86_64" ]; then
-            build_args+=(--arch darwin-x86_64)
+            SEATD_RELEASE_COMMIT="$GITHUB_SHA" CARGO_BUILD_JOBS=4 \
+              scripts/build-pinned.sh --arch darwin-x86_64 --archive "$full" --pipe-archive "$slim"
+          else
+            SEATD_RELEASE_COMMIT="$GITHUB_SHA" CARGO_BUILD_JOBS=4 \
+              scripts/build-pinned.sh --archive "$full" --pipe-archive "$slim"
           fi
-          SEATD_RELEASE_COMMIT="$GITHUB_SHA" CARGO_BUILD_JOBS=4 \
-            scripts/build-pinned.sh "${build_args[@]}" --archive "$full" --pipe-archive "$slim"
           proof="$(mktemp -d "${RUNNER_TEMP}/seatd-proof.XXXXXX")"
           trap 'rm -rf -- "$proof"' EXIT
           mkdir -p "$proof/slim"
           tar -xzf "dist/rig-archive/${full}.tar.gz" -C "$proof"
           tar -xzf "dist/rig-archive/${slim}.tar.gz" -C "$proof/slim"
-          exec_prefix=()
           lib_suffix="so"
           case "$PLATFORM" in
             darwin-x86_64)
-              exec_prefix=(/usr/bin/arch -x86_64)
+              set -- /usr/bin/arch -x86_64
               lib_suffix="dylib"
               ;;
             darwin-arm64)
+              set --
               lib_suffix="dylib"
               ;;
+            *)
+              set --
+              ;;
           esac
-          env -i "${exec_prefix[@]}" "$proof/slim/seatd-pipe" --help >/dev/null
-          env -i BUN_BE_BUN=1 "${exec_prefix[@]}" "$proof/${full}/seatd-daemon" -e '
+          env -i "$@" "$proof/slim/seatd-pipe" --help >/dev/null
+          env -i BUN_BE_BUN=1 "$@" "$proof/${full}/seatd-daemon" -e '
             import { dlopen } from "bun:ffi";
             const name = process.argv.at(-1);
             const lib = dlopen(name, {
