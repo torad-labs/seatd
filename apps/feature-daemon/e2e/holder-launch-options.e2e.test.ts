@@ -46,7 +46,8 @@ async function launchedThenRestarted(): Promise<{
   const home = await freshHome();
   const holder = memoryHolder();
   const first = await bootOver(home, holder);
-  const log = `${home.rootDir}/reader.log`;
+  // Beside the root, never in it: the daemon writes no seat output into its own folder.
+  const log = `${home.dir}/reader.log`;
   const spawned = unwrap(
     await first.host.call("spawn", {
       args: {

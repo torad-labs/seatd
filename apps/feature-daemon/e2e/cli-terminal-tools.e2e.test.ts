@@ -88,7 +88,8 @@ test("logOutput controls the real output sink through CLI calls", async () => {
     input: JSON.stringify({ seat: "logged-cli", provider: "claude" }),
   });
   expect(spawned.code).toBe(EXIT_CODE.ok);
-  const path = `${root}/cli-output.log`;
+  // Beside the root, never in it: the daemon writes no seat output into its own folder.
+  const path = `${daemon.home.dir}/cli-output.log`;
   const logged = await terminalCommand(root, {
     command: "logOutput",
     input: JSON.stringify({ seat: "logged-cli", path }),
