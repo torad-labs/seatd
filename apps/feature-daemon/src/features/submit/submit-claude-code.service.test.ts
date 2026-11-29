@@ -51,7 +51,7 @@ const PLACEHOLDER_ROW = '❯ Try "edit <filepath> to..."';
 const CLAUDE_CODE_BOX: InputBox = {
   ruleGlyph: "─",
   rulePattern: /^─{3,}(?: .+ ─+)?$/u,
-  scrolledRule: /^─{3,} ↑ \d+ more ─+$/u,
+  scrolledRule: /^─{3,} ↑ \d+ more ─+(?: .+ ─+)?$/u,
   prompt: "❯",
   indent: 2,
   placeholder: /^Try ".*"$/u,

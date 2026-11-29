@@ -31,7 +31,9 @@ interface BridgeWorld {
 }
 
 /** A daemon booted over memory edges, one claude seat spawned, and a Claude-like program drawing in its terminal. */
-async function bridgeWorld(options: { readonly hasInputBox?: boolean } = {}): Promise<BridgeWorld> {
+async function bridgeWorld(
+  options: { readonly hasInputBox?: boolean; readonly sessionName?: string } = {},
+): Promise<BridgeWorld> {
   const features = createMemoryFeatures({
     clock: createManualClock({ startMs: START_MS }),
     maxSeats: MAX_SEATS,
@@ -49,6 +51,7 @@ async function bridgeWorld(options: { readonly hasInputBox?: boolean } = {}): Pr
   const program = createClaudeBox({
     columns: size.cols,
     rows: size.rows,
+    sessionName: options.sessionName,
     emit: (chunk: Uint8Array): void => process.emit(chunk),
   });
   features.launcher.runProgram(spawned.pid, (bytes: Uint8Array): void => program.input(bytes));

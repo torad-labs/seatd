@@ -207,7 +207,7 @@
         "flags": "u"
       },
       "scrolledRule": {
-        "source": "^─{3,} ↑ \\d+ more ─+$",
+        "source": "^─{3,} ↑ \\d+ more ─+(?: .+ ─+)?$",
         "flags": "u"
       },
       "placeholderStyle": "pattern",

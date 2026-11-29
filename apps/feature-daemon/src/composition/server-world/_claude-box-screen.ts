@@ -20,6 +20,8 @@ interface ScreenState {
   readonly isDialogShown: boolean;
   /** The program has just started: a banner and no box. */
   readonly isStarting: boolean;
+  /** The session's name, which Claude Code draws at the right end of the box's top rule. */
+  readonly sessionName?: string | undefined;
 }
 
 function wrapped(text: string, width: number): string[] {
@@ -34,6 +36,15 @@ function wrapped(text: string, width: number): string[] {
 
 function visibleRowsOf(rows: number): number {
   return Math.max(MIN_ROWS, Math.floor(rows / ROWS_DIVISOR) - FOOTER_ROWS);
+}
+
+/** The box's top rule: `start`, then the rule, ending in the session's name when it has one. */
+function topRuleOf(start: string, columns: number, sessionName: string | undefined): string {
+  let end = "";
+  if (sessionName !== undefined) {
+    end = ` ${sessionName} ─`;
+  }
+  return `${start}${"─".repeat(Math.max(0, columns - start.length - end.length))}${end}`;
 }
 
 /** The screen as Claude Code draws it for the program's state. */
@@ -51,10 +62,9 @@ function screenOf(program: ScreenState): string[] {
   const all = wrapped(program.buffer, width);
   const visible = visibleRowsOf(rows);
   const shown = all.slice(-visible);
-  let top = rule;
+  let top = topRuleOf("", columns, program.sessionName);
   if (all.length > visible) {
-    const label = `─── ↑ ${all.length - visible} more `;
-    top = `${label}${"─".repeat(Math.max(0, columns - label.length))}`;
+    top = topRuleOf(`─── ↑ ${all.length - visible} more `, columns, program.sessionName);
   }
   let inside = [`${PROMPT}Try "edit <filepath> to..."`];
   if (program.buffer !== "") {

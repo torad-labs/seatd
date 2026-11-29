@@ -27,7 +27,7 @@ const FOLD_NEWLINES = 2;
 const CLAUDE_BOX: InputBox = {
   ruleGlyph: "─",
   rulePattern: /^(?:─{3,}(?: .+ ─+)?|─{0,2} \S.* ─+)$/u,
-  scrolledRule: /^─{3,} ↑ \d+ more ─+$/u,
+  scrolledRule: /^─{3,} ↑ \d+ more ─+(?: .+ ─+)?$/u,
   prompt: "❯",
   indent: 2,
   placeholder: /^Try ".*"$/u,

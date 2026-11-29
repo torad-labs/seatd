@@ -22,6 +22,8 @@ const MARKER_AT_END = /(?<before>^|\s)\[Pasted text #\d+(?: \+\d+ lines)?\]$/u;
 interface ClaudeBoxOptions {
   readonly columns: number;
   readonly rows: number;
+  /** The session's name, drawn in the box's top rule as Claude Code draws a named session's. */
+  readonly sessionName?: string | undefined;
   emit(chunk: Uint8Array): void;
 }
 
