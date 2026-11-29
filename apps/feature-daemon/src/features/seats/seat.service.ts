@@ -33,6 +33,7 @@ import { createPipeLaunches, type PipeLaunches } from "./seat-pipes.service.ts";
 import { checkSeatProcess, type SeatProcessCheck } from "./seat-process-check.service.ts";
 import {
   isSeatAlive,
+  isSeatAttachable,
   isSeatNameHeld,
   listSeats,
   liveEpisodeOf,
@@ -210,6 +211,8 @@ export interface SeatService {
   /** The one seat's row of `list`, or undefined for a seat the daemon does not hold. */
   summary(seat: SeatName): SeatSummary | undefined;
   isAlive(seat: SeatName): boolean;
+  /** True while the seat is starting or running: alive, and not being killed. */
+  isAttachable(seat: SeatName): boolean;
   /** True while a live seat or a spawn awaiting admission holds this name. */
   isNameHeld(seat: SeatName): boolean;
   isShellSeat(seat: SeatName): boolean;
@@ -329,6 +332,7 @@ export function createSeatService(deps: SeatServiceDeps): SeatService {
     list: () => listSeats(core),
     summary: (seat: SeatName) => seatSummary(core, seat),
     isAlive: (seat: SeatName) => isSeatAlive(core, seat),
+    isAttachable: (seat: SeatName) => isSeatAttachable(core, seat),
     isNameHeld: (seat: SeatName) => isSeatNameHeld(core, seat),
     isShellSeat: (seat: SeatName) => deps.registry.get(seat)?.isShell ?? false,
     info: (seat: SeatName) => seatInfoOf(core, seat),

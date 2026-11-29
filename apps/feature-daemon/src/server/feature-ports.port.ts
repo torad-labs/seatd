@@ -119,6 +119,8 @@ export interface ServerSeats {
   awaitSpawns(seat: SeatName): Promise<boolean>;
   list(): readonly SeatSummary[];
   isAlive(seat: SeatName): boolean;
+  /** True while the seat is starting or running, and not being killed: when an attach token may be minted. */
+  isAttachable(seat: SeatName): boolean;
   isShellSeat(seat: SeatName): boolean;
   /**
    * The seat a name reaches: a seat renamed while it runs answers to its new name as to the one its process was

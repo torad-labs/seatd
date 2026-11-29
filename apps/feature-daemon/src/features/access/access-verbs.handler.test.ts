@@ -7,7 +7,7 @@ import { type AccessVerbPorts, accessVerbs, mintFailureOf } from "./access-verbs
 function accessPorts(): AccessVerbPorts {
   return {
     access: createFixture().access,
-    seats: { isAlive: () => true, nameOf: (named: SeatName): SeatName => named },
+    seats: { isAttachable: () => true, nameOf: (named: SeatName): SeatName => named },
     daemon: { isQuiesced: () => false },
   };
 }

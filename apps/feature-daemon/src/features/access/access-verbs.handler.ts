@@ -65,7 +65,7 @@ function runMint(context: AccessContext, args: SeatArguments): Promise<VerbReply
   const command: AttachMintCommand = {
     requester: principal,
     seat: seat.value,
-    isSeatLive: features.seats.isAlive(seat.value),
+    isSeatLive: features.seats.isAttachable(seat.value),
     isQuiesced: features.daemon.isQuiesced(),
   };
   const minted = features.access.mintAttachToken(command);
@@ -111,7 +111,8 @@ export interface AccessVerbPorts {
     mintAttachToken(command: AttachMintCommand): Result<MintedToken, MintRefusal>;
   };
   readonly seats: {
-    isAlive(seat: SeatName): boolean;
+    /** Whether the seat is starting or running; a seat being killed takes no new attach token. */
+    isAttachable(seat: SeatName): boolean;
     /** What a seat is called now: its launched name, or the one a rename gave it while it runs. */
     nameOf(seat: SeatName): SeatName;
   };
