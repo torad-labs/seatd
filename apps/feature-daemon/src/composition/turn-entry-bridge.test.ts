@@ -48,6 +48,15 @@ describe("an empty box takes a whole message", () => {
     expect(world.program.received().filter((keys) => keys === "\r")).toHaveLength(1);
   });
 
+  test("a named session, whose box scrolls under a top rule that ends in its name, takes the message whole", async () => {
+    const world = await bridgeWorld({ sessionName: "eli-midday" });
+
+    const answer = await enterText(world, LONG_TEXT);
+
+    expect(answer).toEqual({ kind: "entered", isSeatIdle: true });
+    expect(world.program.turns()).toEqual([LONG_TEXT]);
+  });
+
   test("calls the hook once, before the first piece", async () => {
     const world = await bridgeWorld();
     let before = -1;
