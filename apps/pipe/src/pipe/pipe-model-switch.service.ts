@@ -72,6 +72,7 @@ interface SwitchState {
   sessionId: string | undefined;
   /** The mode Desktop last set on the running program, which a replacement starts in. */
   permissionMode: string | undefined;
+  readonly firstLaunchSuffix: readonly string[];
   isNoSessionSaid: boolean;
   failedExit: ChildExit | undefined;
 }
@@ -271,6 +272,7 @@ function createModelSwitchController(input: ControllerInput): ModelSwitchControl
     childId,
     sessionId: sessionIdOf(initial.plainArgs),
     permissionMode: undefined,
+    firstLaunchSuffix: input.extraSuffix ?? [],
     isNoSessionSaid: false,
     failedExit: undefined,
   };

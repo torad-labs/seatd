@@ -24,6 +24,8 @@ const SET_PLAN =
 const SET_TRANSLATOR =
   '{"type":"control_request","request_id":"r1","request":{"subtype":"set_model","model":"claude-antigravity--gem-4-neon"}}';
 const SECOND_LAUNCH = 2;
+/** A profile's own spelling of the first launch's bypass. */
+const PROFILE_BYPASS = "--dangerously-skip-permissions";
 
 test("a program swapped in after the mode was set to plan starts in plan, not in the launch's bypass", async () => {
   await inScene({ pipeSpawn: switchPlan(PROGRAM, BYPASS_ARGS) }, async ({ daemon, host, deps }) => {
@@ -54,6 +56,30 @@ test("a program swapped in with no mode set since keeps the mode the session was
     await until(() => host.started.length === SECOND_LAUNCH, "the translator started");
     const [, translator] = host.started;
     expect(translator?.argv.slice(-SECOND_LAUNCH)).toEqual(["--permission-mode", "bypassPermissions"]);
+
+    translator?.end({ code: 0, signal: undefined });
+    expect(await running).toBe(0);
+  });
+});
+
+test("a mode set since the first launch supersedes that launch's bypass, in whatever flag a profile spells it", async () => {
+  const args = BYPASS_ARGS.slice(0, -SECOND_LAUNCH);
+  const plan = switchPlan(PROGRAM, args, undefined, {
+    firstLaunchBypass: true,
+    bypassArgs: [PROFILE_BYPASS],
+  });
+  await inScene({ pipeSpawn: plan }, async ({ daemon, host, deps }) => {
+    wireHost(host);
+    host.send(`${INITIALIZE}\n`);
+    const running = runPipe(cliArgv(daemon.root, PROGRAM, args), deps);
+    await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");
+    expect(host.started[0]?.argv.at(-1)).toBe(PROFILE_BYPASS);
+
+    host.send(`${SET_PLAN}\n${SET_TRANSLATOR}\n`);
+    await until(() => host.started.length === SECOND_LAUNCH, "the translator started");
+    const [, translator] = host.started;
+    expect(translator?.argv.at(-1)).toBe("--permission-mode=plan");
+    expect(translator?.argv).not.toContain(PROFILE_BYPASS);
 
     translator?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);

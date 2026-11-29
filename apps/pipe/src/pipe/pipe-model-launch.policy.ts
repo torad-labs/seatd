@@ -83,6 +83,15 @@ function initialLaunchArgvOf(
   });
 }
 
+/** `args` without `ending` when they end with it. */
+function withoutEnding(args: readonly string[], ending: readonly string[]): readonly string[] {
+  const at = args.length - ending.length;
+  if (ending.length === 0 || at < 0 || !ending.every((word, index) => args[at + index] === word)) {
+    return args;
+  }
+  return args.slice(0, at);
+}
+
 /** Build a replacement from the saved plain argv; only a translator route adds the translator prefix. */
 function replacementArgvOf(
   launch: {
@@ -91,6 +100,8 @@ function replacementArgvOf(
     readonly sessionId: string | undefined;
     /** The mode Desktop set since the first launch, when it set one. */
     readonly permissionMode: string | undefined;
+    /** The one-time bypass arguments the first launch ended with (32-pipe-seats.md section 3), when it had any. */
+    readonly firstLaunchSuffix: readonly string[];
   },
   target: {
     readonly model: string;
@@ -100,7 +111,12 @@ function replacementArgvOf(
 ): readonly string[] {
   const { wrapper, initial, sessionId } = launch;
   const { model, nextSwitch, isFreshSession } = target;
-  let args = returnArgs(initial.plainArgs, model, sessionId, { isFreshSession });
+  let { plainArgs } = initial;
+  if (launch.permissionMode !== undefined) {
+    // A mode set since supersedes the first launch's bypass, whatever flags a profile spells that bypass with.
+    plainArgs = withoutEnding(plainArgs, launch.firstLaunchSuffix);
+  }
+  let args = returnArgs(plainArgs, model, sessionId, { isFreshSession });
   if (launch.permissionMode !== undefined) {
     args = withPermissionMode(args, launch.permissionMode);
   }
