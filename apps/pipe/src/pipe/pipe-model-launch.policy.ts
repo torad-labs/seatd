@@ -12,6 +12,7 @@ import {
   returnArgs,
   translatorArgvOf,
 } from "./pipe-model-switch.policy.ts";
+import { withPermissionMode } from "./pipe-permission-mode.policy.ts";
 
 /*
  * Launch argv derivation for `seatd-pipe` model switches: splits the containment wrapper from the planned
@@ -88,6 +89,8 @@ function replacementArgvOf(
     readonly wrapper: readonly string[];
     readonly initial: InitialProgram;
     readonly sessionId: string | undefined;
+    /** The mode Desktop set since the first launch, when it set one. */
+    readonly permissionMode: string | undefined;
   },
   target: {
     readonly model: string;
@@ -97,7 +100,10 @@ function replacementArgvOf(
 ): readonly string[] {
   const { wrapper, initial, sessionId } = launch;
   const { model, nextSwitch, isFreshSession } = target;
-  const args = returnArgs(initial.plainArgs, model, sessionId, { isFreshSession });
+  let args = returnArgs(initial.plainArgs, model, sessionId, { isFreshSession });
+  if (launch.permissionMode !== undefined) {
+    args = withPermissionMode(args, launch.permissionMode);
+  }
   if (nextSwitch !== undefined) {
     return translatorArgvOf({
       wrapper,

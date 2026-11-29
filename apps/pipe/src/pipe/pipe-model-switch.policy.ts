@@ -67,6 +67,19 @@ function modelOfControlLine(line: string): string | undefined {
   return model;
 }
 
+/** What a control line asks, when it is a `set_permission_mode` request: the mode chosen. */
+function permissionModeOfControlLine(line: string): string | undefined {
+  const request = controlRequestOf(line);
+  if (request === undefined) {
+    return undefined;
+  }
+  const { subtype, mode } = request;
+  if (subtype !== "set_permission_mode" || typeof mode !== "string" || mode.length === 0) {
+    return undefined;
+  }
+  return mode;
+}
+
 /**
  * The stand-in flag separates the translator's invocation from the plain executable and its argv.
  * Only the suffix belongs to the plain program (the inverse of `translatorArgvOf`).
@@ -254,6 +267,7 @@ export {
   isInitializeControlLine,
   modelOfArgs,
   modelOfControlLine,
+  permissionModeOfControlLine,
   returnArgs,
   sessionIdOf,
   translatorArgvOf,
