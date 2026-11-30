@@ -120,6 +120,8 @@ export interface HolderConnection {
   release(id: number): void;
   /** A planned goodbye: the holder keeps every terminal for the next controller, and this connection ends. */
   detach(): void;
+  /** Sends a planned goodbye and waits until queued checkpoints and `detach` drain, or `deadlineMs` passes. */
+  detachAndDrain?(deadlineMs: number): Promise<void>;
 }
 
 export interface TerminalHolder {

@@ -7,7 +7,6 @@ import {
   hashOf,
   ignoresClear,
   limits,
-  MAX_ATTEMPTS,
   neverClears,
   PASTE_END,
   PASTE_START,
@@ -40,27 +39,27 @@ describe("submit service: the closed loop", () => {
     expect(clock.monotonicMs()).toBe(START_MS);
   });
 
-  test("presses Enter again when the first press is swallowed, and reports two attempts", async () => {
+  test("never presses Enter a second time when the first press is swallowed, reporting inputNeverCleared attempts 1", async () => {
     const { clock, keyboard, service } = rig({ tui: swallowingFirstEnter() });
 
     const result = await settle(clock, service.submit(seat, "hello"));
 
-    expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "submitted", attempts: 2 });
-    expect(keyboard.sent(seat).slice(2)).toEqual([ENTER, ENTER]);
+    expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "inputNeverCleared", attempts: 1 });
+    expect(keyboard.sent(seat).slice(2)).toEqual([ENTER]);
     expect(clock.monotonicMs() - START_MS).toBe(limits.waitMs);
   });
 
-  test("gives up after three Enter presses that never clear the input", async () => {
+  test("gives up after one Enter press that never clears the input", async () => {
     const { clock, keyboard, screen, service } = rig({ tui: neverClears });
 
     const result = await settle(clock, service.submit(seat, "hello"));
 
     expect(result).toEqual({
       ok: true,
-      value: { outcome: { kind: "inputNeverCleared", attempts: MAX_ATTEMPTS }, screenHash: hashOf(screen) },
+      value: { outcome: { kind: "inputNeverCleared", attempts: 1 }, screenHash: hashOf(screen) },
     });
-    expect(keyboard.sent(seat).slice(2)).toEqual([ENTER, ENTER, ENTER]);
-    expect(clock.monotonicMs() - START_MS).toBe(MAX_ATTEMPTS * limits.waitMs);
+    expect(keyboard.sent(seat).slice(2)).toEqual([ENTER]);
+    expect(clock.monotonicMs() - START_MS).toBe(limits.waitMs);
   });
 });
 

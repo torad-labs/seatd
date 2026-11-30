@@ -7,6 +7,7 @@ const OWNER_ONLY_SOCKET_MODE = 0o600;
 const SOCKET_SUFFIX = ".sock";
 const INBOX_FOLDER = "inbox";
 const MISSING = "ENOENT";
+const SOCKET_PROBE_TIMEOUT_MS = 200;
 
 function detailOf(error: unknown): string {
   if (error instanceof Error) {
@@ -82,7 +83,51 @@ function createInboxFolder(options: { readonly root: string }): InboxFolder {
     entries(): Result<readonly string[], InboxFolderError> {
       return listEntries(path);
     },
+    isSocketAlive(socketPath: string): Promise<boolean> {
+      return probeSocketAlive(socketPath);
+    },
   };
+}
+
+function probeSocketAlive(socketPath: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    let isSettled = false;
+    const finish = (isAlive: boolean): void => {
+      if (isSettled) {
+        return;
+      }
+      isSettled = true;
+      clearTimeout(timer);
+      resolve(isAlive);
+    };
+    const timer = setTimeout(() => {
+      finish(true);
+    }, SOCKET_PROBE_TIMEOUT_MS);
+    void Bun.connect({
+      unix: socketPath,
+      socket: {
+        open(socket: Bun.Socket): void {
+          finish(true);
+          socket.end();
+        },
+        data(): void {
+          // Probe ignores any payload bytes.
+        },
+        error(): void {
+          finish(false);
+        },
+        close(): void {
+          finish(false);
+        },
+        connectError(): void {
+          finish(false);
+        },
+      },
+    }).catch((error: unknown) => {
+      const code = codeOf(error);
+      finish(code !== "ENOENT" && code !== "ECONNREFUSED" && code !== undefined && code !== "ENOTSOCK");
+    });
+  });
 }
 
 function socketPathIn(folder: string, name: string): string {

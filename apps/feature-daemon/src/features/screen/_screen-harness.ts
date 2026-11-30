@@ -42,6 +42,7 @@ export interface Harness {
   readonly outputs: RecordedOutput[];
   readonly hashes: RecordedHash[];
   readonly warnings: RecordedLine[];
+  readonly errors: RecordedLine[];
   readonly sentReplies: RecordedOutput[];
   /** Feeds text to the harness's seat as one PTY chunk and returns the replies the engine owed. */
   feed(text: string): Uint8Array;
@@ -56,6 +57,7 @@ export function createHarness(seat: SeatName): Harness {
   const outputs: RecordedOutput[] = [];
   const hashes: RecordedHash[] = [];
   const warnings: RecordedLine[] = [];
+  const errors: RecordedLine[] = [];
   const sentReplies: RecordedOutput[] = [];
   const clock = createManualClock();
   const screens = createScreenService({
@@ -79,7 +81,9 @@ export function createHarness(seat: SeatName): Harness {
       warn: (message: string, fields?: LogFields): void => {
         warnings.push({ message, fields });
       },
-      error: () => undefined,
+      error: (message: string, fields?: LogFields): void => {
+        errors.push({ message, fields });
+      },
     },
   });
   return {
@@ -88,6 +92,7 @@ export function createHarness(seat: SeatName): Harness {
     outputs,
     hashes,
     warnings,
+    errors,
     sentReplies,
     feed: (text: string): Uint8Array => screens.feed(seat, encoder.encode(text)),
     frameOf: (target: SeatName = seat): string => frameOfSeat(screens, target),

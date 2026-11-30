@@ -12,10 +12,7 @@ import type {
 
 /* The states, events and effects the turn-entry machine's table test reads its rows in. */
 
-type After =
-  | { readonly kind: "notSeen"; readonly piece: number }
-  | { readonly kind: "notCleared" }
-  | { readonly kind: "none" };
+type After = { readonly kind: "notSeen"; readonly piece: number } | { readonly kind: "none" };
 
 export interface Row {
   readonly name: string;
@@ -51,7 +48,6 @@ export const resumed: TurnEnterRequest = { ...request, resumeAt: 1 };
 export const resumedAtEnter: TurnEnterRequest = { ...request, resumeAt: request.pieces.length };
 export const eraseRequest: TurnEraseRequest = { kind: "erase", text: "held words", limits };
 export const afterNotSeen: After = { kind: "notSeen", piece: 2 };
-export const afterNotCleared: After = { kind: "notCleared" };
 export const afterNone: After = { kind: "none" };
 
 export const idle: TurnEntryState = { kind: "idle" };

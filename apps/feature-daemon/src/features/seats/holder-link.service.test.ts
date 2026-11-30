@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { Result } from "#kernel/result.ts";
 import {
   connected,
   decoder,
@@ -14,7 +15,7 @@ import {
   warnings,
 } from "./_held-terminals-world.ts";
 import { DEFAULT_HOLDING_LIMITS } from "./held-terminals.service.ts";
-import type { ReplayStep } from "./terminal-holder.port.ts";
+import type { HolderConnection, HolderEvents, HolderRefusal, ReplayStep } from "./terminal-holder.port.ts";
 
 /*
  * A lost connection to the terminal holder (20-terminal-holder.md section 6.4), over the memory holder:
@@ -112,11 +113,47 @@ describe("a holder that came back as a new instance", () => {
   });
 });
 
-describe("a holder unreachable past the window", () => {
-  test("every seat ends, spawns fail, and retrying goes on in the background until a holder answers", async () => {
+describe("a live stalled holder unreachable past the window", () => {
+  test("while the holder PID is still alive past 10 s, every seat stays alive and reconnects when it answers", async () => {
+    const world = await connected();
+    const { process, read } = await spawned(world, "eli-1");
+    const seen = exitOf(process);
+    const terminal = terminalOf(world, process.pid);
+    world.isHolderPidAlive = true;
+    world.holder.isReachable = false;
+    world.holder.dropConnection();
+    await settle();
+
+    for (let attempt = 1; attempt <= RETRIES_IN_THE_WINDOW + 2; attempt += 1) {
+      await retry(world, DEFAULT_HOLDING_LIMITS.backgroundRetryMs);
+    }
+    expect(world.heard.endings).toEqual([]);
+    expect(seen.exit).toBeUndefined();
+    expect(
+      warnings(
+        world.logger,
+        "the terminal holder stayed unreachable past the window, but its process is still alive; keeping seats alive and retrying",
+      ),
+    ).toBe(1);
+
+    terminal.emit(encoder.encode("during-stall"));
+    world.holder.isReachable = true;
+    await retry(world, DEFAULT_HOLDING_LIMITS.backgroundRetryMs);
+
+    expect(world.heard.endings).toEqual([]);
+    expect(seen.exit).toBeUndefined();
+    expect(world.heard.rebuilds.map((rebuild) => rebuild.process)).toEqual([process]);
+    terminal.emit(encoder.encode("after-stall"));
+    expect(read).toEqual(["after-stall"]);
+  });
+});
+
+describe("a confirmed-dead holder unreachable past the window", () => {
+  test("when the holder PID is confirmed dead past the window, every seat ends and retrying continues in the background", async () => {
     const world = await connected();
     const { process } = await spawned(world, "eli-1");
     const seen = exitOf(process);
+    world.isHolderPidAlive = false;
     world.holder.isReachable = false;
     world.holder.dropConnection();
     await settle();
@@ -140,5 +177,79 @@ describe("a holder unreachable past the window", () => {
     await retry(world, DEFAULT_HOLDING_LIMITS.backgroundRetryMs);
     expect(world.holder.connections).toBe(connectionsBefore + 1);
     expect((await world.holding.launcher.spawn(specFor("eli-2"))).ok).toBe(true);
+  });
+});
+
+describe("pending controls replayed across reconnect", () => {
+  test("latest resize and queued signals sent during disconnect are replayed on reconnect to the same holder", async () => {
+    const world = await connected();
+    const { process } = await spawned(world, "eli-1");
+    const terminal = terminalOf(world, process.pid);
+    world.holder.isReachable = false;
+    world.holder.dropConnection();
+    await settle();
+
+    process.resize({ cols: 100, rows: 30 });
+    process.resize({ cols: 120, rows: 40 });
+    process.signal("SIGINT");
+    process.signal("SIGKILL");
+
+    world.holder.isReachable = true;
+    await retry(world, DEFAULT_HOLDING_LIMITS.retryMs);
+
+    expect(terminal.size).toEqual({ cols: 120, rows: 40 });
+    expect(terminal.signals).toEqual(["SIGINT", "SIGKILL"]);
+  });
+});
+
+describe("untracked terminals cleaned up on reconnect", () => {
+  test("an untracked terminal left on the holder (such as an in-flight spawn) is released on reconnect while left terminals stay untouched", async () => {
+    const world = await connected();
+    const { process: tracked } = await spawned(world, "eli-1");
+    const { process: leftProcess } = await spawned(world, "eli-2");
+    const trackedTerminal = terminalOf(world, tracked.pid);
+    const leftTerminal = terminalOf(world, leftProcess.pid);
+    world.holding.leave(leftProcess);
+
+    const released: number[] = [];
+    const baseConnect = world.holder.connect;
+    const orphanId = 999;
+    world.holder.connect = async (events: HolderEvents): Promise<Result<HolderConnection, HolderRefusal>> => {
+      const result = await baseConnect(events);
+      if (!result.ok) {
+        return result;
+      }
+      const inner = result.value;
+      return {
+        ok: true,
+        value: {
+          ...inner,
+          held: [
+            ...inner.held,
+            {
+              id: orphanId,
+              pid: 9999,
+              size: { cols: 80, rows: 24 },
+              tag: { seat: "eli-orphan" },
+              spawnedAt: 1,
+              offset: 0,
+              exit: undefined,
+              replay: { size: { cols: 80, rows: 24 }, steps: [], isTruncated: false },
+            },
+          ],
+          release: (id: number): void => {
+            released.push(id);
+            inner.release(id);
+          },
+        },
+      };
+    };
+
+    world.holder.dropConnection();
+    await settle();
+
+    expect(released).toEqual([orphanId]);
+    expect(trackedTerminal.isOpen).toBe(true);
+    expect(leftTerminal.isOpen).toBe(true);
   });
 });

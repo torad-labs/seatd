@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   afterNone,
-  afterNotCleared,
   afterNotSeen,
   awaitBox,
   awaitingCleared,
@@ -9,7 +8,6 @@ import {
   awaitingErased,
   bytesSent,
   checking,
-  DEL,
   deadline,
   endedWith,
   entered,
@@ -54,11 +52,10 @@ const enterRows: readonly Row[] = [
     to: endedWith({ kind: "boxChanged", enterPresses: 1, box: "a different draft" }),
   },
   {
-    name: "a box still showing the text at the deadline is erased and Enter is never pressed again",
+    name: "a box still showing the text at the deadline ends notCleared without erasing and Enter is never pressed again",
     from: awaitingCleared(),
     event: deadline("one\ntwo\nthree\nfour\nfive"),
-    to: erasing(afterNotCleared, 1),
-    effects: [{ kind: "sendKeys", keys: DEL.repeat("one\ntwo\nthree\nfour\nfive".length) }],
+    to: endedWith({ kind: "notCleared", enterPresses: 1, isErased: false }),
   },
 ];
 
@@ -87,18 +84,6 @@ const eraseRows: readonly Row[] = [
     from: awaitingErased(afterNotSeen),
     event: deadline("one"),
     to: endedWith({ kind: "notSeen", unseenPiece: 2, isErased: false }),
-  },
-  {
-    name: "the box erased after the one Enter never took ends notCleared, erased",
-    from: awaitingErased(afterNotCleared, 1),
-    event: observed(""),
-    to: endedWith({ kind: "notCleared", enterPresses: 1, isErased: true }),
-  },
-  {
-    name: "the box not empty after that erase ends notCleared, not erased",
-    from: awaitingErased(afterNotCleared, 1),
-    event: deadline("five"),
-    to: endedWith({ kind: "notCleared", enterPresses: 1, isErased: false }),
   },
   {
     name: "an erase asked for alone ends erased once the box reads empty",

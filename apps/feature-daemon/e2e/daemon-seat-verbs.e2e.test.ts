@@ -170,8 +170,11 @@ describe("seat verbs: what the screen answers", () => {
 
   test("submit types, sees the echo, and presses enter", async () => {
     const text = "hello seat";
+    const ruleWidth = 40;
+    const rule = "─".repeat(ruleWidth);
+    const box = (line: string): string => `${CLEAR_SCREEN}${rule}\r\n❯ ${line}\r\n${rule}\r\n`;
     const daemon = await cleanups.startDaemon({
-      scriptFor: scriptOf([CLEAR_SCREEN, text, CLEAR_SCREEN]),
+      scriptFor: scriptOf([box(""), box(text), box("")]),
     });
     unwrap(await daemon.host.spawn({ seat: "typist", provider: "claude" }));
     const receipt = unwrap(await drive(daemon.root, daemon.host.submit({ seat: "typist", text })));

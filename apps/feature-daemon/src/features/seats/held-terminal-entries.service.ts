@@ -21,6 +21,7 @@ interface Outage {
   readonly since: number;
   readonly loggedWrites: Set<number>;
   hasEndedSeats: boolean;
+  hasLoggedStillAlive: boolean;
 }
 
 /** What the holder said about a terminal before the spawn that started it was answered here. */
@@ -33,10 +34,14 @@ interface HoldingState {
   link: Link | undefined;
   connection: HolderConnection | undefined;
   instance: string | undefined;
+  /** The connected holder process's OS PID, used to prove death before ending seats past the reconnect window. */
+  pid: number | undefined;
   readonly entries: Map<number, Entry>;
   readonly byProcess: Map<SeatProcess, Entry>;
   /** Terminals this daemon let go while the connection was down, released once it is back. */
   readonly released: Set<number>;
+  /** Terminals intentionally left untouched on the holder (unreadable tags), never released on reconnect. */
+  readonly left: Set<number>;
   /** Spawns sent and not yet answered here. */
   pendingSpawns: number;
   /**
@@ -81,6 +86,31 @@ function whileConnected(holding: Holding, entry: Entry, send: (connection: Holde
   send(connection);
 }
 
+function resizeOrQueue(holding: Holding, entry: Entry, size: GridSize): void {
+  const { connection, isDetached } = holding.state;
+  if (isDetached || entry.hasExited) {
+    return;
+  }
+  if (connection === undefined) {
+    entry.pendingResize = { cols: size.cols, rows: size.rows };
+    return;
+  }
+  entry.pendingResize = undefined;
+  connection.resize(entry.id, size);
+}
+
+function signalOrQueue(holding: Holding, entry: Entry, signal: SeatSignal): void {
+  const { connection, isDetached } = holding.state;
+  if (isDetached || entry.hasExited) {
+    return;
+  }
+  if (connection === undefined) {
+    entry.pendingSignals.push(signal);
+    return;
+  }
+  connection.signal(entry.id, signal);
+}
+
 /** One terminal this daemon drives. */
 export interface Entry {
   readonly id: number;
@@ -90,6 +120,10 @@ export interface Entry {
   listener: ChunkListener | undefined;
   /** Chunks that came before the listener did, in order. */
   readonly waiting: Uint8Array[];
+  /** Latest resize requested while the holder was transiently disconnected, replayed on reconnect. */
+  pendingResize: GridSize | undefined;
+  /** Signals requested while the holder was transiently disconnected, replayed in order on reconnect. */
+  readonly pendingSignals: SeatSignal[];
   readonly exit: PromiseWithResolvers<SeatExit>;
   hasExited: boolean;
 }
@@ -122,6 +156,8 @@ export function finish(entry: Entry, exit: SeatExit): void {
     return;
   }
   entry.hasExited = true;
+  entry.pendingResize = undefined;
+  entry.pendingSignals.length = 0;
   entry.exit.resolve(exit);
 }
 
@@ -153,6 +189,8 @@ export function createEntry(
     offset: 0,
     listener: undefined,
     waiting: [],
+    pendingResize: undefined,
+    pendingSignals: [],
     exit,
     hasExited: false,
     process: {
@@ -160,10 +198,8 @@ export function createEntry(
       exited: exit.promise,
       write: (bytes: Uint8Array, _origin: WriteOrigin): void =>
         whileConnected(holding, entry, (connection) => connection.write(entry.id, bytes)),
-      resize: (size: GridSize): void =>
-        whileConnected(holding, entry, (connection) => connection.resize(entry.id, size)),
-      signal: (signal: SeatSignal): void =>
-        whileConnected(holding, entry, (connection) => connection.signal(entry.id, signal)),
+      resize: (size: GridSize): void => resizeOrQueue(holding, entry, size),
+      signal: (signal: SeatSignal): void => signalOrQueue(holding, entry, signal),
       onData: (listener: ChunkListener): void => {
         if (entry.listener !== undefined) {
           throw new Error("a seat process takes exactly one data listener");
@@ -251,4 +287,6 @@ export interface HeldTerminalsDeps {
   readonly clock: Clock;
   readonly logger: Logger;
   readonly limits: HoldingLimits;
+  /** Checks whether the holder OS process still exists (`ESRCH` -> false, alive/`EPERM` -> true). */
+  isPidAlive?(pid: number): boolean;
 }

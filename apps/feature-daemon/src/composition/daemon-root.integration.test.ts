@@ -1,6 +1,15 @@
 import { describe, expect, test } from "bun:test";
+import { createHostServiceMemory } from "@seatd/host/host-service.memory";
+import { createSocketLeaseMemory } from "@seatd/host/socket-lease.memory";
 import { createJsonLogger } from "#adapters/json-logger/json-logger.adapter.ts";
 import { nextPumpLook, pumpFailureFields } from "#features/messaging/messaging-pump.service.ts";
+import { createMemoryScreenEngineFactory } from "#features/screen/screen-engine-factory.memory.ts";
+import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { createMemoryLogger } from "#kernel/logger.memory.ts";
+import { buildBase } from "./daemon-base.ts";
+import { type DaemonConfig, loadDaemonConfig } from "./daemon-config.ts";
+import { reloadWithMaps } from "./model-switch-wiring.ts";
+import { platformHost } from "./platform.ts";
 
 /** How many of a failed cycle's row errors its line names at most. */
 const LOGGED_ROW_ERRORS = 5;
@@ -138,5 +147,113 @@ describe("the pump backs off only when a cycle could not read the outbox", () =>
     expect(nextPumpLook(FAILURES_BEFORE_THE_THIRD, unreadable).consecutiveFailures).toBe(
       THIRD_FAILURE_IN_A_ROW,
     );
+  });
+});
+
+function absolute(raw: string): AbsolutePath {
+  const parsed = parseAbsolutePath(raw);
+  if (!parsed.ok) {
+    throw new Error(`not absolute: ${raw}`);
+  }
+  return parsed.value;
+}
+
+function configAt(rootDir: AbsolutePath, host: ReturnType<typeof platformHost>): DaemonConfig {
+  return loadDaemonConfig({
+    env: Object.fromEntries([
+      ["SEATD_ROOT", rootDir],
+      ["HOME", rootDir],
+    ]),
+    pid: process.pid,
+    cwd: rootDir,
+    execPath: process.execPath,
+    hostMemoryBytes: host.machine.memoryBytes(),
+    serviceManager: { isManaged: false, ownVariables: [] },
+    socketPathBytes: 108,
+    findLegacyProof: () => ({ kind: "none" }),
+    findUserRuntimeDir: () => undefined,
+  });
+}
+
+describe("single-instance lease precedes SQLite migrations", () => {
+  test("a held lease refuses startup before opening or creating seatd.db", async () => {
+    const rootDir = absolute(`/tmp/seatd-lease-before-db-${crypto.randomUUID()}`);
+    const host = platformHost();
+    const config = configAt(rootDir, host);
+    const lease = createSocketLeaseMemory();
+    const first = await lease.acquire(config.socketPath);
+    if (!first.ok) {
+      throw new Error(first.error.detail);
+    }
+    const logger = createMemoryLogger();
+    await using stack = new AsyncDisposableStack();
+    try {
+      const built = await buildBase(config, {
+        edges: {
+          host: { ...host, lease, service: createHostServiceMemory() },
+          screenEngines: createMemoryScreenEngineFactory(),
+          storage: "sqlite",
+          logger,
+        },
+        stack,
+      });
+      expect(built.ok).toBe(false);
+      expect(await Bun.file(config.databasePath).exists()).toBe(false);
+      expect(logger.errors()).toContain("socket lease refused");
+    } finally {
+      await first.value[Symbol.asyncDispose]();
+      Bun.spawnSync(["rm", "-rf", rootDir]);
+    }
+  });
+});
+
+describe("single-instance lease release on startup teardown", () => {
+  test("when startup holds the lease, disposing stack releases it so the next start succeeds", async () => {
+    const rootDir = absolute(`/tmp/seatd-lease-release-${crypto.randomUUID()}`);
+    const host = platformHost();
+    const config = configAt(rootDir, host);
+    const lease = createSocketLeaseMemory();
+    const logger = createMemoryLogger();
+    try {
+      const stack = new AsyncDisposableStack();
+      const built = await buildBase(config, {
+        edges: {
+          host: { ...host, lease, service: createHostServiceMemory() },
+          screenEngines: createMemoryScreenEngineFactory(),
+          storage: "sqlite",
+          logger,
+        },
+        stack,
+      });
+      expect(built.ok).toBe(true);
+      expect(lease.isHeld(config.socketPath)).toBe(true);
+      await stack.disposeAsync();
+      expect(lease.isHeld(config.socketPath)).toBe(false);
+    } finally {
+      Bun.spawnSync(["rm", "-rf", rootDir]);
+    }
+  });
+});
+
+describe("SIGHUP model switch reload isolation", () => {
+  test("reload and map refresh throws are caught and logged without rejecting", async () => {
+    const logger = createMemoryLogger();
+    await expect(
+      reloadWithMaps(
+        () => Promise.reject(new Error("profiles read failed")),
+        {
+          refresh: () => {
+            throw new Error("harness map corrupt");
+          },
+          planSwitchesOf: () => ({ modelSwitch: undefined, modelSwitches: undefined }),
+          describe: () => [],
+        },
+        { logger },
+      ),
+    ).resolves.toBeUndefined();
+    expect(logger.errors()).toEqual([
+      "reloading harness profiles on SIGHUP failed",
+      "refreshing model switch maps on SIGHUP failed",
+    ]);
   });
 });

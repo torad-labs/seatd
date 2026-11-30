@@ -27,6 +27,47 @@ import { createHolderWaits } from "./holder-waits.ts";
  * section 4): the requests this daemon sends over it, each a frame.
  */
 
+/** Fallback drain bound when a caller triggers fire-and-forget `detach()` with queued outbound bytes. */
+const DEFAULT_DETACH_DRAIN_MS = 2000;
+
+function isSessionEnded(session: Session): boolean {
+  return session.phase.kind === "ended";
+}
+
+function beginDetach(session: Session): Promise<void> | undefined {
+  if (isSessionEnded(session)) {
+    return undefined;
+  }
+  session.isDetached = true;
+  if (!session.isDetaching) {
+    session.isDetaching = true;
+    send(session, encodeDetach());
+  }
+  if (isSessionEnded(session)) {
+    return undefined;
+  }
+  if (session.unsent.length === 0) {
+    end(session, "this daemon detached");
+    return undefined;
+  }
+  const drained = session.drained ?? Promise.withResolvers<void>();
+  session.drained = drained;
+  return drained.promise;
+}
+
+function detachWithDeadline(session: Session, deadlineMs: number): Promise<void> {
+  const waiting = beginDetach(session);
+  if (waiting === undefined) {
+    return Promise.resolve();
+  }
+  const timer = session.clock.setTimer(Math.max(0, deadlineMs), () => {
+    end(session, "this daemon detached before queued frames finished draining");
+  });
+  return waiting.finally(() => {
+    session.clock.clearTimer(timer);
+  });
+}
+
 function checkpoint(session: Session, id: number, drawn: ScreenCheckpoint): void {
   send(
     session,
@@ -118,9 +159,10 @@ export function connectionOf(
       send(session, encodeRelease({ id }));
     },
     detach: (): void => {
-      session.isDetached = true;
-      send(session, encodeDetach());
-      end(session, "this daemon detached");
+      void detachWithDeadline(session, DEFAULT_DETACH_DRAIN_MS).catch((error: unknown) => {
+        session.logger.warn("draining holder detach failed", { error: String(error) });
+      });
     },
+    detachAndDrain: (deadlineMs: number): Promise<void> => detachWithDeadline(session, deadlineMs),
   };
 }

@@ -6,7 +6,6 @@ import {
   CLEAR,
   ENTER,
   limits,
-  MAX_ATTEMPTS,
   PASTE_END,
   PASTE_START,
   type Rig,
@@ -176,7 +175,7 @@ describe("submit into a Codex screen", () => {
 
     expect<unknown>(result.ok && result.value.outcome).toEqual({
       kind: "inputNeverCleared",
-      attempts: MAX_ATTEMPTS,
+      attempts: 1,
     });
   });
 });

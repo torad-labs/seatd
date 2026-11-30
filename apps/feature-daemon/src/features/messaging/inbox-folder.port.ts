@@ -29,4 +29,6 @@ export interface InboxFolder {
   remove(name: string): Result<void, InboxFolderError>;
   /** The names of the `.sock` entries present, without the suffix. */
   entries(): Result<readonly string[], InboxFolderError>;
+  /** Optional liveness probe for an existing socket path; true when a listener accepts connections on it. */
+  isSocketAlive?(path: string): Promise<boolean>;
 }

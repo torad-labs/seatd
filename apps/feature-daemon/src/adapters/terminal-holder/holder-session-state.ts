@@ -28,6 +28,14 @@ type Phase =
   | { readonly kind: "live" }
   | { readonly kind: "ended" };
 
+function flushSocketSafely(session: Session): void {
+  try {
+    session.socket.flush();
+  } catch (error) {
+    session.logger.warn("flushing the terminal holder socket on detach failed", { error: String(error) });
+  }
+}
+
 /** Why a spawn in flight failed when its connection ended before the holder answered it. */
 export const CONNECTION_ENDED = "the connection to the terminal holder ended";
 
@@ -39,12 +47,19 @@ export interface Handing {
   readonly steps: ReplayStep[];
 }
 
+/** Minimal socket surface a holder session writes to and closes (`Bun.Socket<undefined>` satisfies this). */
+export interface SessionSocket {
+  write(bytes: Uint8Array): number;
+  flush(): void;
+  end(): void;
+}
+
 export interface Session {
   readonly logger: Logger;
   /** The session's time, which its handover deadline and its evidence replies' deadlines both read. */
   readonly clock: Clock;
   readonly events: HolderEvents;
-  readonly socket: Bun.Socket<undefined>;
+  readonly socket: SessionSocket;
   readonly decoder: HolderFrameDecoder;
   readonly answer: PromiseWithResolvers<Result<HolderConnection, HolderRefusal>>;
   readonly spawns: Map<number, (answer: SpawnAnswer) => void>;
@@ -54,7 +69,32 @@ export interface Session {
   phase: Phase;
   nextRequest: number;
   isDetached: boolean;
+  /** True once `detach` has been queued and the session is waiting for queued bytes to drain before closing. */
+  isDetaching: boolean;
+  /** Resolved once a detaching session finishes draining or ends. */
+  drained: PromiseWithResolvers<void> | undefined;
   waits?: HolderWaits;
+}
+
+export function createSession(options: {
+  readonly logger: Logger;
+  readonly clock: Clock;
+  readonly events: HolderEvents;
+  readonly socket: SessionSocket;
+  readonly decoder: HolderFrameDecoder;
+  readonly answer: PromiseWithResolvers<Result<HolderConnection, HolderRefusal>>;
+}): Session {
+  return {
+    ...options,
+    spawns: new Map(),
+    unsent: [],
+    handing: new Map(),
+    phase: { kind: "greeting" },
+    nextRequest: 0,
+    isDetached: false,
+    isDetaching: false,
+    drained: undefined,
+  };
 }
 
 export function exitOf(exit: HolderExit): SeatExit {
@@ -67,16 +107,33 @@ export function sizeOf(fields: { readonly cols: number; readonly rows: number })
 
 export function flush(session: Session): void {
   while (session.unsent.length > 0) {
+    if (session.phase.kind === "ended") {
+      return;
+    }
     const [next] = session.unsent;
     if (next === undefined) {
       return;
     }
-    const written = session.socket.write(next);
+    let written: number;
+    try {
+      written = session.socket.write(next);
+    } catch (error) {
+      end(session, `writing to the terminal holder failed: ${String(error)}`);
+      return;
+    }
+    if (written < 0) {
+      end(session, "writing to the terminal holder failed: socket write returned -1");
+      return;
+    }
     if (written < next.byteLength) {
-      session.unsent[0] = next.subarray(Math.max(0, written));
+      session.unsent[0] = next.subarray(written);
       return;
     }
     session.unsent.shift();
+  }
+  if (session.isDetaching && session.phase.kind !== "ended") {
+    flushSocketSafely(session);
+    end(session, "this daemon detached");
   }
 }
 
@@ -101,6 +158,9 @@ export function end(session: Session, reason: string): void {
     return;
   }
   session.phase = { kind: "ended" };
+  session.unsent.length = 0;
+  const { drained } = session;
+  session.drained = undefined;
   session.waits?.close();
   for (const answer of session.spawns.values()) {
     answer(err({ reason: CONNECTION_ENDED }));
@@ -111,5 +171,10 @@ export function end(session: Session, reason: string): void {
   } else if (!session.isDetached) {
     session.events.disconnected({ kind: "lost", reason });
   }
-  session.socket.end();
+  try {
+    session.socket.end();
+  } catch (error) {
+    session.logger.warn("ending the terminal holder socket threw", { error: String(error) });
+  }
+  drained?.resolve();
 }

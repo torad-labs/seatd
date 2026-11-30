@@ -36,6 +36,19 @@ function startOf(facts: ProcessFacts, pid: number): string | undefined {
   return read.value.start;
 }
 
+/** Whether the process with `pid` still exists: `ESRCH` proves dead; success or `EPERM` proves alive. */
+export function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (codeOf(error) === "ESRCH") {
+      return false;
+    }
+    return true;
+  }
+}
+
 /**
  * Signals and liveness for a pipe seat's process by its pid, over `process.kill` and the host's process facts (32-pipe-seats.md). No
  * terminal holds such a process, so its pid is the daemon's only handle on it, bound to its start: a pid the host

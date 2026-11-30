@@ -1,0 +1,78 @@
+import { describe, expect, test } from "bun:test";
+import { specFor } from "#features/seats/_held-terminals-world.ts";
+import { createHeldTerminals, DEFAULT_HOLDING_LIMITS } from "#features/seats/held-terminals.service.ts";
+import { createTerminalHolderMemory } from "#features/seats/terminal-holder.memory.ts";
+import { NO_LABELS } from "#kernel/label-map.ts";
+import { createMemoryLogger } from "#kernel/logger.memory.ts";
+import { createManualClock } from "#kernel/manual-clock.memory.ts";
+import { createSeatWorld, seatNamed } from "./_seat-world.ts";
+import { bytes, frameOf } from "./_seats-fixtures.ts";
+
+const FIRST_HOLDER_PID = 8000;
+const HOLDER_PID = 600;
+const REPLAY_BYTES = 2048;
+
+function makeHolding(
+  holder: ReturnType<typeof createTerminalHolderMemory>,
+  clock: ReturnType<typeof createManualClock>,
+  logger: ReturnType<typeof createMemoryLogger>,
+): ReturnType<typeof createHeldTerminals> {
+  return createHeldTerminals({
+    holder,
+    clock,
+    logger,
+    limits: DEFAULT_HOLDING_LIMITS,
+    isPidAlive: (): boolean => true,
+  });
+}
+
+describe("seat adoption with a throwing replay", () => {
+  test("falls back to a fresh screen at replay.size without failing startup or other seats", async () => {
+    const clock = createManualClock();
+    const logger = createMemoryLogger();
+    const holder = createTerminalHolderMemory({
+      firstPid: FIRST_HOLDER_PID,
+      holderPid: HOLDER_PID,
+      replayBytes: REPLAY_BYTES,
+      now: () => clock.now(),
+    });
+    const firstHolding = makeHolding(holder, clock, logger);
+    await firstHolding.takeOver();
+    const firstStarted = await firstHolding.launcher.spawn(specFor("eli-1"));
+    const secondStarted = await firstHolding.launcher.spawn(specFor("eli-2"));
+    if (!(firstStarted.ok && secondStarted.ok)) {
+      throw new Error("spawn on memory holder failed");
+    }
+    const [firstTerminal, secondTerminal] = holder.terminals;
+    if (firstTerminal === undefined || secondTerminal === undefined) {
+      throw new Error("missing held terminals");
+    }
+    firstTerminal.emit(bytes("bad replay payload"));
+    secondTerminal.emit(bytes("healthy replay"));
+    firstHolding.detach();
+
+    const world = createSeatWorld({ holding: makeHolding(holder, clock, logger) });
+    for (const [name, pid] of [
+      ["eli-1", firstStarted.value.pid],
+      ["eli-2", secondStarted.value.pid],
+    ] as const) {
+      world.episodes.open({
+        seat: seatNamed(name),
+        provider: "/usr/bin/claude",
+        pid,
+        scope: undefined,
+        startedAt: clock.now(),
+        label: undefined,
+        labels: NO_LABELS,
+      });
+    }
+    world.engines.breakNextFeed();
+
+    await expect(world.seats.takeOver()).resolves.toBeDefined();
+    expect(world.seats.isAlive(seatNamed("eli-1"))).toBe(true);
+    expect(world.seats.isAlive(seatNamed("eli-2"))).toBe(true);
+    expect(frameOf(world, seatNamed("eli-2"))).toContain("healthy replay");
+    firstTerminal.emit(bytes("live after fallback"));
+    expect(frameOf(world, seatNamed("eli-1"))).toContain("live after fallback");
+  });
+});

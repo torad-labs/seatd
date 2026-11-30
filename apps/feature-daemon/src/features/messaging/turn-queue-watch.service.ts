@@ -29,9 +29,14 @@ function boxText(box: TurnBox): string {
 
 /** A message that is no longer anyone's concern: it ends, or it was taken and left the box. */
 function endAtDesk(state: QueueState, message: QueuedMessage): void {
+  const previousStatus = message.status;
+  const previousWatched = message.isWatched;
   message.status = "final";
   message.isWatched = false;
-  emit(state, message, { id: message.id, receipt: "handled-at-desk" });
+  if (!emit(state, message, { id: message.id, receipt: "handled-at-desk" })) {
+    message.status = previousStatus;
+    message.isWatched = previousWatched;
+  }
 }
 
 /**
@@ -39,16 +44,24 @@ function endAtDesk(state: QueueState, message: QueuedMessage): void {
  * answer says only that the watch ended, not that a turn ran; it is the last a follower reads.
  */
 function settleWatch(state: QueueState, message: QueuedMessage): void {
+  const previousWatched = message.isWatched;
   message.isWatched = false;
-  emit(state, message, { id: message.id, receipt: "settled" });
+  if (!emit(state, message, { id: message.id, receipt: "settled" })) {
+    message.isWatched = previousWatched;
+  }
 }
 
 /** The box holds the whole text of a message that was entered: the program moved it back, unsent. */
 function returnIfInBox(state: QueueState, message: QueuedMessage, shown: string): void {
   if (message.isWatched && message.status === "entered" && shown.includes(message.squeezed)) {
+    const previousStatus = message.status;
+    const previousWatched = message.isWatched;
     message.status = "returned";
     message.isWatched = false;
-    emit(state, message, { id: message.id, receipt: "returned" });
+    if (!emit(state, message, { id: message.id, receipt: "returned" })) {
+      message.status = previousStatus;
+      message.isWatched = previousWatched;
+    }
   }
 }
 
@@ -83,16 +96,27 @@ function judgeAfterEnter(
     return;
   }
   if (seen.box.kind === "text" && squeezed(seen.box.text).includes(message.squeezed)) {
+    const previousStatus = message.status;
     message.status = "returned";
-    emit(state, message, { id: message.id, receipt: "returned" });
+    if (!emit(state, message, { id: message.id, receipt: "returned" })) {
+      message.status = previousStatus;
+    }
     return;
   }
   if (seen.activity === "working") {
+    const previous = {
+      status: message.status,
+      hold: message.hold,
+      isWatched: message.isWatched,
+      watchFrom: message.watchFrom,
+    };
     message.status = "entered";
     message.hold = undefined;
     message.isWatched = true;
     message.watchFrom = state.clock.now();
-    emit(state, message, { id: message.id, receipt: "entered" });
+    if (!emit(state, message, { id: message.id, receipt: "entered" })) {
+      Object.assign(message, previous);
+    }
     return;
   }
   endAtDesk(state, message);
@@ -113,14 +137,20 @@ function unconfirmPastBound(state: QueueState, message: QueuedMessage, now: numb
   ) {
     return;
   }
+  const previousStatus = message.status;
+  const previousWatched = message.isWatched;
   message.status = "final";
   message.isWatched = false;
-  emit(state, message, {
+  const isStored = emit(state, message, {
     id: message.id,
     receipt: "unconfirmed",
     reason: "box-never-cleared",
     detail: "the words were seen enter the box, and no look afterwards saw the box clear",
   });
+  if (!isStored) {
+    message.status = previousStatus;
+    message.isWatched = previousWatched;
+  }
 }
 
 /**

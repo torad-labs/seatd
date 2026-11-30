@@ -33,7 +33,7 @@ export const ONE_SECOND_MS = 1000;
 /** How long past the confirm window a stopped daemon stays down in the test that outlasts the window. */
 export const DOWNTIME_PAST_WINDOW_MS = 60_000;
 /** The attempts the submit loop makes, as the memory world limits them, when its Enter never clears the input. */
-export const LOOP_MAX_ATTEMPTS = 3;
+export const LOOP_MAX_ATTEMPTS = 1;
 
 /**
  * The claim-cache bound a flood daemon is configured with. A flood delivers and confirms one message more

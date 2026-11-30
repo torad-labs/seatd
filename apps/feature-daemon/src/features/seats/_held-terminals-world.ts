@@ -70,6 +70,8 @@ export interface World {
   readonly holder: TerminalHolderMemory;
   readonly holding: HeldTerminals;
   readonly heard: Heard;
+  /** Whether the test reports the holder's OS PID as still alive (`process.kill(pid, 0)`). Defaults to true. */
+  isHolderPidAlive: boolean;
 }
 
 export function createWorld(): World {
@@ -81,7 +83,14 @@ export function createWorld(): World {
     replayBytes: 1024,
     now: () => clock.now(),
   });
-  const holding = createHeldTerminals({ holder, clock, logger, limits: DEFAULT_HOLDING_LIMITS });
+  const worldState = { isHolderPidAlive: true };
+  const holding = createHeldTerminals({
+    holder,
+    clock,
+    logger,
+    limits: DEFAULT_HOLDING_LIMITS,
+    isPidAlive: (): boolean => worldState.isHolderPidAlive,
+  });
   const heard: Heard = { stops: [], endings: [], rebuilds: [], answers: [] };
   holding.listen({
     stopping: (): void => {
@@ -97,7 +106,19 @@ export function createWorld(): World {
       heard.answers.push(answered.isNew);
     },
   });
-  return { clock, logger, holder, holding, heard };
+  return {
+    clock,
+    logger,
+    holder,
+    holding,
+    heard,
+    get isHolderPidAlive(): boolean {
+      return worldState.isHolderPidAlive;
+    },
+    set isHolderPidAlive(isAlive: boolean) {
+      worldState.isHolderPidAlive = isAlive;
+    },
+  };
 }
 
 /** Lets every answer already given reach its waiter. */

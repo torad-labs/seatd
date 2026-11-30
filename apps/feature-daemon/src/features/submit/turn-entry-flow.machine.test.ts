@@ -66,7 +66,7 @@ describe("a whole entry", () => {
     expect(afterAll.state).toEqual(entered(1));
   });
 
-  test("a box that keeps the text after the one Enter is erased, and Enter is never sent twice", () => {
+  test("a box that keeps the text after the one Enter ends notCleared without erasing, and Enter is never sent twice", () => {
     const run = keysAlong([
       observed(""),
       bytesSent,
@@ -79,9 +79,12 @@ describe("a whole entry", () => {
       deadline("one\ntwo\nthree\nfour\nfive"),
     ]);
     expect(run.keys.filter((keys) => keys === "\r")).toHaveLength(1);
-    expect(run.state).toEqual(erasing({ kind: "notCleared" }, 1));
+    expect(run.keys.at(-1)).toBe("\r");
+    expect(run.state).toEqual(endedWith({ kind: "notCleared", enterPresses: 1, isErased: false }));
   });
+});
 
+describe("a whole entry interrupted or blocked", () => {
   test("a dialog that opens after the second piece stops the typing: no Enter and no key goes into it", () => {
     const run = keysAlong([
       observed(""),

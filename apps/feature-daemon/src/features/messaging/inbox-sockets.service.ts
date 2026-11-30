@@ -6,6 +6,7 @@ import type { InboxFolder } from "./inbox-folder.port.ts";
 import type { InboxListener, RunningInboxListener } from "./inbox-listener.port.ts";
 import { discoverOpenSeats, restoreWaiting, settleEndedRuns } from "./inbox-recovery.service.ts";
 import type { InboxSeat, InboxSeats } from "./inbox-seats.port.ts";
+import { clearStaleSocket, linkAliases, prepareInboxFolder } from "./inbox-socket-folder.service.ts";
 import { createPipeQueue } from "./pipe-queue.service.ts";
 import type { PipeSession } from "./pipe-session.port.ts";
 import type { TurnEntry } from "./turn-entry.port.ts";
@@ -39,7 +40,7 @@ interface InboxSocketsDeps {
 }
 
 interface InboxSockets {
-  start(): void;
+  start(): boolean;
   reconcile(): Promise<void>;
   tick(): void;
   forgetOver(cutoff: number): void;
@@ -76,10 +77,20 @@ function queueFor(deps: InboxSocketsDeps, seat: InboxSeat): TurnQueue {
 }
 
 /** Opens the seat's socket and seals it 0600, or says why it could not, to be tried again at the next reconcile. */
-async function open(deps: InboxSocketsDeps, seat: InboxSeat): Promise<LiveSocket | undefined> {
+async function open(
+  deps: InboxSocketsDeps,
+  state: SocketsState,
+  seat: InboxSeat,
+): Promise<LiveSocket | undefined> {
   const path = deps.folder.socketPathOf(seat.key);
+  if (!(await clearStaleSocket(deps, state, { seat, path }))) {
+    return undefined;
+  }
   const socket = { queue: queueFor(deps, seat), connections: new Set<InboxConnection>() };
-  const bound = await deps.listener.listen(path, createInboxSocketHandler(socket));
+  const bound = await deps.listener.listen(
+    path,
+    createInboxSocketHandler({ ...socket, logger: deps.logger }),
+  );
   if (!bound.ok) {
     deps.logger.warn("the inbox socket did not bind; trying again", {
       seat: seat.key,
@@ -99,26 +110,6 @@ async function open(deps: InboxSocketsDeps, seat: InboxSeat): Promise<LiveSocket
     return undefined;
   }
   return { ...socket, run: seat.run, listener: bound.value, aliases: new Set() };
-}
-
-function linkAliases(deps: InboxSocketsDeps, seat: InboxSeat, socket: LiveSocket): void {
-  const wanted = seat.names.filter((name) => name !== seat.key);
-  for (const alias of wanted) {
-    if (!socket.aliases.has(alias)) {
-      const linked = deps.folder.link(alias, seat.key);
-      if (linked.ok) {
-        socket.aliases.add(alias);
-      } else {
-        deps.logger.warn("the inbox alias could not be linked", { seat: seat.key, alias, ...linked.error });
-      }
-    }
-  }
-  for (const alias of [...socket.aliases]) {
-    if (!wanted.includes(alias)) {
-      deps.folder.remove(alias);
-      socket.aliases.delete(alias);
-    }
-  }
 }
 
 function close(
@@ -145,6 +136,7 @@ interface SocketsState {
   readonly sockets: Map<SeatName, LiveSocket>;
   readonly candidates: Set<SeatName>;
   hasDiscovered: boolean;
+  isPrepared: boolean;
   isStopped: boolean;
 }
 
@@ -184,6 +176,9 @@ async function reconcile(deps: InboxSocketsDeps, state: SocketsState): Promise<v
   if (!isReady()) {
     return;
   }
+  if (!(state.isPrepared || prepareInboxFolder(deps, state))) {
+    return;
+  }
   await Promise.all(
     deps.seats
       .list()
@@ -195,7 +190,7 @@ async function reconcile(deps: InboxSocketsDeps, state: SocketsState): Promise<v
           return;
         }
         state.candidates.add(seat.key);
-        const socket = await open(deps, seat).catch((error: unknown): undefined => {
+        const socket = await open(deps, state, seat).catch((error: unknown): undefined => {
           deps.logger.error("the inbox could not open a seat's socket", { seat: seat.key, error });
         });
         if (socket !== undefined) {
@@ -212,22 +207,16 @@ async function reconcile(deps: InboxSocketsDeps, state: SocketsState): Promise<v
 
 function createInboxSockets(deps: InboxSocketsDeps): InboxSockets {
   const sockets = new Map<SeatName, LiveSocket>();
-  const state: SocketsState = { sockets, candidates: new Set(), hasDiscovered: false, isStopped: false };
+  const state: SocketsState = {
+    sockets,
+    candidates: new Set(),
+    hasDiscovered: false,
+    isPrepared: false,
+    isStopped: false,
+  };
   let running: Promise<void> | undefined;
   return {
-    start: (): void => {
-      const prepared = deps.folder.prepare();
-      if (!prepared.ok) {
-        deps.logger.error("the inbox folder could not be prepared", { ...prepared.error });
-        return;
-      }
-      const left = deps.folder.entries();
-      if (left.ok) {
-        for (const name of left.value) {
-          deps.folder.remove(name);
-        }
-      }
-    },
+    start: (): boolean => prepareInboxFolder(deps, state),
     reconcile: (): Promise<void> => {
       // Two reconciles at once would open a seat's socket twice.
       running ??= reconcile(deps, state).finally((): void => {

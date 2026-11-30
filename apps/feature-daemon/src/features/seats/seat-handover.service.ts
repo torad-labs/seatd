@@ -115,7 +115,24 @@ function rebuildScreen(core: SeatCore, process: SeatProcess, replay: TerminalRep
   if (held === undefined || !isDrawn(held.record, held.generation.runtime)) {
     return;
   }
-  core.deps.screens.restore(held.generation.seat, replay);
+  const { seat } = held.generation;
+  try {
+    core.deps.screens.restore(seat, replay);
+  } catch (error) {
+    core.deps.logger.error("rebuilding a seat's screen replay failed; resetting screen", {
+      seat,
+      error: String(error),
+    });
+    try {
+      core.deps.screens.reset(seat);
+    } catch (resetError) {
+      held.generation.runtime.isFeeding = false;
+      core.deps.logger.error("resetting a seat's screen after replay failure threw; stopping screen feed", {
+        seat,
+        error: String(resetError),
+      });
+    }
+  }
   held.generation.runtime.checkpointedRevision = undefined;
 }
 
@@ -204,6 +221,15 @@ function cancelStuckHeals(core: SeatCore): void {
   }
 }
 
+/** Sends the planned goodbye, waiting for queued checkpoints and the `detach` frame to drain first. */
+async function detachDrained(holding: SeatHolding, deadlineMs: number): Promise<void> {
+  if (holding.detachAndDrain !== undefined) {
+    await holding.detachAndDrain(deadlineMs);
+    return;
+  }
+  holding.detach();
+}
+
 /**
  * The planned stop with a holder: refuses new spawns, lets the ones in flight answer and the seats
  * already ending finish, sends every live seat's checkpoint, and detaches, so the holder keeps every
@@ -227,7 +253,8 @@ async function handOverSeats(
   checkpointSeats(core, holding, true);
   stampPipeSeatsLeft(core);
   retryPendingStamps(core);
-  holding.detach();
+  const detachLeftMs = Math.max(0, options.deadlineMs - (core.deps.clock.monotonicMs() - startedAt));
+  await detachDrained(holding, detachLeftMs);
   const ending = core.deps.registry.live().filter((record) => !isHandedOver(record));
   const counted = new Set(ending.map((record) => record.episode));
   const unwritten = [...core.pendingStamps.keys()].filter((episode) => !counted.has(episode));
@@ -247,8 +274,10 @@ async function endHeldSeats(
   holding: SeatHolding,
   options: { readonly deadlineMs: number },
 ): Promise<{ readonly unsettled: number }> {
+  const startedAt = core.deps.clock.monotonicMs();
   const drained = await drainSeats(core, options);
-  holding.detach();
+  const detachLeftMs = Math.max(0, options.deadlineMs - (core.deps.clock.monotonicMs() - startedAt));
+  await detachDrained(holding, detachLeftMs);
   return drained;
 }
 

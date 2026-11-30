@@ -206,3 +206,42 @@ test.each(["refused", "protocol", "closed"])("a %s handover settles and clears i
   expect(rig.disconnected).toEqual([]);
   await waitFor(() => peer.isClosed || undefined);
 });
+
+test("a throwing seat output callback is isolated and does not drop the shared holder connection", async () => {
+  await using rig = await sessionPeerRig();
+  const received: number[] = [];
+  const connecting = openSession({
+    ...rig,
+    deadline: rig.clock.monotonicMs() + HANDOVER_MS,
+    events: {
+      ...rig.events,
+      output: (id: number, chunk: Uint8Array): void => {
+        if (id === 1) {
+          throw new Error("bad seat output callback");
+        }
+        received.push(id);
+        rig.events.output(id, chunk);
+      },
+    },
+  });
+  const peer = await rig.peer();
+  peer.handOver();
+  const connected = await connecting;
+  if (!connected.ok) {
+    throw new Error(connected.error.reason);
+  }
+  const bytes = new TextEncoder().encode("hello");
+  peer.send(encodeData({ id: 1, bytes }));
+  peer.send(encodeData({ id: 2, bytes }));
+  await waitFor(() => {
+    if (received.includes(2)) {
+      return true;
+    }
+  });
+  expect(rig.disconnected).toEqual([]);
+  expect(peer.isClosed).toBe(false);
+  expect(rig.logger.errors()).toContain("handling a frame from the terminal holder threw; isolating frame");
+  await connected.value.detachAndDrain?.(HANDOVER_MS);
+  await waitFor(() => peer.isClosed || undefined);
+  expect(peer.messages.map((message) => message.kind)).toEqual(["hello", "detach"]);
+});

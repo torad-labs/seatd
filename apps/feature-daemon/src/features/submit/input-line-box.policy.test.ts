@@ -1,9 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import type { InputBox } from "#kernel/input-box.ts";
+import type { InputBox, InputComposer } from "#kernel/input-box.ts";
 import claudeTyping from "../../../../../fixtures/screen-corpus/frames/claude-typing.json" with {
   type: "json",
 };
-import { isInputBoxScrolled, showsInputBox } from "./input-line.policy.ts";
+import {
+  hasEchoed,
+  INPUT_UNAVAILABLE,
+  isInputBoxScrolled,
+  isInputEmpty,
+  readInputLine,
+  showsInputBox,
+} from "./input-line.policy.ts";
 
 // Whether a frame shows the input box a seat's harness profile names, which a paste waits for
 // (15-fleet-commands.md section 4.5): Claude Code draws none for a few seconds after it starts.
@@ -16,6 +23,8 @@ const PLACEHOLDER_SHAPE = /^Try ".*"$/u;
 /** Claude Code's profile: a labeled rule, and the top rule of a box scrolled past its text's start. */
 const LABELED_RULE = /^─{3,}(?: .+ ─+)?$/u;
 const SCROLLED_RULE = /^─{3,} ↑ \d+ more ─+(?: .+ ─+)?$/u;
+const COMPOSER_PATTERN = /^› (?<input>.+)$/dgmu;
+const COMPOSER_PLACEHOLDER = /^Ask anything$/u;
 const CLAUDE_CODE_BOX: InputBox = { ruleGlyph: "─", prompt: "❯", indent: 2, placeholder: PLACEHOLDER_SHAPE };
 
 describe("whether a frame shows the input box, so a paste may start", () => {
@@ -57,5 +66,15 @@ describe("whether a frame shows the input box, so a paste may start", () => {
     const scrolled: InputBox = { ...CLAUDE_CODE_BOX, rulePattern: LABELED_RULE, scrolledRule: SCROLLED_RULE };
     const frame = `─── ↑ 2 more ${HALF_RULE}\n\n${RULE}\n❯ some typed text\n${RULE}\n`;
     expect(isInputBoxScrolled(frame, scrolled)).toBe(false);
+  });
+
+  test("a harness with a composer returns unavailable when a dialog hides the composer", () => {
+    const composer: InputComposer = { patterns: [COMPOSER_PATTERN], placeholder: COMPOSER_PLACEHOLDER };
+    const dialog = "Allow tool execution?\n  1. Yes\n  2. No\n";
+    const line = readInputLine(dialog, { readCells: () => [], box: undefined, composer });
+    expect(line).toBe(INPUT_UNAVAILABLE);
+    expect(isInputEmpty(line)).toBe(false);
+    expect(hasEchoed(line, { text: "Yes" })).toBe(false);
+    expect(hasEchoed(line, { text: "1" })).toBe(false);
   });
 });

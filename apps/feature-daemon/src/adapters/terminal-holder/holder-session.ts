@@ -15,6 +15,7 @@ import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { connectionOf } from "./holder-connection.ts";
 import {
+  createSession,
   end,
   exitOf,
   flush,
@@ -178,7 +179,14 @@ function receive(session: Session, chunk: Uint8Array): void {
         reason: read.error.reason,
       });
     } else if (read.value !== undefined) {
-      readMessage(session, read.value);
+      try {
+        readMessage(session, read.value);
+      } catch (error) {
+        session.logger.error("handling a frame from the terminal holder threw; isolating frame", {
+          frameKind: read.value.kind,
+          error,
+        });
+      }
     }
   }
   if (pushed.failure !== undefined) {
@@ -201,6 +209,9 @@ async function greet(
   session: Session,
   options: SessionOptions,
 ): Promise<Result<HolderConnection, HolderRefusal>> {
+  if (session.phase.kind === "ended") {
+    return session.answer.promise;
+  }
   const expire = (): void => {
     if (session.phase.kind !== "live") {
       end(session, "the terminal holder did not finish its handover before the connection deadline");
@@ -230,7 +241,8 @@ async function greet(
 /** Says hello on an open socket, and answers once the holder has handed every terminal over or refused. */
 export async function openSession(options: SessionOptions): Promise<Result<HolderConnection, HolderRefusal>> {
   const answer = Promise.withResolvers<Result<HolderConnection, HolderRefusal>>();
-  const decoder = createHolderFrameDecoder();
+  const earlyChunks: Uint8Array[] = [];
+  let earlyEndReason: string | undefined;
   let session: Session | undefined;
   let socket: Bun.Socket<undefined>;
   try {
@@ -238,7 +250,9 @@ export async function openSession(options: SessionOptions): Promise<Result<Holde
       unix: options.socketPath,
       socket: {
         data: (_socket: Bun.Socket<undefined>, chunk: Uint8Array): void => {
-          if (session !== undefined) {
+          if (session === undefined) {
+            earlyChunks.push(Uint8Array.from(chunk));
+          } else {
             receive(session, chunk);
           }
         },
@@ -248,13 +262,18 @@ export async function openSession(options: SessionOptions): Promise<Result<Holde
           }
         },
         close: (): void => {
-          if (session !== undefined) {
+          if (session === undefined) {
+            earlyEndReason ??= "the terminal holder closed the connection";
+          } else {
             end(session, "the terminal holder closed the connection");
           }
         },
         error: (_socket: Bun.Socket<undefined>, error: Error): void => {
-          if (session !== undefined) {
-            end(session, `the connection to the terminal holder failed: ${error.message}`);
+          const reason = `the connection to the terminal holder failed: ${error.message}`;
+          if (session === undefined) {
+            earlyEndReason ??= reason;
+          } else {
+            end(session, reason);
           }
         },
       },
@@ -262,19 +281,21 @@ export async function openSession(options: SessionOptions): Promise<Result<Holde
   } catch (error) {
     return err({ kind: "unreachable", reason: `nothing answers at ${options.socketPath}: ${String(error)}` });
   }
-  session = {
+  session = createSession({
     logger: options.logger,
     clock: options.clock,
     events: options.events,
     socket,
-    decoder,
+    decoder: createHolderFrameDecoder(),
     answer,
-    spawns: new Map(),
-    unsent: [],
-    handing: new Map(),
-    phase: { kind: "greeting" },
-    nextRequest: 0,
-    isDetached: false,
-  };
+  });
+  for (const chunk of earlyChunks.splice(0)) {
+    if (session.phase.kind !== "ended") {
+      receive(session, chunk);
+    }
+  }
+  if (earlyEndReason !== undefined) {
+    end(session, earlyEndReason);
+  }
   return greet(session, options);
 }

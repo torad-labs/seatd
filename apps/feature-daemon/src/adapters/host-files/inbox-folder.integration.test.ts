@@ -121,4 +121,18 @@ describe("what the folder removes and lists", () => {
     expect(listed.ok && [...listed.value].sort()).toEqual(["alias", "builder-a"]);
     server.stop(true);
   });
+
+  test("isSocketAlive distinguishes a listening socket from a dead or missing socket path", async () => {
+    const folder = createInboxFolder({ root: freshRoot("probe") });
+    expect(folder.prepare().ok).toBe(true);
+    const socketPath = folder.socketPathOf("builder-a");
+    expect(await folder.isSocketAlive?.(socketPath)).toBe(false);
+    const server = Bun.listen({ unix: socketPath, socket: QUIET });
+    try {
+      expect(await folder.isSocketAlive?.(socketPath)).toBe(true);
+    } finally {
+      server.stop(true);
+    }
+    expect(await folder.isSocketAlive?.(socketPath)).toBe(false);
+  });
 });

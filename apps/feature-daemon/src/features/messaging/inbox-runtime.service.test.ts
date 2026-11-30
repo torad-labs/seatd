@@ -30,6 +30,7 @@ function rig(
 ): {
   readonly builder: SeatName;
   readonly clock: ReturnType<typeof createManualClock>;
+  readonly folder: ReturnType<typeof createInboxFolderMemory>;
   readonly inbox: ReturnType<typeof createTurnInboxRepositoryMemory>;
   readonly runtime: ReturnType<typeof createInboxRuntime>;
   ready(): void;
@@ -70,6 +71,7 @@ function rig(
   return {
     builder,
     clock,
+    folder,
     inbox,
     runtime,
     ready: (): void => {
@@ -163,5 +165,21 @@ test("a failed startup prune leaves the live socket up and waits an hour to try 
   clock.advance(TICK_MS);
   await runtime.settled();
   expect(inbox.find(builder, expired.id)).toBeUndefined();
+  await runtime.stop();
+});
+
+test("a transient folder.prepare() failure retries on the next tick instead of permanently disabling the inbox", async () => {
+  const { builder, clock, folder, runtime, ready } = rig();
+  folder.failNextPrepare();
+
+  ready();
+  runtime.arm();
+  clock.advance(TICK_MS);
+  await runtime.settled();
+  expect(runtime.pathOf(builder)).toBeUndefined();
+
+  clock.advance(TICK_MS);
+  await runtime.settled();
+  expect(runtime.pathOf(builder)).toBe("/run/seatd/inbox/builder.sock");
   await runtime.stop();
 });

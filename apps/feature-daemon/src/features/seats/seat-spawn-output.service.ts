@@ -5,9 +5,6 @@ import { dispatch } from "./seat-dispatch.service.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
 import type { SpawnFailure } from "./seat-service-deps.port.ts";
 
-/** The cause a parser that rejected a chunk ends the episode with, the legacy's (`events/SeatAttach.kt:123,652-667`). */
-const SCREEN_WRITE_FAILED_CAUSE = "screen_write_failed";
-
 /** Open before launch so the requested log receives the process's first output byte. */
 export function openSpawnLog(generation: SeatGeneration, request: SpawnRequest): Result<void, SpawnFailure> {
   const { core, runtime } = generation;
@@ -56,14 +53,22 @@ export function listen(generation: SeatGeneration, seatProcess: SeatProcess): vo
     try {
       replies = screens.feed(seat, chunk);
     } catch (error) {
-      // The parser rejected the chunk: the episode ends `faultTruncated` with the legacy's cause,
-      // the error goes to the log, and nothing more is fed to that screen (`events/SeatAttach.kt:652-667`).
-      runtime.isFeeding = false;
-      logger.error("the screen parser rejected a chunk; ending the episode", {
+      // The screen model must never kill the program it models: log the parser error and reset the
+      // screen engine in place so the seat keeps running and future output keeps rendering.
+      logger.error("the screen parser rejected a chunk; resetting the screen", {
         seat,
         parserError: String(error),
       });
-      dispatch(generation, { kind: "backlogHardCap", cause: SCREEN_WRITE_FAILED_CAUSE });
+      try {
+        screens.reset(seat);
+        runtime.checkpointedRevision = undefined;
+      } catch (resetError) {
+        runtime.isFeeding = false;
+        logger.error("the screen could not be reset after a parser error; stopping screen feed", {
+          seat,
+          resetError: String(resetError),
+        });
+      }
       return;
     }
     if (replies.length > 0) {

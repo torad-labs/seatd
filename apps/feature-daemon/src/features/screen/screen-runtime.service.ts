@@ -19,7 +19,11 @@ function releaseWaiter(
   if (waiter.timer !== undefined) {
     runtime.clock.clearTimer(waiter.timer);
   }
-  waiter.settle(result);
+  try {
+    waiter.settle(result);
+  } catch (error) {
+    runtime.logger.error("a screen change waiter threw", { seat: entry.seat, error });
+  }
 }
 
 function wake(runtime: ScreenRuntime, entry: ScreenEntry, hash: ScreenHash): void {
@@ -37,7 +41,11 @@ function bumpRevision(runtime: ScreenRuntime, seat: SeatName): void {
   }
   entry.revision += 1;
   for (const listener of [...entry.revisionListeners]) {
-    listener(entry.revision);
+    try {
+      listener(entry.revision);
+    } catch (error) {
+      runtime.logger.error("a screen revision listener threw", { seat, error });
+    }
   }
 }
 
@@ -46,12 +54,22 @@ function publishHash(runtime: ScreenRuntime, seat: SeatName): void {
   if (entry === undefined) {
     return;
   }
-  const hash = entry.engine.hash();
+  let hash: ScreenHash;
+  try {
+    hash = entry.engine.hash();
+  } catch (error) {
+    runtime.logger.error("reading a seat's screen hash threw", { seat, error });
+    return;
+  }
   if (hash === entry.lastHash) {
     return;
   }
   entry.lastHash = hash;
-  runtime.events.hashChanged(seat, hash);
+  try {
+    runtime.events.hashChanged(seat, hash);
+  } catch (error) {
+    runtime.logger.error("publishing a seat's screen hash threw", { seat, error });
+  }
   wake(runtime, entry, hash);
 }
 
@@ -88,20 +106,24 @@ function scheduleFlush(runtime: ScreenRuntime): void {
 /** The sync-deadline timer fired: a flush is handled exactly as a feed is, then the next deadline is armed. */
 function fireSyncDeadline(runtime: ScreenRuntime, entry: ScreenEntry): void {
   entry.syncTimer = undefined;
-  const outcome = entry.engine.tick();
-  if (outcome.isFlushed) {
-    const held = entry.engine.takeReplies();
-    if (held.length > 0) {
-      runtime.replies.send(entry.seat, held);
+  try {
+    const outcome = entry.engine.tick();
+    if (outcome.isFlushed) {
+      const held = entry.engine.takeReplies();
+      if (held.length > 0) {
+        runtime.replies.send(entry.seat, held);
+      }
+      // The buffered update is now visible: its revision moves even when the text hash does
+      // not, since the flush may have moved only the cursor or the modes.
+      markRevisionDirty(runtime, entry.seat);
+      if (outcome.isDamaged) {
+        markDirty(runtime, entry.seat);
+      }
     }
-    // The buffered update is now visible: its revision moves even when the text hash does
-    // not, since the flush may have moved only the cursor or the modes.
-    markRevisionDirty(runtime, entry.seat);
-    if (outcome.isDamaged) {
-      markDirty(runtime, entry.seat);
-    }
+    armSyncDeadline(runtime, entry);
+  } catch (error) {
+    runtime.logger.error("screen sync deadline flush threw", { seat: entry.seat, error });
   }
-  armSyncDeadline(runtime, entry);
 }
 
 export function createScreenRuntime(ports: ScreenRuntimePorts): ScreenRuntime {
@@ -170,7 +192,11 @@ export function closeScreen(runtime: ScreenRuntime, seat: SeatName): void {
   for (const waiter of [...entry.waiters]) {
     releaseWaiter(runtime, entry, waiter, err({ kind: "noScreen", seat }));
   }
-  entry.engine[Symbol.dispose]();
+  try {
+    entry.engine[Symbol.dispose]();
+  } catch (error) {
+    runtime.logger.warn("disposing a closed screen engine threw", { seat, error });
+  }
 }
 
 /** Resolves when the frame's hash differs from `sinceHash`, or fails at the deadline. */
@@ -202,7 +228,13 @@ export function waitForScreenChange(
     };
     waiter.timer = runtime.clock.setTimer(options.timeoutMs, () => {
       entry.waiters.delete(waiter);
-      waiter.settle(err({ kind: "timedOut", hash: entry.engine.hash() }));
+      let currentHash = entry.lastHash ?? hash;
+      try {
+        currentHash = entry.engine.hash();
+      } catch (error) {
+        runtime.logger.warn("reading a seat's screen hash at wait timeout threw", { seat, error });
+      }
+      waiter.settle(err({ kind: "timedOut", hash: currentHash }));
     });
     entry.waiters.add(waiter);
   });

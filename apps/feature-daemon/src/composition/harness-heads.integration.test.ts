@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createRioScreenEngineFactory } from "#adapters/rio-screen/rio-screen.adapter.ts";
 import type { HarnessCatalog } from "#features/harnesses/harness-catalog.policy.ts";
 import { isDialogShowing } from "#features/harnesses/pane-dialog.policy.ts";
-import { readInputLine } from "#features/submit/input-line.policy.ts";
+import { INPUT_UNAVAILABLE, readInputLine } from "#features/submit/input-line.policy.ts";
 import { harnessCatalogFrom } from "./harness-profile-config.ts";
 
 /** Every entry in a host's heads directory at November 16, 2026, including its canonical head. */
@@ -88,7 +88,7 @@ test("the shipped Claude profile reads a box scrolled past its text's start as t
   for (const [rows, expected] of [
     [scrolled, "the fifth row of the synthetic message\nand its last row"],
     [paragraph, "the fifth row of the synthetic message\nand its last row"],
-    ...unlike.map((frame) => [frame, frame.join("\n")] as const),
+    ...unlike.map((frame) => [frame, INPUT_UNAVAILABLE] as const),
   ] as const) {
     using screen = factory.create({ cols: SCROLLED_COLUMNS, rows: scrolled.length + 2 });
     screen.feed(new TextEncoder().encode(rows.join("\r\n")));

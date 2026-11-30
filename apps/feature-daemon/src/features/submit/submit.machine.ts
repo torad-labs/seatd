@@ -110,13 +110,8 @@ function awaitingCleared(
   if (isInputEmpty(reading)) {
     return finish({ kind: "submitted", attempts: state.attempt });
   }
-  if (event.kind !== "deadline") {
-    return stay(state);
-  }
-  if (state.attempt < state.request.limits.maxAttempts) {
-    return enter(state.request, state.attempt + 1);
-  }
-  return finish({ kind: "inputNeverCleared", attempts: state.attempt });
+  // Enter is pressed at most once: a second blind Enter could approve a dialog that opened after the first.
+  return unmetBy(state, event, { kind: "inputNeverCleared", attempts: state.attempt });
 }
 
 function enter(request: SubmitRequest, attempt: number): SubmitTransition {
@@ -158,9 +153,8 @@ function rejected(state: SubmitState, event: SubmitInput): SubmitTransition {
 }
 
 /**
- * The closed-loop submit machine (06-state-machines.md section 3, `submit/ClosedLoop.kt`): clear the
- * input and see it empty, paste and see it echoed, press Enter and see it cleared, pressing again up to
- * the attempt limit.
+ * The closed-loop submit machine (06-state-machines.md section 3): clear the input and see it empty,
+ * paste and see it echoed, press Enter once and see it cleared.
  */
 export function transitionSubmit(state: SubmitState, event: SubmitInput): SubmitTransition {
   switch (state.kind) {

@@ -6,6 +6,7 @@ import type { DaemonCore } from "./daemon-core.types.ts";
 
 interface Beating {
   readiness: Promise<Result<void, NotifyFailure>> | undefined;
+  isReadySent: boolean;
   isStopped: boolean;
   timer: TimerId | undefined;
 }
@@ -23,13 +24,18 @@ async function startHeartbeat(context: HeartbeatContext): Promise<void> {
     throw new Error("startHeartbeat before notifyReady");
   }
   const ready = await readiness;
+  const intervalMs = deps.notifier.watchdogInterval();
   if (!ready.ok) {
-    deps.logger.error("the service manager did not take readiness; no watchdog heartbeats", {
+    deps.logger.error("the service manager did not take readiness; retrying watchdog heartbeats anyway", {
       reason: ready.error.reason,
+      hasWatchdog: intervalMs !== undefined,
     });
+    if (intervalMs !== undefined) {
+      armHeartbeat(context, intervalMs);
+    }
     return;
   }
-  const intervalMs = deps.notifier.watchdogInterval();
+  beating.isReadySent = true;
   if (intervalMs === undefined) {
     deps.logger.info("readiness sent; no watchdog is armed");
     return;
@@ -50,6 +56,17 @@ function armHeartbeat(context: HeartbeatContext, intervalMs: number): void {
 
 async function beat(context: HeartbeatContext, intervalMs: number): Promise<void> {
   const { deps, beating } = context;
+  if (beating.isStopped) {
+    return;
+  }
+  if (!beating.isReadySent) {
+    const retried = await deps.notifier.ready();
+    if (retried.ok) {
+      beating.isReadySent = true;
+    } else {
+      deps.logger.warn("retrying readiness notification failed", { reason: retried.error.reason });
+    }
+  }
   if (beating.isStopped) {
     return;
   }
@@ -96,7 +113,7 @@ export function createDaemonHeartbeat(deps: DaemonHeartbeatDeps, core: DaemonCor
   const context: HeartbeatContext = {
     deps,
     core,
-    beating: { readiness: undefined, isStopped: false, timer: undefined },
+    beating: { readiness: undefined, isReadySent: false, isStopped: false, timer: undefined },
   };
 
   return {

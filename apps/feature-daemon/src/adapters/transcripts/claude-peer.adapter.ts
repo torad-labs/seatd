@@ -115,13 +115,24 @@ interface PendingSend {
   resolve(outcome: MessageChannelOutcome): void;
 }
 
+function closeSocket(socket: Bun.Socket | undefined): void {
+  if (socket === undefined) {
+    return;
+  }
+  try {
+    socket.end();
+  } catch (error) {
+    process.stderr.write(`seatd: claude peer socket end failed: ${errorDetail(error)}\n`);
+  }
+}
+
 function finish(send: PendingSend, outcome: MessageChannelOutcome): void {
   if (send.isDone) {
     return;
   }
   send.isDone = true;
   clearTimeout(send.timer);
-  send.socket?.end();
+  closeSocket(send.socket);
   send.resolve(outcome);
 }
 
@@ -138,6 +149,10 @@ function flush(send: PendingSend, socket: Bun.Socket): void {
   }
   try {
     const written = socket.write(send.options.bytes.subarray(send.offset));
+    if (written < 0) {
+      finish(send, incompletePeerWrite(send.offset, "native socket write failed with -1"));
+      return;
+    }
     if (written > 0) {
       send.offset += written;
     }
@@ -167,7 +182,7 @@ function validationRefusal(error: unknown): MessageChannelOutcome {
 function opened(send: PendingSend, socket: Bun.Socket): void {
   send.socket = socket;
   if (send.isDone) {
-    socket.end();
+    closeSocket(socket);
     return;
   }
   try {

@@ -96,15 +96,21 @@ test("a wedged reconnect reaches outage handling, retries in the background, and
     () => rig.logger.lines().filter((line) => line.message === "the terminal holder welcomed this daemon")[1],
   );
   rig.clock.advance(DEFAULT_HOLDING_LIMITS.reconnectWindowMs);
-  expect(await process.exited).toEqual({ code: undefined, signal: undefined });
   await waitFor(() => silent.isClosed || undefined);
   expect(rig.clock.pendingTimers).toBe(1);
   expect(silent.messages.map((message) => message.kind)).toEqual(["hello"]);
+  // While the holder process is still alive, seats survive past the reconnect window rather than being killed.
+  const settledEarly = await Promise.race([
+    process.exited.then(() => "exited" as const),
+    Bun.sleep(10).then(() => "alive" as const),
+  ]);
+  expect(settledEarly).toBe("alive");
   rig.clock.advance(DEFAULT_HOLDING_LIMITS.backgroundRetryMs);
   const recovered = await rig.peer(2);
   recovered.handOver();
   await waitFor(() => answers[0] !== undefined || undefined);
   expect(answers).toEqual([false]);
+  expect(await process.exited).toEqual({ code: undefined, signal: undefined });
   expect(rig.clock.pendingTimers).toBe(0);
   recovered.close();
   const cancelled = await rig.peer(CANCELLED_RECONNECT_INDEX);

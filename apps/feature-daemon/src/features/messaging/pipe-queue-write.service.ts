@@ -46,7 +46,14 @@ function waitingOrder(state: PipeState): PipeMessage[] {
   return [...waiting.filter((message) => message.isNow), ...waiting.filter((message) => !message.isNow)];
 }
 
-function settleSend(state: PipeState, message: PipeMessage, written: PipeWrite): void {
+function errorReason(error: unknown): string {
+  if (error instanceof Error && error.message.length > 0) {
+    return error.message;
+  }
+  return "pipe send raised an error";
+}
+
+function settleSend(state: PipeState, message: PipeMessage, written: PipeWrite): boolean {
   const asker = message.nowAsker;
   message.nowAsker = undefined;
   if (written.kind === "written" || written.kind === "unconfirmed") {
@@ -59,12 +66,17 @@ function settleSend(state: PipeState, message: PipeMessage, written: PipeWrite):
     }
     keepOrLog(state, message);
     asker?.answer({ now: message.id, receipt: "done" });
-    return;
+    return true;
   }
   const why = unwritten(written);
-  message.phase = "done";
-  refuse(state, message, why);
+  const isStored = refuse(state, message, why);
+  if (isStored) {
+    message.phase = "done";
+  } else {
+    message.phase = "waiting";
+  }
   asker?.answer({ now: message.id, receipt: "refused", ...why });
+  return isStored;
 }
 
 /** After Send now, move any remaining foreground tools the profile knows how to detach. */
@@ -74,7 +86,9 @@ async function detachRunning(state: PipeState, target: PipeTarget | undefined): 
     toolUses.map((toolUse) =>
       serially(state, () =>
         writeWhileCurrent(state, () => state.session.detach(state.seat, toolUse, { target })),
-      ),
+      ).catch((error: unknown): undefined => {
+        state.logger.warn("pipe inbox detach raised an error", { seat: state.seat, toolUse, error });
+      }),
     ),
   );
   for (const [index, toolUse] of toolUses.entries()) {
@@ -133,18 +147,31 @@ async function sendOne(state: PipeState, message: PipeMessage): Promise<boolean>
     isNow: message.isNow,
     ...(target !== undefined && { target }),
   };
-  const written = await serially(state, () =>
-    writeWhileCurrent(state, () => state.session.send(state.seat, line)),
-  );
+  let written: PipeWrite;
+  try {
+    written = await serially(state, () =>
+      writeWhileCurrent(state, () => state.session.send(state.seat, line)),
+    );
+  } catch (error) {
+    state.logger.error("pipe inbox send raised an error", {
+      seat: state.seat,
+      id: message.id,
+      error,
+    });
+    if (state.isEnded || state.isCurrent?.() === false || message.phase !== "sending") {
+      return true;
+    }
+    return settleSend(state, message, { kind: "notTaken", reason: errorReason(error) });
+  }
   if (state.isEnded || state.isCurrent?.() === false || message.phase !== "sending") {
     // The seat ended while the line went in, and the message was answered then.
     return true;
   }
-  settleSend(state, message, written);
+  const isSettled = settleSend(state, message, written);
   if (message.isNow && (written.kind === "written" || written.kind === "unconfirmed")) {
     await detachRunning(state, message.target);
   }
-  return true;
+  return isSettled;
 }
 
 export { sendOne, serially, unwritten, waitingOrder, writeWhileCurrent };

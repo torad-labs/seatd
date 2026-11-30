@@ -27,7 +27,7 @@ interface StateChange {
 
 /**
  * Opens the seat's screen: a new one at the grid its spawn asked for, or for an adopted seat the one rebuilt from the replay the terminal
- * holder kept, which it then lets go.
+ * holder kept, which it then lets go. A corrupt replay falls back to a clean screen at `replay.size` so one bad seat never crashes startup.
  */
 function openSeatScreen(generation: SeatGeneration): void {
   const { core, seat, runtime } = generation;
@@ -36,7 +36,16 @@ function openSeatScreen(generation: SeatGeneration): void {
   if (replay === undefined) {
     core.deps.screens.open(seat, runtime.request?.size ?? CANONICAL_GRID_SIZE);
   } else {
-    core.deps.screens.restore(seat, replay);
+    try {
+      core.deps.screens.restore(seat, replay);
+    } catch (error) {
+      core.deps.logger.error("restoring a seat's screen replay failed; opening a clean screen", {
+        seat,
+        error: String(error),
+      });
+      core.deps.screens.close(seat);
+      core.deps.screens.open(seat, replay.size);
+    }
   }
   runtime.isScreenOpen = true;
   runtime.isFeeding = true;

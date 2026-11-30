@@ -166,4 +166,24 @@ describe("a screen rebuilt from a replay", () => {
     expect(harness.frameOf()).toBe("fresh\n\n\n\n");
     expect(revisions).toEqual([2]);
   });
+
+  test("a replay whose step throws falls back to a clean screen at replay.size without throwing", () => {
+    const harness = createHarness(seat);
+    const badChunk = new Proxy(encoder.encode("bad"), {
+      get: (): never => {
+        throw new Error("corrupt replay bytes");
+      },
+    });
+
+    expect(() =>
+      harness.screens.restore(seat, {
+        size: { cols: 12, rows: 3 },
+        steps: [{ kind: "output", bytes: badChunk }],
+      }),
+    ).not.toThrow();
+
+    expect(harness.screens.sizeOf(seat)).toEqual({ cols: 12, rows: 3 });
+    harness.feed("after");
+    expect(harness.frameOf()).toContain("after");
+  });
 });

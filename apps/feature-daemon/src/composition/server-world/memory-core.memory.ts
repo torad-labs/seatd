@@ -131,7 +131,7 @@ export function createMemoryCore(doubles: MemoryDoubles, options: MemoryCoreOpti
   const { clock, logger } = doubles;
   const revocation = createRevocationPost();
   const access = createMemoryAccess(doubles);
-  const events = createEventService({ limits: DEFAULT_EVENT_LIMITS });
+  const events = createEventService({ limits: DEFAULT_EVENT_LIMITS, logger });
   const replies = createReplySlot();
   const screens = createSeatScreenService({ engines: doubles.engines, events, replies, clock, logger });
   const credentials = createSeatCredentials(access, revocation);

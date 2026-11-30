@@ -9,7 +9,7 @@ import { accepted, createMessagingWorld, type MessagingWorld } from "./_messagin
 // the disk (the outbox and the transcript files) and the clock.
 
 /** The attempts the submit loop makes, as the memory world limits them, when its Enter never clears the input. */
-const LOOP_MAX_ATTEMPTS = 3;
+const LOOP_MAX_ATTEMPTS = 1;
 /**
  * The sizes an agent may read its terminal in, in bytes at a time. Each cuts the clear keys and the paste's
  * delimiters at other places.
@@ -105,16 +105,14 @@ describe("messaging service sendMessage refusals", () => {
 });
 
 describe("messaging service actuation", () => {
-  test("actuation records actuated with the loop's Enter presses and the frame's hash once it ended", async () => {
+  test("actuation records actuated with the loop's Enter press and the frame's hash once it ended", async () => {
     const world = await createMessagingWorld(["builder-a"]);
-    // The agent takes the second Enter, so the loop presses twice.
-    world.terminal("builder-a").ignoreEnter(1);
     const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world" });
 
     await world.pumpThrough();
     const stored = world.outbox.get(sent.messageId);
     expect(stored?.state).toBe("actuated");
-    expect(stored?.attempts).toBe(2);
+    expect(stored?.attempts).toBe(1);
     expect(stored?.screenHash).toBe(frameHash(world, builderA));
   });
 

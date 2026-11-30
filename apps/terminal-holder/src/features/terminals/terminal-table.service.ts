@@ -19,6 +19,7 @@ import {
   isRunning,
   observeInput,
   settleExitWaiters,
+  signalTerminalSafely,
   type TableState,
   type TerminalEntry,
   visibleTerminal,
@@ -91,8 +92,8 @@ async function _spawn(
     const entry = _register(state, order, { id, exitGate, launched: launched.value });
     if (state.isStopping || !options.canLaunch()) {
       entry.exitGate.cancel();
-      closeTerminal(entry);
-      entry.launched.signal("SIGKILL");
+      closeTerminal(state, entry);
+      signalTerminalSafely(state, entry, { signal: "SIGKILL" });
       entry.isReleased = true;
       return _refusal("the holder stopped while the process was starting");
     }
@@ -160,7 +161,7 @@ function _release(state: TableState, id: number): Result<void, TerminalRefusal> 
     return _refusal(`no terminal ${id} is held`);
   }
   entry.exitGate.cancel();
-  closeTerminal(entry);
+  closeTerminal(state, entry);
   if (isRunning(entry)) {
     entry.isReleased = true;
   } else {
@@ -240,12 +241,12 @@ export function createTerminalTable(deps: TerminalTableDeps): TerminalTable {
     closeAll: (): void => {
       state.isStopping = true;
       for (const entry of state.entries.values()) {
-        closeTerminal(entry);
+        closeTerminal(state, entry);
       }
     },
     killRemaining: (): void => {
       for (const entry of [...state.entries.values()].filter(isRunning)) {
-        entry.launched.signal("SIGKILL");
+        signalTerminalSafely(state, entry, { signal: "SIGKILL" });
       }
     },
     allExited: (): Promise<void> =>

@@ -3,7 +3,13 @@ import type { InputBox } from "#kernel/input-box.ts";
 import claudeTyping from "../../../../../fixtures/screen-corpus/frames/claude-typing.json" with {
   type: "json",
 };
-import { hasEchoed, hasPasteEndMarker, isInputEmpty, readInputLine } from "./input-line.policy.ts";
+import {
+  hasEchoed,
+  hasPasteEndMarker,
+  INPUT_UNAVAILABLE,
+  isInputEmpty,
+  readInputLine,
+} from "./input-line.policy.ts";
 import type { InputCell, InputCells } from "./submit.types.ts";
 
 /** Claude Code 2.1.302 at 80 by 24, a sentence typed into its input box and erased, never submitted. */
@@ -23,6 +29,7 @@ const PASTE_END_C1 = "\u009b201~";
 const PASTE_END_ZERO = "\u001b[0201~";
 const PASTE_END_C1_ZERO = "\u009b00201~";
 const LABELED_RULE = /^={3,}(?: .+ =+)?$/u;
+const ANY_LINE = /.*/u;
 
 const squeezed = (text: string): string => text.replaceAll(/\s+/gu, "");
 
@@ -123,7 +130,7 @@ describe("reading the input line from a frame", () => {
 
   for (const row of rows) {
     test(`${row.name}`, () => {
-      expect(readClaudeBox(row.frame, drawn(row.frame))).toBe(row.line);
+      expect(readInputLine(row.frame, { readCells: drawn(row.frame), box: undefined })).toBe(row.line);
     });
   }
 });
@@ -167,21 +174,27 @@ describe("reading Claude Code's input box", () => {
     expect(readClaudeBox(frame, drawn(frame))).toBe("hello");
   });
 
-  test("a box with no rule under it is not taken for one, and the frame is read whole", () => {
+  test("a box with no rule under it returns unavailable rather than falling back to the whole frame", () => {
     const frame = `banner\n${RULE}\n❯ hello\n  status\n`;
-    expect(readClaudeBox(frame, drawn(frame))).toBe(`banner\n${RULE}\n❯ hello\n  status`);
+    const line = readClaudeBox(frame, drawn(frame));
+    expect(line).toBe(INPUT_UNAVAILABLE);
+    expect(isInputEmpty(line)).toBe(false);
+    expect(hasEchoed(line, { text: "hello" })).toBe(false);
   });
 
-  test("a selector inside a dialog is not an input box", () => {
-    const trustPrompt = `${RULE}\n Accessing workspace:\n\n ❯ No, exit\n   Yes, I trust this folder\n`;
-    expect(readClaudeBox(trustPrompt, drawn(trustPrompt))).toBe(
-      `${RULE}\n Accessing workspace:\n ❯ No, exit\n   Yes, I trust this folder`,
-    );
+  test("a selector inside a permission or trust dialog never falls back to reading the dialog as input", () => {
+    const trustPrompt = `${RULE}\n Accessing workspace:\n\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n`;
+    const line = readClaudeBox(trustPrompt, drawn(trustPrompt));
+    expect(line).toBe(INPUT_UNAVAILABLE);
+    expect(isInputEmpty(line)).toBe(false);
+    expect(hasEchoed(line, { text: "Yes" })).toBe(false);
+    expect(hasEchoed(line, { text: "1" })).toBe(false);
+    expect(hasEchoed(line, { text: "No, exit", echoPattern: ANY_LINE })).toBe(false);
   });
 });
 
-describe("reading a seat whose harness draws another box, or none", () => {
-  test("a seat with no box is read whole, even when its frame draws one", () => {
+describe("reading a seat whose harness draws another box, a composer, or none", () => {
+  test("a seat with no box or composer is read whole, even when its frame draws one", () => {
     const frame = `banner\n${RULE}\n❯ hello\n${RULE}\n  status\n`;
     expect(readInputLine(frame, { readCells: drawn(frame), box: undefined })).toBe(
       `banner\n${RULE}\n❯ hello\n${RULE}\n  status`,
@@ -200,10 +213,10 @@ describe("reading a seat whose harness draws another box, or none", () => {
     expect(readInputLine(frame, { readCells: drawn(frame, 'Try "this"'), box })).toBe('Try "this"');
   });
 
-  test("another harness's box is not taken for this one's", () => {
+  test("another harness's box is not taken for this one's and returns unavailable", () => {
     const frame = `banner\n${RULE}\n❯ hello\n${RULE}\n`;
     const box: InputBox = { ruleGlyph: "═", prompt: ">>", indent: 3, placeholder: undefined };
-    expect(readInputLine(frame, { readCells: drawn(frame), box })).toBe(`banner\n${RULE}\n❯ hello\n${RULE}`);
+    expect(readInputLine(frame, { readCells: drawn(frame), box })).toBe(INPUT_UNAVAILABLE);
   });
 });
 

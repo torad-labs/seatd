@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { hasEchoed } from "./input-line.policy.ts";
+import { hasEchoed, INPUT_UNAVAILABLE } from "./input-line.policy.ts";
 
 function echoVerdict(isEcho: boolean): "is" | "is not" {
   if (isEcho) {
@@ -61,6 +61,11 @@ describe("seeing the pasted text on the input line", () => {
       text: "keep this line keep this line keep this line. End",
       isEcho: true,
     },
+    // Whole-screen dialogs never match text embedded earlier in the screen, nor does INPUT_UNAVAILABLE.
+    { line: "Allow Bash?\n1. Yes\n2. No", text: "1", isEcho: false },
+    { line: "Allow Bash?\n1. Yes\n2. No", text: "Yes", isEcho: false },
+    { line: INPUT_UNAVAILABLE, text: "Yes", isEcho: false },
+    { line: INPUT_UNAVAILABLE, text: INPUT_UNAVAILABLE, isEcho: false },
   ];
 
   for (const row of echoes) {

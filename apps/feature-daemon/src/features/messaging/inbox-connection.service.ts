@@ -5,6 +5,7 @@ import {
   inboxAnswerLine,
   readInboxLine,
 } from "@seatd/protocol/inbox";
+import type { Logger } from "#kernel/logger.port.ts";
 import type { InboxTransport } from "./inbox-transport.port.ts";
 import { TURN_INBOX_KEPT_MS } from "./turn-inbox.types.ts";
 import type { InboxFollower, TurnQueue } from "./turn-queue-state.service.ts";
@@ -27,6 +28,8 @@ interface InboxConnection {
 interface OpenConnection {
   readonly queue: TurnQueue;
   readonly transport: InboxTransport;
+  readonly logger: Logger | undefined;
+  readonly onEnded: (() => void) | undefined;
   /** The bytes of a line begun and not yet ended. */
   pending: Uint8Array;
   /** Answers the transport has not taken yet, in order. */
@@ -44,12 +47,54 @@ function concat(left: Uint8Array, right: Uint8Array): Uint8Array {
   return joined;
 }
 
-function flush(connection: OpenConnection): void {
+function safeEnd(transport: InboxTransport, logger: Logger | undefined): void {
+  try {
+    transport.end();
+  } catch (error) {
+    logger?.warn("inbox connection end failed", { error });
+  }
+}
+
+function safeDestroy(transport: InboxTransport, logger: Logger | undefined): void {
+  try {
+    transport.destroy();
+  } catch (error) {
+    logger?.warn("inbox connection destroy failed", { error });
+  }
+}
+
+function dropConnection(connection: OpenConnection, follower: InboxFollower): void {
+  connection.isEnded = true;
+  connection.unsent = new Uint8Array(0);
+  connection.pending = new Uint8Array(0);
+  connection.queue.drop(follower);
+  connection.onEnded?.();
+}
+
+function flush(connection: OpenConnection, follower: InboxFollower): void {
   if (connection.unsent.byteLength === 0 || connection.isEnded) {
     return;
   }
-  const took = connection.transport.write(connection.unsent);
-  connection.unsent = connection.unsent.slice(took);
+  let took: number;
+  try {
+    took = connection.transport.write(connection.unsent);
+  } catch (error) {
+    connection.logger?.warn("inbox connection write threw; dropping broken socket", { error });
+    dropConnection(connection, follower);
+    safeDestroy(connection.transport, connection.logger);
+    return;
+  }
+  if (took < 0) {
+    connection.logger?.warn("inbox connection write returned negative count; dropping broken socket", {
+      took,
+    });
+    dropConnection(connection, follower);
+    safeDestroy(connection.transport, connection.logger);
+    return;
+  }
+  if (took > 0) {
+    connection.unsent = connection.unsent.slice(took);
+  }
 }
 
 function send(connection: OpenConnection, answer: InboxAnswer, follower: InboxFollower): void {
@@ -58,14 +103,12 @@ function send(connection: OpenConnection, answer: InboxAnswer, follower: InboxFo
   }
   const encoded = encoder.encode(inboxAnswerLine(answer));
   if (connection.unsent.byteLength + encoded.byteLength > MAX_UNSENT_BYTES) {
-    connection.isEnded = true;
-    connection.unsent = new Uint8Array(0);
-    connection.queue.drop(follower);
-    connection.transport.end();
+    dropConnection(connection, follower);
+    safeEnd(connection.transport, connection.logger);
     return;
   }
   connection.unsent = concat(connection.unsent, encoded);
-  flush(connection);
+  flush(connection, follower);
 }
 
 /** A line over the cap is refused with no id and the connection ends: past it the daemon would hold an unbounded line. */
@@ -79,9 +122,11 @@ function endOverLong(connection: OpenConnection, follower: InboxFollower): void 
     },
     follower,
   );
-  connection.isEnded = true;
-  connection.queue.drop(follower);
-  connection.transport.end();
+  if (connection.isEnded) {
+    return;
+  }
+  dropConnection(connection, follower);
+  safeEnd(connection.transport, connection.logger);
 }
 
 function takeLine(connection: OpenConnection, follower: InboxFollower, text: string): void {
@@ -154,9 +199,14 @@ function takeLines(connection: OpenConnection, follower: InboxFollower): void {
 function createInboxConnection(deps: {
   readonly queue: TurnQueue;
   readonly transport: InboxTransport;
+  readonly logger?: Logger | undefined;
+  readonly onEnded?: (() => void) | undefined;
 }): InboxConnection {
   const connection: OpenConnection = {
-    ...deps,
+    queue: deps.queue,
+    transport: deps.transport,
+    logger: deps.logger,
+    onEnded: deps.onEnded,
     pending: new Uint8Array(0),
     unsent: new Uint8Array(0),
     isEnded: false,
@@ -172,19 +222,23 @@ function createInboxConnection(deps: {
       connection.pending = concat(connection.pending, chunk);
       takeLines(connection, follower);
     },
-    drained: (): void => flush(connection),
+    drained: (): void => flush(connection, follower),
     closed: (): void => {
-      connection.isEnded = true;
-      deps.queue.drop(follower);
+      if (connection.isEnded) {
+        return;
+      }
+      dropConnection(connection, follower);
     },
     end: (): void => {
       if (connection.isEnded) {
         return;
       }
-      flush(connection);
-      connection.isEnded = true;
-      deps.queue.drop(follower);
-      deps.transport.end();
+      flush(connection, follower);
+      if (connection.isEnded) {
+        return;
+      }
+      dropConnection(connection, follower);
+      safeEnd(deps.transport, deps.logger);
     },
   };
 }
@@ -199,23 +253,35 @@ const NOOP_INBOX_CONNECTION: InboxConnection = {
 function createInboxSocketHandler(socket: {
   readonly queue: TurnQueue;
   readonly connections: Set<InboxConnection>;
+  readonly logger?: Logger | undefined;
 }): { opened(transport: InboxTransport): InboxConnection } {
   return {
     opened: (transport: InboxTransport): InboxConnection => {
       if (socket.connections.size >= MAX_INBOX_CONNECTIONS) {
-        transport.end();
+        safeEnd(transport, socket.logger);
         return NOOP_INBOX_CONNECTION;
       }
-      const connection = createInboxConnection({ queue: socket.queue, transport });
-      socket.connections.add(connection);
-      return {
-        received: (chunk: Uint8Array): void => connection.received(chunk),
-        drained: (): void => connection.drained(),
-        closed: (): void => {
-          socket.connections.delete(connection);
-          connection.closed();
+      let connection: InboxConnection | undefined;
+      connection = createInboxConnection({
+        queue: socket.queue,
+        transport,
+        logger: socket.logger,
+        onEnded: (): void => {
+          if (connection !== undefined) {
+            socket.connections.delete(connection);
+          }
         },
-        end: (): void => connection.end(),
+      });
+      socket.connections.add(connection);
+      const live = connection;
+      return {
+        received: (chunk: Uint8Array): void => live.received(chunk),
+        drained: (): void => live.drained(),
+        closed: (): void => {
+          socket.connections.delete(live);
+          live.closed();
+        },
+        end: (): void => live.end(),
       };
     },
   };

@@ -15,6 +15,10 @@ interface StoredEntry {
 export interface InboxFolderMemory extends InboxFolder {
   /** Puts a socket, a link or a file where the disk would have one, so a test can watch remove leave a file. */
   put(name: string, kind: EntryKind): void;
+  /** Marks whether a socket path answers liveness probes as alive. */
+  markAlive(name: string, isAlive: boolean): void;
+  /** Makes the next `prepare()` call fail once with a transient error. */
+  failNextPrepare(): void;
   /** The mode prepare last set on the folder (0 before it), or seal set on the socket path given. */
   modeOf(socketPath: string | undefined): number;
   /** What a link points at, undefined when the name is no link. */
@@ -25,10 +29,16 @@ export function createInboxFolderMemory(options: { readonly root: string }): Inb
   const path = `${options.root}/inbox`;
   const entries = new Map<string, StoredEntry>();
   const modes = new Map<string, number>();
+  const alivePaths = new Set<string>();
   let folderMode = 0;
+  let shouldFailNextPrepare = false;
   return {
     path,
     prepare: (): Result<void, InboxFolderError> => {
+      if (shouldFailNextPrepare) {
+        shouldFailNextPrepare = false;
+        return err({ path, detail: "transient folder preparation failure" });
+      }
       folderMode = OWNER_ONLY_DIRECTORY_MODE;
       return ok();
     },
@@ -53,8 +63,20 @@ export function createInboxFolderMemory(options: { readonly root: string }): Inb
       return ok();
     },
     entries: (): Result<readonly string[], InboxFolderError> => ok([...entries.keys()]),
+    isSocketAlive: (socketPath: string): Promise<boolean> => Promise.resolve(alivePaths.has(socketPath)),
     put: (name: string, kind: EntryKind): void => {
       entries.set(name, { kind, target: undefined });
+    },
+    markAlive: (name: string, isAlive: boolean): void => {
+      const socketPath = `${path}/${name}.sock`;
+      if (isAlive) {
+        alivePaths.add(socketPath);
+      } else {
+        alivePaths.delete(socketPath);
+      }
+    },
+    failNextPrepare: (): void => {
+      shouldFailNextPrepare = true;
     },
     modeOf: (socketPath: string | undefined): number => {
       if (socketPath === undefined) {

@@ -122,7 +122,11 @@ async function acknowledge(deps: DrainedSeatsDeps, result: DrainResumeResult): P
     if (skipped.reason === CONVERSATION_UNASKED) {
       // Cancelled, not removed: the next daemon lists the same stop again when it was inside this run.
       deps.recovery.cancel(skipped.seat);
-    } else if (skipped.reason === "already running" || skipped.reason === "not declared") {
+    } else if (
+      skipped.reason === "already running" ||
+      skipped.reason === "not declared" ||
+      skipped.reason === "no session of its own is recorded"
+    ) {
       deps.recovery.remove(skipped.seat);
     }
   }

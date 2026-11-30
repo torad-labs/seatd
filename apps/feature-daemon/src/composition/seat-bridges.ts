@@ -79,6 +79,7 @@ export function seatScreensOf(screens: ScreenService): SeatScreens {
     open: screens.open,
     feed: screens.feed,
     resize: screens.resize,
+    reset: screens.reset,
     close: screens.close,
     checkpoint: screens.checkpoint,
     restore: screens.restore,
@@ -147,6 +148,10 @@ export function createSeatChangeFeed(logger: Logger): SeatChangeFeed {
       feed: (seat: SeatName, chunk: Uint8Array): Uint8Array => inner.feed(seat, chunk),
       resize: (seat: SeatName, size: GridSize): void => {
         inner.resize(seat, size);
+      },
+      reset: (seat: SeatName): void => {
+        inner.reset(seat);
+        changed(seat);
       },
       close: (seat: SeatName): void => {
         inner.close(seat);

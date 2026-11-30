@@ -8,8 +8,14 @@ import type {
   TranscriptAsk,
   TranscriptEvidence,
 } from "./seat-reader.types.ts";
-import { sendBatch } from "./seat-reader-batch.adapter.ts";
-import { busySeats, freeReader, handOff } from "./seat-reader-handoff.adapter.ts";
+import {
+  armReaderCheck,
+  closeReaders,
+  recordStartupFailure,
+  retireReader,
+  sendBatch,
+} from "./seat-reader-batch.adapter.ts";
+import { busySeats, freeReader } from "./seat-reader-handoff.adapter.ts";
 import { launchSeatReader } from "./seat-reader-launch.adapter.ts";
 import { isPaused, pauseSeat, withoutPaused } from "./seat-reader-pauses.adapter.ts";
 import type { Reader, ReaderState } from "./seat-reader-state.types.ts";
@@ -28,36 +34,15 @@ import { queueOrJoin } from "./seat-reader-waiting.adapter.ts";
  * same way. Readers keep real time, the time their reads take, whatever clock the daemon's records are stamped by.
  */
 
-/** How long the order a reader is on may take before the reader is taken to be stuck on it. */
-const STUCK_MS = 5000;
 /** An order answered later than this pauses its seat, as one a reader got stuck on does. */
 const SLOW_MS = 2000;
-/** How long a new reader may take to be ready before it is ended and another started. */
-const START_MS = 60_000;
-/** How often the readers' progress is looked at while they have orders. */
-const CHECK_MS = 250;
 /** How many readers may run at once: one held on each of a few seats whose files do not answer, and one free. */
 const MOST_READERS = 4;
 /** How long a reader beyond the first may have nothing to do before it is ended. */
 const IDLE_MS = 30_000;
-/** How long the readers are given to end when the daemon closes. */
-const CLOSE_MS = 2000;
 
-/** Ends the reader, and gives the orders whose answers it owed to the others, but for those of a seat now paused. */
 function retire(state: ReaderState, reader: Reader): void {
-  const index = state.readers.indexOf(reader);
-  if (index < 0) {
-    return;
-  }
-  state.readers.splice(index, 1);
-  clearTimeout(reader.idle);
-  reader.child.kill("SIGKILL");
-  const owed = reader.sent.splice(0).filter((pending) => pending.owner === reader);
-  for (const pending of owed) {
-    pending.owner = undefined;
-  }
-  state.queued.unshift(...withoutPaused(state, owed));
-  scheduleFlush(state);
+  retireReader(state, reader, () => scheduleFlush(state));
 }
 
 /** After an answer: more orders may now go to a reader, and one with nothing left ends after a while if not alone. */
@@ -68,8 +53,12 @@ function afterAnswer(state: ReaderState, reader: Reader): void {
   if (reader.sent.length === 0 && reader.idle === undefined && state.readers.length > 1) {
     reader.idle = setTimeout(() => {
       reader.idle = undefined;
-      if (reader.sent.length === 0 && state.readers.length > 1) {
-        retire(state, reader);
+      try {
+        if (reader.sent.length === 0 && state.readers.length > 1) {
+          retire(state, reader);
+        }
+      } catch (error) {
+        state.deps.logger.error("seat reader idle retirement threw", { error });
       }
     }, IDLE_MS);
   }
@@ -106,6 +95,8 @@ function onAnswer(state: ReaderState, reader: Reader, answer: ReaderAnswer): voi
   if (answer.kind === "ready") {
     reader.isReady = true;
     reader.headSince = performance.now();
+    state.startupFailures = 0;
+    state.nextStartAt = 0;
     scheduleFlush(state);
     return;
   }
@@ -126,6 +117,9 @@ function onExit(state: ReaderState, reader: Reader): void {
     signal: reader.child.signalCode,
     seat: head?.order.seat,
   });
+  if (!reader.isReady) {
+    recordStartupFailure(state);
+  }
   // A reader that died on an order would die on it again: its seat waits out a pause, as a stuck one does.
   if (head !== undefined) {
     pauseSeat(state, head.order, performance.now() - reader.headSince);
@@ -136,66 +130,49 @@ function onExit(state: ReaderState, reader: Reader): void {
 function startReader(state: ReaderState): void {
   const now = performance.now();
   let reader: Reader | undefined;
-  const child = launchSeatReader(state.deps.launch, {
-    onAnswer: (answer: ReaderAnswer): void => {
-      if (reader !== undefined) {
-        onAnswer(state, reader, answer);
-      }
-    },
-    onExit: (): void => {
-      if (reader !== undefined) {
-        onExit(state, reader);
-      }
-    },
-  });
+  let child: Bun.Subprocess;
+  try {
+    child = launchSeatReader(state.deps.launch, {
+      onAnswer: (answer: ReaderAnswer): void => {
+        if (reader === undefined) {
+          return;
+        }
+        try {
+          onAnswer(state, reader, answer);
+        } catch (error) {
+          state.deps.logger.error("handling a seat reader IPC answer threw", { error });
+        }
+      },
+      onExit: (): void => {
+        if (reader === undefined) {
+          return;
+        }
+        try {
+          onExit(state, reader);
+        } catch (error) {
+          state.deps.logger.error("handling a seat reader exit threw", { error });
+        }
+      },
+    });
+  } catch (error) {
+    state.deps.logger.error("launching a seat reader failed; backing off before retry", { error });
+    recordStartupFailure(state);
+    scheduleFlush(state);
+    return;
+  }
   reader = { child, sent: [], isReady: false, startedAt: now, headSince: now, idle: undefined };
   state.readers.push(reader);
-  child.send({ kind: "start", homeDir: state.deps.homeDir });
-}
-
-/** Ends a reader that is stuck, on one order past STUCK_MS or not ready past START_MS; a held one hands off. */
-function checkReader(state: ReaderState, reader: Reader, now: number): void {
-  const [head] = reader.sent;
-  if (!reader.isReady && now - reader.startedAt > START_MS) {
-    state.deps.logger.error("a seat reader did not start in time; another takes its place", {
-      waitedMs: now - reader.startedAt,
-    });
+  try {
+    child.send({ kind: "start", homeDir: state.deps.homeDir });
+  } catch (error) {
+    state.deps.logger.error("sending start message to a seat reader failed; retiring reader", { error });
+    recordStartupFailure(state);
     retire(state, reader);
-    return;
-  }
-  if (reader.isReady && head !== undefined && now - reader.headSince > STUCK_MS) {
-    pauseSeat(state, head.order, now - reader.headSince);
-    retire(state, reader);
-    return;
-  }
-  if (handOff(state, reader, now)) {
-    scheduleFlush(state);
-  }
-}
-
-function checkProgress(state: ReaderState): void {
-  state.check = undefined;
-  if (state.isClosed) {
-    return;
-  }
-  const now = performance.now();
-  // The time the daemon's own loop ran late is not the readers': the daemon could not see their answers meanwhile.
-  const lateMs = Math.max(0, now - state.checkDueAt);
-  for (const reader of [...state.readers]) {
-    reader.startedAt += lateMs;
-    reader.headSince += lateMs;
-    checkReader(state, reader, now);
-  }
-  if (state.queued.length > 0 || state.readers.some((reader) => reader.sent.length > 0 || !reader.isReady)) {
-    armCheck(state);
   }
 }
 
 function armCheck(state: ReaderState): void {
-  if (state.check === undefined) {
-    state.checkDueAt = performance.now() + CHECK_MS;
-    state.check = setTimeout(() => checkProgress(state), CHECK_MS);
-  }
+  armReaderCheck(state, () => scheduleFlush(state));
 }
 
 /**
@@ -221,22 +198,40 @@ function flush(state: ReaderState): void {
       state.readers.every((each) => each.isReady) &&
       state.readers.length < MOST_READERS
     ) {
-      startReader(state);
+      const waitMs = state.nextStartAt - performance.now();
+      if (waitMs > 0) {
+        scheduleFlush(state, waitMs);
+      } else {
+        startReader(state);
+      }
     }
   } else {
     state.queued.push(...waiting.filter((pending) => busy.has(pending.order.seat)));
     // Every seat's processes first: they wait on no seat's own transcript, as a transcript read can.
-    sendBatch(state, reader, [
+    const isSent = sendBatch(state, reader, [
       ...batch.filter((pending) => pending.order.kind === "processes"),
       ...batch.filter((pending) => pending.order.kind === "transcript"),
     ]);
+    if (!isSent) {
+      retire(state, reader);
+    }
   }
   armCheck(state);
 }
 
-function scheduleFlush(state: ReaderState): void {
+function scheduleFlush(state: ReaderState, delayMs = 0): void {
   if (state.flush === undefined && !state.isClosed) {
-    state.flush = setTimeout(() => flush(state), 0);
+    const waitMs = Math.max(delayMs, state.nextStartAt - performance.now());
+    state.flush = setTimeout(
+      () => {
+        try {
+          flush(state);
+        } catch (error) {
+          state.deps.logger.error("flushing seat reader orders threw", { error });
+        }
+      },
+      Math.max(0, waitMs),
+    );
   }
 }
 
@@ -250,25 +245,6 @@ function ask(state: ReaderState, order: SeatOrder): Promise<ReaderAnswer | undef
   });
 }
 
-async function close(state: ReaderState): Promise<void> {
-  state.isClosed = true;
-  for (const timer of [state.flush, state.check]) {
-    clearTimeout(timer);
-  }
-  const readers = state.readers.splice(0);
-  const owed = readers.flatMap((reader) =>
-    reader.sent.splice(0).filter((pending) => pending.owner === reader),
-  );
-  for (const pending of [...state.queued.splice(0), ...owed]) {
-    pending.settle(undefined);
-  }
-  for (const reader of readers) {
-    clearTimeout(reader.idle);
-    reader.child.kill("SIGKILL");
-  }
-  await Promise.race([Promise.all(readers.map((reader) => reader.child.exited)), Bun.sleep(CLOSE_MS)]);
-}
-
 function createSeatReader(deps: SeatReaderDeps): SeatReader {
   const state: ReaderState = {
     deps,
@@ -278,6 +254,8 @@ function createSeatReader(deps: SeatReaderDeps): SeatReader {
     flush: undefined,
     check: undefined,
     checkDueAt: 0,
+    startupFailures: 0,
+    nextStartAt: 0,
     isClosed: false,
   };
   return {
@@ -306,7 +284,7 @@ function createSeatReader(deps: SeatReaderDeps): SeatReader {
       }
       return answer.evidence;
     },
-    close: (): Promise<void> => close(state),
+    close: (): Promise<void> => closeReaders(state),
   };
 }
 

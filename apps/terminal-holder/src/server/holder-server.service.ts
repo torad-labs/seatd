@@ -6,94 +6,67 @@ import {
   encodeSuperseded,
   encodeWelcome,
 } from "@seatd/holder-protocol/holder-encoders";
-import {
-  createHolderFrameDecoder,
-  type HolderFrameDecoder,
-  type RawFrame,
-} from "@seatd/holder-protocol/holder-frames";
+import type { RawFrame } from "@seatd/holder-protocol/holder-frames";
 import type { HelloMessage } from "@seatd/holder-protocol/holder-messages.types";
-import { TERMINAL_WAIT_CAPABILITY } from "@seatd/holder-protocol/holder-protocol";
+import {
+  FRAME_KIND_BYTES,
+  FRAME_LENGTH_BYTES,
+  TERMINAL_ID_BYTES,
+  TERMINAL_WAIT_CAPABILITY,
+} from "@seatd/holder-protocol/holder-protocol";
 import { readControllerFrame } from "@seatd/holder-protocol/holder-readers";
 import type { TerminalExit } from "#features/terminals/terminal.types.ts";
-import type { TimerId } from "#kernel/clock.port.ts";
 import { dispatchControllerFrame } from "./controller-dispatch.service.ts";
-import { dataFrames, handOverFrames } from "./hand-over.policy.ts";
+import { handOverFrames } from "./hand-over.policy.ts";
 import { helloRefusal } from "./hello.policy.ts";
+import {
+  createHolderConnection,
+  encodeFrames,
+  type HolderConnection,
+  sendEncodedFrame,
+  sendLiveChunks,
+} from "./holder-connection-io.service.ts";
 import type { HolderServer, HolderServerDeps } from "./holder-server.port.ts";
-import { createOutboundQueue, type OutboundQueue } from "./outbound-queue.service.ts";
+import {
+  DEFAULT_MAX_TERMINAL_UNSENT_BYTES,
+  DEFAULT_ROUND_ROBIN_QUANTUM_BYTES,
+} from "./live-output-queues.service.ts";
 import type { ConnectionHooks, Transport } from "./socket-listener.port.ts";
 
 /*
- * The holder's side of its socket (doc 20 section 4). It serves one controller at a time: a connection's first frame
- * must be `hello`, a newer controller supersedes the older, and the one in control is handed every held terminal
- * with its replay, then `heldEnd`, then every live frame in the order things happened. The holder never waits on
- * its controller: one that lets more than 64 MiB wait unsent is dropped, and rebuilds from the replays.
+ * The holder's side of its socket (doc 20 section 4): one controller at a time, lazy hand-over before live
+ * frames, high-priority control queue, and per-terminal bounded live queues drained in fair round-robin turns.
  */
 
-/** Unsent bytes past which the controller is dropped: 64 MiB. */
-const MAX_UNSENT_BYTES = 67_108_864;
-/** How long a connection may stay before its `hello`. */
+const MAX_CONTROL_UNSENT_BYTES = 67_108_864;
+const DATA_FRAME_OVERHEAD_BYTES: number = FRAME_LENGTH_BYTES + FRAME_KIND_BYTES + TERMINAL_ID_BYTES;
 const HELLO_DEADLINE_MS = 5000;
-/** Most unauthenticated greeting connections allowed concurrently before excess ones are dropped. */
 const MAX_UNAUTHENTICATED_CONNECTIONS = 16;
-
-type Phase = "greeting" | "controlling" | "closing";
-
-interface Connection {
-  readonly serial: number;
-  readonly transport: Transport;
-  readonly queue: OutboundQueue;
-  readonly decoder: HolderFrameDecoder;
-  phase: Phase;
-  helloTimer: TimerId | undefined;
-  canObserveWait: boolean;
-}
 
 interface ServerState {
   readonly deps: HolderServerDeps;
-  readonly connections: Set<Connection>;
-  controller: Connection | undefined;
-  /** When the holder's stop sends SIGKILL, on the monotonic clock, once it is stopping. */
+  readonly maxTerminalUnsentBytes: number;
+  readonly roundRobinQuantumBytes: number;
+  readonly livePayloadMaxBytes: number;
+  readonly connections: Set<HolderConnection>;
+  controller: HolderConnection | undefined;
   killAt: number | undefined;
   isClosed: boolean;
   serial: number;
 }
 
-/** An encoded frame's bytes, or nothing, logged, when it would not fit a frame. */
-function _bytesOf(state: ServerState, frame: EncodedFrame): Uint8Array | undefined {
-  if (frame.ok) {
-    return frame.value;
-  }
-  state.deps.logger.error("a frame was too large to send", { byteLength: frame.error.byteLength });
-  return undefined;
+function _isActiveController(state: ServerState, connection: HolderConnection): boolean {
+  return state.controller === connection && connection.phase === "controlling" && !state.isClosed;
 }
 
-function* _bytesOfEach(state: ServerState, frames: Iterable<EncodedFrame>): Generator<Uint8Array, undefined> {
-  for (const frame of frames) {
-    const bytes = _bytesOf(state, frame);
-    if (bytes !== undefined) {
-      yield bytes;
-    }
-  }
-  return undefined;
-}
-
-function _send(state: ServerState, connection: Connection, frame: EncodedFrame): void {
-  const bytes = _bytesOf(state, frame);
-  if (bytes !== undefined) {
-    connection.queue.send(bytes);
-  }
-}
-
-function _stopHelloTimer(state: ServerState, connection: Connection): void {
+function _stopHelloTimer(state: ServerState, connection: HolderConnection): void {
   if (connection.helloTimer !== undefined) {
     state.deps.clock.clearTimer(connection.helloTimer);
     connection.helloTimer = undefined;
   }
 }
 
-/** The connection takes no more frames, and if it was the controller, the holder has none. */
-function _retire(state: ServerState, connection: Connection): void {
+function _retire(state: ServerState, connection: HolderConnection): void {
   connection.phase = "closing";
   _stopHelloTimer(state, connection);
   if (state.controller === connection) {
@@ -102,24 +75,40 @@ function _retire(state: ServerState, connection: Connection): void {
   }
 }
 
-function _drop(state: ServerState, connection: Connection, reason: string): void {
+function _drop(state: ServerState, connection: HolderConnection, reason: string): void {
   state.deps.logger.warn("a connection was dropped", { connection: connection.serial, reason });
   _retire(state, connection);
-  connection.queue.clear();
+  connection.queue.closed();
   connection.transport.destroy();
 }
 
-/** Sends a live frame to the controller, and drops it when too much waits unsent. */
-function _sendLive(state: ServerState, connection: Connection, frames: readonly EncodedFrame[]): void {
-  if (state.controller !== connection || connection.phase !== "controlling" || state.isClosed) {
+function _sendControl(state: ServerState, connection: HolderConnection, frame: EncodedFrame): void {
+  if (!_isActiveController(state, connection)) {
     return;
   }
-  for (const frame of frames) {
-    _send(state, connection, frame);
+  sendEncodedFrame(connection, frame);
+  if (connection.queue.controlUnsentBytes() > MAX_CONTROL_UNSENT_BYTES) {
+    _drop(state, connection, "the controller let more than 64 MiB of control frames wait unsent");
   }
-  if (connection.queue.unsentBytes() > MAX_UNSENT_BYTES) {
-    _drop(state, connection, "the controller let more than 64 MiB wait unsent");
+}
+
+function _sendLiveData(
+  state: ServerState,
+  connection: HolderConnection,
+  id: number,
+  chunk: Uint8Array,
+): void {
+  if (_isActiveController(state, connection)) {
+    sendLiveChunks(connection, { id, chunk, maxPayloadBytes: state.livePayloadMaxBytes });
   }
+}
+
+function _sendExited(state: ServerState, connection: HolderConnection, id: number, exit: TerminalExit): void {
+  if (!_isActiveController(state, connection)) {
+    return;
+  }
+  connection.queue.dropTerminal(id);
+  _sendControl(state, connection, encodeExited({ id, code: exit.code, signal: exit.signal }));
 }
 
 function _supersede(state: ServerState): void {
@@ -129,32 +118,28 @@ function _supersede(state: ServerState): void {
   }
   _retire(state, older);
   older.queue.clear();
-  _send(state, older, encodeSuperseded());
+  sendEncodedFrame(older, encodeSuperseded());
   older.queue.finish();
 }
 
-/** `nowMs` is the monotonic clock's reading, which has fractions of a millisecond: the frame carries whole ones. */
-function _announceStopping(state: ServerState, connection: Connection, nowMs: number): void {
+function _announceStopping(state: ServerState, connection: HolderConnection, nowMs: number): void {
   if (state.killAt !== undefined) {
     const deadlineMs = Math.max(0, Math.round(state.killAt - nowMs));
-    _send(state, connection, encodeStopping({ deadlineMs }));
+    sendEncodedFrame(connection, encodeStopping({ deadlineMs }));
   }
 }
 
-function _takeControl(state: ServerState, connection: Connection): void {
+function _takeControl(state: ServerState, connection: HolderConnection): void {
   const { deps } = state;
   _supersede(state);
   state.controller = connection;
   connection.phase = "controlling";
-  // The snapshot and the observer change hands in one turn, so the live frames start where the replays end.
   const held = deps.table.snapshot();
   deps.table.observe({
-    chunkRead: (id: number, chunk: Uint8Array): void => _sendLive(state, connection, dataFrames(id, chunk)),
-    exited: (id: number, exit: TerminalExit): void =>
-      _sendLive(state, connection, [encodeExited({ id, code: exit.code, signal: exit.signal })]),
+    chunkRead: (id: number, chunk: Uint8Array): void => _sendLiveData(state, connection, id, chunk),
+    exited: (id: number, exit: TerminalExit): void => _sendExited(state, connection, id, exit),
   });
-  _send(
-    state,
+  sendEncodedFrame(
     connection,
     encodeWelcome({
       protocol: deps.protocol,
@@ -163,7 +148,7 @@ function _takeControl(state: ServerState, connection: Connection): void {
       replayBytes: deps.replayBytes,
     }),
   );
-  connection.queue.sendLazily(_bytesOfEach(state, handOverFrames(held)));
+  connection.queue.sendLazily(encodeFrames(connection, handOverFrames(held)));
   _announceStopping(state, connection, deps.clock.monotonicMs());
   deps.logger.info("a controller took the terminals over", {
     connection: connection.serial,
@@ -171,7 +156,7 @@ function _takeControl(state: ServerState, connection: Connection): void {
   });
 }
 
-function _greet(state: ServerState, connection: Connection, frame: RawFrame): void {
+function _greet(state: ServerState, connection: HolderConnection, frame: RawFrame): void {
   const read = readControllerFrame(frame);
   if (!read.ok || read.value?.kind !== "hello") {
     _drop(state, connection, "its first frame was not hello");
@@ -186,26 +171,28 @@ function _greet(state: ServerState, connection: Connection, frame: RawFrame): vo
   if (refusal !== undefined) {
     state.deps.logger.warn("a controller was refused", { connection: connection.serial, reason: refusal });
     _retire(state, connection);
-    _send(state, connection, encodeRefused({ reason: refusal }));
+    sendEncodedFrame(connection, encodeRefused({ reason: refusal }));
     connection.queue.finish();
     return;
   }
   _takeControl(state, connection);
 }
 
-function _frameArrived(state: ServerState, connection: Connection, frame: RawFrame): void {
+function _frameArrived(state: ServerState, connection: HolderConnection, frame: RawFrame): void {
   if (connection.phase === "greeting") {
     _greet(state, connection, frame);
   } else if (connection.phase === "controlling") {
     dispatchControllerFrame(
       {
         table: state.deps.table,
-        isController: (): boolean =>
-          state.controller === connection && connection.phase === "controlling" && !state.isClosed,
+        isController: (): boolean => _isActiveController(state, connection),
         holderInstance: state.deps.identity.instance,
         canObserveWait: connection.canObserveWait,
         logger: state.deps.logger,
-        answer: (answer: EncodedFrame): void => _sendLive(state, connection, [answer]),
+        answer: (answer: EncodedFrame): void => _sendControl(state, connection, answer),
+        dropTerminal: (id: number): void => {
+          connection.queue.dropTerminal(id);
+        },
         detach: (): void => {
           state.deps.logger.info("the controller detached", { connection: connection.serial });
           _retire(state, connection);
@@ -217,12 +204,11 @@ function _frameArrived(state: ServerState, connection: Connection, frame: RawFra
   }
 }
 
-/** Read through a call, so a check after a frame sees what handling the frame did to the phase. */
-function _isOpen(connection: Connection): boolean {
+function _isOpen(connection: HolderConnection): boolean {
   return connection.phase !== "closing";
 }
 
-function _received(state: ServerState, connection: Connection, chunk: Uint8Array): void {
+function _received(state: ServerState, connection: HolderConnection, chunk: Uint8Array): void {
   if (!_isOpen(connection)) {
     return;
   }
@@ -239,16 +225,12 @@ function _received(state: ServerState, connection: Connection, chunk: Uint8Array
 
 function _opened(state: ServerState, transport: Transport): ConnectionHooks {
   state.serial += 1;
-  const { serial } = state;
-  const connection: Connection = {
-    serial,
-    transport,
-    queue: createOutboundQueue(transport, (error) => state.deps.logger.warn("write", { serial, error })),
-    decoder: createHolderFrameDecoder(),
-    phase: "greeting",
-    helloTimer: undefined,
-    canObserveWait: false,
-  };
+  const connection = createHolderConnection(transport, {
+    serial: state.serial,
+    maxTerminalUnsentBytes: state.maxTerminalUnsentBytes,
+    roundRobinQuantumBytes: state.roundRobinQuantumBytes,
+    logger: state.deps.logger,
+  });
   const greetings = [...state.connections].filter((existing) => existing.phase === "greeting").length;
   if (state.isClosed) {
     _drop(state, connection, "the holder is closing its socket");
@@ -264,6 +246,7 @@ function _opened(state: ServerState, transport: Transport): ConnectionHooks {
     received: (chunk: Uint8Array): void => _received(state, connection, chunk),
     drained: (): void => connection.queue.drained(),
     closed: (): void => {
+      connection.queue.closed();
       _retire(state, connection);
       state.connections.delete(connection);
     },
@@ -273,8 +256,17 @@ function _opened(state: ServerState, transport: Transport): ConnectionHooks {
 export type { HolderServer, HolderServerDeps } from "./holder-server.port.ts";
 
 export function createHolderServer(deps: HolderServerDeps): HolderServer {
+  const maxTerminalUnsentBytes = deps.maxTerminalUnsentBytes ?? DEFAULT_MAX_TERMINAL_UNSENT_BYTES;
+  const roundRobinQuantumBytes = deps.roundRobinQuantumBytes ?? DEFAULT_ROUND_ROBIN_QUANTUM_BYTES;
+  const livePayloadMaxBytes = Math.max(
+    1,
+    Math.min(maxTerminalUnsentBytes, roundRobinQuantumBytes) - DATA_FRAME_OVERHEAD_BYTES,
+  );
   const state: ServerState = {
     deps,
+    maxTerminalUnsentBytes,
+    roundRobinQuantumBytes,
+    livePayloadMaxBytes,
     connections: new Set(),
     controller: undefined,
     killAt: undefined,

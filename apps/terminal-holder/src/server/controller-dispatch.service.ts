@@ -142,9 +142,14 @@ function _dispatch(context: DispatchContext, message: ControllerMessage): void {
         }),
       );
       return;
-    case "release":
-      _logRefusal(context, message.kind, table.release(message.id));
+    case "release": {
+      const released = table.release(message.id);
+      _logRefusal(context, message.kind, released);
+      if (released.ok) {
+        context.dropTerminal(message.id);
+      }
       return;
+    }
     case "detach":
       context.detach();
       return;
@@ -161,6 +166,8 @@ export interface DispatchContext {
   readonly table: TerminalTable;
   readonly logger: Logger;
   answer(frame: EncodedFrame): void;
+  /** Drops any queued live output for a released terminal so its memory is freed immediately. */
+  dropTerminal(id: number): void;
   /** The controller said `detach`: the connection ends and every terminal is kept. */
   detach(): void;
 }

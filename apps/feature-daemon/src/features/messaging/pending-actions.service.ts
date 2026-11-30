@@ -31,14 +31,23 @@ interface PendingActions {
   drop(): void;
 }
 
-function refusalOf(asked: AskedAction, reason: string): InboxActionAnswer {
+const ACTION_FAILED_REASON = "action-failed";
+
+function errorDetailOf(error: unknown): string {
+  if (error instanceof Error && error.message.length > 0) {
+    return error.message;
+  }
+  return "the inbox action failed unexpectedly";
+}
+
+function refusalOf(asked: AskedAction, reason: string, detail?: string): InboxActionAnswer {
   if ("cancel" in asked) {
-    return { cancel: asked.cancel, receipt: "refused", reason };
+    return { cancel: asked.cancel, receipt: "refused", reason, ...(detail !== undefined && { detail }) };
   }
   if ("now" in asked) {
-    return { now: asked.now, receipt: "refused", reason };
+    return { now: asked.now, receipt: "refused", reason, ...(detail !== undefined && { detail }) };
   }
-  return { stop: true, receipt: "refused", reason };
+  return { stop: true, receipt: "refused", reason, ...(detail !== undefined && { detail }) };
 }
 
 async function answerWhenDecided(
@@ -55,8 +64,10 @@ async function answerWhenDecided(
       taken.afterwards?.();
     }
   } catch (error) {
-    pending.delete(action);
     state.logger.error("the inbox queue could not answer an action", { seat: state.seat, error });
+    if (pending.delete(action)) {
+      deliver(state, action.follower, refusalOf(action.asked, ACTION_FAILED_REASON, errorDetailOf(error)));
+    }
   }
 }
 

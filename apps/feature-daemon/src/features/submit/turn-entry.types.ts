@@ -68,10 +68,7 @@ export interface TurnEntryMachineOutcome {
 }
 
 /** What an erase that ends a failed entry reports afterwards; `none` is an erase asked for alone. */
-export type AfterErase =
-  | { readonly kind: "none" }
-  | { readonly kind: "notSeen"; readonly piece: number }
-  | { readonly kind: "notCleared" };
+export type AfterErase = { readonly kind: "none" } | { readonly kind: "notSeen"; readonly piece: number };
 
 export type TurnEntryState =
   | { readonly kind: "idle" }
