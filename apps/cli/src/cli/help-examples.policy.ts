@@ -75,6 +75,16 @@ const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
     ["rename", "demo", "builder", "--root", "/tmp/seatd-root"],
     ["rename", "demo", "builder", "--json"],
   ],
+  setModel: [
+    ["set-model", "demo", "claude-opus-4-6"],
+    ["set-model", "demo", "claude-antigravity--gem-4-carbon", "--root", "/tmp/seatd-root"],
+    ["set-model", "demo", "claude-antigravity--gem-4-carbon", "--json"],
+  ],
+  answer: [
+    ["answer", "demo", "--tool-use", "toolu_123", "--answers", '{"Question?":"Option A"}'],
+    ["answer", "demo", "--tool-use", "toolu_123", "--answers", '{"Question?":"Option A"}', "--json"],
+    ["answer", "demo", "--tool-use", "toolu_123", "--deny", "--json"],
+  ],
   resize: [
     ["resize", "demo", "120x40"],
     ["resize", "demo", "80x24"],

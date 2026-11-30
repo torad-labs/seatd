@@ -1,11 +1,5 @@
 import { modelSwitchesOf } from "@seatd/protocol/verb-pipe-seat-results";
-import type {
-  DesktopMessageForwarder,
-  DesktopRecord,
-  DesktopStartSession,
-  Every,
-  StartSessionEnforcer,
-} from "./pipe-desktop.port.ts";
+import type { DesktopRecord, DesktopStartSession, Every, StartSessionEnforcer } from "./pipe-desktop.port.ts";
 import { initialActiveSwitchOf, initialProgramOf } from "./pipe-model-switch.policy.ts";
 import type { Insertion } from "./pipe-relay.service.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
@@ -30,6 +24,11 @@ interface StartSessionInterceptor {
   onChildLine(line: string): void;
   tryInterceptStdin(line: string): boolean;
   bindInsert(insert: (line: string, isCurrent?: () => boolean) => Promise<Insertion>): void;
+  forwardMcp(
+    serverName: string,
+    message: DesktopRecord,
+    options?: { readonly timeoutMs?: number },
+  ): Promise<DesktopRecord | undefined>;
   setActive(isActive: boolean): void;
   stop(): void;
 }
@@ -96,25 +95,27 @@ function observeChildLine(state: InterceptorState, line: string): void {
   }
 }
 
-function forwardSynthetic(state: InterceptorState): DesktopMessageForwarder {
-  return async (serverName: string, message: DesktopRecord): Promise<DesktopRecord | undefined> => {
-    if (state.isStopped) {
-      return undefined;
-    }
-    const requestId = `seatd-pipe-model-${state.uuid()}`;
-    const deferred = Promise.withResolvers<DesktopRecord | undefined>();
-    state.syntheticCalls.set(requestId, deferred);
-    state.writeToDesktop(JSON.stringify(state.bridge.mcpMessageRequest(requestId, { serverName, message })));
-    const outcome = await raceWithTimeout(deferred.promise, state.syntheticCallTimeoutMs, state.activeTimers);
-    if (outcome.kind === "timeout") {
-      state.syntheticCalls.delete(requestId);
-      state.onError?.(
-        `seatd-pipe: synthetic Desktop MCP call ${requestId} timed out after ${state.syntheticCallTimeoutMs}ms`,
-      );
-      return undefined;
-    }
-    return outcome.value;
-  };
+async function sendSyntheticMcp(
+  state: InterceptorState,
+  serverName: string,
+  message: DesktopRecord,
+  options?: { readonly timeoutMs?: number },
+): Promise<DesktopRecord | undefined> {
+  if (state.isStopped) {
+    return undefined;
+  }
+  const timeoutMs = options?.timeoutMs ?? state.syntheticCallTimeoutMs;
+  const requestId = `seatd-pipe-model-${state.uuid()}`;
+  const deferred = Promise.withResolvers<DesktopRecord | undefined>();
+  state.syntheticCalls.set(requestId, deferred);
+  state.writeToDesktop(JSON.stringify(state.bridge.mcpMessageRequest(requestId, { serverName, message })));
+  const outcome = await raceWithTimeout(deferred.promise, timeoutMs, state.activeTimers);
+  if (outcome.kind === "timeout") {
+    state.syntheticCalls.delete(requestId);
+    state.onError?.(`seatd-pipe: synthetic Desktop MCP call ${requestId} timed out after ${timeoutMs}ms`);
+    return undefined;
+  }
+  return outcome.value;
 }
 
 function resolveSyntheticResponse(
@@ -243,7 +244,8 @@ function createStartSessionInterceptor(options: InterceptorOptions): StartSessio
     isStopped: false,
   };
   state.enforcer = options.bridge.createStartSessionEnforcer({
-    forward: forwardSynthetic(state),
+    forward: (serverName: string, message: DesktopRecord): Promise<DesktopRecord | undefined> =>
+      sendSyntheticMcp(state, serverName, message),
     sleep: state.sleep,
     every: options.every,
   });
@@ -253,6 +255,11 @@ function createStartSessionInterceptor(options: InterceptorOptions): StartSessio
     bindInsert: (insert: (line: string, isCurrent?: () => boolean) => Promise<Insertion>): void => {
       state.insertToChild = insert;
     },
+    forwardMcp: (
+      serverName: string,
+      message: DesktopRecord,
+      callOptions?: { readonly timeoutMs?: number },
+    ): Promise<DesktopRecord | undefined> => sendSyntheticMcp(state, serverName, message, callOptions),
     setActive: (isActive: boolean): void => {
       state.generation += 1;
       state.isActive = isActive;
@@ -281,15 +288,16 @@ function createRegistrationStartSessionInterceptor(
 ): StartSessionInterceptor {
   const switches = modelSwitchesOf(registration.plan);
   const [firstSwitch] = switches;
-  let isInitiallyActive = true;
-  if (firstSwitch !== undefined) {
-    const initial = initialProgramOf({
-      executable: registration.executable,
-      args: registration.args,
-      standInFlag: firstSwitch.standInFlag,
-    });
-    isInitiallyActive = initialActiveSwitchOf(switches, initial) === undefined;
-  }
+  const isInitiallyActive =
+    firstSwitch === undefined ||
+    initialActiveSwitchOf(
+      switches,
+      initialProgramOf({
+        executable: registration.executable,
+        args: registration.args,
+        standInFlag: firstSwitch.standInFlag,
+      }),
+    ) === undefined;
   return createStartSessionInterceptor({ ...options, isInitiallyActive });
 }
 

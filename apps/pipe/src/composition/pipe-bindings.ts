@@ -13,6 +13,7 @@ import { errorResultFrame, sessionStateChangedFrame } from "../acp/acp-frames.po
 import { isJsonRecord, recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
 import { runAcp } from "../acp/acp-process.adapter.ts";
 import { hasTranscript, sessionIdOfPid } from "../acp/acp-session-lookup.adapter.ts";
+import { isMcpReplyError, mcpReplyTextOf, pickerModelIdOf } from "../acp/acp-start-session-model.policy.ts";
 import { isEnforcerCall } from "../acp/acp-start-session-proposal.policy.ts";
 import { createStartSessionEnforcer } from "../acp/acp-start-session-proposals.service.ts";
 import { runSyncAgy } from "../acp/agy-mirror.adapter.ts";
@@ -52,7 +53,10 @@ const pipeBindings: PipeCommandBindings = {
         createStartSessionEnforcer,
         isEnforcerCall,
         isJsonRecord,
+        isMcpReplyError,
         mcpMessageRequest,
+        mcpReplyTextOf,
+        pickerModelIdOf,
         recordField,
         stringField,
         wireObject,

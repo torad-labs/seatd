@@ -37,6 +37,8 @@ interface RelayOptions {
 interface Relay {
   pump(source: AsyncIterable<Uint8Array>): Promise<void>;
   insert(line: string, isCurrent?: () => boolean): Promise<Insertion>;
+  /** Routes a synthetic control line through `completeControlLine` (serialized at a line boundary). */
+  insertControl(line: string): Promise<Insertion>;
   isOpen(): boolean;
 }
 

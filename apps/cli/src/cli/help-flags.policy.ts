@@ -64,6 +64,12 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "--tasks-max": "most tasks the slice may hold; none removes the cap",
   "--cpu-weight": "CPU weight, 1 to 10000; none removes the setting",
   "--io-weight": "I/O weight, 1 to 10000; none removes the setting",
+  "--tool-use": "tool_use_id of the pending AskUserQuestion to answer (optional when only one is pending)",
+  "--tool-use-id": "alias for --tool-use",
+  "--answers": "JSON object mapping question text to answer string",
+  "--annotations": "JSON object mapping question text to { notes?: string }",
+  "--deny": "decline the pending AskUserQuestion instead of answering it",
+  "--message": "optional refusal text sent with --deny",
 };
 
 /** Each value flag's placeholder, as the synopses write it. */
@@ -96,6 +102,11 @@ const FLAG_VALUE_NAMES: Readonly<Record<string, string>> = {
   "--tasks-max": "<n>",
   "--cpu-weight": "<n>",
   "--io-weight": "<n>",
+  "--tool-use": "<id>",
+  "--tool-use-id": "<id>",
+  "--answers": "<json>",
+  "--annotations": "<json>",
+  "--message": "<text>",
 };
 
 /** Flags whose shared words would mislead on one command. */
@@ -145,6 +156,7 @@ function helpFlagsOf(command: CommandName): readonly HelpFlag[] {
 const OPERAND_DESCRIPTIONS: Readonly<Record<string, string>> = {
   seat: "the seat's name",
   to: "the new name",
+  model: "the model identifier to switch to",
   size: "the terminal size, such as 120x40",
   sessionId: "a harness session id",
   selection: "the selection token session-inspect returned",

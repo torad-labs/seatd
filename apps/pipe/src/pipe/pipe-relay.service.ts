@@ -1,6 +1,11 @@
 import { isUserFrameLine, type ReplayStore } from "./pipe-control-replay.policy.ts";
 import type { Insertion, Relay, RelayOptions, RelaySink } from "./pipe-relay.types.ts";
-import { applyBufferedStep, type RelayControlHost } from "./pipe-relay-control.service.ts";
+import {
+  applyBufferedStep,
+  controlHostOf as buildControlHost,
+  completeControlLine,
+  type RelayControlHost,
+} from "./pipe-relay-control.service.ts";
 import {
   bytesOf,
   describeError,
@@ -25,6 +30,7 @@ const encoder = new TextEncoder();
 interface Waiting {
   readonly bytes: Uint8Array;
   readonly isCurrent: (() => boolean) | undefined;
+  readonly isControl?: true | undefined;
   settle(insertion: Insertion): void;
 }
 
@@ -72,6 +78,18 @@ async function send(state: RelayState, bytes: Uint8Array): Promise<void> {
   }
 }
 
+async function runWaitingControl(state: RelayState, next: Waiting): Promise<void> {
+  try {
+    await completeControlLine(controlHostOf(state), next.bytes);
+  } catch (error) {
+    next.settle("uncertain");
+    throw error;
+  }
+  state.isAtBoundary = true;
+  next.settle("written");
+  await putWaiting(state);
+}
+
 async function putWaiting(state: RelayState): Promise<void> {
   if (!(state.isAtBoundary && state.hasFirstLine)) {
     return;
@@ -86,6 +104,10 @@ async function putWaiting(state: RelayState): Promise<void> {
     return;
   }
   state.isAtBoundary = false;
+  if (next.isControl === true) {
+    await runWaitingControl(state, next);
+    return;
+  }
   try {
     await send(state, next.bytes);
   } catch (error) {
@@ -118,47 +140,12 @@ async function sendCaller(state: RelayState, bytes: Uint8Array): Promise<void> {
 }
 
 function controlHostOf(state: RelayState): RelayControlHost {
-  return {
-    get sink(): RelaySink {
-      return state.sink;
-    },
-    set sink(next: RelaySink) {
-      state.sink = next;
-    },
-    get firstLine(): Uint8Array[] | undefined {
-      return state.firstLine;
-    },
-    get initLine(): Uint8Array | undefined {
-      return state.initLine;
-    },
-    set initLine(next: Uint8Array | undefined) {
-      state.initLine = next;
-    },
-    get postInitLines(): Map<string, Uint8Array> {
-      return state.postInitLines;
-    },
-    get isFirstLineDone(): boolean {
-      return state.isFirstLineDone;
-    },
-    get isAtBoundary(): boolean {
-      return state.isAtBoundary;
-    },
-    set isAtBoundary(isAtBoundary: boolean) {
-      state.isAtBoundary = isAtBoundary;
-    },
-    get hasFirstLine(): boolean {
-      return state.hasFirstLine;
-    },
-    set hasFirstLine(hasFirstLine: boolean) {
-      state.hasFirstLine = hasFirstLine;
-    },
-    options: state.options,
-    onError: state.onError,
+  return buildControlHost(state, {
     close: (): void => close(state),
     send: (bytes: Uint8Array): Promise<void> => send(state, bytes),
     sendCaller: (bytes: Uint8Array): Promise<void> => sendCaller(state, bytes),
     putWaiting: (): Promise<void> => putWaiting(state),
-  };
+  });
 }
 
 /** Processes one step of `chunk` from `at`, recursing to the next segment without awaiting inside a loop. */
@@ -227,12 +214,21 @@ async function pump(state: RelayState, source: AsyncIterable<Uint8Array>): Promi
   }
 }
 
-function insert(state: RelayState, line: string, isCurrent?: () => boolean): Promise<Insertion> {
+function enqueueWaiting(
+  state: RelayState,
+  line: string,
+  options?: { readonly isCurrent?: (() => boolean) | undefined; readonly isControl?: true | undefined },
+): Promise<Insertion> {
   if (state.isClosed) {
     return Promise.resolve("unwritten");
   }
   return new Promise((settle) => {
-    state.waiting.push({ bytes: encoder.encode(`${line}\n`), isCurrent, settle });
+    state.waiting.push({
+      bytes: encoder.encode(`${line}\n`),
+      isCurrent: options?.isCurrent,
+      ...(options?.isControl === true && { isControl: true }),
+      settle,
+    });
     void inTurn(state, () => putWaiting(state)).catch((error: unknown) => {
       state.onError?.(`seatd-pipe: relay insert failed: ${describeError(error)}`);
     });
@@ -268,7 +264,8 @@ function createRelay(sink: RelaySink, options?: RelayOptions, onError?: (line: s
   };
   return {
     pump: (source: AsyncIterable<Uint8Array>) => pump(state, source),
-    insert: (line: string, isCurrent?: () => boolean) => insert(state, line, isCurrent),
+    insert: (line: string, isCurrent?: () => boolean) => enqueueWaiting(state, line, { isCurrent }),
+    insertControl: (line: string) => enqueueWaiting(state, line, { isControl: true }),
     isOpen: (): boolean => !state.isClosed,
   };
 }

@@ -1,0 +1,85 @@
+import { describe, expect, test } from "bun:test";
+import type { PipeControlCommand, PipeControlOutcome } from "./pipe-control-wire.ts";
+import {
+  type PipeInputArguments,
+  type PipeInputResult,
+  parsePipeInput,
+  pipeInputArgumentsOf,
+  pipeInputResultOf,
+  readPipeInputResult,
+} from "./verb-pipe-input.ts";
+
+const NON_STRING_CAPABILITY = 123;
+
+describe("pipeInput argument extensions", () => {
+  test("parses legacy launcher arguments with no control fields", () => {
+    const parsed = parsePipeInput({ seat: "eli", token: "tok", written: "1-1" });
+    expect(parsed).toEqual({
+      ok: true,
+      value: { seat: "eli", token: "tok", written: "1-1", unwritten: undefined },
+    });
+  });
+
+  test("round-trips capabilities, controlResult, and isControlReport", () => {
+    const controlResult: PipeControlOutcome = {
+      id: "ctrl-1",
+      ok: true,
+      via: "desktop",
+      note: "switched",
+    };
+    const args: PipeInputArguments = {
+      seat: "eli",
+      token: "tok",
+      written: undefined,
+      capabilities: ["desktop-set-model", "pipe-set-model", "answer-question"],
+      controlResult,
+      isControlReport: true,
+    };
+    expect(parsePipeInput(pipeInputArgumentsOf(args))).toEqual({
+      ok: true,
+      value: { ...args, unwritten: undefined },
+    });
+  });
+
+  test("ignores unknown future capabilities while refusing non-string elements", () => {
+    expect(
+      parsePipeInput({ seat: "eli", token: "tok", capabilities: ["desktop-set-model", "future-cap"] }),
+    ).toEqual({
+      ok: true,
+      value: {
+        seat: "eli",
+        token: "tok",
+        written: undefined,
+        unwritten: undefined,
+        capabilities: ["desktop-set-model"],
+      },
+    });
+    expect(parsePipeInput({ seat: "eli", token: "tok", capabilities: [NON_STRING_CAPABILITY] }).ok).toBe(
+      false,
+    );
+  });
+});
+
+describe("pipeInput control results", () => {
+  test("round-trips control commands in pipeInput results alongside empty replies", () => {
+    const commands: readonly PipeControlCommand[] = [
+      { id: "c1", kind: "desktopSetModel", hostSession: "local_abc", model: "claude-opus-4-6" },
+      { id: "c2", kind: "pipeSetModel", model: "claude-antigravity--gem-4-carbon" },
+      {
+        id: "c3",
+        kind: "answerQuestion",
+        toolUseId: "toolu_9",
+        answers: { question: "Yes" },
+        annotations: { question: { notes: "clear" } },
+      },
+    ];
+    for (const control of commands) {
+      const reply: PipeInputResult = { next: undefined, control };
+      expect(readPipeInputResult(pipeInputResultOf(reply))).toEqual({ ok: true, value: reply });
+    }
+    expect(readPipeInputResult(pipeInputResultOf({ next: undefined }))).toEqual({
+      ok: true,
+      value: { next: undefined },
+    });
+  });
+});

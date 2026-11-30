@@ -8,11 +8,14 @@ import {
   clientOfSeatd,
   createChildSeatWatcher,
 } from "./pipe-child-seats.service.ts";
+import { createPipeControl, type DesktopMcpChannel, type PipeControlRunner } from "./pipe-control.service.ts";
+import type { DesktopOutput, DesktopRecord } from "./pipe-desktop.port.ts";
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
 import { createModelSwitchController } from "./pipe-model-switch.service.ts";
 import type { ChildStartedOptions } from "./pipe-model-switch-swap.service.ts";
 import { createOpenTurnWatch, type OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import { type AttachedProtocolRecorder, attachProtocolRecorder } from "./pipe-protocol-recorder.service.ts";
+import { createQuestionTracker, type QuestionTracker } from "./pipe-questions.service.ts";
 import { createRelay, type Insertion, type Relay } from "./pipe-relay.service.ts";
 import type {
   ChildExit,
@@ -34,6 +37,7 @@ interface RelayedProgram {
   readonly program: ModelSwitchController;
   readonly relay: Relay | undefined;
   readonly childSeats: ChildSeatWatcher | undefined;
+  readonly pipeControl: PipeControlRunner | undefined;
   readonly recorder: AttachedProtocolRecorder | undefined;
   drainOutput(): Promise<void>;
 }
@@ -49,6 +53,10 @@ interface RelayedInput extends AdmitInput {
 
 interface DesktopOutputFacade {
   readonly childSeats: ChildSeatWatcher;
+  readonly desktopMcp: DesktopMcpChannel;
+  readonly questions: QuestionTracker;
+  readonly openTurn: OpenTurnWatch;
+  readonly stdout: StdoutRelay;
   bindInput(insert: (line: string, isCurrent?: () => boolean) => Promise<Insertion>): void;
   drainOutput(): Promise<void>;
   readonly controllerHooks: {
@@ -56,6 +64,74 @@ interface DesktopOutputFacade {
     onInterceptControl(line: string): boolean;
     readonly openTurn: OpenTurnWatch;
     readonly stdoutRelay: Pick<StdoutRelay, "sessionId" | "takeModeSaid" | "absorbResponse">;
+  };
+}
+
+function createChildSeatSource(registration: Registration): ChildSeatSource {
+  return {
+    parentSeat: registration.plan.seat,
+    get isDone(): boolean {
+      return registration.isDone;
+    },
+    client: (): ChildSeatClient | undefined => {
+      const { client } = registration;
+      if (client === undefined || client.failure !== undefined) {
+        return undefined;
+      }
+      return clientOfSeatd(client);
+    },
+  };
+}
+
+function buildDesktopFacade(input: {
+  readonly desktop: DesktopOutput;
+  readonly stdout: StdoutRelay;
+  readonly openTurn: OpenTurnWatch;
+  readonly interceptor: StartSessionInterceptor;
+  readonly questions: QuestionTracker;
+  readonly baseChildSeats: ChildSeatWatcher;
+}): DesktopOutputFacade {
+  const { desktop, stdout, openTurn, interceptor, questions, baseChildSeats } = input;
+  return {
+    childSeats: {
+      ...baseChildSeats,
+      stop: (): void => {
+        questions.stop();
+        interceptor.stop();
+        baseChildSeats.stop();
+      },
+    },
+    desktopMcp: {
+      bridge: desktop.startSession,
+      forwardMcp: (
+        serverName: string,
+        message: DesktopRecord,
+        callOptions?: { readonly timeoutMs?: number },
+      ): Promise<DesktopRecord | undefined> => interceptor.forwardMcp(serverName, message, callOptions),
+    },
+    questions,
+    openTurn,
+    stdout,
+    bindInput: (insert: (line: string, isCurrent?: () => boolean) => Promise<Insertion>): void => {
+      interceptor.bindInsert(insert);
+      questions.bindInsert((line: string) => insert(line));
+    },
+    drainOutput: (): Promise<void> => openTurn.drain(),
+    controllerHooks: {
+      onChildStarted: (child: PipeChild, options?: ChildStartedOptions): void => {
+        if (options !== undefined) {
+          interceptor.setActive(options.isNative);
+          questions.onChildReplaced();
+        }
+        openTurn.attach(child, options);
+      },
+      onInterceptControl: (line: string): boolean =>
+        baseChildSeats.tryInterceptControl(line) ||
+        questions.tryInterceptStdin(line) ||
+        interceptor.tryInterceptStdin(line),
+      openTurn,
+      stdoutRelay: stdout,
+    },
   };
 }
 
@@ -70,10 +146,12 @@ function createDesktopOutputFacade(
   }
   let interceptor: StartSessionInterceptor | undefined;
   let openTurn: OpenTurnWatch | undefined;
+  let questions: QuestionTracker | undefined;
   const stdout = createStdoutRelay(desktop.write, {
     onLine: (line: string): void => {
       openTurn?.onChildLine(line);
       interceptor?.onChildLine(line);
+      questions?.onChildLine(line);
     },
     onError: deps.err,
   });
@@ -83,45 +161,19 @@ function createDesktopOutputFacade(
     writeToDesktop: (line: string): void => stdout.insertLine(line),
     onError: deps.err,
   });
+  questions = createQuestionTracker({
+    bridge: desktop.startSession,
+    frames: desktop.frames,
+    stdout,
+    openTurn,
+  });
   openTurn.attach(firstChild);
-  const source: ChildSeatSource = {
-    parentSeat: registration.plan.seat,
-    get isDone(): boolean {
-      return registration.isDone;
-    },
-    client: (): ChildSeatClient | undefined => {
-      const { client } = registration;
-      if (client === undefined || client.failure !== undefined) {
-        return undefined;
-      }
-      return clientOfSeatd(client);
-    },
-  };
-  const baseChildSeats = createChildSeatWatcher({ source, stdout, onError: deps.err });
-  return {
-    childSeats: {
-      ...baseChildSeats,
-      stop: (): void => {
-        interceptor.stop();
-        baseChildSeats.stop();
-      },
-    },
-    bindInput: (insert: (line: string, isCurrent?: () => boolean) => Promise<Insertion>): void =>
-      interceptor.bindInsert(insert),
-    drainOutput: (): Promise<void> => openTurn.drain(),
-    controllerHooks: {
-      onChildStarted: (child: PipeChild, options?: ChildStartedOptions): void => {
-        if (options !== undefined) {
-          interceptor.setActive(options.isNative);
-        }
-        openTurn.attach(child, options);
-      },
-      onInterceptControl: (line: string): boolean =>
-        baseChildSeats.tryInterceptControl(line) || interceptor.tryInterceptStdin(line),
-      openTurn,
-      stdoutRelay: stdout,
-    },
-  };
+  const baseChildSeats = createChildSeatWatcher({
+    source: createChildSeatSource(registration),
+    stdout,
+    onError: deps.err,
+  });
+  return buildDesktopFacade({ desktop, stdout, openTurn, interceptor, questions, baseChildSeats });
 }
 
 function registrationOf(deps: PipeRunDeps, input: RelayedInput): Registration {
@@ -164,12 +216,23 @@ function attachRelayedProgram(deps: PipeRunDeps, input: RelayedInput): RelayedPr
     facade?.bindInput((line: string, isCurrent?: () => boolean) => attached.insert(line, isCurrent));
     relay = attached;
   }
+  let pipeControl: PipeControlRunner | undefined;
+  if (facade !== undefined) {
+    pipeControl = createPipeControl({
+      desktopMcp: facade.desktopMcp,
+      relay,
+      stdout: facade.stdout,
+      openTurn: facade.openTurn,
+      questions: facade.questions,
+    });
+  }
   return {
     deps: activeDeps,
     registration,
     program,
     relay,
     childSeats: facade?.childSeats,
+    pipeControl,
     recorder,
     drainOutput: async (): Promise<void> => {
       await facade?.drainOutput();

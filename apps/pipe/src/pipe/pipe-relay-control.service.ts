@@ -127,5 +127,62 @@ async function applyBufferedStep(host: RelayControlHost, step: BufferedStep): Pr
   }
 }
 
+interface RelayControlState extends ReplayStore {
+  sink: RelaySink;
+  isFirstLineDone: boolean;
+  isAtBoundary: boolean;
+  hasFirstLine: boolean;
+  readonly options: RelayOptions | undefined;
+  readonly onError: ((line: string) => void) | undefined;
+}
+
+interface RelayControlActions {
+  close(): void;
+  send(bytes: Uint8Array): Promise<void>;
+  sendCaller(bytes: Uint8Array): Promise<void>;
+  putWaiting(): Promise<void>;
+}
+
+function controlHostOf(state: RelayControlState, actions: RelayControlActions): RelayControlHost {
+  return {
+    get sink(): RelaySink {
+      return state.sink;
+    },
+    set sink(next: RelaySink) {
+      state.sink = next;
+    },
+    get firstLine(): Uint8Array[] | undefined {
+      return state.firstLine;
+    },
+    get initLine(): Uint8Array | undefined {
+      return state.initLine;
+    },
+    set initLine(next: Uint8Array | undefined) {
+      state.initLine = next;
+    },
+    get postInitLines(): Map<string, Uint8Array> {
+      return state.postInitLines;
+    },
+    get isFirstLineDone(): boolean {
+      return state.isFirstLineDone;
+    },
+    get isAtBoundary(): boolean {
+      return state.isAtBoundary;
+    },
+    set isAtBoundary(isAtBoundary: boolean) {
+      state.isAtBoundary = isAtBoundary;
+    },
+    get hasFirstLine(): boolean {
+      return state.hasFirstLine;
+    },
+    set hasFirstLine(hasFirstLine: boolean) {
+      state.hasFirstLine = hasFirstLine;
+    },
+    options: state.options,
+    onError: state.onError,
+    ...actions,
+  };
+}
+
 export type { RelayControlHost };
-export { applyBufferedStep };
+export { applyBufferedStep, completeControlLine, controlHostOf };
