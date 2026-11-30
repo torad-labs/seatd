@@ -18,7 +18,14 @@ async function takeOver(rig: SessionPeerRig): Promise<ReturnType<typeof createHe
     holderMissing: "seatd-holder.service is not running",
     logger,
   });
-  const holding = createHeldTerminals({ holder, clock: rig.clock, logger, limits: DEFAULT_HOLDING_LIMITS });
+  const holding = createHeldTerminals({
+    holder,
+    clock: rig.clock,
+    logger,
+    limits: DEFAULT_HOLDING_LIMITS,
+    // The peer that stands for the holder lives in this test's own process.
+    isPidAlive: (): boolean => true,
+  });
   const taking = holding.takeOver();
   try {
     (await rig.peer()).handOver();

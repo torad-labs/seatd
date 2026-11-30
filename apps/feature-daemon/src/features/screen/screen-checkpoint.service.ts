@@ -1,4 +1,5 @@
 import { CSI } from "@seatd/screen-engine/terminal-style";
+import { replayEndSize } from "#kernel/grid-size.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { ScreenDrawing, ScreenReplay } from "./screen.types.ts";
 import { MAX_CAPTURE_LINES } from "./screen-capture.policy.ts";
@@ -128,7 +129,8 @@ export function drawScreen(runtime: ScreenRuntime, seat: SeatName): ScreenDrawin
  * Opens the seat's screen rebuilt from a replay, or rebuilds the one open in place, so its watchers
  * and waiters stay. Nothing of the replay reaches the seat's observers as output: they hear the new
  * frame's hash and revision, as after any change. If feeding the replay throws, logs and falls back
- * to a clean screen at `replay.size` so one corrupt replay never crashes startup or handover.
+ * to a clean screen at the size the replay ends at, its last resize's else `replay.size`, which is the
+ * terminal's size, so one corrupt replay never crashes startup or handover.
  */
 export function restoreScreen(
   runtime: ScreenRuntime,
@@ -149,7 +151,7 @@ export function restoreScreen(
       seat,
       error: String(error),
     });
-    replaceWithFreshEngine(runtime, entry, replay.size);
+    replaceWithFreshEngine(runtime, entry, replayEndSize(replay));
   }
   armSyncDeadline(runtime, entry);
   markRevisionDirty(runtime, seat);

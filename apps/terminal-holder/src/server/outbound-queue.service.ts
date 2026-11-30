@@ -1,6 +1,8 @@
+import { type ControlFrames, createControlFrames } from "./control-frames.service.ts";
 import {
   createLiveOutputQueues,
   type LiveOutputQueues,
+  type LiveTurnOutcome,
   type TerminalFloodNotice,
 } from "./live-output-queues.service.ts";
 import type { Transport } from "./socket-listener.port.ts";
@@ -11,21 +13,13 @@ import type { Transport } from "./socket-listener.port.ts";
  * `clear()`, and transport close always settle `whenEmpty()` waiters.
  */
 
-const COMPACT_AFTER_CONTROL_FRAMES = 1024;
-
-type ControlEntry =
-  | { readonly kind: "bytes"; readonly bytes: Uint8Array }
-  | { readonly kind: "lazy"; readonly frames: Iterator<Uint8Array, undefined> };
-
 interface QueueState {
   readonly transport: Transport;
   readonly onWriteError: ((error: unknown) => void) | undefined;
+  readonly control: ControlFrames;
   readonly liveQueues: LiveOutputQueues;
   inFlight: Uint8Array | undefined;
   inFlightUnsentBytes: number;
-  controlQueue: ControlEntry[];
-  controlHead: number;
-  controlUnsentBytes: number;
   isBackpressured: boolean;
   isFinishing: boolean;
   isBroken: boolean;
@@ -38,11 +32,7 @@ function _isInactive(state: QueueState): boolean {
 }
 
 function _isEmpty(state: QueueState): boolean {
-  return (
-    state.inFlight === undefined &&
-    state.controlHead >= state.controlQueue.length &&
-    !state.liveQueues.hasPending()
-  );
+  return state.inFlight === undefined && !state.control.hasPending() && !state.liveQueues.hasPending();
 }
 
 function _settleEmptyWaiters(state: QueueState): void {
@@ -51,22 +41,11 @@ function _settleEmptyWaiters(state: QueueState): void {
   }
 }
 
-function _compactControl(state: QueueState): void {
-  if (
-    state.controlHead >= COMPACT_AFTER_CONTROL_FRAMES &&
-    state.controlHead * 2 >= state.controlQueue.length
-  ) {
-    state.controlQueue = state.controlQueue.slice(state.controlHead);
-    state.controlHead = 0;
-  }
-}
-
 function _settleIfEmpty(state: QueueState): void {
   if (!_isEmpty(state)) {
     return;
   }
-  state.controlQueue = [];
-  state.controlHead = 0;
+  state.control.clear();
   state.isBackpressured = false;
   if (state.isFinishing && !_isInactive(state)) {
     state.isFinishing = false;
@@ -100,30 +79,16 @@ function _writeInFlight(state: QueueState): boolean {
   return true;
 }
 
-function _pumpControlFront(state: QueueState, front: ControlEntry): boolean {
-  if (front.kind === "lazy") {
-    const next = front.frames.next();
-    if (next.done === true) {
-      state.controlHead += 1;
-    } else {
-      state.controlUnsentBytes += next.value.byteLength;
-      state.controlQueue.splice(state.controlHead, 0, { kind: "bytes", bytes: next.value });
-    }
-    return true;
-  }
-  const taken = state.transport.write(front.bytes);
-  if (taken === front.bytes.byteLength) {
-    state.controlHead += 1;
-    state.controlUnsentBytes -= front.bytes.byteLength;
-    return true;
-  }
-  if (taken === 0) {
+/** Whether a turn's outcome stops the pump: the socket is full, or took part of a frame whose rest waits in flight. */
+function _isStoppedBy(state: QueueState, outcome: LiveTurnOutcome): boolean {
+  if (outcome.kind === "backpressured") {
     state.isBackpressured = true;
-    return false;
+    return true;
   }
-  state.controlHead += 1;
-  state.controlUnsentBytes -= front.bytes.byteLength;
-  _setInFlightTail(state, front.bytes.subarray(taken));
+  if (outcome.kind === "partial") {
+    _setInFlightTail(state, outcome.remaining);
+    return true;
+  }
   return false;
 }
 
@@ -131,22 +96,13 @@ function _pump(state: QueueState): void {
   if (!_writeInFlight(state)) {
     return;
   }
-  while (state.controlHead < state.controlQueue.length && !_isInactive(state)) {
-    const front = state.controlQueue[state.controlHead];
-    if (front === undefined || !_pumpControlFront(state, front)) {
-      _compactControl(state);
+  while (state.control.hasPending() && !_isInactive(state)) {
+    if (_isStoppedBy(state, state.control.pumpFront(state.transport))) {
       return;
     }
   }
-  _compactControl(state);
   while (state.liveQueues.hasPending() && !_isInactive(state)) {
-    const outcome = state.liveQueues.pumpTurn(state.transport);
-    if (outcome.kind === "backpressured") {
-      state.isBackpressured = true;
-      return;
-    }
-    if (outcome.kind === "partial") {
-      _setInFlightTail(state, outcome.remaining);
+    if (_isStoppedBy(state, state.liveQueues.pumpTurn(state.transport))) {
       return;
     }
   }
@@ -156,9 +112,7 @@ function _pump(state: QueueState): void {
 function _dropAll(state: QueueState): void {
   state.inFlight = undefined;
   state.inFlightUnsentBytes = 0;
-  state.controlQueue = [];
-  state.controlHead = 0;
-  state.controlUnsentBytes = 0;
+  state.control.clear();
   state.liveQueues.clear();
   state.isBackpressured = false;
   state.isFinishing = false;
@@ -185,16 +139,31 @@ function _pumpSafely(state: QueueState): void {
 
 function _send(state: QueueState, frame: Uint8Array): void {
   if (!_isInactive(state)) {
-    state.controlQueue.push({ kind: "bytes", bytes: frame });
-    state.controlUnsentBytes += frame.byteLength;
+    state.control.push(frame);
     _pumpSafely(state);
   }
 }
 
+/**
+ * A terminal that ended: its healthy unread tail moves, in order, to the control queue, so it is written before the
+ * control frame queued next (its `exited`); a flooding terminal's, or one past `maxTailBytes`, is dropped.
+ */
+function _endTerminal(state: QueueState, terminalId: number, maxTailBytes: number): number {
+  const tail = state.liveQueues.takeTail(terminalId, maxTailBytes);
+  if (tail === undefined) {
+    const dropped = state.liveQueues.dropTerminal(terminalId);
+    _settleIfEmpty(state);
+    return dropped;
+  }
+  for (const frame of tail) {
+    state.control.push(frame);
+  }
+  _pumpSafely(state);
+  return 0;
+}
+
 function _clear(state: QueueState): void {
-  state.controlQueue = [];
-  state.controlHead = 0;
-  state.controlUnsentBytes = 0;
+  state.control.clear();
   state.liveQueues.clear();
   state.isBackpressured = false;
   _settleEmptyWaiters(state);
@@ -214,6 +183,7 @@ function _initialState(transport: Transport, options: OutboundQueueOptions): Que
   return {
     transport,
     onWriteError: options.onWriteError,
+    control: createControlFrames(),
     liveQueues: createLiveOutputQueues({
       maxTerminalUnsentBytes: options.maxTerminalUnsentBytes,
       roundRobinQuantumBytes: options.roundRobinQuantumBytes,
@@ -221,9 +191,6 @@ function _initialState(transport: Transport, options: OutboundQueueOptions): Que
     }),
     inFlight: undefined,
     inFlightUnsentBytes: 0,
-    controlQueue: [],
-    controlHead: 0,
-    controlUnsentBytes: 0,
     isBackpressured: false,
     isFinishing: false,
     isBroken: false,
@@ -246,6 +213,8 @@ export interface OutboundQueue {
   sendLazily(frames: Iterator<Uint8Array, undefined>): void;
   sendLive(terminalId: number, frame: Uint8Array): void;
   dropTerminal(terminalId: number): number;
+  /** Ends a terminal's live output: a healthy tail of at most `maxTailBytes` is kept ahead of what follows. */
+  endTerminal(terminalId: number, maxTailBytes: number): number;
   drained(): void;
   unsentBytes(): number;
   controlUnsentBytes(): number;
@@ -263,7 +232,7 @@ export function createOutboundQueue(transport: Transport, options: OutboundQueue
     send: (frame: Uint8Array): void => _send(state, frame),
     sendLazily: (frames: Iterator<Uint8Array, undefined>): void => {
       if (!_isInactive(state)) {
-        state.controlQueue.push({ kind: "lazy", frames });
+        state.control.pushLazily(frames);
         _pumpSafely(state);
       }
     },
@@ -278,13 +247,15 @@ export function createOutboundQueue(transport: Transport, options: OutboundQueue
       _settleIfEmpty(state);
       return dropped;
     },
+    endTerminal: (terminalId: number, maxTailBytes: number): number =>
+      _endTerminal(state, terminalId, maxTailBytes),
     drained: (): void => {
       state.isBackpressured = false;
       _pumpSafely(state);
     },
     unsentBytes: (): number =>
-      state.inFlightUnsentBytes + state.controlUnsentBytes + state.liveQueues.unsentBytes(),
-    controlUnsentBytes: (): number => state.controlUnsentBytes,
+      state.inFlightUnsentBytes + state.control.unsentBytes() + state.liveQueues.unsentBytes(),
+    controlUnsentBytes: (): number => state.control.unsentBytes(),
     terminalUnsentBytes: (terminalId: number): number => state.liveQueues.terminalUnsentBytes(terminalId),
     activeLiveTerminalCount: (): number => state.liveQueues.activeTerminalCount(),
     clear: (): void => _clear(state),

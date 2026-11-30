@@ -1,3 +1,4 @@
+import { isTracked, releaseUntracked, unclaimedOf } from "./held-terminal-claims.service.ts";
 import {
   type Entry,
   endEveryProcess,
@@ -6,7 +7,6 @@ import {
   type Holding,
   type Link,
   receive,
-  unclaimedOf,
 } from "./held-terminal-entries.service.ts";
 import type { SeatExit } from "./seat.types.ts";
 import type {
@@ -70,14 +70,15 @@ function resumeSameHolder(holding: Holding, connection: HolderConnection): void 
       connection.release(id);
     }
   }
-  for (const id of listed.keys()) {
-    const isTracked =
-      holding.state.entries.has(id) || holding.state.released.has(id) || holding.state.left.has(id);
-    if (!isTracked) {
-      holding.deps.logger.warn("releasing an untracked terminal on the holder after reconnect", {
-        terminal: id,
-      });
-      connection.release(id);
+  const { state } = holding;
+  // Only this connection's list says which terminals stand untracked now.
+  state.untracked.clear();
+  for (const id of [...listed.keys()].filter((listedId) => !isTracked(holding, listedId))) {
+    if (state.pendingSpawns > 0) {
+      // It may be the terminal a pending spawn started, whose answer has not reached its entry yet.
+      state.untracked.add(id);
+    } else {
+      releaseUntracked(holding, { connection, id });
     }
   }
 }
@@ -99,6 +100,7 @@ function reconnected(holding: Holding, connection: HolderConnection): void {
     endEveryProcess(holding);
     state.instance = connection.identity.instance;
     state.left.clear();
+    state.untracked.clear();
   }
   state.released.clear();
   state.listener?.answered({ isNew: !isSameHolder });
@@ -141,11 +143,10 @@ function scheduleRetry(holding: Holding): void {
 
 function isHolderProvenDead(holding: Holding): boolean {
   const { pid } = holding.state;
-  const { isPidAlive } = holding.deps;
-  if (pid === undefined || isPidAlive === undefined) {
+  if (pid === undefined) {
     return false;
   }
-  return isPidAlive(pid) === false;
+  return !holding.deps.isPidAlive(pid);
 }
 
 /**

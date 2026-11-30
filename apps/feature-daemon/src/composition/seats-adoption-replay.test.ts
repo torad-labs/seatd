@@ -11,6 +11,8 @@ import { bytes, frameOf } from "./_seats-fixtures.ts";
 const FIRST_HOLDER_PID = 8000;
 const HOLDER_PID = 600;
 const REPLAY_BYTES = 2048;
+/** The grid the seat's terminal is resized to after its spawn grid. */
+const RESIZED = { cols: 120, rows: 40 };
 
 function makeHolding(
   holder: ReturnType<typeof createTerminalHolderMemory>,
@@ -74,5 +76,43 @@ describe("seat adoption with a throwing replay", () => {
     expect(frameOf(world, seatNamed("eli-2"))).toContain("healthy replay");
     firstTerminal.emit(bytes("live after fallback"));
     expect(frameOf(world, seatNamed("eli-1"))).toContain("live after fallback");
+  });
+});
+
+describe("seat adoption with a replay that cannot be restored", () => {
+  test("opens a clean screen at the size the terminal was last resized to, not the size it was spawned at", async () => {
+    const clock = createManualClock();
+    const logger = createMemoryLogger();
+    const holder = createTerminalHolderMemory({
+      firstPid: FIRST_HOLDER_PID,
+      holderPid: HOLDER_PID,
+      replayBytes: REPLAY_BYTES,
+      now: () => clock.now(),
+    });
+    const firstHolding = makeHolding(holder, clock, logger);
+    await firstHolding.takeOver();
+    const started = await firstHolding.launcher.spawn(specFor("eli-1"));
+    if (!started.ok) {
+      throw new Error("spawn on memory holder failed");
+    }
+    started.value.resize(RESIZED);
+    holder.terminals[0]?.emit(bytes("drawn after the resize"));
+    firstHolding.detach();
+
+    const world = createSeatWorld({ holding: makeHolding(holder, clock, logger) });
+    world.episodes.open({
+      seat: seatNamed("eli-1"),
+      provider: "/usr/bin/claude",
+      pid: started.value.pid,
+      scope: undefined,
+      startedAt: clock.now(),
+      label: undefined,
+      labels: NO_LABELS,
+    });
+    world.engines.failNextCreate("the screen library returned no handle");
+
+    await expect(world.seats.takeOver()).resolves.toBeDefined();
+    expect(world.seats.isAlive(seatNamed("eli-1"))).toBe(true);
+    expect(world.screens.sizeOf(seatNamed("eli-1"))).toEqual(RESIZED);
   });
 });

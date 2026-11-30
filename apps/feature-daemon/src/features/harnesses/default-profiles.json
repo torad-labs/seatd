@@ -320,11 +320,15 @@
         "source": "^(?:(?:Running as unit: [^\\n]+\\n)?(?:WARNING: proceeding, even though we could not create PATH aliases: Refusing to create helper binarie\\ns under temporary dir [^\\n]+\\n\\)\\)\\n)?\\n*  >_ OpenAI Codex \\(v0\\.169\\.0\\)\\n     [^\\n]+\\n\\n  Tip: Maximize usage with [^\\n]+\\n  cost\\.\\n+)?\\n*(?:› [^\\n]+\\n+(?:(?:■ Conversation interrupted - use /feedback if something went wrong|• Model changed to [^\\n]+ for Plan mode\\.|• Running [^\\n]+)\\n+)*)*$",
         "flags": "u"
       },
+      "typedComposer": {
+        "source": "(?:^|\\n)› (?<input>[^\\n]*)\\n\\n  [A-Za-z0-9][^\\n·]* · [~/][^\\n]*",
+        "flags": "u"
+      },
       "rules": [
         {
           "state": "prompt",
           "pattern": {
-            "source": "(?:^|\\n)› (?<input>[^\\n]*)\\n\\n  [A-Za-z0-9][^\\n]* · [^\\n]+(?:\\n  ← for agents · \\? for shortcuts[^\\n]*)?",
+            "source": "(?:^|\\n)› (?<input>[^\\n]*)\\n\\n  [A-Za-z0-9][^\\n]* · [^\\n]+\\n  ← for agents · \\? for shortcuts[^\\n]*",
             "flags": "u"
           },
           "requiresEmpty": true,

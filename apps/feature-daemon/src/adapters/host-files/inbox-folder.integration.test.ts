@@ -1,10 +1,12 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { lstatSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createInboxFolder, longestSeatNameIn } from "./inbox-folder.adapter.ts";
 
 const OWNER_ONLY_DIRECTORY_MODE = 0o700;
 const READABLE_DIRECTORY_MODE = 0o755;
 const OWNER_ONLY_SOCKET_MODE = 0o600;
+/** A socket no one may write to, so connecting to it is refused with EACCES while it listens. */
+const NO_PERMISSION_MODE = 0o000;
 const PERMISSION_BITS_MODULUS = 0o1000;
 const RUN = crypto.randomUUID();
 const ROOT = `/tmp/seatd-inbox-folder/${RUN}`;
@@ -134,5 +136,19 @@ describe("what the folder removes and lists", () => {
       server.stop(true);
     }
     expect(await folder.isSocketAlive?.(socketPath)).toBe(false);
+  });
+
+  test("isSocketAlive counts a listening socket it may not connect to as alive, never as stale", async () => {
+    const folder = createInboxFolder({ root: freshRoot("refused") });
+    expect(folder.prepare().ok).toBe(true);
+    const socketPath = folder.socketPathOf("builder-a");
+    const server = Bun.listen({ unix: socketPath, socket: QUIET });
+    try {
+      chmodSync(socketPath, NO_PERMISSION_MODE);
+      expect(await folder.isSocketAlive?.(socketPath)).toBe(true);
+    } finally {
+      chmodSync(socketPath, OWNER_ONLY_SOCKET_MODE);
+      server.stop(true);
+    }
   });
 });

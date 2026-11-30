@@ -80,11 +80,13 @@ function settleHead(state: QueueState, head: QueuedMessage, answer: TurnEntryAns
     head.typedPieces = 0;
     head.isWatched = true;
     head.watchFrom = state.clock.now();
-    emit(state, head, { id: head.id, receipt: "entered", seatWasIdle: answer.isSeatIdle });
+    if (!emit(state, head, { id: head.id, receipt: "entered", seatWasIdle: answer.isSeatIdle })) {
+      return "stop";
+    }
     return "next";
   }
-  head.status = "waiting";
   if (answer.kind === "held") {
+    head.status = "waiting";
     head.typedPieces = answer.typedPieces ?? 0;
     // Back to waiting with the pieces it left in the box, stored even when its hold is the one it already had.
     keepOrLog(state, head);
@@ -94,12 +96,15 @@ function settleHead(state: QueueState, head: QueuedMessage, answer: TurnEntryAns
   if (answer.kind === "heldAfterEnter") {
     head.status = "afterEnter";
     head.typedPieces = 0;
-    hold(state, head, { reason: answer.reason });
+    if (!hold(state, head, { reason: answer.reason })) {
+      return "stop";
+    }
     holdAll(state, { reason: QUESTION_OPEN });
     return "stop";
   }
   if (answer.kind === "uncertain") {
-    const previousStatus = head.status;
+    // Once typing or Enter started, never revert head.status to "waiting" on store failure:
+    // re-selecting it would re-submit an already-sent turn and violate at-most-once delivery.
     head.status = "final";
     const uncertain = {
       id: head.id,
@@ -108,11 +113,11 @@ function settleHead(state: QueueState, head: QueuedMessage, answer: TurnEntryAns
       detail: answer.detail,
     };
     if (!emit(state, head, uncertain)) {
-      head.status = previousStatus;
       return "stop";
     }
     return "next";
   }
+  head.status = "waiting";
   if (!refuse(state, head, { reason: answer.reason, detail: answer.detail })) {
     return "stop";
   }

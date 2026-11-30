@@ -42,7 +42,7 @@ export type EntryView = "clear" | "dialog" | "boxHidden";
 /**
  * How an entry or an erase ended. `enterPresses` counts the Enter presses. `unseenPiece` is the 1-based piece
  * never seen in the box, for `notSeen`. `isErased` says whether the box read empty after the erase that a failed
- * entry ends with. `box` is the box's text, for `boxNotEmpty` and `boxChanged`.
+ * entry ends with. `box` is the box's text, for `boxNotEmpty` and for `boxChanged` while the box is drawn.
  */
 export interface TurnEntryMachineOutcome {
   readonly kind:

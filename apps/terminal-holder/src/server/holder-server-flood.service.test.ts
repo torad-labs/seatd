@@ -189,3 +189,26 @@ describe("cleanup on terminal exit and controller disconnect", () => {
     expect(stalled.isDestroyed).toBe(false);
   });
 });
+
+describe("a healthy terminal that exits under backpressure", () => {
+  test("a healthy terminal's last output, still unsent under backpressure when it exits, goes ahead of exited", async () => {
+    const world = holderWorld({
+      maxTerminalUnsentBytes: SMALL_TERMINAL_CAP_BYTES,
+      roundRobinQuantumBytes: SMALL_QUANTUM_BYTES,
+    });
+    const setup = controller(world);
+    const healthy = await spawnThrough(world, setup, { request: 1 });
+    const { peer: stalled, handoverCount } = connectBackpressuredAfterHandover(world);
+
+    healthy.emit("last ");
+    healthy.emit("words");
+    healthy.exit(EXITED_ZERO);
+    healthy.endOutput();
+    await nextTurn();
+
+    stalled.makeRoom(UNLIMITED_ROOM);
+    const delivered = stalled.messages().slice(handoverCount);
+    expect(liveDataOf(delivered, 1)).toBe("last words");
+    expect(delivered.at(-1)).toEqual({ kind: "exited", id: 1, code: 0, signal: undefined });
+  });
+});

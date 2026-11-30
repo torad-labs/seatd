@@ -22,6 +22,7 @@ import {
   settling,
   spaced,
 } from "./_turn-entry-fixtures.ts";
+import { INPUT_UNAVAILABLE } from "./input-line.policy.ts";
 import { transitionTurnEntry } from "./turn-entry.machine.ts";
 
 const enterRows: readonly Row[] = [
@@ -50,6 +51,12 @@ const enterRows: readonly Row[] = [
     from: awaitingCleared(),
     event: deadline("a different draft"),
     to: endedWith({ kind: "boxChanged", enterPresses: 1, box: "a different draft" }),
+  },
+  {
+    name: "a box no longer drawn at the deadline ends boxChanged with no box text, never the unavailable sentinel",
+    from: awaitingCleared(),
+    event: deadline(INPUT_UNAVAILABLE, "boxHidden"),
+    to: endedWith({ kind: "boxChanged", enterPresses: 1 }),
   },
   {
     name: "a box still showing the text at the deadline ends notCleared without erasing and Enter is never pressed again",

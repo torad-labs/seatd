@@ -69,7 +69,10 @@ export interface Session {
   phase: Phase;
   nextRequest: number;
   isDetached: boolean;
-  /** True once `detach` has been queued and the session is waiting for queued bytes to drain before closing. */
+  /**
+   * True once the detach frame has been queued, the last frame the session sends: it waits for queued bytes to drain
+   * before closing, and sends nothing more.
+   */
   isDetaching: boolean;
   /** Resolved once a detaching session finishes draining or ends. */
   drained: PromiseWithResolvers<void> | undefined;
@@ -132,13 +135,19 @@ export function flush(session: Session): void {
     session.unsent.shift();
   }
   if (session.isDetaching && session.phase.kind !== "ended") {
-    flushSocketSafely(session);
-    end(session, "this daemon detached");
+    finishDetach(session);
   }
 }
 
+/** A detaching session whose last frame, the detach, is written: the socket flushes and the session ends. */
+export function finishDetach(session: Session): void {
+  flushSocketSafely(session);
+  end(session, "this daemon detached");
+}
+
+/** Queues a frame and writes what the socket takes. Nothing goes after the detach frame, which is the last. */
 export function send(session: Session, frame: EncodedFrame): void {
-  if (session.phase.kind === "ended") {
+  if (session.phase.kind === "ended" || session.isDetaching) {
     return;
   }
   if (!frame.ok) {

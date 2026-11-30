@@ -17,6 +17,20 @@ function wholePrefix(context: RegExp | undefined): RegExp | undefined {
   return new RegExp(`(?:${context.source})(?![\\s\\S])`, `${context.flags}y`);
 }
 
+/** Indices preserve the relationship between a captured input and its SGR evidence. */
+function indexed(pattern: RegExp): RegExp {
+  return new RegExp(pattern.source, `${pattern.flags}dg`);
+}
+
+/** A pattern whose `input` capture is read where it stands, so compiled with indices. */
+function readIndexedPattern(raw: unknown, at: string): Result<RegExp, string> {
+  const pattern = readPattern(raw, at);
+  if (!pattern.ok) {
+    return pattern;
+  }
+  return ok(indexed(pattern.value));
+}
+
 function readRule(raw: unknown): Result<ScreenStateRule, string> {
   const fields = readFields(raw, {
     at: "screenState.rules[]",
@@ -56,12 +70,10 @@ function readRule(raw: unknown): Result<ScreenStateRule, string> {
   if (!constraints.ok) {
     return constraints;
   }
-  // Indices preserve the relationship between a captured input and its SGR evidence.
-  const indexed = new RegExp(pattern.value.source, `${pattern.value.flags}dg`);
   return ok({
     state,
     ...constraints.value,
-    pattern: indexed,
+    pattern: indexed(pattern.value),
     rejectBefore: rejectBefore.value,
     restContext: wholePrefix(restContext.value),
     isEmptyRequired: value.requiresEmpty === true,
@@ -83,6 +95,12 @@ export function readScreenStateRules(raw: unknown): Result<ScreenStateRules, str
   if (!defaultContext.ok) {
     return defaultContext;
   }
+  const typedComposer = optional(fields.value.typedComposer, (present) =>
+    readIndexedPattern(present, "screenState.typedComposer"),
+  );
+  if (!typedComposer.ok) {
+    return typedComposer;
+  }
   if (!Array.isArray(fields.value.rules)) {
     return err("screenState.rules must be a list");
   }
@@ -94,5 +112,10 @@ export function readScreenStateRules(raw: unknown): Result<ScreenStateRules, str
     }
     rules.push(rule.value);
   }
-  return ok({ placeholder: placeholder.value, defaultContext: wholePrefix(defaultContext.value), rules });
+  return ok({
+    placeholder: placeholder.value,
+    defaultContext: wholePrefix(defaultContext.value),
+    typedComposer: typedComposer.value,
+    rules,
+  });
 }

@@ -190,8 +190,14 @@ export function queueVerbFrame(ctx: ConnectionContext, payload: JsonValue): void
     entry = buildPending(ctx, payload);
   } catch (error) {
     ctx.logger.error("prechecking a verb frame threw unexpectedly", { error });
-    enqueueFrame(ctx, buildErrorFrame(infrastructureFailure()));
-    return;
+    // Replies carry no request id: the failure waits its turn behind any verb still running, as a refusal does.
+    entry = {
+      kind: "verb",
+      verb: verbTextOf(payload),
+      verbName: undefined,
+      args: undefined,
+      failure: infrastructureFailure(),
+    };
   }
   ctx.pending.push(entry);
   pump(ctx);

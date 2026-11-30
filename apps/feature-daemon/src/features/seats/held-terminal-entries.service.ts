@@ -13,6 +13,8 @@ import type { HolderConnection, TerminalHolder } from "./terminal-holder.port.ts
 
 /** How a process the holder lost ends: nobody saw its exit, so it has no code and no signal. */
 const UNSEEN_EXIT: SeatExit = Object.freeze({ code: undefined, signal: undefined });
+/** The most signals one terminal keeps for its reconnect while the holder is away. */
+const MAX_PENDING_SIGNALS = 64;
 
 type ChunkListener = (chunk: Uint8Array) => void;
 
@@ -22,12 +24,6 @@ interface Outage {
   readonly loggedWrites: Set<number>;
   hasEndedSeats: boolean;
   hasLoggedStillAlive: boolean;
-}
-
-/** What the holder said about a terminal before the spawn that started it was answered here. */
-interface Unclaimed {
-  readonly chunks: Uint8Array[];
-  exit: SeatExit | undefined;
 }
 
 interface HoldingState {
@@ -49,6 +45,11 @@ interface HoldingState {
    * what a new terminal read before the spawn's answer reaches the code that makes its entry.
    */
   readonly unclaimed: Map<number, Unclaimed>;
+  /**
+   * Terminals the holder listed on a reconnect that no entry holds, while a spawn was pending: one may be that
+   * spawn's own terminal, so they are released only once no spawn is pending and none claimed them.
+   */
+  readonly untracked: Set<number>;
   outage: Outage | undefined;
   retry: TimerId | undefined;
   isConnecting: boolean;
@@ -105,10 +106,30 @@ function signalOrQueue(holding: Holding, entry: Entry, signal: SeatSignal): void
     return;
   }
   if (connection === undefined) {
-    entry.pendingSignals.push(signal);
+    queueSignal(entry.pendingSignals, signal);
     return;
   }
   connection.signal(entry.id, signal);
+}
+
+/**
+ * Keeps a signal for the reconnect. The same signal twice in a row asks nothing more of the process, and a holder
+ * that stays away keeps only the latest MAX_PENDING_SIGNALS, so a long outage never replays an unbounded burst.
+ */
+function queueSignal(pending: SeatSignal[], signal: SeatSignal): void {
+  if (pending.at(-1) === signal) {
+    return;
+  }
+  pending.push(signal);
+  if (pending.length > MAX_PENDING_SIGNALS) {
+    pending.shift();
+  }
+}
+
+/** What the holder said about a terminal before the spawn that started it was answered here. */
+export interface Unclaimed {
+  readonly chunks: Uint8Array[];
+  exit: SeatExit | undefined;
 }
 
 /** One terminal this daemon drives. */
@@ -122,7 +143,10 @@ export interface Entry {
   readonly waiting: Uint8Array[];
   /** Latest resize requested while the holder was transiently disconnected, replayed on reconnect. */
   pendingResize: GridSize | undefined;
-  /** Signals requested while the holder was transiently disconnected, replayed in order on reconnect. */
+  /**
+   * Signals requested while the holder was transiently disconnected, replayed in order on reconnect: no two alike in
+   * a row, and at most the latest MAX_PENDING_SIGNALS.
+   */
   readonly pendingSignals: SeatSignal[];
   readonly exit: PromiseWithResolvers<SeatExit>;
   hasExited: boolean;
@@ -217,41 +241,6 @@ export function createEntry(
   return entry;
 }
 
-/** What the holder said about a terminal no entry holds, kept only while a spawn may yet claim it. */
-export function unclaimedOf(holding: Holding, id: number): Unclaimed | undefined {
-  const { state } = holding;
-  if (state.pendingSpawns === 0) {
-    return undefined;
-  }
-  const found = state.unclaimed.get(id);
-  if (found !== undefined) {
-    return found;
-  }
-  const kept: Unclaimed = { chunks: [], exit: undefined };
-  state.unclaimed.set(id, kept);
-  return kept;
-}
-
-/** A new terminal's entry takes what the holder said about it before its spawn was answered. */
-export function claim(holding: Holding, entry: Entry): SeatProcess {
-  const kept = holding.state.unclaimed.get(entry.id);
-  holding.state.unclaimed.delete(entry.id);
-  for (const chunk of kept?.chunks ?? []) {
-    receive(entry, chunk);
-  }
-  if (kept?.exit !== undefined) {
-    finish(entry, kept.exit);
-  }
-  return entry.process;
-}
-
-/** Once no spawn is pending, what no entry claimed belongs to no terminal of this daemon's. */
-export function dropUnclaimed(holding: Holding): void {
-  if (holding.state.pendingSpawns === 0) {
-    holding.state.unclaimed.clear();
-  }
-}
-
 /** Ends a process the holder lost: the seat service stamps why first, then its exit comes. */
 export function endLost(holding: Holding, entry: Entry): void {
   if (entry.hasExited) {
@@ -287,6 +276,9 @@ export interface HeldTerminalsDeps {
   readonly clock: Clock;
   readonly logger: Logger;
   readonly limits: HoldingLimits;
-  /** Checks whether the holder OS process still exists (`ESRCH` -> false, alive/`EPERM` -> true). */
-  isPidAlive?(pid: number): boolean;
+  /**
+   * Whether the holder's OS process still exists. Past the reconnect window seats end only once this says it does
+   * not, so every holding must be given it.
+   */
+  isPidAlive(pid: number): boolean;
 }

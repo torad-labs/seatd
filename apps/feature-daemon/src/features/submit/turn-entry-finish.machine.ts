@@ -35,6 +35,10 @@ function awaitingCleared(state: StateOf<"awaitingCleared">, event: TurnEntryInpu
   if (reading.view === "clear" && endsWithPiece(reading.line, request, request.pieces.length - 1)) {
     return finish({ kind: "notCleared", enterPresses: presses, isErased: false });
   }
+  // A box no longer drawn has no text to report: its reading is the unavailable sentinel, never a box's words.
+  if (reading.view !== "clear") {
+    return finish({ kind: "boxChanged", enterPresses: presses });
+  }
   return finish({ kind: "boxChanged", enterPresses: presses, box: reading.line });
 }
 

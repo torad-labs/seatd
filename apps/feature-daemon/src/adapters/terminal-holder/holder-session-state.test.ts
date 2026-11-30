@@ -5,7 +5,9 @@ import type {
   HolderConnection,
   HolderDisconnect,
   HolderRefusal,
+  TerminalSpawn,
 } from "#features/seats/terminal-holder.port.ts";
+import { parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import type { Result } from "#kernel/result.ts";
@@ -15,6 +17,18 @@ import { createSession, flush, type Session, type SessionSocket, send } from "./
 const encoder = new TextEncoder();
 const DETACH_DRAIN_MS = 500;
 const CHECKPOINT_GRID = { cols: 80, rows: 24 };
+const ROOT = parseAbsolutePath("/");
+if (!ROOT.ok) {
+  throw new Error("/ is not an absolute path");
+}
+const SPAWN_REQUEST: TerminalSpawn = {
+  argv: ["/usr/bin/true"],
+  cwd: ROOT.value,
+  env: {},
+  size: CHECKPOINT_GRID,
+  terminalName: "xterm-256color",
+  tag: { seat: "eli-1" },
+};
 
 interface FakeSocket {
   readonly socket: SessionSocket;
@@ -140,5 +154,35 @@ describe("holder session detach drain", () => {
     expect(fake.endCount).toBe(1);
     expect(fake.flushCount).toBe(1);
     expect(disconnected).toEqual([]);
+  });
+});
+
+describe("holder session after its detach frame", () => {
+  test("nothing is sent after the detach frame: later writes are dropped and a later spawn fails at once", async () => {
+    const fake = createFakeSocket();
+    fake.writeBehavior = "backpressured";
+    const { session } = liveSession(fake);
+    const connection = connectionOf(session, {
+      welcome: {
+        protocol: 1,
+        holder: { pid: 100, instance: "i1", startedAt: 1 },
+        capabilities: [],
+        replayBytes: 1024,
+      },
+      held: [],
+    });
+
+    const draining = connection.detachAndDrain?.(DETACH_DRAIN_MS);
+    expect(session.unsent).toHaveLength(1);
+    connection.write(1, encoder.encode("late"));
+    connection.checkpoint(1, { offset: 0, size: CHECKPOINT_GRID, screen: encoder.encode("ABC") });
+    expect(session.unsent).toHaveLength(1);
+    expect(await connection.spawn(SPAWN_REQUEST)).toMatchObject({ ok: false });
+
+    fake.writeBehavior = "full";
+    flush(session);
+    await draining;
+    expect(fake.written).toHaveLength(1);
+    expect(fake.endCount).toBe(1);
   });
 });

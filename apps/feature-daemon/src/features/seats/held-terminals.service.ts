@@ -1,9 +1,8 @@
 import { err, ok, type Result } from "#kernel/result.ts";
+import { claim, dropUnclaimed } from "./held-terminal-claims.service.ts";
 import {
-  claim,
   clearRetry,
   createEntry,
-  dropUnclaimed,
   finish,
   forget,
   type HeldTerminalsDeps,
@@ -97,6 +96,8 @@ async function spawn(holding: Holding, spec: ProcessSpec): Promise<Result<SeatPr
     return err({ kind: "launchFailed", reason: UNREACHABLE });
   }
   const { state } = holding;
+  // A terminal's id names it only within one life of the holder: one answered after a new life began is not its.
+  const { instance } = state;
   state.pendingSpawns += 1;
   const started = await connection.spawn(terminalSpawnOf(spec));
   state.pendingSpawns -= 1;
@@ -107,6 +108,13 @@ async function spawn(holding: Holding, spec: ProcessSpec): Promise<Result<SeatPr
   if (state.isDetached) {
     dropUnclaimed(holding);
     return err({ kind: "launchFailed", reason: HANDED_OVER });
+  }
+  if (state.instance !== instance) {
+    dropUnclaimed(holding);
+    return err({
+      kind: "launchFailed",
+      reason: "the terminal holder restarted while the spawn was answered",
+    });
   }
   if (
     state.connection !== connection &&
@@ -233,6 +241,7 @@ export function createHeldTerminals(deps: HeldTerminalsDeps): HeldTerminals {
       left: new Set(),
       pendingSpawns: 0,
       unclaimed: new Map(),
+      untracked: new Set(),
       outage: undefined,
       retry: undefined,
       isConnecting: false,

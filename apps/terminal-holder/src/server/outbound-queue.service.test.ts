@@ -77,6 +77,21 @@ describe("an outbound queue", () => {
     expect(queue.unsentBytes()).toBe(0);
   });
 
+  test("a clear keeps the rest of a frame the socket has begun, and drops the rest", () => {
+    const socket = fakeSocket(1);
+    const queue = createOutboundQueue(socket.transport);
+    queue.send(frameOf(FIRST));
+    queue.send(frameOf(SECOND));
+    queue.clear();
+    expect(queue.unsentBytes()).toBe(FRAME_BYTES - 1);
+    queue.send(frameOf(THIRD));
+    socket.room = Number.MAX_SAFE_INTEGER;
+    queue.drained();
+    expect(socket.written).toEqual(framesOf([FIRST, THIRD]));
+  });
+});
+
+describe("an outbound queue's lazy frames", () => {
   test("makes lazy frames only when everything before them is written, and counts none before", () => {
     const socket = fakeSocket(0);
     const queue = createOutboundQueue(socket.transport);
@@ -101,17 +116,22 @@ describe("an outbound queue", () => {
     expect(socket.written).toEqual(framesOf([NOTHING, FIRST, SECOND, THIRD, LAST]));
   });
 
-  test("a clear keeps the rest of a frame the socket has begun, and drops the rest", () => {
-    const socket = fakeSocket(1);
+  test("a lazy frame the socket refuses or takes in part resumes in place, ahead of the control frames behind it", () => {
+    const socket = fakeSocket(FRAME_BYTES + SECOND);
     const queue = createOutboundQueue(socket.transport);
-    queue.send(frameOf(FIRST));
-    queue.send(frameOf(SECOND));
-    queue.clear();
-    expect(queue.unsentBytes()).toBe(FRAME_BYTES - 1);
+    queue.sendLazily([frameOf(FIRST), frameOf(SECOND)].values());
     queue.send(frameOf(THIRD));
+    queue.send(frameOf(FOURTH));
+    expect(queue.unsentBytes()).toBe(FRAME_BYTES - SECOND + FRAME_BYTES + FRAME_BYTES);
+    socket.room = FRAME_BYTES - SECOND;
+    queue.drained();
+    expect(queue.unsentBytes()).toBe(FRAME_BYTES + FRAME_BYTES);
+    socket.room = FRAME_BYTES - 1;
+    queue.drained();
     socket.room = Number.MAX_SAFE_INTEGER;
     queue.drained();
-    expect(socket.written).toEqual(framesOf([FIRST, THIRD]));
+    expect(socket.written).toEqual(framesOf([FIRST, SECOND, THIRD, FOURTH]));
+    expect(queue.unsentBytes()).toBe(0);
   });
 });
 

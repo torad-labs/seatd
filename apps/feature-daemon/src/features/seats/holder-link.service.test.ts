@@ -15,6 +15,7 @@ import {
   warnings,
 } from "./_held-terminals-world.ts";
 import { DEFAULT_HOLDING_LIMITS } from "./held-terminals.service.ts";
+import type { SeatSignal } from "./seat.types.ts";
 import type { HolderConnection, HolderEvents, HolderRefusal, ReplayStep } from "./terminal-holder.port.ts";
 
 /*
@@ -251,5 +252,48 @@ describe("untracked terminals cleaned up on reconnect", () => {
     expect(released).toEqual([orphanId]);
     expect(trackedTerminal.isOpen).toBe(true);
     expect(leftTerminal.isOpen).toBe(true);
+  });
+});
+
+/** The most signals a terminal keeps while the holder is away, and a run of them long enough to pass it. */
+const MAX_PENDING_SIGNALS = 64;
+const SIGNALS_PAST_THE_CAP = 100;
+/** Two signals that differ, sent in turn so no two in a row are alike. */
+const ALTERNATING: readonly SeatSignal[] = ["SIGHUP", "SIGQUIT"];
+
+describe("bounded pending signals across a long outage", () => {
+  test("the same signal twice in a row is kept once, and only the latest signals are replayed", async () => {
+    const world = await connected();
+    const { process } = await spawned(world, "eli-1");
+    const terminal = terminalOf(world, process.pid);
+    world.holder.isReachable = false;
+    world.holder.dropConnection();
+    await settle();
+
+    process.signal("SIGINT");
+    process.signal("SIGINT");
+    process.signal("SIGTERM");
+    for (let index = 0; index < SIGNALS_PAST_THE_CAP; index += 1) {
+      process.signal(ALTERNATING[index % ALTERNATING.length] ?? "SIGHUP");
+    }
+
+    world.holder.isReachable = true;
+    await retry(world, DEFAULT_HOLDING_LIMITS.retryMs);
+
+    expect(terminal.signals).toHaveLength(MAX_PENDING_SIGNALS);
+    expect(terminal.signals.at(-1)).toBe("SIGQUIT");
+    expect(terminal.signals).not.toContain("SIGINT");
+
+    const next = await spawned(world, "eli-2");
+    const nextTerminal = terminalOf(world, next.process.pid);
+    world.holder.isReachable = false;
+    world.holder.dropConnection();
+    await settle();
+    next.process.signal("SIGINT");
+    next.process.signal("SIGINT");
+    next.process.signal("SIGTERM");
+    world.holder.isReachable = true;
+    await retry(world, DEFAULT_HOLDING_LIMITS.retryMs);
+    expect(nextTerminal.signals).toEqual(["SIGINT", "SIGTERM"]);
   });
 });

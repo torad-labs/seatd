@@ -13,6 +13,8 @@ const SHORT_SCREEN_ROWS = 10;
 const FOLD = { maxChars: 800, maxNewlines: 2, reservedRows: 10, settleMs: 150 };
 const REGISTRY = { roots: ["~/.quill/live"], sessionIdField: "sessionId" };
 const BOX = { rule: "=", prompt: ">" };
+const SCREEN_STATE = { placeholder: { source: "^Ask$" }, rules: [] };
+const TYPED = "^> (?<input>.+)$";
 
 function warningsOf(profile: Readonly<Record<string, unknown>>): readonly string[] {
   const parsed = parseConfiguredProfiles(
@@ -47,6 +49,11 @@ describe("a key a section does not know warns where it is written, nested or not
       "inputBox.pasteFold has an unknown key 'maxChar'; ignored",
     ],
     ["the profile", { interruptKey: "x" }, "the profile has an unknown key 'interruptKey'; ignored"],
+    [
+      "a typed composer",
+      { screenState: { ...SCREEN_STATE, typedComposer: { source: TYPED, flag: "u" } } },
+      "screenState.typedComposer has an unknown key 'flag'; ignored",
+    ],
   ];
   for (const [name, profile, warning] of rows) {
     test(`${name}`, () => {
@@ -60,8 +67,15 @@ describe("a key a section does not know warns where it is written, nested or not
         sessionRegistry: REGISTRY,
         inputBox: { ...BOX, pasteFold: FOLD },
         interruptKeys: "\u001b",
+        screenState: { ...SCREEN_STATE, typedComposer: { source: TYPED, flags: "u" } },
       }),
     ).toEqual([]);
+  });
+
+  test("a typed composer that does not compile is refused, naming it", () => {
+    expect(refusalOf({ screenState: { ...SCREEN_STATE, typedComposer: { source: "(" } } })).toContain(
+      "screenState.typedComposer",
+    );
   });
 });
 

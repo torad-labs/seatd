@@ -187,3 +187,25 @@ describe("a screen rebuilt from a replay", () => {
     expect(harness.frameOf()).toContain("after");
   });
 });
+
+describe("a replay that fails after it resized", () => {
+  test("a replay that resized and then throws falls back to a clean screen at its last resize's size", () => {
+    const harness = createHarness(seat);
+    const badChunk = new Proxy(encoder.encode("bad"), {
+      get: (): never => {
+        throw new Error("corrupt replay bytes");
+      },
+    });
+
+    harness.screens.restore(seat, {
+      size: { cols: 12, rows: 3 },
+      steps: [
+        { kind: "resize", size: { cols: 20, rows: 5 } },
+        { kind: "resize", size: { cols: 16, rows: 4 } },
+        { kind: "output", bytes: badChunk },
+      ],
+    });
+
+    expect(harness.screens.sizeOf(seat)).toEqual({ cols: 16, rows: 4 });
+  });
+});

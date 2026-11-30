@@ -83,5 +83,22 @@ function parseGridSize(
   return ok({ cols: cols.value, rows: rows.value });
 }
 
+/** One step of a replay as its size sees it: output, which keeps the size, or a resize to a new one. */
+type ReplaySizeStep = { readonly kind: "output" } | { readonly kind: "resize"; readonly size: GridSize };
+
+/** The size a replay leaves its screen at: its last resize's, else the size it opens at. */
+function replayEndSize(replay: {
+  readonly size: GridSize;
+  readonly steps: readonly ReplaySizeStep[];
+}): GridSize {
+  for (let index = replay.steps.length - 1; index >= 0; index -= 1) {
+    const step = replay.steps[index];
+    if (step?.kind === "resize") {
+      return step.size;
+    }
+  }
+  return replay.size;
+}
+
 export type { GridAxis, GridLimits, GridSize, GridSizeFailure, RawGridSize };
-export { CANONICAL_GRID_SIZE, parseGridSize, VIEWPORT_GRID_LIMITS };
+export { CANONICAL_GRID_SIZE, parseGridSize, replayEndSize, VIEWPORT_GRID_LIMITS };

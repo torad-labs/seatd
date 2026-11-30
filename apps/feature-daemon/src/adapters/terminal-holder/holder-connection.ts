@@ -19,7 +19,14 @@ import type {
 } from "#features/seats/terminal-holder.port.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import { err } from "#kernel/result.ts";
-import { CONNECTION_ENDED, end, type Session, type SpawnAnswer, send } from "./holder-session-state.ts";
+import {
+  CONNECTION_ENDED,
+  end,
+  finishDetach,
+  type Session,
+  type SpawnAnswer,
+  send,
+} from "./holder-session-state.ts";
 import { createHolderWaits } from "./holder-waits.ts";
 
 /*
@@ -40,14 +47,15 @@ function beginDetach(session: Session): Promise<void> | undefined {
   }
   session.isDetached = true;
   if (!session.isDetaching) {
-    session.isDetaching = true;
+    // The detach frame is the last one queued: once it is, `send` takes no more.
     send(session, encodeDetach());
+    session.isDetaching = true;
   }
   if (isSessionEnded(session)) {
     return undefined;
   }
   if (session.unsent.length === 0) {
-    end(session, "this daemon detached");
+    finishDetach(session);
     return undefined;
   }
   const drained = session.drained ?? Promise.withResolvers<void>();
@@ -82,7 +90,7 @@ function checkpoint(session: Session, id: number, drawn: ScreenCheckpoint): void
 }
 
 function spawn(session: Session, request: TerminalSpawn): Promise<SpawnAnswer> {
-  if (session.phase.kind === "ended") {
+  if (session.phase.kind === "ended" || session.isDetaching) {
     return Promise.resolve(err({ reason: CONNECTION_ENDED }));
   }
   session.nextRequest += 1;

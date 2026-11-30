@@ -219,20 +219,30 @@ function flush(state: ReaderState): void {
   armCheck(state);
 }
 
+/**
+ * Arms the flush `delayMs` from now, or sooner when one is already armed for later: a reader that is free now is sent
+ * its orders at once, whatever a failed start's backoff has a new reader wait for (`flush` waits that out itself).
+ */
 function scheduleFlush(state: ReaderState, delayMs = 0): void {
-  if (state.flush === undefined && !state.isClosed) {
-    const waitMs = Math.max(delayMs, state.nextStartAt - performance.now());
-    state.flush = setTimeout(
-      () => {
-        try {
-          flush(state);
-        } catch (error) {
-          state.deps.logger.error("flushing seat reader orders threw", { error });
-        }
-      },
-      Math.max(0, waitMs),
-    );
+  if (state.isClosed) {
+    return;
   }
+  const waitMs = Math.max(0, delayMs);
+  const dueAt = performance.now() + waitMs;
+  if (state.flush !== undefined) {
+    if (state.flushDueAt <= dueAt) {
+      return;
+    }
+    clearTimeout(state.flush);
+  }
+  state.flushDueAt = dueAt;
+  state.flush = setTimeout(() => {
+    try {
+      flush(state);
+    } catch (error) {
+      state.deps.logger.error("flushing seat reader orders threw", { error });
+    }
+  }, waitMs);
 }
 
 function ask(state: ReaderState, order: SeatOrder): Promise<ReaderAnswer | undefined> {
@@ -252,6 +262,7 @@ function createSeatReader(deps: SeatReaderDeps): SeatReader {
     queued: [],
     pauses: new Map(),
     flush: undefined,
+    flushDueAt: 0,
     check: undefined,
     checkDueAt: 0,
     startupFailures: 0,

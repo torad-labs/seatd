@@ -36,16 +36,18 @@ function startOf(facts: ProcessFacts, pid: number): string | undefined {
   return read.value.start;
 }
 
-/** Whether the process with `pid` still exists: `ESRCH` proves dead; success or `EPERM` proves alive. */
+const MAX_POSIX_PID = 2_147_483_647;
+
+/** Whether the process with `pid` still exists: invalid PIDs and `ESRCH` are dead; success or `EPERM` proves alive. */
 export function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0 || pid > MAX_POSIX_PID) {
+    return false;
+  }
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    if (codeOf(error) === "ESRCH") {
-      return false;
-    }
-    return true;
+    return codeOf(error) === "EPERM";
   }
 }
 

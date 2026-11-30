@@ -89,6 +89,13 @@ function createInboxFolder(options: { readonly root: string }): InboxFolder {
   };
 }
 
+const PROVEN_DEAD_SOCKET_CODES: ReadonlySet<string> = new Set(["ENOENT", "ECONNREFUSED", "ENOTSOCK"]);
+
+function isProvenDeadSocketError(error: unknown): boolean {
+  const code = codeOf(error);
+  return code !== undefined && PROVEN_DEAD_SOCKET_CODES.has(code);
+}
+
 function probeSocketAlive(socketPath: string): Promise<boolean> {
   return new Promise((resolve) => {
     let isSettled = false;
@@ -113,19 +120,18 @@ function probeSocketAlive(socketPath: string): Promise<boolean> {
         data(): void {
           // Probe ignores any payload bytes.
         },
-        error(): void {
-          finish(false);
+        error(_socket: Bun.Socket, error: Error): void {
+          finish(!isProvenDeadSocketError(error));
         },
         close(): void {
-          finish(false);
+          finish(true);
         },
-        connectError(): void {
-          finish(false);
+        connectError(_socket: Bun.Socket, error: Error): void {
+          finish(!isProvenDeadSocketError(error));
         },
       },
     }).catch((error: unknown) => {
-      const code = codeOf(error);
-      finish(code !== "ENOENT" && code !== "ECONNREFUSED" && code !== undefined && code !== "ENOTSOCK");
+      finish(!isProvenDeadSocketError(error));
     });
   });
 }

@@ -39,6 +39,8 @@ import type { ConnectionHooks, Transport } from "./socket-listener.port.ts";
  */
 
 const MAX_CONTROL_UNSENT_BYTES = 67_108_864;
+/** The most unread output a terminal that ends keeps ahead of its `exited`; more than this is a flood's, dropped. */
+const MAX_EXIT_TAIL_BYTES = 65_536;
 const DATA_FRAME_OVERHEAD_BYTES: number = FRAME_LENGTH_BYTES + FRAME_KIND_BYTES + TERMINAL_ID_BYTES;
 const HELLO_DEADLINE_MS = 5000;
 const MAX_UNAUTHENTICATED_CONNECTIONS = 16;
@@ -107,7 +109,8 @@ function _sendExited(state: ServerState, connection: HolderConnection, id: numbe
   if (!_isActiveController(state, connection)) {
     return;
   }
-  connection.queue.dropTerminal(id);
+  // The output it wrote before it ended goes ahead of `exited`, unless it is flooding or past a small tail.
+  connection.queue.endTerminal(id, MAX_EXIT_TAIL_BYTES);
   _sendControl(state, connection, encodeExited({ id, code: exit.code, signal: exit.signal }));
 }
 

@@ -163,6 +163,27 @@ function _dropTerminal(state: LiveQueuesState, terminalId: number): number {
   return droppedBytes;
 }
 
+/**
+ * Takes a terminal's unread frames out of the live queues, in order, when they are a healthy tail: at most
+ * `maxTailBytes`, from a terminal that is not flooding. Undefined, with the frames kept, when they are not.
+ */
+function _takeTail(
+  state: LiveQueuesState,
+  terminalId: number,
+  maxTailBytes: number,
+): Uint8Array[] | undefined {
+  const queue = state.queues.get(terminalId);
+  if (queue === undefined) {
+    return [];
+  }
+  if (state.floodEpisodes.has(terminalId) || queue.unsentBytes > maxTailBytes) {
+    return undefined;
+  }
+  const tail = queue.frames.slice(queue.head);
+  _dropTerminal(state, terminalId);
+  return tail;
+}
+
 /** Default unread live output cap per terminal: 2 MiB. */
 export const DEFAULT_MAX_TERMINAL_UNSENT_BYTES: number = MAX_TERMINAL_UNSENT_DEFAULT;
 /** Default live bytes drained from one terminal per round-robin turn: 64 KiB. */
@@ -189,6 +210,7 @@ export interface LiveOutputQueues {
   enqueue(terminalId: number, frame: Uint8Array): void;
   pumpTurn(transport: Transport): LiveTurnOutcome;
   dropTerminal(terminalId: number): number;
+  takeTail(terminalId: number, maxTailBytes: number): Uint8Array[] | undefined;
   clear(): void;
   unsentBytes(): number;
   terminalUnsentBytes(terminalId: number): number;
@@ -210,6 +232,8 @@ export function createLiveOutputQueues(options: LiveOutputQueuesOptions = {}): L
     enqueue: (terminalId: number, frame: Uint8Array): void => _enqueue(state, terminalId, frame),
     pumpTurn: (transport: Transport): LiveTurnOutcome => _pumpOneTurn(state, transport),
     dropTerminal: (terminalId: number): number => _dropTerminal(state, terminalId),
+    takeTail: (terminalId: number, maxTailBytes: number): Uint8Array[] | undefined =>
+      _takeTail(state, terminalId, maxTailBytes),
     clear: (): void => {
       state.queues.clear();
       state.activeTerminals.clear();
