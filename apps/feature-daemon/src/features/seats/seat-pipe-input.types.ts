@@ -15,6 +15,50 @@ interface PipeLineOut {
   readonly isPinned?: true | undefined;
 }
 
+type PipeControlCapabilityName = "desktop-set-model" | "pipe-set-model" | "answer-question";
+
+interface PipeQuestionAnnotation {
+  readonly notes?: string | undefined;
+}
+
+type PipeControlCommandDraft =
+  | { readonly kind: "desktopSetModel"; readonly hostSession: string; readonly model: string }
+  | { readonly kind: "pipeSetModel"; readonly model: string }
+  | {
+      readonly kind: "answerQuestion";
+      readonly toolUseId?: string | undefined;
+      readonly answers?: Readonly<Record<string, string>> | undefined;
+      readonly annotations?: Readonly<Record<string, PipeQuestionAnnotation>> | undefined;
+      readonly deny?: true | undefined;
+      readonly message?: string | undefined;
+    };
+
+type PipeControlCommandOut = PipeControlCommandDraft & { readonly id: string };
+
+type PipeControlOutcomeErrorKind = "transport" | "uncertain" | "not-pending" | "refused";
+
+type PipeControlOutcomeIn =
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly via?: "desktop" | "pipe" | undefined;
+      readonly note?: string | undefined;
+      readonly requestId?: string | undefined;
+      readonly toolUseId?: string | undefined;
+      readonly behavior?: "allow" | "deny" | undefined;
+    }
+  | {
+      readonly id: string;
+      readonly ok: false;
+      readonly reason: string;
+      readonly errorKind?: PipeControlOutcomeErrorKind | undefined;
+    };
+
+interface PipeTakeResult {
+  readonly next: PipeLineOut | undefined;
+  readonly control?: PipeControlCommandOut | undefined;
+}
+
 interface PipeInputsDeps {
   readonly clock: Pick<Clock, "now" | "monotonicMs" | "setTimer" | "clearTimer">;
   /** The seat's running pipe process: its token and when its caller reported it started. */
@@ -27,17 +71,32 @@ interface PipeAsk extends PipeTarget {
   readonly written: string | undefined;
   /** A line the launcher was handed and wrote nothing of, as when the program's input closed first. */
   readonly unwritten?: string | undefined;
+  readonly capabilities?: readonly PipeControlCapabilityName[] | undefined;
+  readonly controlResult?: PipeControlOutcomeIn | undefined;
+  readonly isControlReport?: true | undefined;
   readonly connectionLost?: AbortSignal | undefined;
 }
 
 interface PipeInputs {
   /** A pre-launch or out-of-scope line never reaches this program. */
   offer(seat: SeatName, line: string, sent: SentLineOptions): Promise<PipeOffer>;
+  /** Offer a control command (`desktopSetModel`, `pipeSetModel`, `answerQuestion`) to `seat`'s launcher. */
+  offerControl(seat: SeatName, command: PipeControlCommandDraft): Promise<PipeControlOutcomeIn>;
+  /** The longest an offered command of `kind` can take to be answered, counted on `monotonicMs`. */
+  controlWorstCaseMs(kind: PipeControlCommandDraft["kind"]): number;
+  /** The clock the control windows run on, so a caller can keep its own deadline on it. */
+  monotonicMs(): number;
   target(seat: SeatName): PipeTarget | undefined;
-  /** Acknowledge the last line and ask for the next, withdrawing that ask when its connection closes. */
+  /** Acknowledge the last line and ask for the next line (kept for line-only callers). */
   take(seat: SeatName, ask: PipeAsk): Promise<Result<PipeLineOut | undefined, string>>;
+  /** Acknowledge the last line or control outcome and ask for the next line or control command. */
+  takeInput(seat: SeatName, ask: PipeAsk): Promise<Result<PipeTakeResult, string>>;
   /** Whether a live launcher for `seat`'s current process is actively asking for relayed input lines. */
   isReady(seat: SeatName): boolean;
+  /** Whether `seat`'s live launcher is ready and advertises `capability`. */
+  hasCapability(seat: SeatName, capability: PipeControlCapabilityName): boolean;
+  /** Settle any pending lines or control commands when a pipe seat's process ends. */
+  onSeatEnded(seat: SeatName, token: string): void;
 }
 
 interface SentLineOptions {
@@ -45,4 +104,17 @@ interface SentLineOptions {
   readonly target?: PipeTarget | undefined;
 }
 
-export type { PipeAsk, PipeInputs, PipeInputsDeps, PipeLineOut, PipeOffer, SentLineOptions };
+export type {
+  PipeAsk,
+  PipeControlCapabilityName,
+  PipeControlCommandDraft,
+  PipeControlCommandOut,
+  PipeControlOutcomeErrorKind,
+  PipeControlOutcomeIn,
+  PipeInputs,
+  PipeInputsDeps,
+  PipeLineOut,
+  PipeOffer,
+  PipeTakeResult,
+  SentLineOptions,
+};

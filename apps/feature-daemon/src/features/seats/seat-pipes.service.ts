@@ -112,6 +112,7 @@ interface Pipes {
   readonly deps: PipeLaunchesDeps;
   readonly waiting: Map<SeatName, Waiting>;
   readonly running: Map<SeatName, Running>;
+  onEnded?(seat: SeatName, token: string): void;
 }
 
 /** Holds the leader as the seat's process, and registers it under its seat and token so the reports reach it. */
@@ -123,6 +124,7 @@ function run(pipes: Pipes, leader: PipeLeader & { readonly token: string }): Sea
       if (pipes.running.get(leader.seat)?.key === key) {
         pipes.running.delete(leader.seat);
       }
+      pipes.onEnded?.(leader.seat, leader.token);
     },
   });
   pipes.running.set(leader.seat, {
@@ -282,11 +284,16 @@ function report(pipes: Pipes, sent: PipeReport & { readonly seat: SeatName }): R
 
 function createPipeLaunches(deps: PipeLaunchesDeps): PipeLaunches {
   const pipes: Pipes = { deps, waiting: new Map(), running: new Map() };
+  const inputs = createPipeInputs({
+    clock: deps.clock,
+    runningOf: (seat: SeatName) => pipes.running.get(seat),
+  });
+  pipes.onEnded = inputs.onSeatEnded;
   return {
     launch: () => launchNew(pipes),
     adopt: (adoption: PipeAdoption) => adopt(pipes, adoption),
     report: (seat: SeatName, sent: PipeReport) => report(pipes, { ...sent, seat }),
-    inputs: createPipeInputs({ clock: deps.clock, runningOf: (seat: SeatName) => pipes.running.get(seat) }),
+    inputs,
   };
 }
 

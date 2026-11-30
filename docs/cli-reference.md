@@ -43,6 +43,7 @@ This is the complete reference for seatd's command-line programs. For a guided f
   - [--remote over SSH](#--remote-over-ssh)
   - [seatd-web](#seatd-web)
 - [Pipe seats: seatd-pipe](#pipe-seats-seatd-pipe)
+  - [set-model and answer](#set-model-and-answer)
 - [Maintenance](#maintenance)
   - [doctor](#doctor) · [version](#version) · [logOutput](#logoutput) · [legacy](#legacy)
   - [seatd-daemon and seatd-holder](#seatd-daemon-and-seatd-holder)
@@ -1017,6 +1018,50 @@ plan can wrap the command or add arguments.
 
 A leading `--acp` or `--codex` selects a Desktop bridge mode instead; a leading `--sync-agy [--watch]` mirrors
 transcripts without launching a pipe seat. See the [Desktop Pipe Seats](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats) wiki page.
+
+### set-model and answer
+
+```
+seatd set-model SEAT MODEL
+seatd answer SEAT [--tool-use ID] (--answers JSON [--annotations JSON] | --deny [--message TEXT])
+```
+
+Both act on a live Desktop pipe seat, named by seat name, alias or Desktop `local_…` session id, through the
+`pipeControl` verb; a daemon that does not advertise `pipe-control` is not asked, and the answer is `unsupported`.
+
+`set-model` (also `setModel`) asks Desktop itself to switch, through a sibling Desktop seat's
+`set_session_model`, so Desktop's model chip and its stored model follow (`"via":"desktop"`,
+`"persistedInDesktop":true`). A sibling that cannot be reached, or whose call Desktop does not answer in time, is
+passed over for the next. With no sibling that switched it, `seatd-pipe` switches alone (`"via":"pipe"`,
+`"persistedInDesktop":false`); Desktop then still shows, and on restart returns to, its stored model. A turn that is
+running is waited for, for at most half the switch's budget; a switch not started by then is refused unchanged. The
+whole switch is answered within four minutes, inside the client's five-minute wait for a reply.
+
+What may still happen is said, never hidden. A Desktop call that went unanswered may land later, and Desktop then
+switches after all: the `note` of a switch made in the pipe, or the `reason` of a refusal, names the sibling it went
+through and says so. A refusal that says the program did not answer in time, or that a write was still under way, may
+still take effect. Any other refusal changed nothing.
+
+`answer` answers or denies the program's pending `AskUserQuestion` and closes Desktop's dialog. `--tool-use` (or
+`--tool-use-id`) picks one prompt when more than one is open, by its tool use id, or by its request id for a prompt
+that named none, as the refusal listing the open prompts gives them. `--answers` maps question text to answer text;
+`--annotations` maps question text to `{"notes":"…"}`. A prompt is pending until it is answered, here or in Desktop,
+the program cancels it, its turn ends, or the program is replaced; an answer is written only if its prompt is still
+pending at that moment. An answer that cannot be written within a few seconds is never written later and its prompt
+stays pending, unless the refusal says it was already being written and may still land.
+
+```json
+{"ok":true,"command":"setModel","seat":"eli","model":"claude-opus-4-6","via":"desktop","persistedInDesktop":true,"note":"…","result":{…}}
+{"ok":true,"command":"answer","status":"answered","seat":"eli","requestId":"…","toolUseId":"toolu_…","behavior":"allow","result":{…}}
+{"ok":false,"command":"answer","status":"not-pending","seat":"eli","error":"NOT_PENDING","reason":"no pending AskUserQuestion on seat","result":{…}}
+```
+
+A failure carries `status`: `unsupported` (the daemon, seat or launcher cannot do it), `refused`, or for `answer`
+`not-pending`, and `error`, a code as every command's is: `UNSUPPORTED` or `NOT_PENDING` for a status the daemon
+answered with, else the daemon's or the client's own (`BACKEND_DENIED`, `UNKNOWN_SEAT`, …). `seat` is the seat a daemon's
+answer names; when the call failed instead, refused by the daemon or by the client before it reached one, it is the
+seat as it was typed. A failure exits 4,
+or 3 for a seat that is not running.
 
 ## Maintenance
 

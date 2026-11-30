@@ -228,18 +228,21 @@ async function runPipeInput(context: PipeContext, args: PipeInputArguments): Pro
   if (!seat.ok) {
     return { kind: "refused", failure: invalidSeatNameFailure(args.seat) };
   }
-  const taken = await context.features.seats.pipes.inputs.take(seat.value, {
+  const taken = await context.features.seats.pipes.inputs.takeInput(seat.value, {
     token: args.token,
     written: args.written,
     unwritten: args.unwritten,
     childId: args.childId,
     cancelScope: args.cancelScope,
+    capabilities: args.capabilities,
+    controlResult: args.controlResult,
+    isControlReport: args.isControlReport,
     connectionLost: context.connectionLost,
   });
   if (!taken.ok) {
     return { kind: "refused", failure: { code: "UNKNOWN_SEAT", reason: taken.error } };
   }
-  return { kind: "reply", result: pipeInputResultOf({ next: taken.value }) };
+  return { kind: "reply", result: pipeInputResultOf(taken.value) };
 }
 
 /** What the pipe verbs run against: the seat service's spawn and its pipe launches, and the sessions' pending bypass. */

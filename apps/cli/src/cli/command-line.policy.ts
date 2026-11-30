@@ -9,6 +9,7 @@ import { type CommandTokens, operandAt, splitAtTerminator, tokenize } from "./co
 import { takeGlobalOptions } from "./global-options.policy.ts";
 import { commandHelpRefusal, type HelpPage, helpPageOf } from "./help-topic.policy.ts";
 import { buildKeyboardCommand, type KeyboardCommand } from "./keyboard-command.policy.ts";
+import { buildPipeControlCommand, type PipeControlCommand } from "./pipe-control-command.policy.ts";
 import { buildReading, isReadingName, type ReadingCommand } from "./reading-commands.policy.ts";
 import { buildResize, type ResizeCommand } from "./resize-command.policy.ts";
 import { buildScreenState, type ScreenStateCommand } from "./screen-state-command.policy.ts";
@@ -68,37 +69,19 @@ function buildToolOrWait(
   }
 }
 
-function buildSeatTargeted(
-  name: Exclude<
-    CommandName,
-    | (typeof BARE_COMMANDS)[number]
-    | ReadingCommand["name"]
-    | "rename"
-    | "resize"
-    | "logOutput"
-    | "waitFor"
-    | "signalChannel"
-    | "wait"
-    | "declare"
-    | "start"
-    | "stop"
-    | "screenState"
-    | "seatProcessCheck"
-    | "sessionInspect"
-    | "sessionBind"
-    | "sessionClear"
-    | "deliveryStatus"
-    | "bypassOnFirstLaunch"
-    | "sendMessage"
-    | "capture"
-    | "groupSet"
-    | "groupStatus"
-    | "sendKey"
-    | "sendKeys"
-    | "type"
-  >,
-  tokens: CommandTokens,
-): ParsedCommand {
+type SeatTargetedName =
+  | "undeclare"
+  | "resume"
+  | "restart"
+  | "attach"
+  | "status"
+  | "seatInfo"
+  | "readStyledScreen"
+  | "readScreen"
+  | "subscribe"
+  | "interrupt";
+
+function buildSeatTargeted(name: SeatTargetedName, tokens: CommandTokens): ParsedCommand {
   const seat = operandAt(tokens, 0);
   if (name === "subscribe") {
     return { name, seat, isUntilStdinCloses: tokens.switches.has("--until-stdin-closes") };
@@ -125,6 +108,9 @@ function buildCommand(
   }
   const first = operandAt(tokens, 0);
   switch (name) {
+    case "setModel":
+    case "answer":
+      return buildPipeControlCommand(name, tokens);
     case "declare":
       return buildDeclare(tokens, cwd);
     case "start":
@@ -220,6 +206,7 @@ type ParsedCommand =
   | { readonly name: "declare"; readonly request: DeclareRequest }
   | { readonly name: "undeclare"; readonly seat: string }
   | { readonly name: "rename"; readonly seat: string; readonly to: string }
+  | PipeControlCommand
   | ResizeCommand
   | StartCommand
   | StopCommand

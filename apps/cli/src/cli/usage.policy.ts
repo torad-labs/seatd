@@ -14,6 +14,14 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
     "rename <seat> <new-name>",
     "call the seat by a new name, its harness session too; a running seat still answers to the name its process was launched under",
   ],
+  setModel: [
+    "set-model <seat> <model>",
+    "switch a live Desktop pipe seat's model via Desktop's set_session_model when a sibling Desktop seat is live, or in seatd-pipe when it is the sole live Desktop seat",
+  ],
+  answer: [
+    "answer <seat> [--tool-use <id>] [--answers <json>] [--annotations <json>] [--deny] [--message <text>]",
+    "answer or deny a pending AskUserQuestion prompt on a live Desktop pipe seat and close Desktop's dialog",
+  ],
   resize: [
     "resize <seat> <cols>x<rows>",
     "set the seat's terminal to that many columns and rows, which every viewer then sees and the program redraws for; it changes the seat itself, not your view of it, so put it back when you are done",
@@ -173,6 +181,8 @@ export const HELP_GROUPS: readonly (readonly [heading: string, commands: readonl
       "restart",
       "bypassOnFirstLaunch",
       "rename",
+      "setModel",
+      "answer",
       "resize",
       "recover",
       "spawn",

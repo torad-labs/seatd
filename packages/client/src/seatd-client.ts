@@ -5,6 +5,7 @@ import { WAIT_ANSWER_GRACE_MS, WAIT_TIMEOUT_ARGUMENT } from "@seatd/protocol/wai
 import { type ClientFailure, closedFailure } from "./client-failure.ts";
 import { inboxStoreVerbsOf } from "./inbox-store-verbs.service.ts";
 import { nameVerbsOf } from "./name-verbs.service.ts";
+import { pipeControlVerbsOf } from "./pipe-control-verbs.service.ts";
 import type {
   ClientEvent,
   SeatdClient,
@@ -28,6 +29,7 @@ function clientOver(connection: SeatdConnection): SeatdClient {
     ...verbsOf(connection),
     ...nameVerbsOf(connection),
     ...inboxStoreVerbsOf(connection),
+    ...pipeControlVerbsOf(connection),
     events(): AsyncGenerator<ClientEvent, void, void> {
       return connection.events();
     },

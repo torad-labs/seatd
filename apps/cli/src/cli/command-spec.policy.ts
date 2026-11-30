@@ -52,6 +52,12 @@ const SPEC_TABLE = {
   }),
   stop: spec({ operands: ["seat"], valueFlags: ["--episode-label"] }),
   rename: spec({ operands: ["seat", "to"] }),
+  setModel: spec({ operands: ["seat", "model"] }),
+  answer: spec({
+    operands: ["seat"],
+    valueFlags: ["--tool-use", "--tool-use-id", "--answers", "--annotations", "--message"],
+    switchFlags: ["--deny"],
+  }),
   resize: spec({ operands: ["seat", "size"] }),
   resume: spec({ operands: ["seat"], valueFlags: ["--session"] }),
   restart: spec({ operands: ["seat"], valueFlags: ["--session"] }),

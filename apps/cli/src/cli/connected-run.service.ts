@@ -1,3 +1,4 @@
+import { answerCommand } from "../commands/answer.handler.ts";
 import { runAttach } from "../commands/attach.handler.ts";
 import { captureCommand } from "../commands/capture.handler.ts";
 import { bypassOnFirstLaunchCommand } from "../commands/first-launch-bypass.handler.ts";
@@ -21,6 +22,7 @@ import { renameCommand } from "../commands/rename.handler.ts";
 import { resizeCommand } from "../commands/resize.handler.ts";
 import { screenStateCommand } from "../commands/screen-state.handler.ts";
 import { sessionIdentityCommand } from "../commands/session-identity.handler.ts";
+import { setModelCommand } from "../commands/set-model.handler.ts";
 import { subscribeCommand } from "../commands/subscribe.handler.ts";
 import { terminalToolsCommand } from "../commands/terminal-tools.handler.ts";
 import type { CliEnvironment } from "./cli-environment.types.ts";
@@ -174,6 +176,10 @@ function runConnected(command: ConnectedCommand, context: CommandContext): Promi
       return runGroups(command, context);
     case "rename":
       return renameCommand(command, context);
+    case "setModel":
+      return setModelCommand(command, context);
+    case "answer":
+      return answerCommand(command, context);
     case "resize":
       return resizeCommand(command, context);
     default:

@@ -4,6 +4,7 @@ import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
+import { PIPE_CONTROL_CAPABILITY } from "@seatd/protocol/verb-pipe-control";
 import {
   PIPE_PEER_SOCKET_CAPABILITY,
   PIPE_SWAP_REPORTS_CAPABILITY,
@@ -31,6 +32,9 @@ function helloOf(script: Script): JsonValue {
   if (script.hasPeerSocket !== false) {
     capabilities.push(PIPE_PEER_SOCKET_CAPABILITY);
   }
+  if (script.hasPipeControl === true) {
+    capabilities.push(PIPE_CONTROL_CAPABILITY);
+  }
   return {
     ok: true,
     result: { authenticated: true, protocolVersion: 1, capabilities, writeEnc: ["latin1"] },
@@ -46,10 +50,11 @@ const UNKNOWN_TOKEN: JsonValue = {
   reason: "no live seat holds that token",
 };
 
-/** One request the stand-in daemon was sent: its verb and its arguments. */
+/** One request the stand-in daemon was sent: its verb, its arguments, and which connection, by the order they opened. */
 interface Request {
   readonly verb: string;
   readonly args: JsonObject;
+  readonly connection: number;
 }
 
 /** How one daemon answers: `pipeSpawn` and `identify` as the scenario says, the rest as a daemon up and empty does. */
@@ -60,6 +65,8 @@ interface Script {
   readonly hasSwapReports?: boolean;
   /** False for a daemon from before the peer-socket route rule, which a current launcher must not tell a bridge of. */
   readonly hasPeerSocket?: boolean;
+  /** True for a daemon that hands control commands over on `pipeInput`. */
+  readonly hasPipeControl?: boolean;
   /**
    * The answers to `pipeInput`, one per ask, oldest first; once they run out an ask is held unanswered, as a daemon
    * with no line holds it. Absent, the daemon sends no lines.
@@ -72,6 +79,8 @@ interface StandIn {
   readonly root: string;
   /** The arguments of each request of one verb, oldest first. */
   sent(verb: string): readonly JsonObject[];
+  /** Each request of one verb with the connection it came on, oldest first. */
+  requests(verb: string): readonly Request[];
   /** What each `pipeReport` said became of the program, as the daemon reads it. */
   reports(): readonly PipeReportEvent[];
   /** A line for the program comes to the daemon: it answers the ask it holds, or the next ask. */
@@ -83,6 +92,8 @@ interface StandIn {
 
 interface StandInState {
   readonly requests: Request[];
+  readonly connections: WeakMap<Bun.Socket<FrameDecoder>, number>;
+  lastConnection: number;
   script: Script;
   /** The connections whose ask for a line is held, oldest first. */
   readonly heldAsks: Bun.Socket<FrameDecoder>[];
@@ -123,7 +134,7 @@ function answerOf(
   if (isJsonObjectValue(given)) {
     args = given;
   }
-  const request = { verb: payload.verb, args };
+  const request = { verb: payload.verb, args, connection: state.connections.get(socket) ?? 0 };
   state.requests.push(request);
   const answer = answerTo(request, state.script);
   if (answer === "never" && request.verb === "pipeInput") {
@@ -149,6 +160,8 @@ function listen(root: string, state: StandInState): Bun.UnixSocketListener<Frame
       binaryType: "uint8array",
       open(socket: Bun.Socket<FrameDecoder>): void {
         socket.data = new FrameDecoder();
+        state.lastConnection += 1;
+        state.connections.set(socket, state.lastConnection);
       },
       data(socket: Bun.Socket<FrameDecoder>, chunk: Uint8Array): void {
         for (const frame of socket.data.push(chunk).frames) {
@@ -182,12 +195,19 @@ async function standIn(script: Script): Promise<StandIn> {
   const root = made.stdout.toString().trim();
   await Bun.write(`${root}/host.token`, HOST_TOKEN);
   const requests: Request[] = [];
-  const state: StandInState = { requests, script, heldAsks: [] };
+  const state: StandInState = {
+    requests,
+    connections: new WeakMap(),
+    lastConnection: 0,
+    script,
+    heldAsks: [],
+  };
   let server = listen(root, state);
   return {
     root,
     sent: (verb: string): readonly JsonObject[] =>
       requests.filter((request) => request.verb === verb).map((request) => request.args),
+    requests: (verb: string): readonly Request[] => requests.filter((request) => request.verb === verb),
     reports: (): readonly PipeReportEvent[] => reportsIn(requests),
     offer: (answer: JsonValue): void => {
       const held = state.heldAsks.shift();

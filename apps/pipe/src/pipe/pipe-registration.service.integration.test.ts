@@ -2,9 +2,11 @@ import { expect, test } from "bun:test";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { argvFor, inScene, SCOPE, SEAT, until } from "./_pipe-scene.ts";
 import { UNKNOWN_TOKEN } from "./_pipe-stand-in.ts";
+import { createPipeControl } from "./pipe-control.service.ts";
 import { createRelay } from "./pipe-relay.service.ts";
 import { runPipe } from "./pipe-run.service.ts";
 import type { Registration } from "./pipe-run.types.ts";
+import { createStdoutRelay } from "./pipe-stdout-relay.service.ts";
 import { carryTurns } from "./pipe-turns.service.ts";
 
 /*
@@ -21,6 +23,8 @@ const FULL_FLEET: JsonValue = { ok: false, error: "BACKEND_DENIED", reason: FULL
 const PINNED_LINE = '{"type":"user","message":{"role":"user","content":"stale pinned"}}';
 const FOLLOW_LINE = '{"type":"user","message":{"role":"user","content":"follow-up"}}';
 const EXPECTED_REPLACED_POLLS = 3;
+/** The poll that took a control command, the one after, and one more once seatd answers that. */
+const POLLS_PAST_THE_CONTROL = 3;
 
 function localRegistration(root: string): Registration {
   return {
@@ -79,6 +83,48 @@ test("stops polling pipeInput on a permanent refusal instead of spinning", async
     host.started[0]?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });
+});
+
+test("tells a seatd without pipe-control nothing of control: no capabilities, results or reports", async () => {
+  await inScene(
+    { pipeInput: [{ ok: true, result: { control: { id: "c-1", kind: "answerQuestion", deny: true } } }] },
+    async ({ daemon, deps }) => {
+      const relay = createRelay({ write: (): void => undefined, end: (): void => undefined });
+      const caller = Promise.withResolvers<void>();
+      const pumping = relay.pump(
+        (async function* callerInput(): AsyncGenerator<Uint8Array> {
+          yield new TextEncoder().encode("first\n");
+          await caller.promise;
+        })(),
+      );
+      await until(() => relay.hasFirstLine(), "first line written");
+      const registration = localRegistration(daemon.root);
+      const connected = await deps.connect(daemon.root);
+      if (!connected.ok) {
+        throw new Error("the stand-in daemon refused a connection");
+      }
+      registration.client = connected.value;
+      const stop = carryTurns(deps, {
+        registration,
+        relay,
+        program: { childId: () => "child-1", cancelScope: () => undefined },
+        pipeControl: createPipeControl({ relay, stdout: createStdoutRelay(() => undefined) }),
+      });
+      await until(() => daemon.sent("pipeInput").length >= 2, "the poll after the control command");
+      daemon.offer({ ok: true, result: {} });
+      await until(() => daemon.sent("pipeInput").length >= POLLS_PAST_THE_CONTROL, "a third poll");
+      stop();
+      connected.value.close();
+      caller.resolve();
+      await pumping;
+
+      for (const asked of daemon.sent("pipeInput")) {
+        expect(asked).not.toHaveProperty("capabilities");
+        expect(asked).not.toHaveProperty("controlResult");
+        expect(asked).not.toHaveProperty("isControlReport");
+      }
+    },
+  );
 });
 
 test("preserves unwritten acks across replaced insertions without dropping the next line returned by seatd", async () => {

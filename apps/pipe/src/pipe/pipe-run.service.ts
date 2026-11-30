@@ -3,6 +3,7 @@ import { PIPE_PEER_SOCKET_CAPABILITY } from "@seatd/protocol/verb-pipe-seat";
 import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import manifest from "../../package.json" with { type: "json" };
 import { type AdmitInput, type Admitted, admitWithin } from "./pipe-admit.service.ts";
+import type { PipeControlRunner } from "./pipe-control.service.ts";
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
 import { runLocal, runUnseated } from "./pipe-local-run.service.ts";
 import { initialLaunchArgvOf } from "./pipe-model-launch.policy.ts";
@@ -63,6 +64,7 @@ function holdOnceTaken(
     readonly reported: Promise<StartReport>;
     readonly relay: Relay | undefined;
     readonly program: ModelSwitchController;
+    readonly pipeControl: PipeControlRunner | undefined;
   },
 ): { answer(): StartAnswer; stopTurns(): void } {
   const { seat } = registration.plan;
@@ -89,7 +91,12 @@ function holdOnceTaken(
       }
       startRegistrationWatch(deps, registration, seat);
       if (input.relay !== undefined) {
-        stopTurns = carryTurns(deps, { registration, relay: input.relay, program: input.program });
+        stopTurns = carryTurns(deps, {
+          registration,
+          relay: input.relay,
+          program: input.program,
+          pipeControl: input.pipeControl,
+        });
       }
     })
     .catch((error: unknown) => {
@@ -108,15 +115,16 @@ function holdOnceTaken(
  * ends the launcher.
  */
 async function runStarted(client: SeatdClient, started: RelayedProgram): Promise<number> {
-  const { deps, registration, relay, program, childSeats, recorder, drainOutput } = started;
+  const { deps, registration, relay, program, childSeats, pipeControl, recorder, drainOutput } = started;
   if (relay !== undefined) {
     startRelay(deps, relay);
   }
   const reported = reportStart(client, registration.plan, program.pid());
-  const seat = holdOnceTaken(deps, registration, { reported, relay, program });
+  const seat = holdOnceTaken(deps, registration, { reported, relay, program, pipeControl });
   program.allowSwaps();
   const exit = await program.exited;
   registration.isDone = true;
+  pipeControl?.stop();
   childSeats?.stop();
   seat.stopTurns();
   await drainOutput();

@@ -35,6 +35,7 @@ import type { GroupClientVerbs } from "./group-verbs.types.ts";
 import type { InboxStoreClientVerbs } from "./inbox-store-verbs.types.ts";
 import type { NameClientVerbs } from "./name-verbs.types.ts";
 import type { ObservationClientVerbs } from "./observation-verbs.types.ts";
+import type { PipeControlClientVerbs } from "./pipe-control-verbs.types.ts";
 import type { SessionIdentityClientVerbs } from "./session-identity.types.ts";
 
 /** Client-local accepted grid; never serialized onto the daemon's wire. */
@@ -215,7 +216,8 @@ export interface SeatdClient
     GroupClientVerbs,
     NameClientVerbs,
     InboxStoreClientVerbs,
-    ObservationClientVerbs {
+    ObservationClientVerbs,
+    PipeControlClientVerbs {
   /** Durable shared structure, behind `workspaces`; selection and focus stay local to this viewer. */
   workspaceList(): Promise<Result<WorkspaceListResult, ClientFailure>>;
   workspaceGet(workspaceId: string): Promise<Result<WorkspaceResult, ClientFailure>>;

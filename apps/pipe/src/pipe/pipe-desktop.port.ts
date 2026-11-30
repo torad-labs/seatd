@@ -39,6 +39,9 @@ interface DesktopStartSession {
     options: { readonly serverName: string; readonly message: DesktopRecord },
   ): DesktopRecord;
   isEnforcerCall(serverName: string, message: DesktopRecord): boolean;
+  pickerModelIdOf(model: string): string;
+  isMcpReplyError(reply: DesktopRecord | undefined): boolean;
+  mcpReplyTextOf(reply: DesktopRecord | undefined): string;
   createStartSessionEnforcer(options: {
     readonly forward: DesktopMessageForwarder;
     sleep(milliseconds: number): Promise<void>;

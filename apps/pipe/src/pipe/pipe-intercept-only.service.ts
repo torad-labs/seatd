@@ -1,4 +1,5 @@
 import { CONTROL_PREFIXES } from "./pipe-model-switch.policy.ts";
+import { type OpenTurnWatch, USER_LINE_PREFIX } from "./pipe-open-turn.service.ts";
 import type { RelayOptions } from "./pipe-relay.service.ts";
 import type { ModelSwitchController, PipeChild, PipeRunDeps } from "./pipe-run.types.ts";
 
@@ -10,7 +11,10 @@ import type { ModelSwitchController, PipeChild, PipeRunDeps } from "./pipe-run.t
 /** Options that hand each control line to `intercept`, consuming the ones it took; none without an `intercept`. */
 function interceptOnlyOptions(
   intercept: ((line: string) => boolean) | undefined,
-  onError?: (line: string) => void,
+  options?: {
+    readonly onError?: ((line: string) => void) | undefined;
+    readonly openTurn?: Pick<OpenTurnWatch, "onControlLine" | "onUserLine"> | undefined;
+  },
 ): RelayOptions | undefined {
   if (intercept === undefined) {
     return undefined;
@@ -19,11 +23,17 @@ function interceptOnlyOptions(
     controlPrefixes: CONTROL_PREFIXES,
     onControlLine: (line: string): "pass" | "consume" => {
       if (intercept(line) === true) {
+        options?.openTurn?.onControlLine(line, false);
         return "consume";
       }
+      options?.openTurn?.onControlLine(line, true);
       return "pass";
     },
-    ...(onError !== undefined && { onError }),
+    ...(options?.onError !== undefined && { onError: options.onError }),
+    ...(options?.openTurn !== undefined && {
+      userPrefix: USER_LINE_PREFIX,
+      onUserLine: (): void => options.openTurn?.onUserLine(),
+    }),
   };
 }
 
@@ -33,12 +43,13 @@ function fixedChildController(
     readonly deps?: Pick<PipeRunDeps, "err">;
     readonly firstChild: PipeChild;
     readonly onInterceptControl?: ((line: string) => boolean) | undefined;
+    readonly openTurn?: Pick<OpenTurnWatch, "onControlLine" | "onUserLine"> | undefined;
   },
   target: { readonly childId: string; readonly cancelScope: string | undefined },
 ): ModelSwitchController {
-  const { deps, firstChild, onInterceptControl } = input;
+  const { deps, firstChild, onInterceptControl, openTurn } = input;
   return {
-    relayOptions: interceptOnlyOptions(onInterceptControl, deps?.err),
+    relayOptions: interceptOnlyOptions(onInterceptControl, { onError: deps?.err, openTurn }),
     exited: firstChild.exited,
     pid: () => firstChild.pid,
     childId: (): string => target.childId,

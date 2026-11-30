@@ -62,6 +62,12 @@ interface OpenTurnWatch {
   onControlLine(line: string, isPassed: boolean): void;
   /** A user message line went to the running program. */
   onUserLine(): void;
+  /** Whether a turn is currently open on the active program. */
+  isTurnOpen(): boolean;
+  /** Waits until no turn is open: true then, false once `signal` aborts first. */
+  waitUntilIdle(options?: { readonly signal?: AbortSignal }): Promise<boolean>;
+  /** Clears a program-initiated request (e.g. AskUserQuestion) that was answered out-of-band. */
+  clearProgramRequest(requestId: string): void;
   /** Relays `child`'s output once its predecessor's has ended, closing what the predecessor left open. */
   attach(child: PipeChild, options?: AttachChildOptions): void;
   /**
@@ -146,65 +152,146 @@ function outputOf(stdout: StdoutRelay, child: PipeChild, drain: DrainTrigger): P
   return stdout.attach(child.output, { drain });
 }
 
+function waitForIdle(
+  isTurnOpen: () => boolean,
+  idleWaiters: Set<() => void>,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  if (!isTurnOpen()) {
+    return Promise.resolve(true);
+  }
+  if (signal?.aborted === true) {
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve) => {
+    const giveUp = (): void => {
+      if (idleWaiters.delete(wake)) {
+        resolve(false);
+      }
+    };
+    const wake = (): void => {
+      signal?.removeEventListener("abort", giveUp);
+      resolve(true);
+    };
+    idleWaiters.add(wake);
+    signal?.addEventListener("abort", giveUp, { once: true });
+  });
+}
+
+interface WatchState {
+  readonly stdout: StdoutRelay;
+  readonly frames: DesktopTurnFrames;
+  uuid(): string;
+  readonly drainGraceMs: number;
+  readonly idleWaiters: Set<() => void>;
+  running: Ledger;
+  reading: Ledger;
+  drained: Promise<void> | undefined;
+  activeDrain: DrainTrigger | undefined;
+}
+
+function isWatchTurnOpen(state: WatchState): boolean {
+  return state.running.isTurnOpen || state.reading.isTurnOpen;
+}
+
+function notifyWatchIdle(state: WatchState): void {
+  if (isWatchTurnOpen(state) || state.idleWaiters.size === 0) {
+    return;
+  }
+  for (const wake of [...state.idleWaiters]) {
+    state.idleWaiters.delete(wake);
+    wake();
+  }
+}
+
+function attachWatchChild(state: WatchState, child: PipeChild, attachOptions?: AttachChildOptions): void {
+  const nextDrain = createDrainTrigger();
+  const previous = state.drained;
+  if (previous === undefined) {
+    state.activeDrain = nextDrain;
+    state.drained = outputOf(state.stdout, child, nextDrain);
+    return;
+  }
+  state.activeDrain?.trigger(state.drainGraceMs);
+  state.activeDrain = nextDrain;
+  const left = state.running;
+  const next = newLedger();
+  state.running = next;
+  state.drained = previous.then(() => {
+    closeOut(state.stdout, left, { frames: state.frames, uuid: state.uuid, words: SWITCHED });
+    if (attachOptions?.failedSwitch !== undefined) {
+      emitFailedSwitchError(state.stdout, state.frames, attachOptions.failedSwitch);
+    }
+    state.reading = next;
+    notifyWatchIdle(state);
+    return outputOf(state.stdout, child, nextDrain);
+  });
+}
+
 function createOpenTurnWatch(
   stdout: StdoutRelay,
   options: { readonly frames: DesktopTurnFrames; uuid?(): string; readonly drainGraceMs?: number },
 ): OpenTurnWatch {
-  const { frames, uuid = (): string => crypto.randomUUID(), drainGraceMs = DEFAULT_DRAIN_GRACE_MS } = options;
-  let running = newLedger();
-  let reading = running;
-  let drained: Promise<void> | undefined;
-  let activeDrain: DrainTrigger | undefined;
+  const initial = newLedger();
+  const state: WatchState = {
+    stdout,
+    frames: options.frames,
+    uuid: options.uuid ?? ((): string => crypto.randomUUID()),
+    drainGraceMs: options.drainGraceMs ?? DEFAULT_DRAIN_GRACE_MS,
+    idleWaiters: new Set(),
+    running: initial,
+    reading: initial,
+    drained: undefined,
+    activeDrain: undefined,
+  };
   return {
-    onChildLine: (line: string): void => readOutput(reading, line),
+    onChildLine: (line: string): void => {
+      readOutput(state.reading, line);
+      notifyWatchIdle(state);
+    },
     onUserLine: (): void => {
-      running.isTurnOpen = true;
+      state.running.isTurnOpen = true;
+    },
+    isTurnOpen: (): boolean => isWatchTurnOpen(state),
+    waitUntilIdle: (waitOptions?: { readonly signal?: AbortSignal }): Promise<boolean> =>
+      waitForIdle(() => isWatchTurnOpen(state), state.idleWaiters, waitOptions?.signal),
+    clearProgramRequest: (requestId: string): void => {
+      state.running.programAsked.delete(requestId);
+      state.reading.programAsked.delete(requestId);
     },
     onControlLine: (line: string, isPassed: boolean): void => {
       const read = seatLineOf(line);
       if (read.kind === "request" && isPassed) {
-        running.desktopAsked.set(read.requestId, read.subtype);
+        state.running.desktopAsked.set(read.requestId, read.subtype);
       } else if (read.kind === "response") {
-        running.programAsked.delete(read.requestId);
-        reading.programAsked.delete(read.requestId);
+        state.running.programAsked.delete(read.requestId);
+        state.reading.programAsked.delete(read.requestId);
       }
     },
-    attach: (child: PipeChild, attachOptions?: AttachChildOptions): void => {
-      const nextDrain = createDrainTrigger();
-      const previous = drained;
-      if (previous === undefined) {
-        activeDrain = nextDrain;
-        drained = outputOf(stdout, child, nextDrain);
-        return;
-      }
-      activeDrain?.trigger(drainGraceMs);
-      activeDrain = nextDrain;
-      const left = running;
-      const next = newLedger();
-      running = next;
-      drained = previous.then(() => {
-        closeOut(stdout, left, { frames, uuid, words: SWITCHED });
-        if (attachOptions?.failedSwitch !== undefined) {
-          emitFailedSwitchError(stdout, frames, attachOptions.failedSwitch);
-        }
-        reading = next;
-        return outputOf(stdout, child, nextDrain);
-      });
-    },
+    attach: (child: PipeChild, attachOptions?: AttachChildOptions): void =>
+      attachWatchChild(state, child, attachOptions),
     endUnstarted: async (line: string, model: string): Promise<void> => {
       const asked = seatLineOf(line);
       if (asked.kind === "request") {
-        running.desktopAsked.set(asked.requestId, asked.subtype);
+        state.running.desktopAsked.set(asked.requestId, asked.subtype);
       }
-      activeDrain?.trigger(drainGraceMs);
-      await drained;
-      closeOut(stdout, running, { frames, uuid, words: unstartedWords(model) });
-      await stdout.flush();
+      state.activeDrain?.trigger(state.drainGraceMs);
+      await state.drained;
+      closeOut(state.stdout, state.running, {
+        frames: state.frames,
+        uuid: state.uuid,
+        words: unstartedWords(model),
+      });
+      notifyWatchIdle(state);
+      await state.stdout.flush();
     },
     drain: async (): Promise<void> => {
-      activeDrain?.trigger(drainGraceMs);
-      await drained;
-      await stdout.flush();
+      state.activeDrain?.trigger(state.drainGraceMs);
+      await state.drained;
+      state.running.isTurnOpen = false;
+      state.reading.isTurnOpen = false;
+      notifyWatchIdle(state);
+      await state.stdout.flush();
     },
   };
 }

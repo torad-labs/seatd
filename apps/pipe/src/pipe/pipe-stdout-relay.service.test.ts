@@ -70,7 +70,7 @@ test("honors async stdout backpressure and waits for all chunks to drain before 
   expect(totalBytes).toBe(CHUNK_COUNT * CHUNK_SIZE);
 });
 
-test("absorbs registered synthetic control_response frames in any key order while forwarding real lines", async () => {
+test("keeps registered synthetic control_response frames from Desktop in any key order, yet reads them as the program's", async () => {
   const lines: string[] = [];
   const written: string[] = [];
   const relay = createStdoutRelay(
@@ -101,5 +101,6 @@ test("absorbs registered synthetic control_response frames in any key order whil
 
   await relay.attach(stream());
   expect(written.join("")).toBe(`${realResponse}\n`);
-  expect(lines).toEqual([realResponse]);
+  // The program did answer both: whoever tracks what it has open must see those answers, or it keeps them open.
+  expect(lines).toEqual([syntheticFirst, syntheticReordered, realResponse]);
 });

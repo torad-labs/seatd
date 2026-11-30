@@ -7,7 +7,7 @@ import { GROUP_SET_VERB, GROUP_STATUS_VERB } from "./verb-group.ts";
 import { HARNESS_PROFILES_CHECK_VERB } from "./verb-harness-profiles-check.ts";
 import { INBOX_STORE_VERBS } from "./verb-inbox-status.ts";
 import { LOG_OUTPUT_VERB } from "./verb-output-log.ts";
-import { PIPE_INPUT_VERB } from "./verb-pipe-input.ts";
+import { PIPE_RUNTIME_VERBS } from "./verb-pipe-control.ts";
 import { PIPE_REPORT_VERB, PIPE_SPAWN_VERB } from "./verb-pipe-seat.ts";
 import { QUIESCE_VERB } from "./verb-quiesce.ts";
 import { RESPAWN_VERB } from "./verb-respawn.ts";
@@ -282,7 +282,7 @@ export const VERB_TABLE: VerbTable = {
   activityHistory: ACTIVITY_HISTORY_VERB,
   pipeSpawn: PIPE_SPAWN_VERB,
   pipeReport: PIPE_REPORT_VERB,
-  pipeInput: PIPE_INPUT_VERB,
+  ...PIPE_RUNTIME_VERBS,
   seatRename: SEAT_RENAME_VERB,
   bypassOnFirstLaunch: BYPASS_FIRST_LAUNCH_VERB,
   harnessProfilesCheck: HARNESS_PROFILES_CHECK_VERB,

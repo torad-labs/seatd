@@ -1,5 +1,15 @@
 import { argumentsOf, requireStringField } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
+import {
+  type PipeControlCapability,
+  type PipeControlCommand,
+  type PipeControlOutcome,
+  parseCapabilities,
+  parsePipeControlOutcome,
+  pipeControlCommandJson,
+  pipeControlOutcomeJson,
+  readPipeControlCommand,
+} from "./pipe-control-wire.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { objectOf, requireString } from "./result-field-readers.ts";
 import type { VerbSpec } from "./verb-spec.ts";
@@ -35,6 +45,12 @@ interface PipeInputArguments extends PipeTarget {
   readonly written: string | undefined;
   /** The id of a line the launcher was handed and wrote nothing of, as when the program's input closed first. */
   readonly unwritten?: string | undefined;
+  /** Optional control capabilities this launcher supports (omitted by older launchers). */
+  readonly capabilities?: readonly PipeControlCapability[] | undefined;
+  /** Optional outcome of a prior control command executed by the launcher. */
+  readonly controlResult?: PipeControlOutcome | undefined;
+  /** True when this call only reports `controlResult` out-of-band without polling for a line or command. */
+  readonly isControlReport?: true | undefined;
 }
 
 /** A line for the program, without its newline, and the id the launcher reports once it wrote it. */
@@ -45,9 +61,10 @@ interface PipeLine {
   readonly isPinned?: true | undefined;
 }
 
-/** The next line, or none when the daemon had none to give before it answered. */
+/** The next line or control command, or neither when the daemon had none before it answered. */
 interface PipeInputResult {
   readonly next: PipeLine | undefined;
+  readonly control?: PipeControlCommand | undefined;
 }
 
 function parsePipeTarget(fields: JsonObject): ParseResult<PipeTarget> {
@@ -61,6 +78,27 @@ function parsePipeTarget(fields: JsonObject): ParseResult<PipeTarget> {
   return ok({
     ...(childId !== undefined && { childId }),
     ...(cancelScope !== undefined && { cancelScope }),
+  });
+}
+
+function parseControlFields(
+  fields: JsonObject,
+): ParseResult<Pick<PipeInputArguments, "capabilities" | "controlResult" | "isControlReport">> {
+  const capabilities = parseCapabilities(fields.capabilities);
+  if (!capabilities.ok) {
+    return capabilities;
+  }
+  const controlResult = parsePipeControlOutcome(fields.controlResult);
+  if (!controlResult.ok) {
+    return controlResult;
+  }
+  if (fields.isControlReport !== undefined && fields.isControlReport !== true) {
+    return malformed("pipeInput isControlReport must be true when present");
+  }
+  return ok({
+    ...(capabilities.value !== undefined && { capabilities: capabilities.value }),
+    ...(controlResult.value !== undefined && { controlResult: controlResult.value }),
+    ...(fields.isControlReport === true && { isControlReport: true }),
   });
 }
 
@@ -85,12 +123,17 @@ function parsePipeInput(args: JsonObject | undefined): ParseResult<PipeInputArgu
   if (!target.ok) {
     return target;
   }
+  const control = parseControlFields(fields);
+  if (!control.ok) {
+    return control;
+  }
   return ok({
     seat: seat.value,
     token: token.value,
     written: written ?? undefined,
     unwritten: unwritten ?? undefined,
     ...target.value,
+    ...control.value,
   });
 }
 
@@ -109,6 +152,15 @@ function pipeInputArgumentsOf(args: PipeInputArguments): JsonObject {
   if (args.cancelScope !== undefined) {
     json = { ...json, cancelScope: args.cancelScope };
   }
+  if (args.capabilities !== undefined) {
+    json = { ...json, capabilities: [...args.capabilities] };
+  }
+  if (args.controlResult !== undefined) {
+    json = { ...json, controlResult: pipeControlOutcomeJson(args.controlResult) };
+  }
+  if (args.isControlReport === true) {
+    json = { ...json, isControlReport: true };
+  }
   return json;
 }
 
@@ -117,8 +169,16 @@ function readPipeInputResult(result: JsonValue): ParseResult<PipeInputResult> {
   if (!fields.ok) {
     return fields;
   }
+  let control: PipeControlCommand | undefined;
+  if (fields.value.control !== undefined) {
+    const parsedControl = readPipeControlCommand(fields.value.control);
+    if (!parsedControl.ok) {
+      return parsedControl;
+    }
+    control = parsedControl.value;
+  }
   if (fields.value.id === undefined) {
-    return ok({ next: undefined });
+    return ok({ next: undefined, ...(control !== undefined && { control }) });
   }
   const id = requireString(fields.value, "id");
   if (!id.ok) {
@@ -139,16 +199,20 @@ function readPipeInputResult(result: JsonValue): ParseResult<PipeInputResult> {
     line: line.value,
     ...(fields.value.isPinned === true && { isPinned: true }),
   };
-  return ok({ next });
+  return ok({ next, ...(control !== undefined && { control }) });
 }
 
 /** What the daemon answers `pipeInput` with, as `readPipeInputResult` reads it. */
 function pipeInputResultOf(result: PipeInputResult): JsonObject {
+  let control: JsonObject = {};
+  if (result.control !== undefined) {
+    control = { control: pipeControlCommandJson(result.control) };
+  }
   if (result.next === undefined) {
-    return {};
+    return control;
   }
   const { id, line, isPinned } = result.next;
-  return { id, line, ...(isPinned === true && { isPinned: true }) };
+  return { id, line, ...(isPinned === true && { isPinned: true }), ...control };
 }
 
 /** Behind `pipe-input`: the seat's own launcher alone takes its lines, by the seat's token. */

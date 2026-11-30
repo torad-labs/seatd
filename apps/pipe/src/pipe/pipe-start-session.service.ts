@@ -1,11 +1,5 @@
 import { modelSwitchesOf } from "@seatd/protocol/verb-pipe-seat-results";
-import type {
-  DesktopMessageForwarder,
-  DesktopRecord,
-  DesktopStartSession,
-  Every,
-  StartSessionEnforcer,
-} from "./pipe-desktop.port.ts";
+import type { DesktopRecord, DesktopStartSession, Every, StartSessionEnforcer } from "./pipe-desktop.port.ts";
 import { initialActiveSwitchOf, initialProgramOf } from "./pipe-model-switch.policy.ts";
 import type { Insertion } from "./pipe-relay.service.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
@@ -23,6 +17,8 @@ import { raceWithTimeout } from "./pipe-stream-drain.service.ts";
 
 /** The `ccd_session` tools whose calls the enforcer reads Desktop's answer to. */
 const ENFORCED_TOOLS = ["start_session", "dismiss_task"] as const;
+/** Request ids of the calls this launcher makes to Desktop itself: the program never asked them, so never hears them. */
+const SYNTHETIC_REQUEST_PREFIX = "seatd-pipe-model-";
 const SYNTHETIC_CALL_TIMEOUT_MS = 10_000;
 const ENFORCEMENT_TIMEOUT_MS = 30_000;
 
@@ -30,6 +26,11 @@ interface StartSessionInterceptor {
   onChildLine(line: string): void;
   tryInterceptStdin(line: string): boolean;
   bindInsert(insert: (line: string, isCurrent?: () => boolean) => Promise<Insertion>): void;
+  forwardMcp(
+    serverName: string,
+    message: DesktopRecord,
+    options?: { readonly timeoutMs?: number },
+  ): Promise<DesktopRecord | undefined>;
   setActive(isActive: boolean): void;
   stop(): void;
 }
@@ -96,40 +97,38 @@ function observeChildLine(state: InterceptorState, line: string): void {
   }
 }
 
-function forwardSynthetic(state: InterceptorState): DesktopMessageForwarder {
-  return async (serverName: string, message: DesktopRecord): Promise<DesktopRecord | undefined> => {
-    if (state.isStopped) {
-      return undefined;
-    }
-    const requestId = `seatd-pipe-model-${state.uuid()}`;
-    const deferred = Promise.withResolvers<DesktopRecord | undefined>();
-    state.syntheticCalls.set(requestId, deferred);
-    state.writeToDesktop(JSON.stringify(state.bridge.mcpMessageRequest(requestId, { serverName, message })));
-    const outcome = await raceWithTimeout(deferred.promise, state.syntheticCallTimeoutMs, state.activeTimers);
-    if (outcome.kind === "timeout") {
-      state.syntheticCalls.delete(requestId);
-      state.onError?.(
-        `seatd-pipe: synthetic Desktop MCP call ${requestId} timed out after ${state.syntheticCallTimeoutMs}ms`,
-      );
-      return undefined;
-    }
-    return outcome.value;
-  };
+async function sendSyntheticMcp(
+  state: InterceptorState,
+  serverName: string,
+  message: DesktopRecord,
+  options?: { readonly timeoutMs?: number },
+): Promise<DesktopRecord | undefined> {
+  if (state.isStopped) {
+    return undefined;
+  }
+  const timeoutMs = options?.timeoutMs ?? state.syntheticCallTimeoutMs;
+  const requestId = `${SYNTHETIC_REQUEST_PREFIX}${state.uuid()}`;
+  const deferred = Promise.withResolvers<DesktopRecord | undefined>();
+  state.syntheticCalls.set(requestId, deferred);
+  state.writeToDesktop(JSON.stringify(state.bridge.mcpMessageRequest(requestId, { serverName, message })));
+  const outcome = await raceWithTimeout(deferred.promise, timeoutMs, state.activeTimers);
+  if (outcome.kind === "timeout") {
+    state.syntheticCalls.delete(requestId);
+    state.onError?.(`seatd-pipe: synthetic Desktop MCP call ${requestId} timed out after ${timeoutMs}ms`);
+    return undefined;
+  }
+  return outcome.value;
 }
 
-function resolveSyntheticResponse(
-  state: InterceptorState,
-  requestId: string,
-  response: DesktopRecord,
-): boolean {
+/** Hands Desktop's answer to the call still waiting for it; one that gave up has it dropped all the same. */
+function resolveSyntheticResponse(state: InterceptorState, requestId: string, response: DesktopRecord): void {
   const pending = state.syntheticCalls.get(requestId);
   if (pending === undefined) {
-    return false;
+    return;
   }
   state.syntheticCalls.delete(requestId);
   const inner = state.bridge.recordField(response, "response");
   pending.resolve(state.bridge.recordField(inner, "mcp_response"));
-  return true;
 }
 
 async function finishInterceptedStart(
@@ -180,7 +179,7 @@ async function finishInterceptedStart(
 }
 
 function interceptStdinControlResponse(state: InterceptorState, line: string): boolean {
-  if (state.isStopped || (state.syntheticCalls.size === 0 && state.pendingStarts.size === 0)) {
+  if (!line.includes(SYNTHETIC_REQUEST_PREFIX) && (state.isStopped || state.pendingStarts.size === 0)) {
     return false;
   }
   const parsed = parseJsonLine(state.bridge, line);
@@ -192,8 +191,12 @@ function interceptStdinControlResponse(state: InterceptorState, line: string): b
   if (response === undefined || requestId === undefined) {
     return false;
   }
-  if (resolveSyntheticResponse(state, requestId, response)) {
+  if (requestId.startsWith(SYNTHETIC_REQUEST_PREFIX)) {
+    resolveSyntheticResponse(state, requestId, response);
     return true;
+  }
+  if (state.isStopped) {
+    return false;
   }
   const pending = state.pendingStarts.get(requestId);
   if (pending === undefined || state.insertToChild === undefined) {
@@ -243,7 +246,8 @@ function createStartSessionInterceptor(options: InterceptorOptions): StartSessio
     isStopped: false,
   };
   state.enforcer = options.bridge.createStartSessionEnforcer({
-    forward: forwardSynthetic(state),
+    forward: (serverName: string, message: DesktopRecord): Promise<DesktopRecord | undefined> =>
+      sendSyntheticMcp(state, serverName, message),
     sleep: state.sleep,
     every: options.every,
   });
@@ -253,6 +257,11 @@ function createStartSessionInterceptor(options: InterceptorOptions): StartSessio
     bindInsert: (insert: (line: string, isCurrent?: () => boolean) => Promise<Insertion>): void => {
       state.insertToChild = insert;
     },
+    forwardMcp: (
+      serverName: string,
+      message: DesktopRecord,
+      callOptions?: { readonly timeoutMs?: number },
+    ): Promise<DesktopRecord | undefined> => sendSyntheticMcp(state, serverName, message, callOptions),
     setActive: (isActive: boolean): void => {
       state.generation += 1;
       state.isActive = isActive;

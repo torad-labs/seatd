@@ -1,21 +1,25 @@
 import { type ClientFailure, describeFailure } from "@seatd/client/client-failure";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { ERROR_CODE, REFUSAL_REASON } from "@seatd/protocol/error-codes";
+import type { PipeControlOutcome } from "@seatd/protocol/pipe-control-wire";
 import {
   PIPE_INPUT_CAPABILITY,
   pipeInputArgumentsOf,
   readPipeInputResult,
 } from "@seatd/protocol/verb-pipe-input";
+import type { PipeControlRunner } from "./pipe-control.service.ts";
 import { RECONNECT_MS } from "./pipe-registration.service.ts";
 import type { Relay } from "./pipe-relay.service.ts";
 import type { ModelSwitchController, PipeRunDeps, Registration } from "./pipe-run.types.ts";
 import { type LoopStep, runUntilDone } from "./pipe-stream-drain.service.ts";
+import { controlFieldsFor, launchControlCommand } from "./pipe-turns-control.service.ts";
 
 /*
  * A relayed pipe seat's lines from seatd (32-pipe-seats.md): while the program runs, the launcher asks seatd for the
  * next line, puts it in between its caller's lines, and says it wrote it on its next ask. A connection that ends, as
  * at a restart of seatd, is made again, and any pending written/unwritten ack is carried over so seatd hears of it.
  * Permanent refusals stop polling instead of spinning.
+ * A seatd that sends control commands hands them over on the same asks (`pipe-turns-control.service.ts`).
  */
 
 const UNWRITTEN_ACK_ATTEMPTS = 3;
@@ -24,11 +28,13 @@ const UNWRITTEN_ACK_ATTEMPTS = 3;
 interface Asker {
   client: SeatdClient | undefined;
   isStopped: boolean;
+  readonly completedControls: PipeControlOutcome[];
 }
 
 interface PendingAck {
   readonly written: string | undefined;
   readonly unwritten: string | undefined;
+  readonly controlResult?: PipeControlOutcome | undefined;
 }
 
 const NO_ACK: PendingAck = { written: undefined, unwritten: undefined };
@@ -95,6 +101,7 @@ interface Asking {
   readonly relay: Relay;
   readonly asker: Asker;
   readonly program: Pick<ModelSwitchController, "childId" | "cancelScope">;
+  readonly pipeControl?: PipeControlRunner | undefined;
 }
 
 async function acknowledgeUnwritten(deps: PipeRunDeps, asking: Asking, unwrittenId: string): Promise<void> {
@@ -127,6 +134,28 @@ async function acknowledgeUnwritten(deps: PipeRunDeps, asking: Asking, unwritten
   });
 }
 
+/** After an ask seatd did not answer: stop, or ask again later with what this one had to say. */
+async function afterFailedAsk(
+  deps: PipeRunDeps,
+  asking: Asking,
+  failed: { readonly failure: ClientFailure; readonly unsent: PendingAck },
+): Promise<LoopStep<PendingAck>> {
+  const { registration, asker } = asking;
+  if (isStoppedOrAbandoned(asker, registration)) {
+    return { kind: "done" };
+  }
+  if (!isTransientPipeInputFailure(failed.failure, registration)) {
+    deps.err(
+      `seatd-pipe: seat ${registration.plan.seat} stopped asking for lines: ${describeFailure(failed.failure)}`,
+    );
+    return { kind: "done" };
+  }
+  // Any pending written/unwritten ack, and any control outcome, is said again on the next attempt so seatd hears of it.
+  await deps.sleep(RECONNECT_MS);
+  const { written, unwritten, controlResult } = failed.unsent;
+  return { kind: "continue", next: { written, unwritten, controlResult } };
+}
+
 async function pollOneTurn(
   deps: PipeRunDeps,
   asking: Asking,
@@ -150,6 +179,7 @@ async function pollOneTurn(
   }
   const childId = program.childId();
   const cancelScope = program.cancelScope();
+  const toldOfControl = controlFieldsFor(client, asking, pendingAck);
   const asked = await client.call("pipeInput", {
     args: pipeInputArgumentsOf({
       seat: plan.seat,
@@ -158,22 +188,18 @@ async function pollOneTurn(
       unwritten: pendingAck.unwritten,
       childId,
       cancelScope,
+      ...toldOfControl,
     }),
     read: readPipeInputResult,
   });
   if (!asked.ok) {
-    if (isStoppedOrAbandoned(asker, registration)) {
-      return { kind: "done" };
-    }
-    if (!isTransientPipeInputFailure(asked.error, registration)) {
-      deps.err(`seatd-pipe: seat ${plan.seat} stopped asking for lines: ${describeFailure(asked.error)}`);
-      return { kind: "done" };
-    }
-    // Any pending written/unwritten ack is said again on the next attempt so seatd hears of it.
-    await deps.sleep(RECONNECT_MS);
-    return { kind: "continue", next: pendingAck };
+    return afterFailedAsk(deps, asking, {
+      failure: asked.error,
+      unsent: { ...pendingAck, ...toldOfControl },
+    });
   }
   const { next } = asked.value;
+  launchControlCommand(deps, asking, asked.value.control);
   if (next === undefined) {
     return { kind: "continue", next: NO_ACK };
   }
@@ -206,7 +232,7 @@ async function askForLines(deps: PipeRunDeps, asking: Asking): Promise<void> {
  * report up behind it. Answers what stops it, once the program has ended.
  */
 function carryTurns(deps: PipeRunDeps, input: Omit<Asking, "asker">): () => void {
-  const asker: Asker = { client: undefined, isStopped: false };
+  const asker: Asker = { client: undefined, isStopped: false, completedControls: [] };
   void askForLines(deps, { ...input, asker })
     .finally(() => {
       asker.client?.close();
