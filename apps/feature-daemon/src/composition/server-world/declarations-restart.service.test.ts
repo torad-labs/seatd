@@ -182,9 +182,14 @@ describe("restart refuses a seat someone else started meanwhile", () => {
     // Restart kills the seat, and another caller spawns it as soon as its exit is seen, before
     // restart's own start reaches the seat service.
     let other: Promise<unknown> | undefined;
-    void running.exited.then(() => {
-      other = world.spawnSeat("builder-a");
-    });
+    void running.exited.then(
+      () => {
+        other = world.spawnSeat("builder-a");
+      },
+      (error: unknown) => {
+        other = Promise.reject(error);
+      },
+    );
 
     const result = await answeredAtOnce(world.declarations.restart({ seat: "builder-a" }));
     await other;

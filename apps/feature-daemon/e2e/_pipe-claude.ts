@@ -119,7 +119,9 @@ const takeMessage = async (read: Line, uuid: string): Promise<void> => {
     nowWaiting = {
       message,
       timer: setTimeout(() => {
-        void interruptTools();
+        void interruptTools().catch((error: unknown) => {
+          process.stderr.write(`pipe-claude interruptTools failed: ${String(error)}\n`);
+        });
       }, NOW_WAITS_FOR_TOOL_MS),
     };
     return;

@@ -1,0 +1,30 @@
+id: no-unchecked-socket-write
+language: TypeScript
+severity: error
+message: Do not ignore the return value of a Unix socket `.write(...)` call; check for short writes and `-1` errors.
+note: >-
+  Bun's Unix socket `.write(bytes)` returns the number of bytes actually accepted (or -1 on error).
+  Calling `socket.write(...)` as a bare statement silently truncates messages past the kernel send
+  buffer and hides broken-pipe failures, causing protocols to hang waiting for the unwritten tail.
+files: ["apps/*/src/**/*.ts", "packages/*/src/**/*.ts"]
+ignores: ["**/*.test.ts", "**/_*.ts"]
+utils:
+  socket-receiver:
+    any:
+      - kind: identifier
+        regex: "^(socket|peer|socketRef|connection|transport|connected)$"
+      - kind: member_expression
+        has:
+          field: property
+          kind: property_identifier
+          regex: "^(socket|peer|socketRef|connection|transport|connected)$"
+rule:
+  kind: expression_statement
+  has:
+    kind: call_expression
+    has:
+      field: function
+      kind: member_expression
+      all:
+        - has: { field: object, matches: socket-receiver }
+        - has: { field: property, kind: property_identifier, regex: "^write$" }

@@ -93,7 +93,9 @@ function startRelayPump(rig: Rig, stdin: ReturnType<typeof createLineStream>): (
     stdin.push(recordOf(taken.value.line));
     await step(taken.value.id);
   };
-  void step();
+  void step().catch((error: unknown) => {
+    reportError(error);
+  });
   return (): void => {
     isStopped = true;
   };

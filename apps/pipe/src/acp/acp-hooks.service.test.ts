@@ -266,9 +266,13 @@ test("an async SessionEnd hook gets its run at close, and close waits for it wit
   scene.stdin.push(userLine("u-1", "hi"));
   await waitUntil(() => scene.harness.emitted.some((line) => line.type === "result"));
   let isClosed = false;
-  void scene.running.then(() => {
-    isClosed = true;
-  });
+  void scene.running
+    .then(() => {
+      isClosed = true;
+    })
+    .catch((error: unknown) => {
+      reportError(error);
+    });
   scene.stdin.end();
   await ran.promise;
   await Bun.sleep(HELD_MS);

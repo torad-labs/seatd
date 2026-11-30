@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { readInboxLine } from "@seatd/protocol/inbox";
+import { INBOX_MAX_LINE_BYTES, readInboxLine } from "@seatd/protocol/inbox";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { listInboxPending, runInboxAction, sendInboxTurn } from "./inbox-client.service.ts";
 
@@ -11,6 +11,8 @@ import { listInboxPending, runInboxAction, sendInboxTurn } from "./inbox-client.
 
 const SHORT_ID_LEN = 8;
 const HANG_GUARD_MS = 2000;
+const LARGE_BODY_BYTES = 60_000;
+const OVER_LIMIT_BODY_BYTES: number = INBOX_MAX_LINE_BYTES + 1;
 const roots: string[] = [];
 
 afterAll(async () => {
@@ -24,15 +26,25 @@ async function standInDaemon(respond: Respond): Promise<{ readonly socketPath: s
   await Bun.spawn(["mkdir", "-p", root]).exited;
   roots.push(root);
   const socketPath = `${root}/builder.sock`;
+  const carries = new WeakMap<Bun.Socket<undefined>, string>();
   const listener = Bun.listen({
     unix: socketPath,
     allowHalfOpen: true,
     socket: {
       binaryType: "uint8array",
       data(socket: Bun.Socket<undefined>, chunk: Uint8Array): void {
-        for (const raw of new TextDecoder().decode(chunk).split("\n")) {
+        const buffer = (carries.get(socket) ?? "") + new TextDecoder().decode(chunk);
+        const lines = buffer.split("\n");
+        const tail = lines.pop() ?? "";
+        carries.set(socket, tail);
+        for (const raw of lines) {
           if (raw.trim().length > 0) {
-            respond(readInboxLine(raw), (answer) => socket.write(`${JSON.stringify(answer)}\n`));
+            respond(readInboxLine(raw), (answer) => {
+              const written = socket.write(`${JSON.stringify(answer)}\n`);
+              if (written < 0) {
+                socket.terminate();
+              }
+            });
           }
         }
       },
@@ -134,6 +146,47 @@ test("refused pending and refused actions fail at once", async () => {
     expect(pending).toMatchObject({ ok: false, error: { code: "REFUSED", reason: "seat-gone" } });
     const cancelled = await settledWithin(runInboxAction(daemon.socketPath, { cancel: "m9" }));
     expect(cancelled).toMatchObject({ ok: false, error: { code: "REFUSED", reason: "unknown-id" } });
+  } finally {
+    daemon.stop();
+  }
+});
+
+test("a large send near INBOX_MAX_LINE_BYTES arrives intact over a real unix socket without truncation", async () => {
+  const largeBody = "b".repeat(LARGE_BODY_BYTES);
+  let receivedText = "";
+  const daemon = await standInDaemon((request, send) => {
+    if (request.kind === "message") {
+      receivedText = request.text;
+      send({ id: request.id, receipt: "accepted", ahead: 0 });
+    }
+  });
+  try {
+    const sent = await settledWithin(
+      sendInboxTurn({ socketPath: daemon.socketPath, id: "m-large", text: largeBody }),
+    );
+    expect(sent).toMatchObject({ ok: true, value: { id: "m-large", receipt: "accepted" } });
+    expect(receivedText).toBe(largeBody);
+  } finally {
+    daemon.stop();
+  }
+});
+
+test("a send exceeding INBOX_MAX_LINE_BYTES fails cleanly with PROTOCOL before writing", async () => {
+  let receivedRequests = 0;
+  const daemon = await standInDaemon((_request, send) => {
+    receivedRequests += 1;
+    send({ receipt: "accepted", ahead: 0 });
+  });
+  try {
+    const sent = await settledWithin(
+      sendInboxTurn({
+        socketPath: daemon.socketPath,
+        id: "m-too-large",
+        text: "x".repeat(OVER_LIMIT_BODY_BYTES),
+      }),
+    );
+    expect(sent).toMatchObject({ ok: false, error: { code: "PROTOCOL" } });
+    expect(receivedRequests).toBe(0);
   } finally {
     daemon.stop();
   }

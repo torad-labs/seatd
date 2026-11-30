@@ -216,7 +216,10 @@ function startChannelDrains(channel: AgyChannel): void {
     } finally {
       finishChannel(channel);
     }
-  })();
+  })().catch((error: unknown) => {
+    process.stderr.write(`seatd-pipe: ACP stdout drain failed: ${describeError(error)}\n`);
+    finishChannel(channel);
+  });
   void (async (): Promise<void> => {
     try {
       for await (const line of linesOfBytes(bytesOfReadable(channel.proc.stderr))) {
@@ -227,7 +230,9 @@ function startChannelDrains(channel: AgyChannel): void {
         -STDERR_TAIL_LIMIT,
       );
     }
-  })();
+  })().catch((error: unknown) => {
+    process.stderr.write(`seatd-pipe: ACP stderr drain failed: ${describeError(error)}\n`);
+  });
 }
 
 export type { AgyChannel };

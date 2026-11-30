@@ -229,9 +229,9 @@ function servePeerSocket(
         )
         .catch((error: unknown) => {
           log(`seatd-pipe: peer receipt failed: ${describeError(error)}`);
-        });
+        })
+        .finally((): boolean => receipts.delete(task));
       receipts.add(task);
-      void task.finally((): boolean => receipts.delete(task));
     },
   });
   try {

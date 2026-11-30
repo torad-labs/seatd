@@ -82,6 +82,18 @@ function retryDelayOf(holding: Holding, outage: { readonly since: number }): num
   return limits.backgroundRetryMs;
 }
 
+function handleReconnectFailure(holding: Holding, error: unknown): void {
+  const { state, deps } = holding;
+  state.isConnecting = false;
+  deps.logger.error("terminal holder reconnect failed unexpectedly", { error });
+  if (state.isDetached || state.connection !== undefined) {
+    return;
+  }
+  state.link = undefined;
+  endIfWindowPassed(holding);
+  scheduleRetry(holding);
+}
+
 function scheduleRetry(holding: Holding): void {
   const { state, deps } = holding;
   const { outage } = state;
@@ -90,7 +102,9 @@ function scheduleRetry(holding: Holding): void {
   }
   state.retry = deps.clock.setTimer(retryDelayOf(holding, outage), () => {
     state.retry = undefined;
-    void tryReconnect(holding);
+    void tryReconnect(holding).catch((error: unknown) => {
+      handleReconnectFailure(holding, error);
+    });
   });
 }
 
@@ -152,7 +166,9 @@ function disconnected(holding: Holding, cause: HolderDisconnect): void {
   }
   deps.logger.warn("the connection to the terminal holder dropped; reconnecting", { reason: cause.reason });
   state.outage = { since: deps.clock.monotonicMs(), loggedWrites: new Set(), hasEndedSeats: false };
-  void tryReconnect(holding);
+  void tryReconnect(holding).catch((error: unknown) => {
+    handleReconnectFailure(holding, error);
+  });
 }
 
 function hear(holding: Holding, link: Link, event: () => void): void {

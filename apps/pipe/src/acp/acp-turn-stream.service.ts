@@ -93,6 +93,16 @@ function queueTranscript(
   return state.transcriptChain;
 }
 
+function recordTranscript(
+  state: DrawerState,
+  input: Parameters<typeof queueTranscript>[1],
+  label: string,
+): void {
+  void queueTranscript(state, input).catch((error: unknown): void => {
+    state.deps.log?.(`seatd-pipe: ${label} transcript write failed: ${describeError(error)}`);
+  });
+}
+
 function emitStream(state: DrawerState, event: JsonRecord): void {
   state.deps.writeLine(streamEventFrame(state.frameContext, event));
 }
@@ -173,7 +183,7 @@ function closeMessage(state: DrawerState, stopReason: string): void {
   const uuid = state.deps.uuid();
   const message = assistantMessageOf(id, state.currentModel, blocks, stopReason);
   state.deps.writeLine(assistantFrame(state.deps.owner.sessionId, message, { uuid }));
-  void queueTranscript(state, { kind: "assistant", uuid, message });
+  recordTranscript(state, { kind: "assistant", uuid, message }, "assistant");
 }
 
 function appendChunk(state: DrawerState, kind: "text" | "thinking", chunk: string): void {
@@ -283,4 +293,5 @@ export {
   emitToolUse,
   queueRawTranscriptLine,
   queueTranscript,
+  recordTranscript,
 };

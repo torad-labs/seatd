@@ -124,9 +124,13 @@ async function askForLines(deps: PipeRunDeps, asking: Asking, written: string | 
  */
 function carryTurns(deps: PipeRunDeps, input: Omit<Asking, "asker">): () => void {
   const asker: Asker = { client: undefined, isStopped: false };
-  void askForLines(deps, { ...input, asker }, undefined).finally(() => {
-    asker.client?.close();
-  });
+  void askForLines(deps, { ...input, asker }, undefined)
+    .finally(() => {
+      asker.client?.close();
+    })
+    .catch((error: unknown) => {
+      deps.err(`seatd-pipe: seat ${input.registration.plan.seat} turn carry failed: ${String(error)}`);
+    });
   return (): void => {
     asker.isStopped = true;
     asker.client?.close();

@@ -64,7 +64,9 @@ function createPendingActions(state: AnsweringState): PendingActions {
   const pending = new Set<PendingAction>();
   return {
     answerLater: (taken: ActionTaken): void => {
-      void answerWhenDecided(state, pending, taken);
+      void answerWhenDecided(state, pending, taken).catch((error: unknown) => {
+        state.logger.error("pending inbox action handler failed unexpectedly", { seat: state.seat, error });
+      });
     },
     drop: (): void => pending.clear(),
     ended: (reason: string): void => {

@@ -219,7 +219,9 @@ export function createProcessObserver(host: Host): ProcessObserver {
   const roots = createRootIdentityGuard({
     facts: host.facts,
     sample: (owner: ProcessOwner) => scan(host, owner),
-    retire: (key: string): void => void cache.delete(key),
+    retire: (key: string): void => {
+      cache.delete(key);
+    },
     identityOf: observedLeaderIdentity,
   });
   // The harness's own reads keep the same tie of a seat's key to its leader's first identity, in a guard of their

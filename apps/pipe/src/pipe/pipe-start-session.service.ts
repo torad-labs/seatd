@@ -9,6 +9,7 @@ import type {
 } from "./pipe-desktop.port.ts";
 import { initialActiveSwitchOf, initialProgramOf, modelOfControlLine } from "./pipe-model-switch.policy.ts";
 import type { Insertion } from "./pipe-relay.service.ts";
+import { describeError } from "./pipe-relay-framing.policy.ts";
 import type { Registration } from "./pipe-run.types.ts";
 
 /*
@@ -39,6 +40,7 @@ interface PendingStartCall {
 interface InterceptorState {
   readonly bridge: DesktopStartSession;
   writeToDesktop(line: string): void;
+  readonly onError: ((line: string) => void) | undefined;
   uuid(): string;
   sleep(milliseconds: number): Promise<void>;
   readonly pendingStarts: Map<string, PendingStartCall>;
@@ -129,16 +131,20 @@ async function finishInterceptedStart(
   const mcpReply = state.bridge.recordField(inner, "mcp_response");
   let outgoing = rawLine;
   if (mcpReply !== undefined && state.enforcer !== undefined) {
-    const { serverName, message } = pending;
-    const enforced = await state.enforcer.afterCall({ serverName, message, reply: mcpReply });
-    if (enforced !== mcpReply) {
-      outgoing = JSON.stringify({
-        ...parsed,
-        response: {
-          ...response,
-          response: { ...inner, ...state.bridge.wireObject([["mcp_response", enforced]]) },
-        },
-      });
+    try {
+      const { serverName, message } = pending;
+      const enforced = await state.enforcer.afterCall({ serverName, message, reply: mcpReply });
+      if (enforced !== mcpReply) {
+        outgoing = JSON.stringify({
+          ...parsed,
+          response: {
+            ...response,
+            response: { ...inner, ...state.bridge.wireObject([["mcp_response", enforced]]) },
+          },
+        });
+      }
+    } catch (error: unknown) {
+      state.onError?.(`seatd-pipe: start_session enforcement failed: ${describeError(error)}`);
     }
   }
   if (!state.isStopped && state.insertToChild !== undefined) {
@@ -167,7 +173,11 @@ function interceptStdinControlResponse(state: InterceptorState, line: string): b
     return false;
   }
   state.pendingStarts.delete(requestId);
-  void finishInterceptedStart(state, { parsed: parsed ?? {}, response, pending, rawLine: line });
+  void finishInterceptedStart(state, { parsed: parsed ?? {}, response, pending, rawLine: line }).catch(
+    (error: unknown) => {
+      state.onError?.(`seatd-pipe: start_session response insert failed: ${describeError(error)}`);
+    },
+  );
   return true;
 }
 
@@ -175,6 +185,7 @@ function interceptStdinControlResponse(state: InterceptorState, line: string): b
 interface InterceptorOptions {
   readonly bridge: DesktopStartSession;
   writeToDesktop(line: string): void;
+  onError?(line: string): void;
   readonly isInitiallyActive: boolean;
   uuid?(): string;
   sleep?(milliseconds: number): Promise<void>;
@@ -185,6 +196,7 @@ function createStartSessionInterceptor(options: InterceptorOptions): StartSessio
   const state: InterceptorState = {
     bridge: options.bridge,
     writeToDesktop: options.writeToDesktop,
+    onError: options.onError,
     uuid: options.uuid ?? ((): string => crypto.randomUUID()),
     sleep: options.sleep ?? ((milliseconds: number): Promise<void> => Bun.sleep(milliseconds)),
     pendingStarts: new Map(),
@@ -226,7 +238,7 @@ function createStartSessionInterceptor(options: InterceptorOptions): StartSessio
 /** Creates a `start_session` interceptor pre-configured to track native vs translator mode for `registration`. */
 function createRegistrationStartSessionInterceptor(
   registration: Registration,
-  options: Pick<InterceptorOptions, "bridge" | "writeToDesktop">,
+  options: Pick<InterceptorOptions, "bridge" | "writeToDesktop" | "onError">,
 ): StartSessionInterceptor {
   const switches = modelSwitchesOf(registration.plan);
   const [firstSwitch] = switches;

@@ -191,14 +191,21 @@ describe("a detach while the daemon does not answer", () => {
         daemon: { answerWrite: () => new Promise<JsonValue>(() => undefined) },
       });
       let isEnded = false;
-      void ending.then(() => {
-        isEnded = true;
-      });
+      let unexpectedError: unknown;
+      void ending.then(
+        () => {
+          isEnded = true;
+        },
+        (error: unknown) => {
+          unexpectedError = error;
+        },
+      );
       tty.type("hello\u0001d");
       await until(() => daemon.writes.length === 1, "the keys before the chord");
       timers.advance(DETACH_WRITE_WAIT_MS - 1);
       await Bun.sleep(SHORT_WAIT_MS);
       expect(isEnded).toBe(false);
+      expect(unexpectedError).toBeUndefined();
       timers.advance(1);
       expect(await ending).toEqual({ cause: "detached" });
       expect(daemon.writes.map((write) => write.bytes)).toEqual(["hello"]);

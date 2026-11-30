@@ -1,0 +1,100 @@
+id: no-uncaught-void-promise
+language: TypeScript
+severity: error
+message: Fire-and-forget `void` promises must attach a real `.catch(...)` or two-argument `.then(onFulfilled, onRejected)` handler.
+note: >-
+  Biome's noFloatingPromises accepts `void promise` to mark an intentionally unawaited promise, and
+  noMeaninglessVoidOperator ensures `void` is only used on thenables/calls. Leaving `void promise`
+  without a rejection handler (or passing 0 args, `undefined`/`null`, or a handler that only rethrows
+  the error back into the discarded promise) turns any async throw into an unhandledRejection (which
+  crashes the daemon and kills every live seat, or drops responses in seatd-pipe and the CLI). Combined
+  with no-swallowed-errors, this guarantees every fire-and-forget promise handles failures explicitly.
+  Note: Tree-sitter parses `void fn<T>(...).then(...)` as a comparison, so bind generic calls to a
+  local `const` first before `void pending.then(onFulfilled, onRejected)`.
+files: ["apps/**/*.ts", "packages/**/*.ts", "scripts/**/*.ts"]
+utils:
+  catch-callee:
+    any:
+      - kind: member_expression
+        has: { field: property, kind: property_identifier, regex: "^catch$" }
+      - kind: subscript_expression
+        has:
+          field: index
+          any:
+            - { kind: string, regex: "^[\"']catch[\"']$" }
+            - { kind: template_string, regex: "^`catch`$" }
+  then-callee:
+    any:
+      - kind: member_expression
+        has: { field: property, kind: property_identifier, regex: "^then$" }
+      - kind: subscript_expression
+        has:
+          field: index
+          any:
+            - { kind: string, regex: "^[\"']then[\"']$" }
+            - { kind: template_string, regex: "^`then`$" }
+  rethrow-only-block:
+    kind: statement_block
+    has: { kind: throw_statement }
+    not:
+      has:
+        any:
+          - { kind: expression_statement }
+          - { kind: return_statement }
+          - { kind: if_statement }
+          - { kind: switch_statement }
+          - { kind: for_statement }
+          - { kind: for_in_statement }
+          - { kind: while_statement }
+          - { kind: do_statement }
+          - { kind: try_statement }
+          - { kind: lexical_declaration }
+          - { kind: variable_declaration }
+  rethrow-only-callback:
+    any:
+      - kind: arrow_function
+        has: { field: body, matches: rethrow-only-block }
+      - kind: function_expression
+        has: { field: body, matches: rethrow-only-block }
+      - kind: parenthesized_expression
+        has:
+          stopBy: { not: { kind: parenthesized_expression } }
+          matches: rethrow-only-callback
+  valid-rejection-arg:
+    all:
+      - not: { kind: undefined }
+      - not: { kind: "null" }
+      - not: { matches: rethrow-only-callback }
+  handled-promise:
+    any:
+      - kind: call_expression
+        all:
+          - has: { field: function, matches: catch-callee }
+          - has:
+              field: arguments
+              kind: arguments
+              has:
+                all:
+                  - nthChild: { position: 1, ofRule: { not: { kind: comment } } }
+                  - matches: valid-rejection-arg
+      - kind: call_expression
+        all:
+          - has: { field: function, matches: then-callee }
+          - has:
+              field: arguments
+              kind: arguments
+              has:
+                all:
+                  - nthChild: { position: 2, ofRule: { not: { kind: comment } } }
+                  - matches: valid-rejection-arg
+      - kind: parenthesized_expression
+        has:
+          stopBy: { not: { kind: parenthesized_expression } }
+          matches: handled-promise
+rule:
+  kind: unary_expression
+  pattern: void $ARG
+  not:
+    has:
+      field: argument
+      matches: handled-promise

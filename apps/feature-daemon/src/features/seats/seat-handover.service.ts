@@ -142,10 +142,17 @@ function awaitAllSpawns(core: SeatCore, deadlineMs: number): Promise<void> {
   const { clock } = core.deps;
   return new Promise((resolve) => {
     const timer = clock.setTimer(deadlineMs, resolve);
-    void Promise.allSettled(spawnsInFlight(core)).then(() => {
-      clock.clearTimer(timer);
-      resolve();
-    });
+    void Promise.allSettled(spawnsInFlight(core)).then(
+      () => {
+        clock.clearTimer(timer);
+        resolve();
+      },
+      (error: unknown) => {
+        core.deps.logger.warn("waiting for spawns in flight failed during handover", { error });
+        clock.clearTimer(timer);
+        resolve();
+      },
+    );
   });
 }
 

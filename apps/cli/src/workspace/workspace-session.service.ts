@@ -83,20 +83,17 @@ class WorkspaceSession {
     const { tty } = this.options;
     try {
       this.size = workspaceTerminalSize(await tty.getDimensions());
+      const onNoteError = (error: unknown): void => this.noteError(error);
       this.disposers.push(
         tty.onInput((bytes) => this.accept(bytes)),
-        tty.onResize(() => {
-          void this.resize();
-        }),
+        tty.onResize(() => void this.resize().catch(onNoteError)),
         tty.onDetachSignal(() => this.finish()),
       );
       tty.enterRawMode();
       tty.writeSegment(ENTER_WORKSPACE);
       this.reconcileViews();
       await this.redraw();
-      this.timer = setInterval(() => {
-        void this.refresh();
-      }, REFRESH_MS);
+      this.timer = setInterval(() => void this.refresh().catch(onNoteError), REFRESH_MS);
       await this.ending.promise;
     } finally {
       this.state.hasEnded = true;
@@ -128,7 +125,14 @@ class WorkspaceSession {
     this.selection = selection;
     this.reconcileViews();
     this.inputFocus = this.views.items.get(selection.paneId)?.target();
-    void this.redraw();
+    void this.redraw().catch((error: unknown): void => this.failRedraw(error));
+  }
+  private noteError(error: unknown): void {
+    this.notice = detailOf(error);
+  }
+  private failRedraw(error: unknown): void {
+    this.notice = detailOf(error);
+    this.finish();
   }
   private redraw(): Promise<void> {
     const { generation } = this.views;
@@ -158,10 +162,7 @@ class WorkspaceSession {
           }
         }
       })
-      .catch((error: unknown) => {
-        this.notice = detailOf(error);
-        this.finish();
-      });
+      .catch((error: unknown) => this.failRedraw(error));
     return this.paintQueue;
   }
   private accept(bytes: Uint8Array): void {
@@ -179,7 +180,7 @@ class WorkspaceSession {
     }
     if (this.state.isHelp) {
       this.state.isHelp = false;
-      void this.redraw();
+      void this.redraw().catch((error: unknown): void => this.failRedraw(error));
       return;
     }
     const rest = this.input.accept(released);
@@ -293,8 +294,6 @@ class WorkspaceSession {
     this.ending.resolve();
   }
 }
-function runWorkspaceSession(options: WorkspaceSessionOptions): Promise<void> {
+export function runWorkspaceSession(options: WorkspaceSessionOptions): Promise<void> {
   return new WorkspaceSession(options).run();
 }
-
-export { runWorkspaceSession };

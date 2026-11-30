@@ -97,7 +97,12 @@ function waitingExtension(leftBehind: LeftBehind): VerbExtension {
   const waitEither = async (waits: ExtensionWaits, { seat, text }: SeatRequest): Promise<JsonObject> => {
     const shown = screenShows(waits, seat, text);
     const exited = waits.seat(seat, (view) => view.state === "exited");
-    void exited.then((outcome) => leftBehind.push(outcome));
+    void exited.then(
+      (outcome) => leftBehind.push(outcome),
+      (error: unknown) => {
+        reportError(error);
+      },
+    );
     return { ...answerOf(await shown), by: "screen" };
   };
   return {
@@ -132,10 +137,16 @@ export function waitingWorld(): { readonly world: Harness; readonly leftBehind: 
 
 export function running(answer: Promise<DispatchOutcome>): Running {
   let isAnswered = false;
-  void answer.then(() => {
-    isAnswered = true;
-  });
-  return { answer, isAnswered: () => isAnswered };
+  let failure: unknown;
+  void answer.then(
+    () => {
+      isAnswered = true;
+    },
+    (error: unknown) => {
+      failure = error;
+    },
+  );
+  return { answer, isAnswered: () => isAnswered || failure !== undefined };
 }
 
 /** The builder seat's process writes `text` to its screen. */

@@ -36,6 +36,7 @@ export interface SeatdDatabase extends Disposable {
 export function openSeatdDatabase(options: { readonly path: string }): SeatdDatabase {
   const database = new Database(options.path, { create: true, strict: true });
   try {
+    database.run("PRAGMA busy_timeout = 5000");
     // `:memory:` answers "memory" to WAL, which is what it can do; a file answers "wal".
     database.run("PRAGMA journal_mode = WAL");
     database.run("PRAGMA synchronous = NORMAL");

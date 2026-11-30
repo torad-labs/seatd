@@ -181,7 +181,7 @@ test.each([
     }
     expect(await Bun.file(record).exists()).toBe(true);
     if (end === "EOF") {
-      void bridge.stdin.end();
+      await bridge.stdin.end();
     } else {
       bridge.kill(end);
     }
@@ -196,7 +196,7 @@ test("user lines immediately before EOF still reach Codex and approvals after EO
     const stdout = new Response(bridge.stdout).text();
     sendUser(bridge);
     sendUser(bridge);
-    void bridge.stdin.end();
+    await bridge.stdin.end();
     expect(await bridge.exited).toBe(0);
     expect(await Bun.file(`${home}/trace.json`).json()).toEqual([
       "turn/start",
@@ -215,7 +215,7 @@ test("after EOF, queued turns restart Codex if its first child dies during a tur
     sendUser(bridge, "one");
     sendUser(bridge, "two");
     sendUser(bridge, "three");
-    void bridge.stdin.end();
+    await bridge.stdin.end();
 
     expect(await bridge.exited).toBe(0);
     const trace: readonly (number | string)[] = await Bun.file(`${home}/trace.json`).json();

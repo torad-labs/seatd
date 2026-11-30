@@ -90,9 +90,15 @@ function schedule(state: WatchState): void {
   const { clock, intervalMs } = state.deps;
   state.timer = clock.setTimer(intervalMs ?? DEFAULT_WATCH_INTERVAL_MS, () => {
     state.timer = undefined;
-    void tick(state).finally(() => {
-      schedule(state);
-    });
+    void tick(state).then(
+      () => {
+        schedule(state);
+      },
+      (error: unknown) => {
+        state.deps.logger.warn("session name watch tick failed", { error });
+        schedule(state);
+      },
+    );
   });
 }
 

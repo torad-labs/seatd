@@ -101,7 +101,7 @@ test(
         "the agent open and the key",
       );
       // As the launcher stops it: input closed, SIGTERM at once, SIGKILL after its delay if it is still there.
-      void child.stdin.end();
+      await child.stdin.end();
       child.kill("SIGTERM");
       kill = setTimeout(() => child.kill("SIGKILL"), LAUNCHER_KILL_MS);
       await readyWithin(() => peerPathExists(`${root}/hook-pid`), "the SessionEnd hook start");
@@ -187,7 +187,7 @@ test.each(["mcp share", "agy open", "SessionStart"] as const)(
         pid = Number.parseInt(await Bun.file(`${root}/hook-pid`).text(), 10);
       }
       const stoppedAt = Date.now();
-      void child.stdin.end();
+      await child.stdin.end();
       child.kill("SIGTERM");
       kill = setTimeout(() => child.kill("SIGKILL"), LAUNCHER_KILL_MS);
       await child.exited;

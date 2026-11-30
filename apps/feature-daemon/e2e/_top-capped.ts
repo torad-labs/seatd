@@ -69,7 +69,9 @@ async function cappedDaemon(): Promise<CappedDaemon> {
         if (files !== undefined) {
           const next = { ...files, cpuUserUsec: files.cpuUserUsec + BURN_USEC_PER_MS * BURN_EVERY_MS };
           laid.set(seat, next);
-          void daemon.layScope(next);
+          void daemon.layScope(next).catch((error: unknown) => {
+            process.stderr.write(`top-capped layScope failed: ${String(error)}\n`);
+          });
         }
       }, BURN_EVERY_MS);
       return (): void => clearInterval(timer);

@@ -91,7 +91,11 @@ function runInBackground(state: AcpSessionState, run: Parameters<typeof runOne>[
     },
   );
   backgroundRuns.add(running);
-  void running.finally(() => backgroundRuns.delete(running));
+  void running
+    .finally(() => backgroundRuns.delete(running))
+    .catch((error: unknown): void => {
+      state.deps.log(`seatd-pipe: background settings hook cleanup failed: ${describeError(error)}`);
+    });
 }
 
 /** Runs `commands` at once, a repeated command once, `async` ones in the background; each awaited one's decision. */

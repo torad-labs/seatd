@@ -19,6 +19,7 @@ async function readAgyConversationSummaries(dbPath: string | undefined): Promise
   let db: Database | undefined;
   try {
     db = new Database(dbPath, { readonly: true });
+    db.exec("PRAGMA busy_timeout = 5000");
     return db
       .query<AgySummaryRow, []>(
         "SELECT conversation_id AS conversationId, title, step_count AS stepCount, workspace_uris AS workspaceUris " +

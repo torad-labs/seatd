@@ -39,10 +39,15 @@ export async function stopOutgoingChild(
     hasExited = true;
     return exit;
   });
-  void deps.sleep(SWAP_TERM_TIMEOUT_MS).then(() => {
-    if (!hasExited) {
-      child.signal("SIGKILL");
-    }
-  });
+  void deps
+    .sleep(SWAP_TERM_TIMEOUT_MS)
+    .then(() => {
+      if (!hasExited) {
+        child.signal("SIGKILL");
+      }
+    })
+    .catch((error: unknown) => {
+      deps.err(`seatd-pipe: outgoing child SIGKILL escalation failed: ${describeError(error)}`);
+    });
   return await waited;
 }

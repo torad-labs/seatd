@@ -59,7 +59,9 @@ function markPeerRead(state: AcpSessionState, uuid: string): void {
   if (live === undefined || entry?.isTaken !== true) {
     return;
   }
-  void persistPeerRead(state, live, { uuid, isAnswered: false });
+  void persistPeerRead(state, live, { uuid, isAnswered: false }).catch((error: unknown): void => {
+    state.deps.log(`seatd-pipe: could not record agy's receipt of a peer message: ${describeError(error)}`);
+  });
 }
 
 /**

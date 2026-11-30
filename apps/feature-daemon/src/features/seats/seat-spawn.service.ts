@@ -15,7 +15,7 @@ import type { ExternalLaunch } from "./seat-pipe.port.ts";
 import type { ScopeLaunch } from "./seat-scopes.port.ts";
 import type { SpawnedSeat, SpawnFailure } from "./seat-service-deps.port.ts";
 import { errorReasonOf, failSpawnedAttempt, retryScopeStop } from "./seat-spawn-cleanup.service.ts";
-import { copyToLog, openSpawnLog } from "./seat-spawn-output.service.ts";
+import { listen, openSpawnLog } from "./seat-spawn-output.service.ts";
 import {
   capRefusalOf,
   containmentEnvOf,
@@ -23,9 +23,6 @@ import {
   recordRecoveryScope,
 } from "./seat-spawn-scope.service.ts";
 import { buildSpawnEnv } from "./spawn-env.policy.ts";
-
-/** The cause a parser that rejected a chunk ends the episode with, the legacy's (`events/SeatAttach.kt:123,652-667`). */
-const SCREEN_WRITE_FAILED_CAUSE = "screen_write_failed";
 
 /** What a launched process needs beside its generation: the seat's token, and the scope it runs in. */
 interface LaunchContext {
@@ -255,38 +252,6 @@ async function spawnOnce(
     return admitted;
   }
   return launch(core, request, admitted.value.runtime);
-}
-
-/** The hot path: feed the screen, write its replies straight back, never await (10-hot-path-and-performance.md). */
-export function listen(generation: SeatGeneration, seatProcess: SeatProcess): void {
-  const { core, seat, runtime } = generation;
-  const { clock, logger, screens } = core.deps;
-  seatProcess.onData((chunk) => {
-    copyToLog(generation, chunk);
-    if (!runtime.isFeeding) {
-      return;
-    }
-    let replies: Uint8Array;
-    try {
-      replies = screens.feed(seat, chunk);
-    } catch (error) {
-      // The parser rejected the chunk: the episode ends `faultTruncated` with the legacy's cause,
-      // the error goes to the log, and nothing more is fed to that screen (`events/SeatAttach.kt:652-667`).
-      runtime.isFeeding = false;
-      logger.error("the screen parser rejected a chunk; ending the episode", {
-        seat,
-        parserError: String(error),
-      });
-      dispatch(generation, { kind: "backlogHardCap", cause: SCREEN_WRITE_FAILED_CAUSE });
-      return;
-    }
-    if (replies.length > 0) {
-      seatProcess.write(replies, "terminalReply");
-    }
-  });
-  void seatProcess.exited.then((exit) => {
-    dispatch(generation, { kind: "processExited", at: clock.monotonicMs(), exit });
-  });
 }
 
 /**

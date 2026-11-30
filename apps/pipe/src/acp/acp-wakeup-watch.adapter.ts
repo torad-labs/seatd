@@ -217,7 +217,7 @@ function schedulePoll(state: WakeupWatchState): void {
         schedulePoll(state);
       }
     }
-  });
+  }).catch((error: unknown) => logWatchError(state.sessionId, "transcript poll schedule error", error));
 }
 
 async function initializeBaseline(state: WakeupWatchState, onTrigger: () => void): Promise<void> {

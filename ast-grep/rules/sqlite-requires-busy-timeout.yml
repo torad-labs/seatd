@@ -1,0 +1,27 @@
+id: sqlite-requires-busy-timeout
+language: TypeScript
+severity: error
+message: Every SQLite database open (`new Database(...)` / `Database.open(...)`) in production code must configure `PRAGMA busy_timeout`.
+note: >-
+  SQLite defaults to a 0ms busy timeout, so any concurrent write or WAL checkpoint immediately
+  throws SQLITE_BUSY instead of waiting. Production database openers must set `PRAGMA busy_timeout`
+  immediately after opening the database. This check verifies file-wide presence of a `busy_timeout`
+  pragma; files opening multiple databases must configure `busy_timeout` on each one.
+files: ["apps/*/src/**/*.ts", "packages/*/src/**/*.ts"]
+ignores: ["**/*.test.ts", "**/_*.ts"]
+rule:
+  any:
+    - { kind: new_expression, pattern: "new Database($$$)" }
+    - { kind: new_expression, pattern: "new $NS.Database($$$)" }
+    - { kind: call_expression, pattern: "Database.open($$$)" }
+    - { kind: call_expression, pattern: "$NS.Database.open($$$)" }
+  not:
+    inside:
+      stopBy: end
+      kind: program
+      has:
+        stopBy: end
+        any:
+          - { kind: string_fragment, regex: "(?i)busy_timeout" }
+          - { kind: string, regex: "(?i)busy_timeout" }
+          - { kind: template_string, regex: "(?i)busy_timeout" }

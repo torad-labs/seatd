@@ -98,7 +98,9 @@ async function launcherWrites(
   if (!taken.ok || taken.value === undefined) {
     throw new Error("the launcher was handed no line");
   }
-  void inputs.take(SEAT, { token: rig.token, written: taken.value.id });
+  void inputs.take(SEAT, { token: rig.token, written: taken.value.id }).catch((error: unknown) => {
+    reportError(error);
+  });
   return { line: taken.value.line, written: await writing };
 }
 

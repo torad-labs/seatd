@@ -73,7 +73,9 @@ describe("a program started through a wrapper", () => {
           reportsBeforeScope = [...daemon.reports()];
           process.moveTo(SCOPE);
         };
-        void moveLater();
+        void moveLater().catch((error: unknown) => {
+          reportError(error);
+        });
       });
       const running = runPipe(argvFor(daemon.root), deps);
       await until(() => daemon.reports().length === 1, "the start report");

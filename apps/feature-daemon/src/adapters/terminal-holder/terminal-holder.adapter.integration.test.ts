@@ -45,11 +45,19 @@ test("startup retries share the remaining budget when the next peer never comple
   const connecting = adapter.connect(rig.events);
   const first = await rig.peer();
   first.close();
-  const next: { peer?: Awaited<ReturnType<typeof rig.peer>> } = {};
-  void rig.peer(1).then((accepted) => {
-    next.peer = accepted;
-  });
+  const next: { peer?: Awaited<ReturnType<typeof rig.peer>>; error?: unknown } = {};
+  void rig.peer(1).then(
+    (accepted) => {
+      next.peer = accepted;
+    },
+    (error: unknown) => {
+      next.error = error;
+    },
+  );
   const peer = await waitFor(() => {
+    if (next.error !== undefined) {
+      throw next.error;
+    }
     rig.clock.advance(START_POLL_MS);
     return next.peer;
   });

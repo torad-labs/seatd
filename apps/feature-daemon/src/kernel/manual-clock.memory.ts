@@ -70,9 +70,14 @@ function scheduleDeferredMicrotask(state: ClockState): void {
     return;
   }
   state.isMicrotaskScheduled = true;
-  void Promise.resolve().then((): void => {
-    drainDeferred(state);
-  });
+  void Promise.resolve()
+    .then((): void => {
+      drainDeferred(state);
+    })
+    .catch((error: unknown): void => {
+      state.isMicrotaskScheduled = false;
+      reportError(error);
+    });
 }
 
 function setTimer(state: ClockState, ms: number, run: () => void): TimerId {

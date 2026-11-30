@@ -61,10 +61,14 @@ function beginPromptTurn(
   markWaitingEnqueued(state, live);
   steerQueuedUser(state, { isFreshOnly: true });
   // Save the prompt's place now; output appended after this cursor can still appear in a later delta.
-  void state.deps.sessionMap?.write(live.sessionId, {
-    agySessionId: live.acpSessionId,
-    lastSyncedUuid: live.drawer.parentUuid,
-  });
+  void state.deps.sessionMap
+    ?.write(live.sessionId, {
+      agySessionId: live.acpSessionId,
+      lastSyncedUuid: live.drawer.parentUuid,
+    })
+    .catch((error: unknown): void => {
+      state.deps.log(`seatd-pipe: session map write failed: ${describeError(error)}`);
+    });
 }
 
 async function resolveLiveAfterCancel(

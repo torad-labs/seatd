@@ -23,9 +23,14 @@ class WorkspaceWrites {
     if (view === undefined) {
       return;
     }
-    const pending = view.write(bytes, target).catch(this.options.failed);
+    let pending: Promise<void>;
+    pending = view
+      .write(bytes, target)
+      .catch((error: unknown): Promise<void> => this.options.failed(error))
+      .finally((): void => {
+        this.pending.delete(pending);
+      });
     this.pending.add(pending);
-    void pending.finally(() => this.pending.delete(pending));
   }
   async drained(): Promise<void> {
     await Promise.race([

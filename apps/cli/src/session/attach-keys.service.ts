@@ -167,12 +167,18 @@ export class KeyForwarder {
       .write(request)
       .then(endOfWrite, (error: unknown) => attachLost(`write failed: ${detailOf(error)}`));
     this.inFlight.add(outcome);
-    void outcome.then((failure) => {
-      this.inFlight.delete(outcome);
-      if (failure !== undefined) {
-        this.options.finish(failure);
-      }
-    });
+    void outcome.then(
+      (failure) => {
+        this.inFlight.delete(outcome);
+        if (failure !== undefined) {
+          this.options.finish(failure);
+        }
+      },
+      (error: unknown) => {
+        this.inFlight.delete(outcome);
+        this.options.finish(attachLost(`write failed: ${detailOf(error)}`));
+      },
+    );
   }
 
   private stopPrefixWait(): void {
@@ -212,8 +218,13 @@ export class KeyForwarder {
     const waited = new Promise<void>((resolve) => {
       this.cancelDetachWait = this.options.startTimer(this.options.detachWriteWaitMs, resolve);
     });
-    void Promise.race([answered, waited]).then(() => {
-      this.options.finish(DETACHED);
-    });
+    void Promise.race([answered, waited]).then(
+      () => {
+        this.options.finish(DETACHED);
+      },
+      (error: unknown) => {
+        this.options.finish(attachLost(`detach wait failed: ${detailOf(error)}`));
+      },
+    );
   }
 }

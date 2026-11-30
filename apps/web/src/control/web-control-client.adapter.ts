@@ -43,7 +43,7 @@ class ManagementRequest {
         () => this.#settle(new Error("Web management request timed out")),
         CONTROL_TIMEOUT_MS,
       );
-      void Bun.connect<undefined>({
+      const connecting = Bun.connect<undefined>({
         unix: `${this.#rootDir}/web.sock`,
         socket: {
           open: (socket: Bun.Socket<undefined>): void => this.#flush(socket),
@@ -54,7 +54,8 @@ class ManagementRequest {
           connectError: (_socket: Bun.Socket<undefined>, error: Error): void =>
             this.#settle(connectFailureError(error)),
         },
-      }).then(
+      });
+      void connecting.then(
         (connected: Bun.Socket<undefined>) => this.#flush(connected),
         (error: unknown) => this.#settle(connectFailureError(error)),
       );

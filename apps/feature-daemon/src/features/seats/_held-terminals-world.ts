@@ -137,11 +137,17 @@ export function terminalOf(world: World, pid: number): MemoryTerminal {
 }
 
 /** Whether the process's exit has come, and which. */
-export function exitOf(process: SeatProcess): { exit: SeatExit | undefined } {
-  const seen: { exit: SeatExit | undefined } = { exit: undefined };
-  void process.exited.then((exit) => {
-    seen.exit = exit;
-  });
+export function exitOf(process: SeatProcess): { exit: SeatExit | undefined; error?: unknown } {
+  const seen: { exit: SeatExit | undefined; error?: unknown } = { exit: undefined };
+  void process.exited.then(
+    (exit) => {
+      seen.exit = exit;
+    },
+    (error: unknown) => {
+      seen.error = error;
+      reportError(error);
+    },
+  );
   return seen;
 }
 

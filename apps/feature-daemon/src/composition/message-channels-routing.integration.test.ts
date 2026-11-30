@@ -131,7 +131,7 @@ test("never falls back to pipeTurn for booting or incompatible plain Claude reco
       record: { sessionId: "sess-plain-booting" },
     });
     scene.clock.advance(COLD_START_ADVANCE_MS);
-    void scene.pipeInputs.take(scene.seat, {
+    await scene.pipeInputs.take(scene.seat, {
       token: SEAT_TOKEN,
       written: undefined,
       connectionLost: AbortSignal.abort(),

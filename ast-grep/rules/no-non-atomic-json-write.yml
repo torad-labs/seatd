@@ -1,0 +1,18 @@
+id: no-non-atomic-json-write
+language: TypeScript
+severity: error
+message: Do not use non-atomic file writes (`Bun.write`, `writeFile`, `writeFileSync`) in ACP/Codex bridge production code; use atomic `0600` `replacePrivateFileSync`.
+note: >-
+  `Bun.write`, `writeFile`, and `writeFileSync` truncate existing state files in place (creating a
+  0-byte race window for concurrent readers such as `--sync-agy` or resuming bridges) and use the
+  default umask instead of `0600`. Bridge state writes must go through `replacePrivateFileSync`.
+files: ["apps/pipe/src/acp/**/*.ts", "apps/pipe/src/codex/**/*.ts"]
+ignores: ["**/*.test.ts", "**/_*.ts"]
+rule:
+  any:
+    - { kind: call_expression, pattern: "Bun.write($$$)" }
+    - { kind: call_expression, pattern: 'Bun["write"]($$$)' }
+    - { kind: call_expression, pattern: "writeFileSync($$$)" }
+    - { kind: call_expression, pattern: "writeFile($$$)" }
+    - { kind: call_expression, pattern: "$OBJ.writeFileSync($$$)" }
+    - { kind: call_expression, pattern: "$OBJ.writeFile($$$)" }

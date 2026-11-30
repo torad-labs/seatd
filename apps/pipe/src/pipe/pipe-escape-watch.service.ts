@@ -96,16 +96,19 @@ function warnFallback(
 }
 
 function waitPidGone(deps: EscapeWatchDeps, pid: number): Promise<void> {
-  return new Promise<void>((resolve) => {
-    const check = (): void => {
-      if (!deps.isPidAlive(pid)) {
-        resolve();
-        return;
-      }
-      void deps.waitTick().then(check);
-    };
-    check();
-  });
+  if (!deps.isPidAlive(pid)) {
+    return Promise.resolve();
+  }
+  const gone = Promise.withResolvers<void>();
+  const poll = (): void => {
+    if (!deps.isPidAlive(pid)) {
+      gone.resolve();
+      return;
+    }
+    void deps.waitTick().then(poll, (error: unknown) => gone.reject(error));
+  };
+  poll();
+  return gone.promise;
 }
 
 async function finishRunner(

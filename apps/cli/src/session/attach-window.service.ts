@@ -2,7 +2,7 @@ import { describeFailure } from "@seatd/client/client-failure";
 import type { CallOptions, SeatdClient } from "@seatd/client/seatd-client";
 import { type ResizeResult, readResizeResult } from "@seatd/protocol/verb-results-seat-input";
 import type { TerminalDimensions, TtyPort } from "../adapters/tty/tty.adapter.ts";
-import { detailOf } from "./attach-end.policy.ts";
+import { detailOf, isClosedIoError } from "./attach-end.policy.ts";
 import { fitToTier, fittedNotice, type GridTier } from "./seat-size.policy.ts";
 
 export interface WindowSizerOptions {
@@ -57,26 +57,37 @@ export class WindowSizer {
     this.shouldRepaint = false;
     this.shouldFollow = false;
     if (shouldRepaint) {
-      void this.repaintByResizeWiggle();
+      void this.repaintByResizeWiggle().catch((error: unknown): void => this.reportResizeFailure(error));
     } else if (shouldFollow) {
-      void this.followWindow();
+      void this.followWindow().catch((error: unknown): void => this.reportResizeFailure(error));
+    }
+  }
+
+  private reportResizeFailure(error: unknown): void {
+    if (this.options.isEnded()) {
+      return;
+    }
+    try {
+      this.notice(`attach: window resize failed: ${detailOf(error)}`);
+    } catch (noticeError: unknown) {
+      if (!isClosedIoError(noticeError)) {
+        reportError(noticeError);
+      }
     }
   }
 
   private track(operation: Promise<void>): Promise<void> {
-    this.running.add(operation);
-    void operation.then(
+    const tracked = operation.then(
       (): void => {
-        this.running.delete(operation);
+        this.running.delete(tracked);
       },
       (error: unknown): void => {
-        this.running.delete(operation);
-        if (!this.options.isEnded()) {
-          this.notice(`attach: window resize failed: ${detailOf(error)}`);
-        }
+        this.running.delete(tracked);
+        this.reportResizeFailure(error);
       },
     );
-    return operation;
+    this.running.add(tracked);
+    return tracked;
   }
 
   followWindow(): Promise<void> {

@@ -235,6 +235,9 @@ test("an SDK MCP call codex was waiting on is answered when codex dies mid-turn"
       ?.forward("ccd_session", { jsonrpc: "2.0", id: 4, method: "tools/call", params: {} })
       .then(() => {
         isCallSettled = true;
+      })
+      .catch((error: unknown) => {
+        reportError(error);
       });
     queueMicrotask(() => self.closeIncoming());
     return { kind: "result", result: { turn: { id: "turn-mcp" } } };
@@ -254,7 +257,11 @@ test("an SDK MCP call codex was waiting on is answered when codex dies mid-turn"
 test("a message queued mid-turn records its text from content blocks and its origin", async () => {
   const turnDone = Promise.withResolvers<undefined>();
   const codex = codexServer((_input, self) => {
-    void turnDone.promise.then(() => completeTurn(self, "turn-long"));
+    void turnDone.promise
+      .then(() => completeTurn(self, "turn-long"))
+      .catch((error: unknown) => {
+        reportError(error);
+      });
     return { kind: "result", result: { turn: { id: "turn-long" } } };
   });
   const world = createCodexWorld({ argv: [], start: () => codex.connection });

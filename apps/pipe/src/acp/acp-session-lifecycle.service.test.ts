@@ -131,9 +131,13 @@ test("an SDK MCP call agy was waiting on is answered when agy dies mid-turn", as
       return { kind: "result", result: ROSTER_RESULT };
     }
     if (method === "session/prompt" && forward !== undefined) {
-      void forward("ccd_session", { jsonrpc: "2.0", id: 9, method: "tools/call", params: {} }).then(() => {
-        isCallSettled = true;
-      });
+      void forward("ccd_session", { jsonrpc: "2.0", id: 9, method: "tools/call", params: {} })
+        .then(() => {
+          isCallSettled = true;
+        })
+        .catch((error: unknown) => {
+          reportError(error);
+        });
       return prompt.promise;
     }
     return { kind: "result", result: {} };

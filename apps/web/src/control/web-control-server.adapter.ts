@@ -96,7 +96,7 @@ function hasLiveManagementSocket(path: string): Promise<boolean> {
       }
     };
     const deadline = setTimeout(() => settle({ ok: true, isLive: true }), CONTROL_TIMEOUT_MS);
-    void Bun.connect<undefined>({
+    const connecting = Bun.connect<undefined>({
       unix: path,
       socket: {
         open(existing: Bun.Socket<undefined>): void {
@@ -110,7 +110,8 @@ function hasLiveManagementSocket(path: string): Promise<boolean> {
           settleConnectFailure(error);
         },
       },
-    }).then(
+    });
+    void connecting.then(
       (existing: Bun.Socket<undefined>) => {
         probe = existing;
         settle({ ok: true, isLive: true });

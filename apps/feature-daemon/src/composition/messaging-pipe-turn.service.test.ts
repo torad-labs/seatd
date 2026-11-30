@@ -75,7 +75,9 @@ test("a verbatim turn reaches a pipe seat as the line its caller writes for a me
   expected.message.content = HIS_WORDS;
   expect(JSON.parse(taken.value.line)).toEqual(expected);
   transcript.append(seat, HIS_WORDS);
-  void inputs.take(seat, { token: TOKEN, written: taken.value.id });
+  void inputs.take(seat, { token: TOKEN, written: taken.value.id }).catch((error: unknown) => {
+    reportError(error);
+  });
   await pumping;
   await messaging.pump();
   expect(messaging.deliveryStatus(id)?.state).toBe("confirmed");

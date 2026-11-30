@@ -37,10 +37,14 @@ function requestCodexInterrupt(state: CodexState): void {
     return;
   }
   state.isInterruptAsked = false;
-  void state.live.connection.request("turn/interrupt", {
-    threadId: state.live.threadId,
-    turnId: state.activeTurnId,
-  });
+  void state.live.connection
+    .request("turn/interrupt", {
+      threadId: state.live.threadId,
+      turnId: state.activeTurnId,
+    })
+    .catch((error: unknown) => {
+      state.deps.log(`seatd-pipe --codex: turn/interrupt request failed: ${describeError(error)}`);
+    });
 }
 
 function interruptCodexTurn(state: CodexState): void {

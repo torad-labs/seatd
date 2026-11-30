@@ -10,7 +10,7 @@ import { dispatch } from "./seat-dispatch.service.ts";
 import type { SeatHolding, TakenTerminal } from "./seat-holding.port.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
 import { restoreSeatNames } from "./seat-names.service.ts";
-import { listen } from "./seat-spawn.service.ts";
+import { listen } from "./seat-spawn-output.service.ts";
 import { readSeatTag, type SeatTag } from "./seat-tag.policy.ts";
 
 /*

@@ -1,5 +1,6 @@
 import type { Workspace, WorkspaceNode, WorkspacePane } from "@seatd/protocol/workspace.types";
 import type { WebSession } from "../control/web-access.types.ts";
+import { failureText } from "./browser-labels.policy.ts";
 import { BrowserPane } from "./browser-pane.service.ts";
 import { requiredElement } from "./browser-view.adapter.ts";
 import {
@@ -61,7 +62,9 @@ function createWorkspacePane(
   reconnect.hidden = true;
   reconnect.setAttribute("aria-label", `Reconnect pane ${meta.seat}`);
   reconnect.addEventListener("click", () => {
-    void pane.connect();
+    void pane.connect().catch((error: unknown): void => {
+      options.onNotice(`${meta.seat}: ${failureText(error)}`);
+    });
   });
   heading.append(reconnect);
   return { pane, element, state };

@@ -27,7 +27,10 @@ void (async (): Promise<void> => {
     // Nothing is read from it: its end is the signal to stop.
   }
   run.isStopped = true;
-})();
+})().catch((error: unknown) => {
+  run.isStopped = true;
+  process.stderr.write(`list-hammer stdin watch failed: ${String(error)}\n`);
+});
 let answered = 0;
 let failed = 0;
 process.stdout.write("asking\n");

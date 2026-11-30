@@ -1,5 +1,6 @@
 import type { JsonRecord, WakeupTranscriptStep, WakeupWatcher } from "./acp.types.ts";
-import { type FrameContext, sessionStateChangedFrame } from "./acp-frames.policy.ts";
+import { describeError } from "./acp-error.policy.ts";
+import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { openToolOf } from "./acp-open-tools.policy.ts";
@@ -19,11 +20,6 @@ const DEFAULT_UNSOLICITED_THINKING_IDLE_MS = 90_000;
 const THINKING_IDLE_MULTIPLIER = 8;
 const RECENT_TURN_DEDUP_MS = 5000;
 
-interface RecentTurnDedup {
-  readonly text: string;
-  readonly expiresAt: number;
-}
-
 interface WakeupState {
   readonly session: AcpSessionState;
   watcher: WakeupWatcher | undefined;
@@ -37,7 +33,7 @@ interface WakeupState {
   lastSeenStepIndex: number | undefined;
   /** The `agy` conversation whose transcript `lastSeenStepIndex` counts in. */
   watchedConversation: string | undefined;
-  recentTurnDedup: RecentTurnDedup | undefined;
+  recentTurnDedup: { readonly text: string; readonly expiresAt: number } | undefined;
   readonly pendingTranscriptTools: string[];
   readonly openAcpTools: Map<string, OpenTool>;
   acpIdleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -58,8 +54,13 @@ function clearReplySettleTimer(state: WakeupState): void {
 }
 
 function writeSessionState(session: AcpSessionState, live: LiveSession, value: "running" | "idle"): void {
-  const context: FrameContext = { sessionId: live.sessionId, uuid: () => session.deps.uuid() };
-  session.deps.writeLine(sessionStateChangedFrame(context, value));
+  const uuid = (): string => session.deps.uuid();
+  session.deps.writeLine(sessionStateChangedFrame({ sessionId: live.sessionId, uuid }, value));
+  void live.sessionRecord
+    .write({ isBusy: value === "running", sessionId: live.sessionId })
+    .catch((error: unknown): void =>
+      session.deps.log(`seatd-pipe: session record write failed: ${describeError(error)}`),
+    );
 }
 
 function clearAcpIdleTimer(state: WakeupState): void {
@@ -81,11 +82,8 @@ function isDuplicateRecentPlanner(
   step: Extract<WakeupTranscriptStep, { readonly kind: "planner" }>,
 ): boolean {
   const dedup = state.recentTurnDedup;
-  if (dedup === undefined) {
-    return false;
-  }
   state.recentTurnDedup = undefined;
-  if (state.session.deps.now() > dedup.expiresAt) {
+  if (dedup === undefined || state.session.deps.now() > dedup.expiresAt) {
     return false;
   }
   if (step.toolCalls.length === 0 && step.content.trim() === dedup.text) {
@@ -123,7 +121,6 @@ function openSelfTurn(state: WakeupState, source: "transcript" | "acp"): LiveSes
     state.acpStepText = "";
     state.hasAcpTextOutput = false;
     writeSessionState(state.session, live, "running");
-    void live.sessionRecord.write({ isBusy: true, sessionId: live.sessionId });
     live.drawer.beginTurn({ model: state.session.currentModel, isSilent: false });
   }
   return live;
@@ -168,11 +165,11 @@ function closeSelfTurn(
       window: state.session.contextWindowOverride ?? live.roster.contextWindow,
     });
     writeSessionState(state.session, live, "idle");
-    void state.session.deps.sessionMap?.write(live.sessionId, {
-      agySessionId: live.acpSessionId,
-      lastSyncedUuid: live.drawer.parentUuid,
-    });
-    void live.sessionRecord.write({ isBusy: false, sessionId: live.sessionId });
+    void state.session.deps.sessionMap
+      ?.write(live.sessionId, { agySessionId: live.acpSessionId, lastSyncedUuid: live.drawer.parentUuid })
+      .catch((error: unknown): void =>
+        state.session.deps.log(`seatd-pipe: session map write failed: ${describeError(error)}`),
+      );
   }
   if (options.shouldKick !== false && !state.session.isClosed) {
     state.session.kickActions();

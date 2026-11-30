@@ -35,6 +35,26 @@ export interface HostLink {
   readonly token: string;
 }
 
+/** Reads the daemon's exit code once it has one, rethrowing if the run promise itself rejected. */
+export function watchExit(exited: Promise<number>): () => number | undefined {
+  let code: number | undefined;
+  let failure: unknown;
+  void exited.then(
+    (exitCode) => {
+      code = exitCode;
+    },
+    (error: unknown) => {
+      failure = error;
+    },
+  );
+  return (): number | undefined => {
+    if (failure !== undefined) {
+      throw failure;
+    }
+    return code;
+  };
+}
+
 /**
  * Readiness is an answered handshake, not the token file: a rebooted home still holds the previous run's
  * token until this run publishes its own, and the listener binds on its own schedule. Retries with a fresh

@@ -159,7 +159,12 @@ function sendUserPrompt(
   // Before it goes: `agy` may write that it read the prompt at any moment after.
   notePromptSent(state, entry.uuid, prompt);
   const answered = live.connection.request("session/prompt", { sessionId: live.acpSessionId, prompt });
-  void answered.then((answer: AcpAnswer): void => settleRosterAt(state, answer));
+  void answered.then(
+    (answer: AcpAnswer): void => settleRosterAt(state, answer),
+    (error: unknown): void => {
+      state.deps.log(`seatd-pipe: prompt roster settle failed: ${describeError(error)}`);
+    },
+  );
   return answered;
 }
 

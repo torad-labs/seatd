@@ -132,9 +132,17 @@ async function pollOnce(state: WatchState): Promise<void> {
     state.isPolling = false;
     if (state.hasPendingPoll && !state.isStopped) {
       state.hasPendingPoll = false;
-      void pollOnce(state);
+      scheduleSubagentPoll(state);
     }
   }
+}
+
+function scheduleSubagentPoll(state: WatchState): void {
+  void pollOnce(state).catch((error: unknown) => {
+    process.stderr.write(
+      `seatd-pipe: subagent transcript poll error for ${state.conversationId ?? state.parentSessionId}: ${describeError(error)}\n`,
+    );
+  });
 }
 
 type WatchInput = Parameters<SubagentWatchPort["watch"]>[0];
@@ -178,7 +186,7 @@ function bindConversation(state: WatchState, conversationId: string): void {
     if (state.isPolling) {
       state.hasPendingPoll = true;
     } else {
-      void pollOnce(state);
+      scheduleSubagentPoll(state);
     }
   }
 }
@@ -196,9 +204,9 @@ function startWatch(
   };
   const state = watchStateOf(input, { ...edges, stopTimer });
   timer = setInterval(() => {
-    void pollOnce(state);
+    scheduleSubagentPoll(state);
   }, edges.pollMs);
-  void pollOnce(state);
+  scheduleSubagentPoll(state);
   return {
     bindConversationId: (conversationId: string): void => bindConversation(state, conversationId),
     stop: (): void => {

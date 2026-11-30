@@ -186,6 +186,16 @@ function mcpReplyResponse(requestId: string, reply: DesktopRecord | undefined): 
   });
 }
 
+function reportTestError(error: unknown): void {
+  reportError(error);
+}
+
+async function drainUntil(isReady: () => boolean): Promise<void> {
+  for (let wait = 0; wait < MAX_DRAIN_TICKS && !isReady(); wait += 1) {
+    await Bun.sleep(1);
+  }
+}
+
 test("a proposal a native Claude parent made is enforced when the user starts its card while the parent is idle", async () => {
   const desktop = createCcdSessionMgmtFake({ actualModel: "claude-opus-5-5[1m]", actualEffort: "medium" });
   let tick: (() => void) | undefined;
@@ -195,7 +205,8 @@ test("a proposal a native Claude parent made is enforced when the user starts it
       const reqId = stringField(parseRecord(line), "request_id") ?? "";
       void desktop
         .forward(stringField(request, "server_name") ?? "", recordField(request, "message") ?? {})
-        .then((reply) => interceptor.tryInterceptStdin(mcpReplyResponse(reqId, reply)));
+        .then((reply) => interceptor.tryInterceptStdin(mcpReplyResponse(reqId, reply)))
+        .catch(reportTestError);
     },
     isInitiallyActive: true,
     sleep: desktop.sleep,
@@ -233,16 +244,12 @@ test("a proposal a native Claude parent made is enforced when the user starts it
       mcpControlResponse("req-propose", 'Proposed session "Audit" (task_id: task_77).'),
     ),
   ).toBe(true);
-  for (let wait = 0; wait < MAX_DRAIN_TICKS && deliveredToChild.length === 0; wait += 1) {
-    await Bun.sleep(1);
-  }
+  await drainUntil(() => deliveredToChild.length > 0);
   expect(deliveredToChild).toHaveLength(1);
 
   desktop.link({ sessionId: "local_abc-123", title: "Audit" });
   tick?.();
-  for (let wait = 0; wait < MAX_DRAIN_TICKS && desktop.delivered.length === 0; wait += 1) {
-    await Bun.sleep(1);
-  }
+  await drainUntil(() => desktop.delivered.length > 0);
   expect(desktop.delivered.map((entry) => entry.message)).toEqual(["Audit seatd"]);
   expect(desktop.delivered[0]?.model).toBe("claude-antigravity--gem-4-neon");
   expect(tick).toBeUndefined();

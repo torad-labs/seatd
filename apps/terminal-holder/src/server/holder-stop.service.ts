@@ -18,12 +18,18 @@ const FLUSH_DEADLINE_MS = 2000;
 
 /** Settles true when `done` settles first, false when `ms` pass first. */
 function _within(clock: Clock, ms: number, done: Promise<void>): Promise<boolean> {
-  return new Promise<boolean>((settle: (isDone: boolean) => void): void => {
+  return new Promise<boolean>((settle: (isDone: boolean) => void, fail: (reason: unknown) => void): void => {
     const timer = clock.setTimer(ms, (): void => settle(false));
-    void done.then((): void => {
-      clock.clearTimer(timer);
-      settle(true);
-    });
+    void done.then(
+      (): void => {
+        clock.clearTimer(timer);
+        settle(true);
+      },
+      (error: unknown): void => {
+        clock.clearTimer(timer);
+        fail(error);
+      },
+    );
   });
 }
 

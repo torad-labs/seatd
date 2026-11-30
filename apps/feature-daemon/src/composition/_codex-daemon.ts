@@ -140,11 +140,20 @@ async function publishedToken(path: string): Promise<string> {
 /** Connects the host once the daemon's token answers a handshake; throws if the run ends first or never answers. */
 async function connectHost(root: TestRoot, exited: DaemonRun): Promise<HostConnection> {
   let bootExit: DaemonExitCode | undefined;
-  void exited.then((code: DaemonExitCode): void => {
-    bootExit = code;
-  });
+  let bootError: unknown;
+  void exited.then(
+    (code: DaemonExitCode): void => {
+      bootExit = code;
+    },
+    (error: unknown): void => {
+      bootError = error;
+    },
+  );
   for (let attempt = 0; attempt < MAX_BOOT_ATTEMPTS; attempt += 1) {
     root.clock.advance(BOOT_TICK_MS);
+    if (bootError !== undefined) {
+      throw bootError;
+    }
     if (bootExit !== undefined) {
       throw new Error(`the daemon exited during boot with code ${bootExit}`);
     }
