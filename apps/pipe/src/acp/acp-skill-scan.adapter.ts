@@ -45,8 +45,21 @@ interface ResolvedRoot {
 interface SkillScanState {
   readonly reportedLargeRoots: Set<string>;
   retainedBodyBytes: number;
+  hasReportedBodyCap: boolean;
+  readonly maxTotalBodyBytes?: number | undefined;
   log(line: string): void;
   realPathOf(path: string): Promise<string | undefined>;
+}
+
+interface ResolvedSkillFile {
+  readonly file: string;
+  readonly fileSize: number;
+  readonly folder: string | undefined;
+  readonly root: string;
+  readonly indexPath: string | undefined;
+  readonly unaccountedFile: string | undefined;
+  readonly fallbackName: string;
+  readonly disabled: ReadonlySet<string>;
 }
 
 /** The real folder a path leads to, links followed; `undefined` when the path is not a folder at the end. */
@@ -64,8 +77,11 @@ async function realDirectoryOf(path: string, scan: SkillScanState): Promise<stri
   return undefined;
 }
 
-/** The real file a path leads to, links followed; `undefined` when the path is not a file at the end. */
-async function realFileOf(path: string, scan: SkillScanState): Promise<string | undefined> {
+/** The real file and byte size a path leads to, links followed; `undefined` when not a file. */
+async function realFileWithSize(
+  path: string,
+  scan: SkillScanState,
+): Promise<{ readonly file: string; readonly fileSize: number } | undefined> {
   const real = await scan.realPathOf(path);
   if (real === undefined) {
     return undefined;
@@ -74,12 +90,16 @@ async function realFileOf(path: string, scan: SkillScanState): Promise<string | 
     .stat()
     .catch(ignoreExpectedFsError(scan.log, `seatd-pipe: could not stat skill file ${real}`));
   if (stat?.isFile() === true) {
-    return real;
+    return { file: real, fileSize: stat.size };
   }
   return undefined;
 }
 
-/** Whether a folder carries a `.git` entry, the marker that ends the workspace walk. */
+/** The real file a path leads to, links followed; `undefined` when the path is not a file at the end. */
+async function realFileOf(path: string, scan: SkillScanState): Promise<string | undefined> {
+  return (await realFileWithSize(path, scan))?.file;
+}
+
 async function hasGitMarker(dir: string): Promise<boolean> {
   const marker = `${dir}/${GIT_MARKER}`;
   const stat = await Bun.file(marker)
@@ -121,18 +141,16 @@ async function resolveRoots(
   const resolved = await Promise.all(
     roots.map(async (root) => {
       const dir = await realDirectoryOf(root.path, scan);
-      if (dir === undefined) {
-        return;
+      if (dir !== undefined) {
+        return { root, dir };
       }
-      return { root, dir };
     }),
   );
-  const ownDirs = new Set<string>();
-  for (const entry of resolved) {
-    if (entry !== undefined && entry.root.project === undefined) {
-      ownDirs.add(entry.dir);
-    }
-  }
+  const ownDirs = new Set(
+    resolved
+      .filter((entry): entry is ResolvedRoot => entry !== undefined && entry.root.project === undefined)
+      .map((entry) => entry.dir),
+  );
   const seen = new Set<string>();
   return resolved.filter((entry): entry is ResolvedRoot => {
     if (entry === undefined || seen.has(entry.dir)) {
@@ -147,59 +165,63 @@ async function resolveRoots(
   });
 }
 
-/** The skill or command at one real file, from one bounded read that yields both its metadata and its body. */
-async function readSkillItem(place: {
-  readonly file: string;
-  readonly folder: string | undefined;
-  readonly root: string;
-  readonly indexPath: string | undefined;
-  readonly unaccountedFile: string | undefined;
-  readonly fallbackName: string;
-  readonly scan: SkillScanState;
-}): Promise<LocalSkillItem | undefined> {
-  if (place.scan.retainedBodyBytes >= MAX_TOTAL_SKILL_BODY_BYTES) {
-    return undefined;
+function budgetCandidates(
+  candidates: readonly ResolvedSkillFile[],
+  scan: SkillScanState,
+): readonly (ResolvedSkillFile & { readonly readLimit: number })[] {
+  const cap = scan.maxTotalBodyBytes ?? MAX_TOTAL_SKILL_BODY_BYTES;
+  const reportCap = (): void => {
+    if (!scan.hasReportedBodyCap) {
+      scan.hasReportedBodyCap = true;
+      scan.log(
+        `seatd-pipe: skill discovery reached the ${cap}-byte total body cap; truncating remaining skills`,
+      );
+    }
+  };
+  const budgeted: (ResolvedSkillFile & { readonly readLimit: number })[] = [];
+  for (const candidate of candidates) {
+    const remaining = cap - scan.retainedBodyBytes;
+    if (remaining <= 0) {
+      reportCap();
+      break;
+    }
+    const readLimit = Math.min(SKILL_BODY_MAX_BYTES, remaining);
+    if (candidate.fileSize > readLimit && remaining < SKILL_BODY_MAX_BYTES) {
+      reportCap();
+    }
+    scan.retainedBodyBytes += Math.min(candidate.fileSize, readLimit);
+    budgeted.push({ ...candidate, readLimit });
   }
-  const source = Bun.file(place.file);
-  const stat = await source
-    .stat()
-    .catch(ignoreExpectedFsError(place.scan.log, `seatd-pipe: could not stat skill ${place.file}`));
-  if (stat?.isFile() !== true) {
-    return undefined;
-  }
-  const remaining = Math.min(SKILL_BODY_MAX_BYTES, MAX_TOTAL_SKILL_BODY_BYTES - place.scan.retainedBodyBytes);
-  if (remaining <= 0) {
-    return undefined;
-  }
-  const bytes: Uint8Array | undefined = await source
-    .slice(0, remaining)
+  return budgeted;
+}
+
+async function readBudgetedSkill(
+  candidate: ResolvedSkillFile & { readonly readLimit: number },
+  scan: SkillScanState,
+): Promise<LocalSkillItem | undefined> {
+  const bytes = await Bun.file(candidate.file)
+    .slice(0, candidate.readLimit)
     .bytes()
-    .catch(ignoreExpectedFsError(place.scan.log, `seatd-pipe: could not read skill ${place.file}`));
+    .catch(ignoreExpectedFsError(scan.log, `seatd-pipe: could not read skill ${candidate.file}`));
   if (bytes === undefined) {
     return undefined;
   }
-  place.scan.retainedBodyBytes += bytes.byteLength;
-  const document = skillDocumentOf(skillTextOfBytes(bytes), stat.size > remaining);
+  const document = skillDocumentOf(skillTextOfBytes(bytes), candidate.fileSize > candidate.readLimit);
   let body: string | undefined;
-  if (place.unaccountedFile === undefined) {
-    body = skillBodyOf(document, place.file);
+  if (candidate.unaccountedFile === undefined) {
+    body = skillBodyOf(document, candidate.file);
   }
-  return skillItemOf({
-    metadata: document,
-    body,
-    file: place.file,
-    folder: place.folder,
-    root: place.root,
-    indexPath: place.indexPath,
-    unaccountedFile: place.unaccountedFile,
-    fallbackName: place.fallbackName,
-  });
+  const skill = skillItemOf({ ...candidate, metadata: document, body });
+  if (candidate.disabled.has(skill.name)) {
+    return undefined;
+  }
+  return skill;
 }
 
-async function skillAt(
+async function resolveSkillEntry(
   place: { readonly dir: string; readonly name: string },
   under: { readonly root: SkillRoot; readonly scan: SkillScanState },
-): Promise<LocalSkillItem | undefined> {
+): Promise<ResolvedSkillFile | undefined> {
   const { dir, name } = place;
   const { root, scan } = under;
   const valid = validSkillNameOf(name);
@@ -210,30 +232,18 @@ async function skillAt(
   if (folder === undefined) {
     return undefined;
   }
-  const file = await realFileOf(`${folder}/${SKILL_FILE}`, scan);
-  if (file === undefined) {
+  const found = await realFileWithSize(`${folder}/${SKILL_FILE}`, scan);
+  if (found === undefined) {
     return undefined;
   }
-  const trust = skillTrustOf({ root, entryName: name, folder, file });
-  const skill = await readSkillItem({
-    file,
-    folder,
-    root: root.path,
-    indexPath: trust.indexPath,
-    unaccountedFile: trust.unaccountedFile,
-    fallbackName: valid,
-    scan,
-  });
-  if (skill === undefined || root.disabled.has(skill.name)) {
-    return undefined;
-  }
-  return skill;
+  const trust = skillTrustOf({ root, entryName: name, folder, file: found.file });
+  return { ...found, ...trust, folder, root: root.path, fallbackName: valid, disabled: root.disabled };
 }
 
-async function commandAt(
+async function resolveCommandEntry(
   place: { readonly dir: string; readonly name: string },
-  under: { readonly root: SkillDir; readonly scan: SkillScanState },
-): Promise<LocalSkillItem | undefined> {
+  under: { readonly root: SkillRoot; readonly scan: SkillScanState },
+): Promise<ResolvedSkillFile | undefined> {
   const { dir, name } = place;
   const { root, scan } = under;
   if (!name.endsWith(COMMAND_SUFFIX)) {
@@ -243,25 +253,25 @@ async function commandAt(
   if (valid === undefined) {
     return undefined;
   }
-  const file = await realFileOf(`${dir}/${name}`, scan);
-  if (file === undefined) {
+  const found = await realFileWithSize(`${dir}/${name}`, scan);
+  if (found === undefined) {
     return undefined;
   }
-  return readSkillItem({
-    file,
+  return {
+    ...found,
     folder: undefined,
     root: root.path,
     indexPath: undefined,
-    unaccountedFile: commandUnaccountedFileOf({ root, file }),
+    unaccountedFile: commandUnaccountedFileOf({ root, file: found.file }),
     fallbackName: valid,
-    scan,
-  });
+    disabled: NO_DISABLED,
+  };
 }
 
-/** Every skill folder under the roots, root by root in order. */
-async function scanSkills(
+async function scanRootEntries(
   roots: readonly SkillRoot[],
   scan: SkillScanState,
+  resolveEntry: typeof resolveSkillEntry,
 ): Promise<readonly LocalSkillItem[]> {
   const resolved = await resolveRoots(roots, scan);
   const perRoot = await Promise.all(
@@ -270,33 +280,24 @@ async function scanSkills(
       if (names === undefined) {
         return [];
       }
-      const found = await Promise.all(names.map((name) => skillAt({ dir, name }, { root, scan })));
-      return found.filter((skill) => skill !== undefined);
+      const found = await Promise.all(names.map((name) => resolveEntry({ dir, name }, { root, scan })));
+      return found.filter((entry) => entry !== undefined);
     }),
   );
-  return perRoot.flat();
+  const budgeted = budgetCandidates(perRoot.flat(), scan);
+  const loaded = await Promise.all(budgeted.map((entry) => readBudgetedSkill(entry, scan)));
+  return loaded.filter((skill) => skill !== undefined);
+}
+
+/** Every skill folder under the roots, root by root in order. */
+function scanSkills(roots: readonly SkillRoot[], scan: SkillScanState): Promise<readonly LocalSkillItem[]> {
+  return scanRootEntries(roots, scan, resolveSkillEntry);
 }
 
 /** Every command file under the roots, root by root in order. */
-async function scanCommands(
-  roots: readonly SkillDir[],
-  scan: SkillScanState,
-): Promise<readonly LocalSkillItem[]> {
-  const resolved = await resolveRoots(
-    roots.map((root) => ({ ...root, disabled: NO_DISABLED })),
-    scan,
-  );
-  const perRoot = await Promise.all(
-    resolved.map(async ({ root, dir }) => {
-      const names = await childNamesOf(dir, scan);
-      if (names === undefined) {
-        return [];
-      }
-      const found = await Promise.all(names.map((name) => commandAt({ dir, name }, { root, scan })));
-      return found.filter((command) => command !== undefined);
-    }),
-  );
-  return perRoot.flat();
+function scanCommands(roots: readonly SkillDir[], scan: SkillScanState): Promise<readonly LocalSkillItem[]> {
+  const commandRoots = roots.map((root) => ({ ...root, disabled: NO_DISABLED }));
+  return scanRootEntries(commandRoots, scan, resolveCommandEntry);
 }
 
 export type { SkillRoot, SkillScanState };

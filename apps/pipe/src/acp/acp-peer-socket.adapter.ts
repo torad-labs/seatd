@@ -5,7 +5,7 @@ import {
   unlinkPeerFile,
   writePeerKey,
 } from "../adapters/host-files/peer-files.adapter.ts";
-import { describeError } from "./acp-error.policy.ts";
+import { describeError, errorCode } from "./acp-error.policy.ts";
 import type { PeerInbox, PeerOutcome, PeerWireMessage } from "./acp-peer.types.ts";
 import { MAX_INFLIGHT_RECEIPTS, peerSocketHash, sendBoundedPeerReceipt } from "./acp-peer-return.adapter.ts";
 import { reapExistingPeerSocket } from "./acp-peer-stale.adapter.ts";
@@ -223,10 +223,13 @@ function servePeerSocket(
         return;
       }
       const { parent, log } = options;
-      const task = peerOutcome(message, { isVerified, isClosing, onMessage: options.onMessage, log }).then(
-        (outcome) =>
+      const task = peerOutcome(message, { isVerified, isClosing, onMessage: options.onMessage, log })
+        .then((outcome) =>
           sendBoundedPeerReceipt(receipts.size, { message, outcome, socketPath, parent, sessionsDirs, log }),
-      );
+        )
+        .catch((error: unknown) => {
+          log(`seatd-pipe: peer receipt failed: ${describeError(error)}`);
+        });
       receipts.add(task);
       void task.finally((): boolean => receipts.delete(task));
     },
@@ -277,11 +280,17 @@ async function openAcpPeerSocket(options: PeerSocketOptions): Promise<PeerInbox 
     const keyPath = `${options.sessionsDir}/${options.pid}.${peerSocketHash(socketPath)}.key`;
     preparePeerFolder(parent, { isRegistry: false });
     preparePeerFolder(options.sessionsDir, { isRegistry: true });
-    const reaping = reapExistingPeerSocket(socketPath, keyPath);
-    if (reaping !== undefined) {
-      await reaping;
+    await reapExistingPeerSocket(socketPath, keyPath);
+    const serveOptions = { ...options, parent, token: randomPeerToken() };
+    try {
+      return servePeerSocket(socketPath, keyPath, serveOptions);
+    } catch (error: unknown) {
+      if (errorCode(error) !== "EADDRINUSE") {
+        throw error;
+      }
+      await reapExistingPeerSocket(socketPath, keyPath);
+      return servePeerSocket(socketPath, keyPath, serveOptions);
     }
-    return servePeerSocket(socketPath, keyPath, { ...options, parent, token: randomPeerToken() });
   } catch (error: unknown) {
     options.log(`seatd-pipe: peer inbox could not be opened: ${describeError(error)}`);
     return undefined;

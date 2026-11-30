@@ -54,15 +54,20 @@ function agyEdgesOf(options: {
   readonly configDir: string | undefined;
 }): Partial<AcpSessionDeps> {
   const { cwd, agy, configDir } = options;
+  let catalog: Pick<AcpSessionDeps, "readAgyCatalog"> = {};
+  if (agy.canRead) {
+    catalog = {
+      readAgyCatalog: (
+        names: readonly string[],
+        reading?: { readonly isDescribed: boolean },
+      ): Promise<readonly AgyCatalogServer[]> => readAgyCatalog(agy, names, reading),
+    };
+  }
   return {
-    readAgyUsage: (agySessionId: string): Promise<TurnUsage | undefined> =>
-      readAgyTranscriptUsage(agy, agySessionId),
-    readAgyTranscriptHead: (agySessionId: string): Promise<AgyTranscriptHead | undefined> =>
-      readAgyTranscriptHead(agy, agySessionId),
-    readAgyCatalog: (
-      names: readonly string[],
-      reading?: { readonly isDescribed: boolean },
-    ): Promise<readonly AgyCatalogServer[]> => readAgyCatalog(agy, names, reading),
+    readAgyUsage: (id: string): Promise<TurnUsage | undefined> => readAgyTranscriptUsage(agy, id),
+    readAgyTranscriptHead: (id: string): Promise<AgyTranscriptHead | undefined> =>
+      readAgyTranscriptHead(agy, id),
+    ...catalog,
     readAgyRuleFiles: (): Promise<readonly MemoryFileText[]> => readAgyRuleFiles(agy, cwd),
     readClaudeMemory: (): Promise<readonly MemoryFileText[]> =>
       readClaudeMemory({ cwd, configDir, home: Bun.env.HOME, agy }),
@@ -71,15 +76,6 @@ function agyEdgesOf(options: {
     wakeupWatch: createWakeupWatchPort(agy),
     canSteerTurns: true,
   };
-}
-
-/**
- * How a file of the person's own Claude setup the bridge reads (settings, skills, the MCP share) resolves: its real
- * path, or none for anything in `agy`'s tree, whatever path or link leads there, in either `--agy-reads` mode, since
- * none of them is on the fixed list of `agy` files the bridge may read (`agy-state.adapter.ts`).
- */
-function ownFilesOf(agy: AgyState): (path: string) => Promise<string | undefined> {
-  return (path: string): Promise<string | undefined> => agy.resolveOutside(path);
 }
 
 interface AcpProcessOptions {
@@ -112,7 +108,7 @@ async function ownSetupOf(
 ): Promise<Pick<AcpSessionDeps, "discoverSkills" | "mcpShare" | "hooks" | "startAgy">> {
   const { bridge, cwd, agy } = options;
   const { configDir, transcriptPathOf } = files;
-  const resolve = ownFilesOf(agy);
+  const resolve = (path: string): Promise<string | undefined> => agy.resolveOutside(path);
   const skillCatalog = createSkillCatalog({
     cwd,
     configDir,
@@ -275,16 +271,11 @@ const LAUNCHER_KILL_MS = 5000;
 /** What shutdown leaves before the launcher's kill, for the synchronous end and the process's own exit. */
 const LAUNCHER_KILL_MARGIN_MS = 1000;
 
-/**
- * The bound on shutdown from the first signal, for a translator a launcher started: under the launcher's kill, so no
- * hook outlives a SIGKILL nothing can answer. A translator Desktop runs itself has none, and gives SessionEnd Claude
- * Code's own bound.
- */
 function shutdownBoundOf(bridge: AcpBridgeConfig): number | undefined {
-  if (!bridge.isLaunched) {
-    return undefined;
+  if (bridge.isLaunched) {
+    return LAUNCHER_KILL_MS - LAUNCHER_KILL_MARGIN_MS;
   }
-  return LAUNCHER_KILL_MS - LAUNCHER_KILL_MARGIN_MS;
+  return undefined;
 }
 
 async function runAcpProcess(bridge: AcpBridgeConfig, signals: AcpShutdownSignals): Promise<void> {
@@ -314,4 +305,4 @@ async function runAcp(argv: readonly string[]): Promise<number> {
   }
 }
 
-export { runAcp };
+export { agyEdgesOf, runAcp };

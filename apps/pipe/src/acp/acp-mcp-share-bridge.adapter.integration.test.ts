@@ -249,3 +249,50 @@ test("a server the share turns off is not reachable on the bridge, and Desktop i
     bridge.close();
   }
 });
+
+test("lazily derives dispatcher eligibility from manifest when call_tool arrives before tools/list", async () => {
+  const seen: Seen[] = [];
+  const bridge = await startSharedBridge(seen);
+  try {
+    const dispatched = await rpc(bridge, "ccd_sidebar", {
+      jsonrpc: "2.0",
+      id: 30,
+      method: "tools/call",
+      params: {
+        name: "call_tool",
+        arguments: { tool: "set_pinned", arguments: { sessionIds: ["local_a"], pinned: true } },
+      },
+    });
+    expect(dispatched).toEqual({
+      jsonrpc: "2.0",
+      id: 30,
+      result: { content: [{ type: "text", text: "ok" }] },
+    });
+
+    await rpc(bridge, "own_server", {
+      jsonrpc: "2.0",
+      id: 31,
+      method: "tools/call",
+      params: { name: "call_tool", arguments: { direct: true } },
+    });
+
+    bridge.resetSessions?.();
+    await rpc(bridge, "ccd_sidebar", {
+      jsonrpc: "2.0",
+      id: 32,
+      method: "tools/call",
+      params: {
+        name: "call_tool",
+        arguments: { tool: "set_pinned", arguments: { sessionIds: ["local_b"], pinned: false } },
+      },
+    });
+
+    expect(seen.map((entry) => [entry.serverName, recordField(entry.message, "params")])).toEqual([
+      ["ccd_sidebar", { name: "set_pinned", arguments: { sessionIds: ["local_a"], pinned: true } }],
+      ["own_server", { name: "call_tool", arguments: { direct: true } }],
+      ["ccd_sidebar", { name: "set_pinned", arguments: { sessionIds: ["local_b"], pinned: false } }],
+    ]);
+  } finally {
+    bridge.close();
+  }
+});

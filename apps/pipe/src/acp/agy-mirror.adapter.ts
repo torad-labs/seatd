@@ -2,6 +2,7 @@ import { type AgyState, agySummariesPath } from "../adapters/agy-state/agy-state
 import { readAgyConversationSummaries } from "../adapters/agy-state/agy-summaries.sqlite.ts";
 import { appendFileTextSync } from "../adapters/host-files/append-file.adapter.ts";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
+import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import type { AcpSessionMapping } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { claudeProjectFolderOf, DEFAULT_VERSION } from "./acp-args.policy.ts";
@@ -152,16 +153,17 @@ function appendTranscriptLines(
   return Promise.resolve();
 }
 
-async function writeCursorFile(
+function writeCursorFile(
   sessionsDir: string | undefined,
   options: { readonly conversationId: string; readonly cursor: AgyMirrorCursor },
 ): Promise<void> {
   if (sessionsDir !== undefined) {
-    await Bun.write(
+    replacePrivateFileSync(
       `${sessionsDir}/${CURSOR_PREFIX}${safeIdOf(options.conversationId)}.json`,
       JSON.stringify(options.cursor),
     );
   }
+  return Promise.resolve();
 }
 
 async function createBunMirrorDeps(env: Record<string, string | undefined>): Promise<AgyMirrorDeps> {
@@ -169,7 +171,7 @@ async function createBunMirrorDeps(env: Record<string, string | undefined>): Pro
   const agy = createTranslatorAgyState(home, "session");
   const configDir = claudeConfigDirOf(env);
   const sessionsDir = claudeSessionsDirOf(configDir);
-  const sessionMap = createSessionMapStore(sessionsDir);
+  const sessionMap = createSessionMapStore(sessionsDir, { log: logWarning });
   const version = (await resolveInstalledClaudeVersion(env)) ?? DEFAULT_VERSION;
   return {
     version,

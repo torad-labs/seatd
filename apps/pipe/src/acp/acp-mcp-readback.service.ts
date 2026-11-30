@@ -32,11 +32,14 @@ async function readMcpStatus(deps: AcpSessionDeps, view: McpView): Promise<McpSt
   const names = [...view.applied.map((server) => server.name), ...own.map((server) => server.name)];
   let catalog: readonly AgyCatalogServer[] | undefined;
   if (deps.readAgyCatalog !== undefined && names.length > 0) {
-    catalog = await deps
+    const loaded: readonly AgyCatalogServer[] | undefined = await deps
       .readAgyCatalog(names, { isDescribed: view.isDescribed })
-      .catch((error: unknown): undefined => {
+      .catch((error: unknown): readonly AgyCatalogServer[] => {
         deps.log(`seatd-pipe: could not read agy MCP catalog: ${describeError(error)}`);
+        return [];
       });
+    // When a catalog reader exists, a failed or empty read must never masquerade as "no reader" (all connected).
+    catalog = loaded ?? [];
   }
   const rows = mcpStatusRowsOf({
     desktop: view.applied,

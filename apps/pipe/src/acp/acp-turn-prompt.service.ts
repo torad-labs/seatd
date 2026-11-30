@@ -8,7 +8,7 @@ import type { LiveSession } from "./acp-open.service.ts";
 import { bridgeGuidanceBlockOf, promptBlocksOf } from "./acp-prompt-blocks.policy.ts";
 import { noteFirstPrompt } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
-import { expandedContentOf } from "./acp-skill-invocation.policy.ts";
+import { expandedContentOf, hasExpandableSkillInvocation } from "./acp-skill-invocation.policy.ts";
 import { messageTextOf } from "./acp-transcript.policy.ts";
 import type { QueueOperationRecord } from "./acp-turn-drawer.types.ts";
 import type { QueuedUserAction, TurnSteerState } from "./acp-turn-steer.types.ts";
@@ -23,7 +23,47 @@ import { isTypedTurn } from "./acp-typed-turn.policy.ts";
  * rewritten into prompt blocks.
  */
 
-/** Builds the prompt blocks, consuming any pending guidance and handoff so each is sent exactly once. */
+const DEFAULT_ROSTER_SETTLE_MS = 80;
+/** Tracks user entries already persisted/replayed so concurrent steer/turn handoff never replays twice. */
+const replayedUserEntries = new WeakSet<QueuedUserAction>();
+
+/**
+ * Waits a brief bounded grace for `available_commands_update` before expanding turn 1's typed local skill, waking
+ * early if the roster arrives. On a resumed session (`!isFreshAgySession`), settling after the grace lets local
+ * Claude skills expand reliably on turn 1 even when `agy` omits a resume roster announcement.
+ */
+async function waitForRosterSettle(
+  state: AcpSessionState,
+  live: LiveSession,
+  entry: QueuedUserAction,
+): Promise<void> {
+  if (state.isRosterSettled || state.isClosed || !isTypedTurn(entry)) {
+    return;
+  }
+  const message = recordField(entry.line, "message") ?? { role: "user", content: "" };
+  if (!hasExpandableSkillInvocation(message.content, state.discovered?.commands ?? [])) {
+    return;
+  }
+  const graceMs = state.deps.rosterSettleMs ?? DEFAULT_ROSTER_SETTLE_MS;
+  if (graceMs > 0) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      state.rosterSettled.promise,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, graceMs);
+      }),
+    ]);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+  if (!(state.isRosterSettled || state.isClosed || live.isFreshAgySession || state.live !== live)) {
+    state.isRosterSettled = true;
+    state.rosterSettled.resolve();
+  }
+}
+
+/** Builds the prompt blocks, consuming any pending guidance, handoff and skill refresh so each is sent once. */
 function promptForUserMessage(
   state: AcpSessionState,
   live: LiveSession,
@@ -43,8 +83,10 @@ function promptForUserMessage(
   state.pendingBridgeGuidance = undefined;
   const handoff = state.pendingHandoff;
   state.pendingHandoff = undefined;
+  const skillsRefresh = state.pendingSkillsRefresh;
+  state.pendingSkillsRefresh = undefined;
   const prefix: JsonRecord[] = [];
-  if (guidance !== undefined && !live.hasNativeSystemPromptAppend && live.isFreshAgySession) {
+  if (guidance !== undefined && !live.hasNativeSystemPromptAppend) {
     prefix.push(bridgeGuidanceBlockOf(guidance));
   }
   if (handoff !== undefined) {
@@ -55,6 +97,9 @@ function promptForUserMessage(
     }
     prefix.push({ type: "text", text: handoff.text });
   }
+  if (skillsRefresh !== undefined) {
+    prefix.push({ type: "text", text: skillsRefresh });
+  }
   prefix.push(...takeHookContextBlocks(state.hookState, entry.line));
   const prompt = [...prefix, ...blocks];
   noteFirstPrompt(state, live, prompt);
@@ -62,10 +107,14 @@ function promptForUserMessage(
 }
 
 /** Shows Desktop the message it is about to run and returns its `message` record. */
-function presentUserEntry(state: AcpSessionState, live: LiveSession, entry: QueuedUserAction): Promise<void> {
+async function presentUserEntry(
+  state: AcpSessionState,
+  live: LiveSession,
+  entry: QueuedUserAction,
+): Promise<void> {
   const message = recordField(entry.line, "message") ?? { role: "user", content: "" };
-  if (entry.isReplayed === true) {
-    return Promise.resolve();
+  if (entry.isReplayed === true || replayedUserEntries.has(entry)) {
+    return;
   }
   if (entry.isQueued && !isInboxEntry(entry)) {
     live.drawer.recordQueueOperation({
@@ -84,7 +133,8 @@ function presentUserEntry(state: AcpSessionState, live: LiveSession, entry: Queu
       origin = { ...origin, inboxIntake: "pending" };
     }
   }
-  return live.drawer.persistUser(entry.uuid, message, { origin });
+  await live.drawer.persistUser(entry.uuid, message, { origin });
+  replayedUserEntries.add(entry);
 }
 
 /**
@@ -96,6 +146,7 @@ function presentUserEntry(state: AcpSessionState, live: LiveSession, entry: Queu
 function settleRosterAt(state: AcpSessionState, answer: AcpAnswer): void {
   if (answer.kind !== "ended") {
     state.isRosterSettled = true;
+    state.rosterSettled.resolve();
   }
 }
 
@@ -190,4 +241,12 @@ function recordEnqueued(
   return written;
 }
 
-export { presentUserEntry, recordEnqueued, sendUserPrompt, showSteered, submitPeerPrompt, takeUnshownSteer };
+export {
+  presentUserEntry,
+  recordEnqueued,
+  sendUserPrompt,
+  showSteered,
+  submitPeerPrompt,
+  takeUnshownSteer,
+  waitForRosterSettle,
+};

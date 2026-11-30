@@ -3,26 +3,20 @@ import { EMPTY_USAGE } from "./acp-control.policy.ts";
 import { cancelOpenElicitationsForHuman } from "./acp-elicitation.service.ts";
 import { admitTypedLine } from "./acp-hook-admission.service.ts";
 import { createHookSessionState } from "./acp-hook-runs.service.ts";
-import { runSessionEnd } from "./acp-hooks.service.ts";
 import type { PromptVerdict } from "./acp-hooks.types.ts";
 import { nextRunnableActionIndex } from "./acp-inbox-steer.service.ts";
 import { parseJsonRecordLine, recordField, stringField } from "./acp-json.policy.ts";
-import type { PeerDelivery, PeerInbox, PeerWireMessage } from "./acp-peer.types.ts";
+import type { PeerDelivery, PeerWireMessage } from "./acp-peer.types.ts";
 import { peerUserLine } from "./acp-peer-wire.policy.ts";
+import { closeAcpSession, drainBeforeClose, recoverFailedAction } from "./acp-session-close.service.ts";
 import { handleControlResponse, handleQueuedControl } from "./acp-session-controls.service.ts";
-import {
-  dropPendingPermissions,
-  finishImmediateControls,
-  handleImmediateControl,
-  interruptAcpTurn,
-  trackImmediate,
-} from "./acp-session-immediate.service.ts";
+import { interruptAcpTurn } from "./acp-session-detach.service.ts";
+import { finishImmediateControls, handleImmediateControl } from "./acp-session-immediate.service.ts";
 import { ensureLiveSession, sessionRecordLifetime } from "./acp-session-live.service.ts";
-import { type AcpSessionState, closeSdkBridge, settlePendingMcpCalls } from "./acp-session-mcp.service.ts";
-import type { WakeupCoordinator } from "./acp-session-state.types.ts";
+import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
 import { enqueueUserLine, runUserTurn } from "./acp-session-turn.service.ts";
 import { isPromptHeld } from "./acp-turn-end.service.ts";
-import { createTurnSteerState, endSteerableTurn, steerQueuedUser } from "./acp-turn-steer.service.ts";
+import { createTurnSteerState, steerQueuedUser } from "./acp-turn-steer.service.ts";
 import { createWakeupCoordinator } from "./acp-wakeup.service.ts";
 
 /*
@@ -84,7 +78,7 @@ function dispatchInputLine(state: AcpSessionState, rawLine: string): void {
       return;
     }
     if (state.live !== undefined && MID_TURN_CONTROLS.has(stringField(request, "subtype") ?? "")) {
-      trackImmediate(state, handleQueuedControl(state, requestId, request));
+      trackImmediate(state, handleQueuedControl(state, requestId, request), { requestId });
       return;
     }
     state.queuedActions.push({ kind: "control", requestId, request });
@@ -109,46 +103,16 @@ async function runNextAction(state: AcpSessionState): Promise<void> {
   if (next === undefined) {
     return;
   }
-  if (next.kind === "control") {
-    await handleQueuedControl(state, next.requestId, next.request);
-  } else {
-    await runUserTurn(state, next);
+  try {
+    if (next.kind === "control") {
+      await handleQueuedControl(state, next.requestId, next.request);
+    } else {
+      await runUserTurn(state, next);
+    }
+  } catch (error: unknown) {
+    await recoverFailedAction(state, next, error);
   }
   await runNextAction(state);
-}
-
-async function closeAcpSession(
-  state: AcpSessionState,
-  options: { readonly wakeup: WakeupCoordinator; readonly inbox: PeerInbox | undefined },
-): Promise<void> {
-  state.isClosed = true;
-  options.inbox?.beginShutdown();
-  try {
-    options.wakeup.close();
-    endSteerableTurn(state);
-    settlePendingMcpCalls(state);
-    dropPendingPermissions(state);
-    closeSdkBridge(state);
-    const { live } = state;
-    state.live = undefined;
-    if (live !== undefined) {
-      live.drawer.close();
-      await live.drawer.flushTranscript();
-      live.connection.close();
-    }
-    // An `agy` still answering `initialize`, or one whose open failed, is in no live session: closing ends its child.
-    for (const connection of state.openingConnections) {
-      connection.close();
-    }
-    state.openingConnections.clear();
-    await state.sessionRecord.remove();
-  } finally {
-    await options.inbox?.close();
-  }
-  // A stuck skill scan or hook must not keep the record, socket or key alive.
-  await finishImmediateControls(state);
-  closeSdkBridge(state);
-  await runSessionEnd(state);
 }
 
 function createAcpSessionState(
@@ -169,6 +133,7 @@ function createAcpSessionState(
     steer: createTurnSteerState(),
     discovered: undefined,
     live: undefined,
+    liveOpening: undefined,
     openingConnections: new Set(),
     unusableReason: undefined,
     bridge: undefined,
@@ -179,12 +144,15 @@ function createAcpSessionState(
     lastParsedMcp: { external: [], sdkNames: [], allNames: [], manifests: new Map() },
     mcpRefreshChain: Promise.resolve(),
     currentModel: deps.launch.model ?? `${deps.prefix}default`,
+    currentEffort: deps.launch.effort,
     permissionMode: deps.launch.permissionMode,
     resumeSessionId: deps.launch.resume,
     hasEmittedSystemInit: false,
     isRosterSettled: false,
+    rosterSettled: Promise.withResolvers<void>(),
     pendingHandoff: undefined,
     pendingBridgeGuidance: undefined,
+    pendingSkillsRefresh: undefined,
     lastSystemPromptKey: undefined,
     lastSystemPromptAppend: undefined,
     gatewayModelsNote: undefined,
@@ -194,7 +162,10 @@ function createAcpSessionState(
     contextWindowOverride: undefined,
     wakeup: undefined,
     isTurnRunning: false,
+    hasTurnDrawnOutput: false,
     isClosed: false,
+    pendingTranscriptFlush: Promise.resolve(),
+    cancellingMessageUuids: new Map(),
     hookEnv: {},
     hookState: createHookSessionState(),
     ...actions,
@@ -277,7 +248,8 @@ async function runAcpSession(
   const readSession = async (): Promise<void> => {
     await readAcpInput(state, inputLines);
     inbox?.beginShutdown();
-    await drain.finish();
+    await drainBeforeClose(state, drain);
+    await finishImmediateControls(state);
   };
   try {
     if (inbox !== undefined) {

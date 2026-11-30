@@ -253,3 +253,35 @@ test("a SessionStart hook's exports carry no LD_, DYLD_ or BASH_FUNC_ variable, 
   expect(await envFile?.exports()).toEqual(Object.fromEntries([["SPLICE_PEER_NAME", "agy-s1"]]));
   await envFile?.remove();
 });
+
+test("openEnvFile falls back across candidate tempDirs when earlier folders are unwritable", async () => {
+  const missing = `${ROOT}/does-not-exist-${crypto.randomUUID()}`;
+  const runner = createHookRunner({ cwd: ROOT, parentEnv: translatorEnv(), tempDirs: [missing, ROOT] });
+  const envFile = await runner.openEnvFile();
+  expect(envFile).toBeDefined();
+  expect(envFile?.path.startsWith(`${ROOT}/`)).toBe(true);
+  await envFile?.remove();
+});
+
+test("drains hook output past 1 MiB without stack overflow and flushes incomplete UTF-8 synchronously on stop", async () => {
+  const runner = createHookRunner({ cwd: ROOT, parentEnv: translatorEnv(), tempDir: ROOT });
+  const noisy = await runner.run({
+    command: "perl -e 'print \"a\" x 4096 for 1..400'",
+    timeoutMs: TIMEOUT_MS,
+    stdin: "",
+    env: {},
+  });
+  const maxBytes = 1_048_576;
+  expect(noisy.exitCode).toBe(0);
+  expect(noisy.isTimedOut).toBe(false);
+  expect(noisy.stdout.length).toBe(maxBytes);
+
+  const partialUtf8 = await runner.run({
+    command: "perl -e 'STDOUT->autoflush(1); print \"ok\\xf0\\x9f\"; sleep 3'",
+    timeoutMs: SHORT_TIMEOUT_MS,
+    stdin: "",
+    env: {},
+  });
+  expect(partialUtf8.isTimedOut).toBe(true);
+  expect(partialUtf8.stdout).toBe("ok\uFFFD");
+});

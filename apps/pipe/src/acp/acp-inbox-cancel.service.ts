@@ -4,7 +4,7 @@ import { describeError } from "./acp-error.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { withPromptSent, withRead } from "./acp-prompt-reads.policy.ts";
-import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
 import { queueOperationLineOf } from "./acp-transcript.policy.ts";
 import type { QueueOperationRecord } from "./acp-turn-drawer.types.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
@@ -110,6 +110,9 @@ async function replyInboxWithdrawal(
 ): Promise<void> {
   const { live, uuid, requests } = withdrawal;
   const isRecorded = await persistInboxDrop(state, { live, uuid, reason: "cleared_on_cancel" });
+  if (state.isClosed) {
+    return;
+  }
   for (const requestId of requests) {
     if (isRecorded) {
       replyWithdrawn(state, requestId, uuid);
@@ -201,7 +204,10 @@ function finishInboxPrompt(
   state.steer.inboxPrompts.delete(pending.uuid);
   if (outcome.isRejected) {
     if (pending.cancels.length > 0) {
-      void replyInboxWithdrawal(state, { live: outcome.live, uuid: pending.uuid, requests: pending.cancels });
+      trackImmediate(
+        state,
+        replyInboxWithdrawal(state, { live: outcome.live, uuid: pending.uuid, requests: pending.cancels }),
+      );
       return;
     }
     recordInboxOutcome(outcome.live, pending.uuid, "inbox_rejected");

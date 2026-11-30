@@ -153,15 +153,16 @@ async function keepFirstTurnBaseline(state: AcpSessionState, live: LiveSession):
   });
 }
 
-/** Claude's memory files, read once before `agy` first opens; a read that fails appends none. */
+/** Claude's memory files, read before `agy` opens; a failed read leaves it unset so the next open retries. */
 async function loadClaudeMemory(state: AcpSessionState): Promise<void> {
   if (state.context.claudeMemory !== undefined || state.deps.readClaudeMemory === undefined) {
     return;
   }
-  state.context.claudeMemory = await state.deps.readClaudeMemory().catch((error: unknown) => {
+  try {
+    state.context.claudeMemory = await state.deps.readClaudeMemory();
+  } catch (error: unknown) {
     state.deps.log(`seatd-pipe: could not read Claude memory files: ${describeError(error)}`);
-    return [];
-  });
+  }
 }
 
 /** Reads what the answer needs: the baseline, the size when no update gave it yet, the catalog and rule files. */
@@ -191,12 +192,23 @@ async function writeContextUsage(
     return;
   }
   // What agy has written of the transcript is read first, so the size answered is its latest.
-  await state.wakeup?.reconcileNow();
+  await state.wakeup?.reconcileNow().catch((error: unknown): void => {
+    state.deps.log(`seatd-pipe: could not reconcile before get_context_usage: ${describeError(error)}`);
+  });
+  if (state.isClosed) {
+    return;
+  }
   const { live } = state;
   if (live !== undefined) {
     await refreshContext(state, live);
   }
+  if (state.isClosed) {
+    return;
+  }
   const [mcpTools, ruleFiles] = await Promise.all([contextMcpToolsOf(state), ruleFilesOf(state)]);
+  if (state.isClosed) {
+    return;
+  }
   let baseline: number | undefined;
   if (live !== undefined && state.context.baseline?.agySessionId === live.acpSessionId) {
     baseline = state.context.baseline.tokens;

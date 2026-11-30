@@ -27,6 +27,12 @@ import {
  */
 
 const POLL_MS = 1500;
+const DEFAULT_PROPOSAL_TTL_MS = 300_000;
+
+interface KeptProposal {
+  readonly proposal: StartSessionProposal;
+  readonly expiresAt: number;
+}
 
 /** The clock's repeating timer, the one edge of the watch: starts calling `tick` every `milliseconds`, stopped by its return. */
 type Every = (milliseconds: number, tick: () => void) => () => void;
@@ -49,8 +55,10 @@ interface EnforcerState {
   readonly forward: SdkMessageForwarder;
   sleep(milliseconds: number): Promise<void>;
   readonly every: Every;
+  now(): number;
+  readonly proposalTtlMs: number;
   readonly log: ((line: string) => void) | undefined;
-  readonly proposals: Map<string, StartSessionProposal>;
+  readonly proposals: Map<string, KeptProposal>;
   readonly known: Set<string>;
   stopWatch: (() => void) | undefined;
   isReading: boolean;
@@ -91,27 +99,50 @@ function enforceProposal(
   });
 }
 
+function pruneExpiredProposals(state: EnforcerState): void {
+  const now = state.now();
+  for (const [taskId, kept] of state.proposals) {
+    if (now >= kept.expiresAt) {
+      state.proposals.delete(taskId);
+    }
+  }
+}
+
+function matchesAnyProposal(state: EnforcerState, session: LinkedSession): boolean {
+  for (const kept of state.proposals.values()) {
+    if (isSessionOf(session, kept.proposal)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Takes the proposal `session` came from, if it is one this enforcer keeps, so no other path enforces it. */
 function takeProposalOf(state: EnforcerState, session: LinkedSession): StartSessionProposal | undefined {
-  for (const [taskId, proposal] of state.proposals) {
-    if (isSessionOf(session, proposal)) {
+  for (const [taskId, kept] of state.proposals) {
+    if (isSessionOf(session, kept.proposal)) {
       state.proposals.delete(taskId);
-      return proposal;
+      return kept.proposal;
     }
   }
   return undefined;
 }
 
 async function readOnce(state: EnforcerState): Promise<void> {
-  if (state.isReading || state.isClosed || state.proposals.size === 0) {
+  if (state.isReading || state.isClosed) {
+    return;
+  }
+  pruneExpiredProposals(state);
+  if (state.proposals.size === 0) {
+    stopWatchWhenIdle(state);
     return;
   }
   state.isReading = true;
   try {
     for (const session of await readLinked(state)) {
       if (!(state.known.has(session.sessionId) || state.isClosed)) {
-        state.known.add(session.sessionId);
         const proposal = takeProposalOf(state, session);
+        state.known.add(session.sessionId);
         if (proposal !== undefined) {
           void enforceProposal(state, session.sessionId, proposal);
         }
@@ -133,13 +164,16 @@ async function keepProposal(
   taskId: string,
   proposal: StartSessionProposal,
 ): Promise<void> {
+  pruneExpiredProposals(state);
   for (const session of await readLinked(state)) {
-    state.known.add(session.sessionId);
+    if (!matchesAnyProposal(state, session)) {
+      state.known.add(session.sessionId);
+    }
   }
   if (state.isClosed) {
     return;
   }
-  state.proposals.set(taskId, proposal);
+  state.proposals.set(taskId, { proposal, expiresAt: state.now() + state.proposalTtlMs });
   state.stopWatch ??= state.every(POLL_MS, () => {
     void readOnce(state);
   });
@@ -151,14 +185,14 @@ async function afterProposalStart(
   reply: JsonRecord,
 ): Promise<JsonRecord> {
   const sessionId = startedSessionIdOf(reply);
-  const proposal = state.proposals.get(taskId);
-  if (sessionId === undefined || proposal === undefined) {
+  const kept = state.proposals.get(taskId);
+  if (sessionId === undefined || kept === undefined) {
     return reply;
   }
   state.proposals.delete(taskId);
   state.known.add(sessionId);
   stopWatchWhenIdle(state);
-  return await enforceProposal(state, sessionId, proposal, reply);
+  return await enforceProposal(state, sessionId, kept.proposal, reply);
 }
 
 async function afterCall(state: EnforcerState, call: AnsweredCall): Promise<JsonRecord> {
@@ -198,12 +232,16 @@ function createStartSessionEnforcer(options: {
   readonly forward: SdkMessageForwarder;
   sleep?(milliseconds: number): Promise<void>;
   readonly every?: Every | undefined;
+  now?(): number;
+  readonly proposalTtlMs?: number | undefined;
   readonly log?: ((line: string) => void) | undefined;
 }): StartSessionEnforcer {
   const state: EnforcerState = {
     forward: options.forward,
     sleep: options.sleep ?? ((milliseconds: number): Promise<void> => Bun.sleep(milliseconds)),
     every: options.every ?? everyOfTimers,
+    now: options.now ?? ((): number => Date.now()),
+    proposalTtlMs: options.proposalTtlMs ?? DEFAULT_PROPOSAL_TTL_MS,
     log: options.log,
     proposals: new Map(),
     known: new Set(),

@@ -13,15 +13,20 @@ import { readHookTable } from "./acp-hook-settings.adapter.ts";
  */
 
 const DEFAULT_TEMP_DIR = "/tmp";
+const TRAILING_SLASHES = /\/+$/u;
 
-/** Where a `CLAUDE_ENV_FILE`'s private folder goes: the user's runtime folder, else the temporary one, only absolute. */
-function runtimeFolderOf(env: Readonly<Record<string, string | undefined>>): string {
-  for (const folder of [env.XDG_RUNTIME_DIR, env.TMPDIR]) {
-    if (folder?.startsWith("/") === true) {
-      return folder;
+/** Candidate folders for a `CLAUDE_ENV_FILE`'s private folder, in order of preference, absolute and deduplicated. */
+function runtimeFoldersOf(env: Readonly<Record<string, string | undefined>>): readonly string[] {
+  const folders: string[] = [];
+  for (const raw of [env.XDG_RUNTIME_DIR, env.TMPDIR, DEFAULT_TEMP_DIR]) {
+    if (raw?.startsWith("/") === true) {
+      const normalized = raw.replace(TRAILING_SLASHES, "") || "/";
+      if (!folders.includes(normalized)) {
+        folders.push(normalized);
+      }
     }
   }
-  return DEFAULT_TEMP_DIR;
+  return folders;
 }
 
 interface HookProcessOptions {
@@ -57,7 +62,7 @@ async function hookEdgesOf(options: HookProcessOptions): Promise<Pick<AcpSession
   if (Object.keys(table).length === 0) {
     return { startAgy, hooks: undefined };
   }
-  const runner = createHookRunner({ cwd, parentEnv: env, tempDir: runtimeFolderOf(env) });
+  const runner = createHookRunner({ cwd, parentEnv: env, tempDirs: runtimeFoldersOf(env) });
   const override = Number(env.CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS);
   let sessionEndOverrideMs: number | undefined;
   if (Number.isFinite(override) && override > 0) {

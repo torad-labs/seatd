@@ -1,5 +1,6 @@
 import type { AgyState } from "../adapters/agy-state/agy-state.adapter.ts";
 import type { SubagentStepEvent, SubagentWatcher, SubagentWatchPort } from "./acp.types.ts";
+import { describeError, errorCode } from "./acp-error.policy.ts";
 import { isTranscriptForPrompt, subagentStepsFromChunk } from "./acp-subagent-transcript.policy.ts";
 
 /*
@@ -38,6 +39,7 @@ interface WatchState {
   isAuthoritative: boolean;
   isStopped: boolean;
   isPolling: boolean;
+  hasPendingPoll: boolean;
   generation: number;
 }
 
@@ -120,8 +122,18 @@ async function pollOnce(state: WatchState): Promise<void> {
     if (state.conversationId !== undefined && !state.isStopped && state.generation === epoch) {
       await tailTranscript(state, { id: state.conversationId, epoch });
     }
+  } catch (error: unknown) {
+    if (errorCode(error) !== "ENOENT") {
+      process.stderr.write(
+        `seatd-pipe: subagent transcript poll error for ${state.conversationId ?? state.parentSessionId}: ${describeError(error)}\n`,
+      );
+    }
   } finally {
     state.isPolling = false;
+    if (state.hasPendingPoll && !state.isStopped) {
+      state.hasPendingPoll = false;
+      void pollOnce(state);
+    }
   }
 }
 
@@ -148,6 +160,7 @@ function watchStateOf(
     isAuthoritative: false,
     isStopped: false,
     isPolling: false,
+    hasPendingPoll: false,
     generation: 0,
   };
 }
@@ -162,7 +175,11 @@ function bindConversation(state: WatchState, conversationId: string): void {
     state.conversationId = conversationId;
     state.byteOffset = 0;
     state.generation += 1;
-    void pollOnce(state);
+    if (state.isPolling) {
+      state.hasPendingPoll = true;
+    } else {
+      void pollOnce(state);
+    }
   }
 }
 

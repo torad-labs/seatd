@@ -33,6 +33,8 @@ function hookEnvOf(state: AcpSessionState): Readonly<Record<string, string>> {
   return { ...state.hookEnv, ...Object.fromEntries([["CLAUDE_PROJECT_DIR", state.deps.cwd]]) };
 }
 
+const inFlightStarts = new WeakMap<HookSessionState, Promise<void>>();
+
 /**
  * Runs SessionStart's hooks once, before `agy` first starts, keeping what they export as the session's `hookEnv`. A
  * second caller waits for the run already under way.
@@ -47,19 +49,34 @@ async function runSessionStart(state: AcpSessionState): Promise<void> {
     await session.started.promise;
     return;
   }
-  session.hasStarted = true;
-  let source: "startup" | "resume" = "startup";
-  if (state.deps.launch.resume !== undefined) {
-    source = "resume";
+  const active = inFlightStarts.get(session);
+  if (active !== undefined) {
+    await active;
+    return;
   }
-  const commands = commandsFor(hooks.table, { event: "SessionStart", subject: source });
-  try {
-    if (commands.length > 0) {
+  const run = (async (): Promise<void> => {
+    try {
+      let source: "startup" | "resume" = "startup";
+      if (state.deps.launch.resume !== undefined) {
+        source = "resume";
+      }
+      const commands = commandsFor(hooks.table, { event: "SessionStart", subject: source });
+      if (commands.length === 0) {
+        session.hasStarted = true;
+        return;
+      }
       await startWithEnvFile(state, { hooks, session, commands, source });
+    } catch (error: unknown) {
+      state.deps.log(`seatd-pipe: SessionStart hook failed: ${describeError(error)}`);
+    } finally {
+      inFlightStarts.delete(session);
+      if (session.hasStarted) {
+        session.started.resolve();
+      }
     }
-  } finally {
-    session.started.resolve();
-  }
+  })();
+  inFlightStarts.set(session, run);
+  await run;
 }
 
 /** Runs SessionStart's commands with a fresh `CLAUDE_ENV_FILE`, keeping their exports and what they gave the model. */
@@ -79,6 +96,7 @@ async function startWithEnvFile(
   }
   try {
     const stdin = sessionStartPayload(payloadBaseOf(state, options.hooks), options.source);
+    options.session.hasStarted = true;
     const decisions = await runCommands(state, {
       commands: options.commands,
       stdin,

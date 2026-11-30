@@ -184,3 +184,52 @@ test("closing the bridge stops the watch and forgets every proposal", async () =
   });
   expect(fake.delivered).toEqual([]);
 });
+
+test("unstarted proposals expire after their TTL and stop polling cleanly", async () => {
+  const fake = createCcdSessionMgmtFake({ actualModel: OPUS, actualEffort: "medium" });
+  const timer = heldTimer();
+  let currentMs = 1000;
+  const ttlMs = 5000;
+  const enforcer = createStartSessionEnforcer({
+    forward: fake.forward,
+    sleep: fake.sleep,
+    every: timer.every,
+    now: (): number => currentMs,
+    proposalTtlMs: ttlMs,
+  });
+  await enforcer.afterCall({ serverName: "ccd_session", message: PROPOSE, reply: PROPOSED });
+  expect(timer.isRunning()).toBe(true);
+  const listsBefore = fake.calls.filter((entry) => entry.tool.endsWith(".list_sessions")).length;
+
+  currentMs += ttlMs + 1;
+  timer.tick();
+  await Bun.sleep(1);
+
+  expect(timer.isRunning()).toBe(false);
+  expect(fake.calls.filter((entry) => entry.tool.endsWith(".list_sessions")).length).toBe(listsBefore);
+});
+
+test("keeping a second proposal does not mark a newly linked session matching an active proposal as known", async () => {
+  const { fake, timer, enforcer } = setup();
+  await enforcer.afterCall({ serverName: "ccd_session", message: PROPOSE, reply: PROPOSED });
+
+  fake.link(PROBE);
+
+  const secondPropose = call("start_session", {
+    initiation: "own_initiative",
+    context: "fresh",
+    model: CARBON,
+    title: "Second",
+    name: "second",
+    prompt: "Second brief.",
+  });
+  const secondProposed = textReply('Proposed session "Second" (task_id: task_second).');
+  await enforcer.afterCall({ serverName: "ccd_session", message: secondPropose, reply: secondProposed });
+
+  timer.tick();
+  await settle(() => fake.delivered.length === 1);
+  expect(fake.delivered).toHaveLength(1);
+  expect(fake.delivered[0]?.message).toBe(BRIEF);
+  expect(isSameModelId(fake.delivered[0]?.model, CARBON)).toBe(true);
+  enforcer.close();
+});

@@ -3,6 +3,7 @@ import type { TranscriptSlice } from "../adapters/agy-state/agy-file.adapter.ts"
 import type { AgyState } from "../adapters/agy-state/agy-state.adapter.ts";
 import {
   replaceFileIfSizeIsSync,
+  replacePrivateFileSync,
   writePrivateFileSync,
 } from "../adapters/host-files/replace-file.adapter.ts";
 import type { JsonRecord } from "./acp.types.ts";
@@ -173,7 +174,7 @@ async function repairOrThrow(request: TranscriptRepairRequest): Promise<string |
     return `transcript ${name}: needs mending (${whatChanged(repair)}), left as it was: no state folder for its copy`;
   }
   const project = transcriptPath.split("/").at(-2) ?? "";
-  const backup = `${roots.backupRoot}/${project}/${name}-${request.now}.jsonl`;
+  const backup = `${roots.backupRoot}/${project}/${name}-${request.now}-${crypto.randomUUID()}.jsonl`;
   writePrivateFileSync(backup, bytes);
   if (!replaceFileIfSizeIsSync(transcriptPath, `${repair.lines.join("\n")}\n`, bytes.byteLength)) {
     return `transcript ${name}: grew while it was mended, left as it was; mended next time it opens`;
@@ -216,22 +217,23 @@ async function sessionMapOf(
  * `agy` is never handed its own compaction as another model's turns: once one goes in after the last line `agy` was
  * handed, the map says `agy` stands at its summary (`syncedUuidAfterMend`).
  */
-async function moveSyncedPastCompaction(
+function moveSyncedPastCompaction(
   map: SessionMapFile,
   mended: { readonly repair: TranscriptRepair; readonly summaryUuid: string; log(line: string): void },
 ): Promise<void> {
   const lastSyncedUuid = stringField(map.record, "lastSyncedUuid") ?? null;
   const synced = syncedUuidAfterMend(mended.repair, { summaryUuid: mended.summaryUuid, lastSyncedUuid });
   if (synced === undefined) {
-    return;
+    return Promise.resolve();
   }
   try {
-    await Bun.write(map.path, JSON.stringify({ ...map.record, lastSyncedUuid: synced }));
+    replacePrivateFileSync(map.path, JSON.stringify({ ...map.record, lastSyncedUuid: synced }));
   } catch (error) {
     mended.log(
       `transcript mended, but agy's place in it could not be moved past its compaction: ${String(error)}`,
     );
   }
+  return Promise.resolve();
 }
 
 /**

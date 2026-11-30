@@ -59,7 +59,11 @@ function admitTypedLine(
   session.admissions.set(line, admission);
   session.admitting = settled.then((verdict: PromptVerdict): void => {
     admission.verdict = verdict;
-    onSettled(verdict);
+    try {
+      onSettled(verdict);
+    } catch (error: unknown) {
+      state.deps.log(`seatd-pipe: UserPromptSubmit settle handler failed: ${describeError(error)}`);
+    }
   });
 }
 

@@ -1,6 +1,5 @@
 import type {
   AcpConnection,
-  AcpMcpServer,
   AcpSessionDeps,
   AgyCommand,
   DiscoveredSkills,
@@ -12,15 +11,12 @@ import type {
   TurnUsage,
 } from "./acp.types.ts";
 import type { AcpContextState } from "./acp-context.types.ts";
-import { servedToolsOf } from "./acp-context-usage.policy.ts";
-import { mcpMessageRequest } from "./acp-control-frames.policy.ts";
+import { controlError } from "./acp-control-frames.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { gatewayModelsNoteForServer, gatewayModelsNoteOf } from "./acp-gateway-models.policy.ts";
 import { agySystemPromptAppendOf } from "./acp-guidance.policy.ts";
 import type { HookSessionState } from "./acp-hooks.types.ts";
-import { recordField, stringField } from "./acp-json.policy.ts";
-import { acpMcpServerRecordsOf, acpMcpServersOf, offServerNamesOf } from "./acp-mcp.policy.ts";
-import { noteResumedServers } from "./acp-mcp-readback.service.ts";
+import { offServerNamesOf } from "./acp-mcp.policy.ts";
+import { toolNamesOf } from "./acp-mcp-share.policy.ts";
 import type { AppliedMcpServer, OwnMcpServer } from "./acp-mcp-status.types.ts";
 import { claudeMemorySectionOf } from "./acp-memory.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
@@ -29,17 +25,16 @@ import type {
   PendingMcpCall,
   PendingPermission,
   RelayedListing,
+  WakeupCoordinator,
   WakeupHooks,
 } from "./acp-session-state.types.ts";
 import type { QueuedUserAction, TurnSteerState } from "./acp-turn-steer.types.ts";
 
 /*
- * MCP bridge and server-sync helpers for `seatd-pipe --acp`: owns the shared `AcpSessionState` shape, starts
- * the loopback HTTP SDK bridge, forwards `mcp_message` requests to Desktop, settles incoming `control_response`
- * replies, and applies live `mcp_set_servers` / `mcp_reconnect` updates over ACP `session/resume`.
+ * Shared `AcpSessionState` shape, immediate-control tracking, and MCP server-sync helpers for `seatd-pipe --acp`:
+ * resolves external + loopback SDK bridge servers, caches the appended system prompt across refreshes, and applies
+ * live `mcp_set_servers` / `mcp_reconnect` updates over ACP `session/resume`.
  */
-
-const JSON_RPC_INTERNAL_ERROR = -32_603;
 
 type QueuedAction =
   | { readonly kind: "control"; readonly requestId: string; readonly request: JsonRecord }
@@ -64,6 +59,8 @@ interface AcpSessionState {
   /** Skills and commands on disk, read once before `agy` first opens. */
   discovered: DiscoveredSkills | undefined;
   live: LiveSession | undefined;
+  /** Single-flight mutex for `ensureLiveSession`, so concurrent openers share one `agy` spawn. */
+  liveOpening: Promise<LiveSession | undefined> | undefined;
   /**
    * Every `agy` this bridge started that is not its live one: one still answering `initialize`, and one whose open
    * failed. Closing a connection ends the child, so an exit of any kind closes these, and no `agy` outlives the
@@ -79,6 +76,7 @@ interface AcpSessionState {
   lastParsedMcp: ParsedMcpServers;
   mcpRefreshChain: Promise<void>;
   currentModel: string;
+  currentEffort: string | undefined;
   permissionMode: string;
   resumeSessionId: string | undefined;
   hasEmittedSystemInit: boolean;
@@ -87,9 +85,13 @@ interface AcpSessionState {
    * `/name` expansion waits for it, as `agy` may own the name.
    */
   isRosterSettled: boolean;
+  /** Resolves once `agy` announces its roster or the roster is settled, waking turn 1's bounded settle wait. */
+  rosterSettled: PromiseWithResolvers<void>;
   pendingHandoff: Handoff | undefined;
   /** The bridge's appended system prompt, given once with the first prompt when `agy` takes no native append. */
   pendingBridgeGuidance: string | undefined;
+  /** One-shot notice prepended to the next prompt after `reload_skills` sees a changed skill set on a live session. */
+  pendingSkillsRefresh: string | undefined;
   lastSystemPromptKey: string | undefined;
   lastSystemPromptAppend: string | undefined;
   gatewayModelsNote: string | undefined;
@@ -97,120 +99,47 @@ interface AcpSessionState {
   lastUsage: TurnUsage;
   readonly context: AcpContextState;
   contextWindowOverride: number | undefined;
-  wakeup: WakeupHooks | undefined;
+  wakeup: (WakeupHooks & Pick<WakeupCoordinator, "detachLive">) | undefined;
   isTurnRunning: boolean;
+  /** True once the active turn has drawn model output or a tool call, disabling silent dead-`agy` retry. */
+  hasTurnDrawnOutput: boolean;
   isClosed: boolean;
+  /** Serializes transcript flushes from detached dead sessions before a reopening session reads the transcript. */
+  pendingTranscriptFlush: Promise<void>;
+  /** Queued inbox message UUIDs currently persisting cancellation, mapped to their waiting control request IDs. */
+  readonly cancellingMessageUuids: Map<string, string[]>;
   /** What SessionStart's hooks exported to `CLAUDE_ENV_FILE`, credentials stripped; `agy` and every hook get it. */
   hookEnv: Readonly<Record<string, string>>;
   readonly hookState: HookSessionState;
   ensureLive(parsedMcp: ParsedMcpServers): Promise<LiveSession | undefined>;
 }
 
-function forwardSdkMessage(
+/** Keeps an immediate control reply under way on the session, reporting uncaught errors if a request waits. */
+function trackImmediate(
   state: AcpSessionState,
-  serverName: string,
-  message: JsonRecord,
-): Promise<JsonRecord | undefined> {
-  if (state.isClosed) {
-    return Promise.resolve(undefined);
-  }
-  const requestId = state.deps.uuid();
-  const deferred = Promise.withResolvers<JsonRecord | undefined>();
-  state.pendingMcpCalls.set(requestId, { rpcId: message.id, deferred });
-  state.deps.writeLine(mcpMessageRequest(requestId, { serverName, message }));
-  return deferred.promise;
-}
-
-/** Closes and clears the session's loopback SDK MCP bridge if one is open. */
-function closeSdkBridge(state: AcpSessionState): void {
-  state.bridge?.close();
-  state.bridge = undefined;
-}
-
-/** Answers every SDK MCP call still waiting on Desktop with nothing, so the bridge never holds one open. */
-function settlePendingMcpCalls(state: AcpSessionState): void {
-  for (const pending of state.pendingMcpCalls.values()) {
-    pending.deferred.resolve(undefined);
-  }
-  state.pendingMcpCalls.clear();
+  work: Promise<void>,
+  options?: { readonly requestId?: string | undefined },
+): void {
+  state.pendingImmediate.add(work);
+  void work.then(
+    (): void => {
+      state.pendingImmediate.delete(work);
+    },
+    (error: unknown): void => {
+      state.pendingImmediate.delete(work);
+      const message = describeError(error);
+      state.deps.log(`seatd-pipe: immediate control failed: ${message}`);
+      if (options?.requestId !== undefined && !state.isClosed) {
+        state.deps.writeLine(controlError(options.requestId, message));
+      }
+    },
+  );
 }
 
 function storeManifests(state: AcpSessionState, manifests: ReadonlyMap<string, SdkMcpManifest>): void {
   for (const [name, manifest] of manifests.entries()) {
     state.sdkManifests.set(name, manifest);
   }
-}
-
-async function ensureGatewayModelsNote(state: AcpSessionState): Promise<void> {
-  if (state.hasLoadedGatewayModels) {
-    return;
-  }
-  state.hasLoadedGatewayModels = true;
-  if (state.deps.listGatewayModels === undefined) {
-    return;
-  }
-  const ids = await state.deps.listGatewayModels().catch((error: unknown) => {
-    state.deps.log(`seatd-pipe: could not list gateway models: ${describeError(error)}`);
-    return [];
-  });
-  state.gatewayModelsNote = gatewayModelsNoteOf(ids);
-}
-
-async function openSdkBridgeOnce(state: AcpSessionState): Promise<SdkBridgeHandle | undefined> {
-  await ensureGatewayModelsNote(state);
-  if (state.isClosed) {
-    return undefined;
-  }
-  const bridge = await state.deps.startSdkBridge({
-    forward: (serverName: string, message: JsonRecord) => forwardSdkMessage(state, serverName, message),
-    manifestOf: (serverName: string) => state.sdkManifests.get(serverName),
-    extraInstructionsOf: (serverName: string) =>
-      gatewayModelsNoteForServer(serverName, state.gatewayModelsNote),
-    share: state.deps.mcpShare,
-    onToolsListed: (serverName: string, toolsListResult: JsonRecord): void => {
-      const tools = servedToolsOf(serverName, toolsListResult);
-      state.relayedListings.set(serverName, { at: state.deps.now(), tools });
-    },
-    log: (line: string): void => state.deps.log(line),
-  });
-  if (state.isClosed) {
-    bridge.close();
-    return undefined;
-  }
-  state.bridge = bridge;
-  return bridge;
-}
-
-async function ensureSdkBridge(state: AcpSessionState): Promise<SdkBridgeHandle | undefined> {
-  if (state.isClosed) {
-    return undefined;
-  }
-  if (state.bridge !== undefined) {
-    return state.bridge;
-  }
-  if (state.bridgeOpening !== undefined) {
-    return await state.bridgeOpening;
-  }
-  const opening = openSdkBridgeOnce(state);
-  state.bridgeOpening = opening;
-  try {
-    return await opening;
-  } finally {
-    if (state.bridgeOpening === opening) {
-      state.bridgeOpening = undefined;
-    }
-  }
-}
-
-async function resolveAcpServers(
-  state: AcpSessionState,
-  parsed: ParsedMcpServers,
-): Promise<readonly AcpMcpServer[]> {
-  storeManifests(state, parsed.manifests);
-  if (parsed.sdkNames.length > 0 && state.bridge === undefined) {
-    await ensureSdkBridge(state);
-  }
-  return acpMcpServersOf(parsed, state.bridge, state.deps.mcpShare);
 }
 
 /** Desktop's MCP servers and the user's memory as `agy`'s appended system prompt gives them, the share applied. */
@@ -229,12 +158,17 @@ function guidanceOptionsOf(
   };
 }
 
-/** Keeps the appended system-prompt bytes stable across in-session refreshes unless the servers or memory change. */
+/** Keeps the appended system-prompt bytes stable across in-session refreshes unless servers, tools, or memory change. */
 function stableSystemPromptAppendOf(state: AcpSessionState, parsed: ParsedMcpServers): string | undefined {
   const options = guidanceOptionsOf(state, parsed);
   const sorted = (names: readonly string[]): readonly string[] => [...new Set(names)].sort();
+  const servers = sorted(options.sdkServerNames);
   const off = sorted(options.offServerNames ?? []);
-  const key = JSON.stringify({ servers: sorted(options.sdkServerNames), off, memory: options.memory ?? "" });
+  const manifestTools = servers.map((name) => [
+    name,
+    toolNamesOf(state.sdkManifests.get(name)?.toolsListResult),
+  ]);
+  const key = JSON.stringify({ servers, off, manifestTools, memory: options.memory ?? "" });
   if (state.lastSystemPromptKey === key) {
     return state.lastSystemPromptAppend;
   }
@@ -244,58 +178,5 @@ function stableSystemPromptAppendOf(state: AcpSessionState, parsed: ParsedMcpSer
   return append;
 }
 
-async function refreshMcpOnResume(
-  state: AcpSessionState,
-  live: LiveSession,
-  parsed: ParsedMcpServers,
-): Promise<boolean> {
-  const acpServers = await resolveAcpServers(state, parsed);
-  const at = state.deps.now();
-  // No append on a resume: agy would add it to what the session already holds, so the refresh sends servers alone.
-  const updated = await live.connection.request("session/resume", {
-    sessionId: live.acpSessionId,
-    cwd: state.deps.cwd,
-    mcpServers: acpMcpServerRecordsOf(acpServers),
-  });
-  if (updated.kind === "result") {
-    noteResumedServers(
-      live.mcpWatches,
-      acpServers.map((server) => server.name),
-      at,
-    );
-  }
-  return updated.kind === "result";
-}
-
-function settleMcpResponse(state: AcpSessionState, requestId: string, response: JsonRecord): void {
-  const mcpCall = state.pendingMcpCalls.get(requestId);
-  if (mcpCall === undefined) {
-    return;
-  }
-  state.pendingMcpCalls.delete(requestId);
-  if (stringField(response, "subtype") === "success") {
-    mcpCall.deferred.resolve(recordField(recordField(response, "response"), "mcp_response"));
-    return;
-  }
-  const message = stringField(response, "error") ?? "Desktop MCP call failed";
-  if (mcpCall.rpcId !== undefined) {
-    mcpCall.deferred.resolve({
-      jsonrpc: "2.0",
-      id: mcpCall.rpcId,
-      error: { code: JSON_RPC_INTERNAL_ERROR, message },
-    });
-    return;
-  }
-  mcpCall.deferred.resolve(undefined);
-}
-
 export type { AcpSessionState, QueuedAction };
-export {
-  closeSdkBridge,
-  refreshMcpOnResume,
-  resolveAcpServers,
-  settleMcpResponse,
-  settlePendingMcpCalls,
-  stableSystemPromptAppendOf,
-  storeManifests,
-};
+export { stableSystemPromptAppendOf, storeManifests, trackImmediate };

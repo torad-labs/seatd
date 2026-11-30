@@ -27,6 +27,7 @@ class InboxDelivery implements PeerDelivery {
   readonly #timer: ReturnType<typeof setTimeout>;
   readonly #log: ((line: string) => void) | undefined;
   #phase: DeliveryPhase = "pending";
+  #dropDetail: string | undefined;
   #attempts: Promise<boolean> = Promise.resolve(false);
   #observeDrop: ((detail: string) => void) | undefined;
 
@@ -48,7 +49,14 @@ class InboxDelivery implements PeerDelivery {
   }
 
   onDrop(observe: (detail: string) => void): void {
+    if (this.#phase === "expired") {
+      observe(this.#dropDetail ?? TIMED_OUT);
+      return;
+    }
     this.#observeDrop = observe;
+    if (performance.now() >= this.#deadline) {
+      this.drop(TIMED_OUT);
+    }
   }
 
   deliver(record: () => Promise<void>, give: () => boolean): Promise<boolean> {
@@ -101,6 +109,7 @@ class InboxDelivery implements PeerDelivery {
     }
     clearTimeout(this.#timer);
     this.#phase = "expired";
+    this.#dropDetail = detail;
     this.#result.resolve({ status: "dropped", detail });
     this.#observeDrop?.(detail);
   }

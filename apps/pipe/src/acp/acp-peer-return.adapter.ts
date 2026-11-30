@@ -5,8 +5,27 @@ import { encodePeerReceipt } from "./acp-peer-wire.policy.ts";
 
 const RETURN_TIMEOUT_MS = 2000;
 const RETURN_IDLE_SECONDS = 2;
+const KEY_RETRY_MS = 25;
 const MAX_INFLIGHT_RECEIPTS = 128;
 const ADDRESS_PREFIX = "uds:";
+
+function logReceiptWarning(log: ((line: string) => void) | undefined, message: string): void {
+  if (log === undefined) {
+    process.stderr.write(`${message}\n`);
+  } else {
+    log(message);
+  }
+}
+
+function findPeerKeyAcross(sessionsDirs: readonly string[], suffix: string): string | undefined {
+  for (const dir of sessionsDirs) {
+    const token = findPeerKey(dir, suffix);
+    if (token !== undefined) {
+      return token;
+    }
+  }
+  return undefined;
+}
 
 function peerSocketHash(path: string): string {
   return new Bun.CryptoHasher("sha256").update(path).digest("hex");
@@ -90,18 +109,16 @@ function writeReceipt(
       close: (): void => finish(false),
     },
   }).catch((error: unknown) => {
-    const message = `seatd-pipe: peer receipt connect to ${path} failed: ${describeError(error)}`;
-    if (options.log === undefined) {
-      process.stderr.write(`${message}\n`);
-    } else {
-      options.log(message);
-    }
+    logReceiptWarning(
+      options.log,
+      `seatd-pipe: peer receipt connect to ${path} failed: ${describeError(error)}`,
+    );
     finish(false);
   });
   return completed.promise;
 }
 
-function returnPeerReceipt(
+async function returnPeerReceipt(
   message: PeerWireMessage,
   options: {
     readonly outcome: PeerOutcome;
@@ -112,21 +129,27 @@ function returnPeerReceipt(
   },
 ): Promise<boolean> {
   if (message.id === undefined || message.address === undefined) {
-    return Promise.resolve(true);
+    return true;
   }
   const path = receiptTarget(message.address, options.parent);
   if (path === undefined) {
-    return Promise.resolve(false);
+    return false;
   }
   let auth = "";
   if (options.outcome.status !== "denied") {
     const suffix = `.${peerSocketHash(path)}.key`;
-    for (const dir of options.sessionsDirs) {
-      const token = findPeerKey(dir, suffix);
-      if (token !== undefined) {
-        auth = `${JSON.stringify({ type: "auth", token })}\n`;
-        break;
-      }
+    let token = findPeerKeyAcross(options.sessionsDirs, suffix);
+    if (token === undefined) {
+      await Bun.sleep(KEY_RETRY_MS);
+      token = findPeerKeyAcross(options.sessionsDirs, suffix);
+    }
+    if (token === undefined) {
+      logReceiptWarning(
+        options.log,
+        `seatd-pipe: peer key not found for ${path}; sending unauthenticated receipt`,
+      );
+    } else {
+      auth = `${JSON.stringify({ type: "auth", token })}\n`;
     }
   }
   const wire = encodePeerReceipt({
@@ -135,7 +158,7 @@ function returnPeerReceipt(
     address: `${ADDRESS_PREFIX}${options.socketPath}`,
     outcome: options.outcome,
   });
-  return writeReceipt(path, { parent: options.parent, wire: auth + wire, log: options.log });
+  return await writeReceipt(path, { parent: options.parent, wire: auth + wire, log: options.log });
 }
 
 /** Sends a receipt unless the in-flight receipt set is already past capacity. */

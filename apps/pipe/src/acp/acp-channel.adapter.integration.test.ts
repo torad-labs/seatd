@@ -3,6 +3,8 @@ import { probeChildEnv } from "../_child-env-probe.ts";
 import { parseClaudeArgs } from "./acp-args.policy.ts";
 import { parseAcpBridgeConfig } from "./acp-bridge-config.policy.ts";
 import { createBunAcpConnection } from "./acp-channel.adapter.ts";
+import { errorCode } from "./acp-error.policy.ts";
+import { numberField, recordField } from "./acp-json.policy.ts";
 
 /*
  * Integration test for the ACP stdio channel against a real child that closes its stdin while its stdout stays open,
@@ -11,7 +13,14 @@ import { createBunAcpConnection } from "./acp-channel.adapter.ts";
  */
 
 const CLOSED_STDIN_SETTLE_MS = 100;
+const CONTROL_TIMEOUT_MS = 80;
+const PROMPT_DELAY_TIMEOUT_MS = 50;
+const MAX_FAST_SETTLE_MS = 1500;
 const WRITES = 20;
+
+function shellEnv(): Record<string, string> {
+  return Object.fromEntries([["PATH", Bun.env.PATH ?? "/usr/bin:/bin"]]);
+}
 
 test("writes to an agent that closed its stdin raise nothing unhandled, and its requests end", async () => {
   const bridge = parseAcpBridgeConfig(["--acp-bin=/bin/sh", "--acp-arg=-c", "--acp-arg=exec 0<&-; sleep 5"]);
@@ -75,4 +84,97 @@ test("a session in bypass starts the agent with the approve-everything flag the 
     kind: "result",
     result: { added: "--yolo" },
   });
+});
+
+test("times out a wedged non-prompt control RPC, closes the child, and never times out session/prompt", async () => {
+  const hung = createBunAcpConnection(parseClaudeArgs([]), {
+    bridge: parseAcpBridgeConfig(["--acp-bin=/bin/sh", "--acp-arg=-c", "--acp-arg=sleep 30"]),
+    cwd: "/tmp",
+    env: shellEnv(),
+    controlTimeoutMs: CONTROL_TIMEOUT_MS,
+  });
+  const startedAt = Date.now();
+  const answer = await hung.connection?.request("initialize", {});
+  const elapsedMs = Date.now() - startedAt;
+  expect(answer).toEqual({ kind: "ended" });
+  expect(elapsedMs).toBeLessThan(MAX_FAST_SETTLE_MS);
+  expect(await hung.connection?.request("session/new", {})).toEqual({ kind: "ended" });
+
+  const slowPromptScript = `IFS= read -r _req || exit 1; sleep 0.15; printf '{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}\\n'`;
+  const promptConn = createBunAcpConnection(parseClaudeArgs([]), {
+    bridge: parseAcpBridgeConfig(["--acp-bin=/bin/sh", "--acp-arg=-c", `--acp-arg=${slowPromptScript}`]),
+    cwd: "/tmp",
+    env: shellEnv(),
+    controlTimeoutMs: PROMPT_DELAY_TIMEOUT_MS,
+  }).connection;
+  try {
+    expect(await promptConn?.request("session/prompt", { sessionId: "s", prompt: [] })).toEqual({
+      kind: "result",
+      result: { stopReason: "end_turn" },
+    });
+  } finally {
+    promptConn?.close();
+  }
+});
+
+function killIfRunning(pid: number | undefined): void {
+  if (pid === undefined) {
+    return;
+  }
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch (error: unknown) {
+    if (errorCode(error) !== "ESRCH") {
+      throw error;
+    }
+  }
+}
+
+test("settles pending RPCs after child exit even when a leaked grandchild holds stdout open", async () => {
+  const script = `sleep 5 & pid=$!; printf '{"jsonrpc":"2.0","method":"grandchild","params":{"pid":%d}}\\n' "$pid"; exit 0`;
+  const { connection } = createBunAcpConnection(parseClaudeArgs([]), {
+    bridge: parseAcpBridgeConfig(["--acp-bin=/bin/sh", "--acp-arg=-c", `--acp-arg=${script}`]),
+    cwd: "/tmp",
+    env: shellEnv(),
+  });
+  expect(connection).toBeDefined();
+  let grandchildPid: number | undefined;
+  try {
+    const pending = connection?.request("session/prompt", { sessionId: "s", prompt: [] });
+    const startedAt = Date.now();
+    if (connection !== undefined) {
+      for await (const message of connection.incoming()) {
+        grandchildPid = numberField(recordField(message, "params"), "pid");
+      }
+    }
+    expect(await pending).toEqual({ kind: "ended" });
+    expect(Date.now() - startedAt).toBeLessThan(MAX_FAST_SETTLE_MS);
+    expect(grandchildPid).toBeDefined();
+  } finally {
+    connection?.close();
+    killIfRunning(grandchildPid);
+  }
+});
+
+test("close settles pending RPCs immediately even when the child traps SIGTERM", async () => {
+  const script = `trap "" TERM; printf '{"jsonrpc":"2.0","method":"ready","params":{}}\\n'; sleep 5`;
+  const { connection } = createBunAcpConnection(parseClaudeArgs([]), {
+    bridge: parseAcpBridgeConfig(["--acp-bin=/bin/sh", "--acp-arg=-c", `--acp-arg=${script}`]),
+    cwd: "/tmp",
+    env: shellEnv(),
+  });
+  if (connection === undefined) {
+    throw new Error("expected ACP connection");
+  }
+  const iterator = connection.incoming()[Symbol.asyncIterator]();
+  const ready = await iterator.next();
+  expect(ready.done).toBe(false);
+
+  const pending = connection.request("session/prompt", { sessionId: "s", prompt: [] });
+  const closedAt = Date.now();
+  connection.close();
+
+  expect(await pending).toEqual({ kind: "ended" });
+  expect(Date.now() - closedAt).toBeLessThan(MAX_FAST_SETTLE_MS);
+  expect((await iterator.next()).done).toBe(true);
 });

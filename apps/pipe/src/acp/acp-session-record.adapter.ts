@@ -2,7 +2,7 @@ import { removeFileIfThereSync } from "../adapters/host-files/peer-files.adapter
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import { hostPidDomain, readProcStart } from "../composition/platform.ts";
 import type { SessionRecordStore } from "./acp.types.ts";
-import { describeError } from "./acp-error.policy.ts";
+import { describeError, errorCode } from "./acp-error.policy.ts";
 import { peerRecordFields } from "./acp-peer-record.policy.ts";
 
 /*
@@ -13,6 +13,19 @@ import { peerRecordFields } from "./acp-peer-record.policy.ts";
 
 const ENTRYPOINT = "claude-desktop";
 const BRIDGE_KIND = "seatd-pipe";
+
+function removeRecordSafely(path: string | undefined): void {
+  if (path === undefined) {
+    return;
+  }
+  try {
+    removeFileIfThereSync(path);
+  } catch (error: unknown) {
+    if (errorCode(error) !== "ENOENT") {
+      process.stderr.write(`seatd-pipe: could not remove session record ${path}: ${describeError(error)}\n`);
+    }
+  }
+}
 
 function createSessionRecordStore(options: {
   readonly path: string | undefined;
@@ -75,9 +88,12 @@ function createSessionRecordStore(options: {
         );
       }
     },
-    remove: (): Promise<void> => Promise.resolve(removeFileIfThereSync(options.path)),
+    remove: (): Promise<void> => {
+      removeRecordSafely(options.path);
+      return Promise.resolve();
+    },
     // At once, so a forced exit can withdraw it too.
-    removeSync: (): void => removeFileIfThereSync(options.path),
+    removeSync: (): void => removeRecordSafely(options.path),
   };
 }
 

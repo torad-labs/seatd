@@ -51,10 +51,8 @@ interface WakeupState {
 }
 
 function clearReplySettleTimer(state: WakeupState): void {
-  if (state.replySettleTimer !== undefined) {
-    clearTimeout(state.replySettleTimer);
-    state.replySettleTimer = undefined;
-  }
+  clearTimeout(state.replySettleTimer);
+  state.replySettleTimer = undefined;
   state.pendingReplyContent = undefined;
   state.pendingReplyDrawn = "";
 }
@@ -65,10 +63,8 @@ function writeSessionState(session: AcpSessionState, live: LiveSession, value: "
 }
 
 function clearAcpIdleTimer(state: WakeupState): void {
-  if (state.acpIdleTimer !== undefined) {
-    clearTimeout(state.acpIdleTimer);
-    state.acpIdleTimer = undefined;
-  }
+  clearTimeout(state.acpIdleTimer);
+  state.acpIdleTimer = undefined;
 }
 
 function recordRecentTurnDedup(state: WakeupState, text: string): void {
@@ -219,10 +215,6 @@ function settleOpenAcpTool(
   state.acpStepText = "";
 }
 
-/**
- * The user turn's reply text so far, before a new chunk joins it: none once a planner step's message was flushed (a
- * yield or a steer), so the turn's reply, which a late repeat of it is known by, is the last step's alone.
- */
 function continuedTurnText(state: WakeupState): string {
   if (state.hasUserTurnTextOutput) {
     return state.userTurnText;
@@ -282,14 +274,26 @@ function trackAcpUpdateState(state: WakeupState, kind: string, update: JsonRecor
   }
 }
 
+/** Closes any active unsolicited self-turn and stops the wakeup watcher and timers when `agy` dies. */
+function detachLiveWakeup(state: WakeupState): void {
+  clearReplySettleTimer(state);
+  clearAcpIdleTimer(state);
+  state.recentTurnDedup = undefined;
+  state.lateReplyTail = "";
+  state.hasReadLateReply = false;
+  closeSelfTurn(state, "end_turn", { shouldKick: false });
+  state.watcher?.stop();
+  state.watcher = undefined;
+}
+
 export type { WakeupState };
 export {
   armAcpIdleTimer,
-  clearAcpIdleTimer,
   clearReplySettleTimer,
   closeSelfTurn,
   continuedTurnText,
   createWakeupState,
+  detachLiveWakeup,
   isDuplicateRecentPlanner,
   openSelfTurn,
   recordRecentTurnDedup,
