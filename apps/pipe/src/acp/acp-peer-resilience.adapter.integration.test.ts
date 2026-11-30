@@ -5,13 +5,10 @@ import {
   sealPeerSocket,
   writePeerKey,
 } from "../adapters/host-files/peer-files.adapter.ts";
-import {
-  peerFolder,
-  peerMessage,
-  receivePeerReceipt,
-  sendPeerLines,
-  validPeerAuth,
-} from "./_acp-peer-scene.ts";
+import { peerMessage, sendPeerLines, validPeerAuth } from "./_acp-peer-scene.ts";
+import { waitUntil } from "./_acp-wait.ts";
+import type { JsonRecord } from "./acp.types.ts";
+import { isJsonRecord } from "./acp-json.policy.ts";
 import { peerSocketHash, returnPeerReceipt } from "./acp-peer-return.adapter.ts";
 import { openAcpPeerSocket } from "./acp-peer-socket.adapter.ts";
 import { reapExistingPeerSocket } from "./acp-peer-stale.adapter.ts";
@@ -25,25 +22,63 @@ import { reapExistingPeerSocket } from "./acp-peer-stale.adapter.ts";
 
 const PROBE_TIMEOUT_MS = 100;
 const KEY_DELAY_MS = 10;
-const WAIT_MS = 50;
+const RECEIPT_BOUND_MS = 10_000;
+const SHORT_ID_CHARS = 8;
 const PID_STALE = 999_001;
 const PID_SOCKET = 999_002;
 const roots: string[] = [];
 
-afterAll(async () => {
-  await Promise.all(roots.splice(0).map((dir) => Bun.$`rm -rf ${dir}`.quiet()));
+afterAll(() => {
+  const dirs = roots.splice(0);
+  if (dirs.length > 0) {
+    Bun.spawnSync(["rm", "-rf", ...dirs]);
+  }
 });
 
-async function scratchPeerRoot(): Promise<string> {
-  const root = await peerFolder();
+function scratchPeerRoot(): string {
+  const root = `/tmp/acpp-res-${crypto.randomUUID().slice(0, SHORT_ID_CHARS)}`;
   roots.push(root);
+  preparePeerFolder(root, { isRegistry: false });
   preparePeerFolder(`${root}/cc-socks`, { isRegistry: false });
   preparePeerFolder(`${root}/sessions`, { isRegistry: true });
   return root;
 }
 
+function listenReceipt(root: string): { readonly receipt: Promise<JsonRecord>; close(): void } {
+  const path = `${root}/cc-socks/sender.sock`;
+  const first = Promise.withResolvers<JsonRecord>();
+  const listener = Bun.listen({
+    unix: path,
+    socket: {
+      open(socket: Bun.Socket<string>): void {
+        socket.data = "";
+      },
+      data(socket: Bun.Socket<string>, chunk: Uint8Array): void {
+        socket.data += new TextDecoder().decode(chunk);
+      },
+      close(socket: Bun.Socket<string>): void {
+        const line = socket.data.trim().split("\n").at(-1);
+        if (line !== undefined && line.length > 0) {
+          const parsed: unknown = JSON.parse(line);
+          if (isJsonRecord(parsed)) {
+            first.resolve(parsed);
+          }
+        }
+      },
+    },
+  });
+  sealPeerSocket(path);
+  const receipt = Promise.race([
+    first.promise,
+    Bun.sleep(RECEIPT_BOUND_MS).then((): never => {
+      throw new Error(`no peer receipt within ${RECEIPT_BOUND_MS} ms`);
+    }),
+  ]);
+  return { receipt, close: (): void => listener.stop(true) };
+}
+
 test("reapExistingPeerSocket refuses a live socket and reaps a stale socket after its listener closes", async () => {
-  const root = await scratchPeerRoot();
+  const root = scratchPeerRoot();
   const socketPath = `${root}/cc-socks/${PID_STALE}.sock`;
   const keyPath = `${root}/sessions/${PID_STALE}.${peerSocketHash(socketPath)}.key`;
   const listener = Bun.listen({
@@ -63,14 +98,13 @@ test("reapExistingPeerSocket refuses a live socket and reaps a stale socket afte
   expect(peerPathExists(socketPath)).toBe(true);
 
   listener.stop(true);
-  // Recreate a dead Unix socket file by stopping without unlinking via a second listen + unlink avoidance:
-  // Bun.listen.stop(true) removes the path on Linux; verify an absent path returns undefined cleanly.
+  // Bun.listen.stop(true) removes the path; verify an absent path returns undefined cleanly.
   expect(reapExistingPeerSocket(socketPath, keyPath, { probeTimeoutMs: PROBE_TIMEOUT_MS })).toBeUndefined();
 });
 
 test("returnPeerReceipt retries once when peer key appears after a brief tick, and warns when key stays absent", async () => {
-  const root = await scratchPeerRoot();
-  const sender = await receivePeerReceipt(root);
+  const root = scratchPeerRoot();
+  const sender = listenReceipt(root);
   const senderSock = `${root}/cc-socks/sender.sock`;
   const keyPath = `${root}/sessions/42.${peerSocketHash(senderSock)}.key`;
   const logs: string[] = [];
@@ -120,7 +154,7 @@ test("returnPeerReceipt retries once when peer key appears after a brief tick, a
 });
 
 test("openAcpPeerSocket delivers messages and logs receipt errors cleanly without unhandled rejections", async () => {
-  const root = await scratchPeerRoot();
+  const root = scratchPeerRoot();
   const logs: string[] = [];
   const inbox = await openAcpPeerSocket({
     runtimeDir: root,
@@ -139,7 +173,7 @@ test("openAcpPeerSocket delivers messages and logs receipt errors cleanly withou
   const auth = await validPeerAuth(keyPath);
   try {
     await sendPeerLines(inbox.socketPath, [auth, peerMessage(root, "m-no-listener", "hello"), ""]);
-    await Bun.sleep(WAIT_MS);
+    await waitUntil(() => logs.some((line) => line.includes("peer receipt")));
     expect(logs.some((line) => line.includes("peer receipt"))).toBe(true);
   } finally {
     await inbox.close();

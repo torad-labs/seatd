@@ -12,7 +12,13 @@ async function sendPeerLines(path: string, lines: readonly string[]): Promise<vo
   const bytes = new TextEncoder().encode(lines.join("\n"));
   let offset = 0;
   const flush = (socket: Bun.Socket): void => {
-    offset += socket.write(bytes.subarray(offset));
+    const written = socket.write(bytes.subarray(offset));
+    if (written < 0) {
+      socket.terminate();
+      ready.reject(new Error("peer socket write failed"));
+      return;
+    }
+    offset += written;
     if (offset === bytes.length) {
       socket.end();
       ready.resolve();
@@ -25,6 +31,11 @@ async function sendPeerLines(path: string, lines: readonly string[]): Promise<vo
       drain: flush,
       data(): void {
         /* Receipts arrive on a separate connection. */
+      },
+      close(): void {
+        if (offset < bytes.length) {
+          ready.reject(new Error("peer socket closed before send completed"));
+        }
       },
       error(_socket: Bun.Socket, error: Error): void {
         ready.reject(error);
