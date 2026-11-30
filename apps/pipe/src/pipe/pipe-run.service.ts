@@ -78,14 +78,14 @@ function holdOnceTaken(
         return;
       }
       answer = "taken";
+      if (registration.isDone) {
+        return;
+      }
       if (start.kind === "lost") {
         deps.err(
           `seatd-pipe: seatd did not answer that seat ${seat} started (${start.reason}); it is registered again`,
         );
         registration.client?.close();
-      }
-      if (registration.isDone) {
-        return;
       }
       startRegistrationWatch(deps, registration, seat);
       if (input.relay !== undefined) {

@@ -211,3 +211,19 @@ describe("a program run in its seat", () => {
     });
   });
 });
+
+describe("a program exiting while a pipeInput poll is open", () => {
+  test("writes nothing to stderr on normal shutdown", async () => {
+    await inScene({ pipeInput: [] }, async ({ daemon, host, deps, lines }) => {
+      host.onStart((process) => {
+        process.moveTo(SCOPE);
+      });
+      const running = runPipe(argvFor(daemon.root), deps);
+      await until(() => daemon.sent("pipeInput").length === 1, "the open pipeInput poll");
+      host.close();
+      host.started[0]?.end({ code: PROGRAM_EXIT, signal: undefined });
+      expect(await running).toBe(PROGRAM_EXIT);
+      expect(lines).toEqual([]);
+    });
+  });
+});

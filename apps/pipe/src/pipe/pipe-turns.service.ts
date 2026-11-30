@@ -162,6 +162,9 @@ async function pollOneTurn(
     read: readPipeInputResult,
   });
   if (!asked.ok) {
+    if (isStoppedOrAbandoned(asker, registration)) {
+      return { kind: "done" };
+    }
     if (!isTransientPipeInputFailure(asked.error, registration)) {
       deps.err(`seatd-pipe: seat ${plan.seat} stopped asking for lines: ${describeFailure(asked.error)}`);
       return { kind: "done" };
