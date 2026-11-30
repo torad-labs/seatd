@@ -40,7 +40,7 @@ Please include, as far as you can:
 
 ## Supported versions
 
-seatd is pre-1.0 (current version 0.1.0). Security fixes land on
+seatd is pre-1.0 (current version 0.1.1). Security fixes land on
 the latest `main` only. There are no maintained release branches and no
 guaranteed backports until 1.0. If you run seatd, run a current build of
 `main` or the newest release built from it.

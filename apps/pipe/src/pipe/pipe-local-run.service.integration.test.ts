@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import manifest from "../../package.json" with { type: "json" };
 import { selfCommandOf } from "../adapters/host-files/pipe-self.adapter.ts";
 import { type FakeProcess, type Host, hostDeps } from "./_pipe-host.ts";
 import { CALLER_ENV, inScene, PROGRAM, PROGRAM_ARGS, until, WRAPPER } from "./_pipe-scene.ts";
@@ -208,7 +209,7 @@ test.each(["--version", "-V"])("%s prints the package version on stdout with no 
     },
   });
   expect(code).toBe(0);
-  expect(written.join("")).toBe("0.1.0\n");
+  expect(written.join("")).toBe(`${manifest.version}\n`);
   expect(lines).toEqual([]);
   expect(host.started).toEqual([]);
 });
