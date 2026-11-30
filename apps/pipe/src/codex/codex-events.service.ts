@@ -16,6 +16,7 @@ import { codexUsageOf, contextTokensOf } from "./codex-usage.policy.ts";
  */
 
 const JSON_RPC_INTERNAL_ERROR = -32_603;
+const DEFAULT_MCP_TIMEOUT_MS = 60_000;
 
 function dropApprovals(state: CodexState): void {
   for (const [questionId, rpcId] of state.pendingApprovals.entries()) {
@@ -23,6 +24,29 @@ function dropApprovals(state: CodexState): void {
     state.deps.writeLine(controlCancelRequest(questionId));
   }
   state.pendingApprovals.clear();
+}
+
+function expirePendingMcp(
+  state: CodexState,
+  requestId: string,
+  options: { readonly serverName: string; readonly timeoutMs: number },
+): void {
+  const pending = state.pendingMcp.get(requestId);
+  if (pending === undefined) {
+    return;
+  }
+  state.pendingMcp.delete(requestId);
+  const errorMessage = `Desktop MCP call to ${options.serverName} timed out after ${options.timeoutMs}ms`;
+  state.deps.log(`seatd-pipe --codex: ${errorMessage}`);
+  if (pending.rpcId !== undefined) {
+    pending.deferred.resolve({
+      jsonrpc: "2.0",
+      id: pending.rpcId,
+      error: { code: JSON_RPC_INTERNAL_ERROR, message: errorMessage },
+    });
+    return;
+  }
+  pending.deferred.resolve(undefined);
 }
 
 function forwardSdkToDesktop(
@@ -35,7 +59,13 @@ function forwardSdkToDesktop(
   }
   const requestId = state.deps.uuid();
   const deferred = Promise.withResolvers<JsonRecord | undefined>();
-  state.pendingMcp.set(requestId, { rpcId: message.id, deferred });
+  const timeoutMs = state.deps.mcpTimeoutMs ?? DEFAULT_MCP_TIMEOUT_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  if (timeoutMs > 0) {
+    timer = setTimeout(() => expirePendingMcp(state, requestId, { serverName, timeoutMs }), timeoutMs);
+    timer.unref();
+  }
+  state.pendingMcp.set(requestId, { rpcId: message.id, deferred, timer });
   state.deps.writeLine(mcpMessageRequest(requestId, { serverName, message }));
   return deferred.promise;
 }
@@ -126,6 +156,14 @@ function handleCodexNotification(state: CodexState, method: string, params: Json
   }
   if (method === "turn/completed") {
     const turn = recordField(params, "turn");
+    const completedTurnId = stringField(turn, "id") ?? stringField(params, "turnId");
+    if (
+      completedTurnId !== undefined &&
+      state.activeTurnId !== undefined &&
+      completedTurnId !== state.activeTurnId
+    ) {
+      return;
+    }
     const errorMessage = stringField(recordField(turn, "error"), "message");
     state.activeTurnDone?.resolve({ status: stringField(turn, "status"), error: errorMessage });
     state.activeTurnDone = undefined;
@@ -185,30 +223,37 @@ function dispatchCodexMessage(
 /** Answers every SDK MCP call still waiting on Desktop with nothing, so the bridge never holds one open. */
 function settlePendingMcp(state: CodexState): void {
   for (const pending of state.pendingMcp.values()) {
+    if (pending.timer !== undefined) {
+      clearTimeout(pending.timer);
+    }
     pending.deferred.resolve(undefined);
   }
   state.pendingMcp.clear();
 }
 
 /**
- * Lets go of a dead `codex app-server`: fails its running turn, refuses its open approvals and MCP calls and
- * forgets the live thread. A connection that is not the live one (a failed open) owns none of these.
+ * Lets go of a dead `codex app-server`: fails its running turn, refuses its open approvals and MCP calls,
+ * forgets the live thread, and always closes the connection so no child process is leaked.
  */
 function detachDeadCodexSession(state: CodexState, connection: AcpConnection): void {
-  if (state.live?.connection !== connection) {
-    return;
+  try {
+    if (state.live?.connection !== connection) {
+      return;
+    }
+    state.activeTurnDone?.resolve({ status: "failed", error: "codex app-server exited" });
+    state.activeTurnDone = undefined;
+    state.activeTurnId = undefined;
+    state.isInterruptAsked = false;
+    if (state.isClosed) {
+      return;
+    }
+    dropApprovals(state);
+    settlePendingMcp(state);
+    state.live.drawer.close();
+    state.live = undefined;
+  } finally {
+    connection.close();
   }
-  state.activeTurnDone?.resolve({ status: "failed", error: "codex app-server exited" });
-  state.activeTurnDone = undefined;
-  state.activeTurnId = undefined;
-  state.isInterruptAsked = false;
-  if (state.isClosed) {
-    return;
-  }
-  dropApprovals(state);
-  settlePendingMcp(state);
-  state.live.drawer.close();
-  state.live = undefined;
 }
 
 function describeError(error: unknown): string {

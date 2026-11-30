@@ -10,6 +10,7 @@ import type { PipeProcessBindings } from "./pipe-launch.port.ts";
 import type { RelaySink } from "./pipe-relay.service.ts";
 import type { ChildExit, PipeChild, PipeHost, PipeRunDeps } from "./pipe-run.types.ts";
 import { FORWARDED_SIGNALS, signalNumberOf } from "./pipe-signals.policy.ts";
+import { releaseSystemdScope } from "./pipe-systemd-scope.adapter.ts";
 
 /** The write end of a relayed program's input, flushed at every write so nothing waits in the launcher. */
 function sinkOf(stdin: Bun.FileSink): RelaySink {
@@ -25,10 +26,6 @@ function sinkOf(stdin: Bun.FileSink): RelaySink {
   };
 }
 
-/**
- * The program on the launcher's own standard output and error, handed over, never read or written here, and on its
- * own standard input too, or on a pipe the launcher writes when it relays the caller's input.
- */
 /** How the launcher asks for its program to be started (`PipeRunDeps.start`). */
 type StartOptions = Parameters<PipeRunDeps["start"]>[1];
 
@@ -43,6 +40,10 @@ function bytesOfReadable(stream: ReadableStream<Uint8Array>): AsyncIterable<Uint
             return { value: undefined, done: true };
           }
           return { value: read.value, done: false };
+        },
+        return: async (): Promise<IteratorResult<Uint8Array>> => {
+          await reader.cancel();
+          return { value: undefined, done: true };
         },
       };
     },
@@ -143,71 +144,81 @@ async function nameFor(input: {
   return await seatNameAt({ cwd: input.cwd, session: programNameOf(input.program), taken });
 }
 
-const SYSTEMCTL_PATHS = ["/usr/bin/systemctl", "/bin/systemctl"] as const;
-const SCOPE_RELEASE_TIMEOUT_MS = 10_000;
+let isStdoutErrorGuarded = false;
+let activeStdoutReject: ((error: Error) => void) | undefined;
 
-async function resolveSystemctlPath(): Promise<string | undefined> {
-  const checks = await Promise.all(
-    SYSTEMCTL_PATHS.map(async (candidate) => ({
-      candidate,
-      exists: await Bun.file(candidate).exists(),
-    })),
-  );
-  return checks.find((entry) => entry.exists)?.candidate;
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
+function ensureStdoutErrorGuard(): void {
+  if (isStdoutErrorGuarded) {
+    return;
   }
-  return String(error);
+  isStdoutErrorGuarded = true;
+  // Bun emits an 'error' event on process.stdout on the next tick after write(bytes, cb) reports EPIPE.
+  // Keeping a persistent listener absorbs that event and routes it to any active backpressure waiter.
+  process.stdout.on("error", (error: Error) => {
+    const reject = activeStdoutReject;
+    activeStdoutReject = undefined;
+    reject?.(error);
+  });
 }
 
-async function runSystemctlVerb(
-  systemctl: string,
-  verb: "stop" | "reset-failed",
-  options: { readonly scope: string; readonly env: Record<string, string>; onError(line: string): void },
-): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const child = Bun.spawn({
-      cmd: [systemctl, "--user", verb, options.scope],
-      env: options.env,
-      stdin: "ignore",
-      stdout: "ignore",
-      stderr: "ignore",
-    });
-    const timeout = new Promise<void>((resolve) => {
-      timer = setTimeout(() => {
-        child.kill();
+/** Writes bytes to process.stdout honoring backpressure and flushing to the OS pipe before resolving. */
+function writeStdoutWithBackpressure(bytes: Uint8Array): Promise<void> {
+  if (bytes.length === 0) {
+    return Promise.resolve();
+  }
+  ensureStdoutErrorGuard();
+  if (process.stdout.destroyed || process.stdout.writableEnded) {
+    return Promise.reject(new Error("stdout stream closed"));
+  }
+  return new Promise<void>((resolve, reject) => {
+    let isCbDone = false;
+    let isDrainDone = false;
+    let isSettled = false;
+    const cleanup = (): void => {
+      process.stdout.off("drain", onDrain);
+      process.stdout.off("close", onClose);
+      if (activeStdoutReject === fail) {
+        activeStdoutReject = undefined;
+      }
+    };
+    const fail = (error: Error): void => {
+      if (!isSettled) {
+        isSettled = true;
+        cleanup();
+        reject(error);
+      }
+    };
+    const finish = (): void => {
+      if (!isSettled && isCbDone && isDrainDone) {
+        isSettled = true;
+        cleanup();
         resolve();
-      }, SCOPE_RELEASE_TIMEOUT_MS);
+      }
+    };
+    const onDrain = (): void => {
+      isDrainDone = true;
+      finish();
+    };
+    const onClose = (): void => {
+      fail(new Error("stdout closed before drain"));
+    };
+    activeStdoutReject = fail;
+    const isFlushed = process.stdout.write(bytes, (error?: Error | null) => {
+      if (error !== undefined && error !== null) {
+        fail(error);
+        return;
+      }
+      isCbDone = true;
+      finish();
     });
-    await Promise.race([child.exited.then(() => undefined), timeout]);
-  } catch (error: unknown) {
-    options.onError(`seatd-pipe: systemctl --user ${verb} ${options.scope} failed: ${describeError(error)}`);
-  } finally {
-    if (timer !== undefined) {
-      clearTimeout(timer);
+    if (isFlushed) {
+      isDrainDone = true;
+      finish();
+    } else {
+      process.stdout.once("drain", onDrain);
+      process.stdout.once("close", onClose);
     }
-  }
-}
-
-/** Stops any remaining descendants in a systemd scope and waits for it to unload before reuse. */
-async function releaseSystemdScope(
-  scope: string,
-  env: Record<string, string>,
-  onError: (line: string) => void,
-): Promise<void> {
-  if (!scope.endsWith(".scope")) {
-    return;
-  }
-  const systemctl = await resolveSystemctlPath();
-  if (systemctl === undefined) {
-    return;
-  }
-  await runSystemctlVerb(systemctl, "stop", { scope, env, onError });
-  await runSystemctlVerb(systemctl, "reset-failed", { scope, env, onError });
+  });
 }
 
 /**
@@ -219,9 +230,6 @@ function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): P
   const cwd = process.cwd();
   const err = (line: string): void => {
     process.stderr.write(`${line}\n`);
-  };
-  const writeStdout = (bytes: Uint8Array): void => {
-    process.stdout.write(bytes);
   };
   return {
     env,
@@ -237,8 +245,8 @@ function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): P
     },
     start: (argv: readonly string[], options: StartOptions): PipeChild =>
       startChild(argv, { ...options, signals: host.signals }),
-    desktop: { ...bindings.desktop, write: writeStdout },
-    writeStdout,
+    desktop: { ...bindings.desktop, write: writeStdoutWithBackpressure },
+    writeStdout: writeStdoutWithBackpressure,
     appendRecordLine: bindings.appendRecordLine,
     now: (): number => Date.now(),
     callerInput: (): AsyncIterable<Uint8Array> => process.stdin,
@@ -261,4 +269,4 @@ function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): P
   };
 }
 
-export { createPipeProcessDeps };
+export { createPipeProcessDeps, writeStdoutWithBackpressure };

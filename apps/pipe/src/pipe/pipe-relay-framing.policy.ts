@@ -5,6 +5,8 @@
  */
 
 const NEWLINE = 0x0a;
+const OPEN_BRACE = 0x7b;
+const MAX_SNIFF_BYTES = 65_536;
 const EMPTY = new Uint8Array(0);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -12,9 +14,16 @@ const decoder = new TextDecoder();
 interface PrefixScanState {
   pending: Uint8Array;
   control: Uint8Array | undefined;
+  sniff: Uint8Array | undefined;
   isLineStart: boolean;
   isAtBoundary: boolean;
 }
+
+type BufferedStep =
+  | { readonly kind: "hold"; readonly next: number }
+  | { readonly kind: "control"; readonly line: Uint8Array; readonly next: number }
+  | { readonly kind: "sniffed"; readonly line: Uint8Array; readonly next: number }
+  | { readonly kind: "flush"; readonly bytes: Uint8Array; readonly next: number };
 
 function joined(parts: readonly Uint8Array[]): Uint8Array {
   if (parts.length === 1) {
@@ -132,6 +141,62 @@ function toldUserPrefixes(
   return [options.userPrefix];
 }
 
+/** Advances any buffered control or sniffed JSON line in `chunk` starting at `at`. */
+function stepBufferedLine(state: PrefixScanState, chunk: Uint8Array, at: number): BufferedStep | undefined {
+  if (state.control !== undefined) {
+    const end = chunk.indexOf(NEWLINE, at);
+    if (end === -1) {
+      state.control = joined([state.control, chunk.subarray(at)]);
+      return { kind: "hold", next: chunk.length };
+    }
+    const line = joined([state.control, chunk.subarray(at, end + 1)]);
+    state.control = undefined;
+    state.isLineStart = true;
+    return { kind: "control", line, next: end + 1 };
+  }
+  if (state.sniff === undefined) {
+    return undefined;
+  }
+  const end = chunk.indexOf(NEWLINE, at);
+  if (end === -1) {
+    const piece = chunk.subarray(at);
+    if (state.sniff.length + piece.length > MAX_SNIFF_BYTES) {
+      const bytes = joined([state.sniff, piece]);
+      state.sniff = undefined;
+      return { kind: "flush", bytes, next: chunk.length };
+    }
+    state.sniff = joined([state.sniff, piece]);
+    return { kind: "hold", next: chunk.length };
+  }
+  const line = joined([state.sniff, chunk.subarray(at, end + 1)]);
+  state.sniff = undefined;
+  state.isLineStart = true;
+  return { kind: "sniffed", line, next: end + 1 };
+}
+
+/** Returns the next plain-line segment in `chunk` from `at`, updating `state.isLineStart` at newlines. */
+function nextPlainSegment(
+  state: PrefixScanState,
+  chunk: Uint8Array,
+  at: number,
+): {
+  readonly bytes: Uint8Array;
+  readonly next: number;
+} {
+  const end = chunk.indexOf(NEWLINE, at);
+  let stop = chunk.length;
+  if (end !== -1) {
+    stop = end + 1;
+    state.isLineStart = true;
+  }
+  return { bytes: chunk.subarray(at, stop), next: stop };
+}
+
+/** Whether a non-marked prefix flush opens a JSON object that should be sniffed for arbitrary key order. */
+function startsJsonObjectMidLine(bytes: Uint8Array, isMarked: boolean | undefined): boolean {
+  return isMarked !== true && bytes[0] === OPEN_BRACE && bytes.at(-1) !== NEWLINE;
+}
+
 /** Formats an unknown thrown value into a concise message for stderr diagnostics. */
 function describeError(error: unknown): string {
   if (error instanceof Error) {
@@ -140,7 +205,7 @@ function describeError(error: unknown): string {
   return String(error);
 }
 
-export type { FirstLineState, PrefixScanState };
+export type { BufferedStep, FirstLineState, PrefixScanState };
 export {
   bytesOf,
   describeError,
@@ -149,7 +214,10 @@ export {
   keepFirstLine,
   lineTextOf,
   NEWLINE,
+  nextPlainSegment,
   scanPrefix,
+  startsJsonObjectMidLine,
   startsWithBytes,
+  stepBufferedLine,
   toldUserPrefixes,
 };

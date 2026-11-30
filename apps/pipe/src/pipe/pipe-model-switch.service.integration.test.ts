@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import { inScene, PROGRAM, SCOPE, until, WRAPPER } from "./_pipe-scene.ts";
-import { cliArgv, switchPlan, TRANSLATOR, TRANSLATOR_ARGS, wireHost } from "./_pipe-switch-scene.ts";
+import {
+  cliArgv,
+  replayedLinesMatch,
+  switchPlan,
+  TRANSLATOR,
+  TRANSLATOR_ARGS,
+  wireHost,
+} from "./_pipe-switch-scene.ts";
 import { runPipe } from "./pipe-run.service.ts";
 import { PEER_SOCKET_ON } from "./pipe-translator-args.policy.ts";
 
@@ -30,6 +37,27 @@ const SET_PLAIN = `{"type":"control_request","request_id":"r2","request":{"subty
 const AFTER = '{"type":"user","message":{"role":"user","content":"still here"}}';
 const SECOND_LAUNCH = 2;
 const THIRD_LAUNCH = 3;
+const EXPECTED_TRANSLATOR_ARGV = [
+  ...WRAPPER,
+  TRANSLATOR,
+  ...TRANSLATOR_ARGS,
+  PEER_SOCKET_ON,
+  `--stands-in-for=${PROGRAM}`,
+  "--input-format",
+  "stream-json",
+  "--model",
+  TRANSLATOR_MODEL,
+  `--resume=${SESSION_ID}`,
+] as const;
+const EXPECTED_PLAIN_ARGV = [
+  ...WRAPPER,
+  PROGRAM,
+  "--input-format",
+  "stream-json",
+  "--model",
+  PLAIN_MODEL,
+  `--resume=${SESSION_ID}`,
+] as const;
 
 test("swaps the program under the same seat, keeps the conversation, and swaps back", async () => {
   await inScene({ pipeSpawn: switchPlan(PROGRAM, PLAIN_ARGS) }, async ({ daemon, host, deps }) => {
@@ -41,20 +69,9 @@ test("swaps the program under the same seat, keeps the conversation, and swaps b
     host.send(`${SET_TRANSLATOR}\n${AFTER}\n`);
     await until(() => host.started.length === SECOND_LAUNCH, "the translator started");
     const [, translator] = host.started;
-    expect(translator?.argv).toEqual([
-      ...WRAPPER,
-      TRANSLATOR,
-      ...TRANSLATOR_ARGS,
-      PEER_SOCKET_ON,
-      `--stands-in-for=${PROGRAM}`,
-      "--input-format",
-      "stream-json",
-      "--model",
-      TRANSLATOR_MODEL,
-      `--resume=${SESSION_ID}`,
-    ]);
+    expect(translator?.argv).toEqual([...EXPECTED_TRANSLATOR_ARGV]);
     await until(
-      () => translator?.read?.join("") === `${INITIALIZE}\n${SET_TRANSLATOR}\n${AFTER}\n`,
+      () => replayedLinesMatch(translator?.read?.join("") ?? "", INITIALIZE, [SET_TRANSLATOR, AFTER]),
       "translator input",
     );
     await until(
@@ -65,16 +82,11 @@ test("swaps the program under the same seat, keeps the conversation, and swaps b
     host.send(`${SET_PLAIN}\n${AFTER}\n`);
     await until(() => host.started.length === THIRD_LAUNCH, "the plain program started again");
     const [, , plain] = host.started;
-    expect(plain?.argv).toEqual([
-      ...WRAPPER,
-      PROGRAM,
-      "--input-format",
-      "stream-json",
-      "--model",
-      PLAIN_MODEL,
-      `--resume=${SESSION_ID}`,
-    ]);
-    await until(() => plain?.read?.join("") === `${INITIALIZE}\n${SET_PLAIN}\n${AFTER}\n`, "plain input");
+    expect(plain?.argv).toEqual([...EXPECTED_PLAIN_ARGV]);
+    await until(
+      () => replayedLinesMatch(plain?.read?.join("") ?? "", INITIALIZE, [SET_PLAIN, AFTER]),
+      "plain input",
+    );
     expect(daemon.reports().filter((event) => event.kind === "replacing")).toHaveLength(SECOND_LAUNCH);
     expect(daemon.reports().filter((event) => event.kind === "replaced")).toHaveLength(SECOND_LAUNCH);
 
@@ -229,7 +241,10 @@ test("swaps a seat that started on the translator and has no session yet to a fr
         "stream-json",
         `--model=${PLAIN_MODEL}`,
       ]);
-      await until(() => plain?.read?.join("") === `${INITIALIZE}\n${SET_PLAIN}\n${AFTER}\n`, "plain input");
+      await until(
+        () => replayedLinesMatch(plain?.read?.join("") ?? "", INITIALIZE, [SET_PLAIN, AFTER]),
+        "plain input",
+      );
       expect(lines.some((line) => line.includes("left to the running program"))).toBe(false);
       plain?.end({ code: 0, signal: undefined });
       expect(await running).toBe(0);

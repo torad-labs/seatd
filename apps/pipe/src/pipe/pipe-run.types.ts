@@ -74,7 +74,7 @@ export interface PipeRunDeps {
   /** Desktop stream-json output and the bridge's frame/session policy. */
   readonly desktop?: DesktopOutput;
   /** Writes version output, or mirrors raw stdout for a recorded session without a Desktop bridge. */
-  writeStdout?(bytes: Uint8Array): void;
+  writeStdout?(bytes: Uint8Array): void | Promise<void>;
   /** Appends one serialized NDJSON record line when `--record <dir>` is enabled. */
   appendRecordLine?(filePath: string, text: string): void;
   /** Wall-clock milliseconds for protocol recording timestamps (defaults to `Date.now`). */
@@ -133,4 +133,6 @@ export interface Registration {
   hasReplaced: boolean;
   /** Set while a model switch is stopping the outgoing child and starting its replacement, so reconnect waits for the new pid. */
   swapInFlight?: Promise<void> | undefined;
+  /** Set once seatd permanently refused re-registration, so turn polling stops retrying on a dead seat. */
+  isRefused?: boolean;
 }

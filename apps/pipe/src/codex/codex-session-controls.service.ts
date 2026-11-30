@@ -37,14 +37,26 @@ function requestCodexInterrupt(state: CodexState): void {
     return;
   }
   state.isInterruptAsked = false;
+  const turnId = state.activeTurnId;
   void state.live.connection
     .request("turn/interrupt", {
       threadId: state.live.threadId,
-      turnId: state.activeTurnId,
+      turnId,
     })
-    .catch((error: unknown) => {
-      state.deps.log(`seatd-pipe --codex: turn/interrupt request failed: ${describeError(error)}`);
-    });
+    .then(
+      (answer) => {
+        if (answer.kind === "refused") {
+          state.deps.log(
+            `seatd-pipe --codex: turn/interrupt for ${turnId} refused (${answer.code}): ${answer.message}`,
+          );
+        } else if (answer.kind === "ended" && !state.isClosed) {
+          state.deps.log(`seatd-pipe --codex: turn/interrupt for ${turnId} ended before reply`);
+        }
+      },
+      (error: unknown) => {
+        state.deps.log(`seatd-pipe --codex: turn/interrupt request failed: ${describeError(error)}`);
+      },
+    );
 }
 
 function interruptCodexTurn(state: CodexState): void {
@@ -76,6 +88,9 @@ function handleCodexControlResponse(state: CodexState, line: JsonRecord): void {
     return;
   }
   state.pendingMcp.delete(requestId);
+  if (mcp.timer !== undefined) {
+    clearTimeout(mcp.timer);
+  }
   if (stringField(response, "subtype") === "success") {
     mcp.deferred.resolve(recordField(recordField(response, "response"), "mcp_response"));
     return;

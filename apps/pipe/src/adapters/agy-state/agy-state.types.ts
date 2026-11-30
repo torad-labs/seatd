@@ -1,0 +1,75 @@
+import type { TranscriptRange, TranscriptSlice, TranscriptStat } from "./agy-file.adapter.ts";
+import type { AgyReadMode, AgyRuleName } from "./agy-paths.policy.ts";
+
+type ResolvePath = (path: string) => Promise<string | undefined>;
+
+interface TranscriptWatch {
+  close(): void;
+}
+
+interface WatchTranscriptOptions {
+  onEvent(): void;
+  onError(): void;
+}
+
+interface WatchFileOptions extends WatchTranscriptOptions {
+  readonly dirPath: string;
+  readonly fileName: string;
+}
+
+interface StateOptions {
+  readonly home: string | undefined;
+  readonly mode: AgyReadMode;
+  readonly resolvePath: ResolvePath;
+  statFile(path: string): TranscriptStat | undefined;
+  watchFile(options: WatchFileOptions): TranscriptWatch | undefined;
+}
+
+interface CatalogToolFile {
+  readonly name: string;
+  readonly size: number;
+  readonly mtimeMs: number;
+  readonly text: string | undefined;
+}
+
+interface CatalogFiles {
+  readonly mtimeMs: number;
+  readonly tools: readonly CatalogToolFile[];
+}
+
+interface RuleFile {
+  readonly path: string;
+  readonly text: string;
+}
+
+interface AgyState {
+  readonly canRead: boolean;
+  readTranscript(id: string, range: TranscriptRange): Promise<TranscriptSlice | undefined>;
+  readFullTranscriptTail(id: string, length: number): Promise<TranscriptSlice | undefined>;
+  statTranscript(id: string): Promise<TranscriptStat | undefined>;
+  watchTranscript(id: string, callbacks: WatchTranscriptOptions): Promise<TranscriptWatch | undefined>;
+  listTranscriptIds(): Promise<readonly string[]>;
+  readCatalog(server: string, isDescribed: boolean): Promise<CatalogFiles | undefined>;
+  listCatalogServers(): Promise<readonly string[]>;
+  readMcpConfig(overridePath?: string): Promise<string | undefined>;
+  ruleRealPath(name: AgyRuleName): Promise<string | undefined>;
+  readRule(name: AgyRuleName): Promise<RuleFile | undefined>;
+  resolveOutside(path: string): Promise<string | undefined>;
+}
+
+interface Files {
+  path(relative: string | undefined): Promise<string | undefined>;
+  isAgyPath(path: string): Promise<boolean>;
+}
+
+export type {
+  AgyState,
+  CatalogFiles,
+  CatalogToolFile,
+  Files,
+  ResolvePath,
+  RuleFile,
+  StateOptions,
+  TranscriptWatch,
+  WatchTranscriptOptions,
+};

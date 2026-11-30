@@ -106,7 +106,7 @@ test("returnPeerReceipt retries once when peer key appears after a brief tick, a
   const root = scratchPeerRoot();
   const sender = listenReceipt(root);
   const senderSock = `${root}/cc-socks/sender.sock`;
-  const keyPath = `${root}/sessions/42.${peerSocketHash(senderSock)}.key`;
+  const keyPath = `${root}/sessions/${process.pid}.${peerSocketHash(senderSock)}.key`;
   const logs: string[] = [];
 
   try {

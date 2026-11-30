@@ -1,3 +1,6 @@
+import { isUserFrameLine, type ReplayStore } from "./pipe-control-replay.policy.ts";
+import type { Insertion, Relay, RelayOptions, RelaySink } from "./pipe-relay.types.ts";
+import { applyBufferedStep, type RelayControlHost } from "./pipe-relay-control.service.ts";
 import {
   bytesOf,
   describeError,
@@ -7,38 +10,17 @@ import {
   keepFirstLine,
   lineTextOf,
   NEWLINE,
+  nextPlainSegment,
   type PrefixScanState,
   scanPrefix,
+  startsJsonObjectMidLine,
   startsWithBytes,
+  stepBufferedLine,
   toldUserPrefixes,
 } from "./pipe-relay-framing.policy.ts";
 
 // 32-pipe-seats.md: copy caller bytes, buffer control lines across swaps, and insert seatd lines only at boundaries.
 const encoder = new TextEncoder();
-
-/** Where the program's input goes: its standard input's write end. A write rejects once the program closed it. */
-interface RelaySink {
-  write(bytes: Uint8Array): void | Promise<void>;
-  end(): void | Promise<void>;
-}
-
-/** What became of a line put in: written whole, unwritten (closed first), or uncertain (its write failed). */
-type Insertion = "written" | "unwritten" | "uncertain" | "replaced";
-/**
- * A control line goes on, is taken, or swaps the program. A failed swap closes the relay, every waiting line said
- * unwritten, before `onFailed` is told, so seatd hears which lines were not written before the launcher stops asking.
- */
-type ControlDecision = "pass" | "consume" | { swap(): Promise<RelaySink | undefined>; onFailed?(): void };
-
-interface RelayOptions {
-  readonly controlPrefixes: readonly string[];
-  onControlLine(line: string): ControlDecision;
-  onError?(line: string): void;
-  isInitLine?(line: string): boolean;
-  /** Lines that open with this, from the caller or put in, are user messages: each is told as it goes to the program. */
-  readonly userPrefix?: string;
-  onUserLine?(): void;
-}
 
 interface Waiting {
   readonly bytes: Uint8Array;
@@ -46,13 +28,7 @@ interface Waiting {
   settle(insertion: Insertion): void;
 }
 
-interface Relay {
-  pump(source: AsyncIterable<Uint8Array>): Promise<void>;
-  insert(line: string, isCurrent?: () => boolean): Promise<Insertion>;
-  isOpen(): boolean;
-}
-
-interface RelayState extends PrefixScanState, FirstLineState {
+interface RelayState extends PrefixScanState, FirstLineState, ReplayStore {
   sink: RelaySink;
   readonly waiting: Waiting[];
   hasFirstLine: boolean;
@@ -62,7 +38,6 @@ interface RelayState extends PrefixScanState, FirstLineState {
   readonly onError: ((line: string) => void) | undefined;
   readonly prefixBytes: readonly Uint8Array[] | undefined;
   readonly userBytes: readonly Uint8Array[];
-  initLine: Uint8Array | undefined;
 }
 
 async function inTurn(state: RelayState, step: () => Promise<void>): Promise<void> {
@@ -118,7 +93,10 @@ async function putWaiting(state: RelayState): Promise<void> {
     throw error;
   }
   state.isAtBoundary = true;
-  if (state.userBytes.some((prefix) => startsWithBytes(next.bytes, prefix))) {
+  const isUserLine =
+    state.userBytes.some((prefix) => startsWithBytes(next.bytes, prefix)) ||
+    (state.options?.onUserLine !== undefined && isUserFrameLine(lineTextOf(next.bytes)));
+  if (isUserLine) {
     state.options?.onUserLine?.();
   }
   next.settle("written");
@@ -139,56 +117,48 @@ async function sendCaller(state: RelayState, bytes: Uint8Array): Promise<void> {
   }
 }
 
-function decideControlLine(state: RelayState, options: RelayOptions, text: string): ControlDecision {
-  try {
-    return options.onControlLine(text);
-  } catch (error: unknown) {
-    state.onError?.(`seatd-pipe: control line handler failed: ${describeError(error)}`);
-    return "pass";
-  }
-}
-
-async function completeControlLine(state: RelayState, line: Uint8Array): Promise<void> {
-  if (state.options === undefined) {
-    await sendCaller(state, line);
-    return;
-  }
-  const text = lineTextOf(line);
-  if (state.options.isInitLine?.(text) === true) {
-    state.initLine = line;
-  }
-  if (!state.isFirstLineDone) {
-    await sendCaller(state, line);
-    return;
-  }
-  const decision = decideControlLine(state, state.options, text);
-  if (decision === "pass") {
-    await sendCaller(state, line);
-    return;
-  }
-  if (decision === "consume") {
-    state.isAtBoundary = true;
-    await putWaiting(state);
-    return;
-  }
-  let next: RelaySink | undefined;
-  try {
-    next = await decision.swap();
-  } catch (error) {
-    close(state);
-    decision.onFailed?.();
-    throw error;
-  }
-  if (next === undefined) {
-    await sendCaller(state, line);
-    return;
-  }
-  state.sink = next;
-  await send(state, state.initLine ?? joined(state.firstLine ?? []));
-  await send(state, line);
-  state.isAtBoundary = true;
-  state.hasFirstLine = true;
-  await putWaiting(state);
+function controlHostOf(state: RelayState): RelayControlHost {
+  return {
+    get sink(): RelaySink {
+      return state.sink;
+    },
+    set sink(next: RelaySink) {
+      state.sink = next;
+    },
+    get firstLine(): Uint8Array[] | undefined {
+      return state.firstLine;
+    },
+    get initLine(): Uint8Array | undefined {
+      return state.initLine;
+    },
+    set initLine(next: Uint8Array | undefined) {
+      state.initLine = next;
+    },
+    get postInitLines(): Map<string, Uint8Array> {
+      return state.postInitLines;
+    },
+    get isFirstLineDone(): boolean {
+      return state.isFirstLineDone;
+    },
+    get isAtBoundary(): boolean {
+      return state.isAtBoundary;
+    },
+    set isAtBoundary(isAtBoundary: boolean) {
+      state.isAtBoundary = isAtBoundary;
+    },
+    get hasFirstLine(): boolean {
+      return state.hasFirstLine;
+    },
+    set hasFirstLine(hasFirstLine: boolean) {
+      state.hasFirstLine = hasFirstLine;
+    },
+    options: state.options,
+    onError: state.onError,
+    close: (): void => close(state),
+    send: (bytes: Uint8Array): Promise<void> => send(state, bytes),
+    sendCaller: (bytes: Uint8Array): Promise<void> => sendCaller(state, bytes),
+    putWaiting: (): Promise<void> => putWaiting(state),
+  };
 }
 
 /** Processes one step of `chunk` from `at`, recursing to the next segment without awaiting inside a loop. */
@@ -200,23 +170,21 @@ async function carryFrom(state: RelayState, chunk: Uint8Array, at: number): Prom
     await sendCaller(state, chunk);
     return;
   }
-  if (state.control !== undefined) {
-    const end = chunk.indexOf(NEWLINE, at);
-    if (end === -1) {
-      state.control = joined([state.control, chunk.subarray(at)]);
-      return;
-    }
-    const line = joined([state.control, chunk.subarray(at, end + 1)]);
-    state.control = undefined;
-    await completeControlLine(state, line);
-    state.isLineStart = true;
-    await carryFrom(state, chunk, end + 1);
+  const buffered = stepBufferedLine(state, chunk, at);
+  if (buffered !== undefined) {
+    await applyBufferedStep(controlHostOf(state), buffered);
+    await carryFrom(state, chunk, buffered.next);
     return;
   }
   if (state.prefixBytes !== undefined && state.isLineStart) {
     const scanned = scanPrefix(state, state.prefixBytes, chunk, { from: at, marks: state.userBytes });
     if (scanned.flush !== undefined) {
-      await sendCaller(state, scanned.flush);
+      if (startsJsonObjectMidLine(scanned.flush, scanned.isMarked)) {
+        state.sniff = scanned.flush;
+        state.isAtBoundary = false;
+      } else {
+        await sendCaller(state, scanned.flush);
+      }
     }
     if (scanned.isMarked === true) {
       state.options?.onUserLine?.();
@@ -224,14 +192,9 @@ async function carryFrom(state: RelayState, chunk: Uint8Array, at: number): Prom
     await carryFrom(state, chunk, scanned.next);
     return;
   }
-  const end = chunk.indexOf(NEWLINE, at);
-  let stop = chunk.length;
-  if (end !== -1) {
-    stop = end + 1;
-    state.isLineStart = true;
-  }
-  await sendCaller(state, chunk.subarray(at, stop));
-  await carryFrom(state, chunk, stop);
+  const segment = nextPlainSegment(state, chunk, at);
+  await sendCaller(state, segment.bytes);
+  await carryFrom(state, chunk, segment.next);
 }
 
 async function pump(state: RelayState, source: AsyncIterable<Uint8Array>): Promise<void> {
@@ -245,6 +208,17 @@ async function pump(state: RelayState, source: AsyncIterable<Uint8Array>): Promi
   } finally {
     await inTurn(state, async () => {
       const wasOpen = !state.isClosed;
+      if (wasOpen) {
+        const trailing = [state.pending, state.control, state.sniff].filter(
+          (part): part is Uint8Array => part !== undefined && part.length > 0,
+        );
+        state.pending = EMPTY;
+        state.control = undefined;
+        state.sniff = undefined;
+        if (trailing.length > 0) {
+          await sendCaller(state, joined(trailing));
+        }
+      }
       close(state);
       if (wasOpen) {
         await state.sink.end();
@@ -286,8 +260,10 @@ function createRelay(sink: RelaySink, options?: RelayOptions, onError?: (line: s
     isLineStart: true,
     pending: EMPTY,
     control: undefined,
+    sniff: undefined,
     firstLine,
     initLine: undefined,
+    postInitLines: new Map(),
     isFirstLineDone: false,
   };
   return {
@@ -297,5 +273,11 @@ function createRelay(sink: RelaySink, options?: RelayOptions, onError?: (line: s
   };
 }
 
-export type { ControlDecision, Insertion, Relay, RelayOptions, RelaySink };
+export type {
+  ControlDecision,
+  Insertion,
+  Relay,
+  RelayOptions,
+  RelaySink,
+} from "./pipe-relay.types.ts";
 export { createRelay };

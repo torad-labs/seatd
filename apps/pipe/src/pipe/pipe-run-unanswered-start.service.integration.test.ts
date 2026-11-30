@@ -3,7 +3,7 @@ import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { hostDeps } from "./_pipe-host.ts";
 import { CALLER_ENV, PROGRAM, until } from "./_pipe-scene.ts";
 import { type Answer, type ScriptedDaemon, scriptedDaemon } from "./_pipe-scripted-daemon.ts";
-import { cliArgv, switchPlan, TRANSLATOR, wireHost } from "./_pipe-switch-scene.ts";
+import { cliArgv, replayedLinesMatch, switchPlan, TRANSLATOR, wireHost } from "./_pipe-switch-scene.ts";
 import { runPipe } from "./pipe-run.service.ts";
 
 /*
@@ -54,7 +54,7 @@ test(
       const [, translator] = host.started;
       expect(translator?.argv).toContain(TRANSLATOR);
       await until(
-        () => translator?.read?.join("") === `${INITIALIZE}\n${SET_GEMINI}\n${AFTER}\n`,
+        () => replayedLinesMatch(translator?.read?.join("") ?? "", INITIALIZE, [SET_GEMINI, AFTER]),
         "Desktop's lines carried to the translator",
       );
       expect(daemon.heard.indexOf("pipeReport:started")).toBeLessThan(

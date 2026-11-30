@@ -35,9 +35,34 @@ const WATCH_UNAVAILABLE_CODES: ReadonlySet<string> = new Set([
   "EPERM",
 ]);
 const WATCH_CLOSE_IGNORED_CODES: ReadonlySet<string> = new Set(["EBADF", "ENOENT", "EINVAL"]);
+const decoder = new TextDecoder();
 
 function hasErrnoCode(error: unknown, codes: ReadonlySet<string>): boolean {
   return error instanceof Error && "code" in error && typeof error.code === "string" && codes.has(error.code);
+}
+
+/**
+ * Decides whether a directory `fs.watch` event should notify a watcher of `fileName`.
+ * Missing/empty filenames (`null`, `undefined`, `""`, `"."`) can arrive on macOS FSEvents and Linux inotify
+ * when the OS does not supply a child name, so they are treated as matching rather than dropped.
+ */
+function matchesWatchedFile(changed: string | Uint8Array | null | undefined, fileName: string): boolean {
+  if (changed === null || changed === undefined) {
+    return true;
+  }
+  let name: string;
+  if (typeof changed === "string") {
+    name = changed;
+  } else {
+    name = decoder.decode(changed);
+  }
+  if (name.length === 0 || name === ".") {
+    return true;
+  }
+  if (name.startsWith("./")) {
+    name = name.slice("./".length);
+  }
+  return name === fileName;
 }
 
 /** Reads `(size, ino, dev)` for `path`, or `undefined` when the file does not exist or cannot be stated. */
@@ -60,12 +85,12 @@ function readFileIdentity(path: string): FileIdentity | undefined {
 /** Watches `dirPath` via `inotify`/`FSEvents` for changes to `fileName`, returning `undefined` if unavailable. */
 function watchDirectoryFile(options: WatchDirectoryFileOptions): FileWatchHandle | undefined {
   try {
+    let isClosed = false;
     const watcher = watch(options.dirPath, { persistent: false }, (_eventType, changed) => {
-      if (changed === null || changed === options.fileName) {
+      if (!isClosed && matchesWatchedFile(changed, options.fileName)) {
         options.onEvent();
       }
     });
-    let isClosed = false;
     const close = (): void => {
       if (isClosed) {
         return;
@@ -93,4 +118,4 @@ function watchDirectoryFile(options: WatchDirectoryFileOptions): FileWatchHandle
 }
 
 export type { FileIdentity, FileWatchHandle, WatchDirectoryFileOptions };
-export { readFileIdentity, watchDirectoryFile };
+export { matchesWatchedFile, readFileIdentity, watchDirectoryFile };

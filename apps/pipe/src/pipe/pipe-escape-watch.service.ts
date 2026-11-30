@@ -3,7 +3,12 @@ import { escapeEnvOf } from "./pipe-escape.policy.ts";
 import { type HandoffClaim, handoffFileOf, readyFileOf } from "./pipe-escape-handoff.policy.ts";
 
 const TERMINATE_SIGNAL = "SIGTERM";
+const KILL_SIGNAL = "SIGKILL";
 const FAILED_EXIT = 1;
+/** Ticks (25 ms each in the adapter -> 5 s) to wait after SIGTERM before escalating to SIGKILL. */
+const TERM_ESCALATE_TICKS = 200;
+/** Ticks (25 ms each -> 5 s) to wait after SIGKILL before giving up so a wedged process cannot hang forever. */
+const KILL_GIVE_UP_TICKS = 200;
 
 /** How the `systemd-run` process itself ended: its exit code, and the signal that ended it, when one did. */
 interface EscapeSpawnEnd {
@@ -100,14 +105,26 @@ function waitPidGone(deps: EscapeWatchDeps, pid: number): Promise<void> {
     return Promise.resolve();
   }
   const gone = Promise.withResolvers<void>();
+  let ticks = 0;
+  let hasEscalated = false;
   const poll = (): void => {
     if (!deps.isPidAlive(pid)) {
       gone.resolve();
       return;
     }
+    ticks += 1;
+    if (!hasEscalated && ticks >= TERM_ESCALATE_TICKS) {
+      hasEscalated = true;
+      ticks = 0;
+      deps.killPid(pid, KILL_SIGNAL);
+    } else if (hasEscalated && ticks >= KILL_GIVE_UP_TICKS) {
+      deps.err(`seatd-pipe: escaped process ${pid} did not exit after ${KILL_SIGNAL}; continuing`);
+      gone.resolve();
+      return;
+    }
     void deps.waitTick().then(poll, (error: unknown) => gone.reject(error));
   };
-  poll();
+  void deps.waitTick().then(poll, (error: unknown) => gone.reject(error));
   return gone.promise;
 }
 
@@ -198,4 +215,4 @@ async function runEscaped(
 }
 
 export type { EscapeLaunch, EscapeSpawnEnd, EscapeWatchDeps };
-export { runEscaped };
+export { KILL_GIVE_UP_TICKS, runEscaped, TERM_ESCALATE_TICKS };

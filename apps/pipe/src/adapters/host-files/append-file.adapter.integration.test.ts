@@ -1,10 +1,10 @@
 import { afterAll, expect, test } from "bun:test";
-import { appendFileTextSync } from "./append-file.adapter.ts";
+import { appendFileTextSync, writeAllBytesSync } from "./append-file.adapter.ts";
 
 /*
  * Integration test for `append-file.adapter.ts`: verifies O_APPEND creates missing parent directories and
- * preserves prior contents across sequential appends without rewriting the file, and that a transcript that is not a
- * regular file is refused at once rather than waited on.
+ * preserves prior contents across sequential appends without rewriting the file, that a transcript that is not a
+ * regular file is refused at once rather than waited on, and that short/zero-byte writes terminate cleanly.
  */
 
 const scratchDirs: string[] = [];
@@ -12,6 +12,7 @@ const scratchDirs: string[] = [];
 const READER_READY_MS = 200;
 /** Far under any wait: a refusal is immediate. */
 const REFUSED_BOUND_MS = 100;
+const SHORT_WRITE_STEP = 4;
 
 // Integration tests run concurrently, so folders are removed once every test is done.
 afterAll(async () => {
@@ -49,4 +50,36 @@ test("a FIFO in the transcript's place is refused at once, never waited on", asy
     reader.kill("SIGKILL");
     await reader.exited;
   }
+});
+
+test("writeAllBytesSync completes across short writes and throws immediately on a zero-byte write", () => {
+  const bytes = new TextEncoder().encode('{"line":1}\n');
+  const collected: number[] = [];
+
+  writeAllBytesSync(bytes, {
+    filePath: "/tmp/example.jsonl",
+    writeChunk(slice: Uint8Array): number {
+      const count = Math.min(SHORT_WRITE_STEP, slice.byteLength);
+      for (let index = 0; index < count; index += 1) {
+        const byte = slice[index];
+        if (byte !== undefined) {
+          collected.push(byte);
+        }
+      }
+      return count;
+    },
+  });
+  expect(new TextDecoder().decode(new Uint8Array(collected))).toBe('{"line":1}\n');
+
+  let calls = 0;
+  expect(() =>
+    writeAllBytesSync(bytes, {
+      filePath: "/tmp/stalled.jsonl",
+      writeChunk(): number {
+        calls += 1;
+        return 0;
+      },
+    }),
+  ).toThrow("short zero-byte write");
+  expect(calls).toBe(1);
 });

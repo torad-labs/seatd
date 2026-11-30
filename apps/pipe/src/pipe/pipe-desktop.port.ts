@@ -52,7 +52,7 @@ interface DesktopBridge {
 }
 
 interface DesktopOutput extends DesktopBridge {
-  write(bytes: Uint8Array): void;
+  write(bytes: Uint8Array): void | Promise<void>;
 }
 
 export type {

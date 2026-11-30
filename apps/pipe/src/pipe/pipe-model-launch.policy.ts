@@ -11,6 +11,8 @@ import {
   modelOfArgs,
   returnArgs,
   translatorArgvOf,
+  withResume,
+  withSessionId,
 } from "./pipe-model-switch.policy.ts";
 import { withPermissionMode } from "./pipe-permission-mode.policy.ts";
 
@@ -131,4 +133,47 @@ function replacementArgvOf(
   return [...wrapper, initial.plainExecutable, ...args];
 }
 
-export { ACP_MODE_FLAG, initialLaunchArgvOf, replacementArgvOf, usesAcpMode, wrapperOf };
+/** Builds rollback argv for the previous program when starting a model-switch replacement fails. */
+function rollbackArgvOf(
+  launch: Parameters<typeof replacementArgvOf>[0],
+  target: {
+    readonly model: string | undefined;
+    readonly previousSwitch: PipeModelSwitch | undefined;
+    readonly isFreshSession: boolean;
+  },
+): readonly string[] {
+  if (target.model !== undefined) {
+    return replacementArgvOf(launch, {
+      model: target.model,
+      nextSwitch: target.previousSwitch,
+      isFreshSession: target.isFreshSession,
+    });
+  }
+  const { wrapper, initial, sessionId } = launch;
+  let { plainArgs } = initial;
+  if (launch.permissionMode !== undefined) {
+    plainArgs = withoutEnding(plainArgs, launch.firstLaunchSuffix);
+  }
+  let args = [...plainArgs];
+  if (sessionId !== undefined) {
+    if (target.isFreshSession) {
+      args = withSessionId(args, sessionId);
+    } else {
+      args = withResume(args, sessionId);
+    }
+  }
+  if (launch.permissionMode !== undefined) {
+    args = withPermissionMode(args, launch.permissionMode);
+  }
+  if (target.previousSwitch !== undefined) {
+    return translatorArgvOf({
+      wrapper,
+      settings: target.previousSwitch,
+      plainExecutable: initial.plainExecutable,
+      args,
+    });
+  }
+  return [...wrapper, initial.plainExecutable, ...args];
+}
+
+export { ACP_MODE_FLAG, initialLaunchArgvOf, replacementArgvOf, rollbackArgvOf, usesAcpMode, wrapperOf };

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { RecordedProtocolLine } from "@seatd/protocol/pipe-recording";
 import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
+import { hostDeps } from "./_pipe-host.ts";
 import { argvFor, CALLER_ENV, inScene, PROGRAM, PROGRAM_ARGS, SCOPE, SEAT, until } from "./_pipe-scene.ts";
 import { parseRecordedCorpus } from "./pipe-protocol-corpus.policy.ts";
 import { runPipe } from "./pipe-run.service.ts";
@@ -211,5 +212,43 @@ describe("seatd-pipe protocol recorder plain pipe seats", () => {
     expect(collector.entries.map((entry) => entry.line.dir)).toEqual(["app->cli", "cli->app"]);
     expect(collector.entries[1]?.line.cliSessionId).toBe("plain-cli-7");
     expect(collector.entries[1]?.line.hostSession).toBeUndefined();
+  });
+});
+
+describe("seatd-pipe protocol recorder offline fallback", () => {
+  test("records stdin and stdout when --record is passed and the daemon is unreachable", async () => {
+    const collector = recordCollector();
+    const stdoutWritten: string[] = [];
+    const decoder = new TextDecoder();
+    const userLine = '{"type":"user","message":{"role":"user","content":"offline"}}';
+    const initLine = '{"type":"system","subtype":"init","session_id":"offline-cli-1"}';
+    const { host, deps } = hostDeps(CALLER_ENV);
+    const runDeps = {
+      ...deps,
+      connect: () => Promise.resolve({ ok: false as const, error: "daemon unreachable" }),
+      writeStdout: (bytes: Uint8Array): void => {
+        stdoutWritten.push(decoder.decode(bytes, { stream: true }));
+      },
+      appendRecordLine: collector.appendRecordLine,
+      now: collector.now,
+    };
+
+    const running = runPipe(
+      ["--name", "offline-seat", "--record", "/tmp/offline-rec", "--", PROGRAM, ...PROGRAM_ARGS],
+      runDeps,
+    );
+    await until(() => host.started.length === 1, "local recorded child started");
+    const [child] = host.started;
+    host.send(`${userLine}\n`);
+    await until(() => child?.read?.join("") === `${userLine}\n`, "child read offline user line");
+    child?.say(initLine);
+    host.close();
+    child?.end({ code: 0, signal: undefined });
+    expect(await running).toBe(0);
+
+    expect(stdoutWritten.join("")).toBe(`${initLine}\n`);
+    expect(collector.entries.map((entry) => entry.line.dir)).toEqual(["app->cli", "cli->app"]);
+    expect(collector.entries[0]?.filePath).toBe("/tmp/offline-rec/offline-seat.jsonl");
+    expect(collector.entries[1]?.line.cliSessionId).toBe("offline-cli-1");
   });
 });

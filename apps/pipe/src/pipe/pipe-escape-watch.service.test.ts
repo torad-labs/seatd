@@ -14,6 +14,7 @@ import { CHILD_PID } from "./_pipe-escape-recording.ts";
 import { ESCAPE_MARKER } from "./pipe-escape.policy.ts";
 import { createPipeEscape } from "./pipe-escape.service.ts";
 import { handoffFileOf } from "./pipe-escape-handoff.policy.ts";
+import { KILL_GIVE_UP_TICKS, TERM_ESCALATE_TICKS } from "./pipe-escape-watch.service.ts";
 
 const PROGRAM_EXIT_255 = 255;
 const SIGINT_EXIT = 130;
@@ -245,5 +246,39 @@ describe("a claimed run's normal exit", () => {
     stopped.childEnds();
     stopped.gate.releaseSpawn();
     expect(await running).toBe(PROGRAM_EXIT_255);
+  });
+
+  test("escalates SIGTERM to SIGKILL and settles when an escaped child ignores SIGTERM", async () => {
+    const edge = edgeOf({ isSpawnHeld: true, exitCode: SIGKILL_EXIT, spawnSignal: "SIGKILL" });
+    const running = createPipeEscape(edge.deps).run(ARGS);
+    await edge.gate.whenSpawned;
+    startChild(edge);
+    edge.gate.releaseSpawn();
+    await nextTurn();
+    expect(edge.killed).toEqual([TERM_TO_CHILD]);
+
+    for (let tick = 0; tick < TERM_ESCALATE_TICKS; tick += 1) {
+      edge.gate.wakeTicks();
+      await Promise.resolve();
+    }
+    expect(edge.killed).toEqual([TERM_TO_CHILD, { pid: CHILD_PID, signal: "SIGKILL" }]);
+    edge.childEnds();
+    expect(await running).toBe(SIGKILL_EXIT);
+  });
+
+  test("gives up cleanly after SIGKILL grace ticks if a wedged process still appears alive", async () => {
+    const edge = edgeOf({ isSpawnHeld: true, exitCode: CHILD_FAILURE_EXIT });
+    const running = createPipeEscape(edge.deps).run(ARGS);
+    await edge.gate.whenSpawned;
+    startChild(edge);
+    edge.gate.releaseSpawn();
+    await nextTurn();
+
+    for (let tick = 0; tick < TERM_ESCALATE_TICKS + KILL_GIVE_UP_TICKS; tick += 1) {
+      edge.gate.wakeTicks();
+      await Promise.resolve();
+    }
+    expect(await running).toBe(CHILD_FAILURE_EXIT);
+    expect(edge.lines.some((line) => line.includes("SIGKILL"))).toBe(true);
   });
 });

@@ -16,7 +16,14 @@ import {
   TRANSLATOR_MODEL,
 } from "./_pipe-launch-conformance-helpers.ts";
 import { inScene, PROGRAM, SCOPE, SEAT, SEAT_TOKEN, until, WRAPPER } from "./_pipe-scene.ts";
-import { cliArgv, switchPlan, TRANSLATOR, TRANSLATOR_ARGS, wireHost } from "./_pipe-switch-scene.ts";
+import {
+  cliArgv,
+  replayedLinesMatch,
+  switchPlan,
+  TRANSLATOR,
+  TRANSLATOR_ARGS,
+  wireHost,
+} from "./_pipe-switch-scene.ts";
 import { parseProtocolContract } from "./pipe-protocol-corpus.policy.ts";
 import { runPipe } from "./pipe-run.service.ts";
 import { PEER_SOCKET_ON } from "./pipe-translator-args.policy.ts";
@@ -73,12 +80,18 @@ async function runLaunchSwitchScenario(
       if (translator !== undefined) {
         host.setSessionId(translator.pid, SESSION_ID);
       }
-      await until(() => translator?.read?.join("") === `${initLine}\n${setTranslator}\n`, "translator input");
+      await until(
+        () => replayedLinesMatch(translator?.read?.join("") ?? "", initLine, [setTranslator]),
+        "translator input",
+      );
 
       host.send(`${setPlain}\n`);
       await until(() => host.started.length === THIRD_LAUNCH, "switched back to plain");
       const [, , returned] = host.started;
-      await until(() => returned?.read?.join("") === `${initLine}\n${setPlain}\n`, "returned plain input");
+      await until(
+        () => replayedLinesMatch(returned?.read?.join("") ?? "", initLine, [setPlain]),
+        "returned plain input",
+      );
       host.close();
       returned?.end({ code: 0, signal: undefined });
       const exitCode = await running;
@@ -190,13 +203,13 @@ test("preserves all mapped launch flags, unfamiliar flags, caller env, and initi
     `--stands-in-for=${PROGRAM}`,
     ...switchedPlainArgsOf(initialArgs, TRANSLATOR_MODEL),
   ]);
-  expect(outcome.translatorRead).toBe(`${initLine}\n${setTranslator}\n`);
+  expect(replayedLinesMatch(outcome.translatorRead, initLine, [setTranslator])).toBe(true);
   expect(outcome.returnedArgv).toEqual([
     ...WRAPPER,
     PROGRAM,
     ...switchedPlainArgsOf(initialArgs, PLAIN_MODEL),
   ]);
-  expect(outcome.returnedRead).toBe(`${initLine}\n${setPlain}\n`);
+  expect(replayedLinesMatch(outcome.returnedRead, initLine, [setPlain])).toBe(true);
 
   for (const env of [outcome.firstEnv, outcome.translatorEnv, outcome.returnedEnv]) {
     expect(env.CLAUDE_CODE_ENTRYPOINT).toBe("claude-desktop-3p");

@@ -14,6 +14,8 @@ const PRIVATE_FOLDER = 0o700;
 const PRIVATE_FILE = 0o600;
 /** Far more than any hook exports; a larger file is not read past it. */
 const MAX_ENV_FILE_BYTES = 1_048_576;
+const READ_CHUNK_BYTES = 16_384;
+const decoder = new TextDecoder();
 
 function folderOf(path: string): string {
   return path.slice(0, Math.max(0, path.lastIndexOf("/")));
@@ -51,6 +53,32 @@ function isUnreadableEnvFileError(error: unknown): boolean {
   );
 }
 
+function readBoundedTextSync(
+  readChunk: (buffer: Uint8Array, offset: number, length: number) => number,
+  maxBytes: number,
+): string {
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (total < maxBytes) {
+    const remaining = maxBytes - total;
+    const chunkSize = Math.min(READ_CHUNK_BYTES, remaining);
+    const buffer = new Uint8Array(chunkSize);
+    const bytesRead = readChunk(buffer, 0, chunkSize);
+    if (bytesRead <= 0) {
+      break;
+    }
+    chunks.push(buffer.subarray(0, bytesRead));
+    total += bytesRead;
+  }
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return decoder.decode(combined);
+}
+
 /** The file's text when it is still this user's regular file; empty when a hook removed or replaced it. */
 function readHookEnvFileSync(path: string): string {
   let fd: number;
@@ -68,9 +96,10 @@ function readHookEnvFileSync(path: string): string {
     if (!stat.isFile() || stat.uid !== process.getuid?.()) {
       return "";
     }
-    const bytes = new Uint8Array(Math.min(stat.size, MAX_ENV_FILE_BYTES));
-    const length = readSync(fd, bytes, 0, bytes.length, 0);
-    return new TextDecoder().decode(bytes.subarray(0, length));
+    return readBoundedTextSync(
+      (buffer, offset, length) => readSync(fd, buffer, offset, length, null),
+      MAX_ENV_FILE_BYTES,
+    );
   } finally {
     closeSync(fd);
   }
@@ -81,4 +110,4 @@ function removeHookEnvFileSync(path: string): void {
   rmSync(folderOf(path), { recursive: true, force: true });
 }
 
-export { createHookEnvFileSync, readHookEnvFileSync, removeHookEnvFileSync };
+export { createHookEnvFileSync, readBoundedTextSync, readHookEnvFileSync, removeHookEnvFileSync };

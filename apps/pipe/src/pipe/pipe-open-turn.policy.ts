@@ -10,7 +10,9 @@ const TURN_LINE_PREFIXES: readonly string[] = [
   '{"type":"stream_event"',
   '{"type":"assistant"',
 ];
+const TURN_LINE_TYPES: ReadonlySet<string> = new Set(["user", "stream_event", "assistant"]);
 const RESULT_LINE_PREFIX = '{"type":"result"';
+const TYPE_MARKER = '"type"';
 const CONTROL_MARKER = '"control_';
 
 /** One line as the ledger reads it. */
@@ -84,7 +86,7 @@ function controlLineOf(record: Readonly<Record<string, unknown>>): SeatLine {
   return OTHER;
 }
 
-/** Reads one line, in either direction; only control lines, which are few, are parsed. */
+/** Reads one line, in either direction; handles any JSON key order while keeping a fast path for common lines. */
 function seatLineOf(line: string): SeatLine {
   if (line.startsWith(RESULT_LINE_PREFIX)) {
     return { kind: "result" };
@@ -92,12 +94,19 @@ function seatLineOf(line: string): SeatLine {
   if (TURN_LINE_PREFIXES.some((prefix) => line.startsWith(prefix))) {
     return { kind: "turn" };
   }
-  if (!line.includes(CONTROL_MARKER)) {
+  if (!(line.includes(TYPE_MARKER) || line.includes(CONTROL_MARKER))) {
     return OTHER;
   }
   const record = parsed(line);
   if (record === undefined) {
     return OTHER;
+  }
+  const type = stringOf(record, "type");
+  if (type === "result") {
+    return { kind: "result" };
+  }
+  if (type !== undefined && TURN_LINE_TYPES.has(type)) {
+    return { kind: "turn" };
   }
   return controlLineOf(record);
 }

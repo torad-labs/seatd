@@ -9,7 +9,6 @@ import {
   textOf,
 } from "./agy-file.adapter.ts";
 import {
-  type AgyReadMode,
   type AgyRuleName,
   agyRootOf,
   BRAIN_DIR,
@@ -25,61 +24,46 @@ import {
   serverDirOf,
   TRANSCRIPT_NAME,
 } from "./agy-paths.policy.ts";
+import type {
+  AgyState,
+  CatalogFiles,
+  CatalogToolFile,
+  Files,
+  ResolvePath,
+  RuleFile,
+  StateOptions,
+  TranscriptWatch,
+  WatchTranscriptOptions,
+} from "./agy-state.types.ts";
 
-type ResolvePath = (path: string) => Promise<string | undefined>;
-
-interface TranscriptWatch {
-  close(): void;
-}
-
-interface WatchTranscriptOptions {
-  onEvent(): void;
-  onError(): void;
-}
-
-interface WatchFileOptions extends WatchTranscriptOptions {
-  readonly dirPath: string;
-  readonly fileName: string;
-}
-
-interface StateOptions {
-  readonly home: string | undefined;
-  readonly mode: AgyReadMode;
-  readonly resolvePath: ResolvePath;
-  statFile(path: string): TranscriptStat | undefined;
-  watchFile(options: WatchFileOptions): TranscriptWatch | undefined;
-}
-
-interface CatalogToolFile {
-  readonly name: string;
-  readonly size: number;
-  readonly mtimeMs: number;
-  readonly text: string | undefined;
-}
-
-interface RuleFile {
-  readonly path: string;
-  readonly text: string;
-}
-
-interface AgyState {
-  readonly canRead: boolean;
-  readTranscript(id: string, range: TranscriptRange): Promise<TranscriptSlice | undefined>;
-  readFullTranscriptTail(id: string, length: number): Promise<TranscriptSlice | undefined>;
-  statTranscript(id: string): Promise<TranscriptStat | undefined>;
-  watchTranscript(id: string, callbacks: WatchTranscriptOptions): Promise<TranscriptWatch | undefined>;
-  listTranscriptIds(): Promise<readonly string[]>;
-  readCatalog(server: string, isDescribed: boolean): Promise<CatalogFiles | undefined>;
-  listCatalogServers(): Promise<readonly string[]>;
-  readMcpConfig(overridePath?: string): Promise<string | undefined>;
-  ruleRealPath(name: AgyRuleName): Promise<string | undefined>;
-  readRule(name: AgyRuleName): Promise<RuleFile | undefined>;
-  resolveOutside(path: string): Promise<string | undefined>;
-}
-
-interface Files {
-  path(relative: string | undefined): Promise<string | undefined>;
-  isAgyPath(path: string): Promise<boolean>;
+function createHomeRootLookup(
+  home: string | undefined,
+  resolvePath: ResolvePath,
+): () => Promise<string | undefined> {
+  let homeRootTask: Promise<string | undefined> | undefined;
+  return function homeRoot(): Promise<string | undefined> {
+    if (home === undefined || home.length === 0) {
+      return Promise.resolve(undefined);
+    }
+    homeRootTask ??= Promise.resolve()
+      .then(() => resolvePath(home))
+      .then(
+        (resolved) => {
+          if (resolved !== undefined) {
+            const root = agyRootOf(resolved);
+            if (root !== undefined) {
+              return root;
+            }
+          }
+          homeRootTask = undefined;
+        },
+        (error: unknown) => {
+          homeRootTask = undefined;
+          throw error;
+        },
+      );
+    return homeRootTask;
+  };
 }
 
 function filesOf(home: string | undefined, resolvePath: ResolvePath): Files {
@@ -87,18 +71,7 @@ function filesOf(home: string | undefined, resolvePath: ResolvePath): Files {
   if (home !== undefined && home.length > 0) {
     logicalRoot = agyRootOf(home);
   }
-  let homeRootTask: Promise<string | undefined> | undefined;
-  function homeRoot(): Promise<string | undefined> {
-    if (home === undefined || home.length === 0) {
-      return Promise.resolve(undefined);
-    }
-    homeRootTask ??= resolvePath(home).then((resolved) => {
-      if (resolved !== undefined) {
-        return agyRootOf(resolved);
-      }
-    });
-    return homeRootTask;
-  }
+  const homeRoot = createHomeRootLookup(home, resolvePath);
   async function realRoot(): Promise<string | undefined> {
     if (logicalRoot === undefined) {
       return undefined;
@@ -156,11 +129,6 @@ async function readTool(
     text = await textOf(path);
   }
   return { name: entry.slice(0, -".json".length), size: stat.size, mtimeMs: stat.mtimeMs, text };
-}
-
-interface CatalogFiles {
-  readonly mtimeMs: number;
-  readonly tools: readonly CatalogToolFile[];
 }
 
 async function catalogOf(
@@ -293,5 +261,5 @@ function agySummariesPath(home: string | undefined, resolvePath: ResolvePath): P
   return filesOf(home, resolvePath).path(SUMMARIES_DB);
 }
 
-export type { AgyState, CatalogToolFile, TranscriptWatch };
+export type { AgyState, CatalogToolFile, TranscriptWatch } from "./agy-state.types.ts";
 export { agySummariesPath, createAgyState };

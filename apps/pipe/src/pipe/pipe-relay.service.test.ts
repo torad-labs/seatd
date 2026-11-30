@@ -251,3 +251,35 @@ test("a turn whose own write fails may have reached the program in part, so it i
   expect(await inserted).toBe("uncertain");
   expect(relay.isOpen()).toBe(false);
 });
+
+test("swaps cleanly when a control request places keys in arbitrary order before type", async () => {
+  const old = program();
+  const next = program();
+  const reorderedSetModel =
+    '{"extra":1,"request":{"subtype":"set_model","model":"claude-antigravity--gem-4-neon"},"request_id":"r9","type":"control_request"}';
+  const relay = createRelay(old.sink, switchingTo(next.sink));
+  await relay.pump(piecesOf([`${INITIALIZE}\n${reorderedSetModel}\n`], () => Promise.resolve()));
+  expect(old.read()).toBe(`${INITIALIZE}\n`);
+  expect(next.read()).toBe(`${INITIALIZE}\n${reorderedSetModel}\n`);
+});
+
+test("triggers onFailed when writing replayed init to the replacement sink rejects post-swap", async () => {
+  const old = program();
+  const broken = program();
+  broken.close();
+  let hasFailed = false;
+  const relay = createRelay(old.sink, {
+    controlPrefixes: CONTROL_PREFIXES,
+    onControlLine: () => ({
+      swap: (): Promise<RelaySink> => Promise.resolve(broken.sink),
+      onFailed: (): void => {
+        hasFailed = true;
+      },
+    }),
+  });
+  await expect(
+    relay.pump(piecesOf([`${INITIALIZE}\n${SET_MODEL}\n`], () => Promise.resolve())),
+  ).rejects.toThrow("EPIPE");
+  expect(hasFailed).toBe(true);
+  expect(relay.isOpen()).toBe(false);
+});

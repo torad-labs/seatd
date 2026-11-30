@@ -1,0 +1,43 @@
+/*
+ * Public types for `seatd-pipe`'s byte-level stdin relay (`pipe-relay.service.ts`): the sink interface,
+ * insertion outcomes, swap results, and control-line interception hooks.
+ */
+
+/** Where the program's input goes: its standard input's write end. A write rejects once the program closed it. */
+interface RelaySink {
+  write(bytes: Uint8Array): void | Promise<void>;
+  end(): void | Promise<void>;
+}
+
+/** What became of a line put in: written whole, unwritten (closed first), or uncertain (its write failed). */
+type Insertion = "written" | "unwritten" | "uncertain" | "replaced";
+
+type SwapResult = RelaySink | { readonly sink: RelaySink; readonly isRolledBack?: boolean } | undefined;
+
+/**
+ * A control line goes on, is taken, or swaps the program. A failed swap closes the relay, every waiting line said
+ * unwritten, before `onFailed` is told, so seatd hears which lines were not written before the launcher stops asking.
+ */
+type ControlDecision = "pass" | "consume" | { swap(): Promise<SwapResult>; onFailed?(): void };
+
+interface RelayOptions {
+  readonly controlPrefixes: readonly string[];
+  onControlLine(line: string): ControlDecision;
+  onError?(line: string): void;
+  isInitLine?(line: string): boolean;
+  /** Returns the replay key for stateful post-init control requests replayed across swaps. */
+  replayStateKeyOf?(line: string): string | undefined;
+  /** Rewrites a replayed control line (e.g. with a synthetic request_id) before sending to a replacement. */
+  prepareReplayLine?(line: string): string;
+  /** Lines that open with this, from the caller or put in, are user messages: each is told as it goes to the program. */
+  readonly userPrefix?: string;
+  onUserLine?(): void;
+}
+
+interface Relay {
+  pump(source: AsyncIterable<Uint8Array>): Promise<void>;
+  insert(line: string, isCurrent?: () => boolean): Promise<Insertion>;
+  isOpen(): boolean;
+}
+
+export type { ControlDecision, Insertion, Relay, RelayOptions, RelaySink, SwapResult };

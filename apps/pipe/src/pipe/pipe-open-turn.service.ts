@@ -2,6 +2,7 @@ import type { DesktopRecord, DesktopTurnFrames } from "./pipe-desktop.port.ts";
 import { seatLineOf } from "./pipe-open-turn.policy.ts";
 import type { PipeChild } from "./pipe-run.types.ts";
 import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
+import { createDrainTrigger, type DrainTrigger } from "./pipe-stream-drain.service.ts";
 
 /*
  * What a Desktop pipe seat's program has open with Desktop, as its lines in both directions show it: a turn, from the
@@ -10,10 +11,9 @@ import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
  * model picker can replace the program while any of these is open, and the program that is stopped closes none of
  * them, so Desktop went on waiting and queued every later message behind a turn that no longer existed. When a
  * replacement takes over, the launcher closes what the stopped program left open, once its output has been read to
- * its end, and only then relays the replacement's output, so Desktop sees the stopped program's lines, the end of its
- * turn, and the replacement's lines, in that order. When no replacement could be started, it closes the same, saying
- * so, before the launcher ends. A turn is open from the moment a user line goes to the program, as the relay tells it,
- * so a swap before the program has echoed the line or drawn its first token ends that turn too.
+ * its end (bounded by an idle grace timeout after exit so a lingering grandchild holding stdout cannot deadlock swaps
+ * or exit), and only then relays the replacement's output. When no replacement could be started, it closes the same,
+ * saying so, before the launcher ends. A turn is open from the moment a user line goes to the program.
  */
 
 const STOPPED_BY_SWITCH = "The model was changed while this turn was running, so the turn was stopped.";
@@ -21,6 +21,8 @@ const UNANSWERED_BY_SWITCH = "The model was changed before the program answered,
 const INTERRUPT_SUBTYPE = "interrupt";
 /** How a user message line opens, as Desktop and seatd write it. */
 const USER_LINE_PREFIX = '{"type":"user"';
+/** Idle grace window after a child exits before cancelling a stdout reader held open by a grandchild. */
+const DEFAULT_DRAIN_GRACE_MS = 2000;
 
 /** What Desktop is told when the launcher closes what a stopped program left open. */
 interface ClosingWords {
@@ -49,6 +51,10 @@ interface Ledger {
   readonly programAsked: Set<string>;
 }
 
+interface AttachChildOptions {
+  readonly failedSwitch?: { readonly line: string; readonly model: string } | undefined;
+}
+
 interface OpenTurnWatch {
   /** One line of the program's output. */
   onChildLine(line: string): void;
@@ -57,12 +63,14 @@ interface OpenTurnWatch {
   /** A user message line went to the running program. */
   onUserLine(): void;
   /** Relays `child`'s output once its predecessor's has ended, closing what the predecessor left open. */
-  attach(child: PipeChild): void;
+  attach(child: PipeChild, options?: AttachChildOptions): void;
   /**
    * No program for `model` could be started after the running one was stopped: once its output has ended, closes what
    * it left open and answers `line`, the request that asked for the switch, and resolves when Desktop has been told.
    */
   endUnstarted(line: string, model: string): Promise<void>;
+  /** Waits for the active child's stdout relay (bounded after exit) and all queued writes to drain to Desktop. */
+  drain(): Promise<void>;
 }
 
 function newLedger(): Ledger {
@@ -119,21 +127,34 @@ function closeOut(
   stdout.insertLine(JSON.stringify(frames.sessionStateChangedFrame(context, "idle")));
 }
 
-function outputOf(stdout: StdoutRelay, child: PipeChild): Promise<void> {
+function emitFailedSwitchError(
+  stdout: StdoutRelay,
+  frames: DesktopTurnFrames,
+  failedSwitch: { readonly line: string; readonly model: string },
+): void {
+  const asked = seatLineOf(failedSwitch.line);
+  if (asked.kind === "request") {
+    const error = unstartedWords(failedSwitch.model).unanswered;
+    stdout.insertLine(JSON.stringify(frames.controlError(asked.requestId, error)));
+  }
+}
+
+function outputOf(stdout: StdoutRelay, child: PipeChild, drain: DrainTrigger): Promise<void> {
   if (child.output === undefined) {
     return Promise.resolve();
   }
-  return stdout.attach(child.output);
+  return stdout.attach(child.output, { drain });
 }
 
 function createOpenTurnWatch(
   stdout: StdoutRelay,
-  options: { readonly frames: DesktopTurnFrames; uuid?(): string },
+  options: { readonly frames: DesktopTurnFrames; uuid?(): string; readonly drainGraceMs?: number },
 ): OpenTurnWatch {
-  const { frames, uuid = (): string => crypto.randomUUID() } = options;
+  const { frames, uuid = (): string => crypto.randomUUID(), drainGraceMs = DEFAULT_DRAIN_GRACE_MS } = options;
   let running = newLedger();
   let reading = running;
   let drained: Promise<void> | undefined;
+  let activeDrain: DrainTrigger | undefined;
   return {
     onChildLine: (line: string): void => readOutput(reading, line),
     onUserLine: (): void => {
@@ -148,19 +169,26 @@ function createOpenTurnWatch(
         reading.programAsked.delete(read.requestId);
       }
     },
-    attach: (child: PipeChild): void => {
+    attach: (child: PipeChild, attachOptions?: AttachChildOptions): void => {
+      const nextDrain = createDrainTrigger();
       const previous = drained;
       if (previous === undefined) {
-        drained = outputOf(stdout, child);
+        activeDrain = nextDrain;
+        drained = outputOf(stdout, child, nextDrain);
         return;
       }
+      activeDrain?.trigger(drainGraceMs);
+      activeDrain = nextDrain;
       const left = running;
       const next = newLedger();
       running = next;
       drained = previous.then(() => {
         closeOut(stdout, left, { frames, uuid, words: SWITCHED });
+        if (attachOptions?.failedSwitch !== undefined) {
+          emitFailedSwitchError(stdout, frames, attachOptions.failedSwitch);
+        }
         reading = next;
-        return outputOf(stdout, child);
+        return outputOf(stdout, child, nextDrain);
       });
     },
     endUnstarted: async (line: string, model: string): Promise<void> => {
@@ -168,11 +196,18 @@ function createOpenTurnWatch(
       if (asked.kind === "request") {
         running.desktopAsked.set(asked.requestId, asked.subtype);
       }
+      activeDrain?.trigger(drainGraceMs);
       await drained;
       closeOut(stdout, running, { frames, uuid, words: unstartedWords(model) });
+      await stdout.flush();
+    },
+    drain: async (): Promise<void> => {
+      activeDrain?.trigger(drainGraceMs);
+      await drained;
+      await stdout.flush();
     },
   };
 }
 
-export type { OpenTurnWatch };
-export { createOpenTurnWatch, USER_LINE_PREFIX };
+export type { AttachChildOptions, OpenTurnWatch };
+export { createOpenTurnWatch, DEFAULT_DRAIN_GRACE_MS, USER_LINE_PREFIX };
