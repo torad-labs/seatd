@@ -68,6 +68,20 @@ test("agy's append holds the bridge's MCP guide and the user's memory, and no De
   expect(agySystemPromptAppendOf({ sdkServerNames: [] })).toBeUndefined();
 });
 
+test("a session with Desktop's PR server is told to have the app watch a PR it opens, in place of polling CI", () => {
+  // Desktop's own prompt never reaches `agy`, so this guide is all a session learns of the app's CI monitor: without
+  // it a session binds its PR, never turns the monitor on, and is not woken when the PR's checks fail.
+  const appended = agySystemPromptAppendOf({ sdkServerNames: ["ccd_pr"] }) ?? "";
+  const { instructions } = withMcpServerInstructions("ccd_pr", { protocolVersion: "2025-11-25" });
+  for (const guidance of [appended, instructions]) {
+    expect(guidance).toContain("`bind_pr`");
+    expect(guidance).toContain("`set_monitor` (`auto_fix: true`");
+    expect(guidance).toContain("`<ci-monitor-event>`");
+    expect(guidance).toContain("never poll or watch CI checks yourself");
+    expect(guidance).toContain("Never enable auto-merge unasked");
+  }
+});
+
 test("keeps invoke_subagent in built-in tools and never tells agy to prefer start_session over it", () => {
   const withoutSession = agySystemPromptAppendOf({ sdkServerNames: ["ccd_turn"] }) ?? "";
   expect(withoutSession).toContain("`invoke_subagent`");

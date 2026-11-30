@@ -34,7 +34,7 @@
     },
     "ccd_pr": {
       "eager": ["get_status", "bind_pr", "set_monitor"],
-      "guide": "PR tracking: call `get_status` and `bind_pr` after opening a PR; never enable auto-merge unasked."
+      "guide": "PR tracking: after opening a PR call `get_status` and, if it does not report that PR, `bind_pr`. Then turn on its CI monitor with `set_monitor` (`auto_fix: true` and the PR's `url`; the app asks the person to approve unless they run without prompts): the app then watches the PR and wakes this session with a `<ci-monitor-event>` message on CI failures, merge conflicts and review comments, so act on that message when it comes and never poll or watch CI checks yourself. Never enable auto-merge unasked."
     },
     "ccd_view": {
       "eager": ["show_pane"],
