@@ -72,7 +72,7 @@ function attachRelayedProgram(deps: PipeRunDeps, input: RelayedInput): RelayedPr
   });
   let relay: Relay | undefined;
   if (child.input !== undefined) {
-    const attached = createRelay(child.input, program.relayOptions);
+    const attached = createRelay(child.input, program.relayOptions, activeDeps.err);
     facade?.bindInput((line: string) => attached.insert(line));
     relay = attached;
   }

@@ -92,7 +92,7 @@ export function memoryHolderRig(cleanups: Cleanups): MemoryHolderRig {
     ): Promise<BootedDaemon> => {
       const daemon = await bootDaemon(home, { storage: "sqlite-file", holder: () => holder, ...options });
       cleanups.add(async () => {
-        await daemon.stop().catch(() => undefined);
+        await daemon.stop();
       });
       return daemon;
     },

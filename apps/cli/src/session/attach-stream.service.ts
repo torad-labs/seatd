@@ -16,12 +16,34 @@ interface InitialWindow {
   readonly dimensions: TerminalDimensions | undefined;
 }
 
+const EXPECTED_SIZE_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "ENOTDIR",
+  "EACCES",
+  "EPERM",
+  "EBADF",
+  "ENOTTY",
+  "EIO",
+  "ENXIO",
+  "ENODEV",
+]);
+
+function isExpectedSizeError(error: unknown): boolean {
+  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
+    return EXPECTED_SIZE_CODES.has(error.code);
+  }
+  return false;
+}
+
 /** The terminal's size, or nothing when the terminal cannot say. */
 async function readDimensions(tty: Pick<TtyPort, "getDimensions">): Promise<TerminalDimensions | undefined> {
   try {
     return await tty.getDimensions();
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    if (isExpectedSizeError(error)) {
+      return undefined;
+    }
+    throw error;
   }
 }
 

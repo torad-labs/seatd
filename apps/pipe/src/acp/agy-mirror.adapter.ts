@@ -5,6 +5,7 @@ import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
 import type { AcpSessionMapping } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { claudeProjectFolderOf, DEFAULT_VERSION } from "./acp-args.policy.ts";
+import { describeError, errorCode } from "./acp-error.policy.ts";
 import {
   claudeConfigDirOf,
   claudeSessionsDirOf,
@@ -38,10 +39,16 @@ function logWarning(message: string): void {
   process.stderr.write(`[seatd-pipe --sync-agy] ${message}\n`);
 }
 
+const EXPECTED_STAT_CODES = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ELOOP"]);
+
 async function isExistingDirectory(cwd: string): Promise<boolean> {
   try {
     return (await Bun.file(cwd).stat()).isDirectory();
-  } catch {
+  } catch (error: unknown) {
+    const code = errorCode(error);
+    if (code === undefined || !EXPECTED_STAT_CODES.has(code)) {
+      logWarning(`could not stat workspace ${cwd}: ${describeError(error)}`);
+    }
     return false;
   }
 }

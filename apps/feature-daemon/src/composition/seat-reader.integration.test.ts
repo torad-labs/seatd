@@ -134,9 +134,14 @@ function openCounter(
 ): Pick<Rig, "opens" | "served" | "awaitOpens" | "awaitServed"> {
   /** The opens of the slow seat's record the file has answered: one line each, as its server writes them. */
   const countedOpens = async (): Promise<number> => {
-    const text = await Bun.file(count)
-      .text()
-      .catch(() => "");
+    let text = "";
+    try {
+      text = await Bun.file(count).text();
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+        throw error;
+      }
+    }
     return text.split("\n").filter((line) => line.length > 0).length;
   };
   /** Whether the reader has paused the slow seat for a read that took longer than its 2 s. */

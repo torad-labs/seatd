@@ -35,11 +35,11 @@ afterEach(world.runAll);
 
 async function bootWithSeat(): Promise<{ readonly daemon: BootedDaemon; readonly program: ClaudeBox }> {
   const home = await makeHome();
+  cleanups.add(home.remove);
   const programs = new Map<string, ClaudeBox>();
   const daemon = await bootDaemon(home, { launcher: claudeSeatLauncher(programs) });
   cleanups.add(async () => {
-    await daemon.stop().catch(() => undefined);
-    await home.remove();
+    await daemon.stop();
   });
   unwrap(await daemon.host.spawn({ seat: SEAT, provider: "claude" }));
   const program = programs.get(SEAT);

@@ -18,6 +18,7 @@ import {
   readAgyTranscriptUsage,
 } from "./acp-context.adapter.ts";
 import type { AgyCatalogServer, AgyTranscriptHead, MemoryFileText } from "./acp-context.types.ts";
+import { describeError } from "./acp-error.policy.ts";
 import {
   claudeSessionRecordPathOf,
   createSessionMapStore,
@@ -197,12 +198,7 @@ const SIGNAL_EXIT_STATUS: ReadonlyMap<string, number> = new Map([
  * What a forced end must withdraw at once, registered as each part comes to exist during startup and the session:
  * the record, the peer socket and key, the hooks' groups and env files. A part not made yet is simply not there.
  */
-interface ForcedCleanup {
-  add(withdraw: () => void): void;
-  runSync(): void;
-}
-
-function createForcedCleanup(): ForcedCleanup {
+function createForcedCleanup(): AcpShutdownSignals["cleanup"] {
   const steps: (() => void)[] = [];
   return {
     add: (withdraw: () => void): void => {
@@ -212,8 +208,9 @@ function createForcedCleanup(): ForcedCleanup {
       for (const withdraw of steps.splice(0)) {
         try {
           withdraw();
-        } catch {
+        } catch (error: unknown) {
           // One part that cannot be withdrawn never keeps the others.
+          process.stderr.write(`seatd-pipe: forced cleanup step failed: ${describeError(error)}\n`);
         }
       }
     },
@@ -223,7 +220,7 @@ function createForcedCleanup(): ForcedCleanup {
 /** How termination signals end the session, and the status the process then exits with. */
 interface AcpShutdownSignals {
   readonly requested: Promise<void>;
-  readonly cleanup: ForcedCleanup;
+  readonly cleanup: { add(withdraw: () => void): void; runSync(): void };
   exitStatus(): number;
   dispose(): void;
 }

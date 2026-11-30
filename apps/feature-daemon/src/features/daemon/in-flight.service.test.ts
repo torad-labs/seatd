@@ -4,16 +4,22 @@ import { createInFlightTracker } from "./in-flight.service.ts";
 /** Whether `promise` has settled once the microtasks queued so far have run. */
 async function hasSettled(promise: Promise<void>): Promise<boolean> {
   let isSettled = false;
-  promise.then(
+  let failure: unknown;
+  let hasFailed = false;
+  void promise.then(
     () => {
       isSettled = true;
     },
-    () => {
-      isSettled = true;
+    (error: unknown) => {
+      hasFailed = true;
+      failure = error;
     },
   );
   await Promise.resolve();
   await Promise.resolve();
+  if (hasFailed) {
+    throw failure;
+  }
   return isSettled;
 }
 

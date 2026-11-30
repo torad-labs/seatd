@@ -1,4 +1,7 @@
 import { highestSemverOf, standInVersionOf } from "./acp-args.policy.ts";
+import { describeError, errorCode } from "./acp-error.policy.ts";
+
+const EXPECTED_DIR_CODES = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM"]);
 
 /*
  * Discovers the newest installed Claude Code version on the host as a fallback when `--stands-in-for` does not
@@ -25,8 +28,12 @@ async function scanDirNames(dir: string): Promise<readonly string[]> {
     for await (const entry of glob.scan({ cwd: dir, onlyFiles: false })) {
       names.push(entry);
     }
-  } catch {
-    // Missing or unreadable version directory; ignore.
+  } catch (error: unknown) {
+    // Missing or unreadable version directory; ignore expected FS errors and log anything else.
+    const code = errorCode(error);
+    if (code === undefined || !EXPECTED_DIR_CODES.has(code)) {
+      process.stderr.write(`seatd-pipe: could not scan Claude version dir ${dir}: ${describeError(error)}\n`);
+    }
   }
   return names;
 }

@@ -156,12 +156,13 @@ async function targetOf(folder: string, log: string): Promise<Target> {
   return { out: there, isMade: false };
 }
 
-/** Runs a cleanup `command` whose failure changes nothing the export reports: it never throws or prints. */
+/** Runs a cleanup `command`, reporting a failure by its kind alone so nothing private is printed. */
 async function quietly(command: readonly string[]): Promise<void> {
   try {
     await Bun.spawn([...command], { stdout: "ignore", stderr: "ignore" }).exited;
-  } catch {
-    // A cleanup that cannot run leaves what it would have removed; the exit already says what happened.
+  } catch (failure) {
+    // A cleanup that cannot run leaves what it would have removed; report its kind alone so no path leaks.
+    console.error(`export-oss: cleanup failed (${kindOf(failure)})`);
   }
 }
 

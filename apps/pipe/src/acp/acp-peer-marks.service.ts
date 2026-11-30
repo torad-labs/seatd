@@ -1,4 +1,5 @@
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import { describeError } from "./acp-error.policy.ts";
 import { recordField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { Handoff } from "./acp-open-handoff.policy.ts";
@@ -82,7 +83,9 @@ function persistPeerRead(
       reason: PEER_READ_REASON,
       origin,
     })
-    .catch((): void => state.deps.log("seatd-pipe: could not record agy's receipt of a peer message"));
+    .catch((error: unknown): void =>
+      state.deps.log(`seatd-pipe: could not record agy's receipt of a peer message: ${describeError(error)}`),
+    );
 }
 
 /** True when the turn ended with `agy`'s reply: its own end, or the reply given while background work goes on. */

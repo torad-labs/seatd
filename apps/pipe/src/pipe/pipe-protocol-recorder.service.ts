@@ -31,16 +31,24 @@ function teeInput(source: AsyncIterable<Uint8Array>, recorder: ProtocolRecorder)
   };
 }
 
+function describeError(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
 async function pumpStdout(
   source: AsyncIterable<Uint8Array>,
   writeStdout: (bytes: Uint8Array) => void,
+  onError: (line: string) => void,
 ): Promise<void> {
   try {
     for await (const chunk of source) {
       writeStdout(chunk);
     }
-  } catch {
-    // Ignore stream errors on child exit.
+  } catch (error: unknown) {
+    onError(`seatd-pipe: recorded stdout stream failed: ${describeError(error)}`);
   }
 }
 
@@ -62,6 +70,7 @@ function attachProtocolRecorder(
     initialCliSessionId: sessionIdOf(options.args),
     now: deps.now ?? ((): number => Date.now()),
     writeLine: appendRecordLine,
+    onError: deps.err,
   });
   const observeOutput =
     (write: (bytes: Uint8Array) => void) =>
@@ -75,7 +84,7 @@ function attachProtocolRecorder(
     if (child.output === undefined || writeStdout === undefined) {
       return;
     }
-    const next = pumpStdout(child.output, observeOutput(writeStdout));
+    const next = pumpStdout(child.output, observeOutput(writeStdout), deps.err);
     plainStdoutDone = plainStdoutDone.then(() => next);
   };
   const wrappedDeps: PipeRunDeps = {

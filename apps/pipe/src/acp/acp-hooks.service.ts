@@ -1,3 +1,4 @@
+import { describeError } from "./acp-error.policy.ts";
 import type { HookCommand, HookEvent, SettingsHooks } from "./acp-hook-edge.types.ts";
 import { joinedContextOf } from "./acp-hook-output.policy.ts";
 import { type HookPayloadBase, sessionEndPayload, sessionStartPayload } from "./acp-hook-payload.policy.ts";
@@ -111,7 +112,9 @@ function observe(
     .then(async () => {
       await runCommands(state, { commands, stdin: run.stdin, env, isContextEvent: false });
     })
-    .catch(() => undefined);
+    .catch((error: unknown): void => {
+      state.deps.log(`seatd-pipe: ${event} hook failed: ${describeError(error)}`);
+    });
 }
 
 /** Once no hook of the session still runs: an `async` one an observation starts while this waits is waited for too. */

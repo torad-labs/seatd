@@ -31,6 +31,16 @@ async function attachClient(world: World, socketPath: string, seat: SeatName): P
   return client;
 }
 
+async function removeSocketFile(socketPath: string): Promise<void> {
+  try {
+    await Bun.file(socketPath).delete();
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+      throw error;
+    }
+  }
+}
+
 /** The real native attach session and Unix socket, with xterm at the external TTY edge. */
 async function focusCli(world: World, seat: SeatName, terminal: Terminal): Promise<FocusCli> {
   const socketPath = `/tmp/seatd-focus-${crypto.randomUUID()}.sock`;
@@ -53,9 +63,7 @@ async function focusCli(world: World, seat: SeatName, terminal: Terminal): Promi
     client = await attachClient(world, socketPath, seat);
   } catch (error) {
     await server.close();
-    await Bun.file(socketPath)
-      .delete()
-      .catch(() => undefined);
+    await removeSocketFile(socketPath);
     throw error;
   }
   return runningCli({ server, client, socketPath, seat, terminal });
@@ -96,9 +104,7 @@ function runningCli(options: {
       options.client.close();
       await ending;
       await options.server.close();
-      await Bun.file(options.socketPath)
-        .delete()
-        .catch(() => undefined);
+      await removeSocketFile(options.socketPath);
     },
   };
 }

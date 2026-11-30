@@ -66,12 +66,23 @@ function environmentWith(variables: Readonly<Record<string, string>>): Record<st
   return { ...base, ...variables };
 }
 
+function errorCodeOf(error: unknown): string | undefined {
+  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
+    return error.code;
+  }
+  return undefined;
+}
+
 /** The start of `pid`, where this user may signal it and the host says it lives. */
 function startIfLive(facts: ProcessFacts, pid: number): string | undefined {
   try {
     process.kill(pid, 0);
-  } catch {
-    return undefined;
+  } catch (error) {
+    const code = errorCodeOf(error);
+    if (code === "ESRCH" || code === "EPERM") {
+      return undefined;
+    }
+    throw error;
   }
   const fact = facts.fact(pid);
   if (fact.kind !== "known") {
@@ -88,7 +99,10 @@ function pidsOver(facts: ProcessFacts): PidControl {
       if (startIfLive(facts, target.pid) === target.start) {
         try {
           process.kill(target.pid, signal);
-        } catch {
+        } catch (error) {
+          if (errorCodeOf(error) !== "ESRCH") {
+            return Promise.reject(error);
+          }
           // Gone between the read and the signal.
         }
       }
@@ -200,7 +214,10 @@ function killQuietly(pid: number): void {
   }
   try {
     process.kill(pid, "SIGKILL");
-  } catch {
+  } catch (error) {
+    if (errorCodeOf(error) !== "ESRCH") {
+      throw error;
+    }
     // Gone already.
   }
 }

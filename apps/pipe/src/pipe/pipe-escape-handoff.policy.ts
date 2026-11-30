@@ -120,8 +120,11 @@ function restoredEnvOf(text: string | undefined): Record<string, string> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
-  } catch {
-    return {};
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return {};
+    }
+    throw error;
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     return {};

@@ -15,8 +15,12 @@ function isSignallable(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    const code = codeOf(error);
+    if (code === "ESRCH" || code === "EPERM") {
+      return false;
+    }
+    throw error;
   }
 }
 

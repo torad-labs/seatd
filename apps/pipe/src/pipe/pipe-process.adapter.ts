@@ -156,17 +156,23 @@ async function resolveSystemctlPath(): Promise<string | undefined> {
   return checks.find((entry) => entry.exists)?.candidate;
 }
 
+function describeError(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
 async function runSystemctlVerb(
   systemctl: string,
   verb: "stop" | "reset-failed",
-  scope: string,
-  env: Record<string, string>,
+  options: { readonly scope: string; readonly env: Record<string, string>; onError(line: string): void },
 ): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const child = Bun.spawn({
-      cmd: [systemctl, "--user", verb, scope],
-      env,
+      cmd: [systemctl, "--user", verb, options.scope],
+      env: options.env,
       stdin: "ignore",
       stdout: "ignore",
       stderr: "ignore",
@@ -178,8 +184,8 @@ async function runSystemctlVerb(
       }, SCOPE_RELEASE_TIMEOUT_MS);
     });
     await Promise.race([child.exited.then(() => undefined), timeout]);
-  } catch {
-    // Ignore cleanup errors; the replacement launch will surface any real failure.
+  } catch (error: unknown) {
+    options.onError(`seatd-pipe: systemctl --user ${verb} ${options.scope} failed: ${describeError(error)}`);
   } finally {
     if (timer !== undefined) {
       clearTimeout(timer);
@@ -188,7 +194,11 @@ async function runSystemctlVerb(
 }
 
 /** Stops any remaining descendants in a systemd scope and waits for it to unload before reuse. */
-async function releaseSystemdScope(scope: string, env: Record<string, string>): Promise<void> {
+async function releaseSystemdScope(
+  scope: string,
+  env: Record<string, string>,
+  onError: (line: string) => void,
+): Promise<void> {
   if (!scope.endsWith(".scope")) {
     return;
   }
@@ -196,8 +206,8 @@ async function releaseSystemdScope(scope: string, env: Record<string, string>): 
   if (systemctl === undefined) {
     return;
   }
-  await runSystemctlVerb(systemctl, "stop", scope, env);
-  await runSystemctlVerb(systemctl, "reset-failed", scope, env);
+  await runSystemctlVerb(systemctl, "stop", { scope, env, onError });
+  await runSystemctlVerb(systemctl, "reset-failed", { scope, env, onError });
 }
 
 /**
@@ -245,7 +255,8 @@ function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): P
     sessionIdOfPid: (pid: number) => bindings.sessionIdOfPid(env, pid),
     hasTranscript: (sessionId: string, seatEnv?: Readonly<Record<string, string | undefined>>) =>
       bindings.hasTranscript({ env: seatEnv ?? env, cwd, sessionId }),
-    releaseScope: releaseSystemdScope,
+    releaseScope: (scope: string, seatEnv: Record<string, string>) =>
+      releaseSystemdScope(scope, seatEnv, err),
     sleep: (ms: number) => Bun.sleep(ms),
   };
 }

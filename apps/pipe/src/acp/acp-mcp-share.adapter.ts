@@ -1,3 +1,4 @@
+import { describeError } from "./acp-error.policy.ts";
 import { BUILT_IN_SHARE, parseMcpShare } from "./acp-mcp-share.policy.ts";
 import type { McpShare } from "./acp-mcp-share.types.ts";
 
@@ -8,14 +9,18 @@ import type { McpShare } from "./acp-mcp-share.types.ts";
  * its resolver refuses (with `--agy-reads=off`, a file in `agy`'s tree, or one a link leads into it).
  */
 
-async function textOf(path: string | undefined): Promise<string | undefined> {
+type ShareRead =
+  | { readonly ok: true; readonly text: string }
+  | { readonly ok: false; readonly reason: string };
+
+async function textOf(path: string | undefined): Promise<ShareRead> {
   if (path === undefined) {
-    return undefined;
+    return { ok: false, reason: "path could not be resolved" };
   }
   try {
-    return await Bun.file(path).text();
-  } catch {
-    return undefined;
+    return { ok: true, text: await Bun.file(path).text() };
+  } catch (error: unknown) {
+    return { ok: false, reason: describeError(error) };
   }
 }
 
@@ -33,12 +38,14 @@ async function readMcpShare(options: {
     return undefined;
   }
   const real = await options.resolve(options.path);
-  const text = await textOf(real);
-  if (text === undefined) {
-    options.log(`seatd-pipe: MCP share file ${options.path} could not be read; the built-in share is used`);
+  const read = await textOf(real);
+  if (!read.ok) {
+    options.log(
+      `seatd-pipe: MCP share file ${options.path} could not be read (${read.reason}); the built-in share is used`,
+    );
     return BUILT_IN_SHARE;
   }
-  const parsed = parseMcpShare(text);
+  const parsed = parseMcpShare(read.text);
   for (const warning of parsed.warnings) {
     options.log(`seatd-pipe: MCP share ${options.path}: ${warning}`);
   }

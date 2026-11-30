@@ -18,6 +18,38 @@ const GIT_TIMEOUT_MS = 2000;
 const CONNECT_TIMEOUT_MS = 250;
 /** The bus address's form for a socket path, the only form probed; any other is taken at its word. */
 const UNIX_PATH_ADDRESS = /(?:^|;)unix:(?:[^;]*,)?path=(?<path>[^,;]+)/u;
+const UNREACHABLE_SOCKET_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "ECONNREFUSED",
+  "EACCES",
+  "EPERM",
+  "ENOTDIR",
+  "ENOTSOCK",
+  "EINVAL",
+  "ECONNRESET",
+  "EPIPE",
+]);
+const MISSING_GIT_OR_SOURCE_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM"]);
+
+function errorCodeOf(error: unknown): string | undefined {
+  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
+    return error.code;
+  }
+  return undefined;
+}
+
+function isUnreachableSocketError(error: unknown): boolean {
+  const code = errorCodeOf(error);
+  return code !== undefined && UNREACHABLE_SOCKET_CODES.has(code);
+}
+
+function isMissingGitOrSourceError(error: unknown): boolean {
+  if (error instanceof TypeError) {
+    return true;
+  }
+  const code = errorCodeOf(error);
+  return code !== undefined && MISSING_GIT_OR_SOURCE_CODES.has(code);
+}
 
 /**
  * Whether something accepts a connection at the Unix socket `path` within a moment. A socket file nobody listens on
@@ -33,8 +65,13 @@ async function isAnsweringAt(path: string): Promise<boolean> {
     });
     socket.end();
     resolve(true);
-  } catch {
-    resolve(false);
+  } catch (error: unknown) {
+    if (isUnreachableSocketError(error)) {
+      resolve(false);
+    } else {
+      clearTimeout(timer);
+      throw error;
+    }
   }
   const isAnswering = await promise;
   clearTimeout(timer);
@@ -90,9 +127,12 @@ export function sourceCommit(): string | undefined {
       return commit;
     }
     return undefined;
-  } catch {
-    // No git on PATH, or a compiled program whose source folder is not on disk: the commit is not known.
-    return undefined;
+  } catch (error: unknown) {
+    if (isMissingGitOrSourceError(error)) {
+      // No git on PATH, or a compiled program whose source folder is not on disk: the commit is not known.
+      return undefined;
+    }
+    throw error;
   }
 }
 

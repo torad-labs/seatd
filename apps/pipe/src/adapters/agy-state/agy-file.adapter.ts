@@ -15,13 +15,36 @@ interface TranscriptStat {
   readonly mtimeMs: number;
 }
 
+const ABSENT_FILE_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "ENOTDIR",
+  "EISDIR",
+  "EACCES",
+  "EPERM",
+  "ELOOP",
+]);
+
+function isAbsentFileError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    ABSENT_FILE_CODES.has(error.code)
+  );
+}
+
 async function statOf(path: string | undefined): Promise<TranscriptStat | undefined> {
   if (path === undefined) {
     return undefined;
   }
   const stat = await Bun.file(path)
     .stat()
-    .catch(() => undefined);
+    .catch((error: unknown) => {
+      if (isAbsentFileError(error)) {
+        return;
+      }
+      throw error;
+    });
   if (stat?.isFile()) {
     const { size, dev, ino, mtimeMs } = stat;
     return { size, dev, ino, mtimeMs };
@@ -50,7 +73,12 @@ async function sliceOf(
   const bytes = await Bun.file(path)
     .slice(from, to)
     .bytes()
-    .catch(() => undefined);
+    .catch((error: unknown) => {
+      if (isAbsentFileError(error)) {
+        return;
+      }
+      throw error;
+    });
   if (bytes === undefined) {
     return undefined;
   }
@@ -61,9 +89,14 @@ async function textOf(path: string | undefined): Promise<string | undefined> {
   if (path === undefined || (await statOf(path)) === undefined) {
     return undefined;
   }
-  return Bun.file(path)
-    .text()
-    .catch(() => undefined);
+  try {
+    return await Bun.file(path).text();
+  } catch (error: unknown) {
+    if (isAbsentFileError(error)) {
+      return undefined;
+    }
+    throw error;
+  }
 }
 
 async function entriesOf(dir: string | undefined, pattern: string): Promise<readonly string[]> {
@@ -72,10 +105,28 @@ async function entriesOf(dir: string | undefined, pattern: string): Promise<read
   }
   try {
     return await Array.fromAsync(new Bun.Glob(pattern).scan({ cwd: dir, onlyFiles: false }));
-  } catch {
-    return [];
+  } catch (error: unknown) {
+    if (isAbsentFileError(error)) {
+      return [];
+    }
+    throw error;
   }
 }
 
+async function dirMtimeOf(dir: string): Promise<number | undefined> {
+  const stat = await Bun.file(dir)
+    .stat()
+    .catch((error: unknown) => {
+      if (isAbsentFileError(error)) {
+        return;
+      }
+      throw error;
+    });
+  if (!stat?.isDirectory()) {
+    return undefined;
+  }
+  return stat.mtimeMs;
+}
+
 export type { TranscriptRange, TranscriptSlice, TranscriptStat };
-export { entriesOf, sliceOf, statOf, textOf };
+export { dirMtimeOf, entriesOf, sliceOf, statOf, textOf };

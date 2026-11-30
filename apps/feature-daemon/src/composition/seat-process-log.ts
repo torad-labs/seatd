@@ -17,6 +17,7 @@ import type {
   SeatProcess,
 } from "#features/seats/seat-launcher.port.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
+import type { Logger } from "#kernel/logger.port.ts";
 import type { Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
@@ -44,6 +45,7 @@ interface SeatProcessLogDeps {
   /** The profiles a launch is read with. */
   readonly harnesses: HarnessCatalog;
   readonly reachMs: number;
+  readonly logger?: Logger | undefined;
   now(): number;
 }
 
@@ -111,11 +113,13 @@ function prune(
   }
 }
 
-function watchExit(
-  seatProcess: SeatProcess,
-  launched: LaunchedProcess,
-  deps: { readonly unopened: Map<number, LaunchedProcess>; now(): number },
-): void {
+interface WatchDeps {
+  readonly unopened: Map<number, LaunchedProcess>;
+  readonly logger?: Logger | undefined;
+  now(): number;
+}
+
+function watchExit(seatProcess: SeatProcess, launched: LaunchedProcess, deps: WatchDeps): void {
   const markExited = (): void => {
     launched.isRunning = false;
     launched.exitedAtMs = deps.now();
@@ -123,15 +127,18 @@ function watchExit(
       deps.unopened.delete(seatProcess.pid);
     }
   };
-  seatProcess.exited.then(markExited, () => undefined);
+  void seatProcess.exited.then(markExited, (error: unknown) => {
+    deps.logger?.warn("seat process exit watch rejected; marking process exited", {
+      pid: seatProcess.pid,
+      error,
+    });
+    markExited();
+  });
 }
 
-function createLoggingLauncher(deps: {
-  readonly launching: SeatLauncher;
-  readonly harnesses: HarnessCatalog;
-  readonly unopened: Map<number, LaunchedProcess>;
-  now(): number;
-}): SeatLauncher {
+function createLoggingLauncher(
+  deps: WatchDeps & { readonly launching: SeatLauncher; readonly harnesses: HarnessCatalog },
+): SeatLauncher {
   const { launching, harnesses, unopened } = deps;
   return {
     spawn: async (spec: ProcessSpec): Promise<Result<SeatProcess, ProcessSpawnFailure>> => {
@@ -146,7 +153,7 @@ function createLoggingLauncher(deps: {
         exitedAtMs: undefined,
       };
       unopened.set(result.value.pid, launched);
-      watchExit(result.value, launched, { unopened, now: () => deps.now() });
+      watchExit(result.value, launched, deps);
       return result;
     },
   };
@@ -155,10 +162,9 @@ function createLoggingLauncher(deps: {
 /** Records an adopted process as a live launch from its holder tag. */
 function adoptProcess(
   adopted: AdoptedSeat,
-  deps: { readonly tables: LogTables; readonly harnesses: HarnessCatalog; now(): number },
+  deps: { readonly tables: LogTables; readonly harnesses: HarnessCatalog; readonly watch: WatchDeps },
 ): void {
-  const { tables } = deps;
-  const entry = tables.logged.get(adopted.episode);
+  const entry = deps.tables.logged.get(adopted.episode);
   if (entry === undefined) {
     return;
   }
@@ -169,8 +175,8 @@ function adoptProcess(
     isRunning: true,
     exitedAtMs: undefined,
   };
-  tables.logged.set(adopted.episode, { ...entry, launched });
-  watchExit(adopted.process, launched, { unopened: tables.unopened, now: () => deps.now() });
+  deps.tables.logged.set(adopted.episode, { ...entry, launched });
+  watchExit(adopted.process, launched, deps.watch);
 }
 
 function createLoggingEpisodes(deps: {
@@ -273,15 +279,11 @@ export interface SeatProcessLog {
 export function createSeatProcessLog(deps: SeatProcessLogDeps): SeatProcessLog {
   const { reachMs } = deps;
   const tables: LogTables = { logged: loadOpenEpisodes(deps.episodes), unopened: new Map() };
+  const watch: WatchDeps = { unopened: tables.unopened, logger: deps.logger, now: () => deps.now() };
   const pruneLogged = (): void => prune(tables.logged, { at: deps.now(), reachMs });
   return {
     episodes: createLoggingEpisodes({ stored: deps.episodes, tables, prune: pruneLogged }),
-    launcher: createLoggingLauncher({
-      launching: deps.launcher,
-      harnesses: deps.harnesses,
-      unopened: tables.unopened,
-      now: () => deps.now(),
-    }),
+    launcher: createLoggingLauncher({ launching: deps.launcher, harnesses: deps.harnesses, ...watch }),
     list: (): readonly KnownSeatProcess[] => {
       pruneLogged();
       return [...tables.logged.values()].map(describeProcess);
@@ -292,7 +294,7 @@ export function createSeatProcessLog(deps: SeatProcessLogDeps): SeatProcessLog {
     },
     adopted: (seats: readonly AdoptedSeat[]): void => {
       for (const seat of seats) {
-        adoptProcess(seat, { tables, harnesses: deps.harnesses, now: () => deps.now() });
+        adoptProcess(seat, { tables, harnesses: deps.harnesses, watch });
       }
     },
   };

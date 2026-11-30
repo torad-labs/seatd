@@ -10,6 +10,7 @@ import type { PeerLookup } from "./claude-peer-target.adapter.ts";
 import { peerRouteOf } from "./peer-route.policy.ts";
 import type { ObservedProcess, ProcessObserver } from "./process-observation.types.ts";
 import { isStampedStart, isStreamJsonRecord } from "./process-reads.policy.ts";
+import { isExpectedFsError } from "./transcript-files.ts";
 
 /*
  * Joins one verified `seatd-pipe` bridge process (`--acp` or `--codex`) from `<recordsDir>/<pid>.json` so
@@ -188,8 +189,11 @@ function findPipeBridgePeer(lookup: PeerLookup, observer: ProcessObserver): Pipe
         );
       },
     };
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (isExpectedFsError(error)) {
+      return undefined;
+    }
+    throw error;
   }
 }
 

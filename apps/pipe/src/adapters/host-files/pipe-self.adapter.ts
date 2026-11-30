@@ -11,6 +11,24 @@ function isMulticallBinary(): boolean {
   return typeof SEATD_MULTICALL === "boolean" && SEATD_MULTICALL;
 }
 
+const UNRESOLVABLE_PATH_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "ENOTDIR",
+  "ELOOP",
+  "EACCES",
+  "EPERM",
+  "ENAMETOOLONG",
+]);
+
+function isUnresolvablePathError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    UNRESOLVABLE_PATH_CODES.has(error.code)
+  );
+}
+
 /**
  * The file `path` names, with its links followed, so a linked launcher runs itself by the file it is. A path
  * that has gone, as a deleted binary's, answers as it stands: the launch then fails at the start itself, never
@@ -19,8 +37,11 @@ function isMulticallBinary(): boolean {
 function resolvedPathOf(path: string): string {
   try {
     return realpathSync(path);
-  } catch {
-    return path;
+  } catch (error: unknown) {
+    if (isUnresolvablePathError(error)) {
+      return path;
+    }
+    throw error;
   }
 }
 

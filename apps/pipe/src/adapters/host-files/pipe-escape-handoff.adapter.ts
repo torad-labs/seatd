@@ -43,6 +43,41 @@ function writeAllBytes(descriptor: number, bytes: Uint8Array): void {
   }
 }
 
+const HANDOFF_WRITE_FAILURE_CODES: ReadonlySet<string> = new Set([
+  "EEXIST",
+  "ENOENT",
+  "ENOTDIR",
+  "EACCES",
+  "EPERM",
+  "EROFS",
+  "ENOSPC",
+  "EISDIR",
+  "ELOOP",
+  "ENAMETOOLONG",
+  "EXDEV",
+  "EBUSY",
+]);
+const HANDOFF_READ_REFUSED_CODES: ReadonlySet<string> = new Set([
+  "EAGAIN",
+  "EWOULDBLOCK",
+  "EIO",
+  "EISDIR",
+  "EACCES",
+  "EPERM",
+  "EINVAL",
+]);
+
+function hasErrnoCode(error: unknown, codes: ReadonlySet<string>): boolean {
+  return error instanceof Error && "code" in error && typeof error.code === "string" && codes.has(error.code);
+}
+
+function describeError(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
 /**
  * Makes a fresh folder on `prefix`, owner-only with an unpredictable name, answering its path, or nothing when
  * it cannot be made.
@@ -50,8 +85,11 @@ function writeAllBytes(descriptor: number, bytes: Uint8Array): void {
 function createHandoffDirSync(prefix: string): string | undefined {
   try {
     return mkdtempSync(prefix);
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    if (hasErrnoCode(error, HANDOFF_WRITE_FAILURE_CODES)) {
+      return undefined;
+    }
+    throw error;
   }
 }
 
@@ -70,11 +108,14 @@ function writeExclusiveSync(path: string, contents: string): boolean {
       closeSync(descriptor);
     }
     return true;
-  } catch {
+  } catch (error: unknown) {
     if (hasCreated) {
       removeFileSync(path);
     }
-    return false;
+    if (hasErrnoCode(error, HANDOFF_WRITE_FAILURE_CODES)) {
+      return false;
+    }
+    throw error;
   }
 }
 
@@ -98,9 +139,12 @@ function writeReadySync(path: string, pid: number): boolean {
   try {
     renameSync(temporaryPath, path);
     return true;
-  } catch {
+  } catch (error: unknown) {
     removeFileSync(temporaryPath);
-    return false;
+    if (hasErrnoCode(error, HANDOFF_WRITE_FAILURE_CODES)) {
+      return false;
+    }
+    throw error;
   }
 }
 
@@ -187,8 +231,11 @@ function readCheckedSync(path: string, uid: number): CheckedRead {
       return { kind: "refused" };
     }
     return { kind: "read", text };
-  } catch {
-    return { kind: "refused" };
+  } catch (error: unknown) {
+    if (hasErrnoCode(error, HANDOFF_READ_REFUSED_CODES)) {
+      return { kind: "refused" };
+    }
+    throw error;
   } finally {
     closeSync(descriptor);
   }
@@ -217,8 +264,11 @@ function readReadySync(path: string, uid: number): string | undefined {
 function removeFileSync(path: string): void {
   try {
     unlinkSync(path);
-  } catch {
-    // Already gone, which is where it was wanted.
+  } catch (error: unknown) {
+    if (isAbsent(error)) {
+      return;
+    }
+    process.stderr.write(`seatd-pipe: failed to remove hand-off file ${path}: ${describeError(error)}\n`);
   }
 }
 
@@ -226,8 +276,11 @@ function removeFileSync(path: string): void {
 function removeHandoffDirSync(dir: string): void {
   try {
     rmSync(dir, { force: true, recursive: true });
-  } catch {
-    // Already gone, which is where it was wanted.
+  } catch (error: unknown) {
+    if (isAbsent(error)) {
+      return;
+    }
+    process.stderr.write(`seatd-pipe: failed to remove hand-off dir ${dir}: ${describeError(error)}\n`);
   }
 }
 

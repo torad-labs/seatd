@@ -221,8 +221,13 @@ export function namesFrom(git: RootGit, { args, failure, ...options }: Listing):
   try {
     const names = NAME_DECODER.decode(run.out).split("\0");
     return { names: names.filter((name) => name !== "") };
-  } catch {
-    return { why: "git named a file in bytes that are not UTF-8, which no path a script hands on can spell" };
+  } catch (error) {
+    if (error instanceof TypeError) {
+      return {
+        why: "git named a file in bytes that are not UTF-8, which no path a script hands on can spell",
+      };
+    }
+    throw error;
   }
 }
 

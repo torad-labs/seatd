@@ -24,8 +24,11 @@ function mcpArgumentsOf(raw: JsonRecord): JsonRecord {
       if (isJsonRecord(parsed)) {
         return parsed;
       }
-    } catch {
-      return {};
+    } catch (error: unknown) {
+      if (error instanceof SyntaxError) {
+        return {};
+      }
+      throw error;
     }
   }
   return recordField(raw, "Arguments") ?? {};
@@ -90,8 +93,11 @@ function dispatchedArgumentsOf(input: JsonRecord): JsonRecord | undefined {
       if (isJsonRecord(parsed)) {
         return parsed;
       }
-    } catch {
-      return undefined;
+    } catch (error: unknown) {
+      if (error instanceof SyntaxError) {
+        return undefined;
+      }
+      throw error;
     }
     return undefined;
   }

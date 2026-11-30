@@ -156,6 +156,7 @@ function drawerOf(
     now: () => deps.now(),
     uuid: () => deps.uuid(),
     writeLine: (line: JsonRecord): void => deps.writeLine(line),
+    log: (line: string): void => deps.log(line),
   });
 }
 

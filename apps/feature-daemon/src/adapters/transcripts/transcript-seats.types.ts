@@ -1,5 +1,6 @@
 import type { TranscriptLayout } from "#features/harnesses/harness.types.ts";
 import type { SessionBindingRepository } from "#features/sessions/session-binding.repository.ts";
+import type { Logger } from "#kernel/logger.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { ProcessObserver } from "./process-observation.adapter.ts";
 import type {
@@ -14,6 +15,7 @@ export interface TranscriptAdapterDeps {
   readonly sessionBindings?: SessionBindingRepository;
   readonly processObserver: ProcessObserver;
   readonly homeDir: string;
+  readonly logger?: Logger | undefined;
   persistBoundSession?(
     seat: SeatName,
     choice: {

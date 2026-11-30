@@ -70,14 +70,24 @@ async function statusWhen(
   }
 }
 
+function isProcessGone(error: unknown): boolean {
+  if (typeof error === "object" && error !== null && "code" in error) {
+    return error.code === "ENOENT" || error.code === "ESRCH";
+  }
+  return false;
+}
+
 function waitForGone(pid: number): Promise<boolean> {
   return waitFor("the detached writer to exit", async () => {
     try {
       if ((await processRecord(pid)).state === "Z") {
         return true;
       }
-    } catch {
-      return true;
+    } catch (error) {
+      if (isProcessGone(error)) {
+        return true;
+      }
+      throw error;
     }
   });
 }

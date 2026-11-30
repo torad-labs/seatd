@@ -84,8 +84,11 @@ function linkedSessionsOf(reply: JsonRecord | undefined): LinkedSession[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(mcpReplyTextOf(reply));
-  } catch {
-    return [];
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return [];
+    }
+    throw error;
   }
   if (!Array.isArray(parsed)) {
     return [];

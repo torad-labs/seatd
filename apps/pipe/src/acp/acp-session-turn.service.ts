@@ -275,9 +275,10 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
     return;
   }
   const isQueued = state.isTurnRunning;
+  const isPeer = peerDelivery !== undefined;
   let enqueued: Promise<void> | undefined;
   if (isQueued && state.live !== undefined) {
-    enqueued = recordEnqueued(state.live, { parsed, uuid, isPeer: peerDelivery !== undefined });
+    enqueued = recordEnqueued(state.live, { parsed, uuid, isPeer, log: state.deps.log });
   }
   const entry: QueuedUserAction = {
     kind: "user",

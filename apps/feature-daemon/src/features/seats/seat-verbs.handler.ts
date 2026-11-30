@@ -83,8 +83,11 @@ function decodeWriteBytes(
   }
   try {
     return { ok: true, value: bytesOfCodeUnits(atob(body)) };
-  } catch {
-    return { ok: false };
+  } catch (error) {
+    if (error instanceof DOMException) {
+      return { ok: false };
+    }
+    throw error;
   }
 }
 

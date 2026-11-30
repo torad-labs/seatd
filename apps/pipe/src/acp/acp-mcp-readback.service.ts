@@ -1,5 +1,6 @@
 import type { AcpSessionDeps, SdkMcpManifest } from "./acp.types.ts";
 import type { AgyCatalogServer } from "./acp-context.types.ts";
+import { describeError } from "./acp-error.policy.ts";
 import { mcpStatusRowsOf, unwaitedWatchOf } from "./acp-mcp-status.policy.ts";
 import type { AppliedMcpServer, McpWatch, OwnMcpServer } from "./acp-mcp-status.types.ts";
 
@@ -31,7 +32,11 @@ async function readMcpStatus(deps: AcpSessionDeps, view: McpView): Promise<McpSt
   const names = [...view.applied.map((server) => server.name), ...own.map((server) => server.name)];
   let catalog: readonly AgyCatalogServer[] | undefined;
   if (deps.readAgyCatalog !== undefined && names.length > 0) {
-    catalog = await deps.readAgyCatalog(names, { isDescribed: view.isDescribed }).catch(() => undefined);
+    catalog = await deps
+      .readAgyCatalog(names, { isDescribed: view.isDescribed })
+      .catch((error: unknown): undefined => {
+        deps.log(`seatd-pipe: could not read agy MCP catalog: ${describeError(error)}`);
+      });
   }
   const rows = mcpStatusRowsOf({
     desktop: view.applied,

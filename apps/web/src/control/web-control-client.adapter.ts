@@ -6,6 +6,20 @@ import type { WebLink, WebLinkOptions, WebRevokeOptions } from "./web-access.typ
 const CONTROL_TIMEOUT_MS = 15_000;
 const MAX_CONTROL_REPLY_BYTES = 4096;
 
+function connectFailureError(error: unknown): Error {
+  if (
+    error instanceof Error &&
+    "code" in error &&
+    (error.code === "ENOENT" || error.code === "ECONNREFUSED")
+  ) {
+    return new Error("seatd-web is not running for this root", { cause: error });
+  }
+  if (error instanceof Error && error.message.length > 0) {
+    return new Error(`seatd-web is not running for this root: ${error.message}`, { cause: error });
+  }
+  return new Error("seatd-web is not running for this root", { cause: error });
+}
+
 class ManagementRequest {
   readonly #rootDir: string;
   #unsent: Uint8Array;
@@ -37,11 +51,12 @@ class ManagementRequest {
           drain: (socket: Bun.Socket<undefined>): void => this.#flush(socket),
           close: (): void => this.#settle(new Error("Web management connection closed")),
           error: (): void => this.#settle(new Error("Web management connection failed")),
-          connectError: (): void => this.#settle(new Error("seatd-web is not running for this root")),
+          connectError: (_socket: Bun.Socket<undefined>, error: Error): void =>
+            this.#settle(connectFailureError(error)),
         },
       }).then(
         (connected: Bun.Socket<undefined>) => this.#flush(connected),
-        () => this.#settle(new Error("seatd-web is not running for this root")),
+        (error: unknown) => this.#settle(connectFailureError(error)),
       );
     });
   }

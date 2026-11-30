@@ -248,6 +248,7 @@ export function buildDaemon(deps: DaemonWiringDeps): DaemonService {
     server: serverAwaitingBlocks(parts.server, {
       settled: (): Promise<void> => deps.blocksSettled(),
       stopInbox: (): Promise<void> => deps.stopInbox(),
+      logger: base.logger,
     }),
     runs: base.storage.runs,
     ...daemonSeatsOf({

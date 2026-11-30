@@ -27,17 +27,31 @@ type StepPlan = Step | (() => Promise<Step>);
 
 const root = Bun.fileURLToPath(new URL("..", import.meta.url));
 
+function errorCodeOf(error: unknown): string | undefined {
+  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
+    return error.code;
+  }
+  return undefined;
+}
+
 // ast-grep's postinstall needs node, which Bun blocks; the package then prints these lines at each run. The
 // pre-commit hook drops the same lines, from the same file. Each is dropped only as a whole line, so a line that only
 // holds its words, as an error naming the postinstall, is kept, and a blank line in the file drops no line. A file
 // that cannot be read drops no line, as in the hook, so every step still runs and nothing a tool prints is lost.
-const noiseLines = (
-  await Bun.file(`${root}scripts/postinstall-noise.txt`)
-    .text()
-    .catch(() => "")
-)
-  .split("\n")
-  .filter((line) => line.trim() !== "");
+async function readNoiseLines(): Promise<string[]> {
+  let text: string;
+  try {
+    text = await Bun.file(`${root}scripts/postinstall-noise.txt`).text();
+  } catch (error) {
+    if (errorCodeOf(error) !== "ENOENT") {
+      console.error(`postinstall-noise.txt could not be read: ${String(error)}`);
+    }
+    return [];
+  }
+  return text.split("\n").filter((line) => line.trim() !== "");
+}
+
+const noiseLines: readonly string[] = await readNoiseLines();
 
 /**
  * Past this many bytes of the Biome command and its environment, Biome lints the whole tree rather than take the

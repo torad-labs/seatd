@@ -48,7 +48,12 @@ async function checkSeatProcess(
       { pid: input.pid, procStart: input.procStart },
     );
     return { ...input, ...inspection };
-  } catch {
+  } catch (error) {
+    core.deps.logger.warn("seat process inspection failed; reporting unknown", {
+      seat: input.seat,
+      pid: input.pid,
+      error,
+    });
     return unknownCheck(input);
   }
 }

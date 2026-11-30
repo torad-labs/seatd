@@ -1,4 +1,5 @@
 import { dlopen, FFIType, type Library, read } from "bun:ffi";
+import { codeOf } from "./proc-root.ts";
 
 /*
  * Holds one process's main thread, and no other, as a debugger holds it: the caller seizes that thread with ptrace
@@ -51,12 +52,19 @@ function ptrace(request: number, tid: number): number {
 
 /** The scheduler state of the thread `tid` of `pid`, such as R, S or t, or undefined once it is gone. */
 async function threadState(pid: number, tid: number): Promise<string | undefined> {
-  const stat = await Bun.file(`/proc/${pid}/task/${tid}/stat`)
-    .text()
-    .catch(() => undefined);
+  let stat: string;
+  try {
+    stat = await Bun.file(`/proc/${pid}/task/${tid}/stat`).text();
+  } catch (error) {
+    const code = codeOf(error);
+    if (code === "ENOENT" || code === "ESRCH") {
+      return undefined;
+    }
+    throw error;
+  }
   // The state follows the command's name, which is in parentheses and may hold any character.
   const nameEnd = ") ";
-  return stat?.slice(stat.lastIndexOf(nameEnd) + nameEnd.length).split(" ")[0];
+  return stat.slice(stat.lastIndexOf(nameEnd) + nameEnd.length).split(" ")[0];
 }
 
 async function otherThreadsOf(pid: number): Promise<number[]> {

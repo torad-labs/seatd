@@ -2,7 +2,7 @@ import { statSync } from "node:fs";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { FileIdentity, WritableFile } from "./process-observation.types.ts";
 import { sessionRootsOf, sessionsRootOf } from "./rollout-days.ts";
-import { resolveFolder } from "./transcript-files.ts";
+import { isExpectedFsError, resolveFolder } from "./transcript-files.ts";
 import type { DayFoldersLayout, SeatProcess } from "./transcript-locator.adapter.ts";
 import type { RolloutState, TranscriptAdapterDeps } from "./transcript-seats.types.ts";
 
@@ -23,8 +23,11 @@ function identityOf(path: string): FileIdentity | undefined {
       return { device: stat.dev, inode: stat.ino };
     }
     return undefined;
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (isExpectedFsError(error)) {
+      return undefined;
+    }
+    throw error;
   }
 }
 
@@ -147,7 +150,8 @@ function runtimeSharingOf(
       return strays;
     }
     return sharing;
-  } catch {
+  } catch (error) {
+    deps.logger?.warn("runtime rollout sharing check failed", { seat, path: target.path, error });
     return "unavailable";
   }
 }

@@ -32,14 +32,36 @@ function createHookEnvFileSync(root: string, name: string): string {
   return path;
 }
 
+const UNREADABLE_ENV_FILE_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "ENOTDIR",
+  "ELOOP",
+  "EISDIR",
+  "EACCES",
+  "EPERM",
+  "ENXIO",
+]);
+
+function isUnreadableEnvFileError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    UNREADABLE_ENV_FILE_CODES.has(error.code)
+  );
+}
+
 /** The file's text when it is still this user's regular file; empty when a hook removed or replaced it. */
 function readHookEnvFileSync(path: string): string {
   let fd: number;
   try {
     const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = constants;
     fd = openSync(path, O_RDONLY + O_NOFOLLOW + O_NONBLOCK);
-  } catch {
-    return "";
+  } catch (error: unknown) {
+    if (isUnreadableEnvFileError(error)) {
+      return "";
+    }
+    throw error;
   }
   try {
     const stat = fstatSync(fd);

@@ -90,9 +90,17 @@ function readOpenRows(rows: readonly TurnInboxRow[], logger: Pick<Logger, "warn"
   for (const row of rows) {
     try {
       messages.push(toMessage(row));
-    } catch {
+    } catch (error) {
+      let errorType: string = typeof error;
+      if (error instanceof Error) {
+        errorType = error.name;
+      }
       // Cell decoding errors can include fragments of private JSON. Identify the row without logging its contents.
-      logger.warn("skipping an unreadable turn inbox row", { seat: row.seat, messageId: row.messageId });
+      logger.warn("skipping an unreadable turn inbox row", {
+        seat: row.seat,
+        messageId: row.messageId,
+        errorType,
+      });
     }
   }
   return messages;

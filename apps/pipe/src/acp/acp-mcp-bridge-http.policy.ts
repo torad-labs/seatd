@@ -30,8 +30,11 @@ function serverNameFromPath(pathname: string): string | undefined {
   }
   try {
     return decodeURIComponent(encoded);
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    if (error instanceof URIError) {
+      return undefined;
+    }
+    throw error;
   }
 }
 
@@ -50,8 +53,11 @@ function isLoopbackHostHeader(request: Request): boolean {
       parsed.hash === "" &&
       LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())
     );
-  } catch {
-    return false;
+  } catch (error: unknown) {
+    if (error instanceof TypeError) {
+      return false;
+    }
+    throw error;
   }
 }
 

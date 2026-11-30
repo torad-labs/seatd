@@ -182,6 +182,7 @@ function transcriptDepsOf(
         return known;
       }),
     recordRunningSession: record,
+    logger: base.logger,
   };
 }
 

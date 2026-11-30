@@ -101,6 +101,13 @@ async function startProgram(started: Started, start: ProgramStart): Promise<Prog
   return { leader: subprocess.pid, pids, exited: subprocess.exited };
 }
 
+function errorCodeOf(error: unknown): string | undefined {
+  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
+    return error.code;
+  }
+  return undefined;
+}
+
 /** Kills `pid`, which may be gone already. */
 function killQuietly(pid: number): void {
   // A program that wrote no pid wrote 0, and a signal to 0 or below reaches a whole group of this runner's.
@@ -109,8 +116,11 @@ function killQuietly(pid: number): void {
   }
   try {
     process.kill(pid, "SIGKILL");
-  } catch {
-    // Gone already.
+  } catch (error) {
+    if (errorCodeOf(error) === "ESRCH") {
+      return;
+    }
+    throw error;
   }
 }
 

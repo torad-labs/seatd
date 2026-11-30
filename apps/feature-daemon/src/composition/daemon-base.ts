@@ -245,6 +245,7 @@ export function buildBase(config: DaemonConfig, options: BaseOptions): RootBase 
     launcher: terminals.launcher,
     harnesses: config.harnesses,
     reachMs: SESSION_START_REACH_MS,
+    logger,
     now,
   });
   const access = createDaemonAccess({ config, ids, journal: storage.journal, clock, logger });

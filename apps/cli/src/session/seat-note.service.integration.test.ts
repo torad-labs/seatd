@@ -69,11 +69,20 @@ async function notedSeat(attach: Attach, receiver: ScreenEngine): Promise<Attach
   return attached;
 }
 
+/** Keeps the receiving screen alive until `inSession` finishes restoring the terminal on teardown. */
+function inScreenSession(
+  body: (attach: Attach, receiver: ScreenEngine) => Promise<void>,
+): () => Promise<void> {
+  return async (): Promise<void> => {
+    using receiver = ENGINES.create(WINDOW);
+    await inSession((attach) => body(attach, receiver))();
+  };
+}
+
 describe("a raw attach to a seat whose program draws nothing", () => {
   test(
     "draws what the seat runs in its empty bottom and leaves the program's cursor where it was",
-    inSession(async (attach) => {
-      using receiver = ENGINES.create(WINDOW);
+    inScreenSession(async (attach, receiver) => {
       // The cursor the warnings left, which is where the program writes next.
       const cursor = { col: 0, row: WARNING_ROWS.length };
       await notedSeat(attach, receiver);
@@ -90,8 +99,7 @@ describe("a raw attach to a seat whose program draws nothing", () => {
 
   test(
     "erases the note before the seat's next bytes, so the terminal shows the seat's own screen",
-    inSession(async (attach) => {
-      using receiver = ENGINES.create(WINDOW);
+    inScreenSession(async (attach, receiver) => {
       const { daemon } = await notedSeat(attach, receiver);
       daemon.output("the review\r\n");
       await until(() => receiver.frame().includes("the review"), "the seat's result");
@@ -109,8 +117,7 @@ describe("a raw attach to a seat whose program draws nothing", () => {
 describe("a raw attach to a quiet seat whose program saved its cursor", () => {
   test(
     "draws no note, so the program's own restore lands where it saved",
-    inSession(async (attach) => {
-      using receiver = ENGINES.create(WINDOW);
+    inScreenSession(async (attach, receiver) => {
       const tty = createFakeTerminal({
         onOutput: (bytes: string): void => {
           receiver.feed(encoder.encode(bytes));

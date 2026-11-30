@@ -57,8 +57,10 @@ async function ensureRootFor(socketPath: AbsolutePath): Promise<void> {
 async function removeQuietly(raw: string): Promise<void> {
   try {
     await Bun.file(raw).delete();
-  } catch {
-    // A path that is already gone is the state the test wants.
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+      throw error;
+    }
   }
 }
 

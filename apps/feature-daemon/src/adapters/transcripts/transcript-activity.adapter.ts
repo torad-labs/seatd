@@ -1,7 +1,16 @@
 import { fstatSync } from "node:fs";
 import type { ActivityRecord, ActivityRecordRules } from "#kernel/activity-record.ts";
 import { isJsonRecord } from "#kernel/json-shape.ts";
-import { NEWLINE_BYTE, readRange, withDescriptor } from "./transcript-bytes.adapter.ts";
+import { NEWLINE_BYTE, NotRegularFileError, readRange, withDescriptor } from "./transcript-bytes.adapter.ts";
+import { isExpectedFsError } from "./transcript-files.ts";
+
+/** Raised when a transcript line is not a valid activity record so the tail walk aborts instead of returning a stale one. */
+class MalformedActivityRecordError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "MalformedActivityRecordError";
+  }
+}
 
 /** One bounded tail read per status, never the whole session on the daemon event loop. */
 const MAX_TAIL_BYTES = 262_144;
@@ -14,7 +23,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function recordOf(line: string, rules: ActivityRecordRules): ActivityRecord | undefined {
   const value: unknown = JSON.parse(line);
   if (!isRecord(value)) {
-    throw new Error("not a transcript object");
+    throw new MalformedActivityRecordError("not a transcript object");
   }
   const record: Record<string, unknown> = value;
   const rule = rules.rules.find((candidate) =>
@@ -33,7 +42,7 @@ function recordOf(line: string, rules: ActivityRecordRules): ActivityRecord | un
     at = stamp;
   }
   if (!Number.isFinite(at)) {
-    throw new Error("activity record has no valid timestamp");
+    throw new MalformedActivityRecordError("activity record has no valid timestamp");
   }
   return { state: rule.state, at };
 }
@@ -59,8 +68,11 @@ function completeTail(descriptor: number): readonly string[] {
 export function readActivityRecord(text: string, rules: ActivityRecordRules): ActivityRecord | undefined {
   try {
     return recordOf(text, rules);
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (error instanceof SyntaxError || error instanceof MalformedActivityRecordError) {
+      return undefined;
+    }
+    throw error;
   }
 }
 
@@ -79,7 +91,15 @@ export function readTranscriptActivity(path: string, rules: ActivityRecordRules)
         }
       }
     });
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (
+      error instanceof SyntaxError ||
+      error instanceof MalformedActivityRecordError ||
+      error instanceof NotRegularFileError ||
+      isExpectedFsError(error)
+    ) {
+      return undefined;
+    }
+    throw error;
   }
 }

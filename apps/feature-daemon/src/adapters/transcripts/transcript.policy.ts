@@ -18,8 +18,11 @@ function parseObject(text: string): Record<string, unknown> | undefined {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return undefined;
+    }
+    throw error;
   }
   if (isRecord(parsed) && !Array.isArray(parsed)) {
     return parsed;

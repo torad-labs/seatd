@@ -7,6 +7,31 @@ const TTY_INDEX = /^tty-index:\s*(?<value>\d+)$/mu;
 const MOUNT = /^mnt_id:\s*(?<value>\d+)$/mu;
 const MAX_FD_INFO = 1024;
 const MAX_MASTER_ALIASES = 8;
+const EXPECTED_PROCFS_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "ENOTDIR",
+  "EACCES",
+  "EPERM",
+  "EBADF",
+  "ESRCH",
+]);
+
+function describeError(error: unknown): string {
+  if (error instanceof Error) {
+    if ("code" in error && typeof error.code === "string") {
+      return `${error.code}: ${error.message}`;
+    }
+    return error.message;
+  }
+  return String(error);
+}
+
+function isExpectedProcfsError(error: unknown): boolean {
+  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
+    return EXPECTED_PROCFS_CODES.has(error.code);
+  }
+  return false;
+}
 
 async function fdInfo(name: string): Promise<string> {
   try {
@@ -29,13 +54,22 @@ export interface TerminalAllocation {
   readonly peer: TerminalPeer;
 }
 
+export type BoundedAllocation<T> =
+  | { readonly kind: "ok"; readonly value: T | undefined }
+  | { readonly kind: "timeout" }
+  | { readonly kind: "error"; readonly reason: string };
+
 /** Bound allocation bookkeeping without changing a successfully launched program's lifetime. */
-export function withinAllocation<T>(work: Promise<T | undefined>): Promise<T | undefined> {
+export function withinAllocation<T>(work: Promise<T | undefined>): Promise<BoundedAllocation<T>> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), BUDGET_MS);
+  const deadline = new Promise<BoundedAllocation<T>>((resolve) => {
+    timer = setTimeout(() => resolve({ kind: "timeout" }), BUDGET_MS);
   });
-  return Promise.race([work.catch(() => undefined), deadline]).finally(() => clearTimeout(timer));
+  const settled = work.then(
+    (value: T | undefined): BoundedAllocation<T> => ({ kind: "ok", value }),
+    (error: unknown): BoundedAllocation<T> => ({ kind: "error", reason: describeError(error) }),
+  );
+  return Promise.race([settled, deadline]).finally(() => clearTimeout(timer));
 }
 
 /** Only allocation scans descriptors. Status probes use the retained masters directly. */
@@ -60,8 +94,11 @@ export async function terminalMasters(): Promise<readonly Master[] | undefined> 
       }
     }
     return masters;
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    if (isExpectedProcfsError(error)) {
+      return undefined;
+    }
+    throw error;
   }
 }
 

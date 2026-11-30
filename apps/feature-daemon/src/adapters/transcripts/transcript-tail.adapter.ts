@@ -27,8 +27,11 @@ function assistantTextOfLine(line: string): string | undefined {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return undefined;
+    }
+    throw error;
   }
   const assistantText = extractAssistantText(parsed);
   if (assistantText !== undefined && assistantText.trim().length > 0) {

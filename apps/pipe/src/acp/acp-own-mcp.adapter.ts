@@ -9,15 +9,18 @@ import type { OwnMcpServer } from "./acp-mcp-status.types.ts";
  */
 
 async function readOwnMcpServers(agy: AgyState, overridePath?: string): Promise<readonly OwnMcpServer[]> {
+  const text = await agy.readMcpConfig(overridePath);
+  if (text === undefined) {
+    return [];
+  }
   try {
-    const text = await agy.readMcpConfig(overridePath);
-    if (text === undefined) {
-      return [];
-    }
     const parsed: unknown = JSON.parse(text);
     return ownMcpServersOf(parsed);
-  } catch {
-    return [];
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return [];
+    }
+    throw error;
   }
 }
 

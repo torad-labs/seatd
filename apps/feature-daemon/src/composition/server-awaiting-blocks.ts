@@ -1,6 +1,7 @@
 import type { VerbsInFlight } from "#features/daemon/daemon.types.ts";
 import type { DaemonServer, ListenFailure } from "#features/daemon/daemon-server.port.ts";
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
+import type { Logger } from "#kernel/logger.port.ts";
 import type { Result } from "#kernel/result.ts";
 
 /**
@@ -14,6 +15,7 @@ export function serverAwaitingBlocks(
   blocks: {
     settled(): Promise<void>;
     stopInbox?(): Promise<void>;
+    readonly logger?: Logger | undefined;
   },
 ): DaemonServer {
   let stopping: Promise<void> | undefined;
@@ -25,8 +27,12 @@ export function serverAwaitingBlocks(
     },
     verbsInFlight: (): VerbsInFlight => server.verbsInFlight(),
     closeAdmission: (): void => {
-      stopping ??= blocks.stopInbox?.();
-      void stopping?.catch(() => undefined);
+      if (stopping === undefined) {
+        stopping = blocks.stopInbox?.();
+        void stopping?.catch((error: unknown) => {
+          blocks.logger?.error("stopping inbox during admission close failed", { error });
+        });
+      }
       server.closeAdmission();
     },
     close: async (): Promise<void> => {

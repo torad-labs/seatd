@@ -77,6 +77,35 @@ function sealPeerSocket(path: string): void {
   chmodSync(path, PRIVATE_FILE);
 }
 
+const SOCKET_CHECK_ABSENT_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM"]);
+const UNLINK_ABSENT_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"]);
+const KEY_READ_UNAVAILABLE_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "ENOTDIR",
+  "ELOOP",
+  "EISDIR",
+  "EACCES",
+  "EPERM",
+  "ENXIO",
+]);
+const REGISTRY_READ_UNAVAILABLE_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "ENOTDIR",
+  "EACCES",
+  "EPERM",
+]);
+
+function hasErrnoCode(error: unknown, codes: ReadonlySet<string>): boolean {
+  return error instanceof Error && "code" in error && typeof error.code === "string" && codes.has(error.code);
+}
+
+function describeError(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
 function isPrivatePeerSocket(path: string, parent: string): boolean {
   try {
     const folder = lstatSync(parent);
@@ -90,8 +119,11 @@ function isPrivatePeerSocket(path: string, parent: string): boolean {
       hasControlledMode(folder.mode, false) &&
       hasControlledMode(socket.mode, false)
     );
-  } catch {
-    return false;
+  } catch (error: unknown) {
+    if (hasErrnoCode(error, SOCKET_CHECK_ABSENT_CODES)) {
+      return false;
+    }
+    throw error;
   }
 }
 
@@ -144,12 +176,16 @@ function unlinkPeerFile(path: string): void {
 
 /** Removes the file at `path` when there is one; one gone already, or that cannot be removed, is left as it is. */
 function removeFileIfThereSync(path: string | undefined): void {
+  if (path === undefined) {
+    return;
+  }
   try {
-    if (path !== undefined) {
-      unlinkPeerFile(path);
+    unlinkPeerFile(path);
+  } catch (error: unknown) {
+    if (hasErrnoCode(error, UNLINK_ABSENT_CODES)) {
+      return;
     }
-  } catch {
-    // Not removable; nothing else would remove it either.
+    process.stderr.write(`seatd-pipe: failed to remove ${path}: ${describeError(error)}\n`);
   }
 }
 
@@ -203,8 +239,11 @@ function readPeerKey(path: string): string | undefined {
     } finally {
       closeSync(fd);
     }
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError || hasErrnoCode(error, KEY_READ_UNAVAILABLE_CODES)) {
+      return undefined;
+    }
+    throw error;
   }
 }
 
@@ -218,8 +257,11 @@ function findPeerKey(sessionsDir: string, suffix: string): string | undefined {
         }
       }
     }
-  } catch {
-    // A sender without a readable registry entry has no return auth token.
+  } catch (error: unknown) {
+    if (hasErrnoCode(error, REGISTRY_READ_UNAVAILABLE_CODES)) {
+      return undefined;
+    }
+    throw error;
   }
   return undefined;
 }

@@ -2,6 +2,7 @@ import { describeFailure } from "@seatd/client/client-failure";
 import type { CallOptions, SeatdClient } from "@seatd/client/seatd-client";
 import { type ResizeResult, readResizeResult } from "@seatd/protocol/verb-results-seat-input";
 import type { TerminalDimensions, TtyPort } from "../adapters/tty/tty.adapter.ts";
+import { detailOf } from "./attach-end.policy.ts";
 import { fitToTier, fittedNotice, type GridTier } from "./seat-size.policy.ts";
 
 export interface WindowSizerOptions {
@@ -65,8 +66,15 @@ export class WindowSizer {
   private track(operation: Promise<void>): Promise<void> {
     this.running.add(operation);
     void operation.then(
-      () => this.running.delete(operation),
-      () => this.running.delete(operation),
+      (): void => {
+        this.running.delete(operation);
+      },
+      (error: unknown): void => {
+        this.running.delete(operation);
+        if (!this.options.isEnded()) {
+          this.notice(`attach: window resize failed: ${detailOf(error)}`);
+        }
+      },
     );
     return operation;
   }
@@ -133,7 +141,10 @@ export class WindowSizer {
   private async currentDimensions(): Promise<TerminalDimensions | undefined> {
     try {
       return await this.options.tty.getDimensions();
-    } catch {
+    } catch (error: unknown) {
+      if (!this.options.isEnded()) {
+        this.notice(`attach: could not read terminal size: ${detailOf(error)}`);
+      }
       return undefined;
     }
   }
@@ -168,7 +179,10 @@ export class WindowSizer {
       } else {
         resized = await client.resize(request);
       }
-    } catch {
+    } catch (error: unknown) {
+      if (!this.options.isEnded()) {
+        this.notice(`attach: resize request failed: ${detailOf(error)}`);
+      }
       return;
     }
     if (resized.ok) {

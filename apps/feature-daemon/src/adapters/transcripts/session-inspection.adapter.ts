@@ -14,6 +14,7 @@ import {
   ownerOf,
   type SessionQuery,
 } from "./session-candidates.adapter.ts";
+import { isExpectedFsError } from "./transcript-files.ts";
 import type { ProcessRecordsLayout, SeatProcess, TranscriptLookup } from "./transcript-locator.adapter.ts";
 import type { RolloutState } from "./transcript-seats.types.ts";
 
@@ -26,8 +27,11 @@ type RecordEvidence =
 function transcriptExists(path: string): boolean {
   try {
     return statSync(path).isFile();
-  } catch {
-    return false;
+  } catch (error) {
+    if (isExpectedFsError(error)) {
+      return false;
+    }
+    throw error;
   }
 }
 

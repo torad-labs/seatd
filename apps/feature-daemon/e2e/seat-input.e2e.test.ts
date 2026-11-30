@@ -35,11 +35,11 @@ interface LineSeatDaemon {
 /** Boots a daemon over line seats and spawns each named seat. */
 async function bootWithSeats(names: readonly string[]): Promise<LineSeatDaemon> {
   const home = await makeHome();
+  cleanups.add(home.remove);
   const seats = new Map<string, LineSeat>();
   const daemon = await bootDaemon(home, { launcher: lineSeatLauncher(seats) });
   cleanups.add(async () => {
-    await daemon.stop().catch(() => undefined);
-    await home.remove();
+    await daemon.stop();
   });
   for (const name of names) {
     unwrap(await daemon.host.spawn({ seat: name, provider: "claude" }));

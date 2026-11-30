@@ -114,7 +114,10 @@ function parseMcpShare(text: string | undefined): ParsedShare {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
-  } catch {
+  } catch (error: unknown) {
+    if (!(error instanceof SyntaxError)) {
+      throw error;
+    }
     return {
       share: BUILT_IN_SHARE,
       warnings: ["the MCP share file is not JSON; the built-in share is used"],

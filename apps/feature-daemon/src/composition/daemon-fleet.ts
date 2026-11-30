@@ -95,6 +95,7 @@ function statusOf(
     transcript: createStatusTranscriptBridge(reader),
     readings: options.readings,
     clock: base.clock,
+    logger: base.logger,
   });
 }
 
@@ -134,6 +135,31 @@ function messageChannelsOf(deps: FleetDeps, sessions: SessionIdentity): MessageC
     }),
     envOf: (seat: SeatName): Readonly<Record<string, string>> =>
       base.seatProcesses.environmentOf(seat) ?? config.seatEnv,
+  });
+}
+
+function messagingOf(deps: FleetDeps, transcripts: TranscriptLookup): MessagingService {
+  const { config, base, seatsGraph } = deps;
+  const { seats, screens, submit } = seatsGraph;
+  return createMessagingService({
+    channels: messageChannelsOf(deps, transcripts),
+    repository: base.storage.deliveries,
+    ids: base.ids,
+    clock: base.clock,
+    logger: base.logger,
+    submit: createMessagingSubmitBridge({
+      seats,
+      screens,
+      submit,
+      harnessOf: seatsGraph.harnessOf,
+      isDaemonReady: (): boolean => isDaemonReady(deps.daemon),
+    }),
+    transcripts,
+    seatInput: seatsGraph.seatInput,
+    maxClaimKeys: DEFAULT_MAX_CLAIM_KEYS,
+    pasteConfirmWindowMs: config.pasteConfirmWindowMs,
+    modalHoldWindowMs: config.modalHoldWindowMs,
+    inputWaitWindowMs: config.inputWaitWindowMs,
   });
 }
 
@@ -177,7 +203,7 @@ export interface FleetGraph {
  */
 export function buildFleet(deps: FleetDeps): FleetGraph {
   const { config, base, seatsGraph } = deps;
-  const { seats, screens, submit } = seatsGraph;
+  const { seats } = seatsGraph;
   const readDeclaration = createDeclarationReader(base.storage.declarations, base.logger);
   const declarations = createDeclarationsService({
     repository: base.storage.declarations,
@@ -202,25 +228,7 @@ export function buildFleet(deps: FleetDeps): FleetGraph {
     readDeclaration,
     record: recorderOf(declarations, base.logger),
   });
-  const messaging = createMessagingService({
-    channels: messageChannelsOf(deps, transcripts),
-    repository: base.storage.deliveries,
-    ids: base.ids,
-    clock: base.clock,
-    submit: createMessagingSubmitBridge({
-      seats,
-      screens,
-      submit,
-      harnessOf: seatsGraph.harnessOf,
-      isDaemonReady: (): boolean => isDaemonReady(deps.daemon),
-    }),
-    transcripts,
-    seatInput: seatsGraph.seatInput,
-    maxClaimKeys: DEFAULT_MAX_CLAIM_KEYS,
-    pasteConfirmWindowMs: config.pasteConfirmWindowMs,
-    modalHoldWindowMs: config.modalHoldWindowMs,
-    inputWaitWindowMs: config.inputWaitWindowMs,
-  });
+  const messaging = messagingOf(deps, transcripts);
   const activityRecorder = activityRecorderOf(config);
   const status = statusOf(deps, reader, { readDeclaration, readings: activityRecorder });
   const seatSessions = seatSessionsOf(deps, transcripts);

@@ -140,8 +140,11 @@ function parseInlineMcpConfig(raw: string): readonly AcpMcpServer[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(trimmed);
-  } catch {
-    return [];
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return [];
+    }
+    throw error;
   }
   if (!isJsonRecord(parsed)) {
     return [];

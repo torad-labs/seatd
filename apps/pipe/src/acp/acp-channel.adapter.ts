@@ -1,6 +1,7 @@
 import { stripChildCredentials } from "../child-credentials.policy.ts";
 import type { AcpAnswer, AcpConnection, ClaudeLaunchArgs, JsonRecord, JsonValue } from "./acp.types.ts";
 import type { AcpBridgeConfig } from "./acp-bridge-config.policy.ts";
+import { describeError, errorCode } from "./acp-error.policy.ts";
 import { bytesOfReadable, linesOfBytes } from "./acp-files.adapter.ts";
 import { isJsonRecord, numberField, recordField, stringField } from "./acp-json.policy.ts";
 
@@ -11,6 +12,7 @@ import { isJsonRecord, numberField, recordField, stringField } from "./acp-json.
 
 const BYPASS_MODE = "bypassPermissions";
 const STDERR_TAIL_LIMIT = 4096;
+const EXPECTED_PIPE_CLOSE = new Set(["EPIPE", "EBADF", "ERR_STREAM_DESTROYED"]);
 
 interface AgyChannel {
   readonly proc: Bun.Subprocess<"pipe", "pipe", "pipe">;
@@ -46,19 +48,30 @@ function finishChannel(channel: AgyChannel): void {
   }
 }
 
+function noteWriteFailure(channel: AgyChannel, error: unknown): void {
+  const code = errorCode(error);
+  if (channel.isEnded || (code !== undefined && EXPECTED_PIPE_CLOSE.has(code))) {
+    return;
+  }
+  process.stderr.write(`seatd-pipe: ACP stdin write failed: ${describeError(error)}\n`);
+}
+
 function writeChannelJson(channel: AgyChannel, payload: JsonRecord): boolean {
   if (channel.isEnded) {
     return false;
   }
   try {
     // A child that exits between our isEnded check and its stdout EOF fails the write asynchronously (EPIPE);
-    // the drain's EOF settles every pending request, so the rejection carries nothing left to handle.
+    // the drain's EOF settles every pending request, so only unexpected write failures need logging.
     void Promise.resolve(
       channel.proc.stdin.write(channel.encoder.encode(`${JSON.stringify(payload)}\n`)),
-    ).catch(() => undefined);
-    void Promise.resolve(channel.proc.stdin.flush()).catch(() => undefined);
+    ).catch((error: unknown) => noteWriteFailure(channel, error));
+    void Promise.resolve(channel.proc.stdin.flush()).catch((error: unknown) =>
+      noteWriteFailure(channel, error),
+    );
     return true;
-  } catch {
+  } catch (error: unknown) {
+    noteWriteFailure(channel, error);
     return false;
   }
 }
@@ -71,8 +84,11 @@ function handleAgyLine(channel: AgyChannel, line: string): void {
   let parsed: unknown;
   try {
     parsed = JSON.parse(trimmed);
-  } catch {
-    return;
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return;
+    }
+    throw error;
   }
   if (!isJsonRecord(parsed)) {
     return;
@@ -115,8 +131,10 @@ function startDrains(channel: AgyChannel): void {
       for await (const line of linesOfBytes(bytesOfReadable(channel.proc.stderr))) {
         channel.stderrTail = `${channel.stderrTail}${line}\n`.slice(-STDERR_TAIL_LIMIT);
       }
-    } catch {
-      // Ignore stderr drain errors on process exit.
+    } catch (error: unknown) {
+      channel.stderrTail = `${channel.stderrTail}[stderr drain error: ${describeError(error)}]\n`.slice(
+        -STDERR_TAIL_LIMIT,
+      );
     }
   })();
 }
@@ -174,9 +192,11 @@ function connectionOfChannel(channel: AgyChannel): AcpConnection {
     lastWords: (): string => channel.stderrTail,
     close: (): void => {
       try {
-        void channel.proc.stdin.end();
-      } catch {
-        // Ignore already-closed stdin.
+        void Promise.resolve(channel.proc.stdin.end()).catch((error: unknown) =>
+          noteWriteFailure(channel, error),
+        );
+      } catch (error: unknown) {
+        noteWriteFailure(channel, error);
       }
       if (channel.proc.exitCode === null && channel.proc.signalCode === null) {
         channel.proc.kill();

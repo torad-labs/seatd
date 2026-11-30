@@ -23,8 +23,11 @@ function frontmatterHasScope(metadata: string): boolean {
         (Object.hasOwn(parsed, "globs") && hasScope(parsed.globs))
       );
     }
-  } catch {
+  } catch (error: unknown) {
     // An unreadable mapping may still have a scope. Look for scope names rather than injecting it globally.
+    if (!(error instanceof SyntaxError)) {
+      throw error;
+    }
   }
   return SCOPE_HINT.test(metadata);
 }

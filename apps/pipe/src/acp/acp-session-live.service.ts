@@ -14,6 +14,7 @@ import {
 } from "./acp-control.policy.ts";
 import { canUseToolRequest } from "./acp-control-frames.policy.ts";
 import { handleElicitationRequest } from "./acp-elicitation.service.ts";
+import { describeError } from "./acp-error.policy.ts";
 import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
 import { observeToolUpdate, observeTurnText } from "./acp-hook-tools.service.ts";
 import { runSessionStart } from "./acp-hooks.service.ts";
@@ -48,7 +49,10 @@ async function loadDiscoveredSkills(state: AcpSessionState): Promise<void> {
   if (state.discovered !== undefined || state.deps.discoverSkills === undefined) {
     return;
   }
-  state.discovered = await state.deps.discoverSkills().catch(() => ({ commands: [], skillNames: [] }));
+  state.discovered = await state.deps.discoverSkills().catch((error: unknown) => {
+    state.deps.log(`seatd-pipe: could not discover skills: ${describeError(error)}`);
+    return { commands: [], skillNames: [] };
+  });
 }
 
 function handlePermissionRequest(
@@ -161,7 +165,8 @@ function drainIncomingAcp(
         handleIncomingAcp(state, wakeup, { connection, message: next.value });
         step();
       },
-      () => {
+      (error: unknown) => {
+        state.deps.log(`seatd-pipe: incoming ACP stream failed: ${describeError(error)}`);
         detachDeadAcpSession(state, connection);
       },
     );

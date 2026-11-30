@@ -48,7 +48,8 @@ function lookupOf(deps: TranscriptAdapterDeps, seat: SeatName): SeatLookup | und
   let declaration: ReturnType<TranscriptAdapterDeps["getDeclaration"]>;
   try {
     declaration = deps.getDeclaration(seat);
-  } catch {
+  } catch (error) {
+    deps.logger?.warn("reading declaration for transcript lookup failed", { seat, error });
     return undefined;
   }
   if (declaration === undefined) {
@@ -110,8 +111,13 @@ function locateSessionFilesTranscript(
       if (sessionId !== lookup.sessionId) {
         try {
           state.deps.recordRunningSession?.(seat, sessionId, seatProcess);
-        } catch {
+        } catch (error) {
           // Recording failures never block locate.
+          state.deps.logger?.warn("recording running session from session files failed", {
+            seat,
+            sessionId,
+            error,
+          });
         }
       }
       return inspected.files.find((candidate) => candidate.sessionId === sessionId)?.path;

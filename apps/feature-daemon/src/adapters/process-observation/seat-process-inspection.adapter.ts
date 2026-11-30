@@ -36,6 +36,23 @@ function isSameStat(left: ProcessStat, right: ProcessStat): boolean {
   );
 }
 
+const TRANSIENT_PROCESS_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "ESRCH",
+  "EACCES",
+  "EPERM",
+  "ENOTDIR",
+]);
+
+function isTransientProcessError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    TRANSIENT_PROCESS_CODES.has(error.code)
+  );
+}
+
 function unknown(): { readonly state: "unknown"; readonly isForeground: undefined } {
   return { state: "unknown", isForeground: undefined };
 }
@@ -47,8 +64,11 @@ function revalidated(
 ): boolean {
   try {
     return observer.revalidate(owner, observation);
-  } catch {
-    return false;
+  } catch (error) {
+    if (isTransientProcessError(error)) {
+      return false;
+    }
+    throw error;
   }
 }
 
@@ -158,8 +178,11 @@ function lineageHolds(
   try {
     const again = trace(request.owner, request.candidate);
     return again.kind === "descendant" && sameChain(chain, again.chain);
-  } catch {
-    return false;
+  } catch (error) {
+    if (isTransientProcessError(error)) {
+      return false;
+    }
+    throw error;
   }
 }
 

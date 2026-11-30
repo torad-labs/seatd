@@ -104,8 +104,13 @@ function dispatchCodexLine(state: CodexState, rawLine: string, kick: () => void)
   let parsed: unknown;
   try {
     parsed = JSON.parse(trimmed);
-  } catch {
-    return;
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      // Log only the error name, never SyntaxError.message, which can echo fragments of private stdin lines.
+      state.deps.log(`seatd-pipe --codex: ignoring malformed input line (${error.name})`);
+      return;
+    }
+    throw error;
   }
   if (!isJsonRecord(parsed)) {
     return;

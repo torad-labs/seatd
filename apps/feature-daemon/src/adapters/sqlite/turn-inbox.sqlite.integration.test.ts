@@ -110,7 +110,7 @@ test("open scans skip an undecodable row and still return its neighbors", () => 
     {
       level: "warn",
       message: "skipping an unreadable turn inbox row",
-      fields: { seat: bad.seat, messageId: bad.messageId },
+      fields: { seat: bad.seat, messageId: bad.messageId, errorType: "Error" },
     },
   ]);
   expect(repository.openOf(good.seat)).toEqual([good]);

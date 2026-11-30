@@ -34,8 +34,11 @@ function parseRecord(rawLine: string): JsonRecord | undefined {
     if (isJsonRecord(parsed)) {
       return parsed;
     }
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return undefined;
+    }
+    throw error;
   }
   return undefined;
 }
@@ -140,8 +143,11 @@ function decodeTranscriptArgValue(value: JsonValue | undefined): JsonValue | und
     if (isJsonValue(parsed)) {
       return parsed;
     }
-  } catch {
-    return value;
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return value;
+    }
+    throw error;
   }
   return value;
 }

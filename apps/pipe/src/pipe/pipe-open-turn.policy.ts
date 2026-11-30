@@ -53,8 +53,11 @@ function parsed(line: string): Readonly<Record<string, unknown>> | undefined {
     if (isRecord(value)) {
       return value;
     }
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return undefined;
+    }
+    throw error;
   }
   return undefined;
 }

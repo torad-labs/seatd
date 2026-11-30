@@ -51,11 +51,15 @@ interface HeldRun {
   readonly beats: number[];
 }
 
+type HeldRunOutcome =
+  | { readonly ok: true; readonly value: HeldRun }
+  | { readonly ok: false; readonly error: unknown };
+
 /**
  * The held daemon's run, started with the file: it waits 18 s in real time on a daemon of its own, so it runs while
  * the stopped daemon's tests wait theirs instead of after them (a check machine at 2 CPUs took 51 s over this file).
  */
-let heldRun: Promise<HeldRun>;
+let heldRun: Promise<HeldRunOutcome>;
 
 async function warningsFrom(from: number, of: PlainDaemon = daemon): Promise<LogLine[]> {
   return (await of.logLines()).slice(from).filter((line) => line.level === "warn");
@@ -106,10 +110,16 @@ async function runHeldDaemon(): Promise<HeldRun> {
   }
 }
 
+async function startHeldDaemon(): Promise<HeldRunOutcome> {
+  try {
+    return { ok: true, value: await runHeldDaemon() };
+  } catch (error: unknown) {
+    return { ok: false, error };
+  }
+}
+
 beforeAll(async () => {
-  heldRun = runHeldDaemon();
-  // Awaited by the held daemon's tests; until then a failure of it is theirs to report, not an unhandled one.
-  heldRun.catch(() => undefined);
+  heldRun = startHeldDaemon();
   receiver = notificationSocket();
   const watchdog = Object.fromEntries([
     ["NOTIFY_SOCKET", receiver.path],
@@ -192,7 +202,11 @@ describe("a daemon whose main thread alone is held for 8 s", () => {
   let beats: number[] = [];
 
   beforeAll(async () => {
-    ({ hold, warnings, beats } = await heldRun);
+    const outcome = await heldRun;
+    if (!outcome.ok) {
+      throw outcome.error;
+    }
+    ({ hold, warnings, beats } = outcome.value);
   }, HOLD_SETUP_MS);
 
   test("its other threads go on running, and no watchdog beat reaches the socket while it is held", () => {

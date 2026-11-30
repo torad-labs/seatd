@@ -1,5 +1,6 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
+import { describeError } from "./acp-error.policy.ts";
 import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
 import { promptVerdictOf } from "./acp-hook-admission.policy.ts";
 import { userPromptPayload } from "./acp-hook-payload.policy.ts";
@@ -50,7 +51,10 @@ function admitTypedLine(
       const env = hookEnvOf(state);
       return promptVerdictOf(await runCommands(state, { commands, stdin, env, isContextEvent: true }));
     })
-    .catch((): PromptVerdict => ALLOWED);
+    .catch((error: unknown): PromptVerdict => {
+      state.deps.log(`seatd-pipe: UserPromptSubmit hook failed; allowing prompt: ${describeError(error)}`);
+      return ALLOWED;
+    });
   const admission: PromptAdmission = { verdict: undefined, settled };
   session.admissions.set(line, admission);
   session.admitting = settled.then((verdict: PromptVerdict): void => {

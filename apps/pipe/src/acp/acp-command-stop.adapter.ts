@@ -1,6 +1,9 @@
 import { stripChildCredentials } from "../child-credentials.policy.ts";
 import { commandGroupOf, descendantsOf, mayRunCommand, processRowsOf } from "./acp-command-stop.policy.ts";
+import { errorCode } from "./acp-error.policy.ts";
 import type { CommandStop } from "./acp-session-deps.types.ts";
+
+const PROC_READ_IGNORED = new Set(["ENOENT", "ESRCH", "EACCES", "EPERM", "ENOTDIR"]);
 
 /*
  * Stops a command `agy` runs, for a Desktop `stop_task` (`acp-command-stop.policy.ts`): reads the process table once,
@@ -16,8 +19,12 @@ async function argvOf(pid: number): Promise<readonly string[] | undefined> {
       parts.pop();
     }
     return parts;
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    const code = errorCode(error);
+    if (code !== undefined && PROC_READ_IGNORED.has(code)) {
+      return undefined;
+    }
+    throw error;
   }
 }
 
@@ -47,8 +54,11 @@ async function stopCommandUnder(rootPid: number, command: string): Promise<Comma
   try {
     process.kill(-group.pgid, "SIGTERM");
     return "stopped";
-  } catch {
-    return "none";
+  } catch (error: unknown) {
+    if (errorCode(error) === "ESRCH") {
+      return "none";
+    }
+    throw error;
   }
 }
 

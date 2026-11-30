@@ -26,6 +26,26 @@ function describeFailure(error: unknown): string {
   return error.message;
 }
 
+const EXPECTED_CLEANUP_CODES: ReadonlySet<string> = new Set(["ENOENT", "EACCES", "EPERM", "EROFS", "EBUSY"]);
+
+function removeTempSibling(sibling: string): void {
+  try {
+    // After a successful rename the sibling is gone, and force makes that a no-op.
+    rmSync(sibling, { force: true });
+  } catch (error) {
+    // The write has already been reported. A leftover 0600 sibling in a 0700 root is no leak.
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      typeof error.code === "string" &&
+      EXPECTED_CLEANUP_CODES.has(error.code)
+    ) {
+      return;
+    }
+    throw error;
+  }
+}
+
 /** Runs one step of the write, and names the step and the file if it throws. */
 function attempt(options: {
   readonly step: ClientTokenWriteFailure["step"];
@@ -116,12 +136,7 @@ function createClientTokenRepository(deps: ClientTokenRepositoryDeps): ClientTok
         return attempt({ step: "rename", path, run: () => renameSync(sibling, path) });
       } finally {
         if (isSiblingOurs) {
-          try {
-            // After a successful rename the sibling is gone, and force makes that a no-op.
-            rmSync(sibling, { force: true });
-          } catch {
-            // The write has already been reported. A leftover 0600 sibling in a 0700 root is no leak.
-          }
+          removeTempSibling(sibling);
         }
       }
     },

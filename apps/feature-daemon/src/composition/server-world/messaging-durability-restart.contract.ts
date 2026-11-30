@@ -41,7 +41,7 @@ function describeMessagingAfterStopWhileWaiting(daemons: DurabilityDaemons): voi
       startUnawaited(first.features.submit.submit(builderA, "the operator's own words"));
       await settle();
       const sent = accepted(first.messaging, { recipient: "builder-a", text: "ping" });
-      first.pump().catch(() => undefined);
+      startUnawaited(first.pump());
       await settle();
       expect(first.outbox.get(sent.messageId)?.state).toBe("queued");
 
@@ -59,7 +59,7 @@ function describeMessagingAfterStopWhileWaiting(daemons: DurabilityDaemons): voi
       const sent = accepted(first.messaging, { recipient: "builder-a", text: "ping" });
       // The paste lands, and the daemon stops before the loop sees its echo.
       first.terminal("builder-a").hidePastes();
-      first.pump().catch(() => undefined);
+      startUnawaited(first.pump());
       await settle();
       expect(first.outbox.get(sent.messageId)?.state).toBe("actuating");
 
@@ -78,7 +78,7 @@ function describeMessagingAfterStopOnLastLook(daemons: DurabilityDaemons): void 
       const first = await daemons.boot();
       const sent = accepted(first.messaging, { recipient: "builder-a", text: "ping" });
       first.terminal("builder-a").hidePastes();
-      first.pump().catch(() => undefined);
+      startUnawaited(first.pump());
       await settle();
       expect(first.outbox.get(sent.messageId)?.state).toBe("actuating");
 
@@ -94,7 +94,7 @@ function describeMessagingAfterStopOnLastLook(daemons: DurabilityDaemons): void 
       const first = await daemons.boot();
       const sent = accepted(first.messaging, { recipient: "builder-a", text: "ping" });
       first.terminal("builder-a").hidePastes();
-      first.pump().catch(() => undefined);
+      startUnawaited(first.pump());
       await settle();
 
       const second = await first.restart();
@@ -112,7 +112,7 @@ function describeMessagingAfterStopOnLastLook(daemons: DurabilityDaemons): void 
       first.transcripts.markWithoutTranscript(builderA);
       const sent = accepted(first.messaging, { recipient: "builder-a", text: "ping" });
       first.terminal("builder-a").hidePastes();
-      first.pump().catch(() => undefined);
+      startUnawaited(first.pump());
       await settle();
 
       const second = await first.restart();

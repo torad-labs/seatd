@@ -13,6 +13,31 @@ async function inspectWatchPane(phone: Page, catSeat: string): Promise<boolean> 
   return isBindingDisabled;
 }
 
+async function isWatchMutationRefused(
+  origin: string,
+  credential: string,
+  bench: Workspace,
+): Promise<boolean> {
+  try {
+    await callGateway({
+      origin,
+      credential,
+      verb: "workspaceEdit",
+      args: {
+        workspaceId: bench.id,
+        expectedRevision: bench.revision,
+        edit: { kind: "renameWorkspace", name: "Forbidden" },
+      },
+    });
+    return false;
+  } catch (error: unknown) {
+    if (error instanceof Error && error.message.includes("Request refused by browser access mode")) {
+      return true;
+    }
+    throw error;
+  }
+}
+
 async function exerciseWatch(options: {
   readonly control: Page;
   readonly phone: Page;
@@ -47,20 +72,10 @@ async function exerciseWatch(options: {
     "Watch focus does not move Control focus",
   );
   observed.check(await inspectWatchPane(phone, catSeat), "Watch inspection remains read only");
-  const refused = await callGateway({
-    origin: options.origin,
-    credential: watchCredential,
-    verb: "workspaceEdit",
-    args: {
-      workspaceId: bench.id,
-      expectedRevision: bench.revision,
-      edit: { kind: "renameWorkspace", name: "Forbidden" },
-    },
-  }).then(
-    () => false,
-    () => true,
+  observed.check(
+    await isWatchMutationRefused(options.origin, watchCredential, bench),
+    "Gateway refuses Watch layout mutation",
   );
-  observed.check(refused, "Gateway refuses Watch layout mutation");
   await transport.disconnect();
   await phone.locator("#reconnect").click();
   await workspacePane(phone, catSeat).waitFor();

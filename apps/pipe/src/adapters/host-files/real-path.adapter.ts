@@ -6,12 +6,33 @@ import { promises } from "node:fs";
  * out of it.
  */
 
+const UNRESOLVABLE_PATH_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "ENOTDIR",
+  "ELOOP",
+  "EACCES",
+  "EPERM",
+  "ENAMETOOLONG",
+]);
+
+function isUnresolvablePathError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    UNRESOLVABLE_PATH_CODES.has(error.code)
+  );
+}
+
 /** The path with every symlink resolved; `undefined` when it does not exist or cannot be resolved. */
 async function realPathOf(path: string): Promise<string | undefined> {
   try {
     return await promises.realpath(path);
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    if (isUnresolvablePathError(error)) {
+      return undefined;
+    }
+    throw error;
   }
 }
 

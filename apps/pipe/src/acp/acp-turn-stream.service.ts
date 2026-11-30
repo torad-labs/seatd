@@ -1,5 +1,6 @@
 import type { JsonRecord, ToolCard } from "./acp.types.ts";
 import { type ActiveTaskSummary, backgroundTasksChangedFrame } from "./acp-control-frames.policy.ts";
+import { describeError } from "./acp-error.policy.ts";
 import { assistantFrame, streamEventFrame, thinkingTokensFrame } from "./acp-frames.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { transcriptLineOf } from "./acp-transcript.policy.ts";
@@ -35,7 +36,9 @@ function queueRawTranscriptLine(
 ): Promise<void> {
   const write = (): Promise<void> => state.deps.transcript.appendLine(line, options);
   const queued = state.transcriptChain.then(write, write);
-  state.transcriptChain = queued.catch(() => undefined);
+  state.transcriptChain = queued.catch((error: unknown): void => {
+    state.deps.log?.(`seatd-pipe: transcript append failed: ${describeError(error)}`);
+  });
   return queued;
 }
 

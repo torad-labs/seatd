@@ -1,5 +1,6 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { isJsonRecord } from "#kernel/json-shape.ts";
+import { isExpectedFsError } from "./transcript-files.ts";
 
 /**
  * Distinct bits, so their sum is their union (the rules refuse bitwise operators). Without `O_NONBLOCK` a FIFO in
@@ -52,8 +53,11 @@ function readBoundedJsonRecord(
     if (isJsonRecord(raw)) {
       return raw;
     }
-  } catch {
-    /* Missing, linked or unreadable is no record, never an empty one. */
+  } catch (error) {
+    if (!(error instanceof SyntaxError || isExpectedFsError(error))) {
+      throw error;
+    }
+    /* Missing, linked, unreadable or malformed JSON is no record, never an empty one. */
   } finally {
     if (descriptor !== undefined) {
       closeSync(descriptor);

@@ -1,4 +1,5 @@
 import type { Clock } from "#kernel/clock.port.ts";
+import type { Logger } from "#kernel/logger.port.ts";
 
 /*
  * The readings list and status answer from (10-hot-path-and-performance.md, Reading the seats). For list a seat is
@@ -62,6 +63,7 @@ interface ReadingCache<Value> {
 
 interface CacheState<Value> {
   readonly clock: Clock;
+  readonly logger?: Logger | undefined;
   readonly times: ReadingTimes;
   readonly entries: Map<string, Entry<Value>>;
   readonly flights: Map<string, Flight<Value>>;
@@ -91,7 +93,12 @@ async function take<Value>(
     const value = await reading.ask.read();
     keep(state, reading.key, { version: reading.ask.version, value, takenAt: reading.startedAt });
     return { value };
-  } catch {
+  } catch (error) {
+    state.logger?.warn("reading cache probe failed", {
+      key: reading.key,
+      version: reading.ask.version,
+      error,
+    });
     return undefined;
   }
 }
@@ -180,10 +187,12 @@ async function readOf<Value>(
 
 function createReadingCache<Value>(deps: {
   readonly clock: Clock;
+  readonly logger?: Logger | undefined;
   readonly times?: Partial<ReadingTimes> | undefined;
 }): ReadingCache<Value> {
   const state: CacheState<Value> = {
     clock: deps.clock,
+    logger: deps.logger,
     times: { ...DEFAULT_READING_TIMES, ...deps.times },
     entries: new Map(),
     flights: new Map(),

@@ -67,20 +67,37 @@ function spawn(
   });
 }
 async function connect(state: State): Promise<SeatdClient> {
-  return await until(async () => {
-    if (state.daemon !== undefined && state.daemon.exitCode !== null) {
-      throw new Error(`Daemon ended: ${await Bun.file(`${state.home}/daemon.log`).text()}`);
-    }
-    try {
-      const token = (await Bun.file(`${state.root}/host.token`).text()).trim();
+  let lastError: unknown;
+  try {
+    return await until(async () => {
+      if (state.daemon !== undefined && state.daemon.exitCode !== null) {
+        throw new Error(`Daemon ended: ${await Bun.file(`${state.home}/daemon.log`).text()}`);
+      }
+      let token: string;
+      try {
+        token = (await Bun.file(`${state.root}/host.token`).text()).trim();
+      } catch (error: unknown) {
+        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+          throw error;
+        }
+        lastError = error;
+        return;
+      }
+      if (token.length === 0) {
+        return;
+      }
       const connected = await createSeatdClient({ socketPath: `${state.root}/seatd.sock`, token });
       if (connected.ok) {
         return connected.value;
       }
-    } catch {
-      /* The private token/socket can appear on the next startup poll. */
+      lastError = connected.error;
+    }, "the independent daemon socket");
+  } catch (error: unknown) {
+    if (lastError !== undefined) {
+      throw new Error(`${String(error)} (last startup error: ${String(lastError)})`, { cause: error });
     }
-  }, "the independent daemon socket");
+    throw error;
+  }
 }
 async function close(state: State): Promise<void> {
   try {

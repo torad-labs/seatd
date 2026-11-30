@@ -238,7 +238,7 @@ export function createFleetWorld(): FleetWorld {
     boot: async (home: DaemonHome, options: FleetBootOptions): Promise<FleetDaemon> => {
       const daemon = await bootFleet(home, options);
       cleanups.add(async () => {
-        await daemon.stop().catch(() => undefined);
+        await daemon.stop();
       });
       return daemon;
     },

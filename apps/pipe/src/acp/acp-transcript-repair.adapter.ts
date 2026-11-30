@@ -7,6 +7,7 @@ import {
 } from "../adapters/host-files/replace-file.adapter.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import type { CheckpointStep, Compaction } from "./acp-compaction.types.ts";
+import { describeError, errorCode } from "./acp-error.policy.ts";
 import { parseJsonRecordLine, stringField } from "./acp-json.policy.ts";
 import {
   repairTranscriptLines,
@@ -190,6 +191,7 @@ interface SessionMapFile {
 async function sessionMapOf(
   sessionsDir: string | undefined,
   sessionId: string,
+  log: (line: string) => void,
 ): Promise<SessionMapFile | undefined> {
   if (sessionsDir === undefined) {
     return undefined;
@@ -201,8 +203,11 @@ async function sessionMapOf(
       return undefined;
     }
     return { path, record };
-  } catch {
+  } catch (error: unknown) {
     // No map, or one that cannot be read: it names no other conversation.
+    if (errorCode(error) !== "ENOENT") {
+      log(`seatd-pipe: could not read session map ${path} before transcript repair: ${describeError(error)}`);
+    }
     return undefined;
   }
 }
@@ -236,7 +241,7 @@ async function moveSyncedPastCompaction(
  */
 async function mendTranscriptBeforeRead(transcriptPath: string, places: TranscriptMendPlaces): Promise<void> {
   const sessionId = nameOf(transcriptPath);
-  const map = await sessionMapOf(places.sessionsDir, sessionId);
+  const map = await sessionMapOf(places.sessionsDir, sessionId, places.log);
   const said = await repairTranscriptFile({
     transcriptPath,
     agySessionId: stringField(map?.record, "agySessionId") ?? sessionId,

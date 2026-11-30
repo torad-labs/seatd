@@ -8,6 +8,7 @@ import type {
 } from "../containment-membership.port.ts";
 import type { Read } from "../process-facts.port.ts";
 import { scopeCgroupPathOf } from "./cgroup-path.ts";
+import { codeOf } from "./proc-root.ts";
 
 /*
  * ContainmentMembership on Linux, where a seat's containment is a systemd scope's cgroup (cgroups(7)). A process is in
@@ -74,8 +75,21 @@ function isProvenElsewhere(records: string, id: string): boolean {
   return !(segments.includes("..") || segments.includes(id));
 }
 
+const UNREADABLE_CGROUP_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "ESRCH",
+  "EACCES",
+  "EPERM",
+  "ENOTDIR",
+]);
+
 function isMissingFile(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
+}
+
+function isUnreadableCgroup(error: unknown): boolean {
+  const code = codeOf(error);
+  return code !== undefined && UNREADABLE_CGROUP_CODES.has(code);
 }
 
 function reasonOf(error: unknown): string {
@@ -83,6 +97,41 @@ function reasonOf(error: unknown): string {
     return error.message;
   }
   return String(error);
+}
+
+function optionalRecordsAt(procRoot: string, pid: number): string | undefined {
+  try {
+    return readFileSync(`${procRoot}/${pid}/cgroup`, "utf8");
+  } catch (error) {
+    if (isUnreadableCgroup(error)) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+function memberPlacement(procRoot: string, containment: ContainmentKey, pid: number): Membership {
+  const { id } = containment;
+  const leaderRecords = optionalRecordsAt(procRoot, containment.leader);
+  if (leaderRecords === undefined) {
+    return "unknown";
+  }
+  const leaderPath = scopeCgroupPathOf(leaderRecords, id);
+  if (!leaderPath.ok) {
+    return "unknown";
+  }
+  const records = optionalRecordsAt(procRoot, pid);
+  if (records === undefined) {
+    return "unknown";
+  }
+  const path = scopeCgroupPathOf(records, id);
+  if (path.ok && path.value === leaderPath.value) {
+    return "inside";
+  }
+  if (!path.ok && isProvenElsewhere(records, id)) {
+    return "outside";
+  }
+  return "unknown";
 }
 
 /**
@@ -144,24 +193,10 @@ export function createCgroupMembership(
       }
     },
     membership: (containment: ContainmentKey, pid: number): Membership => {
-      const { id } = containment;
       if (pid === containment.leader) {
-        return leaderPlacement(id, pid);
+        return leaderPlacement(containment.id, pid);
       }
-      try {
-        const folder = folderOf(containment);
-        const records = recordsOf(pid);
-        const path = scopeCgroupPathOf(records, id);
-        if (path.ok && `${cgroupRoot}${path.value}` === folder) {
-          return "inside";
-        }
-        if (!path.ok && isProvenElsewhere(records, id)) {
-          return "outside";
-        }
-        return "unknown";
-      } catch {
-        return "unknown";
-      }
+      return memberPlacement(procRoot, containment, pid);
     },
   };
 }

@@ -14,6 +14,23 @@ interface WriteState {
 
 /** CAN: ends any escape or control sequence in progress, from any state, and prints nothing (ECMA-48). */
 const CANCEL_SEQUENCE = "\u0018";
+const CLOSED_STREAM_CODES: ReadonlySet<string> = new Set([
+  "EPIPE",
+  "EBADF",
+  "EIO",
+  "ECONNRESET",
+  "ENOTTY",
+  "ENXIO",
+  "ENODEV",
+  "ERR_STREAM_DESTROYED",
+]);
+
+function isClosedStreamError(error: unknown): boolean {
+  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
+    return CLOSED_STREAM_CODES.has(error.code);
+  }
+  return false;
+}
 
 function bunStreamOf(stream: OutputStream): typeof Bun.stdout {
   if (stream === "stdout") {
@@ -107,7 +124,12 @@ export function createOutputQueue(options: {
         .then(() => startStreamWrite("stderr", notice))
         .then(
           () => undefined,
-          () => undefined, // a notice nobody can read is not worth ending the attach for
+          (error: unknown): void => {
+            // A notice nobody can read because stderr is gone is not worth ending the attach for.
+            if (!isClosedStreamError(error)) {
+              failLater(error);
+            }
+          },
         );
       follow(state, written, notice.length);
     },
@@ -117,7 +139,12 @@ export function createOutputQueue(options: {
         .then(() => startStreamWrite("stdout", segment))
         .then(
           () => undefined,
-          () => undefined, // the terminal is gone: there is nothing left to put back
+          (error: unknown): void => {
+            // The terminal is gone: there is nothing left to put back.
+            if (!isClosedStreamError(error)) {
+              throw error;
+            }
+          },
         );
       follow(state, written, segment.length);
       await written;

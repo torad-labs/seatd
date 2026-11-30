@@ -66,7 +66,7 @@ export async function newDrainMachine(cleanups: Cleanups): Promise<Machine> {
       ...options,
     });
     cleanups.add(async () => {
-      await daemon.stop().catch(() => undefined);
+      await daemon.stop();
     });
     return daemon;
   };

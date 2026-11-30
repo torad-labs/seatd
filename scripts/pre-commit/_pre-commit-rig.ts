@@ -82,8 +82,21 @@ async function hookPath(tree: string, options: HookOptions): Promise<string> {
   return [`${tree}bin`, await linkedPrograms(`${tree}without-bun`, SYSTEM_PROGRAMS)].join(":");
 }
 
-/** The bytes of the tree's `.git/index`. */
-const indexOf = (tree: string): Promise<Uint8Array> => Bun.file(`${tree}.git/index`).bytes();
+function isMissingFile(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
+}
+
+/** The bytes of the tree's `.git/index`, or empty bytes when no index exists yet. */
+async function indexOf(tree: string): Promise<Uint8Array> {
+  try {
+    return await Bun.file(`${tree}.git/index`).bytes();
+  } catch (error) {
+    if (isMissingFile(error)) {
+      return new Uint8Array(0);
+    }
+    throw error;
+  }
+}
 
 /** runHook in the tree at `tree`, a new folder whose path ends in a slash, which holds the hook and `files`. */
 async function hookIn(
@@ -117,9 +130,9 @@ async function hookIn(
     await setUp(["git", "add", "--", ...staged], { cwd: tree, env });
   }
   await options.afterStaging?.(tree);
-  const before = await indexOf(tree).catch(() => new Uint8Array(0));
+  const before = await indexOf(tree);
   const hook = await runToEnd(hookCommand(tree, staged, options), { cwd: tree, env });
-  const after = await indexOf(tree).catch(() => new Uint8Array(0));
+  const after = await indexOf(tree);
   return {
     exit: hook.exit,
     stderr: hook.stderr,

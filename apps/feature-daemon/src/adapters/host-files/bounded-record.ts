@@ -10,6 +10,27 @@ const DECODER: TextDecoder = new TextDecoder();
 /** UTF-8's byte-order mark, which the decoder drops and `readFileSync`'s text kept. */
 const BYTE_ORDER_MARK: Uint8Array = new TextEncoder().encode("\uFEFF");
 
+const EXPECTED_RECORD_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "ELOOP",
+  "ENOTDIR",
+  "EISDIR",
+  "EACCES",
+  "EPERM",
+  "ENXIO",
+  "ENAMETOOLONG",
+]);
+
+function isExpectedRecordError(error: unknown): boolean {
+  if (error instanceof SyntaxError) {
+    return true;
+  }
+  if (error instanceof Error && "code" in error && typeof error.code === "string") {
+    return EXPECTED_RECORD_CODES.has(error.code);
+  }
+  return false;
+}
+
 function opensWithByteOrderMark(bytes: Uint8Array): boolean {
   return (
     bytes.length >= BYTE_ORDER_MARK.length && BYTE_ORDER_MARK.every((byte, index) => bytes[index] === byte)
@@ -52,8 +73,11 @@ function readBoundedJsonRecord(
     if (isJsonRecord(raw)) {
       return raw;
     }
-  } catch {
-    /* Missing, linked or unreadable is no record, never an empty one. */
+  } catch (error) {
+    if (!isExpectedRecordError(error)) {
+      throw error;
+    }
+    /* Missing, linked, unreadable or malformed JSON is no record, never an empty one. */
   } finally {
     if (descriptor !== undefined) {
       closeSync(descriptor);

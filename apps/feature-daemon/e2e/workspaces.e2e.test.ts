@@ -159,7 +159,7 @@ test("daemon restart retains exact revisioned window trees and named layouts wit
   cleanups.add(home.remove);
   const first = await bootDaemon(home, { storage: "sqlite-file" });
   cleanups.add(async () => {
-    await first.stop().catch(() => undefined);
+    await first.stop();
   });
   for (const seat of ["shell", "editor"]) {
     unwrap(await first.host.declare({ seat, provider: "/bin/bash", workDir: home.rootDir }));

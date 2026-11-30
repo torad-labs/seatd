@@ -124,12 +124,16 @@ export async function holderActivity(
   let input: InputWait | undefined;
   try {
     input = await deps.readInput?.(leader.pid, leader.identity, { cpuTicks: leader.cpuTicks });
-  } catch {
+  } catch (error) {
+    let detail = String(error);
+    if (error instanceof Error && error.message.length > 0) {
+      detail = error.message;
+    }
     input = {
       sampledAt: Date.now(),
       cpuTicks: null,
       hasTerminalInputWait: false,
-      reason: "The holder input observation could not be read.",
+      reason: `The holder input observation could not be read: ${detail}`,
     };
   }
   const after = await options.fresh();

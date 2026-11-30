@@ -150,8 +150,16 @@ async function readChild(home: string): Promise<ChildEnv> {
 function isAlive(pid: number): boolean {
   try {
     return process.kill(pid, 0);
-  } catch {
-    return false;
+  } catch (error: unknown) {
+    if (error instanceof Error && "code" in error) {
+      if (error.code === "ESRCH") {
+        return false;
+      }
+      if (error.code === "EPERM") {
+        return true;
+      }
+    }
+    throw error;
   }
 }
 

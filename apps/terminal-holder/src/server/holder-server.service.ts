@@ -239,10 +239,11 @@ function _received(state: ServerState, connection: Connection, chunk: Uint8Array
 
 function _opened(state: ServerState, transport: Transport): ConnectionHooks {
   state.serial += 1;
+  const { serial } = state;
   const connection: Connection = {
-    serial: state.serial,
+    serial,
     transport,
-    queue: createOutboundQueue(transport),
+    queue: createOutboundQueue(transport, (error) => state.deps.logger.warn("write", { serial, error })),
     decoder: createHolderFrameDecoder(),
     phase: "greeting",
     helloTimer: undefined,

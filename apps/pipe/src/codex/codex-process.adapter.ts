@@ -15,7 +15,7 @@ import { createSessionRecordStore } from "../acp/acp-session-record.adapter.ts";
 import { resolveFallbackClaudeVersion } from "../acp/acp-version.adapter.ts";
 import { stripChildCredentials } from "../child-credentials.policy.ts";
 import type { CodexSessionDeps, CodexStartOptions } from "./codex.types.ts";
-import { createCodexChannel } from "./codex-channel.adapter.ts";
+import { createCodexChannel, describeError, isClosedPipeError } from "./codex-channel.adapter.ts";
 import { codexMcpLaunchOf } from "./codex-mcp.policy.ts";
 import { readCodexRolloutTail } from "./codex-rollout.adapter.ts";
 import { runCodexSession } from "./codex-session.service.ts";
@@ -31,6 +31,16 @@ type CodexProcess = Bun.Subprocess<"pipe", "pipe", "pipe">;
 interface CodexResources {
   readonly children: Set<CodexProcess>;
   record: SessionRecordStore | undefined;
+}
+
+function writeStderr(line: string): void {
+  process.stderr.write(`${line}\n`);
+}
+
+function logCodexStreamError(label: string, error: unknown): void {
+  if (!isClosedPipeError(error)) {
+    writeStderr(`seatd-pipe --codex: ${label}: ${describeError(error)}`);
+  }
 }
 
 function startCodexProcess(
@@ -67,15 +77,18 @@ function startCodexProcess(
     stdout: proc.stdout,
     stderr: proc.stderr,
     close: (): void => closeCodexProcess(proc),
+    onError: writeStderr,
   });
   return { connection, reason: "" };
 }
 
 function closeCodexProcess(proc: CodexProcess): void {
   try {
-    void Promise.resolve(proc.stdin.end()).catch(() => undefined);
-  } catch {
-    // Ignore already-closed stdin.
+    void Promise.resolve(proc.stdin.end()).catch((error: unknown) => {
+      logCodexStreamError("closing child stdin failed", error);
+    });
+  } catch (error: unknown) {
+    logCodexStreamError("closing child stdin failed", error);
   }
   if (proc.exitCode === null && proc.signalCode === null) {
     proc.kill();
@@ -104,7 +117,9 @@ function stdinBytes(reader: ReadableStreamDefaultReader<Uint8Array>): AsyncItera
 function openCodexInput(signal: AbortSignal): Disposable & { readonly lines: AsyncIterable<string> } {
   const reader = Bun.stdin.stream().getReader();
   const end = (): void => {
-    void reader.cancel().catch(() => undefined);
+    void reader.cancel().catch((error: unknown) => {
+      logCodexStreamError("cancelling stdin reader failed", error);
+    });
   };
   signal.addEventListener("abort", end, { once: true });
   return {
@@ -227,9 +242,7 @@ function sessionDeps(
     writeLine: (line: JsonRecord): void => {
       process.stdout.write(`${JSON.stringify(line)}\n`);
     },
-    log: (line: string): void => {
-      process.stderr.write(`${line}\n`);
-    },
+    log: writeStderr,
     startCodex: (start: CodexStartOptions): ReturnType<CodexSessionDeps["startCodex"]> => {
       if (options.signal.aborted) {
         return Promise.resolve({ connection: undefined, reason: "codex bridge is stopping" });
@@ -253,14 +266,7 @@ function sessionDeps(
   };
 }
 
-async function runCodexBridge(
-  argv: readonly string[],
-  options: {
-    readonly resources: CodexResources;
-    readonly lines: AsyncIterable<string>;
-    readonly signal: AbortSignal;
-  },
-): Promise<void> {
+async function runCodexBridge(argv: readonly string[], options: BridgeRunOptions): Promise<void> {
   const bridge = parseCodexBridgeConfig(argv, Bun.env.HOME);
   const launch = parseClaudeArgs(bridge.restArgv, {
     fallbackVersion: await resolveFallbackClaudeVersion(bridge.restArgv, Bun.env),

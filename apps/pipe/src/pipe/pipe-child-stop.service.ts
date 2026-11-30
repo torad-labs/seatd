@@ -1,3 +1,4 @@
+import { describeError } from "./pipe-relay-framing.policy.ts";
 import type { ChildExit, PipeChild, PipeRunDeps } from "./pipe-run.types.ts";
 
 /*
@@ -6,12 +7,32 @@ import type { ChildExit, PipeChild, PipeRunDeps } from "./pipe-run.types.ts";
  */
 
 const SWAP_TERM_TIMEOUT_MS = 5000;
+const CLOSED_PIPE_CODES: ReadonlySet<string> = new Set([
+  "EPIPE",
+  "ERR_STREAM_DESTROYED",
+  "ECONNRESET",
+  "EBADF",
+]);
+
+function isClosedPipeError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    CLOSED_PIPE_CODES.has(error.code)
+  );
+}
 
 export async function stopOutgoingChild(
-  deps: Pick<PipeRunDeps, "sleep">,
+  deps: Pick<PipeRunDeps, "sleep" | "err">,
   child: PipeChild,
 ): Promise<ChildExit> {
-  await Promise.resolve(child.input?.end()).catch(() => undefined);
+  await Promise.resolve(child.input?.end()).catch((error: unknown) => {
+    if (isClosedPipeError(error)) {
+      return;
+    }
+    deps.err(`seatd-pipe: closing outgoing child input failed: ${describeError(error)}`);
+  });
   child.signal("SIGTERM");
   let hasExited = false;
   const waited = child.exited.then((exit) => {

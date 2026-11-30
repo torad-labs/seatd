@@ -132,9 +132,18 @@ function toldUserPrefixes(
   return [options.userPrefix];
 }
 
-export type { PrefixScanState };
+/** Formats an unknown thrown value into a concise message for stderr diagnostics. */
+function describeError(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
+export type { FirstLineState, PrefixScanState };
 export {
   bytesOf,
+  describeError,
   EMPTY,
   joined,
   keepFirstLine,

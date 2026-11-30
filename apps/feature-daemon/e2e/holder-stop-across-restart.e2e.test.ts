@@ -54,7 +54,7 @@ function holderOf(home: RealDaemonHome): () => TerminalHolder {
 async function bootOver(home: RealDaemonHome): Promise<BootedDaemon> {
   const daemon = await bootDaemon(home, { storage: "sqlite-file", holder: holderOf(home) });
   cleanups.add(async () => {
-    await daemon.stop().catch(() => undefined);
+    await daemon.stop();
   });
   return daemon;
 }

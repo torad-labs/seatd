@@ -8,6 +8,13 @@ const POLL_MS = 20;
 /** How many characters of a UUID tell two tests' folders apart. */
 const UNIQUE_LENGTH = 8;
 
+function isMissingPath(error: unknown): boolean {
+  if (typeof error === "object" && error !== null && "code" in error) {
+    return error.code === "ENOENT" || error.code === "ENOTDIR";
+  }
+  return false;
+}
+
 /** A socket handler that takes connections and ignores everything they do. */
 export const IDLE_SOCKET_HANDLER: Bun.SocketHandler<undefined> = {
   open: (): void => undefined,
@@ -20,8 +27,11 @@ export const IDLE_SOCKET_HANDLER: Bun.SocketHandler<undefined> = {
 export async function isSocketAt(path: string): Promise<boolean> {
   try {
     return (await Bun.file(path).stat()).isSocket();
-  } catch {
-    return false;
+  } catch (error) {
+    if (isMissingPath(error)) {
+      return false;
+    }
+    throw error;
   }
 }
 
@@ -29,8 +39,11 @@ export async function hasFileAt(path: string): Promise<boolean> {
   try {
     await Bun.file(path).stat();
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    if (isMissingPath(error)) {
+      return false;
+    }
+    throw error;
   }
 }
 

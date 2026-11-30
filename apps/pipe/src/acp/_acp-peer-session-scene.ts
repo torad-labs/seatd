@@ -17,6 +17,7 @@ import type {
   SessionRecordStore,
 } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
+import { describeError } from "./acp-error.policy.ts";
 import { createTranscriptStore } from "./acp-files.adapter.ts";
 import type { SettingsHooks } from "./acp-hook-edge.types.ts";
 import type { PeerEnv, PeerInbox, PeerInboxOptions } from "./acp-peer.types.ts";
@@ -189,7 +190,11 @@ async function startPeerSession(
   const running = runAcpSession(sceneDeps(harness, { ...options, root, pid, record: store, env }), input, {
     ...(options.shutdown !== undefined && { shutdown: options.shutdown }),
   });
-  void running.catch(() => undefined);
+  void running.catch((error: unknown) => {
+    if (options.failedInput === undefined) {
+      harness.deps.log(`seatd-pipe test scene: unexpected session failure: ${describeError(error)}`);
+    }
+  });
   const socketPath = `${root}/cc-socks/${pid}.sock`;
   const keyPath = inboxKeyPath(root, pid, socketPath);
   await published.promise;

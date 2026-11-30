@@ -10,8 +10,11 @@ import type { PipeRead, PipeWatch } from "#features/messaging/pipe-session.port.
 function recordOf(line: string): unknown {
   try {
     return JSON.parse(line);
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return undefined;
+    }
+    throw error;
   }
 }
 

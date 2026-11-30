@@ -125,6 +125,13 @@ function finish(send: PendingSend, outcome: MessageChannelOutcome): void {
   send.resolve(outcome);
 }
 
+function errorDetail(error: unknown): string {
+  if (error instanceof Error && error.message.length > 0) {
+    return error.message;
+  }
+  return String(error);
+}
+
 function flush(send: PendingSend, socket: Bun.Socket): void {
   if (send.isDone) {
     return;
@@ -137,8 +144,8 @@ function flush(send: PendingSend, socket: Bun.Socket): void {
     if (send.offset === send.options.bytes.byteLength) {
       finish(send, { kind: "sent" });
     }
-  } catch {
-    finish(send, { kind: "uncertain", reason: "native socket write failed" });
+  } catch (error) {
+    finish(send, { kind: "uncertain", reason: `native socket write failed: ${errorDetail(error)}` });
   }
 }
 
@@ -217,7 +224,9 @@ function writeOnce(request: PeerSend, options: WriteOptions): Promise<MessageCha
           finish(send, incompletePeerWrite(send.offset, "native socket closed before the full write"));
         },
       },
-    }).catch(() => finish(send, incompletePeerWrite(send.offset, "native inbox is unreachable")));
+    }).catch((error: unknown) =>
+      finish(send, incompletePeerWrite(send.offset, `native inbox is unreachable: ${errorDetail(error)}`)),
+    );
   });
 }
 

@@ -58,8 +58,10 @@ function hasRecord(recordsDir: string): true | undefined {
     if (new Bun.Glob("*.json").scanSync({ cwd: recordsDir }).next().done === false) {
       return true;
     }
-  } catch {
-    // The folder is made with the first record.
+  } catch (error: unknown) {
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+      throw error;
+    }
   }
   return undefined;
 }

@@ -31,9 +31,19 @@ async function stopStartedHolder(holder: Bun.Subprocess<"ignore", "ignore", "pip
   holder.kill("SIGTERM");
   try {
     await within(holder.exited, "the holder to exit");
-  } catch {
+  } catch (gracefulError: unknown) {
     holder.kill("SIGKILL");
-    await within(holder.exited, "the killed holder to exit");
+    try {
+      await within(holder.exited, "the killed holder to exit");
+    } catch (killError: unknown) {
+      throw new Error(
+        `the holder did not exit after SIGTERM (${String(gracefulError)}) or SIGKILL (${String(killError)})`,
+        { cause: killError },
+      );
+    }
+    process.stderr.write(
+      `real-holder did not exit gracefully on SIGTERM (${String(gracefulError)}); killed with SIGKILL\n`,
+    );
   }
 }
 
@@ -127,11 +137,21 @@ export async function stopHolderProcess(pid: number): Promise<void> {
   process.kill(pid, "SIGTERM");
   try {
     await waitUntil(async () => !(await isRunning(pid)), `holder ${pid} to exit`);
-  } catch {
+  } catch (gracefulError: unknown) {
     if (await isRunning(pid)) {
       process.kill(pid, "SIGKILL");
     }
-    await waitUntil(async () => !(await isRunning(pid)), `killed holder ${pid} to exit`);
+    try {
+      await waitUntil(async () => !(await isRunning(pid)), `killed holder ${pid} to exit`);
+    } catch (killError: unknown) {
+      throw new Error(
+        `holder ${pid} did not exit after SIGTERM (${String(gracefulError)}) or SIGKILL (${String(killError)})`,
+        { cause: killError },
+      );
+    }
+    process.stderr.write(
+      `holder ${pid} did not exit gracefully on SIGTERM (${String(gracefulError)}); killed with SIGKILL\n`,
+    );
   }
 }
 

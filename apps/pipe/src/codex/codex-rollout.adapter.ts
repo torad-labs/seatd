@@ -4,6 +4,14 @@
  */
 
 const ROLLOUT_TAIL_BYTES = 16_777_216;
+const ABSENT_ROLLOUT_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "ENOTDIR",
+  "EISDIR",
+  "EACCES",
+  "EPERM",
+  "ELOOP",
+]);
 
 /** The last 16 MiB of a rollout file, or undefined when it cannot be read. */
 async function readCodexRolloutTail(path: string): Promise<string | undefined> {
@@ -13,8 +21,16 @@ async function readCodexRolloutTail(path: string): Promise<string | undefined> {
       return undefined;
     }
     return await file.slice(Math.max(0, file.size - ROLLOUT_TAIL_BYTES)).text();
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      typeof error.code === "string" &&
+      ABSENT_ROLLOUT_CODES.has(error.code)
+    ) {
+      return undefined;
+    }
+    throw error;
   }
 }
 

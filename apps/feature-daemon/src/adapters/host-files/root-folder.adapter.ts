@@ -59,7 +59,18 @@ export function findLegacyProof(path: string): ProofFinding {
 export function realPathOf(path: string): string {
   try {
     return realpathSync(path);
-  } catch {
-    return path;
+  } catch (error) {
+    const code = codeOf(error);
+    if (
+      code === "ENOENT" ||
+      code === "ENOTDIR" ||
+      code === "EACCES" ||
+      code === "EPERM" ||
+      code === "ELOOP" ||
+      code === "ENAMETOOLONG"
+    ) {
+      return path;
+    }
+    throw error;
   }
 }

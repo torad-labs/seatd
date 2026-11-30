@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
 import { createTestRoot } from "#composition/test-root.ts";
 import { createCleanups } from "./_cleanups.ts";
 import {
+  type BootedDaemon,
   bootDaemon,
   connectRaw,
   drive,
@@ -27,6 +28,20 @@ const cleanups = createCleanups();
 
 afterEach(cleanups.runAll);
 
+async function connectRawWhenFree(daemon: BootedDaemon): Promise<RawConnection> {
+  let lastConnectError: unknown;
+  for (let attempt = 0; attempt < HOST_TOKEN_FREE_ATTEMPTS; attempt += 1) {
+    daemon.root.clock.advance(CLOCK_SLICE_MS);
+    try {
+      return await connectRaw(daemon.root.config.socketPath, daemon.hostToken);
+    } catch (error: unknown) {
+      lastConnectError = error;
+      await Bun.sleep(1);
+    }
+  }
+  throw new Error("the host token never freed for the raw connection", { cause: lastConnectError });
+}
+
 describe("error codes", () => {
   test("an unknown seat, an untrusted provider, and a seat's token that is refused nothing", async () => {
     const daemon = await cleanups.startDaemon();
@@ -50,17 +65,7 @@ describe("error codes", () => {
     // The host token holds one active connection: the library client lets go before the raw
     // connection takes its place, and the token frees when the daemon sees the socket close.
     daemon.host.close();
-    let raw: RawConnection | undefined;
-    for (let attempt = 0; attempt < HOST_TOKEN_FREE_ATTEMPTS && raw === undefined; attempt += 1) {
-      daemon.root.clock.advance(CLOCK_SLICE_MS);
-      raw = await connectRaw(daemon.root.config.socketPath, daemon.hostToken).catch(() => undefined);
-      if (raw === undefined) {
-        await Bun.sleep(1);
-      }
-    }
-    if (raw === undefined) {
-      throw new Error("the host token never freed for the raw connection");
-    }
+    const raw = await connectRawWhenFree(daemon);
 
     raw.sendPayload('{"verb":123}');
     const malformed = await raw.next();
@@ -104,11 +109,7 @@ describe("daemon life: refusing", () => {
       providerBinDir: daemon.home.providerBinDir,
     });
     cleanups.add(async () => {
-      try {
-        await rival[Symbol.asyncDispose]();
-      } catch {
-        // The rival may already be torn down with its refused run.
-      }
+      await rival[Symbol.asyncDispose]();
     });
     expect(await drive(rival, rival.run())).toBe(1);
     expect(unwrap(await daemon.host.list()).seats).toHaveLength(0);
@@ -129,7 +130,7 @@ describe("daemon life: recovering", () => {
 
     const second = await bootDaemon(home, { storage: "sqlite-file" });
     cleanups.add(async () => {
-      await second.stop().catch(() => undefined);
+      await second.stop();
     });
     // Nothing is adopted: the crashed run's seat is not live under the new daemon.
     expect(unwrap(await second.host.list()).seats).toHaveLength(0);

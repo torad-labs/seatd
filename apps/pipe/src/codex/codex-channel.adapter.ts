@@ -7,9 +7,49 @@ interface CodexChannelEdges {
   readonly stdout: ReadableStream<Uint8Array>;
   readonly stderr: ReadableStream<Uint8Array>;
   close(): void;
+  onError?(line: string): void;
 }
 
 const STDERR_TAIL_LIMIT = 4096;
+const CLOSED_PIPE_CODES: ReadonlySet<string> = new Set([
+  "EPIPE",
+  "ERR_STREAM_DESTROYED",
+  "ECONNRESET",
+  "EBADF",
+]);
+
+function describeError(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
+function isClosedPipeError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    CLOSED_PIPE_CODES.has(error.code)
+  );
+}
+
+function appendStderrTail(channel: CodexChannel, line: string): void {
+  channel.stderrTail = `${channel.stderrTail}${line}\n`.slice(-STDERR_TAIL_LIMIT);
+}
+
+function reportChannelError(channel: CodexChannel, label: string, error: unknown): void {
+  const message = `seatd-pipe --codex: ${label} failed: ${describeError(error)}`;
+  appendStderrTail(channel, message);
+  channel.edges.onError?.(message);
+}
+
+function reportWriteError(channel: CodexChannel, label: string, error: unknown): void {
+  if (channel.isEnded || isClosedPipeError(error)) {
+    return;
+  }
+  reportChannelError(channel, label, error);
+}
 
 interface CodexChannel {
   readonly edges: CodexChannelEdges;
@@ -51,13 +91,18 @@ function writeChannelJson(channel: CodexChannel, payload: JsonRecord): boolean {
   }
   try {
     // A child that exits between our isEnded check and its stdout EOF fails the write asynchronously (EPIPE);
-    // the drain's EOF settles every pending request, so the rejection carries nothing left to handle.
+    // the drain's EOF settles every pending request, while any unexpected write failure is reported.
     void Promise.resolve(
       channel.edges.stdin.write(channel.encoder.encode(`${JSON.stringify(payload)}\n`)),
-    ).catch(() => undefined);
-    void Promise.resolve(channel.edges.stdin.flush()).catch(() => undefined);
+    ).catch((error: unknown) => {
+      reportWriteError(channel, "stdin write", error);
+    });
+    void Promise.resolve(channel.edges.stdin.flush()).catch((error: unknown) => {
+      reportWriteError(channel, "stdin flush", error);
+    });
     return true;
-  } catch {
+  } catch (error: unknown) {
+    reportWriteError(channel, "stdin write", error);
     return false;
   }
 }
@@ -70,8 +115,11 @@ function handleCodexLine(channel: CodexChannel, line: string): void {
   let parsed: unknown;
   try {
     parsed = JSON.parse(trimmed);
-  } catch {
-    return;
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return;
+    }
+    throw error;
   }
   if (!isJsonRecord(parsed)) {
     return;
@@ -105,8 +153,8 @@ function startDrains(channel: CodexChannel): void {
       for await (const line of linesOfBytes(bytesOfReadable(channel.edges.stdout))) {
         handleCodexLine(channel, line);
       }
-    } catch {
-      // A broken stdout ends the channel just like EOF.
+    } catch (error: unknown) {
+      reportChannelError(channel, "stdout read", error);
     } finally {
       finishChannel(channel);
     }
@@ -114,10 +162,10 @@ function startDrains(channel: CodexChannel): void {
   void (async (): Promise<void> => {
     try {
       for await (const line of linesOfBytes(bytesOfReadable(channel.edges.stderr))) {
-        channel.stderrTail = `${channel.stderrTail}${line}\n`.slice(-STDERR_TAIL_LIMIT);
+        appendStderrTail(channel, line);
       }
-    } catch {
-      // Ignore stderr errors on exit.
+    } catch (error: unknown) {
+      reportChannelError(channel, "stderr read", error);
     }
   })();
 }
@@ -198,4 +246,4 @@ function createCodexChannel(edges: CodexChannelEdges): AcpConnection {
   return connectionOfChannel(channel);
 }
 
-export { createCodexChannel };
+export { createCodexChannel, describeError, isClosedPipeError };

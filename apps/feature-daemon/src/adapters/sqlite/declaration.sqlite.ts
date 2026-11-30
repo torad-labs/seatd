@@ -33,8 +33,11 @@ function parseExtraArgs(cell: string): Result<readonly string[], string> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(cell);
-  } catch {
-    return err("extra_args is not valid JSON");
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return err("extra_args is not valid JSON");
+    }
+    throw error;
   }
   if (!isStringArray(parsed)) {
     return err("extra_args is not an array of strings");
@@ -49,8 +52,11 @@ function parseEnv(cell: string | null): Result<Readonly<Record<string, string>> 
   let parsed: unknown;
   try {
     parsed = JSON.parse(cell);
-  } catch {
-    return err("env is not valid JSON");
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return err("env is not valid JSON");
+    }
+    throw error;
   }
   if (
     typeof parsed !== "object" ||

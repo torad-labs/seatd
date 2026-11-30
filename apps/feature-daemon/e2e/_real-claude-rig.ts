@@ -64,11 +64,30 @@ async function stopRig(rig: Rig | undefined): Promise<void> {
   if (rig === undefined) {
     return;
   }
+  const errors: unknown[] = [];
   for (const seat of rig.seats) {
-    await rig.daemon.host.kill(seat).catch(() => undefined);
+    try {
+      await rig.daemon.host.kill(seat);
+    } catch (error: unknown) {
+      errors.push(new Error(`failed to kill seat ${seat} during teardown`, { cause: error }));
+    }
   }
-  await rig.daemon.close().catch(() => undefined);
-  await removePlace({ dir: PRIVATE_DIR, home: "", root: "", isRootNamed: true });
+  try {
+    await rig.daemon.close();
+  } catch (error: unknown) {
+    errors.push(new Error("failed to close daemon during teardown", { cause: error }));
+  }
+  try {
+    await removePlace({ dir: PRIVATE_DIR, home: "", root: "", isRootNamed: true });
+  } catch (error: unknown) {
+    errors.push(new Error("failed to remove rig directory during teardown", { cause: error }));
+  }
+  if (errors.length === 1) {
+    throw errors[0];
+  }
+  if (errors.length > 1) {
+    throw new AggregateError(errors, "real-claude rig teardown failed");
+  }
 }
 
 function screenOf(host: SeatdClient, seat: string): Promise<string> {

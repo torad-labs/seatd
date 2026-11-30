@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { isPidAliveOnError } from "./acp-error.policy.ts";
 import { createHookRunner } from "./acp-hook-run.adapter.ts";
 
 /*
@@ -45,8 +46,8 @@ function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error: unknown) {
+    return isPidAliveOnError(error);
   }
 }
 

@@ -47,14 +47,20 @@ function disabledNamesOfManifestBytes(bytes: Uint8Array): ReadonlySet<string> | 
   let text: string;
   try {
     text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    if (error instanceof TypeError) {
+      return undefined;
+    }
+    throw error;
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return undefined;
+    }
+    throw error;
   }
   if (!(isJsonRecord(parsed) && Array.isArray(parsed.skills))) {
     return undefined;

@@ -10,6 +10,29 @@ const NEWLINE_BYTE = 10;
 
 const utf8 = new TextDecoder();
 
+/** Transient OS/filesystem error codes expected when probing rotating files or exiting processes. */
+const EXPECTED_FS_ERROR_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "ENOTDIR",
+  "EACCES",
+  "EPERM",
+  "ELOOP",
+  "EISDIR",
+  "ENXIO",
+  "ENAMETOOLONG",
+  "EAGAIN",
+  "ESRCH",
+]);
+
+function isExpectedFsError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    EXPECTED_FS_ERROR_CODES.has(error.code)
+  );
+}
+
 interface TranscriptFile {
   readonly path: string;
   readonly modifiedAtMs: number;
@@ -42,8 +65,11 @@ function joinPath(base: string, suffix: string): string {
 function resolveDirectory(path: string): string {
   try {
     return realpathSync(path);
-  } catch {
-    return withoutTrailingSlash(path);
+  } catch (error) {
+    if (isExpectedFsError(error)) {
+      return withoutTrailingSlash(path);
+    }
+    throw error;
   }
 }
 
@@ -54,7 +80,10 @@ function resolveDirectory(path: string): string {
 function resolveFolder(path: string): string {
   try {
     return realpathSync(path);
-  } catch {
+  } catch (error) {
+    if (!isExpectedFsError(error)) {
+      throw error;
+    }
     const cut = path.lastIndexOf("/");
     if (cut <= 0) {
       return path;
@@ -94,8 +123,11 @@ function modifiedAtMs(path: string): number | undefined {
       return stat.mtimeMs;
     }
     return undefined;
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (isExpectedFsError(error)) {
+      return undefined;
+    }
+    throw error;
   }
 }
 
@@ -103,16 +135,22 @@ function scanFiles(options: { readonly cwd: string; readonly pattern: string }):
   try {
     const relative = [...new Bun.Glob(options.pattern).scanSync({ cwd: options.cwd, onlyFiles: true })];
     return relative.map((name) => joinPath(options.cwd, name));
-  } catch {
-    return [];
+  } catch (error) {
+    if (isExpectedFsError(error)) {
+      return [];
+    }
+    throw error;
   }
 }
 
 function listFolder(path: string): string[] {
   try {
     return readdirSync(path);
-  } catch {
-    return [];
+  } catch (error) {
+    if (isExpectedFsError(error)) {
+      return [];
+    }
+    throw error;
   }
 }
 
@@ -144,8 +182,11 @@ function readFirstLine(path: string, maxBytes: number): FirstLine {
   let descriptor: number;
   try {
     descriptor = openSync(path, "r");
-  } catch {
-    return { kind: "pending" };
+  } catch (error) {
+    if (isExpectedFsError(error)) {
+      return { kind: "pending" };
+    }
+    throw error;
   }
   try {
     const wanted = Math.min(fstatSync(descriptor).size, maxBytes);
@@ -162,8 +203,11 @@ function readFirstLine(path: string, maxBytes: number): FirstLine {
       return { kind: "unusable" };
     }
     return { kind: "pending" };
-  } catch {
-    return { kind: "pending" };
+  } catch (error) {
+    if (isExpectedFsError(error)) {
+      return { kind: "pending" };
+    }
+    throw error;
   } finally {
     closeSync(descriptor);
   }
@@ -177,8 +221,11 @@ function readSmallFile(
   let descriptor: number;
   try {
     descriptor = openSync(path, "r");
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (isExpectedFsError(error)) {
+      return undefined;
+    }
+    throw error;
   }
   try {
     const stat = fstatSync(descriptor);
@@ -188,8 +235,11 @@ function readSmallFile(
     const buffer = new Uint8Array(stat.size);
     const length = readSync(descriptor, buffer, 0, stat.size, 0);
     return { text: utf8.decode(buffer.subarray(0, length)), modifiedAtMs: stat.mtimeMs };
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (isExpectedFsError(error)) {
+      return undefined;
+    }
+    throw error;
   } finally {
     closeSync(descriptor);
   }
@@ -210,6 +260,7 @@ function sessionFilePath(options: {
 export type { DirectoryResolver, FirstLine };
 export {
   createDirectoryResolver,
+  isExpectedFsError,
   isSameDirectory,
   joinPath,
   listFolder,

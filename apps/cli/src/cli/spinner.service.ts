@@ -10,6 +10,31 @@ const ESC = "\u001b";
 /** Back to the line's start, and the line erased: where each frame is drawn, and how the spinner is cleared. */
 const OVER_LINE = `\r${ESC}[2K`;
 
+const CLOSED_ERR_CODES: ReadonlySet<string> = new Set([
+  "EPIPE",
+  "EBADF",
+  "EIO",
+  "ECONNRESET",
+  "ENOTTY",
+  "ENXIO",
+  "ENODEV",
+  "ERR_STREAM_DESTROYED",
+]);
+const CLOSED_ERR_MESSAGE = /^(?:EPIPE|EBADF|EIO|ECONNRESET|ENOTTY|ENXIO|ENODEV|ERR_STREAM_DESTROYED)\b/u;
+
+function isTerminalDrawRefusal(error: unknown): boolean {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    CLOSED_ERR_CODES.has(error.code)
+  ) {
+    return true;
+  }
+  return error instanceof Error && CLOSED_ERR_MESSAGE.test(error.message);
+}
+
 const NO_SPINNER: Spinner = Object.freeze({
   say: (): void => undefined,
   stop: (): Promise<void> => Promise.resolve(),
@@ -37,8 +62,8 @@ export function startSpinner(input: {
   let turn = 0;
   let drawing = Promise.resolve();
   let timer: ReturnType<typeof setInterval> | undefined;
-  // A spinner is decoration: a draw standard error refuses stops the drawing, the frames already queued behind it
-  // included, and never fails the command it waits on.
+  // A spinner is decoration: a draw standard error refuses because the terminal went away stops the drawing,
+  // the frames already queued behind it included, and never fails the command it waits on. Unexpected errors rethrow.
   let isRefused = false;
   const drawAfter = (line: string): void => {
     drawing = drawing
@@ -48,9 +73,13 @@ export function startSpinner(input: {
         }
         return undefined;
       })
-      .catch((): void => {
-        isRefused = true;
+      .catch((error: unknown): void => {
         clearInterval(timer);
+        if (isTerminalDrawRefusal(error)) {
+          isRefused = true;
+          return;
+        }
+        throw error;
       });
   };
   const frame = (): void => {

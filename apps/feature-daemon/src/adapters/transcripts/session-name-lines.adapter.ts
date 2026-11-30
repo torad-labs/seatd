@@ -1,6 +1,7 @@
 import { closeSync, constants, fstatSync, openSync, writeSync } from "node:fs";
 import type { SessionNameLines } from "#features/names/session-name-lines.port.ts";
-import { NEWLINE_BYTE, readRange, withDescriptor } from "./transcript-bytes.adapter.ts";
+import { NEWLINE_BYTE, NotRegularFileError, readRange, withDescriptor } from "./transcript-bytes.adapter.ts";
+import { isExpectedFsError } from "./transcript-files.ts";
 
 const KIBIBYTE = 1024;
 const MAX_READ_MEBIBYTES = 4;
@@ -87,9 +88,12 @@ function readNewLines(
       offsets.set(path, read.end);
       return read.lines;
     });
-  } catch {
-    // A file not there yet, or one this user may not read, has no names to give.
-    return undefined;
+  } catch (error) {
+    if (error instanceof NotRegularFileError || isExpectedFsError(error)) {
+      // A file not there yet, non-regular, or one this user may not read, has no names to give.
+      return undefined;
+    }
+    throw error;
   }
 }
 
@@ -147,6 +151,41 @@ function readLinesHolding(path: string, needle: string): readonly string[] | und
   }
 }
 
+function isExpectedAppendError(error: unknown): boolean {
+  const code = codeOf(error);
+  return isExpectedFsError(error) || code === "EROFS" || code === "ENOSPC";
+}
+
+function appendLineToFile(path: string, line: string): boolean {
+  let descriptor: number | undefined;
+  try {
+    // Open without O_CREAT and with O_NOFOLLOW | O_NONBLOCK so symlinks and FIFOs are never written through.
+    descriptor = openSync(path, APPEND_EXISTING_FLAGS);
+    if (!fstatSync(descriptor).isFile()) {
+      return false;
+    }
+    const encoded = new TextEncoder().encode(`${line}\n`);
+    let written = 0;
+    while (written < encoded.byteLength) {
+      const took = writeSync(descriptor, encoded, written);
+      if (took === 0) {
+        return false;
+      }
+      written += took;
+    }
+    return true;
+  } catch (error) {
+    if (isExpectedAppendError(error)) {
+      return false;
+    }
+    throw error;
+  } finally {
+    if (descriptor !== undefined) {
+      closeSync(descriptor);
+    }
+  }
+}
+
 /** Session names read from the files their harness appends them to, each file followed from where it was last read. */
 export function createSessionNameLines(): SessionNameLines {
   const state: ReadState = { offsets: new Map(), cut: new Set() };
@@ -158,31 +197,6 @@ export function createSessionNameLines(): SessionNameLines {
     isReadFromStart: (path: string): boolean => !state.cut.has(path),
     linesHolding: (path: string, needle: string): readonly string[] | undefined =>
       readLinesHolding(path, needle),
-    append: (path: string, line: string): boolean => {
-      let descriptor: number | undefined;
-      try {
-        // Open without O_CREAT and with O_NOFOLLOW | O_NONBLOCK so symlinks and FIFOs are never written through.
-        descriptor = openSync(path, APPEND_EXISTING_FLAGS);
-        if (!fstatSync(descriptor).isFile()) {
-          return false;
-        }
-        const encoded = new TextEncoder().encode(`${line}\n`);
-        let written = 0;
-        while (written < encoded.byteLength) {
-          const took = writeSync(descriptor, encoded, written);
-          if (took === 0) {
-            return false;
-          }
-          written += took;
-        }
-        return true;
-      } catch {
-        return false;
-      } finally {
-        if (descriptor !== undefined) {
-          closeSync(descriptor);
-        }
-      }
-    },
+    append: (path: string, line: string): boolean => appendLineToFile(path, line),
   };
 }

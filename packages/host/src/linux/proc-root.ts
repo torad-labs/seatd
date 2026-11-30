@@ -7,6 +7,14 @@ import { MAX_STAT_BYTES } from "./stat-line.ts";
  * the table is the one the adapter started with.
  */
 
+const UNREADABLE_FOLDER_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "EACCES",
+  "EPERM",
+  "ENOTDIR",
+  "ELOOP",
+]);
+
 export function codeOf(error: unknown): string | undefined {
   if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
     return error.code;
@@ -35,8 +43,12 @@ export function identityOf(folder: string): string | undefined {
   try {
     const record = statSync(folder, { bigint: true });
     return `${record.dev}:${record.ino}`;
-  } catch {
-    return undefined;
+  } catch (error) {
+    const code = codeOf(error);
+    if (code !== undefined && UNREADABLE_FOLDER_CODES.has(code)) {
+      return undefined;
+    }
+    throw error;
   }
 }
 

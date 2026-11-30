@@ -69,9 +69,14 @@ async function removePlace(place: PlainPlace | undefined): Promise<void> {
 }
 
 async function logLinesOf(path: string): Promise<LogLine[]> {
-  const text = await Bun.file(path)
-    .text()
-    .catch(() => "");
+  let text = "";
+  try {
+    text = await Bun.file(path).text();
+  } catch (error: unknown) {
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+      throw error;
+    }
+  }
   return text
     .split("\n")
     .filter((line) => line.startsWith("{"))
@@ -80,21 +85,30 @@ async function logLinesOf(path: string): Promise<LogLine[]> {
 
 async function connect(place: PlainPlace, logPath: string): Promise<{ host: SeatdClient; token: string }> {
   const deadline = Date.now() + WAIT_MS;
+  let lastError: unknown;
   while (Date.now() < deadline) {
-    const token = (
-      await Bun.file(`${place.root}/host.token`)
-        .text()
-        .catch(() => "")
-    ).trim();
+    let token = "";
+    try {
+      token = (await Bun.file(`${place.root}/host.token`).text()).trim();
+    } catch (error: unknown) {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+        throw error;
+      }
+      lastError = error;
+    }
     if (token.length > 0) {
       const connected = await createSeatdClient({ socketPath: `${place.root}/seatd.sock`, token });
       if (connected.ok) {
         return { host: connected.value, token };
       }
+      lastError = connected.error;
     }
     await Bun.sleep(POLL_MS);
   }
-  throw new Error(`the isolated daemon did not answer: ${await Bun.file(logPath).text()}`);
+  const log = await Bun.file(logPath)
+    .text()
+    .catch((error: unknown) => `(could not read daemon log: ${String(error)})`);
+  throw new Error(`the isolated daemon did not answer: ${log}`, { cause: lastError });
 }
 
 /** Boots the daemon on `place`, with `settings` among its variables. */

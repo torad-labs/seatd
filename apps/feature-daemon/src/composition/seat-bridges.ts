@@ -175,6 +175,7 @@ export interface SeatSubmitDeps {
   harnessOf(seat: SeatName): HarnessProfile | undefined;
   readonly clock: Clock;
   readonly limits: SubmitLimits;
+  readonly logger?: Logger | undefined;
 }
 
 /**
@@ -192,6 +193,7 @@ export function createSeatSubmit(deps: SeatSubmitDeps): SubmitService {
     keyboard,
     screen: createScreenObserverBridge({
       screens,
+      logger: deps.logger,
       boxOf: (seat: SeatName): InputBox | undefined => deps.harnessOf(seat)?.inputBox,
       composerOf: (seat: SeatName): InputComposer | undefined => inputComposerOf(deps.harnessOf(seat)),
     }),

@@ -95,14 +95,24 @@ function started(
   }
 }
 
+const BROKEN_PIPE_CODES: ReadonlySet<unknown> = new Set(["EPIPE", "ECONNRESET", "ERR_STREAM_DESTROYED"]);
+
+async function writeInput(stdin: Bun.FileSink, input: Uint8Array | undefined): Promise<unknown> {
+  try {
+    await stdin.write(input ?? new Uint8Array(0));
+    await stdin.end();
+  } catch (failure) {
+    if (!(failure instanceof Error && "code" in failure && BROKEN_PIPE_CODES.has(failure.code))) {
+      return failure;
+    }
+  }
+}
+
 async function ran(command: readonly string[], options: Step): Promise<Uint8Array> {
   const { step, log, input } = options;
   const child = started(command, options);
-  // A program that does not read its input ends it early; the pipe's error then says nothing about the step.
-  void Promise.resolve(child.stdin.write(input ?? new Uint8Array(0)))
-    .then(() => child.stdin.end())
-    .catch(() => undefined);
-  const [out, said, exit] = await Promise.all([
+  const [stdinFailure, out, said, exit] = await Promise.all([
+    writeInput(child.stdin, input),
     new Response(child.stdout).bytes(),
     new Response(child.stderr).bytes(),
     child.exited,
@@ -112,6 +122,9 @@ async function ran(command: readonly string[], options: Step): Promise<Uint8Arra
   }
   if (exit !== 0) {
     throw new Refusal(`${step} failed (exit ${exit})`);
+  }
+  if (stdinFailure !== undefined) {
+    throw new Refusal(`${step} could not receive its input`, { cause: stdinFailure });
   }
   return out;
 }

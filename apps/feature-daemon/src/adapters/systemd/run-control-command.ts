@@ -23,6 +23,26 @@ interface Capture {
   readonly chunks: Uint8Array[];
   bytes: number;
   state: "open" | "ended" | "failed" | "abandoned";
+  failureReason?: string | undefined;
+}
+
+const EXPECTED_CANCEL_CODES: ReadonlySet<string> = new Set([
+  "EBADF",
+  "EPIPE",
+  "ECANCELED",
+  "ERR_STREAM_ALREADY_FINISHED",
+]);
+
+function isAlreadyClosedCancelError(error: unknown): boolean {
+  if (error instanceof TypeError) {
+    return true;
+  }
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    EXPECTED_CANCEL_CODES.has(error.code)
+  );
 }
 
 /**
@@ -53,9 +73,10 @@ async function readAll(reader: PipeReader, capture: Capture): Promise<void> {
     if (capture.state === "open") {
       capture.state = "ended";
     }
-  } catch {
+  } catch (error) {
     if (capture.state === "open") {
       capture.state = "failed";
+      capture.failureReason = messageOf(error);
     }
   }
 }
@@ -92,6 +113,9 @@ function whyIncomplete(name: "stdout" | "stderr", capture: Capture): string | un
     return `${name} passed the ${MAX_OUTPUT_BYTES} byte cap`;
   }
   if (capture.state === "failed") {
+    if (capture.failureReason !== undefined && capture.failureReason.length > 0) {
+      return `${name} could not be read to its end: ${capture.failureReason}`;
+    }
     return `${name} could not be read to its end`;
   }
   if (capture.state === "abandoned") {
@@ -128,10 +152,15 @@ async function drainedOrGivenUp(
       capture.state = "abandoned";
     }
   }
-  for (const { reader } of pipes) {
-    reader.cancel().catch(() => {
-      // A pipe that already failed or ended has nothing left to cancel, and nothing to report.
-    });
+  for (const { reader, capture } of pipes) {
+    if (capture.state === "abandoned") {
+      void reader.cancel().catch((error: unknown) => {
+        if (!isAlreadyClosedCancelError(error)) {
+          capture.state = "failed";
+          capture.failureReason = messageOf(error);
+        }
+      });
+    }
   }
   let cancelDeadline: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
