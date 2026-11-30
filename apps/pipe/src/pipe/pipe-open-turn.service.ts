@@ -64,8 +64,8 @@ interface OpenTurnWatch {
   onUserLine(): void;
   /** Whether a turn is currently open on the active program. */
   isTurnOpen(): boolean;
-  /** Waits until no turn is open (or until `timeoutMs` elapses, returning false on timeout). */
-  waitUntilIdle(options?: { readonly timeoutMs?: number }): Promise<boolean>;
+  /** Waits until no turn is open: true then, false once `signal` aborts first. */
+  waitUntilIdle(options?: { readonly signal?: AbortSignal }): Promise<boolean>;
   /** Clears a program-initiated request (e.g. AskUserQuestion) that was answered out-of-band. */
   clearProgramRequest(requestId: string): void;
   /** Relays `child`'s output once its predecessor's has ended, closing what the predecessor left open. */
@@ -155,27 +155,26 @@ function outputOf(stdout: StdoutRelay, child: PipeChild, drain: DrainTrigger): P
 function waitForIdle(
   isTurnOpen: () => boolean,
   idleWaiters: Set<() => void>,
-  timeoutMs: number | undefined,
+  signal: AbortSignal | undefined,
 ): Promise<boolean> {
   if (!isTurnOpen()) {
     return Promise.resolve(true);
   }
+  if (signal?.aborted === true) {
+    return Promise.resolve(false);
+  }
   return new Promise((resolve) => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const wake = (): void => {
-      if (timer !== undefined) {
-        clearTimeout(timer);
+    const giveUp = (): void => {
+      if (idleWaiters.delete(wake)) {
+        resolve(false);
       }
+    };
+    const wake = (): void => {
+      signal?.removeEventListener("abort", giveUp);
       resolve(true);
     };
     idleWaiters.add(wake);
-    if (timeoutMs !== undefined) {
-      timer = setTimeout(() => {
-        if (idleWaiters.delete(wake)) {
-          resolve(false);
-        }
-      }, timeoutMs);
-    }
+    signal?.addEventListener("abort", giveUp, { once: true });
   });
 }
 
@@ -254,8 +253,8 @@ function createOpenTurnWatch(
       state.running.isTurnOpen = true;
     },
     isTurnOpen: (): boolean => isWatchTurnOpen(state),
-    waitUntilIdle: (waitOptions?: { readonly timeoutMs?: number }): Promise<boolean> =>
-      waitForIdle(() => isWatchTurnOpen(state), state.idleWaiters, waitOptions?.timeoutMs),
+    waitUntilIdle: (waitOptions?: { readonly signal?: AbortSignal }): Promise<boolean> =>
+      waitForIdle(() => isWatchTurnOpen(state), state.idleWaiters, waitOptions?.signal),
     clearProgramRequest: (requestId: string): void => {
       state.running.programAsked.delete(requestId);
       state.reading.programAsked.delete(requestId);

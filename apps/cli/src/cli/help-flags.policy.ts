@@ -64,7 +64,8 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "--tasks-max": "most tasks the slice may hold; none removes the cap",
   "--cpu-weight": "CPU weight, 1 to 10000; none removes the setting",
   "--io-weight": "I/O weight, 1 to 10000; none removes the setting",
-  "--tool-use": "tool_use_id of the pending AskUserQuestion to answer (optional when only one is pending)",
+  "--tool-use":
+    "tool_use_id (or request id) of the pending AskUserQuestion to answer; optional when only one is pending",
   "--tool-use-id": "alias for --tool-use",
   "--answers": "JSON object mapping question text to answer string",
   "--annotations": "JSON object mapping question text to { notes?: string }",

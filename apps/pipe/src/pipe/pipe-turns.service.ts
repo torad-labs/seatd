@@ -1,12 +1,7 @@
 import { type ClientFailure, describeFailure } from "@seatd/client/client-failure";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { ERROR_CODE, REFUSAL_REASON } from "@seatd/protocol/error-codes";
-import type {
-  PipeControlCapability,
-  PipeControlCommand,
-  PipeControlOutcome,
-} from "@seatd/protocol/pipe-control-wire";
-import { PIPE_CONTROL_CAPABILITY } from "@seatd/protocol/verb-pipe-control";
+import type { PipeControlOutcome } from "@seatd/protocol/pipe-control-wire";
 import {
   PIPE_INPUT_CAPABILITY,
   pipeInputArgumentsOf,
@@ -17,16 +12,19 @@ import { RECONNECT_MS } from "./pipe-registration.service.ts";
 import type { Relay } from "./pipe-relay.service.ts";
 import type { ModelSwitchController, PipeRunDeps, Registration } from "./pipe-run.types.ts";
 import { type LoopStep, runUntilDone } from "./pipe-stream-drain.service.ts";
+import { controlFieldsFor, launchControlCommand } from "./pipe-turns-control.service.ts";
 
 /*
- * A relayed pipe seat's lines and control commands from seatd (32-pipe-seats.md): while the program runs,
- * the launcher asks seatd for the next line or control command, delivers user lines between caller lines,
- * executes control commands asynchronously so long-running switches never block turn polling or
- * AskUserQuestion answers, and reports control outcomes immediately over the registration connection.
+ * A relayed pipe seat's lines from seatd (32-pipe-seats.md): while the program runs, the launcher asks seatd for the
+ * next line, puts it in between its caller's lines, and says it wrote it on its next ask. A connection that ends, as
+ * at a restart of seatd, is made again, and any pending written/unwritten ack is carried over so seatd hears of it.
+ * Permanent refusals stop polling instead of spinning.
+ * A seatd that sends control commands hands them over on the same asks (`pipe-turns-control.service.ts`).
  */
 
 const UNWRITTEN_ACK_ATTEMPTS = 3;
 
+/** The connection the launcher asks for lines on, and whether it has stopped asking. */
 interface Asker {
   client: SeatdClient | undefined;
   isStopped: boolean;
@@ -41,6 +39,7 @@ interface PendingAck {
 
 const NO_ACK: PendingAck = { written: undefined, unwritten: undefined };
 
+/** Whether a `pipeInput` failure may clear once seatd finishes restarting or re-adopting the seat. */
 function isTransientPipeInputFailure(failure: ClientFailure, registration: Registration): boolean {
   if (registration.isDone || registration.isRefused === true) {
     return false;
@@ -64,6 +63,7 @@ function isStoppedOrAbandoned(asker: Asker, registration: Registration): boolean
   return asker.isStopped || registration.isDone || registration.isRefused === true;
 }
 
+/** A connection that is up, a new one when the last went away; undefined once it stopped asking. */
 async function connectionOf(
   deps: PipeRunDeps,
   registration: Registration,
@@ -104,55 +104,6 @@ interface Asking {
   readonly pipeControl?: PipeControlRunner | undefined;
 }
 
-async function reportControlOutcome(asking: Asking, outcome: PipeControlOutcome): Promise<void> {
-  const { registration, asker, program } = asking;
-  if (isStoppedOrAbandoned(asker, registration)) {
-    return;
-  }
-  const { client, plan } = registration;
-  // Only a daemon that sends control commands reads a report: one without would hold the call as a poll.
-  if (client !== undefined && client.failure === undefined && client.hasCapability(PIPE_CONTROL_CAPABILITY)) {
-    const sent = await client.call("pipeInput", {
-      args: pipeInputArgumentsOf({
-        seat: plan.seat,
-        token: plan.token,
-        written: undefined,
-        childId: program.childId(),
-        cancelScope: program.cancelScope(),
-        controlResult: outcome,
-        isControlReport: true,
-      }),
-      read: readPipeInputResult,
-    });
-    if (sent.ok) {
-      return;
-    }
-  }
-  asker.completedControls.push(outcome);
-}
-
-function launchControlCommand(deps: PipeRunDeps, asking: Asking, command: PipeControlCommand): void {
-  const runner = asking.pipeControl;
-  if (runner === undefined) {
-    return;
-  }
-  void runner
-    .execute(command)
-    .then((outcome) => reportControlOutcome(asking, outcome))
-    .catch((error: unknown) => {
-      deps.err(`seatd-pipe: control command ${command.kind} failed: ${String(error)}`);
-      return reportControlOutcome(asking, {
-        id: command.id,
-        ok: false,
-        reason: String(error),
-        errorKind: "refused",
-      });
-    })
-    .catch((error: unknown) => {
-      deps.err(`seatd-pipe: reporting control outcome failed: ${String(error)}`);
-    });
-}
-
 async function acknowledgeUnwritten(deps: PipeRunDeps, asking: Asking, unwrittenId: string): Promise<void> {
   const { registration, asker, program } = asking;
   const { plan } = registration;
@@ -183,24 +134,26 @@ async function acknowledgeUnwritten(deps: PipeRunDeps, asking: Asking, unwritten
   });
 }
 
-/** What a poll tells seatd of control: nothing to one that sends no control commands, which would not read it. */
-function controlFieldsFor(
-  client: SeatdClient,
-  asking: Pick<Asking, "asker" | "pipeControl">,
-  pendingAck: PendingAck,
-): {
-  readonly capabilities?: readonly PipeControlCapability[];
-  readonly controlResult?: PipeControlOutcome;
-} {
-  if (!client.hasCapability(PIPE_CONTROL_CAPABILITY)) {
-    return {};
+/** After an ask seatd did not answer: stop, or ask again later with what this one had to say. */
+async function afterFailedAsk(
+  deps: PipeRunDeps,
+  asking: Asking,
+  failed: { readonly failure: ClientFailure; readonly unsent: PendingAck },
+): Promise<LoopStep<PendingAck>> {
+  const { registration, asker } = asking;
+  if (isStoppedOrAbandoned(asker, registration)) {
+    return { kind: "done" };
   }
-  const capabilities = asking.pipeControl?.capabilities() ?? [];
-  const controlResult = pendingAck.controlResult ?? asking.asker.completedControls.shift();
-  return {
-    ...(capabilities.length > 0 && { capabilities }),
-    ...(controlResult !== undefined && { controlResult }),
-  };
+  if (!isTransientPipeInputFailure(failed.failure, registration)) {
+    deps.err(
+      `seatd-pipe: seat ${registration.plan.seat} stopped asking for lines: ${describeFailure(failed.failure)}`,
+    );
+    return { kind: "done" };
+  }
+  // Any pending written/unwritten ack, and any control outcome, is said again on the next attempt so seatd hears of it.
+  await deps.sleep(RECONNECT_MS);
+  const { written, unwritten, controlResult } = failed.unsent;
+  return { kind: "continue", next: { written, unwritten, controlResult } };
 }
 
 async function pollOneTurn(
@@ -210,6 +163,7 @@ async function pollOneTurn(
 ): Promise<LoopStep<PendingAck>> {
   const { registration, relay, asker, program } = asking;
   const { plan } = registration;
+  // A closed input takes no line, so none is asked for that would be handed over and never written.
   if (!relay.isOpen() || asker.isStopped || registration.isDone || registration.isRefused === true) {
     return { kind: "done" };
   }
@@ -226,7 +180,6 @@ async function pollOneTurn(
   const childId = program.childId();
   const cancelScope = program.cancelScope();
   const toldOfControl = controlFieldsFor(client, asking, pendingAck);
-  const { controlResult } = toldOfControl;
   const asked = await client.call("pipeInput", {
     args: pipeInputArgumentsOf({
       seat: plan.seat,
@@ -240,20 +193,13 @@ async function pollOneTurn(
     read: readPipeInputResult,
   });
   if (!asked.ok) {
-    if (isStoppedOrAbandoned(asker, registration)) {
-      return { kind: "done" };
-    }
-    if (!isTransientPipeInputFailure(asked.error, registration)) {
-      deps.err(`seatd-pipe: seat ${plan.seat} stopped asking for lines: ${describeFailure(asked.error)}`);
-      return { kind: "done" };
-    }
-    await deps.sleep(RECONNECT_MS);
-    return { kind: "continue", next: { ...pendingAck, controlResult } };
+    return afterFailedAsk(deps, asking, {
+      failure: asked.error,
+      unsent: { ...pendingAck, ...toldOfControl },
+    });
   }
-  const { next, control } = asked.value;
-  if (control !== undefined) {
-    launchControlCommand(deps, asking, control);
-  }
+  const { next } = asked.value;
+  launchControlCommand(deps, asking, asked.value.control);
   if (next === undefined) {
     return { kind: "continue", next: NO_ACK };
   }
@@ -265,18 +211,26 @@ async function pollOneTurn(
     return { kind: "continue", next: { written: next.id, unwritten: undefined } };
   }
   if (insertion === "replaced") {
+    // Carry the unwritten ack into the next poll so neither the ack nor seatd's next line is dropped.
     return { kind: "continue", next: { written: undefined, unwritten: next.id } };
   }
   if (insertion === "unwritten") {
     await acknowledgeUnwritten(deps, asking, next.id);
   }
+  // An uncertain line may have reached the program in part, so nothing is said of it and seatd counts it unconfirmed.
   return { kind: "done" };
 }
 
+/** Asks for and puts in seatd's lines until the program ends, its input closes, or seatd refuses for good. */
 async function askForLines(deps: PipeRunDeps, asking: Asking): Promise<void> {
   await runUntilDone(NO_ACK, (pendingAck) => pollOneTurn(deps, asking, pendingAck));
 }
 
+/**
+ * Asks seatd for lines on a connection of the launcher's own, since seatd answers one request of a connection at a
+ * time and an ask is held until there is a line: on the connection that holds the seat it would hold the exit's
+ * report up behind it. Answers what stops it, once the program has ended.
+ */
 function carryTurns(deps: PipeRunDeps, input: Omit<Asking, "asker">): () => void {
   const asker: Asker = { client: undefined, isStopped: false, completedControls: [] };
   void askForLines(deps, { ...input, asker })
@@ -292,6 +246,10 @@ function carryTurns(deps: PipeRunDeps, input: Omit<Asking, "asker">): () => void
   };
 }
 
+/**
+ * Starts carrying the caller's input to a relayed program, and seatd's lines into it once seatd holds the seat. The
+ * relay ends when the caller closes its end or the program its input; neither stops the program.
+ */
 function startRelay(deps: PipeRunDeps, relay: Relay): void {
   relay.pump(deps.callerInput()).catch((error: unknown) => {
     deps.err(`seatd-pipe: the program's input closed: ${String(error)}`);

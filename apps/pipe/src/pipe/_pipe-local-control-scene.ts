@@ -1,14 +1,15 @@
 import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import { pipeBindings } from "../composition/pipe-bindings.ts";
-import { outputOf } from "./_pipe-desktop.ts";
+import { type FakeSpawnedChild, makeFakeChild } from "./_pipe-fake-child.ts";
 import { until } from "./_pipe-scene.ts";
 import { createPipeControl, type PipeControlRunner } from "./pipe-control.service.ts";
 import { createModelSwitchController } from "./pipe-model-switch.service.ts";
 import type { ChildStartedOptions } from "./pipe-model-switch-swap.service.ts";
 import { createOpenTurnWatch, type OpenTurnWatch } from "./pipe-open-turn.service.ts";
-import { createRelay, type RelaySink } from "./pipe-relay.service.ts";
-import type { ChildExit, ModelSwitchDeps, PipeChild, Registration } from "./pipe-run.types.ts";
-import { createStdoutRelay } from "./pipe-stdout-relay.service.ts";
+import { createRelay } from "./pipe-relay.service.ts";
+import type { ModelSwitchController, ModelSwitchDeps, PipeChild, Registration } from "./pipe-run.types.ts";
+import { createStdoutRelay, type StdoutRelay } from "./pipe-stdout-relay.service.ts";
+import type { PipeTimer } from "./pipe-timer.service.ts";
 
 /*
  * A Desktop pipe seat for `pipeSetModel`'s tests: the real relays, open-turn watch and model-switch controller over
@@ -22,80 +23,30 @@ const SECOND_PID = 202;
 const ROLLBACK_PID = 303;
 const PIPE_TIMEOUT_MS = 5000;
 const SHORT_PIPE_TIMEOUT_MS = 100;
-/** Long enough that a wait bounded by the whole of it, not half, is told apart on a loaded machine. */
-const HALVED_PIPE_TIMEOUT_MS = 600;
 const SET_MODEL_ID_PREFIX = "seatd-pipe-set-model-";
 const SAME_HARNESS_MODEL = "claude-sonnet-4-6";
 const OTHER_HARNESS_MODEL = "claude-antigravity--gem-4-carbon";
 const MARKER_LINE = JSON.stringify({ type: "system", subtype: "marker" });
 
-interface FakeSpawnedChild {
-  readonly child: PipeChild;
-  readonly input: RelaySink;
-  readonly stdinLines: string[];
-  say(line: string): void;
-  exit(code?: number): void;
-}
-
-/** A program's input and output; a write of a line holding `failOn` fails, as a write to a closed pipe does. */
-function makeFakeChild(pid: number, failOn?: string): FakeSpawnedChild {
-  const stdinLines: string[] = [];
-  const exited = Promise.withResolvers<ChildExit>();
-  const out = outputOf(true);
-  const input: RelaySink = {
-    write: (bytes: Uint8Array): void => {
-      const text = DECODER.decode(bytes);
-      if (failOn !== undefined && text.includes(failOn)) {
-        throw new Error("EPIPE: the program closed its input");
-      }
-      for (const line of text.split("\n")) {
-        if (line.length > 0) {
-          stdinLines.push(line);
-        }
-      }
-    },
-    end: (): void => undefined,
-  };
-  const child: PipeChild = {
-    pid,
-    input,
-    output: out.output,
-    exited: exited.promise,
-    signal: (): void => {
-      out.close();
-      exited.resolve({ code: 0, signal: undefined });
-    },
-  };
-  return {
-    child,
-    input,
-    stdinLines,
-    say: (line: string): void => out.say(line),
-    exit: (code = 0): void => {
-      out.close();
-      exited.resolve({ code, signal: undefined });
-    },
-  };
-}
-
+/** Desktop's side of the program's input: its lines, then whatever it says later, until it closes. */
 function openCallerStream(lines: readonly string[]): {
   readonly stream: AsyncIterable<Uint8Array>;
+  say(text: string): void;
   close(): void;
 } {
-  let close = (): void => undefined;
-  const done = new Promise<void>((resolve) => {
-    close = resolve;
+  let caller: ReadableStreamDefaultController<Uint8Array> | undefined;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller: ReadableStreamDefaultController<Uint8Array>): void {
+      caller = controller;
+      for (const line of lines) {
+        controller.enqueue(ENCODER.encode(`${line}\n`));
+      }
+    },
   });
   return {
-    stream: {
-      async *[Symbol.asyncIterator](): AsyncGenerator<Uint8Array> {
-        for (const line of lines) {
-          yield ENCODER.encode(`${line}\n`);
-        }
-        await done;
-      },
-    },
-    close,
+    stream,
+    say: (text: string): void => caller?.enqueue(ENCODER.encode(text)),
+    close: (): void => caller?.close(),
   };
 }
 
@@ -165,6 +116,8 @@ interface LocalPipeScene {
   readonly toDesktop: string[];
   readonly openTurn: OpenTurnWatch;
   readonly control: PipeControlRunner;
+  /** Desktop says more on the program's input: part of a line holds back what the launcher puts in. */
+  callerSays(text: string): void;
   finish(activeChild: FakeSpawnedChild): Promise<void>;
 }
 
@@ -178,16 +131,42 @@ function uuidsOf(...ids: readonly string[]): () => string {
   return (): string => left.shift() ?? "spent";
 }
 
+/** The real model-switch controller over the seat's first program, its swaps allowed. */
+function localController(parts: {
+  start(argv: readonly string[]): PipeChild;
+  readonly first: FakeSpawnedChild;
+  readonly openTurn: OpenTurnWatch;
+  readonly stdout: StdoutRelay;
+}): ModelSwitchController {
+  const { plan, registration } = makeLocalRegistration();
+  const controller = createModelSwitchController({
+    deps: makeLocalDeps(parts.start),
+    plan,
+    executable: "/usr/bin/claude",
+    args: ["--resume", "sess-1"],
+    registration,
+    firstChild: parts.first.child,
+    firstChildArgv: ["/usr/bin/claude", "--resume", "sess-1"],
+    isStdoutRelayed: true,
+    onChildStarted: (child: PipeChild, startedOptions?: ChildStartedOptions): void =>
+      parts.openTurn.attach(child, startedOptions),
+    openTurn: parts.openTurn,
+    stdoutRelay: parts.stdout,
+  });
+  controller.allowSwaps();
+  return controller;
+}
+
 async function createLocalScene(options: {
   readonly callerLines: readonly string[];
   uuid(): string;
   start(argv: readonly string[]): PipeChild;
   readonly first?: FakeSpawnedChild;
   readonly pipeTimeoutMs?: number;
+  readonly timer?: PipeTimer;
 }): Promise<LocalPipeScene> {
   const first = options.first ?? makeFakeChild(FIRST_PID);
   const toDesktop: string[] = [];
-  const { plan, registration } = makeLocalRegistration();
   let openTurnRef: OpenTurnWatch | undefined;
   const stdout = createStdoutRelay(
     (bytes: Uint8Array): void => {
@@ -202,21 +181,7 @@ async function createLocalScene(options: {
   const openTurn = createOpenTurnWatch(stdout, { frames: pipeBindings.process.desktop.frames });
   openTurnRef = openTurn;
   openTurn.attach(first.child);
-  const controller = createModelSwitchController({
-    deps: makeLocalDeps(options.start),
-    plan,
-    executable: "/usr/bin/claude",
-    args: ["--resume", "sess-1"],
-    registration,
-    firstChild: first.child,
-    firstChildArgv: ["/usr/bin/claude", "--resume", "sess-1"],
-    isStdoutRelayed: true,
-    onChildStarted: (child: PipeChild, startedOptions?: ChildStartedOptions): void =>
-      openTurn.attach(child, startedOptions),
-    openTurn,
-    stdoutRelay: stdout,
-  });
-  controller.allowSwaps();
+  const controller = localController({ start: options.start, first, openTurn, stdout });
   const relay = createRelay(first.input, controller.relayOptions);
   const caller = openCallerStream(options.callerLines);
   const pumpDone = relay.pump(caller.stream);
@@ -229,6 +194,7 @@ async function createLocalScene(options: {
     stdout,
     openTurn,
     pipeTimeoutMs: options.pipeTimeoutMs ?? PIPE_TIMEOUT_MS,
+    timer: options.timer,
     uuid: options.uuid,
   });
   return {
@@ -236,6 +202,7 @@ async function createLocalScene(options: {
     toDesktop,
     openTurn,
     control,
+    callerSays: caller.say,
     finish: async (activeChild: FakeSpawnedChild): Promise<void> => {
       caller.close();
       activeChild.exit(0);
@@ -251,11 +218,9 @@ function refuseSwap(): PipeChild {
 export {
   createLocalScene,
   FIRST_PID,
-  HALVED_PIPE_TIMEOUT_MS,
   hasLineWith,
   initLine,
   MARKER_LINE,
-  makeFakeChild,
   OTHER_HARNESS_MODEL,
   okResponseLine,
   ROLLBACK_PID,

@@ -172,9 +172,17 @@ function pipeControlFailureStatus(isVerbAdvertised: boolean): "unsupported" | "r
   return "unsupported";
 }
 
+/** The `error` a status the daemon answered with is printed as: a code, as every other `error` is. */
+function pipeControlErrorCode(status: "unsupported" | "not-pending"): "UNSUPPORTED" | "NOT_PENDING" {
+  if (status === "not-pending") {
+    return "NOT_PENDING";
+  }
+  return "UNSUPPORTED";
+}
+
 function jsonOutputLine(payload: JsonObject): string {
   return JSON.stringify(payload);
 }
 
 export type { AnswerCommand, PipeControlCommand, SetModelCommand };
-export { buildPipeControlCommand, jsonOutputLine, pipeControlFailureStatus };
+export { buildPipeControlCommand, jsonOutputLine, pipeControlErrorCode, pipeControlFailureStatus };

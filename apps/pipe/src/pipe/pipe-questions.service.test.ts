@@ -1,75 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
-import type { DesktopRecord } from "./pipe-desktop.port.ts";
-import { createOpenTurnWatch, type OpenTurnWatch } from "./pipe-open-turn.service.ts";
+import { askUserQuestionLine, createScene, desktopReplyLine, wireOf } from "./_pipe-question-scene.ts";
 import { DEFAULT_DENY_MESSAGE } from "./pipe-questions.policy.ts";
-import { createQuestionTracker, type QuestionTracker } from "./pipe-questions.service.ts";
 import { createRelay } from "./pipe-relay.service.ts";
-import { createStdoutRelay } from "./pipe-stdout-relay.service.ts";
-
-function wireOf(
-  entries: Parameters<typeof pipeBindings.process.desktop.startSession.wireObject>[0],
-): DesktopRecord {
-  return pipeBindings.process.desktop.startSession.wireObject(entries);
-}
-
-function askUserQuestionLine(input: {
-  readonly requestId: string;
-  readonly toolUseId: string;
-  readonly questions: readonly { readonly question: string }[];
-}): string {
-  return JSON.stringify({
-    type: "control_request",
-    ...wireOf([["request_id", input.requestId]]),
-    request: {
-      subtype: "can_use_tool",
-      ...wireOf([
-        ["tool_name", "AskUserQuestion"],
-        ["tool_use_id", input.toolUseId],
-      ]),
-      input: { questions: input.questions },
-    },
-  });
-}
-
-function desktopReplyLine(requestId: string, behavior: "allow" | "deny"): string {
-  return JSON.stringify({
-    type: "control_response",
-    response: { subtype: "success", ...wireOf([["request_id", requestId]]), response: { behavior } },
-  });
-}
-
-interface QuestionScene {
-  readonly tracker: QuestionTracker;
-  readonly toDesktop: string[];
-  readonly toChild: string[];
-  readonly openTurn: OpenTurnWatch;
-}
-
-function createScene(): QuestionScene {
-  const decoder = new TextDecoder();
-  const toDesktop: string[] = [];
-  const toChild: string[] = [];
-  const stdout = createStdoutRelay((bytes: Uint8Array): void => {
-    for (const line of decoder.decode(bytes).split("\n")) {
-      if (line.length > 0) {
-        toDesktop.push(line);
-      }
-    }
-  });
-  const openTurn = createOpenTurnWatch(stdout, { frames: pipeBindings.process.desktop.frames });
-  const tracker = createQuestionTracker({
-    bridge: pipeBindings.process.desktop.startSession,
-    frames: pipeBindings.process.desktop.frames,
-    stdout,
-    openTurn,
-  });
-  tracker.bindInsert((line: string) => {
-    toChild.push(line);
-    return Promise.resolve("written");
-  });
-  return { tracker, toDesktop, toChild, openTurn };
-}
 
 describe("QuestionTracker allow flow", () => {
   test("answers sole pending question, cancels on Desktop, and drops late Desktop reply", async () => {

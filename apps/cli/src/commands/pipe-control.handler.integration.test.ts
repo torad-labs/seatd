@@ -223,3 +223,44 @@ describe("seatd answer CLI handler", () => {
     expect(oldDaemon.asked).toEqual([]);
   });
 });
+
+describe("set-model and answer JSON errors", () => {
+  test("print a status the daemon answered with as the same kind of code, whichever verb asked", async () => {
+    const unsupported = { status: "unsupported", reason: "seat term is not a pipe seat" };
+    const setModel = await runCli(["set-model", "term", "claude-opus-4-6", "--json"], {
+      reply: {
+        ok: true,
+        result: { seat: "term", kind: "setModel", status: unsupported.status, reason: unsupported.reason },
+      },
+    });
+    const answer = await runCli(["answer", "term", "--deny", "--json"], {
+      reply: {
+        ok: true,
+        result: {
+          seat: "term",
+          kind: "answerQuestion",
+          status: unsupported.status,
+          reason: unsupported.reason,
+        },
+      },
+    });
+    const notPending = await runCli(["answer", "eli", "--deny", "--json"], {
+      reply: {
+        ok: true,
+        result: {
+          seat: "eli",
+          kind: "answerQuestion",
+          status: "not-pending",
+          reason: "no pending AskUserQuestion on seat",
+        },
+      },
+    });
+
+    expect(JSON.parse(setModel.out[0] ?? "")).toMatchObject({ status: "unsupported", error: "UNSUPPORTED" });
+    expect(JSON.parse(answer.out[0] ?? "")).toMatchObject({ status: "unsupported", error: "UNSUPPORTED" });
+    expect(JSON.parse(notPending.out[0] ?? "")).toMatchObject({
+      status: "not-pending",
+      error: "NOT_PENDING",
+    });
+  });
+});

@@ -22,8 +22,9 @@ function selectPending(
   | { readonly ok: true; readonly match: PendingQuestion }
   | { readonly ok: false; readonly outcome: PipeControlOutcome } {
   if (command.toolUseId !== undefined) {
+    // The id is the prompt's tool use, or its request id when it named none, as the list of open prompts gives it.
     for (const candidate of pendingQuestions.values()) {
-      if (candidate.toolUseId === command.toolUseId) {
+      if (candidate.toolUseId === command.toolUseId || candidate.requestId === command.toolUseId) {
         return { ok: true, match: candidate };
       }
     }

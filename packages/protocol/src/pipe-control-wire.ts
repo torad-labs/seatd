@@ -41,7 +41,12 @@ interface PipeAnswerQuestionCommand {
 }
 
 type PipeControlCommand = PipeDesktopSetModelCommand | PipeLocalSetModelCommand | PipeAnswerQuestionCommand;
-type PipeControlOutcomeErrorKind = "transport" | "not-pending" | "refused";
+/**
+ * Why a control command failed: `transport`, it never reached what it was for, so nothing changed; `uncertain`, it
+ * did reach it but no answer came in time, so it may still take effect; `refused`, it was answered no; `not-pending`,
+ * the question it answers is no longer asked.
+ */
+type PipeControlOutcomeErrorKind = "transport" | "uncertain" | "not-pending" | "refused";
 
 type PipeControlOutcome =
   | {
@@ -86,7 +91,7 @@ function parseCapabilities(
 }
 
 function parseOutcomeErrorKind(value: JsonValue | undefined): PipeControlOutcomeErrorKind | undefined {
-  if (value === "transport" || value === "not-pending" || value === "refused") {
+  if (value === "transport" || value === "uncertain" || value === "not-pending" || value === "refused") {
     return value;
   }
   return undefined;

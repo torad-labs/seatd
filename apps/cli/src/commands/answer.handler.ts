@@ -6,7 +6,11 @@ import { pipeControlResultOf } from "@seatd/protocol/verb-pipe-control-results";
 import type { CommandContext } from "../cli/command-context.types.ts";
 import type { CommandOf } from "../cli/command-line.policy.ts";
 import { type CliFailure, EXIT_CODE, failureOf } from "../cli/exit-codes.policy.ts";
-import { jsonOutputLine, pipeControlFailureStatus } from "../cli/pipe-control-command.policy.ts";
+import {
+  jsonOutputLine,
+  pipeControlErrorCode,
+  pipeControlFailureStatus,
+} from "../cli/pipe-control-command.policy.ts";
 import { printErr, printOut, refusalBlock } from "../cli/report.service.ts";
 import { actionBlock, named, textField } from "../views/action-view.policy.ts";
 
@@ -46,7 +50,11 @@ function reportAnswerResult(context: CommandContext, result: PipeControlAnswerQu
     return writeAnswerFailure(context, {
       seat: result.seat,
       status: result.status,
-      failure: { exitCode: EXIT_CODE.refused, error: result.status, reason: result.reason },
+      failure: {
+        exitCode: EXIT_CODE.refused,
+        error: pipeControlErrorCode(result.status),
+        reason: result.reason,
+      },
       wire,
     });
   }

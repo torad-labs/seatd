@@ -265,7 +265,8 @@ function createRelay(sink: RelaySink, options?: RelayOptions, onError?: (line: s
   return {
     pump: (source: AsyncIterable<Uint8Array>) => pump(state, source),
     insert: (line: string, isCurrent?: () => boolean) => enqueueWaiting(state, line, { isCurrent }),
-    insertControl: (line: string) => enqueueWaiting(state, line, { isControl: true }),
+    insertControl: (line: string, isCurrent?: () => boolean) =>
+      enqueueWaiting(state, line, { isCurrent, isControl: true }),
     isOpen: (): boolean => !state.isClosed,
     hasFirstLine: (): boolean => state.hasFirstLine,
   };

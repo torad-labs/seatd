@@ -2,7 +2,7 @@ import type { PipeControlCapability, PipeControlOutcome } from "@seatd/protocol/
 import type { PipeControlArguments } from "@seatd/protocol/verb-pipe-control";
 import { type PipeControlResult, readPipeControlResult } from "@seatd/protocol/verb-pipe-control-results";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
+import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import type { Result } from "#kernel/result.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { pipeControlVerbs } from "./seat-pipe-control.handler.ts";
@@ -56,6 +56,7 @@ function summaryOf(entry: FakeSeat): SeatSummary {
 
 interface TestWorld {
   readonly inputs: PipeInputs;
+  readonly clock: ManualClock;
   readonly bySeat: Map<SeatName, FakeSeat>;
   callControl(args: PipeControlArguments, connectionLost?: AbortSignal): Promise<VerbReply>;
 }
@@ -66,8 +67,9 @@ function unusedPipe(): never {
 
 function createWorld(entries: readonly FakeSeat[]): TestWorld {
   const bySeat = new Map(entries.map((entry) => [entry.seat, entry]));
+  const clock = createManualClock(START_MS);
   const inputs: PipeInputs = createPipeInputs({
-    clock: createManualClock(START_MS),
+    clock,
     runningOf: (seat: SeatName) => {
       const entry = bySeat.get(seat);
       if (entry === undefined || entry.hasExited) {
@@ -85,6 +87,7 @@ function createWorld(entries: readonly FakeSeat[]): TestWorld {
   });
   return {
     inputs,
+    clock,
     bySeat,
     callControl: (
       args: PipeControlArguments,

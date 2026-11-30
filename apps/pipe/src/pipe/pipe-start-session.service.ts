@@ -290,16 +290,15 @@ function createRegistrationStartSessionInterceptor(
 ): StartSessionInterceptor {
   const switches = modelSwitchesOf(registration.plan);
   const [firstSwitch] = switches;
-  const isInitiallyActive =
-    firstSwitch === undefined ||
-    initialActiveSwitchOf(
-      switches,
-      initialProgramOf({
-        executable: registration.executable,
-        args: registration.args,
-        standInFlag: firstSwitch.standInFlag,
-      }),
-    ) === undefined;
+  let isInitiallyActive = true;
+  if (firstSwitch !== undefined) {
+    const initial = initialProgramOf({
+      executable: registration.executable,
+      args: registration.args,
+      standInFlag: firstSwitch.standInFlag,
+    });
+    isInitiallyActive = initialActiveSwitchOf(switches, initial) === undefined;
+  }
   return createStartSessionInterceptor({ ...options, isInitiallyActive });
 }
 

@@ -35,7 +35,7 @@ type PipeControlCommandDraft =
 
 type PipeControlCommandOut = PipeControlCommandDraft & { readonly id: string };
 
-type PipeControlOutcomeErrorKind = "transport" | "not-pending" | "refused";
+type PipeControlOutcomeErrorKind = "transport" | "uncertain" | "not-pending" | "refused";
 
 type PipeControlOutcomeIn =
   | {
@@ -82,6 +82,10 @@ interface PipeInputs {
   offer(seat: SeatName, line: string, sent: SentLineOptions): Promise<PipeOffer>;
   /** Offer a control command (`desktopSetModel`, `pipeSetModel`, `answerQuestion`) to `seat`'s launcher. */
   offerControl(seat: SeatName, command: PipeControlCommandDraft): Promise<PipeControlOutcomeIn>;
+  /** The longest an offered command of `kind` can take to be answered, counted on `monotonicMs`. */
+  controlWorstCaseMs(kind: PipeControlCommandDraft["kind"]): number;
+  /** The clock the control windows run on, so a caller can keep its own deadline on it. */
+  monotonicMs(): number;
   target(seat: SeatName): PipeTarget | undefined;
   /** Acknowledge the last line and ask for the next line (kept for line-only callers). */
   take(seat: SeatName, ask: PipeAsk): Promise<Result<PipeLineOut | undefined, string>>;

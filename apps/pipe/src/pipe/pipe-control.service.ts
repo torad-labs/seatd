@@ -11,6 +11,7 @@ import {
 } from "./pipe-control-local.service.ts";
 import type { DesktopRecord, DesktopStartSession } from "./pipe-desktop.port.ts";
 import type { QuestionTracker } from "./pipe-questions.service.ts";
+import { type PipeTimer, SYSTEM_TIMER } from "./pipe-timer.service.ts";
 
 /*
  * Executes daemon-delivered `pipeInput` control commands in `seatd-pipe`:
@@ -51,6 +52,7 @@ interface PipeControlOptions extends LocalSwitchPorts {
   readonly questions?: Pick<QuestionTracker, "answer"> | undefined;
   readonly desktopTimeoutMs?: number | undefined;
   readonly pipeTimeoutMs?: number | undefined;
+  readonly timer?: PipeTimer | undefined;
   uuid?(): string;
 }
 
@@ -59,7 +61,8 @@ interface RunnerState {
   uuid(): string;
   readonly desktopTimeoutMs: number;
   readonly pipeTimeoutMs: number;
-  readonly activeTimers: Set<ReturnType<typeof setTimeout>>;
+  readonly timer: PipeTimer;
+  readonly activeTimers: Set<() => void>;
   readonly stopWaiters: Set<() => void>;
   isStopped: boolean;
 }
@@ -104,11 +107,12 @@ async function runDesktopSetModel(
     { timeoutMs: state.desktopTimeoutMs },
   );
   if (reply === undefined) {
+    // The call went to Desktop; only its answer is missing, so Desktop may still make the switch.
     return {
       id: command.id,
       ok: false,
-      reason: "Desktop did not answer ccd_session_mgmt.set_session_model",
-      errorKind: "transport",
+      reason: `Desktop did not answer ccd_session_mgmt.set_session_model within ${state.desktopTimeoutMs} ms; it may still switch the model`,
+      errorKind: "uncertain",
     };
   }
   if (bridge.isMcpReplyError(reply)) {
@@ -136,6 +140,7 @@ function createPipeControl(options: PipeControlOptions): PipeControlRunner {
     uuid: options.uuid ?? ((): string => crypto.randomUUID()),
     desktopTimeoutMs: options.desktopTimeoutMs ?? DESKTOP_SET_MODEL_TIMEOUT_MS,
     pipeTimeoutMs: options.pipeTimeoutMs ?? PIPE_SET_MODEL_TIMEOUT_MS,
+    timer: options.timer ?? SYSTEM_TIMER,
     activeTimers: new Set(),
     stopWaiters: new Set(),
     isStopped: false,
@@ -175,8 +180,8 @@ function createPipeControl(options: PipeControlOptions): PipeControlRunner {
     },
     stop: (): void => {
       state.isStopped = true;
-      for (const timer of state.activeTimers) {
-        clearTimeout(timer);
+      for (const cancel of [...state.activeTimers]) {
+        cancel();
       }
       state.activeTimers.clear();
       for (const wake of [...state.stopWaiters]) {

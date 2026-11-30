@@ -37,8 +37,11 @@ interface RelayOptions {
 interface Relay {
   pump(source: AsyncIterable<Uint8Array>): Promise<void>;
   insert(line: string, isCurrent?: () => boolean): Promise<Insertion>;
-  /** Routes a synthetic control line through `completeControlLine` (serialized at a line boundary). */
-  insertControl(line: string): Promise<Insertion>;
+  /**
+   * Routes a synthetic control line through `completeControlLine` (serialized at a line boundary). Like `insert`, a
+   * line whose `isCurrent` says false when its turn to be written comes is dropped, `replaced`.
+   */
+  insertControl(line: string, isCurrent?: () => boolean): Promise<Insertion>;
   isOpen(): boolean;
   /** Whether the caller's first whole line has gone to the program; until then every caller line passes untouched. */
   hasFirstLine(): boolean;

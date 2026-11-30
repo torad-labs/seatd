@@ -74,14 +74,14 @@ interface QueueState {
   lastId: number;
 }
 
-function controlSpecOf(command: PipeControlCommandDraft): {
+function controlSpecOf(kind: PipeControlCommandDraft["kind"]): {
   readonly capability: PipeControlCapabilityName;
   readonly resultWindowMs: number;
 } {
-  if (command.kind === "desktopSetModel") {
+  if (kind === "desktopSetModel") {
     return { capability: "desktop-set-model", resultWindowMs: DESKTOP_CONTROL_WINDOW_MS };
   }
-  if (command.kind === "pipeSetModel") {
+  if (kind === "pipeSetModel") {
     return { capability: "pipe-set-model", resultWindowMs: PIPE_CONTROL_WINDOW_MS };
   }
   return { capability: "answer-question", resultWindowMs: QUESTION_CONTROL_WINDOW_MS };
@@ -89,6 +89,16 @@ function controlSpecOf(command: PipeControlCommandDraft): {
 
 function transportFailure(id: string, reason: string): PipeControlOutcomeIn {
   return { id, ok: false, reason, errorKind: "transport" };
+}
+
+/** A command the launcher took and never answered: it may have acted on it all the same. */
+function uncertainFailure(id: string, reason: string): PipeControlOutcomeIn {
+  return { id, ok: false, reason: `${reason}; it may still take effect`, errorKind: "uncertain" };
+}
+
+/** The longest a command of `kind` can wait to be taken and then for its outcome. */
+function worstCaseMs(kind: PipeControlCommandDraft["kind"], takeWindowMs: number): number {
+  return takeWindowMs + controlSpecOf(kind).resultWindowMs;
 }
 
 function removeQueued(state: QueueState, seat: SeatName, id: string): QueuedControl | undefined {
@@ -112,15 +122,13 @@ function enqueueControl(
   seat: SeatName,
   options: EnqueueControlOptions,
 ): Promise<PipeControlOutcomeIn> {
-  const spec = controlSpecOf(options.command);
+  const spec = controlSpecOf(options.command.kind);
   const recorded = state.capabilities.get(seat);
   if (!(recorded?.token === options.token && recorded.capabilities.has(spec.capability))) {
-    return Promise.resolve({
-      id: "",
-      ok: false,
-      reason: `pipe seat ${seat} launcher does not advertise ${spec.capability}`,
-      errorKind: "refused",
-    });
+    // As a launcher that cannot be reached: one just restarted says what it can do only once it can.
+    return Promise.resolve(
+      transportFailure("", `pipe seat ${seat} launcher does not advertise ${spec.capability}`),
+    );
   }
   state.lastId += 1;
   const id = `ctrl-${state.generation}-${state.lastId}`;
@@ -151,7 +159,7 @@ function startInFlight(state: QueueState, seat: SeatName, entry: QueuedControl):
     if (pending !== undefined) {
       state.inFlight.delete(id);
       pending.settle(
-        transportFailure(
+        uncertainFailure(
           id,
           `the seat's launcher did not finish control command within ${entry.resultWindowMs} ms`,
         ),
@@ -224,7 +232,7 @@ function clearSeatControls(state: QueueState, seat: SeatName, token?: string): v
     if (entry.seat === seat && matchesToken(entry.token, token)) {
       state.inFlight.delete(id);
       state.clock.clearTimer(entry.timer);
-      entry.settle(transportFailure(id, "the seat's process ended"));
+      entry.settle(uncertainFailure(id, "the seat's process ended before it answered the control command"));
     }
   }
 }
@@ -286,4 +294,4 @@ function createPipeControlQueue(
 }
 
 export type { PipeControlQueue };
-export { createPipeControlQueue };
+export { createPipeControlQueue, worstCaseMs };

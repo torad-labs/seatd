@@ -3,7 +3,11 @@ import { type PipeTarget, samePipeTarget } from "#kernel/pipe-target.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { type AskWaiters, createAskWaiters, EMPTY_INPUT } from "./seat-pipe-ask.service.ts";
-import { createPipeControlQueue, type PipeControlQueue } from "./seat-pipe-control-queue.service.ts";
+import {
+  createPipeControlQueue,
+  type PipeControlQueue,
+  worstCaseMs,
+} from "./seat-pipe-control-queue.service.ts";
 import type {
   PipeAsk,
   PipeControlCapabilityName,
@@ -263,6 +267,9 @@ function createPipeInputs(deps: PipeInputsDeps): PipeInputs {
       offer(lanes, seat, line, sent),
     offerControl: (seat: SeatName, command: PipeControlCommandDraft): Promise<PipeControlOutcomeIn> =>
       offerControl(lanes, seat, command),
+    controlWorstCaseMs: (kind: PipeControlCommandDraft["kind"]): number =>
+      worstCaseMs(kind, PIPE_TAKE_WINDOW_MS),
+    monotonicMs: (): number => lanes.deps.clock.monotonicMs(),
     target: (seat: SeatName): PipeTarget | undefined =>
       lanes.waiters.targetOf(seat, lanes.deps.runningOf(seat)?.token),
     takeInput: (seat: SeatName, ask: PipeAsk): Promise<Result<PipeTakeResult, string>> =>

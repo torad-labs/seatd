@@ -96,7 +96,7 @@ test("desktopSetModel calls set_session_model with pickerModelIdOf even when pro
   interceptor.stop();
 });
 
-test("desktopSetModel returns refused on explicit Desktop MCP error and transport on timeout", async () => {
+test("desktopSetModel returns refused on explicit Desktop MCP error, and a call that may still land on timeout", async () => {
   const bridge = pipeBindings.process.desktop.startSession;
   const toDesktop: string[] = [];
   const interceptor = createStartSessionInterceptor({
@@ -143,7 +143,7 @@ test("desktopSetModel returns refused on explicit Desktop MCP error and transpor
       hostSession: "local_target",
       model: "claude-opus-4-6",
     }),
-  ).toMatchObject({ ok: false, errorKind: "transport" });
+  ).toMatchObject({ ok: false, errorKind: "uncertain", reason: expect.stringContaining("may still switch") });
   interceptor.stop();
 });
 
@@ -183,7 +183,7 @@ test("Desktop's answer to a set_session_model call that already gave up is never
     hostSession: "local_target",
     model: "claude-opus-4-6",
   });
-  expect(outcome).toMatchObject({ ok: false, errorKind: "transport" });
+  expect(outcome).toMatchObject({ ok: false, errorKind: "uncertain" });
   const sent = parseSentMcp(scene.toDesktop[0] ?? "");
   const late = mcpReplyLine(sent.requestId, { jsonrpc: "2.0", id: "x", result: { content: [] } });
   expect(scene.interceptor.tryInterceptStdin(late)).toBe(true);

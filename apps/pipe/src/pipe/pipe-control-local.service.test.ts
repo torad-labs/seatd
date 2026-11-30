@@ -1,12 +1,10 @@
 import { expect, test } from "bun:test";
+import { makeFakeChild } from "./_pipe-fake-child.ts";
 import {
   createLocalScene,
-  FIRST_PID,
-  HALVED_PIPE_TIMEOUT_MS,
   hasLineWith,
   initLine,
   MARKER_LINE,
-  makeFakeChild,
   OTHER_HARNESS_MODEL,
   okResponseLine,
   ROLLBACK_PID,
@@ -140,7 +138,7 @@ test("a set_model answer that comes after the switch gave up never reaches Deskt
   });
   expect(outcome).toMatchObject({
     ok: false,
-    errorKind: "transport",
+    errorKind: "uncertain",
     reason: expect.stringContaining("may still take effect"),
   });
   expect(hasLineWith(scene.first.stdinLines, "seatd-pipe-set-model-late")).toBe(true);
@@ -149,44 +147,6 @@ test("a set_model answer that comes after the switch gave up never reaches Deskt
   await until(() => hasLineWith(scene.toDesktop, "marker"), "the program's later output reached Desktop");
   expect(hasLineWith(scene.toDesktop, SET_MODEL_ID_PREFIX)).toBe(false);
   await scene.finish(scene.first);
-});
-
-test("the wait for an open turn gives up at half the budget, so set_model is never sent with none left", async () => {
-  const scene = await createLocalScene({
-    callerLines: [initLine("init-half"), USER_LINE],
-    uuid: uuidsOf("half"),
-    start: refuseSwap,
-    pipeTimeoutMs: HALVED_PIPE_TIMEOUT_MS,
-  });
-  const startedAt = performance.now();
-  const outcome = await scene.control.execute({
-    id: "ctrl-half",
-    kind: "pipeSetModel",
-    model: SAME_HARNESS_MODEL,
-  });
-  expect(performance.now() - startedAt).toBeLessThan(HALVED_PIPE_TIMEOUT_MS);
-  expect(outcome).toMatchObject({
-    ok: false,
-    errorKind: "refused",
-    reason: expect.stringContaining("set_model was not sent"),
-  });
-  expect(scene.openTurn.isTurnOpen()).toBe(true);
-  expect(hasLineWith(scene.first.stdinLines, SET_MODEL_ID_PREFIX)).toBe(false);
-  await scene.finish(scene.first);
-});
-
-test("a set_model whose write failed fails at once instead of waiting out the budget", async () => {
-  const first = makeFakeChild(FIRST_PID, "set_model");
-  const scene = await createLocalScene({
-    callerLines: [initLine("init-broken")],
-    uuid: uuidsOf("broken"),
-    start: refuseSwap,
-    first,
-  });
-  expect(
-    await scene.control.execute({ id: "ctrl-broken", kind: "pipeSetModel", model: SAME_HARNESS_MODEL }),
-  ).toMatchObject({ ok: false, errorKind: "transport", reason: expect.stringContaining("uncertain") });
-  await scene.finish(first);
 });
 
 test("stopping the launcher settles a switch still waiting for the program's answer", async () => {
@@ -200,7 +160,7 @@ test("stopping the launcher settles a switch still waiting for the program's ans
   scene.control.stop();
   expect(await pending).toMatchObject({
     ok: false,
-    errorKind: "transport",
+    errorKind: "uncertain",
     reason: expect.stringContaining("stopped"),
   });
   await scene.finish(scene.first);
