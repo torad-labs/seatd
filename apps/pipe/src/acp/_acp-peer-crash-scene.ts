@@ -53,7 +53,9 @@ function said(child: Bun.Subprocess<"pipe", "pipe", "ignore">): { text(): string
     for await (const chunk of child.stdout) {
       chunks.push(new TextDecoder().decode(chunk));
     }
-  })();
+  })().catch((error: unknown) => {
+    reportError(error);
+  });
   return { text: (): string => chunks.join("") };
 }
 

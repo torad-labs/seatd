@@ -175,7 +175,9 @@ test("an acknowledged message without any outcome becomes uncertain when its ori
     const { next } = await launcherWrote(rig, first, { cancelScope: SCOPE });
     await inbox.settle();
 
-    void launcherAsks(rig, { cancelScope: "replacement-acp-child" });
+    void launcherAsks(rig, { cancelScope: "replacement-acp-child" }).catch((error: unknown) => {
+      reportError(error);
+    });
     expect(await next).toEqual({ ok: true, value: undefined });
     await inbox.tick();
     expect(caller.receiptsOf(MESSAGE_ID)).toEqual(["accepted", "entering", "uncertain"]);

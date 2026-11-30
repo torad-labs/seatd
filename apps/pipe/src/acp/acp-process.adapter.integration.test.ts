@@ -38,7 +38,7 @@ async function controlAnswerOf(options: {
     stderr: "pipe",
   });
   child.stdin.write(`${JSON.stringify(options.line)}\n`);
-  void child.stdin.end();
+  await child.stdin.end();
   let output: readonly [string, string, number];
   try {
     output = await Promise.all([

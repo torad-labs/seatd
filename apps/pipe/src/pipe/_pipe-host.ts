@@ -244,10 +244,18 @@ function callerEnd(): {
   });
   return {
     send: (text: string): void => {
-      void opened.promise.then((controller) => controller.enqueue(encoder.encode(text)));
+      void opened.promise
+        .then((controller) => controller.enqueue(encoder.encode(text)))
+        .catch((error: unknown) => {
+          reportError(error);
+        });
     },
     close: (): void => {
-      void opened.promise.then((controller) => controller.close());
+      void opened.promise
+        .then((controller) => controller.close())
+        .catch((error: unknown) => {
+          reportError(error);
+        });
     },
     input: (): AsyncIterable<Uint8Array> => stream,
   };

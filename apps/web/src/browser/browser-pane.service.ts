@@ -46,7 +46,15 @@ export class BrowserPane {
       element: options.element,
       isControl: options.session.mode === "control",
       onInput: (bytes: string, inputOptions?: { readonly isBinary: boolean }): void => {
-        void this.#input?.write(bytes, inputOptions);
+        const input = this.#input;
+        if (input === undefined) {
+          return;
+        }
+        void input.write(bytes, inputOptions).catch((error: unknown): void => {
+          if (!this.#lifetime.isDisposed) {
+            this.#options.onNotice(`${this.seat}: ${failureText(error)}`);
+          }
+        });
       },
       onResize: (): void => this.#scheduleResize(),
       onOverflow: (): void => this.#stream?.close(),

@@ -6,6 +6,7 @@ import type { CliEnvironment, Output } from "../cli/cli-environment.types.ts";
 import { connectToDaemon } from "../cli/fleet-connection.adapter.ts";
 import type { TopCommand } from "../cli/top-command.policy.ts";
 import { runAttach } from "../commands/attach.handler.ts";
+import { detailOf, isClosedIoError } from "../session/attach-end.policy.ts";
 import type { Look } from "../style/look.policy.ts";
 import { toned } from "../style/paint.policy.ts";
 import type { Line } from "../style/rich-line.types.ts";
@@ -30,24 +31,6 @@ const MS_PER_SECOND = 1000;
 const READ_ONLY = { isRawTransport: false, isSafeRender: false, isReadOnly: true } as const;
 /** The view's exit when its terminal refuses a drawing: what an attach whose terminal went away exits with. */
 const EXIT_SCREEN_FAILED = 1;
-const TERMINAL_WRITE_CODES: ReadonlySet<string> = new Set([
-  "EPIPE",
-  "EBADF",
-  "EIO",
-  "ENOTTY",
-  "ENXIO",
-  "ENODEV",
-  "ECONNRESET",
-  "ERR_STREAM_DESTROYED",
-]);
-const TERMINAL_WRITE_PREFIX = /^(?:EPIPE|EIO|EBADF|ENOTTY|ENXIO|ENODEV|ECONNRESET)\b/u;
-
-function isTerminalWriteError(error: unknown): boolean {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return TERMINAL_WRITE_CODES.has(error.code);
-  }
-  return error instanceof Error && TERMINAL_WRITE_PREFIX.test(error.message);
-}
 
 interface TopRun {
   readonly command: TopCommand;
@@ -63,9 +46,7 @@ interface Live {
   view: TopView;
   client: SeatdClient | undefined;
   places: Map<string, FolderPlace>;
-  /** Why the daemon is not being read, while it is not. */
   lost: string | undefined;
-  /** The last thing an attach said on its way out. */
   said: string | undefined;
   timer: ReturnType<typeof setTimeout> | undefined;
   isAttached: boolean;
@@ -94,7 +75,7 @@ function draw(run: TopRun, live: Live): void {
     run.screen.draw(block, { ...run.look, width: live.view.size.cols });
   } catch (error: unknown) {
     // A terminal that refuses the drawing ends the view as a failure, never as a quit the person asked for.
-    if (isTerminalWriteError(error)) {
+    if (isClosedIoError(error)) {
       live.end(EXIT_SCREEN_FAILED);
       return;
     }
@@ -160,15 +141,42 @@ async function refresh(run: TopRun, live: Live): Promise<void> {
   await readStatus(live, client);
 }
 
+function failView(run: TopRun, live: Live, error: unknown): void {
+  if (isClosedIoError(error)) {
+    live.end(EXIT_SCREEN_FAILED);
+    return;
+  }
+  live.lost = `view update failed: ${detailOf(error)}`;
+  try {
+    draw(run, live);
+  } catch (drawError: unknown) {
+    if (!isClosedIoError(drawError)) {
+      reportError(drawError);
+    }
+    live.end(EXIT_SCREEN_FAILED);
+  }
+}
+
+function armTimer(run: TopRun, live: Live): void {
+  if (!(live.isEnded || live.isAttached)) {
+    live.timer = setTimeout((): void => runTick(run, live), run.command.intervalMs);
+  }
+}
+
+function runTick(run: TopRun, live: Live): void {
+  void tick(run, live).catch((error: unknown): void => {
+    failView(run, live, error);
+    armTimer(run, live);
+  });
+}
+
 async function tick(run: TopRun, live: Live): Promise<void> {
   if (live.isEnded || live.isAttached) {
     return;
   }
   await refresh(run, live);
   draw(run, live);
-  if (!(live.isEnded || live.isAttached)) {
-    live.timer = setTimeout(() => void tick(run, live), run.command.intervalMs);
-  }
+  armTimer(run, live);
 }
 
 /** The lines an attach prints, kept for the view to show, the last one said. */
@@ -181,18 +189,17 @@ function attachOutput(live: Live): Output {
 
 function listen(run: TopRun, live: Live): void {
   const decoder = new TextDecoder();
+  const onError = (error: unknown): void => failView(run, live, error);
   live.removers.push(
     run.tty.onInput((bytes: Uint8Array) => {
       for (const key of keysOf(decoder.decode(bytes, { stream: true }))) {
         const shown = shownSeats(live.view.frame, live.view.state).map((seat) => seat.row.seat);
         const stepped = pressed(live.view.state, { key, shown });
         live.view = { ...live.view, state: stepped.state };
-        void act(run, live, stepped.action);
+        void act(run, live, stepped.action).catch(onError);
       }
     }),
-    run.tty.onResize(() => {
-      void resized(run, live);
-    }),
+    run.tty.onResize(() => void resized(run, live).catch(onError)),
     run.tty.onDetachSignal(() => live.end(0)),
   );
 }
@@ -215,13 +222,8 @@ async function attachTo(run: TopRun, live: Live, seat: string): Promise<void> {
   clearTimeout(live.timer);
   unlisten(live);
   run.tty.exitRawMode();
-  await runAttach({
-    seat,
-    attach: READ_ONLY,
-    environment: { ...run.environment, output: attachOutput(live) },
-    rootFlag: run.rootFlag,
-    tty: run.tty,
-  });
+  const environment = { ...run.environment, output: attachOutput(live) };
+  await runAttach({ seat, attach: READ_ONLY, environment, rootFlag: run.rootFlag, tty: run.tty });
   live.isAttached = false;
   if (live.isEnded) {
     return;
@@ -229,7 +231,7 @@ async function attachTo(run: TopRun, live: Live, seat: string): Promise<void> {
   run.screen.open();
   listen(run, live);
   await resized(run, live);
-  await tick(run, live);
+  runTick(run, live);
 }
 
 async function act(run: TopRun, live: Live, action: TopAction): Promise<void> {
@@ -260,18 +262,19 @@ async function act(run: TopRun, live: Live, action: TopAction): Promise<void> {
 /** Runs the view on the open screen until a key, a signal or a closed terminal ends it, and answers its exit code. */
 async function runTopView(run: TopRun): Promise<number> {
   const ended = Promise.withResolvers<number>();
+  const view: TopView = {
+    frame: undefined,
+    samples: NO_SAMPLES,
+    state: initialState(run.command.levels),
+    status: undefined,
+    notice: undefined,
+    look: run.look,
+    size: await run.screen.size(),
+    intervalMs: run.command.intervalMs,
+    now: Date.now(),
+  };
   const live: Live = {
-    view: {
-      frame: undefined,
-      samples: NO_SAMPLES,
-      state: initialState(run.command.levels),
-      status: undefined,
-      notice: undefined,
-      look: run.look,
-      size: await run.screen.size(),
-      intervalMs: run.command.intervalMs,
-      now: Date.now(),
-    },
+    view,
     client: undefined,
     places: new Map(),
     lost: undefined,
@@ -287,7 +290,7 @@ async function runTopView(run: TopRun): Promise<number> {
   };
   listen(run, live);
   draw(run, live);
-  void tick(run, live);
+  runTick(run, live);
   const code = await ended.promise;
   clearTimeout(live.timer);
   unlisten(live);

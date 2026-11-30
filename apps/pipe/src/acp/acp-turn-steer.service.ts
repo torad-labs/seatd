@@ -116,13 +116,18 @@ function submitSteer(
   ];
   state.steer.unshown.push(accepted);
   showSteered(state);
-  void answer.then((settled: AcpAnswer): void => {
-    if (pending !== undefined) {
-      settleInboxSteer(state, { live, prompt: steered, entry: accepted, pending }, settled);
-    } else if (settled.kind === "refused" && isPromptOfTurn(state.steer, steered)) {
-      retireSteer(state, { prompt: steered, entry: accepted, refusal: settled });
-    }
-  });
+  void answer.then(
+    (settled: AcpAnswer): void => {
+      if (pending !== undefined) {
+        settleInboxSteer(state, { live, prompt: steered, entry: accepted, pending }, settled);
+      } else if (settled.kind === "refused" && isPromptOfTurn(state.steer, steered)) {
+        retireSteer(state, { prompt: steered, entry: accepted, refusal: settled });
+      }
+    },
+    (error: unknown): void => {
+      state.deps.log(`seatd-pipe: steered prompt rejected: ${describeError(error)}`);
+    },
+  );
 }
 
 /** Sends the next steerable message into the running turn, unless a permission or interrupt is open. */

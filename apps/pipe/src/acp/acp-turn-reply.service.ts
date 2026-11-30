@@ -1,4 +1,5 @@
 import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
+import { describeError } from "./acp-error.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { noteStepUsage } from "./acp-session-context.service.ts";
@@ -42,10 +43,14 @@ function drawReplyTail(state: WakeupState, live: LiveSession, content: string, d
 function persistFlushedTurn(state: WakeupState, live: LiveSession): void {
   if (state.hasUserTurnTextOutput) {
     state.hasUserTurnTextOutput = false;
-    void state.session.deps.sessionMap?.write(live.sessionId, {
-      agySessionId: live.acpSessionId,
-      lastSyncedUuid: live.drawer.parentUuid,
-    });
+    void state.session.deps.sessionMap
+      ?.write(live.sessionId, {
+        agySessionId: live.acpSessionId,
+        lastSyncedUuid: live.drawer.parentUuid,
+      })
+      .catch((error: unknown): void => {
+        state.session.deps.log(`seatd-pipe: session map write failed: ${describeError(error)}`);
+      });
   }
 }
 

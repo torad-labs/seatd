@@ -38,7 +38,9 @@ function schedule(context: RetryContext, hasPending: boolean): void {
   }
   state.timer = deps.clock.setTimer(state.delayMs, (): void => {
     state.timer = undefined;
-    void run(context);
+    void run(context).catch((error: unknown) => {
+      deps.logger.error("scheduled seat recovery retry failed unexpectedly", { error });
+    });
   });
   state.delayMs = Math.min(state.delayMs * 2, MAX_RETRY_MS);
 }
@@ -69,7 +71,9 @@ function run(context: RetryContext): Promise<void> {
       state.work = undefined;
       if (state.isRequested) {
         state.isRequested = false;
-        void run(context);
+        void run(context).catch((error: unknown) => {
+          deps.logger.error("queued seat recovery retry failed unexpectedly", { error });
+        });
       }
     });
   return state.work;

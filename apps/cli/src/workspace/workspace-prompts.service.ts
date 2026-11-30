@@ -78,7 +78,7 @@ class WorkspacePrompts {
         this.queue = this.queue.then(() => prompt.done(prompt.input.text)).catch(this.options.failed);
       }
     }
-    void this.options.changed();
+    void this.options.changed().catch((error: unknown): Promise<void> => this.options.failed(error));
     return new Uint8Array();
   }
   flush(): void {
@@ -86,7 +86,7 @@ class WorkspacePrompts {
       // Hide the canceled prompt while its terminal unit retains ownership.
       this.pendingEscape = this.prompt.input.cancelEscape();
       this.prompt = undefined;
-      void this.options.changed();
+      void this.options.changed().catch((error: unknown): Promise<void> => this.options.failed(error));
     }
   }
   private acceptPendingEscape(bytes: Uint8Array): Uint8Array {

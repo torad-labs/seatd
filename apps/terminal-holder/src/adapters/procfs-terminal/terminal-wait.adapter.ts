@@ -206,13 +206,19 @@ export function createTerminalWait(deps: WaitDeps): Omit<TerminalWatch, "close">
         (error: unknown): TerminalWaitObservation =>
           unknownWait(`The holder cannot read the kernel wait evidence: ${describeError(error)}`),
       );
-      const checked = work.then((answer: TerminalWaitObservation): TerminalWaitObservation => {
-        if (version === generation) {
-          return answer;
-        }
-        return unknownWait("Terminal activity changed during observation.");
-      });
       let timer: ReturnType<typeof setTimeout> | undefined;
+      const checked = work
+        .then((answer: TerminalWaitObservation): TerminalWaitObservation => {
+          if (version === generation) {
+            return answer;
+          }
+          return unknownWait("Terminal activity changed during observation.");
+        })
+        .finally((): void => {
+          clearTimeout(timer);
+          pending = undefined;
+          pendingIdentity = undefined;
+        });
       const deadline = new Promise<TerminalWaitObservation>((resolve) => {
         timer = setTimeout(
           () => resolve(unknownWait("The holder wait observation exceeded its budget.")),
@@ -220,11 +226,6 @@ export function createTerminalWait(deps: WaitDeps): Omit<TerminalWatch, "close">
         );
       });
       pending = Promise.race([checked, deadline]);
-      void checked.finally(() => {
-        clearTimeout(timer);
-        pending = undefined;
-        pendingIdentity = undefined;
-      });
       return pending;
     },
   };

@@ -1,4 +1,5 @@
 import type { JsonRecord } from "./acp.types.ts";
+import { describeError } from "./acp-error.policy.ts";
 import { queueOperationLineOf } from "./acp-transcript.policy.ts";
 import type { DrawerState, QueueOperationRecord } from "./acp-turn-drawer.types.ts";
 import { queueRawTranscriptLine, queueTranscript } from "./acp-turn-stream.service.ts";
@@ -44,11 +45,15 @@ function recordMethodsOf(state: DrawerState): DrawerRecordMethods {
       message: JsonRecord,
       options?: { readonly origin?: JsonRecord | undefined },
     ): void => {
-      void user(uuid, message, options);
+      void user(uuid, message, options).catch((error: unknown): void => {
+        state.deps.log?.(`seatd-pipe: user transcript write failed: ${describeError(error)}`);
+      });
     },
     persistUser: user,
     recordQueueOperation: (record: QueueOperationRecord): void => {
-      void queueRawTranscriptLine(state, queueOperationLine(state, record));
+      void queueRawTranscriptLine(state, queueOperationLine(state, record)).catch((error: unknown): void => {
+        state.deps.log?.(`seatd-pipe: queue operation transcript write failed: ${describeError(error)}`);
+      });
     },
     persistQueueOperation: (record: QueueOperationRecord): Promise<void> =>
       queueRawTranscriptLine(state, queueOperationLine(state, record), { isRequired: true }),

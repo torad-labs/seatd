@@ -158,7 +158,10 @@ function startDrains(channel: CodexChannel): void {
     } finally {
       finishChannel(channel);
     }
-  })();
+  })().catch((error: unknown) => {
+    reportChannelError(channel, "stdout drain", error);
+    finishChannel(channel);
+  });
   void (async (): Promise<void> => {
     try {
       for await (const line of linesOfBytes(bytesOfReadable(channel.edges.stderr))) {
@@ -167,7 +170,9 @@ function startDrains(channel: CodexChannel): void {
     } catch (error: unknown) {
       reportChannelError(channel, "stderr read", error);
     }
-  })();
+  })().catch((error: unknown) => {
+    reportChannelError(channel, "stderr drain", error);
+  });
 }
 
 function requestChannel(

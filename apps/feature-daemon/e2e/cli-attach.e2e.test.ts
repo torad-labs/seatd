@@ -52,7 +52,9 @@ function spawnAttached(owner: FleetWorld, daemon: FleetDaemon, args: readonly st
     for await (const chunk of child.stdout) {
       collected += decoder.decode(chunk, { stream: true });
     }
-  })();
+  })().catch((error: unknown) => {
+    process.stderr.write(`cli-attach stdout collector failed: ${String(error)}\n`);
+  });
   owner.onCleanup(() => {
     child.kill(SIGKILL_NUMBER);
   });

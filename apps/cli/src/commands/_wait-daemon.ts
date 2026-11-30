@@ -174,7 +174,12 @@ function manualClock(): ManualClock {
       const slept = Promise.withResolvers<undefined>();
       const sleeper = { atMs: nowMs + ms, wake: (): void => slept.resolve(undefined) };
       sleepers.add(sleeper);
-      return { done: slept.promise, cancel: (): void => void sleepers.delete(sleeper) };
+      return {
+        done: slept.promise,
+        cancel: (): void => {
+          sleepers.delete(sleeper);
+        },
+      };
     },
   };
   const fireNextSleep = async (): Promise<void> => {

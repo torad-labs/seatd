@@ -69,9 +69,13 @@ function startCodexProcess(
     return { connection: undefined, reason: `${options.binary} could not be started (${String(error)})` };
   }
   options.children.add(proc);
-  void proc.exited.then((): void => {
-    options.children.delete(proc);
-  });
+  void proc.exited.then(
+    (): boolean => options.children.delete(proc),
+    (error: unknown): void => {
+      options.children.delete(proc);
+      writeStderr(`seatd-pipe --codex: child exit watch failed: ${describeError(error)}`);
+    },
+  );
   const connection = createCodexChannel({
     stdin: proc.stdin,
     stdout: proc.stdout,
@@ -84,9 +88,9 @@ function startCodexProcess(
 
 function closeCodexProcess(proc: CodexProcess): void {
   try {
-    void Promise.resolve(proc.stdin.end()).catch((error: unknown) => {
-      logCodexStreamError("closing child stdin failed", error);
-    });
+    void Promise.resolve(proc.stdin.end()).catch((error: unknown) =>
+      logCodexStreamError("closing child stdin failed", error),
+    );
   } catch (error: unknown) {
     logCodexStreamError("closing child stdin failed", error);
   }
@@ -117,9 +121,9 @@ function stdinBytes(reader: ReadableStreamDefaultReader<Uint8Array>): AsyncItera
 function openCodexInput(signal: AbortSignal): Disposable & { readonly lines: AsyncIterable<string> } {
   const reader = Bun.stdin.stream().getReader();
   const end = (): void => {
-    void reader.cancel().catch((error: unknown) => {
-      logCodexStreamError("cancelling stdin reader failed", error);
-    });
+    void reader
+      .cancel()
+      .catch((error: unknown) => logCodexStreamError("cancelling stdin reader failed", error));
   };
   signal.addEventListener("abort", end, { once: true });
   return {
@@ -192,13 +196,10 @@ function sessionFiles(options: {
   readonly map: ReturnType<typeof createSessionMapStore>;
 } {
   const { cwd, version, env, agyReads } = options;
-  const { sessionsDir, transcriptPathOf, openTranscript } = translatorFilesOf(cwd, {
-    env,
-    agyState: createTranslatorAgyState(env.HOME, agyReads),
-  });
+  const files = translatorFilesOf(cwd, { env, agyState: createTranslatorAgyState(env.HOME, agyReads) });
   const record = ownedRecord(
     createSessionRecordStore({
-      path: claudeSessionRecordPathOf(sessionsDir, process.pid),
+      path: claudeSessionRecordPathOf(files.sessionsDir, process.pid),
       cwd,
       version,
       hostSessionId: env.CLAUDE_CODE_HOST_SESSION_ID,
@@ -206,12 +207,8 @@ function sessionFiles(options: {
       canNamePeerSocket: false,
     }),
   );
-  return {
-    record,
-    map: createSessionMapStore(sessionsDir, { filePrefix: "codex-map-" }),
-    transcriptPathOf,
-    openTranscript,
-  };
+  const map = createSessionMapStore(files.sessionsDir, { filePrefix: "codex-map-" });
+  return { record, map, transcriptPathOf: files.transcriptPathOf, openTranscript: files.openTranscript };
 }
 
 interface BridgeRunOptions {

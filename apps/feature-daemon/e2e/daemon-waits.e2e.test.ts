@@ -160,10 +160,16 @@ function hostWait(
 /** A call still running, and whether it has answered yet. */
 function running<T>(answer: Promise<T>): { readonly answer: Promise<T>; isAnswered(): boolean } {
   let isAnswered = false;
-  void answer.then(() => {
-    isAnswered = true;
-  });
-  return { answer, isAnswered: () => isAnswered };
+  let failure: unknown;
+  void answer.then(
+    () => {
+      isAnswered = true;
+    },
+    (error: unknown) => {
+      failure = error;
+    },
+  );
+  return { answer, isAnswered: () => isAnswered || failure !== undefined };
 }
 
 /** Resolves once `seen` holds `count` endings, turning nothing but real time. */

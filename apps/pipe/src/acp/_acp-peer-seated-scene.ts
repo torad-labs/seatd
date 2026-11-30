@@ -140,7 +140,9 @@ async function startBridge(options: {
     for await (const chunk of child.stdout) {
       chunks.push(new TextDecoder().decode(chunk));
     }
-  })();
+  })().catch((error: unknown) => {
+    reportError(error);
+  });
   const recordPath = `${root}/.claude/sessions/${child.pid}.json`;
   const bridge: Bridge = {
     root,

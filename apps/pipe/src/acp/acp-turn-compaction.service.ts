@@ -1,5 +1,6 @@
 import { compactBoundaryFrame, compactingStatusFrame, compactionLinesOf } from "./acp-compaction.policy.ts";
 import type { Compaction } from "./acp-compaction.types.ts";
+import { describeError } from "./acp-error.policy.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 import { closeMessage, queueRawTranscriptLine } from "./acp-turn-stream.service.ts";
 
@@ -85,7 +86,9 @@ function compactTranscript(state: DrawerState, compaction: Compaction): void {
     preTokens: compaction.preTokens,
   });
   for (const line of lines) {
-    void queueRawTranscriptLine(state, line);
+    void queueRawTranscriptLine(state, line).catch((error: unknown): void => {
+      state.deps.log?.(`seatd-pipe: compaction transcript write failed: ${describeError(error)}`);
+    });
   }
   state.parentUuid = summaryUuid;
   state.deps.writeLine(compactBoundaryFrame(state.frameContext, compaction.preTokens));

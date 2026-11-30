@@ -49,6 +49,8 @@ test("a forced end closes an agy still answering initialize, without waiting for
     onPart: (withdraw: () => void): void => {
       forceEnd = withdraw;
     },
+  }).catch((error: unknown) => {
+    reportError(error);
   });
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   stdin.push({ type: "user", message: { role: "user", content: "hello" } });

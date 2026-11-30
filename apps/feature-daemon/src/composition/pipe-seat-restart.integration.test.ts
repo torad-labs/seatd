@@ -61,7 +61,9 @@ test("a message the session queues mid-turn is held, then entered and settled wh
     if (!taken.ok || taken.value === undefined) {
       throw new Error("the launcher was handed no line");
     }
-    void inputs.take(SEAT, { token: rig.token, written: taken.value.id });
+    void inputs.take(SEAT, { token: rig.token, written: taken.value.id }).catch((error: unknown) => {
+      reportError(error);
+    });
     await inbox.settle();
     // Claude Code queues it while the turn runs, writing an enqueue that names no message, and its own turn begins
     // on it when that turn ends.

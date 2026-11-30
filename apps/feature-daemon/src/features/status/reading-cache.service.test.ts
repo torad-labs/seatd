@@ -31,6 +31,12 @@ async function settled(): Promise<void> {
   }
 }
 
+function background(pending: Promise<unknown>): void {
+  void pending.catch((error: unknown) => {
+    reportError(error);
+  });
+}
+
 const TIMES = { freshMs: 1000, waitMs: 1500, expireMs: 10_000 };
 /** Ages a reading is asked back at: still fresh, a little older, and far older, but not expired. */
 const FRESH_AGE_MS = 900;
@@ -81,11 +87,13 @@ test("a list never waits on a seat it has a reading of, however old, even on a n
   reads.finish("idle");
   await first;
   clock.advance(OLD_AGE_MS);
-  void cache.read("slow", { version: "1", isNow: true, read: reads.read });
+  background(cache.read("slow", { version: "1", isNow: true, read: reads.read }));
   let answered: string | undefined;
-  void cache.read("slow", { version: "1", read: reads.read }).then((value) => {
-    answered = value;
-  });
+  background(
+    cache.read("slow", { version: "1", read: reads.read }).then((value) => {
+      answered = value;
+    }),
+  );
   await settled();
   expect(answered).toBe("idle");
   expect(reads.started).toBe(1 + 1);
@@ -108,9 +116,11 @@ test("a seat whose read never finishes is answered with none once the wait runs 
   const cache = createReadingCache<string>({ clock, times: TIMES });
   const reads = seatReads();
   let answered: string | undefined | null = null;
-  void cache.read("stuck", { version: "1", read: reads.read }).then((value) => {
-    answered = value;
-  });
+  background(
+    cache.read("stuck", { version: "1", read: reads.read }).then((value) => {
+      answered = value;
+    }),
+  );
   clock.advance(TIMES.waitMs - 1);
   await settled();
   expect(answered).toBeNull();
@@ -123,7 +133,7 @@ test("a later call waits only what is left of the wait since the read was starte
   const clock = createManualClock();
   const cache = createReadingCache<string>({ clock, times: TIMES });
   const reads = seatReads();
-  void cache.read("stuck", { version: "1", read: reads.read });
+  background(cache.read("stuck", { version: "1", read: reads.read }));
   clock.advance(TIMES.waitMs + 1);
   await settled();
   expect(await cache.read("stuck", { version: "1", read: reads.read })).toBeUndefined();
@@ -142,9 +152,11 @@ test("a list answers a far older reading at once while a new one is taken, and n
   expect(reads.started).toBe(1 + 1);
   clock.advance(TIMES.expireMs - OLD_AGE_MS);
   let expired: string | undefined = "not answered";
-  void cache.read("one", { version: "1", read: reads.read }).then((value) => {
-    expired = value;
-  });
+  background(
+    cache.read("one", { version: "1", read: reads.read }).then((value) => {
+      expired = value;
+    }),
+  );
   await settled();
   expect(expired).toBeUndefined();
 });

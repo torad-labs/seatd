@@ -2,6 +2,7 @@ import type { SeatdClient } from "@seatd/client/seatd-client";
 import type { SeatLaunchSection } from "@seatd/protocol/seat-launch";
 import { readReadScreenResult } from "@seatd/protocol/verb-results-seat-input";
 import type { TerminalDimensions, TtyPort } from "../adapters/tty/tty.adapter.ts";
+import { detailOf } from "./attach-end.policy.ts";
 import {
   type NotePlacement,
   noteDrawing,
@@ -23,7 +24,7 @@ interface NoteOptions {
   readonly seat: string;
   readonly launch: SeatLaunchSection;
   readonly client: Pick<SeatdClient, "call">;
-  readonly tty: Pick<TtyPort, "getDimensions" | "writeSegment">;
+  readonly tty: Pick<TtyPort, "getDimensions" | "writeSegment" | "writeNotice">;
   /** Starts a timer and returns what cancels it. */
   startTimer(milliseconds: number, run: () => void): () => void;
   /** The wall clock the launch's age is read on. */
@@ -126,7 +127,11 @@ export class SeatNote {
     this.cancelTimer?.();
     this.cancelTimer = this.options.startTimer(SEAT_NOTE_QUIET_MS, () => {
       this.cancelTimer = undefined;
-      void this.look();
+      const { outputs } = this;
+      void this.look().catch((error: unknown): void => {
+        this.giveUp(outputs);
+        this.reportFailure(error);
+      });
     });
   }
 
@@ -162,8 +167,21 @@ export class SeatNote {
   }
 
   private giveUp(outputs: number): void {
-    if (this.state.kind === "asking" && this.state.outputs === outputs) {
+    if (this.state.kind === "waiting" || (this.state.kind === "asking" && this.state.outputs === outputs)) {
       this.state = { kind: "done" };
+    }
+  }
+
+  private reportFailure(error: unknown): void {
+    if (isTerminalUnavailableError(error)) {
+      return;
+    }
+    try {
+      this.options.tty.writeNotice(`attach: seat note failed: ${detailOf(error)}`);
+    } catch (noticeError: unknown) {
+      if (!isTerminalUnavailableError(noticeError)) {
+        reportError(noticeError);
+      }
     }
   }
 

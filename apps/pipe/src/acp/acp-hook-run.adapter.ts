@@ -183,14 +183,20 @@ async function runHookCommand(
     return { exitCode: undefined, stdout: "", stderr: String(error), isTimedOut: false };
   }
   options.live.groups.add(child.pid);
-  void child.exited.finally(() => options.live.groups.delete(child.pid));
+  let exitCode: number | undefined;
+  void child.exited.then(
+    (code: number) => {
+      exitCode = code;
+      options.live.groups.delete(child.pid);
+    },
+    (error: unknown) => {
+      options.live.groups.delete(child.pid);
+      process.stderr.write(`seatd-pipe: hook child exit watch failed: ${describeError(error)}\n`);
+    },
+  );
   if (input.signal?.aborted === true) {
     killGroup(child.pid);
   }
-  let exitCode: number | undefined;
-  void child.exited.then((code: number) => {
-    exitCode = code;
-  });
   const stdout = captureOf(child.stdout);
   const stderr = captureOf(child.stderr);
   const end = runEndOf(child, { pipes: [stdout, stderr], timeoutMs: input.timeoutMs, signal: input.signal });

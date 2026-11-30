@@ -135,17 +135,28 @@ export function rig(options: RigOptions): Rig {
 
 /** Lets the submit run, moving the manual clock one timer at a time whenever it is waiting. */
 export async function settle<Settled>(clock: ManualClock, pending: Promise<Settled>): Promise<Settled> {
-  let settled: { readonly value: Settled } | undefined;
-  void pending.then((value: Settled): void => {
-    settled = { value };
-  });
-  const isSettled = (): boolean => settled !== undefined;
+  let outcome:
+    | { readonly ok: true; readonly value: Settled }
+    | { readonly ok: false; readonly error: unknown }
+    | undefined;
+  void pending.then(
+    (value: Settled): void => {
+      outcome = { ok: true, value };
+    },
+    (error: unknown): void => {
+      outcome = { ok: false, error };
+    },
+  );
+  const isSettled = (): boolean => outcome !== undefined;
   for (let step = 0; step < MAX_CLOCK_STEPS; step += 1) {
     for (let turn = 0; turn < MICROTASK_TURNS && !isSettled(); turn += 1) {
       await Promise.resolve();
     }
-    if (settled !== undefined) {
-      return settled.value;
+    if (outcome !== undefined) {
+      if (!outcome.ok) {
+        throw outcome.error;
+      }
+      return outcome.value;
     }
     if (!clock.runNextTimer()) {
       throw new Error("the submit is waiting with no timer pending");

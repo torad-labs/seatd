@@ -93,7 +93,7 @@ async function _started(base: Base, config: HolderConfig): Promise<Result<Runnin
   }
   const { logger, clock } = base;
   const table = createTerminalTable({
-    launcher: createBunTerminalLauncher({ evidence: base.evidence }),
+    launcher: createBunTerminalLauncher({ evidence: base.evidence, logger }),
     clock,
     logger,
     replayBytes: config.replayBytes,

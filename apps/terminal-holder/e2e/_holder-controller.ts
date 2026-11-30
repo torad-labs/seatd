@@ -109,7 +109,10 @@ export async function startHolder(
       }
     };
   });
-  void _collect(holder.stderr, sink);
+  void _collect(holder.stderr, sink).catch((error: unknown): void => {
+    sink.text += `\n[stderr collection failed: ${String(error)}]\n`;
+    sink.wake();
+  });
   await within(Promise.race([listening, holder.exited]), "the holder to listen");
   return {
     root,

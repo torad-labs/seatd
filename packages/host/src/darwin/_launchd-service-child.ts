@@ -44,6 +44,20 @@ async function answer(asked: Asked): Promise<void> {
   process.send?.({ call, isOk: result.ok, told: context.told });
 }
 
+function errorDetailOf(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
 process.on("message", (asked: Asked) => {
-  void answer(asked);
+  void answer(asked).catch((error: unknown): void => {
+    context.current = undefined;
+    process.stderr.write(`launchd-service-child failed: ${errorDetailOf(error)}\n`);
+    if (asked.holdMs === undefined) {
+      process.send?.({ call: asked.call ?? "ready", isOk: false, told: context.told });
+    }
+    process.exitCode = 1;
+  });
 });

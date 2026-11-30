@@ -51,7 +51,13 @@ export class NativeResizeReceiver implements Disposable {
   private receive(bytes: string): void {
     const parsed = new Promise<void>((resolve) => this.terminal.write(bytes, resolve));
     this.#parsing.add(parsed);
-    void parsed.then(() => this.#parsing.delete(parsed));
+    void parsed.then(
+      () => this.#parsing.delete(parsed),
+      (error: unknown) => {
+        this.#parsing.delete(parsed);
+        reportError(error);
+      },
+    );
   }
 
   paint(viewport: { cols: number; rows: number }): ViewportPaint {

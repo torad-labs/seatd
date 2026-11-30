@@ -43,6 +43,12 @@ const FIRST_LAUNCH_BYPASS_ARGV = ["--permission-mode", "bypassPermissions"] as c
 /** What seatd made of the launcher's report that the program started: not answered yet, taken, or refused. */
 type StartAnswer = "unanswered" | "taken" | "refused";
 
+function startRegistrationWatch(deps: PipeRunDeps, registration: Registration, seat: string): void {
+  void keepRegistered(deps, registration).catch((error: unknown) => {
+    deps.err(`seatd-pipe: seat ${seat} re-registration failed: ${String(error)}`);
+  });
+}
+
 /**
  * Holds the seat once seatd takes the start report, or once it is lost on its way: the registration again after a
  * restart, and seatd's lines into the program. A report lost as seatd went away, restarted or began to shut down is no
@@ -62,29 +68,33 @@ function holdOnceTaken(
   const { seat } = registration.plan;
   let answer: StartAnswer = "unanswered";
   let stopTurns = (): void => undefined;
-  void input.reported.then((start) => {
-    if (start.kind === "refused") {
-      answer = "refused";
-      deps.err(
-        `seatd-pipe: seatd did not take seat ${seat}: ${start.reason}; the program runs on without it`,
-      );
-      return;
-    }
-    answer = "taken";
-    if (start.kind === "lost") {
-      deps.err(
-        `seatd-pipe: seatd did not answer that seat ${seat} started (${start.reason}); it is registered again`,
-      );
-      registration.client?.close();
-    }
-    if (registration.isDone) {
-      return;
-    }
-    void keepRegistered(deps, registration);
-    if (input.relay !== undefined) {
-      stopTurns = carryTurns(deps, { registration, relay: input.relay, program: input.program });
-    }
-  });
+  void input.reported
+    .then((start) => {
+      if (start.kind === "refused") {
+        answer = "refused";
+        deps.err(
+          `seatd-pipe: seatd did not take seat ${seat}: ${start.reason}; the program runs on without it`,
+        );
+        return;
+      }
+      answer = "taken";
+      if (start.kind === "lost") {
+        deps.err(
+          `seatd-pipe: seatd did not answer that seat ${seat} started (${start.reason}); it is registered again`,
+        );
+        registration.client?.close();
+      }
+      if (registration.isDone) {
+        return;
+      }
+      startRegistrationWatch(deps, registration, seat);
+      if (input.relay !== undefined) {
+        stopTurns = carryTurns(deps, { registration, relay: input.relay, program: input.program });
+      }
+    })
+    .catch((error: unknown) => {
+      deps.err(`seatd-pipe: seat ${seat} start report failed: ${String(error)}`);
+    });
   return { answer: (): StartAnswer => answer, stopTurns: (): void => stopTurns() };
 }
 

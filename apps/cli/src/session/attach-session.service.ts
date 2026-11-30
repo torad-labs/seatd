@@ -60,7 +60,7 @@ class AttachRun {
       writeEncodings: options.writeEncodings,
       detachWriteWaitMs: DETACH_WRITE_WAIT_MS,
       startTimer,
-      onCopyMode: this.copyModeHandler(),
+      onCopyMode: (isActive: boolean): void => this.setCopyMode(isActive),
       isEnded: (): boolean => this.end !== undefined,
       finish: (reason: AttachEnd): void => {
         this.finish(reason);
@@ -116,23 +116,15 @@ class AttachRun {
   private start(): void {
     const { tty, isViewport } = this.options;
     try {
-      // A signal that stops the process ends the session as a detach. The seat keeps running.
+      const onResizeError = (error: unknown): void => this.reportResizeError(error);
+      // A signal that stops the process ends the session as a detach; listening starts before raw mode.
       this.disposers.push(
-        tty.onDetachSignal(() => {
-          this.finish(DETACHED);
-        }),
-      );
-      this.disposers.push(
+        tty.onDetachSignal(() => this.finish(DETACHED)),
         tty.onResize(() => {
           this.note?.drop();
-          void this.window.followWindow();
+          void this.window.followWindow().catch(onResizeError);
         }),
-      );
-      // Listening starts before raw mode does, so no key typed in the first moments is dropped unread.
-      this.disposers.push(
-        tty.onInput((bytes) => {
-          this.keys.accept(bytes);
-        }),
+        tty.onInput((bytes) => this.keys.accept(bytes)),
       );
       tty.enterRawMode();
       if (!isViewport) {
@@ -143,9 +135,15 @@ class AttachRun {
       this.note?.start();
       // Not awaited: while the terminal is behind, the daemon's reply waits behind the output the session
       // stopped reading, and the session must still reach its ending, where closing the client answers it.
-      void this.window.followWindow();
+      void this.window.followWindow().catch(onResizeError);
     } catch (error) {
       this.finish(attachLost(detailOf(error)));
+    }
+  }
+
+  private reportResizeError(error: unknown): void {
+    if (this.end === undefined) {
+      this.options.tty.writeNotice(`attach: window resize failed: ${detailOf(error)}`);
     }
   }
 
@@ -164,14 +162,14 @@ class AttachRun {
     }
   }
 
-  private copyModeHandler(): (isActive: boolean) => void {
-    return (isActive: boolean): void => this.setCopyMode(isActive);
-  }
-
   private setCopyMode(isActive: boolean): void {
     this.copyGeneration += 1;
     if (isActive) {
-      void this.beginCopy({ generation: this.copyGeneration, resized: this.window.pauseForCopy() });
+      void this.beginCopy({ generation: this.copyGeneration, resized: this.window.pauseForCopy() }).catch(
+        (error: unknown): void => {
+          this.finish(attachLost(`copy mode failed: ${detailOf(error)}`));
+        },
+      );
     } else {
       try {
         this.output.setPaused(false);

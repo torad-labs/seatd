@@ -87,7 +87,9 @@ function pumpText(stream: ReadableStream<Uint8Array>, decoder: TextDecoder): Tex
       }
     }
   };
-  void pumping();
+  void pumping().catch((error: unknown) => {
+    process.stderr.write(`attach-child stream pump failed: ${String(error)}\n`);
+  });
   return {
     text: (): string => state.text,
     stop: (): void => {

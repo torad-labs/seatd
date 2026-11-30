@@ -93,13 +93,8 @@ function reconcileLiveChildren(
         hasChangedList = true;
       } else if (existing.activity !== next.activity || existing.work !== next.work) {
         state.active.set(row.seat, next);
-        state.stdout.insertLine(
-          childTaskProgressLine(next, {
-            sessionId,
-            uuid: state.uuid(),
-            summary: progressSummaryOfSeat(row),
-          }),
-        );
+        const meta = { sessionId, uuid: state.uuid(), summary: progressSummaryOfSeat(row) };
+        state.stdout.insertLine(childTaskProgressLine(next, meta));
       }
     }
   }
@@ -176,14 +171,14 @@ function interceptStopSeat(state: WatcherState, line: string): boolean {
   }
   const sessionId = state.stdout.sessionId();
   if (state.active.delete(stop.seat) && sessionId !== undefined) {
-    const notification = childTaskNotificationLine({
+    const stopped = {
       seat: stop.seat,
-      status: "stopped",
+      status: "stopped" as const,
       summary: "Stopped from Desktop",
       sessionId,
       uuid: state.uuid(),
-    });
-    state.stdout.insertLine(notification);
+    };
+    state.stdout.insertLine(childTaskNotificationLine(stopped));
     state.stdout.insertLine(
       childBackgroundTasksLine([...state.active.values()], { sessionId, uuid: state.uuid() }),
     );
@@ -227,10 +222,11 @@ function createChildSeatWatcher(options: {
     isStopped: false,
     isPolling: false,
   };
-  const pollMs = options.pollMs ?? POLL_INTERVAL_MS;
   const timer = setInterval(() => {
-    void pollChildren(state);
-  }, pollMs);
+    void pollChildren(state).catch((error: unknown) =>
+      state.onError?.(`seatd-pipe: child-seat poll failed: ${describeError(error)}`),
+    );
+  }, options.pollMs ?? POLL_INTERVAL_MS);
   return {
     tryInterceptControl: (line: string): boolean => interceptStopSeat(state, line),
     pollOnce: (): Promise<void> => pollChildren(state),
@@ -264,6 +260,7 @@ function createDesktopOutputFacade(
   interceptor = createRegistrationStartSessionInterceptor(registration, {
     bridge: desktop.startSession,
     writeToDesktop: (line: string): void => stdout.insertLine(line),
+    onError: deps.err,
   });
   openTurn.attach(firstChild);
   const source: ChildSeatSource = {
@@ -282,8 +279,7 @@ function createDesktopOutputFacade(
   const baseChildSeats = createChildSeatWatcher({ source, stdout, onError: deps.err });
   return {
     childSeats: {
-      tryInterceptControl: (line: string): boolean => baseChildSeats.tryInterceptControl(line),
-      pollOnce: (): Promise<void> => baseChildSeats.pollOnce(),
+      ...baseChildSeats,
       stop: (): void => {
         interceptor.stop();
         baseChildSeats.stop();

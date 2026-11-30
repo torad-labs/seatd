@@ -1,6 +1,6 @@
 import { WRITE_ENCODING } from "@seatd/protocol/capabilities";
 import type { TtyPort } from "../adapters/tty/tty.adapter.ts";
-import { type AttachEnd, DETACHED, detailOf, SEAT_GONE } from "./attach-end.policy.ts";
+import { type AttachEnd, attachLost, DETACHED, detailOf, SEAT_GONE } from "./attach-end.policy.ts";
 import { restoreTerminal, startRealTimer } from "./attach-session.service.ts";
 import { DetachGate, detachChordName } from "./detach-gate.policy.ts";
 import { chooseInputCodec } from "./input-codec.policy.ts";
@@ -77,7 +77,11 @@ class Reconnect<T> {
     this.disposers.push(tty.onInput((bytes) => this.onKeys(bytes)));
     tty.enterRawMode();
     tty.writeNotice(reconnectingLine({ seat, detail, prefixChar }));
-    void this.tryAgain({ delayMs: this.timing.firstDelayMs, unknownForMs: undefined });
+    void this.tryAgain({ delayMs: this.timing.firstDelayMs, unknownForMs: undefined }).catch(
+      (error: unknown): void => {
+        this.settle({ kind: "ended", end: attachLost(detailOf(error)) });
+      },
+    );
     const outcome = await this.ending.promise;
     if (outcome.kind === "ended") {
       // Notices are all that was drawn since the session put the terminal back; this is its last write.

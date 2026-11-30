@@ -92,7 +92,9 @@ export async function startRealHolder(root: string): Promise<RealHolder> {
       }
     };
   });
-  void collect(holder.stderr, sink);
+  void collect(holder.stderr, sink).catch((error: unknown) => {
+    process.stderr.write(`real-holder stderr collector failed: ${String(error)}\n`);
+  });
   try {
     await within(Promise.race([listening, holder.exited.then(() => undefined)]), "the holder to listen");
     if (holder.exitCode !== null) {

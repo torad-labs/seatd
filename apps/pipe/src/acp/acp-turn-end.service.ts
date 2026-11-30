@@ -1,4 +1,5 @@
 import type { AcpAnswer } from "./acp.types.ts";
+import { describeError } from "./acp-error.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { ActivePrompt, TurnSteerState } from "./acp-turn-steer.types.ts";
 
@@ -115,14 +116,24 @@ async function settledPromptAnswer(state: AcpSessionState): Promise<AcpAnswer> {
 /** Keeps the prompt `agy` holds open after the turn ended at its reply, until `agy` answers it. */
 function holdPrompt(state: AcpSessionState, held: ActivePrompt | undefined): void {
   state.steer.heldPrompt = held;
-  void held?.answer.then((settled: AcpAnswer): void => {
-    if (state.steer.heldPrompt === held) {
-      state.steer.heldPrompt = undefined;
-    }
-    if (settled.kind !== "result") {
-      state.deps.log(`seatd-pipe: the prompt agy held open after its reply ended as ${settled.kind}`);
-    }
-  });
+  void held?.answer.then(
+    (settled: AcpAnswer): void => {
+      if (state.steer.heldPrompt === held) {
+        state.steer.heldPrompt = undefined;
+      }
+      if (settled.kind !== "result") {
+        state.deps.log(`seatd-pipe: the prompt agy held open after its reply ended as ${settled.kind}`);
+      }
+    },
+    (error: unknown): void => {
+      if (state.steer.heldPrompt === held) {
+        state.steer.heldPrompt = undefined;
+      }
+      state.deps.log(
+        `seatd-pipe: the prompt agy held open after its reply rejected: ${describeError(error)}`,
+      );
+    },
+  );
 }
 
 /** True while `agy` holds open a prompt whose Desktop turn ended at its reply. */

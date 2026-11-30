@@ -194,7 +194,7 @@ test("a SessionStart hook's exports reach the agent, and the agent still gets no
     stderr: "pipe",
   });
   child.stdin.write(`${JSON.stringify(controlLine("init-1", { subtype: "initialize" }))}\n`);
-  void child.stdin.end();
+  await child.stdin.end();
   let output: readonly [string, string, number];
   try {
     output = await Promise.all([
@@ -229,7 +229,7 @@ async function initializedOnce(home: string, project: string, flags: readonly st
     stderr: "ignore",
   });
   child.stdin.write(`${JSON.stringify(controlLine("init-1", { subtype: "initialize" }))}\n`);
-  void child.stdin.end();
+  await child.stdin.end();
   try {
     return await child.exited;
   } finally {

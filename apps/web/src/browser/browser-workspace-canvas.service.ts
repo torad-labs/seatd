@@ -130,7 +130,7 @@ export class BrowserWorkspaceCanvas {
     markWorkspaceFocus(this.#panes, this.#selection.paneId);
     this.#options.onFocus(this.focused());
     for (const pane of created) {
-      void pane.connect();
+      void pane.connect().catch((error: unknown): void => this.#options.lifecycle.report(error));
     }
   }
 

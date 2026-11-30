@@ -144,7 +144,11 @@ async function readOnce(state: EnforcerState): Promise<void> {
         const proposal = takeProposalOf(state, session);
         state.known.add(session.sessionId);
         if (proposal !== undefined) {
-          void enforceProposal(state, session.sessionId, proposal);
+          void enforceProposal(state, session.sessionId, proposal).catch((error: unknown): void => {
+            state.log?.(
+              `seatd-pipe: failed to enforce start_session proposal for ${session.sessionId}: ${describeError(error)}`,
+            );
+          });
         }
       }
     }
@@ -175,7 +179,9 @@ async function keepProposal(
   }
   state.proposals.set(taskId, { proposal, expiresAt: state.now() + state.proposalTtlMs });
   state.stopWatch ??= state.every(POLL_MS, () => {
-    void readOnce(state);
+    void readOnce(state).catch((error: unknown): void => {
+      state.log?.(`seatd-pipe: start_session proposal poll failed: ${describeError(error)}`);
+    });
   });
 }
 

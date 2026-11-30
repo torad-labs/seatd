@@ -27,11 +27,22 @@ function connect(rig: SessionPeerRig): ReturnType<typeof openSession> {
 
 /** The failure must settle while the peer remains open, rather than relying on fixture teardown. */
 async function settled<T>(promise: Promise<T>): Promise<T> {
-  const answer: { value?: { readonly result: T } } = {};
-  void promise.then((result) => {
-    answer.value = { result };
-  });
-  return (await waitFor(() => answer.value)).result;
+  const answer: {
+    value?: { readonly ok: true; readonly result: T } | { readonly ok: false; readonly error: unknown };
+  } = {};
+  void promise.then(
+    (result) => {
+      answer.value = { ok: true, result };
+    },
+    (error: unknown) => {
+      answer.value = { ok: false, error };
+    },
+  );
+  const outcome = await waitFor(() => answer.value);
+  if (!outcome.ok) {
+    throw outcome.error;
+  }
+  return outcome.result;
 }
 
 function spawnRequest(rig: SessionPeerRig): TerminalSpawn {

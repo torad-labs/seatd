@@ -80,9 +80,15 @@ function runPumpCycle(deps: MessagingPumpDeps, state: PumpState): void {
     (pumpError: unknown): void => notePumpFailure(deps, state, pumpError),
   );
   state.cycles.add(cycle);
-  void cycle.then((): void => {
-    state.cycles.delete(cycle);
-  });
+  void cycle.then(
+    (): void => {
+      state.cycles.delete(cycle);
+    },
+    (error: unknown): void => {
+      state.cycles.delete(cycle);
+      deps.logger.error("messaging pump cycle cleanup failed unexpectedly", { error });
+    },
+  );
   armPump(deps, state);
 }
 

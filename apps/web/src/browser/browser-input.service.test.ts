@@ -19,13 +19,13 @@ test("a delayed terminal receives burst input literally, including Unicode acros
     },
   });
   const brief = `${"x".repeat(PREFIX_BEFORE_SURROGATE)}🙂\n'quoted'; $(literal)\n`;
-  void input.write("start\n");
+  const pendingWrites: Promise<void>[] = [input.write("start\n")];
   for (const character of brief) {
-    void input.write(character);
+    pendingWrites.push(input.write(character));
   }
   const drained = input.write("\u001b[A\r");
   ack.resolve();
-  await drained;
+  await Promise.all([...pendingWrites, drained]);
   const decoded = new TextDecoder().decode(
     Uint8Array.from(received.join(""), (character) => character.charCodeAt(0)),
   );
@@ -44,8 +44,9 @@ test("legacy mouse bytes retain their eighth bit alongside UTF-8 keyboard input"
       throw error;
     },
   });
-  void input.write("é");
-  await input.write("\u001b[M \u008b!", { isBinary: true });
+  const first = input.write("é");
+  const second = input.write("\u001b[M \u008b!", { isBinary: true });
+  await Promise.all([first, second]);
   expect(received.join("")).toBe(UTF8_AND_BINARY_MOUSE);
 });
 
@@ -64,10 +65,10 @@ test("a failed terminal discards queued input and refuses later writes", async (
       errors.push(error);
     },
   });
-  void input.write("first");
+  const first = input.write("first");
   const drained = input.write("queued");
   ack.resolve();
-  await drained;
+  await Promise.all([first, drained]);
   await input.write("after close");
   expect(received.join("")).toBe("first");
   expect(errors).toEqual([failure]);

@@ -90,13 +90,23 @@ function runReplyEffect(ctx: ConnectionContext, effect: ReplyEffect): void {
   }
 }
 
+function launchActiveVerb(ctx: ConnectionContext, isStreamVerb: boolean): void {
+  void runActiveVerb(ctx, isStreamVerb).catch((error: unknown) => {
+    const verb = ctx.activeEntry?.verb ?? "unknown";
+    ctx.logger.error("active verb execution failed unexpectedly", { verb, isStreamVerb, error });
+    ctx.activeEntry = undefined;
+    ctx.isPumping = false;
+    ctx.control.destroy();
+  });
+}
+
 function runVerbEffect(ctx: ConnectionContext, effect: VerbEffect): void {
   switch (effect.kind) {
     case "dispatch":
-      void runActiveVerb(ctx, false);
+      launchActiveVerb(ctx, false);
       return;
     case "startStream":
-      void runActiveVerb(ctx, true);
+      launchActiveVerb(ctx, true);
       return;
     case "releaseLateObserver": {
       const late = ctx.pendingStream;

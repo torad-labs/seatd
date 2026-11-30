@@ -73,10 +73,19 @@ async function answeredAtOnce(
   answer: Promise<StatusActivityState[]>,
 ): Promise<StatusActivityState[] | undefined> {
   let states: StatusActivityState[] | undefined;
-  void answer.then((value) => {
-    states = value;
-  });
+  let failure: unknown;
+  void answer.then(
+    (value) => {
+      states = value;
+    },
+    (error: unknown) => {
+      failure = error;
+    },
+  );
   await settled();
+  if (failure !== undefined) {
+    throw failure;
+  }
   return states;
 }
 
@@ -102,7 +111,9 @@ async function listsBesideSlowSeat(readingMs: number): Promise<Listed> {
   let workingAfterMs = Number.POSITIVE_INFINITY;
   for (let at = 0; at < LISTING_MS; at += LIST_EVERY_MS) {
     if (at % STATUS_EVERY_MS === 0) {
-      void service.status(slow);
+      void service.status(slow).catch((error: unknown) => {
+        reportError(error);
+      });
     }
     if (at === STARTS_AT_MS) {
       activity.set(printer, "working");

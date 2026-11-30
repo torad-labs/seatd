@@ -228,7 +228,10 @@ function drainCodexIncoming(state: CodexState, connection: AcpConnection): void 
       state.deps.log(`seatd-pipe --codex: incoming stream failed: ${describeError(error)}`);
     }
     detachDeadCodexSession(state, connection);
-  })();
+  })().catch((error: unknown) => {
+    state.deps.log(`seatd-pipe --codex: incoming drain failed: ${describeError(error)}`);
+    detachDeadCodexSession(state, connection);
+  });
 }
 
 export {

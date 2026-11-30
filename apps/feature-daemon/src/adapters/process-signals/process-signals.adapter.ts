@@ -25,9 +25,10 @@ export function createProcessSignalsAdapter(): ProcessSignalsAdapter {
       onSignal("SIGINT", handler);
     },
     onReload(handler: () => Promise<void>): void {
-      // The handler never rejects; one that did would reach the fatal handler as any rejection does.
       const listener = (): void => {
-        void handler();
+        void handler().catch((error: unknown) => {
+          process.stderr.write(`seatd: SIGHUP reload handler rejected: ${String(error)}\n`);
+        });
       };
       process.on("SIGHUP", listener);
       removals.push(() => process.off("SIGHUP", listener));

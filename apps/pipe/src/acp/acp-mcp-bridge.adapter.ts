@@ -203,6 +203,11 @@ function handleFetch(request: Request, state: BridgeState): Promise<Response> | 
 /** Starts a loopback HTTP server on an ephemeral port bridging `agy`'s MCP calls to Desktop's `sdk` channel. */
 function startSdkMcpBridge(bridge: SdkBridgeOptions): Promise<SdkBridgeHandle> {
   const token = randomBearerToken();
+  const log =
+    bridge.log ??
+    ((line: string): void => {
+      process.stderr.write(`${line}\n`);
+    });
   const state: BridgeState = {
     sessions: new Map(),
     dispatching: new Map(),
@@ -210,11 +215,7 @@ function startSdkMcpBridge(bridge: SdkBridgeOptions): Promise<SdkBridgeHandle> {
     expectedAuthBytes: encoder.encode(`Bearer ${token}`),
     enforcer: createStartSessionEnforcer({
       forward: bridge.forward,
-      log:
-        bridge.log ??
-        ((line: string): void => {
-          process.stderr.write(`${line}\n`);
-        }),
+      log,
     }),
   };
   const server = Bun.serve({
@@ -232,7 +233,9 @@ function startSdkMcpBridge(bridge: SdkBridgeOptions): Promise<SdkBridgeHandle> {
     },
     close: (): void => {
       state.enforcer.close();
-      void server.stop(true);
+      void server.stop(true).catch((error: unknown) => {
+        log(`seatd-pipe: MCP bridge server stop failed: ${String(error)}`);
+      });
     },
   });
 }

@@ -77,6 +77,33 @@ async function _observeWait(context: DispatchContext, message: ObserveWaitMessag
   context.answer(encodeWaitObserved({ ...message, ...observed }));
 }
 
+function _reasonOf(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
+function _failSpawn(context: DispatchContext, message: SpawnMessage, error: unknown): void {
+  const reason = _reasonOf(error);
+  context.logger.error("a spawn request failed unexpectedly", { request: message.request, reason });
+  context.answer(encodeSpawnFailed({ request: message.request, reason }));
+}
+
+function _failObserveWait(context: DispatchContext, message: ObserveWaitMessage, error: unknown): void {
+  const reason = _reasonOf(error);
+  context.logger.error("a wait observation failed unexpectedly", { id: message.id, reason });
+  context.answer(
+    encodeWaitObserved({
+      ...message,
+      sampledAt: 0,
+      cpuTicks: null,
+      hasTerminalInputWait: false,
+      reason: `The holder wait observation failed unexpectedly: ${reason}`,
+    }),
+  );
+}
+
 function _dispatch(context: DispatchContext, message: ControllerMessage): void {
   const { table } = context;
   switch (message.kind) {
@@ -84,10 +111,12 @@ function _dispatch(context: DispatchContext, message: ControllerMessage): void {
       context.logger.warn("a second hello on the same connection is read past");
       return;
     case "spawn":
-      void _spawn(context, message);
+      void _spawn(context, message).catch((error: unknown): void => _failSpawn(context, message, error));
       return;
     case "observeWait":
-      void _observeWait(context, message);
+      void _observeWait(context, message).catch((error: unknown): void =>
+        _failObserveWait(context, message, error),
+      );
       return;
     case "write":
       _logRefusal(context, message.kind, table.write(message.id, message.bytes));

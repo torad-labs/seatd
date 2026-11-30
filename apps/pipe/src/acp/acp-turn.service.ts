@@ -17,7 +17,7 @@ import {
   closeMessage,
   createDrawerState,
   emitToolUse,
-  queueTranscript,
+  recordTranscript,
 } from "./acp-turn-stream.service.ts";
 import {
   bindSubagentConversationId,
@@ -79,7 +79,7 @@ function emitToolResultFrame(
   state.deps.writeLine(toolResultFrame(state.deps.owner.sessionId, content, { uuid }));
   state.unansweredToolUses.delete(toolCallId);
   if (!state.compactedToolUses.delete(toolCallId)) {
-    void queueTranscript(state, { kind: "user", uuid, message: { role: "user", content } });
+    recordTranscript(state, { kind: "user", uuid, message: { role: "user", content } }, "tool result");
   }
 }
 

@@ -15,6 +15,7 @@ import type {
   TerminalLauncher,
   TerminalOutput,
 } from "#features/terminals/terminal-launcher.port.ts";
+import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 
 /*
@@ -48,8 +49,9 @@ function _reasonOf(error: unknown): string {
 function _launchedOf(
   subprocess: Bun.Subprocess,
   terminal: Bun.Terminal,
-  watch: TerminalWatch | undefined,
+  options: { readonly watch: TerminalWatch | undefined; readonly logger: Logger | undefined },
 ): LaunchedTerminal {
+  const { watch, logger } = options;
   const launched: LaunchedTerminal = {
     pid: subprocess.pid,
     write: (bytes: Uint8Array): void => {
@@ -72,7 +74,11 @@ function _launchedOf(
         return;
       }
       watch.invalidate();
-      void watch.close((): void => terminal.close());
+      void watch
+        .close((): void => terminal.close())
+        .catch((error: unknown): void => {
+          logger?.warn("closing a terminal watch failed", { pid: subprocess.pid, reason: _reasonOf(error) });
+        });
     },
     exited: subprocess.exited.then((): TerminalExit => {
       watch?.invalidate();
@@ -88,8 +94,9 @@ function _launchedOf(
 function _launch(
   spec: TerminalSpec,
   output: TerminalOutput,
-  bracket: LaunchBracket | undefined,
+  options: { readonly bracket: LaunchBracket | undefined; readonly logger: Logger | undefined },
 ): Result<LaunchedTerminal, LaunchFailure> {
+  const { bracket, logger } = options;
   let subprocess: Bun.Subprocess;
   let watch: TerminalWatch | undefined;
   try {
@@ -125,7 +132,7 @@ function _launch(
     pid: subprocess.pid,
     isLive: (): boolean => !terminal.closed && subprocess.exitCode === null && subprocess.signalCode === null,
   });
-  return ok(_launchedOf(subprocess, terminal, watch));
+  return ok(_launchedOf(subprocess, terminal, { watch, logger }));
 }
 
 /**
@@ -134,8 +141,9 @@ function _launch(
  */
 export function createBunTerminalLauncher(options: {
   readonly evidence: TerminalEvidence | undefined;
+  readonly logger?: Logger | undefined;
 }): TerminalLauncher {
-  const { evidence } = options;
+  const { evidence, logger } = options;
   return {
     launch: async (
       spec: TerminalSpec,
@@ -146,7 +154,7 @@ export function createBunTerminalLauncher(options: {
         bracket?.abandoned();
         return err({ reason: "the holder is stopping and starts nothing" });
       }
-      return _launch(spec, output, bracket);
+      return _launch(spec, output, { bracket, logger });
     },
   };
 }

@@ -24,7 +24,12 @@ interface RecoveryWiringDeps {
 function resumeAfterHolderStops(deps: RecoveryWiringDeps, resumeDrained: ResumeDrained): void {
   deps.seatsGraph.seats.onHolderReturned((stop: { readonly since: number }): void => {
     if (isDaemonReady(deps.daemon)) {
-      void resumeDrained({ since: stop.since, endedSince: undefined });
+      void resumeDrained({ since: stop.since, endedSince: undefined }).catch((error: unknown) => {
+        deps.base.logger.error("resuming drained seats after holder return failed", {
+          since: stop.since,
+          error,
+        });
+      });
     }
   });
 }

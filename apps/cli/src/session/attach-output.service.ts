@@ -223,7 +223,10 @@ export class OutputPump {
     if (this.activePaint !== undefined) {
       ({ geometry } = this.activePaint);
     }
-    const step = this.onOutput(event.chunk);
+    let step: EventStep = "go-on";
+    if (event.chunk !== undefined && event.chunk.length > 0 && !this.show(event.chunk)) {
+      step = "wait-for-terminal";
+    }
     if (this.options.isViewport && (event.viewportPaint === "end" || event.viewportPaint === "complete")) {
       // An unfinished generated sequence must not borrow its final byte from ordinary output.
       this.renderer.reset();
@@ -236,13 +239,6 @@ export class OutputPump {
       return "wait-for-terminal";
     }
     return step;
-  }
-
-  private onOutput(chunk: string | undefined): EventStep {
-    if (chunk !== undefined && chunk.length > 0 && !this.show(chunk)) {
-      return "wait-for-terminal";
-    }
-    return "go-on";
   }
 
   /**
@@ -271,7 +267,11 @@ export class OutputPump {
       this.options.tty.writeNotice(REPAINT_NOTICE);
     }
     this.onLocalNotice();
-    void this.options.window.repaintByResizeWiggle();
+    void this.options.window.repaintByResizeWiggle().catch((error: unknown): void => {
+      if (!this.options.isEnded()) {
+        this.options.tty.writeNotice(`attach: repaint resize failed: ${detailOf(error)}`);
+      }
+    });
   }
 
   /** Draws one chunk of the seat's output, and says whether the terminal is keeping up. */

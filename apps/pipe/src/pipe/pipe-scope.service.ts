@@ -31,10 +31,14 @@ interface Looks {
   readonly pid: number;
   readonly scope: string;
   exit: ChildExit | undefined;
+  exitError: unknown;
   unread: number;
 }
 
 async function lookAgain(looks: Looks, waitedMs: number): Promise<ScopeArrival> {
+  if (looks.exitError !== undefined) {
+    throw looks.exitError;
+  }
   if (waitedMs >= SCOPE_WAIT_MS) {
     return { kind: "notYet" };
   }
@@ -64,10 +68,22 @@ function arrivalIn(
   deps: Pick<PipeRunDeps, "membershipOf" | "sleep">,
   started: { readonly child: PipeChild; readonly scope: string },
 ): Promise<ScopeArrival> {
-  const looks: Looks = { deps, pid: started.child.pid, scope: started.scope, exit: undefined, unread: 0 };
-  void started.child.exited.then((exit) => {
-    looks.exit = exit;
-  });
+  const looks: Looks = {
+    deps,
+    pid: started.child.pid,
+    scope: started.scope,
+    exit: undefined,
+    exitError: undefined,
+    unread: 0,
+  };
+  void started.child.exited.then(
+    (exit) => {
+      looks.exit = exit;
+    },
+    (error: unknown) => {
+      looks.exitError = error;
+    },
+  );
   return lookAgain(looks, 0);
 }
 

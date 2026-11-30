@@ -50,20 +50,17 @@ interface ControllerInput {
   readonly stdoutRelay?: Pick<StdoutRelay, "sessionId" | "takeModeSaid"> | undefined;
 }
 
-interface SwitchState {
-  readonly deps: ModelSwitchDeps;
-  readonly plan: PipeSpawnResult;
+interface SwitchState
+  extends Pick<
+    ControllerInput,
+    "deps" | "plan" | "registration" | "onChildStarted" | "onInterceptControl" | "openTurn" | "stdoutRelay"
+  > {
   readonly wrapper: readonly string[];
   readonly env: Record<string, string>;
   readonly initial: InitialProgram;
   readonly switches: readonly PipeModelSwitch[];
-  readonly registration: Registration;
   readonly isStdoutRelayed: boolean;
   readonly isStartedOnTranslator: boolean;
-  readonly onChildStarted: ((child: PipeChild) => void) | undefined;
-  readonly onInterceptControl: ((line: string) => boolean) | undefined;
-  readonly openTurn: ControllerInput["openTurn"];
-  readonly stdoutRelay: ControllerInput["stdoutRelay"];
   readonly finished: PromiseWithResolvers<ChildExit>;
   readonly swapsAllowed: PromiseWithResolvers<void>;
   current: PipeChild;
@@ -81,11 +78,10 @@ interface SwitchState {
 
 /** Only the explicitly selected ACP command speaks UUID-scoped inbox cancellation. Mint per child, not per seat. */
 function newCancelScope(
-  launch: Pick<SwitchState, "deps" | "switches" | "wrapper">,
+  state: Pick<SwitchState, "deps" | "switches" | "wrapper">,
   argv: readonly string[],
 ): string | undefined {
-  const { deps, switches, wrapper } = launch;
-  if (usesAcpMode(argv.slice(wrapper.length), { self: deps.self(), switches })) {
+  if (usesAcpMode(argv.slice(state.wrapper.length), { self: state.deps.self(), switches: state.switches })) {
     return crypto.randomUUID();
   }
   return undefined;
@@ -93,28 +89,34 @@ function newCancelScope(
 
 async function tellDaemon(state: SwitchState, event: PipeReportEvent): Promise<void> {
   const { client } = state.registration;
-  if (client === undefined || client.failure !== undefined) {
-    return;
+  if (client !== undefined && client.failure === undefined) {
+    await Promise.race([report(client, state.registration.plan, event), state.deps.sleep(EXIT_REPORT_MS)]);
   }
-  await Promise.race([report(client, state.registration.plan, event), state.deps.sleep(EXIT_REPORT_MS)]);
 }
 
 function watchChild(state: SwitchState, child: PipeChild): void {
-  void child.exited.then((exit) => {
-    if (child === state.current && !state.isSwitching) {
-      state.finished.resolve(exit);
-    }
-  });
+  void child.exited.then(
+    (exit) => {
+      if (child === state.current && !state.isSwitching) {
+        state.finished.resolve(exit);
+      }
+    },
+    (error: unknown) => {
+      state.deps.err(`seatd-pipe: child exit watch failed: ${describeError(error)}`);
+      if (child === state.current && !state.isSwitching) {
+        state.finished.reject(error);
+      }
+    },
+  );
 }
 
 function sayNoSession(state: SwitchState, model: string): void {
-  if (state.isNoSessionSaid) {
-    return;
+  if (!state.isNoSessionSaid) {
+    state.isNoSessionSaid = true;
+    state.deps.err(
+      `seatd-pipe: the switch to ${model} was left to the running program: no session id was found in argv or the session record`,
+    );
   }
-  state.isNoSessionSaid = true;
-  state.deps.err(
-    `seatd-pipe: the switch to ${model} was left to the running program: no session id was found in argv or the session record`,
-  );
 }
 
 async function startReplacement(
@@ -127,8 +129,7 @@ async function startReplacement(
     const isFresh =
       nextSwitch === undefined &&
       state.sessionId !== undefined &&
-      state.deps.hasTranscript !== undefined &&
-      (await state.deps.hasTranscript(state.sessionId, state.env)) === false;
+      (await state.deps.hasTranscript?.(state.sessionId, state.env)) === false;
     // The stopped program may have changed its mode after the switch was decided: its last word still counts.
     state.permissionMode = state.stdoutRelay?.takeModeSaid() ?? state.permissionMode;
     const argv = replacementArgvOf(state, { model, nextSwitch, isFreshSession: isFresh });
@@ -145,11 +146,10 @@ async function startReplacement(
         throw new Error(`the replacement program for ${model} ended before reaching its scope`);
       }
     }
-    let cancelScope: string | undefined;
     if (nextSwitch !== undefined) {
-      cancelScope = newCancelScope(state, argv);
+      return { child: next, cancelScope: newCancelScope(state, argv) };
     }
-    return { child: next, cancelScope };
+    return { child: next, cancelScope: undefined };
   } catch (error) {
     state.isSwitching = false;
     state.failedExit ??= oldExit;
@@ -222,10 +222,15 @@ function decideControl(state: SwitchState, line: string): ControlDecision {
     onFailed: (): void => {
       const exit = state.failedExit;
       if (exit !== undefined) {
-        const told = Promise.resolve(state.openTurn?.endUnstarted(line, model)).catch((error: unknown) => {
-          state.deps.err(`seatd-pipe: failed to close unstarted turn for ${model}: ${describeError(error)}`);
-        });
-        void told.then(() => state.finished.resolve(exit));
+        void Promise.resolve(state.openTurn?.endUnstarted(line, model)).then(
+          () => state.finished.resolve(exit),
+          (error: unknown) => {
+            state.deps.err(
+              `seatd-pipe: failed to close unstarted turn for ${model}: ${describeError(error)}`,
+            );
+            state.finished.resolve(exit);
+          },
+        );
       }
     },
   };
@@ -243,7 +248,7 @@ function relayOptionsOf(state: SwitchState): RelayOptions {
 }
 
 function createModelSwitchController(input: ControllerInput): ModelSwitchController {
-  const { deps, plan, executable, args, registration, firstChild } = input;
+  const { deps, plan, executable, args, firstChild } = input;
   const wrapper = wrapperOf(plan, executable, args);
   const switches = modelSwitchesOf(plan);
   const cancelScope = newCancelScope({ deps, switches, wrapper }, input.firstChildArgv);
@@ -252,26 +257,20 @@ function createModelSwitchController(input: ControllerInput): ModelSwitchControl
   if (firstSwitch === undefined) {
     return fixedChildController(input, { childId, cancelScope });
   }
-  const parsedInitial = initialProgramOf({ executable, args, standInFlag: firstSwitch.standInFlag });
+  const parsed = initialProgramOf({ executable, args, standInFlag: firstSwitch.standInFlag });
   const initial: InitialProgram = {
-    ...parsedInitial,
-    plainArgs: [...parsedInitial.plainArgs, ...(input.extraSuffix ?? [])],
+    ...parsed,
+    plainArgs: [...parsed.plainArgs, ...(input.extraSuffix ?? [])],
   };
   const initialSwitch = initialActiveSwitchOf(switches, initial);
   const state: SwitchState = {
-    deps,
-    plan,
+    ...input,
     wrapper,
     env: seatEnvOf(deps.env, plan),
     initial,
     switches,
-    registration,
     isStdoutRelayed: input.isStdoutRelayed === true,
     isStartedOnTranslator: initialSwitch !== undefined,
-    onChildStarted: input.onChildStarted,
-    onInterceptControl: input.onInterceptControl,
-    openTurn: input.openTurn,
-    stdoutRelay: input.stdoutRelay,
     finished: Promise.withResolvers<ChildExit>(),
     swapsAllowed: Promise.withResolvers<void>(),
     current: firstChild,

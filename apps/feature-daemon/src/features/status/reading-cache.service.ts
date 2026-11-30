@@ -116,11 +116,18 @@ function flightOf<Value>(state: CacheState<Value>, key: string, ask: ReadingAsk<
     done: take(state, { key, ask, startedAt }),
   };
   state.flights.set(key, flight);
-  void flight.done.then(() => {
-    if (state.flights.get(key) === flight) {
-      state.flights.delete(key);
-    }
-  });
+  void flight.done
+    .then(() => {
+      if (state.flights.get(key) === flight) {
+        state.flights.delete(key);
+      }
+    })
+    .catch((error: unknown) => {
+      if (state.flights.get(key) === flight) {
+        state.flights.delete(key);
+      }
+      state.logger?.warn("reading cache flight cleanup failed", { key, version: ask.version, error });
+    });
   return flight;
 }
 
@@ -135,10 +142,20 @@ function within<Value>(
   }
   return new Promise((resolve) => {
     const timer = state.clock.setTimer(ms, () => resolve(undefined));
-    void flight.done.then((taken) => {
-      state.clock.clearTimer(timer);
-      resolve(taken);
-    });
+    void flight.done.then(
+      (taken) => {
+        state.clock.clearTimer(timer);
+        resolve(taken);
+      },
+      (error: unknown) => {
+        state.clock.clearTimer(timer);
+        state.logger?.warn("reading cache flight rejected unexpectedly", {
+          version: flight.version,
+          error,
+        });
+        resolve(undefined);
+      },
+    );
   });
 }
 

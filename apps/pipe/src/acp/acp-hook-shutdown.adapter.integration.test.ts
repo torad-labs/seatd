@@ -258,7 +258,9 @@ function heard(child: Bun.Subprocess<"pipe", "pipe", "ignore">): { text(): strin
     for await (const chunk of child.stdout) {
       said.push(new TextDecoder().decode(chunk));
     }
-  })();
+  })().catch((error: unknown) => {
+    reportError(error);
+  });
   return { text: (): string => said.join("") };
 }
 
@@ -295,11 +297,8 @@ test("a transcript in a FIFO's place holds no shutdown: the socket, key and reco
     child.kill("SIGTERM");
     await Bun.sleep(1);
     child.kill("SIGINT");
-    const exited = await Promise.race([
-      child.exited,
-      Bun.sleep(SECOND_SIGNAL_MS).then(() => "held" as const),
-    ]);
-    expect(exited).not.toBe("held");
+    const waitHeld = Bun.sleep(SECOND_SIGNAL_MS).then(() => "held" as const);
+    expect(await Promise.race([child.exited, waitHeld])).not.toBe("held");
     expect([socket, key, record].filter(peerPathExists)).toEqual([]);
   } finally {
     await stopped(child, root);

@@ -8,7 +8,7 @@ import { createTestRoot, type TestRoot, type TestRootOptions } from "#compositio
 import type { ProcessSpec, SeatLauncher } from "#features/seats/seat-launcher.port.ts";
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import { prepareHomeFolders } from "./_daemon-home.ts";
-import { connectHostWhenReady } from "./_host-ready.ts";
+import { connectHostWhenReady, watchExit } from "./_host-ready.ts";
 import { objectOf, textFieldOf } from "./_json-reading.ts";
 import { createRawPayloads, frameObject, framePayload } from "./_raw-frames.ts";
 import { realSeatScript } from "./_real-seat-script.ts";
@@ -139,11 +139,8 @@ export async function bootDaemon(home: DaemonHome, options: BootOptions = {}): P
     ...options,
   });
   const exited = root.run();
-  let bootExit: number | undefined;
-  void exited.then((code) => {
-    bootExit = code;
-  });
-  const { host, token: hostToken } = await connectHostWhenReady(root, () => bootExit);
+  const bootExitOf = watchExit(exited);
+  const { host, token: hostToken } = await connectHostWhenReady(root, bootExitOf);
   let stopped: Promise<number> | undefined;
   return {
     home,
@@ -156,7 +153,7 @@ export async function bootDaemon(home: DaemonHome, options: BootOptions = {}): P
     stop: (): Promise<number> => {
       stopped ??= (async (): Promise<number> => {
         host.close();
-        if (bootExit === undefined) {
+        if (bootExitOf() === undefined) {
           root.signals.raise("SIGTERM");
         }
         const code = await drive(root, exited);

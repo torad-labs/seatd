@@ -31,7 +31,7 @@ async function stopsOnSignal(
     await waitUntil(() => peerPathExists(record));
     const isPublished = [socket, key, record].every(peerPathExists);
     if (options.shouldEndInput === true) {
-      void child.stdin.end();
+      await child.stdin.end();
     }
     child.kill(signal);
     const code = await child.exited;

@@ -16,6 +16,7 @@ import {
   recordingLauncher,
   unwrap,
 } from "./_harness.ts";
+import { connectHostWhenReady, watchExit } from "./_host-ready.ts";
 import { CLEAR_SCREEN } from "./_terminal-codes.ts";
 
 /**
@@ -29,9 +30,6 @@ import { CLEAR_SCREEN } from "./_terminal-codes.ts";
  * the echo of the pasted text, and the clear after Enter.
  */
 
-/** How the manual clock is moved while a daemon boots, and how many handshakes are tried before giving up. */
-const BOOT_SLICE_MS = 5;
-const HOST_HANDSHAKE_ATTEMPTS = 2000;
 /** The slice `advanceTo` moves the clock by, and the margin before a confirm window ends that it stops at. */
 const ADVANCE_SLICE_MS = 500;
 const BEFORE_WINDOW_END_MS = 1000;
@@ -43,56 +41,6 @@ function absolute(raw: string): AbsolutePath {
     throw new Error(`test path refused: ${raw}`);
   }
   return parsed.value;
-}
-
-interface HostConnection {
-  readonly host: SeatdClient;
-  readonly token: string;
-}
-
-/** The host token's connection, or undefined while the token is unpublished or the daemon does not answer yet. */
-async function tryHostHandshake(root: TestRoot): Promise<HostConnection | undefined> {
-  const file = Bun.file(root.config.hostTokenPath);
-  if (!(await file.exists())) {
-    return undefined;
-  }
-  const token = (await file.text()).trim();
-  if (token.length === 0) {
-    return undefined;
-  }
-  const connected = await createSeatdClient({ socketPath: root.config.socketPath, token });
-  if (!connected.ok) {
-    return undefined;
-  }
-  return { host: connected.value, token };
-}
-
-/** Reads the daemon's exit code once it has one, so a boot can tell the daemon died. */
-function watchExit(exited: Promise<number>): () => number | undefined {
-  let code: number | undefined;
-  void exited.then((exitCode) => {
-    code = exitCode;
-  });
-  return (): number | undefined => code;
-}
-
-async function connectHostWhenReady(
-  root: TestRoot,
-  exitCodeOf: () => number | undefined,
-): Promise<HostConnection> {
-  for (let attempt = 0; attempt < HOST_HANDSHAKE_ATTEMPTS; attempt += 1) {
-    root.clock.advance(BOOT_SLICE_MS);
-    const exitCode = exitCodeOf();
-    if (exitCode !== undefined) {
-      throw new Error(`the daemon exited during boot with code ${exitCode}`);
-    }
-    const connection = await tryHostHandshake(root);
-    if (connection !== undefined) {
-      return connection;
-    }
-    await Bun.sleep(1);
-  }
-  throw new Error("the daemon never answered a host handshake");
 }
 
 /** A daemon stopped once however many times it is asked to. */

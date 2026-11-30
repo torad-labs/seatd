@@ -162,7 +162,13 @@ class WorkspacePaneView implements Disposable {
     this.isReady = false;
     clearTimeout(this.retry);
     this.client?.close();
-    void this.pump.finally(() => this.screen[Symbol.dispose]());
+    void this.pump.then(
+      (): void => this.screen[Symbol.dispose](),
+      (error: unknown): void => {
+        this.error = detailOf(error);
+        this.screen[Symbol.dispose]();
+      },
+    );
   }
   private async run(): Promise<void> {
     try {
