@@ -1,135 +1,12 @@
 import { expect, test } from "bun:test";
-import type { PipeControlCapability, PipeControlOutcome } from "@seatd/protocol/pipe-control-wire";
-import type { PipeControlArguments } from "@seatd/protocol/verb-pipe-control";
-import { type PipeControlResult, readPipeControlResult } from "@seatd/protocol/verb-pipe-control-results";
-import type { VerbReply } from "@seatd/protocol/verb-reply.types";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
-import type { Result } from "#kernel/result.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
-import { pipeControlVerbs } from "./seat-pipe-control.handler.ts";
-import { createPipeInputs, type PipeInputs } from "./seat-pipe-input.service.ts";
-import type { PipeControlCommandOut, PipeTakeResult } from "./seat-pipe-input.types.ts";
-import type { SeatSummary } from "./seat-service-deps.port.ts";
-
-const START_MS = 1_700_000_000_000;
-const FAKE_PID = 1000;
-
-interface FakeSeat {
-  readonly seat: SeatName;
-  readonly token: string;
-  readonly isPipe: boolean;
-  readonly hostSession: string | undefined;
-  hasExited: boolean;
-}
-
-function makeSeat(raw: string, hostSession?: string, isPipe = true): FakeSeat {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad test seat name ${raw}`);
-  }
-  return { seat: parsed.value, token: `tok-${raw}`, isPipe, hostSession, hasExited: false };
-}
-
-function summaryOf(entry: FakeSeat): SeatSummary {
-  return {
-    seat: entry.seat,
-    name: entry.seat,
-    pid: FAKE_PID,
-    scope: undefined,
-    episodeLabel: undefined,
-    hasExited: entry.hasExited,
-    exit: undefined,
-    workDir: undefined,
-    group: undefined,
-    work: undefined,
-    isPipe: entry.isPipe,
-    hostSession: entry.hostSession,
-    run: 1,
-    launch: undefined,
-    id: undefined,
-  };
-}
-
-interface TestWorld {
-  readonly inputs: PipeInputs;
-  readonly bySeat: Map<SeatName, FakeSeat>;
-  callControl(args: PipeControlArguments): Promise<VerbReply>;
-}
-
-function unusedPipe(): never {
-  throw new Error("unused");
-}
-
-function createWorld(entries: readonly FakeSeat[]): TestWorld {
-  const bySeat = new Map(entries.map((entry) => [entry.seat, entry]));
-  const inputs: PipeInputs = createPipeInputs({
-    clock: createManualClock(START_MS),
-    runningOf: (seat: SeatName) => {
-      const entry = bySeat.get(seat);
-      if (entry === undefined || entry.hasExited) {
-        return;
-      }
-      return { token: entry.token, startedAt: START_MS };
-    },
-  });
-  const verbs = pipeControlVerbs({
-    seats: {
-      list: () => [...bySeat.values()].map(summaryOf),
-      isAlive: (seat: SeatName): boolean => bySeat.get(seat)?.hasExited === false,
-      pipes: { launch: unusedPipe, adopt: unusedPipe, report: unusedPipe, inputs },
-    },
-  });
-  return {
-    inputs,
-    bySeat,
-    callControl: (args: PipeControlArguments): Promise<VerbReply> =>
-      verbs.pipeControl.run({
-        principal: { kind: "host" },
-        args,
-        connectionLost: new AbortController().signal,
-      }),
-  };
-}
-
-function pollLauncher(
-  inputs: PipeInputs,
-  seat: FakeSeat,
-  capabilities: readonly PipeControlCapability[],
-): Promise<Result<PipeTakeResult, string>> {
-  return inputs.takeInput(seat.seat, { token: seat.token, written: undefined, capabilities });
-}
-
-async function expectCommand(poll: Promise<Result<PipeTakeResult, string>>): Promise<PipeControlCommandOut> {
-  const delivered = await poll;
-  if (!delivered.ok || delivered.value.control === undefined) {
-    throw new Error("expected control command on launcher");
-  }
-  return delivered.value.control;
-}
-
-function reportOutcome(
-  inputs: PipeInputs,
-  seat: FakeSeat,
-  controlResult: PipeControlOutcome,
-): Promise<Result<PipeTakeResult, string>> {
-  return inputs.takeInput(seat.seat, {
-    token: seat.token,
-    written: undefined,
-    controlResult,
-    isControlReport: true,
-  });
-}
-
-function decodedValueOf(reply: VerbReply): PipeControlResult {
-  if (reply.kind !== "reply") {
-    throw new Error(`expected reply, got ${reply.kind}`);
-  }
-  const decoded = readPipeControlResult(reply.result);
-  if (!decoded.ok) {
-    throw new Error(`bad pipeControl result: ${decoded.error.reason}`);
-  }
-  return decoded.value;
-}
+import {
+  createWorld,
+  decodedValueOf,
+  expectCommand,
+  makeSeat,
+  pollLauncher,
+  reportOutcome,
+} from "./_pipe-control-world.ts";
 
 test("pipeControl setModel Path A routes through a sibling Desktop pipe seat (never self)", async () => {
   const target = makeSeat("target", "local_t");
@@ -199,6 +76,30 @@ test("pipeControl setModel Path A fails over on transport failure but never retr
   });
   world.inputs.onSeatEnded(sibC.seat, sibC.token);
   expect(await pollC).toEqual({ ok: true, value: { next: undefined } });
+});
+
+test("pipeControl setModel starts no further attempt once its caller has disconnected", async () => {
+  const target = makeSeat("target", "local_t");
+  const sibA = makeSeat("sib-a", "local_a");
+  const sibB = makeSeat("sib-b", "local_b");
+  const world = createWorld([target, sibA, sibB]);
+  const targetPoll = pollLauncher(world.inputs, target, ["pipe-set-model"]);
+  const pollA = pollLauncher(world.inputs, sibA, ["desktop-set-model"]);
+  const pollB = pollLauncher(world.inputs, sibB, ["desktop-set-model"]);
+  const caller = new AbortController();
+  const switched = world.callControl(
+    { seat: target.seat, action: { kind: "setModel", model: "claude-opus-4-6" } },
+    caller.signal,
+  );
+  expect((await expectCommand(pollA)).kind).toBe("desktopSetModel");
+  caller.abort();
+  sibA.hasExited = true;
+  world.inputs.onSeatEnded(sibA.seat, sibA.token);
+  expect(await switched).toMatchObject({ kind: "refused", failure: { code: "BACKEND_DENIED" } });
+  world.inputs.onSeatEnded(sibB.seat, sibB.token);
+  world.inputs.onSeatEnded(target.seat, target.token);
+  expect(await pollB).toEqual({ ok: true, value: { next: undefined } });
+  expect(await targetPoll).toEqual({ ok: true, value: { next: undefined } });
 });
 
 test("pipeControl setModel Path B falls back to target pipeSetModel when no sibling exists", async () => {

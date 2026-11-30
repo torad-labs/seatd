@@ -1,7 +1,12 @@
 import { type ClientFailure, describeFailure } from "@seatd/client/client-failure";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { ERROR_CODE, REFUSAL_REASON } from "@seatd/protocol/error-codes";
-import type { PipeControlCommand, PipeControlOutcome } from "@seatd/protocol/pipe-control-wire";
+import type {
+  PipeControlCapability,
+  PipeControlCommand,
+  PipeControlOutcome,
+} from "@seatd/protocol/pipe-control-wire";
+import { PIPE_CONTROL_CAPABILITY } from "@seatd/protocol/verb-pipe-control";
 import {
   PIPE_INPUT_CAPABILITY,
   pipeInputArgumentsOf,
@@ -105,7 +110,8 @@ async function reportControlOutcome(asking: Asking, outcome: PipeControlOutcome)
     return;
   }
   const { client, plan } = registration;
-  if (client !== undefined && client.failure === undefined && client.hasCapability(PIPE_INPUT_CAPABILITY)) {
+  // Only a daemon that sends control commands reads a report: one without would hold the call as a poll.
+  if (client !== undefined && client.failure === undefined && client.hasCapability(PIPE_CONTROL_CAPABILITY)) {
     const sent = await client.call("pipeInput", {
       args: pipeInputArgumentsOf({
         seat: plan.seat,
@@ -177,12 +183,32 @@ async function acknowledgeUnwritten(deps: PipeRunDeps, asking: Asking, unwritten
   });
 }
 
+/** What a poll tells seatd of control: nothing to one that sends no control commands, which would not read it. */
+function controlFieldsFor(
+  client: SeatdClient,
+  asking: Pick<Asking, "asker" | "pipeControl">,
+  pendingAck: PendingAck,
+): {
+  readonly capabilities?: readonly PipeControlCapability[];
+  readonly controlResult?: PipeControlOutcome;
+} {
+  if (!client.hasCapability(PIPE_CONTROL_CAPABILITY)) {
+    return {};
+  }
+  const capabilities = asking.pipeControl?.capabilities() ?? [];
+  const controlResult = pendingAck.controlResult ?? asking.asker.completedControls.shift();
+  return {
+    ...(capabilities.length > 0 && { capabilities }),
+    ...(controlResult !== undefined && { controlResult }),
+  };
+}
+
 async function pollOneTurn(
   deps: PipeRunDeps,
   asking: Asking,
   pendingAck: PendingAck,
 ): Promise<LoopStep<PendingAck>> {
-  const { registration, relay, asker, program, pipeControl } = asking;
+  const { registration, relay, asker, program } = asking;
   const { plan } = registration;
   if (!relay.isOpen() || asker.isStopped || registration.isDone || registration.isRefused === true) {
     return { kind: "done" };
@@ -199,8 +225,8 @@ async function pollOneTurn(
   }
   const childId = program.childId();
   const cancelScope = program.cancelScope();
-  const capabilities = pipeControl?.capabilities();
-  const controlResult = pendingAck.controlResult ?? asker.completedControls.shift();
+  const toldOfControl = controlFieldsFor(client, asking, pendingAck);
+  const { controlResult } = toldOfControl;
   const asked = await client.call("pipeInput", {
     args: pipeInputArgumentsOf({
       seat: plan.seat,
@@ -209,8 +235,7 @@ async function pollOneTurn(
       unwritten: pendingAck.unwritten,
       childId,
       cancelScope,
-      ...(capabilities !== undefined && capabilities.length > 0 && { capabilities }),
-      ...(controlResult !== undefined && { controlResult }),
+      ...toldOfControl,
     }),
     read: readPipeInputResult,
   });

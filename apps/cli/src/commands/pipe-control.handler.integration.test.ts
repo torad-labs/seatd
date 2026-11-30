@@ -84,7 +84,7 @@ describe("seatd set-model CLI handler", () => {
     expect(ran.code).toBe(EXIT.ok);
     expect(JSON.parse(ran.out[0] ?? "")).toMatchObject({
       ok: true,
-      command: "set-model",
+      command: "setModel",
       seat: "eli",
       model: "claude-antigravity--gem-4-carbon",
       via: "desktop",
@@ -110,7 +110,7 @@ describe("seatd set-model CLI refusals", () => {
     expect(unsupported.code).toBe(EXIT.refused);
     expect(JSON.parse(unsupported.out[0] ?? "")).toMatchObject({
       ok: false,
-      command: "set-model",
+      command: "setModel",
       status: "unsupported",
       seat: "term",
       reason: "seat term is not a pipe seat",
@@ -122,7 +122,7 @@ describe("seatd set-model CLI refusals", () => {
     expect(refused.code).toBe(EXIT.refused);
     expect(JSON.parse(refused.out[0] ?? "")).toMatchObject({
       ok: false,
-      command: "set-model",
+      command: "setModel",
       status: "refused",
       seat: "eli",
       error: "BACKEND_DENIED",
@@ -133,6 +133,30 @@ describe("seatd set-model CLI refusals", () => {
       reply: { ok: false, error: "UNKNOWN_SEAT", reason: "seat ghost is not running" },
     });
     expect(unknown.code).toBe(EXIT.unknown);
+  });
+
+  test("a daemon that takes the verb refuses, whatever its reason says, and one that cannot is unsupported", async () => {
+    const named = await runCli(["set-model", "pipe-control", "claude-opus-4-6", "--json"], {
+      reply: { ok: false, error: "UNKNOWN_SEAT", reason: "seat pipe-control is not running" },
+    });
+    expect(named.code).toBe(EXIT.unknown);
+    expect(JSON.parse(named.out[0] ?? "")).toMatchObject({
+      ok: false,
+      command: "setModel",
+      status: "refused",
+      error: "UNKNOWN_SEAT",
+    });
+
+    const oldDaemon = await runCli(["set-model", "eli", "claude-opus-4-6", "--json"], {
+      reply: { ok: false, error: "MALFORMED", reason: "unused" },
+      capabilities: [],
+    });
+    expect(JSON.parse(oldDaemon.out[0] ?? "")).toMatchObject({
+      ok: false,
+      command: "setModel",
+      status: "unsupported",
+    });
+    expect(oldDaemon.asked).toEqual([]);
   });
 });
 

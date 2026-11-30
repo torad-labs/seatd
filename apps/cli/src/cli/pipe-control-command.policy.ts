@@ -96,6 +96,28 @@ function buildSetModelCommand(tokens: CommandTokens): Result<SetModelCommand, st
   return ok({ name: "setModel", seat, model });
 }
 
+/** An answer allows with --answers (and --annotations) or denies with --deny (and --message), never a mix. */
+function mixedAnswerFlags(given: {
+  readonly isDeny: boolean;
+  readonly hasAnswers: boolean;
+  readonly hasAnnotations: boolean;
+  readonly hasMessage: boolean;
+}): Result<undefined, string> {
+  if (given.isDeny && given.hasAnswers) {
+    return err("--deny cannot be combined with --answers");
+  }
+  if (given.isDeny && given.hasAnnotations) {
+    return err("--deny cannot be combined with --annotations");
+  }
+  if (!given.isDeny && given.hasMessage) {
+    return err("--message is the reason a denial gives, so it needs --deny");
+  }
+  if (!(given.isDeny || given.hasAnswers)) {
+    return err("answer requires --answers '<json>' or --deny");
+  }
+  return ok(undefined);
+}
+
 function buildAnswerCommand(tokens: CommandTokens): Result<AnswerCommand, string> {
   const seat = operandAt(tokens, 0);
   const toolUseId = resolveToolUseId(tokens);
@@ -112,11 +134,14 @@ function buildAnswerCommand(tokens: CommandTokens): Result<AnswerCommand, string
   if (!annotations.ok) {
     return annotations;
   }
-  if (isDeny && answers.value !== undefined) {
-    return err("--deny cannot be combined with --answers");
-  }
-  if (!isDeny && answers.value === undefined) {
-    return err("answer requires --answers '<json>' or --deny");
+  const mixed = mixedAnswerFlags({
+    isDeny,
+    hasAnswers: answers.value !== undefined,
+    hasAnnotations: annotations.value !== undefined,
+    hasMessage: message !== undefined,
+  });
+  if (!mixed.ok) {
+    return err(mixed.error);
   }
   return ok({
     name: "answer",
@@ -139,11 +164,12 @@ function buildPipeControlCommand(
   return buildAnswerCommand(tokens);
 }
 
-function failureStatusOf(reason: string, capability: string): "unsupported" | "refused" {
-  if (reason.includes(capability)) {
-    return "unsupported";
+/** A failed call is unsupported only when the daemon cannot take the verb at all; any other failure is a refusal. */
+function pipeControlFailureStatus(isVerbAdvertised: boolean): "unsupported" | "refused" {
+  if (isVerbAdvertised) {
+    return "refused";
   }
-  return "refused";
+  return "unsupported";
 }
 
 function jsonOutputLine(payload: JsonObject): string {
@@ -151,4 +177,4 @@ function jsonOutputLine(payload: JsonObject): string {
 }
 
 export type { AnswerCommand, PipeControlCommand, SetModelCommand };
-export { buildPipeControlCommand, failureStatusOf, jsonOutputLine };
+export { buildPipeControlCommand, jsonOutputLine, pipeControlFailureStatus };

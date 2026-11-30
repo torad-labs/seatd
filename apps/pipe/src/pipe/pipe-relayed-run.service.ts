@@ -114,7 +114,7 @@ function buildDesktopFacade(input: {
     stdout,
     bindInput: (insert: (line: string, isCurrent?: () => boolean) => Promise<Insertion>): void => {
       interceptor.bindInsert(insert);
-      questions.bindInsert((line: string) => insert(line));
+      questions.bindInsert(insert);
     },
     drainOutput: (): Promise<void> => openTurn.drain(),
     controllerHooks: {

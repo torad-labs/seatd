@@ -1,6 +1,8 @@
 import type { PipeAnswerQuestionCommand, PipeControlOutcome } from "@seatd/protocol/pipe-control-wire";
 import type { DesktopRecord, DesktopStartSession, DesktopTurnFrames } from "./pipe-desktop.port.ts";
+import { seatLineOf } from "./pipe-open-turn.policy.ts";
 import type { OpenTurnWatch } from "./pipe-open-turn.service.ts";
+import { type PendingQuestion, responseLineOf, selectPending } from "./pipe-questions.policy.ts";
 import type { Insertion } from "./pipe-relay.types.ts";
 import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
 
@@ -8,22 +10,18 @@ import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
  * Tracks open `AskUserQuestion` `can_use_tool` prompts emitted by a Desktop pipe seat's child so
  * `seatd answer` (via `pipeControl`) can answer or deny them out-of-band, close Desktop's open prompt via
  * `control_cancel_request`, and drop any late racing Desktop `control_response` before it reaches the child.
+ * A prompt lives no longer than the program that asked it and the turn it was asked in: the program cancelling
+ * it, the turn's `result`, or the program being replaced ends it, and an answer still queued for a program that
+ * was replaced is never written to the one that took its place.
  */
 
 const ASK_USER_QUESTION_TOOL = "AskUserQuestion";
-const DEFAULT_DENY_MESSAGE = "The user declined to answer these questions.";
-
-interface PendingQuestion {
-  readonly requestId: string;
-  readonly toolUseId: string;
-  readonly input: DesktopRecord;
-}
 
 interface QuestionTracker {
   onChildLine(line: string): void;
   tryInterceptStdin(line: string): boolean;
   onChildReplaced(): void;
-  bindInsert(insert: (line: string) => Promise<Insertion>): void;
+  bindInsert(insert: (line: string, isCurrent: () => boolean) => Promise<Insertion>): void;
   answer(command: PipeAnswerQuestionCommand): Promise<PipeControlOutcome>;
   stop(): void;
 }
@@ -34,8 +32,11 @@ interface TrackerState {
   readonly stdout: Pick<StdoutRelay, "insertLine">;
   readonly openTurn: Pick<OpenTurnWatch, "clearProgramRequest">;
   readonly pending: Map<string, PendingQuestion>;
+  /** Prompts of the running program answered here, whose racing Desktop reply is dropped. */
   readonly answered: Set<string>;
-  insertToChild: ((line: string) => Promise<Insertion>) | undefined;
+  insertToChild: ((line: string, isCurrent: () => boolean) => Promise<Insertion>) | undefined;
+  /** Counts the programs that have run under the seat; an answer is written only to the one that asked. */
+  generation: number;
   isStopped: boolean;
 }
 
@@ -59,6 +60,13 @@ function parseJsonRecord(
 
 function observeChildLine(state: TrackerState, line: string): void {
   if (state.isStopped) {
+    return;
+  }
+  if ((state.pending.size > 0 || state.answered.size > 0) && seatLineOf(line).kind === "result") {
+    // The turn ended: the program waits on none of its questions any more, and a Desktop reply that raced an
+    // answer given here came while the turn that asked was still running.
+    state.pending.clear();
+    state.answered.clear();
     return;
   }
   if (!(line.includes("control_request") || line.includes("control_cancel_request"))) {
@@ -113,105 +121,6 @@ function interceptStdinLine(state: TrackerState, line: string): boolean {
   return false;
 }
 
-function selectPending(
-  state: TrackerState,
-  command: PipeAnswerQuestionCommand,
-):
-  | { readonly ok: true; readonly match: PendingQuestion }
-  | { readonly ok: false; readonly outcome: PipeControlOutcome } {
-  if (command.toolUseId !== undefined) {
-    for (const candidate of state.pending.values()) {
-      if (candidate.toolUseId === command.toolUseId) {
-        return { ok: true, match: candidate };
-      }
-    }
-    return {
-      ok: false,
-      outcome: {
-        id: command.id,
-        ok: false,
-        reason: `no pending AskUserQuestion matching toolUseId "${command.toolUseId}"`,
-        errorKind: "not-pending",
-      },
-    };
-  }
-  if (state.pending.size === 0) {
-    return {
-      ok: false,
-      outcome: {
-        id: command.id,
-        ok: false,
-        reason: "no pending AskUserQuestion on seat",
-        errorKind: "not-pending",
-      },
-    };
-  }
-  if (state.pending.size > 1) {
-    const ids = [...state.pending.values()].map((entry) => entry.toolUseId || entry.requestId);
-    return {
-      ok: false,
-      outcome: {
-        id: command.id,
-        ok: false,
-        reason: `multiple pending AskUserQuestion prompts; pass toolUseId (${ids.join(", ")})`,
-        errorKind: "refused",
-      },
-    };
-  }
-  const [sole] = state.pending.values();
-  if (sole === undefined) {
-    return {
-      ok: false,
-      outcome: {
-        id: command.id,
-        ok: false,
-        reason: "no pending AskUserQuestion on seat",
-        errorKind: "not-pending",
-      },
-    };
-  }
-  return { ok: true, match: sole };
-}
-
-function responseLineOf(
-  bridge: Pick<DesktopStartSession, "wireObject">,
-  match: PendingQuestion,
-  command: PipeAnswerQuestionCommand,
-): string {
-  const toolField = bridge.wireObject([["toolUseID", match.toolUseId]]);
-  const requestField = bridge.wireObject([["request_id", match.requestId]]);
-  if (command.deny === true) {
-    return JSON.stringify({
-      type: "control_response",
-      response: {
-        subtype: "success",
-        ...requestField,
-        response: {
-          behavior: "deny",
-          message: command.message ?? DEFAULT_DENY_MESSAGE,
-          ...toolField,
-        },
-      },
-    });
-  }
-  return JSON.stringify({
-    type: "control_response",
-    response: {
-      subtype: "success",
-      ...requestField,
-      response: {
-        behavior: "allow",
-        updatedInput: {
-          ...match.input,
-          answers: command.answers ?? {},
-          ...(command.annotations !== undefined && { annotations: command.annotations }),
-        },
-        ...toolField,
-      },
-    },
-  });
-}
-
 async function answerPending(
   state: TrackerState,
   command: PipeAnswerQuestionCommand,
@@ -219,16 +128,28 @@ async function answerPending(
   if (state.isStopped || state.insertToChild === undefined) {
     return { id: command.id, ok: false, reason: "seat input is closed", errorKind: "transport" };
   }
-  const selected = selectPending(state, command);
+  const selected = selectPending(state.pending, command);
   if (!selected.ok) {
     return selected.outcome;
   }
   const { match } = selected;
+  const askedIn = state.generation;
   state.pending.delete(match.requestId);
   state.answered.add(match.requestId);
-  const insertion = await state.insertToChild(responseLineOf(state.bridge, match, command));
+  const insertion = await state.insertToChild(
+    responseLineOf(state.bridge, match, command),
+    (): boolean => !state.isStopped && state.generation === askedIn,
+  );
   if (insertion !== "written") {
     state.answered.delete(match.requestId);
+    if (insertion === "replaced") {
+      return {
+        id: command.id,
+        ok: false,
+        reason: "the program that asked was replaced before the answer reached it",
+        errorKind: "not-pending",
+      };
+    }
     return {
       id: command.id,
       ok: false,
@@ -267,15 +188,18 @@ function createQuestionTracker(options: QuestionTrackerOptions): QuestionTracker
     pending: new Map(),
     answered: new Set(),
     insertToChild: undefined,
+    generation: 0,
     isStopped: false,
   };
   return {
     onChildLine: (line: string): void => observeChildLine(state, line),
     tryInterceptStdin: (line: string): boolean => interceptStdinLine(state, line),
     onChildReplaced: (): void => {
+      state.generation += 1;
       state.pending.clear();
+      state.answered.clear();
     },
-    bindInsert: (insert: (line: string) => Promise<Insertion>): void => {
+    bindInsert: (insert: (line: string, isCurrent: () => boolean) => Promise<Insertion>): void => {
       state.insertToChild = insert;
     },
     answer: (command: PipeAnswerQuestionCommand): Promise<PipeControlOutcome> =>
@@ -289,4 +213,4 @@ function createQuestionTracker(options: QuestionTrackerOptions): QuestionTracker
 }
 
 export type { QuestionTracker };
-export { createQuestionTracker, DEFAULT_DENY_MESSAGE };
+export { createQuestionTracker };

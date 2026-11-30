@@ -12,7 +12,7 @@ function parseAnswerMap(
   value: JsonValue | undefined,
   label: string,
 ): ParseResult<Readonly<Record<string, string>> | undefined> {
-  if (value === undefined || value === null) {
+  if (value === undefined) {
     return ok(undefined);
   }
   if (!isJsonObjectValue(value)) {
@@ -32,7 +32,7 @@ function parseAnnotations(
   value: JsonValue | undefined,
   label: string,
 ): ParseResult<Readonly<Record<string, PipeControlQuestionAnnotation>> | undefined> {
-  if (value === undefined || value === null) {
+  if (value === undefined) {
     return ok(undefined);
   }
   if (!isJsonObjectValue(value)) {

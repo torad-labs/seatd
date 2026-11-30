@@ -115,7 +115,9 @@ function tryAbsorbLine(buffer: RelayBuffer, text: string): boolean {
 function emitBufferedLine(buffer: RelayBuffer, bytes: Uint8Array, isAtEof: boolean): void {
   const text = new TextDecoder().decode(bytes);
   if (tryAbsorbLine(buffer, text)) {
+    // Kept from Desktop, but the program did say it: whoever tracks what the program has open still reads it.
     buffer.isAtBoundary = true;
+    processLine(buffer, text);
     flushQueued(buffer);
     return;
   }

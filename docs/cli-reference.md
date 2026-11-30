@@ -43,6 +43,7 @@ This is the complete reference for seatd's command-line programs. For a guided f
   - [--remote over SSH](#--remote-over-ssh)
   - [seatd-web](#seatd-web)
 - [Pipe seats: seatd-pipe](#pipe-seats-seatd-pipe)
+  - [set-model and answer](#set-model-and-answer)
 - [Maintenance](#maintenance)
   - [doctor](#doctor) · [version](#version) · [logOutput](#logoutput) · [legacy](#legacy)
   - [seatd-daemon and seatd-holder](#seatd-daemon-and-seatd-holder)
@@ -1017,6 +1018,37 @@ plan can wrap the command or add arguments.
 
 A leading `--acp` or `--codex` selects a Desktop bridge mode instead; a leading `--sync-agy [--watch]` mirrors
 transcripts without launching a pipe seat. See the [Desktop Pipe Seats](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats) wiki page.
+
+### set-model and answer
+
+```
+seatd set-model SEAT MODEL
+seatd answer SEAT [--tool-use ID] (--answers JSON [--annotations JSON] | --deny [--message TEXT])
+```
+
+Both act on a live Desktop pipe seat, named by seat name, alias or Desktop `local_…` session id, through the
+`pipeControl` verb; a daemon that does not advertise `pipe-control` is not asked, and the answer is `unsupported`.
+
+`set-model` (also `setModel`) asks Desktop itself to switch, through a sibling Desktop seat's
+`set_session_model`, so Desktop's model chip and its stored model follow (`"via":"desktop"`,
+`"persistedInDesktop":true`). With no live sibling it switches inside `seatd-pipe` alone (`"via":"pipe"`,
+`"persistedInDesktop":false`); Desktop then still shows, and on restart returns to, its stored model. A turn that is
+running is waited for, for at most half the switch's budget; a switch not started by then is refused unchanged. A
+refusal that says the program did not answer in time may still take effect.
+
+`answer` answers or denies the program's pending `AskUserQuestion` and closes Desktop's dialog. `--tool-use` (or
+`--tool-use-id`) picks one prompt when more than one is open. `--answers` maps question text to answer text;
+`--annotations` maps question text to `{"notes":"…"}`. A prompt is pending until it is answered, the program cancels
+it, its turn ends, or the program is replaced.
+
+```json
+{"ok":true,"command":"setModel","seat":"eli","model":"claude-opus-4-6","via":"desktop","persistedInDesktop":true,"note":"…","result":{…}}
+{"ok":true,"command":"answer","status":"answered","seat":"eli","requestId":"…","toolUseId":"toolu_…","behavior":"allow","result":{…}}
+{"ok":false,"command":"answer","status":"not-pending","seat":"eli","error":"not-pending","reason":"no pending AskUserQuestion on seat","result":{…}}
+```
+
+A failure carries `status`: `unsupported` (the daemon, seat or launcher cannot do it), `refused`, or for `answer`
+`not-pending`. It exits 4, or 3 for a seat that is not running.
 
 ## Maintenance
 

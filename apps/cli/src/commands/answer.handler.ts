@@ -6,7 +6,7 @@ import { pipeControlResultOf } from "@seatd/protocol/verb-pipe-control-results";
 import type { CommandContext } from "../cli/command-context.types.ts";
 import type { CommandOf } from "../cli/command-line.policy.ts";
 import { type CliFailure, EXIT_CODE, failureOf } from "../cli/exit-codes.policy.ts";
-import { failureStatusOf, jsonOutputLine } from "../cli/pipe-control-command.policy.ts";
+import { jsonOutputLine, pipeControlFailureStatus } from "../cli/pipe-control-command.policy.ts";
 import { printErr, printOut, refusalBlock } from "../cli/report.service.ts";
 import { actionBlock, named, textField } from "../views/action-view.policy.ts";
 
@@ -24,7 +24,7 @@ function writeAnswerFailure(
     report.output.out(
       jsonOutputLine({
         ok: false,
-        command: "answer",
+        command: context.report.command,
         status: input.status,
         seat: input.seat,
         error: input.failure.error,
@@ -54,7 +54,7 @@ function reportAnswerResult(context: CommandContext, result: PipeControlAnswerQu
     context.report.output.out(
       jsonOutputLine({
         ok: true,
-        command: "answer",
+        command: context.report.command,
         status: "answered",
         seat: result.seat,
         requestId: result.requestId,
@@ -91,7 +91,7 @@ export async function answerCommand(command: CommandOf<"answer">, context: Comma
   });
   if (!outcome.ok) {
     const failure = failureOf(outcome.error);
-    const status = failureStatusOf(failure.reason, PIPE_CONTROL_CAPABILITY);
+    const status = pipeControlFailureStatus(context.client.hasCapability(PIPE_CONTROL_CAPABILITY));
     return writeAnswerFailure(context, { seat: command.seat, status, failure });
   }
   return reportAnswerResult(context, outcome.value);

@@ -27,6 +27,17 @@ interface PipeControlVerbs {
   readonly pipeControl: VerbHandler<PipeControlArguments, VerbReply>;
 }
 
+/** Each attempt changes a live session, so none starts once the caller who asked for it is gone. */
+function callerGone(context: PipeControlContext): VerbReply | undefined {
+  if (context.connectionLost?.aborted !== true) {
+    return undefined;
+  }
+  return {
+    kind: "refused",
+    failure: { code: "BACKEND_DENIED", reason: "the caller disconnected before the model was switched" },
+  };
+}
+
 async function tryDesktopSiblings(
   context: PipeControlContext,
   request: {
@@ -40,6 +51,10 @@ async function tryDesktopSiblings(
   const candidate = request.siblings[request.index];
   if (candidate === undefined) {
     return undefined;
+  }
+  const gone = callerGone(context);
+  if (gone !== undefined) {
+    return gone;
   }
   const outcome = await context.features.seats.pipes.inputs.offerControl(candidate.seat, {
     kind: "desktopSetModel",
@@ -104,6 +119,10 @@ async function runSetModel(
         reason: `pipe seat ${target.seat} launcher does not advertise pipe-set-model and no sibling Desktop pipe seat with desktop-set-model is available`,
       }),
     };
+  }
+  const gone = callerGone(context);
+  if (gone !== undefined) {
+    return gone;
   }
   const outcome = await inputs.offerControl(target.seat, { kind: "pipeSetModel", model: action.model });
   if (outcome.ok) {

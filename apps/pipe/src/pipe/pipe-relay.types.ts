@@ -40,6 +40,8 @@ interface Relay {
   /** Routes a synthetic control line through `completeControlLine` (serialized at a line boundary). */
   insertControl(line: string): Promise<Insertion>;
   isOpen(): boolean;
+  /** Whether the caller's first whole line has gone to the program; until then every caller line passes untouched. */
+  hasFirstLine(): boolean;
 }
 
 export type { ControlDecision, Insertion, Relay, RelayOptions, RelaySink, SwapResult };

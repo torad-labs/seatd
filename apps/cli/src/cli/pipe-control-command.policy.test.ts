@@ -60,4 +60,15 @@ describe("answer CLI parsing", () => {
       reasonOf("answer", "eli", "--tool-use", "toolu_1", "--tool-use-id", "toolu_2", "--deny"),
     ).toContain("--tool-use");
   });
+
+  test("refuses flags the answer would silently drop: a denial's annotations, an allow's message, null", () => {
+    expect(reasonOf("answer", "eli", "--deny", "--annotations", '{"Q":{"notes":"n"}}')).toContain(
+      "--annotations",
+    );
+    expect(reasonOf("answer", "eli", "--answers", '{"Q":"A"}', "--message", "why")).toContain("--deny");
+    expect(reasonOf("answer", "eli", "--answers", '{"Q":"A"}', "--annotations", "null")).toContain(
+      "--annotations",
+    );
+    expect(reasonOf("answer", "eli", "--answers", "null")).toContain("--answers");
+  });
 });

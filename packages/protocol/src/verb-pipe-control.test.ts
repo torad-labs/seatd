@@ -73,6 +73,18 @@ describe("pipeControl arguments", () => {
     ).toBe(false);
     expect(parsePipeControl({ seat: "eli", action: { kind: "unknown" } }).ok).toBe(false);
   });
+
+  test("refuses fields the answer would silently drop: a denial's annotations, an allow's message, null", () => {
+    const refusedActions = [
+      { kind: "answerQuestion", deny: true, annotations: { question: { notes: "n" } } },
+      { kind: "answerQuestion", answers: { question: "A" }, message: "why" },
+      { kind: "answerQuestion", answers: { question: "A" }, annotations: null },
+      { kind: "answerQuestion", deny: true, answers: null },
+    ];
+    for (const action of refusedActions) {
+      expect(parsePipeControl({ seat: "eli", action }).ok).toBe(false);
+    }
+  });
 });
 
 describe("pipeControl results", () => {

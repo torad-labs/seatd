@@ -3,7 +3,7 @@ import { pipeControlResultOf } from "@seatd/protocol/verb-pipe-control-results";
 import type { CommandContext } from "../cli/command-context.types.ts";
 import type { CommandOf } from "../cli/command-line.policy.ts";
 import { type CliFailure, EXIT_CODE, failureOf } from "../cli/exit-codes.policy.ts";
-import { failureStatusOf, jsonOutputLine } from "../cli/pipe-control-command.policy.ts";
+import { jsonOutputLine, pipeControlFailureStatus } from "../cli/pipe-control-command.policy.ts";
 import { printErr, printOut, refusalBlock } from "../cli/report.service.ts";
 import type { Field } from "../style/blocks.policy.ts";
 import { actionBlock, named, textField } from "../views/action-view.policy.ts";
@@ -22,7 +22,7 @@ function writeSetModelFailure(
     report.output.out(
       jsonOutputLine({
         ok: false,
-        command: "set-model",
+        command: context.report.command,
         status: input.status,
         seat: input.seat,
         error: input.failure.error,
@@ -52,7 +52,7 @@ function reportSetModelResult(context: CommandContext, result: PipeControlSetMod
     context.report.output.out(
       jsonOutputLine({
         ok: true,
-        command: "set-model",
+        command: context.report.command,
         seat: result.seat,
         model: result.model,
         via: result.via,
@@ -94,7 +94,7 @@ export async function setModelCommand(
   const outcome = await context.client.setModel(command.seat, command.model);
   if (!outcome.ok) {
     const failure = failureOf(outcome.error);
-    const status = failureStatusOf(failure.reason, PIPE_CONTROL_CAPABILITY);
+    const status = pipeControlFailureStatus(context.client.hasCapability(PIPE_CONTROL_CAPABILITY));
     return writeSetModelFailure(context, { seat: command.seat, status, failure });
   }
   return reportSetModelResult(context, outcome.value);

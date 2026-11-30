@@ -2,11 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { pipeBindings } from "../composition/pipe-bindings.ts";
 import type { DesktopRecord } from "./pipe-desktop.port.ts";
 import { createOpenTurnWatch, type OpenTurnWatch } from "./pipe-open-turn.service.ts";
-import {
-  createQuestionTracker,
-  DEFAULT_DENY_MESSAGE,
-  type QuestionTracker,
-} from "./pipe-questions.service.ts";
+import { DEFAULT_DENY_MESSAGE } from "./pipe-questions.policy.ts";
+import { createQuestionTracker, type QuestionTracker } from "./pipe-questions.service.ts";
+import { createRelay } from "./pipe-relay.service.ts";
 import { createStdoutRelay } from "./pipe-stdout-relay.service.ts";
 
 function wireOf(
@@ -199,5 +197,102 @@ describe("QuestionTracker not-pending transitions", () => {
       ok: false,
       errorKind: "not-pending",
     });
+  });
+});
+
+describe("QuestionTracker prompt lifetime", () => {
+  test("a turn's result ends its questions, and the next question is answered without naming it", async () => {
+    const scene = createScene();
+    scene.tracker.onChildLine(
+      askUserQuestionLine({ requestId: "req-old", toolUseId: "toolu_old", questions: [{ question: "Q" }] }),
+    );
+    scene.tracker.onChildLine(JSON.stringify({ type: "result", subtype: "error_during_execution" }));
+    expect(await scene.tracker.answer({ id: "c1", kind: "answerQuestion", deny: true })).toMatchObject({
+      ok: false,
+      errorKind: "not-pending",
+    });
+    expect(scene.toChild).toEqual([]);
+    expect(scene.toDesktop).toEqual([]);
+
+    scene.tracker.onChildLine(
+      askUserQuestionLine({ requestId: "req-new", toolUseId: "toolu_new", questions: [{ question: "Q" }] }),
+    );
+    expect(await scene.tracker.answer({ id: "c2", kind: "answerQuestion", deny: true })).toMatchObject({
+      ok: true,
+      requestId: "req-new",
+    });
+  });
+
+  test("an answer still queued when the program that asked is replaced never reaches its replacement", async () => {
+    const written: string[] = [];
+    const relay = createRelay({
+      write: (bytes: Uint8Array): void => {
+        written.push(new TextDecoder().decode(bytes));
+      },
+      end: (): void => undefined,
+    });
+    const scene = createScene();
+    scene.tracker.bindInsert((line: string, isCurrent: () => boolean) => relay.insert(line, isCurrent));
+    scene.tracker.onChildLine(
+      askUserQuestionLine({ requestId: "req-q", toolUseId: "toolu_q", questions: [{ question: "Q" }] }),
+    );
+    const answering = scene.tracker.answer({
+      id: "c1",
+      kind: "answerQuestion",
+      answers: { "Which model?": "A" },
+    });
+    scene.tracker.onChildReplaced();
+    const caller = Promise.withResolvers<void>();
+    const pumping = relay.pump(
+      (async function* callerInput(): AsyncGenerator<Uint8Array> {
+        yield new TextEncoder().encode("first\n");
+        await caller.promise;
+      })(),
+    );
+    expect(await answering).toMatchObject({ ok: false, errorKind: "not-pending" });
+    expect(written.join("")).toBe("first\n");
+    caller.resolve();
+    await pumping;
+  });
+});
+
+describe("QuestionTracker wire shape", () => {
+  test("an answer to a request that named no tool use names none either", async () => {
+    const scene = createScene();
+    scene.tracker.onChildLine(
+      JSON.stringify({
+        type: "control_request",
+        ...wireOf([["request_id", "req-bare"]]),
+        request: {
+          subtype: "can_use_tool",
+          ...wireOf([["tool_name", "AskUserQuestion"]]),
+          input: { questions: [] },
+        },
+      }),
+    );
+    expect(await scene.tracker.answer({ id: "c1", kind: "answerQuestion", deny: true })).toMatchObject({
+      ok: true,
+      requestId: "req-bare",
+    });
+    expect(JSON.parse(scene.toChild[0] ?? "")).toEqual({
+      type: "control_response",
+      response: {
+        subtype: "success",
+        ...wireOf([["request_id", "req-bare"]]),
+        response: { behavior: "deny", message: DEFAULT_DENY_MESSAGE },
+      },
+    });
+  });
+
+  test("a Desktop reply after the turn ended is no longer the tracker's to drop", async () => {
+    const scene = createScene();
+    scene.tracker.onChildLine(
+      askUserQuestionLine({ requestId: "req-a", toolUseId: "toolu_a", questions: [{ question: "Q" }] }),
+    );
+    expect(await scene.tracker.answer({ id: "c1", kind: "answerQuestion", deny: true })).toMatchObject({
+      ok: true,
+    });
+    scene.tracker.onChildLine(JSON.stringify({ type: "result", subtype: "success" }));
+    expect(scene.tracker.tryInterceptStdin(desktopReplyLine("req-a", "allow"))).toBe(false);
   });
 });

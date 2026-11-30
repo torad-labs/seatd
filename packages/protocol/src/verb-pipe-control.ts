@@ -108,8 +108,11 @@ function parseAnswerQuestionAction(action: JsonObject): ParseResult<PipeControlA
     return annotations;
   }
   const hasAnswers = answers.value !== undefined && Object.keys(answers.value).length > 0;
-  if (meta.value.deny === true && answers.value !== undefined) {
-    return malformed("pipeControl answerQuestion cannot combine deny with answers");
+  if (meta.value.deny === true && (answers.value !== undefined || annotations.value !== undefined)) {
+    return malformed("pipeControl answerQuestion cannot combine deny with answers or annotations");
+  }
+  if (meta.value.deny !== true && meta.value.message !== undefined) {
+    return malformed("pipeControl answerQuestion message is a denial's reason and needs deny: true");
   }
   if (meta.value.deny !== true && !hasAnswers) {
     return malformed("pipeControl answerQuestion requires deny: true or non-empty answers");
