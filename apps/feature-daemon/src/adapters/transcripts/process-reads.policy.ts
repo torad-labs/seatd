@@ -12,6 +12,14 @@ const STAMPED_START_SKEW_MS = 5000;
 /** How long after the kernel's start a process may still stamp its own start: Claude Code 2.1.330 takes about 2 s. */
 const STAMPED_START_LATENCY_MS = 60_000;
 
+/** Raised when a bounded process read or scope proof cannot complete (process exited, unreadable, or invalid scope). */
+export class ProcessReadUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ProcessReadUnavailableError";
+  }
+}
+
 /**
  * The value a host read knew. A process that is gone, or a host that did not answer, throws with why: every walk over
  * the reads answers unknown then, never a guess.
@@ -21,9 +29,9 @@ export function knownValue<Value>(read: Read<Value>): Value {
     return read.value;
   }
   if (read.kind === "absent") {
-    throw new Error("a process ended while it was read");
+    throw new ProcessReadUnavailableError("a process ended while it was read");
   }
-  throw new Error(read.reason);
+  throw new ProcessReadUnavailableError(read.reason);
 }
 
 /** The seat's unique scope, or undefined for a seat without one. Any other group throws, as it proves nothing. */
@@ -32,7 +40,7 @@ export function seatScopeOf(owner: ProcessOwner): string | undefined {
     return undefined;
   }
   if (!SEAT_SCOPE.test(owner.scope)) {
-    throw new Error("the requested group is not a unique seat scope");
+    throw new ProcessReadUnavailableError("the requested group is not a unique seat scope");
   }
   return owner.scope;
 }

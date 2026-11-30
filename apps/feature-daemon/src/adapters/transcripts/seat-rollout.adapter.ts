@@ -28,8 +28,13 @@ function tellRunningSession(
 ): void {
   try {
     deps.recordRunningSession?.(found.seat, found.sessionId, found.process);
-  } catch {
+  } catch (error) {
     // The recorder reports its own failures; locate never throws.
+    deps.logger?.warn("recording running session from rollout failed", {
+      seat: found.seat,
+      sessionId: found.sessionId,
+      error,
+    });
   }
 }
 
@@ -230,7 +235,8 @@ export function locateRollout(
 export function processOf(deps: TranscriptAdapterDeps, seat: SeatName): SeatProcess | undefined {
   try {
     return deps.getProcess?.(seat);
-  } catch {
+  } catch (error) {
+    deps.logger?.warn("reading running process for transcript lookup failed", { seat, error });
     return undefined;
   }
 }

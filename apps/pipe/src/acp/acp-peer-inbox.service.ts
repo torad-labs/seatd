@@ -1,3 +1,4 @@
+import { describeError } from "./acp-error.policy.ts";
 import type {
   PeerDelivery,
   PeerEnv,
@@ -24,12 +25,14 @@ class InboxDelivery implements PeerDelivery {
   readonly #result = Promise.withResolvers<PeerOutcome>();
   readonly #deadline: number;
   readonly #timer: ReturnType<typeof setTimeout>;
+  readonly #log: ((line: string) => void) | undefined;
   #phase: DeliveryPhase = "pending";
   #attempts: Promise<boolean> = Promise.resolve(false);
   #observeDrop: ((detail: string) => void) | undefined;
 
-  constructor(timeoutMs: number) {
+  constructor(timeoutMs: number, log?: (line: string) => void) {
     this.#deadline = performance.now() + timeoutMs;
+    this.#log = log;
     this.#timer = setTimeout(() => this.drop(TIMED_OUT), timeoutMs);
   }
 
@@ -61,7 +64,8 @@ class InboxDelivery implements PeerDelivery {
     this.#phase = "recording";
     try {
       await record();
-    } catch {
+    } catch (error: unknown) {
+      this.#log?.(`seatd-pipe: peer message record failed: ${describeError(error)}`);
       this.drop(FAILED);
       return false;
     }
@@ -72,7 +76,8 @@ class InboxDelivery implements PeerDelivery {
     let isGiven: boolean;
     try {
       isGiven = give();
-    } catch {
+    } catch (error: unknown) {
+      this.#log?.(`seatd-pipe: peer message handoff failed: ${describeError(error)}`);
       isGiven = false;
       this.#phase = "recording";
       this.drop(FAILED);
@@ -109,15 +114,16 @@ interface PeerDeliveries {
   dropAll(): void;
 }
 
-function createPeerDeliveries(timeoutMs: number = DELIVERY_MS): PeerDeliveries {
+function createPeerDeliveries(timeoutMs: number = DELIVERY_MS, log?: (line: string) => void): PeerDeliveries {
   const pending = new Set<InboxDelivery>();
   return {
     accept: (_message: PeerWireMessage, enqueue: (delivery: PeerDelivery) => void): Promise<PeerOutcome> => {
-      const delivery = new InboxDelivery(timeoutMs);
+      const delivery = new InboxDelivery(timeoutMs, log);
       pending.add(delivery);
       try {
         enqueue(delivery);
-      } catch {
+      } catch (error: unknown) {
+        log?.(`seatd-pipe: peer message enqueue failed: ${describeError(error)}`);
         delivery.drop(FAILED);
       }
       return delivery.outcome.finally(() => pending.delete(delivery));
@@ -149,7 +155,7 @@ async function openAcpPeerInbox(
   if (sessionsDir === undefined) {
     return undefined;
   }
-  const deliveries = createPeerDeliveries(options.timeoutMs);
+  const deliveries = createPeerDeliveries(options.timeoutMs, options.log);
   const socket = await openAcpPeerSocket({
     runtimeDir: env.XDG_RUNTIME_DIR,
     sessionsDir,

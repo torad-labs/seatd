@@ -40,8 +40,11 @@ function decodeBody(body: Uint8Array): DecodedFrame {
   let parsed: JsonValue;
   try {
     parsed = JSON.parse(textDecoder.decode(body));
-  } catch {
-    return MALFORMED_FRAME;
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return MALFORMED_FRAME;
+    }
+    throw error;
   }
   if (parsed === null) {
     return MALFORMED_FRAME;

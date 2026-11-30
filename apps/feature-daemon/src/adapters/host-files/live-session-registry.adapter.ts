@@ -9,6 +9,24 @@ import { readBoundedJsonRecord } from "./bounded-record.ts";
 
 const PID_RECORD = /^(?<pid>[1-9][0-9]*)\.json$/u;
 const MAX_RECORD_BYTES = 65_536;
+const EXPECTED_REGISTRY_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "ENOTDIR",
+  "EACCES",
+  "EPERM",
+  "ELOOP",
+  "ESRCH",
+  "ENAMETOOLONG",
+]);
+
+function isExpectedRegistryError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    EXPECTED_REGISTRY_CODES.has(error.code)
+  );
+}
 
 /** Resolves a profile root under the daemon's home. Environment templates are refused in profile parsing. */
 function rootPathOf(root: string, homeDir: string): string {
@@ -38,7 +56,10 @@ function recordsUnder(layout: SessionRegistryLayout, homeDir: string): string[] 
       for (const matched of new Bun.Glob(pattern).scanSync({ cwd: "/", onlyFiles: true })) {
         records.add(`/${matched}`);
       }
-    } catch {
+    } catch (error) {
+      if (!isExpectedRegistryError(error)) {
+        throw error;
+      }
       // A missing or unreadable registry root has no holder to report.
     }
   }
@@ -101,8 +122,11 @@ function matchingRecord(
       return undefined;
     }
     return pid;
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (isExpectedRegistryError(error)) {
+      return undefined;
+    }
+    throw error;
   }
 }
 

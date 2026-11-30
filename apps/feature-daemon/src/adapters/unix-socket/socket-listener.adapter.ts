@@ -136,8 +136,10 @@ function bind(
     if (!sealed.ok) {
       try {
         bound.stop();
-      } catch {
-        /* The refusal already says why; a failed stop adds nothing. */
+      } catch (stopError) {
+        return err({
+          reason: `${sealed.error.reason} (stopping unsealed socket failed: ${readMessage(stopError)})`,
+        });
       }
       return sealed;
     }

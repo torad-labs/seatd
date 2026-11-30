@@ -31,8 +31,11 @@ function parseObject(line: string): JsonRecord | undefined {
     if (isJsonRecord(parsed)) {
       return parsed;
     }
-  } catch {
+  } catch (error: unknown) {
     // A peer socket ignores unrecognized lines.
+    if (!(error instanceof SyntaxError)) {
+      throw error;
+    }
   }
   return undefined;
 }

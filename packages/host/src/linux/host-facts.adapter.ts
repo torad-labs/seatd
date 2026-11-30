@@ -1,5 +1,6 @@
 import { readFileSync, readlinkSync } from "node:fs";
 import type { HostFacts } from "../host-facts.port.ts";
+import { codeOf } from "./proc-root.ts";
 
 /*
  * Linux's facts about the machine (.dev/plans/macos-support, milestone 05): its memory from /proc/meminfo, the boot's
@@ -9,6 +10,20 @@ import type { HostFacts } from "../host-facts.port.ts";
 
 const KIBIBYTE = 1024;
 const TOTAL_LINE = /^MemTotal:\s+(?<kibibytes>\d+) kB$/mu;
+const UNREADABLE_FILE_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "EACCES",
+  "EPERM",
+  "ENOTDIR",
+  "EISDIR",
+]);
+const UNREADABLE_LINK_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "EACCES",
+  "EPERM",
+  "ENOTDIR",
+  "EINVAL",
+]);
 
 const LINUX_HOST_FILES: LinuxHostFiles = {
   meminfo: "/proc/meminfo",
@@ -23,8 +38,12 @@ function textOf(path: string): string | undefined {
     if (text.length > 0) {
       return text;
     }
-  } catch {
-    // Missing or unreadable: the host does not say.
+  } catch (error) {
+    const code = codeOf(error);
+    if (code !== undefined && UNREADABLE_FILE_CODES.has(code)) {
+      return undefined;
+    }
+    throw error;
   }
   return undefined;
 }
@@ -32,8 +51,12 @@ function textOf(path: string): string | undefined {
 function linkOf(path: string): string | undefined {
   try {
     return readlinkSync(path);
-  } catch {
-    return undefined;
+  } catch (error) {
+    const code = codeOf(error);
+    if (code !== undefined && UNREADABLE_LINK_CODES.has(code)) {
+      return undefined;
+    }
+    throw error;
   }
 }
 

@@ -84,7 +84,11 @@ function attachRequestOf(isViewport: boolean): AttachRequest {
 }
 
 /** Starts a daemon, connects and attaches. What it starts is ended by `disposers`, the one test's own. */
-async function attachWith(disposers: Array<() => void>, options: AttachOptions = {}): Promise<Attached> {
+async function attachWith(
+  disposers: Array<() => void>,
+  endings: Promise<AttachEnd>[],
+  options: AttachOptions = {},
+): Promise<Attached> {
   const daemon = startStandInDaemon(standInSocketPath(), options.daemon);
   disposers.push(() => daemon.stop());
   const opened = await createSeatdClient({
@@ -117,6 +121,7 @@ async function attachWith(disposers: Array<() => void>, options: AttachOptions =
     launch: options.launch,
     now: options.now ?? Date.now,
   });
+  endings.push(ending);
   await until(() => tty.isListening, "the session to listen for keys");
   await until(() => daemon.resizes.length > 0, "the initial window resize");
   // An ordered public read ensures the initial resize acknowledgement reached the real client.
@@ -147,12 +152,14 @@ export interface Attached {
 export function inSession(body: (attach: Attach) => Promise<void>): () => Promise<void> {
   return async (): Promise<void> => {
     const disposers: Array<() => void> = [];
+    const endings: Promise<AttachEnd>[] = [];
     try {
-      await body((options) => attachWith(disposers, options));
+      await body((options) => attachWith(disposers, endings, options));
     } finally {
       while (disposers.length > 0) {
         disposers.pop()?.();
       }
+      await Promise.all(endings);
     }
   };
 }

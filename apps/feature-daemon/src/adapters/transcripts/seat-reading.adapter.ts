@@ -6,6 +6,7 @@ import type { ProcessObservation, ProcessObserver, ProcessOwner } from "./proces
 import type { SeatTable, TranscriptAsk, TranscriptEvidence } from "./seat-reader.types.ts";
 import { createTranscriptAdapter } from "./transcript.adapter.ts";
 import { readTranscriptActivity } from "./transcript-activity.adapter.ts";
+import { isExpectedFsError } from "./transcript-files.ts";
 import type { TranscriptAdapterDeps } from "./transcript-seats.types.ts";
 
 /*
@@ -31,8 +32,11 @@ function stampOf(path: string): string | undefined {
   try {
     const record = statSync(path, { bigint: true });
     return `${record.dev}:${record.ino}:${record.size}:${record.mtimeNs}`;
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (isExpectedFsError(error)) {
+      return undefined;
+    }
+    throw error;
   }
 }
 

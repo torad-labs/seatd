@@ -4,6 +4,7 @@ import {
   withDesktopToolReply,
   withDesktopToolSchemas,
 } from "./acp-desktop-tools.policy.ts";
+import { describeError } from "./acp-error.policy.ts";
 import { withMcpServerInstructions } from "./acp-guidance.policy.ts";
 import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 import {
@@ -144,6 +145,37 @@ function undispatchedOf(
   return undispatchedCallOf(parsed, share.dispatcher);
 }
 
+function logBridge(bridge: SdkBridgeOptions, line: string): void {
+  if (bridge.log === undefined) {
+    process.stderr.write(`${line}\n`);
+  } else {
+    bridge.log(line);
+  }
+}
+
+async function readPostJson(
+  request: Request,
+  serverName: string,
+  bridge: SdkBridgeOptions,
+): Promise<JsonRecord | Response> {
+  let parsed: unknown;
+  try {
+    parsed = await request.json();
+  } catch (error: unknown) {
+    if (!(error instanceof SyntaxError)) {
+      logBridge(
+        bridge,
+        `seatd-pipe: MCP bridge could not read request body for ${serverName}: ${describeError(error)}`,
+      );
+    }
+    return new Response("invalid json", { status: HTTP_BAD_REQUEST });
+  }
+  if (!isJsonRecord(parsed)) {
+    return new Response("expected json object", { status: HTTP_BAD_REQUEST });
+  }
+  return parsed;
+}
+
 async function handlePost(
   request: Request,
   context: {
@@ -154,14 +186,9 @@ async function handlePost(
     readonly enforcer: StartSessionEnforcer;
   },
 ): Promise<Response> {
-  let parsed: unknown;
-  try {
-    parsed = await request.json();
-  } catch {
-    return new Response("invalid json", { status: HTTP_BAD_REQUEST });
-  }
-  if (!isJsonRecord(parsed)) {
-    return new Response("expected json object", { status: HTTP_BAD_REQUEST });
+  const parsed = await readPostJson(request, context.serverName, context.bridge);
+  if (parsed instanceof Response) {
+    return parsed;
   }
   const method = stringField(parsed, "method");
   if (method === "server/discover") {
@@ -182,7 +209,12 @@ async function handlePost(
     });
   }
   if (parsed.id === undefined) {
-    void context.bridge.forward(context.serverName, parsed).catch(() => undefined);
+    void context.bridge.forward(context.serverName, parsed).catch((error: unknown) => {
+      logBridge(
+        context.bridge,
+        `seatd-pipe: MCP notification forward to ${context.serverName} failed: ${describeError(error)}`,
+      );
+    });
     return new Response(null, { status: HTTP_ACCEPTED });
   }
   const undispatched = undispatchedOf(context.bridge, context.serverName, parsed, context.dispatching);
@@ -230,7 +262,14 @@ function startSdkMcpBridge(bridge: SdkBridgeOptions): Promise<SdkBridgeHandle> {
   const expectedAuthBytes = encoder.encode(`Bearer ${token}`);
   const sessions = new Map<string, string>();
   const dispatching = new Set<string>();
-  const enforcer = createStartSessionEnforcer({ forward: bridge.forward });
+  const enforcer = createStartSessionEnforcer({
+    forward: bridge.forward,
+    log:
+      bridge.log ??
+      ((line: string): void => {
+        process.stderr.write(`${line}\n`);
+      }),
+  });
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,

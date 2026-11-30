@@ -97,12 +97,20 @@ function reportTimeout(command: CommandOf<"wait">, context: CommandContext): num
   });
 }
 
-function reportClosed(command: CommandOf<"wait">, context: CommandContext): number {
+function reportClosed(
+  command: CommandOf<"wait">,
+  context: CommandContext,
+  detail: string | undefined,
+): number {
+  let reason = `connection ended while waiting on ${command.seat}`;
+  if (detail !== undefined && detail.length > 0) {
+    reason = `${reason}: ${detail}`;
+  }
   return reportFailure(context.report, {
     failure: {
       exitCode: EXIT_CODE.refused,
       error: "UNREACHABLE",
-      reason: `connection ended while waiting on ${command.seat}`,
+      reason,
     },
   });
 }
@@ -149,14 +157,14 @@ async function waitLoop(
       return reportTimeout(command, context);
     }
     if (signal === "closed") {
-      return reportClosed(command, context);
+      return reportClosed(command, context, wake.pump.closedReason);
     }
     const settled = await settledByStatus(command, context);
     if (settled !== undefined) {
       return settled;
     }
   }
-  return reportClosed(command, context);
+  return reportClosed(command, context, wake.pump.closedReason);
 }
 
 async function waitCommand(

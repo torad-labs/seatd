@@ -19,6 +19,7 @@ interface WaitClock {
 interface EventPump {
   readonly iterator: AsyncIterator<{ readonly kind: string }>;
   pending: Promise<EventStep> | undefined;
+  closedReason: string | undefined;
 }
 
 type EventStep = "event" | "exit" | "closed";
@@ -43,8 +44,18 @@ const SYSTEM_WAIT_CLOCK: WaitClock = {
   },
 };
 
+function describeCloseError(error: unknown): string {
+  if (error instanceof Error && error.message.length > 0) {
+    return error.message;
+  }
+  if (typeof error === "string" && error.length > 0) {
+    return error;
+  }
+  return "event stream closed unexpectedly";
+}
+
 function pumpOf(iterator: AsyncIterator<{ readonly kind: string }>): EventPump {
-  return { iterator, pending: undefined };
+  return { iterator, pending: undefined, closedReason: undefined };
 }
 
 function stepOf(result: IteratorResult<{ readonly kind: string }>): EventStep {
@@ -67,8 +78,9 @@ function nextStep(pump: EventPump): Promise<EventStep> {
       pump.pending = undefined;
       return stepOf(result);
     },
-    (): "closed" => {
+    (error: unknown): "closed" => {
       pump.pending = undefined;
+      pump.closedReason = describeCloseError(error);
       return "closed";
     },
   );

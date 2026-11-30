@@ -76,7 +76,7 @@ async function boot(home: DaemonHome, options: { readonly harnessProfiles?: stri
     ...options,
   });
   cleanups.add(async () => {
-    await daemon.stop().catch(() => undefined);
+    await daemon.stop();
   });
   return { daemon, recording, logger };
 }

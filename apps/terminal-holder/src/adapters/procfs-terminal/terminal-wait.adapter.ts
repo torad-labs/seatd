@@ -7,13 +7,27 @@ import {
 import type { ProcessFact, ProcessFacts } from "@seatd/host/process-facts.port";
 import type { LaunchedProcess, TerminalWatch } from "#features/terminals/terminal-evidence.port.ts";
 import type { TerminalWaitObservation } from "#features/terminals/terminal-wait.port.ts";
-import { allocationIsCurrent, type TerminalAllocation } from "./terminal-allocation.adapter.ts";
-import { samePeer } from "./terminal-peer.adapter.ts";
+import {
+  allocationIsCurrent,
+  type BoundedAllocation,
+  type TerminalAllocation,
+} from "./terminal-allocation.adapter.ts";
+import { samePeer, terminalPeerLoadFailure } from "./terminal-peer.adapter.ts";
 
 const BUDGET_MS = 100;
 const ELF_HEADER_BYTES = 64;
 /** `syscall` and `wchan` are one short line each; nothing past this is read. */
 const MAX_PROC_BYTES = 4096;
+
+function describeError(error: unknown): string {
+  if (error instanceof Error) {
+    if ("code" in error && typeof error.code === "string") {
+      return `${error.code}: ${error.message}`;
+    }
+    return error.message;
+  }
+  return String(error);
+}
 
 function unknownWait(reason: string): TerminalWaitObservation {
   return { sampledAt: Date.now(), hasTerminalInputWait: false, cpuTicks: null, reason };
@@ -24,7 +38,7 @@ interface WaitDeps {
   readonly facts: ProcessFacts;
   /** The leader's start as it was read at its launch. */
   readonly original: string | undefined;
-  readonly allocation: Promise<TerminalAllocation | undefined>;
+  readonly allocation: Promise<BoundedAllocation<TerminalAllocation>>;
 }
 
 /** What the proof compares of the leader between its two reads. */
@@ -75,7 +89,20 @@ async function descriptorMatches(pid: number, fd: number, allocation: TerminalAl
 
 async function sample(deps: WaitDeps, identity: string): Promise<TerminalWaitObservation> {
   const started = performance.now();
-  const allocation = await deps.allocation;
+  const allocationOutcome = await deps.allocation;
+  if (allocationOutcome.kind === "error") {
+    return unknownWait(`PTY allocation observation failed: ${allocationOutcome.reason}`);
+  }
+  if (allocationOutcome.kind === "timeout") {
+    return unknownWait("PTY allocation observation exceeded its budget.");
+  }
+  const allocation = allocationOutcome.value;
+  if (allocation === undefined) {
+    const peerFailure = terminalPeerLoadFailure();
+    if (peerFailure !== undefined) {
+      return unknownWait(`Terminal peer probe unavailable: ${peerFailure}`);
+    }
+  }
   const { pid } = deps.process;
   const before = leaderSample(deps.facts, pid);
   if (
@@ -175,8 +202,9 @@ export function createTerminalWait(deps: WaitDeps): Omit<TerminalWatch, "close">
       }
       const version = generation;
       pendingIdentity = identity;
-      const work = sample(deps, identity).catch(() =>
-        unknownWait("The holder cannot read the kernel wait evidence."),
+      const work = sample(deps, identity).catch(
+        (error: unknown): TerminalWaitObservation =>
+          unknownWait(`The holder cannot read the kernel wait evidence: ${describeError(error)}`),
       );
       const checked = work.then((answer: TerminalWaitObservation): TerminalWaitObservation => {
         if (version === generation) {

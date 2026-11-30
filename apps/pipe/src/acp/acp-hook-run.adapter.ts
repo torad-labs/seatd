@@ -3,6 +3,7 @@ import {
   readHookEnvFileSync,
   removeHookEnvFileSync,
 } from "../adapters/host-files/hook-env-file.adapter.ts";
+import { describeError, errorCode } from "./acp-error.policy.ts";
 import type { HookEnvFile, HookRunInput, HookRunner, HookRunOutcome } from "./acp-hook-edge.types.ts";
 import { type ChildEnv, childEnvWith, hookExportsOf } from "./acp-hook-env.policy.ts";
 
@@ -34,8 +35,11 @@ const TRAILING_SLASHES = /\/+$/u;
 function killGroup(pid: number): void {
   try {
     process.kill(-pid, "SIGKILL");
-  } catch {
+  } catch (error: unknown) {
     // The hook and its children already exited.
+    if (errorCode(error) !== "ESRCH") {
+      process.stderr.write(`seatd-pipe: could not kill hook process group ${pid}: ${describeError(error)}\n`);
+    }
   }
 }
 
@@ -91,7 +95,11 @@ function captureOf(stream: ReadableStream<Uint8Array>): PipeCapture {
     ended,
     text: (): string => text,
     stop: (): void => {
-      reader.cancel().catch(() => undefined);
+      reader.cancel().catch((error: unknown) => {
+        if (errorCode(error) !== "ERR_INVALID_STATE") {
+          process.stderr.write(`seatd-pipe: could not cancel hook output reader: ${describeError(error)}\n`);
+        }
+      });
     },
   };
 }
@@ -191,7 +199,8 @@ function openPrivateEnvFile(
       tempDir.replace(TRAILING_SLASHES, ""),
       `seatd-hook-env-${crypto.randomUUID()}`,
     );
-  } catch {
+  } catch (error: unknown) {
+    process.stderr.write(`seatd-pipe: could not create hook env file: ${describeError(error)}\n`);
     return Promise.resolve(undefined);
   }
   options.live.envFiles.add(path);
@@ -217,8 +226,11 @@ function stopLiveHooksSync(live: LiveHookParts): void {
   for (const path of live.envFiles) {
     try {
       removeHookEnvFileSync(path);
-    } catch {
+    } catch (error: unknown) {
       // Gone already, or never to be reached; the process is exiting either way.
+      if (errorCode(error) !== "ENOENT") {
+        process.stderr.write(`seatd-pipe: could not remove hook env file ${path}: ${describeError(error)}\n`);
+      }
     }
   }
   live.envFiles.clear();

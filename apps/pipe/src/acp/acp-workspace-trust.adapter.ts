@@ -1,4 +1,5 @@
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
+import { isExpectedFsError } from "./acp-error.policy.ts";
 import { jsonObjectOf } from "./acp-hook-settings.policy.ts";
 import { isJsonRecord, recordField } from "./acp-json.policy.ts";
 import { ancestorDirsOf } from "./acp-skill-roots.policy.ts";
@@ -32,15 +33,23 @@ async function readBoundedFile(path: string, maxBytes: number): Promise<string |
       return undefined;
     }
     return await file.slice(0, maxBytes).text();
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    if (isExpectedFsError(error)) {
+      return undefined;
+    }
+    throw error;
   }
 }
 
 async function hasGitMarker(dir: string): Promise<boolean> {
   const stat = await Bun.file(`${dir}/${GIT_MARKER}`)
     .stat()
-    .catch(() => undefined);
+    .catch((error: unknown) => {
+      if (isExpectedFsError(error)) {
+        return;
+      }
+      throw error;
+    });
   return stat?.isDirectory() === true || stat?.isFile() === true;
 }
 

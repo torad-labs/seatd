@@ -1,3 +1,4 @@
+import { describeError, ignoreExpectedFsError } from "./acp-error.policy.ts";
 import {
   SKILL_BODY_MAX_BYTES,
   skillBodyOf,
@@ -56,7 +57,7 @@ async function realDirectoryOf(path: string, scan: SkillScanState): Promise<stri
   }
   const stat = await Bun.file(real)
     .stat()
-    .catch(() => undefined);
+    .catch(ignoreExpectedFsError(scan.log, `seatd-pipe: could not stat skill directory ${real}`));
   if (stat?.isDirectory() === true) {
     return real;
   }
@@ -71,7 +72,7 @@ async function realFileOf(path: string, scan: SkillScanState): Promise<string | 
   }
   const stat = await Bun.file(real)
     .stat()
-    .catch(() => undefined);
+    .catch(ignoreExpectedFsError(scan.log, `seatd-pipe: could not stat skill file ${real}`));
   if (stat?.isFile() === true) {
     return real;
   }
@@ -80,9 +81,15 @@ async function realFileOf(path: string, scan: SkillScanState): Promise<string | 
 
 /** Whether a folder carries a `.git` entry, the marker that ends the workspace walk. */
 async function hasGitMarker(dir: string): Promise<boolean> {
-  const stat = await Bun.file(`${dir}/${GIT_MARKER}`)
+  const marker = `${dir}/${GIT_MARKER}`;
+  const stat = await Bun.file(marker)
     .stat()
-    .catch(() => undefined);
+    .catch(
+      ignoreExpectedFsError(
+        (line: string) => process.stderr.write(`${line}\n`),
+        `seatd-pipe: could not stat ${marker}`,
+      ),
+    );
   return stat?.isDirectory() === true || stat?.isFile() === true;
 }
 
@@ -100,8 +107,8 @@ async function childNamesOf(dir: string, scan: SkillScanState): Promise<readonly
         break;
       }
     }
-  } catch {
-    scan.log(`seatd-pipe: could not list ${fileNameOf(dir)}`);
+  } catch (error: unknown) {
+    scan.log(`seatd-pipe: could not list ${fileNameOf(dir)}: ${describeError(error)}`);
     return undefined;
   }
   return names.slice(0, MAX_ENTRIES_PER_ROOT).sort();
@@ -154,7 +161,9 @@ async function readSkillItem(place: {
     return undefined;
   }
   const source = Bun.file(place.file);
-  const stat = await source.stat().catch(() => undefined);
+  const stat = await source
+    .stat()
+    .catch(ignoreExpectedFsError(place.scan.log, `seatd-pipe: could not stat skill ${place.file}`));
   if (stat?.isFile() !== true) {
     return undefined;
   }
@@ -162,10 +171,10 @@ async function readSkillItem(place: {
   if (remaining <= 0) {
     return undefined;
   }
-  const bytes = await source
+  const bytes: Uint8Array | undefined = await source
     .slice(0, remaining)
     .bytes()
-    .catch(() => undefined);
+    .catch(ignoreExpectedFsError(place.scan.log, `seatd-pipe: could not read skill ${place.file}`));
   if (bytes === undefined) {
     return undefined;
   }

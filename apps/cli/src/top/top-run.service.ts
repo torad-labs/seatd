@@ -30,6 +30,24 @@ const MS_PER_SECOND = 1000;
 const READ_ONLY = { isRawTransport: false, isSafeRender: false, isReadOnly: true } as const;
 /** The view's exit when its terminal refuses a drawing: what an attach whose terminal went away exits with. */
 const EXIT_SCREEN_FAILED = 1;
+const TERMINAL_WRITE_CODES: ReadonlySet<string> = new Set([
+  "EPIPE",
+  "EBADF",
+  "EIO",
+  "ENOTTY",
+  "ENXIO",
+  "ENODEV",
+  "ECONNRESET",
+  "ERR_STREAM_DESTROYED",
+]);
+const TERMINAL_WRITE_PREFIX = /^(?:EPIPE|EIO|EBADF|ENOTTY|ENXIO|ENODEV|ECONNRESET)\b/u;
+
+function isTerminalWriteError(error: unknown): boolean {
+  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
+    return TERMINAL_WRITE_CODES.has(error.code);
+  }
+  return error instanceof Error && TERMINAL_WRITE_PREFIX.test(error.message);
+}
 
 interface TopRun {
   readonly command: TopCommand;
@@ -71,11 +89,16 @@ function draw(run: TopRun, live: Live): void {
     return;
   }
   live.view = { ...live.view, notice: noticeOf(live), now: Date.now() };
+  const block = topBlock(live.view);
   try {
-    run.screen.draw(topBlock(live.view), { ...run.look, width: live.view.size.cols });
-  } catch {
+    run.screen.draw(block, { ...run.look, width: live.view.size.cols });
+  } catch (error: unknown) {
     // A terminal that refuses the drawing ends the view as a failure, never as a quit the person asked for.
-    live.end(EXIT_SCREEN_FAILED);
+    if (isTerminalWriteError(error)) {
+      live.end(EXIT_SCREEN_FAILED);
+      return;
+    }
+    throw error;
   }
 }
 

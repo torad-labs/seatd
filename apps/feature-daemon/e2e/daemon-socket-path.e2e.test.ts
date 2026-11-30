@@ -67,12 +67,15 @@ test(
       expect(errors[0]?.detail).toContain(`${root}/seatd.sock`);
       expect(errors[0]?.detail).toContain("this host binds");
       // exists() answers false for a socket, so the stat is the look.
-      const isBound = await Bun.file(`${root}/seatd.sock`)
-        .stat()
-        .then(
-          () => true,
-          () => false,
-        );
+      let isBound = false;
+      try {
+        await Bun.file(`${root}/seatd.sock`).stat();
+        isBound = true;
+      } catch (error: unknown) {
+        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+          throw error;
+        }
+      }
       expect(isBound).toBe(false);
     } finally {
       await Bun.spawn(["rm", "-rf", "--", dir]).exited;

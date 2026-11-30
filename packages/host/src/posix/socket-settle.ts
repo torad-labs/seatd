@@ -27,24 +27,36 @@ function readMessage(error: unknown): string {
   return String(error);
 }
 
+/** Connect errors that prove no listener answered at the path, rather than a local failure such as EMFILE. */
+const PROBE_REFUSED_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "EACCES",
+  "EPERM",
+  "ENOTDIR",
+  "ENOTSOCK",
+  "EINVAL",
+  "EPROTOTYPE",
+  "ELOOP",
+  "ENAMETOOLONG",
+]);
+
+function isProbeRefused(error: unknown): boolean {
+  const code = readErrorCode(error);
+  return code !== undefined && PROBE_REFUSED_CODES.has(code);
+}
+
 /**
  * This process's effective uid, or undefined where the runtime has none. An unknown self cannot
  * prove ownership, so the path fails closed as foreign (`server/SocketServer.kt:749-753`).
  */
 function readSelfUid(): number | undefined {
-  try {
-    const geteuid: unknown = process.geteuid;
-    if (typeof geteuid !== "function") {
-      return undefined;
-    }
-    const uid: unknown = geteuid.call(process);
-    if (typeof uid === "number") {
-      return uid;
-    }
-    return undefined;
-  } catch {
-    return undefined;
+  const uid = process.geteuid?.();
+  if (typeof uid === "number") {
+    return uid;
   }
+  return undefined;
 }
 
 /**
@@ -54,7 +66,7 @@ function readSelfUid(): number | undefined {
  * so the error must never stand in for the stat (`server/SocketServer.kt:738-740`).
  */
 function probeSocketLiveness(socketPath: string): Promise<boolean> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     let isSettled = false;
     let probe: { terminate(): void } | undefined;
     const settle = (isLive: boolean): void => {
@@ -66,6 +78,19 @@ function probeSocketLiveness(socketPath: string): Promise<boolean> {
       probe?.terminate();
       resolve(isLive);
     };
+    const fail = (error: unknown): void => {
+      if (isSettled) {
+        return;
+      }
+      if (isProbeRefused(error)) {
+        settle(false);
+        return;
+      }
+      isSettled = true;
+      clearTimeout(deadline);
+      probe?.terminate();
+      reject(error);
+    };
     const deadline = setTimeout(() => settle(true), PROBE_TIMEOUT_MS);
     deadline.unref();
     void Bun.connect({
@@ -76,7 +101,7 @@ function probeSocketLiveness(socketPath: string): Promise<boolean> {
         drain: () => undefined,
         close: () => undefined,
         error: () => undefined,
-        connectError: () => settle(false),
+        connectError: (_socket: unknown, error: Error) => fail(error),
       },
     }).then(
       (peer) => {
@@ -87,7 +112,7 @@ function probeSocketLiveness(socketPath: string): Promise<boolean> {
         probe = peer;
         settle(true);
       },
-      () => settle(false),
+      (error: unknown) => fail(error),
     );
   });
 }

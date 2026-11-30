@@ -95,8 +95,11 @@ function base64Bytes(run: string): Uint8Array | undefined {
   const padded = bare.padEnd(Math.ceil(bare.length / BASE64_QUANTUM) * BASE64_QUANTUM, "=");
   try {
     return Uint8Array.fromBase64(padded);
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return undefined;
+    }
+    throw error;
   }
 }
 
@@ -124,8 +127,11 @@ function decodedText(bytes: Uint8Array): string | undefined {
       return undefined;
     }
     return text;
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (error instanceof TypeError) {
+      return undefined;
+    }
+    throw error;
   }
 }
 
@@ -148,8 +154,11 @@ function recordedStream(text: string): Uint8Array | undefined {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return undefined;
+    }
+    throw error;
   }
   if (!Array.isArray(parsed) || parsed.length === 0) {
     return undefined;

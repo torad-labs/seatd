@@ -20,6 +20,7 @@ interface RecorderOptions {
   readonly initialCliSessionId: string | undefined;
   now(): number;
   writeLine(filePath: string, line: string): void;
+  onError?(line: string): void;
 }
 
 interface DirectionBuffer {
@@ -60,11 +61,21 @@ function sessionIdFromFrame(frame: unknown): string | undefined {
   return undefined;
 }
 
+function describeError(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
 function parseLinePayload(rawLine: string): { readonly frame: unknown } | { readonly raw: string } {
   try {
     return { frame: JSON.parse(rawLine) };
-  } catch {
-    return { raw: rawLine };
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return { raw: rawLine };
+    }
+    throw error;
   }
 }
 
@@ -100,6 +111,7 @@ function emitLine(
     readonly options: RecorderOptions;
     readonly filePath: string;
     cliSessionId: string | undefined;
+    hasReportedWriteError: boolean;
   },
   direction: ProtocolDirection,
   line: string,
@@ -125,8 +137,14 @@ function emitLine(
   });
   try {
     state.options.writeLine(state.filePath, encoded);
-  } catch {
-    // Recording is strictly passive; a write error must never disturb the relayed session.
+  } catch (error: unknown) {
+    // Recording is strictly passive; report the first write failure without disturbing the relayed session.
+    if (!state.hasReportedWriteError) {
+      state.hasReportedWriteError = true;
+      state.options.onError?.(
+        `seatd-pipe: protocol recording write to ${state.filePath} failed: ${describeError(error)}`,
+      );
+    }
   }
 }
 
@@ -143,7 +161,12 @@ function drainCompleteLines(buffer: DirectionBuffer, onLine: (line: string) => v
 /** Creates a passive per-seat protocol recorder that tees stdin and stdout chunks into NDJSON records. */
 function createProtocolRecorder(options: RecorderOptions): ProtocolRecorder {
   const filePath = recordFilePathOf(options.recordDir, options.seat);
-  const state = { options, filePath, cliSessionId: options.initialCliSessionId };
+  const state = {
+    options,
+    filePath,
+    cliSessionId: options.initialCliSessionId,
+    hasReportedWriteError: false,
+  };
   const buffers: Record<ProtocolDirection, DirectionBuffer> = {
     "app->cli": { decoder: new TextDecoder(), buffered: "" },
     "cli->app": { decoder: new TextDecoder(), buffered: "" },

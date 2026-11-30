@@ -1,6 +1,6 @@
 import { CONTROL_PREFIXES } from "./pipe-model-switch.policy.ts";
 import type { RelayOptions } from "./pipe-relay.service.ts";
-import type { ModelSwitchController, PipeChild } from "./pipe-run.types.ts";
+import type { ModelSwitchController, PipeChild, PipeRunDeps } from "./pipe-run.types.ts";
 
 /*
  * The relay options of a pipe seat with no model switch configured: its control lines go to the program, but for the
@@ -8,7 +8,10 @@ import type { ModelSwitchController, PipeChild } from "./pipe-run.types.ts";
  */
 
 /** Options that hand each control line to `intercept`, consuming the ones it took; none without an `intercept`. */
-function interceptOnlyOptions(intercept: ((line: string) => boolean) | undefined): RelayOptions | undefined {
+function interceptOnlyOptions(
+  intercept: ((line: string) => boolean) | undefined,
+  onError?: (line: string) => void,
+): RelayOptions | undefined {
   if (intercept === undefined) {
     return undefined;
   }
@@ -20,20 +23,22 @@ function interceptOnlyOptions(intercept: ((line: string) => boolean) | undefined
       }
       return "pass";
     },
+    ...(onError !== undefined && { onError }),
   };
 }
 
 /** The controller of a seat with no model switch: one program for the seat's whole life, never swapped. */
 function fixedChildController(
   input: {
+    readonly deps?: Pick<PipeRunDeps, "err">;
     readonly firstChild: PipeChild;
     readonly onInterceptControl?: ((line: string) => boolean) | undefined;
   },
   target: { readonly childId: string; readonly cancelScope: string | undefined },
 ): ModelSwitchController {
-  const { firstChild, onInterceptControl } = input;
+  const { deps, firstChild, onInterceptControl } = input;
   return {
-    relayOptions: interceptOnlyOptions(onInterceptControl),
+    relayOptions: interceptOnlyOptions(onInterceptControl, deps?.err),
     exited: firstChild.exited,
     pid: () => firstChild.pid,
     childId: (): string => target.childId,

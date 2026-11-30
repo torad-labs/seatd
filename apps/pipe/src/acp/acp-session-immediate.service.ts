@@ -2,6 +2,7 @@ import type { AcpConnection, JsonRecord } from "./acp.types.ts";
 import { permissionOutcomeOf } from "./acp-control.policy.ts";
 import { controlCancelRequest, controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { settleElicitationCard } from "./acp-elicitation.service.ts";
+import { describeError } from "./acp-error.policy.ts";
 import { binaryVersionResponse, sessionUsageResponse } from "./acp-frames.policy.ts";
 import {
   cancelInboxPrompt,
@@ -201,8 +202,9 @@ function trackImmediate(state: AcpSessionState, work: Promise<void>): void {
     (): void => {
       state.pendingImmediate.delete(work);
     },
-    (): void => {
+    (error: unknown): void => {
       state.pendingImmediate.delete(work);
+      state.deps.log(`seatd-pipe: immediate control failed: ${describeError(error)}`);
     },
   );
 }

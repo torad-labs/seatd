@@ -48,15 +48,32 @@ function builtPrograms(run: RunCommand): Promise<string> {
 
 /** Removes the programs, built or not, once no world runs them. */
 async function removeBuiltPrograms(): Promise<void> {
-  await programs.built?.catch(() => undefined);
+  let buildFailure: unknown;
+  if (programs.built !== undefined) {
+    try {
+      await programs.built;
+    } catch (error: unknown) {
+      // The build failure was already reported to the caller that awaited builtPrograms; still clean up.
+      buildFailure = error;
+    }
+  }
   const { folder } = programs;
   if (folder === undefined) {
     return;
   }
-  await Bun.spawn(["/bin/rm", "-rf", "--", folder], { stdout: "ignore", stderr: "ignore" }).exited;
+  const removal = Bun.spawn(["/bin/rm", "-rf", "--", folder], { stdout: "ignore", stderr: "pipe" });
+  const exitCode = await removal.exited;
   forgetBrowserFolder(folder);
   programs.folder = undefined;
   programs.built = undefined;
+  if (exitCode !== 0) {
+    const stderr = (await new Response(removal.stderr).text()).trim();
+    const message = `Failed to remove built browser programs folder ${folder} (exit ${exitCode}): ${stderr}`;
+    if (buildFailure !== undefined) {
+      throw new AggregateError([buildFailure, new Error(message)], message);
+    }
+    throw new Error(message);
+  }
 }
 
 export { builtPrograms, removeBuiltPrograms };

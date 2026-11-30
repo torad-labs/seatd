@@ -33,12 +33,23 @@ export function byteSize(path: string): number | undefined {
   }
 }
 
+/** Raised when a transcript path opens something other than a regular file (e.g. a FIFO or directory). */
+export class NotRegularFileError extends Error {
+  constructor() {
+    super("transcript path is not a regular file");
+    this.name = "NotRegularFileError";
+  }
+}
+
 /** False only when no file is at the path. A file that cannot be stat'ed is still there. */
 export function isPresent(path: string): boolean {
   try {
     return byteSize(path) !== undefined;
-  } catch {
-    return true;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && typeof error.code === "string") {
+      return true;
+    }
+    throw error;
   }
 }
 
@@ -47,7 +58,7 @@ export function withDescriptor<Result>(path: string, read: (descriptor: number) 
   const descriptor = openSync(path, READ_FLAGS);
   try {
     if (!fstatSync(descriptor).isFile()) {
-      throw new Error("transcript path is not a regular file");
+      throw new NotRegularFileError();
     }
     return read(descriptor);
   } finally {

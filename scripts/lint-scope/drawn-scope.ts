@@ -41,8 +41,11 @@ function scopeFrom(printed: string): BiomeScope | undefined {
   let value: unknown;
   try {
     value = JSON.parse(printed);
-  } catch {
-    return;
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return;
+    }
+    throw error;
   }
   if (typeof value !== "object" || value === null || !("kind" in value) || !isKind(value.kind)) {
     return;

@@ -9,6 +9,7 @@ import { isJsonRecord } from "#kernel/json-shape.ts";
 import { readBoundedJsonRecord } from "./bounded-record.ts";
 import { peerRouteOf } from "./peer-route.policy.ts";
 import type { ObservedProcess, ProcessObserver, ProcessOwner } from "./process-observation.types.ts";
+import { isExpectedFsError } from "./transcript-files.ts";
 
 const MAX_RECORD_BYTES = 32_768;
 const MAX_KEY_BYTES = 4096;
@@ -78,20 +79,22 @@ function recordOf(path: string, pidDomain: string | undefined): PeerRecord | und
   };
 }
 
+class InvalidPeerKeyError extends Error {}
+
 function tokenOf(lookup: PeerLookup, record: PeerRecord): string | undefined {
   const hash = new Bun.CryptoHasher("sha256").update(record.messagingSocketPath).digest("hex");
   const path = `${lookup.recordsDir}/${record.pid}.${hash}.key`;
   try {
     const stat = lstatSync(path);
     if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.mode % OWNER_PERMISSIONS !== 0) {
-      throw new Error("native peer key is not private");
+      throw new InvalidPeerKeyError("native peer key is not private");
     }
     const key = readBoundedJsonRecord(path, MAX_KEY_BYTES);
     const token = key?.peerToken;
     if (typeof token === "string" && token.length > 0 && token.length <= MAX_TOKEN_LENGTH) {
       return token;
     }
-    throw new Error("native peer key is malformed");
+    throw new InvalidPeerKeyError("native peer key is malformed");
   } catch (error) {
     if (isJsonRecord(error) && error.code === "ENOENT") {
       return undefined;
@@ -185,8 +188,11 @@ function findClaudePeer(lookup: PeerLookup, observer: ProcessObserver): PeerTarg
         return current?.socketPath === row.messagingSocketPath && current.sessionId === row.sessionId;
       },
     };
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (isExpectedFsError(error) || error instanceof InvalidPeerKeyError) {
+      return undefined;
+    }
+    throw error;
   }
 }
 

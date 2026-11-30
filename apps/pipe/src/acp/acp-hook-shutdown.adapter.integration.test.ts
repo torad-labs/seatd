@@ -4,6 +4,7 @@ import { controlLine } from "./_acp-fake.ts";
 import { inboxKeyPath, readyWithin } from "./_acp-peer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import { claudeProjectFolderOf } from "./acp-args.policy.ts";
+import { isPidAliveOnError } from "./acp-error.policy.ts";
 
 /*
  * A real `seatd-pipe --acp` under termination while a SessionEnd hook is slow: the session record is withdrawn before
@@ -145,14 +146,13 @@ function isGroupAlive(pid: number): boolean {
   try {
     process.kill(-pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error: unknown) {
+    return isPidAliveOnError(error);
   }
 }
 
 async function isGroupGoneWithin(pid: number, ms: number): Promise<boolean> {
-  const until = Date.now() + ms;
-  while (isGroupAlive(pid) && Date.now() < until) {
+  for (const until = Date.now() + ms; isGroupAlive(pid) && Date.now() < until; ) {
     await Bun.sleep(REAP_POLL_MS);
   }
   return !isGroupAlive(pid);

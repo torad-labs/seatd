@@ -14,6 +14,7 @@ import type {
 import type { AcpContextState } from "./acp-context.types.ts";
 import { servedToolsOf } from "./acp-context-usage.policy.ts";
 import { mcpMessageRequest } from "./acp-control-frames.policy.ts";
+import { describeError } from "./acp-error.policy.ts";
 import { gatewayModelsNoteForServer, gatewayModelsNoteOf } from "./acp-gateway-models.policy.ts";
 import { agySystemPromptAppendOf } from "./acp-guidance.policy.ts";
 import type { HookSessionState } from "./acp-hooks.types.ts";
@@ -148,7 +149,10 @@ async function ensureGatewayModelsNote(state: AcpSessionState): Promise<void> {
   if (state.deps.listGatewayModels === undefined) {
     return;
   }
-  const ids = await state.deps.listGatewayModels().catch(() => []);
+  const ids = await state.deps.listGatewayModels().catch((error: unknown) => {
+    state.deps.log(`seatd-pipe: could not list gateway models: ${describeError(error)}`);
+    return [];
+  });
   state.gatewayModelsNote = gatewayModelsNoteOf(ids);
 }
 
@@ -167,6 +171,7 @@ async function openSdkBridgeOnce(state: AcpSessionState): Promise<SdkBridgeHandl
       const tools = servedToolsOf(serverName, toolsListResult);
       state.relayedListings.set(serverName, { at: state.deps.now(), tools });
     },
+    log: (line: string): void => state.deps.log(line),
   });
   if (state.isClosed) {
     bridge.close();

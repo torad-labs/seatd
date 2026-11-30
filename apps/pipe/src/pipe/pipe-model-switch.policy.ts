@@ -36,8 +36,11 @@ function controlRequestOf(line: string): Readonly<Record<string, unknown>> | und
   let parsed: unknown;
   try {
     parsed = JSON.parse(line);
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return undefined;
+    }
+    throw error;
   }
   if (!isRecord(parsed) || parsed.type !== "control_request") {
     return undefined;

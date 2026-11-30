@@ -6,6 +6,20 @@ interface WindowSize {
 
 /** What may part the two numbers of a size file: `80x24`, `80,24` or `80 24`. */
 const SIZE_SEPARATORS = /[\s,x]+/u;
+const EXPECTED_SIZE_FILE_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "ENOTDIR",
+  "EACCES",
+  "EPERM",
+  "EISDIR",
+]);
+
+function isExpectedSizeFileError(error: unknown): boolean {
+  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
+    return EXPECTED_SIZE_FILE_CODES.has(error.code);
+  }
+  return false;
+}
 
 /** The size `cols` and `rows` make, when both are numbers above zero. */
 function positiveSize(cols: number, rows: number): WindowSize | undefined {
@@ -39,8 +53,11 @@ async function readDimensionsFromFile(sizeFilePath: string): Promise<WindowSize 
       return undefined;
     }
     return positiveSize(Number(pieces[0]), Number(pieces[1]));
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    if (isExpectedSizeFileError(error)) {
+      return undefined;
+    }
+    throw error;
   }
 }
 

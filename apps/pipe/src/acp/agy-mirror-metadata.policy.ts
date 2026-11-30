@@ -22,27 +22,42 @@ function parseIsoTimestampMs(raw: string | undefined): number | undefined {
   return undefined;
 }
 
+function decodeFileUriPath(entry: unknown): string | undefined {
+  if (typeof entry !== "string" || !entry.startsWith(FILE_URI_PREFIX)) {
+    return undefined;
+  }
+  try {
+    const decoded = decodeURIComponent(entry.slice(FILE_URI_PREFIX.length));
+    if (decoded.startsWith("/")) {
+      return decoded;
+    }
+  } catch (error: unknown) {
+    // Ignore malformed percent-encoding.
+    if (!(error instanceof URIError)) {
+      throw error;
+    }
+  }
+  return undefined;
+}
+
 /** Extracts the first local filesystem path from `conversation_summaries.workspace_uris` JSON. */
 function cwdFromWorkspaceUris(workspaceUrisJson: string): string | undefined {
   let parsed: unknown;
   try {
     parsed = JSON.parse(workspaceUrisJson);
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return undefined;
+    }
+    throw error;
   }
   if (!Array.isArray(parsed)) {
     return undefined;
   }
   for (const entry of parsed) {
-    if (typeof entry === "string" && entry.startsWith(FILE_URI_PREFIX)) {
-      try {
-        const decoded = decodeURIComponent(entry.slice(FILE_URI_PREFIX.length));
-        if (decoded.startsWith("/")) {
-          return decoded;
-        }
-      } catch {
-        // Ignore malformed percent-encoding.
-      }
+    const decoded = decodeFileUriPath(entry);
+    if (decoded !== undefined) {
+      return decoded;
     }
   }
   return undefined;

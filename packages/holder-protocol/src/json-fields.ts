@@ -42,8 +42,11 @@ function _isTextRecord(value: JsonValue | undefined): value is Readonly<Record<s
 function _decodeText(payload: Uint8Array): string | undefined {
   try {
     return textDecoder.decode(payload);
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (error instanceof TypeError) {
+      return undefined;
+    }
+    throw error;
   }
 }
 
@@ -52,16 +55,22 @@ function _parseJson(source: string): JsonValue | undefined {
     // JSON.parse yields exactly the JSON value space, which is what JsonValue names.
     const parsed: JsonValue = JSON.parse(source);
     return parsed;
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return undefined;
+    }
+    throw error;
   }
 }
 
 function _decodeBase64(encoded: string): Uint8Array | undefined {
   try {
     return Uint8Array.fromBase64(encoded);
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return undefined;
+    }
+    throw error;
   }
 }
 

@@ -6,7 +6,8 @@ import type {
   ProcessObservation,
   ProcessOwner,
 } from "./process-observation.types.ts";
-import { knownValue } from "./process-reads.policy.ts";
+import { knownValue, ProcessReadUnavailableError } from "./process-reads.policy.ts";
+import { isExpectedFsError } from "./transcript-files.ts";
 
 const MAX_ENVIRONMENT_KEYS = 16;
 const ENVIRONMENT_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/u;
@@ -27,7 +28,7 @@ interface EnvironmentObservation {
 function environmentKeys(keys: readonly string[]): readonly string[] {
   const unique = [...new Set(keys)];
   if (unique.length > MAX_ENVIRONMENT_KEYS || unique.some((key) => !ENVIRONMENT_KEY.test(key))) {
-    throw new Error("environment request is outside its bounded path-template keys");
+    throw new ProcessReadUnavailableError("environment request is outside its bounded path-template keys");
   }
   return unique;
 }
@@ -56,12 +57,12 @@ interface SelectionContext {
 function selectedProcess(context: SelectionContext): EnvironmentSnapshot {
   const { source, observation, owner, keys, evidence } = context;
   if (observation.kind === "unknown") {
-    throw new Error(observation.reason);
+    throw new ProcessReadUnavailableError(observation.reason);
   }
   const processes = new Map(observation.processes.map((process) => [process.pid, process]));
   const leader = processes.get(owner.pid);
   if (leader === undefined) {
-    throw new Error("the leader is absent from its process observation");
+    throw new ProcessReadUnavailableError("the leader is absent from its process observation");
   }
   const from = (process: ObservedProcess): EnvironmentSnapshot => ({
     pid: process.pid,
@@ -75,7 +76,7 @@ function selectedProcess(context: SelectionContext): EnvironmentSnapshot {
   const matches = leader.children.flatMap((pid): EnvironmentSnapshot[] => {
     const child = processes.get(pid);
     if (child === undefined) {
-      throw new Error("the harness descendant is outside the owned observation");
+      throw new ProcessReadUnavailableError("the harness descendant is outside the owned observation");
     }
     if (!evidence.isCandidate(child)) {
       return [];
@@ -91,10 +92,10 @@ function selectedProcess(context: SelectionContext): EnvironmentSnapshot {
     return [];
   });
   if (matches.length > 1) {
-    throw new Error("several direct harness descendants have transcript evidence");
+    throw new ProcessReadUnavailableError("several direct harness descendants have transcript evidence");
   }
   if (evidence.isInconclusive?.() === true) {
-    throw new Error("transcript descriptor evidence is unavailable");
+    throw new ProcessReadUnavailableError("transcript descriptor evidence is unavailable");
   }
   return matches[0] ?? launched;
 }
@@ -154,12 +155,18 @@ export function resolveOwnedEnvironment(
       isCurrent: (): boolean => {
         try {
           return sameSnapshot(before, snapshot(source, owner, keys, options.evidence));
-        } catch {
-          return false;
+        } catch (error) {
+          if (error instanceof ProcessReadUnavailableError || isExpectedFsError(error)) {
+            return false;
+          }
+          throw error;
         }
       },
     };
-  } catch {
-    return { kind: "unavailable" };
+  } catch (error) {
+    if (error instanceof ProcessReadUnavailableError || isExpectedFsError(error)) {
+      return { kind: "unavailable" };
+    }
+    throw error;
   }
 }

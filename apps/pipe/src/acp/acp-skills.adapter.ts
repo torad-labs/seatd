@@ -1,4 +1,5 @@
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
+import { describeError, errorCode } from "./acp-error.policy.ts";
 import { skillIndexOf } from "./acp-skill-index.policy.ts";
 import {
   DESKTOP_SKILL_MANIFEST_MAX_BYTES,
@@ -78,7 +79,11 @@ async function manifestDisabledOf(
   const bytes = await Bun.file(file)
     .slice(0, DESKTOP_SKILL_MANIFEST_MAX_BYTES + 1)
     .bytes()
-    .catch(() => undefined);
+    .catch((error: unknown) => {
+      if (errorCode(error) !== "ENOENT") {
+        scan.log(`seatd-pipe: could not read Desktop skills manifest ${file}: ${describeError(error)}`);
+      }
+    });
   if (bytes === undefined) {
     return undefined;
   }

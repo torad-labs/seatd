@@ -57,8 +57,11 @@ async function removeAbandonedFolders(): Promise<void> {
 function endGroup(pid: number): void {
   try {
     process.kill(-pid, "SIGKILL");
-  } catch {
-    // The group has already ended.
+  } catch (error: unknown) {
+    if (error instanceof Error && "code" in error && error.code === "ESRCH") {
+      return;
+    }
+    throw error;
   }
 }
 

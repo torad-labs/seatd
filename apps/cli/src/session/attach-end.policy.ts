@@ -1,5 +1,18 @@
 import type { ClientFailure } from "@seatd/client/client-failure";
 
+const CLOSED_IO_CODES: ReadonlySet<string> = new Set([
+  "EBADF",
+  "ENOTTY",
+  "EIO",
+  "EPIPE",
+  "ENXIO",
+  "ENODEV",
+  "ECONNRESET",
+  "ERR_STREAM_DESTROYED",
+  "ERR_SOCKET_CLOSED",
+]);
+const CLOSED_IO_PREFIX = /^(?:EPIPE|EIO|EBADF|ENOTTY|ENXIO|ENODEV|ECONNRESET)\b/u;
+
 /**
  * Why an attach ended. Every way out names itself on the way out, because otherwise a deliberate detach,
  * a dead seat and a broken connection look the same: the shell prompt comes back and nothing says why
@@ -53,6 +66,14 @@ export function detailOf(error: unknown): string {
     return error.message;
   }
   return String(error);
+}
+
+/** True when `error` is a closed or unavailable terminal/socket I/O failure. */
+export function isClosedIoError(error: unknown): boolean {
+  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
+    return CLOSED_IO_CODES.has(error.code);
+  }
+  return error instanceof Error && CLOSED_IO_PREFIX.test(error.message);
 }
 
 /**

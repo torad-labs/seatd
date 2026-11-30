@@ -12,10 +12,16 @@ import type {
   ProcessObserver,
   ProcessOwner,
 } from "./process-observation.types.ts";
-import { knownValue, seatScopeOf, startsWrittenBy } from "./process-reads.policy.ts";
+import {
+  knownValue,
+  ProcessReadUnavailableError,
+  seatScopeOf,
+  startsWrittenBy,
+} from "./process-reads.policy.ts";
 import { createRootIdentityGuard, observedLeaderIdentity } from "./process-roots.adapter.ts";
 import { createStrayWriters } from "./process-stray-writers.adapter.ts";
 import { createProcessWriters } from "./process-writers.adapter.ts";
+import { isExpectedFsError } from "./transcript-files.ts";
 
 /*
  * The seat's processes, read through the host's two contracts (.dev/plans/macos-support, milestone 03): ProcessFacts
@@ -193,6 +199,17 @@ function keyOf(owner: ProcessOwner): string {
   return `${owner.pid}:${owner.startedAtMs ?? ""}:${owner.scope ?? ""}`;
 }
 
+function revalidateObservation(host: Host, owner: ProcessOwner, observation: ProcessObservation): boolean {
+  try {
+    return validate(host, owner, observation);
+  } catch (error) {
+    if (error instanceof ProcessReadUnavailableError || isExpectedFsError(error)) {
+      return false;
+    }
+    throw error;
+  }
+}
+
 /**
  * Shared cheap ownership and CPU snapshots over the host's facts and the seat's containment, with a separate scan and
  * budget for descriptors. The composition root picks both contracts for the platform it runs on.
@@ -234,13 +251,8 @@ export function createProcessObserver(host: Host): ProcessObserver {
     cache.set(key, answer);
     return answer;
   };
-  const revalidate = (owner: ProcessOwner, observation: ProcessObservation): boolean => {
-    try {
-      return validate(host, owner, observation);
-    } catch {
-      return false;
-    }
-  };
+  const revalidate = (owner: ProcessOwner, observation: ProcessObservation): boolean =>
+    revalidateObservation(host, owner, observation);
   return {
     observe,
     revalidate,

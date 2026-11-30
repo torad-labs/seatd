@@ -2,12 +2,33 @@ import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import type { ExecutableLookup } from "#features/seats/executable-lookup.port.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 
+const EXPECTED_LOOKUP_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "ENOTDIR",
+  "EACCES",
+  "EPERM",
+  "ELOOP",
+  "ENAMETOOLONG",
+]);
+
+function isExpectedLookupError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    EXPECTED_LOOKUP_CODES.has(error.code)
+  );
+}
+
 /** `statSync` follows symlinks, as the legacy does. Anything it cannot read is not a match (`server/Dispatch.kt:151,246`). */
 function statOf(path: AbsolutePath): ReturnType<typeof statSync> {
   try {
     return statSync(path, { throwIfNoEntry: false });
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (isExpectedLookupError(error)) {
+      return undefined;
+    }
+    throw error;
   }
 }
 
@@ -18,8 +39,11 @@ function realPathOf(path: AbsolutePath): AbsolutePath | undefined {
       return undefined;
     }
     return parsed.value;
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (isExpectedLookupError(error)) {
+      return undefined;
+    }
+    throw error;
   }
 }
 
@@ -41,8 +65,11 @@ export function createExecutableLookup(): ExecutableLookup {
       try {
         accessSync(path, constants.X_OK);
         return true;
-      } catch {
-        return false;
+      } catch (error) {
+        if (isExpectedLookupError(error)) {
+          return false;
+        }
+        throw error;
       }
     },
     isDirectory: (path: AbsolutePath): boolean => statOf(path)?.isDirectory() ?? false,

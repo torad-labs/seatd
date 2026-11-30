@@ -8,6 +8,7 @@ import type {
   ContextBaselineStore,
   MemoryFileText,
 } from "./acp-context.types.ts";
+import { describeError, errorCode } from "./acp-error.policy.ts";
 import { isJsonRecord, numberField, stringField } from "./acp-json.policy.ts";
 import { agyCatalogNameOf } from "./acp-mcp-status.policy.ts";
 import { isInsideFolder } from "./acp-memory.policy.ts";
@@ -23,6 +24,7 @@ const TRANSCRIPT_HEAD_BYTES = 65_536;
 const MAX_RULE_FILE_BYTES = 262_144;
 const MAX_BASELINE_BYTES = 4096;
 const SAFE_ID_PATTERN = /[^a-zA-Z0-9._-]/gu;
+const UNREADABLE_FILE_CODES = new Set(["ENOENT", "ENOTDIR", "EISDIR", "EACCES", "EPERM"]);
 const decoder = new TextDecoder();
 
 async function readAgyTranscriptHead(
@@ -52,8 +54,11 @@ function catalogToolOf(entry: CatalogToolFile): AgyCatalogTool {
       if (isJsonRecord(parsed)) {
         return { name, bytes, description: stringField(parsed, "description") };
       }
-    } catch {
+    } catch (error: unknown) {
       // A catalog entry being written still has its name and size.
+      if (!(error instanceof SyntaxError)) {
+        throw error;
+      }
     }
   }
   return { name, bytes };
@@ -96,8 +101,12 @@ async function readText(path: string, maxBytes: number): Promise<string | undefi
       return undefined;
     }
     return await file.slice(0, maxBytes).text();
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    const code = errorCode(error);
+    if (code !== undefined && UNREADABLE_FILE_CODES.has(code)) {
+      return undefined;
+    }
+    throw error;
   }
 }
 
@@ -148,8 +157,11 @@ function createContextBaselineStore(sessionsDir: string | undefined): ContextBas
         if (isJsonRecord(parsed)) {
           return numberField(parsed, "baselineTokens");
         }
-      } catch {
-        return undefined;
+      } catch (error: unknown) {
+        if (error instanceof SyntaxError) {
+          return undefined;
+        }
+        throw error;
       }
       return undefined;
     },
@@ -159,8 +171,11 @@ function createContextBaselineStore(sessionsDir: string | undefined): ContextBas
       }
       try {
         await Bun.write(pathOf(agySessionId), JSON.stringify({ agySessionId, baselineTokens: tokens }));
-      } catch {
+      } catch (error: unknown) {
         // A baseline that cannot be kept is measured again from the transcript head.
+        process.stderr.write(
+          `seatd-pipe: could not save context baseline for ${agySessionId}: ${describeError(error)}\n`,
+        );
       }
     },
   };

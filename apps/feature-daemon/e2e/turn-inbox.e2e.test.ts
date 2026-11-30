@@ -35,11 +35,11 @@ interface Scene {
 /** Boots a daemon over Claude-like seats and spawns each named seat. */
 async function bootScene(seats: readonly string[]): Promise<Scene> {
   const home = await makeHome();
+  cleanups.add(home.remove);
   const programs = new Map<string, ClaudeBox>();
   const daemon = await bootDaemon(home, { launcher: claudeSeatLauncher(programs) });
   cleanups.add(async () => {
-    await daemon.stop().catch(() => undefined);
-    await home.remove();
+    await daemon.stop();
   });
   for (const seat of seats) {
     unwrap(await daemon.host.spawn({ seat, provider: "claude" }));

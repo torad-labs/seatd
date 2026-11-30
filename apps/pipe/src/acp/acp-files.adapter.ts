@@ -2,6 +2,7 @@ import type { AgyState } from "../adapters/agy-state/agy-state.adapter.ts";
 import { appendFileTextSync } from "../adapters/host-files/append-file.adapter.ts";
 import type { AcpSessionMapping, AcpSessionMapStore, TranscriptStore } from "./acp.types.ts";
 import { claudeProjectFolderOf } from "./acp-args.policy.ts";
+import { describeError, errorCode } from "./acp-error.policy.ts";
 import { isJsonRecord, stringField } from "./acp-json.policy.ts";
 import {
   mendTranscriptBeforeRead,
@@ -82,7 +83,10 @@ function createTranscriptStore(path: string | undefined, mend: TranscriptMendPla
       }
       try {
         return await file.text();
-      } catch {
+      } catch (error: unknown) {
+        if (errorCode(error) !== "ENOENT") {
+          mend.log(`seatd-pipe: could not read transcript ${path}: ${describeError(error)}`);
+        }
         return undefined;
       }
     },
@@ -174,6 +178,18 @@ function mapFilePathOf(sessionsDir: string, sessionId: string, filePrefix: strin
   return `${sessionsDir}/${filePrefix}${safeId}.json`;
 }
 
+function parseSessionMapping(text: string): AcpSessionMapping | undefined {
+  const parsed: unknown = JSON.parse(text);
+  if (!isJsonRecord(parsed)) {
+    return undefined;
+  }
+  const agySessionId = stringField(parsed, "agySessionId");
+  if (agySessionId === undefined || agySessionId.length === 0) {
+    return undefined;
+  }
+  return { agySessionId, lastSyncedUuid: stringField(parsed, "lastSyncedUuid") ?? null };
+}
+
 function createSessionMapStore(
   sessionsDir: string | undefined,
   options?: { readonly filePrefix?: string; log?(line: string): void },
@@ -189,17 +205,11 @@ function createSessionMapStore(
         return undefined;
       }
       try {
-        const parsed: unknown = JSON.parse(await file.text());
-        if (!isJsonRecord(parsed)) {
-          return undefined;
+        return parseSessionMapping(await file.text());
+      } catch (error: unknown) {
+        if (errorCode(error) !== "ENOENT") {
+          options?.log?.(`seatd-pipe: could not read session map for ${sessionId}: ${describeError(error)}`);
         }
-        const agySessionId = stringField(parsed, "agySessionId");
-        if (agySessionId === undefined || agySessionId.length === 0) {
-          return undefined;
-        }
-        const lastSyncedUuid = stringField(parsed, "lastSyncedUuid") ?? null;
-        return { agySessionId, lastSyncedUuid };
-      } catch {
         return undefined;
       }
     },
@@ -209,10 +219,10 @@ function createSessionMapStore(
       }
       try {
         await Bun.write(mapFilePathOf(sessionsDir, sessionId, filePrefix), JSON.stringify(mapping));
-      } catch {
+      } catch (error: unknown) {
         // Desktop's turns go on, but a later resume of this id cannot find agy's conversation: say so.
         options?.log?.(
-          `seatd-pipe: could not save the session map for ${sessionId}; a resume will hand over text`,
+          `seatd-pipe: could not save the session map for ${sessionId}; a resume will hand over text (${describeError(error)})`,
         );
       }
     },

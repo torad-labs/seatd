@@ -155,8 +155,11 @@ function matcherTakes(matcher: string | undefined, subject: string): boolean {
   }
   try {
     return new RegExp(`^(?:${matcher})$`, "u").test(subject);
-  } catch {
-    return matcher === subject;
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return matcher === subject;
+    }
+    throw error;
   }
 }
 
@@ -197,8 +200,11 @@ function jsonObjectOf(text: string | undefined): JsonRecord | undefined {
     if (isJsonRecord(parsed)) {
       return parsed;
     }
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return undefined;
+    }
+    throw error;
   }
   return undefined;
 }

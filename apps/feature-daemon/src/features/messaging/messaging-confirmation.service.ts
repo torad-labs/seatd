@@ -161,7 +161,12 @@ export function currentView(state: MessagingState, stored: StoredDelivery): Stor
   }
   try {
     return confirm(state, stored, []);
-  } catch {
+  } catch (error) {
+    state.logger?.warn("delivery status confirmation look failed; returning stored row", {
+      messageId: stored.messageId,
+      seat: stored.recipient,
+      error,
+    });
     return stored;
   }
 }

@@ -1,4 +1,5 @@
 import type { AcpAnswer } from "./acp.types.ts";
+import { describeError } from "./acp-error.policy.ts";
 import { isHeldByHooks } from "./acp-hook-admission.policy.ts";
 import {
   confirmInboxPrompt,
@@ -100,6 +101,7 @@ function markWaitingEnqueued(state: AcpSessionState, live: LiveSession): void {
         parsed: action.line,
         uuid: action.uuid,
         isPeer: action.peerDelivery !== undefined,
+        log: state.deps.log,
       });
       const updated: QueuedUserAction = { ...action, isQueued: true, enqueued };
       state.queuedActions[index] = updated;
@@ -201,8 +203,10 @@ function settleInboxSteer(state: AcpSessionState, steer: InboxSteer, settled: Ac
     retireRefusedSteer(state, { entry: steer.entry, reason: settled.message, shouldRetry: canRetry });
     return;
   }
-  settleByRead(state, steer, settled).catch((): void =>
-    state.deps.log("seatd-pipe: could not settle a steered message agy did not take to the turn's end"),
+  settleByRead(state, steer, settled).catch((error: unknown): void =>
+    state.deps.log(
+      `seatd-pipe: could not settle a steered message agy did not take to the turn's end: ${describeError(error)}`,
+    ),
   );
 }
 
@@ -222,7 +226,9 @@ function retireSteer(
   retireRefusedSteer(state, { entry: refused.entry, reason: refused.refusal.message, shouldRetry: true });
   state.wakeup
     ?.reconcileNow()
-    .catch((): void => state.deps.log("seatd-pipe: could not look for a refused message's read"));
+    .catch((error: unknown): void =>
+      state.deps.log(`seatd-pipe: could not look for a refused message's read: ${describeError(error)}`),
+    );
 }
 
 /** Withdraws a re-queued typed or peer steer once `agy`'s transcript shows it already read that prompt. */

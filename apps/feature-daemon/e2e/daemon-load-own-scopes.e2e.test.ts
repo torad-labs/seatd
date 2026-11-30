@@ -39,9 +39,15 @@ const unmarked: Bun.Subprocess[] = [];
 
 /** The seatd-spawn scope a pid runs in, if any. */
 async function scopeNamedFor(pid: number): Promise<string | undefined> {
-  const cgroup = await Bun.file(`/proc/${pid}/cgroup`)
-    .text()
-    .catch(() => "");
+  let cgroup = "";
+  try {
+    cgroup = await Bun.file(`/proc/${pid}/cgroup`).text();
+  } catch (error: unknown) {
+    if (!(error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ESRCH"))) {
+      throw error;
+    }
+    return undefined;
+  }
   return cgroup
     .split(CGROUP_SEGMENT_BREAK)
     .find((segment) => segment.startsWith("seatd-spawn-") && segment.endsWith(".scope"));

@@ -34,12 +34,35 @@ interface NoteOptions {
   hasSavedCursor(): boolean;
 }
 
-/** The note's terminal, where a write that throws is a terminal already gone. */
+const TERMINAL_GONE_CODES: ReadonlySet<string> = new Set([
+  "EPIPE",
+  "EBADF",
+  "EIO",
+  "ENOTTY",
+  "ENXIO",
+  "ENODEV",
+  "ECONNRESET",
+  "ENOENT",
+  "ERR_STREAM_DESTROYED",
+]);
+const TERMINAL_GONE_PREFIX = /^(?:EPIPE|EIO|EBADF|ENOTTY|ENXIO|ENODEV|ECONNRESET)\b/u;
+
+function isTerminalUnavailableError(error: unknown): boolean {
+  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
+    return TERMINAL_GONE_CODES.has(error.code);
+  }
+  return error instanceof Error && TERMINAL_GONE_PREFIX.test(error.message);
+}
+
+/** The note's terminal, where a write that throws because it closed is a terminal already gone. */
 function writes(tty: Pick<TtyPort, "writeSegment">, segment: string): boolean {
   try {
     tty.writeSegment(segment);
-  } catch {
-    return false;
+  } catch (error: unknown) {
+    if (isTerminalUnavailableError(error)) {
+      return false;
+    }
+    throw error;
   }
   return true;
 }
@@ -147,8 +170,11 @@ export class SeatNote {
   private async dimensions(): Promise<TerminalDimensions | undefined> {
     try {
       return await this.options.tty.getDimensions();
-    } catch {
-      return undefined;
+    } catch (error: unknown) {
+      if (isTerminalUnavailableError(error)) {
+        return undefined;
+      }
+      throw error;
     }
   }
 }

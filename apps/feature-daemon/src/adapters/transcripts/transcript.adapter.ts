@@ -16,8 +16,9 @@ import { bindInspectedSession } from "./session-binding.adapter.ts";
 import { inspectSession, inspectSessionTarget } from "./session-inspection.adapter.ts";
 import { normalizeTranscriptText } from "./transcript.policy.ts";
 import { readActivityRecord } from "./transcript-activity.adapter.ts";
-import { byteSize } from "./transcript-bytes.adapter.ts";
+import { byteSize, NotRegularFileError } from "./transcript-bytes.adapter.ts";
 import { createTurnCounter } from "./transcript-counter.adapter.ts";
+import { isExpectedFsError } from "./transcript-files.ts";
 import type { SeatProcess } from "./transcript-locator.adapter.ts";
 import type { RolloutState, TranscriptAdapterDeps } from "./transcript-seats.types.ts";
 import { locateSource, lookupOf, runningSessionOf, sessionQueryOf } from "./transcript-sources.adapter.ts";
@@ -30,7 +31,8 @@ function keepsTranscript(deps: TranscriptAdapterDeps, seat: SeatName): boolean {
   try {
     const declaration = deps.getDeclaration(seat);
     return declaration === undefined || deps.layoutOf(declaration.provider) !== undefined;
-  } catch {
+  } catch (error) {
+    deps.logger?.warn("reading declaration for transcript availability failed", { seat, error });
     return true;
   }
 }
@@ -38,8 +40,11 @@ function keepsTranscript(deps: TranscriptAdapterDeps, seat: SeatName): boolean {
 function readLatestReply(path: string): string | undefined {
   try {
     return readLatestAssistant(path);
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (error instanceof NotRegularFileError || isExpectedFsError(error)) {
+      return undefined;
+    }
+    throw error;
   }
 }
 

@@ -35,8 +35,11 @@ function permissionModeSaidBy(line: string): string | undefined {
   let said: unknown;
   try {
     said = JSON.parse(line);
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return undefined;
+    }
+    throw error;
   }
   if (!isPlainRecord(said) || said.type !== "system" || said.subtype !== "status") {
     return undefined;

@@ -104,16 +104,39 @@ async function waitForSeatReady(isReady: () => Promise<boolean>): Promise<void> 
   }
 }
 
+async function teardownConversation(booted: BootedDaemon | undefined, home: DaemonHome): Promise<unknown[]> {
+  const errors: unknown[] = [];
+  if (booted !== undefined) {
+    try {
+      await booted.stop();
+    } catch (stopError: unknown) {
+      errors.push(stopError);
+    }
+  }
+  try {
+    await home.remove();
+  } catch (removeError: unknown) {
+    errors.push(removeError);
+  }
+  return errors;
+}
+
+function throwTeardownErrors(errors: readonly unknown[]): void {
+  if (errors.length === 1) {
+    throw errors[0];
+  }
+  if (errors.length > 1) {
+    throw new AggregateError(errors, "no-tells teardown failed");
+  }
+}
+
 async function runConversation(home: DaemonHome, conversation: Conversation): Promise<readonly unknown[]> {
   let booted: BootedDaemon | undefined;
-  try {
-    booted = await bootDaemon(home, conversation.boot);
-  } catch (error) {
-    await home.remove().catch(() => undefined);
-    throw error;
-  }
+  let primaryError: unknown;
+  let teardownErrors: unknown[] = [];
   const collected: unknown[] = [];
   try {
+    booted = await bootDaemon(home, conversation.boot);
     const spawnReply = unwrap(await booted.host.spawn({ seat: "probe", provider: "claude" }));
     collected.push(spawnReply);
     if (conversation.isSeatReady !== undefined) {
@@ -135,12 +158,18 @@ async function runConversation(home: DaemonHome, conversation: Conversation): Pr
     collected.push(killOutcome);
     const secondAlive = await waitForAlive(booted, "probe", false);
     collected.push(secondAlive);
+  } catch (error: unknown) {
+    primaryError = error;
+    throw error;
   } finally {
-    if (booted !== undefined) {
-      await booted.stop().catch(() => undefined);
+    teardownErrors = await teardownConversation(booted, home);
+    if (primaryError !== undefined) {
+      for (const teardownError of teardownErrors) {
+        process.stderr.write(`no-tells teardown failed after error: ${String(teardownError)}\n`);
+      }
     }
-    await home.remove().catch(() => undefined);
   }
+  throwTeardownErrors(teardownErrors);
   return collected;
 }
 

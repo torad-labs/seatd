@@ -159,6 +159,13 @@ function handleImmediateCodexControl(state: CodexState, requestId: string, reque
   return false;
 }
 
+function describeError(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
 async function handleInitializeCodex(
   state: CodexState,
   requestId: string,
@@ -166,7 +173,10 @@ async function handleInitializeCodex(
 ): Promise<void> {
   const parsed = parseInitializeMcpRequest(request);
   if (state.gatewayModelsNote === undefined && state.deps.listGatewayModels !== undefined) {
-    const ids = await state.deps.listGatewayModels().catch(() => []);
+    const ids = await state.deps.listGatewayModels().catch((error: unknown) => {
+      state.deps.log(`seatd-pipe --codex: failed to list gateway models: ${describeError(error)}`);
+      return [];
+    });
     state.gatewayModelsNote = gatewayModelsNoteOf(ids);
   }
   const instructions = codexDeveloperInstructionsOf({

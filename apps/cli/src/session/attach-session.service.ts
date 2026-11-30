@@ -4,7 +4,7 @@ import type { WriteEncoding } from "@seatd/protocol/capabilities";
 import type { SeatLaunchSection } from "@seatd/protocol/seat-launch";
 import type { ViewportInput } from "@seatd/protocol/viewport-input";
 import type { TerminalDimensions, TtyPort } from "../adapters/tty/tty.adapter.ts";
-import { type AttachEnd, attachLost, DETACHED, detailOf } from "./attach-end.policy.ts";
+import { type AttachEnd, attachLost, DETACHED, detailOf, isClosedIoError } from "./attach-end.policy.ts";
 import { KeyForwarder } from "./attach-keys.service.ts";
 import { OutputPump } from "./attach-output.service.ts";
 import { WindowSizer } from "./attach-window.service.ts";
@@ -103,8 +103,10 @@ class AttachRun {
     const reason = await this.ended;
     try {
       this.options.client.close();
-    } catch {
-      // already closed
+    } catch (error: unknown) {
+      if (!isClosedIoError(error)) {
+        this.options.tty.writeNotice(`attach: failed to close daemon connection: ${detailOf(error)}`);
+      }
     }
     await this.pump;
     await this.restored;
@@ -211,8 +213,10 @@ class AttachRun {
     for (const dispose of this.disposers.splice(0)) {
       try {
         dispose();
-      } catch {
-        // the listener is already gone
+      } catch (error: unknown) {
+        if (!isClosedIoError(error)) {
+          this.options.tty.writeNotice(`attach: listener cleanup failed: ${detailOf(error)}`);
+        }
       }
     }
     // A daemon that went away leaves the attach going on: it reconnects, and raw mode stays on so the keys
@@ -221,8 +225,10 @@ class AttachRun {
     if (reason.cause !== "disconnected") {
       try {
         this.options.tty.exitRawMode();
-      } catch {
-        // the terminal is already gone
+      } catch (error: unknown) {
+        if (!isClosedIoError(error)) {
+          this.options.tty.writeNotice(`attach: failed to exit raw mode: ${detailOf(error)}`);
+        }
       }
     }
     // Nothing of the seat's is drawn after this: the output pump stops at the ending, so this is the last
@@ -286,8 +292,10 @@ export const DETACH_WRITE_WAIT_MS = 1000;
 export async function restoreTerminal(tty: TtyPort): Promise<void> {
   try {
     await tty.writeLast(TERMINAL_RESTORE);
-  } catch {
-    // the terminal is already gone
+  } catch (error: unknown) {
+    if (!isClosedIoError(error)) {
+      throw error;
+    }
   }
 }
 

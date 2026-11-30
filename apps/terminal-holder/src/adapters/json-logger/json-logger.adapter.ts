@@ -2,6 +2,21 @@ import type { LogFields, Logger } from "#kernel/logger.port.ts";
 
 const LEVEL_RANK: Readonly<Record<LogLevel, number>> = { info: 0, warn: 1, error: 2 };
 
+const CLOSED_SINK_CODES: ReadonlySet<string> = new Set([
+  "EPIPE",
+  "EBADF",
+  "EIO",
+  "ECONNRESET",
+  "ERR_STREAM_DESTROYED",
+]);
+
+function isClosedSinkError(error: unknown): boolean {
+  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
+    return CLOSED_SINK_CODES.has(error.code);
+  }
+  return false;
+}
+
 /** The keys every line carries, and the name a field that collides with one is written under. */
 const RESERVED_KEY_RENAMES: ReadonlyMap<string, string> = new Map([
   ["time", "fieldTime"],
@@ -62,29 +77,41 @@ export interface JsonLoggerDeps {
   readonly sink: Bun.BunFile;
   /** The lowest level written. */
   readonly level: LogLevel;
+  /** Optional observer invoked when writing or flushing the sink fails. */
+  onSinkError?(error: unknown): void;
 }
 
 /**
  * The real `Logger`: one JSON object per line, `{"time","level","message", ...fields}`, flushed
- * as it is written. A write that fails is dropped, because a daemon whose stderr has closed has no
- * other place to say so and must keep running.
+ * as it is written. A write that fails is reported to an optional observer and never throws, because
+ * the holder keeps every seat's terminal alive and must not crash when its log sink fails.
  */
 export function createJsonLogger(deps: JsonLoggerDeps): Logger {
   const writer = deps.sink.writer();
   const threshold = LEVEL_RANK[deps.level];
+  let isSinkBroken = false;
+
+  function handleSinkFailure(error: unknown): void {
+    if (isClosedSinkError(error)) {
+      isSinkBroken = true;
+    }
+    deps.onSinkError?.(error);
+  }
 
   function log(level: LogLevel, message: string, fields: LogFields | undefined): void {
-    if (LEVEL_RANK[level] < threshold) {
+    if (LEVEL_RANK[level] < threshold || isSinkBroken) {
       return;
     }
     try {
       writer.write(`${serialize({ level, message, fields })}\n`);
       const flushed: number | Promise<number> = writer.flush();
       if (flushed instanceof Promise) {
-        flushed.catch(() => undefined);
+        void flushed.catch((error: unknown): void => {
+          handleSinkFailure(error);
+        });
       }
-    } catch {
-      // See above: the sink is gone, and there is nowhere to report it.
+    } catch (error: unknown) {
+      handleSinkFailure(error);
     }
   }
 

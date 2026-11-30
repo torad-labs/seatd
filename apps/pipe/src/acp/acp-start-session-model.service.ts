@@ -1,4 +1,5 @@
 import type { JsonRecord, SdkMessageForwarder } from "./acp.types.ts";
+import { describeError } from "./acp-error.policy.ts";
 import {
   awaitTurnStopped,
   type ChildSessionLink,
@@ -278,6 +279,7 @@ async function enforceOnChild(
 async function enforceOnStartedChild(options: {
   readonly forward: SdkMessageForwarder;
   sleep?(milliseconds: number): Promise<void>;
+  readonly log?: ((line: string) => void) | undefined;
   readonly childSessionId: string;
   readonly intent: StartSessionModelIntent;
   readonly reply: JsonRecord;
@@ -289,7 +291,8 @@ async function enforceOnStartedChild(options: {
   };
   try {
     return await enforceOnChild(link, options.intent, options.reply);
-  } catch {
+  } catch (error: unknown) {
+    options.log?.(`seatd-pipe: start_session model enforcement failed: ${describeError(error)}`);
     return options.reply;
   }
 }
@@ -301,6 +304,7 @@ function enforceStartSessionModel(options: {
   readonly reply: JsonRecord;
   readonly forward: SdkMessageForwarder;
   sleep?(milliseconds: number): Promise<void>;
+  readonly log?: ((line: string) => void) | undefined;
 }): Promise<JsonRecord> {
   const intent = startSessionModelIntentOf(options.serverName, options.message);
   const childSessionId = startedSessionIdOf(options.reply);

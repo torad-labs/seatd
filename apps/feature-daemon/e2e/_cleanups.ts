@@ -18,16 +18,30 @@ export function createCleanups(): Cleanups {
   return {
     add,
     runAll: async (): Promise<void> => {
+      const errors: unknown[] = [];
       while (pending.length > 0) {
-        await pending.pop()?.();
+        const cleanup = pending.pop();
+        if (cleanup !== undefined) {
+          try {
+            await cleanup();
+          } catch (error: unknown) {
+            errors.push(error);
+          }
+        }
+      }
+      if (errors.length === 1) {
+        throw errors[0];
+      }
+      if (errors.length > 1) {
+        throw new AggregateError(errors, "test cleanups failed");
       }
     },
     startDaemon: async (options?: BootOptions): Promise<BootedDaemon> => {
       const home = await makeHome();
+      add(() => home.remove());
       const daemon = await bootDaemon(home, options);
       add(async () => {
-        await daemon.stop().catch(() => undefined);
-        await home.remove();
+        await daemon.stop();
       });
       return daemon;
     },

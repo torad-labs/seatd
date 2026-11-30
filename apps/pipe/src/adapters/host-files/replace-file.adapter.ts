@@ -32,6 +32,24 @@ function writePrivateFileSync(filePath: string, bytes: Uint8Array): void {
   writeAllSync(filePath, bytes, "wx");
 }
 
+function describeError(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
+function cleanupTempFileSync(path: string): void {
+  try {
+    unlinkSync(path);
+  } catch (error: unknown) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return;
+    }
+    process.stderr.write(`seatd-pipe: failed to remove temporary file ${path}: ${describeError(error)}\n`);
+  }
+}
+
 /** Replaces `filePath` with `text` by rename while its size is still `expectedSize`; false when it changed. */
 function replaceFileIfSizeIsSync(filePath: string, text: string, expectedSize: number): boolean {
   const name = filePath.slice(filePath.lastIndexOf("/") + 1);
@@ -45,11 +63,7 @@ function replaceFileIfSizeIsSync(filePath: string, text: string, expectedSize: n
     renameSync(temporary, filePath);
     return true;
   } catch (error) {
-    try {
-      unlinkSync(temporary);
-    } catch {
-      // Never written, or already gone.
-    }
+    cleanupTempFileSync(temporary);
     throw error;
   }
 }
@@ -70,11 +84,7 @@ function replacePrivateFileSync(filePath: string, text: string): void {
     writeAllSync(temporary, new TextEncoder().encode(text), "wx");
     renameSync(temporary, filePath);
   } catch (error) {
-    try {
-      unlinkSync(temporary);
-    } catch {
-      // Never written, or already gone.
-    }
+    cleanupTempFileSync(temporary);
     throw error;
   }
 }

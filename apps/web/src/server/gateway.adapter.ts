@@ -77,19 +77,23 @@ async function exchangeInvitation(request: Request, context: RequestContext): Pr
   if (request.headers.get("Origin") !== context.publicOrigin) {
     return respondJson({ reason: "Origin refused" }, HTTP_FORBIDDEN);
   }
+  let body: unknown;
   try {
-    const body: unknown = await request.json();
-    if (typeof body !== "object" || body === null || !("code" in body) || typeof body.code !== "string") {
+    body = await request.json();
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
       return respondJson({ reason: "Invalid invitation" }, HTTP_BAD_REQUEST);
     }
-    const session = context.access.exchange(body.code);
-    if (session === undefined) {
-      return respondJson({ reason: "Invitation expired, already used or revoked" }, HTTP_UNAUTHORIZED);
-    }
-    return respondJson(session);
-  } catch {
+    throw error;
+  }
+  if (typeof body !== "object" || body === null || !("code" in body) || typeof body.code !== "string") {
     return respondJson({ reason: "Invalid invitation" }, HTTP_BAD_REQUEST);
   }
+  const session = context.access.exchange(body.code);
+  if (session === undefined) {
+    return respondJson({ reason: "Invitation expired, already used or revoked" }, HTTP_UNAUTHORIZED);
+  }
+  return respondJson(session);
 }
 function readSession(request: Request, context: RequestContext): Response {
   const origin = request.headers.get("Origin");

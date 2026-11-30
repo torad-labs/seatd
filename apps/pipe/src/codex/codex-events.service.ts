@@ -211,14 +211,21 @@ function detachDeadCodexSession(state: CodexState, connection: AcpConnection): v
   state.live = undefined;
 }
 
+function describeError(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
 function drainCodexIncoming(state: CodexState, connection: AcpConnection): void {
   void (async (): Promise<void> => {
     try {
       for await (const message of connection.incoming()) {
         await dispatchCodexMessage(state, connection, message);
       }
-    } catch {
-      // A broken stream ends the session as its end does.
+    } catch (error: unknown) {
+      state.deps.log(`seatd-pipe --codex: incoming stream failed: ${describeError(error)}`);
     }
     detachDeadCodexSession(state, connection);
   })();

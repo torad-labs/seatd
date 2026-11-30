@@ -74,10 +74,9 @@ function topPty(input: {
   });
   const text = (): string => screen.frame();
   const closeTerminal = (): void => {
-    try {
-      child.terminal?.close();
-    } catch {
-      // already closed
+    const { terminal } = child;
+    if (terminal !== undefined && !terminal.closed) {
+      terminal.close();
     }
   };
   return driverOf({ child, screen, text, raw: () => raw, closeTerminal });

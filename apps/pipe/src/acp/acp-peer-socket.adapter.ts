@@ -5,6 +5,7 @@ import {
   unlinkPeerFile,
   writePeerKey,
 } from "../adapters/host-files/peer-files.adapter.ts";
+import { describeError } from "./acp-error.policy.ts";
 import type { PeerInbox, PeerOutcome, PeerWireMessage } from "./acp-peer.types.ts";
 import { MAX_INFLIGHT_RECEIPTS, peerSocketHash, sendBoundedPeerReceipt } from "./acp-peer-return.adapter.ts";
 import { reapExistingPeerSocket } from "./acp-peer-stale.adapter.ts";
@@ -176,6 +177,7 @@ async function peerOutcome(
     readonly isVerified: boolean;
     readonly isClosing: boolean;
     readonly onMessage: PeerSocketOptions["onMessage"];
+    readonly log: PeerSocketOptions["log"];
   },
 ): Promise<PeerOutcome> {
   if (!options.isVerified) {
@@ -189,7 +191,8 @@ async function peerOutcome(
   }
   try {
     return await options.onMessage(message);
-  } catch {
+  } catch (error: unknown) {
+    options.log(`seatd-pipe: peer message delivery failed: ${describeError(error)}`);
     return { status: "dropped", detail: "delivery failed" };
   }
 }
@@ -197,8 +200,8 @@ async function peerOutcome(
 function removePeerFile(path: string, log: PeerSocketOptions["log"]): void {
   try {
     unlinkPeerFile(path);
-  } catch {
-    log("seatd-pipe: could not remove peer inbox file");
+  } catch (error: unknown) {
+    log(`seatd-pipe: could not remove peer inbox file: ${describeError(error)}`);
   }
 }
 
@@ -220,7 +223,7 @@ function servePeerSocket(
         return;
       }
       const { parent, log } = options;
-      const task = peerOutcome(message, { isVerified, isClosing, onMessage: options.onMessage }).then(
+      const task = peerOutcome(message, { isVerified, isClosing, onMessage: options.onMessage, log }).then(
         (outcome) =>
           sendBoundedPeerReceipt(receipts.size, { message, outcome, socketPath, parent, sessionsDirs, log }),
       );
@@ -279,8 +282,8 @@ async function openAcpPeerSocket(options: PeerSocketOptions): Promise<PeerInbox 
       await reaping;
     }
     return servePeerSocket(socketPath, keyPath, { ...options, parent, token: randomPeerToken() });
-  } catch {
-    options.log("seatd-pipe: peer inbox could not be opened");
+  } catch (error: unknown) {
+    options.log(`seatd-pipe: peer inbox could not be opened: ${describeError(error)}`);
     return undefined;
   }
 }

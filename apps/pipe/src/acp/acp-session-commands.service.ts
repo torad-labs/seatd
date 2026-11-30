@@ -1,6 +1,7 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { desktopCommandReplyOf } from "./acp-desktop-commands.policy.ts";
+import { describeError } from "./acp-error.policy.ts";
 import { stringField, wireObject } from "./acp-json.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 
@@ -30,7 +31,10 @@ async function renameSession(state: AcpSessionState, requestId: string, request:
 
 async function reloadSkills(state: AcpSessionState, requestId: string): Promise<void> {
   if (state.deps.discoverSkills !== undefined) {
-    state.discovered = await state.deps.discoverSkills().catch(() => state.discovered);
+    state.discovered = await state.deps.discoverSkills().catch((error: unknown) => {
+      state.deps.log(`seatd-pipe: could not reload skills: ${describeError(error)}`);
+      return state.discovered;
+    });
   }
   const nativeNames = new Set(state.commands.map((command) => command.name));
   const skills = (state.discovered?.commands ?? [])

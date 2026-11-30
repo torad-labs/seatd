@@ -1,10 +1,13 @@
 import {
   bytesOf,
+  describeError,
   EMPTY,
+  type FirstLineState,
   joined,
   keepFirstLine,
   lineTextOf,
   NEWLINE,
+  type PrefixScanState,
   scanPrefix,
   startsWithBytes,
   toldUserPrefixes,
@@ -30,6 +33,7 @@ type ControlDecision = "pass" | "consume" | { swap(): Promise<RelaySink | undefi
 interface RelayOptions {
   readonly controlPrefixes: readonly string[];
   onControlLine(line: string): ControlDecision;
+  onError?(line: string): void;
   isInitLine?(line: string): boolean;
   /** Lines that open with this, from the caller or put in, are user messages: each is told as it goes to the program. */
   readonly userPrefix?: string;
@@ -48,28 +52,29 @@ interface Relay {
   isOpen(): boolean;
 }
 
-interface RelayState {
+interface RelayState extends PrefixScanState, FirstLineState {
   sink: RelaySink;
   readonly waiting: Waiting[];
-  isAtBoundary: boolean;
   hasFirstLine: boolean;
   isClosed: boolean;
   turn: Promise<void>;
   readonly options: RelayOptions | undefined;
+  readonly onError: ((line: string) => void) | undefined;
   readonly prefixBytes: readonly Uint8Array[] | undefined;
   readonly userBytes: readonly Uint8Array[];
-  isLineStart: boolean;
-  pending: Uint8Array;
-  control: Uint8Array | undefined;
-  firstLine: Uint8Array[] | undefined;
   initLine: Uint8Array | undefined;
-  isFirstLineDone: boolean;
 }
 
-function inTurn(state: RelayState, step: () => Promise<void>): Promise<void> {
-  const run = state.turn.then(step);
-  state.turn = run.catch(() => undefined);
-  return run;
+async function inTurn(state: RelayState, step: () => Promise<void>): Promise<void> {
+  const previous = state.turn;
+  const next = Promise.withResolvers<void>();
+  state.turn = next.promise;
+  await previous;
+  try {
+    await step();
+  } finally {
+    next.resolve();
+  }
 }
 
 function close(state: RelayState): void {
@@ -134,10 +139,11 @@ async function sendCaller(state: RelayState, bytes: Uint8Array): Promise<void> {
   }
 }
 
-function decideControlLine(options: RelayOptions, text: string): ControlDecision {
+function decideControlLine(state: RelayState, options: RelayOptions, text: string): ControlDecision {
   try {
     return options.onControlLine(text);
-  } catch {
+  } catch (error: unknown) {
+    state.onError?.(`seatd-pipe: control line handler failed: ${describeError(error)}`);
     return "pass";
   }
 }
@@ -155,7 +161,7 @@ async function completeControlLine(state: RelayState, line: Uint8Array): Promise
     await sendCaller(state, line);
     return;
   }
-  const decision = decideControlLine(state.options, text);
+  const decision = decideControlLine(state, state.options, text);
   if (decision === "pass") {
     await sendCaller(state, line);
     return;
@@ -188,6 +194,10 @@ async function completeControlLine(state: RelayState, line: Uint8Array): Promise
 /** Processes one step of `chunk` from `at`, recursing to the next segment without awaiting inside a loop. */
 async function carryFrom(state: RelayState, chunk: Uint8Array, at: number): Promise<void> {
   if (at >= chunk.length || state.isClosed) {
+    return;
+  }
+  if (at === 0 && state.options === undefined && state.waiting.length === 0) {
+    await sendCaller(state, chunk);
     return;
   }
   if (state.control !== undefined) {
@@ -224,21 +234,13 @@ async function carryFrom(state: RelayState, chunk: Uint8Array, at: number): Prom
   await carryFrom(state, chunk, stop);
 }
 
-async function carry(state: RelayState, chunk: Uint8Array): Promise<void> {
-  if (state.options === undefined && state.waiting.length === 0) {
-    await sendCaller(state, chunk);
-    return;
-  }
-  await carryFrom(state, chunk, 0);
-}
-
 async function pump(state: RelayState, source: AsyncIterable<Uint8Array>): Promise<void> {
   try {
     for await (const chunk of source) {
       if (state.isClosed) {
         return;
       }
-      await inTurn(state, () => carry(state, chunk));
+      await inTurn(state, () => carryFrom(state, chunk, 0));
     }
   } finally {
     await inTurn(state, async () => {
@@ -257,18 +259,20 @@ function insert(state: RelayState, line: string, isCurrent?: () => boolean): Pro
   }
   return new Promise((settle) => {
     state.waiting.push({ bytes: encoder.encode(`${line}\n`), isCurrent, settle });
-    inTurn(state, () => putWaiting(state)).catch(() => undefined);
+    void inTurn(state, () => putWaiting(state)).catch((error: unknown) => {
+      state.onError?.(`seatd-pipe: relay insert failed: ${describeError(error)}`);
+    });
   });
 }
 
-function initialState(sink: RelaySink, options: RelayOptions | undefined): RelayState {
+function createRelay(sink: RelaySink, options?: RelayOptions, onError?: (line: string) => void): Relay {
   let prefixBytes: readonly Uint8Array[] | undefined;
   let firstLine: Uint8Array[] | undefined;
   if (options !== undefined) {
     prefixBytes = bytesOf(options.controlPrefixes);
     firstLine = [];
   }
-  return {
+  const state: RelayState = {
     sink,
     waiting: [],
     isAtBoundary: true,
@@ -276,6 +280,7 @@ function initialState(sink: RelaySink, options: RelayOptions | undefined): Relay
     isClosed: false,
     turn: Promise.resolve(),
     options,
+    onError: onError ?? options?.onError,
     prefixBytes,
     userBytes: bytesOf(toldUserPrefixes(options)),
     isLineStart: true,
@@ -285,10 +290,6 @@ function initialState(sink: RelaySink, options: RelayOptions | undefined): Relay
     initLine: undefined,
     isFirstLineDone: false,
   };
-}
-
-function createRelay(sink: RelaySink, options?: RelayOptions): Relay {
-  const state = initialState(sink, options);
   return {
     pump: (source: AsyncIterable<Uint8Array>) => pump(state, source),
     insert: (line: string, isCurrent?: () => boolean) => insert(state, line, isCurrent),

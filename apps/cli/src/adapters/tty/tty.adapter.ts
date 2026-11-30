@@ -6,6 +6,24 @@ const DETACH_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 const BYTES_PER_KIBIBYTE = 1024;
 const HIGH_WATER_KIBIBYTES = 64;
+const CLOSED_TTY_CODES: ReadonlySet<string> = new Set([
+  "EBADF",
+  "ENOTTY",
+  "EIO",
+  "EPIPE",
+  "EINVAL",
+  "ENXIO",
+  "ENODEV",
+  "ECONNRESET",
+  "ERR_STREAM_DESTROYED",
+]);
+
+function isClosedTtyError(error: unknown): boolean {
+  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
+    return CLOSED_TTY_CODES.has(error.code);
+  }
+  return false;
+}
 
 /** What the standard input of a terminal can do: be put in raw mode, and say whether it already was. */
 interface RawModeStream {
@@ -32,6 +50,16 @@ interface RawModeControl {
   exit(): void;
 }
 
+function resumeStdin(): void {
+  try {
+    process.stdin.resume();
+  } catch (error: unknown) {
+    if (!isClosedTtyError(error)) {
+      throw error;
+    }
+  }
+}
+
 function createRawModeControl(isInputTty: boolean): RawModeControl {
   let wasRawMode = false;
   let didEnterRawMode = false;
@@ -41,26 +69,22 @@ function createRawModeControl(isInputTty: boolean): RawModeControl {
         return;
       }
       const stdin = rawModeStreamOf(process.stdin);
-      if (stdin === undefined) {
+      if (stdin === undefined || didEnterRawMode) {
         return;
       }
       // An attach that reconnects enters raw mode again while it is still on. The mode to go back to is
       // the one found the first time, or leaving would keep the shell in raw mode.
-      if (didEnterRawMode) {
-        return;
-      }
       wasRawMode = Boolean(stdin.isRaw);
       try {
         stdin.setRawMode(true);
         didEnterRawMode = true;
-      } catch {
+      } catch (error: unknown) {
         didEnterRawMode = false;
+        if (!isClosedTtyError(error)) {
+          throw error;
+        }
       }
-      try {
-        process.stdin.resume();
-      } catch {
-        // ignore
-      }
+      resumeStdin();
     },
 
     exit(): void {
@@ -69,10 +93,13 @@ function createRawModeControl(isInputTty: boolean): RawModeControl {
       }
       try {
         rawModeStreamOf(process.stdin)?.setRawMode(wasRawMode);
-      } catch {
-        // ignore
+      } catch (error: unknown) {
+        if (!isClosedTtyError(error)) {
+          throw error;
+        }
+      } finally {
+        didEnterRawMode = false;
       }
-      didEnterRawMode = false;
     },
   };
 }
@@ -90,12 +117,14 @@ function listenToInput(handler: (bytes: Uint8Array) => void): () => void {
   process.stdin.on("data", wrapper);
   return () => {
     try {
-      process.stdin.off("data", wrapper);
-    } catch {
-      try {
+      if (typeof process.stdin.off === "function") {
+        process.stdin.off("data", wrapper);
+      } else {
         process.stdin.removeListener("data", wrapper);
-      } catch {
-        // ignore
+      }
+    } catch (error: unknown) {
+      if (!isClosedTtyError(error)) {
+        throw error;
       }
     }
   };
@@ -106,8 +135,10 @@ function listenToResize(handler: () => void): () => void {
   return () => {
     try {
       process.off("SIGWINCH", handler);
-    } catch {
-      // ignore
+    } catch (error: unknown) {
+      if (!isClosedTtyError(error)) {
+        throw error;
+      }
     }
   };
 }

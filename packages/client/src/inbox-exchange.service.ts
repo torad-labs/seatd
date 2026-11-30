@@ -39,8 +39,11 @@ function parseAnswerLine(line: string): JsonObject | undefined {
   let parsed: JsonValue;
   try {
     parsed = JSON.parse(line);
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return undefined;
+    }
+    throw error;
   }
   if (!isJsonObjectValue(parsed)) {
     return undefined;

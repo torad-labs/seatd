@@ -21,6 +21,7 @@ type QueueItem = QueuedBytes | { readonly kind: "lazy"; readonly frames: Iterato
 
 interface QueueState {
   readonly transport: Transport;
+  readonly onWriteError: ((error: unknown) => void) | undefined;
   queued: QueueItem[];
   head: number;
   unsentBytes: number;
@@ -93,12 +94,13 @@ function _pump(state: QueueState): void {
 function _pumpSafely(state: QueueState): void {
   try {
     _pump(state);
-  } catch {
+  } catch (error: unknown) {
     // The socket is gone. Its close reaches the server through the listener, and nothing more is written.
     state.isBroken = true;
     state.queued = [];
     state.head = 0;
     state.unsentBytes = 0;
+    state.onWriteError?.(error);
     state.transport.destroy();
   }
 }
@@ -134,9 +136,13 @@ export interface OutboundQueue {
   whenEmpty(): Promise<void>;
 }
 
-export function createOutboundQueue(transport: Transport): OutboundQueue {
+export function createOutboundQueue(
+  transport: Transport,
+  onWriteError?: (error: unknown) => void,
+): OutboundQueue {
   const state: QueueState = {
     transport,
+    onWriteError,
     queued: [],
     head: 0,
     unsentBytes: 0,

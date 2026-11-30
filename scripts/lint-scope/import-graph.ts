@@ -8,6 +8,21 @@ import { folderOf, type TreeTexts } from "./tree-texts.ts";
 /** Each file, relative to the root, mapped to the files that import it. */
 type Importers = ReadonlyMap<string, ReadonlySet<string>>;
 
+const UNRESOLVED_CODES: ReadonlySet<unknown> = new Set([
+  "ERR_MODULE_NOT_FOUND",
+  "ERR_PACKAGE_PATH_NOT_EXPORTED",
+  "ERR_INVALID_MODULE_SPECIFIER",
+  "ENOENT",
+  "ENOTDIR",
+]);
+
+function isUnresolvedImport(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  return error.name === "ResolveMessage" || ("code" in error && UNRESOLVED_CODES.has(error.code));
+}
+
 /**
  * The file, relative to `root`, that `path` names when a file in `folder` imports it. Undefined when it names
  * nothing Bun can find, or a file outside the root or in node_modules: those are no edge.
@@ -16,8 +31,11 @@ function importedFile(path: string, folder: string, root: string): string | unde
   let target: string;
   try {
     target = Bun.resolveSync(path, folder);
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (isUnresolvedImport(error)) {
+      return undefined;
+    }
+    throw error;
   }
   if (!target.startsWith(`${root}/`) || target.includes("/node_modules/")) {
     return undefined;

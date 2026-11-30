@@ -1,3 +1,4 @@
+import { errorCode } from "./acp-error.policy.ts";
 import {
   gatewayAuthHeadersOf,
   gatewayModelsUrlOf,
@@ -34,8 +35,17 @@ async function fetchGatewayModelIds(
     }
     const parsed: unknown = await response.json();
     return parseGatewayModelIds(parsed);
-  } catch {
-    return [];
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError || error instanceof TypeError) {
+      return [];
+    }
+    if (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) {
+      return [];
+    }
+    if (errorCode(error) !== undefined) {
+      return [];
+    }
+    throw error;
   }
 }
 

@@ -39,11 +39,28 @@ function escapeSelfOf(): SelfCommand {
   return ownSelfCommand(process.pid);
 }
 
+const STATUS_UNAVAILABLE_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM"]);
+const SOCKET_ABSENT_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ELOOP"]);
+
+function hasErrnoCode(error: unknown, codes: ReadonlySet<string>): boolean {
+  return error instanceof Error && "code" in error && typeof error.code === "string" && codes.has(error.code);
+}
+
+function describeError(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
 async function readOwnStatus(): Promise<string | undefined> {
   try {
     return await Bun.file("/proc/self/status").text();
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    if (hasErrnoCode(error, STATUS_UNAVAILABLE_CODES)) {
+      return undefined;
+    }
+    throw error;
   }
 }
 
@@ -54,8 +71,11 @@ async function readOwnStatus(): Promise<string | undefined> {
 async function isSocketFile(path: string): Promise<boolean> {
   try {
     return (await Bun.file(path).stat()).isSocket();
-  } catch {
-    return false;
+  } catch (error: unknown) {
+    if (hasErrnoCode(error, SOCKET_ABSENT_CODES)) {
+      return false;
+    }
+    throw error;
   }
 }
 
@@ -98,8 +118,11 @@ async function spawnEscapeProcess(
 function killEscapedProcess(pid: number, signal: string): void {
   try {
     process.kill(pid, signal);
-  } catch {
-    // The unit's own end, or systemd-run's, still answers for the launch.
+  } catch (error: unknown) {
+    if (error instanceof Error && "code" in error && error.code === "ESRCH") {
+      return;
+    }
+    process.stderr.write(`seatd-pipe: failed to send ${signal} to pid ${pid}: ${describeError(error)}\n`);
   }
 }
 
@@ -112,8 +135,16 @@ function isEscapedProcessAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error: unknown) {
+    if (error instanceof Error && "code" in error) {
+      if (error.code === "ESRCH") {
+        return false;
+      }
+      if (error.code === "EPERM") {
+        return true;
+      }
+    }
+    throw error;
   }
 }
 

@@ -74,7 +74,7 @@ describe("configured roles", () => {
 
     const second = await bootDaemon(home, { roles: ["gym", "orchestrator"] });
     cleanups.add(async () => {
-      await second.stop().catch(() => undefined);
+      await second.stop();
     });
     const rotated = await second.root.readRoleToken("gym");
     expect(rotated).not.toBe(gymToken);

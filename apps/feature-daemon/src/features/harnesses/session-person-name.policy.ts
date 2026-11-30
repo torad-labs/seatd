@@ -11,9 +11,12 @@ import type { SessionNaming } from "./harness.types.ts";
 function parsedLine(line: string): unknown {
   try {
     return JSON.parse(line);
-  } catch {
-    // A line the harness is still writing, or one that is no JSON, names nothing.
-    return undefined;
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      // A line the harness is still writing, or one that is no JSON, names nothing.
+      return undefined;
+    }
+    throw error;
   }
 }
 

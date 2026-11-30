@@ -1,4 +1,5 @@
 import { findPeerKey, isPrivatePeerSocket } from "../adapters/host-files/peer-files.adapter.ts";
+import { describeError } from "./acp-error.policy.ts";
 import type { PeerOutcome, PeerWireMessage } from "./acp-peer.types.ts";
 import { encodePeerReceipt } from "./acp-peer-wire.policy.ts";
 
@@ -29,7 +30,11 @@ function receiptTarget(address: string, parent: string): string | undefined {
 
 function writeReceipt(
   path: string,
-  options: { readonly parent: string; readonly wire: string },
+  options: {
+    readonly parent: string;
+    readonly wire: string;
+    readonly log?: ((line: string) => void) | undefined;
+  },
 ): Promise<boolean> {
   const completed = Promise.withResolvers<boolean>();
   const bytes = new TextEncoder().encode(options.wire);
@@ -84,7 +89,15 @@ function writeReceipt(
       error: (): void => finish(false),
       close: (): void => finish(false),
     },
-  }).catch(() => finish(false));
+  }).catch((error: unknown) => {
+    const message = `seatd-pipe: peer receipt connect to ${path} failed: ${describeError(error)}`;
+    if (options.log === undefined) {
+      process.stderr.write(`${message}\n`);
+    } else {
+      options.log(message);
+    }
+    finish(false);
+  });
   return completed.promise;
 }
 
@@ -95,6 +108,7 @@ function returnPeerReceipt(
     readonly socketPath: string;
     readonly parent: string;
     readonly sessionsDirs: readonly string[];
+    readonly log?: ((line: string) => void) | undefined;
   },
 ): Promise<boolean> {
   if (message.id === undefined || message.address === undefined) {
@@ -121,7 +135,7 @@ function returnPeerReceipt(
     address: `${ADDRESS_PREFIX}${options.socketPath}`,
     outcome: options.outcome,
   });
-  return writeReceipt(path, { parent: options.parent, wire: auth + wire });
+  return writeReceipt(path, { parent: options.parent, wire: auth + wire, log: options.log });
 }
 
 /** Sends a receipt unless the in-flight receipt set is already past capacity. */
@@ -145,6 +159,7 @@ async function sendBoundedPeerReceipt(
     socketPath: context.socketPath,
     parent: context.parent,
     sessionsDirs: context.sessionsDirs,
+    log: context.log,
   });
   if (!sent) {
     context.log("seatd-pipe: peer receipt could not be sent");

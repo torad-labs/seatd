@@ -14,8 +14,16 @@ function restoreAnswers(
   const { row, logger } = context;
   try {
     message.answers = row.answers.map(answerOf);
-  } catch {
-    logger.error("the inbox could not restore a row's answers", { seat: row.seat, id: row.id });
+  } catch (error) {
+    let errorType: string = typeof error;
+    if (error instanceof Error) {
+      errorType = error.name;
+    }
+    logger.error("the inbox could not restore a row's answers", {
+      seat: row.seat,
+      id: row.id,
+      errorType,
+    });
     return false;
   }
   const held = message.answers.findLast((answer) => answer.receipt === "held");

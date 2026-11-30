@@ -3,6 +3,7 @@ import { DEFAULT_CONTEXT_WINDOW } from "./acp-args.policy.ts";
 import type { ContextMcpTool, MemoryFileText } from "./acp-context.types.ts";
 import { contextBaselineOf, contextSizeOf, contextUsageResponse } from "./acp-context-usage.policy.ts";
 import { controlError } from "./acp-control-frames.policy.ts";
+import { describeError } from "./acp-error.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { readSessionMcpStatus } from "./acp-mcp-status.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
@@ -133,7 +134,10 @@ async function ruleFilesOf(state: AcpSessionState): Promise<readonly MemoryFileT
   if (state.deps.readAgyRuleFiles === undefined) {
     return [];
   }
-  return await state.deps.readAgyRuleFiles().catch(() => []);
+  return await state.deps.readAgyRuleFiles().catch((error: unknown) => {
+    state.deps.log(`seatd-pipe: could not read agy rule files: ${describeError(error)}`);
+    return [];
+  });
 }
 
 /**
@@ -144,7 +148,9 @@ async function keepFirstTurnBaseline(state: AcpSessionState, live: LiveSession):
   if (state.context.firstPrompt?.agySessionId !== live.acpSessionId) {
     return;
   }
-  await ensureBaseline(state, live).catch(() => undefined);
+  await ensureBaseline(state, live).catch((error: unknown): void => {
+    state.deps.log(`seatd-pipe: could not measure first-turn context baseline: ${describeError(error)}`);
+  });
 }
 
 /** Claude's memory files, read once before `agy` first opens; a read that fails appends none. */
@@ -152,14 +158,21 @@ async function loadClaudeMemory(state: AcpSessionState): Promise<void> {
   if (state.context.claudeMemory !== undefined || state.deps.readClaudeMemory === undefined) {
     return;
   }
-  state.context.claudeMemory = await state.deps.readClaudeMemory().catch(() => []);
+  state.context.claudeMemory = await state.deps.readClaudeMemory().catch((error: unknown) => {
+    state.deps.log(`seatd-pipe: could not read Claude memory files: ${describeError(error)}`);
+    return [];
+  });
 }
 
 /** Reads what the answer needs: the baseline, the size when no update gave it yet, the catalog and rule files. */
 async function refreshContext(state: AcpSessionState, live: LiveSession): Promise<void> {
-  await ensureBaseline(state, live).catch(() => undefined);
+  await ensureBaseline(state, live).catch((error: unknown): void => {
+    state.deps.log(`seatd-pipe: could not measure context baseline: ${describeError(error)}`);
+  });
   if (contextUsedOf(state) === undefined) {
-    const usage = await state.deps.readAgyUsage?.(live.acpSessionId).catch(() => undefined);
+    const usage = await state.deps.readAgyUsage?.(live.acpSessionId).catch((error: unknown) => {
+      state.deps.log(`seatd-pipe: could not read agy context usage: ${describeError(error)}`);
+    });
     if (usage !== undefined) {
       noteContextSize(state, usage);
     }

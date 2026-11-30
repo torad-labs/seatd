@@ -60,7 +60,8 @@ function writeHead(ctx: ConnectionContext, head: OutboundEntry): WriteStep {
   let taken = 0;
   try {
     taken = ctx.transport.write(head.bytes.subarray(head.offset));
-  } catch {
+  } catch (error) {
+    ctx.logger.warn("connection outbound write threw; closing transport", { error });
     return "threw";
   }
   if (taken <= 0) {
@@ -108,8 +109,9 @@ function destroyAfterWriteThrow(ctx: ConnectionContext): void {
     ctx.isDestroyed = true;
     try {
       ctx.transport.destroy();
-    } catch {
+    } catch (error) {
       // Already gone; the release below is what matters.
+      ctx.logger.warn("connection transport destroy threw after write failure", { error });
     }
   }
   ctx.steer.feed({ kind: "socketClosed" });

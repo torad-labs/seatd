@@ -46,6 +46,13 @@ function writeRequest(state: ConnectionState, frame: JsonObject): ClientFailure 
   return undefined;
 }
 
+function errorMessageOf(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
 /**
  * Joins the queue of callers waiting for a reply. Called in the same synchronous step as the write, so
  * the order calls were made in is the order their replies are claimed in.
@@ -62,8 +69,8 @@ function awaitReply(
         if (outcome.ok) {
           deadline?.onResponse?.(outcome.value);
         }
-      } catch {
-        const failure = protocolFailure("could not apply the ordered reply");
+      } catch (error) {
+        const failure = protocolFailure(`could not apply the ordered reply: ${errorMessageOf(error)}`);
         resolve(err(failure));
         abandon(state, failure);
         return;

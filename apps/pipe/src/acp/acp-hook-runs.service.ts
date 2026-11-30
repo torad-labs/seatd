@@ -1,3 +1,4 @@
+import { describeError } from "./acp-error.policy.ts";
 import type { HookCommand, HookRunOutcome, SettingsHooks } from "./acp-hook-edge.types.ts";
 import { type HookDecision, hookDecisionOf } from "./acp-hook-output.policy.ts";
 import type { HookSessionState } from "./acp-hooks.types.ts";
@@ -85,7 +86,9 @@ function runInBackground(state: AcpSessionState, run: Parameters<typeof runOne>[
   const { backgroundRuns } = state.hookState;
   const running = runOne(state, run).then(
     () => undefined,
-    () => undefined,
+    (error: unknown): void => {
+      state.deps.log(`seatd-pipe: background settings hook failed: ${describeError(error)}`);
+    },
   );
   backgroundRuns.add(running);
   void running.finally(() => backgroundRuns.delete(running));
@@ -147,7 +150,9 @@ async function settleWithinBudget(state: AcpSessionState, running: Promise<unkno
   await Promise.race([
     running.then(
       () => undefined,
-      () => undefined,
+      (error: unknown): void => {
+        state.deps.log(`seatd-pipe: settings hook failed during shutdown: ${describeError(error)}`);
+      },
     ),
     spent.promise,
   ]);

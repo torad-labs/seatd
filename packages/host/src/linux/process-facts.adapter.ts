@@ -24,6 +24,20 @@ const BYTES_PER_KIB = 1024;
 const PSS_ROW = /^Pss:\s+(?<kib>\d+) kB$/mu;
 const WHITESPACE = /\s+/u;
 const POSITIVE_ID = /^[1-9]\d*$/u;
+/** Expected /proc read errors when a process exits mid-scan or is restricted by permissions. */
+const IGNORABLE_PROC_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "ESRCH",
+  "EACCES",
+  "EPERM",
+  "ENOTDIR",
+  "ELOOP",
+]);
+
+function isIgnorableProcError(error: unknown): boolean {
+  const code = codeOf(error);
+  return code !== undefined && IGNORABLE_PROC_CODES.has(code);
+}
 
 /** The pids a `children` file lists, sorted; anything else in it is no list this reader trusts. */
 function processIds(contents: string): number[] {
@@ -85,8 +99,11 @@ function isReadingTerminal(proc: ProcRoot, fact: ProcessFact): boolean {
     }
     const target = statSync(`${proc.root}/${fact.pid}/fd/${fd}`);
     return target.isCharacterDevice() && target.rdev === fact.terminal;
-  } catch {
-    return false;
+  } catch (error) {
+    if (isIgnorableProcError(error)) {
+      return false;
+    }
+    throw error;
   }
 }
 
@@ -186,8 +203,11 @@ function isOnTerminal(proc: ProcRoot, request: { readonly pid: number; readonly 
   try {
     const fact = factOf(request.pid, boundedRead(`${proc.root}/${request.pid}/stat`));
     return fact.kind === "known" && fact.value.terminal === request.device;
-  } catch {
-    return false;
+  } catch (error) {
+    if (isIgnorableProcError(error)) {
+      return false;
+    }
+    throw error;
   }
 }
 
@@ -195,8 +215,11 @@ function isOnTerminal(proc: ProcRoot, request: { readonly pid: number; readonly 
 function isOfUser(proc: ProcRoot, request: { readonly pid: number; readonly user: number }): boolean {
   try {
     return statSync(`${proc.root}/${request.pid}`).uid === request.user;
-  } catch {
-    return false;
+  } catch (error) {
+    if (isIgnorableProcError(error)) {
+      return false;
+    }
+    throw error;
   }
 }
 

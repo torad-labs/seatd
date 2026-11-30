@@ -25,12 +25,20 @@ interface StdoutRelay {
 interface RelayBuffer {
   writeStdout(bytes: Uint8Array): void;
   readonly onLine: ((line: string) => void) | undefined;
+  readonly onError: ((line: string) => void) | undefined;
   readonly queued: Uint8Array[];
   isAtBoundary: boolean;
   learnedSessionId: string | undefined;
   modeSaid: string | undefined;
   readonly decoder: TextDecoder;
   lineBuffer: string;
+}
+
+function describeError(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
 }
 
 function learnSessionId(buffer: RelayBuffer, rawLine: string): void {
@@ -45,8 +53,11 @@ function learnSessionId(buffer: RelayBuffer, rawLine: string): void {
         buffer.learnedSessionId = candidate;
       }
     }
-  } catch {
-    // Non-JSON line; ignore.
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return;
+    }
+    throw error;
   }
 }
 
@@ -100,11 +111,13 @@ function createStdoutRelay(
   options?: {
     readonly initialSessionId?: string | undefined;
     readonly onLine?: ((line: string) => void) | undefined;
+    readonly onError?: ((line: string) => void) | undefined;
   },
 ): StdoutRelay {
   const buffer: RelayBuffer = {
     writeStdout,
     onLine: options?.onLine,
+    onError: options?.onError,
     queued: [],
     isAtBoundary: true,
     learnedSessionId: options?.initialSessionId,
@@ -118,8 +131,8 @@ function createStdoutRelay(
         for await (const chunk of source) {
           writeChunk(buffer, chunk);
         }
-      } catch {
-        // Ignore stream errors on child exit.
+      } catch (error: unknown) {
+        buffer.onError?.(`seatd-pipe: child stdout stream failed: ${describeError(error)}`);
       } finally {
         if (!buffer.isAtBoundary) {
           buffer.writeStdout(LINE_END);

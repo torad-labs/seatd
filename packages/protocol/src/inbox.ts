@@ -200,8 +200,11 @@ function readInboxLine(line: string): InboxRequest {
   try {
     // JSON.parse yields exactly the JSON value space, which is what JsonValue names.
     parsed = JSON.parse(line);
-  } catch {
-    return refused(undefined, "malformed", "a line must be one JSON object");
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return refused(undefined, "malformed", "a line must be one JSON object");
+    }
+    throw error;
   }
   if (!isJsonObjectValue(parsed)) {
     return refused(undefined, "malformed", "a line must be one JSON object");

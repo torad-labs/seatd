@@ -6,7 +6,7 @@ import { createHookSessionState } from "./acp-hook-runs.service.ts";
 import { runSessionEnd } from "./acp-hooks.service.ts";
 import type { PromptVerdict } from "./acp-hooks.types.ts";
 import { nextRunnableActionIndex } from "./acp-inbox-steer.service.ts";
-import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
+import { parseJsonRecordLine, recordField, stringField } from "./acp-json.policy.ts";
 import type { PeerDelivery, PeerInbox, PeerWireMessage } from "./acp-peer.types.ts";
 import { peerUserLine } from "./acp-peer-wire.policy.ts";
 import { handleControlResponse, handleQueuedControl } from "./acp-session-controls.service.ts";
@@ -66,17 +66,8 @@ function onTypedLineSettled(state: AcpSessionState, line: JsonRecord, verdict: P
 }
 
 function dispatchInputLine(state: AcpSessionState, rawLine: string): void {
-  const trimmed = rawLine.trim();
-  if (trimmed.length === 0) {
-    return;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch {
-    return;
-  }
-  if (!isJsonRecord(parsed)) {
+  const parsed = parseJsonRecordLine(rawLine);
+  if (parsed === undefined) {
     return;
   }
   const kind = stringField(parsed, "type");

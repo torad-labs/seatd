@@ -1,5 +1,6 @@
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
+import { describeError } from "./acp-error.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { withPromptSent, withRead } from "./acp-prompt-reads.policy.ts";
@@ -93,8 +94,8 @@ async function persistInboxDrop(state: AcpSessionState, drop: InboxDrop): Promis
       await live.drawer.persistQueueOperation(record);
     }
     return true;
-  } catch {
-    state.deps.log(`seatd-pipe: could not record inbox outcome (${reason})`);
+  } catch (error: unknown) {
+    state.deps.log(`seatd-pipe: could not record inbox outcome (${reason}): ${describeError(error)}`);
     return false;
   }
 }
@@ -239,8 +240,10 @@ function watchInboxResult(
   pending: InboxPrompt,
   request: { readonly live: LiveSession; readonly answered: Promise<AcpAnswer> },
 ): void {
-  settleOwnTurnPrompt(state, pending, request).catch((): void =>
-    state.deps.log("seatd-pipe: could not settle a message that began a turn of its own"),
+  settleOwnTurnPrompt(state, pending, request).catch((error: unknown): void =>
+    state.deps.log(
+      `seatd-pipe: could not settle a message that began a turn of its own: ${describeError(error)}`,
+    ),
   );
 }
 

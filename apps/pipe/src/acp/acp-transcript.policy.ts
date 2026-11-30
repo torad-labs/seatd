@@ -52,8 +52,11 @@ function parseJsonRecordLine(raw: string): JsonRecord | undefined {
     if (isJsonRecord(parsed)) {
       return parsed;
     }
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return undefined;
+    }
+    throw error;
   }
   return undefined;
 }

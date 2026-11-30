@@ -1,5 +1,6 @@
 import { readProcStart } from "../composition/platform.ts";
 import type { AcpSessionMapStore } from "./acp.types.ts";
+import { describeError, errorCode } from "./acp-error.policy.ts";
 import { isJsonRecord, numberField, stringField } from "./acp-json.policy.ts";
 
 /*
@@ -12,11 +13,19 @@ const ACP_MAP_PREFIX = "acp-map-";
 const JSON_SUFFIX = ".json";
 
 function isPidAlive(pid: number): boolean {
+  if (!Number.isSafeInteger(pid) || pid <= 0) {
+    return false;
+  }
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error: unknown) {
+    const code = errorCode(error);
+    // ESRCH means the process exited; EPERM means another user owns a reused PID (never our own Desktop session).
+    if (code === "ESRCH" || code === "EPERM") {
+      return false;
+    }
+    throw error;
   }
 }
 
@@ -38,7 +47,13 @@ async function collectOwnedFromRecord(
 ): Promise<void> {
   const parsed: unknown = await Bun.file(filePath)
     .json()
-    .catch(() => undefined);
+    .catch((error: unknown) => {
+      if (!(error instanceof SyntaxError || errorCode(error) === "ENOENT")) {
+        process.stderr.write(
+          `[seatd-pipe --sync-agy] could not read session record ${filePath}: ${describeError(error)}\n`,
+        );
+      }
+    });
   if (!isJsonRecord(parsed)) {
     return;
   }
@@ -74,8 +89,14 @@ async function readActiveOwnedSessions(
       }
     }
     await Promise.all(entries.map((path) => collectOwnedFromRecord(path, sessionMap, active)));
-  } catch {
+  } catch (error: unknown) {
     // Missing sessions dir is fine on a fresh host.
+    const code = errorCode(error);
+    if (code !== "ENOENT" && code !== "ENOTDIR") {
+      process.stderr.write(
+        `[seatd-pipe --sync-agy] could not scan sessions dir ${sessionsDir}: ${describeError(error)}\n`,
+      );
+    }
   }
   return active;
 }
@@ -88,9 +109,16 @@ async function readMapEntry(
   if (claudeId.length === 0) {
     return undefined;
   }
-  const parsed: unknown = await Bun.file(`${sessionsDir}/${fileName}`)
+  const mapPath = `${sessionsDir}/${fileName}`;
+  const parsed: unknown = await Bun.file(mapPath)
     .json()
-    .catch(() => undefined);
+    .catch((error: unknown) => {
+      if (!(error instanceof SyntaxError || errorCode(error) === "ENOENT")) {
+        process.stderr.write(
+          `[seatd-pipe --sync-agy] could not read session map ${mapPath}: ${describeError(error)}\n`,
+        );
+      }
+    });
   if (!isJsonRecord(parsed)) {
     return undefined;
   }
@@ -127,8 +155,14 @@ async function readAgyToClaudeMap(sessionsDir: string | undefined): Promise<Read
         }
       }
     }
-  } catch {
+  } catch (error: unknown) {
     // Missing sessions dir is fine on a fresh host.
+    const code = errorCode(error);
+    if (code !== "ENOENT" && code !== "ENOTDIR") {
+      process.stderr.write(
+        `[seatd-pipe --sync-agy] could not scan session maps in ${sessionsDir}: ${describeError(error)}\n`,
+      );
+    }
   }
   return reverse;
 }

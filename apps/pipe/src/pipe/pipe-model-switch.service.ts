@@ -21,6 +21,7 @@ import {
 import { type OpenTurnWatch, USER_LINE_PREFIX } from "./pipe-open-turn.service.ts";
 import { EXIT_REPORT_MS, report } from "./pipe-registration.service.ts";
 import type { ControlDecision, RelayOptions, RelaySink } from "./pipe-relay.service.ts";
+import { describeError } from "./pipe-relay-framing.policy.ts";
 import type {
   ChildExit,
   ModelSwitchController,
@@ -221,7 +222,9 @@ function decideControl(state: SwitchState, line: string): ControlDecision {
     onFailed: (): void => {
       const exit = state.failedExit;
       if (exit !== undefined) {
-        const told = Promise.resolve(state.openTurn?.endUnstarted(line, model)).catch(() => undefined);
+        const told = Promise.resolve(state.openTurn?.endUnstarted(line, model)).catch((error: unknown) => {
+          state.deps.err(`seatd-pipe: failed to close unstarted turn for ${model}: ${describeError(error)}`);
+        });
         void told.then(() => state.finished.resolve(exit));
       }
     },
@@ -232,6 +235,7 @@ function relayOptionsOf(state: SwitchState): RelayOptions {
   return {
     controlPrefixes: CONTROL_PREFIXES,
     onControlLine: (line: string): ControlDecision => decideControl(state, line),
+    onError: state.deps.err,
     isInitLine: isInitializeControlLine,
     userPrefix: USER_LINE_PREFIX,
     onUserLine: (): void => state.openTurn?.onUserLine(),

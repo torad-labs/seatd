@@ -8,6 +8,7 @@ import type {
   WorldLaunch,
 } from "../containment-membership.contract.ts";
 import { createCgroupMembership } from "./cgroup-membership.adapter.ts";
+import { codeOf } from "./proc-root.ts";
 
 /*
  * The real world Linux's ContainmentMembership passes its suite in (.dev/plans/macos-support, milestones 03 and 10):
@@ -27,7 +28,7 @@ async function run(command: readonly string[]): Promise<void> {
 
 /** Whether this host has `systemd-run` and a user manager that answers, so a real scope can start. */
 function hasUserManager(): boolean {
-  if (Bun.which("systemd-run") === null) {
+  if (Bun.which("systemd-run") === null || Bun.which("systemctl") === null) {
     return false;
   }
   try {
@@ -37,8 +38,12 @@ function hasUserManager(): boolean {
       timeout: PROBE_MS,
     });
     return probe.exitCode === 0;
-  } catch {
-    return false;
+  } catch (error) {
+    const code = codeOf(error);
+    if (code === "ENOENT" || code === "EACCES") {
+      return false;
+    }
+    throw error;
   }
 }
 

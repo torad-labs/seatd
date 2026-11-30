@@ -3,6 +3,8 @@ import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { type Placements, userPlacements } from "@seatd/host/session-membership";
 import { MAX_PROCESSES } from "./observed-processes.ts";
 import type { ProcessOwner, StrayWriters, WritableFile } from "./process-observation.types.ts";
+import { ProcessReadUnavailableError } from "./process-reads.policy.ts";
+import { isExpectedFsError } from "./transcript-files.ts";
 
 /*
  * The writers a seat's own scan cannot reach on a host where a process can leave its seat (26-session-identity.md,
@@ -112,6 +114,25 @@ function scopedOf(
   return scoped;
 }
 
+function collectStrayWriters(
+  host: Host,
+  scoped: readonly (ProcessOwner & { readonly scope: string })[],
+  placements: Placements | undefined,
+): StrayWriters {
+  if (placements === undefined) {
+    return { kind: "unknown" };
+  }
+  const files: WritableFile[] = [];
+  for (const owner of scoped) {
+    const held = filesOfStrays(host.facts, straysOf(host, { owner, placements }));
+    if (held === undefined) {
+      return { kind: "unknown" };
+    }
+    files.push(...held);
+  }
+  return { kind: "complete", files };
+}
+
 /**
  * The writable regular files of every process that carries one of the owners' placement outside that owner's members.
  * Where the host keeps the grouping (`canLeave` false) a seat's scope already holds every process placed in it, so its
@@ -143,21 +164,12 @@ export function createStrayWriters(
       return { kind: "complete", files: [] };
     }
     try {
-      const placements = placementsOf(options.isFresh === true);
-      if (placements === undefined) {
+      return collectStrayWriters(host, scoped, placementsOf(options.isFresh === true));
+    } catch (error) {
+      if (error instanceof ProcessReadUnavailableError || isExpectedFsError(error)) {
         return { kind: "unknown" };
       }
-      const files: WritableFile[] = [];
-      for (const owner of scoped) {
-        const held = filesOfStrays(host.facts, straysOf(host, { owner, placements }));
-        if (held === undefined) {
-          return { kind: "unknown" };
-        }
-        files.push(...held);
-      }
-      return { kind: "complete", files };
-    } catch {
-      return { kind: "unknown" };
+      throw error;
     }
   };
 }

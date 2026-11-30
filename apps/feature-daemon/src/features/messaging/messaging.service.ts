@@ -1,5 +1,6 @@
 import type { Clock } from "#kernel/clock.port.ts";
 import type { IdSource } from "#kernel/id-source.port.ts";
+import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatInputGate } from "#kernel/seat-input-gate.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
@@ -220,6 +221,7 @@ export interface MessagingServiceDeps {
   readonly repository: DeliveryRepository;
   readonly ids: IdSource;
   readonly clock: Clock;
+  readonly logger?: Logger | undefined;
   readonly submit: SubmitPort;
   readonly channels?: MessageChannel | undefined;
   readonly transcripts: TranscriptPort;
@@ -273,6 +275,7 @@ export function createMessagingService(deps: MessagingServiceDeps): MessagingSer
     inputWaitWindowMs: deps.inputWaitWindowMs ?? INPUT_WAIT_WINDOW_MS,
     repository,
     clock,
+    logger: deps.logger,
     submit,
     channels: deps.channels,
     transcripts,

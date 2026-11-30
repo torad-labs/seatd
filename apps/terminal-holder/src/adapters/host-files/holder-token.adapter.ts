@@ -34,12 +34,12 @@ function _fillSibling(sibling: string, descriptor: number, token: string): void 
   chmodSync(sibling, OWNER_ONLY_FILE_MODE);
 }
 
-function _removeSibling(sibling: string): void {
+function _removeSibling(sibling: string): string | undefined {
   try {
-    // After the rename the sibling is gone, and force makes this a no-op.
     rmSync(sibling, { force: true });
-  } catch {
-    // The write was already reported. A leftover 0600 sibling in a 0700 root is no leak.
+    return undefined;
+  } catch (error: unknown) {
+    return _describe(error);
   }
 }
 
@@ -72,8 +72,11 @@ export function writeHolderToken(write: TokenWrite): Result<void, TokenWriteFail
     renameSync(sibling, write.path);
     return ok();
   } catch (error) {
-    return err({ path: write.path, reason: _describe(error) });
-  } finally {
-    _removeSibling(sibling);
+    const reason = _describe(error);
+    const cleanupFailure = _removeSibling(sibling);
+    if (cleanupFailure !== undefined) {
+      return err({ path: write.path, reason: `${reason}; temp sibling cleanup failed: ${cleanupFailure}` });
+    }
+    return err({ path: write.path, reason });
   }
 }

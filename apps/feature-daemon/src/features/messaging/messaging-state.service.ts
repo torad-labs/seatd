@@ -1,4 +1,5 @@
 import type { Clock } from "#kernel/clock.port.ts";
+import type { Logger } from "#kernel/logger.port.ts";
 import type { SeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { DeliveryRepository } from "./delivery.repository.ts";
 import type { MessageChannel } from "./message-channel.port.ts";
@@ -26,6 +27,7 @@ export interface MessagingState {
   readonly inputWaitWindowMs: number;
   readonly repository: DeliveryRepository;
   readonly clock: Clock;
+  readonly logger?: Logger | undefined;
   readonly submit: SubmitPort;
   readonly channels: MessageChannel | undefined;
   readonly transcripts: TranscriptPort;

@@ -120,14 +120,11 @@ async function connectedWithin(
   const connecting = input.connect();
   const raced = await raceWithin(connecting, timerFor(input.edges.startTimer, left));
   if (raced.kind === "timedOut") {
-    connecting.then(
-      (late: Result<SeatdClient, CliFailure>): void => {
-        if (late.ok) {
-          late.value.close();
-        }
-      },
-      (): void => undefined,
-    );
+    void connecting.then((late: Result<SeatdClient, CliFailure>): void => {
+      if (late.ok) {
+        late.value.close();
+      }
+    });
     return undefined;
   }
   return raced.value;

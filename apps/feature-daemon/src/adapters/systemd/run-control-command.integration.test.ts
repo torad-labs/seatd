@@ -96,9 +96,17 @@ function floodVerdictOf(outcome: ControlOutcome, stream: Stream): string {
 async function isTheSleep(pid: number): Promise<boolean> {
   try {
     return (await Bun.file(`/proc/${pid}/cmdline`).text()) === `sleep\0${BACKGROUND_HOLD_SECONDS}\0`;
-  } catch {
-    // A process that has ended has no command line left to read.
-    return false;
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      typeof error.code === "string" &&
+      (error.code === "ENOENT" || error.code === "ESRCH" || error.code === "EACCES")
+    ) {
+      // A process that has ended has no command line left to read.
+      return false;
+    }
+    throw error;
   }
 }
 

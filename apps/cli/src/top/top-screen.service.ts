@@ -2,6 +2,7 @@ import { createProcessEndAdapter } from "../adapters/process-end/process-end.ada
 import type { TtyPort } from "../adapters/tty/tty.adapter.ts";
 import type { Output } from "../cli/cli-environment.types.ts";
 import { installTerminalGuard } from "../commands/attach.handler.ts";
+import { detailOf } from "../session/attach-end.policy.ts";
 import type { Look } from "../style/look.policy.ts";
 import { paint } from "../style/paint.policy.ts";
 import type { Block } from "../style/rich-line.types.ts";
@@ -24,6 +25,24 @@ const ERASE_LINE_END = `${CSI}K`;
 const ERASE_BELOW = `${CSI}J`;
 /** The size taken where the terminal cannot say its own. */
 const FALLBACK_SIZE: TopSize = { cols: 80, rows: 24 };
+const TERMINAL_GONE_CODES: ReadonlySet<string> = new Set([
+  "EBADF",
+  "ENOTTY",
+  "EIO",
+  "EPIPE",
+  "ENXIO",
+  "ENODEV",
+  "ECONNRESET",
+  "ERR_STREAM_DESTROYED",
+]);
+const TERMINAL_GONE_PREFIX = /^(?:EPIPE|EIO|EBADF|ENOTTY|ENXIO|ENODEV|ECONNRESET)\b/u;
+
+function isTerminalGoneError(error: unknown): boolean {
+  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
+    return TERMINAL_GONE_CODES.has(error.code);
+  }
+  return error instanceof Error && TERMINAL_GONE_PREFIX.test(error.message);
+}
 
 interface TopScreen {
   /** Raw mode, the alternate screen and the hidden cursor. */
@@ -46,9 +65,17 @@ function createTopScreen(tty: TtyPort, output: Output): TopScreen {
     isOpen = false;
     try {
       tty.exitRawMode();
+    } catch (error: unknown) {
+      if (!isTerminalGoneError(error)) {
+        output.err(`top: failed to exit raw mode: ${detailOf(error)}`);
+      }
+    }
+    try {
       tty.writeBeforeExit(CLOSE);
-    } catch {
-      // the terminal is already gone
+    } catch (error: unknown) {
+      if (!isTerminalGoneError(error)) {
+        output.err(`top: failed to restore terminal screen: ${detailOf(error)}`);
+      }
     }
   };
   const release = installTerminalGuard({ seat: "top", tty, output, processEnd: createProcessEndAdapter() });

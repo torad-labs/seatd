@@ -6,7 +6,7 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import type { WritableFile } from "./process-observation.types.ts";
 import { runtimeSharingOf } from "./process-rollout.adapter.ts";
 import { sessionRootsOf, sessionsRootOf } from "./rollout-days.ts";
-import { resolveFolder } from "./transcript-files.ts";
+import { isExpectedFsError, resolveFolder } from "./transcript-files.ts";
 import type { SeatProcess, TranscriptLookup } from "./transcript-locator.adapter.ts";
 import type { RolloutState } from "./transcript-seats.types.ts";
 
@@ -37,8 +37,11 @@ function fileStillMatches(file: WritableFile): boolean {
   try {
     const current = statSync(file.path, { bigint: true });
     return current.isFile() && current.dev === file.device && current.ino === file.inode;
-  } catch {
-    return false;
+  } catch (error) {
+    if (isExpectedFsError(error)) {
+      return false;
+    }
+    throw error;
   }
 }
 

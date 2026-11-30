@@ -1,4 +1,5 @@
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
+import { describeError, errorCode } from "./acp-error.policy.ts";
 import type { HookTable } from "./acp-hook-edge.types.ts";
 import {
   jsonObjectOf,
@@ -26,6 +27,7 @@ const DROP_IN_FOLDER = "managed-settings.d";
 const DROP_IN_NAMES = new Bun.Glob("*.json");
 const INLINE_JSON_START = "{";
 const MAX_SETTINGS_BYTES = 1_048_576;
+const ABSENT_DIR_CODES = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM"]);
 
 interface HookSettingsPlaces {
   readonly cwd: string;
@@ -97,12 +99,15 @@ async function fileSource(
 /** A managed folder's `managed-settings.json`, then its drop-ins in name order (hidden ones left out). */
 async function managedPathsOf(
   folder: string,
-  resolve: ((path: string) => Promise<string | undefined>) | undefined,
+  options: {
+    readonly resolve: ((path: string) => Promise<string | undefined>) | undefined;
+    log(line: string): void;
+  },
 ): Promise<readonly string[]> {
   const base = `${folder}/managed-settings.json`;
   let dropInFolder: string | undefined = `${folder}/${DROP_IN_FOLDER}`;
-  if (resolve !== undefined) {
-    dropInFolder = await resolve(dropInFolder);
+  if (options.resolve !== undefined) {
+    dropInFolder = await options.resolve(dropInFolder);
   }
   if (dropInFolder === undefined) {
     return [base];
@@ -112,8 +117,12 @@ async function managedPathsOf(
     for await (const name of DROP_IN_NAMES.scan({ cwd: dropInFolder, dot: false })) {
       dropIns.push(name);
     }
-  } catch {
+  } catch (error: unknown) {
     // No drop-in folder: the base file alone.
+    const code = errorCode(error);
+    if (code === undefined || !ABSENT_DIR_CODES.has(code)) {
+      options.log(`seatd-pipe: could not scan managed settings ${dropInFolder}: ${describeError(error)}`);
+    }
   }
   dropIns.sort((left, right) => left.localeCompare(right, "en"));
   return [base, ...dropIns.map((name) => `${folder}/${DROP_IN_FOLDER}/${name}`)];
@@ -135,12 +144,18 @@ function flagSource(value: string, places: HookSettingsPlaces): Promise<Settings
   return Promise.resolve({ origin: "--settings", isManaged: false, scope: "extra", settings });
 }
 
-async function hasAnyFile(paths: readonly string[]): Promise<boolean> {
+async function hasAnyFile(paths: readonly string[], log: (line: string) => void): Promise<boolean> {
   const checks = await Promise.all(
     paths.map((path) =>
       Bun.file(path)
         .exists()
-        .catch(() => false),
+        .catch((error: unknown) => {
+          const code = errorCode(error);
+          if (code === undefined || !ABSENT_DIR_CODES.has(code)) {
+            log(`seatd-pipe: could not check settings file ${path}: ${describeError(error)}`);
+          }
+          return false;
+        }),
     ),
   );
   return checks.some(Boolean);
@@ -152,7 +167,9 @@ async function readSettingsSources(places: HookSettingsPlaces): Promise<readonly
   const realCwd = (await realPathOf(cwd)) ?? cwd;
   const folders = places.managedFolders ?? MANAGED_SETTINGS_FOLDERS;
   const [managedPaths, trusted] = await Promise.all([
-    Promise.all(folders.map((folder) => managedPathsOf(folder, resolve))).then((groups) => groups.flat()),
+    Promise.all(folders.map((folder) => managedPathsOf(folder, { resolve, log }))).then((groups) =>
+      groups.flat(),
+    ),
     isWorkspaceTrusted({
       cwd,
       realCwd,
@@ -169,7 +186,7 @@ async function readSettingsSources(places: HookSettingsPlaces): Promise<readonly
       fileSource(projectPaths[0], { scope: "project", confinedTo: realCwd, log, resolve }),
       fileSource(projectPaths[1], { scope: "local", confinedTo: realCwd, log, resolve }),
     );
-  } else if (await hasAnyFile(projectPaths)) {
+  } else if (await hasAnyFile(projectPaths, log)) {
     log(`seatd-pipe: skipped project hooks in untrusted workspace ${cwd}`);
   }
   const userSources: Promise<SettingsSource>[] = [];

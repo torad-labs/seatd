@@ -121,10 +121,15 @@ function roundOfCalls(callers: Callers, round: number): Promise<(readonly [strin
 
 /** Lets a held reader go on, if the daemon has not ended it already. */
 function resume(pid: number | undefined): void {
+  if (pid === undefined) {
+    return;
+  }
   try {
-    process.kill(pid ?? 0, "SIGCONT");
-  } catch {
-    // The daemon ended it, as it ends a reader that does not answer.
+    process.kill(pid, "SIGCONT");
+  } catch (error: unknown) {
+    if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
+      throw error;
+    }
   }
 }
 

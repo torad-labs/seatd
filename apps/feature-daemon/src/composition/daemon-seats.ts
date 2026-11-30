@@ -225,6 +225,7 @@ export function buildSeats(deps: SeatsDeps): SeatsGraph {
     harnessOf,
     clock: base.clock,
     limits: config.submitLimits,
+    logger: base.logger,
   });
   return { events, screens, seats, seatInput, submit, seatChanges, harnessOf, cleanupRecoveryScopes };
 }

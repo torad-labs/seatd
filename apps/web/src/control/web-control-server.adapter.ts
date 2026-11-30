@@ -12,6 +12,15 @@ const CONTROL_TIMEOUT_MS = 15_000;
 const MAX_CONTROL_PEERS = 32;
 const PERMISSION_BITS_MODULUS = 512;
 const PRIVATE_DIRECTORY_BITS = 448;
+const CLOSED_SOCKET_CODES: ReadonlySet<string> = new Set([
+  "EPIPE",
+  "ECONNRESET",
+  "EBADF",
+  "ENOTCONN",
+  "ESHUTDOWN",
+  "ERR_SOCKET_CLOSED",
+  "ERR_STREAM_DESTROYED",
+]);
 
 interface ManagementPeer {
   readonly decoder: FrameDecoder;
@@ -45,6 +54,20 @@ function readErrorCode(error: unknown): unknown {
     return error.code;
   }
   return undefined;
+}
+function isClosedSocketError(error: unknown): boolean {
+  const code = readErrorCode(error);
+  return typeof code === "string" && CLOSED_SOCKET_CODES.has(code);
+}
+async function removeSocketFile(path: string): Promise<void> {
+  try {
+    await Bun.file(path).delete();
+  } catch (error: unknown) {
+    if (readErrorCode(error) === "ENOENT") {
+      return;
+    }
+    throw error;
+  }
 }
 function hasLiveManagementSocket(path: string): Promise<boolean> {
   return new Promise((resolve, reject) => {
@@ -165,9 +188,12 @@ function flushReply(peer: ManagementSocket): void {
     }
     peer.data.pendingReply = undefined;
     peer.end();
-  } catch {
+  } catch (error: unknown) {
     peer.data.pendingReply = undefined;
     peer.terminate();
+    if (!isClosedSocketError(error)) {
+      throw error;
+    }
   }
 }
 function reply(peer: ManagementSocket, payload: JsonObject): void {
@@ -243,9 +269,9 @@ async function startWebControl(options: ControlOptions): Promise<{ stop(): Promi
     await sealControlSocket(path);
   } catch (error) {
     listener.stop(true);
-    await Bun.file(path)
-      .delete()
-      .catch(() => undefined);
+    await removeSocketFile(path).catch((cleanupError: unknown) => {
+      throw new AggregateError([error, cleanupError], "Failed to seal and clean up web control socket");
+    });
     throw error;
   }
   return {
@@ -254,9 +280,7 @@ async function startWebControl(options: ControlOptions): Promise<{ stop(): Promi
       for (const peer of peers) {
         peer.terminate();
       }
-      await Bun.file(path)
-        .delete()
-        .catch(() => undefined);
+      await removeSocketFile(path);
     },
   };
 }

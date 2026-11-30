@@ -28,8 +28,11 @@ interface WorkspaceOptions {
 function preferredWorkspace(): string | undefined {
   try {
     return sessionStorage.getItem(PREFERENCE_KEY) ?? undefined;
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    if (error instanceof DOMException) {
+      return undefined;
+    }
+    throw error;
   }
 }
 function rememberWorkspace(id: string | undefined): void {
@@ -39,8 +42,12 @@ function rememberWorkspace(id: string | undefined): void {
     } else {
       sessionStorage.setItem(PREFERENCE_KEY, id);
     }
-  } catch {
-    /* Selection remains local when browser storage is unavailable. */
+  } catch (error: unknown) {
+    if (error instanceof DOMException) {
+      /* Selection remains local when browser storage is unavailable. */
+      return;
+    }
+    throw error;
   }
 }
 

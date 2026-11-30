@@ -52,9 +52,9 @@ function bracketOf(
 ): LaunchBracket {
   return {
     launched: (launchedProcess: LaunchedProcess): TerminalWatch => {
-      const allocation = withinAllocation(terminalAllocation(options.before))
-        .catch(() => undefined)
-        .finally(() => options.release());
+      const allocation = withinAllocation(terminalAllocation(options.before)).finally(() =>
+        options.release(),
+      );
       const start = facts.fact(launchedProcess.pid);
       let original: string | undefined;
       if (start.kind === "known") {
@@ -76,7 +76,11 @@ export function createProcfsTerminalEvidence(options: { readonly facts: ProcessF
     capabilities: [TERMINAL_WAIT_CAPABILITY],
     begin: async (): Promise<LaunchBracket> => {
       const release = await takeTurn();
-      const before = await withinAllocation(terminalMasters());
+      const beforeOutcome = await withinAllocation(terminalMasters());
+      let before: Masters;
+      if (beforeOutcome.kind === "ok") {
+        before = beforeOutcome.value;
+      }
       return bracketOf(facts, { before, release });
     },
   };

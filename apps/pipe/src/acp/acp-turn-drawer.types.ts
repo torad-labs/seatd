@@ -22,6 +22,7 @@ interface TurnDrawerDeps {
   now(): number;
   uuid(): string;
   writeLine(line: JsonRecord): void;
+  readonly log?: ((line: string) => void) | undefined;
 }
 
 interface DrawerState {

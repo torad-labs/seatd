@@ -10,8 +10,13 @@ function isSameProcess(left: RecordedSession["process"], right: SeatProcess): bo
 function tellRecordedSession(state: RolloutState, seat: SeatName, recorded: RecordedSession): void {
   try {
     state.deps.recordRunningSession?.(seat, recorded.sessionId, recorded.process);
-  } catch {
+  } catch (error) {
     // The recorder reports its own failures; locate never throws.
+    state.deps.logger?.warn("recording running session from harness record failed", {
+      seat,
+      sessionId: recorded.sessionId,
+      error,
+    });
   }
 }
 

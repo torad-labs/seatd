@@ -75,10 +75,22 @@ function forwardStop(
   deps.killPid(watch.signalledPid, signal);
 }
 
-function warnFallback(deps: EscapeWatchDeps, end: EscapeSpawnEnd | undefined): void {
+function describeError(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
+function warnFallback(
+  deps: EscapeWatchDeps,
+  outcome: { readonly end: EscapeSpawnEnd | undefined; readonly spawnError: string | undefined },
+): void {
   let reason = "systemd-run could not be started";
-  if (end !== undefined) {
-    reason = `systemd-run did not start the launch (exit ${end.exitCode})`;
+  if (outcome.end !== undefined) {
+    reason = `systemd-run did not start the launch (exit ${outcome.end.exitCode})`;
+  } else if (outcome.spawnError !== undefined) {
+    reason = `systemd-run could not be started (${outcome.spawnError})`;
   }
   deps.err(`seatd-pipe: ${reason}; the program runs in place with the no-new-privileges bit set`);
 }
@@ -155,9 +167,12 @@ async function runEscaped(
     release();
     return undefined;
   }
+  let spawnError: string | undefined;
   const ended = deps
     .spawnEscape(input.argv, escapeEnvOf(deps.env, input.dir), { abort: runner.signal })
-    .catch((): undefined => undefined);
+    .catch((error: unknown): undefined => {
+      spawnError = describeError(error);
+    });
   const end = await Promise.race([stopped.promise, ended]);
   let exit: number | undefined;
   if (typeof end === "number") {
@@ -165,7 +180,7 @@ async function runEscaped(
   } else {
     const owner = watch.signalledPid ?? claimLaunch(deps, input.dir);
     if (owner === "launcher") {
-      warnFallback(deps, end);
+      warnFallback(deps, { end, spawnError });
     } else {
       exit = await finishRunner(deps, { owner, watch, end });
     }

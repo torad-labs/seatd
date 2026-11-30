@@ -6,7 +6,8 @@ import type {
   ProcessWriters,
   WritableFile,
 } from "./process-observation.types.ts";
-import { knownValue } from "./process-reads.policy.ts";
+import { knownValue, ProcessReadUnavailableError } from "./process-reads.policy.ts";
+import { isExpectedFsError } from "./transcript-files.ts";
 
 /** The work budget of the whole leader and descendant scan: every descriptor of every thread's table counts. */
 const MAX_DESCRIPTORS = 4096;
@@ -58,6 +59,43 @@ function filesOfProcesses(
   return [...files.values()];
 }
 
+function readProcessWriters(
+  deps: {
+    readonly facts: ProcessFacts;
+    readonly observer: Pick<ProcessObserver, "observe" | "revalidate">;
+    readonly cache: Map<string, CachedWriters>;
+  },
+  owner: number | ProcessOwner,
+  isFresh: boolean,
+): ProcessWriters {
+  const { facts, observer, cache } = deps;
+  const requested = ownerOf(owner);
+  const key = `${requested.pid}:${requested.startedAtMs ?? ""}:${requested.scope ?? ""}`;
+  const cached = cache.get(key);
+  if (
+    !isFresh &&
+    cached !== undefined &&
+    Date.now() - cached.at < DESCRIPTOR_CACHE_MS &&
+    observer.revalidate(requested, cached.topology)
+  ) {
+    return cached.answer;
+  }
+  const topology = observer.observe(requested, { isFresh: true });
+  if (topology.kind === "unknown") {
+    return { kind: "unknown" };
+  }
+  const files = filesOfProcesses(facts, topology.processes);
+  if (!observer.revalidate(requested, topology)) {
+    return { kind: "unknown" };
+  }
+  const answer: ProcessWriters = { kind: "complete", coverage: topology.coverage, files };
+  if (cache.size >= MAX_CACHED_OWNERS) {
+    cache.clear();
+  }
+  cache.set(key, { at: Date.now(), topology, answer });
+  return answer;
+}
+
 /**
  * A bounded snapshot of writable regular-file descriptors for the leader and all observed descendants, read through
  * the observer's own topology and revalidated after. A missing or unreadable process, changed topology or exhausted
@@ -67,37 +105,15 @@ export function createProcessWriters(deps: {
   readonly facts: ProcessFacts;
   readonly observer: Pick<ProcessObserver, "observe" | "revalidate">;
 }): (owner: number | ProcessOwner, options?: { readonly isFresh?: boolean }) => ProcessWriters {
-  const { facts, observer } = deps;
   const cache = new Map<string, CachedWriters>();
   return (owner: number | ProcessOwner, options: { readonly isFresh?: boolean } = {}): ProcessWriters => {
     try {
-      const requested = ownerOf(owner);
-      const key = `${requested.pid}:${requested.startedAtMs ?? ""}:${requested.scope ?? ""}`;
-      const cached = cache.get(key);
-      if (
-        options.isFresh !== true &&
-        cached !== undefined &&
-        Date.now() - cached.at < DESCRIPTOR_CACHE_MS &&
-        observer.revalidate(requested, cached.topology)
-      ) {
-        return cached.answer;
-      }
-      const topology = observer.observe(requested, { isFresh: true });
-      if (topology.kind === "unknown") {
+      return readProcessWriters({ ...deps, cache }, owner, options.isFresh === true);
+    } catch (error) {
+      if (error instanceof ProcessReadUnavailableError || isExpectedFsError(error)) {
         return { kind: "unknown" };
       }
-      const files = filesOfProcesses(facts, topology.processes);
-      if (!observer.revalidate(requested, topology)) {
-        return { kind: "unknown" };
-      }
-      const answer: ProcessWriters = { kind: "complete", coverage: topology.coverage, files };
-      if (cache.size >= MAX_CACHED_OWNERS) {
-        cache.clear();
-      }
-      cache.set(key, { at: Date.now(), topology, answer });
-      return answer;
-    } catch {
-      return { kind: "unknown" };
+      throw error;
     }
   };
 }

@@ -19,6 +19,25 @@ import {
 
 /** Attach's exit code for a detach or a seat that exited. */
 const ATTACH_EXIT_ENDED = 0;
+const EXPECTED_TEARDOWN_CODES: ReadonlySet<string> = new Set([
+  "EBADF",
+  "ENOTTY",
+  "EIO",
+  "EPIPE",
+  "ENXIO",
+  "ENODEV",
+  "ECONNRESET",
+  "ERR_STREAM_DESTROYED",
+  "ERR_SOCKET_CLOSED",
+]);
+const TEARDOWN_CODE_PREFIX = /^(?:EPIPE|EIO|EBADF|ENOTTY|ENXIO|ENODEV|ECONNRESET)\b/u;
+
+function isExpectedTeardownError(error: unknown): boolean {
+  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
+    return EXPECTED_TEARDOWN_CODES.has(error.code);
+  }
+  return error instanceof Error && TEARDOWN_CODE_PREFIX.test(error.message);
+}
 
 /** The exit code of an attach that ended as `end` says. */
 function exitCodeOf(end: AttachEnd): AttachExitCode {
@@ -62,8 +81,10 @@ async function runOneSession(attach: GuardedAttach, opened: OpenedStream): Promi
   } finally {
     try {
       client.close();
-    } catch {
-      // ignore
+    } catch (error: unknown) {
+      if (!isExpectedTeardownError(error)) {
+        attach.output.err(`attach: failed to close daemon connection: ${detailOf(error)}`);
+      }
     }
   }
 }
@@ -112,8 +133,10 @@ async function runGuardedAttach(attach: GuardedAttach, first: OpenedStream): Pro
   } finally {
     try {
       tty.exitRawMode();
-    } catch {
-      // ignore
+    } catch (error: unknown) {
+      if (!isExpectedTeardownError(error)) {
+        attach.output.err(`attach: failed to exit raw mode: ${detailOf(error)}`);
+      }
     }
     removeGuard();
   }
@@ -153,13 +176,17 @@ export function installTerminalGuard(guarded: {
     isRestored = true;
     try {
       guarded.tty.exitRawMode();
-    } catch {
-      // the terminal is already gone
+    } catch (error: unknown) {
+      if (!isExpectedTeardownError(error)) {
+        guarded.output.err(`attach: failed to exit raw mode: ${detailOf(error)}`);
+      }
     }
     try {
       guarded.tty.writeBeforeExit(TERMINAL_RESTORE);
-    } catch {
-      // the terminal is already gone
+    } catch (error: unknown) {
+      if (!isExpectedTeardownError(error)) {
+        guarded.output.err(`attach: failed to restore terminal: ${detailOf(error)}`);
+      }
     }
   };
   const onFatal = (error: unknown): void => {

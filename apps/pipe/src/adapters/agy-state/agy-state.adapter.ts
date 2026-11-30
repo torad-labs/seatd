@@ -1,4 +1,5 @@
 import {
+  dirMtimeOf,
   entriesOf,
   sliceOf,
   statOf,
@@ -172,15 +173,13 @@ async function catalogOf(
   if (relative === undefined || dir === undefined) {
     return undefined;
   }
-  const stat = await Bun.file(dir)
-    .stat()
-    .catch(() => undefined);
-  if (!stat?.isDirectory()) {
+  const mtimeMs = await dirMtimeOf(dir);
+  if (mtimeMs === undefined) {
     return undefined;
   }
   const names = await entriesOf(dir, "*.json");
   const entries = await Promise.all(names.map((name) => readTool(files, relative, name, isDescribed)));
-  return { mtimeMs: stat.mtimeMs, tools: entries.filter((entry) => entry !== undefined) };
+  return { mtimeMs, tools: entries.filter((entry) => entry !== undefined) };
 }
 
 async function catalogServersOf(files: Files): Promise<readonly string[]> {

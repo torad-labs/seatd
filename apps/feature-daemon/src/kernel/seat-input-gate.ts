@@ -37,18 +37,21 @@ export function createSeatInputGate(): SeatInputGate {
 
   function exclusive<Outcome>(seat: SeatName, run: () => Promise<Outcome>): Promise<Outcome> {
     const before = tails.get(seat) ?? Promise.resolve();
-    const result = before.then(run);
-    const tail = result.then(
-      () => undefined,
-      () => undefined,
-    );
+    let release = (): void => undefined;
+    const tail = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     tails.set(seat, tail);
-    tail.then(() => {
-      if (tails.get(seat) === tail) {
-        tails.delete(seat);
+    return before.then(async () => {
+      try {
+        return await run();
+      } finally {
+        if (tails.get(seat) === tail) {
+          tails.delete(seat);
+        }
+        release();
       }
     });
-    return result;
   }
 
   function typeInTurn(seat: SeatName, type: () => void): TypedInTurn {

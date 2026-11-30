@@ -1,4 +1,5 @@
 import type { Clock } from "#kernel/clock.port.ts";
+import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { createReadingCache, type ReadingCache } from "./reading-cache.service.ts";
@@ -242,6 +243,7 @@ export interface StatusServiceDeps {
    * only so long for a new one.
    */
   readonly clock: Clock;
+  readonly logger?: Logger | undefined;
 }
 
 export interface StatusService {
@@ -261,8 +263,8 @@ export interface StatusService {
 export function createStatusService(deps: StatusServiceDeps): StatusService {
   const { screen, episodes, declarations } = deps;
   const kept: StatusReadings = {
-    activity: createReadingCache({ clock: deps.clock }),
-    assistant: createReadingCache({ clock: deps.clock }),
+    activity: createReadingCache({ clock: deps.clock, logger: deps.logger }),
+    assistant: createReadingCache({ clock: deps.clock, logger: deps.logger }),
   };
 
   async function readStatus(seat: SeatName): Promise<Result<StatusResult, StatusFailure>> {
@@ -273,27 +275,16 @@ export function createStatusService(deps: StatusServiceDeps): StatusService {
     if (reading === undefined) {
       return err({ kind: "unknownSeat", seat });
     }
-    const processSnapshot = reading.process;
-    let activity: Pick<StatusResult, "activity"> = {};
-    if (reading.activity !== undefined) {
-      activity = { activity: reading.activity };
-    }
+    const { process: proc, activity } = reading;
     const episodeResult = readEpisode(episodes, seat);
     const declarationResult = readDeclaration(declarations, seat);
     const screenResult = readScreen(screen, seat);
-    const lastAssistant = lastAssistantOf(transcriptText, screen, seat);
-
     return ok({
-      ...activity,
+      ...(activity !== undefined && { activity }),
       seat,
-      work: processSnapshot.work,
-      launch: processSnapshot.launch,
-      process: {
-        pid: processSnapshot.pid,
-        hasExited: processSnapshot.hasExited,
-        exitCode: processSnapshot.exitCode,
-        signal: processSnapshot.signal,
-      },
+      work: proc.work,
+      launch: proc.launch,
+      process: { pid: proc.pid, hasExited: proc.hasExited, exitCode: proc.exitCode, signal: proc.signal },
       processSource: "process",
       screen: screenResult.value,
       screenSource: screenResult.source,
@@ -301,7 +292,7 @@ export function createStatusService(deps: StatusServiceDeps): StatusService {
       episodeSource: episodeResult.source,
       declaration: declarationResult.value,
       declarationSource: declarationResult.source,
-      lastAssistant,
+      lastAssistant: lastAssistantOf(transcriptText, screen, seat),
     });
   }
 

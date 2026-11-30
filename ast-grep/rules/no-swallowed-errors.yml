@@ -1,0 +1,178 @@
+id: no-swallowed-errors
+language: TypeScript
+severity: error
+message: Errors must never be swallowed silently. Bind the caught error and inspect, log, wrap or rethrow it.
+note: >-
+  Biome already refuses unused catch bindings (noUselessCatchBinding), unused variables
+  (noUnusedVariables), unused function parameters (noUnusedFunctionParameters) and unused
+  expressions. That leaves four ways to drop an error unseen: omitting or ignoring the catch
+  binding (`catch { ... }`, `catch (_e)`, empty/underscore destructuring), leaving a catch or
+  rejection handler body empty (or comment-only), discarding a bound error with `void error`
+  (which Biome's noMeaninglessVoidOperator misses on `unknown`-typed errors), or discarding a
+  Promise rejection with a 0-argument, empty, or ignored callback in `.catch(...)`,
+  `["catch"](...)`, `.then(onFulfilled, onRejected)`, or `["then"](onFulfilled, onRejected)`.
+  This rule refuses all four across every app, package, test and script so no error can be
+  silently swallowed anywhere in the tree.
+files: ["apps/**/*.ts", "packages/**/*.ts", "scripts/**/*.ts"]
+utils:
+  empty-block:
+    kind: statement_block
+    not:
+      has:
+        any:
+          - { kind: expression_statement }
+          - { kind: return_statement }
+          - { kind: throw_statement }
+          - { kind: if_statement }
+          - { kind: switch_statement }
+          - { kind: for_statement }
+          - { kind: for_in_statement }
+          - { kind: while_statement }
+          - { kind: do_statement }
+          - { kind: try_statement }
+          - { kind: lexical_declaration }
+          - { kind: variable_declaration }
+          - { kind: break_statement }
+          - { kind: continue_statement }
+          - { kind: labeled_statement }
+          - { kind: statement_block }
+  ignored-destructure:
+    any:
+      - kind: object_pattern
+        not:
+          has:
+            any:
+              - { kind: pair_pattern }
+              - { kind: shorthand_property_identifier_pattern }
+              - { kind: rest_pattern }
+      - kind: array_pattern
+        not:
+          has:
+            any:
+              - { kind: identifier }
+              - { kind: object_pattern }
+              - { kind: array_pattern }
+              - { kind: rest_pattern }
+              - { kind: assignment_pattern }
+      - any:
+          - { kind: object_pattern }
+          - { kind: array_pattern }
+        has:
+          stopBy: end
+          any:
+            - { kind: shorthand_property_identifier_pattern, regex: "^_" }
+            - { kind: pair_pattern, has: { field: value, kind: identifier, regex: "^_" } }
+            - { kind: rest_pattern, has: { kind: identifier, regex: "^_" } }
+            - { kind: identifier, regex: "^_", inside: { kind: array_pattern } }
+  void-identifier:
+    kind: unary_expression
+    pattern: void $ARG
+    has:
+      field: argument
+      any:
+        - { kind: identifier }
+        - { kind: parenthesized_expression, has: { stopBy: end, kind: identifier } }
+  ignored-parameter:
+    any:
+      - kind: required_parameter
+        has:
+          field: pattern
+          any:
+            - { kind: identifier, regex: "^_" }
+            - { kind: rest_pattern, has: { kind: identifier, regex: "^_" } }
+            - { matches: ignored-destructure }
+      - kind: optional_parameter
+        has:
+          field: pattern
+          any:
+            - { kind: identifier, regex: "^_" }
+            - { matches: ignored-destructure }
+  has-any-parameter:
+    any:
+      - { kind: required_parameter }
+      - { kind: optional_parameter }
+      - { kind: rest_pattern }
+  ignored-rejection-fn:
+    any:
+      - kind: arrow_function
+        any:
+          - not:
+              any:
+                - { has: { field: parameter, kind: identifier } }
+                - { has: { field: parameters, has: { matches: has-any-parameter } } }
+          - has: { field: parameter, kind: identifier, regex: "^_" }
+          - has: { field: parameters, has: { matches: ignored-parameter } }
+          - has: { field: body, matches: empty-block }
+          - has: { field: body, matches: void-identifier }
+          - has: { field: body, kind: statement_block, has: { stopBy: end, matches: void-identifier } }
+      - kind: function_expression
+        any:
+          - not:
+              has: { field: parameters, has: { matches: has-any-parameter } }
+          - has: { field: parameters, has: { matches: ignored-parameter } }
+          - has: { field: body, matches: empty-block }
+          - has: { field: body, kind: statement_block, has: { stopBy: end, matches: void-identifier } }
+  ignored-rejection-callback:
+    any:
+      - matches: ignored-rejection-fn
+      - kind: parenthesized_expression
+        has:
+          stopBy: { not: { kind: parenthesized_expression } }
+          matches: ignored-rejection-fn
+  catch-callee:
+    any:
+      - kind: member_expression
+        has: { field: property, kind: property_identifier, regex: "^catch$" }
+      - kind: subscript_expression
+        has:
+          field: index
+          any:
+            - { kind: string, regex: "^[\"']catch[\"']$" }
+            - { kind: template_string, regex: "^`catch`$" }
+  then-callee:
+    any:
+      - kind: member_expression
+        has: { field: property, kind: property_identifier, regex: "^then$" }
+      - kind: subscript_expression
+        has:
+          field: index
+          any:
+            - { kind: string, regex: "^[\"']then[\"']$" }
+            - { kind: template_string, regex: "^`then`$" }
+rule:
+  any:
+    # A catch clause must bind the error (no bare `catch {}`, `catch (_e)`, or ignored destructuring),
+    # its body must not be empty, and it must not discard the bound error with `void error`.
+    - kind: catch_clause
+      any:
+        - not:
+            has:
+              field: parameter
+              any:
+                - { kind: identifier }
+                - { kind: object_pattern }
+                - { kind: array_pattern }
+        - has: { field: parameter, kind: identifier, regex: "^_" }
+        - has: { field: parameter, matches: ignored-destructure }
+        - has: { field: body, matches: empty-block }
+        - has: { field: body, has: { stopBy: end, matches: void-identifier } }
+    # `.catch(...)` / `["catch"](...)` must accept and handle the rejection reason.
+    - kind: call_expression
+      all:
+        - has: { field: function, matches: catch-callee }
+        - has:
+            field: arguments
+            kind: arguments
+            has:
+              nthChild: 1
+              matches: ignored-rejection-callback
+    # `.then(onFulfilled, onRejected)` / `["then"](...)` must not pass a silent/0-arg/ignored rejection handler.
+    - kind: call_expression
+      all:
+        - has: { field: function, matches: then-callee }
+        - has:
+            field: arguments
+            kind: arguments
+            has:
+              nthChild: 2
+              matches: ignored-rejection-callback

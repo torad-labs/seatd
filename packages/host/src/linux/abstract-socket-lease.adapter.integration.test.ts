@@ -7,6 +7,7 @@ import type { Result } from "../result.ts";
 import { type LeaseWorld, socketLeaseContract } from "../socket-lease.contract.ts";
 import type { HeldLease, LeaseRefused } from "../socket-lease.port.ts";
 import { createAbstractSocketLease } from "./abstract-socket-lease.adapter.ts";
+import { codeOf } from "./proc-root.ts";
 
 /*
  * Linux's lease over abstract names, against real processes and real sockets. Each case is test.serial for the
@@ -39,14 +40,17 @@ function isNameFree(name: string): boolean {
   try {
     Bun.listen({ unix: name, socket: IDLE_SOCKET_HANDLER }).stop();
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    if (codeOf(error) === "EADDRINUSE") {
+      return false;
+    }
+    throw error;
   }
 }
 
 /** Connects and waits: true when the far end closes the peer, false if it is left hanging. */
 function connectAndAwaitClose(name: string): Promise<boolean> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     let isSettled = false;
     let peer: { terminate(): void } | undefined;
     const settle = (isClosedByHolder: boolean): void => {
@@ -58,11 +62,24 @@ function connectAndAwaitClose(name: string): Promise<boolean> {
       peer?.terminate();
       resolve(isClosedByHolder);
     };
+    const fail = (error: unknown): void => {
+      if (isSettled) {
+        return;
+      }
+      isSettled = true;
+      clearTimeout(deadline);
+      peer?.terminate();
+      reject(error);
+    };
     const deadline = setTimeout(() => settle(false), CLOSE_WAIT_MS);
     deadline.unref();
     void Bun.connect({
       unix: name,
-      socket: { ...IDLE_SOCKET_HANDLER, close: () => settle(true), connectError: () => settle(false) },
+      socket: {
+        ...IDLE_SOCKET_HANDLER,
+        close: () => settle(true),
+        connectError: (_socket: unknown, error: Error) => fail(error),
+      },
     }).then(
       (connected) => {
         peer = connected;
@@ -70,7 +87,7 @@ function connectAndAwaitClose(name: string): Promise<boolean> {
           connected.terminate();
         }
       },
-      () => settle(false),
+      (error: unknown) => fail(error),
     );
   });
 }

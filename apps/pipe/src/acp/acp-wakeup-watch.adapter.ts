@@ -1,5 +1,6 @@
 import type { AgyState, TranscriptWatch } from "../adapters/agy-state/agy-state.adapter.ts";
 import type { WakeupTranscriptStep, WakeupWatcher, WakeupWatchPort } from "./acp.types.ts";
+import { describeError, errorCode } from "./acp-error.policy.ts";
 import { fullStepContentOf } from "./acp-transcript-full.policy.ts";
 import {
   fullCheckpointSummaryOf,
@@ -100,9 +101,14 @@ async function wholeStepOf(
     if (slice !== undefined) {
       return wholeOf(step, decoder.decode(slice.bytes));
     }
-  } catch {
+  } catch (error: unknown) {
     // The cut step is delivered as it is: a cut summary still says what the conversation is about, and a cut read
     // is one no message is matched to.
+    if (errorCode(error) !== "ENOENT") {
+      process.stderr.write(
+        `seatd-pipe: could not read full transcript tail for ${state.sessionId}: ${describeError(error)}\n`,
+      );
+    }
   }
   return step;
 }
@@ -178,8 +184,13 @@ async function readAndEmit(
       }
       state.onStep(step);
     }
-  } catch {
-    // Ignore transient file read errors while agy writes to its transcript.
+  } catch (error: unknown) {
+    // Log unexpected transcript read errors while agy writes to its transcript.
+    if (errorCode(error) !== "ENOENT") {
+      process.stderr.write(
+        `seatd-pipe: transcript read error for ${state.sessionId}: ${describeError(error)}\n`,
+      );
+    }
   }
 }
 

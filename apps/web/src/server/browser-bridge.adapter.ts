@@ -17,6 +17,13 @@ const CLOSE_TOO_LARGE = 1009;
 const CLOSE_FAILURE = 1011;
 const CLOSE_BACKPRESSURE = 1013;
 
+function describeConnectFailure(error: unknown): string {
+  if (error instanceof Error && error.message.length > 0) {
+    return error.message;
+  }
+  return String(error);
+}
+
 class BrowserBridgeAdapter implements BrowserBridge {
   readonly #browser: Bun.ServerWebSocket<BrowserPeer>;
   readonly #context: BrowserPeer;
@@ -52,9 +59,12 @@ class BrowserBridgeAdapter implements BrowserBridge {
     if (this.#unobserve === undefined) {
       queueMicrotask(() => this.#disconnect(CLOSE_POLICY, "Browser session is no longer valid"));
     } else {
-      void this.#connect().catch(() =>
-        this.#disconnect(CLOSE_FAILURE, "Cannot connect to the daemon for this role"),
-      );
+      void this.#connect().catch((error: unknown) => {
+        process.stderr.write(
+          `seatd-web: daemon bridge connection failed: ${describeConnectFailure(error)}\n`,
+        );
+        this.#disconnect(CLOSE_FAILURE, "Cannot connect to the daemon for this role");
+      });
     }
     return this;
   }

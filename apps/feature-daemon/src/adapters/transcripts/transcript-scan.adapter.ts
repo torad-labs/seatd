@@ -39,8 +39,11 @@ function matchUserTurn(line: string, query: TurnQuery): TurnMatch {
   let parsed: unknown;
   try {
     parsed = JSON.parse(trimmed);
-  } catch {
-    return NO_MATCH;
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return NO_MATCH;
+    }
+    throw error;
   }
   if (query.nativeMessageId !== undefined) {
     if (hasNativePeerReceipt(parsed, query.nativeMessageId)) {

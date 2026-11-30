@@ -2,6 +2,7 @@ import type { AgyState } from "../adapters/agy-state/agy-state.adapter.ts";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import type { MemoryFileText, MemoryFileType } from "./acp-context.types.ts";
+import { ignoreExpectedFsError } from "./acp-error.policy.ts";
 import {
   createMemorySection,
   importPathOf,
@@ -18,6 +19,8 @@ const MAX_FILE_BYTES = 262_144;
 const NUL = "\u0000";
 const ENTRIES = new Bun.Glob("*");
 const MARKDOWN_SUFFIX = ".md";
+const logStderr = (line: string): boolean => process.stderr.write(`seatd-pipe: ${line}\n`);
+const onFsError = (op: string): ((error: unknown) => undefined) => ignoreExpectedFsError(logStderr, op);
 
 interface MemorySource {
   readonly path: string;
@@ -53,7 +56,7 @@ async function factsOf(
 ): Promise<{ readonly identity: string; readonly bytes: number } | undefined> {
   const stats = await Bun.file(path)
     .stat()
-    .catch(() => undefined);
+    .catch(onFsError(`stat ${path}`));
   if (stats?.isFile()) {
     return { identity: `${stats.dev}:${stats.ino}`, bytes: stats.size };
   }
@@ -132,7 +135,8 @@ async function directoryEntriesOf(dir: string, addRule: (name: string) => void):
         names.push(`${name}/`);
       }
     }
-  } catch {
+  } catch (error: unknown) {
+    onFsError(`scan ${dir}`)(error);
     return [];
   }
   return rulePathsInByteOrder(names).map((name) => name.slice(0, -1));
@@ -157,7 +161,7 @@ async function rulesIn(root: MemorySource, confinement: Confinement): Promise<Re
       }
       const stats = await Bun.file(real)
         .stat()
-        .catch(() => undefined);
+        .catch(onFsError(`stat ${real}`));
       if (stats?.isDirectory()) {
         await descend(path, real);
       } else if (stats?.isFile() && name.endsWith(MARKDOWN_SUFFIX)) {
@@ -234,10 +238,8 @@ async function readMemoryFile(
     return undefined;
   }
   memory.seen.add(facts.identity);
-  let text = await Bun.file(real)
-    .slice(0, MAX_FILE_BYTES)
-    .text()
-    .catch(() => undefined);
+  const slice = Bun.file(real).slice(0, MAX_FILE_BYTES);
+  let text = await slice.text().catch(onFsError(`could not read ${real}`));
   if (text === undefined || text.includes(NUL)) {
     return undefined;
   }

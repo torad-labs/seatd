@@ -108,8 +108,11 @@ function envDenylistOf(parent: ChildEnv): readonly string[] {
     if (Array.isArray(parsed) && parsed.every((entry: unknown) => typeof entry === "string")) {
       return parsed;
     }
-  } catch {
+  } catch (error: unknown) {
     // Not a JSON array: the default holds, as nothing looser may.
+    if (!(error instanceof SyntaxError)) {
+      throw error;
+    }
   }
   return DEFAULT_ENV_DENYLIST;
 }

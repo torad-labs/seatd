@@ -15,6 +15,7 @@ import {
 } from "./pipe-child-seats.policy.ts";
 import { createOpenTurnWatch, type OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import type { Insertion } from "./pipe-relay.service.ts";
+import { describeError } from "./pipe-relay-framing.policy.ts";
 import type { PipeChild, PipeRunDeps, Registration } from "./pipe-run.types.ts";
 import {
   createRegistrationStartSessionInterceptor,
@@ -65,6 +66,7 @@ interface WatcherState {
   readonly stdout: StdoutRelay;
   readonly active: Map<string, TrackedChildSeat>;
   readonly stoppedByUser: Set<string>;
+  readonly onError: ((line: string) => void) | undefined;
   uuid(): string;
   isStopped: boolean;
   isPolling: boolean;
@@ -153,8 +155,8 @@ async function pollChildren(state: WatcherState): Promise<void> {
     if (seats !== undefined && !state.isStopped) {
       reconcileRows(state, sessionId, seats);
     }
-  } catch {
-    // Ignore transient list errors; next poll retries.
+  } catch (error: unknown) {
+    state.onError?.(`seatd-pipe: child-seat list failed: ${describeError(error)}`);
   } finally {
     state.isPolling = false;
   }
@@ -168,19 +170,20 @@ function interceptStopSeat(state: WatcherState, line: string): boolean {
   state.stoppedByUser.add(stop.seat);
   const client = state.source.client();
   if (client !== undefined) {
-    void client.killSeat(stop.seat).catch(() => undefined);
+    void client.killSeat(stop.seat).catch((error: unknown) => {
+      state.onError?.(`seatd-pipe: failed to stop child seat ${stop.seat}: ${describeError(error)}`);
+    });
   }
   const sessionId = state.stdout.sessionId();
   if (state.active.delete(stop.seat) && sessionId !== undefined) {
-    state.stdout.insertLine(
-      childTaskNotificationLine({
-        seat: stop.seat,
-        status: "stopped",
-        summary: "Stopped from Desktop",
-        sessionId,
-        uuid: state.uuid(),
-      }),
-    );
+    const notification = childTaskNotificationLine({
+      seat: stop.seat,
+      status: "stopped",
+      summary: "Stopped from Desktop",
+      sessionId,
+      uuid: state.uuid(),
+    });
+    state.stdout.insertLine(notification);
     state.stdout.insertLine(
       childBackgroundTasksLine([...state.active.values()], { sessionId, uuid: state.uuid() }),
     );
@@ -209,6 +212,7 @@ function createChildSeatWatcher(options: {
   readonly source: ChildSeatSource;
   readonly stdout: StdoutRelay;
   readonly pollMs?: number;
+  onError?(line: string): void;
   uuid?(): string;
 }): ChildSeatWatcher {
   const state: WatcherState = {
@@ -218,6 +222,7 @@ function createChildSeatWatcher(options: {
     stdout: options.stdout,
     active: new Map(),
     stoppedByUser: new Set(),
+    onError: options.onError,
     uuid: options.uuid ?? ((): string => crypto.randomUUID()),
     isStopped: false,
     isPolling: false,
@@ -238,7 +243,7 @@ function createChildSeatWatcher(options: {
 
 /** Builds the stdout relay, child-seat watcher, and start_session model enforcer for a Desktop pipe seat. */
 function createDesktopOutputFacade(
-  deps: Pick<PipeRunDeps, "desktop">,
+  deps: Pick<PipeRunDeps, "desktop" | "err">,
   registration: Registration,
   firstChild: PipeChild,
 ): DesktopOutputFacade | undefined {
@@ -253,14 +258,14 @@ function createDesktopOutputFacade(
       openTurn?.onChildLine(line);
       interceptor?.onChildLine(line);
     },
+    onError: deps.err,
   });
   openTurn = createOpenTurnWatch(stdout, { frames: desktop.frames });
   interceptor = createRegistrationStartSessionInterceptor(registration, {
     bridge: desktop.startSession,
     writeToDesktop: (line: string): void => stdout.insertLine(line),
   });
-  const attachChild = openTurn.attach;
-  attachChild(firstChild);
+  openTurn.attach(firstChild);
   const source: ChildSeatSource = {
     parentSeat: registration.plan.seat,
     get isDone(): boolean {
@@ -274,7 +279,7 @@ function createDesktopOutputFacade(
       return clientOfSeatd(client);
     },
   };
-  const baseChildSeats = createChildSeatWatcher({ source, stdout });
+  const baseChildSeats = createChildSeatWatcher({ source, stdout, onError: deps.err });
   return {
     childSeats: {
       tryInterceptControl: (line: string): boolean => baseChildSeats.tryInterceptControl(line),
@@ -286,7 +291,7 @@ function createDesktopOutputFacade(
     },
     bindInput: (insert: (line: string) => Promise<Insertion>): void => interceptor.bindInsert(insert),
     controllerHooks: {
-      onChildStarted: attachChild,
+      onChildStarted: openTurn.attach,
       onInterceptControl: (line: string): boolean =>
         baseChildSeats.tryInterceptControl(line) || interceptor.tryInterceptStdin(line),
       openTurn,

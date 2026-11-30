@@ -172,8 +172,11 @@ function parseStopSeatRequest(
   let parsed: unknown;
   try {
     parsed = JSON.parse(line);
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return undefined;
+    }
+    throw error;
   }
   if (!isPlainRecord(parsed) || stringProperty(parsed, "type") !== "control_request") {
     return undefined;

@@ -68,7 +68,7 @@ function attachFlagOf(mode: SpawnAttachOptions["mode"]): "--raw" | "--safe" {
   return "--safe";
 }
 
-/** Reads the stream into text until it ends or `stop` is called. Read errors end the reading quietly. */
+/** Reads the stream into text until it ends or `stop` is called. Unexpected read errors are reported to stderr. */
 function pumpText(stream: ReadableStream<Uint8Array>, decoder: TextDecoder): TextPump {
   const reader = stream.getReader();
   const state: { isReading: boolean; text: string } = { isReading: true, text: "" };
@@ -81,8 +81,10 @@ function pumpText(stream: ReadableStream<Uint8Array>, decoder: TextDecoder): Tex
         }
         state.text += decoder.decode(result.value, { stream: true });
       }
-    } catch {
-      // ignore
+    } catch (error: unknown) {
+      if (state.isReading) {
+        process.stderr.write(`attach-child stream read failed: ${String(error)}\n`);
+      }
     }
   };
   void pumping();
@@ -91,9 +93,11 @@ function pumpText(stream: ReadableStream<Uint8Array>, decoder: TextDecoder): Tex
     stop: (): void => {
       state.isReading = false;
       try {
-        reader.cancel().catch(() => undefined);
-      } catch {
-        // ignore
+        void reader.cancel().catch((error: unknown) => {
+          process.stderr.write(`attach-child stream cancel failed: ${String(error)}\n`);
+        });
+      } catch (error: unknown) {
+        process.stderr.write(`attach-child stream cancel threw: ${String(error)}\n`);
       }
     },
   };
@@ -108,6 +112,18 @@ async function waitUntil(isDone: () => boolean, daemon: BootedDaemon, timeoutMs:
   }
 }
 
+function isProcessGone(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "ESRCH";
+}
+
+function isClosedPipe(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    (error.code === "EPIPE" || error.code === "EBADF" || error.code === "ECONNRESET")
+  );
+}
+
 async function detachChild(attachHandle: AttachChild): Promise<number> {
   await writeToChild(attachHandle, "\x01d");
   const exited = await Promise.race([
@@ -117,8 +133,10 @@ async function detachChild(attachHandle: AttachChild): Promise<number> {
   if (exited === DID_NOT_EXIT) {
     try {
       attachHandle.child.kill(SIGKILL_NUMBER);
-    } catch {
-      // ignore
+    } catch (error: unknown) {
+      if (!isProcessGone(error)) {
+        throw error;
+      }
     }
     return DID_NOT_EXIT;
   }
@@ -215,8 +233,10 @@ export async function writeToChild(attachHandle: AttachChild, text: string): Pro
   stdin.write(text);
   try {
     await stdin.flush();
-  } catch {
-    // ignore
+  } catch (error: unknown) {
+    if (!isClosedPipe(error)) {
+      throw error;
+    }
   }
 }
 
@@ -232,10 +252,14 @@ export async function finishAttach(attachHandle: AttachChild): Promise<number> {
 export function cleanUpAttach(cleanups: Cleanups, attachHandle: AttachChild): void {
   cleanups.add(async () => {
     attachHandle.stopReading();
-    try {
-      attachHandle.child.kill(SIGKILL_NUMBER);
-    } catch {
-      // ignore
+    if (attachHandle.child.exitCode === null && attachHandle.child.signalCode === null) {
+      try {
+        attachHandle.child.kill(SIGKILL_NUMBER);
+      } catch (error: unknown) {
+        if (!isProcessGone(error)) {
+          throw error;
+        }
+      }
     }
     await Bun.spawn(["rm", "-f", attachHandle.sizeFile]).exited;
   });

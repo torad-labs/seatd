@@ -1,5 +1,6 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
+import { describeError } from "./acp-error.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
 import {
   parseInitializeMcpRequest,
@@ -18,7 +19,9 @@ import { type AcpSessionState, refreshMcpOnResume, storeManifests } from "./acp-
 
 function enqueueMcpMutation(state: AcpSessionState, work: () => Promise<void>): Promise<void> {
   const next = state.mcpRefreshChain.then(work, work);
-  state.mcpRefreshChain = next.catch(() => undefined);
+  state.mcpRefreshChain = next.catch((error: unknown): void => {
+    state.deps.log(`seatd-pipe: MCP server update failed: ${describeError(error)}`);
+  });
   return next;
 }
 
@@ -26,7 +29,9 @@ async function refreshOwnMcpServers(state: AcpSessionState): Promise<void> {
   if (state.deps.readOwnMcpServers === undefined) {
     return;
   }
-  const reloaded = await state.deps.readOwnMcpServers().catch(() => undefined);
+  const reloaded = await state.deps.readOwnMcpServers().catch((error: unknown) => {
+    state.deps.log(`seatd-pipe: could not reload agy MCP config: ${describeError(error)}`);
+  });
   if (reloaded !== undefined) {
     state.ownMcpServers = reloaded;
   }

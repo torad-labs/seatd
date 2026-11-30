@@ -135,6 +135,7 @@ interface SdkBridgeOptions {
   readonly share?: McpShare | undefined;
   /** `agy` listed a relayed server's tools on the loopback, given `toolsListResult`: it is connecting that server. */
   onToolsListed?(serverName: string, toolsListResult: JsonRecord): void;
+  readonly log?: ((line: string) => void) | undefined;
 }
 
 interface TranscriptStore {

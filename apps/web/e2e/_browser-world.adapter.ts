@@ -174,17 +174,18 @@ function reserveOrigin(): string {
 }
 async function waitForGateway(origin: string, child: Child): Promise<void> {
   const deadline = performance.now() + START_TIMEOUT_MS;
+  let lastError: unknown;
   while (performance.now() < deadline && child.process.exitCode === null) {
     try {
       if ((await fetch(origin, { signal: AbortSignal.timeout(COMMAND_TIMEOUT_MS) })).ok) {
         return;
       }
-    } catch {
-      // Wait for the owned gateway to bind.
+    } catch (error: unknown) {
+      lastError = error;
     }
     await Bun.sleep(POLL_MS);
   }
-  throw new Error(`Browser fixture gateway did not become ready: ${child.log}`);
+  throw new Error(`Browser fixture gateway did not become ready (${String(lastError)}): ${child.log}`);
 }
 async function stopService({ child, name, stopTimeoutMs }: Service): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -280,13 +281,7 @@ async function startBrowserWorld(): Promise<BrowserWorld> {
   const services: Service[] = [];
   const folder = await ownedBrowserFolder(() => services.map(({ child }) => child.process));
   await requireCommand({ command: ["/bin/mkdir", "-m", "700", folder], cwd: "/tmp" });
-  const fixture: Fixture = {
-    folder,
-    out,
-    state: `${folder}/state`,
-    env: environmentOf(folder),
-    services,
-  };
+  const fixture: Fixture = { folder, out, state: `${folder}/state`, env: environmentOf(folder), services };
   try {
     return await startFixture(fixture);
   } catch (error) {

@@ -4,7 +4,7 @@ const STORAGE_KEY = "seatd-web-session";
 const HTTP_UNAUTHORIZED = 401;
 const HTTP_FORBIDDEN = 403;
 
-function sessionOf(value: unknown): WebSession {
+function parseSession(value: unknown): WebSession | undefined {
   if (
     typeof value !== "object" ||
     value === null ||
@@ -17,9 +17,17 @@ function sessionOf(value: unknown): WebSession {
     !("expiresAt" in value) ||
     typeof value.expiresAt !== "number"
   ) {
-    throw new Error("The server returned an invalid access grant.");
+    return undefined;
   }
   return { credential: value.credential, role: value.role, mode: value.mode, expiresAt: value.expiresAt };
+}
+
+function sessionOf(value: unknown): WebSession {
+  const parsed = parseSession(value);
+  if (parsed === undefined) {
+    throw new Error("The server returned an invalid access grant.");
+  }
+  return parsed;
 }
 
 async function responseOf(response: Response): Promise<unknown> {
@@ -39,12 +47,21 @@ function storedSession(): WebSession | undefined {
   if (stored === null) {
     return undefined;
   }
+  let parsed: unknown;
   try {
-    return sessionOf(JSON.parse(stored));
-  } catch {
-    sessionStorage.removeItem(STORAGE_KEY);
-    return undefined;
+    parsed = JSON.parse(stored);
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      sessionStorage.removeItem(STORAGE_KEY);
+      return undefined;
+    }
+    throw error;
   }
+  const session = parseSession(parsed);
+  if (session === undefined) {
+    sessionStorage.removeItem(STORAGE_KEY);
+  }
+  return session;
 }
 
 /** Remove invitation data from history before doing any network work. */

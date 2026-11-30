@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
 import { controlLine } from "./_acp-fake.ts";
 import { inboxKeyPath, readyWithin } from "./_acp-peer-scene.ts";
+import { isPidAliveOnError } from "./acp-error.policy.ts";
 
 /*
  * A real `seatd-pipe --acp` stopped the way the launcher stops an outgoing translator at a model swap
@@ -40,8 +41,8 @@ function isGroupAlive(pid: number): boolean {
   try {
     process.kill(-pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error: unknown) {
+    return isPidAliveOnError(error);
   }
 }
 

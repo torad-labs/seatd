@@ -144,6 +144,7 @@ export async function bootDaemon(home: DaemonHome, options: BootOptions = {}): P
     bootExit = code;
   });
   const { host, token: hostToken } = await connectHostWhenReady(root, () => bootExit);
+  let stopped: Promise<number> | undefined;
   return {
     home,
     root,
@@ -152,12 +153,17 @@ export async function bootDaemon(home: DaemonHome, options: BootOptions = {}): P
     exited,
     connect: async (token: string): Promise<SeatdClient> =>
       unwrap(await createSeatdClient({ socketPath: root.config.socketPath, token })),
-    stop: async (): Promise<number> => {
-      host.close();
-      root.signals.raise("SIGTERM");
-      const code = await drive(root, exited);
-      await root[Symbol.asyncDispose]();
-      return code;
+    stop: (): Promise<number> => {
+      stopped ??= (async (): Promise<number> => {
+        host.close();
+        if (bootExit === undefined) {
+          root.signals.raise("SIGTERM");
+        }
+        const code = await drive(root, exited);
+        await root[Symbol.asyncDispose]();
+        return code;
+      })();
+      return stopped;
     },
   };
 }

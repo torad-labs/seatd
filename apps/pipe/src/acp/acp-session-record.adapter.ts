@@ -2,6 +2,7 @@ import { removeFileIfThereSync } from "../adapters/host-files/peer-files.adapter
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import { hostPidDomain, readProcStart } from "../composition/platform.ts";
 import type { SessionRecordStore } from "./acp.types.ts";
+import { describeError } from "./acp-error.policy.ts";
 import { peerRecordFields } from "./acp-peer-record.policy.ts";
 
 /*
@@ -67,8 +68,11 @@ function createSessionRecordStore(options: {
       }
       try {
         replacePrivateFileSync(options.path, JSON.stringify(record));
-      } catch {
-        // Ignore session record write errors so Desktop turns continue uninterrupted.
+      } catch (error: unknown) {
+        // Log but keep Desktop turns uninterrupted when the session record cannot be written.
+        process.stderr.write(
+          `seatd-pipe: could not write session record ${options.path}: ${describeError(error)}\n`,
+        );
       }
     },
     remove: (): Promise<void> => Promise.resolve(removeFileIfThereSync(options.path)),

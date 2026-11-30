@@ -1,4 +1,5 @@
 import type { AcpAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
+import { describeError } from "./acp-error.policy.ts";
 import { isHeldByHooks } from "./acp-hook-admission.policy.ts";
 import { recordInboxOutcome, watchInboxPrompt } from "./acp-inbox-cancel.service.ts";
 import { retireSteer, settleInboxSteer } from "./acp-inbox-steer.service.ts";
@@ -194,7 +195,9 @@ function steerPeer(
       }
       steerQueuedUser(state, { isFreshOnly: peer.isFreshOnly });
     })
-    .catch(() => state.deps.log("seatd-pipe: peer steer failed"));
+    .catch((error: unknown): void =>
+      state.deps.log(`seatd-pipe: peer steer failed: ${describeError(error)}`),
+    );
 }
 
 /** A step of the running turn ended: a message `agy` refused while a question was open is tried again. */

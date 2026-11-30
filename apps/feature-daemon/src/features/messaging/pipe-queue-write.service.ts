@@ -9,9 +9,18 @@ const NO_PIPE_INBOX = "no-pipe-inbox";
 
 /** Runs one write after every write before it: the launcher takes one line of a seat at a time. */
 function serially<Answer>(state: PipeState, write: () => Promise<Answer>): Promise<Answer> {
-  const run = state.writing.then(write, write);
-  state.writing = run.catch((): undefined => undefined);
-  return run;
+  const before = state.writing;
+  let release = (): void => undefined;
+  state.writing = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return before.then(async () => {
+    try {
+      return await write();
+    } finally {
+      release();
+    }
+  });
 }
 
 function writeWhileCurrent(state: PipeState, write: () => Promise<PipeWrite>): Promise<PipeWrite> {

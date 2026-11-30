@@ -7,8 +7,11 @@ export function commandInput(source: string): Result<JsonObject, string> {
   let value: JsonValue;
   try {
     value = JSON.parse(source);
-  } catch {
-    return err("standard input must contain a JSON object");
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return err("standard input must contain a JSON object");
+    }
+    throw error;
   }
   if (!isJsonObjectValue(value)) {
     return err("standard input must contain a JSON object");

@@ -42,12 +42,29 @@ function holderPidIn(lines: readonly string[]): number | undefined {
   return undefined;
 }
 
+function stopHolderIfAlive(holder: number | undefined): unknown {
+  if (holder === undefined) {
+    return undefined;
+  }
+  try {
+    process.kill(holder, "SIGTERM");
+    return undefined;
+  } catch (error: unknown) {
+    if (error instanceof Error && "code" in error && error.code === "ESRCH") {
+      return undefined;
+    }
+    return error;
+  }
+}
+
 testsOn("darwin", () => {
   test(
     "a daemon started on a Mac binds its socket and says once which caps this host cannot hold",
     async () => {
       const place = `/tmp/seatd-platform-${crypto.randomUUID()}`;
       let holder: number | undefined;
+      let primaryError: unknown;
+      let teardownError: unknown;
       try {
         const child = Bun.spawn([process.execPath, DAEMON_ENTRY], {
           env: Object.fromEntries([
@@ -69,15 +86,18 @@ testsOn("darwin", () => {
         holder = holderPidIn(lines);
         expect(isBound).toBe(true);
         expect(lines.filter((line) => line.includes(CAPS_WARNING))).toHaveLength(1);
+      } catch (error: unknown) {
+        primaryError = error;
+        throw error;
       } finally {
-        if (holder !== undefined) {
-          try {
-            process.kill(holder, "SIGTERM");
-          } catch {
-            // It ended with the daemon.
-          }
-        }
+        teardownError = stopHolderIfAlive(holder);
         await Bun.spawn(["/bin/rm", "-rf", place]).exited;
+        if (teardownError !== undefined && primaryError !== undefined) {
+          process.stderr.write(`daemon-platform holder stop failed after error: ${String(teardownError)}\n`);
+        }
+      }
+      if (teardownError !== undefined) {
+        throw teardownError;
       }
     },
     START_TEST_MS,

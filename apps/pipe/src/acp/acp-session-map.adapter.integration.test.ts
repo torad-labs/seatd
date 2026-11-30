@@ -71,9 +71,11 @@ test("a session map that cannot be saved is said on the log, not dropped in sile
 
   const logs = await openedLogs(["--session-id=s-named"], { sessionsDir: `${root}/sessions` });
 
-  expect(logs).toContain(
-    "seatd-pipe: could not save the session map for s-named; a resume will hand over text",
-  );
+  expect(
+    logs.some((line) =>
+      line.startsWith("seatd-pipe: could not save the session map for s-named; a resume will hand over text"),
+    ),
+  ).toBe(true);
 });
 
 test.each([

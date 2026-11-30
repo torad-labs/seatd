@@ -1,5 +1,6 @@
 import type { Environment } from "@seatd/protocol/variable-names";
 import { claudeProjectFolderOf } from "./acp-args.policy.ts";
+import { describeError, errorCode } from "./acp-error.policy.ts";
 import {
   claudeConfigDirOf,
   claudeSessionRecordPathOf,
@@ -49,7 +50,11 @@ async function sessionIdOfPid(env: Environment, pid: number): Promise<string | u
     if (typeof sessionId === "string" && sessionId.length > 0) {
       return sessionId;
     }
-  } catch {
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError || errorCode(error) === "ENOENT") {
+      return undefined;
+    }
+    process.stderr.write(`seatd-pipe: could not read session record ${path}: ${describeError(error)}\n`);
     return undefined;
   }
   return undefined;

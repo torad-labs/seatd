@@ -212,7 +212,12 @@ export function baselineBeforePaste(state: MessagingState, delivery: StoredDeliv
       isNative: delivery.delivery === "channel",
       nativeSessionId: delivery.nativeSessionId,
     });
-  } catch {
+  } catch (error) {
+    state.logger?.warn("transcript baseline read before paste failed", {
+      seat: delivery.recipient,
+      messageId: delivery.messageId,
+      error,
+    });
     return undefined;
   }
 }
@@ -225,7 +230,11 @@ export function baselineBeforePaste(state: MessagingState, delivery: StoredDeliv
 export function keepsTranscript(state: MessagingState, seat: SeatName): boolean {
   try {
     return state.transcripts.keepsTranscript(seat);
-  } catch {
+  } catch (error) {
+    state.logger?.warn("transcript availability probe failed; assuming transcript is kept", {
+      seat,
+      error,
+    });
     return true;
   }
 }
@@ -250,7 +259,12 @@ export function lookAtTranscript(state: MessagingState, delivery: StoredDelivery
       return { kind: "unanswered", check: "transcript-missing", adopted: undefined };
     }
     return lookAtRead(state, delivery, read);
-  } catch {
+  } catch (error) {
+    state.logger?.warn("transcript confirmation read failed", {
+      seat: delivery.recipient,
+      messageId: delivery.messageId,
+      error,
+    });
     return { kind: "unanswered", check: "transcript-unreadable", adopted: undefined };
   }
 }

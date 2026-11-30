@@ -25,6 +25,21 @@ interface WatchDirectoryFileOptions {
   onError?(): void;
 }
 
+const STAT_ABSENT_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR", "ELOOP", "EACCES", "EPERM"]);
+const WATCH_UNAVAILABLE_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "ENOTDIR",
+  "ENOSPC",
+  "EMFILE",
+  "EACCES",
+  "EPERM",
+]);
+const WATCH_CLOSE_IGNORED_CODES: ReadonlySet<string> = new Set(["EBADF", "ENOENT", "EINVAL"]);
+
+function hasErrnoCode(error: unknown, codes: ReadonlySet<string>): boolean {
+  return error instanceof Error && "code" in error && typeof error.code === "string" && codes.has(error.code);
+}
+
 /** Reads `(size, ino, dev)` for `path`, or `undefined` when the file does not exist or cannot be stated. */
 function readFileIdentity(path: string): FileIdentity | undefined {
   try {
@@ -34,8 +49,11 @@ function readFileIdentity(path: string): FileIdentity | undefined {
       return { size, ino, dev, mtimeMs };
     }
     return undefined;
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    if (hasErrnoCode(error, STAT_ABSENT_CODES)) {
+      return undefined;
+    }
+    throw error;
   }
 }
 
@@ -55,8 +73,10 @@ function watchDirectoryFile(options: WatchDirectoryFileOptions): FileWatchHandle
       isClosed = true;
       try {
         watcher.close();
-      } catch {
-        // Ignore close errors on already-closed OS watchers.
+      } catch (error: unknown) {
+        if (!hasErrnoCode(error, WATCH_CLOSE_IGNORED_CODES)) {
+          throw error;
+        }
       }
     };
     watcher.on("error", () => {
@@ -64,8 +84,11 @@ function watchDirectoryFile(options: WatchDirectoryFileOptions): FileWatchHandle
       options.onError?.();
     });
     return { close };
-  } catch {
-    return undefined;
+  } catch (error: unknown) {
+    if (hasErrnoCode(error, WATCH_UNAVAILABLE_CODES)) {
+      return undefined;
+    }
+    throw error;
   }
 }
 

@@ -1,4 +1,5 @@
 import type { JsonRecord, SdkMessageForwarder } from "./acp.types.ts";
+import { describeError } from "./acp-error.policy.ts";
 import { callSessionMgmt } from "./acp-session-mgmt.service.ts";
 import { startedSessionIdOf } from "./acp-start-session-model.policy.ts";
 import { enforceOnStartedChild, enforceStartSessionModel } from "./acp-start-session-model.service.ts";
@@ -48,6 +49,7 @@ interface EnforcerState {
   readonly forward: SdkMessageForwarder;
   sleep(milliseconds: number): Promise<void>;
   readonly every: Every;
+  readonly log: ((line: string) => void) | undefined;
   readonly proposals: Map<string, StartSessionProposal>;
   readonly known: Set<string>;
   stopWatch: (() => void) | undefined;
@@ -82,6 +84,7 @@ function enforceProposal(
   return enforceOnStartedChild({
     forward: state.forward,
     sleep: state.sleep,
+    log: state.log,
     childSessionId: sessionId,
     intent: proposal.intent,
     reply,
@@ -114,8 +117,11 @@ async function readOnce(state: EnforcerState): Promise<void> {
         }
       }
     }
-  } catch {
+  } catch (error: unknown) {
     // A list that cannot be read now is read again at the next tick.
+    state.log?.(
+      `seatd-pipe: could not poll linked sessions for start_session proposal: ${describeError(error)}`,
+    );
   } finally {
     state.isReading = false;
     stopWatchWhenIdle(state);
@@ -183,6 +189,7 @@ async function afterCall(state: EnforcerState, call: AnsweredCall): Promise<Json
     reply,
     forward: state.forward,
     sleep: state.sleep,
+    log: state.log,
   });
 }
 
@@ -191,11 +198,13 @@ function createStartSessionEnforcer(options: {
   readonly forward: SdkMessageForwarder;
   sleep?(milliseconds: number): Promise<void>;
   readonly every?: Every | undefined;
+  readonly log?: ((line: string) => void) | undefined;
 }): StartSessionEnforcer {
   const state: EnforcerState = {
     forward: options.forward,
     sleep: options.sleep ?? ((milliseconds: number): Promise<void> => Bun.sleep(milliseconds)),
     every: options.every ?? everyOfTimers,
+    log: options.log,
     proposals: new Map(),
     known: new Set(),
     stopWatch: undefined,
@@ -203,7 +212,11 @@ function createStartSessionEnforcer(options: {
     isClosed: false,
   };
   return {
-    afterCall: (call: AnsweredCall): Promise<JsonRecord> => afterCall(state, call).catch(() => call.reply),
+    afterCall: (call: AnsweredCall): Promise<JsonRecord> =>
+      afterCall(state, call).catch((error: unknown) => {
+        state.log?.(`seatd-pipe: start_session post-call hook failed: ${describeError(error)}`);
+        return call.reply;
+      }),
     close: (): void => {
       state.isClosed = true;
       state.proposals.clear();

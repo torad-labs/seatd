@@ -103,7 +103,8 @@ function rolloutPlaceOf(
 function listKnownProcesses(deps: TranscriptAdapterDeps): readonly KnownSeatProcess[] | undefined {
   try {
     return deps.listSeatProcesses?.() ?? [];
-  } catch {
+  } catch (error) {
+    deps.logger?.warn("listing known seat processes failed", { error });
     return undefined;
   }
 }

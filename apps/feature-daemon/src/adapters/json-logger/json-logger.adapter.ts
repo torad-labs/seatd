@@ -55,6 +55,22 @@ function serialize(options: {
   }
 }
 
+const EXPECTED_CLOSED_SINK_CODES: ReadonlySet<string> = new Set([
+  "EPIPE",
+  "EBADF",
+  "ECONNRESET",
+  "ERR_STREAM_DESTROYED",
+]);
+
+function isClosedSinkError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    EXPECTED_CLOSED_SINK_CODES.has(error.code)
+  );
+}
+
 export type LogLevel = "info" | "warn" | "error";
 
 export interface JsonLoggerDeps {
@@ -62,6 +78,8 @@ export interface JsonLoggerDeps {
   readonly sink: Bun.BunFile;
   /** The lowest level written. */
   readonly level: LogLevel;
+  /** Optional observer invoked when writing or flushing the sink fails. */
+  onSinkError?(error: unknown): void;
 }
 
 /**
@@ -72,19 +90,28 @@ export interface JsonLoggerDeps {
 export function createJsonLogger(deps: JsonLoggerDeps): Logger {
   const writer = deps.sink.writer();
   const threshold = LEVEL_RANK[deps.level];
+  let isSinkClosed = false;
+
+  function onSinkFailure(error: unknown): void {
+    if (isClosedSinkError(error)) {
+      isSinkClosed = true;
+    }
+    deps.onSinkError?.(error);
+  }
 
   function log(level: LogLevel, message: string, fields: LogFields | undefined): void {
-    if (LEVEL_RANK[level] < threshold) {
+    if (isSinkClosed || LEVEL_RANK[level] < threshold) {
       return;
     }
     try {
       writer.write(`${serialize({ level, message, fields })}\n`);
       const flushed: number | Promise<number> = writer.flush();
       if (flushed instanceof Promise) {
-        flushed.catch(() => undefined);
+        void flushed.catch(onSinkFailure);
       }
-    } catch {
-      // See above: the sink is gone, and there is nowhere to report it.
+    } catch (error) {
+      // See above: the sink is gone, and there is nowhere to report it unless an observer is attached.
+      onSinkFailure(error);
     }
   }
 

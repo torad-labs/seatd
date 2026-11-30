@@ -1,4 +1,5 @@
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import { describeError } from "./acp-error.policy.ts";
 import { userReplayFrame } from "./acp-frames.policy.ts";
 import { takeHookContextBlocks } from "./acp-hook-admission.policy.ts";
 import { isInboxEntry, notePromptSent } from "./acp-inbox-cancel.service.ts";
@@ -147,8 +148,8 @@ function showSteered(state: AcpSessionState): void {
   }
   for (const entry of state.steer.unshown.splice(0)) {
     live.drawer.flushOpenMessage("end_turn");
-    presentUserEntry(state, live, entry).catch((): void =>
-      state.deps.log("seatd-pipe: could not write a steered user message's line"),
+    presentUserEntry(state, live, entry).catch((error: unknown): void =>
+      state.deps.log(`seatd-pipe: could not write a steered user message's line: ${describeError(error)}`),
     );
   }
 }
@@ -159,7 +160,12 @@ function showSteered(state: AcpSessionState): void {
  */
 function recordEnqueued(
   live: LiveSession,
-  queued: { readonly parsed: JsonRecord; readonly uuid: string; readonly isPeer: boolean },
+  queued: {
+    readonly parsed: JsonRecord;
+    readonly uuid: string;
+    readonly isPeer: boolean;
+    readonly log?: ((line: string) => void) | undefined;
+  },
 ): Promise<void> | undefined {
   let origin = recordField(queued.parsed, "origin");
   if (queued.parsed.seatdInbox === true && !queued.isPeer) {
@@ -178,7 +184,9 @@ function recordEnqueued(
   }
   const written = live.drawer.persistQueueOperation(record);
   // Only a steer waits for it; a record that could not be written is that steer's to answer.
-  written.catch(() => undefined);
+  written.catch((error: unknown): void => {
+    queued.log?.(`seatd-pipe: could not record queued peer message: ${describeError(error)}`);
+  });
   return written;
 }
 

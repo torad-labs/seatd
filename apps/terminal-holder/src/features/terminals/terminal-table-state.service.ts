@@ -8,6 +8,13 @@ import type { TerminalWaitObservation } from "./terminal-wait.port.ts";
 
 const MAX_PENDING_WAITS = 64;
 
+function describeError(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
 export interface TerminalEntry {
   readonly id: number;
   readonly pid: number;
@@ -71,12 +78,13 @@ export async function observeInput(
 ): Promise<TerminalWaitObservation> {
   const { pid, startIdentity } = options;
   const entry = visibleTerminal(state, id);
-  const unknown = (): TerminalWaitObservation => ({
+  const unknown = (reason: string): TerminalWaitObservation => ({
     sampledAt: state.deps.clock.now(),
     cpuTicks: null,
     hasTerminalInputWait: false,
-    reason: "The terminal leader is not live or has no readable owned-PTY evidence.",
+    reason,
   });
+  const unavailableReason = "The terminal leader is not live or has no readable owned-PTY evidence.";
   if (
     state.pendingWaits >= MAX_PENDING_WAITS ||
     entry === undefined ||
@@ -85,7 +93,7 @@ export async function observeInput(
     !isRunning(entry) ||
     entry.launched.observeInput === undefined
   ) {
-    return unknown();
+    return unknown(unavailableReason);
   }
   state.pendingWaits += 1;
   try {
@@ -93,9 +101,10 @@ export async function observeInput(
     if (visibleTerminal(state, id) === entry && !entry.isClosed && isRunning(entry)) {
       return answer;
     }
-    return unknown();
-  } catch {
-    return unknown();
+    return unknown(unavailableReason);
+  } catch (error: unknown) {
+    state.deps.logger.warn("terminal input wait observation failed", { id, pid, error });
+    return unknown(`The terminal input wait observation failed: ${describeError(error)}`);
   } finally {
     state.pendingWaits -= 1;
   }

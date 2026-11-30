@@ -233,8 +233,16 @@ function canStartRealScopes(overrides: Partial<SystemdScopesDeps> = {}): boolean
       timeout: USER_MANAGER_PROBE_TIMEOUT_MS,
     });
     return answer.exitCode === 0;
-  } catch {
-    return false;
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      typeof error.code === "string" &&
+      (error.code === "ENOENT" || error.code === "EACCES" || error.code === "ENOTDIR")
+    ) {
+      return false;
+    }
+    throw error;
   }
 }
 
