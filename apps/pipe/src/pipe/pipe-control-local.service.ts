@@ -198,7 +198,8 @@ function unwrittenOutcome(
     case "stopped-writing":
       return failed(id, `the seat's launcher stopped while set_model was being written${may}`, "uncertain");
     case "uncertain":
-      return failed(id, "writing set_model to the program failed; the seat's input is closed", "transport");
+      // It may have reached a program, and a swap it set off answers it if that fails: the absorb stays.
+      return failed(id, `writing set_model to the program failed part way${may}`, "uncertain");
     default:
       return failed(id, "seat input closed before set_model could be sent", "transport");
   }

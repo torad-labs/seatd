@@ -99,6 +99,28 @@ test("pipeSetModel absorbs rollback control_response(error) when cross-harness s
   await scene.finish(rolledBack);
 });
 
+test("a swap that fails once its replacement took over never answers Desktop for set_model, which it never asked", async () => {
+  // The replacement starts and takes the replayed lines, then its input closes as set_model is written to it.
+  const second = makeFakeChild(SECOND_PID, { failOn: "set_model" });
+  const scene = await createLocalScene({
+    callerLines: [initLine("init-fs")],
+    uuid: uuidsOf("fs-1"),
+    start: (): PipeChild => second.child,
+  });
+  const outcome = await scene.control.execute({
+    id: "ctrl-fs",
+    kind: "pipeSetModel",
+    model: OTHER_HARNESS_MODEL,
+  });
+  await second.child.exited;
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+  await scene.openTurn.drain();
+  expect(hasLineWith(scene.toDesktop, "seatd-pipe-set-model-fs-1")).toBe(false);
+  expect(outcome).toMatchObject({ ok: false, errorKind: "uncertain" });
+});
+
 test("a switch the program answered leaves nothing for a later swap to answer Desktop for", async () => {
   const second = makeFakeChild(SECOND_PID);
   const scene = await createLocalScene({

@@ -70,7 +70,7 @@ test("a set_model whose write failed fails at once, the clock not moved at all",
   });
   expect(
     await scene.control.execute({ id: "ctrl-broken", kind: "pipeSetModel", model: SAME_HARNESS_MODEL }),
-  ).toMatchObject({ ok: false, errorKind: "transport", reason: expect.stringContaining("failed") });
+  ).toMatchObject({ ok: false, errorKind: "uncertain", reason: expect.stringContaining("failed part way") });
   await scene.finish(first);
 });
 
