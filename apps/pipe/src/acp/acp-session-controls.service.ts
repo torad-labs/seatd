@@ -1,4 +1,4 @@
-import type { JsonRecord } from "./acp.types.ts";
+import type { AcpAnswer, JsonRecord, ParsedMcpServers } from "./acp.types.ts";
 import { upstreamModelOf } from "./acp-args.policy.ts";
 import { permissionOutcomeOf, pickPermissionOption, unusableReasonOf } from "./acp-control.policy.ts";
 import { controlError, controlOk, initializedResponse } from "./acp-control-frames.policy.ts";
@@ -14,13 +14,17 @@ import {
   enqueueMcpMutation,
   handleMcpReconnectControl,
   handleSetMcpServersControl,
+  pruneRemovedManifests,
 } from "./acp-mcp-refresh.service.ts";
 import { appliedListOf } from "./acp-mcp-status.policy.ts";
 import { writeMcpStatus } from "./acp-mcp-status.service.ts";
+import type { LiveSession } from "./acp-open.service.ts";
+import { refreshMcpOnResume, settleMcpResponse } from "./acp-session-bridge.service.ts";
 import { handleDesktopCommand } from "./acp-session-commands.service.ts";
 import { writeContextUsage } from "./acp-session-context.service.ts";
+import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import { slashCommandsOf } from "./acp-session-live.service.ts";
-import { type AcpSessionState, refreshMcpOnResume, settleMcpResponse } from "./acp-session-mcp.service.ts";
+import { type AcpSessionState, storeManifests } from "./acp-session-mcp.service.ts";
 import { steerQueuedUser } from "./acp-turn-steer.service.ts";
 
 /*
@@ -29,6 +33,45 @@ import { steerQueuedUser } from "./acp-turn-steer.service.ts";
  * `apply_flag_settings`, and incoming `control_response`. Immediate controls live in
  * `acp-session-immediate.service.ts`.
  */
+
+function persistParsedMcp(state: AcpSessionState, parsed: ParsedMcpServers): void {
+  pruneRemovedManifests(state, parsed.sdkNames);
+  storeManifests(state, parsed.manifests);
+  state.appliedMcp = appliedListOf(parsed, state.deps.mcpShare);
+  state.lastParsedMcp = parsed;
+}
+
+async function refreshMcpForReinitialize(
+  state: AcpSessionState,
+  parsed: ParsedMcpServers,
+): Promise<{ readonly live: LiveSession | undefined; readonly hasAppliedMcp: boolean }> {
+  const outcome: AcpAnswer["kind"] = await enqueueMcpMutation(state, async (): Promise<AcpAnswer["kind"]> => {
+    const currentLive = state.live;
+    if (currentLive === undefined) {
+      persistParsedMcp(state, parsed);
+      return "ended";
+    }
+    const refreshed = await refreshMcpOnResume(state, currentLive, parsed);
+    if (refreshed === "result") {
+      pruneRemovedManifests(state, parsed.sdkNames);
+      state.appliedMcp = appliedListOf(parsed, state.deps.mcpShare);
+      state.lastParsedMcp = parsed;
+      currentLive.drawer.setMcpServerNames(sessionCardServerNamesOf(parsed, state.ownMcpServers));
+    } else if (refreshed === "ended") {
+      detachDeadAcpSession(state, currentLive.connection);
+      persistParsedMcp(state, parsed);
+    }
+    return refreshed;
+  });
+  if (state.isClosed) {
+    return { live: undefined, hasAppliedMcp: false };
+  }
+  if (outcome === "ended") {
+    const revived = await state.ensureLive(parsed);
+    return { live: revived, hasAppliedMcp: revived !== undefined && state.appliedMcp.length > 0 };
+  }
+  return { live: state.live, hasAppliedMcp: outcome === "result" && state.appliedMcp.length > 0 };
+}
 
 async function handleInitializeControl(
   state: AcpSessionState,
@@ -40,28 +83,44 @@ async function handleInitializeControl(
     state.deps.launch.mcpConfigs,
     state.ownMcpServers,
   );
-  const wasLive = state.live !== undefined;
-  const live = await state.ensureLive(parsed);
-  if (wasLive && live !== undefined && parsed.allNames.length > 0) {
-    await enqueueMcpMutation(state, async (): Promise<void> => {
-      if (await refreshMcpOnResume(state, live, parsed)) {
-        state.appliedMcp = appliedListOf(parsed, state.deps.mcpShare);
-        state.lastParsedMcp = parsed;
-        live.drawer.setMcpServerNames(sessionCardServerNamesOf(parsed, state.ownMcpServers));
-      }
-    });
+  const wasLiveOrOpening = state.live !== undefined || state.liveOpening !== undefined;
+  let live = await state.ensureLive(parsed);
+  let hasAppliedMcp = live !== undefined && state.appliedMcp.length > 0;
+  const hadServers = state.appliedMcp.length > 0 || state.lastParsedMcp.allNames.length > 0;
+  if (wasLiveOrOpening && live !== undefined && (parsed.allNames.length > 0 || hadServers)) {
+    ({ live, hasAppliedMcp } = await refreshMcpForReinitialize(state, parsed));
+  }
+  if (state.isClosed) {
+    return;
   }
   state.deps.writeLine(
     initializedResponse(requestId, {
       commands: slashCommandsOf(state),
       roster: live?.roster,
       prefix: state.deps.prefix,
-      hasAppliedMcp: state.appliedMcp.length > 0,
+      hasAppliedMcp,
       version: state.deps.launch.version,
       permissionMode: state.permissionMode,
       pid: state.deps.pid,
     }),
   );
+}
+
+async function reviveAfterEndedControl(
+  state: AcpSessionState,
+  requestId: string,
+  onRevived?: (live: LiveSession) => void,
+): Promise<void> {
+  const revived = await state.ensureLive(state.lastParsedMcp);
+  if (state.isClosed) {
+    return;
+  }
+  if (revived === undefined) {
+    state.deps.writeLine(controlError(requestId, state.unusableReason ?? "agy is unavailable"));
+    return;
+  }
+  onRevived?.(revived);
+  state.deps.writeLine(controlOk(requestId));
 }
 
 async function handleSetModelControl(
@@ -93,10 +152,23 @@ async function handleSetModelControl(
   if (answer.kind === "result") {
     state.currentModel = model;
     live.drawer.setModel(model);
-    state.deps.writeLine(controlOk(requestId));
+    if (!state.isClosed) {
+      state.deps.writeLine(controlOk(requestId));
+    }
     return;
   }
-  state.deps.writeLine(controlError(requestId, unusableReasonOf(answer, live.connection.lastWords())));
+  if (answer.kind === "ended") {
+    detachDeadAcpSession(state, live.connection);
+    state.currentModel = model;
+    await reviveAfterEndedControl(state, requestId, (revived): void => {
+      state.currentModel = model;
+      revived.drawer.setModel(model);
+    });
+    return;
+  }
+  if (!state.isClosed) {
+    state.deps.writeLine(controlError(requestId, unusableReasonOf(answer, live.connection.lastWords())));
+  }
 }
 
 async function handleApplyFlagSettings(
@@ -106,18 +178,36 @@ async function handleApplyFlagSettings(
 ): Promise<void> {
   const effort = stringField(recordField(request, "settings"), "effortLevel");
   const { live } = state;
-  if (effort !== undefined && live !== undefined) {
-    const answer = await live.connection.request("session/set_config_option", {
-      sessionId: live.acpSessionId,
-      configId: "thought_level",
-      value: effort,
-    });
-    if (answer.kind !== "result") {
-      state.deps.writeLine(controlError(requestId, unusableReasonOf(answer, live.connection.lastWords())));
-      return;
-    }
+  if (effort === undefined) {
+    state.deps.writeLine(controlOk(requestId));
+    return;
   }
-  state.deps.writeLine(controlOk(requestId));
+  if (live === undefined) {
+    state.currentEffort = effort;
+    state.deps.writeLine(controlOk(requestId));
+    return;
+  }
+  const answer = await live.connection.request("session/set_config_option", {
+    sessionId: live.acpSessionId,
+    configId: "thought_level",
+    value: effort,
+  });
+  if (answer.kind === "ended") {
+    detachDeadAcpSession(state, live.connection);
+    state.currentEffort = effort;
+    await reviveAfterEndedControl(state, requestId);
+    return;
+  }
+  if (answer.kind !== "result") {
+    if (!state.isClosed) {
+      state.deps.writeLine(controlError(requestId, unusableReasonOf(answer, live.connection.lastWords())));
+    }
+    return;
+  }
+  state.currentEffort = effort;
+  if (!state.isClosed) {
+    state.deps.writeLine(controlOk(requestId));
+  }
 }
 
 function handleControlResponse(state: AcpSessionState, line: JsonRecord): void {

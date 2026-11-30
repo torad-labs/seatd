@@ -8,7 +8,11 @@ import type { OwnMcpServer } from "./acp-mcp-status.types.ts";
  * url can hold an API key.
  */
 
-async function readOwnMcpServers(agy: AgyState, overridePath?: string): Promise<readonly OwnMcpServer[]> {
+async function readOwnMcpServers(
+  agy: Pick<AgyState, "readMcpConfig">,
+  overridePath?: string,
+  options?: { readonly log?: ((line: string) => void) | undefined },
+): Promise<readonly OwnMcpServer[] | undefined> {
   const text = await agy.readMcpConfig(overridePath);
   if (text === undefined) {
     return [];
@@ -18,7 +22,13 @@ async function readOwnMcpServers(agy: AgyState, overridePath?: string): Promise<
     return ownMcpServersOf(parsed);
   } catch (error: unknown) {
     if (error instanceof SyntaxError) {
-      return [];
+      const message = "seatd-pipe: could not parse agy MCP config: invalid JSON";
+      if (options?.log === undefined) {
+        process.stderr.write(`${message}\n`);
+      } else {
+        options.log(message);
+      }
+      return undefined;
     }
     throw error;
   }

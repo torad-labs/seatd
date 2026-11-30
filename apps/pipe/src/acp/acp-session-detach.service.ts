@@ -1,0 +1,79 @@
+import type { AcpConnection } from "./acp.types.ts";
+import { permissionOutcomeOf } from "./acp-control.policy.ts";
+import { controlCancelRequest } from "./acp-control-frames.policy.ts";
+import { settleElicitationCard } from "./acp-elicitation.service.ts";
+import { describeError } from "./acp-error.policy.ts";
+import { settlePendingMcpCalls } from "./acp-session-bridge.service.ts";
+import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
+
+/*
+ * Stopping and detaching an `agy` turn or dead process: cancels open Desktop permission questions and elicitations,
+ * sends `session/cancel` for interrupts, and cleans up every live-process cache (relayed listings, wakeup handle,
+ * roster, bridge sessions, and transcript flush) when detaching a dead or hung `agy`.
+ */
+
+function dropPendingPermissions(state: AcpSessionState): void {
+  for (const [questionId, pending] of state.pendingPermissions.entries()) {
+    if (pending.kind === "elicitation") {
+      settleElicitationCard(state.live, pending, "Cancelled.");
+      state.live?.connection.respond(pending.agyRequestId, { action: "cancel" });
+    } else {
+      state.live?.connection.respond(pending.agyRequestId, permissionOutcomeOf(undefined));
+    }
+    state.deps.writeLine(controlCancelRequest(questionId));
+  }
+  state.pendingPermissions.clear();
+}
+
+/** Stops the running turn or held background prompt, disarms reply-end, cancels `agy`, and resets wakeup state. */
+function interruptAcpTurn(state: AcpSessionState): void {
+  dropPendingPermissions(state);
+  state.steer.replied = undefined;
+  if (!state.isTurnRunning && state.steer.heldPrompt !== undefined) {
+    const cancelling = state.steer.heldPrompt.answer;
+    state.steer.cancellingPrompt = cancelling;
+    const clear = (): void => {
+      if (state.steer.cancellingPrompt === cancelling) {
+        state.steer.cancellingPrompt = undefined;
+      }
+    };
+    void cancelling.then(clear, clear);
+  }
+  state.live?.connection.notify("session/cancel", { sessionId: state.live.acpSessionId });
+  state.wakeup?.onInterrupt();
+}
+
+/** Lets go of a dead `agy`: refuses its open permission questions and MCP calls, resets live state and forgets it. */
+function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection): void {
+  const { live } = state;
+  if (state.isClosed || live?.connection !== connection) {
+    return;
+  }
+  dropPendingPermissions(state);
+  settlePendingMcpCalls(state);
+  state.wakeup?.detachLive?.();
+  state.relayedListings.clear();
+  state.steer.heldPrompt = undefined;
+  state.steer.cancellingPrompt = undefined;
+  state.commands = [];
+  state.isRosterSettled = false;
+  state.rosterSettled.resolve();
+  state.rosterSettled = Promise.withResolvers<void>();
+  state.bridge?.resetSessions?.();
+  const lastWords = connection.lastWords().trim();
+  if (lastWords.length > 0) {
+    state.unusableReason = lastWords;
+  }
+  live.drawer.close();
+  const flushed = live.drawer.flushTranscript().catch((error: unknown): void => {
+    state.deps.log(
+      `seatd-pipe: could not flush transcript while detaching dead agy: ${describeError(error)}`,
+    );
+  });
+  state.pendingTranscriptFlush = state.pendingTranscriptFlush.then(() => flushed);
+  trackImmediate(state, flushed);
+  connection.close();
+  state.live = undefined;
+}
+
+export { detachDeadAcpSession, dropPendingPermissions, interruptAcpTurn };

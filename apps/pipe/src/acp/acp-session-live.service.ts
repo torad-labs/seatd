@@ -1,44 +1,37 @@
 import type {
   AcpConnection,
+  AcpMcpServer,
   AgyCommand,
-  JsonRecord,
-  JsonValue,
   ParsedMcpServers,
   SessionRecordStore,
 } from "./acp.types.ts";
-import {
-  commandsOfUpdate,
-  permissionOutcomeOf,
-  pickPermissionOption,
-  usageOfSessionUpdate,
-} from "./acp-control.policy.ts";
-import { canUseToolRequest } from "./acp-control-frames.policy.ts";
-import { handleElicitationRequest } from "./acp-elicitation.service.ts";
+import { upstreamModelOf } from "./acp-args.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
-import { observeToolUpdate, observeTurnText } from "./acp-hook-tools.service.ts";
 import { runSessionStart } from "./acp-hooks.service.ts";
-import { arrayField, recordField, stringField } from "./acp-json.policy.ts";
 import { sessionCardServerNamesOf, withLaunchMcpConfigs } from "./acp-mcp.policy.ts";
 import { appliedListOf } from "./acp-mcp-status.policy.ts";
-import { type LiveSession, openLiveAcpSession } from "./acp-open.service.ts";
-import { unpromptedAnswerOf } from "./acp-permission-mode.policy.ts";
-import { loadClaudeMemory, noteContextSize } from "./acp-session-context.service.ts";
-import { detachDeadAcpSession } from "./acp-session-immediate.service.ts";
-import {
-  type AcpSessionState,
-  resolveAcpServers,
-  stableSystemPromptAppendOf,
-} from "./acp-session-mcp.service.ts";
+import { type LiveSession, type OpenedAcpResult, openLiveAcpSession } from "./acp-open.service.ts";
+import { agyModeOf } from "./acp-permission-mode.policy.ts";
+import { refreshMcpOnResume, resolveAcpServers } from "./acp-session-bridge.service.ts";
+import { loadClaudeMemory } from "./acp-session-context.service.ts";
+import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
+import { drainIncomingAcp } from "./acp-session-incoming.service.ts";
+import { type AcpSessionState, stableSystemPromptAppendOf } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
 import { mergeSlashCommands } from "./acp-skills.policy.ts";
-import { observeTurnUpdate } from "./acp-turn-steer.service.ts";
 
 /*
- * The live `agy acp` connection of one Desktop session: opens or reopens it on demand (a failed open is reported for
- * that turn and retried on the next), drains its notifications into the turn drawer, wakeup coordinator and steering
- * state, asks Desktop about its permission requests, and offers Desktop agy's commands plus the skills on disk.
+ * The live `agy acp` connection of one Desktop session: opens or reopens it single-flight on demand (a failed open
+ * is reported for that turn and retried on the next), re-syncs config mutated concurrently during open, and offers
+ * Desktop agy's commands plus the skills on disk.
  */
+
+interface OpenedSnapshot {
+  readonly effectiveMcp: ParsedMcpServers;
+  readonly openedModel: string;
+  readonly openedEffort: string | undefined;
+  readonly openedPermissionMode: string;
+}
 
 /** agy's own commands first, then the skills and commands discovered on disk. */
 function slashCommandsOf(state: AcpSessionState): readonly AgyCommand[] {
@@ -49,137 +42,91 @@ async function loadDiscoveredSkills(state: AcpSessionState): Promise<void> {
   if (state.discovered !== undefined || state.deps.discoverSkills === undefined) {
     return;
   }
-  state.discovered = await state.deps.discoverSkills().catch((error: unknown) => {
+  try {
+    state.discovered = await state.deps.discoverSkills();
+  } catch (error: unknown) {
     state.deps.log(`seatd-pipe: could not discover skills: ${describeError(error)}`);
-    return { commands: [], skillNames: [] };
-  });
+  }
 }
 
-function handlePermissionRequest(
+async function resyncModeAndModel(
   state: AcpSessionState,
-  connection: AcpConnection,
-  request: { readonly id: JsonValue; readonly params: JsonRecord },
-): void {
-  const { live } = state;
-  if (live === undefined || live.connection !== connection) {
-    connection.respond(request.id, permissionOutcomeOf(undefined));
-    return;
-  }
-  const options = arrayField(request.params, "options");
-  const call = recordField(request.params, "toolCall");
-  const unprompted = unpromptedAnswerOf(state.permissionMode);
-  if (unprompted !== undefined || call === undefined) {
-    let picked: string | undefined;
-    if (unprompted !== undefined) {
-      picked = pickPermissionOption(options, unprompted);
+  live: LiveSession,
+  opened: OpenedSnapshot,
+): Promise<boolean> {
+  if (state.permissionMode !== opened.openedPermissionMode) {
+    const agyMode = agyModeOf(state.permissionMode);
+    if (agyMode !== undefined) {
+      const answer = await live.connection.request("session/set_mode", {
+        sessionId: live.acpSessionId,
+        modeId: agyMode,
+      });
+      if (answer.kind === "ended") {
+        detachDeadAcpSession(state, live.connection);
+        return false;
+      }
     }
-    live.connection.respond(request.id, permissionOutcomeOf(picked));
-    return;
   }
-  const toolUseId = stringField(call, "toolCallId");
-  if (toolUseId === undefined) {
-    live.connection.respond(request.id, permissionOutcomeOf(undefined));
-    return;
+  if (state.currentModel !== opened.openedModel && state.currentModel.startsWith(state.deps.prefix)) {
+    const upstream = upstreamModelOf(state.currentModel, live.roster, state.deps.prefix);
+    const answer = await live.connection.request("session/set_config_option", {
+      sessionId: live.acpSessionId,
+      configId: "model",
+      value: upstream,
+    });
+    if (answer.kind === "ended") {
+      detachDeadAcpSession(state, live.connection);
+      return false;
+    }
+    if (answer.kind === "result") {
+      live.drawer.setModel(state.currentModel);
+    }
   }
-  const card = live.drawer.cardForPermission(call);
-  const questionId = state.deps.uuid();
-  state.pendingPermissions.set(questionId, { kind: "permission", agyRequestId: request.id, options });
-  state.deps.writeLine(
-    sessionStateChangedFrame({ sessionId: live.sessionId, uuid: () => state.deps.uuid() }, "requires_action"),
-  );
-  state.deps.writeLine(canUseToolRequest(questionId, { toolUseId, card }));
+  return true;
 }
 
-function handleSessionUpdate(state: AcpSessionState, wakeup: WakeupCoordinator, update: JsonRecord): void {
-  const kind = stringField(update, "sessionUpdate");
-  if (kind === "available_commands_update") {
-    // Only an announced list is a roster; one that is not a list leaves the roster (and its gate) as it was.
-    if (Array.isArray(update.availableCommands)) {
-      state.commands = commandsOfUpdate(update);
-      state.isRosterSettled = true;
-    }
-    return;
-  }
-  if (kind === "usage_update") {
-    const parsed = usageOfSessionUpdate(update);
-    if (parsed.usage !== undefined) {
-      // The context size after agy's latest model call; a turn's spend comes from its prompt result.
-      noteContextSize(state, parsed.usage);
-    }
-    if (parsed.contextWindow !== undefined) {
-      state.contextWindowOverride = parsed.contextWindow;
-    }
-    return;
-  }
-  if (state.live === undefined) {
-    return;
-  }
-  observeToolUpdate(state, update);
-  if (state.isTurnRunning) {
-    wakeup.onTurnAcpUpdate(update);
-    state.live.drawer.onUpdate(update);
-    observeTurnUpdate(state, update);
-    observeTurnText(state, update);
-    return;
-  }
-  wakeup.onUnsolicitedAcpUpdate(update);
-}
-
-function handleIncomingAcp(
+async function resyncEffortAndMcp(
   state: AcpSessionState,
-  wakeup: WakeupCoordinator,
-  incoming: { readonly connection: AcpConnection; readonly message: JsonRecord },
-): void {
-  const { connection, message } = incoming;
-  const method = stringField(message, "method");
-  const params = recordField(message, "params");
-  if (method === "session/update" && params !== undefined) {
-    const update = recordField(params, "update");
-    if (update !== undefined) {
-      handleSessionUpdate(state, wakeup, update);
+  live: LiveSession,
+  opened: OpenedSnapshot,
+): Promise<boolean> {
+  if (state.currentEffort !== opened.openedEffort && state.currentEffort !== undefined) {
+    const answer = await live.connection.request("session/set_config_option", {
+      sessionId: live.acpSessionId,
+      configId: "thought_level",
+      value: state.currentEffort,
+    });
+    if (answer.kind === "ended") {
+      detachDeadAcpSession(state, live.connection);
+      return false;
     }
-    return;
   }
-  if (method === "session/request_permission" && message.id !== undefined && params !== undefined) {
-    handlePermissionRequest(state, connection, { id: message.id, params });
-    return;
+  if (state.lastParsedMcp !== opened.effectiveMcp) {
+    const step = async (): Promise<void> => {
+      if (state.isClosed || state.live !== live) {
+        return;
+      }
+      const outcome = await refreshMcpOnResume(state, live, state.lastParsedMcp);
+      if (outcome === "ended") {
+        detachDeadAcpSession(state, live.connection);
+        return;
+      }
+      if (outcome === "result") {
+        live.drawer.setMcpServerNames(sessionCardServerNamesOf(state.lastParsedMcp, state.ownMcpServers));
+      }
+    };
+    const next = state.mcpRefreshChain.then(step, step);
+    state.mcpRefreshChain = next;
+    await next;
   }
-  if (method === "elicitation/create" && message.id !== undefined && params !== undefined) {
-    handleElicitationRequest(state, connection, { id: message.id, params });
-  }
-}
-
-function drainIncomingAcp(
-  state: AcpSessionState,
-  wakeup: WakeupCoordinator,
-  connection: AcpConnection,
-): void {
-  const iterator = connection.incoming()[Symbol.asyncIterator]();
-  const step = (): void => {
-    void iterator.next().then(
-      (next) => {
-        if (next.done) {
-          detachDeadAcpSession(state, connection);
-          return;
-        }
-        handleIncomingAcp(state, wakeup, { connection, message: next.value });
-        step();
-      },
-      (error: unknown) => {
-        state.deps.log(`seatd-pipe: incoming ACP stream failed: ${describeError(error)}`);
-        detachDeadAcpSession(state, connection);
-      },
-    );
-  };
-  step();
+  return !state.isClosed && state.live === live;
 }
 
 async function adoptOpenedSession(
   state: AcpSessionState,
   wakeup: WakeupCoordinator,
-  options: {
+  options: OpenedSnapshot & {
     readonly live: LiveSession;
-    readonly effectiveMcp: ParsedMcpServers;
     readonly append: string | undefined;
   },
 ): Promise<void> {
@@ -194,25 +141,78 @@ async function adoptOpenedSession(
   state.resumeSessionId = live.sessionId;
   state.hasEmittedSystemInit = true;
   live.drawer.setMcpServerNames(sessionCardServerNamesOf(options.effectiveMcp, state.ownMcpServers));
+  if (!(await resyncModeAndModel(state, live, options))) {
+    return;
+  }
+  if (!(await resyncEffortAndMcp(state, live, options))) {
+    return;
+  }
   wakeup.attachLive(live);
   await wakeup.afterUserTurn();
 }
 
-/** Returns the live session, opening `agy` when there is none. A failed open is retried on the next call. */
-async function ensureLiveSession(
+async function spawnLiveAcp(
+  state: AcpSessionState,
+  wakeup: WakeupCoordinator,
+  options: OpenedSnapshot & {
+    readonly acpServers: readonly AcpMcpServer[];
+    readonly append: string | undefined;
+  },
+): Promise<OpenedAcpResult> {
+  let openedConnection: AcpConnection | undefined;
+  try {
+    return await openLiveAcpSession(state.deps, {
+      sessionId: state.earlySessionId,
+      hookEnv: state.hookEnv,
+      acpServers: options.acpServers,
+      appliedMcp: state.appliedMcp,
+      ownMcpServers: state.ownMcpServers,
+      toolsListedAt: (serverName: string) => state.relayedListings.get(serverName)?.at,
+      currentModel: options.openedModel,
+      currentEffort: options.openedEffort,
+      permissionMode: options.openedPermissionMode,
+      resumeSessionId: state.resumeSessionId,
+      shouldSkipSystemInit: state.hasEmittedSystemInit,
+      systemPromptAppend: options.append,
+      skillIndex: state.discovered?.index,
+      sessionRecord: state.sessionRecord,
+      commands: () => slashCommandsOf(state),
+      skills: () => state.discovered?.skillNames ?? [],
+      onConnection: (connection: AcpConnection): void => {
+        // Owned from the moment it is spawned, so an exit before it is live still ends its child.
+        openedConnection = connection;
+        state.openingConnections.add(connection);
+        drainIncomingAcp(state, wakeup, connection);
+      },
+    });
+  } catch (error: unknown) {
+    openedConnection?.close();
+    throw error;
+  } finally {
+    if (openedConnection !== undefined) {
+      state.openingConnections.delete(openedConnection);
+    }
+  }
+}
+
+async function openAndAdoptLiveSession(
   state: AcpSessionState,
   wakeup: WakeupCoordinator,
   parsedMcp: ParsedMcpServers,
 ): Promise<LiveSession | undefined> {
-  if (state.live !== undefined) {
-    return state.live;
-  }
+  const mcpBeforeAwait = state.lastParsedMcp;
   await loadDiscoveredSkills(state);
   await loadClaudeMemory(state);
   await runSessionStart(state);
   await state.mcpRefreshChain;
+  await state.pendingTranscriptFlush;
+  if (state.isClosed) {
+    return undefined;
+  }
   let desktopMcp = parsedMcp;
-  if (desktopMcp.allNames.length === 0 && state.lastParsedMcp.allNames.length > 0) {
+  if (state.lastParsedMcp !== mcpBeforeAwait) {
+    desktopMcp = state.lastParsedMcp;
+  } else if (desktopMcp.allNames.length === 0 && state.lastParsedMcp.allNames.length > 0) {
     desktopMcp = state.lastParsedMcp;
   }
   const effectiveMcp = withLaunchMcpConfigs(desktopMcp, state.deps.launch.mcpConfigs, state.ownMcpServers);
@@ -221,39 +221,53 @@ async function ensureLiveSession(
   // Desktop's servers are the session's whether or not agy opens, so Connectors shows each, failed, if it does not.
   state.appliedMcp = appliedListOf(effectiveMcp, state.deps.mcpShare);
   state.lastParsedMcp = effectiveMcp;
-  const opened = await openLiveAcpSession(state.deps, {
-    sessionId: state.earlySessionId,
-    hookEnv: state.hookEnv,
-    acpServers,
-    appliedMcp: state.appliedMcp,
-    ownMcpServers: state.ownMcpServers,
-    toolsListedAt: (serverName: string) => state.relayedListings.get(serverName)?.at,
-    currentModel: state.currentModel,
-    permissionMode: state.permissionMode,
-    resumeSessionId: state.resumeSessionId,
-    shouldSkipSystemInit: state.hasEmittedSystemInit,
-    systemPromptAppend: append,
-    skillIndex: state.discovered?.index,
-    sessionRecord: state.sessionRecord,
-    commands: () => slashCommandsOf(state),
-    skills: () => state.discovered?.skillNames ?? [],
-    onConnection: (connection: AcpConnection): void => {
-      // Owned from the moment it is spawned, so an exit before it is live still ends its child.
-      state.openingConnections.add(connection);
-      drainIncomingAcp(state, wakeup, connection);
-    },
-  });
-  if (opened.live !== undefined) {
-    state.openingConnections.delete(opened.live.connection);
+  const snapshot: OpenedSnapshot = {
+    effectiveMcp,
+    openedModel: state.currentModel,
+    openedEffort: state.currentEffort,
+    openedPermissionMode: state.permissionMode,
+  };
+  const opened = await spawnLiveAcp(state, wakeup, { ...snapshot, acpServers, append });
+  if (state.isClosed) {
+    opened.live?.connection.close();
+    return undefined;
   }
-  state.currentModel = opened.currentModel;
+  if (state.currentModel === snapshot.openedModel) {
+    state.currentModel = opened.currentModel;
+  }
   state.pendingHandoff = opened.pendingHandoff;
   state.unusableReason = opened.unusableReason;
   state.live = opened.live;
   if (opened.live !== undefined) {
-    await adoptOpenedSession(state, wakeup, { live: opened.live, effectiveMcp, append });
+    await adoptOpenedSession(state, wakeup, { live: opened.live, ...snapshot, append });
   }
   return state.live;
+}
+
+/** Returns the live session, opening `agy` when there is none. Single-flight across concurrent callers. */
+async function ensureLiveSession(
+  state: AcpSessionState,
+  wakeup: WakeupCoordinator,
+  parsedMcp: ParsedMcpServers,
+): Promise<LiveSession | undefined> {
+  if (state.isClosed) {
+    return undefined;
+  }
+  if (state.live !== undefined) {
+    return state.live;
+  }
+  if (state.liveOpening !== undefined) {
+    return await state.liveOpening;
+  }
+  const opening = openAndAdoptLiveSession(state, wakeup, parsedMcp);
+  state.liveOpening = opening;
+  try {
+    return await opening;
+  } finally {
+    if (state.liveOpening === opening) {
+      state.liveOpening = undefined;
+    }
+  }
 }
 
 /** A stopped session drains the record writes it already accepted, then withdraws the record for good. */

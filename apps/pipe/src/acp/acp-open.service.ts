@@ -8,7 +8,7 @@ import type {
   SessionRecordStore,
   TranscriptStore,
 } from "./acp.types.ts";
-import { DEFAULT_CONTEXT_WINDOW, desktopModelOf, rosterOfSession } from "./acp-args.policy.ts";
+import { DEFAULT_CONTEXT_WINDOW, rosterOfSession } from "./acp-args.policy.ts";
 import { bridgeClientInfoOf } from "./acp-client-info.policy.ts";
 import { unusableReasonOf } from "./acp-control.policy.ts";
 import { systemInitFrame } from "./acp-frames.policy.ts";
@@ -19,7 +19,7 @@ import { unwaitedWatchOf, watchesOf } from "./acp-mcp-status.policy.ts";
 import type { AppliedMcpServer, McpWatch, OwnMcpServer } from "./acp-mcp-status.types.ts";
 import type { Handoff } from "./acp-open-handoff.policy.ts";
 import { pendingHandoffOf, unresumedNoteOf } from "./acp-open-handoff.policy.ts";
-import { applyInitialConfig, openOrResumeAcp } from "./acp-open-handshake.service.ts";
+import { applyInitialConfig, openOrResumeAcp, resolveInitialModel } from "./acp-open-handshake.service.ts";
 import { type ExistingTranscript, readTranscriptOf, resumedOf } from "./acp-open-transcript.service.ts";
 import { lastUuidOfTranscript } from "./acp-transcript.policy.ts";
 import { createTurnDrawer, type TurnDrawer } from "./acp-turn.service.ts";
@@ -69,6 +69,7 @@ interface OpenSessionOptions {
   readonly appliedMcp: readonly AppliedMcpServer[];
   readonly ownMcpServers?: readonly OwnMcpServer[] | undefined;
   readonly currentModel: string;
+  readonly currentEffort?: string | undefined;
   readonly permissionMode: string;
   readonly resumeSessionId?: string | undefined;
   readonly shouldSkipSystemInit?: boolean | undefined;
@@ -173,36 +174,33 @@ async function buildLiveSession(
     readonly canTakeImages: boolean;
     readonly resumeId: string | undefined;
     readonly sessionOptions: OpenSessionOptions;
-    /** When `agy` started, and when the open that waited for its servers was sent and answered. */
     readonly opened: { readonly agyStartedAt: number; readonly wait: McpWatch };
   },
 ): Promise<OpenedAcpResult> {
   const { sessionOptions } = options;
   const roster = rosterOfSession(options.openResult, DEFAULT_CONTEXT_WINDOW);
-  let nextModel = sessionOptions.currentModel;
-  let chosenModel: string | undefined = sessionOptions.currentModel;
-  if (chosenModel === `${deps.prefix}default`) {
-    chosenModel = deps.launch.model;
-  }
-  if (chosenModel === undefined && roster.current !== undefined) {
-    nextModel = desktopModelOf(roster.current, deps.prefix);
-  }
-  await applyInitialConfig(options.connection, {
+  const { nextModel, chosenModel } = resolveInitialModel(deps, sessionOptions.currentModel, roster);
+  const configured = await applyInitialConfig(options.connection, {
     acpSessionId: options.acpSessionId,
     roster,
     deps,
     model: chosenModel,
+    effort: sessionOptions.currentEffort ?? deps.launch.effort,
     permissionMode: sessionOptions.permissionMode,
   });
+  if (configured.kind === "ended") {
+    return failedOpen(options.connection, {
+      currentModel: sessionOptions.currentModel,
+      reason: unusableReasonOf(configured, options.connection.lastWords()),
+    });
+  }
   const sessionId = options.resumeId ?? sessionOptions.sessionId;
   const { transcript, text: existingTranscript } =
     options.existing ?? (await readTranscriptOf(deps, sessionId));
   const lastUuid = lastUuidOfTranscript(existingTranscript);
-  const pendingHandoff = pendingHandoffOf(existingTranscript, options);
   const drawer = drawerOf(deps, { sessionId, transcript, parentSessionId: options.acpSessionId });
   drawer.setParentUuid(lastUuid);
-  const { sessionRecord } = sessionOptions;
-  await sessionRecord.write({ isBusy: false, sessionId });
+  await sessionOptions.sessionRecord.write({ isBusy: false, sessionId });
   await deps.sessionMap?.write(sessionId, { agySessionId: options.acpSessionId, lastSyncedUuid: lastUuid });
   const mcpWatches = watchesOf(
     sessionOptions.acpServers.map((server) => server.name),
@@ -213,21 +211,25 @@ async function buildLiveSession(
     const watched = { watches: mcpWatches, ownWatch: ownMcpWatch };
     await emitSystemInit(deps, { sessionId, model: nextModel, sessionOptions, ...watched });
   }
-  const live: LiveSession = {
-    connection: options.connection,
-    acpSessionId: options.acpSessionId,
-    sessionId,
-    isFreshAgySession: !options.isResumed,
-    hasNativeSystemPromptAppend: options.hasNativeSystemPromptAppend,
-    transcript,
-    sessionRecord,
-    drawer,
-    canTakeImages: options.canTakeImages,
-    roster,
-    mcpWatches,
-    ownMcpWatch,
+  return {
+    live: {
+      connection: options.connection,
+      acpSessionId: options.acpSessionId,
+      sessionId,
+      isFreshAgySession: !options.isResumed,
+      hasNativeSystemPromptAppend: options.hasNativeSystemPromptAppend,
+      transcript,
+      sessionRecord: sessionOptions.sessionRecord,
+      drawer,
+      canTakeImages: options.canTakeImages,
+      roster,
+      mcpWatches,
+      ownMcpWatch,
+    },
+    currentModel: nextModel,
+    pendingHandoff: pendingHandoffOf(existingTranscript, options),
+    unusableReason: undefined,
   };
-  return { live, currentModel: nextModel, pendingHandoff, unusableReason: undefined };
 }
 
 /** Starts `agy`, runs ACP `initialize` + `session/resume|new`, and prepares the Desktop session state. */

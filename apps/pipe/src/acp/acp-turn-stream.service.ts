@@ -13,6 +13,8 @@ import type { DrawerState, TurnDrawerDeps } from "./acp-turn-drawer.types.ts";
  */
 
 const THINKING_HEARTBEAT_MS = 1000;
+/** Last parent UUID committed by `queueTranscript` per drawer, so compaction jumps are preserved while failures never advance `parentUuid`. */
+const committedParentByDrawer = new WeakMap<DrawerState, string | null>();
 
 const ZERO_USAGE: JsonRecord = wireObject([
   ["input_tokens", 0],
@@ -39,7 +41,10 @@ function queueRawTranscriptLine(
   state.transcriptChain = queued.catch((error: unknown): void => {
     state.deps.log?.(`seatd-pipe: transcript append failed: ${describeError(error)}`);
   });
-  return queued;
+  if (options?.isRequired === true) {
+    return queued;
+  }
+  return state.transcriptChain;
 }
 
 function queueTranscript(
@@ -51,17 +56,41 @@ function queueTranscript(
     readonly origin?: JsonRecord | undefined;
   },
 ): Promise<void> {
-  const line = transcriptLineOf({
-    owner: state.deps.owner,
-    parentUuid: state.parentUuid,
-    uuid: input.uuid,
-    type: input.kind,
-    message: input.message,
-    timestamp: new Date(state.deps.now()).toISOString(),
-    origin: input.origin,
+  const timestamp = new Date(state.deps.now()).toISOString();
+  const options = { isRequired: input.origin?.kind === "peer" };
+  const capturedAtCall = state.parentUuid;
+  const write = async (): Promise<void> => {
+    const lastCommitted = committedParentByDrawer.get(state);
+    const hasExternalJump =
+      state.parentUuid !== capturedAtCall &&
+      (lastCommitted === undefined || state.parentUuid !== lastCommitted);
+    let { parentUuid } = state;
+    if (hasExternalJump) {
+      parentUuid = lastCommitted ?? capturedAtCall;
+    }
+    const line = transcriptLineOf({
+      owner: state.deps.owner,
+      parentUuid,
+      uuid: input.uuid,
+      type: input.kind,
+      message: input.message,
+      timestamp,
+      origin: input.origin,
+    });
+    await state.deps.transcript.appendLine(line, options);
+    committedParentByDrawer.set(state, input.uuid);
+    if (!hasExternalJump) {
+      state.parentUuid = input.uuid;
+    }
+  };
+  const queued = state.transcriptChain.then(write, write);
+  state.transcriptChain = queued.catch((error: unknown): void => {
+    state.deps.log?.(`seatd-pipe: transcript append failed: ${describeError(error)}`);
   });
-  state.parentUuid = input.uuid;
-  return queueRawTranscriptLine(state, line, { isRequired: input.origin?.kind === "peer" });
+  if (options.isRequired) {
+    return queued;
+  }
+  return state.transcriptChain;
 }
 
 function emitStream(state: DrawerState, event: JsonRecord): void {

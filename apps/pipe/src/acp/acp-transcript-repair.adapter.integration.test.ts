@@ -106,9 +106,12 @@ test("a damaged transcript is mended in place and its original kept, private, un
 
   const logged = await repairTranscriptFile({ ...place, agySessionId: AGY_ID, now: NOW, uuid: uuids() });
 
-  const backup = `${place.roots.backupRoot}/-work/claude-1-${NOW}.jsonl`;
+  const backupPrefix = `${place.roots.backupRoot}/-work/claude-1-${NOW}-`;
   expect(logged).toContain("transcript claude-1: mended");
-  expect(logged).toContain(backup);
+  expect(logged).toContain(backupPrefix);
+  const backupStart = logged?.indexOf(backupPrefix) ?? -1;
+  const backup = logged?.slice(backupStart) ?? "";
+  expect(backup).toEndWith(".jsonl");
   expect(await Bun.file(backup).text()).toBe(DAMAGED);
   expect((await Bun.file(backup).stat()).mode.toString(OCTAL).slice(-OWNER_ONLY.length)).toBe(OWNER_ONLY);
   const lines = await linesOf(place.transcriptPath);
@@ -204,4 +207,35 @@ test("a missing transcript is nothing to do", async () => {
   expect(
     await repairTranscriptFile({ ...place, agySessionId: AGY_ID, now: NOW, uuid: uuids() }),
   ).toBeUndefined();
+});
+
+test("two repairs in the same millisecond create distinct backups and atomically update the session map", async () => {
+  const place = await placeWithAgyCompaction();
+  await Bun.write(place.transcriptPath, DAMAGED);
+  const first = await repairTranscriptFile({ ...place, agySessionId: AGY_ID, now: NOW, uuid: uuids() });
+  await Bun.write(place.transcriptPath, DAMAGED);
+  const second = await repairTranscriptFile({ ...place, agySessionId: AGY_ID, now: NOW, uuid: uuids() });
+
+  expect(first).toContain("transcript claude-1: mended");
+  expect(second).toContain("transcript claude-1: mended");
+  expect(first).not.toBe(second);
+  const backups = (await Bun.$`ls -A ${place.roots.backupRoot}/-work`.text())
+    .trim()
+    .split("\n")
+    .filter((entry) => entry.length > 0);
+  expect(backups).toHaveLength(2);
+
+  await Bun.write(place.transcriptPath, DAMAGED);
+  const sessionsDir = `${place.root}/sessions`;
+  const mapPath = `${sessionsDir}/acp-map-claude-1.json`;
+  await Bun.write(mapPath, JSON.stringify({ agySessionId: AGY_ID, lastSyncedUuid: "c" }));
+  const store = createTranscriptStore(place.transcriptPath, {
+    roots: place.roots,
+    sessionsDir,
+    log: (): void => undefined,
+  });
+  await store.readExisting();
+  expect((await Bun.file(mapPath).stat()).mode.toString(OCTAL).slice(-OWNER_ONLY.length)).toBe(OWNER_ONLY);
+  const updatedMap: unknown = await Bun.file(mapPath).json();
+  expect(updatedMap).toMatchObject({ agySessionId: AGY_ID, lastSyncedUuid: expect.any(String) });
 });

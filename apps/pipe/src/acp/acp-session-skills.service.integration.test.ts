@@ -124,7 +124,7 @@ test("when the person and a project both have a skill of a name, the person's co
   });
 });
 
-test("a resumed session whose agy announces no roster expands a typed skill once agy has answered, until agy names it", async () => {
+test("a resumed session whose agy announces no roster expands a typed skill from the first turn, until agy names it", async () => {
   await inTempRoot(async (root) => {
     const work = await workIn(root);
     const home = `${root}/home`;
@@ -144,10 +144,11 @@ test("a resumed session whose agy announces no roster expands a typed skill once
 
     expect(callsOf(agy, "session/resume")).toHaveLength(1);
     const folder = await realOf(`${home}/.claude/skills/audit`);
-    const expanded = `<command-name>/audit</command-name>\n<command-args>two</command-args>\nBase directory for this skill: ${folder}\n\nAudit two.`;
+    const expandedOne = `<command-name>/audit</command-name>\n<command-args>one</command-args>\nBase directory for this skill: ${folder}\n\nAudit one.`;
+    const expandedTwo = `<command-name>/audit</command-name>\n<command-args>two</command-args>\nBase directory for this skill: ${folder}\n\nAudit two.`;
     expect(promptCallsOf(agy).map(blocksOfPrompt)).toEqual([
-      [{ type: "text", text: "/audit one" }],
-      [{ type: "text", text: expanded }],
+      [{ type: "text", text: expandedOne }],
+      [{ type: "text", text: expandedTwo }],
       [{ type: "text", text: "/audit three" }],
     ]);
   });

@@ -1,0 +1,134 @@
+import { controlError } from "./acp-control-frames.policy.ts";
+import { describeError } from "./acp-error.policy.ts";
+import { errorResultFrame } from "./acp-frames.policy.ts";
+import { runSessionEnd } from "./acp-hooks.service.ts";
+import { nextRunnableActionIndex } from "./acp-inbox-steer.service.ts";
+import type { PeerInbox } from "./acp-peer.types.ts";
+import { closeSdkBridge, settlePendingMcpCalls } from "./acp-session-bridge.service.ts";
+import { dropPendingPermissions } from "./acp-session-detach.service.ts";
+import { finishImmediateControls } from "./acp-session-immediate.service.ts";
+import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
+import type { WakeupCoordinator } from "./acp-session-state.types.ts";
+import { endSteerableTurn } from "./acp-turn-steer.service.ts";
+
+/*
+ * EOF draining, failed-action isolation, and step-isolated teardown for `acp-session.service.ts`.
+ * Every teardown step runs inside its own try/catch so one failing cleanup never skips closing `agy`,
+ * `openingConnections`, immediate controls, the loopback SDK bridge, or `SessionEnd` hooks.
+ */
+
+async function recoverFailedAction(
+  state: AcpSessionState,
+  action: QueuedAction,
+  error: unknown,
+): Promise<void> {
+  const message = describeError(error);
+  state.deps.log(`seatd-pipe: queued ${action.kind} action failed: ${message}`);
+  state.isTurnRunning = false;
+  endSteerableTurn(state);
+  dropPendingPermissions(state);
+  const sessionId = state.live?.sessionId ?? state.resumeSessionId ?? state.earlySessionId;
+  if (!state.isClosed) {
+    if (action.kind === "control") {
+      state.deps.writeLine(controlError(action.requestId, message));
+    } else if (action.peerDelivery === undefined) {
+      state.deps.writeLine(errorResultFrame({ sessionId, uuid: () => state.deps.uuid() }, message));
+    } else {
+      action.peerDelivery.drop(message);
+    }
+  }
+  await state.sessionRecord.write({ isBusy: false, sessionId }).catch((writeError: unknown): void => {
+    state.deps.log(
+      `seatd-pipe: could not clear busy record after failed action: ${describeError(writeError)}`,
+    );
+  });
+}
+
+async function drainBeforeClose(
+  state: AcpSessionState,
+  drain: { kick(): void; finish(): Promise<void> | undefined },
+): Promise<void> {
+  if (state.isClosed) {
+    return;
+  }
+  const { admitting } = state.hookState;
+  await admitting.catch((error: unknown): void => {
+    state.deps.log(`seatd-pipe: hook admission wait failed at EOF: ${describeError(error)}`);
+  });
+  if (state.isClosed) {
+    return;
+  }
+  if (nextRunnableActionIndex(state) >= 0) {
+    drain.kick();
+  }
+  const pending = drain.finish();
+  if (pending !== undefined) {
+    await pending;
+  }
+  if (
+    !state.isClosed &&
+    (state.hookState.admitting !== admitting ||
+      drain.finish() !== undefined ||
+      nextRunnableActionIndex(state) >= 0)
+  ) {
+    await drainBeforeClose(state, drain);
+  }
+}
+
+function runCloseStep(log: (line: string) => void, label: string, step: () => void): void {
+  try {
+    step();
+  } catch (error: unknown) {
+    log(`seatd-pipe: close step (${label}) failed: ${describeError(error)}`);
+  }
+}
+
+async function runAsyncCloseStep(
+  log: (line: string) => void,
+  label: string,
+  step: () => Promise<void> | undefined,
+): Promise<void> {
+  try {
+    await step();
+  } catch (error: unknown) {
+    log(`seatd-pipe: close step (${label}) failed: ${describeError(error)}`);
+  }
+}
+
+async function closeAcpSession(
+  state: AcpSessionState,
+  options: { readonly wakeup: WakeupCoordinator; readonly inbox: PeerInbox | undefined },
+): Promise<void> {
+  const { log } = state.deps;
+  state.isClosed = true;
+  runCloseStep(log, "inbox beginShutdown", (): void => options.inbox?.beginShutdown());
+  runCloseStep(log, "wakeup close", (): void => options.wakeup.close());
+  runCloseStep(log, "end steerable turn", (): void => endSteerableTurn(state));
+  runCloseStep(log, "settle pending MCP calls", (): void => settlePendingMcpCalls(state));
+  runCloseStep(log, "drop pending permissions", (): void => dropPendingPermissions(state));
+  runCloseStep(log, "close SDK bridge", (): void => closeSdkBridge(state));
+  const { live } = state;
+  state.live = undefined;
+  if (live !== undefined) {
+    runCloseStep(log, "drawer close", (): void => live.drawer.close());
+    await runAsyncCloseStep(log, "flush transcript", (): Promise<void> => live.drawer.flushTranscript());
+    runCloseStep(log, "close live agy", (): void => live.connection.close());
+  }
+  // An `agy` still answering `initialize`, or one whose open failed, is in no live session: closing ends its child.
+  for (const connection of state.openingConnections) {
+    runCloseStep(log, "close opening agy", (): void => connection.close());
+  }
+  state.openingConnections.clear();
+  await runAsyncCloseStep(log, "remove session record", (): Promise<void> => state.sessionRecord.remove());
+  await runAsyncCloseStep(log, "close peer inbox", (): Promise<void> | undefined => options.inbox?.close());
+  // A stuck skill scan or hook must not keep the record, socket or key alive.
+  await runAsyncCloseStep(
+    log,
+    "finish immediate controls",
+    (): Promise<void> => finishImmediateControls(state),
+  );
+  runCloseStep(log, "final close SDK bridge", (): void => closeSdkBridge(state));
+  await runAsyncCloseStep(log, "run SessionEnd hooks", (): Promise<void> => runSessionEnd(state));
+}
+
+export { closeAcpSession, drainBeforeClose, recoverFailedAction };

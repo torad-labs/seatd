@@ -1,12 +1,9 @@
-import type { AcpAnswer, JsonRecord, TurnUsage } from "./acp.types.ts";
-import { EMPTY_USAGE, stopReasonOf, unusableReasonOf, usageOfPromptResult } from "./acp-control.policy.ts";
+import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { cancelOpenElicitationsForHuman } from "./acp-elicitation.service.ts";
-import { errorResultFrame, sessionStateChangedFrame } from "./acp-frames.policy.ts";
+import { describeError } from "./acp-error.policy.ts";
 import { isHeldByHooks } from "./acp-hook-admission.policy.ts";
 import { admittedVerdictOf, answerBlockedPrompt } from "./acp-hook-admission.service.ts";
-import { observeStop } from "./acp-hook-tools.service.ts";
 import {
-  persistInboxDrop,
   recordInboxOutcome,
   stillAdmitted,
   watchInboxPrompt,
@@ -21,58 +18,32 @@ import {
 import { stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { PeerDelivery } from "./acp-peer.types.ts";
-import { settlePeerHandoff } from "./acp-peer-marks.service.ts";
-import {
-  compactsBeforeAnswering,
-  keepFirstTurnBaseline,
-  noteStepUsage,
-} from "./acp-session-context.service.ts";
-import {
-  detachDeadAcpSession,
-  dropPendingPermissions,
-  interruptAcpTurn,
-} from "./acp-session-immediate.service.ts";
+import { compactsBeforeAnswering } from "./acp-session-context.service.ts";
+import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import {
+  canReviveEndedPrompt,
+  cleanupAbortedTurn,
+  finishPromptTurn,
+  forwardInboxSettlement,
+  reportUnavailableTurn,
+  reviveAndResendPrompt,
+  savedPromptContextOf,
+  writeTurnSessionState,
+} from "./acp-session-turn-finish.service.ts";
 import { isPromptHeld, turnAnswer } from "./acp-turn-end.service.ts";
 import {
   presentUserEntry,
   recordEnqueued,
   sendUserPrompt,
   submitPeerPrompt,
+  waitForRosterSettle,
 } from "./acp-turn-prompt.service.ts";
-import { beginSteerableTurn, endSteerableTurn, steerQueuedUser } from "./acp-turn-steer.service.ts";
+import { beginSteerableTurn, steerQueuedUser } from "./acp-turn-steer.service.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
 import { queuedOriginOf } from "./acp-typed-turn.policy.ts";
 
 /* User turn execution, including intake verdict and independent Desktop turn end. */
-
-function hasNonZeroUsage(u: TurnUsage): boolean {
-  return u.inputTokens + u.outputTokens + u.cacheReadInputTokens + u.cacheCreationInputTokens > 0;
-}
-
-async function resolveTurnUsage(
-  state: AcpSessionState,
-  live: LiveSession,
-  result: JsonRecord,
-): Promise<TurnUsage> {
-  const fromAcp = usageOfPromptResult(result);
-  if (hasNonZeroUsage(fromAcp)) {
-    state.lastUsage = fromAcp;
-    return fromAcp;
-  }
-  const fromTranscript = await state.deps.readAgyUsage?.(live.acpSessionId);
-  if (fromTranscript !== undefined && hasNonZeroUsage(fromTranscript)) {
-    noteStepUsage(state, fromTranscript);
-    return fromTranscript;
-  }
-  return fromAcp;
-}
-
-function writeTurnSessionState(state: AcpSessionState, live: LiveSession, value: "running" | "idle"): void {
-  state.deps.writeLine(
-    sessionStateChangedFrame({ sessionId: live.sessionId, uuid: () => state.deps.uuid() }, value),
-  );
-}
 
 function beginPromptTurn(
   state: AcpSessionState,
@@ -80,6 +51,7 @@ function beginPromptTurn(
   prompt: { readonly answered: Promise<AcpAnswer>; readonly uuid: string },
 ): void {
   state.isTurnRunning = true;
+  state.hasTurnDrawnOutput = false;
   writeTurnSessionState(state, live, "running");
   live.drawer.beginTurn({ model: state.currentModel, isSilent: false });
   if (compactsBeforeAnswering(state)) {
@@ -95,37 +67,76 @@ function beginPromptTurn(
   });
 }
 
-async function finishPromptTurn(
+async function resolveLiveAfterCancel(
   state: AcpSessionState,
   live: LiveSession,
-  finished: {
-    readonly answer: AcpAnswer;
-    readonly original: Promise<AcpAnswer>;
-    readonly uuid: string;
-    readonly handoff: AcpSessionState["pendingHandoff"];
-    readonly startedAt: number;
-  },
-): Promise<void> {
-  const { answer, original, uuid, handoff, startedAt } = finished;
-  const settlement = settlePeerHandoff(state, live, { answer, original, uuid, handoff });
-  endSteerableTurn(state);
-  state.isTurnRunning = false;
-  await settlement;
-  dropPendingPermissions(state);
-  await state.wakeup?.beforeTurnEnd();
-  await endPromptTurn(state, live, { answer, durationMs: Math.max(0, state.deps.now() - startedAt) });
-  observeStop(state);
-  await keepFirstTurnBaseline(state, live);
-  writeTurnSessionState(state, live, "idle");
-  await state.deps.sessionMap?.write(live.sessionId, {
-    agySessionId: live.acpSessionId,
-    lastSyncedUuid: live.drawer.parentUuid,
-  });
-  await state.sessionRecord.write({ isBusy: false, sessionId: live.sessionId });
-  await state.wakeup?.afterUserTurn();
-  if (answer.kind === "ended") {
-    detachDeadAcpSession(state, live.connection);
+  options: { readonly entry: QueuedUserAction; readonly pending: InboxPrompt | undefined },
+): Promise<LiveSession | undefined> {
+  await waitForCancellingPrompt(state);
+  if (
+    state.isClosed ||
+    !stillAdmitted(state, options.pending) ||
+    yieldToWaitingNow(state, options.entry, options.pending)
+  ) {
+    return undefined;
   }
+  if (state.live !== undefined) {
+    return live;
+  }
+  const revived = await state.ensureLive(state.lastParsedMcp);
+  if (state.isClosed || !stillAdmitted(state, options.pending)) {
+    return undefined;
+  }
+  if (revived === undefined) {
+    await reportUnavailableTurn(state, options.entry, { pending: options.pending });
+    return undefined;
+  }
+  return revived;
+}
+
+async function dispatchTurnPrompt(
+  state: AcpSessionState,
+  live: LiveSession,
+  options: { readonly entry: QueuedUserAction; readonly pending: InboxPrompt | undefined },
+): Promise<
+  | {
+      readonly answered: Promise<AcpAnswer>;
+      readonly inboxAnswered: PromiseWithResolvers<AcpAnswer> | undefined;
+    }
+  | undefined
+> {
+  const { entry, pending } = options;
+  state.wakeup?.beforeUserTurn();
+  if (entry.peerDelivery !== undefined) {
+    const sent = await submitPeerPrompt(state, live, entry, entry.peerDelivery);
+    if (sent === undefined) {
+      return undefined;
+    }
+    beginPromptTurn(state, live, { answered: sent.answer, uuid: entry.uuid });
+    return { answered: sent.answer, inboxAnswered: undefined };
+  }
+  if (pending === undefined) {
+    await presentUserEntry(state, live, entry);
+    state.wakeup?.beforeUserTurn();
+  } else {
+    pending.onTaken = (): void => recordInboxOutcome(live, entry.uuid, "inbox_entered");
+    void presentUserEntry(state, live, { ...entry, isProvisional: true }).catch((error: unknown): void => {
+      state.deps.log(`seatd-pipe: provisional user entry failed: ${describeError(error)}`);
+    });
+  }
+  await waitForRosterSettle(state, live, entry);
+  if (state.isClosed || !stillAdmitted(state, pending)) {
+    return undefined;
+  }
+  const answered = sendUserPrompt(state, live, entry);
+  let inboxAnswered: PromiseWithResolvers<AcpAnswer> | undefined;
+  if (pending !== undefined) {
+    inboxAnswered = Promise.withResolvers<AcpAnswer>();
+    watchInboxResult(state, pending, { live, answered: inboxAnswered.promise });
+  }
+  // Begin the turn synchronously after sendUserPrompt so updates emitted in the same microtask land in-turn.
+  beginPromptTurn(state, live, { answered, uuid: entry.uuid });
+  return { answered, inboxAnswered };
 }
 
 async function executePromptTurn(
@@ -140,68 +151,60 @@ async function executePromptTurn(
     interruptAcpTurn(state);
   }
   await state.sessionRecord.write({ isBusy: true, sessionId: live.sessionId });
-  await waitForCancellingPrompt(state);
-  if (state.isClosed || !stillAdmitted(state, pending) || yieldToWaitingNow(state, entry, pending)) {
-    await state.sessionRecord.write({ isBusy: false, sessionId: live.sessionId });
-    return;
-  }
-  const startedAt = state.deps.now();
-  const handoff = state.pendingHandoff;
-  state.wakeup?.beforeUserTurn();
-  let answered: Promise<AcpAnswer>;
-  if (entry.peerDelivery === undefined) {
-    if (pending === undefined) {
-      await presentUserEntry(state, live, entry);
-      state.wakeup?.beforeUserTurn();
-    } else {
-      pending.onTaken = (): void => recordInboxOutcome(live, entry.uuid, "inbox_entered");
-      void presentUserEntry(state, live, { ...entry, isProvisional: true });
-    }
-    answered = sendUserPrompt(state, live, entry);
-    if (pending !== undefined) {
-      watchInboxResult(state, pending, { live, answered });
-    }
-  } else {
-    const sent = await submitPeerPrompt(state, live, entry, entry.peerDelivery);
-    if (sent === undefined) {
-      await state.sessionRecord.write({ isBusy: false, sessionId: live.sessionId });
+  let currentLive = live;
+  let hasStartedTurn = false;
+  let hasFinishedTurn = false;
+  let inboxAnswered: PromiseWithResolvers<AcpAnswer> | undefined;
+  try {
+    const readyLive = await resolveLiveAfterCancel(state, live, { entry, pending });
+    if (readyLive === undefined) {
       return;
     }
-    answered = sent.answer;
+    currentLive = readyLive;
+    const startedAt = state.deps.now();
+    const saved = savedPromptContextOf(state);
+    const sent = await dispatchTurnPrompt(state, currentLive, { entry, pending });
+    if (sent === undefined) {
+      return;
+    }
+    let { answered } = sent;
+    ({ inboxAnswered } = sent);
+    hasStartedTurn = true;
+    let answer = await turnAnswer(state);
+    if (canReviveEndedPrompt(state, answer, { entry, pending })) {
+      const retried = await reviveAndResendPrompt(state, currentLive, {
+        entry,
+        pending,
+        saved,
+        beginTurn: (
+          revived: LiveSession,
+          prompt: { readonly answered: Promise<AcpAnswer>; readonly uuid: string },
+        ): void => beginPromptTurn(state, revived, prompt),
+      });
+      if (retried !== undefined) {
+        ({ live: currentLive, answered, answer } = retried);
+      }
+    }
+    if (inboxAnswered !== undefined) {
+      forwardInboxSettlement(state, inboxAnswered, answered);
+      inboxAnswered = undefined;
+    }
+    if (!state.isClosed) {
+      hasFinishedTurn = true;
+      await finishPromptTurn(state, currentLive, {
+        answer,
+        original: answered,
+        uuid: entry.uuid,
+        handoff: saved.handoff,
+        startedAt,
+      });
+    }
+  } finally {
+    inboxAnswered?.resolve({ kind: "ended" });
+    if (!hasFinishedTurn) {
+      await cleanupAbortedTurn(state, currentLive, { hasStartedTurn });
+    }
   }
-  beginPromptTurn(state, live, { answered, uuid: entry.uuid });
-  const answer = await turnAnswer(state);
-  if (!state.isClosed) {
-    await finishPromptTurn(state, live, { answer, original: answered, uuid: entry.uuid, handoff, startedAt });
-  }
-}
-
-async function endPromptTurn(
-  state: AcpSessionState,
-  live: LiveSession,
-  options: { readonly answer: AcpAnswer; readonly durationMs: number },
-): Promise<void> {
-  const { answer, durationMs } = options;
-  const window = state.contextWindowOverride ?? live.roster.contextWindow;
-  if (answer.kind === "result") {
-    live.drawer.endTurn({
-      stopReason: stopReasonOf(answer.result),
-      error: undefined,
-      durationMs,
-      usage: await resolveTurnUsage(state, live, answer.result),
-      model: state.currentModel,
-      window,
-    });
-    return;
-  }
-  live.drawer.endTurn({
-    stopReason: undefined,
-    error: unusableReasonOf(answer, live.connection.lastWords()),
-    durationMs,
-    usage: EMPTY_USAGE,
-    model: state.currentModel,
-    window,
-  });
 }
 
 async function runUserTurn(state: AcpSessionState, entry: QueuedUserAction): Promise<void> {
@@ -214,22 +217,7 @@ async function runUserTurn(state: AcpSessionState, entry: QueuedUserAction): Pro
     return;
   }
   if (live === undefined) {
-    const sessionId = state.resumeSessionId ?? state.earlySessionId;
-    if (pending !== undefined) {
-      state.steer.inboxPrompts.delete(entry.uuid);
-      await persistInboxDrop(state, { live, uuid: entry.uuid, reason: "inbox_rejected" });
-    }
-    if (entry.peerDelivery !== undefined) {
-      entry.peerDelivery.drop(state.unusableReason ?? "agy is unavailable");
-      return;
-    }
-    state.deps.writeLine(
-      errorResultFrame(
-        // The session the seat last ran, once one opened; until then the one it was started as.
-        { sessionId, uuid: () => state.deps.uuid() },
-        state.unusableReason ?? "agy is unavailable",
-      ),
-    );
+    await reportUnavailableTurn(state, entry, { pending });
     return;
   }
   const verdict = await admittedVerdictOf(state, entry);
@@ -266,10 +254,12 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
   const uuid = stringField(parsed, "uuid") ?? state.deps.uuid();
   const origin = queuedOriginOf(parsed);
   const isBusy = state.isTurnRunning || state.wakeup?.isSelfTurnActive() === true || isPromptHeld(state);
-  if ((origin === undefined || origin.kind === "human") && !isHeldByHooks(state.hookState, parsed)) {
+  const isHumanOrigin = origin === undefined || origin.kind === "human";
+  if (isHumanOrigin && !isHeldByHooks(state.hookState, parsed)) {
     cancelOpenElicitationsForHuman(state, parsed, isBusy);
   }
-  if (stringField(parsed, "priority") === "now" && origin?.kind !== "peer") {
+  const isPeerOrigin = origin !== undefined && origin.kind === "peer";
+  if (stringField(parsed, "priority") === "now" && !isPeerOrigin) {
     enqueuePriorityNow(state, { kind: "user", line: parsed, uuid, isQueued: false, origin }, isBusy);
     state.kickActions();
     return;

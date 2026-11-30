@@ -1,14 +1,12 @@
-import type { AcpConnection, JsonRecord } from "./acp.types.ts";
-import { permissionOutcomeOf } from "./acp-control.policy.ts";
-import { controlCancelRequest, controlError, controlOk } from "./acp-control-frames.policy.ts";
-import { settleElicitationCard } from "./acp-elicitation.service.ts";
+import type { JsonRecord } from "./acp.types.ts";
+import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { binaryVersionResponse, sessionUsageResponse } from "./acp-frames.policy.ts";
 import {
   cancelInboxPrompt,
   isInboxEntry,
+  persistInboxDrop,
   recordWithdrawal,
-  replyInboxWithdrawal,
   replyWithdrawn,
 } from "./acp-inbox-cancel.service.ts";
 import { stringField } from "./acp-json.policy.ts";
@@ -16,8 +14,10 @@ import { writeMcpStatus } from "./acp-mcp-status.service.ts";
 import { agyModeOf } from "./acp-permission-mode.policy.ts";
 import { reloadSkills } from "./acp-session-commands.service.ts";
 import { contextWindowOf, writeContextUsage } from "./acp-session-context.service.ts";
-import { type AcpSessionState, settlePendingMcpCalls } from "./acp-session-mcp.service.ts";
+import { detachDeadAcpSession, interruptAcpTurn } from "./acp-session-detach.service.ts";
+import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
 import { handleStopTaskControl } from "./acp-session-stop.service.ts";
+import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 /*
  * Immediate (non-queued) control-plane handlers for `seatd-pipe --acp`: `get_binary_version`, `get_usage`,
@@ -26,47 +26,49 @@ import { handleStopTaskControl } from "./acp-session-stop.service.ts";
  * mid-turn.
  */
 
-function dropPendingPermissions(state: AcpSessionState): void {
-  for (const [questionId, pending] of state.pendingPermissions.entries()) {
-    if (pending.kind === "elicitation") {
-      settleElicitationCard(state.live, pending, "Cancelled.");
-      state.live?.connection.respond(pending.agyRequestId, { action: "cancel" });
-    } else {
-      state.live?.connection.respond(pending.agyRequestId, permissionOutcomeOf(undefined));
-    }
-    state.deps.writeLine(controlCancelRequest(questionId));
-  }
-  state.pendingPermissions.clear();
-}
+/** How long shutdown lingers for an immediate reply still being prepared, once the session is fully withdrawn. */
+const IMMEDIATE_REPLY_GRACE_MS = 1000;
 
-/** Stops the running turn or held background prompt, disarms reply-end, cancels `agy`, and resets wakeup state. */
-function interruptAcpTurn(state: AcpSessionState): void {
-  dropPendingPermissions(state);
-  state.steer.replied = undefined;
-  if (!state.isTurnRunning && state.steer.heldPrompt !== undefined) {
-    const cancelling = state.steer.heldPrompt.answer;
-    state.steer.cancellingPrompt = cancelling;
-    const clear = (): void => {
-      if (state.steer.cancellingPrompt === cancelling) {
-        state.steer.cancellingPrompt = undefined;
-      }
-    };
-    void cancelling.then(clear, clear);
-  }
-  state.live?.connection.notify("session/cancel", { sessionId: state.live.acpSessionId });
-  state.wakeup?.onInterrupt();
-}
-
-/** Lets go of a dead `agy`: refuses its open permission questions and MCP calls and forgets the live session. */
-function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection): void {
-  if (state.isClosed || state.live?.connection !== connection) {
+async function cancelQueuedInboxMessage(
+  state: AcpSessionState,
+  matched: QueuedUserAction,
+  requestId: string,
+): Promise<void> {
+  const messageUuid = matched.uuid;
+  const existing = state.cancellingMessageUuids.get(messageUuid);
+  if (existing !== undefined) {
+    existing.push(requestId);
     return;
   }
-  dropPendingPermissions(state);
-  settlePendingMcpCalls(state);
-  state.steer.cancellingPrompt = undefined;
-  state.live.drawer.close();
-  state.live = undefined;
+  const requests = [requestId];
+  state.cancellingMessageUuids.set(messageUuid, requests);
+  try {
+    const isRecorded = await persistInboxDrop(state, {
+      live: state.live,
+      uuid: messageUuid,
+      reason: "cleared_on_cancel",
+    });
+    if (isRecorded) {
+      const currentIndex = state.queuedActions.indexOf(matched);
+      if (currentIndex >= 0) {
+        state.queuedActions.splice(currentIndex, 1);
+      }
+      if (!state.isClosed) {
+        for (const id of requests) {
+          replyWithdrawn(state, id, messageUuid);
+        }
+      }
+      return;
+    }
+    if (!state.isClosed) {
+      for (const id of requests) {
+        state.deps.writeLine(controlError(id, "cancel_async_message: withdrawal could not be recorded"));
+      }
+    }
+  } finally {
+    state.cancellingMessageUuids.delete(messageUuid);
+    state.kickActions();
+  }
 }
 
 async function cancelQueuedMessage(
@@ -83,22 +85,25 @@ async function cancelQueuedMessage(
     (entry) => entry.kind === "user" && entry.uuid === messageUuid,
   );
   if (matchIndex === -1) {
-    if (!(await cancelInboxPrompt(state, messageUuid, requestId))) {
+    if (!((await cancelInboxPrompt(state, messageUuid, requestId)) || state.isClosed)) {
       state.deps.writeLine(controlOk(requestId, { cancelled: false }));
     }
     return;
   }
-  const [cancelled] = state.queuedActions.splice(matchIndex, 1);
-  if (cancelled?.kind === "user" && isInboxEntry(cancelled)) {
-    await replyInboxWithdrawal(state, { live: state.live, uuid: messageUuid, requests: [requestId] });
+  const matched = state.queuedActions[matchIndex];
+  if (matched?.kind === "user" && isInboxEntry(matched)) {
+    await cancelQueuedInboxMessage(state, matched, requestId);
     return;
   }
+  const [cancelled] = state.queuedActions.splice(matchIndex, 1);
   if (cancelled?.kind === "user" && cancelled.peerDelivery !== undefined) {
     cancelled.peerDelivery.drop("message cancelled");
   } else {
     recordWithdrawal(state, messageUuid);
   }
-  replyWithdrawn(state, requestId, messageUuid);
+  if (!state.isClosed) {
+    replyWithdrawn(state, requestId, messageUuid);
+  }
 }
 
 function handleBackgroundTasksControl(state: AcpSessionState, requestId: string, request: JsonRecord): void {
@@ -113,6 +118,22 @@ function handleBackgroundTasksControl(state: AcpSessionState, requestId: string,
   state.deps.writeLine(controlOk(requestId, { backgrounded: isBackgrounded }));
 }
 
+async function writeSessionUsage(state: AcpSessionState, requestId: string): Promise<void> {
+  await state.wakeup?.reconcileNow().catch((error: unknown): void => {
+    state.deps.log(`seatd-pipe: could not reconcile before get_usage: ${describeError(error)}`);
+  });
+  if (state.isClosed) {
+    return;
+  }
+  state.deps.writeLine(
+    sessionUsageResponse(requestId, {
+      usage: state.lastUsage,
+      model: state.currentModel,
+      contextWindow: contextWindowOf(state),
+    }),
+  );
+}
+
 function handleStatusImmediateControl(
   state: AcpSessionState,
   requestId: string,
@@ -124,28 +145,23 @@ function handleStatusImmediateControl(
     return true;
   }
   if (subtype === "get_usage") {
-    void state.wakeup?.reconcileNow();
-    state.deps.writeLine(
-      sessionUsageResponse(requestId, {
-        usage: state.lastUsage,
-        model: state.currentModel,
-        contextWindow: contextWindowOf(state),
-      }),
-    );
+    trackImmediate(state, writeSessionUsage(state, requestId), { requestId });
     return true;
   }
   const isInitialized =
     state.live !== undefined || state.hasEmittedSystemInit || state.unusableReason !== undefined;
   if (subtype === "get_context_usage" && isInitialized) {
-    trackImmediate(state, writeContextUsage(state, requestId, request));
+    trackImmediate(state, writeContextUsage(state, requestId, request), { requestId });
     return true;
   }
   if (subtype === "mcp_status" && isInitialized) {
-    trackImmediate(state, writeMcpStatus(state, requestId));
+    trackImmediate(state, writeMcpStatus(state, requestId), { requestId });
     return true;
   }
   if (subtype === "host_sleep_notice") {
-    void state.wakeup?.reconcileNow();
+    void state.wakeup?.reconcileNow().catch((error: unknown): void => {
+      state.deps.log(`seatd-pipe: could not reconcile on host_sleep_notice: ${describeError(error)}`);
+    });
     state.deps.writeLine(controlOk(requestId));
     return true;
   }
@@ -163,6 +179,19 @@ function handleStatusImmediateControl(
     return true;
   }
   return false;
+}
+
+async function reviveAfterEndedMode(state: AcpSessionState, requestId: string, mode: string): Promise<void> {
+  state.permissionMode = mode;
+  const revived = await state.ensureLive(state.lastParsedMcp);
+  if (state.isClosed) {
+    return;
+  }
+  if (revived === undefined) {
+    state.deps.writeLine(controlError(requestId, state.unusableReason ?? "agy is unavailable"));
+    return;
+  }
+  state.deps.writeLine(controlOk(requestId));
 }
 
 /** Sets the mode, and the `agy` mode that goes with it (`agyModeOf`); a mode `agy` refuses is not set. */
@@ -183,30 +212,24 @@ async function handleSetPermissionMode(
       sessionId: live.acpSessionId,
       modeId: agyMode,
     });
+    if (answer.kind === "ended") {
+      detachDeadAcpSession(state, live.connection);
+      await reviveAfterEndedMode(state, requestId, mode);
+      return;
+    }
     if (answer.kind !== "result") {
-      state.deps.writeLine(controlError(requestId, `set_permission_mode: agy did not take mode ${agyMode}`));
+      if (!state.isClosed) {
+        state.deps.writeLine(
+          controlError(requestId, `set_permission_mode: agy did not take mode ${agyMode}`),
+        );
+      }
       return;
     }
   }
   state.permissionMode = mode;
-  state.deps.writeLine(controlOk(requestId));
-}
-
-/** How long shutdown lingers for an immediate reply still being prepared, once the session is fully withdrawn. */
-const IMMEDIATE_REPLY_GRACE_MS = 1000;
-
-/** Keeps an immediate reply under way on the session, so close can give it a bounded grace to be written. */
-function trackImmediate(state: AcpSessionState, work: Promise<void>): void {
-  state.pendingImmediate.add(work);
-  void work.then(
-    (): void => {
-      state.pendingImmediate.delete(work);
-    },
-    (error: unknown): void => {
-      state.pendingImmediate.delete(work);
-      state.deps.log(`seatd-pipe: immediate control failed: ${describeError(error)}`);
-    },
-  );
+  if (!state.isClosed) {
+    state.deps.writeLine(controlOk(requestId));
+  }
 }
 
 /**
@@ -229,11 +252,11 @@ function handleImmediateControl(state: AcpSessionState, requestId: string, reque
     return true;
   }
   if (subtype === "cancel_async_message") {
-    trackImmediate(state, cancelQueuedMessage(state, requestId, request));
+    trackImmediate(state, cancelQueuedMessage(state, requestId, request), { requestId });
     return true;
   }
   if (subtype === "stop_task") {
-    void handleStopTaskControl(state, requestId, request);
+    trackImmediate(state, handleStopTaskControl(state, requestId, request), { requestId });
     return true;
   }
   if (subtype === "background_tasks") {
@@ -241,21 +264,14 @@ function handleImmediateControl(state: AcpSessionState, requestId: string, reque
     return true;
   }
   if (subtype === "set_permission_mode") {
-    void handleSetPermissionMode(state, requestId, request);
+    trackImmediate(state, handleSetPermissionMode(state, requestId, request), { requestId });
     return true;
   }
   if (subtype === "reload_skills") {
-    trackImmediate(state, reloadSkills(state, requestId));
+    trackImmediate(state, reloadSkills(state, requestId), { requestId });
     return true;
   }
   return false;
 }
 
-export {
-  detachDeadAcpSession,
-  dropPendingPermissions,
-  finishImmediateControls,
-  handleImmediateControl,
-  interruptAcpTurn,
-  trackImmediate,
-};
+export { finishImmediateControls, handleImmediateControl };

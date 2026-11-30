@@ -21,16 +21,13 @@ import type { ActivePrompt, QueuedUserAction, TurnSteerState } from "./acp-turn-
 import { toolResultUpdateOf } from "./acp-wakeup.policy.ts";
 
 /*
- * A second `session/prompt` gives `agy` a message (human, `seatd` inbox, or peer) immediately during its running turn
- * instead of holding human messages in a bridge queue. Desktop's turn spans every steer and ends on the newest answer,
- * or at `agy`'s reply once only background work holds the prompt open (`acp-turn-end.service.ts`).
- *
- * `agy` writes a prompt's `USER_INPUT` step when it reads the prompt, and holds the prompt's request open for as long
- * as its background work runs. A read is matched to its prompt by its text (`acp-prompt-reads.policy.ts`), settling a
- * `seatd` inbox message's intake, clearing the prompt from `unreadPrompts`, and marking a peer's message read.
+ * Steers queued Desktop messages (human, `seatd` inbox, or peer) into a running `agy` turn via a second
+ * `session/prompt`, tracking foreground tool calls and unread prompt reads (`acp-turn-end.service.ts`).
  */
 
 const TERMINAL_TOOL_STATUSES: ReadonlySet<string> = new Set(["completed", "failed", "cancelled"]);
+/** Guards against concurrent duplicate peer steers for the same queued entry while its delivery persists. */
+const inFlightPeerSteers = new WeakSet<QueuedUserAction>();
 
 function createTurnSteerState(): TurnSteerState {
   return {
@@ -65,16 +62,18 @@ function steerableHead(state: AcpSessionState, isFreshOnly = false): QueuedUserA
     return undefined;
   }
   for (const action of state.queuedActions) {
-    const isIneligible =
-      action.kind !== "user" ||
-      stringField(action.line, "priority") === "now" ||
-      !isSteerablePriority(action.line) ||
-      (isFreshOnly && action.steerOrder !== undefined);
-    if (isIneligible) {
-      return undefined;
-    }
-    if (!isHeldByHooks(state.hookState, action.line)) {
-      return action;
+    if (action.kind !== "user" || !state.cancellingMessageUuids.has(action.uuid)) {
+      const isIneligible =
+        action.kind !== "user" ||
+        stringField(action.line, "priority") === "now" ||
+        !isSteerablePriority(action.line) ||
+        (isFreshOnly && action.steerOrder !== undefined);
+      if (isIneligible) {
+        return undefined;
+      }
+      if (!isHeldByHooks(state.hookState, action.line)) {
+        return action;
+      }
     }
   }
   return undefined;
@@ -140,64 +139,76 @@ function steerQueuedUser(state: AcpSessionState, options?: { readonly isFreshOnl
     steerQueuedUser(state, options);
     return;
   }
-  if (state.steer.openForegroundTools.size > 0) {
-    steerPeer(state, live, {
-      entry,
-      delivery,
-      isFreshOnly,
-      persist: (): Promise<void> => takenOf(live, entry),
-      steered: { ...entry, isQueued: false, isTaken: true },
-    });
-    return;
+  const hasForeground = state.steer.openForegroundTools.size > 0;
+  let persist: () => Promise<void> = (): Promise<void> => {
+    live.drawer.flushOpenMessage("end_turn");
+    return presentUserEntry(state, live, entry);
+  };
+  let steered: QueuedUserAction = { ...entry, isReplayed: true };
+  if (hasForeground) {
+    persist = (): Promise<void> => takenOf(live, entry);
+    steered = { ...entry, isQueued: false, isTaken: true };
   }
-  steerPeer(state, live, {
-    entry,
-    delivery,
-    isFreshOnly,
-    persist: (): Promise<void> => {
-      live.drawer.flushOpenMessage("end_turn");
-      return presentUserEntry(state, live, entry);
-    },
-    steered: { ...entry, isReplayed: true },
-  });
+  steerPeer(state, live, { entry, delivery, isFreshOnly, isReplayPersist: !hasForeground, persist, steered });
 }
 
-function steerPeer(
+function finishPeerSteer(
   state: AcpSessionState,
-  live: LiveSession,
-  peer: {
-    readonly entry: QueuedUserAction;
-    readonly delivery: PeerDelivery;
-    readonly isFreshOnly: boolean;
-    persist(): Promise<void>;
-    readonly steered: QueuedUserAction;
-  },
+  peer: { readonly entry: QueuedUserAction; readonly delivery: PeerDelivery; readonly isFreshOnly: boolean },
+  options: { readonly isGiven: boolean; readonly hasReplayed: boolean },
 ): void {
+  inFlightPeerSteers.delete(peer.entry);
+  if (options.isGiven) {
+    steerQueuedUser(state, { isFreshOnly: peer.isFreshOnly });
+    return;
+  }
+  const queuedAt = state.queuedActions.findIndex(
+    (action) => action === peer.entry || (action.kind === "user" && action.uuid === peer.entry.uuid),
+  );
+  if (!peer.delivery.isExpired()) {
+    if (options.hasReplayed && queuedAt >= 0) {
+      state.queuedActions[queuedAt] = { ...peer.entry, isReplayed: true };
+    }
+    return;
+  }
+  if (queuedAt >= 0) {
+    state.queuedActions.splice(queuedAt, 1);
+  }
+  steerQueuedUser(state, { isFreshOnly: peer.isFreshOnly });
+}
+
+interface PeerSteerInput {
+  readonly entry: QueuedUserAction;
+  readonly delivery: PeerDelivery;
+  readonly isFreshOnly: boolean;
+  readonly isReplayPersist?: boolean;
+  persist(): Promise<void>;
+  readonly steered: QueuedUserAction;
+}
+
+function steerPeer(state: AcpSessionState, live: LiveSession, peer: PeerSteerInput): void {
+  if (inFlightPeerSteers.has(peer.entry)) {
+    return;
+  }
+  inFlightPeerSteers.add(peer.entry);
+  let hasReplayed = false;
+  const persistWithMark = async (): Promise<void> => {
+    await peer.persist();
+    hasReplayed = peer.isReplayPersist === true;
+  };
   void peer.delivery
-    .deliver(peer.persist, (): boolean => {
+    .deliver(persistWithMark, (): boolean => {
       if (steerableHead(state, peer.isFreshOnly) !== peer.entry || state.live !== live) {
         return false;
       }
       submitSteer(state, live, { queued: peer.entry, steered: peer.steered });
       return true;
     })
-    .then((isGiven: boolean): void => {
-      if (isGiven) {
-        steerQueuedUser(state, { isFreshOnly: peer.isFreshOnly });
-        return;
-      }
-      if (!peer.delivery.isExpired()) {
-        return;
-      }
-      const queuedAt = state.queuedActions.indexOf(peer.entry);
-      if (queuedAt >= 0) {
-        state.queuedActions.splice(queuedAt, 1);
-      }
-      steerQueuedUser(state, { isFreshOnly: peer.isFreshOnly });
-    })
-    .catch((error: unknown): void =>
-      state.deps.log(`seatd-pipe: peer steer failed: ${describeError(error)}`),
-    );
+    .then((isGiven: boolean): void => finishPeerSteer(state, peer, { isGiven, hasReplayed }))
+    .catch((error: unknown): void => {
+      inFlightPeerSteers.delete(peer.entry);
+      state.deps.log(`seatd-pipe: peer steer failed: ${describeError(error)}`);
+    });
 }
 
 /** A step of the running turn ended: a message `agy` refused while a question was open is tried again. */

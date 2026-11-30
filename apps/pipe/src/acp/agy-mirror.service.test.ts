@@ -197,3 +197,28 @@ test("routes closed or swapped Desktop sessions via persistent reverse acp-map i
   expect(users.at(-1)?.parentUuid).toBe("desktop-uuid-1");
   expect(world.sessionMaps.get("desktop-claude-id")?.agySessionId).toBe("agy-mapped-id");
 });
+
+test("isolates per-conversation mirror errors so healthy siblings still sync in the same pass", async () => {
+  const healthyLog = userStepLine("2026-11-22T21:00:00Z", "Healthy turn");
+  const world = createMirrorWorld({
+    conversations: [summaryOf("agy-broken", "Broken Chat"), summaryOf("agy-healthy", "Healthy Chat")],
+    agyLogs: new Map([
+      ["agy-broken", userStepLine("2026-11-22T20:00:00Z", "Broken turn")],
+      ["agy-healthy", healthyLog],
+    ]),
+  });
+  const baseReadChunk = world.deps.readAgyTranscriptChunk;
+  const stats = await syncAgySessionsOnce({
+    ...world.deps,
+    readAgyTranscriptChunk: (conversationId: string, byteOffset: number) => {
+      if (conversationId === "agy-broken") {
+        return Promise.reject(new Error("corrupt transcript shard"));
+      }
+      return baseReadChunk(conversationId, byteOffset);
+    },
+  });
+
+  expect(stats).toEqual({ scanned: 2, mirrored: 1, appendedLines: 2, skippedActive: 0 });
+  expect(world.claudeLogs.get("agy-healthy")).toContain("Healthy turn");
+  expect(world.warnings.some((line) => line.includes("agy-broken") && line.includes("corrupt"))).toBe(true);
+});

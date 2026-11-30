@@ -123,6 +123,7 @@ interface AcpConnection {
 interface SdkBridgeHandle {
   readonly urlPrefix: string;
   readonly token: string;
+  resetSessions?(): void;
   close(): void;
 }
 

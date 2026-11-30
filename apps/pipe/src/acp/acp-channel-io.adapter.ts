@@ -1,0 +1,234 @@
+import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import { describeError, errorCode } from "./acp-error.policy.ts";
+import { bytesOfReadable, linesOfBytes } from "./acp-files.adapter.ts";
+import { isJsonRecord, numberField, recordField, stringField } from "./acp-json.policy.ts";
+
+/*
+ * Subprocess stdio lifecycle helpers for `acp-channel.adapter.ts`: stdout/stderr drains, JSON-RPC line dispatch,
+ * exit watching with drain grace, broken-pipe settlement, and SIGTERM-to-SIGKILL close escalation.
+ */
+
+const STDERR_TAIL_LIMIT = 4096;
+const EXIT_DRAIN_GRACE_MS = 250;
+const CLOSE_KILL_GRACE_MS = 3000;
+const EXPECTED_PIPE_CLOSE = new Set(["EPIPE", "EBADF", "ERR_STREAM_DESTROYED"]);
+
+interface PendingRequest {
+  readonly deferred: PromiseWithResolvers<AcpAnswer>;
+  readonly timer: ReturnType<typeof setTimeout> | undefined;
+}
+
+interface AgyChannel {
+  readonly proc: Bun.Subprocess<"pipe", "pipe", "pipe">;
+  readonly encoder: TextEncoder;
+  readonly pending: Map<number, PendingRequest>;
+  readonly queue: JsonRecord[];
+  readonly controlTimeoutMs: number;
+  waiter: PromiseWithResolvers<IteratorResult<JsonRecord>> | undefined;
+  exitGraceTimer: ReturnType<typeof setTimeout> | undefined;
+  killTimer: ReturnType<typeof setTimeout> | undefined;
+  isEnded: boolean;
+  isClosing: boolean;
+  nextId: number;
+  stderrTail: string;
+}
+
+function hasProcessExited(proc: Bun.Subprocess<"pipe", "pipe", "pipe">): boolean {
+  return proc.exitCode !== null || proc.signalCode !== null;
+}
+
+function finishChannel(channel: AgyChannel): void {
+  if (channel.isEnded) {
+    return;
+  }
+  channel.isEnded = true;
+  if (channel.exitGraceTimer !== undefined) {
+    clearTimeout(channel.exitGraceTimer);
+    channel.exitGraceTimer = undefined;
+  }
+  for (const entry of channel.pending.values()) {
+    if (entry.timer !== undefined) {
+      clearTimeout(entry.timer);
+    }
+    entry.deferred.resolve({ kind: "ended" });
+  }
+  channel.pending.clear();
+  if (channel.waiter !== undefined) {
+    const target = channel.waiter;
+    channel.waiter = undefined;
+    target.resolve({ value: undefined, done: true });
+  }
+}
+
+function scheduleExitGrace(channel: AgyChannel): void {
+  if (channel.isEnded || channel.exitGraceTimer !== undefined) {
+    return;
+  }
+  channel.exitGraceTimer = setTimeout(() => {
+    channel.exitGraceTimer = undefined;
+    finishChannel(channel);
+  }, EXIT_DRAIN_GRACE_MS);
+  channel.exitGraceTimer.unref();
+}
+
+function noteWriteFailure(channel: AgyChannel, error: unknown): void {
+  const code = errorCode(error);
+  const isPipeClose = code !== undefined && EXPECTED_PIPE_CLOSE.has(code);
+  if (!(channel.isEnded || isPipeClose)) {
+    process.stderr.write(`seatd-pipe: ACP stdin write failed: ${describeError(error)}\n`);
+  }
+  if (channel.isEnded) {
+    return;
+  }
+  if (hasProcessExited(channel.proc)) {
+    finishChannel(channel);
+  } else if (isPipeClose) {
+    scheduleExitGrace(channel);
+  }
+}
+
+function closeChannel(channel: AgyChannel): void {
+  finishChannel(channel);
+  if (channel.isClosing) {
+    return;
+  }
+  channel.isClosing = true;
+  try {
+    void Promise.resolve(channel.proc.stdin.end()).catch((error: unknown) =>
+      noteWriteFailure(channel, error),
+    );
+  } catch (error: unknown) {
+    noteWriteFailure(channel, error);
+  }
+  if (!hasProcessExited(channel.proc)) {
+    channel.proc.kill("SIGTERM");
+    channel.killTimer = setTimeout(() => {
+      channel.killTimer = undefined;
+      if (!hasProcessExited(channel.proc)) {
+        channel.proc.kill("SIGKILL");
+      }
+    }, CLOSE_KILL_GRACE_MS);
+    channel.killTimer.unref();
+  }
+}
+
+function writeChannelJson(channel: AgyChannel, payload: JsonRecord): boolean {
+  if (channel.isEnded) {
+    return false;
+  }
+  try {
+    void Promise.resolve(
+      channel.proc.stdin.write(channel.encoder.encode(`${JSON.stringify(payload)}\n`)),
+    ).catch((error: unknown) => noteWriteFailure(channel, error));
+    void Promise.resolve(channel.proc.stdin.flush()).catch((error: unknown) =>
+      noteWriteFailure(channel, error),
+    );
+    return true;
+  } catch (error: unknown) {
+    noteWriteFailure(channel, error);
+    return false;
+  }
+}
+
+function resolvePending(channel: AgyChannel, id: number, parsed: JsonRecord): void {
+  const entry = channel.pending.get(id);
+  if (entry === undefined) {
+    return;
+  }
+  channel.pending.delete(id);
+  if (entry.timer !== undefined) {
+    clearTimeout(entry.timer);
+  }
+  const result = recordField(parsed, "result");
+  if (result !== undefined) {
+    entry.deferred.resolve({ kind: "result", result });
+    return;
+  }
+  const errorRecord = recordField(parsed, "error");
+  entry.deferred.resolve({
+    kind: "refused",
+    code: numberField(errorRecord, "code") ?? 0,
+    message: stringField(errorRecord, "message") ?? "unknown error",
+  });
+}
+
+function handleAgyLine(channel: AgyChannel, line: string): void {
+  const trimmed = line.trim();
+  if (trimmed.length === 0) {
+    return;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return;
+    }
+    throw error;
+  }
+  if (!isJsonRecord(parsed)) {
+    return;
+  }
+  const id = numberField(parsed, "id");
+  if (id !== undefined && stringField(parsed, "method") === undefined) {
+    resolvePending(channel, id, parsed);
+    return;
+  }
+  if (channel.waiter !== undefined) {
+    const target = channel.waiter;
+    channel.waiter = undefined;
+    target.resolve({ value: parsed, done: false });
+    return;
+  }
+  channel.queue.push(parsed);
+}
+
+function startChannelDrains(channel: AgyChannel): void {
+  void channel.proc.exited.then(
+    () => {
+      if (channel.killTimer !== undefined) {
+        clearTimeout(channel.killTimer);
+        channel.killTimer = undefined;
+      }
+      scheduleExitGrace(channel);
+    },
+    (error: unknown) => {
+      if (channel.killTimer !== undefined) {
+        clearTimeout(channel.killTimer);
+        channel.killTimer = undefined;
+      }
+      process.stderr.write(`seatd-pipe: ACP child exit watch failed: ${describeError(error)}\n`);
+      finishChannel(channel);
+    },
+  );
+  void (async (): Promise<void> => {
+    try {
+      for await (const line of linesOfBytes(bytesOfReadable(channel.proc.stdout))) {
+        if (channel.isEnded) {
+          break;
+        }
+        handleAgyLine(channel, line);
+      }
+    } catch (error: unknown) {
+      channel.stderrTail = `${channel.stderrTail}[stdout drain error: ${describeError(error)}]\n`.slice(
+        -STDERR_TAIL_LIMIT,
+      );
+    } finally {
+      finishChannel(channel);
+    }
+  })();
+  void (async (): Promise<void> => {
+    try {
+      for await (const line of linesOfBytes(bytesOfReadable(channel.proc.stderr))) {
+        channel.stderrTail = `${channel.stderrTail}${line}\n`.slice(-STDERR_TAIL_LIMIT);
+      }
+    } catch (error: unknown) {
+      channel.stderrTail = `${channel.stderrTail}[stderr drain error: ${describeError(error)}]\n`.slice(
+        -STDERR_TAIL_LIMIT,
+      );
+    }
+  })();
+}
+
+export type { AgyChannel };
+export { closeChannel, startChannelDrains, writeChannelJson };

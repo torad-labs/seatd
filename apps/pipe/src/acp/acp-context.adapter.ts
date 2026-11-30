@@ -1,5 +1,6 @@
 import type { AgyState, CatalogToolFile } from "../adapters/agy-state/agy-state.adapter.ts";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
+import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import type { TurnUsage } from "./acp.types.ts";
 import type {
   AgyCatalogServer,
@@ -165,18 +166,22 @@ function createContextBaselineStore(sessionsDir: string | undefined): ContextBas
       }
       return undefined;
     },
-    write: async (agySessionId: string, tokens: number): Promise<void> => {
+    write: (agySessionId: string, tokens: number): Promise<void> => {
       if (sessionsDir === undefined || agySessionId.length === 0) {
-        return;
+        return Promise.resolve();
       }
       try {
-        await Bun.write(pathOf(agySessionId), JSON.stringify({ agySessionId, baselineTokens: tokens }));
+        replacePrivateFileSync(
+          pathOf(agySessionId),
+          JSON.stringify({ agySessionId, baselineTokens: tokens }),
+        );
       } catch (error: unknown) {
         // A baseline that cannot be kept is measured again from the transcript head.
         process.stderr.write(
           `seatd-pipe: could not save context baseline for ${agySessionId}: ${describeError(error)}\n`,
         );
       }
+      return Promise.resolve();
     },
   };
 }

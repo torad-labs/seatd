@@ -41,15 +41,25 @@ import type { DiscoveredSkills } from "./acp-skills.types.ts";
  */
 
 const MANIFEST_FILE = "manifest.json";
+const TRANSIENT_MANIFEST_CODES = new Set(["EINTR", "EBUSY", "EAGAIN"]);
+const MANIFEST_RETRY_MS = 25;
+
+type ManifestReadResult =
+  | { readonly kind: "ok"; readonly disabled: ReadonlySet<string> }
+  | { readonly kind: "absent" }
+  | { readonly kind: "malformed" }
+  | { readonly kind: "unreadable"; readonly error: unknown };
 
 interface SkillCatalogOptions {
   readonly cwd: string;
   readonly configDir: string | undefined;
   readonly homeDir: string | undefined;
   readonly pluginDir: string | undefined;
+  readonly maxTotalBodyBytes?: number | undefined;
   log?(line: string): void;
   /** How a path the catalog would read resolves: its real path, or none when it may not be read; else every path. */
   realPathOf?(path: string): Promise<string | undefined>;
+  readManifestBytes?(file: string): Promise<Uint8Array>;
 }
 
 interface SkillCatalog {
@@ -68,44 +78,101 @@ function canonicalNamedDirOf(value: string | undefined, baseDir: string): Promis
   return canonicalOf(named, baseDir);
 }
 
+function defaultReadManifestBytes(file: string): Promise<Uint8Array> {
+  return Bun.file(file)
+    .slice(0, DESKTOP_SKILL_MANIFEST_MAX_BYTES + 1)
+    .bytes();
+}
+
+async function readManifestBytesWithRetry(
+  file: string,
+  readBytes: (path: string) => Promise<Uint8Array>,
+): Promise<
+  | { readonly kind: "bytes"; readonly bytes: Uint8Array }
+  | { readonly kind: "absent" }
+  | { readonly kind: "unreadable"; readonly error: unknown }
+> {
+  try {
+    return { kind: "bytes", bytes: await readBytes(file) };
+  } catch (error: unknown) {
+    const code = errorCode(error);
+    if (code === "ENOENT") {
+      return { kind: "absent" };
+    }
+    if (code !== undefined && TRANSIENT_MANIFEST_CODES.has(code)) {
+      await Bun.sleep(MANIFEST_RETRY_MS);
+      try {
+        return { kind: "bytes", bytes: await readBytes(file) };
+      } catch (retryError: unknown) {
+        if (errorCode(retryError) === "ENOENT") {
+          return { kind: "absent" };
+        }
+        return { kind: "unreadable", error: retryError };
+      }
+    }
+    return { kind: "unreadable", error };
+  }
+}
+
 async function manifestDisabledOf(
   path: string,
   scan: SkillScanState,
-): Promise<ReadonlySet<string> | undefined> {
+  readBytes: (file: string) => Promise<Uint8Array>,
+): Promise<ManifestReadResult> {
   const file = await realFileOf(path, scan);
   if (file === undefined) {
-    return undefined;
+    return { kind: "absent" };
   }
-  const bytes = await Bun.file(file)
-    .slice(0, DESKTOP_SKILL_MANIFEST_MAX_BYTES + 1)
-    .bytes()
-    .catch((error: unknown) => {
-      if (errorCode(error) !== "ENOENT") {
-        scan.log(`seatd-pipe: could not read Desktop skills manifest ${file}: ${describeError(error)}`);
-      }
-    });
-  if (bytes === undefined) {
-    return undefined;
+  const outcome = await readManifestBytesWithRetry(file, readBytes);
+  if (outcome.kind !== "bytes") {
+    return outcome;
   }
-  return disabledNamesOfManifestBytes(bytes);
+  const disabled = disabledNamesOfManifestBytes(outcome.bytes);
+  if (disabled === undefined) {
+    return { kind: "malformed" };
+  }
+  return { kind: "ok", disabled };
 }
 
 /** The plugin skill names its manifest turns off; an absent manifest turns none off and says nothing. */
-async function disabledInPlugin(pluginDir: string, scan: SkillScanState): Promise<ReadonlySet<string>> {
+async function disabledInPlugin(
+  pluginDir: string,
+  scan: SkillScanState,
+  options: {
+    readonly lastDisabled: Map<string, ReadonlySet<string>>;
+    readManifestBytes(file: string): Promise<Uint8Array>;
+  },
+): Promise<ReadonlySet<string>> {
   // The resolver runs before anything touches the manifest, so one it refuses is never even statted.
   const manifestPath = await scan.realPathOf(`${pluginDir}/${MANIFEST_FILE}`);
   if (manifestPath === undefined) {
+    options.lastDisabled.delete(pluginDir);
     return NO_DISABLED;
   }
-  const disabled = await manifestDisabledOf(manifestPath, scan);
-  if (disabled !== undefined) {
-    return disabled;
+  const result = await manifestDisabledOf(manifestPath, scan, options.readManifestBytes);
+  if (result.kind === "ok") {
+    options.lastDisabled.set(pluginDir, result.disabled);
+    return result.disabled;
   }
-  scan.log("seatd-pipe: malformed Desktop skills manifest; using all plugin skills");
-  return NO_DISABLED;
+  if (result.kind === "absent") {
+    options.lastDisabled.delete(pluginDir);
+    return NO_DISABLED;
+  }
+  if (result.kind === "malformed") {
+    scan.log("seatd-pipe: malformed Desktop skills manifest; using all plugin skills");
+    return NO_DISABLED;
+  }
+  scan.log(
+    `seatd-pipe: could not read Desktop skills manifest ${manifestPath}: ${describeError(result.error)}`,
+  );
+  return options.lastDisabled.get(pluginDir) ?? NO_DISABLED;
 }
 
-async function loadCatalog(options: SkillCatalogOptions, scan: SkillScanState): Promise<DiscoveredSkills> {
+async function loadCatalog(
+  options: SkillCatalogOptions,
+  scan: SkillScanState,
+  lastDisabled: Map<string, ReadonlySet<string>>,
+): Promise<DiscoveredSkills> {
   scan.retainedBodyBytes = 0;
   const cwd = await canonicalOf(options.cwd, "/");
   const configDir = await canonicalNamedDirOf(options.configDir, cwd);
@@ -129,7 +196,10 @@ async function loadCatalog(options: SkillCatalogOptions, scan: SkillScanState): 
     skillRoots.push({
       path: `${pluginDir}/${SKILLS_DIR}`,
       project: undefined,
-      disabled: await disabledInPlugin(pluginDir, scan),
+      disabled: await disabledInPlugin(pluginDir, scan, {
+        lastDisabled,
+        readManifestBytes: options.readManifestBytes ?? defaultReadManifestBytes,
+      }),
     });
   }
   for (const dir of projectSkillDirsOf({ workspace, gitRoots })) {
@@ -165,17 +235,26 @@ async function loadCatalog(options: SkillCatalogOptions, scan: SkillScanState): 
  * `~/.agents/skills`; `pluginDir` is Desktop's skills plugin, when one is named.
  */
 function createSkillCatalog(options: SkillCatalogOptions): SkillCatalog {
-  const scan: SkillScanState = {
-    reportedLargeRoots: new Set<string>(),
-    retainedBodyBytes: 0,
-    log(line: string): void {
-      options.log?.(line);
-    },
-    realPathOf: options.realPathOf ?? realPathOf,
-  };
+  const reportedLargeRoots = new Set<string>();
+  const lastDisabled = new Map<string, ReadonlySet<string>>();
+  let hasReportedBodyCap = false;
   return {
-    load(): Promise<DiscoveredSkills> {
-      return loadCatalog(options, scan);
+    async load(): Promise<DiscoveredSkills> {
+      const scan: SkillScanState = {
+        reportedLargeRoots,
+        retainedBodyBytes: 0,
+        hasReportedBodyCap,
+        maxTotalBodyBytes: options.maxTotalBodyBytes,
+        log(line: string): void {
+          options.log?.(line);
+        },
+        realPathOf: options.realPathOf ?? realPathOf,
+      };
+      try {
+        return await loadCatalog(options, scan, lastDisabled);
+      } finally {
+        hasReportedBodyCap = hasReportedBodyCap || scan.hasReportedBodyCap;
+      }
     },
   };
 }

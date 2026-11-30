@@ -1,5 +1,6 @@
 import type { AgyState } from "../adapters/agy-state/agy-state.adapter.ts";
 import { appendFileTextSync } from "../adapters/host-files/append-file.adapter.ts";
+import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import type { AcpSessionMapping, AcpSessionMapStore, TranscriptStore } from "./acp.types.ts";
 import { claudeProjectFolderOf } from "./acp-args.policy.ts";
 import { describeError, errorCode } from "./acp-error.policy.ts";
@@ -18,6 +19,24 @@ import {
 
 const SAFE_ID_PATTERN = /[^a-zA-Z0-9._-]/gu;
 const TRAILING_SLASHES = /\/+$/u;
+const TRANSIENT_APPEND_CODES = new Set(["EINTR", "EBUSY", "EAGAIN"]);
+
+function appendTextWithRetry(
+  path: string,
+  text: string,
+  appendText: (filePath: string, content: string) => void,
+): void {
+  try {
+    appendText(path, text);
+  } catch (error: unknown) {
+    const code = errorCode(error);
+    if (code !== undefined && TRANSIENT_APPEND_CODES.has(code)) {
+      appendText(path, text);
+      return;
+    }
+    throw error;
+  }
+}
 
 function absoluteConfigDirOf(value: string | undefined, home: string | undefined): string | undefined {
   if (value === undefined || value.length === 0) {
@@ -65,9 +84,14 @@ function transcriptMendPlacesOf(
   };
 }
 
-function createTranscriptStore(path: string | undefined, mend: TranscriptMendPlaces): TranscriptStore {
+function createTranscriptStore(
+  path: string | undefined,
+  mend: TranscriptMendPlaces,
+  storeOptions?: { appendText?(filePath: string, text: string): void },
+): TranscriptStore {
   let writeChain: Promise<void> = Promise.resolve();
   let isMended = false;
+  const appendText = storeOptions?.appendText ?? appendFileTextSync;
   return {
     readExisting: async (): Promise<string | undefined> => {
       if (path === undefined) {
@@ -97,18 +121,19 @@ function createTranscriptStore(path: string | undefined, mend: TranscriptMendPla
         }
         return Promise.resolve();
       }
-      const run = (): Promise<void> => {
+      const previous = writeChain;
+      const done = Promise.withResolvers<void>();
+      writeChain = done.promise;
+      return previous.then(() => {
         try {
-          appendFileTextSync(path, `${line}\n`);
-        } catch (error) {
-          if (options?.isRequired === true) {
-            return Promise.reject(error);
-          }
+          appendTextWithRetry(path, `${line}\n`, appendText);
+        } catch (error: unknown) {
+          mend.log(`seatd-pipe: could not append transcript line to ${path}: ${describeError(error)}`);
+          throw error;
+        } finally {
+          done.resolve();
         }
-        return Promise.resolve();
-      };
-      writeChain = writeChain.then(run, run);
-      return writeChain;
+      });
     },
   };
 }
@@ -195,6 +220,7 @@ function createSessionMapStore(
   options?: { readonly filePrefix?: string; log?(line: string): void },
 ): AcpSessionMapStore {
   const filePrefix = options?.filePrefix ?? "acp-map-";
+  const writeChains = new Map<string, Promise<void>>();
   return {
     read: async (sessionId: string): Promise<AcpSessionMapping | undefined> => {
       if (sessionsDir === undefined || sessionId.length === 0) {
@@ -213,18 +239,28 @@ function createSessionMapStore(
         return undefined;
       }
     },
-    write: async (sessionId: string, mapping: AcpSessionMapping): Promise<void> => {
+    write: (sessionId: string, mapping: AcpSessionMapping): Promise<void> => {
       if (sessionsDir === undefined || sessionId.length === 0) {
-        return;
+        return Promise.resolve();
       }
-      try {
-        await Bun.write(mapFilePathOf(sessionsDir, sessionId, filePrefix), JSON.stringify(mapping));
-      } catch (error: unknown) {
-        // Desktop's turns go on, but a later resume of this id cannot find agy's conversation: say so.
-        options?.log?.(
-          `seatd-pipe: could not save the session map for ${sessionId}; a resume will hand over text (${describeError(error)})`,
-        );
-      }
+      const previous = writeChains.get(sessionId) ?? Promise.resolve();
+      const done = Promise.withResolvers<void>();
+      writeChains.set(sessionId, done.promise);
+      return previous.then(() => {
+        try {
+          replacePrivateFileSync(mapFilePathOf(sessionsDir, sessionId, filePrefix), JSON.stringify(mapping));
+        } catch (error: unknown) {
+          // Desktop's turns go on, but a later resume of this id cannot find agy's conversation: say so.
+          options?.log?.(
+            `seatd-pipe: could not save the session map for ${sessionId}; a resume will hand over text (${describeError(error)})`,
+          );
+        } finally {
+          if (writeChains.get(sessionId) === done.promise) {
+            writeChains.delete(sessionId);
+          }
+          done.resolve();
+        }
+      });
     },
   };
 }

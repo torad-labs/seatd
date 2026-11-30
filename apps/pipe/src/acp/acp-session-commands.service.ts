@@ -1,4 +1,4 @@
-import type { JsonRecord } from "./acp.types.ts";
+import type { DiscoveredSkills, JsonRecord } from "./acp.types.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { desktopCommandReplyOf } from "./acp-desktop-commands.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
@@ -13,28 +13,75 @@ import type { AcpSessionState } from "./acp-session-mcp.service.ts";
  * so the immediate route calls it.
  */
 
+function skillsSignatureOf(discovered: DiscoveredSkills | undefined): string {
+  if (discovered === undefined) {
+    return "";
+  }
+  const names = [...discovered.skillNames].sort();
+  return JSON.stringify({ names, index: discovered.index ?? "" });
+}
+
+function skillsRefreshNoteOf(discovered: DiscoveredSkills): string {
+  if (discovered.index !== undefined && discovered.index.trim().length > 0) {
+    return `<skills_refreshed>\nLocal skills were reloaded on disk. Current skill index:\n${discovered.index}\n</skills_refreshed>`;
+  }
+  const names = [...discovered.skillNames].sort();
+  if (names.length === 0) {
+    return "<skills_refreshed>\nLocal skills were reloaded on disk. No local skills are currently installed.\n</skills_refreshed>";
+  }
+  return `<skills_refreshed>\nLocal skills were reloaded on disk. Available local skills: ${names.join(", ")}.\n</skills_refreshed>`;
+}
+
 async function renameSession(state: AcpSessionState, requestId: string, request: JsonRecord): Promise<void> {
   const title = stringField(request, "title")?.trim() ?? "";
-  const { live } = state;
-  if (title.length === 0 || live === undefined) {
-    state.deps.writeLine(controlError(requestId, "rename_session: no title, or no session yet"));
+  if (title.length === 0) {
+    state.deps.writeLine(controlError(requestId, "rename_session: title must be a non-empty string"));
     return;
   }
+  const { live } = state;
+  const sessionId = live?.sessionId ?? state.resumeSessionId ?? state.earlySessionId;
+  const transcript = live?.transcript ?? state.deps.openTranscript(sessionId);
   const line = wireObject([
     ["type", "custom-title"],
     ["customTitle", title],
-    ["sessionId", live.sessionId],
+    ["sessionId", sessionId],
   ]);
-  await live.transcript.appendLine(JSON.stringify(line));
-  state.deps.writeLine(controlOk(requestId));
+  try {
+    await transcript.appendLine(JSON.stringify(line), { isRequired: true });
+  } catch (error: unknown) {
+    const message = describeError(error);
+    state.deps.log(`seatd-pipe: rename_session failed: ${message}`);
+    if (!state.isClosed) {
+      state.deps.writeLine(controlError(requestId, `rename_session: ${message}`));
+    }
+    return;
+  }
+  if (!state.isClosed) {
+    state.deps.writeLine(controlOk(requestId));
+  }
 }
 
 async function reloadSkills(state: AcpSessionState, requestId: string): Promise<void> {
   if (state.deps.discoverSkills !== undefined) {
-    state.discovered = await state.deps.discoverSkills().catch((error: unknown) => {
-      state.deps.log(`seatd-pipe: could not reload skills: ${describeError(error)}`);
-      return state.discovered;
-    });
+    const previousSignature = skillsSignatureOf(state.discovered);
+    let reloaded: DiscoveredSkills;
+    try {
+      reloaded = await state.deps.discoverSkills();
+    } catch (error: unknown) {
+      const message = describeError(error);
+      state.deps.log(`seatd-pipe: could not reload skills: ${message}`);
+      if (!state.isClosed) {
+        state.deps.writeLine(controlError(requestId, `reload_skills: ${message}`));
+      }
+      return;
+    }
+    state.discovered = reloaded;
+    if (state.live !== undefined && skillsSignatureOf(reloaded) !== previousSignature) {
+      state.pendingSkillsRefresh = skillsRefreshNoteOf(reloaded);
+    }
+  }
+  if (state.isClosed) {
+    return;
   }
   const nativeNames = new Set(state.commands.map((command) => command.name));
   const skills = (state.discovered?.commands ?? [])

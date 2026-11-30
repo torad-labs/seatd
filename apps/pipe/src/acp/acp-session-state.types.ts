@@ -26,6 +26,7 @@ type PendingPermission =
 interface PendingMcpCall {
   readonly rpcId: JsonValue | undefined;
   readonly deferred: PromiseWithResolvers<JsonRecord | undefined>;
+  readonly timer?: ReturnType<typeof setTimeout> | undefined;
 }
 
 interface WakeupHooks {
@@ -47,6 +48,7 @@ interface WakeupHooks {
 /** The wakeup coordinator in full: the session's hooks, and what the live session and its updates give it. */
 interface WakeupCoordinator extends WakeupHooks {
   attachLive(live: LiveSession): void;
+  detachLive?(): void;
   onTurnAcpUpdate(update: JsonRecord): void;
   onUnsolicitedAcpUpdate(update: JsonRecord): void;
   close(): void;

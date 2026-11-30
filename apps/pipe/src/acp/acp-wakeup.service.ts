@@ -24,10 +24,10 @@ import {
 } from "./acp-wakeup.policy.ts";
 import {
   armAcpIdleTimer,
-  clearAcpIdleTimer,
   clearReplySettleTimer,
   closeSelfTurn,
   createWakeupState,
+  detachLiveWakeup,
   isDuplicateRecentPlanner,
   openSelfTurn,
   recordRecentTurnDedup,
@@ -249,6 +249,7 @@ function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
   return {
     attachLive: (live: LiveSession): void =>
       watchConversation(state, live, (step: WakeupTranscriptStep): void => handleTranscriptStep(state, step)),
+    detachLive: (): void => detachLiveWakeup(state),
     beforeUserTurn: (): void => {
       clearReplySettleTimer(state);
       state.userTurnText = "";
@@ -286,13 +287,7 @@ function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
       state.recentTurnDedup = undefined;
       closeSelfTurn(state, "cancelled");
     },
-    close: (): void => {
-      clearReplySettleTimer(state);
-      clearAcpIdleTimer(state);
-      closeSelfTurn(state, "end_turn");
-      state.watcher?.stop();
-      state.watcher = undefined;
-    },
+    close: (): void => detachLiveWakeup(state),
   };
 }
 

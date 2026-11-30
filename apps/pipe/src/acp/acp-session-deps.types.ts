@@ -57,6 +57,12 @@ interface AcpSessionEdges extends PeerEdges {
    * transcript to show its read, which `agy` can write after the answer (`acp-inbox-cancel.service.ts`).
    */
   readonly readSettleMs?: number | undefined;
+  /** Maximum wait (ms) for a forwarded SDK MCP call to Desktop before cancelling and returning a timeout error. */
+  readonly mcpCallTimeoutMs?: number | undefined;
+  /** Maximum wait (ms) for a cancelling background prompt before detaching a hung `agy` process. */
+  readonly cancelTimeoutMs?: number | undefined;
+  /** Bounded grace (ms) after open/resume to wait for `available_commands_update` before settling local skill roster. */
+  readonly rosterSettleMs?: number | undefined;
 }
 
 export type { AcpSessionEdges, CommandStop };

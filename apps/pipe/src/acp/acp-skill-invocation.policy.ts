@@ -122,4 +122,15 @@ function expandedContentOf(
   return blocks;
 }
 
-export { expandedContentOf, skillPromptOf };
+/** Whether `content` contains a typed `/name` matching a discovered local skill or command (ignoring native names). */
+function hasExpandableSkillInvocation(
+  content: JsonValue | undefined,
+  commands: readonly AgyCommand[],
+): boolean {
+  if (commands.length === 0) {
+    return false;
+  }
+  return expandedContentOf(content, { commands, nativeNames: new Set() }) !== content;
+}
+
+export { expandedContentOf, hasExpandableSkillInvocation, skillPromptOf };

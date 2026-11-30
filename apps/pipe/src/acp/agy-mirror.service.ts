@@ -1,3 +1,4 @@
+import { describeError } from "./acp-error.policy.ts";
 import { mirrorAgyChunkToClaudeLines } from "./agy-mirror.policy.ts";
 import type {
   AgyConversationSummary,
@@ -168,6 +169,19 @@ async function syncOneConversation(
   });
 }
 
+async function syncConversationSafely(
+  deps: AgyMirrorDeps,
+  summary: AgyConversationSummary,
+  target: { readonly sessionId: string; readonly mcpServerNames: readonly string[] },
+): Promise<{ readonly hasMirrored: boolean; readonly appendedLines: number }> {
+  try {
+    return await syncOneConversation(deps, summary, target);
+  } catch (error: unknown) {
+    deps.warn?.(`failed to mirror conversation ${summary.conversationId}: ${describeError(error)}`);
+    return { hasMirrored: false, appendedLines: 0 };
+  }
+}
+
 /** Runs sequential, non-overlapping mirror passes until `shouldContinue()` returns false. */
 async function runSequentialWatchLoop(options: {
   shouldContinue(): boolean;
@@ -202,7 +216,7 @@ async function syncAgySessionsOnce(deps: AgyMirrorDeps): Promise<AgyMirrorStats>
     const batch = eligible.slice(start, start + MAX_CONCURRENT_SYNCS);
     const outcomes = await Promise.all(
       batch.map((summary) =>
-        syncOneConversation(deps, summary, {
+        syncConversationSafely(deps, summary, {
           sessionId: targetMap.get(summary.conversationId) ?? summary.conversationId,
           mcpServerNames,
         }),

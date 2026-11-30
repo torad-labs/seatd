@@ -104,3 +104,19 @@ test("a session that closes drops every message still on its way, and none is re
 
   expect(await outcome).toEqual({ status: "dropped", detail: "session closed" });
 });
+
+test("registering onDrop after a delivery has already expired invokes the callback immediately", async () => {
+  const deliveries = createPeerDeliveries(TIMEOUT_MS);
+  const held = Promise.withResolvers<PeerDelivery>();
+  const outcome = deliveries.accept(MESSAGE, (delivery: PeerDelivery): void => held.resolve(delivery));
+  const peer = await held.promise;
+
+  deliveries.dropAll();
+  await outcome;
+
+  const observed: string[] = [];
+  peer.onDrop((detail: string): void => {
+    observed.push(detail);
+  });
+  expect(observed).toEqual(["session closed"]);
+});

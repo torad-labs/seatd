@@ -1,0 +1,233 @@
+import type {
+  AcpAnswer,
+  AcpMcpServer,
+  JsonRecord,
+  ParsedMcpServers,
+  SdkBridgeHandle,
+  SdkMcpManifest,
+} from "./acp.types.ts";
+import { servedToolsOf } from "./acp-context-usage.policy.ts";
+import { controlCancelRequest, mcpMessageRequest } from "./acp-control-frames.policy.ts";
+import { describeError } from "./acp-error.policy.ts";
+import { gatewayModelsNoteForServer, gatewayModelsNoteOf } from "./acp-gateway-models.policy.ts";
+import { recordField, stringField } from "./acp-json.policy.ts";
+import { acpMcpServerRecordsOf, acpMcpServersOf } from "./acp-mcp.policy.ts";
+import { noteResumedServers } from "./acp-mcp-readback.service.ts";
+import type { LiveSession } from "./acp-open.service.ts";
+import { type AcpSessionState, storeManifests } from "./acp-session-mcp.service.ts";
+
+/*
+ * Loopback SDK MCP bridge lifecycle and request forwarding for `seatd-pipe --acp`: starts the single-flight
+ * loopback HTTP server, fetches gateway model IDs with retry on transient misses, forwards `mcp_message` calls
+ * to Desktop with bounded timeouts, and settles pending calls on response, expiry or teardown.
+ */
+
+const JSON_RPC_INTERNAL_ERROR = -32_603;
+const DEFAULT_MCP_CALL_TIMEOUT_MS = 120_000;
+
+function forwardSdkMessage(
+  state: AcpSessionState,
+  serverName: string,
+  message: JsonRecord,
+): Promise<JsonRecord | undefined> {
+  if (state.isClosed) {
+    return Promise.resolve(undefined);
+  }
+  if (state.isTurnRunning) {
+    state.hasTurnDrawnOutput = true;
+  }
+  const requestId = state.deps.uuid();
+  const deferred = Promise.withResolvers<JsonRecord | undefined>();
+  const timeoutMs = state.deps.mcpCallTimeoutMs ?? DEFAULT_MCP_CALL_TIMEOUT_MS;
+  const timer = setTimeout((): void => {
+    const pending = state.pendingMcpCalls.get(requestId);
+    if (pending === undefined) {
+      return;
+    }
+    state.pendingMcpCalls.delete(requestId);
+    if (!state.isClosed) {
+      state.deps.writeLine(controlCancelRequest(requestId));
+    }
+    const timeoutMessage = `Desktop MCP call to ${serverName} timed out after ${timeoutMs}ms`;
+    state.deps.log(`seatd-pipe: ${timeoutMessage}`);
+    if (pending.rpcId !== undefined) {
+      pending.deferred.resolve({
+        jsonrpc: "2.0",
+        id: pending.rpcId,
+        error: { code: JSON_RPC_INTERNAL_ERROR, message: timeoutMessage },
+      });
+      return;
+    }
+    pending.deferred.resolve(undefined);
+  }, timeoutMs);
+  state.pendingMcpCalls.set(requestId, { rpcId: message.id, deferred, timer });
+  state.deps.writeLine(mcpMessageRequest(requestId, { serverName, message }));
+  return deferred.promise;
+}
+
+/** Closes and clears the session's loopback SDK MCP bridge if one is open. */
+function closeSdkBridge(state: AcpSessionState): void {
+  state.bridge?.close();
+  state.bridge = undefined;
+}
+
+/** Answers every SDK MCP call still waiting on Desktop with nothing, so the bridge never holds one open. */
+function settlePendingMcpCalls(state: AcpSessionState): void {
+  for (const pending of state.pendingMcpCalls.values()) {
+    if (pending.timer !== undefined) {
+      clearTimeout(pending.timer);
+    }
+    pending.deferred.resolve(undefined);
+  }
+  state.pendingMcpCalls.clear();
+}
+
+async function ensureGatewayModelsNote(state: AcpSessionState): Promise<void> {
+  if (state.hasLoadedGatewayModels) {
+    return;
+  }
+  if (state.deps.listGatewayModels === undefined) {
+    state.hasLoadedGatewayModels = true;
+    return;
+  }
+  try {
+    const ids = await state.deps.listGatewayModels();
+    const note = gatewayModelsNoteOf(ids);
+    if (note !== undefined) {
+      state.gatewayModelsNote = note;
+      state.hasLoadedGatewayModels = true;
+    }
+  } catch (error: unknown) {
+    state.deps.log(`seatd-pipe: could not list gateway models: ${describeError(error)}`);
+  }
+}
+
+async function openSdkBridgeOnce(state: AcpSessionState): Promise<SdkBridgeHandle | undefined> {
+  await ensureGatewayModelsNote(state);
+  if (state.isClosed) {
+    return undefined;
+  }
+  const bridge = await state.deps.startSdkBridge({
+    forward: (serverName: string, message: JsonRecord) => forwardSdkMessage(state, serverName, message),
+    manifestOf: (serverName: string) => state.sdkManifests.get(serverName),
+    extraInstructionsOf: (serverName: string) =>
+      gatewayModelsNoteForServer(serverName, state.gatewayModelsNote),
+    share: state.deps.mcpShare,
+    onToolsListed: (serverName: string, toolsListResult: JsonRecord): void => {
+      const tools = servedToolsOf(serverName, toolsListResult);
+      state.relayedListings.set(serverName, { at: state.deps.now(), tools });
+    },
+    log: (line: string): void => state.deps.log(line),
+  });
+  if (state.isClosed) {
+    bridge.close();
+    return undefined;
+  }
+  state.bridge = bridge;
+  return bridge;
+}
+
+async function ensureSdkBridge(state: AcpSessionState): Promise<SdkBridgeHandle | undefined> {
+  if (state.isClosed) {
+    return undefined;
+  }
+  if (state.bridge !== undefined) {
+    return state.bridge;
+  }
+  if (state.bridgeOpening !== undefined) {
+    return await state.bridgeOpening;
+  }
+  const opening = openSdkBridgeOnce(state);
+  state.bridgeOpening = opening;
+  try {
+    return await opening;
+  } finally {
+    if (state.bridgeOpening === opening) {
+      state.bridgeOpening = undefined;
+    }
+  }
+}
+
+function settleMcpResponse(state: AcpSessionState, requestId: string, response: JsonRecord): void {
+  const mcpCall = state.pendingMcpCalls.get(requestId);
+  if (mcpCall === undefined) {
+    return;
+  }
+  state.pendingMcpCalls.delete(requestId);
+  if (mcpCall.timer !== undefined) {
+    clearTimeout(mcpCall.timer);
+  }
+  if (stringField(response, "subtype") === "success") {
+    mcpCall.deferred.resolve(recordField(recordField(response, "response"), "mcp_response"));
+    return;
+  }
+  const message = stringField(response, "error") ?? "Desktop MCP call failed";
+  if (mcpCall.rpcId !== undefined) {
+    mcpCall.deferred.resolve({
+      jsonrpc: "2.0",
+      id: mcpCall.rpcId,
+      error: { code: JSON_RPC_INTERNAL_ERROR, message },
+    });
+    return;
+  }
+  mcpCall.deferred.resolve(undefined);
+}
+
+function restoreManifests(
+  target: Map<string, SdkMcpManifest>,
+  snapshot: ReadonlyMap<string, SdkMcpManifest>,
+): void {
+  target.clear();
+  for (const [name, manifest] of snapshot.entries()) {
+    target.set(name, manifest);
+  }
+}
+
+async function resolveAcpServers(
+  state: AcpSessionState,
+  parsed: ParsedMcpServers,
+): Promise<readonly AcpMcpServer[]> {
+  storeManifests(state, parsed.manifests);
+  if (parsed.sdkNames.length > 0) {
+    if (state.bridge === undefined) {
+      await ensureSdkBridge(state);
+    } else if (!state.hasLoadedGatewayModels) {
+      await ensureGatewayModelsNote(state);
+    }
+  }
+  return acpMcpServersOf(parsed, state.bridge, state.deps.mcpShare);
+}
+
+async function refreshMcpOnResume(
+  state: AcpSessionState,
+  live: LiveSession,
+  parsed: ParsedMcpServers,
+): Promise<AcpAnswer["kind"]> {
+  const previousManifests = new Map(state.sdkManifests);
+  let acpServers: readonly AcpMcpServer[];
+  try {
+    acpServers = await resolveAcpServers(state, parsed);
+  } catch (error: unknown) {
+    restoreManifests(state.sdkManifests, previousManifests);
+    throw error;
+  }
+  const at = state.deps.now();
+  // No append on a resume: agy would add it to what the session already holds, so the refresh sends servers alone.
+  const updated = await live.connection.request("session/resume", {
+    sessionId: live.acpSessionId,
+    cwd: state.deps.cwd,
+    mcpServers: acpMcpServerRecordsOf(acpServers),
+  });
+  if (updated.kind === "result") {
+    noteResumedServers(
+      live.mcpWatches,
+      acpServers.map((server) => server.name),
+      at,
+    );
+    return "result";
+  }
+  restoreManifests(state.sdkManifests, previousManifests);
+  return updated.kind;
+}
+
+export { closeSdkBridge, refreshMcpOnResume, resolveAcpServers, settleMcpResponse, settlePendingMcpCalls };

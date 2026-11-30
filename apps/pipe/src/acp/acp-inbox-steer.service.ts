@@ -12,7 +12,8 @@ import {
 import { stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { isAwaitingRead } from "./acp-prompt-reads.policy.ts";
-import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
+import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
 import { isNativeEndTurn, omitPrompt } from "./acp-turn-end.service.ts";
 import { recordEnqueued, showSteered, takeUnshownSteer } from "./acp-turn-prompt.service.ts";
 import type { ActivePrompt, InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
@@ -23,6 +24,8 @@ import type { ActivePrompt, InboxPrompt, QueuedUserAction } from "./acp-turn-ste
  * `agy` turns away go back in send order and come out again if `agy`'s transcript shows it read them; a `seatd` inbox
  * message is settled by its read (`acp-inbox-cancel.service.ts`) or by its request's answer.
  */
+
+const DEFAULT_CANCEL_TIMEOUT_MS = 8000;
 
 /**
  * Puts a steered message `agy` turned away back ahead of waiting non-`now` user messages, never ahead of a queued
@@ -49,13 +52,14 @@ function requeueInSendOrder(state: AcpSessionState, entry: QueuedUserAction): vo
  */
 function nextRunnableActionIndex(state: AcpSessionState): number {
   if (state.wakeup?.isSelfTurnActive() !== true) {
-    if (state.queuedActions.length > 0) {
-      return 0;
-    }
-    return -1;
+    return state.queuedActions.findIndex(
+      (action) => action.kind === "control" || !state.cancellingMessageUuids.has(action.uuid),
+    );
   }
   return state.queuedActions.findIndex(
-    (action) => action.kind === "control" || !isHeldByHooks(state.hookState, action.line),
+    (action) =>
+      action.kind === "control" ||
+      !(state.cancellingMessageUuids.has(action.uuid) || isHeldByHooks(state.hookState, action.line)),
   );
 }
 
@@ -117,7 +121,9 @@ function observeQueuedPeerDrop(
 ): void {
   const { entry, live } = options;
   entry.peerDelivery?.onDrop((): void => {
-    const position = state.queuedActions.indexOf(entry);
+    const position = state.queuedActions.findIndex(
+      (action) => action === entry || (action.kind === "user" && action.uuid === entry.uuid),
+    );
     if (position >= 0) {
       state.queuedActions.splice(position, 1);
     }
@@ -132,8 +138,33 @@ function observeQueuedPeerDrop(
 
 /** Awaits any held background prompt whose `session/cancel` is still settling before sending a new prompt. */
 async function waitForCancellingPrompt(state: AcpSessionState): Promise<void> {
-  if (state.steer.cancellingPrompt !== undefined) {
-    await state.steer.cancellingPrompt;
+  const cancelling = state.steer.cancellingPrompt;
+  if (cancelling === undefined) {
+    return;
+  }
+  const timeoutMs = state.deps.cancelTimeoutMs ?? DEFAULT_CANCEL_TIMEOUT_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const outcome = await Promise.race([
+    cancelling.then(
+      (): "settled" => "settled",
+      (error: unknown): "settled" => {
+        state.deps.log(`seatd-pipe: cancelling prompt rejected: ${describeError(error)}`);
+        return "settled";
+      },
+    ),
+    new Promise<"timed_out">((resolve) => {
+      timer = setTimeout((): void => resolve("timed_out"), timeoutMs);
+    }),
+  ]);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+  }
+  if (outcome === "timed_out" && state.steer.cancellingPrompt === cancelling) {
+    state.steer.cancellingPrompt = undefined;
+    state.deps.log(`seatd-pipe: cancelling prompt timed out after ${timeoutMs}ms; detaching hung agy`);
+    if (state.live !== undefined) {
+      detachDeadAcpSession(state, state.live.connection);
+    }
   }
 }
 
@@ -203,9 +234,12 @@ function settleInboxSteer(state: AcpSessionState, steer: InboxSteer, settled: Ac
     retireRefusedSteer(state, { entry: steer.entry, reason: settled.message, shouldRetry: canRetry });
     return;
   }
-  settleByRead(state, steer, settled).catch((error: unknown): void =>
-    state.deps.log(
-      `seatd-pipe: could not settle a steered message agy did not take to the turn's end: ${describeError(error)}`,
+  trackImmediate(
+    state,
+    settleByRead(state, steer, settled).catch((error: unknown): void =>
+      state.deps.log(
+        `seatd-pipe: could not settle a steered message agy did not take to the turn's end: ${describeError(error)}`,
+      ),
     ),
   );
 }

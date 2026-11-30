@@ -50,16 +50,16 @@ interface PipeCapture {
   stop(): void;
 }
 
-async function readAll(
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-  sink: { append(bytes: Uint8Array): void },
+async function drainChunks(
+  nextChunk: () => Promise<IteratorResult<Uint8Array>>,
+  append: (bytes: Uint8Array) => void,
 ): Promise<void> {
-  const chunk = await reader.read();
-  if (chunk.done) {
-    return;
+  const source: AsyncIterable<Uint8Array> = {
+    [Symbol.asyncIterator]: (): AsyncIterator<Uint8Array> => ({ next: nextChunk }),
+  };
+  for await (const chunk of source) {
+    append(chunk);
   }
-  sink.append(chunk.value);
-  await readAll(reader, sink);
 }
 
 function captureOf(stream: ReadableStream<Uint8Array>): PipeCapture {
@@ -74,27 +74,44 @@ function captureOf(stream: ReadableStream<Uint8Array>): PipeCapture {
       text += decoder.decode();
     }
   };
-  const ended = readAll(reader, {
-    append: (bytes: Uint8Array): void => {
-      const remaining = MAX_HOOK_OUTPUT_BYTES - retainedBytes;
-      if (remaining <= 0) {
-        flush();
-        return;
-      }
-      let slice = bytes;
-      if (bytes.byteLength > remaining) {
-        slice = bytes.subarray(0, remaining);
-      }
-      retainedBytes += slice.byteLength;
-      text += decoder.decode(slice, { stream: true });
-    },
+  const nextChunk = async (): Promise<IteratorResult<Uint8Array>> => {
+    const read = await reader.read();
+    if (read.done) {
+      return { value: undefined, done: true };
+    }
+    return { value: read.value, done: false };
+  };
+  const ended = drainChunks(nextChunk, (bytes: Uint8Array): void => {
+    if (isFlushed) {
+      return;
+    }
+    const remaining = MAX_HOOK_OUTPUT_BYTES - retainedBytes;
+    if (remaining <= 0) {
+      flush();
+      return;
+    }
+    let slice = bytes;
+    if (bytes.byteLength > remaining) {
+      slice = bytes.subarray(0, remaining);
+    }
+    retainedBytes += slice.byteLength;
+    text += decoder.decode(slice, { stream: true });
+    if (retainedBytes >= MAX_HOOK_OUTPUT_BYTES) {
+      flush();
+    }
   })
     .then(flush)
-    .catch(flush);
+    .catch((error: unknown) => {
+      if (errorCode(error) !== "ERR_INVALID_STATE") {
+        process.stderr.write(`seatd-pipe: hook output read failed: ${describeError(error)}\n`);
+      }
+      flush();
+    });
   return {
     ended,
     text: (): string => text,
     stop: (): void => {
+      flush();
       reader.cancel().catch((error: unknown) => {
         if (errorCode(error) !== "ERR_INVALID_STATE") {
           process.stderr.write(`seatd-pipe: could not cancel hook output reader: ${describeError(error)}\n`);
@@ -189,18 +206,30 @@ async function runHookCommand(
   return { exitCode, stdout: stdout.text(), stderr: stderr.text(), isTimedOut };
 }
 
+function createPrivateEnvFileInAny(tempDirs: readonly string[]): string | undefined {
+  let lastError: unknown;
+  for (const tempDir of tempDirs) {
+    try {
+      return createHookEnvFileSync(
+        tempDir.replace(TRAILING_SLASHES, ""),
+        `seatd-hook-env-${crypto.randomUUID()}`,
+      );
+    } catch (error: unknown) {
+      lastError = error;
+    }
+  }
+  if (lastError !== undefined) {
+    process.stderr.write(`seatd-pipe: could not create hook env file: ${describeError(lastError)}\n`);
+  }
+  return undefined;
+}
+
 function openPrivateEnvFile(
-  tempDir: string,
+  tempDirs: readonly string[],
   options: { readonly parentEnv: ChildEnv; readonly live: LiveHookParts },
 ): Promise<HookEnvFile | undefined> {
-  let path: string;
-  try {
-    path = createHookEnvFileSync(
-      tempDir.replace(TRAILING_SLASHES, ""),
-      `seatd-hook-env-${crypto.randomUUID()}`,
-    );
-  } catch (error: unknown) {
-    process.stderr.write(`seatd-pipe: could not create hook env file: ${describeError(error)}\n`);
+  const path = createPrivateEnvFileInAny(tempDirs);
+  if (path === undefined) {
     return Promise.resolve(undefined);
   }
   options.live.envFiles.add(path);
@@ -236,17 +265,22 @@ function stopLiveHooksSync(live: LiveHookParts): void {
   live.envFiles.clear();
 }
 
-/** The runner for a session in `cwd` whose translator runs with `parentEnv`; env files go in `tempDir`. */
+/** The runner for a session in `cwd` whose translator runs with `parentEnv`; env files go in the first writable temp folder. */
 function createHookRunner(options: {
   readonly cwd: string;
   readonly parentEnv: ChildEnv;
-  readonly tempDir: string;
+  readonly tempDir?: string | undefined;
+  readonly tempDirs?: readonly string[] | undefined;
 }): HookRunner {
-  const { cwd, parentEnv, tempDir } = options;
+  const { cwd, parentEnv } = options;
+  let tempDirs: readonly string[] = options.tempDirs ?? [];
+  if (tempDirs.length === 0 && options.tempDir !== undefined) {
+    tempDirs = [options.tempDir];
+  }
   const live: LiveHookParts = { groups: new Set(), envFiles: new Set() };
   return {
     run: (input: HookRunInput): Promise<HookRunOutcome> => runHookCommand(input, { cwd, parentEnv, live }),
-    openEnvFile: (): Promise<HookEnvFile | undefined> => openPrivateEnvFile(tempDir, { parentEnv, live }),
+    openEnvFile: (): Promise<HookEnvFile | undefined> => openPrivateEnvFile(tempDirs, { parentEnv, live }),
     stopSync: (): void => stopLiveHooksSync(live),
   };
 }
