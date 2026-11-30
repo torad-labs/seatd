@@ -65,12 +65,38 @@ async function interruptFor(state: QueueState, message: QueuedMessage): Promise<
 /** What the head's entry came to: the next message may go, or the queue stops here until its next look. */
 type HeadOutcome = "next" | "stop";
 
+/**
+ * An entry that was refused. A refusal after Enter says the box kept the text, and a slow program may take the turn
+ * right after. So a store that refuses this row never sends the message back to waiting, where the next look would
+ * type and enter it again.
+ */
+function settleRefused(
+  state: QueueState,
+  head: QueuedMessage,
+  refusal: {
+    readonly reason: string;
+    readonly detail?: string | undefined;
+    readonly hasPressedEnter: boolean;
+  },
+): HeadOutcome {
+  head.status = "waiting";
+  if (refusal.hasPressedEnter) {
+    head.status = "final";
+  }
+  if (!refuse(state, head, { reason: refusal.reason, detail: refusal.detail })) {
+    return "stop";
+  }
+  return "next";
+}
+
 /** The answer of an entry that ended: entered, held, held after Enter, refused or the seat gone. */
 function settleHead(state: QueueState, head: QueuedMessage, answer: TurnEntryAnswer): HeadOutcome {
   if (answer.kind === "seatGone") {
     endUnfinished(state, "seat-gone");
     return "stop";
   }
+  // Enter went to the program on this attempt when its mark was stored, whatever the entry then answered.
+  const hasPressedEnter = head.enterAt !== undefined;
   // The attempt is over. A future attempt writes a new mark.
   head.typingAt = undefined;
   head.enterAt = undefined;
@@ -117,11 +143,7 @@ function settleHead(state: QueueState, head: QueuedMessage, answer: TurnEntryAns
     }
     return "next";
   }
-  head.status = "waiting";
-  if (!refuse(state, head, { reason: answer.reason, detail: answer.detail })) {
-    return "stop";
-  }
-  return "next";
+  return settleRefused(state, head, { reason: answer.reason, detail: answer.detail, hasPressedEnter });
 }
 
 function recoverEntering(state: QueueState, head: QueuedMessage, error: unknown): void {

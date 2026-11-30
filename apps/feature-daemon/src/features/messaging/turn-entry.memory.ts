@@ -27,6 +27,7 @@ interface World {
   isQuestionShown: boolean;
   isStarting: boolean;
   isFailing: boolean;
+  isFailingAfterEnter: boolean;
   isDialogOnEnter: boolean;
   isConfusing: boolean;
   /** An entry that waits after typing begins, and how to let it go. */
@@ -106,6 +107,17 @@ function typeInto(world: World, request: TurnEntryRequest): Promise<TurnEntryAns
     request.onEnter();
     world.isQuestionShown = true;
     return Promise.resolve({ kind: "heldAfterEnter", reason: "question-open" });
+  }
+  if (world.isFailingAfterEnter) {
+    world.isFailingAfterEnter = false;
+    request.onEnter();
+    // The box kept the text past the deadline, and the slow program takes the turn right after the entry gave up.
+    world.entered.push({ text: request.text, isSeatIdle: world.activity === "idle" });
+    return Promise.resolve({
+      kind: "refused",
+      reason: "entry-failed",
+      detail: "the box kept the text after Enter, which was pressed once",
+    });
   }
   if (world.isFailing) {
     world.isFailing = false;
@@ -205,7 +217,11 @@ function controlsOf(world: World): Omit<TurnEntryMemory, keyof TurnEntry> {
         world.breakage = "beforeTyping";
       }
     },
-    failNextEntry: (): void => {
+    failNextEntry: (options?: { readonly isAfterEnter?: boolean }): void => {
+      if (options?.isAfterEnter === true) {
+        world.isFailingAfterEnter = true;
+        return;
+      }
       world.isFailing = true;
     },
     moveQueuedBack: (): void => {
@@ -253,8 +269,12 @@ export interface TurnEntryMemory extends TurnEntry {
   confuseNextEntry(): void;
   /** The next entry begins typing and then raises an error, or raises it before typing when `isBeforeTyping`. */
   breakNextEntry(options?: { readonly isBeforeTyping?: boolean }): void;
-  /** The next entry types its text and erases it again: refused `entry-failed`, as the terminal adapter would. */
-  failNextEntry(): void;
+  /**
+   * The next entry types its text and erases it again: refused `entry-failed`, as the terminal adapter would. With
+   * `isAfterEnter` it presses Enter, the box keeps the text past the deadline (refused `entry-failed` too), and the
+   * slow program takes the turn right after.
+   */
+  failNextEntry(options?: { readonly isAfterEnter?: boolean }): void;
   /** Claude Code moves every message in its queue back into the box, joined by newlines in front of what is there. */
   moveQueuedBack(): void;
   /** The program ends the running turn and takes up what it queued: the seat is idle with its queue run. */
@@ -273,6 +293,7 @@ export function createTurnEntryMemory(): TurnEntryMemory {
     isQuestionShown: false,
     isStarting: false,
     isFailing: false,
+    isFailingAfterEnter: false,
     isDialogOnEnter: false,
     isConfusing: false,
     hold: undefined,
