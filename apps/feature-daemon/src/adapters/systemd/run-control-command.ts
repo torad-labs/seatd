@@ -55,6 +55,7 @@ interface PipeReader {
     | { readonly done: true; readonly value?: Uint8Array | undefined }
   >;
   cancel(): Promise<void>;
+  releaseLock?(): void;
 }
 
 async function readAll(reader: PipeReader, capture: Capture): Promise<void> {
@@ -77,6 +78,16 @@ async function readAll(reader: PipeReader, capture: Capture): Promise<void> {
     if (capture.state === "open") {
       capture.state = "failed";
       capture.failureReason = messageOf(error);
+    }
+  } finally {
+    try {
+      reader.releaseLock?.();
+    } catch (releaseError) {
+      if (!isAlreadyClosedCancelError(releaseError)) {
+        process.stderr.write(
+          `seatd: releasing control command pipe reader failed: ${messageOf(releaseError)}\n`,
+        );
+      }
     }
   }
 }
@@ -130,6 +141,34 @@ interface PipeCapture {
   readonly capture: Capture;
 }
 
+function cancelOpenPipes(pipes: readonly [PipeCapture, PipeCapture]): void {
+  for (const { capture } of pipes) {
+    if (capture.state === "open") {
+      capture.state = "abandoned";
+    }
+  }
+  for (const { reader, capture } of pipes) {
+    if (capture.state === "abandoned") {
+      void reader.cancel().catch((error: unknown) => {
+        if (!isAlreadyClosedCancelError(error)) {
+          capture.state = "failed";
+          capture.failureReason = messageOf(error);
+        }
+      });
+    }
+  }
+}
+
+function killTimedOutSubprocess(subprocess: Bun.Subprocess<"ignore", "pipe", "pipe">): void {
+  try {
+    subprocess.kill("SIGKILL");
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
+      process.stderr.write(`seatd: killing timed-out control command failed: ${messageOf(error)}\n`);
+    }
+  }
+}
+
 /**
  * Waits the drain window for the pipes to end, gives the pipes that never ended up, cancels their readers, and
  * gives the cancelled reads a grace to settle in — the capture is answered from whatever it holds past it, so a
@@ -147,21 +186,7 @@ async function drainedOrGivenUp(
     }),
   ]);
   clearTimeout(deadline);
-  for (const { capture } of pipes) {
-    if (capture.state === "open") {
-      capture.state = "abandoned";
-    }
-  }
-  for (const { reader, capture } of pipes) {
-    if (capture.state === "abandoned") {
-      void reader.cancel().catch((error: unknown) => {
-        if (!isAlreadyClosedCancelError(error)) {
-          capture.state = "failed";
-          capture.failureReason = messageOf(error);
-        }
-      });
-    }
-  }
+  cancelOpenPipes(pipes);
   let cancelDeadline: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
     reading,
@@ -232,7 +257,13 @@ export async function runControlCommand(command: ControlCommand): Promise<Contro
   const reading = Promise.all(pipes.map(({ reader, capture }) => readAll(reader, capture)));
   let exitDeadline: ReturnType<typeof setTimeout> | undefined;
   const ended = await Promise.race([
-    subprocess.exited.then(() => true),
+    subprocess.exited.then(
+      () => true,
+      (error: unknown) => {
+        process.stderr.write(`seatd: control command exit wait failed: ${messageOf(error)}\n`);
+        return false;
+      },
+    ),
     new Promise<false>((resolve) => {
       exitDeadline = setTimeout(() => resolve(false), command.timeoutMs + EXIT_MARGIN_MS);
     }),
@@ -241,7 +272,8 @@ export async function runControlCommand(command: ControlCommand): Promise<Contro
   if (!ended) {
     // The timeout killed the command with SIGKILL, so its ending is not in question; only the telling of it never
     // came. Answer the kill rather than hold the caller past every deadline the ask has.
-    subprocess.kill("SIGKILL");
+    killTimedOutSubprocess(subprocess);
+    cancelOpenPipes(pipes);
     return { kind: "killed", signal: "SIGKILL" };
   }
   await drainedOrGivenUp(pipes, reading);

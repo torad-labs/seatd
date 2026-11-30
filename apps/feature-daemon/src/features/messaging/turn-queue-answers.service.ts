@@ -49,9 +49,10 @@ function emitStored(state: AnsweringState, message: AnsweredMessage, answer: Inb
 }
 
 /** As `emitStored`, for an answer that records what already happened: one the store refuses is logged, and not sent. */
-function emit(state: AnsweringState, message: AnsweredMessage, answer: InboxMessageAnswer): void {
+function emit(state: AnsweringState, message: AnsweredMessage, answer: InboxMessageAnswer): boolean {
   try {
     emitStored(state, message, answer);
+    return true;
   } catch (error) {
     state.logger.error("the turn inbox could not store an answer, so it is not sent", {
       seat: state.seat,
@@ -59,6 +60,7 @@ function emit(state: AnsweringState, message: AnsweredMessage, answer: InboxMess
       receipt: answer.receipt,
       error,
     });
+    return false;
   }
 }
 
@@ -75,47 +77,73 @@ function replay(state: AnsweringState, message: AnsweredMessage, follower: Inbox
 /**
  * Holds a waiting message for `reason`. The first time, and each time the reason changes, `since` is now and the
  * answer is written at once. While the reason stands nothing more is written: `status` and `pending` replay the
- * hold with its `since`, and a dead daemon closes the socket, so a repeat would prevent nothing.
+ * hold with its `since`, and a dead daemon closes the socket, so a repeat would prevent nothing. If persistence
+ * fails, `message.hold` rolls back so in-memory state stays aligned with the store and the next tick retries.
  */
 function hold(
   state: AnsweringState,
   message: AnsweredMessage,
   why: { readonly reason: string; readonly detail?: string | undefined },
-): void {
+): boolean {
   const { reason, detail } = why;
   if (message.hold?.reason === reason) {
-    return;
+    return true;
   }
-  message.hold = { reason, since: isoTimeOf(state.clock.now()) };
-  emit(state, message, {
+  const previousHold = message.hold;
+  const nextHold = { reason, since: isoTimeOf(state.clock.now()) };
+  message.hold = nextHold;
+  const isStored = emit(state, message, {
     id: message.id,
     receipt: "held",
     reason,
-    since: message.hold.since,
+    since: nextHold.since,
     detail,
   });
+  if (!isStored) {
+    message.hold = previousHold;
+  }
+  return isStored;
 }
 
-/** Ends a message that is not final yet with a refusal. */
+/** Ends a message that is not final yet with a refusal; rolls back in-memory status if persistence throws. */
 function refuse(
   state: AnsweringState,
   message: AnsweredMessage,
   why: { readonly reason: string; readonly detail?: string | undefined },
-): void {
+): boolean {
+  const previousStatus = message.status;
+  const previousWatched = message.isWatched;
   message.status = "final";
   message.isWatched = false;
-  emit(state, message, { id: message.id, receipt: "refused", reason: why.reason, detail: why.detail });
+  const isStored = emit(state, message, {
+    id: message.id,
+    receipt: "refused",
+    reason: why.reason,
+    detail: why.detail,
+  });
+  if (!isStored) {
+    message.status = previousStatus;
+    message.isWatched = previousWatched;
+  }
+  return isStored;
 }
 
-/** Ends a live item with the same receipt as recovery of its row. */
-function endOpenMessage(state: AnsweringState, message: AnsweredMessage, reason: string): void {
+/** Ends a live item with the same receipt as recovery of its row; rolls back in-memory status if persistence throws. */
+function endOpenMessage(state: AnsweringState, message: AnsweredMessage, reason: string): boolean {
   if (message.finalAt !== undefined || message.status === "final") {
-    return;
+    return true;
   }
   const answer = endedRunAnswer({ id: message.id, stage: message.status, seam: message.seam() }, reason);
+  const previousStatus = message.status;
+  const previousWatched = message.isWatched;
   message.status = "final";
   message.isWatched = false;
-  emit(state, message, answer);
+  const isStored = emit(state, message, answer);
+  if (!isStored) {
+    message.status = previousStatus;
+    message.isWatched = previousWatched;
+  }
+  return isStored;
 }
 
 export { deliver, emit, emitStored, endOpenMessage, hold, refuse, replay, tell };

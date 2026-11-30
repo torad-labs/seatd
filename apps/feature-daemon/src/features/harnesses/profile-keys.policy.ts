@@ -138,7 +138,12 @@ export const STATUS_KEYS: readonly string[] = [
 ];
 export const ACTIVITY_RECORD_KEYS: readonly string[] = ["timestamp", "rules"];
 export const ACTIVITY_RULE_KEYS: readonly string[] = ["state", "match"];
-export const SCREEN_STATE_KEYS: readonly string[] = ["placeholder", "defaultContext", "rules"];
+export const SCREEN_STATE_KEYS: readonly string[] = [
+  "placeholder",
+  "defaultContext",
+  "typedComposer",
+  "rules",
+];
 export const SCREEN_RULE_KEYS: readonly string[] = [
   "state",
   "pattern",

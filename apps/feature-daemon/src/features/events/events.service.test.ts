@@ -76,6 +76,27 @@ describe("output fan-out", () => {
   });
 });
 
+describe("observer failure isolation", () => {
+  test("an observer that throws during delivery is isolated and healthy observers still receive events", () => {
+    const throwing = {
+      shouldReceiveOutput: true,
+      deliver: (): never => {
+        throw new Error("broken viewer socket");
+      },
+    };
+    const healthy = attachObserver();
+    const badSub = harness.events.subscribe(seat, { observer: throwing, replay: "none" });
+    expect(badSub.ok).toBe(true);
+    subscribed(harness, healthy);
+
+    expect(() => harness.events.output(seat, encoder.encode("alive"))).not.toThrow();
+    expect(() => harness.events.hashChanged(seat, SCREEN_HASH)).not.toThrow();
+    expect(() => harness.events.exited(seat, exitWith(0, undefined))).not.toThrow();
+    expect(outputEvents(healthy)).toEqual(["alive"]);
+    expect(kindsOf(healthy.accepted)).toEqual(["output", "screenHashChange", "exit"]);
+  });
+});
+
 describe("the observer cap", () => {
   test("the cap is refused, and the seat keeps the observers it has", () => {
     const limits: EventLimits = { ...DEFAULT_EVENT_LIMITS, maxObserversPerSeat: 2 };

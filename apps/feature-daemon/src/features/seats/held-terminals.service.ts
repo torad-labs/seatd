@@ -1,9 +1,8 @@
 import { err, ok, type Result } from "#kernel/result.ts";
+import { claim, dropUnclaimed } from "./held-terminal-claims.service.ts";
 import {
-  claim,
   clearRetry,
   createEntry,
-  dropUnclaimed,
   finish,
   forget,
   type HeldTerminalsDeps,
@@ -82,6 +81,7 @@ async function takeOver(
     heldTerminals: connection.held.length,
   });
   state.instance = identity.instance;
+  state.pid = identity.pid;
   const taken = connection.held.map((terminal) => takenOf(holding, terminal));
   bind(holding, { link, connection });
   return ok(taken);
@@ -96,12 +96,33 @@ async function spawn(holding: Holding, spec: ProcessSpec): Promise<Result<SeatPr
     return err({ kind: "launchFailed", reason: UNREACHABLE });
   }
   const { state } = holding;
+  // A terminal's id names it only within one life of the holder: one answered after a new life began is not its.
+  const { instance } = state;
   state.pendingSpawns += 1;
   const started = await connection.spawn(terminalSpawnOf(spec));
   state.pendingSpawns -= 1;
   if (!started.ok) {
     dropUnclaimed(holding);
     return err({ kind: "launchFailed", reason: started.error.reason });
+  }
+  if (state.isDetached) {
+    dropUnclaimed(holding);
+    return err({ kind: "launchFailed", reason: HANDED_OVER });
+  }
+  if (state.instance !== instance) {
+    dropUnclaimed(holding);
+    return err({
+      kind: "launchFailed",
+      reason: "the terminal holder restarted while the spawn was answered",
+    });
+  }
+  if (
+    state.connection !== connection &&
+    state.connection !== undefined &&
+    !state.connection.held.some((held) => held.id === started.value.id)
+  ) {
+    dropUnclaimed(holding);
+    return err({ kind: "launchFailed", reason: "the terminal ended during holder reconnect" });
   }
   const claimed = ok(claim(holding, createEntry(holding, started.value)));
   dropUnclaimed(holding);
@@ -124,9 +145,30 @@ function detach(holding: Holding): void {
   }
   state.isDetached = true;
   clearRetry(holding);
-  state.connection?.detach();
+  const previous = state.connection;
   state.connection = undefined;
   state.link = undefined;
+  previous?.detach();
+}
+
+async function detachAndDrain(holding: Holding, deadlineMs: number): Promise<void> {
+  const { state } = holding;
+  if (state.isDetached) {
+    return;
+  }
+  state.isDetached = true;
+  clearRetry(holding);
+  const previous = state.connection;
+  state.connection = undefined;
+  state.link = undefined;
+  if (previous === undefined) {
+    return;
+  }
+  if (previous.detachAndDrain !== undefined) {
+    await previous.detachAndDrain(deadlineMs);
+    return;
+  }
+  previous.detach();
 }
 
 async function observeInput(
@@ -192,11 +234,14 @@ export function createHeldTerminals(deps: HeldTerminalsDeps): HeldTerminals {
       link: undefined,
       connection: undefined,
       instance: undefined,
+      pid: undefined,
       entries: new Map(),
       byProcess: new Map(),
       released: new Set(),
+      left: new Set(),
       pendingSpawns: 0,
       unclaimed: new Map(),
+      untracked: new Set(),
       outage: undefined,
       retry: undefined,
       isConnecting: false,
@@ -215,10 +260,12 @@ export function createHeldTerminals(deps: HeldTerminalsDeps): HeldTerminals {
     leave: (process: SeatProcess): void => {
       const entry = holding.state.byProcess.get(process);
       if (entry !== undefined) {
+        holding.state.left.add(entry.id);
         forget(holding, entry);
       }
     },
     checkpoint: (process: SeatProcess, drawing: ScreenDrawing): void => checkpoint(holding, process, drawing),
     detach: (): void => detach(holding),
+    detachAndDrain: (deadlineMs: number): Promise<void> => detachAndDrain(holding, deadlineMs),
   };
 }

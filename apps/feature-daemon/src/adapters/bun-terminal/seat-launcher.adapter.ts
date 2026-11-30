@@ -82,6 +82,38 @@ function createInbox(): Inbox {
   };
 }
 
+const EXPECTED_PTY_RACE_CODES: ReadonlySet<string> = new Set([
+  "EBADF",
+  "EIO",
+  "EPIPE",
+  "ENXIO",
+  "EINVAL",
+  "ESRCH",
+  "ENOTTY",
+  "ERR_TERMINAL_CLOSED",
+]);
+
+function codeOf(error: unknown): string | undefined {
+  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
+    return error.code;
+  }
+  return undefined;
+}
+
+function isExpectedPtyRace(error: unknown): boolean {
+  const code = codeOf(error);
+  if (code !== undefined && EXPECTED_PTY_RACE_CODES.has(code)) {
+    return true;
+  }
+  const message = reasonOf(error).toLowerCase();
+  return message.includes("closed") || message.includes("exited");
+}
+
+function isExpectedSignalRace(error: unknown): boolean {
+  const code = codeOf(error);
+  return code === "ESRCH" || code === "EPERM" || reasonOf(error).toLowerCase().includes("exited");
+}
+
 function createSeatProcess(options: {
   readonly subprocess: Bun.Subprocess;
   readonly terminal: Bun.Terminal;
@@ -89,20 +121,62 @@ function createSeatProcess(options: {
 }): SeatProcess {
   const { subprocess, terminal, inbox } = options;
   let isClosed = false;
+  let hasExited = false;
+  const exited = subprocess.exited.then((): ProcessExit => {
+    hasExited = true;
+    return exitOf(subprocess);
+  });
   return {
     pid: subprocess.pid,
     // A real terminal takes the caller's keys and the screen's replies alike: both are bytes on the PTY.
     write: (bytes: Uint8Array): void => {
-      terminal.write(bytes);
+      if (isClosed || hasExited) {
+        return;
+      }
+      try {
+        terminal.write(bytes);
+      } catch (error) {
+        if (!isExpectedPtyRace(error)) {
+          throw error;
+        }
+      }
     },
-    resize: (size: GridSize) => terminal.resize(size.cols, size.rows),
-    signal: (signal: SeatSignal): void => subprocess.kill(signal),
+    resize: (size: GridSize): void => {
+      if (isClosed || hasExited) {
+        return;
+      }
+      try {
+        terminal.resize(size.cols, size.rows);
+      } catch (error) {
+        if (!isExpectedPtyRace(error)) {
+          throw error;
+        }
+      }
+    },
+    signal: (signal: SeatSignal): void => {
+      if (hasExited) {
+        return;
+      }
+      try {
+        subprocess.kill(signal);
+      } catch (error) {
+        if (!isExpectedSignalRace(error)) {
+          throw error;
+        }
+      }
+    },
     onData: inbox.attach,
-    exited: subprocess.exited.then((): ProcessExit => exitOf(subprocess)),
+    exited,
     [Symbol.dispose]: (): void => {
       if (!isClosed) {
         isClosed = true;
-        terminal.close();
+        try {
+          terminal.close();
+        } catch (error) {
+          if (!isExpectedPtyRace(error)) {
+            throw error;
+          }
+        }
       }
     },
   };
@@ -136,7 +210,18 @@ function spawnNow(spec: ProcessSpec): Result<SeatProcess, ProcessSpawnFailure> {
   }
   const { terminal } = subprocess;
   if (terminal === undefined) {
-    throw new Error(`Bun.spawn returned no terminal for pid ${subprocess.pid}`);
+    try {
+      subprocess.kill("SIGKILL");
+    } catch (killError) {
+      return err({
+        kind: "launchFailed",
+        reason: `Bun.spawn returned no terminal for pid ${subprocess.pid} (cleanup kill failed: ${reasonOf(killError)})`,
+      });
+    }
+    return err({
+      kind: "launchFailed",
+      reason: `Bun.spawn returned no terminal for pid ${subprocess.pid}`,
+    });
   }
   return ok(createSeatProcess({ subprocess, terminal, inbox }));
 }

@@ -4,8 +4,16 @@ import { clearTimerNamed } from "./connection-timers.service.ts";
 
 function releaseStreams(ctx: ConnectionContext): void {
   for (const stream of [...ctx.streams]) {
-    stream.subscription?.unsubscribe();
-    stream.unwatchRevision?.();
+    try {
+      stream.subscription?.unsubscribe();
+    } catch (error) {
+      ctx.logger.warn("unsubscribing stream during release threw", { error });
+    }
+    try {
+      stream.unwatchRevision?.();
+    } catch (error) {
+      ctx.logger.warn("unwatching stream revision during release threw", { error });
+    }
     stream.unwatchRevision = undefined;
   }
   ctx.streams.length = 0;
@@ -16,12 +24,24 @@ function releaseStreams(ctx: ConnectionContext): void {
 function releaseHeldResources(ctx: ConnectionContext, hasUnauthenticatedSlot: boolean): void {
   const { principal, boundToken } = ctx;
   if (principal !== undefined) {
-    releaseAttribution(ctx, principal);
-    ctx.features.access.releaseSession(principal);
+    try {
+      releaseAttribution(ctx, principal);
+    } catch (error) {
+      ctx.logger.warn("releasing attach attribution threw", { error });
+    }
+    try {
+      ctx.features.access.releaseSession(principal);
+    } catch (error) {
+      ctx.logger.warn("releasing access session threw", { error });
+    }
     ctx.principal = undefined;
   }
   if (boundToken !== undefined) {
-    ctx.host.unbindSession(boundToken, ctx.control);
+    try {
+      ctx.host.unbindSession(boundToken, ctx.control);
+    } catch (error) {
+      ctx.logger.warn("unbinding session token threw", { error });
+    }
     ctx.boundToken = undefined;
   }
   if (hasUnauthenticatedSlot) {

@@ -2,11 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { createRioScreenEngineFactory } from "#adapters/rio-screen/rio-screen.adapter.ts";
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
 import { inputComposerOf } from "#features/harnesses/input-composer.policy.ts";
+import { classifyScreen } from "#features/harnesses/screen-state.policy.ts";
 import {
   CLEAR,
   ENTER,
   limits,
-  MAX_ATTEMPTS,
   PASTE_END,
   PASTE_START,
   type Rig,
@@ -14,7 +14,7 @@ import {
   seat,
   settle,
 } from "#features/submit/_submit-world.ts";
-import { isInputEmpty, readInputLine } from "#features/submit/input-line.policy.ts";
+import { INPUT_UNAVAILABLE, isInputEmpty, readInputLine } from "#features/submit/input-line.policy.ts";
 import { createScreenObserverMemory } from "#features/submit/screen-observer.memory.ts";
 import { createSeatKeyboardMemory } from "#features/submit/seat-keyboard.memory.ts";
 import { createSubmitService } from "#features/submit/submit.service.ts";
@@ -114,6 +114,46 @@ describe("reading a Codex composer through the shipped profile's screen-state ru
   });
 });
 
+/** A frame with its shortcuts row cut off, as a frame read before Codex drew its last row. */
+function withoutShortcutsRow(frame: string): string {
+  return frame
+    .split("\n")
+    .filter((row) => !row.includes("for shortcuts"))
+    .join("\n");
+}
+
+describe("a Codex frame that lacks the shortcuts row", () => {
+  test("an empty composer whose shortcuts row is cut off is no prompt and never reads empty", async () => {
+    const initial = await capture("initial.ansi");
+    expect(classifyScreen(initial, profile.screenState)).toBe("prompt");
+    const truncated = withoutShortcutsRow(initial);
+    expect(classifyScreen(truncated, profile.screenState)).toBe("unknown");
+    expect(readCodex(truncated, CAPTURE_COLS)).toBe(INPUT_UNAVAILABLE);
+    expect(readCodex([composerRow(""), "", STATUS_ROWS[0] ?? ""].join("\n"))).toBe(INPUT_UNAVAILABLE);
+  });
+
+  test("typed text, which hides the shortcuts row, is read only where its composer ends the frame", () => {
+    expect(readCodex([composerRow("host: hello"), "", STATUS_ROWS[0] ?? ""].join("\n"))).toBe("host: hello");
+    const above = [composerRow("host: hello"), "", STATUS_ROWS[0] ?? "", "", "  Some dialog row"];
+    expect(readCodex(above.join("\n"))).toBe(INPUT_UNAVAILABLE);
+  });
+
+  test("a menu or a turn in the scrollback is never taken for the composer", () => {
+    const menu = ["› earlier ask", "", "• Done.", "", "› 1. Allow", "", "  enter select · esc back"];
+    expect(readCodex(menu.join("\n"))).toBe(INPUT_UNAVAILABLE);
+    const dialog = [
+      "› earlier ask",
+      "",
+      "  2 files · 14 lines",
+      "",
+      "  Would you like to run the following command?",
+      "",
+      "› 1. Yes, proceed (y)",
+    ];
+    expect(readCodex(dialog.join("\n"))).toBe(INPUT_UNAVAILABLE);
+  });
+});
+
 /**
  * A seat drawing Codex's screen: the turns sent so far, the composer under them, and the status rows.
  * Ctrl-K empties the composer, a paste lands in it, and Enter sends it up into the turns, unless the
@@ -176,7 +216,7 @@ describe("submit into a Codex screen", () => {
 
     expect<unknown>(result.ok && result.value.outcome).toEqual({
       kind: "inputNeverCleared",
-      attempts: MAX_ATTEMPTS,
+      attempts: 1,
     });
   });
 });

@@ -4,7 +4,6 @@ import type { TurnEntryInput, TurnEntryTransition } from "./turn-entry.types.ts"
 import {
   awaitInput,
   endsWithPiece,
-  erase,
   finish,
   readingOf,
   type StateOf,
@@ -14,9 +13,9 @@ import {
 
 /**
  * Enter was pressed, once. The box empty is the entry done. A dialog that opened on Enter (Claude Code's idle-return
- * question) means the message was not taken yet. At the deadline the box still showing the text means Enter did not
- * take: the text is erased, and Enter is not pressed again. The box showing anything else is no longer only the
- * text seatd entered, so nothing is erased.
+ * question) means the message was not taken yet. At the deadline the box still showing the text means clearing was
+ * not observed: finish `notCleared` without sending destructive erase keystrokes (a slow program may submit right as
+ * the deadline fires, and erasing then would hit an empty box and invite a duplicate retry).
  */
 function awaitingCleared(state: StateOf<"awaitingCleared">, event: TurnEntryInput): TurnEntryTransition {
   const reading = readingOf(event);
@@ -34,10 +33,11 @@ function awaitingCleared(state: StateOf<"awaitingCleared">, event: TurnEntryInpu
     return stay(state);
   }
   if (reading.view === "clear" && endsWithPiece(reading.line, request, request.pieces.length - 1)) {
-    return erase(
-      { text: request.pieces.join(""), limits: request.limits },
-      { after: { kind: "notCleared" }, presses },
-    );
+    return finish({ kind: "notCleared", enterPresses: presses, isErased: false });
+  }
+  // A box no longer drawn has no text to report: its reading is the unavailable sentinel, never a box's words.
+  if (reading.view !== "clear") {
+    return finish({ kind: "boxChanged", enterPresses: presses });
   }
   return finish({ kind: "boxChanged", enterPresses: presses, box: reading.line });
 }
@@ -50,9 +50,6 @@ function reportErased(
   const { isErased } = outcome;
   if (after.kind === "notSeen") {
     return finish({ kind: "notSeen", enterPresses: presses, unseenPiece: after.piece, isErased });
-  }
-  if (after.kind === "notCleared") {
-    return finish({ kind: "notCleared", enterPresses: presses, isErased });
   }
   if (isErased) {
     return finish({ kind: "erased", enterPresses: presses });

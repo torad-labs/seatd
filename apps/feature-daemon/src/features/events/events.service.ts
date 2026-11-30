@@ -1,30 +1,20 @@
+import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type {
-  EventLimits,
-  ObserverCapReached,
-  ReplayRing,
-  SeatEvent,
-  SeatExitNotice,
-} from "./event.types.ts";
+import type { EventLimits, ObserverCapReached, SeatEvent, SeatExitNotice } from "./event.types.ts";
+import {
+  deliverToObserver,
+  type EventChannel,
+  type EventRegistration,
+  fanOutEvent,
+} from "./event-delivery.service.ts";
 import { retain } from "./replay-ring.policy.ts";
 import type { SeatObserver } from "./seat-observer.port.ts";
 
-interface Registration {
-  /** This observer's queued output was dropped and it has been told once. It receives no output
-   *  until `observerDrained` reports its queue drained; every other event still reaches it. */
-  isDiverged: boolean;
-}
-
-interface Channel extends ReplayRing {
-  /** Insertion-ordered, so every observer sees events in the order the legacy delivers them. */
-  readonly registrations: Map<SeatObserver, Registration>;
-  hasExited: boolean;
-}
-
 interface EventState {
   readonly limits: EventLimits;
-  readonly channels: Map<SeatName, Channel>;
+  readonly logger: Logger | undefined;
+  readonly channels: Map<SeatName, EventChannel>;
   /**
    * Exited seats, oldest first, whose terminal event is still kept for a late observer: a raw attach
    * admitted while the seat was alive whose subscription lands after the exit. At most one entry per
@@ -63,16 +53,16 @@ function forgetOldestExits(state: EventState): void {
 }
 
 /** The channel's exit is the latest generation's and still within the retention bound. */
-function isExitRetained(state: EventState, seat: SeatName, channel: Channel): boolean {
+function isExitRetained(state: EventState, seat: SeatName, channel: EventChannel): boolean {
   return channel.hasExited && state.retainedExits.includes(seat);
 }
 
-function channelFor(state: EventState, seat: SeatName): Channel {
+function channelFor(state: EventState, seat: SeatName): EventChannel {
   const known = state.channels.get(seat);
   if (known !== undefined) {
     return known;
   }
-  const created: Channel = {
+  const created: EventChannel = {
     registrations: new Map(),
     ring: [],
     ringBytes: 0,
@@ -87,38 +77,11 @@ function channelFor(state: EventState, seat: SeatName): Channel {
  * predecessor's screen or its exit (`events/SeatEventBus.kt:225-235`, removeBus). The observers
  * stay registered: they subscribed to the name, and the name is live again.
  */
-function startEpisode(state: EventState, seat: SeatName, channel: Channel): void {
+function startEpisode(state: EventState, seat: SeatName, channel: EventChannel): void {
   removeRetention(state, seat);
   channel.ring = [];
   channel.ringBytes = 0;
   channel.hasExited = false;
-}
-
-function deliverOne(observer: SeatObserver, target: Registration, event: SeatEvent): void {
-  // Every observer receives the output notification, attach and subscriber alike: the legacy
-  // forwards each event's kind through the payload-free `eventFrame` on the subscribe lane
-  // (`server/SocketServer.kt:1229-1244`, shape at `:472-475`). The server layer picks the
-  // payload-free wire shape there; this service delivers the event itself.
-  if (event.kind === "output" && target.isDiverged) {
-    // Output stays off until the observer's queue drains (`observerDrained`), as the legacy
-    // clears `outputDiverged` only in `flushAttachOutput` after a full drain
-    // (`server/SocketServer.kt:1364`). A hash change or an exit it accepts in the meantime says
-    // nothing about its queue: a raw attach queues nothing for a hash change.
-    return;
-  }
-  if (observer.deliver(event) === "overflow") {
-    if (target.isDiverged) {
-      return;
-    }
-    target.isDiverged = true;
-    observer.deliver({ kind: "diverged", seat: event.seat });
-  }
-}
-
-function publish(channel: Channel, event: SeatEvent): void {
-  for (const [observer, target] of channel.registrations) {
-    deliverOne(observer, target, event);
-  }
 }
 
 function publishOutput(state: EventState, seat: SeatName, chunk: Uint8Array): void {
@@ -128,7 +91,7 @@ function publishOutput(state: EventState, seat: SeatName, chunk: Uint8Array): vo
   }
   const event: SeatEvent = { kind: "output", seat, bytes: chunk };
   retain(state.limits, channel, { entry: { event, bytes: chunk.length } });
-  publish(channel, event);
+  fanOutEvent(channel, event, { logger: state.logger });
 }
 
 function publishHashChange(state: EventState, seat: SeatName, hash: number): void {
@@ -138,7 +101,7 @@ function publishHashChange(state: EventState, seat: SeatName, hash: number): voi
   }
   const event: SeatEvent = { kind: "screenHashChange", seat, hash };
   retain(state.limits, channel, { entry: { event, bytes: 0 } });
-  publish(channel, event);
+  fanOutEvent(channel, event, { logger: state.logger });
 }
 
 function beginEpisode(state: EventState, seat: SeatName): void {
@@ -164,7 +127,7 @@ function publishExit(state: EventState, seat: SeatName, exit: SeatExitNotice): v
     state.retainedExits.push(seat);
   }
   channel.hasExited = true;
-  publish(channel, event);
+  fanOutEvent(channel, event, { logger: state.logger });
   forgetOldestExits(state);
 }
 
@@ -173,21 +136,25 @@ function publishExit(state: EventState, seat: SeatName, exit: SeatExitNotice): v
  * retained exit goes only to a request that asks for it, and only while the seat's exit is retained.
  */
 function replayTo(
-  channel: Channel,
-  request: SubscribeRequest,
-  target: Registration,
-  isRetainedExit: boolean,
+  state: EventState,
+  channel: EventChannel,
+  options: {
+    readonly request: SubscribeRequest;
+    readonly target: EventRegistration;
+    readonly isRetainedExit: boolean;
+  },
 ): void {
+  const { request, target, isRetainedExit } = options;
   if (request.replay === "history") {
     for (const entry of channel.ring) {
-      deliverOne(request.observer, target, entry.event);
+      deliverToObserver(request.observer, target, { event: entry.event, logger: state.logger });
     }
     return;
   }
   if (request.replay === "retainedExit" && isRetainedExit) {
     for (const entry of channel.ring) {
       if (entry.event.kind === "exit") {
-        deliverOne(request.observer, target, entry.event);
+        deliverToObserver(request.observer, target, { event: entry.event, logger: state.logger });
       }
     }
   }
@@ -225,8 +192,12 @@ function subscribeObserver(
     }
     return err({ kind: "observerCapReached", seat, limit: state.limits.maxObserversPerSeat });
   }
-  const target: Registration = { isDiverged: false };
-  replayTo(channel, request, target, isExitRetained(state, seat, channel));
+  const target: EventRegistration = { isDiverged: false };
+  replayTo(state, channel, {
+    request,
+    target,
+    isRetainedExit: isExitRetained(state, seat, channel),
+  });
   channel.registrations.set(request.observer, target);
   return ok({
     unsubscribe: (): void => {
@@ -268,6 +239,7 @@ function markObserverDrained(state: EventState, seat: SeatName, observer: SeatOb
  */
 export interface EventServiceDeps {
   readonly limits: EventLimits;
+  readonly logger?: Logger | undefined;
 }
 
 export interface EventSubscription {
@@ -320,7 +292,12 @@ export interface EventService {
 }
 
 export function createEventService(deps: EventServiceDeps): EventService {
-  const state: EventState = { limits: deps.limits, channels: new Map(), retainedExits: [] };
+  const state: EventState = {
+    limits: deps.limits,
+    logger: deps.logger,
+    channels: new Map(),
+    retainedExits: [],
+  };
 
   return {
     output: (seat: SeatName, chunk: Uint8Array): void => {

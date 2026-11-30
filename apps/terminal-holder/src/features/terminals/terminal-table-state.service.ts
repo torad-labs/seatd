@@ -1,5 +1,5 @@
 import type { JsonValue } from "#kernel/json-value.ts";
-import type { GridSize, TerminalObserver } from "./terminal.types.ts";
+import type { GridSize, TerminalObserver, TerminalSignal } from "./terminal.types.ts";
 import type { ExitGate } from "./terminal-exit-gate.service.ts";
 import type { LaunchedTerminal } from "./terminal-launcher.port.ts";
 import type { TerminalReplay } from "./terminal-replay.service.ts";
@@ -62,12 +62,37 @@ export function settleExitWaiters(state: TableState): void {
   }
 }
 
-export function closeTerminal(entry: TerminalEntry): void {
+export function closeTerminal(state: TableState, entry: TerminalEntry): void {
   if (!entry.isClosed) {
     entry.isClosed = true;
-    entry.launched.close();
+    try {
+      entry.launched.close();
+    } catch (error: unknown) {
+      state.deps.logger.warn("closing a terminal failed", {
+        id: entry.id,
+        pid: entry.pid,
+        reason: describeError(error),
+      });
+    }
     // A closed terminal gives no more output, so an exit waiting for it is due now.
     entry.exitGate.outputDone();
+  }
+}
+
+export function signalTerminalSafely(
+  state: TableState,
+  entry: TerminalEntry,
+  options: { readonly signal: TerminalSignal },
+): void {
+  try {
+    entry.launched.signal(options.signal);
+  } catch (error: unknown) {
+    state.deps.logger.warn("signaling a terminal failed", {
+      id: entry.id,
+      pid: entry.pid,
+      signal: options.signal,
+      reason: describeError(error),
+    });
   }
 }
 

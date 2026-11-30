@@ -81,6 +81,12 @@ export interface InputComposer {
    * named `input` capture mark the composer, and the lowest match on the frame is the live one.
    */
   readonly patterns: readonly RegExp[];
+  /**
+   * Where the composer stands once typed text makes the harness hide a footer the patterns need, compiled with the
+   * `d` and `g` flags, its `input` capture the text. It counts only where no pattern finds the composer and its match
+   * ends the frame, so scrollback and menus above the composer never take its place, and it never reads empty.
+   */
+  readonly typedComposer?: RegExp | undefined;
   /** The shape of the text an empty composer shows, which the harness draws dim. */
   readonly placeholder: RegExp;
 }

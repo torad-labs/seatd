@@ -227,7 +227,7 @@ export interface SeatServices {
 export function wireSeatServices(wiring: SeatServiceWiring): SeatServices {
   const { clock, logger } = wiring;
   const access = createWorldAccess(wiring);
-  const events = createEventService({ limits: DEFAULT_EVENT_LIMITS });
+  const events = createEventService({ limits: DEFAULT_EVENT_LIMITS, logger });
   const replies = createReplySlot();
   const screens = createSeatScreenService({ engines: wiring.engines, events, replies, clock, logger });
   const seatInput = createSeatInputGate();

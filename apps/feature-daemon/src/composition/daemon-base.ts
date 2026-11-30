@@ -3,11 +3,12 @@ import type { HostFacts } from "@seatd/host/host-facts.port";
 import type { HostPlatform } from "@seatd/host/host-platform";
 import type { HostService } from "@seatd/host/host-service.port";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
-import type { SocketLease } from "@seatd/host/socket-lease.port";
+import type { HeldLease, LeaseRefused, SocketLease } from "@seatd/host/socket-lease.port";
 import { createBunTerminalAdapter } from "#adapters/bun-terminal/seat-launcher.adapter.ts";
 import { createCryptoIdSource } from "#adapters/crypto-id-source/crypto-id-source.adapter.ts";
 import { prepareRootFolder } from "#adapters/host-files/root-folder.adapter.ts";
 import { createJsonLogger } from "#adapters/json-logger/json-logger.adapter.ts";
+import { isPidAlive } from "#adapters/process-signals/pid-control.adapter.ts";
 import { createRioScreenEngineFactory } from "#adapters/rio-screen/rio-screen.adapter.ts";
 import { createSystemClock } from "#adapters/system-clock/system-clock.adapter.ts";
 import { createTerminalHolderAdapter } from "#adapters/terminal-holder/terminal-holder.adapter.ts";
@@ -29,6 +30,7 @@ import type { TerminalHolder } from "#features/seats/terminal-holder.port.ts";
 import type { Clock } from "#kernel/clock.port.ts";
 import type { IdSource } from "#kernel/id-source.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
+import { err, ok, type Result } from "#kernel/result.ts";
 import { createDaemonAccess, createRevocationPost, type RevocationPost } from "./daemon-access.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
 import { openStorage, type Storage } from "./daemon-storage.ts";
@@ -90,6 +92,7 @@ function seatTerminalsOf(
     clock: parts.clock,
     logger: parts.logger,
     limits: DEFAULT_HOLDING_LIMITS,
+    isPidAlive,
   });
   return { launcher: holding.launcher, holding };
 }
@@ -125,6 +128,45 @@ function announceStart(config: DaemonConfig, edges: BaseEdges, logger: Logger): 
       dropped,
     });
   }
+}
+
+function idempotentLease(inner: HeldLease): HeldLease {
+  let isReleased = false;
+  return {
+    [Symbol.asyncDispose]: async (): Promise<void> => {
+      if (isReleased) {
+        return;
+      }
+      isReleased = true;
+      await inner[Symbol.asyncDispose]();
+    },
+  };
+}
+
+/**
+ * Hands the single-instance lease already acquired ahead of storage to the daemon lifecycle once,
+ * and ensures stack disposal releases it if startup fails or the daemon exits without releasing it.
+ */
+function createPreAcquiredLease(held: HeldLease, stack: AsyncDisposableStack): SocketLease {
+  const box = { lease: idempotentLease(held) };
+  let isHandedOver = false;
+  stack.defer(async (): Promise<void> => {
+    await box.lease[Symbol.asyncDispose]();
+  });
+  return {
+    acquire: (socketPath: string): Promise<Result<HeldLease, LeaseRefused>> => {
+      if (!isHandedOver) {
+        isHandedOver = true;
+        return Promise.resolve(ok(box.lease));
+      }
+      return Promise.resolve(
+        err({
+          reason: "held",
+          detail: `the single-instance lease for ${socketPath} was already handed to this daemon`,
+        }),
+      );
+    },
+  };
 }
 
 /**
@@ -218,10 +260,13 @@ export function isDaemonReady(slot: DaemonSlot): boolean {
  * The infrastructure, in the order the daemon needs it. The screen library opens first: a daemon that
  * could not draw a seat's screen fails here, with the place it looked and why, before it touches its
  * root folder or database, takes the lease, binds the socket or publishes a token. The root folder is
- * owner-only before the database opens and before the daemon takes its lease and binds the socket
- * inside it.
+ * owner-only before the single-instance lease is acquired, and the lease is held BEFORE SQLite opens
+ * and runs migrations so two concurrent starts can never race migrations.
  */
-export function buildBase(config: DaemonConfig, options: BaseOptions): RootBase {
+export async function buildBase(
+  config: DaemonConfig,
+  options: BaseOptions,
+): Promise<Result<RootBase, LeaseRefused>> {
   const { edges, stack } = options;
   const clock = edges.clock ?? createSystemClock();
   const ids = createCryptoIdSource();
@@ -234,6 +279,15 @@ export function buildBase(config: DaemonConfig, options: BaseOptions): RootBase 
       scrollback: config.scrollbackLines,
     });
   prepareRootFolder(config.rootDir);
+  const acquired = await edges.host.lease.acquire(config.socketPath);
+  if (!acquired.ok) {
+    logger.error("socket lease refused", {
+      reason: acquired.error.reason,
+      detail: acquired.error.detail,
+    });
+    return err(acquired.error);
+  }
+  const lease = createPreAcquiredLease(acquired.value, stack);
   const now = (): number => clock.now();
   const storage = openStorage({ kind: edges.storage, databasePath: config.databasePath, logger, now }, stack);
   const terminals = seatTerminalsOf(config, edges, { clock, logger });
@@ -249,9 +303,9 @@ export function buildBase(config: DaemonConfig, options: BaseOptions): RootBase 
     now,
   });
   const access = createDaemonAccess({ config, ids, journal: storage.journal, clock, logger });
-  const { host } = edges;
+  const host: RootHost = { ...edges.host, lease };
   const processFacts = edges.processFacts ?? host.facts;
-  return {
+  return ok({
     host,
     processObserver:
       edges.processObserver ?? createProcessObserver({ facts: processFacts, membership: host.membership }),
@@ -267,5 +321,5 @@ export function buildBase(config: DaemonConfig, options: BaseOptions): RootBase 
     holding: terminals.holding,
     access,
     revocation: createRevocationPost(),
-  };
+  });
 }

@@ -161,21 +161,7 @@ function buildPending(ctx: ConnectionContext, payload: JsonValue): PendingEntry 
   };
 }
 
-/** Takes one received payload into the queue of verbs: guarded and prechecked now, run in its turn. */
-export function queueVerbFrame(ctx: ConnectionContext, payload: JsonValue): void {
-  ctx.pending.push(buildPending(ctx, payload));
-  pump(ctx);
-}
-
-/**
- * Runs the next queued frame when no verb is running. A malformed frame and a client reply answer
- * `MALFORMED` in their turn, a refused verb is answered through the machine, and an authorized
- * verb holds the pump until it settles.
- */
-export function pump(ctx: ConnectionContext): void {
-  if (ctx.isPumping || ctx.hasReleased || ctx.isEnded) {
-    return;
-  }
+function stepPump(ctx: ConnectionContext): void {
   const next = ctx.pending.shift();
   if (next === undefined) {
     return;
@@ -195,6 +181,49 @@ export function pump(ctx: ConnectionContext): void {
   ctx.activeEntry = next;
   ctx.isPumping = true;
   ctx.steer.feed({ kind: "verbFrame", verb: next.verb, isAuthorized: true });
+}
+
+/** Takes one received payload into the queue of verbs: guarded and prechecked now, run in its turn. */
+export function queueVerbFrame(ctx: ConnectionContext, payload: JsonValue): void {
+  let entry: PendingEntry;
+  try {
+    entry = buildPending(ctx, payload);
+  } catch (error) {
+    ctx.logger.error("prechecking a verb frame threw unexpectedly", { error });
+    // Replies carry no request id: the failure waits its turn behind any verb still running, as a refusal does.
+    entry = {
+      kind: "verb",
+      verb: verbTextOf(payload),
+      verbName: undefined,
+      args: undefined,
+      failure: infrastructureFailure(),
+    };
+  }
+  ctx.pending.push(entry);
+  pump(ctx);
+}
+
+/**
+ * Runs the next queued frame when no verb is running. A malformed frame and a client reply answer
+ * `MALFORMED` in their turn, a refused verb is answered through the machine, and an authorized
+ * verb holds the pump until it settles.
+ */
+export function pump(ctx: ConnectionContext): void {
+  if (ctx.isPumping || ctx.hasReleased || ctx.isEnded) {
+    return;
+  }
+  try {
+    stepPump(ctx);
+  } catch (error) {
+    ctx.logger.error("verb pump failed unexpectedly; closing connection", { error });
+    ctx.activeEntry = undefined;
+    ctx.isPumping = false;
+    try {
+      ctx.control.destroy();
+    } catch (destroyError) {
+      ctx.logger.error("destroying connection after pump failure threw", { error: destroyError });
+    }
+  }
 }
 
 /** Runs the authorized verb the machine asked for, and answers it in order. */
@@ -227,9 +256,17 @@ export async function runActiveVerb(ctx: ConnectionContext, isStreamVerb: boolea
     // completion, first-stamp-wins like the rest (`SocketServer.kt:1193-1206,1629-1641`). A
     // write that finished after the release left a marker the release could not forget yet.
     stampOwnedEpisodes(ctx);
-    releaseAttribution(ctx, self);
+    try {
+      releaseAttribution(ctx, self);
+    } catch (error) {
+      ctx.logger.warn("releasing attribution after late verb threw", { error });
+    }
     settleActiveVerb(ctx);
     return;
   }
-  answerOutcome(ctx, outcome, isStreamVerb);
+  try {
+    answerOutcome(ctx, outcome, isStreamVerb);
+  } catch (error) {
+    failActiveVerb(ctx, error, isStreamVerb);
+  }
 }

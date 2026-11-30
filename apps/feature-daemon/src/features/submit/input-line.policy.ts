@@ -219,6 +219,13 @@ function showsTextEnd(line: InputLine, wanted: string): boolean {
 export const PASTE_END_MARKER = "\u001b[201~";
 
 /**
+ * Sentinel returned by `readInputLine` when a harness specifies a box or composer and neither is drawn on
+ * the screen (e.g. a modal dialog or permission prompt replaced it). Non-empty so `isInputEmpty` is false,
+ * and `hasEchoed` always returns false on it so submit never matches text against a dialog screen.
+ */
+export const INPUT_UNAVAILABLE: InputLine = "\u0000";
+
+/**
  * Whether a frame draws the whole input box `box` describes, both its rules around the prompt: the seat's
  * program is up and showing its input. A program that has just started draws none yet, and neither does a
  * frame its banner or a full-screen view fills.
@@ -236,34 +243,28 @@ export function isInputBoxScrolled(frame: string, box: InputBox): boolean {
 }
 
 /**
- * The input region of a frame. When the seat's harness draws an input box, it is the text inside the
- * box, the rows between the two rules around its prompt, with the prompt, the indent and the empty
- * box's placeholder left out. The banner, the notices and the status rows around the box are not
- * input, and reading them too would keep a cleared box from ever reading empty. A harness that draws
- * no box may mark its composer in its screen-state rules instead, with a named `input` capture: then
- * the input is the capture of the lowest match, and the empty composer's placeholder, drawn dim, reads
- * empty. A frame with neither, or a seat whose harness describes neither, is read whole, every row
- * right-trimmed and the empty ones dropped, as the legacy reads every frame
- * (`submit/ClosedLoop.kt:40-45`), so a TUI that draws only its input line is read as before.
- *
- * `readCells` gives the same frame's cells. They are read only when the box or composer holds text
- * shaped like the placeholder, to see whether it is drawn dim, so the reader costs a cell snapshot only then.
+ * The input region of a frame. When the seat's harness specifies an input box or composer, only that
+ * region is read; if neither is currently drawn (for example, a permission dialog is hiding the box),
+ * returns `INPUT_UNAVAILABLE` rather than falling back to the whole screen. Only a seat whose harness
+ * defines neither box nor composer is read whole, right-trimmed with blank rows dropped.
  */
 export function readInputLine(frame: string, options: InputLineOptions): InputLine {
   const rows = frame.split("\n").map((row) => row.trimEnd());
-  const { box } = options;
+  const { box, composer } = options;
   if (box !== undefined) {
     const boxed = readInputBox(rows, { box, readCells: options.readCells });
     if (boxed !== undefined) {
       return boxed;
     }
   }
-  const { composer } = options;
   if (composer !== undefined) {
     const composed = readComposer(rows, { composer, readCells: options.readCells });
     if (composed !== undefined) {
       return composed;
     }
+  }
+  if (box !== undefined || composer !== undefined) {
+    return INPUT_UNAVAILABLE;
   }
   return rows.filter((row) => row.length > 0).join("\n");
 }
@@ -273,20 +274,22 @@ export function isInputEmpty(line: InputLine): boolean {
 }
 
 /**
- * The pasted text shows in the input region (`ClosedLoop.kt:147`): all of it, or its last rows alone when
- * the region holds fewer rows than the text takes. Whitespace is left out on both sides: a TUI wraps a
- * long line where it likes and drops the space it wraps at, so a message longer than one row is never
- * shown as it was sent. Text that is nothing but whitespace cannot be seen at all.
+ * The pasted text shows at the end of the input region: all of it, or its last rows alone when the region
+ * holds fewer rows than the text takes. Whitespace is left out on both sides so line wraps still match.
+ * `INPUT_UNAVAILABLE` never echoes any text or pattern.
  */
 export function hasEchoed(
   line: InputLine,
   options: { readonly text: string; readonly echoPattern?: RegExp | undefined },
 ): boolean {
+  if (line === INPUT_UNAVAILABLE) {
+    return false;
+  }
   const wanted = withoutWhitespace(options.text);
   if (wanted.length === 0) {
     return false;
   }
-  if (withoutWhitespace(line).includes(wanted) || showsTextEnd(line, wanted)) {
+  if (withoutWhitespace(line).endsWith(wanted) || showsTextEnd(line, wanted)) {
     return true;
   }
   const { echoPattern } = options;

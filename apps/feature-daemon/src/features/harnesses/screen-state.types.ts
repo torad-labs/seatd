@@ -30,5 +30,10 @@ export interface ScreenStateRules {
   readonly placeholder: RegExp;
   /** Whole-prefix evidence for rules without their own stricter rest context. */
   readonly defaultContext: RegExp | undefined;
+  /**
+   * A composer holding typed text where the harness then hides the footer its rules need, compiled with the `d` and
+   * `g` flags. Submit reads it only when it ends the frame, and never as an empty composer. No verdict comes from it.
+   */
+  readonly typedComposer: RegExp | undefined;
   readonly rules: readonly ScreenStateRule[];
 }

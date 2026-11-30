@@ -26,12 +26,12 @@ import {
 } from "./_holder-server-world.ts";
 import { connectPeer } from "./_memory-transport.ts";
 
-/* Doc 20 section 4: one controller at a time, its hand-over, and the slow-reader rule, over memory sockets. */
+/* Doc 20 section 4: one controller at a time, its hand-over, and per-terminal flood isolation, over memory sockets. */
 
 const HELLO_DEADLINE_MS = 5000;
 const EXITED_ZERO = { code: 0, signal: undefined };
 const ONE_MIB = 1_048_576;
-const PAST_THE_UNSENT_CAP = 65;
+const FLOOD_MIB_COUNT = 5;
 const WIDE = { cols: 120, rows: 40 };
 const PART_OF_A_FRAME = 3;
 const MAX_UNAUTHENTICATED_CONNECTIONS = 16;
@@ -194,19 +194,21 @@ describe("detach", () => {
 });
 
 describe("a slow controller", () => {
-  test("is dropped once more than 64 MiB wait unsent", async () => {
+  test("stays connected when one terminal floods past its per-terminal cap, dropping only that terminal's oldest unread bytes", async () => {
     const world = holderWorld();
     const terminal = await spawnThrough(world, controller(world));
     const chunk = new Uint8Array(ONE_MIB);
     const stalled = connectPeer(world.server, 0);
     stalled.say(encodeHello({ protocol: HOLDER_PROTOCOL_VERSION, token: TOKEN, capabilities: [] }));
-    for (let sent = 0; sent < PAST_THE_UNSENT_CAP; sent += 1) {
+    for (let sent = 0; sent < FLOOD_MIB_COUNT; sent += 1) {
       terminal.emit(chunk);
     }
-    expect(stalled.isDestroyed).toBe(true);
-    expect(world.logger.lines().some((line): boolean => line.message === "a connection was dropped")).toBe(
-      true,
-    );
+    expect(stalled.isDestroyed).toBe(false);
+    const floodLogs = world.logger
+      .lines()
+      .filter((line): boolean => line.message === "a flooding terminal had unread output dropped");
+    expect(floodLogs).toHaveLength(1);
+    expect(floodLogs[0]?.fields).toMatchObject({ terminalId: 1 });
   });
 
   test("is not dropped for a hand-over it reads slowly, since the hand-over is made as it reads", async () => {

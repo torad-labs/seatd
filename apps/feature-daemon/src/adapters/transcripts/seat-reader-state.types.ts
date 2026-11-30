@@ -36,9 +36,15 @@ interface ReaderState {
   readonly queued: Pending[];
   readonly pauses: Map<string, Pause>;
   flush: ReturnType<typeof setTimeout> | undefined;
+  /** When the armed flush is due (`performance.now()`): one asked for sooner moves it earlier. */
+  flushDueAt: number;
   check: ReturnType<typeof setTimeout> | undefined;
   /** When the armed check is due: a check that runs later than this ran on a loop that was late. */
   checkDueAt: number;
+  /** Consecutive reader startups that failed before becoming ready, used for exponential backoff. */
+  startupFailures: number;
+  /** Earliest monotonic timestamp (`performance.now()`) at which another reader may be spawned. */
+  nextStartAt: number;
   isClosed: boolean;
 }
 

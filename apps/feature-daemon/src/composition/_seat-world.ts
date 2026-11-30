@@ -1,8 +1,5 @@
 import type { SeatExitNotice } from "#features/events/event.types.ts";
 import type { MemoryObserver } from "#features/events/seat-observer.memory.ts";
-import type { FeedOutcome } from "#features/screen/screen.types.ts";
-import { createMemoryScreenEngineFactory } from "#features/screen/screen-engine-factory.memory.ts";
-import type { ScreenEngine, ScreenEngineFactory } from "#features/screen/screen-engine-factory.port.ts";
 import { createEpisodeRepositoryMemory } from "#features/seats/episode.repository.memory.ts";
 import type { EpisodeRepository } from "#features/seats/episode.repository.ts";
 import type { EpisodeExtensions } from "#features/seats/episode-extensions.port.ts";
@@ -16,7 +13,6 @@ import type { SeatNameRepository } from "#features/seats/seat-name.repository.ts
 import type { SeatScopesMemory } from "#features/seats/seat-scopes.memory.ts";
 import { createSeatStorageMemory } from "#features/seats/seat-storage.memory.ts";
 import type { SeatStorage } from "#features/seats/seat-storage.port.ts";
-import type { GridSize } from "#kernel/grid-size.ts";
 import { createJournalRepositoryMemory } from "#kernel/journal.repository.memory.ts";
 import type {
   JournalEntry,
@@ -29,6 +25,7 @@ import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts"
 import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { type Principal, parseRoleName } from "#kernel/principal.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { createFaultyEngines, type FaultyEngines } from "./_seat-world-engines.ts";
 import {
   createCountingIds,
   createWorldProbes,
@@ -91,42 +88,6 @@ function createRefusingJournal(inner: JournalRepository): RefusingJournal {
   return journal;
 }
 
-/** The engine, whose feed throws once the parser is said to reject chunks. */
-function rejectingFeedOf(engine: ScreenEngine, isBroken: () => boolean): ScreenEngine {
-  return {
-    ...engine,
-    feed: (bytes: Uint8Array): FeedOutcome => {
-      if (isBroken()) {
-        throw new Error("parser rejected the chunk");
-      }
-      return engine.feed(bytes);
-    },
-    [Symbol.dispose]: (): void => engine[Symbol.dispose](),
-  };
-}
-
-function createFaultyEngines(): FaultyEngines {
-  const inner = createMemoryScreenEngineFactory();
-  let createFailure: string | undefined;
-  let isFeedBroken = false;
-  return {
-    create: (size: GridSize): ScreenEngine => {
-      if (createFailure !== undefined) {
-        const message = createFailure;
-        createFailure = undefined;
-        throw new Error(message);
-      }
-      return rejectingFeedOf(inner.create(size), () => isFeedBroken);
-    },
-    failNextCreate: (message: string): void => {
-      createFailure = message;
-    },
-    breakFeeds: (): void => {
-      isFeedBroken = true;
-    },
-  };
-}
-
 /** The memory repositories, under a transaction that undoes both. */
 function memoryStores(clock: ManualClock): SeatWorldStores {
   const episodes = createEpisodeRepositoryMemory();
@@ -164,13 +125,7 @@ export interface RefusingJournal extends JournalRepository {
   lines(): readonly StoredJournalEntry[];
 }
 
-/** The native screen library, as the memory engine stands for it, with the faults the FFI can give. */
-export interface FaultyEngines extends ScreenEngineFactory {
-  /** The next screen the library is asked to create throws, as an FFI that returned a null handle. */
-  failNextCreate(message: string): void;
-  /** From now on every feed throws, as a parser that rejected the chunk. */
-  breakFeeds(): void;
-}
+export type { FaultyEngines } from "./_seat-world-engines.ts";
 
 export interface SeatWorld extends SeatServices, WorldProbes {
   readonly clock: ManualClock;
@@ -222,25 +177,25 @@ export function exitsHeard(observer: MemoryObserver): readonly SeatExit[] {
 
 /** The exits an observer heard with their detail, how each episode ended, its pid and labels. */
 export function exitReportsHeard(observer: MemoryObserver): readonly SeatExitNotice[] {
-  const exits: SeatExitNotice[] = [];
-  for (const event of observer.accepted) {
+  return observer.accepted.flatMap((event) => {
     if (event.kind === "exit") {
-      exits.push(event.exit);
+      return [event.exit];
     }
-  }
-  return exits;
+    return [];
+  });
 }
 
 /** The output an observer heard, as text. */
 export function outputHeard(observer: MemoryObserver): string {
   const decoder = new TextDecoder();
-  let heard = "";
-  for (const event of observer.accepted) {
-    if (event.kind === "output") {
-      heard += decoder.decode(event.bytes);
-    }
-  }
-  return heard;
+  return observer.accepted
+    .flatMap((event) => {
+      if (event.kind === "output") {
+        return [decoder.decode(event.bytes)];
+      }
+      return [];
+    })
+    .join("");
 }
 
 /** Lets promise callbacks run, without sleeping, until the predicate holds. */

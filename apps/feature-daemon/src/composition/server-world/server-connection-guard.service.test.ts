@@ -127,6 +127,76 @@ function probeExtension(): { readonly extension: VerbExtension; readonly effects
   };
 }
 
+/**
+ * An extension with a verb that answers only when the test lets it, and one whose check throws, as a bug in its
+ * parser would, so the daemon's own precheck fails while the first verb is still running.
+ */
+function orderingExtension(): { readonly extension: VerbExtension; release(): void } {
+  const released = Promise.withResolvers<void>();
+  const held: ExtensionVerb = {
+    verbClass: "ordinary",
+    targetOf: () => undefined,
+    parse: (): Result<ExtensionCall, string> =>
+      ok({
+        wait: async (): Promise<Result<JsonObject, WireFailure>> => {
+          await released.promise;
+          return ok({ held: "done" });
+        },
+      }),
+  };
+  const broken: ExtensionVerb = {
+    verbClass: "ordinary",
+    targetOf: () => undefined,
+    parse: (): never => {
+      throw new Error("the extension's parser broke");
+    },
+  };
+  return {
+    extension: {
+      capabilities: [],
+      verbs: new Map([
+        ["hold", held],
+        ["broken", broken],
+      ]),
+    },
+    release: (): void => released.resolve(),
+  };
+}
+
+/** Enough turns of the microtask queue for a frame the peer sent to reach the server's precheck. */
+const LOG_WAIT_TURNS = 50;
+
+/** Waits until the server has logged `message`: the frame that makes it has been taken in. */
+async function untilLogged(world: World, message: string): Promise<void> {
+  const isLogged = (): boolean => world.logger.lines().some((line) => line.message === message);
+  for (let turn = 0; turn < LOG_WAIT_TURNS && !isLogged(); turn += 1) {
+    await Promise.resolve();
+  }
+  if (!isLogged()) {
+    throw new Error(`the server never logged ${message}`);
+  }
+}
+
+describe("a verb whose precheck throws while another is running", () => {
+  test("its failure is answered in its turn, after the reply of the verb before it", async () => {
+    const ordering = orderingExtension();
+    const world = await startedWorld({ extensions: [() => ordering.extension] });
+    const peer = await hostPeer(world);
+    peer.send({ verb: "hold" });
+    peer.send({ verb: "broken" });
+    await untilLogged(world, "prechecking a verb frame threw unexpectedly");
+    ordering.release();
+    await untilUnread(peer, 2);
+    const [first, second] = peer.messages();
+    expect(first?.kind === "response" && first.response).toEqual({ ok: true, result: { held: "done" } });
+    expect(second?.kind === "response" && errorOf(second.response).error).toBe("SPAWN_FAILED");
+    peer.verb("whoami");
+    await untilUnread(peer, 1);
+    expect(okResult(onlyResponse(peer.messages())).seat).toBe("host");
+    await world.server.close();
+  });
+});
+
 async function helloCapabilitiesOfWorld(world: World): Promise<readonly JsonValue[]> {
   const peer = new Peer(world.listener.openConnection());
   peer.token(world.features.hostToken());

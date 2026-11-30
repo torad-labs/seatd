@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseGridSize, type RawGridSize, VIEWPORT_GRID_LIMITS } from "./grid-size.ts";
+import { parseGridSize, type RawGridSize, replayEndSize, VIEWPORT_GRID_LIMITS } from "./grid-size.ts";
 
 // The geometry validator, from legacy screen/Geometry.kt:113-185.
 const canonicalRows: readonly {
@@ -88,5 +88,25 @@ describe("grid size", () => {
       ok: false,
       error: { kind: "outOfRange", axis: "rows", min: 1, max: 200 },
     });
+  });
+});
+
+describe("the size a replay ends at", () => {
+  test("is its last resize's, after any output, else the size it opens at", () => {
+    const opens = { cols: 80, rows: 24 };
+    const output: { readonly kind: "output" } = { kind: "output" };
+    expect(replayEndSize({ size: opens, steps: [] })).toEqual(opens);
+    expect(replayEndSize({ size: opens, steps: [output] })).toEqual(opens);
+    expect(
+      replayEndSize({
+        size: opens,
+        steps: [
+          { kind: "resize", size: { cols: 120, rows: 40 } },
+          output,
+          { kind: "resize", size: { cols: 100, rows: 30 } },
+          output,
+        ],
+      }),
+    ).toEqual({ cols: 100, rows: 30 });
   });
 });

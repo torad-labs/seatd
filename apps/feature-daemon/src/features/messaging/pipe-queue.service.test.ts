@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
+import type { SeatName } from "#kernel/seat-name.ts";
 import { pipeQueueWorld } from "./_pipe-queue-world.ts";
 import { message, TICK_MS } from "./_turn-queue-world.ts";
 import { MEMORY_SETTLE_MS } from "./pipe-session.memory.ts";
+import type { PipeMessageLine, PipeWrite } from "./pipe-session.port.ts";
 
 /*
  * A pipe seat's inbox (34-seat-inbox.md section 14): a message goes into the session at once as Desktop's own
@@ -212,4 +214,30 @@ test("pending lists the seat's messages not yet over, with their first, entering
     expect.objectContaining({ id: "m1", receipt: "held", reason: "queued-mid-turn" }),
     { pending: true, receipt: "done", count: 1 },
   ]);
+});
+
+test("a rejection from session.send() settles the message as refused instead of wedging it in sending", async () => {
+  const world = pipeQueueWorld();
+  const caller = world.listener();
+  const originalSend = world.session.send;
+  let shouldReject = true;
+  world.session.send = async (seat: SeatName, line: PipeMessageLine): Promise<PipeWrite> => {
+    if (shouldReject) {
+      shouldReject = false;
+      throw new Error("pipe broken");
+    }
+    return await originalSend(seat, line);
+  };
+
+  await world.send(message("m1", "fails"), caller);
+  await world.send(message("m2", "succeeds"), caller);
+  await world.tick();
+
+  expect(caller.heard).toContainEqual({
+    id: "m1",
+    receipt: "refused",
+    reason: "entry-failed",
+    detail: "pipe broken",
+  });
+  expect(caller.receiptsOf("m2")).toEqual(["accepted", "entering", "entered", "settled"]);
 });

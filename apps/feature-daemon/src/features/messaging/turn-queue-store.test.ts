@@ -222,3 +222,37 @@ describe("an id the queue no longer holds", () => {
     expect(caller.receiptsOf("m1")).toEqual(["accepted"]);
   });
 });
+
+describe("rollback when persistence throws on status transitions", () => {
+  test("a hold update that throws rolls back message.hold so the next tick persists and sends held", async () => {
+    const world = queueWorld();
+    const caller = world.listener();
+    world.entry.setBox("a draft");
+    world.inbox.breaksUpdate = (row: StoredTurnMessage): boolean =>
+      row.answers.some((raw) => answerOf(raw).receipt === "held");
+
+    await world.send(message("m1", "wait for draft"), caller);
+    expect(caller.receiptsOf("m1")).toEqual(["accepted"]);
+
+    world.inbox.breaksUpdate = (): boolean => false;
+    await world.tick();
+    expect(caller.receiptsOf("m1")).toEqual(["accepted", "held"]);
+    expect(storedReceipts(world.inbox.find(world.seat, "m1"))).toEqual(["accepted", "held"]);
+  });
+
+  test("a refuse update that throws rolls back message.status instead of marking it final in memory", async () => {
+    const world = queueWorld();
+    const caller = world.listener();
+    world.entry.breakNextEntry({ isBeforeTyping: true });
+    world.inbox.breaksUpdate = (row: StoredTurnMessage): boolean => row.stage === "final";
+
+    await world.send(message("m1", "Ship it"), caller);
+    expect(caller.receiptsOf("m1")).toEqual(["accepted"]);
+    expect(world.inbox.find(world.seat, "m1")?.stage).toBe("waiting");
+
+    // Because status rolled back to waiting (matching the store), the next tick retries and delivers cleanly.
+    world.inbox.breaksUpdate = (): boolean => false;
+    await world.tick();
+    expect(caller.receiptsOf("m1")).toEqual(["accepted", "entering", "entered"]);
+  });
+});

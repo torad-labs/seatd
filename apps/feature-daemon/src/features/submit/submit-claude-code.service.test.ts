@@ -7,7 +7,6 @@ import {
   CLEAR,
   ENTER,
   limits,
-  MAX_ATTEMPTS,
   PASTE_END,
   PASTE_START,
   type Rig,
@@ -204,7 +203,7 @@ describe("submit into a Claude Code screen", () => {
     expect(keyboard.sent(seat)).toEqual([CLEAR, `${PASTE_START}${text}${PASTE_END}`, ENTER]);
   });
 
-  test("text typed in the placeholder's shape that Enter never sent is not taken for an emptied box", async () => {
+  test("text typed in the placeholder's shape that Enter never sent is not taken for an emptied box and gets only one Enter", async () => {
     const { clock, keyboard, service } = claudeRig({ isEnterIgnored: true });
     const text = 'Try "another command"';
 
@@ -212,9 +211,41 @@ describe("submit into a Claude Code screen", () => {
 
     expect<unknown>(result.ok && result.value.outcome).toEqual({
       kind: "inputNeverCleared",
-      attempts: MAX_ATTEMPTS,
+      attempts: 1,
     });
-    expect(keyboard.sent(seat)).toEqual([CLEAR, `${PASTE_START}${text}${PASTE_END}`, ENTER, ENTER, ENTER]);
+    expect(keyboard.sent(seat)).toEqual([CLEAR, `${PASTE_START}${text}${PASTE_END}`, ENTER]);
+  });
+});
+
+describe("permission dialog safety in a Claude Code screen", () => {
+  test("a permission dialog hiding the box never gets a paste or Enter even when the message is 'Yes' or '1'", async () => {
+    const clock = createManualClock({ startMs: START_MS });
+    const keyboard = createSeatKeyboardMemory();
+    const screen = createScreenObserverMemory();
+    const dialogFrame = [...BANNER, RULE, " Allow Bash tool?", " ❯ 1. Yes", "   2. No"];
+    keyboard.addSeat(seat);
+    screen.show(
+      seat,
+      readInputLine(`${dialogFrame.join("\n")}\n`, {
+        readCells: () => cellsOf(dialogFrame, false),
+        box: CLAUDE_CODE_BOX,
+      }),
+    );
+    const seatInput = createSeatInputGate();
+    const service = createSubmitService({ keyboard, screen, clock, limits, seatInput });
+
+    const yesResult = await settle(clock, service.submit(seat, "Yes"));
+    const oneResult = await settle(clock, service.submit(seat, "1"));
+
+    expect<unknown>(yesResult.ok && yesResult.value.outcome).toEqual({
+      kind: "clearNotObserved",
+      attempts: 0,
+    });
+    expect<unknown>(oneResult.ok && oneResult.value.outcome).toEqual({
+      kind: "clearNotObserved",
+      attempts: 0,
+    });
+    expect(keyboard.sent(seat)).toEqual([CLEAR, CLEAR]);
   });
 });
 

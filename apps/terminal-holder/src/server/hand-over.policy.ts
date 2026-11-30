@@ -29,9 +29,11 @@ function* _bytesFrames(
   id: number,
   bytes: Uint8Array,
   encode: (fields: BytesFields) => EncodedFrame,
+  maxPayloadBytes: number = MAX_FRAME_DATA_BYTES,
 ): Generator<EncodedFrame, undefined> {
-  for (let start = 0; start < bytes.byteLength; start += MAX_FRAME_DATA_BYTES) {
-    yield encode({ id, bytes: bytes.subarray(start, start + MAX_FRAME_DATA_BYTES) });
+  const step = Math.max(1, Math.min(MAX_FRAME_DATA_BYTES, maxPayloadBytes));
+  for (let start = 0; start < bytes.byteLength; start += step) {
+    yield encode({ id, bytes: bytes.subarray(start, start + step) });
   }
   return undefined;
 }
@@ -94,6 +96,10 @@ export function fitsHandOver(tag: JsonValue): boolean {
 }
 
 /** One chunk a terminal read, as the `data` frames that carry it live. */
-export function dataFrames(id: number, chunk: Uint8Array): EncodedFrame[] {
-  return [..._bytesFrames(id, chunk, encodeData)];
+export function dataFrames(
+  id: number,
+  chunk: Uint8Array,
+  options: { readonly maxPayloadBytes?: number } = {},
+): EncodedFrame[] {
+  return [..._bytesFrames(id, chunk, encodeData, options.maxPayloadBytes)];
 }

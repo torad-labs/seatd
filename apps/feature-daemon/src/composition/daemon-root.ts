@@ -81,7 +81,10 @@ function signalsWithReload(options: {
   logLoadedHarnessProfiles(harnesses, { variable: config.harnessProfilesVariable, logger: base.logger });
   const signals = signalsOf(parts.signals, stack);
   signals.onReload(
-    (): Promise<void> => reloadWithMaps(() => reloadHarnessProfiles(harnesses, base.logger), switches),
+    (): Promise<void> =>
+      reloadWithMaps(() => reloadHarnessProfiles(harnesses, base.logger), switches, {
+        logger: base.logger,
+      }),
   );
   return signals;
 }
@@ -165,14 +168,25 @@ function seatsForRoot(options: {
   });
 }
 
-function buildRoot(
+function refusedRoot(stack: AsyncDisposableStack): DaemonRoot {
+  return {
+    run: (): Promise<DaemonExitCode> => Promise.resolve(1),
+    [Symbol.asyncDispose]: (): Promise<void> => stack.disposeAsync(),
+  };
+}
+
+async function buildRoot(
   loaded: DaemonConfig,
   harnesses: LiveHarnesses,
   options: { readonly parts: DaemonRootParts; readonly stack: AsyncDisposableStack },
-): DaemonRoot {
+): Promise<DaemonRoot> {
   const { parts, stack } = options;
   const config = withLiveHarnesses(loaded, harnesses);
-  const base = buildBase(config, { edges: parts, stack });
+  const built = await buildBase(config, { edges: parts, stack });
+  if (!built.ok) {
+    return refusedRoot(stack);
+  }
+  const base = built.value;
   const switches = switchSourceFor(loaded, harnesses, base.logger);
   const signals = signalsWithReload({ config, harnesses, switches, base, parts, stack });
   const extensions = parts.extensions ?? compiledExtensions();
@@ -188,15 +202,13 @@ function buildRoot(
     stack,
   });
   const inbox = inboxForRoot({ config, base, seatsGraph, daemon, fleet, parts });
-  const groups = buildGroups({ config, seats: seatsGraph.seats, containment: containment.groups });
-  const usage = buildUsage({ seats: seatsGraph.seats, scopes: containment.usage });
   const serverParts = buildServer(
     {
       base,
       seatsGraph,
       fleet,
-      groups,
-      usage,
+      groups: buildGroups({ config, seats: seatsGraph.seats, containment: containment.groups }),
+      usage: buildUsage({ seats: seatsGraph.seats, scopes: containment.usage }),
       daemon,
       extensionVerbs: extensions.verbs,
       config,
@@ -207,7 +219,7 @@ function buildRoot(
   );
   const resumeDrained = buildRecovery({ base, config, daemon, fleet, seatsGraph, signals }, stack);
   const lifecycle = daemonLifecycleOf({ base, fleet, daemon, inbox, resumeDrained, stack });
-  const daemonService = buildDaemon({
+  daemon.service = buildDaemon({
     config,
     base,
     seatsGraph,
@@ -219,9 +231,8 @@ function buildRoot(
     userManager: containment.userManager,
     bootId: parts.bootId,
   });
-  daemon.service = daemonService;
   return {
-    run: runOf(daemonService, lifecycle),
+    run: runOf(daemon.service, lifecycle),
     [Symbol.asyncDispose]: (): Promise<void> => stack.disposeAsync(),
   };
 }
@@ -264,7 +275,7 @@ async function createDaemonRoot(config: DaemonConfig, parts: DaemonRootParts): P
   }
   const stack = new AsyncDisposableStack();
   try {
-    return buildRoot(config, harnesses.value, { parts, stack });
+    return await buildRoot(config, harnesses.value, { parts, stack });
   } catch (buildError) {
     await stack.disposeAsync();
     throw buildError;

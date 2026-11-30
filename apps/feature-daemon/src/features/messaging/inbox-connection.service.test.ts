@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { INBOX_MAX_LINE_BYTES } from "@seatd/protocol/inbox";
+import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { type QueueWorld, queueWorld } from "./_turn-queue-world.ts";
 import { createInboxConnection, type InboxConnection } from "./inbox-connection.service.ts";
 import { createInboxTransportMemory, type InboxTransportMemory } from "./inbox-transport.memory.ts";
+import type { InboxTransport } from "./inbox-transport.port.ts";
 
 const encoder = new TextEncoder();
 const HELLO_AND_FIRST_ANSWERS = 3;
@@ -227,5 +229,53 @@ describe("a connection that asks to follow what it already follows", () => {
           answer.receipt === "entered",
       ),
     ).toHaveLength(1);
+  });
+});
+
+describe("broken client sockets never crash the daemon", () => {
+  test("write() throwing or returning -1 tears down cleanly and drops the follower without throwing", async () => {
+    for (const mode of ["throw", "negative"] as const) {
+      const world = queueWorld();
+      const logger = createMemoryLogger();
+      let isDestroyed = false;
+      const transport: InboxTransport = {
+        write: (): number => {
+          if (mode === "throw") {
+            throw new Error("EPIPE");
+          }
+          return -1;
+        },
+        end: (): void => {
+          throw new Error("end after broken pipe");
+        },
+        destroy: (): void => {
+          isDestroyed = true;
+        },
+      };
+      const connection = createInboxConnection({ queue: world.queue, transport, logger });
+
+      expect(() => connection.received(line({ v: 1, hello: true }))).not.toThrow();
+      expect(isDestroyed).toBe(true);
+      expect(() => connection.drained()).not.toThrow();
+      expect(() => connection.end()).not.toThrow();
+      expect(logger.lines().some((entry) => entry.level === "warn")).toBe(true);
+      await world.settle();
+    }
+  });
+
+  test("end() throwing during teardown is caught and logged without crashing", () => {
+    const world = queueWorld();
+    const logger = createMemoryLogger();
+    const transport: InboxTransport = {
+      write: (bytes: Uint8Array): number => bytes.byteLength,
+      end: (): void => {
+        throw new Error("socket already closed");
+      },
+      destroy: (): void => undefined,
+    };
+    const connection = createInboxConnection({ queue: world.queue, transport, logger });
+
+    expect(() => connection.end()).not.toThrow();
+    expect(logger.lines().some((entry) => entry.level === "warn")).toBe(true);
   });
 });

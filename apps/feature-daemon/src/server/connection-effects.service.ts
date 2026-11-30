@@ -96,7 +96,11 @@ function launchActiveVerb(ctx: ConnectionContext, isStreamVerb: boolean): void {
     ctx.logger.error("active verb execution failed unexpectedly", { verb, isStreamVerb, error });
     ctx.activeEntry = undefined;
     ctx.isPumping = false;
-    ctx.control.destroy();
+    try {
+      ctx.control.destroy();
+    } catch (destroyError) {
+      ctx.logger.error("destroying connection after verb failure threw", { verb, error: destroyError });
+    }
   });
 }
 
@@ -112,8 +116,16 @@ function runVerbEffect(ctx: ConnectionContext, effect: VerbEffect): void {
       const late = ctx.pendingStream;
       ctx.pendingStream = undefined;
       if (late !== undefined) {
-        late.subscription?.unsubscribe();
-        removeStream(ctx, late);
+        try {
+          late.subscription?.unsubscribe();
+        } catch (error) {
+          ctx.logger.warn("unsubscribing late observer threw", { error });
+        }
+        try {
+          removeStream(ctx, late);
+        } catch (error) {
+          ctx.logger.warn("removing late stream threw", { error });
+        }
       }
       return;
     }
@@ -127,7 +139,11 @@ function runVerbEffect(ctx: ConnectionContext, effect: VerbEffect): void {
 function runSocketEffect(ctx: ConnectionContext, effect: SocketEffect): void {
   switch (effect.kind) {
     case "endSocket":
-      ctx.transport.end();
+      try {
+        ctx.transport.end();
+      } catch (error) {
+        ctx.logger.warn("ending connection socket threw", { error });
+      }
       return;
     case "destroy":
       clearTimerNamed(ctx, "auth");
@@ -135,11 +151,19 @@ function runSocketEffect(ctx: ConnectionContext, effect: SocketEffect): void {
       clearTimerNamed(ctx, "incomplete");
       if (!ctx.isDestroyed) {
         ctx.isDestroyed = true;
-        ctx.transport.destroy();
+        try {
+          ctx.transport.destroy();
+        } catch (error) {
+          ctx.logger.warn("destroying connection socket threw", { error });
+        }
       }
       return;
     case "releaseConnection":
-      releaseEverything(ctx, effect.hasUnauthenticatedSlot);
+      try {
+        releaseEverything(ctx, effect.hasUnauthenticatedSlot);
+      } catch (error) {
+        ctx.logger.error("releasing connection resources threw", { error });
+      }
       return;
     case "bindSession":
     case "rejected":

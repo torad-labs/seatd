@@ -23,14 +23,40 @@ function scopeStopEvent(outcome: ScopeStopOutcome, stop: ScopeStop): SeatLifecyc
   return { kind: "scopeStopped" };
 }
 
+function invokeScopeStop(
+  generation: SeatGeneration,
+  scope: ScopeName,
+  leader: number | undefined,
+): Promise<ScopeStopOutcome> {
+  try {
+    return generation.core.deps.scopes.stop(scope, leader);
+  } catch (error) {
+    return Promise.reject(error);
+  }
+}
+
 export function runScopeStop(
   generation: SeatGeneration,
   options: { readonly stop: ScopeStop; onEvent(event: SeatLifecycleEvent): void },
 ): Promise<void> {
   const leader = liveLeaderOf(generation.core.deps.registry.get(generation.seat)?.state);
-  return generation.core.deps.scopes.stop(options.stop.scope, leader).then((outcome) => {
-    options.onEvent(scopeStopEvent(outcome, options.stop));
-  });
+  return invokeScopeStop(generation, options.stop.scope, leader).then(
+    (outcome) => {
+      options.onEvent(scopeStopEvent(outcome, options.stop));
+    },
+    (error: unknown) => {
+      generation.core.deps.logger.warn("stopping a seat's scope threw", {
+        seat: generation.seat,
+        scope: options.stop.scope,
+        attempt: options.stop.attempt,
+        error: String(error),
+      });
+      options.onEvent({
+        kind: "scopeStopFailed",
+        reason: `the stop of ${options.stop.scope} threw, attempt ${options.stop.attempt}: ${String(error)}`,
+      });
+    },
+  );
 }
 
 export function scheduleScopeStop(
@@ -86,7 +112,7 @@ export function scheduleStuckHeal(
     if (core.isDraining || !isStillStuck()) {
       return;
     }
-    runtime.pendingStop = core.deps.scopes.stop(options.scope).then(
+    runtime.pendingStop = invokeScopeStop(generation, options.scope, undefined).then(
       (outcome) => {
         if (outcome !== "failed") {
           options.onEvent({ kind: "scopeStopped" });

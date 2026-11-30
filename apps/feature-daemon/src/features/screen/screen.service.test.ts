@@ -210,4 +210,22 @@ describe("observed terminal activity", () => {
     activityHarness.screens.close(seat);
     expect(activityHarness.screens.activityOf(seat)).toBeUndefined();
   });
+
+  test("a throwing revision listener on one seat is isolated and healthy seats still flush", () => {
+    const other = seatNamed("builder-b");
+    harness.screens.open(other, CANONICAL);
+    harness.screens.watchRevision(seat, () => {
+      throw new Error("broken viewport watcher");
+    });
+    const healthyRevisions: number[] = [];
+    harness.screens.watchRevision(other, (revision) => healthyRevisions.push(revision));
+
+    harness.feed("bad seat output");
+    harness.screens.feed(other, encoder.encode("healthy output"));
+    expect(() => harness.clock.runDeferred()).not.toThrow();
+
+    expect(healthyRevisions).toEqual([1]);
+    expect(harness.hashes.some((entry) => entry.seat === other)).toBe(true);
+    expect(harness.errors.map((entry) => entry.message)).toContain("a screen revision listener threw");
+  });
 });

@@ -85,15 +85,15 @@ describe("an entry that cannot go, or stops", () => {
     expect(world.turns).toEqual([]);
   });
 
-  test("a box that keeps the text after Enter is erased and answers notCleared, with Enter pressed once and never again", async () => {
+  test("a box that keeps the text after Enter answers notCleared without erasing, with Enter pressed once and never again", async () => {
     const world = claudeWorld({ isEnterIgnored: true });
 
     const { outcome } = await enterIn(world, { text: "hello" });
 
-    expect(outcome).toMatchObject({ kind: "notCleared", enterPresses: 1, isErased: true });
+    expect(outcome).toMatchObject({ kind: "notCleared", enterPresses: 1, isErased: false });
     expect(enterPresses(world)).toBe(1);
-    expect(world.keyboard.sent(seat).at(-1)).toBe(DEL.repeat("hello".length));
-    expect(world.box()).toBe("");
+    expect(world.keyboard.sent(seat).at(-1)).toBe(ENTER);
+    expect(world.box()).toBe("hello");
     expect(world.turns).toEqual([]);
   });
 });

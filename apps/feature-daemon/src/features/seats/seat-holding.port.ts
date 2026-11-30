@@ -41,4 +41,6 @@ export interface SeatHolding {
   checkpoint(process: SeatProcess, drawing: ScreenDrawing): void;
   /** The planned goodbye: the holder keeps every terminal for the next daemon, and nothing more is sent. */
   detach(): void;
+  /** The planned goodbye, waiting until queued checkpoints and `detach` drain or `deadlineMs` passes. */
+  detachAndDrain?(deadlineMs: number): Promise<void>;
 }

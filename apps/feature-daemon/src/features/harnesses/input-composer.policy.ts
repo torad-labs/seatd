@@ -11,5 +11,9 @@ export function inputComposerOf(profile: HarnessProfile | undefined): InputCompo
   if (rules === undefined) {
     return undefined;
   }
-  return { patterns: rules.rules.map((rule) => rule.pattern), placeholder: rules.placeholder };
+  return {
+    patterns: rules.rules.map((rule) => rule.pattern),
+    typedComposer: rules.typedComposer,
+    placeholder: rules.placeholder,
+  };
 }

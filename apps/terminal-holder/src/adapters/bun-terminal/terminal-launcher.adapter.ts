@@ -46,6 +46,44 @@ function _reasonOf(error: unknown): string {
   return String(error);
 }
 
+function _closeMaster(terminal: Bun.Terminal, pid: number, logger: Logger | undefined): void {
+  if (terminal.closed) {
+    return;
+  }
+  try {
+    terminal.close();
+  } catch (error: unknown) {
+    logger?.warn("closing a terminal failed", { pid, reason: _reasonOf(error) });
+  }
+}
+
+function _killSubprocess(
+  subprocess: Bun.Subprocess,
+  signal: TerminalSignal,
+  logger: Logger | undefined,
+): void {
+  try {
+    subprocess.kill(signal);
+  } catch (error: unknown) {
+    logger?.warn("signaling a terminal process failed", {
+      pid: subprocess.pid,
+      signal,
+      reason: _reasonOf(error),
+    });
+  }
+}
+
+function _invalidateWatch(watch: TerminalWatch | undefined, pid: number, logger: Logger | undefined): void {
+  if (watch === undefined) {
+    return;
+  }
+  try {
+    watch.invalidate();
+  } catch (error: unknown) {
+    logger?.warn("invalidating a terminal watch failed", { pid, reason: _reasonOf(error) });
+  }
+}
+
 function _launchedOf(
   subprocess: Bun.Subprocess,
   terminal: Bun.Terminal,
@@ -63,25 +101,25 @@ function _launchedOf(
       terminal.resize(size.cols, size.rows);
     },
     signal: (signal: TerminalSignal): void => {
-      watch?.invalidate();
-      subprocess.kill(signal);
+      _invalidateWatch(watch, subprocess.pid, logger);
+      _killSubprocess(subprocess, signal, logger);
     },
     // The master's close hangs the terminal up, and the kernel sends its session SIGHUP. With evidence it closes in the
     // evidence's turn, so the descriptor and pty index it frees never go to a launch the evidence is bracketing.
     close: (): void => {
       if (watch === undefined) {
-        terminal.close();
+        _closeMaster(terminal, subprocess.pid, logger);
         return;
       }
-      watch.invalidate();
+      _invalidateWatch(watch, subprocess.pid, logger);
       void watch
-        .close((): void => terminal.close())
+        .close((): void => _closeMaster(terminal, subprocess.pid, logger))
         .catch((error: unknown): void => {
           logger?.warn("closing a terminal watch failed", { pid: subprocess.pid, reason: _reasonOf(error) });
         });
     },
     exited: subprocess.exited.then((): TerminalExit => {
-      watch?.invalidate();
+      _invalidateWatch(watch, subprocess.pid, logger);
       return _exitOf(subprocess);
     }),
   };
@@ -123,7 +161,7 @@ function _launch(
   const { terminal } = subprocess;
   if (terminal === undefined) {
     bracket?.abandoned();
-    subprocess.kill("SIGKILL");
+    _killSubprocess(subprocess, "SIGKILL", logger);
     return err({
       reason: `Bun started ${spec.argv[0]} as pid ${subprocess.pid} with no terminal, and it was killed`,
     });

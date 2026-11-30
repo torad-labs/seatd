@@ -1,4 +1,4 @@
-import { CANONICAL_GRID_SIZE } from "#kernel/grid-size.ts";
+import { CANONICAL_GRID_SIZE, replayEndSize } from "#kernel/grid-size.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatEffect, SeatLifecycleEvent, SeatRecord, SeatState, SeatTransition } from "./seat.types.ts";
 import { isCurrent, type SeatCore, type SeatGeneration } from "./seat-core.service.ts";
@@ -27,7 +27,8 @@ interface StateChange {
 
 /**
  * Opens the seat's screen: a new one at the grid its spawn asked for, or for an adopted seat the one rebuilt from the replay the terminal
- * holder kept, which it then lets go.
+ * holder kept, which it then lets go. A replay that cannot be restored falls back to a clean screen at the size it
+ * ends at, the terminal's, so one bad seat never crashes startup.
  */
 function openSeatScreen(generation: SeatGeneration): void {
   const { core, seat, runtime } = generation;
@@ -36,7 +37,16 @@ function openSeatScreen(generation: SeatGeneration): void {
   if (replay === undefined) {
     core.deps.screens.open(seat, runtime.request?.size ?? CANONICAL_GRID_SIZE);
   } else {
-    core.deps.screens.restore(seat, replay);
+    try {
+      core.deps.screens.restore(seat, replay);
+    } catch (error) {
+      core.deps.logger.error("restoring a seat's screen replay failed; opening a clean screen", {
+        seat,
+        error: String(error),
+      });
+      core.deps.screens.close(seat);
+      core.deps.screens.open(seat, replayEndSize(replay));
+    }
   }
   runtime.isScreenOpen = true;
   runtime.isFeeding = true;

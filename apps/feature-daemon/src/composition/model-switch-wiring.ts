@@ -23,10 +23,22 @@ function switchSourceFor(config: DaemonConfig, harnesses: LiveHarnesses, logger:
   return source;
 }
 
-/** Reloads the profiles file, then looks at the maps its profiles name, which logs what changed. */
-async function reloadWithMaps(reload: () => Promise<void>, source: ModelSwitchSource): Promise<void> {
-  await reload();
-  source.refresh();
+/** Reloads the profiles file, then looks at the maps its profiles name, logging any failure without crashing. */
+async function reloadWithMaps(
+  reload: () => Promise<void>,
+  source: ModelSwitchSource,
+  options?: { readonly logger?: Logger | undefined },
+): Promise<void> {
+  try {
+    await reload();
+  } catch (error) {
+    options?.logger?.error("reloading harness profiles on SIGHUP failed", { error });
+  }
+  try {
+    source.refresh();
+  } catch (error) {
+    options?.logger?.error("refreshing model switch maps on SIGHUP failed", { error });
+  }
 }
 
 /** The profiles check `seatd doctor` asks, with the model switches in force and where each came from. */

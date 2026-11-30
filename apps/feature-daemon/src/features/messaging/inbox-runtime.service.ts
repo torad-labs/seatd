@@ -53,8 +53,10 @@ interface LookLoop {
 async function runLook(parts: LookParts): Promise<void> {
   const { deps, sockets, loop } = parts;
   if (!loop.hasStarted) {
+    if (!sockets.start()) {
+      return;
+    }
     loop.hasStarted = true;
-    sockets.start();
   }
   const now = deps.clock.monotonicMs();
   if (now >= loop.nextPruneAt) {

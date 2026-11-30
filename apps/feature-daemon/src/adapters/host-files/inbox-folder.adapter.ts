@@ -7,6 +7,7 @@ const OWNER_ONLY_SOCKET_MODE = 0o600;
 const SOCKET_SUFFIX = ".sock";
 const INBOX_FOLDER = "inbox";
 const MISSING = "ENOENT";
+const SOCKET_PROBE_TIMEOUT_MS = 200;
 
 function detailOf(error: unknown): string {
   if (error instanceof Error) {
@@ -82,7 +83,57 @@ function createInboxFolder(options: { readonly root: string }): InboxFolder {
     entries(): Result<readonly string[], InboxFolderError> {
       return listEntries(path);
     },
+    isSocketAlive(socketPath: string): Promise<boolean> {
+      return probeSocketAlive(socketPath);
+    },
   };
+}
+
+const PROVEN_DEAD_SOCKET_CODES: ReadonlySet<string> = new Set(["ENOENT", "ECONNREFUSED", "ENOTSOCK"]);
+
+function isProvenDeadSocketError(error: unknown): boolean {
+  const code = codeOf(error);
+  return code !== undefined && PROVEN_DEAD_SOCKET_CODES.has(code);
+}
+
+function probeSocketAlive(socketPath: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    let isSettled = false;
+    const finish = (isAlive: boolean): void => {
+      if (isSettled) {
+        return;
+      }
+      isSettled = true;
+      clearTimeout(timer);
+      resolve(isAlive);
+    };
+    const timer = setTimeout(() => {
+      finish(true);
+    }, SOCKET_PROBE_TIMEOUT_MS);
+    void Bun.connect({
+      unix: socketPath,
+      socket: {
+        open(socket: Bun.Socket): void {
+          finish(true);
+          socket.end();
+        },
+        data(): void {
+          // Probe ignores any payload bytes.
+        },
+        error(_socket: Bun.Socket, error: Error): void {
+          finish(!isProvenDeadSocketError(error));
+        },
+        close(): void {
+          finish(true);
+        },
+        connectError(_socket: Bun.Socket, error: Error): void {
+          finish(!isProvenDeadSocketError(error));
+        },
+      },
+    }).catch((error: unknown) => {
+      finish(!isProvenDeadSocketError(error));
+    });
+  });
 }
 
 function socketPathIn(folder: string, name: string): string {

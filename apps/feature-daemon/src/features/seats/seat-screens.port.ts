@@ -16,6 +16,8 @@ export interface SeatScreens {
   /** Returns the query replies the seat must receive, often empty. Throws when the parser fails. */
   feed(seat: SeatName, chunk: Uint8Array): Uint8Array;
   resize(seat: SeatName, size: GridSize): void;
+  /** Replaces the seat's screen engine in place at its current size, preserving watchers and waiters. */
+  reset(seat: SeatName): void;
   close(seat: SeatName): void;
   /** The seat's screen as it stands, or undefined when it has none or holds a synchronized update. */
   checkpoint(seat: SeatName): ScreenDrawing | undefined;

@@ -207,6 +207,12 @@ or epoch milliseconds. An exited process is always `dead`.
 `placeholder` pattern and a `rules` array; optional `defaultContext` must account for the full
 frame prefix before a rule's match unless that rule supplies its own `restContext`.
 
+Optional `typedComposer` is a pattern, with a named `input` capture, for a composer holding typed
+text whose program then hides a footer the rules require (Codex hides its shortcuts row). It never
+yields a verdict. Submit reads it only where no rule's `input` capture finds the composer and only
+when nothing but blank rows follows its match, so scrollback and menus never stand in for the
+composer; and it never reads as an empty composer, even over a dim placeholder.
+
 | Screen rule field | Meaning |
 | --- | --- |
 | `state` | `prompt`, `working`, `question`, `approval`, `menu`, or `unknown`. |

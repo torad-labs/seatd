@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { INPUT_UNAVAILABLE } from "./input-line.policy.ts";
 import { transitionSubmit } from "./submit.machine.ts";
 import type {
   SubmitEffect,
@@ -175,13 +176,6 @@ const rows: readonly Row[] = [
     effects: finishOf(submitted(1)),
   },
   {
-    name: "a cleared input line after the second Enter is submitted, attempts 2",
-    from: awaitingCleared(2),
-    event: observed(""),
-    to: submitted(2),
-    effects: finishOf(submitted(2)),
-  },
-  {
     name: "text still on the input line keeps it waiting",
     from: awaitingCleared(1),
     event: observed("> hello"),
@@ -189,32 +183,39 @@ const rows: readonly Row[] = [
     effects: [],
   },
   {
-    name: "a deadline at attempt 1 presses Enter again as attempt 2",
+    name: "a deadline after the single Enter fails inputNeverCleared, attempts 1, without pressing Enter again",
     from: awaitingCleared(1),
     event: deadline("> hello"),
-    to: entering(2),
-    effects: [pressEnter],
+    to: failed("inputNeverCleared", 1),
+    effects: finishOf(failed("inputNeverCleared", 1)),
   },
   {
-    name: "a deadline at attempt 2 presses Enter again as attempt 3",
-    from: awaitingCleared(2),
-    event: deadline("> hello"),
-    to: entering(MAX_ATTEMPTS),
-    effects: [pressEnter],
-  },
-  {
-    name: "a deadline at attempt 3 fails inputNeverCleared, attempts 3",
-    from: awaitingCleared(MAX_ATTEMPTS),
-    event: deadline("> hello"),
-    to: failed("inputNeverCleared", MAX_ATTEMPTS),
-    effects: finishOf(failed("inputNeverCleared", MAX_ATTEMPTS)),
-  },
-  {
-    name: "a deadline at attempt 3 whose last reading is empty is submitted",
-    from: awaitingCleared(MAX_ATTEMPTS),
+    name: "a deadline after the single Enter whose last reading is empty is submitted, attempts 1",
+    from: awaitingCleared(1),
     event: deadline(""),
-    to: submitted(MAX_ATTEMPTS),
-    effects: finishOf(submitted(MAX_ATTEMPTS)),
+    to: submitted(1),
+    effects: finishOf(submitted(1)),
+  },
+  {
+    name: "an unavailable input region never clears, never echoes, and never counts submitted",
+    from: awaitingEmpty,
+    event: deadline(INPUT_UNAVAILABLE),
+    to: failed("clearNotObserved", 0),
+    effects: finishOf(failed("clearNotObserved", 0)),
+  },
+  {
+    name: "an unavailable input region while awaiting echo never presses Enter",
+    from: awaitingEcho,
+    event: deadline(INPUT_UNAVAILABLE),
+    to: failed("pasteNotEchoed", 0),
+    effects: finishOf(failed("pasteNotEchoed", 0)),
+  },
+  {
+    name: "an unavailable input region after Enter fails inputNeverCleared without pressing Enter again",
+    from: awaitingCleared(1),
+    event: deadline(INPUT_UNAVAILABLE),
+    to: failed("inputNeverCleared", 1),
+    effects: finishOf(failed("inputNeverCleared", 1)),
   },
   {
     name: "the seat going away while waiting for empty fails seatGone",
@@ -231,11 +232,11 @@ const rows: readonly Row[] = [
     effects: finishOf(failed("seatGone", 0)),
   },
   {
-    name: "the seat going away while waiting to clear keeps the attempt count",
-    from: awaitingCleared(2),
+    name: "the seat going away while waiting to clear keeps attempt 1",
+    from: awaitingCleared(1),
     event: seatGone,
-    to: failed("seatGone", 2),
-    effects: finishOf(failed("seatGone", 2)),
+    to: failed("seatGone", 1),
+    effects: finishOf(failed("seatGone", 1)),
   },
   {
     name: "the seat going away while the clear keys are sent fails seatGone",

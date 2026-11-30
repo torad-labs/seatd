@@ -1,3 +1,4 @@
+import { isTracked, releaseUntracked, unclaimedOf } from "./held-terminal-claims.service.ts";
 import {
   type Entry,
   endEveryProcess,
@@ -6,7 +7,6 @@ import {
   type Holding,
   type Link,
   receive,
-  unclaimedOf,
 } from "./held-terminal-entries.service.ts";
 import type { SeatExit } from "./seat.types.ts";
 import type {
@@ -21,8 +21,25 @@ import type {
  * reconnects after a drop, which decide from what the holder still lists which processes lived through it.
  */
 
+/** Replays pending resize and signals queued while the holder was transiently disconnected. */
+function replayPendingControl(connection: HolderConnection, entry: Entry): void {
+  if (entry.pendingResize !== undefined) {
+    const resize = entry.pendingResize;
+    entry.pendingResize = undefined;
+    connection.resize(entry.id, resize);
+  }
+  for (const signal of entry.pendingSignals.splice(0)) {
+    connection.signal(entry.id, signal);
+  }
+}
+
 /** One terminal of the same holder: listed, it lived through the gap and its screen is rebuilt, and unlisted it ended. */
-function resumeEntry(holding: Holding, entry: Entry, terminal: HeldTerminal | undefined): void {
+function resumeEntry(
+  holding: Holding,
+  entry: Entry,
+  found: { readonly connection: HolderConnection; readonly terminal: HeldTerminal | undefined },
+): void {
+  const { connection, terminal } = found;
   if (terminal === undefined) {
     endLost(holding, entry);
     return;
@@ -37,18 +54,31 @@ function resumeEntry(holding: Holding, entry: Entry, terminal: HeldTerminal | un
   holding.state.listener?.rebuilt(entry.process, terminal.replay);
   if (terminal.exit !== undefined) {
     finish(entry, terminal.exit);
+    return;
   }
+  replayPendingControl(connection, entry);
 }
 
 /** The same holder, reached again: what it still lists lived through the gap, and the rest ended. */
 function resumeSameHolder(holding: Holding, connection: HolderConnection): void {
   const listed = new Map(connection.held.map((terminal) => [terminal.id, terminal]));
   for (const entry of [...holding.state.entries.values()]) {
-    resumeEntry(holding, entry, listed.get(entry.id));
+    resumeEntry(holding, entry, { connection, terminal: listed.get(entry.id) });
   }
   for (const id of holding.state.released) {
     if (listed.has(id)) {
       connection.release(id);
+    }
+  }
+  const { state } = holding;
+  // Only this connection's list says which terminals stand untracked now.
+  state.untracked.clear();
+  for (const id of [...listed.keys()].filter((listedId) => !isTracked(holding, listedId))) {
+    if (state.pendingSpawns > 0) {
+      // It may be the terminal a pending spawn started, whose answer has not reached its entry yet.
+      state.untracked.add(id);
+    } else {
+      releaseUntracked(holding, { connection, id });
     }
   }
 }
@@ -62,12 +92,15 @@ function reconnected(holding: Holding, connection: HolderConnection): void {
     isSameHolder,
   });
   state.connection = connection;
+  state.pid = connection.identity.pid;
   state.outage = undefined;
   if (isSameHolder) {
     resumeSameHolder(holding, connection);
   } else {
     endEveryProcess(holding);
     state.instance = connection.identity.instance;
+    state.left.clear();
+    state.untracked.clear();
   }
   state.released.clear();
   state.listener?.answered({ isNew: !isSameHolder });
@@ -108,7 +141,18 @@ function scheduleRetry(holding: Holding): void {
   });
 }
 
-/** Past the window every seat ends, and the holding keeps trying so new spawns work once a holder is back. */
+function isHolderProvenDead(holding: Holding): boolean {
+  const { pid } = holding.state;
+  if (pid === undefined) {
+    return false;
+  }
+  return !holding.deps.isPidAlive(pid);
+}
+
+/**
+ * Past the window, seats end ONLY when there is proof the holder process died (`!isPidAlive(pid)`).
+ * A live holder stalled on a loaded machine keeps every seat alive while retrying in the background.
+ */
 function endIfWindowPassed(holding: Holding): void {
   const { state, deps } = holding;
   const { outage } = state;
@@ -118,8 +162,19 @@ function endIfWindowPassed(holding: Holding): void {
   if (deps.clock.monotonicMs() - outage.since < deps.limits.reconnectWindowMs) {
     return;
   }
+  if (!isHolderProvenDead(holding)) {
+    if (!outage.hasLoggedStillAlive) {
+      outage.hasLoggedStillAlive = true;
+      deps.logger.warn(
+        "the terminal holder stayed unreachable past the window, but its process is still alive; keeping seats alive and retrying",
+        { pid: state.pid, windowMs: deps.limits.reconnectWindowMs },
+      );
+    }
+    return;
+  }
   outage.hasEndedSeats = true;
   deps.logger.error("the terminal holder stayed unreachable; every seat it held has ended", {
+    pid: state.pid,
     windowMs: deps.limits.reconnectWindowMs,
   });
   endEveryProcess(holding);
@@ -165,7 +220,12 @@ function disconnected(holding: Holding, cause: HolderDisconnect): void {
     return;
   }
   deps.logger.warn("the connection to the terminal holder dropped; reconnecting", { reason: cause.reason });
-  state.outage = { since: deps.clock.monotonicMs(), loggedWrites: new Set(), hasEndedSeats: false };
+  state.outage = {
+    since: deps.clock.monotonicMs(),
+    loggedWrites: new Set(),
+    hasEndedSeats: false,
+    hasLoggedStillAlive: false,
+  };
   void tryReconnect(holding).catch((error: unknown) => {
     handleReconnectFailure(holding, error);
   });

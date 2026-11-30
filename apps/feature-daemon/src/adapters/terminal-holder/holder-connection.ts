@@ -19,13 +19,62 @@ import type {
 } from "#features/seats/terminal-holder.port.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import { err } from "#kernel/result.ts";
-import { CONNECTION_ENDED, end, type Session, type SpawnAnswer, send } from "./holder-session-state.ts";
+import {
+  CONNECTION_ENDED,
+  end,
+  finishDetach,
+  type Session,
+  type SpawnAnswer,
+  send,
+} from "./holder-session-state.ts";
 import { createHolderWaits } from "./holder-waits.ts";
 
 /*
  * The connection a session answers once the holder has handed its terminals over (20-terminal-holder.md
  * section 4): the requests this daemon sends over it, each a frame.
  */
+
+/** Fallback drain bound when a caller triggers fire-and-forget `detach()` with queued outbound bytes. */
+const DEFAULT_DETACH_DRAIN_MS = 2000;
+
+function isSessionEnded(session: Session): boolean {
+  return session.phase.kind === "ended";
+}
+
+function beginDetach(session: Session): Promise<void> | undefined {
+  if (isSessionEnded(session)) {
+    return undefined;
+  }
+  session.isDetached = true;
+  if (!session.isDetaching) {
+    // The detach frame is the last one queued: once it is, `send` takes no more.
+    send(session, encodeDetach());
+    session.isDetaching = true;
+  }
+  if (isSessionEnded(session)) {
+    return undefined;
+  }
+  if (session.unsent.length === 0) {
+    finishDetach(session);
+    return undefined;
+  }
+  const drained = session.drained ?? Promise.withResolvers<void>();
+  session.drained = drained;
+  return drained.promise;
+}
+
+function detachWithDeadline(session: Session, deadlineMs: number): Promise<void> {
+  const waiting = beginDetach(session);
+  if (waiting === undefined) {
+    return Promise.resolve();
+  }
+  const timer = session.clock.setTimer(Math.max(0, deadlineMs), () => {
+    end(session, "this daemon detached before queued frames finished draining");
+  });
+  return waiting.finally(() => {
+    session.clock.clearTimer(timer);
+  });
+}
 
 function checkpoint(session: Session, id: number, drawn: ScreenCheckpoint): void {
   send(
@@ -41,7 +90,7 @@ function checkpoint(session: Session, id: number, drawn: ScreenCheckpoint): void
 }
 
 function spawn(session: Session, request: TerminalSpawn): Promise<SpawnAnswer> {
-  if (session.phase.kind === "ended") {
+  if (session.phase.kind === "ended" || session.isDetaching) {
     return Promise.resolve(err({ reason: CONNECTION_ENDED }));
   }
   session.nextRequest += 1;
@@ -118,9 +167,10 @@ export function connectionOf(
       send(session, encodeRelease({ id }));
     },
     detach: (): void => {
-      session.isDetached = true;
-      send(session, encodeDetach());
-      end(session, "this daemon detached");
+      void detachWithDeadline(session, DEFAULT_DETACH_DRAIN_MS).catch((error: unknown) => {
+        session.logger.warn("draining holder detach failed", { error: String(error) });
+      });
     },
+    detachAndDrain: (deadlineMs: number): Promise<void> => detachWithDeadline(session, deadlineMs),
   };
 }

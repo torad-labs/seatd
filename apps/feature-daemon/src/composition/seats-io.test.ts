@@ -10,15 +10,7 @@ import {
   spawnRequest,
   until,
 } from "./_seat-world.ts";
-import {
-  bytes,
-  exitNaturally,
-  frameOf,
-  KILL_EXIT,
-  RESIZED_COLS,
-  RESIZED_ROWS,
-  screenSize,
-} from "./_seats-fixtures.ts";
+import { bytes, exitNaturally, frameOf, RESIZED_COLS, RESIZED_ROWS, screenSize } from "./_seats-fixtures.ts";
 
 /*
  * What goes in and out of a live seat, over the real seat service wired as the daemon root wires it
@@ -91,39 +83,49 @@ describe("output", () => {
 });
 
 describe("output the screen engine rejects", () => {
-  test("a chunk the screen engine rejects kills the seat once, stamps a truncation with the legacy's cause, logs it and stops feeding", async () => {
+  test("a chunk the screen engine rejects resets the screen in place without killing the seat, and later output renders", async () => {
+    const world = createSeatWorld();
+    const seat = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
+    const watched = world.watch(seat.seat);
+    const seatProcess = world.processOf(seat);
+    seatProcess.emit(bytes("before"));
+    expect(frameOf(world, seat.seat)?.split("\n")[0]).toBe("before");
+
+    world.engines.breakNextFeed();
+    seatProcess.emit(bytes("corrupt"));
+    seatProcess.emit(bytes("recovered"));
+
+    expect(seatProcess.signals).toEqual([]);
+    expect(exitsHeard(watched)).toEqual([]);
+    expect(world.stampOf(seat.episode)).toBeUndefined();
+    expect(frameOf(world, seat.seat)?.split("\n")[0]).toBe("recovered");
+    expect(world.logger.lines().filter((line) => line.level === "error")).toEqual([
+      {
+        level: "error",
+        message: "the screen parser rejected a chunk; resetting the screen",
+        fields: { seat: seat.seat, parserError: "Error: parser rejected the chunk" },
+      },
+    ]);
+  });
+
+  test("if resetting the screen engine also fails, feeding stops while the seat process stays alive", async () => {
     const world = createSeatWorld();
     const seat = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
     const watched = world.watch(seat.seat);
     const seatProcess = world.processOf(seat);
     world.engines.breakFeeds();
-    seatProcess.emit(bytes("garbage"));
-    seatProcess.emit(bytes("more garbage"));
-    await until(() => exitsHeard(watched).length === 1);
-    expect(world.stampOf(seat.episode)).toMatchObject({
-      reason: "faultTruncated",
-      cause: "screen_write_failed",
-    });
-    expect(world.journalKinds()).toEqual([
-      "episode_labels_stamped",
-      "episode_terminated",
-      "episode_truncation_cause",
+    world.engines.failNextCreate("out of memory");
+
+    seatProcess.emit(bytes("corrupt"));
+    seatProcess.emit(bytes("ignored after feed stopped"));
+
+    expect(seatProcess.signals).toEqual([]);
+    expect(exitsHeard(watched)).toEqual([]);
+    expect(world.stampOf(seat.episode)).toBeUndefined();
+    expect(world.logger.errors()).toEqual([
+      "the screen parser rejected a chunk; resetting the screen",
+      "the screen could not be reset after a parser error; stopping screen feed",
     ]);
-    expect(
-      world.journal.lines().find((line) => line.kind === "episode_truncation_cause")?.body,
-    ).toMatchObject({
-      cause: "screen_write_failed",
-    });
-    expect(world.logger.lines().filter((line) => line.level === "error")).toEqual([
-      {
-        level: "error",
-        message: "the screen parser rejected a chunk; ending the episode",
-        fields: { seat: seat.seat, parserError: "Error: parser rejected the chunk" },
-      },
-    ]);
-    expect(seatProcess.signals).toEqual(["SIGKILL"]);
-    expect(exitsHeard(watched)).toEqual([KILL_EXIT]);
-    expect(outputHeard(watched)).toBe("");
   });
 });
 

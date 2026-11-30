@@ -185,16 +185,18 @@ describe("daemon service: no watchdog beats", () => {
     expect(messagesOf(booted.notifier)).toEqual(["ready"]);
   });
 
-  test("no beats when READY=1 was not taken", async () => {
+  test("a transient READY=1 failure still arms and retries watchdog heartbeats", async () => {
     const host = createHost();
     const booted = bootDaemon(host);
     booted.notifier.failReady("no service manager answered");
     startInBackground(booted);
     await until(() => booted.daemon.state().kind === "ready");
     await settle();
-    host.clock.advance(WATCHDOG_MS * 10);
-    await settle();
-    expect(messagesOf(booted.notifier)).toEqual([]);
+    host.clock.advance(WATCHDOG_MS);
+    await until(() => heartbeatsIn(messagesOf(booted.notifier)) === 1);
+    host.clock.advance(WATCHDOG_MS);
+    await until(() => heartbeatsIn(messagesOf(booted.notifier)) === 2);
+    expect(booted.daemon.state().kind).toBe("ready");
   });
 });
 

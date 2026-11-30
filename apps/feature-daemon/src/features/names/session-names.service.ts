@@ -31,9 +31,9 @@ async function followSession(state: WatchState, seat: SeatName): Promise<void> {
   if (person === undefined || state.lastSeen.get(seat) === person) {
     return;
   }
-  state.lastSeen.set(seat, person);
   const target = await sessions.seatNameFor(seat, person);
   if (target === undefined) {
+    state.lastSeen.set(seat, person);
     logger.warn("a session's name makes no seat name; the seat keeps its own", { seat, session: person });
     return;
   }
@@ -42,7 +42,9 @@ async function followSession(state: WatchState, seat: SeatName): Promise<void> {
     logger.warn("a seat was not renamed after its session", { seat, to: target, reason: renamed.error.kind });
     return;
   }
+  state.lastSeen.set(renamed.value.to, person);
   if (renamed.value.from !== renamed.value.to) {
+    state.lastSeen.delete(seat);
     logger.info("a seat took the name a person gave its session", {
       seat,
       from: renamed.value.from,

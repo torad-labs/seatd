@@ -185,7 +185,7 @@ export interface SeatsGraph {
  */
 export function buildSeats(deps: SeatsDeps): SeatsGraph {
   const { config, base } = deps;
-  const events = createEventService({ limits: config.eventLimits });
+  const events = createEventService({ limits: config.eventLimits, logger: base.logger });
   const replies = createReplySlot();
   const screens = createSeatScreenService({
     engines: base.screenEngines,

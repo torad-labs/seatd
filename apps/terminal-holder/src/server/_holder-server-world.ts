@@ -44,7 +44,12 @@ export interface HolderWorld {
   readonly server: HolderServer;
 }
 
-export function holderWorld(options: MemoryLauncherOptions = {}): HolderWorld {
+export interface HolderWorldOptions extends MemoryLauncherOptions {
+  readonly maxTerminalUnsentBytes?: number | undefined;
+  readonly roundRobinQuantumBytes?: number | undefined;
+}
+
+export function holderWorld(options: HolderWorldOptions = {}): HolderWorld {
   const clock = createManualClock(STARTED_AT);
   const logger = createMemoryLogger();
   const launcher = createMemoryTerminalLauncher(options);
@@ -58,6 +63,8 @@ export function holderWorld(options: MemoryLauncherOptions = {}): HolderWorld {
     capabilities: CAPABILITIES,
     identity: IDENTITY,
     replayBytes: REPLAY_BYTES,
+    maxTerminalUnsentBytes: options.maxTerminalUnsentBytes,
+    roundRobinQuantumBytes: options.roundRobinQuantumBytes,
   });
   return { clock, logger, launcher, table, server };
 }

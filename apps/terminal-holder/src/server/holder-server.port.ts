@@ -14,6 +14,10 @@ export interface HolderServerDeps {
   readonly capabilities: readonly string[];
   readonly identity: HolderIdentity;
   readonly replayBytes: number;
+  /** Most unread live PTY output bytes held per terminal before oldest unread frames are evicted. Defaults to 2 MiB. */
+  readonly maxTerminalUnsentBytes?: number | undefined;
+  /** Most live PTY output bytes written for one terminal per round-robin turn. Defaults to 64 KiB. */
+  readonly roundRobinQuantumBytes?: number | undefined;
 }
 
 export interface HolderServer extends ServerConnectionHandler {

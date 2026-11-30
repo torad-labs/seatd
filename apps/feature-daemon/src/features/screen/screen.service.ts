@@ -17,7 +17,7 @@ import type {
   WaitOptions,
 } from "./screen.types.ts";
 import { DEFAULT_CAPTURE_LINES } from "./screen-capture.policy.ts";
-import { drawScreen, restoreScreen } from "./screen-checkpoint.service.ts";
+import { drawScreen, resetScreen, restoreScreen } from "./screen-checkpoint.service.ts";
 import type { ScreenEngineFactory } from "./screen-engine-factory.port.ts";
 import type { ScreenEvents } from "./screen-events.port.ts";
 import {
@@ -200,6 +200,8 @@ export interface ScreenService {
   /** Feeds one PTY chunk and returns the replies the engine owes that seat's process. */
   feed(seat: SeatName, chunk: Uint8Array): Uint8Array;
   resize(seat: SeatName, size: GridSize): void;
+  /** Replaces the seat's screen engine in place at its current size, preserving watchers and waiters. */
+  reset(seat: SeatName): void;
   /** Closes and disposes a seat's screen. Closing an absent one does nothing. */
   close(seat: SeatName): void;
   /**
@@ -266,6 +268,9 @@ export function createScreenService(deps: ScreenServiceDeps): ScreenService {
     feed: (seat: SeatName, chunk: Uint8Array): Uint8Array => feedScreen(runtime, seat, chunk),
     resize: (seat: SeatName, size: GridSize): void => {
       resizeScreen(runtime, seat, size);
+    },
+    reset: (seat: SeatName): void => {
+      resetScreen(runtime, seat);
     },
     close: (seat: SeatName): void => {
       closeScreen(runtime, seat);

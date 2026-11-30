@@ -79,21 +79,22 @@ function runPumpCycle(deps: MessagingPumpDeps, state: PumpState): void {
     },
     (pumpError: unknown): void => notePumpFailure(deps, state, pumpError),
   );
-  state.cycles.add(cycle);
-  void cycle.then(
-    (): void => {
-      state.cycles.delete(cycle);
-    },
-    (error: unknown): void => {
-      state.cycles.delete(cycle);
-      deps.logger.error("messaging pump cycle cleanup failed unexpectedly", { error });
-    },
-  );
-  armPump(deps, state);
+  const tracked = cycle
+    .catch((error: unknown): void => {
+      deps.logger.error("messaging pump cycle handler failed unexpectedly", { error });
+    })
+    .finally((): void => {
+      state.cycles.delete(tracked);
+      armPump(deps, state);
+    });
+  state.cycles.add(tracked);
+  void tracked.catch((error: unknown): void => {
+    deps.logger.error("messaging pump cycle cleanup failed unexpectedly", { error });
+  });
 }
 
 function armPump(deps: MessagingPumpDeps, state: PumpState): void {
-  if (state.isStopped) {
+  if (state.isStopped || state.timer !== undefined || state.cycles.size > 0) {
     return;
   }
   state.timer = deps.clock.setTimer(pumpDelayMs(state.failures), (): void => {

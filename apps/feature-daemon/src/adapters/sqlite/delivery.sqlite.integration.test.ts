@@ -159,6 +159,7 @@ describe("the SQLite outbox between two connections", () => {
     try {
       using first = openSeatdDatabase({ path });
       using second = openSeatdDatabase({ path });
+      second.database.exec("PRAGMA busy_timeout = 50");
       const enqueuer = createDeliveryRepositorySqlite({ database: first.database });
       const rival = createDeliveryRepositorySqlite({ database: second.database });
 
