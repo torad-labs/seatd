@@ -7,16 +7,18 @@ import type {
 import { pipeControlResultOf } from "@seatd/protocol/verb-pipe-control-results";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import { invalidSeatNameFailure } from "@seatd/protocol/wire-refusals";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { parseSeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
 import type { SeatService, SeatSummary } from "./seat.service.ts";
+import { failedSwitch, type SetModelAttempt, switched } from "./seat-pipe-set-model-reply.service.ts";
 
 /*
  * `pipeControl` daemon handler: routes `setModel` preferentially through a sibling Desktop pipe seat's
  * `ccd_session_mgmt.set_session_model` MCP channel (falling over across siblings that could not be reached or did not
  * answer, never retrying an explicit Desktop refusal) and falls back to the target seat's `pipeSetModel` only when no
  * sibling switched it; the whole switch is answered within one budget under the client's wait. A Desktop call that
- * went unanswered may still land, and the answer says so. Routes `answerQuestion` directly to the target pipe seat.
+ * went unanswered may still land, and the answer says so in a field. Routes `answerQuestion` directly to the target
+ * pipe seat.
  */
 
 type PipeControlContext = VerbContext<PipeControlVerbPorts>;
@@ -37,63 +39,9 @@ const REPLY_MARGIN_MS = 60_000;
  */
 const SET_MODEL_BUDGET_MS: number = AUTHENTICATED_IDLE_TIMEOUT_MS - REPLY_MARGIN_MS;
 
-/** One switch across its attempts: the time it must be answered by, and the Desktop calls that went unanswered. */
-interface SetModelAttempt {
-  readonly target: SeatSummary;
-  readonly model: string;
-  readonly deadline: number;
-  /** Siblings that put the call to Desktop and heard nothing back: Desktop may still make that switch. */
-  readonly unanswered: SeatName[];
-}
-
 /** Each attempt changes a live session, so none starts once the caller who asked for it is gone. */
 function isCallerGone(context: PipeControlContext): boolean {
   return context.connectionLost?.aborted === true;
-}
-
-/** What the caller is owed besides the outcome: a Desktop call that may still land switches Desktop after all. */
-function stillMayLand(attempt: SetModelAttempt): string | undefined {
-  if (attempt.unanswered.length === 0) {
-    return undefined;
-  }
-  return `Desktop was also asked through ${attempt.unanswered.join(", ")} and did not answer in time; if that call still lands, Desktop switches to ${attempt.model} and keeps it.`;
-}
-
-function joined(...parts: readonly (string | undefined)[]): string | undefined {
-  const said = parts.filter((part): part is string => part !== undefined && part.length > 0);
-  if (said.length === 0) {
-    return undefined;
-  }
-  return said.join(" ");
-}
-
-function refusedSwitch(attempt: SetModelAttempt, reason: string): VerbReply {
-  return {
-    kind: "refused",
-    failure: { code: "BACKEND_DENIED", reason: joined(reason, stillMayLand(attempt)) ?? reason },
-  };
-}
-
-function switched(
-  attempt: SetModelAttempt,
-  outcome: { readonly via: "desktop" | "pipe"; readonly note?: string | undefined },
-): VerbReply {
-  // Once Desktop switched, a call to it that lands late asks for what it already did.
-  let { note } = outcome;
-  if (outcome.via === "pipe") {
-    note = joined(note, stillMayLand(attempt));
-  }
-  return {
-    kind: "reply",
-    result: pipeControlResultOf({
-      seat: attempt.target.seat,
-      kind: "setModel",
-      model: attempt.model,
-      via: outcome.via,
-      isPersistedInDesktop: outcome.via === "desktop",
-      ...(note !== undefined && { note }),
-    }),
-  };
 }
 
 /** Whether another attempt of `kind` still ends in time, `reserveMs` left over for what must come after it. */
@@ -120,7 +68,7 @@ async function tryDesktopSiblings(
     return undefined;
   }
   if (isCallerGone(context)) {
-    return refusedSwitch(attempt, "the caller disconnected before the model was switched");
+    return failedSwitch(attempt, { reason: "the caller disconnected before the model was switched" });
   }
   if (!fitsBefore(context, attempt, { kind: "desktopSetModel", reserveMs: route.reserveMs })) {
     return undefined;
@@ -136,7 +84,7 @@ async function tryDesktopSiblings(
   if (outcome.errorKind === "uncertain") {
     attempt.unanswered.push(candidate.seat);
   } else if (outcome.errorKind !== "transport") {
-    return refusedSwitch(attempt, outcome.reason);
+    return failedSwitch(attempt, { reason: outcome.reason });
   }
   return tryDesktopSiblings(context, attempt, { ...route, siblings: rest });
 }
@@ -163,7 +111,7 @@ async function runSetModel(
 ): Promise<VerbReply> {
   const { inputs } = context.features.seats.pipes;
   const attempt: SetModelAttempt = {
-    target,
+    seat: target.seat,
     model: action.model,
     deadline: inputs.monotonicMs() + SET_MODEL_BUDGET_MS,
     unanswered: [],
@@ -184,24 +132,16 @@ async function runSetModel(
   }
   if (!inputs.hasCapability(target.seat, "pipe-set-model")) {
     const reason = `pipe seat ${target.seat} launcher does not advertise pipe-set-model and no sibling Desktop pipe seat with desktop-set-model is available`;
-    return {
-      kind: "reply",
-      result: pipeControlResultOf({
-        seat: target.seat,
-        kind: "setModel",
-        status: "unsupported",
-        reason: joined(reason, stillMayLand(attempt)) ?? reason,
-      }),
-    };
+    return failedSwitch(attempt, { reason, settled: "unsupported" });
   }
   if (isCallerGone(context)) {
-    return refusedSwitch(attempt, "the caller disconnected before the model was switched");
+    return failedSwitch(attempt, { reason: "the caller disconnected before the model was switched" });
   }
   const outcome = await inputs.offerControl(target.seat, { kind: "pipeSetModel", model: action.model });
   if (outcome.ok) {
     return switched(attempt, { via: "pipe", note: outcome.note });
   }
-  return refusedSwitch(attempt, outcome.reason);
+  return failedSwitch(attempt, outcome);
 }
 
 async function runAnswerQuestion(
@@ -242,13 +182,13 @@ async function runAnswerQuestion(
       }),
     };
   }
-  if (!outcome.ok && outcome.errorKind === "not-pending") {
+  if (!outcome.ok && (outcome.errorKind === "not-pending" || outcome.errorKind === "uncertain")) {
     return {
       kind: "reply",
       result: pipeControlResultOf({
         seat: target.seat,
         kind: "answerQuestion",
-        status: "not-pending",
+        status: outcome.errorKind,
         reason: outcome.reason,
       }),
     };

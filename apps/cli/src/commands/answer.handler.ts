@@ -8,6 +8,7 @@ import type { CommandOf } from "../cli/command-line.policy.ts";
 import { type CliFailure, EXIT_CODE, failureOf } from "../cli/exit-codes.policy.ts";
 import {
   jsonOutputLine,
+  type PipeControlAnsweredStatus,
   pipeControlErrorCode,
   pipeControlFailureStatus,
 } from "../cli/pipe-control-command.policy.ts";
@@ -18,7 +19,7 @@ function writeAnswerFailure(
   context: CommandContext,
   input: {
     readonly seat: string;
-    readonly status: "not-pending" | "unsupported" | "refused";
+    readonly status: PipeControlAnsweredStatus | "refused";
     readonly failure: CliFailure;
     readonly wire?: ReturnType<typeof pipeControlResultOf> | undefined;
   },

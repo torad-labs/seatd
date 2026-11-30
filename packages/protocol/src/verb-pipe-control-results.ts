@@ -13,16 +13,23 @@ interface PipeControlSetModelSwitched {
   readonly via: PipeControlSetModelVia;
   readonly isPersistedInDesktop: boolean;
   readonly note?: string | undefined;
+  /** A Desktop call that went unanswered may still land and switch Desktop too; on the wire, `mayStillLand`. */
+  readonly canStillLand?: true | undefined;
 }
 
-interface PipeControlSetModelUnsupported {
+/**
+ * A switch that did not happen: `unsupported`, nothing here can make it; `uncertain`, it failed but may still take
+ * effect, so a caller says it was sent and not confirmed, and does not retry blindly. A program reads `status`, never
+ * `reason`, which is wording for people.
+ */
+interface PipeControlSetModelUnswitched {
   readonly seat: string;
   readonly kind: "setModel";
-  readonly status: "unsupported";
+  readonly status: "unsupported" | "uncertain";
   readonly reason: string;
 }
 
-type PipeControlSetModelResult = PipeControlSetModelSwitched | PipeControlSetModelUnsupported;
+type PipeControlSetModelResult = PipeControlSetModelSwitched | PipeControlSetModelUnswitched;
 
 type PipeControlQuestionBehavior = "allow" | "deny";
 
@@ -35,10 +42,11 @@ interface PipeControlAnswerQuestionAnswered {
   readonly behavior: PipeControlQuestionBehavior;
 }
 
+/** An answer not given: `uncertain` means it was being written when it failed, so it may still land. */
 interface PipeControlAnswerQuestionUnanswered {
   readonly seat: string;
   readonly kind: "answerQuestion";
-  readonly status: "not-pending" | "unsupported";
+  readonly status: "not-pending" | "unsupported" | "uncertain";
   readonly reason: string;
 }
 
@@ -48,12 +56,13 @@ type PipeControlAnswerQuestionResult =
 type PipeControlResult = PipeControlSetModelResult | PipeControlAnswerQuestionResult;
 
 function readSetModelResult(fields: JsonObject, seat: string): ParseResult<PipeControlSetModelResult> {
-  if (fields.status === "unsupported") {
+  const { status } = fields;
+  if (status === "unsupported" || status === "uncertain") {
     const reason = requireString(fields, "reason");
     if (!reason.ok) {
       return reason;
     }
-    return ok({ seat, kind: "setModel", status: "unsupported", reason: reason.value });
+    return ok({ seat, kind: "setModel", status, reason: reason.value });
   }
   const model = requireString(fields, "model");
   const isPersistedInDesktop = requireBoolean(fields, "persistedInDesktop");
@@ -74,6 +83,7 @@ function readSetModelResult(fields: JsonObject, seat: string): ParseResult<PipeC
     via: fields.via,
     isPersistedInDesktop: isPersistedInDesktop.value,
     ...(note !== undefined && { note }),
+    ...(fields.mayStillLand === true && { canStillLand: true }),
   });
 }
 
@@ -82,7 +92,7 @@ function readAnswerQuestionResult(
   seat: string,
 ): ParseResult<PipeControlAnswerQuestionResult> {
   const { status, behavior } = fields;
-  if (status === "not-pending" || status === "unsupported") {
+  if (status === "not-pending" || status === "unsupported" || status === "uncertain") {
     const reason = requireString(fields, "reason");
     if (!reason.ok) {
       return reason;
@@ -90,7 +100,7 @@ function readAnswerQuestionResult(
     return ok({ seat, kind: "answerQuestion", status, reason: reason.value });
   }
   if (status !== "answered") {
-    return malformed("reply status must be answered, not-pending, or unsupported");
+    return malformed("reply status must be answered, not-pending, unsupported, or uncertain");
   }
   const requestId = requireString(fields, "requestId");
   const toolUseId = requireString(fields, "toolUseId");
@@ -143,6 +153,7 @@ function pipeControlResultOf(result: PipeControlResult): JsonObject {
       via: result.via,
       persistedInDesktop: result.isPersistedInDesktop,
       ...(result.note !== undefined && { note: result.note }),
+      ...(result.canStillLand === true && { mayStillLand: true }),
     };
   }
   if (result.status !== "answered") {
@@ -166,7 +177,7 @@ export type {
   PipeControlResult,
   PipeControlSetModelResult,
   PipeControlSetModelSwitched,
-  PipeControlSetModelUnsupported,
+  PipeControlSetModelUnswitched,
   PipeControlSetModelVia,
 };
 export { pipeControlResultOf, readPipeControlResult };

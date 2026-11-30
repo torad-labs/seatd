@@ -1037,10 +1037,11 @@ passed over for the next. With no sibling that switched it, `seatd-pipe` switche
 running is waited for, for at most half the switch's budget; a switch not started by then is refused unchanged. The
 whole switch is answered within four minutes, inside the client's five-minute wait for a reply.
 
-What may still happen is said, never hidden. A Desktop call that went unanswered may land later, and Desktop then
-switches after all: the `note` of a switch made in the pipe, or the `reason` of a refusal, names the sibling it went
-through and says so. A refusal that says the program did not answer in time, or that a write was still under way, may
-still take effect. Any other refusal changed nothing.
+What may still happen is said in a field, never only in words. A switch that failed but may still take effect, because
+the program did not answer in time, a write to it failed part way, or a Desktop call made on the way went unanswered and
+may land later, fails with `"status":"uncertain"` and `"error":"UNCERTAIN"`: the switch was sent and not confirmed, so a
+caller says so and does not retry blindly. A switch made in the pipe while such a Desktop call may still land carries
+`"mayStillLand":true`; Desktop then switches too if that call lands. A switch the daemon refused changed nothing.
 
 `answer` answers or denies the program's pending `AskUserQuestion` and closes Desktop's dialog. `--tool-use` (or
 `--tool-use-id`) picks one prompt when more than one is open, by its tool use id, or by its request id for a prompt
@@ -1048,17 +1049,25 @@ that named none, as the refusal listing the open prompts gives them. `--answers`
 `--annotations` maps question text to `{"notes":"…"}`. A prompt is pending until it is answered, here or in Desktop,
 the program cancels it, its turn ends, or the program is replaced; an answer is written only if its prompt is still
 pending at that moment. An answer that cannot be written within a few seconds is never written later and its prompt
-stays pending, unless the refusal says it was already being written and may still land.
+stays pending, unless it fails with `"status":"uncertain"` and `"error":"UNCERTAIN"`: it was already being written and
+may still land, so a caller does not answer again blindly.
 
 ```json
 {"ok":true,"command":"setModel","seat":"eli","model":"claude-opus-4-6","via":"desktop","persistedInDesktop":true,"note":"…","result":{…}}
+{"ok":true,"command":"setModel","seat":"eli","model":"claude-opus-4-6","via":"pipe","persistedInDesktop":false,"note":"…","mayStillLand":true,"result":{…}}
+{"ok":false,"command":"setModel","status":"uncertain","seat":"eli","error":"UNCERTAIN","reason":"…","result":{…}}
 {"ok":true,"command":"answer","status":"answered","seat":"eli","requestId":"…","toolUseId":"toolu_…","behavior":"allow","result":{…}}
 {"ok":false,"command":"answer","status":"not-pending","seat":"eli","error":"NOT_PENDING","reason":"no pending AskUserQuestion on seat","result":{…}}
+{"ok":false,"command":"answer","status":"uncertain","seat":"eli","error":"UNCERTAIN","reason":"…","result":{…}}
 ```
 
-A failure carries `status`: `unsupported` (the daemon, seat or launcher cannot do it), `refused`, or for `answer`
-`not-pending`, and `error`, a code as every command's is: `UNSUPPORTED` or `NOT_PENDING` for a status the daemon
-answered with, else the daemon's or the client's own (`BACKEND_DENIED`, `UNKNOWN_SEAT`, …). `seat` is the seat a daemon's
+A failure carries `status`: `unsupported` (the daemon, seat or launcher cannot do it), `uncertain` (sent, not
+confirmed, may still take effect), `refused`, or for `answer` `not-pending`, and `error`, a code as
+every command's is: `UNSUPPORTED`, `UNCERTAIN` or `NOT_PENDING` for a status the daemon answered with, else the daemon's
+or the client's own (`BACKEND_DENIED`, `UNKNOWN_SEAT`, …). A program reads `status`, `error` and `mayStillLand`, never
+`reason` or `note`: those are wording for people and change without notice. A refusal with a daemon's code changed
+nothing; one with the client's own `UNREACHABLE` or `PROTOCOL` says nothing of what the daemon did. A daemon older than
+`uncertain` reports such a failure as `refused`. `seat` is the seat a daemon's
 answer names; when the call failed instead, refused by the daemon or by the client before it reached one, it is the
 seat as it was typed. A failure exits 4,
 or 3 for a seat that is not running.

@@ -58,7 +58,7 @@ test("a sibling whose launcher just restarted is passed over like one that canno
   expect(await restartedB).toEqual({ ok: true, value: { next: undefined } });
 });
 
-test("a Desktop call that went unanswered is named in the answer, switched or refused, as one that may still land", async () => {
+test("a Desktop call that went unanswered is named in the answer and flagged as one that may still land, switched or not", async () => {
   const target = makeSeat("target", "local_t");
   const sibling = makeSeat("sib-a", "local_a");
   const world = createWorld([target, sibling]);
@@ -87,6 +87,7 @@ test("a Desktop call that went unanswered is named in the answer, switched or re
     via: "pipe",
     isPersistedInDesktop: false,
     note: `Switched in seatd-pipe only. ${said}`,
+    canStillLand: true,
   });
 
   const siblingPollAgain = pollLauncher(world.inputs, sibling, ["desktop-set-model"]);
@@ -103,9 +104,12 @@ test("a Desktop call that went unanswered is named in the answer, switched or re
     reason: busy,
     errorKind: "refused",
   });
-  expect(await refusedCall).toEqual({
-    kind: "refused",
-    failure: { code: "BACKEND_DENIED", reason: `${busy} ${said}` },
+  // The pipe refused, but Desktop may still switch: the caller is told uncertain, not refused.
+  expect(decodedValueOf(await refusedCall)).toEqual({
+    seat: target.seat,
+    kind: "setModel",
+    status: "uncertain",
+    reason: `${busy} ${said}`,
   });
 });
 

@@ -95,7 +95,8 @@ test("pipeControl setModel starts no further attempt once its caller has disconn
   caller.abort();
   sibA.hasExited = true;
   world.inputs.onSeatEnded(sibA.seat, sibA.token);
-  expect(await switched).toMatchObject({ kind: "refused", failure: { code: "BACKEND_DENIED" } });
+  // sib-a took the Desktop call and ended before answering: Desktop may still switch, so the answer is uncertain.
+  expect(decodedValueOf(await switched)).toMatchObject({ kind: "setModel", status: "uncertain" });
   world.inputs.onSeatEnded(sibB.seat, sibB.token);
   world.inputs.onSeatEnded(target.seat, target.token);
   expect(await pollB).toEqual({ ok: true, value: { next: undefined } });
@@ -195,5 +196,50 @@ test("pipeControl routes answerQuestion directly and preserves answered / not-pe
     kind: "answerQuestion",
     status: "not-pending",
     reason,
+  });
+});
+
+test("pipeControl answers a setModel whose own switch may still take effect uncertain, not refused", async () => {
+  const desk = makeSeat("desk", "local_d");
+  const world = createWorld([desk]);
+  const poll = pollLauncher(world.inputs, desk, ["pipe-set-model"]);
+  const switchCall = world.callControl({
+    seat: desk.seat,
+    action: { kind: "setModel", model: "claude-opus-4-6" },
+  });
+  const toSwitch = await expectCommand(poll);
+  const partWay = "writing set_model to the program failed part way; the switch may still take effect";
+  await reportOutcome(world.inputs, desk, {
+    id: toSwitch.id,
+    ok: false,
+    reason: partWay,
+    errorKind: "uncertain",
+  });
+  expect(decodedValueOf(await switchCall)).toEqual({
+    seat: desk.seat,
+    kind: "setModel",
+    status: "uncertain",
+    reason: partWay,
+  });
+});
+
+test("pipeControl answers an answerQuestion still being written when time ran out uncertain, not refused", async () => {
+  const desk = makeSeat("desk", "local_d");
+  const world = createWorld([desk]);
+  const poll = pollLauncher(world.inputs, desk, ["answer-question"]);
+  const answerCall = world.callControl({ seat: desk.seat, action: { kind: "answerQuestion", deny: true } });
+  const toAnswer = await expectCommand(poll);
+  const writing = "the answer was still being written to the program when 7000 ms ran out; it may still land";
+  await reportOutcome(world.inputs, desk, {
+    id: toAnswer.id,
+    ok: false,
+    reason: writing,
+    errorKind: "uncertain",
+  });
+  expect(decodedValueOf(await answerCall)).toEqual({
+    seat: desk.seat,
+    kind: "answerQuestion",
+    status: "uncertain",
+    reason: writing,
   });
 });

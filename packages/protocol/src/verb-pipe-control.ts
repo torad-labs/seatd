@@ -193,7 +193,7 @@ export type {
   PipeControlResult,
   PipeControlSetModelResult,
   PipeControlSetModelSwitched,
-  PipeControlSetModelUnsupported,
+  PipeControlSetModelUnswitched,
   PipeControlSetModelVia,
 } from "./verb-pipe-control-results.ts";
 export type {
