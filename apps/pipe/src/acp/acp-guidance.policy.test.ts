@@ -77,7 +77,8 @@ test("a session with Desktop's PR server is told to have the app watch a PR it o
     expect(guidance).toContain("`bind_pr`");
     expect(guidance).toContain("`set_monitor` (`auto_fix: true`");
     expect(guidance).toContain("`<ci-monitor-event>`");
-    expect(guidance).toContain("never poll or watch CI checks yourself");
+    expect(guidance).toContain("do not poll or watch CI checks yourself");
+    expect(guidance).toContain("If the app refuses the monitor, read the PR's CI with `get_status`");
     expect(guidance).toContain("Never enable auto-merge unasked");
   }
 });
