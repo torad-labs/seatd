@@ -9,7 +9,8 @@ import { matchesWatchedFile, readFileIdentity, watchDirectoryFile } from "./file
  */
 
 const EVENT_WAIT_MS = 2000;
-const POLL_STEP_MS = 10;
+const POLL_STEP_MS = 20;
+const REWRITE_EVERY_TICKS = 5;
 const scratchDirs: string[] = [];
 
 afterAll(() => {
@@ -18,15 +19,24 @@ afterAll(() => {
   }
 });
 
-async function waitForCount(readCount: () => number, expected: number): Promise<boolean> {
+async function waitForWatchEvent(
+  readCount: () => number,
+  writeTarget: () => Promise<void>,
+): Promise<boolean> {
   const deadline = Date.now() + EVENT_WAIT_MS;
+  let tick = 0;
   while (Date.now() < deadline) {
-    if (readCount() >= expected) {
+    if (readCount() >= 1) {
       return true;
     }
+    // macOS FSEvents registers asynchronously after `fs.watch` returns, so re-poke until the stream attaches.
+    if (tick % REWRITE_EVERY_TICKS === 0) {
+      await writeTarget();
+    }
+    tick += 1;
     await Bun.sleep(POLL_STEP_MS);
   }
-  return readCount() >= expected;
+  return readCount() >= 1;
 }
 
 test("matchesWatchedFile preserves events with null, undefined, empty, or dot filenames and filters siblings", () => {
@@ -65,8 +75,13 @@ test("watchDirectoryFile delivers events on target write and ignores unrelated f
   });
   expect(watcher).toBeDefined();
   try {
-    await Bun.write(`${dir}/transcript.jsonl`, "hello\n");
-    expect(await waitForCount(() => events, 1)).toBe(true);
+    const delivered = await waitForWatchEvent(
+      () => events,
+      async (): Promise<void> => {
+        await Bun.write(`${dir}/transcript.jsonl`, "hello\n");
+      },
+    );
+    expect(delivered).toBe(true);
     expect(readFileIdentity(`${dir}/transcript.jsonl`)?.size).toBe("hello\n".length);
   } finally {
     watcher?.close();
