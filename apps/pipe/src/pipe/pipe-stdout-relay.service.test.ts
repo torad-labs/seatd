@@ -1,6 +1,14 @@
 import { expect, test } from "bun:test";
 import { createStdoutRelay } from "./pipe-stdout-relay.service.ts";
 
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const CHUNK_COUNT = 6;
+const CHUNK_SIZE = 1024;
+const FILL_BYTE = 0x41;
+const NEWLINE_BYTE = 0x0a;
+const SPLIT_OFFSET = 20;
+
 function outputOf(chunk: Uint8Array): ReadableStream<Uint8Array> {
   return new ReadableStream<Uint8Array>({
     start(controller: ReadableStreamDefaultController<Uint8Array>): void {
@@ -10,9 +18,7 @@ function outputOf(chunk: Uint8Array): ReadableStream<Uint8Array> {
   });
 }
 
-test("a child ending mid-line cannot join its fragment to a synthetic line or the next child", async () => {
-  const encoder = new TextEncoder();
-  const decoder = new TextDecoder();
+test("a child ending mid-line flushes its trailing line to onLine and cannot join to synthetic or next lines", async () => {
   const lines: string[] = [];
   let written = "";
   const relay = createStdoutRelay(
@@ -26,11 +32,74 @@ test("a child ending mid-line cannot join its fragment to a synthetic line or th
     },
   );
 
-  await relay.attach(outputOf(encoder.encode("abc")));
+  await relay.attach(outputOf(encoder.encode('{"session_id":"trailing"}')));
   relay.insertLine("X");
-  expect(written).toBe("abc\nX\n");
+  expect(written).toBe('{"session_id":"trailing"}\nX\n');
+  expect(relay.sessionId()).toBe("trailing");
 
   await relay.attach(outputOf(encoder.encode('{"session_id":"next"}\n')));
-  expect(relay.sessionId()).toBe("next");
-  expect(lines).toEqual(['{"session_id":"next"}']);
+  expect(lines).toEqual(['{"session_id":"trailing"}', '{"session_id":"next"}']);
+});
+
+test("honors async stdout backpressure and waits for all chunks to drain before attach resolves", async () => {
+  let readsIssued = 0;
+  let writesCompleted = 0;
+  let maxLead = 0;
+  const written: Uint8Array[] = [];
+  const relay = createStdoutRelay(async (bytes: Uint8Array): Promise<void> => {
+    await Bun.sleep(2);
+    written.push(bytes);
+    writesCompleted += 1;
+  });
+
+  async function* burst(): AsyncGenerator<Uint8Array> {
+    for (let index = 0; index < CHUNK_COUNT; index += 1) {
+      readsIssued += 1;
+      maxLead = Math.max(maxLead, readsIssued - writesCompleted);
+      const chunk = new Uint8Array(CHUNK_SIZE).fill(FILL_BYTE);
+      chunk[CHUNK_SIZE - 1] = NEWLINE_BYTE;
+      yield chunk;
+      await Promise.resolve();
+    }
+  }
+
+  await relay.attach(burst());
+  expect(writesCompleted).toBe(CHUNK_COUNT);
+  expect(maxLead).toBe(1);
+  const totalBytes = written.reduce((sum, part) => sum + part.length, 0);
+  expect(totalBytes).toBe(CHUNK_COUNT * CHUNK_SIZE);
+});
+
+test("absorbs registered synthetic control_response frames in any key order while forwarding real lines", async () => {
+  const lines: string[] = [];
+  const written: string[] = [];
+  const relay = createStdoutRelay(
+    (bytes: Uint8Array): void => {
+      written.push(decoder.decode(bytes));
+    },
+    {
+      onLine: (line: string): void => {
+        lines.push(line);
+      },
+    },
+  );
+
+  relay.absorbResponse("seatd-pipe-replay-1");
+  relay.absorbResponse("seatd-pipe-replay-2");
+  const syntheticFirst =
+    '{"type":"control_response","response":{"subtype":"success","request_id":"seatd-pipe-replay-1","response":{}}}';
+  const syntheticReordered =
+    '{"response":{"request_id":"seatd-pipe-replay-2","subtype":"success","response":{}},"type":"control_response"}';
+  const realResponse =
+    '{"type":"control_response","response":{"subtype":"success","request_id":"desktop-real-1","response":{}}}';
+
+  async function* stream(): AsyncGenerator<Uint8Array> {
+    await Promise.resolve();
+    yield encoder.encode(`${syntheticFirst.slice(0, SPLIT_OFFSET)}`);
+    yield encoder.encode(`${syntheticFirst.slice(SPLIT_OFFSET)}\n${syntheticReordered}\n${realResponse}\n`);
+  }
+
+  await relay.attach(stream());
+  expect(written.join("")).toBe(`${realResponse}\n`);
+  expect(lines).toEqual([realResponse]);
 });

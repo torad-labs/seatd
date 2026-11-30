@@ -22,6 +22,23 @@ function parentDirOf(filePath: string): string | undefined {
   return filePath.slice(0, slash);
 }
 
+function writeAllBytesSync(
+  bytes: Uint8Array,
+  options: {
+    readonly filePath: string;
+    writeChunk(slice: Uint8Array): number;
+  },
+): void {
+  let offset = 0;
+  while (offset < bytes.byteLength) {
+    const written = options.writeChunk(bytes.subarray(offset));
+    if (written <= 0) {
+      throw new Error(`short zero-byte write while appending to ${options.filePath}`);
+    }
+    offset += written;
+  }
+}
+
 /** Atomically appends UTF-8 `text` to `filePath` using OS-level `O_APPEND`, creating parent dirs if needed. */
 function appendFileTextSync(filePath: string, text: string): void {
   if (text.length === 0) {
@@ -38,13 +55,13 @@ function appendFileTextSync(filePath: string, text: string): void {
     if (!fstatSync(descriptor).isFile()) {
       throw new Error(`${filePath} is not a regular file, so nothing is appended to it`);
     }
-    let offset = 0;
-    while (offset < bytes.byteLength) {
-      offset += writeSync(descriptor, bytes, offset, bytes.byteLength - offset);
-    }
+    writeAllBytesSync(bytes, {
+      filePath,
+      writeChunk: (slice: Uint8Array): number => writeSync(descriptor, slice),
+    });
   } finally {
     closeSync(descriptor);
   }
 }
 
-export { appendFileTextSync };
+export { appendFileTextSync, writeAllBytesSync };

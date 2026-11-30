@@ -146,3 +146,43 @@ test("escaping symlinks and aliases to other Gemini entries are refused", async 
     expect(await agy.readMcpConfig(file)).toBeUndefined();
   });
 });
+
+test("homeRootTask recovers after a transient rejection and after a transient undefined lookup", async () => {
+  await withFixture(async (home) => {
+    const realGeminiRoot = agyFixtureRootOf(home);
+    const linkedHome = `${home}/home-alias`;
+    const linkedGeminiRoot = agyFixtureRootOf(linkedHome);
+    let homeAttempts = 0;
+
+    const agy = createAgyState({
+      home: linkedHome,
+      mode: "session",
+      resolvePath(path: string): Promise<string | undefined> {
+        if (path === linkedGeminiRoot || path.startsWith(`${linkedGeminiRoot}/`)) {
+          return Promise.resolve(undefined);
+        }
+        if (path === linkedHome) {
+          homeAttempts += 1;
+          if (homeAttempts === 1) {
+            return Promise.reject(new Error("transient mount failure"));
+          }
+          if (homeAttempts === 2) {
+            return Promise.resolve(undefined);
+          }
+          return Promise.resolve(home);
+        }
+        return Promise.resolve(path);
+      },
+      statFile: (): undefined => undefined,
+      watchFile: (): undefined => undefined,
+    });
+
+    // First call hits the transient rejection and must not cache the rejected promise.
+    await expect(agy.ruleRealPath("GEMINI.md")).rejects.toThrow("transient mount failure");
+    // Second call hits a transient undefined resolution and must clear homeRootTask for retry.
+    expect(await agy.ruleRealPath("GEMINI.md")).toBeUndefined();
+    // Third call retries, resolves home, and recovers cleanly.
+    expect(await agy.ruleRealPath("GEMINI.md")).toBe(`${realGeminiRoot}/GEMINI.md`);
+    expect(await agy.resolveOutside(`${realGeminiRoot}/oauth_creds.json`)).toBeUndefined();
+  });
+});

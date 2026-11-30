@@ -1,4 +1,6 @@
+import { type ClientFailure, describeFailure } from "@seatd/client/client-failure";
 import type { SeatdClient } from "@seatd/client/seatd-client";
+import { ERROR_CODE, REFUSAL_REASON } from "@seatd/protocol/error-codes";
 import {
   PIPE_INPUT_CAPABILITY,
   pipeInputArgumentsOf,
@@ -7,17 +9,52 @@ import {
 import { RECONNECT_MS } from "./pipe-registration.service.ts";
 import type { Relay } from "./pipe-relay.service.ts";
 import type { ModelSwitchController, PipeRunDeps, Registration } from "./pipe-run.types.ts";
+import { type LoopStep, runUntilDone } from "./pipe-stream-drain.service.ts";
 
 /*
  * A relayed pipe seat's lines from seatd (32-pipe-seats.md): while the program runs, the launcher asks seatd for the
  * next line, puts it in between its caller's lines, and says it wrote it on its next ask. A connection that ends, as
- * at a restart of seatd, is made again, and the line written last is said again on it, so seatd hears of it.
+ * at a restart of seatd, is made again, and any pending written/unwritten ack is carried over so seatd hears of it.
+ * Permanent refusals stop polling instead of spinning.
  */
+
+const UNWRITTEN_ACK_ATTEMPTS = 3;
 
 /** The connection the launcher asks for lines on, and whether it has stopped asking. */
 interface Asker {
   client: SeatdClient | undefined;
   isStopped: boolean;
+}
+
+interface PendingAck {
+  readonly written: string | undefined;
+  readonly unwritten: string | undefined;
+}
+
+const NO_ACK: PendingAck = { written: undefined, unwritten: undefined };
+
+/** Whether a `pipeInput` failure may clear once seatd finishes restarting or re-adopting the seat. */
+function isTransientPipeInputFailure(failure: ClientFailure, registration: Registration): boolean {
+  if (registration.isDone || registration.isRefused === true) {
+    return false;
+  }
+  if (failure.kind !== "refused") {
+    return true;
+  }
+  if (
+    failure.error === ERROR_CODE.backendDenied &&
+    (failure.reason === REFUSAL_REASON.quiesced || failure.reason === "daemon shutting down")
+  ) {
+    return true;
+  }
+  if (failure.error === ERROR_CODE.principalDenied && failure.reason === REFUSAL_REASON.invalidToken) {
+    return true;
+  }
+  return failure.error === ERROR_CODE.unknownSeat;
+}
+
+function isStoppedOrAbandoned(asker: Asker, registration: Registration): boolean {
+  return asker.isStopped || registration.isDone || registration.isRefused === true;
 }
 
 /** A connection that is up, a new one when the last went away; undefined once it stopped asking. */
@@ -26,25 +63,31 @@ async function connectionOf(
   registration: Registration,
   asker: Asker,
 ): Promise<SeatdClient | undefined> {
-  if (asker.isStopped) {
-    return undefined;
-  }
-  if (asker.client !== undefined && asker.client.failure === undefined) {
-    return asker.client;
-  }
-  asker.client?.close();
-  asker.client = undefined;
-  const connected = await deps.connect(registration.root);
-  if (!connected.ok) {
-    await deps.sleep(RECONNECT_MS);
-    return await connectionOf(deps, registration, asker);
-  }
-  asker.client = connected.value;
-  if (asker.isStopped) {
-    connected.value.close();
-    return undefined;
-  }
-  return asker.client;
+  let found: SeatdClient | undefined;
+  await runUntilDone(undefined, async (): Promise<LoopStep<undefined>> => {
+    if (isStoppedOrAbandoned(asker, registration)) {
+      return { kind: "done" };
+    }
+    if (asker.client !== undefined && asker.client.failure === undefined) {
+      found = asker.client;
+      return { kind: "done" };
+    }
+    asker.client?.close();
+    asker.client = undefined;
+    const connected = await deps.connect(registration.root);
+    if (!connected.ok) {
+      await deps.sleep(RECONNECT_MS);
+      return { kind: "continue", next: undefined };
+    }
+    if (isStoppedOrAbandoned(asker, registration)) {
+      connected.value.close();
+      return { kind: "done" };
+    }
+    asker.client = connected.value;
+    found = connected.value;
+    return { kind: "done" };
+  });
+  return found;
 }
 
 interface Asking {
@@ -54,67 +97,107 @@ interface Asking {
   readonly program: Pick<ModelSwitchController, "childId" | "cancelScope">;
 }
 
-/** Asks for and puts in seatd's lines until the program ends, its input closes, or seatd sends none. */
-async function askForLines(deps: PipeRunDeps, asking: Asking, written: string | undefined): Promise<void> {
+async function acknowledgeUnwritten(deps: PipeRunDeps, asking: Asking, unwrittenId: string): Promise<void> {
+  const { registration, asker, program } = asking;
+  const { plan } = registration;
+  await runUntilDone(0, async (attempt: number): Promise<LoopStep<number>> => {
+    if (attempt >= UNWRITTEN_ACK_ATTEMPTS || asker.isStopped) {
+      return { kind: "done" };
+    }
+    const client = await connectionOf(deps, registration, asker);
+    if (client === undefined || !client.hasCapability(PIPE_INPUT_CAPABILITY)) {
+      return { kind: "done" };
+    }
+    const acked = await client.call("pipeInput", {
+      args: pipeInputArgumentsOf({
+        seat: plan.seat,
+        token: plan.token,
+        written: undefined,
+        unwritten: unwrittenId,
+        childId: program.childId(),
+        cancelScope: program.cancelScope(),
+      }),
+      read: readPipeInputResult,
+    });
+    if (acked.ok || !isTransientPipeInputFailure(acked.error, registration)) {
+      return { kind: "done" };
+    }
+    await deps.sleep(RECONNECT_MS);
+    return { kind: "continue", next: attempt + 1 };
+  });
+}
+
+async function pollOneTurn(
+  deps: PipeRunDeps,
+  asking: Asking,
+  pendingAck: PendingAck,
+): Promise<LoopStep<PendingAck>> {
   const { registration, relay, asker, program } = asking;
   const { plan } = registration;
   // A closed input takes no line, so none is asked for that would be handed over and never written.
-  if (!relay.isOpen()) {
-    return;
+  if (!relay.isOpen() || asker.isStopped || registration.isDone || registration.isRefused === true) {
+    return { kind: "done" };
   }
   const client = await connectionOf(deps, registration, asker);
   if (client === undefined) {
-    return;
+    return { kind: "done" };
   }
   if (!client.hasCapability(PIPE_INPUT_CAPABILITY)) {
     deps.err(
       `seatd-pipe: this seatd sends no lines to pipe seats; seat ${plan.seat} carries its caller's alone`,
     );
-    return;
+    return { kind: "done" };
   }
   const childId = program.childId();
   const cancelScope = program.cancelScope();
   const asked = await client.call("pipeInput", {
-    args: pipeInputArgumentsOf({ seat: plan.seat, token: plan.token, written, childId, cancelScope }),
+    args: pipeInputArgumentsOf({
+      seat: plan.seat,
+      token: plan.token,
+      written: pendingAck.written,
+      unwritten: pendingAck.unwritten,
+      childId,
+      cancelScope,
+    }),
     read: readPipeInputResult,
   });
   if (!asked.ok) {
-    // The line written last is said again on the next connection, so seatd hears of it.
+    if (isStoppedOrAbandoned(asker, registration)) {
+      return { kind: "done" };
+    }
+    if (!isTransientPipeInputFailure(asked.error, registration)) {
+      deps.err(`seatd-pipe: seat ${plan.seat} stopped asking for lines: ${describeFailure(asked.error)}`);
+      return { kind: "done" };
+    }
+    // Any pending written/unwritten ack is said again on the next attempt so seatd hears of it.
     await deps.sleep(RECONNECT_MS);
-    await askForLines(deps, asking, written);
-    return;
+    return { kind: "continue", next: pendingAck };
   }
   const { next } = asked.value;
   if (next === undefined) {
-    await askForLines(deps, asking, undefined);
-    return;
+    return { kind: "continue", next: NO_ACK };
   }
   const insertion = await relay.insert(
     next.line,
     (): boolean => next.isPinned !== true || childId === program.childId(),
   );
   if (insertion === "written") {
-    await askForLines(deps, asking, next.id);
-    return;
+    return { kind: "continue", next: { written: next.id, unwritten: undefined } };
   }
-  if (insertion === "unwritten" || insertion === "replaced") {
-    // The target closed or changed before this line could go in; acknowledge that none was written.
-    await client.call("pipeInput", {
-      args: pipeInputArgumentsOf({
-        seat: plan.seat,
-        token: plan.token,
-        written: undefined,
-        unwritten: next.id,
-        childId: program.childId(),
-        cancelScope: program.cancelScope(),
-      }),
-      read: readPipeInputResult,
-    });
-    if (insertion === "replaced") {
-      await askForLines(deps, asking, undefined);
-    }
+  if (insertion === "replaced") {
+    // Carry the unwritten ack into the next poll so neither the ack nor seatd's next line is dropped.
+    return { kind: "continue", next: { written: undefined, unwritten: next.id } };
+  }
+  if (insertion === "unwritten") {
+    await acknowledgeUnwritten(deps, asking, next.id);
   }
   // An uncertain line may have reached the program in part, so nothing is said of it and seatd counts it unconfirmed.
+  return { kind: "done" };
+}
+
+/** Asks for and puts in seatd's lines until the program ends, its input closes, or seatd refuses for good. */
+async function askForLines(deps: PipeRunDeps, asking: Asking): Promise<void> {
+  await runUntilDone(NO_ACK, (pendingAck) => pollOneTurn(deps, asking, pendingAck));
 }
 
 /**
@@ -124,7 +207,7 @@ async function askForLines(deps: PipeRunDeps, asking: Asking, written: string | 
  */
 function carryTurns(deps: PipeRunDeps, input: Omit<Asking, "asker">): () => void {
   const asker: Asker = { client: undefined, isStopped: false };
-  void askForLines(deps, { ...input, asker }, undefined)
+  void askForLines(deps, { ...input, asker })
     .finally(() => {
       asker.client?.close();
     })

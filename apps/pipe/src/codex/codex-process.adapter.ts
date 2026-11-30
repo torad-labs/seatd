@@ -3,10 +3,10 @@ import type { AcpConnection, JsonRecord, SessionRecordStore } from "../acp/acp.t
 import { createTranslatorAgyState } from "../acp/acp-agy-state.adapter.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { parseCodexBridgeConfig } from "../acp/acp-bridge-config.policy.ts";
+import { describeError } from "../acp/acp-error.policy.ts";
 import {
   claudeSessionRecordPathOf,
   createSessionMapStore,
-  linesOfBytes,
   translatorFilesOf,
 } from "../acp/acp-files.adapter.ts";
 import { fetchGatewayModelIds } from "../acp/acp-gateway-models.adapter.ts";
@@ -15,8 +15,15 @@ import { createSessionRecordStore } from "../acp/acp-session-record.adapter.ts";
 import { resolveFallbackClaudeVersion } from "../acp/acp-version.adapter.ts";
 import { stripChildCredentials } from "../child-credentials.policy.ts";
 import type { CodexSessionDeps, CodexStartOptions } from "./codex.types.ts";
-import { createCodexChannel, describeError, isClosedPipeError } from "./codex-channel.adapter.ts";
+import { createCodexChannel } from "./codex-channel.adapter.ts";
 import { codexMcpLaunchOf } from "./codex-mcp.policy.ts";
+import {
+  type CodexProcess,
+  closeCodexProcess,
+  openCodexInput,
+  ownedRecord,
+  writeCodexStderr,
+} from "./codex-process-io.adapter.ts";
 import { readCodexRolloutTail } from "./codex-rollout.adapter.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 import { createCodexShutdown } from "./codex-shutdown.policy.ts";
@@ -26,21 +33,9 @@ import { createCodexShutdown } from "./codex-shutdown.policy.ts";
  * Desktop's MCP servers wired via `-c mcp_servers.<name>...`, and drives `runCodexSession` over stdin/stdout.
  */
 
-type CodexProcess = Bun.Subprocess<"pipe", "pipe", "pipe">;
-
 interface CodexResources {
   readonly children: Set<CodexProcess>;
   record: SessionRecordStore | undefined;
-}
-
-function writeStderr(line: string): void {
-  process.stderr.write(`${line}\n`);
-}
-
-function logCodexStreamError(label: string, error: unknown): void {
-  if (!isClosedPipeError(error)) {
-    writeStderr(`seatd-pipe --codex: ${label}: ${describeError(error)}`);
-  }
 }
 
 function startCodexProcess(
@@ -50,6 +45,8 @@ function startCodexProcess(
     readonly cwd: string;
     readonly env: Readonly<Record<string, string | undefined>>;
     readonly children: Set<CodexProcess>;
+    readonly closeKillGraceMs?: number | undefined;
+    readonly requestTimeoutMs?: number | undefined;
   },
 ): { readonly connection: AcpConnection | undefined; readonly reason: string } {
   const codexBinary = Bun.which(options.binary) ?? options.binary;
@@ -73,67 +70,24 @@ function startCodexProcess(
     (): boolean => options.children.delete(proc),
     (error: unknown): void => {
       options.children.delete(proc);
-      writeStderr(`seatd-pipe --codex: child exit watch failed: ${describeError(error)}`);
+      writeCodexStderr(`seatd-pipe --codex: child exit watch failed: ${describeError(error)}`);
     },
   );
   const connection = createCodexChannel({
     stdin: proc.stdin,
     stdout: proc.stdout,
     stderr: proc.stderr,
-    close: (): void => closeCodexProcess(proc),
-    onError: writeStderr,
+    requestTimeoutMs: options.requestTimeoutMs,
+    close: (): void => closeCodexProcess(proc, { killGraceMs: options.closeKillGraceMs }),
+    onError: writeCodexStderr,
   });
   return { connection, reason: "" };
-}
-
-function closeCodexProcess(proc: CodexProcess): void {
-  try {
-    void Promise.resolve(proc.stdin.end()).catch((error: unknown) =>
-      logCodexStreamError("closing child stdin failed", error),
-    );
-  } catch (error: unknown) {
-    logCodexStreamError("closing child stdin failed", error);
-  }
-  if (proc.exitCode === null && proc.signalCode === null) {
-    proc.kill();
-  }
 }
 
 const SIGNAL_EXIT_BASE = 128;
 const STOP_SIGNALS = ["SIGTERM", "SIGINT", "SIGHUP", "SIGQUIT"] as const;
 // These signals use the same numbers on both of the supported hosts.
 const SIGNAL_NUMBERS: ReadonlyMap<string, number> = signalNumbersOf("linux");
-
-function stdinBytes(reader: ReadableStreamDefaultReader<Uint8Array>): AsyncIterable<Uint8Array> {
-  return {
-    [Symbol.asyncIterator]: (): AsyncIterator<Uint8Array> => ({
-      next: async (): Promise<IteratorResult<Uint8Array>> => {
-        const read = await reader.read();
-        if (read.done) {
-          return { value: undefined, done: true };
-        }
-        return { value: read.value, done: false };
-      },
-    }),
-  };
-}
-
-function openCodexInput(signal: AbortSignal): Disposable & { readonly lines: AsyncIterable<string> } {
-  const reader = Bun.stdin.stream().getReader();
-  const end = (): void => {
-    void reader
-      .cancel()
-      .catch((error: unknown) => logCodexStreamError("cancelling stdin reader failed", error));
-  };
-  signal.addEventListener("abort", end, { once: true });
-  return {
-    lines: linesOfBytes(stdinBytes(reader)),
-    [Symbol.dispose](): void {
-      signal.removeEventListener("abort", end);
-      reader.releaseLock();
-    },
-  };
-}
 
 function watchSignals(begin: (code: number) => void): Disposable {
   const stops = STOP_SIGNALS.map((signal): (() => void) => {
@@ -153,26 +107,6 @@ function watchSignals(begin: (code: number) => void): Disposable {
       for (const stop of stops) {
         stop();
       }
-    },
-  };
-}
-
-/** Once removal starts, finish any record write already in flight and never recreate it. */
-function ownedRecord(store: SessionRecordStore): SessionRecordStore {
-  let written: Promise<void> = Promise.resolve();
-  let removed: Promise<void> | undefined;
-  const remove = (): Promise<void> => store.remove();
-  return {
-    write(input: Parameters<SessionRecordStore["write"]>[0]): Promise<void> {
-      if (removed !== undefined) {
-        return removed;
-      }
-      written = written.then(() => store.write(input));
-      return written;
-    },
-    remove(): Promise<void> {
-      removed ??= written.then(remove, remove);
-      return removed;
     },
   };
 }
@@ -207,7 +141,10 @@ function sessionFiles(options: {
       canNamePeerSocket: false,
     }),
   );
-  const map = createSessionMapStore(files.sessionsDir, { filePrefix: "codex-map-" });
+  const map = createSessionMapStore(files.sessionsDir, {
+    filePrefix: "codex-map-",
+    log: writeCodexStderr,
+  });
   return { record, map, transcriptPathOf: files.transcriptPathOf, openTranscript: files.openTranscript };
 }
 
@@ -239,7 +176,7 @@ function sessionDeps(
     writeLine: (line: JsonRecord): void => {
       process.stdout.write(`${JSON.stringify(line)}\n`);
     },
-    log: writeStderr,
+    log: writeCodexStderr,
     startCodex: (start: CodexStartOptions): ReturnType<CodexSessionDeps["startCodex"]> => {
       if (options.signal.aborted) {
         return Promise.resolve({ connection: undefined, reason: "codex bridge is stopping" });
@@ -288,7 +225,7 @@ async function runCodex(argv: readonly string[]): Promise<number> {
     force: (): Promise<void> => forceShutdown(resources),
   });
   using _signals = watchSignals(shutdown.begin);
-  using input = openCodexInput(shutdown.signal);
+  using input = openCodexInput(Bun.stdin.stream(), shutdown.signal);
   const running = runCodexBridge(argv, { resources, lines: input.lines, signal: shutdown.signal });
   await Promise.race([running, shutdown.forced]);
   return shutdown.exitCode();

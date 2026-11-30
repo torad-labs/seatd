@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { err as errOf, ok, type Result } from "@seatd/protocol/protocol-result";
 import type { SeatRow } from "@seatd/protocol/verb-results-roster";
 import { CHILD_TASK_PREFIX, isPlainRecord, stringProperty } from "./pipe-child-seats.policy.ts";
 import { type ChildSeatClient, createChildSeatWatcher } from "./pipe-child-seats.service.ts";
@@ -50,9 +51,9 @@ function stopTaskLine(requestId: string, taskId: string): string {
 function createFakeSeatClient(getRows: () => readonly SeatRow[], killed: string[]): ChildSeatClient {
   return {
     listSeats: (): Promise<readonly SeatRow[]> => Promise.resolve(getRows()),
-    killSeat: (seat: string): Promise<void> => {
+    killSeat: (seat: string): Promise<Result<void, string>> => {
       killed.push(seat);
-      return Promise.resolve();
+      return Promise.resolve(ok(undefined));
     },
   };
 }
@@ -175,4 +176,86 @@ test("stdout relay learns session_id from child stream and inserts synthetic lin
   expect(chunks.join("")).toBe(
     '{"type":"system","subtype":"init","session_id":"learned-99"}\n{"type":"system","subtype":"injected"}\n',
   );
+});
+
+async function runFailedStopScenario(): Promise<{
+  readonly frames: readonly Record<string, unknown>[];
+  readonly errors: readonly string[];
+  readonly hasIntercepted: boolean;
+}> {
+  let rows: readonly SeatRow[] = [
+    makeRow({ seat: "sticky-worker", requester: "seat:desktop-parent", activity: "working", work: "step 1" }),
+  ];
+  const emittedRaw: string[] = [];
+  const errors: string[] = [];
+  const stdout = createStdoutRelay(
+    (bytes: Uint8Array): void => {
+      emittedRaw.push(decoder.decode(bytes));
+    },
+    { initialSessionId: "sess-desktop-2" },
+  );
+  let seq = 0;
+  const watcher = createChildSeatWatcher({
+    source: {
+      parentSeat: "desktop-parent",
+      isDone: false,
+      client: () => ({
+        listSeats: (): Promise<readonly SeatRow[]> => Promise.resolve(rows),
+        killSeat: (): Promise<Result<void, string>> => Promise.resolve(errOf("permission denied")),
+      }),
+    },
+    stdout,
+    pollMs: LONG_POLL_MS,
+    onError: (line: string): void => {
+      errors.push(line);
+    },
+    uuid: (): string => {
+      seq += 1;
+      return `u-${seq}`;
+    },
+  });
+  await watcher.pollOnce();
+  const hasIntercepted = watcher.tryInterceptControl(
+    stopTaskLine("stop-fail-1", `${CHILD_TASK_PREFIX}sticky-worker`),
+  );
+  await Bun.sleep(2);
+  rows = [
+    makeRow({ seat: "sticky-worker", requester: "seat:desktop-parent", activity: "working", work: "step 2" }),
+  ];
+  await watcher.pollOnce();
+  watcher.stop();
+  return { frames: parseEmittedFrames(emittedRaw), errors, hasIntercepted };
+}
+
+test("keeps a running child seat visible and reports an error when killSeat fails on stop_task", async () => {
+  const { frames, errors, hasIntercepted } = await runFailedStopScenario();
+  expect(hasIntercepted).toBe(true);
+  expect(errors.some((line) => line.includes("sticky-worker") && line.includes("permission denied"))).toBe(
+    true,
+  );
+  expect(
+    frames.some((frame) => {
+      const { response } = frame;
+      return (
+        stringProperty(frame, "type") === "control_response" &&
+        isPlainRecord(response) &&
+        stringProperty(response, "subtype") === "error" &&
+        stringProperty(response, "request_id") === "stop-fail-1"
+      );
+    }),
+  ).toBe(true);
+  expect(
+    frames.some(
+      (frame) =>
+        stringProperty(frame, "subtype") === "task_notification" &&
+        stringProperty(frame, "status") === "stopped",
+    ),
+  ).toBe(false);
+  expect(
+    frames.some(
+      (frame) =>
+        stringProperty(frame, "subtype") === "task_progress" &&
+        stringProperty(frame, "task_id") === "seatd:sticky-worker",
+    ),
+  ).toBe(true);
 });

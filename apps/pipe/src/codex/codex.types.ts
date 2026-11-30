@@ -50,11 +50,14 @@ interface CodexSessionDeps {
   readRolloutTail?(path: string): Promise<string | undefined>;
   /** Where a session's Claude transcript is, named after a compaction as where the earlier turns can be read. */
   transcriptPathOf?(sessionId: string): string | undefined;
+  /** Bounds how long a Desktop SDK MCP call may wait before failing with a timeout error. */
+  readonly mcpTimeoutMs?: number | undefined;
 }
 
 interface PendingMcp {
   readonly rpcId: JsonValue | undefined;
   readonly deferred: PromiseWithResolvers<JsonRecord | undefined>;
+  readonly timer: ReturnType<typeof setTimeout> | undefined;
 }
 
 interface TurnOutcome {

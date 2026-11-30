@@ -1,5 +1,7 @@
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { EMPTY_USAGE } from "../acp/acp-control.policy.ts";
+import { controlError } from "../acp/acp-control-frames.policy.ts";
+import { describeError } from "../acp/acp-error.policy.ts";
 import { errorResultFrame, userReplayFrame } from "../acp/acp-frames.policy.ts";
 import { isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
 import { messageTextOf } from "../acp/acp-transcript.policy.ts";
@@ -14,12 +16,22 @@ import {
   interruptCodexTurn,
   requestCodexInterrupt,
 } from "./codex-session-controls.service.ts";
-import { deliverPendingHandoff, executeUserTurn } from "./codex-turn.service.ts";
+import { ensureHandoffForTurn, executeUserTurn } from "./codex-turn.service.ts";
 
 /*
  * Main session loop and user turn execution for `seatd-pipe --codex`: queues turns and controls, supports
  * `priority: "now"` via `turn/interrupt`, runs cross-model silent handoffs, and persists transcripts + thread maps.
  */
+
+function emitTurnError(state: CodexState, reason: string): void {
+  state.deps.writeLine(
+    errorResultFrame(
+      // The session the seat last ran, once one opened; until then the one it was started as.
+      { sessionId: state.resumeSessionId ?? state.earlySessionId, uuid: () => state.deps.uuid() },
+      reason,
+    ),
+  );
+}
 
 async function liveForTurn(state: CodexState): Promise<LiveCodex | undefined> {
   const live = await ensureLiveCodex(state, {
@@ -29,13 +41,7 @@ async function liveForTurn(state: CodexState): Promise<LiveCodex | undefined> {
     manifests: new Map(),
   });
   if (live === undefined) {
-    state.deps.writeLine(
-      errorResultFrame(
-        // The session the seat last ran, once one opened; until then the one it was started as.
-        { sessionId: state.resumeSessionId ?? state.earlySessionId, uuid: () => state.deps.uuid() },
-        state.unusableReason ?? "codex is unavailable",
-      ),
-    );
+    emitTurnError(state, state.unusableReason ?? "codex is unavailable");
   }
   return live;
 }
@@ -44,28 +50,23 @@ async function runCodexUserTurn(
   state: CodexState,
   entry: Extract<QueuedCodexAction, { readonly kind: "user" }>,
 ): Promise<void> {
-  let live = await liveForTurn(state);
-  if (live === undefined) {
+  const initial = await liveForTurn(state);
+  if (initial === undefined) {
     return;
   }
   if (entry.isQueued) {
-    live.drawer.recordQueueOperation({
+    initial.drawer.recordQueueOperation({
       operation: "dequeue",
       commandUuid: entry.uuid,
       content: undefined,
       reason: undefined,
     });
   }
-  const isHandoffDelivered = await deliverPendingHandoff(state, live);
-  if (!isHandoffDelivered && state.deps.shutdown?.aborted !== true) {
-    // codex died during the handoff: respawn once and hand off again, never run the user's turn on a dead thread.
-    live = await liveForTurn(state);
-    if (live === undefined) {
-      return;
-    }
-    await deliverPendingHandoff(state, live);
-  }
-  if (state.deps.shutdown?.aborted === true) {
+  const live = await ensureHandoffForTurn(state, initial, {
+    reopen: () => liveForTurn(state),
+    emitError: (reason: string) => emitTurnError(state, reason),
+  });
+  if (live === undefined || state.deps.shutdown?.aborted === true) {
     return;
   }
   const message = recordField(entry.line, "message") ?? { role: "user", content: "" };
@@ -134,16 +135,42 @@ function dispatchCodexLine(state: CodexState, rawLine: string, kick: () => void)
   }
 }
 
+async function runQueuedCodexAction(state: CodexState, next: QueuedCodexAction): Promise<void> {
+  try {
+    if (next.kind === "control") {
+      await handleQueuedCodexControl(state, next.requestId, next.request);
+    } else {
+      await runCodexUserTurn(state, next);
+    }
+  } catch (error: unknown) {
+    const message = describeError(error);
+    state.deps.log(`seatd-pipe --codex: queued ${next.kind} action failed: ${message}`);
+    state.isTurnRunning = false;
+    state.activeTurnId = undefined;
+    state.activeTurnDone = undefined;
+    state.isInterruptAsked = false;
+    dropApprovals(state);
+    if (next.kind === "control") {
+      state.deps.writeLine(controlError(next.requestId, message));
+    } else {
+      emitTurnError(state, message);
+    }
+    await state.sessionRecord
+      .write({ isBusy: false, sessionId: state.resumeSessionId ?? state.earlySessionId })
+      .catch((recordError: unknown) => {
+        state.deps.log(
+          `seatd-pipe --codex: failed to mark session idle after action error: ${describeError(recordError)}`,
+        );
+      });
+  }
+}
+
 async function runNextCodexAction(state: CodexState): Promise<void> {
   const next = state.queued.shift();
   if (next === undefined) {
     return;
   }
-  if (next.kind === "control") {
-    await handleQueuedCodexControl(state, next.requestId, next.request);
-  } else {
-    await runCodexUserTurn(state, next);
-  }
+  await runQueuedCodexAction(state, next);
   await runNextCodexAction(state);
 }
 

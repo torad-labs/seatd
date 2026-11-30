@@ -11,6 +11,8 @@ import { createStdoutRelay } from "./pipe-stdout-relay.service.ts";
  */
 
 const encoder = new TextEncoder();
+const SHORT_GRACE_MS = 25;
+const GRACE_WAIT_MS = 75;
 const ASSISTANT_LINE = '{"type":"assistant","message":{"role":"assistant","content":[]},"session_id":"s-1"}';
 const RESULT_LINE = '{"type":"result","subtype":"success","is_error":false,"session_id":"s-1"}';
 const INIT_LINE = '{"type":"system","subtype":"init","session_id":"s-1"}';
@@ -125,4 +127,59 @@ test("a turn the replacement runs to its end is not ended twice", async () => {
 
   expect(seat.lines().filter((line) => line.startsWith('{"type":"result"'))).toHaveLength(2);
   expect(seat.lines().at(-1)).toBe(RESULT_LINE);
+});
+
+test("tracks turns and results regardless of JSON key order", async () => {
+  const seat = createSeat();
+  const first = createProgram(1);
+  const second = createProgram(2);
+  seat.attach(first);
+  first.say('{"session_id":"s-1","message":{"role":"assistant","content":[]},"type":"assistant"}');
+  first.say('{"session_id":"s-1","is_error":false,"subtype":"success","type":"result"}');
+  await settle();
+  first.stop();
+  seat.attach(second);
+  await settle();
+  second.say(INIT_LINE);
+  await settle();
+
+  expect(seat.lines().filter((line) => line.includes("error_during_execution"))).toHaveLength(0);
+  expect(seat.lines().at(-1)).toBe(INIT_LINE);
+});
+
+test("bounds draining an outgoing child whose stdout is held open by a lingering grandchild", async () => {
+  const written: string[] = [];
+  let watch: ReturnType<typeof createOpenTurnWatch> | undefined;
+  const stdout = createStdoutRelay(
+    (bytes: Uint8Array): void => {
+      written.push(new TextDecoder().decode(bytes));
+    },
+    { onLine: (line: string): void => watch?.onChildLine(line) },
+  );
+  watch = createOpenTurnWatch(stdout, {
+    frames: pipeBindings.process.desktop.frames,
+    uuid: () => "uuid-grandchild",
+    drainGraceMs: SHORT_GRACE_MS,
+  });
+
+  const first = createProgram(1);
+  const second = createProgram(2);
+  watch.attach(first.child);
+  first.say(INIT_LINE);
+  first.say(ASSISTANT_LINE);
+  await settle();
+
+  // Do NOT close `first` stdout (simulating a lingering grandchild holding the FD open).
+  watch.attach(second.child);
+  second.say(RESULT_LINE);
+  await Bun.sleep(GRACE_WAIT_MS);
+
+  const lines = written
+    .join("")
+    .split("\n")
+    .filter((line) => line.length > 0);
+  expect(lines[0]).toBe(INIT_LINE);
+  expect(lines[1]).toBe(ASSISTANT_LINE);
+  expect(lines.some((line) => line.includes("error_during_execution"))).toBe(true);
+  expect(lines.at(-1)).toBe(RESULT_LINE);
 });

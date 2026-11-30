@@ -1,5 +1,6 @@
 import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
 import { EMPTY_USAGE } from "../acp/acp-control.policy.ts";
+import { describeError } from "../acp/acp-error.policy.ts";
 import { isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexState, LiveCodex, TurnOutcome } from "./codex.types.ts";
 import { detachDeadCodexSession, dropApprovals } from "./codex-events.service.ts";
@@ -16,6 +17,11 @@ import { interruptCodexTurn } from "./codex-session-controls.service.ts";
  * One turn on `codex app-server` for `seatd-pipe --codex`: `turn/start` and its `turn/completed` outcome, the silent
  * cross-model handoff turn that precedes a user turn, and the user turn's result frame and persisted state.
  */
+
+interface HandoffDelivery {
+  readonly isDelivered: boolean;
+  readonly error: string | undefined;
+}
 
 function userInputBlocksOf(content: JsonValue | undefined): JsonRecord[] {
   if (typeof content === "string") {
@@ -71,102 +77,163 @@ async function runTurnOnCodex(
   const done = Promise.withResolvers<TurnOutcome>();
   state.activeTurnDone = done;
   state.isTurnRunning = true;
-  live.drawer.beginTurn({ model: options.turnModel, isSilent: options.isSilent });
-  // A permission mode set since the thread's last turn moves the thread to that mode's sandbox, from this turn on.
-  const sandbox = sandboxModeOf(state.permissionMode);
-  const sandboxPolicy = await sandboxMoveOf(state, live, sandbox);
-  const started = await live.connection.request("turn/start", {
-    threadId: live.threadId,
-    input: options.input,
-    model: upstreamCodexModelOf(options.turnModel, live.roster, state.deps.prefix),
-    ...(state.effort !== undefined && { effort: state.effort }),
-    approvalPolicy: approvalPolicyOf(state.permissionMode),
-    ...(sandboxPolicy !== undefined && { sandboxPolicy }),
-  });
-  if (started.kind !== "result") {
-    state.activeTurnDone = undefined;
-    state.isInterruptAsked = false;
+  try {
+    live.drawer.beginTurn({ model: options.turnModel, isSilent: options.isSilent });
+    // A permission mode set since the thread's last turn moves the thread to that mode's sandbox, from this turn on.
+    const sandbox = sandboxModeOf(state.permissionMode);
+    const sandboxPolicy = await sandboxMoveOf(state, live, sandbox);
+    const started = await live.connection.request("turn/start", {
+      threadId: live.threadId,
+      input: options.input,
+      model: upstreamCodexModelOf(options.turnModel, live.roster, state.deps.prefix),
+      ...(state.effort !== undefined && { effort: state.effort }),
+      approvalPolicy: approvalPolicyOf(state.permissionMode),
+      ...(sandboxPolicy !== undefined && { sandboxPolicy }),
+    });
+    if (started.kind !== "result") {
+      if (started.kind === "ended") {
+        detachDeadCodexSession(state, live.connection);
+      }
+      let error = "codex turn failed";
+      if (started.kind === "refused") {
+        error = started.message;
+      }
+      return { status: "failed", error };
+    }
+    live.sandbox = sandbox;
+    if (state.activeTurnDone === done) {
+      state.activeTurnId = stringField(recordField(started.result, "turn"), "id");
+      if (state.isInterruptAsked) {
+        interruptCodexTurn(state);
+      }
+    }
+    return await done.promise;
+  } finally {
+    if (state.activeTurnDone === done) {
+      state.activeTurnDone = undefined;
+      state.activeTurnId = undefined;
+      state.isInterruptAsked = false;
+    }
     state.isTurnRunning = false;
-    if (started.kind === "ended") {
-      detachDeadCodexSession(state, live.connection);
-    }
-    let error = "codex turn failed";
-    if (started.kind === "refused") {
-      error = started.message;
-    }
-    return { status: "failed", error };
   }
-  live.sandbox = sandbox;
-  if (state.activeTurnDone === done) {
-    state.activeTurnId = stringField(recordField(started.result, "turn"), "id");
-    if (state.isInterruptAsked) {
-      interruptCodexTurn(state);
-    }
-  }
-  const outcome = await done.promise;
-  state.isTurnRunning = false;
-  return outcome;
 }
 
 /**
- * Sends a pending cross-model handoff as a silent turn before the user's. Returns false when codex died during it:
- * the handoff is pending again, for the respawned thread.
+ * Sends a pending cross-model handoff as a silent turn before the user's. Restores `pendingHandoff` and returns
+ * `{ isDelivered: false }` whenever the handoff does not cleanly complete (crash, refusal, interrupt, or throw).
  */
-async function deliverPendingHandoff(state: CodexState, live: LiveCodex): Promise<boolean> {
+async function deliverPendingHandoff(state: CodexState, live: LiveCodex): Promise<HandoffDelivery> {
   const handoff = state.pendingHandoff;
   if (handoff === undefined) {
-    return true;
+    return { isDelivered: true, error: undefined };
   }
   state.pendingHandoff = undefined;
   const handoffModel = state.currentModel;
-  const outcome = await runTurnOnCodex(state, live, {
-    input: [{ type: "text", text: handoff }],
-    isSilent: true,
-    turnModel: handoffModel,
-  });
-  live.drawer.endTurn({
-    stopReason: "end_turn",
-    error: undefined,
-    durationMs: 0,
-    usage: EMPTY_USAGE,
-    model: handoffModel,
-    window: state.contextWindow,
-  });
-  if (outcome.status === "failed" && state.live !== live) {
-    state.pendingHandoff = handoff;
-    return false;
+  let outcome: TurnOutcome | undefined;
+  try {
+    outcome = await runTurnOnCodex(state, live, {
+      input: [{ type: "text", text: handoff }],
+      isSilent: true,
+      turnModel: handoffModel,
+    });
+    live.drawer.endTurn({
+      stopReason: "end_turn",
+      error: undefined,
+      durationMs: 0,
+      usage: EMPTY_USAGE,
+      model: handoffModel,
+      window: state.contextWindow,
+    });
+  } finally {
+    if (outcome?.status !== "completed" || outcome.error !== undefined) {
+      state.pendingHandoff = handoff;
+    }
   }
-  return true;
+  if (outcome.status === "completed" && outcome.error === undefined) {
+    return { isDelivered: true, error: undefined };
+  }
+  let error = outcome.error ?? "codex handoff failed";
+  if (outcome.status === "interrupted" && outcome.error === undefined) {
+    error = "codex handoff interrupted";
+  }
+  return { isDelivered: false, error };
 }
 
 async function executeUserTurn(state: CodexState, live: LiveCodex, message: JsonRecord): Promise<void> {
   await live.sessionRecord.write({ isBusy: true, sessionId: live.sessionId });
-  const startedAt = state.deps.now();
-  const turnModel = state.currentModel;
-  const outcome = await runTurnOnCodex(state, live, {
-    input: userInputBlocksOf(message.content),
-    isSilent: false,
-    turnModel,
-  });
-  dropApprovals(state);
-  const durationMs = Math.max(0, state.deps.now() - startedAt);
-  let stopReason = "end_turn";
-  if (outcome.status === "interrupted") {
-    stopReason = "cancelled";
+  try {
+    const startedAt = state.deps.now();
+    const turnModel = state.currentModel;
+    const outcome = await runTurnOnCodex(state, live, {
+      input: userInputBlocksOf(message.content),
+      isSilent: false,
+      turnModel,
+    });
+    dropApprovals(state);
+    const durationMs = Math.max(0, state.deps.now() - startedAt);
+    let stopReason = "end_turn";
+    if (outcome.status === "interrupted") {
+      stopReason = "cancelled";
+    }
+    live.drawer.endTurn({
+      stopReason,
+      error: outcome.error,
+      durationMs,
+      usage: state.lastUsage,
+      model: turnModel,
+      window: state.contextWindow,
+    });
+    await state.deps.sessionMap
+      ?.write(live.sessionId, {
+        agySessionId: live.threadId,
+        lastSyncedUuid: live.drawer.parentUuid,
+      })
+      .catch((error: unknown) => {
+        state.deps.log(`seatd-pipe --codex: session map write failed: ${describeError(error)}`);
+      });
+  } finally {
+    dropApprovals(state);
+    await live.sessionRecord.write({ isBusy: false, sessionId: live.sessionId }).catch((error: unknown) => {
+      state.deps.log(`seatd-pipe --codex: session record idle write failed: ${describeError(error)}`);
+    });
   }
-  live.drawer.endTurn({
-    stopReason,
-    error: outcome.error,
-    durationMs,
-    usage: state.lastUsage,
-    model: turnModel,
-    window: state.contextWindow,
-  });
-  await state.deps.sessionMap?.write(live.sessionId, {
-    agySessionId: live.threadId,
-    lastSyncedUuid: live.drawer.parentUuid,
-  });
-  await live.sessionRecord.write({ isBusy: false, sessionId: live.sessionId });
 }
 
-export { deliverPendingHandoff, executeUserTurn };
+function isShutdownAborted(state: CodexState): boolean {
+  return state.deps.shutdown?.aborted === true;
+}
+
+async function ensureHandoffForTurn(
+  state: CodexState,
+  initial: LiveCodex,
+  options: { reopen(): Promise<LiveCodex | undefined>; emitError(reason: string): void },
+): Promise<LiveCodex | undefined> {
+  let live = initial;
+  const handoff = await deliverPendingHandoff(state, live);
+  if (handoff.isDelivered && state.live === live) {
+    return live;
+  }
+  if (isShutdownAborted(state)) {
+    return undefined;
+  }
+  if (state.live !== live) {
+    // codex died during the handoff: respawn once and hand off again, never run the user's turn on a dead thread.
+    const respawned = await options.reopen();
+    if (respawned === undefined) {
+      return undefined;
+    }
+    live = respawned;
+    const retry = await deliverPendingHandoff(state, live);
+    if (retry.isDelivered && state.live === live) {
+      return live;
+    }
+    if (!isShutdownAborted(state)) {
+      options.emitError(retry.error ?? "codex handoff failed");
+    }
+    return undefined;
+  }
+  options.emitError(handoff.error ?? "codex handoff failed");
+  return undefined;
+}
+
+export { ensureHandoffForTurn, executeUserTurn };

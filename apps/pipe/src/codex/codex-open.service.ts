@@ -157,6 +157,8 @@ async function prepareCodexMcp(state: CodexState, parsedMcp: ParsedMcpServers): 
   if (effectiveMcp.allNames.length === 0 && state.lastParsedMcp.allNames.length > 0) {
     effectiveMcp = state.lastParsedMcp;
   }
+  // Persist before spawning so a transient open failure never drops Desktop's MCP servers on retry.
+  state.lastParsedMcp = effectiveMcp;
   for (const [name, manifest] of effectiveMcp.manifests.entries()) {
     state.sdkManifests.set(name, manifest);
   }
@@ -169,6 +171,18 @@ async function prepareCodexMcp(state: CodexState, parsedMcp: ParsedMcpServers): 
     });
   }
   return effectiveMcp;
+}
+
+function resolveCodexModel(state: CodexState, roster: AgyRoster): string | undefined {
+  const defaultPlaceholder = `${state.deps.prefix}default`;
+  if (state.currentModel === defaultPlaceholder && state.deps.launch.model === undefined) {
+    const upstream = upstreamCodexModelOf(undefined, roster, state.deps.prefix);
+    if (upstream !== undefined) {
+      state.currentModel = desktopCodexModelOf(upstream, state.deps.prefix);
+    }
+    return upstream;
+  }
+  return upstreamCodexModelOf(state.currentModel, roster, state.deps.prefix);
 }
 
 function failOpen(state: CodexState, connection: AcpConnection, reason: string): undefined {
@@ -206,10 +220,7 @@ async function ensureLiveCodex(
   }
   connection.notify("initialized", {});
   const roster = await codexRosterFrom(connection);
-  const upstreamModel = upstreamCodexModelOf(state.deps.launch.model, roster, state.deps.prefix);
-  if (state.deps.launch.model === undefined && upstreamModel !== undefined) {
-    state.currentModel = desktopCodexModelOf(upstreamModel, state.deps.prefix);
-  }
+  const upstreamModel = resolveCodexModel(state, roster);
   const resumeId = state.resumeSessionId ?? state.deps.launch.resume;
   let mapped: { readonly agySessionId: string; readonly lastSyncedUuid: string | null } | undefined;
   if (resumeId !== undefined) {
@@ -223,7 +234,6 @@ async function ensureLiveCodex(
     return failOpen(state, connection, opened.error ?? "codex returned no thread id");
   }
   state.unusableReason = undefined;
-  state.lastParsedMcp = effectiveMcp;
   return await finalizeLiveCodex(state, {
     connection,
     threadId: opened.threadId,

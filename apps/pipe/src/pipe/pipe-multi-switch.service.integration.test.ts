@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { Host } from "./_pipe-host.ts";
 import { GROUP, inScene, PROGRAM, SCOPE, SEAT, SEAT_TOKEN, until, WRAPPER } from "./_pipe-scene.ts";
+import { replayedLinesMatch } from "./_pipe-switch-scene.ts";
 import { runPipe } from "./pipe-run.service.ts";
 
 /*
@@ -124,7 +125,7 @@ test("swaps a Desktop request_id-first Gemini session to plain Claude using --re
       `--resume=${SESSION_ID}`,
     ]);
     await until(
-      () => plain?.read?.join("") === `${DESKTOP_INIT}\n${DESKTOP_SET_FABLE}\n`,
+      () => replayedLinesMatch(plain?.read?.join("") ?? "", DESKTOP_INIT, [DESKTOP_SET_FABLE]),
       "replayed init+set_model",
     );
     plain?.end({ code: 0, signal: undefined });

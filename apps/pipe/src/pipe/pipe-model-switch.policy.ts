@@ -12,7 +12,10 @@ import { type PipeModelSwitch, switchForModel } from "@seatd/pipe-plan/model-swi
 const CONTROL_PREFIXES = [
   '{"type":"control_request"',
   '{"type":"control_response"',
+  '{"type":"control_cancel_request"',
   '{"request_id":',
+  '{"request":',
+  '{"response":',
 ] as const;
 
 const MODEL_FLAG = "--model";

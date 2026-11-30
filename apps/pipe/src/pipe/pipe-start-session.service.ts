@@ -1,4 +1,3 @@
-import { switchForModel } from "@seatd/pipe-plan/model-switch";
 import { modelSwitchesOf } from "@seatd/protocol/verb-pipe-seat-results";
 import type {
   DesktopMessageForwarder,
@@ -7,27 +6,30 @@ import type {
   Every,
   StartSessionEnforcer,
 } from "./pipe-desktop.port.ts";
-import { initialActiveSwitchOf, initialProgramOf, modelOfControlLine } from "./pipe-model-switch.policy.ts";
+import { initialActiveSwitchOf, initialProgramOf } from "./pipe-model-switch.policy.ts";
 import type { Insertion } from "./pipe-relay.service.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
 import type { Registration } from "./pipe-run.types.ts";
+import { raceWithTimeout } from "./pipe-stream-drain.service.ts";
 
 /*
  * Native-Claude passthrough `start_session` model/effort enforcement for Desktop pipe seats: observes child
  * `control_request(mcp_message)` lines for `ccd_session.start_session` when running native `claude` (skipped
  * while an ACP translator stands in, since `--acp` enforces inline), intercepts Desktop's `control_response`,
- * runs the bridge's `start_session` enforcer over the same stdio channel, and reinserts the finalized reply into
- * stdin. The enforcer also keeps proposals and their dismissals, and reaches Desktop over the same channel when the
- * user starts a proposal's card while this session is idle.
+ * runs the bridge's `start_session` enforcer over the same stdio channel with bounded timeouts so a hung
+ * Desktop RPC cannot permanently wedge native Claude, guards reinserts against stale child generations, and
+ * syncs active state only when a model swap actually commits.
  */
 
 /** The `ccd_session` tools whose calls the enforcer reads Desktop's answer to. */
 const ENFORCED_TOOLS = ["start_session", "dismiss_task"] as const;
+const SYNTHETIC_CALL_TIMEOUT_MS = 10_000;
+const ENFORCEMENT_TIMEOUT_MS = 30_000;
 
 interface StartSessionInterceptor {
   onChildLine(line: string): void;
   tryInterceptStdin(line: string): boolean;
-  bindInsert(insert: (line: string) => Promise<Insertion>): void;
+  bindInsert(insert: (line: string, isCurrent?: () => boolean) => Promise<Insertion>): void;
   setActive(isActive: boolean): void;
   stop(): void;
 }
@@ -35,6 +37,7 @@ interface StartSessionInterceptor {
 interface PendingStartCall {
   readonly serverName: string;
   readonly message: DesktopRecord;
+  readonly generation: number;
 }
 
 interface InterceptorState {
@@ -43,10 +46,14 @@ interface InterceptorState {
   readonly onError: ((line: string) => void) | undefined;
   uuid(): string;
   sleep(milliseconds: number): Promise<void>;
+  readonly syntheticCallTimeoutMs: number;
+  readonly enforcementTimeoutMs: number;
+  readonly activeTimers: Set<ReturnType<typeof setTimeout>>;
   readonly pendingStarts: Map<string, PendingStartCall>;
   readonly syntheticCalls: Map<string, PromiseWithResolvers<DesktopRecord | undefined>>;
-  insertToChild: ((line: string) => Promise<Insertion>) | undefined;
+  insertToChild: ((line: string, isCurrent?: () => boolean) => Promise<Insertion>) | undefined;
   enforcer: StartSessionEnforcer | undefined;
+  generation: number;
   isActive: boolean;
   isStopped: boolean;
 }
@@ -85,20 +92,28 @@ function observeChildLine(state: InterceptorState, line: string): void {
     return;
   }
   if (state.bridge.isEnforcerCall(serverName, message)) {
-    state.pendingStarts.set(requestId, { serverName, message });
+    state.pendingStarts.set(requestId, { serverName, message, generation: state.generation });
   }
 }
 
 function forwardSynthetic(state: InterceptorState): DesktopMessageForwarder {
-  return (serverName: string, message: DesktopRecord): Promise<DesktopRecord | undefined> => {
+  return async (serverName: string, message: DesktopRecord): Promise<DesktopRecord | undefined> => {
     if (state.isStopped) {
-      return Promise.resolve(undefined);
+      return undefined;
     }
     const requestId = `seatd-pipe-model-${state.uuid()}`;
     const deferred = Promise.withResolvers<DesktopRecord | undefined>();
     state.syntheticCalls.set(requestId, deferred);
     state.writeToDesktop(JSON.stringify(state.bridge.mcpMessageRequest(requestId, { serverName, message })));
-    return deferred.promise;
+    const outcome = await raceWithTimeout(deferred.promise, state.syntheticCallTimeoutMs, state.activeTimers);
+    if (outcome.kind === "timeout") {
+      state.syntheticCalls.delete(requestId);
+      state.onError?.(
+        `seatd-pipe: synthetic Desktop MCP call ${requestId} timed out after ${state.syntheticCallTimeoutMs}ms`,
+      );
+      return undefined;
+    }
+    return outcome.value;
   };
 }
 
@@ -133,13 +148,21 @@ async function finishInterceptedStart(
   if (mcpReply !== undefined && state.enforcer !== undefined) {
     try {
       const { serverName, message } = pending;
-      const enforced = await state.enforcer.afterCall({ serverName, message, reply: mcpReply });
-      if (enforced !== mcpReply) {
+      const enforced = await raceWithTimeout(
+        state.enforcer.afterCall({ serverName, message, reply: mcpReply }),
+        state.enforcementTimeoutMs,
+        state.activeTimers,
+      );
+      if (enforced.kind === "timeout") {
+        state.onError?.(
+          `seatd-pipe: start_session enforcement timed out after ${state.enforcementTimeoutMs}ms; forwarding original reply`,
+        );
+      } else if (enforced.value !== mcpReply) {
         outgoing = JSON.stringify({
           ...parsed,
           response: {
             ...response,
-            response: { ...inner, ...state.bridge.wireObject([["mcp_response", enforced]]) },
+            response: { ...inner, ...state.bridge.wireObject([["mcp_response", enforced.value]]) },
           },
         });
       }
@@ -147,9 +170,13 @@ async function finishInterceptedStart(
       state.onError?.(`seatd-pipe: start_session enforcement failed: ${describeError(error)}`);
     }
   }
-  if (!state.isStopped && state.insertToChild !== undefined) {
-    await state.insertToChild(outgoing);
+  if (state.isStopped || state.generation !== pending.generation || state.insertToChild === undefined) {
+    return;
   }
+  await state.insertToChild(
+    outgoing,
+    (): boolean => !state.isStopped && state.generation === pending.generation,
+  );
 }
 
 function interceptStdinControlResponse(state: InterceptorState, line: string): boolean {
@@ -173,6 +200,9 @@ function interceptStdinControlResponse(state: InterceptorState, line: string): b
     return false;
   }
   state.pendingStarts.delete(requestId);
+  if (pending.generation !== state.generation) {
+    return true;
+  }
   void finishInterceptedStart(state, { parsed: parsed ?? {}, response, pending, rawLine: line }).catch(
     (error: unknown) => {
       state.onError?.(`seatd-pipe: start_session response insert failed: ${describeError(error)}`);
@@ -190,6 +220,8 @@ interface InterceptorOptions {
   uuid?(): string;
   sleep?(milliseconds: number): Promise<void>;
   readonly every?: Every;
+  readonly syntheticCallTimeoutMs?: number;
+  readonly enforcementTimeoutMs?: number;
 }
 
 function createStartSessionInterceptor(options: InterceptorOptions): StartSessionInterceptor {
@@ -199,10 +231,14 @@ function createStartSessionInterceptor(options: InterceptorOptions): StartSessio
     onError: options.onError,
     uuid: options.uuid ?? ((): string => crypto.randomUUID()),
     sleep: options.sleep ?? ((milliseconds: number): Promise<void> => Bun.sleep(milliseconds)),
+    syntheticCallTimeoutMs: options.syntheticCallTimeoutMs ?? SYNTHETIC_CALL_TIMEOUT_MS,
+    enforcementTimeoutMs: options.enforcementTimeoutMs ?? ENFORCEMENT_TIMEOUT_MS,
+    activeTimers: new Set(),
     pendingStarts: new Map(),
     syntheticCalls: new Map(),
     insertToChild: undefined,
     enforcer: undefined,
+    generation: 0,
     isActive: options.isInitiallyActive,
     isStopped: false,
   };
@@ -214,19 +250,22 @@ function createStartSessionInterceptor(options: InterceptorOptions): StartSessio
   return {
     onChildLine: (line: string): void => observeChildLine(state, line),
     tryInterceptStdin: (line: string): boolean => interceptStdinControlResponse(state, line),
-    bindInsert: (insert: (line: string) => Promise<Insertion>): void => {
+    bindInsert: (insert: (line: string, isCurrent?: () => boolean) => Promise<Insertion>): void => {
       state.insertToChild = insert;
     },
     setActive: (isActive: boolean): void => {
+      state.generation += 1;
       state.isActive = isActive;
-      if (!isActive) {
-        state.pendingStarts.clear();
-      }
+      state.pendingStarts.clear();
     },
     stop: (): void => {
       state.isStopped = true;
       state.enforcer?.close();
       state.pendingStarts.clear();
+      for (const timer of state.activeTimers) {
+        clearTimeout(timer);
+      }
+      state.activeTimers.clear();
       for (const deferred of state.syntheticCalls.values()) {
         deferred.resolve(undefined);
       }
@@ -251,17 +290,7 @@ function createRegistrationStartSessionInterceptor(
     });
     isInitiallyActive = initialActiveSwitchOf(switches, initial) === undefined;
   }
-  const inner = createStartSessionInterceptor({ ...options, isInitiallyActive });
-  return {
-    ...inner,
-    tryInterceptStdin: (line: string): boolean => {
-      const model = modelOfControlLine(line);
-      if (model !== undefined) {
-        inner.setActive(switchForModel(switches, model) === undefined);
-      }
-      return inner.tryInterceptStdin(line);
-    },
-  };
+  return createStartSessionInterceptor({ ...options, isInitiallyActive });
 }
 
 export type { StartSessionInterceptor };

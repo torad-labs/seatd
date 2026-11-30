@@ -1,0 +1,179 @@
+import { joined, lineTextOf } from "./pipe-relay-framing.policy.ts";
+
+/*
+ * Pure control-frame replay and identification helpers for `seatd-pipe` model switches: identifies stateful
+ * post-init control requests (`apply_flag_settings`, `mcp_set_servers`, `set_max_thinking_tokens`, `set_cwd`),
+ * rewrites replayed control requests with synthetic `request_id`s so replacement responses can be absorbed
+ * without leaking duplicate `control_response` frames to Desktop, classifies JSON frames in any key order,
+ * and collects/prepares the replayable control lines kept by the input relay.
+ */
+
+const REQUEST_ID_KEY = "request_id";
+const encoder = new TextEncoder();
+const REPLAYED_CONTROL_SUBTYPES: ReadonlySet<string> = new Set([
+  "apply_flag_settings",
+  "mcp_set_servers",
+  "set_max_thinking_tokens",
+  "set_cwd",
+]);
+
+interface ReplayStore {
+  readonly firstLine: Uint8Array[] | undefined;
+  initLine: Uint8Array | undefined;
+  readonly postInitLines: Map<string, Uint8Array>;
+}
+
+interface ReplayHooks {
+  isInitLine?(line: string): boolean;
+  replayStateKeyOf?(line: string): string | undefined;
+  prepareReplayLine?(line: string): string;
+}
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseJsonRecord(line: string): Readonly<Record<string, unknown>> | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return undefined;
+    }
+    throw error;
+  }
+  if (!isRecord(parsed)) {
+    return undefined;
+  }
+  return parsed;
+}
+
+/** Returns the replay key for stateful post-init control requests that must be replayed after a model swap. */
+function replayedControlSubtypeOf(line: string): string | undefined {
+  const parsed = parseJsonRecord(line);
+  if (parsed === undefined || parsed.type !== "control_request") {
+    return undefined;
+  }
+  const { request } = parsed;
+  if (!isRecord(request) || typeof request.subtype !== "string") {
+    return undefined;
+  }
+  if (REPLAYED_CONTROL_SUBTYPES.has(request.subtype)) {
+    return request.subtype;
+  }
+  return undefined;
+}
+
+/** Rewrites a JSON control line's `request_id` to `syntheticId`; returns undefined if the line has no `request_id`. */
+function withSyntheticRequestId(line: string, syntheticId: string): string | undefined {
+  const parsed = parseJsonRecord(line);
+  if (parsed === undefined || typeof parsed[REQUEST_ID_KEY] !== "string") {
+    return undefined;
+  }
+  return JSON.stringify({ ...parsed, [REQUEST_ID_KEY]: syntheticId });
+}
+
+/** Extracts `response.request_id` from a `control_response` line in any JSON key order. */
+function controlResponseRequestIdOf(line: string): string | undefined {
+  if (!line.includes('"control_response"')) {
+    return undefined;
+  }
+  const parsed = parseJsonRecord(line);
+  if (parsed === undefined || parsed.type !== "control_response") {
+    return undefined;
+  }
+  const { response } = parsed;
+  if (!isRecord(response)) {
+    return undefined;
+  }
+  const requestId = response[REQUEST_ID_KEY];
+  if (typeof requestId === "string" && requestId.length > 0) {
+    return requestId;
+  }
+  return undefined;
+}
+
+/** Whether `line` is a JSON `control_request`, `control_response`, or `control_cancel_request` in any key order. */
+function isControlFrameLine(line: string): boolean {
+  if (!line.includes('"control_')) {
+    return false;
+  }
+  const parsed = parseJsonRecord(line);
+  if (parsed === undefined) {
+    return false;
+  }
+  return (
+    parsed.type === "control_request" ||
+    parsed.type === "control_response" ||
+    parsed.type === "control_cancel_request"
+  );
+}
+
+/** Whether `line` is a JSON `user` message frame in any key order. */
+function isUserFrameLine(line: string): boolean {
+  if (!line.includes('"user"')) {
+    return false;
+  }
+  const parsed = parseJsonRecord(line);
+  return parsed !== undefined && parsed.type === "user";
+}
+
+/** Remembers `initialize` and latest stateful post-init control lines for replay after a swap. */
+function recordReplayableLine(store: ReplayStore, hooks: ReplayHooks, text: string, line: Uint8Array): void {
+  if (hooks.isInitLine?.(text) === true) {
+    store.initLine = line;
+    return;
+  }
+  const stateKey = hooks.replayStateKeyOf?.(text);
+  if (stateKey !== undefined) {
+    store.postInitLines.delete(stateKey);
+    store.postInitLines.set(stateKey, line);
+  }
+}
+
+function prepareReplayBytes(hooks: ReplayHooks, raw: Uint8Array): Uint8Array {
+  if (hooks.prepareReplayLine === undefined) {
+    return raw;
+  }
+  return encoder.encode(`${hooks.prepareReplayLine(lineTextOf(raw))}\n`);
+}
+
+/** Builds the ordered list of encoded control lines to replay into a newly swapped child. */
+function collectReplayLines(store: ReplayStore, hooks: ReplayHooks): Uint8Array[] {
+  const replay: Uint8Array[] = [];
+  const init = store.initLine ?? joined(store.firstLine ?? []);
+  if (init.length > 0) {
+    replay.push(prepareReplayBytes(hooks, init));
+  }
+  for (const stored of store.postInitLines.values()) {
+    replay.push(prepareReplayBytes(hooks, stored));
+  }
+  return replay;
+}
+
+/** Extracts a non-empty top-level `session_id` from a JSON line, if present. */
+function sessionIdFromJsonLine(rawLine: string): string | undefined {
+  if (!rawLine.includes("session_id")) {
+    return undefined;
+  }
+  const parsed = parseJsonRecord(rawLine);
+  const candidate = parsed?.session_id;
+  if (typeof candidate === "string" && candidate.length > 0) {
+    return candidate;
+  }
+  return undefined;
+}
+
+export type { ReplayHooks, ReplayStore };
+export {
+  collectReplayLines,
+  controlResponseRequestIdOf,
+  isControlFrameLine,
+  isUserFrameLine,
+  REPLAYED_CONTROL_SUBTYPES,
+  recordReplayableLine,
+  replayedControlSubtypeOf,
+  sessionIdFromJsonLine,
+  withSyntheticRequestId,
+};

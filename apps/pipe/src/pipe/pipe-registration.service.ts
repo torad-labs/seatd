@@ -13,6 +13,7 @@ import {
   readPipeSpawnResult,
 } from "@seatd/protocol/verb-pipe-seat-results";
 import type { ChildExit, PipeRunDeps, Registration } from "./pipe-run.types.ts";
+import { type LoopStep, runUntilDone } from "./pipe-stream-drain.service.ts";
 
 /*
  * A pipe seat's hold on seatd while its program runs (32-pipe-seats.md): the reports of its start and its exit, and
@@ -209,20 +210,23 @@ async function reconnect(
  * the seatd that answers no longer holds its seat, as after a restart.
  */
 async function keepRegistered(deps: PipeRunDeps, registration: Registration): Promise<void> {
-  const held = registration.client;
-  if (held !== undefined) {
-    await endOf(held);
-    registration.client = undefined;
-  }
-  if (registration.isDone) {
-    return;
-  }
-  const client = await reconnect(deps, registration);
-  if (client === false) {
-    return;
-  }
-  registration.client = client;
-  await keepRegistered(deps, registration);
+  await runUntilDone(undefined, async (): Promise<LoopStep<undefined>> => {
+    const held = registration.client;
+    if (held !== undefined) {
+      await endOf(held);
+      registration.client = undefined;
+    }
+    if (registration.isDone) {
+      return { kind: "done" };
+    }
+    const client = await reconnect(deps, registration);
+    if (client === false) {
+      registration.isRefused = true;
+      return { kind: "done" };
+    }
+    registration.client = client;
+    return { kind: "continue", next: undefined };
+  });
 }
 
 /** Tells seatd how the program ended, on the connection held or a new one, for at most `EXIT_REPORT_MS`. */

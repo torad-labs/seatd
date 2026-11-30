@@ -78,14 +78,14 @@ function holdOnceTaken(
         return;
       }
       answer = "taken";
+      if (registration.isDone) {
+        return;
+      }
       if (start.kind === "lost") {
         deps.err(
           `seatd-pipe: seatd did not answer that seat ${seat} started (${start.reason}); it is registered again`,
         );
         registration.client?.close();
-      }
-      if (registration.isDone) {
-        return;
       }
       startRegistrationWatch(deps, registration, seat);
       if (input.relay !== undefined) {
@@ -108,7 +108,7 @@ function holdOnceTaken(
  * ends the launcher.
  */
 async function runStarted(client: SeatdClient, started: RelayedProgram): Promise<number> {
-  const { deps, registration, relay, program, childSeats, recorder } = started;
+  const { deps, registration, relay, program, childSeats, recorder, drainOutput } = started;
   if (relay !== undefined) {
     startRelay(deps, relay);
   }
@@ -119,6 +119,7 @@ async function runStarted(client: SeatdClient, started: RelayedProgram): Promise
   registration.isDone = true;
   childSeats?.stop();
   seat.stopTurns();
+  await drainOutput();
   if (seat.answer() === "refused") {
     client.close();
   } else {
@@ -219,7 +220,7 @@ async function runSeated(deps: PipeRunDeps, input: AdmitInput & Admitted): Promi
 async function runPipe(argv: readonly string[], deps: PipeRunDeps): Promise<number> {
   const options = pipeOptionsOf(argv);
   if (options === "version") {
-    deps.writeStdout?.(new TextEncoder().encode(`${manifest.version}\n`));
+    await deps.writeStdout?.(new TextEncoder().encode(`${manifest.version}\n`));
     return 0;
   }
   if (options === "help") {

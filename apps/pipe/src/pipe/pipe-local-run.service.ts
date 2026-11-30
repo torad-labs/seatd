@@ -58,7 +58,15 @@ async function runLocalPlan(
   } catch (error) {
     return launchFailure(deps, argv, error);
   }
-  const { registration, program, relay, childSeats } = attachRelayedProgram(deps, {
+  const {
+    deps: activeDeps,
+    registration,
+    program,
+    relay,
+    childSeats,
+    recorder,
+    drainOutput,
+  } = attachRelayedProgram(deps, {
     ...input,
     plan,
     client: undefined,
@@ -68,23 +76,22 @@ async function runLocalPlan(
   });
   deps.onSignal((signal) => program.signal(signal));
   if (relay !== undefined) {
-    startRelay(deps, relay);
+    startRelay(activeDeps, relay);
   }
   program.allowSwaps();
   const exit = await program.exited;
   registration.isDone = true;
   childSeats?.stop();
+  await drainOutput();
+  await recorder?.finish();
   return exitCodeOf(deps, exit);
 }
 
-async function runLocal(deps: PipeRunDeps, input: AdmitInput): Promise<number> {
-  const { options, executable } = input;
-  const argv = [executable, ...options.args];
-  const isDesktop = hostSessionOf(deps.env) !== undefined;
-  if (!isDesktop && options.harnessMap === undefined) {
-    return await runUnseated(deps, argv);
-  }
-  const file = options.harnessMap ?? DEFAULT_MAP;
+async function loadLocalSwitches(
+  deps: PipeRunDeps,
+  harnessMap: string | undefined,
+): Promise<ReturnType<typeof localSwitchesOf>["switches"]> {
+  const file = harnessMap ?? DEFAULT_MAP;
   const map = await readHarnessMap(file, deps.env.HOME);
   if (map.kind === "absent") {
     deps.err(`seatd-pipe: harness map ${file} is missing; using built-in switches`);
@@ -95,7 +102,24 @@ async function runLocal(deps: PipeRunDeps, input: AdmitInput): Promise<number> {
   if (notes.length > 0) {
     deps.err(`seatd-pipe: harness map ${file}: ${notes.join("; ")}`);
   }
-  if (switches.length === 0) {
+  return switches;
+}
+
+async function runLocal(deps: PipeRunDeps, input: AdmitInput): Promise<number> {
+  const { options, executable } = input;
+  const argv = [executable, ...options.args];
+  const isDesktop = hostSessionOf(deps.env) !== undefined;
+  const hasRecordOutput = (isDesktop && deps.desktop !== undefined) || deps.writeStdout !== undefined;
+  const isRecorded = options.record !== undefined && deps.appendRecordLine !== undefined && hasRecordOutput;
+  const isStdoutRelayed = (isDesktop && deps.desktop !== undefined) || isRecorded;
+  if (!isDesktop && options.harnessMap === undefined && !isRecorded) {
+    return await runUnseated(deps, argv);
+  }
+  let switches: ReturnType<typeof localSwitchesOf>["switches"] = [];
+  if (isDesktop || options.harnessMap !== undefined) {
+    switches = await loadLocalSwitches(deps, options.harnessMap);
+  }
+  if (switches.length === 0 && !isRecorded) {
     return await runUnseated(deps, argv);
   }
   const plan = withTranslatorArgs(
@@ -110,7 +134,7 @@ async function runLocal(deps: PipeRunDeps, input: AdmitInput): Promise<number> {
     // No daemon holds this program, so its bridge decides by its own environment what its record names.
     { options, hasPeerSocketCapability: false },
   );
-  return await runLocalPlan(deps, input, { plan, isStdoutRelayed: isDesktop && deps.desktop !== undefined });
+  return await runLocalPlan(deps, input, { plan, isStdoutRelayed });
 }
 
 export { runLocal, runUnseated };

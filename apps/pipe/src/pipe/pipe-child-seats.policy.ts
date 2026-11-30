@@ -163,6 +163,17 @@ function stopTaskAckLine(requestId: string): string {
   });
 }
 
+function stopTaskErrorLine(requestId: string, error: string): string {
+  return JSON.stringify({
+    type: "control_response",
+    response: Object.fromEntries([
+      ["subtype", "error"],
+      ["request_id", requestId],
+      ["error", error],
+    ]),
+  });
+}
+
 function parseStopSeatRequest(
   line: string,
 ): { readonly requestId: string; readonly seat: string } | undefined {
@@ -213,5 +224,6 @@ export {
   parseStopSeatRequest,
   progressSummaryOfSeat,
   stopTaskAckLine,
+  stopTaskErrorLine,
   stringProperty,
 };
