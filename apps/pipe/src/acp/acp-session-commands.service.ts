@@ -2,8 +2,9 @@ import type { DiscoveredSkills, JsonRecord } from "./acp.types.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { desktopCommandReplyOf } from "./acp-desktop-commands.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { stringField, wireObject } from "./acp-json.policy.ts";
+import { stringField } from "./acp-json.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { appendUserSessionTitle } from "./acp-session-title.service.ts";
 
 /*
  * Desktop commands an `agy` session answers as a native Claude Code session does: `rename_session` writes the title
@@ -41,13 +42,10 @@ async function renameSession(state: AcpSessionState, requestId: string, request:
   const { live } = state;
   const sessionId = live?.sessionId ?? state.resumeSessionId ?? state.earlySessionId;
   const transcript = live?.transcript ?? state.deps.openTranscript(sessionId);
-  const line = wireObject([
-    ["type", "custom-title"],
-    ["customTitle", title],
-    ["sessionId", sessionId],
-  ]);
+  const userTitle = { name: title, since: state.deps.now() };
   try {
-    await transcript.appendLine(JSON.stringify(line), { isRequired: true });
+    await appendUserSessionTitle(transcript, { sessionId, title: userTitle });
+    await state.sessionRecord.rename?.(userTitle);
   } catch (error: unknown) {
     const message = describeError(error);
     state.deps.log(`seatd-pipe: rename_session failed: ${message}`);
