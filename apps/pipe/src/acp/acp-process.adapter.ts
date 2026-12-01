@@ -1,4 +1,5 @@
 import type { AgyState } from "../adapters/agy-state/agy-state.adapter.ts";
+import { resolveMcpLaunchInputs } from "../adapters/host-files/mcp-launch-files.adapter.ts";
 import type {
   AcpSessionDeps,
   ClaudeLaunchArgs,
@@ -144,7 +145,7 @@ async function createAcpProcessDeps(options: AcpProcessOptions): Promise<AcpSess
   return {
     cwd,
     prefix: bridge.prefix,
-    launch,
+    launch: { ...launch, mcpConfigs: resolveMcpLaunchInputs(launch.mcpConfigs ?? []) },
     pid: process.pid,
     now: () => Date.now(),
     uuid: () => crypto.randomUUID(),

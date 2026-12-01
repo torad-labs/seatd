@@ -1,6 +1,7 @@
 import type { JsonRecord, JsonValue, SdkBridgeHandle, SdkBridgeOptions } from "./acp.types.ts";
 import { prepareDesktopToolCall, withDesktopToolReply } from "./acp-desktop-tools.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
+import { createExternalMcpProxy } from "./acp-external-mcp.adapter.ts";
 import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 import {
   isAuthorized,
@@ -14,6 +15,7 @@ import {
   enrichForwardedReply,
   undispatchedOf,
 } from "./acp-mcp-bridge-manifest.policy.ts";
+import { EXTERNAL_ROUTE_PARAM } from "./acp-mcp-external.policy.ts";
 import { shareOfServer } from "./acp-mcp-share.policy.ts";
 import {
   createStartSessionEnforcer,
@@ -42,6 +44,7 @@ interface BridgeState {
   readonly dispatching: Map<string, boolean>;
   readonly bridge: SdkBridgeOptions;
   readonly enforcer: StartSessionEnforcer;
+  readonly external: ReturnType<typeof createExternalMcpProxy>;
   readonly expectedAuthBytes: Uint8Array;
 }
 
@@ -175,7 +178,7 @@ function handleFetch(request: Request, state: BridgeState): Promise<Response> | 
   if (!isLoopbackHostHeader(request)) {
     return new Response("forbidden", { status: HTTP_FORBIDDEN });
   }
-  const { pathname } = new URL(request.url);
+  const { pathname, searchParams } = new URL(request.url);
   if (isWellKnownPath(pathname)) {
     return new Response("not found", { status: HTTP_NOT_FOUND });
   }
@@ -188,6 +191,14 @@ function handleFetch(request: Request, state: BridgeState): Promise<Response> | 
     serverName !== undefined &&
     shareOfServer(state.bridge.share, serverName).isOff;
   if (serverName === undefined || isOff) {
+    return new Response("not found", { status: HTTP_NOT_FOUND });
+  }
+  const routeId = searchParams.get(EXTERNAL_ROUTE_PARAM);
+  if (routeId !== null) {
+    const upstream = state.bridge.externalHttpOf?.(serverName, routeId);
+    if (upstream !== undefined && state.bridge.share !== undefined) {
+      return state.external.serve({ request, target: upstream, share: state.bridge.share });
+    }
     return new Response("not found", { status: HTTP_NOT_FOUND });
   }
   if (request.method === "DELETE") {
@@ -213,6 +224,7 @@ function startSdkMcpBridge(bridge: SdkBridgeOptions): Promise<SdkBridgeHandle> {
     dispatching: new Map(),
     bridge,
     expectedAuthBytes: encoder.encode(`Bearer ${token}`),
+    external: createExternalMcpProxy(log),
     enforcer: createStartSessionEnforcer({
       forward: bridge.forward,
       log,
@@ -222,6 +234,7 @@ function startSdkMcpBridge(bridge: SdkBridgeOptions): Promise<SdkBridgeHandle> {
     hostname: "127.0.0.1",
     port: 0,
     maxRequestBodySize: MAX_BRIDGE_BODY_BYTES,
+    idleTimeout: 0,
     fetch: (request: Request): Promise<Response> | Response => handleFetch(request, state),
   });
   return Promise.resolve({
@@ -230,8 +243,11 @@ function startSdkMcpBridge(bridge: SdkBridgeOptions): Promise<SdkBridgeHandle> {
     resetSessions: (): void => {
       state.sessions.clear();
       state.dispatching.clear();
+      state.external.clear();
     },
+    retainExternalHttp: state.external.retain,
     close: (): void => {
+      state.external.clear();
       state.enforcer.close();
       void server.stop(true).catch((error: unknown) => {
         log(`seatd-pipe: MCP bridge server stop failed: ${String(error)}`);

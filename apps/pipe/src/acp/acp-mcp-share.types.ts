@@ -7,6 +7,8 @@ interface ServerShare {
   readonly eager: "*" | readonly string[];
   /** Kept from `agy` altogether; its guide says so. */
   readonly isOff: boolean;
+  /** Route an external Streamable HTTP server through the bridge using its configured headers. */
+  readonly isHttpBridged?: boolean;
   /** The most bytes one declared tool may take. */
   readonly toolBytes: number;
   /** When to prefer the server, for the system-prompt guide and its `instructions.md`. */

@@ -49,6 +49,30 @@ flowchart LR
 [Harness profiles](harness-profiles.md) provide program-specific behavior as data, not code.
 See the [CLI reference](cli-reference.md) for the commands that operate on seats.
 
+### Antigravity MCP tool budget
+
+In ACP mode, the loopback bridge declares the Desktop SDK tools selected by its share and
+exposes a compact `call_tool` for the rest. To use the same budget for a Desktop external
+Streamable HTTP server with static authentication headers, name it in the file passed to
+`--acp-mcp-share`:
+
+```json
+{ "servers": { "my-http-server": { "bridgeHttp": true, "eager": [] } } }
+```
+
+The pipe keeps the server name, exposes only the local bearer to agy, and sends the
+configured upstream headers only to that upstream. The tool reference is delivered in
+MCP initialization instructions; the dispatcher forwards calls to that same server.
+Leave the opt-in off for servers needing interactive OAuth, raw stdio or legacy SSE.
+Native agy registrations are left alone and can still take precedence over Desktop servers
+of the same name.
+
+An ACP launcher can supply its own server registrations with `--mcp-config /absolute/plan.json`.
+The file contains a standard `{"mcpServers": {...}}` map, must be owner-only and cannot be a symbolic
+link. The pipe reads it once per launch, preserving the existing inline form; credentials do not
+belong on argv. Desktop and native registrations retain precedence. A rotated credential takes
+effect on relaunch.
+
 ## Workspace layout
 
 | Path | Role |

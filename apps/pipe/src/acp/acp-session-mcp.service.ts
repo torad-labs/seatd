@@ -16,6 +16,7 @@ import { describeError } from "./acp-error.policy.ts";
 import { agySystemPromptAppendOf } from "./acp-guidance.policy.ts";
 import type { HookSessionState } from "./acp-hooks.types.ts";
 import { offServerNamesOf } from "./acp-mcp.policy.ts";
+import type { ExternalHttpRoutes } from "./acp-mcp-external.policy.ts";
 import { toolNamesOf } from "./acp-mcp-share.policy.ts";
 import type { AppliedMcpServer, OwnMcpServer } from "./acp-mcp-status.types.ts";
 import { claudeMemorySectionOf } from "./acp-memory.policy.ts";
@@ -45,6 +46,8 @@ interface AcpSessionState {
   readonly pendingPermissions: Map<string, PendingPermission>;
   readonly pendingMcpCalls: Map<string, PendingMcpCall>;
   readonly sdkManifests: Map<string, SdkMcpManifest>;
+  externalHttpTargets?: ExternalHttpRoutes | undefined;
+  previousExternalHttpTargets?: ExternalHttpRoutes | undefined;
   /** What `agy` was last served of each relayed server's tools on this session's loopback, and when. */
   readonly relayedListings: Map<string, RelayedListing>;
   readonly queuedActions: QueuedAction[];
