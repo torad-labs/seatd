@@ -92,6 +92,21 @@ test("keeps invoke_subagent in built-in tools and never tells agy to prefer star
   expect(withSession).not.toContain("prefer attached Desktop sessions");
 });
 
+test.each([
+  ["ccd_session", "start_session"],
+  ["ccd_session_mgmt", "set_session_model"],
+] as const)(
+  "the Gemini prompt tells %s callers where to resolve the model before calling %s",
+  (server, tool) => {
+    const append = agySystemPromptAppendOf({ sdkServerNames: [server] });
+    expect(append).toContain(`<appDataDir>/mcp/${server}/instructions.md`);
+    expect(append).toContain("Live Gateway Model IDs");
+    expect(append).toContain(`\`${tool}\``);
+    expect(append).toContain("verbatim");
+    expect(append).toContain("If the list is absent, use a confirmed ID");
+  },
+);
+
 test("builds Codex developer instructions with Desktop guidance and connected servers", () => {
   const instructions = codexDeveloperInstructionsOf({
     desktopGuidance: "Be direct.",

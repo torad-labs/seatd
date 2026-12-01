@@ -84,6 +84,9 @@ test("parses safe unique model IDs and groups them deterministically by provider
   ]);
   const note = gatewayModelsNoteOf(ids);
   expect(note).toContain("## Live Gateway Model IDs");
+  expect(note).toContain("verbatim as `model`");
+  expect(note).toContain("other model families");
+  expect(note).toContain("only to inherit");
   expect(note).toContain("- Anthropic / default: `claude-fable-5-2`, `claude-opus-5-5`");
   expect(note).toContain("- `claude-antigravity--`: `claude-antigravity--gem-4-neon`");
   expect(note).toContain("- `claude-oai--`: `claude-oai--6.2-sol`");

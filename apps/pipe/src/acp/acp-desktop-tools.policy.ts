@@ -10,6 +10,7 @@ import { agyCatalogNameOf } from "./acp-mcp-status.policy.ts";
  * 2. Explains that Claude Desktop session ids look like `local_<uuid>` whenever a bare conversation UUID, `seat_<n>`
  *    seat id, or other non-`local_` id is passed to Desktop session tools (`ccd_session_mgmt`, `ccd_sidebar`,
  *    `ccd_window`).
+ * 3. Points the two session model tools to canonical IDs in the server's instructions.
  */
 
 const SESSION_SERVERS: ReadonlySet<string> = new Set([
@@ -63,12 +64,32 @@ function withRequiredScope(tool: JsonRecord): JsonRecord {
   return { ...tool, inputSchema: { ...inputSchema, required } };
 }
 
+const MODEL_TOOL_OF_SERVER: ReadonlyMap<string, string> = new Map([
+  ["ccd_session", "start_session"],
+  ["ccd_session_mgmt", "set_session_model"],
+]);
+
+function withModelIdPointer(tool: JsonRecord, name: string): JsonRecord {
+  if (tool.name !== name) {
+    return tool;
+  }
+  const original = stringField(tool, "description")?.trim() ?? "";
+  let description = "Model IDs: instructions.md";
+  if (original.length > 0) {
+    // A sentence break here would make compaction discard the tool's original purpose.
+    description = `${description}; ${original}`;
+  }
+  return { ...tool, description };
+}
+
 /** Normalizes Desktop `tools/list` definitions before schema compaction and `instructions.md` generation. */
 function withDesktopToolSchemas(
   serverName: string,
   toolsListResult: JsonRecord | undefined,
 ): JsonRecord | undefined {
-  if (toolsListResult === undefined || agyCatalogNameOf(serverName) !== "ccd_turn") {
+  const catalogName = agyCatalogNameOf(serverName);
+  const modelTool = MODEL_TOOL_OF_SERVER.get(catalogName);
+  if (toolsListResult === undefined || (catalogName !== "ccd_turn" && modelTool === undefined)) {
     return toolsListResult;
   }
   const rawTools = toolsListResult.tools;
@@ -77,10 +98,12 @@ function withDesktopToolSchemas(
   }
   const tools: JsonValue[] = [];
   for (const entry of rawTools) {
-    if (isJsonRecord(entry)) {
+    if (!isJsonRecord(entry)) {
+      tools.push(entry);
+    } else if (modelTool === undefined) {
       tools.push(withRequiredScope(entry));
     } else {
-      tools.push(entry);
+      tools.push(withModelIdPointer(entry, modelTool));
     }
   }
   return { ...toolsListResult, tools };
