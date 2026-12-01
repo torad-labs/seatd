@@ -49,8 +49,8 @@ function dispatcherNamed(
 }
 
 /**
- * The dispatcher a bridged server's `tools/list` ends with, or undefined when the share declares every tool, or when
- * the server already has a tool of the dispatcher's name.
+ * The dispatcher stays callable if agy trims a server's eager declarations. An empty list needs no dispatcher;
+ * a server's own tool of that name keeps its meaning.
  */
 function dispatcherToolOf(options: {
   readonly serverName: string;
@@ -59,14 +59,14 @@ function dispatcherToolOf(options: {
   readonly toolsListResult: JsonRecord;
 }): JsonRecord | undefined {
   const names = toolNamesOf(options.toolsListResult);
-  if (names.includes(options.dispatcher)) {
+  if (names.length === 0 || names.includes(options.dispatcher)) {
     return undefined;
   }
   const undeclared = names.filter((name) => !isEagerTool(options.server, name));
-  if (undeclared.length === 0) {
-    return undefined;
+  if (undeclared.length > 0) {
+    return dispatcherNamed(options.serverName, options.server, options.dispatcher, undeclared);
   }
-  return dispatcherNamed(options.serverName, options.server, options.dispatcher, undeclared);
+  return dispatcherNamed(options.serverName, options.server, options.dispatcher, names);
 }
 
 function argumentsOf(dispatched: JsonRecord): JsonRecord | undefined {

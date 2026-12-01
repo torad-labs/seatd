@@ -99,13 +99,13 @@ function toolNamesIn(reply: JsonRecord): readonly string[] {
     .map((tool) => stringField(tool, "name") ?? "");
 }
 
-test("declares a server's eager tools and its dispatcher, and a fully eager server without one", async () => {
+test("declares a dispatcher for both partially and fully eager Desktop servers", async () => {
   const bridge = await startSharedBridge([]);
   try {
     const sidebar = await rpc(bridge, "ccd_sidebar", { jsonrpc: "2.0", id: 1, method: "tools/list" });
     expect(toolNamesIn(sidebar)).toEqual(["list_groups", "call_tool"]);
     const turn = await rpc(bridge, "ccd_turn", { jsonrpc: "2.0", id: 2, method: "tools/list" });
-    expect(toolNamesIn(turn)).toEqual(["update_plan"]);
+    expect(toolNamesIn(turn)).toEqual(["update_plan", "call_tool"]);
     const init = await rpc(bridge, "ccd_sidebar", {
       jsonrpc: "2.0",
       id: 3,
@@ -188,7 +188,7 @@ test("a server handed whole keeps its own tool named call_tool: the call goes to
   }
 });
 
-test("requires scope on ccd_turn update_plan and refuses bare UUIDs on Desktop session tools", async () => {
+test("dispatches eager turn tools with Desktop validation and refuses bare session UUIDs", async () => {
   const seen: Seen[] = [];
   const bridge = await startSharedBridge(seen);
   try {
@@ -200,7 +200,10 @@ test("requires scope on ccd_turn update_plan and refuses bare UUIDs on Desktop s
       jsonrpc: "2.0",
       id: 21,
       method: "tools/call",
-      params: { name: "update_plan", arguments: { scope: "continuation", advance: true } },
+      params: {
+        name: "call_tool",
+        arguments: { tool: "update_plan", arguments: { scope: "continuation", advance: true } },
+      },
     });
     expect(seen.map((entry) => [entry.serverName, recordField(entry.message, "params")])).toEqual([
       ["ccd_turn", { name: "update_plan", arguments: { advance: true } }],
