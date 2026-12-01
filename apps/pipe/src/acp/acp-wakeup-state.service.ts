@@ -11,13 +11,11 @@ import { toolResultUpdateOf } from "./acp-wakeup.policy.ts";
 
 /*
  * State and lifecycle helpers for `acp-wakeup.service.ts`: manages self-turn open/close transitions,
- * thinking-aware ACP idle timeouts, recent-turn deduplication, background task registration, and settling
+ * quiet ACP text replies, recent-turn deduplication, background task registration, and settling
  * open ACP tools when `agy` backgrounds a command without emitting a terminal `tool_call_update`.
  */
 
 const DEFAULT_UNSOLICITED_IDLE_MS = 4000;
-const DEFAULT_UNSOLICITED_THINKING_IDLE_MS = 90_000;
-const THINKING_IDLE_MULTIPLIER = 8;
 const RECENT_TURN_DEDUP_MS = 5000;
 
 interface WakeupState {
@@ -176,20 +174,10 @@ function closeSelfTurn(
   }
 }
 
-function resolveAcpIdleMs(state: WakeupState): number {
-  const configured = state.session.deps.unsolicitedIdleMs;
-  if (state.hasAcpTextOutput) {
-    return configured ?? DEFAULT_UNSOLICITED_IDLE_MS;
-  }
-  if (configured !== undefined) {
-    return configured * THINKING_IDLE_MULTIPLIER;
-  }
-  return DEFAULT_UNSOLICITED_THINKING_IDLE_MS;
-}
-
+/** Quiet can settle an ACP reply, but cannot tell us that thinking or tool work is finished. */
 function armAcpIdleTimer(state: WakeupState): void {
   clearAcpIdleTimer(state);
-  if (state.selfTurnSource !== "acp" || state.openAcpTools.size > 0) {
+  if (!state.hasAcpTextOutput || state.selfTurnSource !== "acp" || state.openAcpTools.size > 0) {
     return;
   }
   state.acpIdleTimer = setTimeout(() => {
@@ -197,7 +185,7 @@ function armAcpIdleTimer(state: WakeupState): void {
     if (state.selfTurnSource === "acp" && state.openAcpTools.size === 0) {
       closeSelfTurn(state, "end_turn");
     }
-  }, resolveAcpIdleMs(state));
+  }, state.session.deps.unsolicitedIdleMs ?? DEFAULT_UNSOLICITED_IDLE_MS);
 }
 
 function settleOpenAcpTool(
@@ -256,8 +244,12 @@ function trackAcpUpdateState(state: WakeupState, kind: string, update: JsonRecor
     state.acpStepText = "";
     return;
   }
-  if (kind === "tool_call_update" && toolCallId !== undefined && TERMINAL_STATUSES.has(status)) {
-    state.openAcpTools.delete(toolCallId);
+  if (
+    kind === "tool_call_update" &&
+    toolCallId !== undefined &&
+    TERMINAL_STATUSES.has(status) &&
+    state.openAcpTools.delete(toolCallId)
+  ) {
     state.hasAcpTextOutput = false;
     state.acpStepText = "";
     return;
