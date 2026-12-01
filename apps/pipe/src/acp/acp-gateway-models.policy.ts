@@ -102,7 +102,7 @@ function gatewayModelsNoteOf(modelIds: readonly string[]): string | undefined {
   }
   const lines: string[] = [
     "## Live Gateway Model IDs",
-    "Use these exact canonical model IDs with `start_session` or `set_session_model` (fetched live from the configured gateway; never guess legacy prefixes):",
+    "Pass the requested canonical ID below verbatim as `model` to `start_session` or `set_session_model`, including IDs from other model families served by this gateway. Desktop still applies its model-selection rules. Omit `model` in `start_session` only to inherit the current model; do not guess from names or prefixes.",
   ];
   for (const group of [...groups.keys()].sort(compareGroupKeys)) {
     const ids = [...(groups.get(group) ?? [])].sort((left, right) => left.localeCompare(right));

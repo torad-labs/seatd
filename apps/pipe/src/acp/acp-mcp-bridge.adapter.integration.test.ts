@@ -107,7 +107,7 @@ test("serves pre-captured manifest for initialize/tools/list and forwards live t
     expect(await list.json()).toEqual({
       jsonrpc: "2.0",
       id: 3,
-      result: { tools: [{ name: "start_session" }] },
+      result: { tools: [{ name: "start_session", description: "Model IDs: instructions.md" }] },
     });
 
     const call = await postJson(target, bridge.token, {

@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import type { JsonRecord } from "./acp.types.ts";
+import { withDesktopToolSchemas } from "./acp-desktop-tools.policy.ts";
 import { arrayField, isJsonRecord, recordField, wireObject } from "./acp-json.policy.ts";
+import { mcpToolReferenceForInstructions } from "./acp-mcp-reference.policy.ts";
 import { compactMcpToolsListResult } from "./acp-mcp-schema.policy.ts";
 import { BUILT_IN_SHARE, isEagerTool, parseMcpShare, shareOfServer } from "./acp-mcp-share.policy.ts";
 
@@ -12,6 +14,8 @@ import { BUILT_IN_SHARE, isEagerTool, parseMcpShare, shareOfServer } from "./acp
 const FILE_TOOL_BYTES = 500;
 const TERMINAL_TOOL_BYTES = 700;
 const BUDGET_SAFE_MAX_BYTES = 500;
+const START_SESSION_TOOL_BYTES = 480;
+const SET_SESSION_MODEL_TOOL_BYTES = 340;
 const LARGE_SERVER_TOOLS = 15;
 const SMALL_SERVER_TOOLS = 8;
 const MIN_COORD_ITEMS = 2;
@@ -191,6 +195,47 @@ test("built-in server shares keep compact tools typed and hold wide start_sessio
     expect(JSON.stringify(tool)).toContain(signatureHint);
   }
 });
+
+function setSessionModelSample(): JsonRecord {
+  return {
+    name: "set_session_model",
+    inputSchema: {
+      type: "object",
+      properties: wireObject([
+        ["session_id", { type: "string" }],
+        ["model", { type: "string" }],
+      ]),
+      required: ["session_id", "model"],
+    },
+  };
+}
+
+test.each([
+  ["ccd_session", startSessionSample(), "Start a separate Claude Code session", START_SESSION_TOOL_BYTES],
+  [
+    "ccd_session_mgmt",
+    setSessionModelSample(),
+    "Change the model of a Desktop session",
+    SET_SESSION_MODEL_TOOL_BYTES,
+  ],
+] as const)(
+  "%s keeps its model tool’s purpose beside the catalog pointer within budget",
+  (serverName, sample, purpose, cap) => {
+    const server = shareOfServer(BUILT_IN_SHARE, serverName);
+    const details =
+      " Keep the session open and wait for Desktop to report the new configuration before assuming that the requested model took effect.";
+    const raw: JsonRecord = { tools: [{ ...sample, description: `${purpose}.${details}${details}` }] };
+    const normalized = withDesktopToolSchemas(serverName, raw) ?? raw;
+    const compact = compactMcpToolsListResult(normalized, { server, dispatcher: undefined });
+    const [tool] = arrayField(compact, "tools").filter(isJsonRecord);
+    const wire = JSON.stringify(tool);
+    expect(wire).toContain("Model IDs: instructions.md");
+    expect(wire).toContain(purpose);
+    expect(wire).toContain("model");
+    expect(new TextEncoder().encode(wire).length).toBeLessThanOrEqual(cap);
+    expect(mcpToolReferenceForInstructions(normalized)).toContain(purpose);
+  },
+);
 
 test("a server the share does not name is handed whole, at the share's tool size", () => {
   const server = shareOfServer(BUILT_IN_SHARE, "someone-elses-server");
