@@ -6,17 +6,12 @@ import type {
   SdkMcpManifest,
 } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
+import { EXTERNAL_ROUTE_PARAM, type ExternalHttpRoutes } from "./acp-mcp-external.policy.ts";
 import { shareOfServer } from "./acp-mcp-share.policy.ts";
 import type { McpShare } from "./acp-mcp-share.types.ts";
 import type { OwnMcpServer } from "./acp-mcp-status.types.ts";
 
-/*
- * Translates Claude Desktop's MCP configuration from `initialize` / `mcp_set_servers` into ACP `session/new`
- * `mcpServers` entries. Desktop 6.28899.2 sends external servers in `mcpServers` (or `servers`), in-app SDK
- * server names in top-level `sdkMcpServers: string[]` (and `{ type: "sdk" }` entries in `mcp_set_servers`),
- * and optional pre-captured manifests in `sdkMcpServerManifests`. Secrets in `env`/`headers` are never logged.
- */
-
+// External config becomes ACP registrations; environment values and headers are never logged.
 function pairsFromRecord(record: JsonRecord | undefined): readonly NameValuePair[] {
   if (record === undefined) {
     return [];
@@ -164,9 +159,7 @@ function withLaunchMcpConfigs(
   }
   const existing = new Set<string>(parsed.allNames);
   for (const own of ownMcpServers ?? []) {
-    if (!own.isDisabled) {
-      existing.add(own.name);
-    }
+    existing.add(own.name);
   }
   const added: AcpMcpServer[] = [];
   for (const configText of mcpConfigs) {
@@ -211,28 +204,54 @@ function offServerNamesOf(parsed: ParsedMcpServers, share: McpShare | undefined)
   return parsed.allNames.filter((name) => shareOfServer(share, name).isOff);
 }
 
-/**
- * Builds the complete ACP `mcpServers` array, appending loopback HTTP entries for each Desktop `sdk` server, and
- * leaving out every server `share` keeps from `agy`.
- */
-function acpMcpServersOf(
-  parsed: ParsedMcpServers,
-  bridge: { readonly urlPrefix: string; readonly token: string } | undefined,
-  share?: McpShare,
-): readonly AcpMcpServer[] {
-  const off = new Set(offServerNamesOf(parsed, share));
-  const external = parsed.external.filter((server) => !off.has(server.name));
-  const sdkNames = parsed.sdkNames.filter((name) => !off.has(name));
-  if (bridge === undefined || sdkNames.length === 0) {
-    return external;
+interface LoopbackAddress {
+  readonly urlPrefix: string;
+  readonly token: string;
+}
+
+function loopbackRegistration(name: string, bridge: LoopbackAddress, routeId?: string): AcpMcpServer {
+  const url = new URL(`${bridge.urlPrefix}/${encodeURIComponent(name)}`);
+  if (routeId !== undefined) {
+    url.searchParams.set(EXTERNAL_ROUTE_PARAM, routeId);
   }
-  const bridged: AcpMcpServer[] = sdkNames.map((name) => ({
+  return {
     name,
     type: "http",
-    url: `${bridge.urlPrefix}/${encodeURIComponent(name)}`,
+    url: url.href,
     headers: [{ name: "Authorization", value: `Bearer ${bridge.token}` }],
-  }));
-  return [...external, ...bridged];
+  };
+}
+
+function acpMcpServersOf(
+  parsed: ParsedMcpServers,
+  bridge: LoopbackAddress | undefined,
+  share?: McpShare,
+  externalTargets?: ExternalHttpRoutes,
+): readonly AcpMcpServer[] {
+  const off = new Set(offServerNamesOf(parsed, share));
+  const external = parsed.external
+    .filter(({ name }) => !off.has(name))
+    .flatMap((server) => {
+      const binding = externalTargets?.get(server.name);
+      if (binding !== undefined && bridge !== undefined) {
+        return [loopbackRegistration(server.name, bridge, binding.id)];
+      }
+      if (
+        "type" in server &&
+        share !== undefined &&
+        shareOfServer(share, server.name).isHttpBridged === true
+      ) {
+        return [];
+      }
+      return [server];
+    });
+  if (bridge === undefined) {
+    return external;
+  }
+  const sdk = parsed.sdkNames
+    .filter((name) => !off.has(name))
+    .map((name) => loopbackRegistration(name, bridge));
+  return [...external, ...sdk];
 }
 
 /** Encodes `AcpMcpServer` entries as plain `JsonRecord` values for ACP JSON-RPC payloads. */

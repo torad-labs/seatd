@@ -1,6 +1,7 @@
 import type { CheckpointStep } from "./acp-compaction.types.ts";
 import type { McpShare } from "./acp-mcp-share.types.ts";
 import type { AppliedMcpServer } from "./acp-mcp-status.types.ts";
+import type { AcpMcpServer, RemoteMcpServer } from "./acp-mcp-transport.types.ts";
 import type { AcpSessionEdges } from "./acp-session-deps.types.ts";
 import type { AgyCommand, DiscoveredSkills } from "./acp-skills.types.ts";
 import type { TrackedTaskMeta } from "./acp-task.types.ts";
@@ -47,29 +48,10 @@ interface ToolCard {
   readonly trackedTask: TrackedTaskMeta | undefined;
 }
 
-interface NameValuePair {
-  readonly name: string;
-  readonly value: string;
-}
-
 interface SdkMcpManifest {
   readonly initializeResult: JsonRecord | undefined;
   readonly toolsListResult: JsonRecord | undefined;
 }
-
-type AcpMcpServer =
-  | {
-      readonly name: string;
-      readonly command: string;
-      readonly args: readonly string[];
-      readonly env: readonly NameValuePair[];
-    }
-  | {
-      readonly name: string;
-      readonly type: "http" | "sse";
-      readonly url: string;
-      readonly headers: readonly NameValuePair[];
-    };
 
 interface ParsedMcpServers {
   readonly external: readonly AcpMcpServer[];
@@ -124,6 +106,7 @@ interface SdkBridgeHandle {
   readonly urlPrefix: string;
   readonly token: string;
   resetSessions?(): void;
+  retainExternalHttp?(targets: ReadonlySet<RemoteMcpServer>): void;
   close(): void;
 }
 
@@ -131,6 +114,7 @@ type SdkMessageForwarder = (serverName: string, message: JsonRecord) => Promise<
 
 interface SdkBridgeOptions {
   forward(serverName: string, message: JsonRecord): Promise<JsonRecord | undefined>;
+  externalHttpOf?(serverName: string, routeId: string): RemoteMcpServer | undefined;
   manifestOf?(serverName: string): SdkMcpManifest | undefined;
   extraInstructionsOf?(serverName: string): string | undefined;
   readonly share?: McpShare | undefined;
@@ -266,12 +250,12 @@ interface AcpSessionDeps extends AcpSessionEdges {
   readonly yieldedIdleMs?: number | undefined;
 }
 
+export type { AcpMcpServer, NameValuePair, RemoteMcpServer } from "./acp-mcp-transport.types.ts";
 // The skill shapes live with the catalog; every other bridge file reads them through here.
 export type { AgyCommand, DiscoveredSkills } from "./acp-skills.types.ts";
 export type {
   AcpAnswer,
   AcpConnection,
-  AcpMcpServer,
   AcpSessionDeps,
   AcpSessionMapping,
   AcpSessionMapStore,
@@ -281,7 +265,6 @@ export type {
   JsonPrimitive,
   JsonRecord,
   JsonValue,
-  NameValuePair,
   ParsedMcpServers,
   SdkBridgeHandle,
   SdkBridgeOptions,

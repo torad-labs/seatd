@@ -108,7 +108,7 @@ function serverSummaryLineOf(
   if (tools.length === 0) {
     return `- \`${serverName}\``;
   }
-  if (share !== undefined) {
+  if (share !== undefined && !tools.includes(share.dispatcher)) {
     const server = shareOfServer(share, serverName, tools.length);
     const undeclared = tools.filter((tool) => !isEagerTool(server, tool));
     if (undeclared.length > 0) {
@@ -250,6 +250,9 @@ function dispatchNoteOf(
     return undefined;
   }
   const tools = toolNamesOf(toolsListResult);
+  if (tools.includes(share.dispatcher)) {
+    return undefined;
+  }
   const server = shareOfServer(share, serverName, tools.length);
   const undeclared = tools.filter((tool) => !isEagerTool(server, tool));
   if (undeclared.length === 0) {

@@ -18,7 +18,7 @@ const MIN_TOOL_BYTES = 120;
 const MAX_UNLISTED_EAGER_TOOLS = 12;
 const NON_CATALOG_CHAR = /[^A-Za-z0-9_-]/gu;
 const SHARE_KEYS = new Set(["dispatcher", "toolBytes", "servers"]);
-const SERVER_KEYS = new Set(["eager", "off", "toolBytes", "guide"]);
+const SERVER_KEYS = new Set(["eager", "off", "toolBytes", "guide", "bridgeHttp"]);
 
 interface ParsedShare {
   readonly share: McpShare;
@@ -65,6 +65,9 @@ function serverShareOf(name: string, record: JsonRecord, warnings: string[]): Pa
   }
   if (typeof record.off === "boolean") {
     entries.push(["isOff", record.off]);
+  }
+  if (typeof record.bridgeHttp === "boolean") {
+    entries.push(["isHttpBridged", record.bridgeHttp]);
   }
   const toolBytes = toolBytesOf(record, at, warnings);
   if (toolBytes !== undefined) {
@@ -141,10 +144,11 @@ function shareOfServer(share: McpShare, serverName: string, toolCount?: number):
     defaultEager = [];
   }
   return {
-    eager: named?.eager ?? defaultEager,
-    isOff: named?.isOff ?? false,
-    toolBytes: named?.toolBytes ?? share.toolBytes,
-    guide: named?.guide,
+    eager: defaultEager,
+    isOff: false,
+    toolBytes: share.toolBytes,
+    guide: undefined,
+    ...named,
   };
 }
 
