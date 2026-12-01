@@ -246,6 +246,7 @@ function startSdkMcpBridge(bridge: SdkBridgeOptions): Promise<SdkBridgeHandle> {
       state.external.clear();
     },
     retainExternalHttp: state.external.retain,
+    listedExternalToolsOf: state.external.listedToolsOf,
     close: (): void => {
       state.external.clear();
       state.enforcer.close();

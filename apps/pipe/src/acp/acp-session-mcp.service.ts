@@ -17,7 +17,9 @@ import { agySystemPromptAppendOf } from "./acp-guidance.policy.ts";
 import type { HookSessionState } from "./acp-hooks.types.ts";
 import { offServerNamesOf } from "./acp-mcp.policy.ts";
 import type { ExternalHttpRoutes } from "./acp-mcp-external.policy.ts";
+import type { McpEvidence } from "./acp-mcp-readback.service.ts";
 import { toolNamesOf } from "./acp-mcp-share.policy.ts";
+import type { ExternalHttpReadback } from "./acp-mcp-status.policy.ts";
 import type { AppliedMcpServer, OwnMcpServer } from "./acp-mcp-status.types.ts";
 import { claudeMemorySectionOf } from "./acp-memory.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
@@ -181,5 +183,27 @@ function stableSystemPromptAppendOf(state: AcpSessionState, parsed: ParsedMcpSer
   return append;
 }
 
+/** During refresh, status belongs to the last accepted route until agy accepts the proposed one. */
+function externalHttpReadbackOf(
+  state: AcpSessionState,
+  serverName: string,
+): ExternalHttpReadback | undefined {
+  const routes = state.previousExternalHttpTargets ?? state.externalHttpTargets;
+  const active = routes?.get(serverName);
+  if (active !== undefined) {
+    return { toolsListResult: state.bridge?.listedExternalToolsOf?.(active.target) };
+  }
+  return undefined;
+}
+
+function mcpViewOf(state: AcpSessionState): McpEvidence {
+  return {
+    applied: state.appliedMcp,
+    own: state.ownMcpServers,
+    toolsListedAt: (serverName: string) => state.relayedListings.get(serverName)?.at,
+    externalHttpReadbackOf: (serverName: string) => externalHttpReadbackOf(state, serverName),
+  };
+}
+
 export type { AcpSessionState, QueuedAction };
-export { stableSystemPromptAppendOf, storeManifests, trackImmediate };
+export { mcpViewOf, stableSystemPromptAppendOf, storeManifests, trackImmediate };

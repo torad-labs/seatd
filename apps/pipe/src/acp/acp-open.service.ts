@@ -14,9 +14,9 @@ import { unusableReasonOf } from "./acp-control.policy.ts";
 import { systemInitFrame } from "./acp-frames.policy.ts";
 import { nativeNewSessionMetaOf } from "./acp-guidance.policy.ts";
 import { recordField } from "./acp-json.policy.ts";
-import { readMcpStatus } from "./acp-mcp-readback.service.ts";
+import { type McpEvidence, readMcpStatus } from "./acp-mcp-readback.service.ts";
 import { unwaitedWatchOf, watchesOf } from "./acp-mcp-status.policy.ts";
-import type { AppliedMcpServer, McpWatch, OwnMcpServer } from "./acp-mcp-status.types.ts";
+import type { McpWatch } from "./acp-mcp-status.types.ts";
 import type { Handoff } from "./acp-open-handoff.policy.ts";
 import { pendingHandoffOf, unresumedNoteOf } from "./acp-open-handoff.policy.ts";
 import { applyInitialConfig, openOrResumeAcp, resolveInitialModel } from "./acp-open-handshake.service.ts";
@@ -67,8 +67,7 @@ interface OpenSessionOptions {
   /** What SessionStart's hooks exported, for `agy`'s environment. */
   readonly hookEnv: Readonly<Record<string, string>>;
   readonly acpServers: readonly AcpMcpServer[];
-  readonly appliedMcp: readonly AppliedMcpServer[];
-  readonly ownMcpServers?: readonly OwnMcpServer[] | undefined;
+  readonly mcp: McpEvidence;
   readonly currentModel: string;
   readonly currentEffort?: string | undefined;
   readonly permissionMode: string;
@@ -81,7 +80,6 @@ interface OpenSessionOptions {
   readonly sessionRecord: SessionRecordStore;
   commands(): readonly AgyCommand[];
   skills?(): readonly string[];
-  toolsListedAt(serverName: string): number | undefined;
   onConnection(connection: AcpConnection): void;
 }
 
@@ -111,12 +109,10 @@ async function emitSystemInit(
 ): Promise<void> {
   const { sessionOptions } = options;
   const mcp = await readMcpStatus(deps, {
-    applied: sessionOptions.appliedMcp,
-    own: sessionOptions.ownMcpServers,
+    ...sessionOptions.mcp,
     watches: options.watches,
     ownWatch: options.ownWatch,
     manifests: new Map(),
-    toolsListedAt: (serverName: string) => sessionOptions.toolsListedAt(serverName),
     isDescribed: false,
   });
   // An `available_commands_update` read in the same chunk as the session/new answer is drained first.

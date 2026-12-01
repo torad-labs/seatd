@@ -61,7 +61,8 @@ function bindExternalHttpTargets(
     if (previous !== undefined && JSON.stringify(previous.target) === JSON.stringify(target)) {
       next.set(name, previous);
     } else {
-      next.set(name, { id: uuid(), target });
+      // The proxy keys sessions by target identity; a new route always owns a fresh key.
+      next.set(name, { id: uuid(), target: { ...target } });
     }
   }
   return next;

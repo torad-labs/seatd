@@ -31,6 +31,10 @@ const NOT_CONNECTED = "agy did not connect this server";
 /** Every character `agy` 1.5.15 keeps in a catalog folder's name; each other one, astral or not, becomes `_`. */
 const NOT_IN_CATALOG_NAME = /[^A-Za-z0-9_-]/gu;
 
+interface ExternalHttpReadback {
+  readonly toolsListResult: JsonRecord | undefined;
+}
+
 interface McpStatusInput {
   readonly desktop: readonly AppliedMcpServer[];
   readonly own: readonly OwnMcpServer[];
@@ -41,6 +45,8 @@ interface McpStatusInput {
   readonly manifests: ReadonlyMap<string, SdkMcpManifest>;
   /** When this session's `agy` last listed a relayed server's tools on the loopback. */
   toolsListedAt(serverName: string): number | undefined;
+  /** Undefined for a direct server; a route with no list yet still has readback. */
+  readonly externalHttpReadbackOf?: ((serverName: string) => ExternalHttpReadback | undefined) | undefined;
   readonly now: number;
 }
 
@@ -115,10 +121,10 @@ function unwaitedWatchOf(at: number): McpWatch {
 /** Connected when `agy` was seen connecting the server since it was handed over; else pending until settled. */
 function statusOf(
   watch: McpWatch | undefined,
-  seenAt: number | undefined,
+  hasConnected: boolean,
   now: number,
 ): { readonly status: McpServerStatus; readonly error?: string } {
-  if (seenAt !== undefined && (watch === undefined || seenAt >= watch.since)) {
+  if (hasConnected) {
     return { status: "connected" };
   }
   if (watch !== undefined && now < watch.settledAt) {
@@ -127,8 +133,12 @@ function statusOf(
   return { status: "failed", error: NOT_CONNECTED };
 }
 
-function manifestToolsOf(manifest: SdkMcpManifest | undefined): readonly McpToolSummary[] | undefined {
-  const tools = arrayField(manifest?.toolsListResult, "tools").filter(isJsonRecord);
+function wasSeenSince(watch: McpWatch | undefined, seenAt: number | undefined): boolean {
+  return seenAt !== undefined && (watch === undefined || seenAt >= watch.since);
+}
+
+function toolSummariesOf(list: JsonRecord | undefined): readonly McpToolSummary[] | undefined {
+  const tools = arrayField(list, "tools").filter(isJsonRecord);
   if (tools.length === 0) {
     return undefined;
   }
@@ -157,6 +167,16 @@ function readBackOf(
   options: { readonly input: McpStatusInput; readonly watch: McpWatch | undefined },
 ): AppliedMcpServer {
   const { input, watch } = options;
+  if (row.status !== "disabled" && row.transport === "http") {
+    const relayed = input.externalHttpReadbackOf?.(row.name);
+    if (relayed !== undefined) {
+      return {
+        ...row,
+        ...statusOf(watch, relayed.toolsListResult !== undefined, input.now),
+        tools: toolSummariesOf(relayed.toolsListResult),
+      };
+    }
+  }
   const folder = input.catalog?.find((server) => server.name === row.name);
   const tools = folder?.tools.map((tool) => ({ name: tool.name, description: tool.description }));
   if (row.status === "disabled") {
@@ -165,14 +185,18 @@ function readBackOf(
   if (row.transport === "sdk") {
     return {
       ...row,
-      ...statusOf(watch, input.toolsListedAt(row.name), input.now),
+      ...statusOf(watch, wasSeenSince(watch, input.toolsListedAt(row.name)), input.now),
       tools: row.tools ?? tools,
     };
   }
   if (input.catalog === undefined) {
     return { ...row, tools: row.tools ?? tools };
   }
-  return { ...row, ...statusOf(watch, folder?.writtenAtMs, input.now), tools: row.tools ?? tools };
+  return {
+    ...row,
+    ...statusOf(watch, wasSeenSince(watch, folder?.writtenAtMs), input.now),
+    tools: row.tools ?? tools,
+  };
 }
 
 /** Every row Desktop's Connectors show: Desktop's servers, then `agy`'s own that Desktop did not also hand over. */
@@ -181,7 +205,11 @@ function mcpStatusRowsOf(input: McpStatusInput): readonly AppliedMcpServer[] {
     const manifest = input.manifests.get(server.name);
     let row: AppliedMcpServer = server;
     if (server.transport === "sdk") {
-      row = { ...server, tools: manifestToolsOf(manifest), serverInfo: serverInfoOf(manifest) };
+      row = {
+        ...server,
+        tools: toolSummariesOf(manifest?.toolsListResult),
+        serverInfo: serverInfoOf(manifest),
+      };
     }
     return readBackOf(row, { input, watch: input.watches.get(server.name) });
   });
@@ -246,7 +274,7 @@ function mcpStatusRecordOf(server: AppliedMcpServer): JsonRecord {
   ]);
 }
 
-export type { McpStatusInput };
+export type { ExternalHttpReadback, McpStatusInput };
 export {
   agyCatalogNameOf,
   appliedListOf,

@@ -107,6 +107,8 @@ interface SdkBridgeHandle {
   readonly token: string;
   resetSessions?(): void;
   retainExternalHttp?(targets: ReadonlySet<RemoteMcpServer>): void;
+  /** The tools served to agy by this particular loopback route, not the shared on-disk catalog. */
+  listedExternalToolsOf?(target: RemoteMcpServer): JsonRecord | undefined;
   close(): void;
 }
 

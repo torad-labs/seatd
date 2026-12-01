@@ -36,6 +36,7 @@ async function useBridge(respond: Upstream): Promise<{
     method: string,
     options?: { readonly rpc?: string; readonly args?: JsonRecord; readonly sessionId?: string },
   ): Promise<Response>;
+  listing(): JsonRecord | undefined;
   close(): Promise<void>;
 }> {
   const upstream = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: respond });
@@ -69,6 +70,7 @@ async function useBridge(respond: Upstream): Promise<{
       }
       return fetch(url, init);
     },
+    listing: () => bridge.listedExternalToolsOf?.(target),
     close: async (): Promise<void> => {
       bridge.close();
       await upstream.stop(true);
@@ -122,6 +124,7 @@ test.each(["tools/list", "tools/call", "GET"])(
   "upstream %s expiry retires the session and permits reinitialization",
   async (operation) => {
     let isExpired = false;
+    let generation = 0;
     const bridge = await useBridge(async (request) => {
       if (request.method === "DELETE") {
         return new Response(null, { status: 204 });
@@ -132,6 +135,7 @@ test.each(["tools/list", "tools/call", "GET"])(
       const rpc = await rpcOf(request);
       if (rpc.method === "initialize") {
         isExpired = false;
+        generation += 1;
         return rpcResult(rpc, initResult(), SESSION);
       }
       if (rpc.method === "notifications/initialized") {
@@ -140,11 +144,12 @@ test.each(["tools/list", "tools/call", "GET"])(
       if (isExpired) {
         return new Response("expired", { status: NOT_FOUND });
       }
-      return rpcResult(rpc, { tools: [] });
+      return rpcResult(rpc, { tools: [{ name: "call_tool", description: `Catalog ${generation}.` }] });
     });
     try {
       expect((await bridge.request("POST", { rpc: "initialize" })).status).toBe(OK);
       expect((await bridge.request("POST", { rpc: "tools/list", sessionId: SESSION })).status).toBe(OK);
+      expect(bridge.listing()).toMatchObject({ tools: [{ description: "Catalog 1." }] });
       isExpired = true;
       let expired: Response;
       if (operation === "GET") {
@@ -153,8 +158,12 @@ test.each(["tools/list", "tools/call", "GET"])(
         expired = await bridge.request("POST", { rpc: operation, sessionId: SESSION });
       }
       expect(expired.status).toBe(NOT_FOUND);
+      expect(bridge.listing()).toBeUndefined();
       expect((await bridge.request("POST", { rpc: "ping", sessionId: SESSION })).status).toBe(NOT_FOUND);
       expect((await bridge.request("POST", { rpc: "initialize" })).status).toBe(OK);
+      expect(bridge.listing()).toBeUndefined();
+      expect((await bridge.request("POST", { rpc: "tools/list", sessionId: SESSION })).status).toBe(OK);
+      expect(bridge.listing()).toMatchObject({ tools: [{ description: "Catalog 2." }] });
     } finally {
       await bridge.close();
     }
