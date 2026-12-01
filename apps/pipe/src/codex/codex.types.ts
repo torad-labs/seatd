@@ -13,6 +13,7 @@ import type {
   SessionRecordStore,
   TranscriptStore,
   TurnUsage,
+  UserSessionTitle,
 } from "../acp/acp.types.ts";
 import type { AppliedMcpServer } from "../acp/acp-mcp-status.types.ts";
 import type { TurnDrawer } from "../acp/acp-turn.service.ts";
@@ -91,6 +92,7 @@ interface CodexState {
   readonly sessionRecord: SessionRecordStore;
   /** The Desktop session id the record carries until a thread opens (`--resume`, `--session-id` or a fresh id). */
   readonly earlySessionId: string;
+  pendingSessionTitle?: UserSessionTitle | undefined;
   live: LiveCodex | undefined;
   unusableReason: string | undefined;
   bridge: SdkBridgeHandle | undefined;

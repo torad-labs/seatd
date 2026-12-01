@@ -4,6 +4,7 @@ import type {
   AgyCommand,
   ParsedMcpServers,
   SessionRecordStore,
+  UserSessionTitle,
 } from "./acp.types.ts";
 import { upstreamModelOf } from "./acp-args.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
@@ -274,16 +275,19 @@ async function ensureLiveSession(
 function sessionRecordLifetime(store: SessionRecordStore): SessionRecordStore {
   let pending = Promise.resolve();
   let isRemoved = false;
+  const enqueue = (change: () => Promise<void>): Promise<void> => {
+    if (isRemoved) {
+      return Promise.resolve();
+    }
+    pending = pending.then(change, change);
+    return pending;
+  };
   return {
     ...store,
-    write: (input: Parameters<SessionRecordStore["write"]>[0]): Promise<void> => {
-      if (isRemoved) {
-        return Promise.resolve();
-      }
-      const write = (): Promise<void> => store.write(input);
-      pending = pending.then(write, write);
-      return pending;
-    },
+    write: (input: Parameters<SessionRecordStore["write"]>[0]): Promise<void> =>
+      enqueue(() => store.write(input)),
+    rename: (title: UserSessionTitle): Promise<void> =>
+      enqueue(() => store.rename?.(title) ?? Promise.resolve()),
     remove: (): Promise<void> => {
       isRemoved = true;
       const remove = (): Promise<void> => store.remove();

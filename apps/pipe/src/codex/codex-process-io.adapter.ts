@@ -1,4 +1,4 @@
-import type { SessionRecordStore } from "../acp/acp.types.ts";
+import type { SessionRecordStore, UserSessionTitle } from "../acp/acp.types.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
 import { linesOfBytes } from "../acp/acp-files.adapter.ts";
 import { isClosedPipeError } from "./codex-channel.adapter.ts";
@@ -113,22 +113,26 @@ function ownedRecord(store: SessionRecordStore): SessionRecordStore {
   let written: Promise<void> = Promise.resolve();
   let removed: Promise<void> | undefined;
   const remove = (): Promise<void> => store.remove();
-  return {
-    write(input: Parameters<SessionRecordStore["write"]>[0]): Promise<void> {
-      if (removed !== undefined) {
-        return removed;
+  const enqueue = (change: () => Promise<void>): Promise<void> => {
+    if (removed !== undefined) {
+      return removed;
+    }
+    const previous = written;
+    const done = Promise.withResolvers<void>();
+    written = done.promise;
+    return previous.then(async (): Promise<void> => {
+      try {
+        await change();
+      } finally {
+        done.resolve();
       }
-      const previous = written;
-      const done = Promise.withResolvers<void>();
-      written = done.promise;
-      return previous.then(async (): Promise<void> => {
-        try {
-          await store.write(input);
-        } finally {
-          done.resolve();
-        }
-      });
-    },
+    });
+  };
+  return {
+    write: (input: Parameters<SessionRecordStore["write"]>[0]): Promise<void> =>
+      enqueue(() => store.write(input)),
+    rename: (title: UserSessionTitle): Promise<void> =>
+      enqueue(() => store.rename?.(title) ?? Promise.resolve()),
     remove(): Promise<void> {
       removed ??= written.then(remove);
       return removed;

@@ -1,7 +1,7 @@
 import { removeFileIfThereSync } from "../adapters/host-files/peer-files.adapter.ts";
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import { hostPidDomain, readProcStart } from "../composition/platform.ts";
-import type { SessionRecordStore } from "./acp.types.ts";
+import type { SessionRecordStore, UserSessionTitle } from "./acp.types.ts";
 import { describeError, errorCode } from "./acp-error.policy.ts";
 import { peerRecordFields } from "./acp-peer-record.policy.ts";
 
@@ -27,73 +27,111 @@ function removeRecordSafely(path: string | undefined): void {
   }
 }
 
-function createSessionRecordStore(options: {
+interface SessionRecordOptions {
   readonly path: string | undefined;
   readonly cwd: string;
   readonly version: string;
   readonly hostSessionId: string | undefined;
   /** Whether the record names the socket this session serves, if it serves one (`acp-peer-record.policy.ts`). */
   readonly canNamePeerSocket: boolean;
-  /** The name peers address this session by (`CLAUDE_CODE_SESSION_NAME`), written with the socket. */
+  /** The startup name peers address this session by, written with the socket. */
   readonly sessionName?: string | undefined;
-}): SessionRecordStore {
+}
+
+interface RecordStatus {
+  readonly isBusy: boolean;
+  readonly sessionId: string;
+  readonly at: number;
+}
+
+function fieldsOf(
+  options: SessionRecordOptions,
+  current: {
+    readonly now: number;
+    readonly startedAt: number;
+    readonly status: RecordStatus;
+    readonly peer: Parameters<typeof peerRecordFields>[0];
+    readonly userTitle: UserSessionTitle | undefined;
+  },
+): Record<string, string | number> {
+  const { status, userTitle } = current;
+  let reported = "idle";
+  if (status.isBusy) {
+    reported = "busy";
+  }
+  const record: Record<string, string | number> = {
+    pid: process.pid,
+    sessionId: status.sessionId,
+    cwd: options.cwd,
+    startedAt: current.startedAt,
+    version: options.version,
+    kind: "interactive",
+    entrypoint: ENTRYPOINT,
+    bridge: BRIDGE_KIND,
+    status: reported,
+    updatedAt: current.now,
+    statusUpdatedAt: status.at,
+    ...peerRecordFields(current.peer),
+  };
+  if (options.hostSessionId !== undefined && options.hostSessionId.length > 0) {
+    record.hostSessionId = options.hostSessionId;
+  }
+  if (userTitle !== undefined) {
+    record.name = userTitle.name;
+    record.nameSince = userTitle.since;
+    record.nameSource = "user";
+  }
+  return record;
+}
+
+function createSessionRecordStore(options: SessionRecordOptions): SessionRecordStore {
   let socketPath: string | undefined;
   const startedAt = Date.now();
   const procStartPromise = readProcStart(process.pid);
   const pidDomain = hostPidDomain();
+  const { path } = options;
+  let userTitle: UserSessionTitle | undefined;
+  let current: RecordStatus | undefined;
+  const persist = async (status: RecordStatus, now: number): Promise<void> => {
+    if (path === undefined) {
+      return;
+    }
+    const procStart = await procStartPromise;
+    const peer = { socketPath, procStart, pidDomain, named: { name: options.sessionName, since: startedAt } };
+    replacePrivateFileSync(
+      path,
+      JSON.stringify(fieldsOf(options, { now, startedAt, status, peer, userTitle })),
+    );
+  };
   return {
-    setPeerSocket: (path: string): void => {
+    setPeerSocket: (peerPath: string): void => {
       if (options.canNamePeerSocket) {
-        socketPath = path;
+        socketPath = peerPath;
       }
     },
-    write: async (input: { readonly isBusy: boolean; readonly sessionId: string }): Promise<void> => {
-      if (options.path === undefined) {
-        return;
+    rename: async (title: UserSessionTitle): Promise<void> => {
+      userTitle = title;
+      if (current !== undefined) {
+        await persist(current, Date.now());
       }
+    },
+    write: async (input: Parameters<SessionRecordStore["write"]>[0]): Promise<void> => {
       const now = Date.now();
-      const procStart = await procStartPromise;
-      let status = "idle";
-      if (input.isBusy) {
-        status = "busy";
-      }
-      const record: Record<string, string | number> = {
-        pid: process.pid,
-        sessionId: input.sessionId,
-        cwd: options.cwd,
-        startedAt,
-        version: options.version,
-        kind: "interactive",
-        entrypoint: ENTRYPOINT,
-        bridge: BRIDGE_KIND,
-        status,
-        updatedAt: now,
-        statusUpdatedAt: now,
-        ...peerRecordFields({
-          socketPath,
-          procStart,
-          pidDomain,
-          named: { name: options.sessionName, since: startedAt },
-        }),
-      };
-      if (options.hostSessionId !== undefined && options.hostSessionId.length > 0) {
-        record.hostSessionId = options.hostSessionId;
-      }
+      userTitle ??= input.userTitle;
+      current = { isBusy: input.isBusy, sessionId: input.sessionId, at: now };
       try {
-        replacePrivateFileSync(options.path, JSON.stringify(record));
+        await persist(current, now);
       } catch (error: unknown) {
-        // Log but keep Desktop turns uninterrupted when the session record cannot be written.
-        process.stderr.write(
-          `seatd-pipe: could not write session record ${options.path}: ${describeError(error)}\n`,
-        );
+        // A status update must not interrupt a Desktop turn.
+        process.stderr.write(`seatd-pipe: could not write session record ${path}: ${describeError(error)}\n`);
       }
     },
     remove: (): Promise<void> => {
-      removeRecordSafely(options.path);
+      removeRecordSafely(path);
       return Promise.resolve();
     },
     // At once, so a forced exit can withdraw it too.
-    removeSync: (): void => removeRecordSafely(options.path),
+    removeSync: (): void => removeRecordSafely(path),
   };
 }
 

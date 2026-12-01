@@ -2,6 +2,7 @@ import type { JsonRecord } from "../acp/acp.types.ts";
 import { controlError, controlOk } from "../acp/acp-control-frames.policy.ts";
 import { unsupportedReplyOf } from "../acp/acp-desktop-commands.policy.ts";
 import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
+import { appendUserSessionTitle } from "../acp/acp-session-title.service.ts";
 import type { CodexState } from "./codex.types.ts";
 import { codexDesktopCommandReplyOf } from "./codex-desktop-commands.policy.ts";
 
@@ -117,16 +118,22 @@ async function handleCodexDesktopCommand(
   if (subtype === "rename_session") {
     const title = stringField(request, "title")?.trim() ?? "";
     const { live } = state;
-    if (title.length === 0 || live === undefined) {
-      state.deps.writeLine(controlError(requestId, "rename_session: no title, or no session yet"));
+    if (title.length === 0) {
+      state.deps.writeLine(controlError(requestId, "rename_session: title must be a non-empty string"));
       return;
     }
-    const line = wireObject([
-      ["type", "custom-title"],
-      ["customTitle", title],
-      ["sessionId", live.sessionId],
-    ]);
-    await live.transcript.appendLine(JSON.stringify(line));
+    const sessionId = live?.sessionId ?? state.resumeSessionId ?? state.earlySessionId;
+    const transcript = live?.transcript ?? state.deps.openTranscript(sessionId);
+    const userTitle = { name: title, since: state.deps.now() };
+    await appendUserSessionTitle(transcript, { sessionId, title: userTitle });
+    if (
+      live === undefined &&
+      state.resumeSessionId === undefined &&
+      state.deps.launch.sessionId === undefined
+    ) {
+      state.pendingSessionTitle = userTitle;
+    }
+    await state.sessionRecord.rename?.(userTitle);
     state.deps.writeLine(controlOk(requestId));
     return;
   }

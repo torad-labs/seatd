@@ -1,4 +1,10 @@
-import type { AcpConnection, AgyRoster, JsonRecord, ParsedMcpServers } from "../acp/acp.types.ts";
+import type {
+  AcpConnection,
+  AgyRoster,
+  JsonRecord,
+  ParsedMcpServers,
+  TranscriptStore,
+} from "../acp/acp.types.ts";
 import { bridgeClientInfoOf } from "../acp/acp-client-info.policy.ts";
 import { systemInitFrame } from "../acp/acp-frames.policy.ts";
 import { gatewayModelsNoteForServer } from "../acp/acp-gateway-models.policy.ts";
@@ -6,6 +12,7 @@ import { handoffPromptOf } from "../acp/acp-handoff.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { acpMcpServersOf } from "../acp/acp-mcp.policy.ts";
 import type { AppliedMcpServer } from "../acp/acp-mcp-status.types.ts";
+import { appendUserSessionTitle, lastUserSessionTitle } from "../acp/acp-session-title.service.ts";
 import { lastUuidOfTranscript } from "../acp/acp-transcript.policy.ts";
 import { createTurnDrawer } from "../acp/acp-turn.service.ts";
 import type { CodexState, LiveCodex } from "./codex.types.ts";
@@ -84,6 +91,27 @@ function codexHandoffOf(
   return undefined;
 }
 
+async function publishCodexRecord(
+  state: CodexState,
+  files: {
+    readonly sessionId: string;
+    readonly transcript: TranscriptStore;
+    readonly existing: string | undefined;
+  },
+): Promise<void> {
+  const { sessionId, transcript, existing } = files;
+  const pending = state.pendingSessionTitle;
+  if (pending !== undefined && state.earlySessionId !== sessionId) {
+    await appendUserSessionTitle(transcript, { sessionId, title: pending });
+  }
+  await state.sessionRecord.write({
+    isBusy: false,
+    sessionId,
+    userTitle: pending ?? lastUserSessionTitle(existing, state.deps.now()),
+  });
+  state.pendingSessionTitle = undefined;
+}
+
 async function finalizeLiveCodex(
   state: CodexState,
   options: {
@@ -117,7 +145,7 @@ async function finalizeLiveCodex(
   });
   drawer.setParentUuid(lastUuid);
   const { sessionRecord } = state;
-  await sessionRecord.write({ isBusy: false, sessionId });
+  await publishCodexRecord(state, { sessionId, transcript, existing });
   await state.deps.sessionMap?.write(sessionId, { agySessionId: options.threadId, lastSyncedUuid: lastUuid });
   state.appliedMcp = options.appliedMcp;
   state.resumeSessionId = sessionId;
@@ -234,15 +262,20 @@ async function ensureLiveCodex(
     return failOpen(state, connection, opened.error ?? "codex returned no thread id");
   }
   state.unusableReason = undefined;
-  return await finalizeLiveCodex(state, {
-    connection,
-    threadId: opened.threadId,
-    isResumed: opened.isResumed,
-    lastSyncedUuid: mapped?.lastSyncedUuid,
-    roster,
-    sandbox: opened.sandbox,
-    appliedMcp: effectiveMcp.allNames.map((name) => ({ name, status: "connected" })),
-  });
+  try {
+    return await finalizeLiveCodex(state, {
+      connection,
+      threadId: opened.threadId,
+      isResumed: opened.isResumed,
+      lastSyncedUuid: mapped?.lastSyncedUuid,
+      roster,
+      sandbox: opened.sandbox,
+      appliedMcp: effectiveMcp.allNames.map((name) => ({ name, status: "connected" })),
+    });
+  } catch (error: unknown) {
+    connection.close();
+    throw error;
+  }
 }
 
 async function codexRosterFrom(connection: AcpConnection): Promise<AgyRoster> {

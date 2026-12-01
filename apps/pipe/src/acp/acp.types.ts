@@ -128,9 +128,19 @@ interface TranscriptStore {
   appendLine(line: string, options?: { readonly isRequired?: boolean }): Promise<void>;
 }
 
+interface UserSessionTitle {
+  readonly name: string;
+  readonly since: number;
+}
+
 interface SessionRecordStore {
   setPeerSocket?(path: string): void;
-  write(options: { readonly isBusy: boolean; readonly sessionId: string }): Promise<void>;
+  rename?(title: UserSessionTitle): Promise<void>;
+  write(options: {
+    readonly isBusy: boolean;
+    readonly sessionId: string;
+    readonly userTitle?: UserSessionTitle | undefined;
+  }): Promise<void>;
   remove(): Promise<void>;
   /** `remove`, done synchronously and waiting for no write, for a forced exit. */
   removeSync?(): void;
@@ -279,6 +289,7 @@ export type {
   TranscriptStore,
   TurnEnd,
   TurnUsage,
+  UserSessionTitle,
   WakeupToolCall,
   WakeupTranscriptStep,
   WakeupWatcher,

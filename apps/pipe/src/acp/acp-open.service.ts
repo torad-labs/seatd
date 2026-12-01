@@ -21,6 +21,7 @@ import type { Handoff } from "./acp-open-handoff.policy.ts";
 import { pendingHandoffOf, unresumedNoteOf } from "./acp-open-handoff.policy.ts";
 import { applyInitialConfig, openOrResumeAcp, resolveInitialModel } from "./acp-open-handshake.service.ts";
 import { type ExistingTranscript, readTranscriptOf, resumedOf } from "./acp-open-transcript.service.ts";
+import { lastUserSessionTitle } from "./acp-session-title.service.ts";
 import { lastUuidOfTranscript } from "./acp-transcript.policy.ts";
 import { createTurnDrawer, type TurnDrawer } from "./acp-turn.service.ts";
 
@@ -200,7 +201,11 @@ async function buildLiveSession(
   const lastUuid = lastUuidOfTranscript(existingTranscript);
   const drawer = drawerOf(deps, { sessionId, transcript, parentSessionId: options.acpSessionId });
   drawer.setParentUuid(lastUuid);
-  await sessionOptions.sessionRecord.write({ isBusy: false, sessionId });
+  await sessionOptions.sessionRecord.write({
+    isBusy: false,
+    sessionId,
+    userTitle: lastUserSessionTitle(existingTranscript, deps.now()),
+  });
   await deps.sessionMap?.write(sessionId, { agySessionId: options.acpSessionId, lastSyncedUuid: lastUuid });
   const mcpWatches = watchesOf(
     sessionOptions.acpServers.map((server) => server.name),
