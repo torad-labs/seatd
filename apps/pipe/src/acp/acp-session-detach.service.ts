@@ -3,7 +3,7 @@ import { permissionOutcomeOf } from "./acp-control.policy.ts";
 import { controlCancelRequest } from "./acp-control-frames.policy.ts";
 import { settleElicitationCard } from "./acp-elicitation.service.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { settlePendingMcpCalls } from "./acp-session-bridge.service.ts";
+import { resetAcpMcp } from "./acp-session-bridge.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
 
 /*
@@ -50,16 +50,14 @@ function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection)
     return;
   }
   dropPendingPermissions(state);
-  settlePendingMcpCalls(state);
+  resetAcpMcp(state);
   state.wakeup?.detachLive?.();
-  state.relayedListings.clear();
   state.steer.heldPrompt = undefined;
   state.steer.cancellingPrompt = undefined;
   state.commands = [];
   state.isRosterSettled = false;
   state.rosterSettled.resolve();
   state.rosterSettled = Promise.withResolvers<void>();
-  state.bridge?.resetSessions?.();
   const lastWords = connection.lastWords().trim();
   if (lastWords.length > 0) {
     state.unusableReason = lastWords;

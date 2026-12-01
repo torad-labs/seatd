@@ -13,7 +13,7 @@ interface ExternalSession {
   sessionId?: string | undefined;
   protocolVersion?: string | undefined;
   tools?: JsonRecord | undefined;
-  isFirstList: boolean;
+  listedTools?: JsonRecord | undefined;
   isReady: boolean;
 }
 

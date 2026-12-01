@@ -95,16 +95,17 @@ async function handleExternalPost(
     return new Response(null, { status: 202 });
   }
   if (method === "tools/list") {
-    if (!(session.isFirstList && session.tools !== undefined)) {
+    if (session.listedTools !== undefined || session.tools === undefined) {
       const catalog = await catalogOf(session, signal);
       if (catalog instanceof Response) {
         return upstreamFailure(catalog, rpc.id);
       }
       session.tools = catalog;
     }
-    session.isFirstList = false;
     const result = compactMcpToolsListResult(session.tools, shareOfCatalog(session, share));
-    return withSession(session, { jsonrpc: "2.0", id: rpc.id, result });
+    const response = withSession(session, { jsonrpc: "2.0", id: rpc.id, result });
+    session.listedTools = result;
+    return response;
   }
   let outgoing = rpc;
   if (method === "tools/call" && shareOfCatalog(session, share).dispatcher !== undefined) {
@@ -219,7 +220,6 @@ async function serveExternal(
     const session: ExternalSession = {
       target,
       controller: new AbortController(),
-      isFirstList: true,
       isReady: false,
     };
     sessions.set(target, session);
@@ -243,11 +243,13 @@ async function serveExternal(
 
 function createExternalMcpProxy(log: McpLog): {
   serve(route: ExternalRoute): Promise<Response>;
+  listedToolsOf(target: RemoteMcpServer): JsonRecord | undefined;
   clear(): void;
   retain(targets: ReadonlySet<RemoteMcpServer>): void;
 } {
   const sessions: ExternalSessions = new Map();
   return {
+    listedToolsOf: (target: RemoteMcpServer) => sessions.get(target)?.listedTools,
     serve: async (route: ExternalRoute): Promise<Response> => {
       const { request } = route;
       let rpc: JsonRecord | undefined;

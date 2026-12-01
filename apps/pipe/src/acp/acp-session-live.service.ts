@@ -13,11 +13,11 @@ import { sessionCardServerNamesOf, withLaunchMcpConfigs } from "./acp-mcp.policy
 import { appliedListOf } from "./acp-mcp-status.policy.ts";
 import { type LiveSession, type OpenedAcpResult, openLiveAcpSession } from "./acp-open.service.ts";
 import { agyModeOf } from "./acp-permission-mode.policy.ts";
-import { refreshMcpOnResume, resolveAcpServers } from "./acp-session-bridge.service.ts";
+import { refreshMcpOnResume, resetAcpMcp, resolveAcpServers } from "./acp-session-bridge.service.ts";
 import { loadClaudeMemory } from "./acp-session-context.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import { drainIncomingAcp } from "./acp-session-incoming.service.ts";
-import { type AcpSessionState, stableSystemPromptAppendOf } from "./acp-session-mcp.service.ts";
+import { type AcpSessionState, mcpViewOf, stableSystemPromptAppendOf } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
 import { mergeSlashCommands } from "./acp-skills.policy.ts";
 
@@ -166,9 +166,7 @@ async function spawnLiveAcp(
       sessionId: state.earlySessionId,
       hookEnv: state.hookEnv,
       acpServers: options.acpServers,
-      appliedMcp: state.appliedMcp,
-      ownMcpServers: state.ownMcpServers,
-      toolsListedAt: (serverName: string) => state.relayedListings.get(serverName)?.at,
+      mcp: mcpViewOf(state),
       currentModel: options.openedModel,
       currentEffort: options.openedEffort,
       permissionMode: options.openedPermissionMode,
@@ -265,8 +263,9 @@ async function ensureLiveSession(
   try {
     return await opening;
   } finally {
-    if (state.liveOpening === opening) {
-      state.liveOpening = undefined;
+    state.liveOpening = undefined;
+    if (state.live === undefined) {
+      resetAcpMcp(state);
     }
   }
 }

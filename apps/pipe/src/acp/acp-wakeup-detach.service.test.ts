@@ -115,12 +115,11 @@ test("detachLive closes an active unsolicited self-turn, writes idle/not-busy, a
     sessionId: state.earlySessionId,
     hookEnv: {},
     acpServers: [],
-    appliedMcp: [],
+    mcp: { applied: [], toolsListedAt: () => undefined },
     currentModel: state.currentModel,
     permissionMode: state.permissionMode,
     sessionRecord: state.sessionRecord,
     commands: () => [],
-    toolsListedAt: () => undefined,
     onConnection: (): void => undefined,
   });
   expect(opened.live).toBeDefined();

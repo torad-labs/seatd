@@ -17,7 +17,7 @@ import {
   externalHttpTargetAt,
   externalHttpTargetsOf,
 } from "./acp-mcp-external.policy.ts";
-import { noteResumedServers } from "./acp-mcp-readback.service.ts";
+import { unwaitedWatchOf } from "./acp-mcp-status.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { type AcpSessionState, storeManifests } from "./acp-session-mcp.service.ts";
 
@@ -85,6 +85,15 @@ function settlePendingMcpCalls(state: AcpSessionState): void {
     pending.deferred.resolve(undefined);
   }
   state.pendingMcpCalls.clear();
+}
+
+/** Listings and proxy sessions belong to one agy process, even if it never opened. */
+function resetAcpMcp(state: AcpSessionState): void {
+  settlePendingMcpCalls(state);
+  state.relayedListings.clear();
+  state.externalHttpTargets = undefined;
+  state.previousExternalHttpTargets = undefined;
+  state.bridge?.resetSessions?.();
 }
 
 async function ensureGatewayModelsNote(state: AcpSessionState): Promise<void> {
@@ -197,7 +206,12 @@ async function resolveAcpServers(
 ): Promise<readonly AcpMcpServer[]> {
   storeManifests(state, parsed.manifests);
   const targets = externalHttpTargetsOf(parsed, state.deps.mcpShare, state.ownMcpServers);
-  state.externalHttpTargets = bindExternalHttpTargets(targets, state.externalHttpTargets, state.deps.uuid);
+  // Only a same-process resume can reuse route identities.
+  state.externalHttpTargets = bindExternalHttpTargets(
+    targets,
+    state.previousExternalHttpTargets,
+    state.deps.uuid,
+  );
   if (parsed.sdkNames.length > 0 || targets.size > 0) {
     if (state.bridge === undefined) {
       await ensureSdkBridge(state);
@@ -228,11 +242,16 @@ async function refreshMcpOnResume(
     });
     if (updated.kind === "result") {
       isApplied = true;
-      noteResumedServers(
-        live.mcpWatches,
-        acpServers.map((server) => server.name),
-        at,
-      );
+      // Same-process resume keeps existing connections; a new HTTP route has to connect again.
+      const watch = unwaitedWatchOf(at);
+      for (const { name } of acpServers) {
+        if (
+          !live.mcpWatches.has(name) ||
+          previousTargets?.get(name) !== state.externalHttpTargets?.get(name)
+        ) {
+          live.mcpWatches.set(name, watch);
+        }
+      }
     }
     return updated.kind;
   } finally {
@@ -247,4 +266,11 @@ async function refreshMcpOnResume(
   }
 }
 
-export { closeSdkBridge, refreshMcpOnResume, resolveAcpServers, settleMcpResponse, settlePendingMcpCalls };
+export {
+  closeSdkBridge,
+  refreshMcpOnResume,
+  resetAcpMcp,
+  resolveAcpServers,
+  settleMcpResponse,
+  settlePendingMcpCalls,
+};
