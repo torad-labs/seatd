@@ -115,6 +115,8 @@ interface SdkBridgeHandle {
 type SdkMessageForwarder = (serverName: string, message: JsonRecord) => Promise<JsonRecord | undefined>;
 
 interface SdkBridgeOptions {
+  readonly hostSessionId?: string | undefined;
+  approveCall?(serverName: string, message: JsonRecord, options: { signal: AbortSignal }): Promise<boolean>;
   forward(serverName: string, message: JsonRecord): Promise<JsonRecord | undefined>;
   externalHttpOf?(serverName: string, routeId: string): RemoteMcpServer | undefined;
   manifestOf?(serverName: string): SdkMcpManifest | undefined;
@@ -235,6 +237,7 @@ interface WakeupWatchPort {
 }
 
 interface AcpSessionDeps extends AcpSessionEdges {
+  readonly hostSessionId?: string | undefined;
   readonly cwd: string;
   readonly prefix: string;
   readonly launch: ClaudeLaunchArgs;

@@ -76,8 +76,26 @@ export function writeNowToSeat(core: SeatCore, target: SeatBytes): Result<void, 
   });
 }
 
+/** Delegates query replies to this raw terminal until its stream ends, for this generation only. */
+export function delegateTerminalReplies(core: SeatCore, seat: SeatName): (() => void) | undefined {
+  const runtime = core.runtimes.get(seat);
+  if (runtime === undefined) {
+    return undefined;
+  }
+  runtime.rawTerminals ??= new Set();
+  const { rawTerminals: terminals } = runtime;
+  const attachment = Symbol("raw terminal");
+  terminals.add(attachment);
+  return (): void => {
+    terminals.delete(attachment);
+  };
+}
+
 /** The screen's answers to the program's own queries: terminal replies, never input. */
 export function replyToSeat(core: SeatCore, target: SeatBytes): Result<void, SeatGone> {
+  if ((liveRuntime(core, target.seat)?.rawTerminals?.size ?? 0) > 0) {
+    return ok();
+  }
   return withLiveProcess(core, target.seat, (seatProcess) => {
     seatProcess.write(target.bytes, "terminalReply");
   });

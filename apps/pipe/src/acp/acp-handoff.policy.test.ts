@@ -61,6 +61,45 @@ test("a delta handoff after the compaction gives only the turns since, without t
   expect(handoff).not.toContain("Now linux");
 });
 
+const HANDOFF_LIMIT = 32_000;
+const LONG_USER_PARAGRAPH_COUNT = 155;
+const HISTORY_TURN_COUNT = 24;
+const HISTORY_SENTENCE_COUNT = 200;
+const OVERSIZED_BRIEF_PARAGRAPH_COUNT = 3000;
+const BROKEN_WORD = /\b(?:backgroun|detai)\b/u;
+
+test("a long handoff keeps the complete opening brief and latest user instructions ahead of middle history", () => {
+  const opening = `${"Use the project’s own release gate. ".repeat(LONG_USER_PARAGRAPH_COUNT)}Verify /work/release/manifest.json.`;
+  const latest = `${"Keep the installed daemon untouched. ".repeat(LONG_USER_PARAGRAPH_COUNT)}Report the verified artifact hashes.`;
+  const handoff =
+    handoffPromptOf(
+      [
+        turn("brief", "user", opening),
+        ...Array.from({ length: HISTORY_TURN_COUNT }, (_, index) =>
+          turn(`work-${index}`, "assistant", `Progress note ${index}. `.repeat(HISTORY_SENTENCE_COUNT)),
+        ),
+        turn("instruction", "user", latest),
+        turn("finished", "assistant", "The release check passed."),
+      ].join("\n"),
+    ) ?? "";
+
+  expect(handoff).toContain(`User: ${opening}`);
+  expect(handoff).toContain(`User: ${latest}`);
+  expect(handoff).toContain("Assistant: The release check passed.");
+  expect(handoff).not.toContain("Progress note 0.");
+  expect(handoff.length).toBeLessThanOrEqual(HANDOFF_LIMIT);
+});
+
+test("a brief that exceeds the whole handoff budget keeps both ends without cutting words", () => {
+  const opening = `First verify the checkout. ${"background detail ".repeat(OVERSIZED_BRIEF_PARAGRAPH_COUNT)}Do not publish the release.`;
+  const handoff = handoffPromptOf(turn("brief", "user", opening)) ?? "";
+
+  expect(handoff).toContain("User: First verify the checkout.");
+  expect(handoff).toContain("Do not publish the release.");
+  expect(handoff).not.toMatch(BROKEN_WORD);
+  expect(handoff.length).toBeLessThanOrEqual(HANDOFF_LIMIT);
+});
+
 function queued(operation: "enqueue" | "remove", uuid: string, content?: string): string {
   return JSON.stringify({ type: "queue-operation", operation, commandUuid: uuid, content });
 }

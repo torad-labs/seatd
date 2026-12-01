@@ -117,6 +117,7 @@ export function runAttach(context: ServerVerbContext, args: AttachArguments): Pr
     viewport: undefined,
     canonical: undefined,
     shouldRestoreInputModes: args.shouldRestoreInputModes,
+    ...(args.shouldAnswerTerminalQueries === true && { shouldAnswerTerminalQueries: true }),
   });
 }
 

@@ -10,7 +10,7 @@ import {
 } from "./_acp-fake.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord, JsonValue } from "./acp.types.ts";
-import { recordField, stringField } from "./acp-json.policy.ts";
+import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
@@ -58,7 +58,7 @@ function asksDesktop(emitted: readonly JsonRecord[]): readonly string[] {
 }
 
 /** A session whose `agy` asks permission for one command in each turn, its answers recorded. */
-function startSession(mode: string): World {
+function startSession(mode: string, requestOf = permissionRequest): World {
   const answers: Answer[] = [];
   let turn = 0;
   const fake = createFakeAgy(async (method, _params, self) => {
@@ -68,7 +68,7 @@ function startSession(mode: string): World {
     if (method === "session/prompt") {
       turn += 1;
       const asked = turn;
-      self.emit(permissionRequest(asked, `run-${asked}`));
+      self.emit(requestOf(asked, `run-${asked}`));
       await waitUntil(() => answers.length >= asked || asksDesktop(emitted).length > 0);
       return { kind: "result", result: { stopReason: "end_turn" } };
     }
@@ -137,4 +137,50 @@ test("dontAsk set after acceptEdits puts agy back in the mode in which it asks, 
     .filter((call) => call.method === "session/set_mode")
     .map((call) => call.params.modeId);
   expect(modes).toEqual(["accept-edits", "default"]);
+});
+
+test("Desktop can deny an explicit session place even when ordinary tool permissions are bypassed", async () => {
+  const world = startSession("bypassPermissions", (id, toolCallId) => {
+    const request = permissionRequest(id, toolCallId);
+    return {
+      ...request,
+      params: {
+        ...recordField(request, "params"),
+        toolCall: {
+          toolCallId,
+          name: "call_mcp_tool",
+          rawInput: wireObject([
+            ["ServerName", "ccd_session"],
+            ["ToolName", "start_session"],
+            ["Arguments", { cwd: "/other" }],
+          ]),
+        },
+      },
+    };
+  });
+  world.stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Start there" } });
+  try {
+    await waitUntil(() => world.answers.length > 0 || asksDesktop(world.emitted).length > 0);
+    const ask = world.emitted.find((line) => recordField(line, "request")?.subtype === "can_use_tool");
+    expect(recordField(ask, "request")).toMatchObject(
+      wireObject([
+        ["tool_name", "mcp__ccd_session__start_session"],
+        ["input", { cwd: "/other" }],
+      ]),
+    );
+    expect(world.answers).toEqual([]);
+    world.stdin.push({
+      type: "control_response",
+      response: wireObject([
+        ["subtype", "success"],
+        ["request_id", ask?.request_id],
+        ["response", { behavior: "deny", message: "The user refused this place" }],
+      ]),
+    });
+    await waitUntil(() => world.answers.length > 0);
+    expect(world.answers).toEqual([{ id: 1, result: selected("reject") }]);
+  } finally {
+    world.stdin.end();
+    await world.running;
+  }
 });

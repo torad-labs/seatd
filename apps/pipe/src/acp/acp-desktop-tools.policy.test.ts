@@ -148,8 +148,12 @@ test("refuses bare conversation UUIDs and seat_N ids on Desktop session tools wi
     params: { name: "get_session", arguments: wireObject([["session_id", `local_${bareUuid}`]]) },
   });
   expect(validLocal.kind).toBe("call");
+});
 
-  const validBeforeUuid = prepareDesktopToolCall("ccd_session_mgmt", {
+test("list_events resolves self to the current Desktop session without rewriting its event cursor", () => {
+  const cursor = "11111111-2222-3333-4444-555555555555";
+  const host = "local_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const message = {
     jsonrpc: "2.0",
     id: 9,
     method: "tools/call",
@@ -157,11 +161,38 @@ test("refuses bare conversation UUIDs and seat_N ids on Desktop session tools wi
       name: "list_events",
       arguments: wireObject([
         ["session_id", "self"],
-        ["before_uuid", bareUuid],
+        ["before_uuid", cursor],
       ]),
     },
+  };
+  expect(prepareDesktopToolCall("ccd_session_mgmt", message, host)).toEqual({
+    kind: "call",
+    message: {
+      ...message,
+      params: {
+        ...message.params,
+        arguments: wireObject([
+          ["session_id", host],
+          ["before_uuid", cursor],
+        ]),
+      },
+    },
   });
-  expect(validBeforeUuid.kind).toBe("call");
+  expect(prepareDesktopToolCall("ccd_session_mgmt", message)).toEqual({ kind: "call", message });
+});
+
+test("a Desktop refusal of self never tells the caller to retry with self", () => {
+  const reply = {
+    id: 13,
+    result: { content: [{ type: "text", text: "Session self not found." }], isError: true },
+  };
+  const [block] = arrayField(
+    recordField(withDesktopToolReply("ccd_session_mgmt", reply), "result"),
+    "content",
+  ).filter(isJsonRecord);
+  const message = stringField(block, "text");
+  expect(message).toContain("Session self not found");
+  expect(message).not.toContain('pass "self"');
 });
 
 test("enriches Desktop Session not found error replies while leaving non-error transcript data untouched", () => {

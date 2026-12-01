@@ -1,4 +1,5 @@
 import type { JsonRecord, JsonValue } from "./acp.types.ts";
+import { clipHandoffText, fitHandoffTurns } from "./acp-handoff-budget.policy.ts";
 import { isJsonRecord, parseJsonRecordLine, recordField, stringField } from "./acp-json.policy.ts";
 import { withAnsweredPeerTurns, withOwedPeerTurns } from "./acp-peer-owed.policy.ts";
 
@@ -19,7 +20,6 @@ const QUEUE_OPERATION = "queue-operation";
 /** Claude Code's reason for a queued message a running turn took in, which was not taken back. */
 const ABSORBED_MID_TURN = "absorbed_mid_turn";
 const MAX_HANDOFF_CHARS = 32_000;
-const MAX_BLOCK_CHARS = 2000;
 const MAX_COMPACTED_CHARS = 16_000;
 const COMPACTED_HEADER = "Summary of the conversation before these turns:\n";
 const HANDOFF_HEADER =
@@ -27,19 +27,12 @@ const HANDOFF_HEADER =
 const DELTA_HANDOFF_HEADER =
   "The user spoke with another model since your last turn. Below are only the new turns that happened in between. Use them as background context for the user's message below without repeating this handoff.\n\n";
 
-function clipped(text: string, limit: number): string {
-  if (text.length <= limit) {
-    return text;
-  }
-  return `${text.slice(0, limit)}...`;
-}
-
 function blockSummaryOf(block: JsonRecord): string | undefined {
   const kind = stringField(block, "type");
   if (kind === "text") {
     const text = stringField(block, "text")?.trim() ?? "";
     if (text.length > 0) {
-      return clipped(text, MAX_BLOCK_CHARS);
+      return text;
     }
     return undefined;
   }
@@ -51,7 +44,7 @@ function blockSummaryOf(block: JsonRecord): string | undefined {
 
 function summarizeContent(content: JsonValue | undefined): string {
   if (typeof content === "string") {
-    return clipped(content.trim(), MAX_BLOCK_CHARS);
+    return content.trim();
   }
   if (!Array.isArray(content)) {
     return "";
@@ -257,14 +250,13 @@ function handoffPromptOf(jsonl: string | undefined, options?: HandoffOptions): s
   // A compaction among the turns handed over was made since the receiving model's last turn, by another model.
   let earlier = "";
   if (kept.summary !== undefined) {
-    earlier = `${COMPACTED_HEADER}${clipped(kept.summary, MAX_COMPACTED_CHARS)}\n\n`;
+    earlier = `${COMPACTED_HEADER}${clipHandoffText(kept.summary, MAX_COMPACTED_CHARS)}\n\n`;
   }
   if (turns.length === 0 && earlier.length === 0) {
     return undefined;
   }
-  const joined = turns.join("\n\n");
-  const room = MAX_HANDOFF_CHARS - earlier.length;
-  return `${header}${earlier}${joined.slice(Math.max(0, joined.length - room))}`;
+  const room = MAX_HANDOFF_CHARS - header.length - earlier.length;
+  return `${header}${earlier}${fitHandoffTurns(turns, room)}`;
 }
 
 export { handoffPromptOf, recordsOfJsonl };

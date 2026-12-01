@@ -173,7 +173,7 @@ describe("seatd attach's viewport", () => {
   );
 
   test(
-    "--raw asks for no viewport, whatever the window's size",
+    "--raw answers terminal queries and asks for no viewport, whatever the window's size",
     isolated(async (cleanups) => {
       const { daemon, exit } = await attachRun({
         cleanups,
@@ -181,7 +181,7 @@ describe("seatd attach's viewport", () => {
         size: { cols: 600, rows: 60 },
       });
       expect(daemon.attaches).toEqual([undefined]);
-      expect(daemon.attachRequests).toEqual([{ seat: SEAT, inputModes: true }]);
+      expect(daemon.attachRequests).toEqual([{ seat: SEAT, inputModes: true, terminalReplies: true }]);
       daemon.exit();
       expect(await exit).toBe(0);
     }),

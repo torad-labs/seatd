@@ -1,3 +1,4 @@
+import { isHostSession } from "@seatd/protocol/host-session";
 import type { JsonRecord, JsonValue } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { agyCatalogNameOf } from "./acp-mcp-status.policy.ts";
@@ -25,7 +26,7 @@ const BARE_UUID_PATTERN =
 const SEAT_ID_PATTERN = /^seat_[1-9]\d*$/u;
 const SESSION_NOT_FOUND_PATTERN = /\bSession (?<id>[^\s"'.]+(?:\.[^\s"'.]+)*) not found\b/u;
 const LOCAL_ID_HINT =
-  'Desktop session ids look like "local_<uuid>" (call ccd_session_mgmt list_sessions to find them, or pass "self" for this session).';
+  'Desktop session ids look like "local_<uuid>" (call ccd_session_mgmt list_sessions to find them).';
 const UPDATE_PLAN_SCOPES: readonly string[] = ["first_task", "continuation", "new_task"];
 
 type PreparedDesktopCall =
@@ -142,7 +143,11 @@ function stripStepOnlyScope(message: JsonRecord, params: JsonRecord, args: JsonR
 }
 
 /** Validates and normalizes an outbound `tools/call` to a Desktop SDK server. */
-function prepareDesktopToolCall(serverName: string, message: JsonRecord): PreparedDesktopCall {
+function prepareDesktopToolCall(
+  serverName: string,
+  message: JsonRecord,
+  hostSessionId?: string,
+): PreparedDesktopCall {
   if (stringField(message, "method") !== "tools/call") {
     return { kind: "call", message };
   }
@@ -154,6 +159,24 @@ function prepareDesktopToolCall(serverName: string, message: JsonRecord): Prepar
   const serverKey = agyCatalogNameOf(serverName);
   if (serverKey === "ccd_turn" && stringField(params, "name") === "update_plan") {
     return { kind: "call", message: stripStepOnlyScope(message, params, args) };
+  }
+  if (
+    serverKey === "ccd_session_mgmt" &&
+    params.name === "list_events" &&
+    args.session_id === "self" &&
+    hostSessionId !== undefined &&
+    isHostSession(hostSessionId)
+  ) {
+    return {
+      kind: "call",
+      message: {
+        ...message,
+        params: {
+          ...params,
+          arguments: wireObject([...Object.entries(args), ["session_id", hostSessionId]]),
+        },
+      },
+    };
   }
   if (SESSION_SERVERS.has(serverKey)) {
     const wrongId = wrongKindSessionIdIn(args);

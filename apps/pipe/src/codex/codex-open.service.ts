@@ -192,6 +192,7 @@ async function prepareCodexMcp(state: CodexState, parsedMcp: ParsedMcpServers): 
   }
   if (effectiveMcp.sdkNames.length > 0 && state.bridge === undefined) {
     state.bridge = await state.deps.startSdkBridge({
+      hostSessionId: state.deps.hostSessionId,
       forward: (serverName: string, message: JsonRecord) => forwardSdkToDesktop(state, serverName, message),
       manifestOf: (serverName: string) => state.sdkManifests.get(serverName),
       extraInstructionsOf: (serverName: string) =>

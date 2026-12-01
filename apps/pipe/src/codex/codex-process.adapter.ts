@@ -170,6 +170,7 @@ function sessionDeps(
     prefix: bridge.prefix,
     launch,
     pid: process.pid,
+    hostSessionId: Bun.env.CLAUDE_CODE_HOST_SESSION_ID,
     shutdown: options.signal,
     now: () => Date.now(),
     uuid: () => crypto.randomUUID(),

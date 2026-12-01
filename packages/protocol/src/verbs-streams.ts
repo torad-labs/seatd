@@ -26,6 +26,8 @@ export interface SubscribeArguments {
 
 export interface AttachArguments {
   readonly seat: string;
+  /** A writable raw terminal receives and answers the program's own queries. */
+  readonly shouldAnswerTerminalQueries?: boolean;
   /** `inputModes: true` opts this frontend into generated canonical input-mode checkpoints. */
   readonly shouldRestoreInputModes: boolean;
   /** Present selects viewport mode, and its grid is then checked against the viewport tier. */
@@ -50,9 +52,18 @@ export function parseViewportStream(
     return malformed(`${verb} inputModes must be a boolean`);
   }
   const shouldRestoreInputModes = inputModes === true;
+  const terminalReplies = rawField(argumentsOf(args), "terminalReplies");
+  if (terminalReplies !== undefined && typeof terminalReplies !== "boolean") {
+    return malformed(`${verb} terminalReplies must be a boolean`);
+  }
   const viewport = rawField(argumentsOf(args), "viewport");
   if (viewport === undefined || viewport === null) {
-    return ok({ seat: seat.value, shouldRestoreInputModes, viewport: undefined });
+    return ok({
+      seat: seat.value,
+      shouldRestoreInputModes,
+      viewport: undefined,
+      ...(terminalReplies === true && { shouldAnswerTerminalQueries: true }),
+    });
   }
   let grid: RawGridArguments = { cols: undefined, rows: undefined };
   if (isJsonObjectValue(viewport)) {

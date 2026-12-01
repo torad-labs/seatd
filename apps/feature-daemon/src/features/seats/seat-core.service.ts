@@ -36,6 +36,7 @@ export interface SeatRuntime {
   isScreenOpen: boolean;
   /** False once the screen's parser failed, so no further chunk reaches it. */
   isFeeding: boolean;
+  rawTerminals?: Set<symbol>;
   stopTimer: TimerId | undefined;
   /** The scope stop most recently started; a kill waits for it to answer. */
   pendingStop: Promise<void> | undefined;

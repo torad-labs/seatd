@@ -71,7 +71,7 @@ export function listen(generation: SeatGeneration, seatProcess: SeatProcess): vo
       }
       return;
     }
-    if (replies.length > 0) {
+    if (replies.length > 0 && (runtime.rawTerminals?.size ?? 0) === 0) {
       seatProcess.write(replies, "terminalReply");
     }
   });

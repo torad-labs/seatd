@@ -123,6 +123,7 @@ function createAcpSessionState(
   return {
     deps,
     pendingPermissions: new Map(),
+    approvedSessionPlaces: new Set(),
     pendingMcpCalls: new Map(),
     sdkManifests: new Map(),
     relayedListings: new Map(),
@@ -133,7 +134,6 @@ function createAcpSessionState(
     steer: createTurnSteerState(),
     discovered: undefined,
     live: undefined,
-    liveOpening: undefined,
     openingConnections: new Set(),
     unusableReason: undefined,
     bridge: undefined,

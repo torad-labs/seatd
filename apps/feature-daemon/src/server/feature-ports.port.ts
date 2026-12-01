@@ -101,6 +101,7 @@ export interface ServerAccess {
  * wall in front of submit.
  */
 export interface ServerSeats {
+  delegateTerminalReplies(seat: SeatName): (() => void) | undefined;
   /** With `external`, a pipe seat, whose caller starts its process (32-pipe-seats.md). */
   spawn(request: SpawnRequest, external?: ExternalLaunch): Promise<Result<SpawnedSeat, SpawnFailure>>;
   /** Pipe seats' launches, and what their callers report of the processes they started. */

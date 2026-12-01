@@ -45,7 +45,7 @@ interface TurnDrawer extends DrawerTaskMethods, DrawerRecordMethods {
   showCompacting(): void;
   onUpdate(update: JsonRecord): void;
   onUpdateOutsideTurn(update: JsonRecord): void;
-  cardForPermission(call: JsonRecord): ToolCard;
+  cardForCall(call: JsonRecord): ToolCard;
   presentToolCard(toolCallId: string, card: ToolCard): void;
   setToolResultOverride(toolCallId: string, text: string): void;
   completeSyntheticToolUse(toolCallId: string, text: string): void;
@@ -271,11 +271,7 @@ function createTurnDrawer(deps: TurnDrawerDeps): TurnDrawer {
         handleToolUpdate(state, update, true);
       }
     },
-    cardForPermission: (call: JsonRecord): ToolCard => {
-      const card = toolCardOf(call, state.mcpServerNames);
-      presentToolCardInTurn(state, stringField(call, "toolCallId"), card);
-      return card;
-    },
+    cardForCall: (call: JsonRecord): ToolCard => toolCardOf(call, state.mcpServerNames),
     presentToolCard: (toolCallId: string, card: ToolCard): void =>
       presentToolCardInTurn(state, toolCallId, card),
     setToolResultOverride: (toolCallId: string, text: string): void => {

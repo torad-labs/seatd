@@ -6,8 +6,8 @@ export function removeStream(ctx: ConnectionContext, stream: ActiveStream): void
   if (index >= 0) {
     ctx.streams.splice(index, 1);
   }
-  stream.unwatchRevision?.();
-  stream.unwatchRevision = undefined;
+  stream.disposeObserver?.();
+  stream.disposeObserver = undefined;
 }
 
 /**
@@ -17,8 +17,8 @@ export function removeStream(ctx: ConnectionContext, stream: ActiveStream): void
 export function dropStreamsPast(ctx: ConnectionContext, mark: number): void {
   for (const late of ctx.streams.splice(mark)) {
     late.subscription?.unsubscribe();
-    late.unwatchRevision?.();
-    late.unwatchRevision = undefined;
+    late.disposeObserver?.();
+    late.disposeObserver = undefined;
   }
 }
 
