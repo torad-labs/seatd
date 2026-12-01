@@ -16,17 +16,9 @@ import type { WakeupTranscriptStep, WakeupWatcher, WakeupWatchPort } from "./acp
 import { stringField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
-/*
- * Behavior tests for transcript-authoritative ACP sync guarantees on `seatd-pipe --acp`:
- * - backgrounded commands during unsolicited ACP self-turns unblock immediately via `GENERIC(RUNNING)` and
- *   close cleanly on final `PLANNER_RESPONSE` without wedging until the background task exits;
- * - thinking pauses longer than `unsolicitedIdleMs` do not split into bogus `end_turn` messages;
- * - dropped ACP message chunks are backfilled from `PLANNER_RESPONSE` before turn close;
- * - unarmed new `PLANNER_RESPONSE` steps reconcile without `[Message]`, and control requests trigger `pollNow`.
- */
-
 const FAST_IDLE_MS = 25;
-const THINKING_PAUSE_MS = 50;
+const THINKING_PAUSE_MS = 250;
+const STEP_PLANNED_TOOLS = 4275;
 const STEP_BG = 4276;
 const STEP_FINAL = 4277;
 const STEP_BACKFILL = 10;
@@ -110,6 +102,18 @@ async function startInitializedSession(): Promise<{
   return { agy, wakeup, harness, stdin, running };
 }
 
+/** agy can record a tool plan before delivering the corresponding ACP event. */
+function emitPlannedCommand(wakeup: FakeWakeupController): void {
+  wakeup.emit({
+    kind: "planner",
+    stepIndex: STEP_PLANNED_TOOLS,
+    thinking: "Checking build results...",
+    content: "",
+    toolCalls: [{ name: "run_command", input: wireObject([["CommandLine", "ctest"]]) }],
+    usage: undefined,
+  });
+}
+
 async function emitBackgroundedSelfTurn(
   agy: FakeAgy,
   wakeup: FakeWakeupController,
@@ -160,25 +164,11 @@ function countToolResultsFor(harness: SessionHarness, toolCallId: string): numbe
     .filter((entry) => entry?.type === "user" && JSON.stringify(entry).includes(toolCallId)).length;
 }
 
-function emitLateBackgroundExit(agy: FakeAgy, wakeup: FakeWakeupController): void {
-  agy.emit(
-    updateEnvelope({
-      sessionUpdate: "tool_call_update",
-      toolCallId: "bg-call-1",
-      status: "completed",
-      rawOutput: "All 86 tests passed",
-    }),
-  );
-  wakeup.emit({
-    kind: "wakeup_message",
-    sender: "agy-sess-1/task-4276",
-    taskId: "agy-sess-1/task-4276",
-    status: "completed",
-    summary: "Command exited with code 0.",
-  });
+function emitCompletedTool(agy: FakeAgy, toolCallId: string): void {
+  agy.emit(updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" }));
 }
 
-test("unsolicited ACP self-turn survives thinking pause, unblocks backgrounded tool via transcript, and ignores late tool_call_update", async () => {
+test("an unsolicited wakeup survives a thinking pause and closes while its tool runs in the background", async () => {
   const { agy, wakeup, harness, stdin, running } = await startInitializedSession();
   agy.emit(
     updateEnvelope({
@@ -186,41 +176,61 @@ test("unsolicited ACP self-turn survives thinking pause, unblocks backgrounded t
       content: { type: "text", text: "Checking build results..." },
     }),
   );
+  await waitUntil(() =>
+    harness.emitted.some((line) => JSON.stringify(line).includes("Checking build results")),
+  );
+  emitPlannedCommand(wakeup);
   await Bun.sleep(THINKING_PAUSE_MS);
   expect(harness.emitted.filter((line) => line.type === "result")).toHaveLength(0);
+  expect(harness.records.at(-1)?.isBusy).toBe(true);
   expect(wakeup.isPaused()).toBe(false);
 
   await emitBackgroundedSelfTurn(agy, wakeup, harness);
   await waitUntil(() => harness.emitted.filter((line) => line.type === "result").length === 1);
   await waitUntil(() => countToolResultsFor(harness, "bg-call-1") === 1);
-  expect(countToolResultsFor(harness, "bg-call-1")).toBe(1);
   expect(harness.records.at(-1)?.isBusy).toBe(false);
-
-  emitLateBackgroundExit(agy, wakeup);
+  expect(
+    harness.emitted.some(
+      (line) =>
+        line.subtype === "task_started" &&
+        line.task_id === "agy-sess-1/task-4276" &&
+        line.task_type === "local_bash",
+    ),
+  ).toBe(true);
   stdin.end();
   await running;
+});
 
-  expect(countToolResultsFor(harness, "bg-call-1")).toBe(1);
-  expect(harness.emitted).toContainEqual(
-    expect.objectContaining(
-      wireObject([
-        ["type", "system"],
-        ["subtype", "task_started"],
-        ["task_id", "agy-sess-1/task-4276"],
-        ["task_type", "local_bash"],
-      ]),
-    ),
+test("a late background completion still notifies without stalling a later text-only reply", async () => {
+  const { agy, wakeup, harness, stdin, running } = await startInitializedSession();
+  await emitBackgroundedSelfTurn(agy, wakeup, harness);
+  await waitUntil(() => harness.emitted.filter((line) => line.type === "result").length === 1);
+  const nextReply = "A later wakeup has only this reply.";
+  agy.emit(
+    updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: nextReply } }),
   );
-  expect(harness.emitted).toContainEqual(
-    expect.objectContaining(
-      wireObject([
-        ["type", "system"],
-        ["subtype", "task_notification"],
-        ["task_id", "agy-sess-1/task-4276"],
-        ["status", "completed"],
-      ]),
-    ),
-  );
+  emitCompletedTool(agy, "bg-call-1");
+  emitCompletedTool(agy, "agy-sess-1/task-4276");
+
+  try {
+    await waitUntil(() =>
+      harness.emitted.some(
+        (line) =>
+          line.subtype === "task_notification" &&
+          line.task_id === "agy-sess-1/task-4276" &&
+          line.status === "completed",
+      ),
+    );
+    await Bun.sleep(THINKING_PAUSE_MS);
+    expect(countToolResultsFor(harness, "bg-call-1")).toBe(1);
+    expect(harness.emitted.filter((line) => line.type === "result")).toHaveLength(2);
+    expect(
+      harness.emitted.filter((line) => line.type === "assistant" && JSON.stringify(line).includes(nextReply)),
+    ).toHaveLength(1);
+  } finally {
+    stdin.end();
+    await running;
+  }
 });
 
 test("backfills dropped ACP reply text on final PLANNER_RESPONSE, reconciles unarmed wakeups, and polls on host_sleep_notice", async () => {
