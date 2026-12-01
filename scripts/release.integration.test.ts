@@ -196,19 +196,45 @@ test("the linux-aarch64 guest refuses an export with no bun pin before building 
   });
 });
 
-test("the linux-aarch64 guest reuses a warm linux/arm64 image and rebuilds when a cached tag is linux/amd64", async () => {
-  await withReleaseTree(async (tree, commit, options) => {
-    options.env.DOCKER_IMAGE_ARCH = "linux/arm64";
-    const warm = await runToEnd(["bash", "scripts/release.sh", "--dry-run", commit], options);
-    expect(warm.exit, warm.stderr).toBe(0);
-    expect(await Bun.file(`${tree}/scratch/docker-build`).exists()).toBe(false);
-    expect(await Bun.file(`${tree}/scratch/docker-run`).text()).toMatch(DOCKER_RUN_ARGS);
-  });
-  await withReleaseTree(async (tree, commit, options) => {
-    options.env.DOCKER_IMAGE_ARCH = "linux/amd64";
-    const wrongArch = await runToEnd(["bash", "scripts/release.sh", "--dry-run", commit], options);
-    expect(wrongArch.exit, wrongArch.stderr).toBe(0);
-    expect(await Bun.file(`${tree}/scratch/docker-build`).text()).toMatch(DOCKER_BUILD_ARGS);
-    expect(await Bun.file(`${tree}/scratch/docker-run`).text()).toMatch(DOCKER_RUN_ARGS);
-  });
-});
+test.each([
+  { architecture: "linux/arm64", rebuilds: false },
+  { architecture: "linux/amd64", rebuilds: true },
+])(
+  "the linux-aarch64 lane rebuilds=$rebuilds for a cached $architecture image",
+  async ({ architecture, rebuilds }) => {
+    await withReleaseTree(async (tree, commit, options) => {
+      const exported = `${tree}/exported`;
+      const pending = `${tree}/pending`;
+      await setUp(["mkdir", exported, pending], options);
+      await setUp(
+        ["bash", "-o", "pipefail", "-c", 'git archive "$1" | tar -xf - -C "$2"', "export", commit, exported],
+        options,
+      );
+      const platform = "linux-aarch64";
+      options.env.DOCKER_IMAGE_ARCH = architecture;
+      const run = await runToEnd(
+        [
+          "bash",
+          "scripts/rig-build.sh",
+          platform,
+          commit,
+          RELEASED_VERSION,
+          exported,
+          pending,
+          options.env[runnerSetting(platform)] ?? "",
+        ],
+        options,
+      );
+      expect(run.exit, run.stderr).toBe(0);
+      const build = Bun.file(`${tree}/scratch/docker-build`);
+      const didBuild = await build.exists();
+      let buildArgs = "";
+      if (didBuild) {
+        buildArgs = await build.text();
+      }
+      expect(didBuild).toBe(rebuilds);
+      expect(DOCKER_BUILD_ARGS.test(buildArgs)).toBe(rebuilds);
+      expect(await Bun.file(`${tree}/scratch/docker-run`).text()).toMatch(DOCKER_RUN_ARGS);
+    });
+  },
+);

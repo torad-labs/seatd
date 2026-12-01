@@ -20,8 +20,6 @@ const TEST_TIMEOUT_MS = 20_000;
 const REAP_POLL_MS = 10;
 /** How long a killed hook may stay unreaped after the translator is gone, far under the hook's 30 s sleep. */
 const REAP_BOUND_MS = 1000;
-/** Time for startup to reach the step it is held at. */
-const STALL_SETTLE_MS = 500;
 
 /** An agent that answers every ACP request with a session, and marks `opened` when it is asked to open one. */
 function agentOf(opened: string): string {
@@ -127,15 +125,34 @@ test(
 /** Where startup is held when the launcher stops the translator, and what is laid to hold it there. */
 type StartupStall = "mcp share" | "agy open" | "SessionStart";
 
-/**
- * A launched translator held at one startup step. A FIFO no one writes holds an MCP share read for good (settings
- * files refuse non-regular files rather than blocking); an agent that never answers `initialize` holds agy's open; a
- * SessionStart hook that sleeps holds the open before agy starts.
- */
-async function stalledAt(
-  root: string,
-  stall: StartupStall,
-): Promise<Bun.Subprocess<"pipe", "ignore", "ignore">> {
+type StalledChild = Bun.Subprocess<"pipe", "ignore", "ignore">;
+
+interface StalledTranslator {
+  readonly child: StalledChild;
+  readonly entered: string;
+  readonly fifoWriter: StalledChild | undefined;
+}
+
+/** Open a write end, mark the reader's arrival, then hold the pipe open without supplying any bytes. */
+function holdShareRead(root: string, entered: string): StalledChild {
+  return Bun.spawn({
+    cmd: [
+      "/bin/sh",
+      "-c",
+      'exec 3>"$1"; touch "$2"; read -r hold',
+      "hold-share",
+      `${root}/share.json`,
+      entered,
+    ],
+    stdin: "pipe",
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+}
+
+/** The marker is written by the FIFO writer, fake agent, or hook once startup really reaches the stall. */
+async function stalledAt(root: string, stall: StartupStall): Promise<StalledTranslator> {
+  const entered = `${root}/startup-entered`;
   // The translator's own flags first: what follows `--stands-in-for` is the stood-in program's, as the launcher lays it.
   const flags = [`--acp-bin=${root}/agent.sh`, "--agy-reads=off"];
   let agent = agentOf(`${root}/agy-opened`);
@@ -144,9 +161,9 @@ async function stalledAt(
     await Bun.$`mkfifo ${root}/share.json`.quiet();
     flags.push(`--acp-mcp-share=${root}/share.json`);
   } else if (stall === "agy open") {
-    agent = "#!/bin/sh\nwhile IFS= read -r line; do :; done\n";
+    agent = `#!/bin/sh\nwhile IFS= read -r line; do touch '${entered}'; done\n`;
   } else {
-    const hook = { type: "command", command: `echo $$ > '${root}/hook-pid'; sleep ${HOOK_SLEEP_S}` };
+    const hook = { type: "command", command: `echo $$ > '${entered}'; sleep ${HOOK_SLEEP_S}` };
     await Bun.write(
       `${root}/hooks.json`,
       `{"hooks": {"SessionStart": [{"hooks": [${JSON.stringify(hook)}]}]}}`,
@@ -170,21 +187,24 @@ async function stalledAt(
     stderr: "ignore",
   });
   child.stdin.write(`${JSON.stringify(controlLine("init-1", { subtype: "initialize" }))}\n`);
-  return child;
+  let fifoWriter: StalledChild | undefined;
+  if (stall === "mcp share") {
+    fifoWriter = holdShareRead(root, entered);
+  }
+  return { child, entered, fifoWriter };
 }
 
 test.each(["mcp share", "agy open", "SessionStart"] as const)(
   "stopped while startup waits on its %s, a launched translator ends under the launcher's kill, leaving nothing",
   async (stall) => {
     const root = `/tmp/seatd-acp-startup-stop-${crypto.randomUUID()}`;
-    const child = await stalledAt(root, stall);
+    const { child, entered, fifoWriter } = await stalledAt(root, stall);
     let kill: ReturnType<typeof setTimeout> | undefined;
     let pid = 0;
     try {
-      await Bun.sleep(STALL_SETTLE_MS);
+      await readyWithin(() => peerPathExists(entered), `startup at ${stall}`);
       if (stall === "SessionStart") {
-        await readyWithin(() => peerPathExists(`${root}/hook-pid`), "the SessionStart hook start");
-        pid = Number.parseInt(await Bun.file(`${root}/hook-pid`).text(), 10);
+        pid = Number.parseInt(await Bun.file(entered).text(), 10);
       }
       const stoppedAt = Date.now();
       await child.stdin.end();
@@ -210,6 +230,10 @@ test.each(["mcp share", "agy open", "SessionStart"] as const)(
       if (child.exitCode === null && child.signalCode === null) {
         child.kill("SIGKILL");
         await child.exited;
+      }
+      if (fifoWriter !== undefined) {
+        fifoWriter.kill();
+        await fifoWriter.exited;
       }
       await Bun.$`rm -rf ${root}`.quiet();
     }
