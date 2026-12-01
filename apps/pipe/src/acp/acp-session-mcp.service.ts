@@ -46,6 +46,7 @@ type QueuedAction =
 interface AcpSessionState {
   readonly deps: AcpSessionDeps;
   readonly pendingPermissions: Map<string, PendingPermission>;
+  readonly approvedSessionPlaces: Set<string>;
   readonly pendingMcpCalls: Map<string, PendingMcpCall>;
   readonly sdkManifests: Map<string, SdkMcpManifest>;
   externalHttpTargets?: ExternalHttpRoutes | undefined;
@@ -65,7 +66,7 @@ interface AcpSessionState {
   discovered: DiscoveredSkills | undefined;
   live: LiveSession | undefined;
   /** Single-flight mutex for `ensureLiveSession`, so concurrent openers share one `agy` spawn. */
-  liveOpening: Promise<LiveSession | undefined> | undefined;
+  liveOpening?: Promise<LiveSession | undefined> | undefined;
   /**
    * Every `agy` this bridge started that is not its live one: one still answering `initialize`, and one whose open
    * failed. Closing a connection ends the child, so an exit of any kind closes these, and no `agy` outlives the

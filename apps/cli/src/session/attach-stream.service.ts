@@ -55,7 +55,11 @@ function attachRequestOf(choice: StreamChoice, dimensions: TerminalDimensions | 
   if (choice.isRawTransport) {
     // The daemon's mode checkpoint reaches --safe too, whose allowlist passes the seat's mouse modes in it,
     // so modes the seat set before its replayed history still decide what the mouse does.
-    return { seat: choice.seat, shouldRestoreInputModes: true };
+    return {
+      seat: choice.seat,
+      shouldRestoreInputModes: true,
+      ...(!choice.isSafeRender && choice.isReadOnly !== true && { shouldAnswerTerminalQueries: true }),
+    };
   }
   return {
     seat: choice.seat,

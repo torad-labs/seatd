@@ -6,6 +6,7 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatGone, SeatSignal, SpawnRequest } from "./seat.types.ts";
 import { type AdoptedSeat, takeOverSeats } from "./seat-adoption.service.ts";
 import {
+  delegateTerminalReplies,
   forgetExitedSeat,
   killSeat,
   replyToSeat,
@@ -181,6 +182,7 @@ export interface SeatService {
    * turn for them. The screen's `SeatReplies` is this, for the replies a deadline flush releases.
    */
   reply(seat: SeatName, bytes: Uint8Array): Result<void, SeatGone>;
+  delegateTerminalReplies(seat: SeatName): (() => void) | undefined;
   resize(seat: SeatName, size: GridSize): Result<void, SeatGone>;
   signal(seat: SeatName, signal: SeatSignal): Result<void, SeatGone>;
   /**
@@ -324,6 +326,7 @@ export function createSeatService(deps: SeatServiceDeps): SeatService {
     write: (seat: SeatName, bytes: Uint8Array) => writeToSeat(core, { seat, bytes }),
     writeNow: (seat: SeatName, bytes: Uint8Array) => writeNowToSeat(core, { seat, bytes }),
     reply: (seat: SeatName, bytes: Uint8Array) => replyToSeat(core, { seat, bytes }),
+    delegateTerminalReplies: (seat: SeatName) => delegateTerminalReplies(core, seat),
     resize: (seat: SeatName, size: GridSize) => resizeSeat(core, { seat, size }),
     signal: (seat: SeatName, signal: SeatSignal) => signalSeat(core, { seat, signal }),
     kill: (seat: SeatName, episodeLabel?: string) => killSeat(core, { seat, episodeLabel }),

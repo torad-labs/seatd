@@ -107,7 +107,7 @@ function newStream(
     flavor,
     decoder: new TextDecoder(),
     subscription: undefined,
-    unwatchRevision: undefined,
+    disposeObserver: undefined,
     queuedBytes: 0,
     queuedFrames: 0,
     shouldReportDrain: false,
@@ -155,7 +155,7 @@ function watchViewport(ctx: ConnectionContext, stream: ActiveStream): PreparedPa
   // Later revisions repaint memo-checked, so a cursor-only move, a recolor, a mode flip
   // or a synchronized-update flush reaches the client while a no-op turn paints nothing
   // (Dispatch.kt:1494-1496,1521-1524).
-  stream.unwatchRevision = ctx.features.screens.watchRevision(seat, (): void => {
+  stream.disposeObserver = ctx.features.screens.watchRevision(seat, (): void => {
     if (ctx.isEnded || ctx.hasReleased || stream.isGone) {
       return;
     }
@@ -237,6 +237,9 @@ export function startStreamFlow(ctx: ConnectionContext, outcome: StreamOutcome):
     // The prepared paint already contains retained history and its pending parser suffix,
     // with the live decoder seeded for unfinished UTF-8. Only later events stay held.
     stream.held.splice(0, retained.length);
+  }
+  if (outcome.kind === "attachStream" && outcome.shouldAnswerTerminalQueries === true) {
+    stream.disposeObserver = ctx.features.seats.delegateTerminalReplies(stream.seat);
   }
   const initialPaint = watchViewport(ctx, stream);
   let inputModes: string | undefined;

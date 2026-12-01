@@ -17,12 +17,15 @@ function dropPendingPermissions(state: AcpSessionState): void {
     if (pending.kind === "elicitation") {
       settleElicitationCard(state.live, pending, "Cancelled.");
       state.live?.connection.respond(pending.agyRequestId, { action: "cancel" });
+    } else if (pending.kind === "place") {
+      pending.resolve(false);
     } else {
       state.live?.connection.respond(pending.agyRequestId, permissionOutcomeOf(undefined));
     }
     state.deps.writeLine(controlCancelRequest(questionId));
   }
   state.pendingPermissions.clear();
+  state.approvedSessionPlaces.clear();
 }
 
 /** Stops the running turn or held background prompt, disarms reply-end, cancels `agy`, and resets wakeup state. */

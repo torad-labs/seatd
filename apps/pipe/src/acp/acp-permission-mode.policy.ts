@@ -1,7 +1,8 @@
 /*
  * Claude Code's permission modes as `agy`'s own session modes. `agy` names its modes as Claude's, in kebab case
  * (`default`, `accept-edits`, `auto`, `plan`; agy 1.5.15, November 24, 2026), and sets one with `session/set_mode`.
- * `bypassPermissions` has no `agy` mode: the bridge allows each request itself (`acp-session-live.service.ts`).
+ * `bypassPermissions` has no `agy` mode: the bridge allows local tool requests itself, while Desktop still
+ * decides approvals for sibling-session launches.
  * `dontAsk`, which refuses whatever is not already allowed, has none either: the bridge rejects each request itself.
  * For both, `agy` is put in its `default` mode, the one in which it asks: left in `accept-edits` or `auto` it would
  * go on approving on its own, and the bridge would never be asked. `agy` is never started with its own

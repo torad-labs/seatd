@@ -19,6 +19,8 @@ const REQUESTED_MODEL = "claude-haiku-5-5";
 const RESTART_BACKOFF_MS = 250;
 const REFUSED_SENDS = 2;
 const STARTING_READS = 3;
+// At the old cadence this many reads keeps the child busy for more than six seconds.
+const SLOW_STOP_READS = 45;
 const STARTED_REPLY = 'Started session "Research" (session_id: local_abc-123, name: r1).';
 
 function startSessionCall(args: JsonRecord): JsonRecord {
@@ -60,22 +62,18 @@ test("waits for a starting child to start and its model to hold before changing 
   expect(mcpReplyTextOf(out)).toContain(`switched model from "${WRONG_MODEL}" to "${REQUESTED_MODEL}"`);
 });
 
-test("waits for the stop to take before clearing the turn and sending the brief again", async () => {
-  const fake = createCcdSessionMgmtFake({ actualModel: WRONG_MODEL, runningReadsAfterStop: 2 });
-  await enforceStartSessionModel({
+test("a cross-harness swap can settle after six seconds and still receive its brief once", async () => {
+  const fake = createCcdSessionMgmtFake({ actualModel: WRONG_MODEL, runningReadsAfterStop: SLOW_STOP_READS });
+  const out = await enforceStartSessionModel({
     serverName: "ccd_session",
     message: USER_ASKED_START,
     reply: textReply(STARTED_REPLY),
     forward: fake.forward,
     sleep: fake.sleep,
   });
-  const tools = toolsOf(fake.calls);
-  expect(tools.slice(tools.indexOf("stop_session"), tools.indexOf("clear_session"))).toEqual([
-    "stop_session",
-    "get_session",
-    "get_session",
-    "get_session",
-  ]);
+
+  expect(fake.delivered).toEqual([{ model: REQUESTED_MODEL, message: "Research live protocols." }]);
+  expect(mcpReplyTextOf(out)).not.toContain("did not stop in time");
 });
 
 test("restarts again with a backoff when Desktop refuses the brief as still starting, until it is delivered", async () => {

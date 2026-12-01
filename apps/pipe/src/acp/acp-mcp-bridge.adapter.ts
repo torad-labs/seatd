@@ -103,16 +103,29 @@ async function readPostJson(
 async function forwardPost(
   parsed: JsonRecord,
   method: string | undefined,
-  options: { readonly state: BridgeState; readonly serverName: string },
+  options: { readonly state: BridgeState; readonly serverName: string; readonly signal: AbortSignal },
 ): Promise<Response> {
-  const { state, serverName } = options;
+  const { state, serverName, signal } = options;
   const undispatched = undispatchedOf(state.bridge, serverName, parsed, state.dispatching);
   if (undispatched.kind === "refused") {
     return jsonResponse(undispatched.reply);
   }
-  const prepared = prepareDesktopToolCall(serverName, undispatched.message);
+  const prepared = prepareDesktopToolCall(serverName, undispatched.message, state.bridge.hostSessionId);
   if (prepared.kind === "refused") {
     return jsonResponse(prepared.reply);
+  }
+  if (method === "tools/call" && state.bridge.approveCall !== undefined) {
+    const allowed = await state.bridge.approveCall(serverName, prepared.message, { signal });
+    if (allowed !== true || signal.aborted) {
+      return jsonResponse({
+        jsonrpc: "2.0",
+        id: parsed.id ?? null,
+        result: {
+          isError: true,
+          content: [{ type: "text", text: "Desktop did not approve this session place." }],
+        },
+      });
+    }
   }
   let reply: JsonRecord | undefined;
   try {
@@ -152,6 +165,9 @@ async function handlePost(request: Request, state: BridgeState, serverName: stri
   if (cached !== undefined) {
     return jsonResponse(cached, sessionHeadersOf(state.sessions, serverName, method));
   }
+  if (method === "tools/call" && (parsed.id === undefined || parsed.id === null)) {
+    return new Response("tools/call needs a request id", { status: HTTP_BAD_REQUEST });
+  }
   if (parsed.id === undefined) {
     void state.bridge.forward(serverName, parsed).catch((error: unknown) => {
       logBridge(
@@ -161,7 +177,7 @@ async function handlePost(request: Request, state: BridgeState, serverName: stri
     });
     return new Response(null, { status: HTTP_ACCEPTED });
   }
-  return await forwardPost(parsed, method, { state, serverName });
+  return await forwardPost(parsed, method, { state, serverName, signal: request.signal });
 }
 
 async function safeHandlePost(request: Request, state: BridgeState, serverName: string): Promise<Response> {

@@ -26,6 +26,7 @@ export type DispatchOutcome =
       readonly viewport: GridSize | undefined;
       readonly canonical: GridSize | undefined;
       readonly shouldRestoreInputModes: boolean;
+      readonly shouldAnswerTerminalQueries?: boolean;
     }
   | {
       readonly kind: "subscribeStream";

@@ -1,6 +1,10 @@
 import type { DecodedFrame } from "@seatd/protocol/frame-codec";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
-import { INCOMPLETE_FRAME_DEADLINE_MS, MAX_QUEUED_VERB_FRAMES } from "@seatd/protocol/limits";
+import {
+  INCOMPLETE_FRAME_DEADLINE_MS,
+  MAX_FRAMES_PER_CHUNK,
+  MAX_QUEUED_VERB_FRAMES,
+} from "@seatd/protocol/limits";
 import type { AuthenticationFailure } from "#features/access/access.service.ts";
 import type { TokenRefusal } from "./connection.types.ts";
 import type { ConnectionContext } from "./connection-context.types.ts";
@@ -77,10 +81,6 @@ function handleMalformedFrame(ctx: ConnectionContext): void {
     refuseToken(ctx, "invalidToken", "malformedFrame");
     return;
   }
-  if (ctx.pending.length >= MAX_QUEUED_VERB_FRAMES) {
-    destroyForLimit(ctx, "pendingFrames");
-    return;
-  }
   ctx.pending.push({ kind: "malformed", reason: "malformed frame" });
   pump(ctx);
 }
@@ -88,10 +88,6 @@ function handleMalformedFrame(ctx: ConnectionContext): void {
 function handlePayload(ctx: ConnectionContext, payload: JsonValue): void {
   if (ctx.state.kind === "preAuth") {
     handleTokenFrame(ctx, payload);
-    return;
-  }
-  if (ctx.pending.length >= MAX_QUEUED_VERB_FRAMES) {
-    destroyForLimit(ctx, "pendingFrames");
     return;
   }
   queueVerbFrame(ctx, payload);
@@ -102,7 +98,14 @@ function handleFrames(ctx: ConnectionContext, frames: readonly DecodedFrame[]): 
     if (ctx.isEnded || ctx.hasReleased) {
       return;
     }
-    if (frame.kind === "malformed") {
+    if (ctx.refusedForBacklog > 0 || ctx.pending.length >= MAX_QUEUED_VERB_FRAMES) {
+      // Preserve reply order without retaining overflow payloads or admitting more verbs.
+      if (ctx.refusedForBacklog >= MAX_FRAMES_PER_CHUNK) {
+        destroyForLimit(ctx, "pendingFrames");
+        return;
+      }
+      ctx.refusedForBacklog += 1;
+    } else if (frame.kind === "malformed") {
       handleMalformedFrame(ctx);
     } else {
       handlePayload(ctx, frame.payload);

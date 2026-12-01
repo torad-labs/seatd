@@ -10,11 +10,11 @@ function releaseStreams(ctx: ConnectionContext): void {
       ctx.logger.warn("unsubscribing stream during release threw", { error });
     }
     try {
-      stream.unwatchRevision?.();
+      stream.disposeObserver?.();
     } catch (error) {
-      ctx.logger.warn("unwatching stream revision during release threw", { error });
+      ctx.logger.warn("disposing stream observer during release threw", { error });
     }
-    stream.unwatchRevision = undefined;
+    stream.disposeObserver = undefined;
   }
   ctx.streams.length = 0;
   ctx.pendingStream = undefined;

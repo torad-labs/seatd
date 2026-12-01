@@ -164,6 +164,21 @@ function buildPending(ctx: ConnectionContext, payload: JsonValue): PendingEntry 
 function stepPump(ctx: ConnectionContext): void {
   const next = ctx.pending.shift();
   if (next === undefined) {
+    if (ctx.refusedForBacklog === 0) {
+      return;
+    }
+    batchOutbound(ctx, () => {
+      while (ctx.refusedForBacklog > 0 && !ctx.isEnded && !ctx.hasReleased) {
+        ctx.refusedForBacklog -= 1;
+        enqueueFrame(
+          ctx,
+          buildErrorFrame({
+            code: "SPAWN_FAILED",
+            reason: "verb queue full; retry after outstanding replies",
+          }),
+        );
+      }
+    });
     return;
   }
   if (next.kind === "malformed") {

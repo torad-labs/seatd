@@ -147,6 +147,7 @@ async function createAcpProcessDeps(options: AcpProcessOptions): Promise<AcpSess
     prefix: bridge.prefix,
     launch: { ...launch, mcpConfigs: resolveMcpLaunchInputs(launch.mcpConfigs ?? []) },
     pid: process.pid,
+    hostSessionId: Bun.env.CLAUDE_CODE_HOST_SESSION_ID,
     now: () => Date.now(),
     uuid: () => crypto.randomUUID(),
     writeLine: (line: JsonRecord): void => {

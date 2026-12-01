@@ -171,6 +171,7 @@ function sessionVerbsOf(connection: SeatdConnection): SessionVerbs {
           seat: request.seat,
           viewport: viewportArgsOf(viewport),
           inputModes: request.shouldRestoreInputModes,
+          terminalReplies: request.shouldAnswerTerminalQueries,
         }),
       );
     },

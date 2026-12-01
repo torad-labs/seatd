@@ -30,6 +30,7 @@ interface CodexStartOptions {
 }
 
 interface CodexSessionDeps {
+  readonly hostSessionId?: string | undefined;
   readonly cwd: string;
   readonly prefix: string;
   readonly launch: ClaudeLaunchArgs;

@@ -20,7 +20,9 @@ type PendingPermission =
       readonly kind: "permission";
       readonly agyRequestId: JsonValue;
       readonly options: readonly JsonValue[];
+      readonly placeKey?: string | undefined;
     }
+  | { readonly kind: "place"; readonly input: JsonRecord; resolve(isAllowed: boolean): void }
   | PendingElicitation;
 
 interface PendingMcpCall {

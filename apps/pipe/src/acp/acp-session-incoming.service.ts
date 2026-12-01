@@ -16,6 +16,7 @@ import { noteContextSize } from "./acp-session-context.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
+import { placeKeyOfCard } from "./acp-start-session-approval.service.ts";
 import { observeTurnUpdate } from "./acp-turn-steer.service.ts";
 
 /*
@@ -39,12 +40,15 @@ function handlePermissionRequest(
   const options = arrayField(request.params, "options");
   const call = recordField(request.params, "toolCall");
   const unprompted = unpromptedAnswerOf(state.permissionMode);
-  if (unprompted !== undefined || call === undefined) {
-    let picked: string | undefined;
-    if (unprompted !== undefined) {
-      picked = pickPermissionOption(options, unprompted);
-    }
-    live.connection.respond(request.id, permissionOutcomeOf(picked));
+  if (call === undefined) {
+    live.connection.respond(request.id, permissionOutcomeOf(undefined));
+    return;
+  }
+  const card = live.drawer.cardForCall(call);
+  // A shell permission mode cannot approve a place on Desktop's behalf.
+  const placeKey = placeKeyOfCard(card);
+  if (unprompted !== undefined && !(unprompted === "allow" && placeKey !== undefined)) {
+    live.connection.respond(request.id, permissionOutcomeOf(pickPermissionOption(options, unprompted)));
     return;
   }
   const toolUseId = stringField(call, "toolCallId");
@@ -55,9 +59,14 @@ function handlePermissionRequest(
   if (state.isTurnRunning) {
     state.hasTurnDrawnOutput = true;
   }
-  const card = live.drawer.cardForPermission(call);
+  live.drawer.presentToolCard(toolUseId, card);
   const questionId = state.deps.uuid();
-  state.pendingPermissions.set(questionId, { kind: "permission", agyRequestId: request.id, options });
+  state.pendingPermissions.set(questionId, {
+    kind: "permission",
+    agyRequestId: request.id,
+    options,
+    placeKey,
+  });
   state.deps.writeLine(
     sessionStateChangedFrame({ sessionId: live.sessionId, uuid: () => state.deps.uuid() }, "requires_action"),
   );

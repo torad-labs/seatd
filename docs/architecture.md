@@ -152,7 +152,9 @@ protocol version `1`, available capabilities and supported write encodings. Chec
 before using optional verbs or options.
 
 A request names a verb and its arguments. Replies arrive in request order; observer events
-can appear between them. Socket permissions control access to the endpoint, and a minted
+can appear between them. When the connection's verb queue is full, later requests receive
+an ordered refusal and can be retried after outstanding replies; sustained overload is still
+bounded. Socket permissions control access to the endpoint, and a minted
 attach token is limited to its own seat. The holder has a separate protocol, not a public
 client endpoint. See [Wire protocol 1](agent-integration.md#3-wire-protocol-1) for the
 handshake, framing, examples and typed client.

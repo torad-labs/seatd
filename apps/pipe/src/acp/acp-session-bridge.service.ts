@@ -20,6 +20,7 @@ import {
 import { unwaitedWatchOf } from "./acp-mcp-status.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { type AcpSessionState, storeManifests } from "./acp-session-mcp.service.ts";
+import { approveStartPlace } from "./acp-start-session-approval.service.ts";
 
 /*
  * Loopback SDK MCP bridge lifecycle and request forwarding for `seatd-pipe --acp`: starts the single-flight
@@ -122,6 +123,9 @@ async function openSdkBridgeOnce(state: AcpSessionState): Promise<SdkBridgeHandl
     return undefined;
   }
   const bridge = await state.deps.startSdkBridge({
+    hostSessionId: state.deps.hostSessionId,
+    approveCall: (serverName: string, message: JsonRecord, options: { readonly signal: AbortSignal }) =>
+      approveStartPlace(state, { serverName, message, signal: options.signal }),
     forward: (serverName: string, message: JsonRecord) => forwardSdkMessage(state, serverName, message),
     manifestOf: (serverName: string) => state.sdkManifests.get(serverName),
     externalHttpOf: (serverName: string, routeId: string) =>

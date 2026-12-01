@@ -25,6 +25,8 @@ import { writeContextUsage } from "./acp-session-context.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import { slashCommandsOf } from "./acp-session-live.service.ts";
 import { type AcpSessionState, storeManifests } from "./acp-session-mcp.service.ts";
+import type { PendingPermission } from "./acp-session-state.types.ts";
+import { startPlaceKey } from "./acp-start-session-approval.service.ts";
 import { steerQueuedUser } from "./acp-turn-steer.service.ts";
 
 /*
@@ -210,6 +212,34 @@ async function handleApplyFlagSettings(
   }
 }
 
+function settleToolPermission(
+  state: AcpSessionState,
+  pending: Exclude<PendingPermission, { readonly kind: "elicitation" }>,
+  response: JsonRecord,
+): void {
+  const body = recordField(response, "response");
+  const isAllowed = response.subtype === "success" && body?.behavior === "allow";
+  const updated = recordField(body, "updatedInput");
+  if (pending.kind === "place") {
+    pending.resolve(
+      isAllowed && (updated === undefined || startPlaceKey(updated) === startPlaceKey(pending.input)),
+    );
+    return;
+  }
+  let choice: "allow" | "reject" = "reject";
+  if (
+    isAllowed &&
+    (pending.placeKey === undefined || updated === undefined || startPlaceKey(updated) === pending.placeKey)
+  ) {
+    choice = "allow";
+  }
+  const picked = pickPermissionOption(pending.options, choice);
+  if (choice === "allow" && picked !== undefined && pending.placeKey !== undefined) {
+    state.approvedSessionPlaces.add(pending.placeKey);
+  }
+  state.live?.connection.respond(pending.agyRequestId, permissionOutcomeOf(picked));
+}
+
 function handleControlResponse(state: AcpSessionState, line: JsonRecord): void {
   const response = recordField(line, "response");
   const requestId = stringField(response, "request_id");
@@ -225,17 +255,7 @@ function handleControlResponse(state: AcpSessionState, line: JsonRecord): void {
   if (permission.kind === "elicitation") {
     settleElicitationResponse(state, permission, response);
   } else {
-    const body = recordField(response, "response");
-    const isAllowed =
-      stringField(response, "subtype") === "success" && stringField(body, "behavior") === "allow";
-    let kind: "allow" | "reject" = "reject";
-    if (isAllowed) {
-      kind = "allow";
-    }
-    state.live?.connection.respond(
-      permission.agyRequestId,
-      permissionOutcomeOf(pickPermissionOption(permission.options, kind)),
-    );
+    settleToolPermission(state, permission, response);
   }
   if (state.live !== undefined && state.pendingPermissions.size === 0) {
     state.deps.writeLine(

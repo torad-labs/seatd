@@ -46,6 +46,7 @@ function minimalSessionState(deps: AcpSessionDeps): AcpSessionState {
     ...BASE_FIELDS,
     deps,
     pendingPermissions: new Map(),
+    approvedSessionPlaces: new Set(),
     pendingMcpCalls: new Map(),
     sdkManifests: new Map(),
     relayedListings: new Map(),

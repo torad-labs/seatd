@@ -80,8 +80,8 @@ export interface ActiveStream extends SeatObserver {
   readonly flavor: StreamFlavor;
   readonly decoder: TextDecoder;
   subscription: EventSubscription | undefined;
-  /** Drops the screen revision watch; set for viewport streams once their ack is queued. */
-  unwatchRevision: (() => void) | undefined;
+  /** Releases the viewport watch or raw terminal delegation when this observer goes away. */
+  disposeObserver: (() => void) | undefined;
   queuedBytes: number;
   queuedFrames: number;
   shouldReportDrain: boolean;
@@ -149,6 +149,7 @@ export interface ConnectionContext extends ServerConnectionDeps {
   readonly decoder: FrameDecoder;
   readonly timers: ConnectionTimers;
   readonly pending: PendingEntry[];
+  refusedForBacklog: number;
   readonly outbound: OutboundEntry[];
   readonly streams: ActiveStream[];
   /**

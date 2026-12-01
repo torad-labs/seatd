@@ -21,8 +21,10 @@ const START_POLL_LIMIT = 20;
 const START_POLL_MS = 200;
 const SETTLE_POLL_LIMIT = 10;
 const SETTLE_POLL_MS = 200;
-const STOP_POLL_LIMIT = 40;
-const STOP_POLL_MS = 150;
+const STOP_POLL_LIMIT = 56;
+const STOP_FAST_POLLS = 24;
+const STOP_FAST_POLL_MS = 150;
+const STOP_SLOW_POLL_MS = 500;
 
 /** One child session as the enforcer addresses it: how to reach Desktop, and how to wait between polls. */
 interface ChildSessionLink {
@@ -125,18 +127,24 @@ async function readWhileRunning(link: ChildSessionLink, pollsLeft: number): Prom
   if (isMcpReplyError(reply)) {
     return false;
   }
-  if (!sessionStatusFromReply(reply).isRunning) {
+  const { isStarting, isRunning } = sessionStatusFromReply(reply);
+  if (!(isStarting || isRunning)) {
     return true;
   }
   if (pollsLeft <= 1) {
     return false;
   }
-  await link.sleep(STOP_POLL_MS);
+  // Stop can be held behind old-child termination, scope admission and replacement init.
+  let interval = STOP_SLOW_POLL_MS;
+  if (STOP_POLL_LIMIT - pollsLeft < STOP_FAST_POLLS) {
+    interval = STOP_FAST_POLL_MS;
+  }
+  await link.sleep(interval);
   return await readWhileRunning(link, pollsLeft - 1);
 }
 
 /**
- * Reads the child with `get_session` until Desktop no longer reports its turn running, within a short bound, and
+ * Reads the child with `get_session` until Desktop reports the child neither starting nor running, and
  * says whether it saw the turn end.
  */
 function awaitTurnStopped(link: ChildSessionLink): Promise<boolean> {

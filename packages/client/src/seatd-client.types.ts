@@ -115,6 +115,8 @@ export interface AttachRequest {
    * legacy output semantics. Older daemons may ignore the optional `inputModes` wire field.
    */
   readonly shouldRestoreInputModes?: boolean;
+  /** Only for a writable raw terminal that renders the program's terminal queries. */
+  readonly shouldAnswerTerminalQueries?: boolean;
   /** Present asks for a crop of the seat's screen rather than its raw byte stream. */
   readonly viewport?: GridRequest;
 }

@@ -50,5 +50,5 @@ export const MAX_OBSERVER_QUEUE_FRAMES = 256;
 /** Frames one chunk may carry before the connection is destroyed (`server/SocketServer.kt:178`). */
 export const MAX_FRAMES_PER_CHUNK = 1024;
 
-/** Verb frames queued for one connection before it is destroyed (`server/SocketServer.kt:118`). */
+/** Verb frames queued for one connection before new requests are refused (`server/SocketServer.kt:118`). */
 export const MAX_QUEUED_VERB_FRAMES = 256;

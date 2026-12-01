@@ -58,6 +58,7 @@ function contextOf(deps: ServerConnectionDeps): ConnectionContext {
     decoder: new FrameDecoder({ maxFramesPerPush: MAX_FRAMES_PER_CHUNK }),
     timers: { auth: undefined, idle: undefined, incomplete: undefined },
     pending: [],
+    refusedForBacklog: 0,
     outbound: [],
     streams: [],
     ownedEpisodes: [],
