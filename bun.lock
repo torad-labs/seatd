@@ -16,7 +16,7 @@
     },
     "apps/cli": {
       "name": "@seatd/cli",
-      "version": "0.1.1",
+      "version": "0.1.0",
       "bin": {
         "seat": "./src/launch/main.ts",
         "seatd": "./src/cli/seatd-entry.ts",
@@ -46,7 +46,7 @@
     },
     "apps/pipe": {
       "name": "@seatd/pipe",
-      "version": "0.1.1",
+      "version": "0.1.0",
       "bin": {
         "seatd-pipe": "./src/main.ts",
       },
@@ -70,7 +70,7 @@
     },
     "apps/web": {
       "name": "@seatd/web",
-      "version": "0.1.1",
+      "version": "0.1.0",
       "bin": {
         "seatd-web": "./src/main.ts",
       },
