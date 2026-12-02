@@ -2,7 +2,6 @@ import { AUTHENTICATED_IDLE_TIMEOUT_MS } from "@seatd/protocol/limits";
 import type {
   PipeControlAnswerQuestionAction,
   PipeControlArguments,
-  PipeControlSetModelAction,
 } from "@seatd/protocol/verb-pipe-control";
 import { pipeControlResultOf } from "@seatd/protocol/verb-pipe-control-results";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
@@ -107,13 +106,14 @@ function siblingsOf(context: PipeControlContext, target: SeatSummary): readonly 
 async function runSetModel(
   context: PipeControlContext,
   target: SeatSummary,
-  action: PipeControlSetModelAction,
+  options: { readonly model: string; readonly shouldReportUncertain: true | undefined },
 ): Promise<VerbReply> {
   const { inputs } = context.features.seats.pipes;
   const attempt: SetModelAttempt = {
     seat: target.seat,
-    model: action.model,
+    model: options.model,
     deadline: inputs.monotonicMs() + SET_MODEL_BUDGET_MS,
+    shouldReportUncertain: options.shouldReportUncertain,
     unanswered: [],
   };
   if (target.hostSession !== undefined) {
@@ -137,7 +137,7 @@ async function runSetModel(
   if (isCallerGone(context)) {
     return failedSwitch(attempt, { reason: "the caller disconnected before the model was switched" });
   }
-  const outcome = await inputs.offerControl(target.seat, { kind: "pipeSetModel", model: action.model });
+  const outcome = await inputs.offerControl(target.seat, { kind: "pipeSetModel", model: options.model });
   if (outcome.ok) {
     return switched(attempt, { via: "pipe", note: outcome.note });
   }
@@ -147,8 +147,12 @@ async function runSetModel(
 async function runAnswerQuestion(
   context: PipeControlContext,
   target: SeatSummary,
-  action: PipeControlAnswerQuestionAction,
+  options: {
+    readonly action: PipeControlAnswerQuestionAction;
+    readonly shouldReportUncertain: true | undefined;
+  },
 ): Promise<VerbReply> {
+  const { action, shouldReportUncertain } = options;
   const { inputs } = context.features.seats.pipes;
   if (!inputs.hasCapability(target.seat, "answer-question")) {
     return {
@@ -182,7 +186,10 @@ async function runAnswerQuestion(
       }),
     };
   }
-  if (!outcome.ok && (outcome.errorKind === "not-pending" || outcome.errorKind === "uncertain")) {
+  if (
+    !outcome.ok &&
+    (outcome.errorKind === "not-pending" || (shouldReportUncertain && outcome.errorKind === "uncertain"))
+  ) {
     return {
       kind: "reply",
       result: pipeControlResultOf({
@@ -227,9 +234,15 @@ function runPipeControl(context: PipeControlContext, args: PipeControlArguments)
     });
   }
   if (args.action.kind === "setModel") {
-    return runSetModel(context, target, args.action);
+    return runSetModel(context, target, {
+      model: args.action.model,
+      shouldReportUncertain: args.shouldReportUncertain,
+    });
   }
-  return runAnswerQuestion(context, target, args.action);
+  return runAnswerQuestion(context, target, {
+    action: args.action,
+    shouldReportUncertain: args.shouldReportUncertain,
+  });
 }
 
 function pipeControlVerbs(features: PipeControlVerbPorts): PipeControlVerbs {

@@ -87,6 +87,17 @@ describe("pipeControl arguments", () => {
   });
 });
 
+test("only an explicit opt-in allows the daemon to send an uncertain result", () => {
+  const action = { kind: "setModel", model: "claude-opus-4-6" } as const;
+  const legacy = { seat: "eli", action };
+  const modern = { ...legacy, shouldReportUncertain: true } as const;
+  expect(pipeControlArgumentsOf(legacy)).toEqual(legacy);
+  const wire = pipeControlArgumentsOf(modern);
+  expect(wire).toEqual({ ...legacy, acceptUncertain: true });
+  expect(parsePipeControl(wire)).toEqual({ ok: true, value: modern });
+  expect(parsePipeControl({ ...legacy, acceptUncertain: "true" })).toEqual({ ok: true, value: legacy });
+});
+
 describe("pipeControl results", () => {
   test("round-trips setModel switched and unsupported replies with wire persistedInDesktop", () => {
     const switched: PipeControlResult = {

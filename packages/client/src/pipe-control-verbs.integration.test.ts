@@ -42,7 +42,11 @@ describe("pipeControl setModel client helper", () => {
       expect(seen).toEqual([
         {
           verb: "pipeControl",
-          args: { seat: "eli", action: { kind: "setModel", model: "claude-antigravity--gem-4-carbon" } },
+          args: {
+            seat: "eli",
+            acceptUncertain: true,
+            action: { kind: "setModel", model: "claude-antigravity--gem-4-carbon" },
+          },
         },
       ]);
     } finally {
@@ -122,12 +126,13 @@ describe("pipeControl answerQuestion client helper", () => {
           verb: "pipeControl",
           args: {
             seat: "eli",
+            acceptUncertain: true,
             action: { kind: "answerQuestion", toolUseId: "toolu_1", answers: { question: "Yes" } },
           },
         },
         {
           verb: "pipeControl",
-          args: { seat: "eli", action: { kind: "answerQuestion", deny: true } },
+          args: { seat: "eli", acceptUncertain: true, action: { kind: "answerQuestion", deny: true } },
         },
       ]);
     } finally {

@@ -14,6 +14,7 @@ interface SetModelAttempt {
   readonly seat: SeatName;
   readonly model: string;
   readonly deadline: number;
+  readonly shouldReportUncertain: true | undefined;
   /** Siblings that put the call to Desktop and heard nothing back: Desktop may still make that switch. */
   readonly unanswered: SeatName[];
 }
@@ -48,7 +49,7 @@ function failedSwitch(
 ): VerbReply {
   const reason = joined(failure.reason, stillMayLand(attempt)) ?? failure.reason;
   let status: "unsupported" | "uncertain" | undefined = failure.settled;
-  if (failure.errorKind === "uncertain" || attempt.unanswered.length > 0) {
+  if (attempt.shouldReportUncertain && (failure.errorKind === "uncertain" || attempt.unanswered.length > 0)) {
     status = "uncertain";
   }
   if (status === undefined) {

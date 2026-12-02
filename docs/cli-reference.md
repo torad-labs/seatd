@@ -1066,11 +1066,12 @@ confirmed, may still take effect), `refused`, or for `answer` `not-pending`, and
 every command's is: `UNSUPPORTED`, `UNCERTAIN` or `NOT_PENDING` for a status the daemon answered with, else the daemon's
 or the client's own (`BACKEND_DENIED`, `UNKNOWN_SEAT`, …). A program reads `status`, `error` and `mayStillLand`, never
 `reason` or `note`: those are wording for people and change without notice. A refusal with a daemon's code changed
-nothing; one with the client's own `UNREACHABLE` or `PROTOCOL` says nothing of what the daemon did. A daemon older than
-`uncertain` reports such a failure as `refused`. `seat` is the seat a daemon's
-answer names; when the call failed instead, refused by the daemon or by the client before it reached one, it is the
-seat as it was typed. A failure exits 4,
-or 3 for a seat that is not running.
+nothing when both the CLI and daemon support `uncertain`. One with the client's own `UNREACHABLE` or `PROTOCOL` says
+nothing of what the daemon did. A v0.1.0 CLI or daemon uses the original failure response, with any warning in its
+reason. Direct protocol 1 clients that can decode `status: "uncertain"` opt in with `acceptUncertain: true` in the
+`pipeControl` arguments, alongside `seat` and `action`. Older daemons ignore this optional field; newer daemons
+keep the original failure response for requests that omit it. `seat` is the seat a daemon's answer names; if no
+result was returned, it is the seat as typed. A failure exits 4, or 3 for a seat that is not running.
 
 ## Maintenance
 

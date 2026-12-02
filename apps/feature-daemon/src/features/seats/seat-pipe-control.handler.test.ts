@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import {
   createWorld,
   decodedValueOf,
@@ -88,7 +89,11 @@ test("pipeControl setModel starts no further attempt once its caller has disconn
   const pollB = pollLauncher(world.inputs, sibB, ["desktop-set-model"]);
   const caller = new AbortController();
   const switched = world.callControl(
-    { seat: target.seat, action: { kind: "setModel", model: "claude-opus-4-6" } },
+    {
+      seat: target.seat,
+      action: { kind: "setModel", model: "claude-opus-4-6" },
+      shouldReportUncertain: true,
+    },
     caller.signal,
   );
   expect((await expectCommand(pollA)).kind).toBe("desktopSetModel");
@@ -199,47 +204,63 @@ test("pipeControl routes answerQuestion directly and preserves answered / not-pe
   });
 });
 
-test("pipeControl answers a setModel whose own switch may still take effect uncertain, not refused", async () => {
-  const desk = makeSeat("desk", "local_d");
-  const world = createWorld([desk]);
-  const poll = pollLauncher(world.inputs, desk, ["pipe-set-model"]);
-  const switchCall = world.callControl({
-    seat: desk.seat,
-    action: { kind: "setModel", model: "claude-opus-4-6" },
-  });
-  const toSwitch = await expectCommand(poll);
-  const partWay = "writing set_model to the program failed part way; the switch may still take effect";
-  await reportOutcome(world.inputs, desk, {
-    id: toSwitch.id,
-    ok: false,
-    reason: partWay,
-    errorKind: "uncertain",
-  });
-  expect(decodedValueOf(await switchCall)).toEqual({
-    seat: desk.seat,
-    kind: "setModel",
-    status: "uncertain",
-    reason: partWay,
-  });
-});
+test.each([[false], [true]])(
+  "setModel preserves a v0.1.0 refusal unless the caller opts in (%s)",
+  async (shouldReportUncertain) => {
+    const desk = makeSeat("desk", "local_d");
+    const world = createWorld([desk]);
+    const poll = pollLauncher(world.inputs, desk, ["pipe-set-model"]);
+    const switchCall = world.callControl({
+      seat: desk.seat,
+      action: { kind: "setModel", model: "claude-opus-4-6" },
+      ...(shouldReportUncertain && { shouldReportUncertain: true as const }),
+    });
+    const toSwitch = await expectCommand(poll);
+    const reason = "writing set_model to the program failed part way; the switch may still take effect";
+    await reportOutcome(world.inputs, desk, {
+      id: toSwitch.id,
+      ok: false,
+      reason,
+      errorKind: "uncertain",
+    });
+    let expected: VerbReply = { kind: "refused", failure: { code: "BACKEND_DENIED", reason } };
+    if (shouldReportUncertain) {
+      expected = {
+        kind: "reply",
+        result: { seat: desk.seat, kind: "setModel", status: "uncertain", reason },
+      };
+    }
+    expect(await switchCall).toEqual(expected);
+  },
+);
 
-test("pipeControl answers an answerQuestion still being written when time ran out uncertain, not refused", async () => {
-  const desk = makeSeat("desk", "local_d");
-  const world = createWorld([desk]);
-  const poll = pollLauncher(world.inputs, desk, ["answer-question"]);
-  const answerCall = world.callControl({ seat: desk.seat, action: { kind: "answerQuestion", deny: true } });
-  const toAnswer = await expectCommand(poll);
-  const writing = "the answer was still being written to the program when 7000 ms ran out; it may still land";
-  await reportOutcome(world.inputs, desk, {
-    id: toAnswer.id,
-    ok: false,
-    reason: writing,
-    errorKind: "uncertain",
-  });
-  expect(decodedValueOf(await answerCall)).toEqual({
-    seat: desk.seat,
-    kind: "answerQuestion",
-    status: "uncertain",
-    reason: writing,
-  });
-});
+test.each([[false], [true]])(
+  "answerQuestion preserves a v0.1.0 refusal unless the caller opts in (%s)",
+  async (shouldReportUncertain) => {
+    const desk = makeSeat("desk", "local_d");
+    const world = createWorld([desk]);
+    const poll = pollLauncher(world.inputs, desk, ["answer-question"]);
+    const answerCall = world.callControl({
+      seat: desk.seat,
+      action: { kind: "answerQuestion", deny: true },
+      ...(shouldReportUncertain && { shouldReportUncertain: true as const }),
+    });
+    const toAnswer = await expectCommand(poll);
+    const reason =
+      "the answer was still being written to the program when 7000 ms ran out; it may still land";
+    await reportOutcome(world.inputs, desk, {
+      id: toAnswer.id,
+      ok: false,
+      reason,
+      errorKind: "uncertain",
+    });
+    let expected: VerbReply = { kind: "refused", failure: { code: "BACKEND_DENIED", reason } };
+    if (shouldReportUncertain) {
+      expected = {
+        kind: "reply",
+        result: { seat: desk.seat, kind: "answerQuestion", status: "uncertain", reason },
+      };
+    }
+    expect(await answerCall).toEqual(expected);
+  },
+);

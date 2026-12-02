@@ -92,7 +92,11 @@ test("a Desktop call that went unanswered is named in the answer and flagged as 
 
   const siblingPollAgain = pollLauncher(world.inputs, sibling, ["desktop-set-model"]);
   const targetPollAgain = pollLauncher(world.inputs, target, ["pipe-set-model"]);
-  const refusedCall = world.callControl({ seat: target.seat, action: { kind: "setModel", model: MODEL } });
+  const refusedCall = world.callControl({
+    seat: target.seat,
+    action: { kind: "setModel", model: MODEL },
+    shouldReportUncertain: true,
+  });
   const again = await expectCommand(siblingPollAgain);
   await reportOutcome(world.inputs, sibling, { ...unanswered, id: again.id });
   const toTargetAgain = await expectCommand(targetPollAgain);

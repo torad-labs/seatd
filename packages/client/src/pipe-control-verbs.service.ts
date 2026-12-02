@@ -20,7 +20,10 @@ function sendPipeControl(
   if (!connection.hello.capabilities.includes(PIPE_CONTROL_CAPABILITY)) {
     return Promise.resolve(err(unadvertisedFailure(PIPE_CONTROL_CAPABILITY)));
   }
-  return connection.sendVerb("pipeControl", pipeControlArgumentsOf({ seat, action }));
+  return connection.sendVerb(
+    "pipeControl",
+    pipeControlArgumentsOf({ seat, action, shouldReportUncertain: true }),
+  );
 }
 
 export function pipeControlVerbsOf(connection: SeatdConnection): PipeControlClientVerbs {
