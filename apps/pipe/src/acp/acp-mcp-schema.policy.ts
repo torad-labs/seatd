@@ -2,7 +2,7 @@ import type { JsonRecord, JsonValue } from "./acp.types.ts";
 import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { isEagerTool } from "./acp-mcp-share.policy.ts";
 import type { ServerShare } from "./acp-mcp-share.types.ts";
-import { argumentNamesOf, argumentSignatureOf } from "./acp-mcp-signature.policy.ts";
+import { argumentSignatureOf, groupedArgumentsOf } from "./acp-mcp-signature.policy.ts";
 
 /*
  * Compacts Claude Desktop SDK MCP `tools/list` schemas for `agy`, which declares every MCP tool to the model up
@@ -169,17 +169,16 @@ function signedToolOf(tool: JsonRecord, maxBytes: number): JsonRecord | undefine
       }
     }
   }
-  const names = argumentNamesOf(inputSchema);
-  if (names === undefined) {
+  const groups = groupedArgumentsOf(inputSchema);
+  if (groups === undefined) {
     return undefined;
   }
-  return describedToolOf(tool, `Args, typed in instructions.md: ${names}`, maxBytes);
+  return describedToolOf(tool, `Args by type (details in instructions.md): ${groups}`, maxBytes);
 }
 
 /**
- * One tool within `maxBytes`, keeping as much of what its arguments are as fits: its typed schema with
- * its description, the schema with a shorter description, its arguments as one line in the description, their names
- * alone, and only then a bare pointer to `instructions.md`.
+ * One tool within `maxBytes`: try the typed schema with shorter prose, then a typed signature,
+ * then arguments grouped by type, and only then a bare pointer to `instructions.md`.
  */
 function compactToolRecord(tool: JsonRecord, maxBytes: number): JsonRecord {
   for (const descriptionLimit of TYPED_DESC_LIMITS) {

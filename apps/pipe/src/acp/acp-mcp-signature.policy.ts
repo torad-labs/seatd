@@ -121,22 +121,36 @@ function argumentSignatureOf(inputSchema: JsonRecord | undefined, depth: number)
   return objectShapeOf(inputSchema, depth);
 }
 
-/** The argument names alone, the optional ones marked, for a tool whose one-line signature is itself too long. */
-function argumentNamesOf(inputSchema: JsonRecord | undefined): string | undefined {
+function shallowArgumentTypeOf(property: JsonValue | undefined): string {
+  if (!isJsonRecord(property)) {
+    return "unknown";
+  }
+  const kind = stringField(property, "type");
+  return SCALAR_KINDS.get(kind ?? "") ?? shapeOf(property, 0);
+}
+
+/** Groups wide signatures by type. Scalar enum values stay in the full reference. */
+function groupedArgumentsOf(inputSchema: JsonRecord | undefined): string | undefined {
   const properties = recordField(inputSchema, "properties");
   if (inputSchema === undefined || properties === undefined || Object.keys(properties).length === 0) {
     return undefined;
   }
   const required = new Set(arrayField(inputSchema, "required"));
-  const names: string[] = [];
-  for (const name of Object.keys(properties)) {
-    if (required.has(name)) {
-      names.push(name);
+  const groups = new Map<string, string[]>();
+  for (const [name, property] of Object.entries(properties)) {
+    let field = name;
+    if (!required.has(name)) {
+      field += "?";
+    }
+    const shape = shallowArgumentTypeOf(property);
+    const fields = groups.get(shape);
+    if (fields === undefined) {
+      groups.set(shape, [field]);
     } else {
-      names.push(`${name}?`);
+      fields.push(field);
     }
   }
-  return names.join(", ");
+  return Array.from(groups, ([shape, fields]) => `${shape}: ${fields.join(", ")}`).join("; ");
 }
 
-export { argumentNamesOf, argumentSignatureOf };
+export { argumentSignatureOf, groupedArgumentsOf };

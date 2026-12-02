@@ -84,7 +84,7 @@ function sampleWideStartSessionTool(): JsonRecord {
   ]);
 }
 
-test("keeps compact schemas typed, and a tool too wide for a signature still names every argument", () => {
+test("keeps compact schemas typed and groups the arguments of a tool too wide for a signature", () => {
   const original: JsonRecord = {
     tools: [sampleCompactableTool(), sampleWideStartSessionTool(), { name: "minimal_tool" }],
   };
@@ -111,7 +111,7 @@ test("keeps compact schemas typed, and a tool too wide for a signature still nam
       {
         name: "start_session",
         description:
-          "Start a separate Claude Code session for a task while you stay with the user. Args, typed in instructions.md: prompt, title?, model?, effort?, target?, context?, permission_mode?, cwd?, branch_name?, source_branch?, repository?, use_worktree?, wake_when_done?",
+          "Start a separate Claude Code session for a task while you stay with the user. Args by type (details in instructions.md): string: prompt, title?, model?, effort?, target?, context?, permission_mode?, cwd?, branch_name?, source_branch?, repository?; boolean: use_worktree?, wake_when_done?",
         inputSchema: { type: "object" },
       },
       { name: "minimal_tool" },
