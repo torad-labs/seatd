@@ -48,6 +48,8 @@ type PipeControlAction = PipeControlSetModelAction | PipeControlAnswerQuestionAc
 interface PipeControlArguments {
   readonly seat: string;
   readonly action: PipeControlAction;
+  /** Opt in only if this caller can decode `status: "uncertain"`. */
+  readonly shouldReportUncertain?: true | undefined;
 }
 
 function hasControlCharacter(text: string): boolean {
@@ -135,30 +137,38 @@ function parsePipeControl(args: JsonObject | undefined): ParseResult<PipeControl
   if (!isJsonObjectValue(action)) {
     return malformed("pipeControl requires an action object");
   }
+  const request = {
+    seat: seat.value,
+    ...(fields.acceptUncertain === true && { shouldReportUncertain: true as const }),
+  };
   if (action.kind === "setModel") {
     const parsed = parseSetModelAction(action);
     if (!parsed.ok) {
       return parsed;
     }
-    return ok({ seat: seat.value, action: parsed.value });
+    return ok({ ...request, action: parsed.value });
   }
   if (action.kind === "answerQuestion") {
     const parsed = parseAnswerQuestionAction(action);
     if (!parsed.ok) {
       return parsed;
     }
-    return ok({ seat: seat.value, action: parsed.value });
+    return ok({ ...request, action: parsed.value });
   }
   return malformed("pipeControl action.kind must be setModel or answerQuestion");
 }
 
 function pipeControlArgumentsOf(args: PipeControlArguments): JsonObject {
   const { action } = args;
+  const request = {
+    seat: args.seat,
+    ...(args.shouldReportUncertain === true && { acceptUncertain: true }),
+  };
   if (action.kind === "setModel") {
-    return { seat: args.seat, action: { kind: "setModel", model: action.model } };
+    return { ...request, action: { kind: "setModel", model: action.model } };
   }
   return {
-    seat: args.seat,
+    ...request,
     action: {
       kind: "answerQuestion",
       ...(action.toolUseId !== undefined && { toolUseId: action.toolUseId }),
@@ -193,7 +203,7 @@ export type {
   PipeControlResult,
   PipeControlSetModelResult,
   PipeControlSetModelSwitched,
-  PipeControlSetModelUnsupported,
+  PipeControlSetModelUnswitched,
   PipeControlSetModelVia,
 } from "./verb-pipe-control-results.ts";
 export type {

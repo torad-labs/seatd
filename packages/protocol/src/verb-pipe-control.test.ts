@@ -87,6 +87,17 @@ describe("pipeControl arguments", () => {
   });
 });
 
+test("only an explicit opt-in allows the daemon to send an uncertain result", () => {
+  const action = { kind: "setModel", model: "claude-opus-4-6" } as const;
+  const legacy = { seat: "eli", action };
+  const modern = { ...legacy, shouldReportUncertain: true } as const;
+  expect(pipeControlArgumentsOf(legacy)).toEqual(legacy);
+  const wire = pipeControlArgumentsOf(modern);
+  expect(wire).toEqual({ ...legacy, acceptUncertain: true });
+  expect(parsePipeControl(wire)).toEqual({ ok: true, value: modern });
+  expect(parsePipeControl({ ...legacy, acceptUncertain: "true" })).toEqual({ ok: true, value: legacy });
+});
+
 describe("pipeControl results", () => {
   test("round-trips setModel switched and unsupported replies with wire persistedInDesktop", () => {
     const switched: PipeControlResult = {
@@ -110,7 +121,7 @@ describe("pipeControl results", () => {
     expect(readPipeControlResult(pipeControlResultOf(unsupported))).toEqual({ ok: true, value: unsupported });
   });
 
-  test("round-trips answerQuestion answered, not-pending, and unsupported replies", () => {
+  test("round-trips answerQuestion answered, not-pending, unsupported, and uncertain replies", () => {
     const replies: readonly PipeControlResult[] = [
       {
         seat: "eli",
@@ -132,9 +143,66 @@ describe("pipeControl results", () => {
         status: "unsupported",
         reason: "launcher predates pipe-control",
       },
+      {
+        seat: "eli",
+        kind: "answerQuestion",
+        status: "uncertain",
+        reason: "the answer was still being written to the program when 7000 ms ran out; it may still land",
+      },
     ];
     for (const reply of replies) {
       expect(readPipeControlResult(pipeControlResultOf(reply))).toEqual({ ok: true, value: reply });
     }
+  });
+});
+
+describe("pipeControl results that say what may still take effect", () => {
+  test("round-trips an uncertain setModel and a switch a Desktop call may still follow", () => {
+    const uncertain: PipeControlResult = {
+      seat: "eli",
+      kind: "setModel",
+      status: "uncertain",
+      reason: "writing set_model to the program failed part way; the switch may still take effect",
+    };
+    // Only status and reason: a reader that predates `uncertain` finds no model, via or persistedInDesktop in it,
+    // so it fails to read it rather than mistaking it for a switch.
+    expect(pipeControlResultOf(uncertain)).toEqual({
+      seat: "eli",
+      kind: "setModel",
+      status: "uncertain",
+      reason: uncertain.reason,
+    });
+    expect(readPipeControlResult(pipeControlResultOf(uncertain))).toEqual({ ok: true, value: uncertain });
+
+    const mayLand: PipeControlResult = {
+      seat: "eli",
+      kind: "setModel",
+      model: "claude-opus-4-6",
+      via: "pipe",
+      isPersistedInDesktop: false,
+      canStillLand: true,
+    };
+    expect(pipeControlResultOf(mayLand).mayStillLand).toBe(true);
+    expect(readPipeControlResult(pipeControlResultOf(mayLand))).toEqual({ ok: true, value: mayLand });
+  });
+
+  test("reads a switch from a daemon that never says mayStillLand as one nothing may still follow", () => {
+    const fromOlderDaemon = {
+      seat: "eli",
+      kind: "setModel",
+      model: "claude-opus-4-6",
+      via: "pipe",
+      persistedInDesktop: false,
+    };
+    expect(readPipeControlResult(fromOlderDaemon)).toEqual({
+      ok: true,
+      value: {
+        seat: "eli",
+        kind: "setModel",
+        model: "claude-opus-4-6",
+        via: "pipe",
+        isPersistedInDesktop: false,
+      },
+    });
   });
 });

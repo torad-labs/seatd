@@ -5,6 +5,7 @@ import type { CommandOf } from "../cli/command-line.policy.ts";
 import { type CliFailure, EXIT_CODE, failureOf } from "../cli/exit-codes.policy.ts";
 import {
   jsonOutputLine,
+  type PipeControlAnsweredStatus,
   pipeControlErrorCode,
   pipeControlFailureStatus,
 } from "../cli/pipe-control-command.policy.ts";
@@ -16,7 +17,7 @@ function writeSetModelFailure(
   context: CommandContext,
   input: {
     readonly seat: string;
-    readonly status: "unsupported" | "refused";
+    readonly status: PipeControlAnsweredStatus | "refused";
     readonly failure: CliFailure;
     readonly wire?: ReturnType<typeof pipeControlResultOf> | undefined;
   },
@@ -47,7 +48,7 @@ function reportSetModelResult(context: CommandContext, result: PipeControlSetMod
   if ("status" in result) {
     return writeSetModelFailure(context, {
       seat: result.seat,
-      status: "unsupported",
+      status: result.status,
       failure: {
         exitCode: EXIT_CODE.refused,
         error: pipeControlErrorCode(result.status),
@@ -66,6 +67,7 @@ function reportSetModelResult(context: CommandContext, result: PipeControlSetMod
         via: result.via,
         persistedInDesktop: result.isPersistedInDesktop,
         ...(result.note !== undefined && { note: result.note }),
+        ...(result.canStillLand === true && { mayStillLand: true }),
         result: wire,
       }),
     );
