@@ -15,6 +15,9 @@ const FILE_TOOL_BYTES = 500;
 const TERMINAL_TOOL_BYTES = 700;
 const BUDGET_SAFE_MAX_BYTES = 500;
 const START_SESSION_TOOL_BYTES = 480;
+const STRING_BACKGROUND = /string: [^;]*\bbackground\?/u;
+const BOOLEAN_WORKTREE = /boolean: [^;]*\buse_worktree\?/u;
+const BOOLEAN_WAKE = /boolean: [^;]*\bwake_when_done\?/u;
 const SET_SESSION_MODEL_TOOL_BYTES = 340;
 const LARGE_SERVER_TOOLS = 15;
 const SMALL_SERVER_TOOLS = 8;
@@ -183,17 +186,28 @@ test("built-in server shares keep compact tools typed and hold wide start_sessio
     expect(JSON.stringify(tool).length).toBeLessThanOrEqual(server.toolBytes);
     expect(recordField(recordField(tool, "inputSchema"), "properties")).toBeDefined();
   }
-  for (const [serverName, rawTool, signatureHint] of [
-    ["ccd_session", startSessionSample(), "instructions.md"],
-    ["Claude Browser", computerSample(), "Args: {"],
-  ] as const) {
-    const server = shareOfServer(BUILT_IN_SHARE, serverName);
-    const compacted = compactMcpToolsListResult({ tools: [rawTool] }, { server, dispatcher: undefined });
-    const [tool] = arrayField(compacted, "tools").filter(isJsonRecord);
-    expect(JSON.stringify(tool).length).toBeLessThanOrEqual(BUDGET_SAFE_MAX_BYTES);
-    expect(recordField(tool, "inputSchema")).toEqual({ type: "object" });
-    expect(JSON.stringify(tool)).toContain(signatureHint);
-  }
+  const server = shareOfServer(BUILT_IN_SHARE, "Claude Browser");
+  const compacted = compactMcpToolsListResult(
+    { tools: [computerSample()] },
+    { server, dispatcher: undefined },
+  );
+  const [tool] = arrayField(compacted, "tools").filter(isJsonRecord);
+  expect(JSON.stringify(tool).length).toBeLessThanOrEqual(BUDGET_SAFE_MAX_BYTES);
+  expect(recordField(tool, "inputSchema")).toEqual({ type: "object" });
+  expect(tool?.description).toContain("Args: {");
+});
+
+test("Desktop's wide start_session declaration distinguishes background text from boolean flags within budget", () => {
+  const raw = { tools: [startSessionSample()] };
+  const normalized = withDesktopToolSchemas("ccd_session", raw) ?? raw;
+  const server = shareOfServer(BUILT_IN_SHARE, "ccd_session");
+  const compacted = compactMcpToolsListResult(normalized, { server, dispatcher: undefined });
+  const [tool] = arrayField(compacted, "tools").filter(isJsonRecord);
+
+  expect(tool?.description).toMatch(STRING_BACKGROUND);
+  expect(tool?.description).toMatch(BOOLEAN_WORKTREE);
+  expect(tool?.description).toMatch(BOOLEAN_WAKE);
+  expect(new TextEncoder().encode(JSON.stringify(tool)).length).toBeLessThanOrEqual(START_SESSION_TOOL_BYTES);
 });
 
 function setSessionModelSample(): JsonRecord {
