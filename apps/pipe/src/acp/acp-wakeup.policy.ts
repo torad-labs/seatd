@@ -92,6 +92,17 @@ function parseGenericResult(record: JsonRecord): WakeupTranscriptStep | undefine
   };
 }
 
+/** A reply step. One `agy` marked failed, or left with no text, thought or call, is an attempt it threw away. */
+function parsePlanner(record: JsonRecord): WakeupTranscriptStep {
+  const thinking = stringField(record, "thinking") ?? "";
+  const content = stringField(record, "content") ?? "";
+  const toolCalls = toolCallsFromPlannerRecord(record);
+  const usage = usageFromPlannerRecord(record);
+  const isBlank = toolCalls.length === 0 && (content + thinking).trim().length === 0;
+  const isDiscarded = isBlank || stringField(record, "status")?.toUpperCase() === "ERROR";
+  return { kind: "planner", thinking, content, toolCalls, usage, ...(isDiscarded && { isDiscarded }) };
+}
+
 function timeOf(isoTime: string | undefined): number | undefined {
   const parsed = Date.parse(isoTime ?? "");
   if (Number.isNaN(parsed)) {
@@ -141,22 +152,16 @@ function parseRecord(record: JsonRecord): WakeupTranscriptStep | undefined {
     return withStepIndex(parseSystemMessage(record), stepIndex);
   }
   if (kind === "PLANNER_RESPONSE") {
-    return withStepIndex(
-      {
-        kind: "planner",
-        thinking: stringField(record, "thinking") ?? "",
-        content: stringField(record, "content") ?? "",
-        toolCalls: toolCallsFromPlannerRecord(record),
-        usage: usageFromPlannerRecord(record),
-      },
-      stepIndex,
-    );
+    return withStepIndex(parsePlanner(record), stepIndex);
   }
   if (kind === "GENERIC") {
     return withStepIndex(parseGenericResult(record), stepIndex);
   }
   if (kind === "CHECKPOINT") {
     return withStepIndex(parseCheckpoint(record), stepIndex);
+  }
+  if (kind === "ERROR_MESSAGE") {
+    return withStepIndex({ kind: "retry_note" }, stepIndex);
   }
   return undefined;
 }

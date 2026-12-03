@@ -284,6 +284,7 @@ function detachLiveWakeup(state: WakeupState): void {
 export type { WakeupState };
 export {
   armAcpIdleTimer,
+  clearAcpIdleTimer,
   clearReplySettleTimer,
   closeSelfTurn,
   continuedTurnText,
