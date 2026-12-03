@@ -26,6 +26,7 @@ import type {
 } from "./pipe-run.types.ts";
 import { arrivalIn } from "./pipe-scope.service.ts";
 import { seatEnvOf } from "./pipe-seat-env.policy.ts";
+import { startArgsOf } from "./pipe-start-launch.service.ts";
 import { withTranslatorArgs } from "./pipe-translator-args.policy.ts";
 import { carryTurns, startRelay } from "./pipe-turns.service.ts";
 
@@ -226,19 +227,21 @@ async function runSeated(deps: PipeRunDeps, input: AdmitInput & Admitted): Promi
 }
 
 async function runPipe(argv: readonly string[], deps: PipeRunDeps): Promise<number> {
-  const options = pipeOptionsOf(argv);
-  if (options === "version") {
+  const asked = pipeOptionsOf(argv);
+  if (asked === "version") {
     await deps.writeStdout?.(new TextEncoder().encode(`${manifest.version}\n`));
     return 0;
   }
-  if (options === "help") {
+  if (asked === "help") {
     deps.err(PIPE_USAGE);
     return 0;
   }
-  if (options === "usage") {
+  if (asked === "usage") {
     deps.err(PIPE_USAGE);
     return USAGE_EXIT;
   }
+  // The model another session asked for this one is put in place before anything is started or asked of seatd.
+  const options = { ...asked, args: await startArgsOf(deps, asked.args) };
   const executable = deps.resolve(options.command);
   if (executable === undefined) {
     deps.err(`seatd-pipe: ${options.command}: command not found`);

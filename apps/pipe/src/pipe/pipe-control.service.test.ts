@@ -3,8 +3,8 @@ import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { until } from "./_pipe-scene.ts";
 import { createPipeControl, type PipeControlRunner } from "./pipe-control.service.ts";
 import type { DesktopRecord } from "./pipe-desktop.port.ts";
+import { createDesktopCalls, type DesktopCalls } from "./pipe-desktop-calls.service.ts";
 import { createRelay, type Relay } from "./pipe-relay.service.ts";
-import { createStartSessionInterceptor, type StartSessionInterceptor } from "./pipe-start-session.service.ts";
 
 const SHORT_TIMEOUT_MS = 40;
 
@@ -48,17 +48,15 @@ function parseSentMcp(raw: string): {
 test("desktopSetModel calls set_session_model with pickerModelIdOf even when proxy seat runs --acp", async () => {
   const bridge = pipeBindings.process.desktop.startSession;
   const toDesktop: string[] = [];
-  const interceptor = createStartSessionInterceptor({
-    bridge,
+  const interceptor = createDesktopCalls({
     writeToDesktop: (line: string): number => toDesktop.push(line),
-    isInitiallyActive: false,
     uuid: (): string => "u-1",
   });
   const control = createPipeControl({
     desktopMcp: {
       bridge,
       forwardMcp: (serverName: string, message: DesktopRecord, options?: { readonly timeoutMs?: number }) =>
-        interceptor.forwardMcp(serverName, message, options),
+        interceptor.forward(serverName, message, options),
     },
     uuid: (): string => "u-1",
   });
@@ -79,7 +77,7 @@ test("desktopSetModel calls set_session_model with pickerModelIdOf even when pro
   });
 
   expect(
-    interceptor.tryInterceptStdin(
+    interceptor.tryTakeAnswer(
       mcpReplyLine(sent.requestId, {
         jsonrpc: "2.0",
         id: "seatd-set-model-u-1",
@@ -99,17 +97,15 @@ test("desktopSetModel calls set_session_model with pickerModelIdOf even when pro
 test("desktopSetModel returns refused on explicit Desktop MCP error, and a call that may still land on timeout", async () => {
   const bridge = pipeBindings.process.desktop.startSession;
   const toDesktop: string[] = [];
-  const interceptor = createStartSessionInterceptor({
-    bridge,
+  const interceptor = createDesktopCalls({
     writeToDesktop: (line: string): number => toDesktop.push(line),
-    isInitiallyActive: true,
     uuid: (): string => "u-err",
   });
   const control = createPipeControl({
     desktopMcp: {
       bridge,
       forwardMcp: (serverName: string, message: DesktopRecord, options?: { readonly timeoutMs?: number }) =>
-        interceptor.forwardMcp(serverName, message, options),
+        interceptor.forward(serverName, message, options),
     },
     desktopTimeoutMs: SHORT_TIMEOUT_MS,
     uuid: (): string => "u-err",
@@ -122,7 +118,7 @@ test("desktopSetModel returns refused on explicit Desktop MCP error, and a call 
     model: "bad-model",
   });
   const sent = parseSentMcp(toDesktop[0] ?? "");
-  interceptor.tryInterceptStdin(
+  interceptor.tryTakeAnswer(
     mcpReplyLine(sent.requestId, {
       jsonrpc: "2.0",
       id: "seatd-set-model-u-err",
@@ -149,15 +145,13 @@ test("desktopSetModel returns refused on explicit Desktop MCP error, and a call 
 
 function desktopScene(options?: { readonly desktopTimeoutMs?: number; readonly relay?: Relay }): {
   readonly control: PipeControlRunner;
-  readonly interceptor: StartSessionInterceptor;
+  readonly interceptor: DesktopCalls;
   readonly toDesktop: string[];
 } {
   const bridge = pipeBindings.process.desktop.startSession;
   const toDesktop: string[] = [];
-  const interceptor = createStartSessionInterceptor({
-    bridge,
+  const interceptor = createDesktopCalls({
     writeToDesktop: (line: string): number => toDesktop.push(line),
-    isInitiallyActive: false,
     uuid: (): string => "u-scene",
   });
   const control = createPipeControl({
@@ -167,7 +161,7 @@ function desktopScene(options?: { readonly desktopTimeoutMs?: number; readonly r
         serverName: string,
         message: DesktopRecord,
         callOptions?: { readonly timeoutMs?: number },
-      ) => interceptor.forwardMcp(serverName, message, callOptions),
+      ) => interceptor.forward(serverName, message, callOptions),
     },
     ...(options?.relay !== undefined && { relay: options.relay }),
     ...(options?.desktopTimeoutMs !== undefined && { desktopTimeoutMs: options.desktopTimeoutMs }),
@@ -186,7 +180,7 @@ test("Desktop's answer to a set_session_model call that already gave up is never
   expect(outcome).toMatchObject({ ok: false, errorKind: "uncertain" });
   const sent = parseSentMcp(scene.toDesktop[0] ?? "");
   const late = mcpReplyLine(sent.requestId, { jsonrpc: "2.0", id: "x", result: { content: [] } });
-  expect(scene.interceptor.tryInterceptStdin(late)).toBe(true);
+  expect(scene.interceptor.tryTakeAnswer(late)).toBe(true);
   scene.interceptor.stop();
 });
 
@@ -217,7 +211,7 @@ test("Desktop's JSON-RPC error says why a switch was refused, and a suffix alone
     model: "claude-opus-4-6",
   });
   const sent = parseSentMcp(scene.toDesktop[0] ?? "");
-  scene.interceptor.tryInterceptStdin(
+  scene.interceptor.tryTakeAnswer(
     mcpReplyLine(sent.requestId, {
       jsonrpc: "2.0",
       id: "x",

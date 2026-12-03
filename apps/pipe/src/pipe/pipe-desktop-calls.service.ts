@@ -1,0 +1,109 @@
+import { controlResponseRequestIdOf } from "./pipe-control-replay.policy.ts";
+import type { JsonObject } from "./pipe-start-model.policy.ts";
+import { parsedObject, recordIn } from "./pipe-start-model.policy.ts";
+import { raceWithTimeout } from "./pipe-stream-drain.service.ts";
+
+/*
+ * The calls a Desktop pipe seat's launcher makes on Claude Desktop's own servers itself, over the program's channel
+ * (32-pipe-seats.md section 2.1): `set_session_model` for a seat's model verb, and for a session this one started.
+ * The program never asked them, so it never hears their answers: each goes out under an id of the launcher's own and
+ * its answer is taken off the program's input. A call Desktop does not answer in time is given up, so a Desktop that
+ * hangs cannot hold the launcher.
+ */
+
+/** Request ids of the calls this launcher makes to Desktop itself. */
+const OWN_REQUEST_PREFIX = "seatd-pipe-model-";
+const CALL_TIMEOUT_MS = 10_000;
+
+interface DesktopCalls {
+  /** Calls `message` on Desktop's `serverName`: its answer, or nothing when none came in time. */
+  forward(
+    serverName: string,
+    message: JsonObject,
+    options?: { readonly timeoutMs?: number },
+  ): Promise<JsonObject | undefined>;
+  /** Takes Desktop's answer to one of the launcher's own calls off the program's input: true when `line` was one. */
+  tryTakeAnswer(line: string): boolean;
+  stop(): void;
+}
+
+interface DesktopCallsOptions {
+  writeToDesktop(line: string): void;
+  onError?(line: string): void;
+  uuid?(): string;
+  readonly timeoutMs?: number;
+}
+
+/** The line that asks Desktop's `serverName` for `message`, under the launcher's own `requestId`. */
+function callLineOf(requestId: string, serverName: string, message: JsonObject): string {
+  const request = Object.fromEntries([
+    ["subtype", "mcp_message"],
+    ["server_name", serverName],
+    ["message", message],
+  ]);
+  const frame = Object.fromEntries([
+    ["type", "control_request"],
+    ["request_id", requestId],
+    ["request", request],
+  ]);
+  return JSON.stringify(frame);
+}
+
+/** The answer a line of Desktop's carries to one of the launcher's calls. */
+function replyIn(line: string): JsonObject | undefined {
+  return recordIn(recordIn(recordIn(parsedObject(line), "response"), "response"), "mcp_response");
+}
+
+function createDesktopCalls(options: DesktopCallsOptions): DesktopCalls {
+  const waiting = new Map<string, PromiseWithResolvers<JsonObject | undefined>>();
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+  const uuid = options.uuid ?? ((): string => crypto.randomUUID());
+  let isStopped = false;
+  return {
+    forward: async (
+      serverName: string,
+      message: JsonObject,
+      callOptions?: { readonly timeoutMs?: number },
+    ): Promise<JsonObject | undefined> => {
+      if (isStopped) {
+        return undefined;
+      }
+      const timeoutMs = callOptions?.timeoutMs ?? options.timeoutMs ?? CALL_TIMEOUT_MS;
+      const requestId = `${OWN_REQUEST_PREFIX}${uuid()}`;
+      const answered = Promise.withResolvers<JsonObject | undefined>();
+      waiting.set(requestId, answered);
+      options.writeToDesktop(callLineOf(requestId, serverName, message));
+      const outcome = await raceWithTimeout(answered.promise, timeoutMs, timers);
+      if (outcome.kind === "timeout") {
+        waiting.delete(requestId);
+        options.onError?.(`seatd-pipe: Desktop did not answer call ${requestId} within ${timeoutMs}ms`);
+        return undefined;
+      }
+      return outcome.value;
+    },
+    tryTakeAnswer: (line: string): boolean => {
+      const requestId = controlResponseRequestIdOf(line);
+      if (requestId?.startsWith(OWN_REQUEST_PREFIX) !== true) {
+        return false;
+      }
+      // The answer to a call that gave up is dropped all the same: the program never asked it.
+      waiting.get(requestId)?.resolve(replyIn(line));
+      waiting.delete(requestId);
+      return true;
+    },
+    stop: (): void => {
+      isStopped = true;
+      for (const timer of timers) {
+        clearTimeout(timer);
+      }
+      timers.clear();
+      for (const answered of waiting.values()) {
+        answered.resolve(undefined);
+      }
+      waiting.clear();
+    },
+  };
+}
+
+export type { DesktopCalls };
+export { createDesktopCalls };

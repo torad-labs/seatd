@@ -6,10 +6,13 @@ import { err as errOf, ok, type Result } from "@seatd/protocol/protocol-result";
 import type { Environment } from "@seatd/protocol/variable-names";
 import { namesHeldBy, readListResult } from "@seatd/protocol/verb-results-roster";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
+import { createStartRecordStore } from "../adapters/host-files/pipe-start-records.adapter.ts";
+import { hostSessionOf } from "./pipe-host-session.policy.ts";
 import type { PipeProcessBindings } from "./pipe-launch.port.ts";
 import type { RelaySink } from "./pipe-relay.service.ts";
 import type { ChildExit, PipeChild, PipeHost, PipeRunDeps } from "./pipe-run.types.ts";
 import { FORWARDED_SIGNALS, signalNumberOf } from "./pipe-signals.policy.ts";
+import { startRecordsDirOf } from "./pipe-start-intent.policy.ts";
 import { releaseSystemdScope } from "./pipe-systemd-scope.adapter.ts";
 
 /** The write end of a relayed program's input, flushed at every write so nothing waits in the launcher. */
@@ -231,8 +234,11 @@ function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): P
   const err = (line: string): void => {
     process.stderr.write(`${line}\n`);
   };
+  const recordsDir = startRecordsDirOf(env);
   return {
     env,
+    ...(hostSessionOf(env) !== undefined &&
+      recordsDir !== undefined && { startRecords: createStartRecordStore(recordsDir, err) }),
     cwd,
     self: (): SelfCommand => ownSelfCommand(host.linuxLauncherPid),
     err,

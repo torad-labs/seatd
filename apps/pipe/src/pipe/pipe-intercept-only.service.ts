@@ -5,7 +5,7 @@ import type { ModelSwitchController, PipeChild, PipeRunDeps } from "./pipe-run.t
 
 /*
  * The relay options of a pipe seat with no model switch configured: its control lines go to the program, but for the
- * ones the launcher answers itself, such as a child seat's stop or a start_session reply it enforces.
+ * ones the launcher answers itself, such as a child seat's stop, or holds to add to, such as a start_session answer.
  */
 
 /** Options that hand each control line to `intercept`, consuming the ones it took; none without an `intercept`. */
