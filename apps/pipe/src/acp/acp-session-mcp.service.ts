@@ -8,7 +8,7 @@ import type {
   ParsedMcpServers,
   SdkBridgeHandle,
   SdkMcpManifest,
-  SessionRecordStore,
+  SessionRecord,
   TurnUsage,
 } from "./acp.types.ts";
 import type { BriefModelIds } from "./acp-brief.policy.ts";
@@ -65,7 +65,7 @@ interface AcpSessionState {
   /** Immediate control replies already under way, so closing can let them land before the process ends. */
   readonly pendingImmediate: Set<Promise<void>>;
   /** `<config>/sessions/<pid>.json`, written from startup until EOF whether or not `agy` is live. */
-  readonly sessionRecord: SessionRecordStore;
+  readonly sessionRecord: SessionRecord;
   /** The Desktop session id the record carries until `agy` opens (`--resume`, `--session-id` or a fresh id). */
   readonly earlySessionId: string;
   readonly steer: TurnSteerState;

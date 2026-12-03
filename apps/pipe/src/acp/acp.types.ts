@@ -116,6 +116,24 @@ interface SessionRecordStore {
   removeSync?(): void;
 }
 
+/** Work a session can have under way: a prompt being answered, and a turn `agy` began on its own. */
+type SessionWork = "prompt" | "wakeup";
+
+/** A session's hold on its record, which says busy while any of its work is under way. */
+interface SessionRecord {
+  setPeerSocket(path: string): void;
+  rename(title: UserSessionTitle): Promise<void>;
+  /** Says which session the record is for. Its status stays what the work under way makes it. */
+  identify(session: {
+    readonly sessionId: string;
+    readonly userTitle?: UserSessionTitle | undefined;
+  }): Promise<void>;
+  setWorking(work: SessionWork, isUnderWay: boolean): Promise<void>;
+  remove(): Promise<void>;
+  /** `remove`, done synchronously and waiting for no write, for a forced exit. */
+  removeSync(): void;
+}
+
 interface AcpSessionMapping {
   readonly agySessionId: string;
   readonly lastSyncedUuid: string | null;
@@ -252,7 +270,9 @@ export type {
   ClaudeLaunchArgs,
   ParsedMcpServers,
   SessionLook,
+  SessionRecord,
   SessionRecordStore,
+  SessionWork,
   SubagentStepEvent,
   SubagentWatcher,
   SubagentWatchPort,

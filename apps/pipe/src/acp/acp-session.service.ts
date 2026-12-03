@@ -135,7 +135,7 @@ function createAcpSessionState(
     modelIds: undefined,
     queuedActions: [],
     pendingImmediate: new Set(),
-    sessionRecord: sessionRecordLifetime(deps.openSessionRecord(earlySessionId)),
+    sessionRecord: sessionRecordLifetime(deps.openSessionRecord(earlySessionId), earlySessionId),
     earlySessionId,
     steer: createTurnSteerState(),
     discovered: undefined,
@@ -239,7 +239,7 @@ async function runAcpSession(
     }
     state.openingConnections.clear();
     state.live?.connection.close();
-    state.sessionRecord.removeSync?.();
+    state.sessionRecord.removeSync();
   });
   const inbox = await deps.openPeerInbox?.(deps.peerEnv ?? {}, {
     enqueue: (message: PeerWireMessage, peerDelivery: PeerDelivery): void =>
@@ -257,10 +257,10 @@ async function runAcpSession(
   };
   try {
     if (inbox !== undefined) {
-      state.sessionRecord.setPeerSocket?.(inbox.socketPath);
+      state.sessionRecord.setPeerSocket(inbox.socketPath);
     }
     // Complete publication before shutdown can remove the record, even if a signal arrived during the write.
-    await state.sessionRecord.write({ isBusy: false, sessionId: state.earlySessionId });
+    await state.sessionRecord.identify({ sessionId: state.earlySessionId });
     isPublished = true;
     if (nextRunnableActionIndex(state) >= 0) {
       drain.kick();

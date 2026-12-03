@@ -51,11 +51,15 @@ function clearReplySettleTimer(state: WakeupState): void {
   state.pendingReplyDrawn = "";
 }
 
-function writeSessionState(session: AcpSessionState, live: LiveSession, value: "running" | "idle"): void {
+function tellDesktop(session: AcpSessionState, live: LiveSession, value: "running" | "idle"): void {
   const uuid = (): string => session.deps.uuid();
   session.deps.writeLine(sessionStateChangedFrame({ sessionId: live.sessionId, uuid }, value));
-  void live.sessionRecord
-    .write({ isBusy: value === "running", sessionId: live.sessionId })
+}
+
+/** The record learns the self-turn began or ended, whatever else the session has under way. */
+function markSelfTurn(session: AcpSessionState, isUnderWay: boolean): void {
+  void session.sessionRecord
+    .setWorking("wakeup", isUnderWay)
     .catch((error: unknown): void =>
       session.deps.log(`seatd-pipe: session record write failed: ${describeError(error)}`),
     );
@@ -118,7 +122,8 @@ function openSelfTurn(state: WakeupState, source: "transcript" | "acp"): LiveSes
     state.selfTurnStartedAt = state.session.deps.now();
     state.acpStepText = "";
     state.hasAcpTextOutput = false;
-    writeSessionState(state.session, live, "running");
+    tellDesktop(state.session, live, "running");
+    markSelfTurn(state.session, true);
     live.drawer.beginTurn({ model: state.session.currentModel, isSilent: false });
   }
   return live;
@@ -162,13 +167,14 @@ function closeSelfTurn(
       model: state.session.currentModel,
       window: state.session.contextWindowOverride ?? live.roster.contextWindow,
     });
-    writeSessionState(state.session, live, "idle");
+    tellDesktop(state.session, live, "idle");
     void state.session.deps.sessionMap
       ?.write(live.sessionId, { agySessionId: live.acpSessionId, lastSyncedUuid: live.drawer.parentUuid })
       .catch((error: unknown): void =>
         state.session.deps.log(`seatd-pipe: session map write failed: ${describeError(error)}`),
       );
   }
+  markSelfTurn(state.session, false);
   if (options.shouldKick !== false && !state.session.isClosed) {
     state.session.kickActions();
   }

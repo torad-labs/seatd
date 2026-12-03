@@ -6,6 +6,7 @@ import { createHookSessionState } from "./acp-hook-runs.service.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { openLiveAcpSession } from "./acp-open.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts";
 import { createTurnSteerState } from "./acp-turn-steer.service.ts";
 import { createWakeupCoordinator } from "./acp-wakeup.service.ts";
 
@@ -52,7 +53,7 @@ function minimalSessionState(deps: AcpSessionDeps): AcpSessionState {
     handedServers: [],
     queuedActions: [],
     pendingImmediate: new Set(),
-    sessionRecord: deps.openSessionRecord(earlySessionId),
+    sessionRecord: sessionRecordLifetime(deps.openSessionRecord(earlySessionId), earlySessionId),
     earlySessionId,
     steer: createTurnSteerState(),
     openingConnections: new Set(),

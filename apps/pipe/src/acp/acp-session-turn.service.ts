@@ -158,7 +158,7 @@ async function executePromptTurn(
   if (isNow && state.steer.cancellingPrompt === undefined && isBackgroundBusy) {
     interruptAcpTurn(state);
   }
-  await state.sessionRecord.write({ isBusy: true, sessionId: live.sessionId });
+  await state.sessionRecord.setWorking("prompt", true);
   let currentLive = live;
   let hasStartedTurn = false;
   let hasFinishedTurn = false;

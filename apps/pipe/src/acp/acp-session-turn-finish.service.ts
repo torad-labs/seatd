@@ -121,7 +121,7 @@ async function finishPromptTurn(
       agySessionId: live.acpSessionId,
       lastSyncedUuid: live.drawer.parentUuid,
     });
-    await state.sessionRecord.write({ isBusy: false, sessionId: live.sessionId });
+    await state.sessionRecord.setWorking("prompt", false);
     hasClearedBusy = true;
     await state.wakeup?.afterUserTurn();
   } finally {
@@ -132,11 +132,9 @@ async function finishPromptTurn(
       writeTurnSessionState(state, live, "idle");
     }
     if (!hasClearedBusy) {
-      await state.sessionRecord
-        .write({ isBusy: false, sessionId: live.sessionId })
-        .catch((error: unknown) => {
-          state.deps.log(`seatd-pipe: could not clear busy record at turn end: ${describeError(error)}`);
-        });
+      await state.sessionRecord.setWorking("prompt", false).catch((error: unknown) => {
+        state.deps.log(`seatd-pipe: could not clear busy record at turn end: ${describeError(error)}`);
+      });
     }
     if (answer.kind === "ended") {
       detachDeadAcpSession(state, live.connection);
@@ -253,11 +251,9 @@ async function cleanupAbortedTurn(
       writeTurnSessionState(state, live, "idle");
     }
   }
-  await state.sessionRecord
-    .write({ isBusy: false, sessionId: live.sessionId })
-    .catch((error: unknown): void => {
-      state.deps.log(`seatd-pipe: could not clear busy record after turn exit: ${describeError(error)}`);
-    });
+  await state.sessionRecord.setWorking("prompt", false).catch((error: unknown): void => {
+    state.deps.log(`seatd-pipe: could not clear busy record after turn exit: ${describeError(error)}`);
+  });
 }
 
 function savedPromptContextOf(state: AcpSessionState): SavedPromptContext {

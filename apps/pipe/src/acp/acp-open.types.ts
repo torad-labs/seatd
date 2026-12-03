@@ -4,7 +4,7 @@ import type {
   AgyCommand,
   AgyRoster,
   JsonRecord,
-  SessionRecordStore,
+  SessionRecord,
   TranscriptStore,
 } from "./acp.types.ts";
 import type { McpEvidence } from "./acp-mcp-readback.service.ts";
@@ -25,7 +25,6 @@ interface LiveSession {
   readonly isFreshAgySession: boolean;
   readonly hasNativeSystemPromptAppend: boolean;
   readonly transcript: TranscriptStore;
-  readonly sessionRecord: SessionRecordStore;
   readonly drawer: TurnDrawer;
   readonly canTakeImages: boolean;
   readonly roster: AgyRoster;
@@ -68,7 +67,7 @@ interface OpenSessionOptions {
   /** The session's brief as it is now (`acp-brief.policy.ts`). */
   brief(): string | undefined;
   /** The process's `<pid>.json`, written from startup; an opened session records its final session id there. */
-  readonly sessionRecord: SessionRecordStore;
+  readonly sessionRecord: SessionRecord;
   commands(): readonly AgyCommand[];
   skills?(): readonly string[];
   onConnection(connection: AcpConnection): void;
