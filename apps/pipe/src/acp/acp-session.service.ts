@@ -1,6 +1,6 @@
 import type { AcpSessionDeps, JsonRecord, ParsedMcpServers } from "./acp.types.ts";
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
-import { cancelOpenElicitationsForHuman } from "./acp-elicitation.service.ts";
+import { closeOpenCardsForHuman } from "./acp-elicitation.service.ts";
 import { admitTypedLine } from "./acp-hook-admission.service.ts";
 import { createHookSessionState } from "./acp-hook-runs.service.ts";
 import type { PromptVerdict } from "./acp-hooks.types.ts";
@@ -51,7 +51,7 @@ function onTypedLineSettled(state: AcpSessionState, line: JsonRecord, verdict: P
     );
     const isBusy = state.isTurnRunning || state.wakeup?.isSelfTurnActive() === true || isPromptHeld(state);
     if (isStillQueued) {
-      cancelOpenElicitationsForHuman(state, line, isBusy);
+      closeOpenCardsForHuman(state, line, isBusy);
       if (stringField(line, "priority") === "now" && isBusy) {
         interruptAcpTurn(state);
       }

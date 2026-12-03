@@ -1,6 +1,6 @@
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { prepareTurnDelivery } from "./acp-delivery.service.ts";
-import { cancelOpenElicitationsForHuman } from "./acp-elicitation.service.ts";
+import { closeOpenCardsForHuman } from "./acp-elicitation.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { isHeldByHooks } from "./acp-hook-admission.policy.ts";
 import { admittedVerdictOf, answerBlockedPrompt } from "./acp-hook-admission.service.ts";
@@ -262,9 +262,8 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
   const uuid = stringField(parsed, "uuid") ?? state.deps.uuid();
   const origin = queuedOriginOf(parsed);
   const isBusy = state.isTurnRunning || state.wakeup?.isSelfTurnActive() === true || isPromptHeld(state);
-  const isHumanOrigin = origin === undefined || origin.kind === "human";
-  if (isHumanOrigin && !isHeldByHooks(state.hookState, parsed)) {
-    cancelOpenElicitationsForHuman(state, parsed, isBusy);
+  if (!isHeldByHooks(state.hookState, parsed)) {
+    closeOpenCardsForHuman(state, parsed, isBusy);
   }
   const isPeerOrigin = origin !== undefined && origin.kind === "peer";
   if (stringField(parsed, "priority") === "now" && !isPeerOrigin) {
