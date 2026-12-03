@@ -143,7 +143,8 @@ test("a call's title is this launch's whether or not Desktop spelled out the ids
   for (const [asked, named] of [
     ["Close task_id 42", "Close task id 42"],
     ["Read Session_ID notes", "Read session id notes"],
-    ["Close TASK_ID 42", "Close TASK_ID 42"],
+    ["Close TASK_ID 42", "Close task id 42"],
+    ["Read session id notes", "Read session_id notes"],
   ] as const) {
     expect(hasUnansweredCall([keptWith("notice", { title: asked })], { ...LAUNCH, title: named })).toBe(true);
   }
