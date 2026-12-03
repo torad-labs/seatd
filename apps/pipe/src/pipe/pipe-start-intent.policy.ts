@@ -49,8 +49,9 @@ interface StartIntent {
 interface StartClaim {
   readonly asker: string;
   readonly child: string;
-  /** The model its program started on. */
+  /** The model its program started on, and the effort it started at. */
   readonly runsOn: string | undefined;
+  readonly runsAt: string | undefined;
   /** The model and effort the launcher put in place of Desktop's; neither when Desktop's own were left. */
   readonly setModel: string | undefined;
   readonly setEffort: string | undefined;
@@ -149,6 +150,7 @@ function claimOf(text: string): StartClaim | undefined {
     asker,
     child,
     runsOn: trimmed(record, "runsOn"),
+    runsAt: trimmed(record, "runsAt"),
     setModel: trimmed(record, "setModel"),
     setEffort: trimmed(record, "setEffort"),
     insteadOf: trimmed(record, "insteadOf"),
@@ -202,21 +204,22 @@ function startNoteOf(
     return `[seatd-pipe: the new session's launcher has not started on this machine yet, so it is not confirmed on ${words}. It takes that when it starts here; get_session shows what it runs on.]`;
   }
   const isOnModel = asked.model === undefined || isSameModel(claim.runsOn, asked.model);
-  if (!claim.canApply && (!isOnModel || (asked.effort !== undefined && claim.setEffort === undefined))) {
-    return `[seatd-pipe: the new session was left on what Desktop chose ("${claim.runsOn ?? "its default"}"), not ${words}: this session is not in bypass permissions mode, where the app asks the user before one session changes another's model or effort. Changing its model now would stop its first turn.]`;
+  const isAtEffort = asked.effort === undefined || claim.runsAt === asked.effort;
+  if (!(claim.canApply || (isOnModel && isAtEffort))) {
+    return `[seatd-pipe: the new session was left on what Desktop chose (${askedWordsOf({ model: claim.runsOn, effort: claim.runsAt })}), not ${words}: this session is not in bypass permissions mode, where the app asks the user before one session changes another's model or effort. Changing its model now would stop its first turn.]`;
   }
   if (!isOnModel) {
     return `[seatd-pipe: the new session runs on "${claim.runsOn ?? "Desktop's default"}", not "${asked.model ?? ""}": another model was picked for it when it started.]`;
-  }
-  let lowered = "";
-  if (asked.effort !== undefined && claim.setEffort !== undefined && claim.setEffort !== asked.effort) {
-    lowered = ` Its effort is ${claim.setEffort}, the highest Desktop allows that model.`;
   }
   let recorded = "";
   if (unrecorded !== undefined) {
     recorded = ` Desktop's own record of it was not updated (${unrecorded}), so get_session may name another.`;
   }
-  return `[seatd-pipe: the new session started on ${words} before its first turn, as asked.${lowered}${recorded}]`;
+  if (!isAtEffort) {
+    const model = askedWordsOf({ model: claim.runsOn, effort: undefined });
+    return `[seatd-pipe: the new session started on ${model} before its first turn, at ${claim.runsAt ?? "Desktop's default"} effort, not ${asked.effort ?? ""}: that is the most Desktop allows the model, or what was picked for it when it started.${recorded}]`;
+  }
+  return `[seatd-pipe: the new session started on ${words} before its first turn, as asked.${recorded}]`;
 }
 
 export type { KeptIntent, StartClaim, StartIntent };

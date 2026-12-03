@@ -1,5 +1,4 @@
 import { CALLER_ENV } from "./_pipe-scene.ts";
-import { isRecord, stringField } from "./pipe-protocol-corpus.policy.ts";
 
 /*
  * Pure wire-frame and launch-argument builders for `pipe-launch-conformance.integration.test.ts`.
@@ -122,14 +121,6 @@ function mcpReplyLine(requestId: string, text: string): string {
   );
 }
 
-function requestIdInJson(raw: string | undefined): string {
-  const parsed: unknown = JSON.parse(raw ?? "{}");
-  if (isRecord(parsed)) {
-    return stringField(parsed, "request_id") ?? "";
-  }
-  return "";
-}
-
 export {
   buildInitializeLine,
   buildLaunchArgs,
@@ -139,7 +130,6 @@ export {
   mcpCallLine,
   mcpReplyLine,
   PLAIN_MODEL,
-  requestIdInJson,
   SESSION_ID,
   switchedPlainArgsOf,
   TRANSLATOR_MODEL,

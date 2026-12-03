@@ -11,6 +11,7 @@ import {
   toolAnswerOf,
   toolCallOf,
   toolErrorLineOf,
+  waitingCardOf,
   withAnswerNote,
   withModelArgument,
 } from "./pipe-start-call.policy.ts";
@@ -124,6 +125,8 @@ function takeStartCall(state: GateState, call: ToolCall): boolean {
     // A start no intent could be left for (elsewhere, a fork, untitled) is Desktop's alone: its answer says it all.
     if (intentName !== undefined) {
       state.pending.set(call.requestId, { ask, intentName, generation: state.generation });
+      // The session may start before Desktop answers, or days later from a card: its claim is read whenever it comes.
+      state.options.follow.watchLater();
     }
   }
   if (model === undefined || pickerFormOf(model) === raw.model) {
@@ -158,9 +161,6 @@ async function answerStarted(
   let noted = line;
   try {
     const outcome = await state.options.follow.outcomeOf(child);
-    if (outcome === undefined) {
-      state.options.follow.watchLater();
-    }
     const asked = {
       model: pending.ask.model ?? outcome?.claim.askedModel,
       effort: pending.ask.effort ?? outcome?.claim.askedEffort,
@@ -194,15 +194,16 @@ function takeStartAnswer(state: GateState, line: string, answer: ToolAnswer): bo
     });
     return true;
   }
-  if (pending.ask.kind === "proposal" && !answer.isError) {
-    const taskId = keepCardIntent(state.options.store, pending.intentName, answer.text);
-    if (taskId !== undefined && pending.intentName !== undefined) {
-      state.cards.set(taskId, pending.intentName);
-      state.options.follow.watchLater();
-    }
-  } else if (pending.intentName !== undefined && child === undefined) {
-    // Nothing started: the intent has no session to wait for.
-    state.options.store?.remove(pending.intentName);
+  const { intentName } = pending;
+  let taskId: string | undefined;
+  if (!answer.isError) {
+    taskId = waitingCardOf(pending.ask.kind, answer.text);
+  }
+  if (taskId !== undefined && keepCardIntent(state.options.store, intentName, taskId)) {
+    state.cards.set(taskId, intentName);
+  } else if (intentName !== undefined) {
+    // Nothing started and no card waits: the intent has no session to wait for.
+    state.options.store?.remove(intentName);
   }
   return false;
 }

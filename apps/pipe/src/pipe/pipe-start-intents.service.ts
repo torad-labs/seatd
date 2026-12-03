@@ -1,4 +1,4 @@
-import { proposedTaskOf, type StartAsk } from "./pipe-start-call.policy.ts";
+import type { StartAsk } from "./pipe-start-call.policy.ts";
 import {
   intentNameOf,
   intentOf,
@@ -80,22 +80,17 @@ function hasCardIntent(
   );
 }
 
-/** Keeps the intent `name` under the card Desktop's answer `text` names, answering that card's id. */
+/** Keeps the intent `name` under the card `taskId`, answering whether it stands kept. */
 function keepCardIntent(
   store: StartRecordStore | undefined,
   name: string | undefined,
-  text: string,
-): string | undefined {
-  const taskId = proposedTaskOf(text);
+  taskId: string | undefined,
+): name is string {
   if (taskId === undefined || name === undefined || store === undefined) {
-    return undefined;
+    return false;
   }
   const intent = intentOf(store.read(name) ?? "");
-  if (intent === undefined) {
-    return undefined;
-  }
-  store.write(name, JSON.stringify({ ...intent, taskId }));
-  return taskId;
+  return intent !== undefined && store.write(name, JSON.stringify({ ...intent, taskId }));
 }
 
 export type { IntentWriter };

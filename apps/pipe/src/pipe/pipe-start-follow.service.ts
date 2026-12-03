@@ -149,16 +149,8 @@ function createStartFollow(options: StartFollowOptions): StartFollow {
       if (options.store === undefined) {
         return undefined;
       }
-      const isWatching = state.unwatch !== undefined;
       watchRecords(state);
-      try {
-        return await outcomeBy(state, child, options.claimWaitMs ?? CLAIM_WAIT_MS);
-      } finally {
-        if (!isWatching) {
-          state.unwatch?.();
-          state.unwatch = undefined;
-        }
-      }
+      return await outcomeBy(state, child, options.claimWaitMs ?? CLAIM_WAIT_MS);
     },
     watchLater: (): void => {
       watchRecords(state);

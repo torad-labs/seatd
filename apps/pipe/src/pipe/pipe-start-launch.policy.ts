@@ -155,7 +155,8 @@ function launchWith(
     insteadOf = pickerFormOf(launched);
   }
   const { canApply, model: askedModel, effort: askedEffort } = intent;
-  return { args: next, claim: { runsOn, setModel, setEffort, insteadOf, canApply, askedModel, askedEffort } };
+  const claim = { runsOn, runsAt: effortOfArgs(next), setModel, setEffort, insteadOf, canApply };
+  return { args: next, claim: { ...claim, askedModel, askedEffort } };
 }
 
 export { intentFor, isFirstLaunch, isSameTitle, launchWith, notesSessionsOf };
