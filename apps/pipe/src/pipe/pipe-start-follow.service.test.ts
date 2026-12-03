@@ -34,9 +34,19 @@ test("a claim already left is read, removed and has Desktop record the model ask
   expect(scene.store.names()).toEqual([]);
 });
 
+test("a claim that only put a window on the model Desktop launched has Desktop record nothing: it records that model already", async () => {
+  const scene = sceneWith();
+  leaveClaim(scene.store, { setModel: "claude-opus-5-5[1m]", insteadOf: OPUS });
+
+  const outcome = await scene.follow.outcomeOf(CHILD);
+
+  expect(scene.calls).toEqual([]);
+  expect(outcome?.unrecorded).toBeUndefined();
+});
+
 test("the model Desktop is told is the picker's form of the one the launcher set, without its window tag", async () => {
   const scene = sceneWith();
-  leaveClaim(scene.store, { setModel: "claude-opus-5-5[1m]" });
+  leaveClaim(scene.store, { setModel: "claude-opus-5-5[1m]", insteadOf: NEON });
 
   await scene.follow.outcomeOf(CHILD);
 

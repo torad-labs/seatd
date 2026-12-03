@@ -141,6 +141,22 @@ test("Desktop is asked to record a tagged model under the id its picker lists", 
   });
 });
 
+test("a window asked for on the model Desktop already launched stays on the session: Desktop is not asked to record a model it already records", async () => {
+  await inAskerScene({ model: OPUS }, async (scene) => {
+    const { program, seen } = scene;
+    program.say(startCall("ask-1", { model: OPUS_TAGGED }));
+    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
+    const launched = await startAnswered(scene, "ask-1", { model: OPUS });
+    await until(() => answersRead(program, "ask-1").length === 1, "the answer reached the program");
+
+    expect(launched).toContain(`--model=${OPUS_TAGGED}`);
+    expect(callsOn(seen(), MANAGEMENT_SERVER)).toEqual([]);
+    expect(answersRead(program, "ask-1")[0]?.text).toContain(
+      `started on "${OPUS_TAGGED}" before its first turn, as asked`,
+    );
+  });
+});
+
 test("a session whose launcher has not said what it started on is not called confirmed", async () => {
   await inAskerScene({ model: FABLE_LAUNCH }, async ({ program, host, store, seen }) => {
     program.say(startCall("ask-1", { model: NEON }));
