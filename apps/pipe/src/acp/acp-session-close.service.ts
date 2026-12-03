@@ -103,6 +103,7 @@ async function closeAcpSession(
   state.isClosed = true;
   runCloseStep(log, "inbox beginShutdown", (): void => options.inbox?.beginShutdown());
   runCloseStep(log, "wakeup close", (): void => options.wakeup.close());
+  runCloseStep(log, "close owned schedules", (): void => state.ownedSchedules?.close());
   runCloseStep(log, "end steerable turn", (): void => endSteerableTurn(state));
   runCloseStep(log, "settle pending MCP calls", (): void => settlePendingMcpCalls(state));
   runCloseStep(log, "drop pending permissions", (): void => dropPendingPermissions(state));

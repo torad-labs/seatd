@@ -1,4 +1,5 @@
 import { taskProgressFrame } from "./acp-control-frames.policy.ts";
+import { awaitSubagentStop } from "./acp-subagent-stop.service.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 import {
   backgroundTrackedTasks,
@@ -52,9 +53,8 @@ function stopTargetOf(state: DrawerState, taskId: string): StopTarget {
 /**
  * Ends a task Desktop stopped, as a native session does: at once as stopped, or, when its tool result is still to
  * come from `agy`, as stopped once `agy` reports it, so the tool call keeps its result. The tool call a background
- * command began as, tracked apart from the task `agy` made of it, ends as stopped too: a stop is made only when one
- * shell alone runs the command (`acp-command-stop.policy.ts`), so the one call still open with that command is the
- * call whose shell was stopped. With more than one open, none is marked, and each ends as `agy` reports it.
+ * command began as, tracked apart from the task `agy` made of it, ends as stopped too: it is the one call still open
+ * with that command. With more than one open, none is marked, and each ends as `agy` reports it.
  */
 function endStoppedTask(state: DrawerState, taskId: string): void {
   const tracked = state.trackedTasks.get(taskId);
@@ -105,6 +105,8 @@ interface DrawerTaskMethods {
   /** What `stop_task` names; the session stops it and then completes it as stopped. */
   taskToStop(taskId: string): StopTarget;
   endStoppedTask(taskId: string): void;
+  /** Has `stop` called with a subagent's conversation once it is known, unless the task ends first. */
+  stopSubagentWhenKnown(taskId: string, stop: (conversationId: string) => void): void;
   backgroundTasks(toolUseId: string | undefined): boolean;
   registerExternalTask(task: ExternalTaskRegistration): void;
   /** True while a subagent or a backgrounded command the agent started is still running. */
@@ -118,6 +120,8 @@ function taskMethodsOf(state: DrawerState): DrawerTaskMethods {
   return {
     taskToStop: (taskId: string): StopTarget => stopTargetOf(state, taskId),
     endStoppedTask: (taskId: string): void => endStoppedTask(state, taskId),
+    stopSubagentWhenKnown: (taskId: string, stop: (conversationId: string) => void): void =>
+      awaitSubagentStop(state, taskId, stop),
     backgroundTasks: (toolUseId: string | undefined): boolean => backgroundTrackedTasks(state, toolUseId),
     registerExternalTask: (task: ExternalTaskRegistration): void => registerTrackedTask(state, task),
     hasBackgroundWork: (): boolean => hasBackgroundTasks(state),

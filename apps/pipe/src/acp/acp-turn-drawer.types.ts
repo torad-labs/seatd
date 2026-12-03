@@ -32,6 +32,8 @@ interface DrawerState {
   readonly subagentWatchers: Map<string, SubagentWatcher>;
   readonly subagentTaskByConversationId: Map<string, string>;
   readonly authoritativeSubagentTasks: Set<string>;
+  /** Subagents Desktop stopped before their conversation was known: each is stopped as soon as it is. */
+  readonly pendingSubagentStops: Map<string, (conversationId: string) => void>;
   readonly settledToolUses: Set<string>;
   readonly completedTools: Set<string>;
   readonly seenTools: Set<string>;

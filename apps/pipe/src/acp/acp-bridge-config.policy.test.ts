@@ -14,6 +14,8 @@ test("parseAcpBridgeConfig keeps default agy settings when no --acp-* flags are 
     addDirFlag: "--add-dir",
     bypassFlag: undefined,
     isDefaultAgy: true,
+    isScheduleOwner: true,
+    hasLaunchWitness: true,
     compactAt: AGY_COMPACT_AT,
     ownMcpConfigPath: undefined,
     agyReads: "session",
@@ -191,4 +193,24 @@ test("only a launcher's own flag says whether the record names the peer socket",
   // A typo in a profile's `translatorArgs` stops the bridge instead of quietly deciding either way.
   expect(() => parseAcpBridgeConfig(["--peer-socket=yes"])).toThrow("--peer-socket must be on or off");
   expect(() => parseAcpBridgeConfig(["--peer-socket"])).toThrow("--peer-socket must be on or off");
+});
+
+test("the default agy has its schedules run by Seatd and its launches witnessed, unless told otherwise", () => {
+  const usual = parseAcpBridgeConfig(["--model=example"]);
+  expect(usual.isScheduleOwner).toBe(true);
+  expect(usual.hasLaunchWitness).toBe(true);
+  expect(usual.restArgv).toEqual(["--model=example"]);
+
+  const left = parseAcpBridgeConfig(["--acp-schedule-owner=agy", "--acp-launch-witness=off"]);
+  expect(left.isScheduleOwner).toBeUndefined();
+  expect(left.hasLaunchWitness).toBeUndefined();
+});
+
+test("another agent keeps its own schedules and launches unless Seatd is named their owner", () => {
+  const other = parseAcpBridgeConfig(["--acp-bin=other-agent"]);
+  expect(other.isScheduleOwner).toBeUndefined();
+  expect(other.hasLaunchWitness).toBeUndefined();
+  expect(parseAcpBridgeConfig(["--acp-bin=other-agent", "--acp-schedule-owner=seatd"]).isScheduleOwner).toBe(
+    true,
+  );
 });

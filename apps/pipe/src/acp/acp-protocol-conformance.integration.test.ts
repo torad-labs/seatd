@@ -107,8 +107,8 @@ function createSweepHarness(stoppedCommands: string[]): {
     {
       ...harness.deps,
       pid: SYNTHETIC_PID,
-      stopCommand: (command: string): Promise<"stopped"> => {
-        stoppedCommands.push(command);
+      stopCommand: (target: { readonly command: string | undefined }): Promise<"stopped"> => {
+        stoppedCommands.push(target.command ?? "");
         return Promise.resolve("stopped");
       },
     },

@@ -11,6 +11,7 @@ import {
 } from "../acp/acp-control-frames.policy.ts";
 import { errorResultFrame, sessionStateChangedFrame } from "../acp/acp-frames.policy.ts";
 import { isJsonRecord, recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
+import { runAcpLaunchHook } from "../acp/acp-launch-witness.adapter.ts";
 import { runAcp } from "../acp/acp-process.adapter.ts";
 import { hasTranscript, sessionIdOfPid } from "../acp/acp-session-lookup.adapter.ts";
 import { isMcpReplyError, mcpReplyTextOf, pickerModelIdOf } from "../acp/acp-start-session-model.policy.ts";
@@ -40,6 +41,7 @@ async function connectForPipe(input: {
  */
 const pipeBindings: PipeCommandBindings = {
   runAcp,
+  runAcpLaunchHook,
   runCodex,
   runSyncAgy,
   process: {

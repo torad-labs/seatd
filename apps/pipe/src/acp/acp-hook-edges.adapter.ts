@@ -34,6 +34,8 @@ interface HookProcessOptions {
   readonly cwd: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly configDir: string | undefined;
+  /** The launch witness `agy` starts with (`acp-launch-witness.adapter.ts`); none when launches are not witnessed. */
+  readonly witness?: { readonly dir: string; readonly binDir: string } | undefined;
   transcriptPathOf(sessionId: string): string | undefined;
   log(line: string): void;
   /** The real path a settings file is read at, or none when it may not be read (`--agy-reads=off`). */
@@ -57,7 +59,12 @@ async function hookEdgesOf(options: HookProcessOptions): Promise<Pick<AcpSession
     started?: { readonly hookEnv: Readonly<Record<string, string>> },
   ) =>
     Promise.resolve(
-      createBunAcpConnection(launch, { bridge, cwd, env: childEnvWith(env, started?.hookEnv ?? {}) }),
+      createBunAcpConnection(launch, {
+        bridge,
+        cwd,
+        env: childEnvWith(env, started?.hookEnv ?? {}),
+        witness: options.witness,
+      }),
     );
   if (Object.keys(table).length === 0) {
     return { startAgy, hooks: undefined };

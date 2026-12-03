@@ -6,6 +6,7 @@ import { createHookSessionState } from "./acp-hook-runs.service.ts";
 import type { PromptVerdict } from "./acp-hooks.types.ts";
 import { nextRunnableActionIndex } from "./acp-inbox-steer.service.ts";
 import { parseJsonRecordLine, recordField, stringField } from "./acp-json.policy.ts";
+import { ownedSchedulesOf } from "./acp-owned-schedule-mcp.service.ts";
 import type { PeerDelivery, PeerWireMessage } from "./acp-peer.types.ts";
 import { peerUserLine } from "./acp-peer-wire.policy.ts";
 import { closeAcpSession, drainBeforeClose, recoverFailedAction } from "./acp-session-close.service.ts";
@@ -222,12 +223,14 @@ async function runAcpSession(
       }
     },
   });
+  state.ownedSchedules = ownedSchedulesOf(state);
   const wakeup = createWakeupCoordinator(state);
   state.wakeup = wakeup;
   const drain = createActionDrain(state);
   options.onPart?.((): void => {
     // No hook starts after a forced end, and every one running is killed with its group, its env file removed.
     state.isClosed = true;
+    state.ownedSchedules?.close();
     state.hookState.ending.abort();
     deps.hooks?.runner.stopSync?.();
     for (const connection of state.openingConnections) {

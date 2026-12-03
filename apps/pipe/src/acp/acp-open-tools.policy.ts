@@ -62,7 +62,7 @@ function scheduledToolOf(open: ReadonlyMap<string, OpenTool>, description: strin
     return match[0];
   }
   const [only] = schedules;
-  if (schedules.length === 1 && only !== undefined && only[1].scheduleKey === undefined) {
+  if (schedules.length === 1 && only !== undefined) {
     return only[0];
   }
   return undefined;

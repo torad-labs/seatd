@@ -187,19 +187,15 @@ function backgroundDescriptionOf(text: string): string | undefined {
     return undefined;
   }
   const start = prefixAt + TASK_DESCRIPTION_PREFIX.length;
-  let separator = "\n";
-  if (text[prefixAt - 1] === "\r") {
-    separator = "\r\n";
+  const logsAt = text.lastIndexOf(`\n${TASK_LOGS_PREFIX}`);
+  if (logsAt < start) {
+    return text.slice(start);
   }
-  const logsAt = text.lastIndexOf(`${separator}${TASK_LOGS_PREFIX}`);
-  if (logsAt >= start) {
-    return text.slice(start, logsAt);
+  let end = logsAt;
+  if (text[logsAt - 1] === "\r") {
+    end -= 1;
   }
-  const description = text.slice(start);
-  if (description.endsWith(separator)) {
-    return description.slice(0, -separator.length);
-  }
-  return description;
+  return text.slice(start, end);
 }
 
 /** Extracts the id and description from an agy backgrounding result. */

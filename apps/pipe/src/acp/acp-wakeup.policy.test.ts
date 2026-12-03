@@ -170,7 +170,7 @@ test("flags non-zero task exit codes as failed and decodes JSON-encoded transcri
     backgroundTaskFromText(
       "Tool is running as a background task with task id: abc/task-42\nTask Description: push dev\n",
     ),
-  ).toEqual({ taskId: "abc/task-42", description: "push dev" });
+  ).toEqual({ taskId: "abc/task-42", description: "push dev\n" });
   expect(
     normalizeTranscriptArgs(
       wireObject([

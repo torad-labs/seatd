@@ -51,3 +51,8 @@ test("a recurring schedule settles its own call when another schedule started fi
   open.set("duplicate", cronTool("0 4 * * *", "Check B"));
   expect(backgroundedToolOf(open, "Cron: 0 4 * * *, Prompt: Check B")).toBeUndefined();
 });
+
+test("the only outstanding scheduler can settle when agy rewords the task description", () => {
+  const open = new Map([["only", cronTool("0 3 * * *", "Check A")]]);
+  expect(backgroundedToolOf(open, "Cron: 0 3 * * *, Prompt: Check A (once)")).toBe("only");
+});
