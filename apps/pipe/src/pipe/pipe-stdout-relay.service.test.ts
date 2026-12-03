@@ -104,3 +104,56 @@ test("keeps registered synthetic control_response frames from Desktop in any key
   // The program did answer both: whoever tracks what it has open must see those answers, or it keeps them open.
   expect(lines).toEqual([syntheticFirst, syntheticReordered, realResponse]);
 });
+
+/** The program's output as a pipe hands it over: in pieces of `size` bytes, whatever line they fall in. */
+function piecesOf(bytes: Uint8Array, size: number): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    start(controller: ReadableStreamDefaultController<Uint8Array>): void {
+      for (let at = 0; at < bytes.length; at += size) {
+        controller.enqueue(bytes.subarray(at, at + size));
+      }
+      controller.close();
+    },
+  });
+}
+
+const PIPE_PIECE_BYTES = 65_536;
+/** A brief longer than the launcher used to hold: past it a line went on to Desktop unread. */
+const LONG_BRIEF_CHARS = 600_000;
+
+test("a line the launcher is asked about is asked about whole, however long it is and however the pipe cuts it", async () => {
+  const asked: string[] = [];
+  let written = "";
+  const relay = createStdoutRelay(
+    (bytes: Uint8Array): void => {
+      written += decoder.decode(bytes);
+    },
+    {
+      takeLine: (line: string): boolean => {
+        asked.push(line);
+        return line.includes('"kept"');
+      },
+    },
+  );
+  const kept = JSON.stringify({ kind: "kept", brief: "b".repeat(LONG_BRIEF_CHARS) });
+  const passed = JSON.stringify({ kind: "passed", brief: "p".repeat(LONG_BRIEF_CHARS) });
+
+  await relay.attach(piecesOf(encoder.encode(`${kept}\n${passed}\nafter\n`), PIPE_PIECE_BYTES));
+
+  expect(asked).toEqual([kept, passed, "after"]);
+  expect(written).toBe(`${passed}\nafter\n`);
+});
+
+test("while only an answer is awaited, a line too long to be one goes on to Desktop before it is whole", async () => {
+  const sizes: number[] = [];
+  const relay = createStdoutRelay((bytes: Uint8Array): void => {
+    sizes.push(bytes.length);
+  });
+  relay.absorbResponse("answer-1");
+  const line = encoder.encode(`${"s".repeat(LONG_BRIEF_CHARS)}\n`);
+
+  await relay.attach(piecesOf(line, PIPE_PIECE_BYTES));
+
+  expect(sizes.length).toBeGreaterThan(1);
+  expect(sizes.reduce((total, size) => total + size, 0)).toBe(line.length);
+});
