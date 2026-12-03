@@ -14,6 +14,28 @@ function replyTailOf(drawn: string, content: string): string {
   return whole.slice(said.length);
 }
 
+/**
+ * What ACP has streamed past an attempt `agy` threw away, given the turn's text so far and the attempt's text as its
+ * step holds it: that much is already the next try's. Where the attempt had no text (cut off while still thinking,
+ * or empty), or its text is not found, as when `agy` cut a long step's text short, all of the turn's text is kept
+ * as drawn: text kept is never drawn a second time, where text forgotten would be.
+ */
+function streamedPastAttempt(drawn: string, attempt: string): string {
+  const said = attempt.trim();
+  const text = drawn.trimStart();
+  if (said.length === 0) {
+    return drawn;
+  }
+  if (text.startsWith(said)) {
+    return text.slice(said.length);
+  }
+  const at = text.lastIndexOf(said);
+  if (at === -1) {
+    return drawn;
+  }
+  return text.slice(at + said.length);
+}
+
 interface LateReply {
   /** What of the drawn tail ACP has still to repeat. */
   readonly tail: string;
@@ -54,4 +76,4 @@ function lateReplyOf(tail: string, text: string, hasRead: boolean): LateReply {
 }
 
 export type { LateReply };
-export { lateReplyOf, replyTailOf };
+export { lateReplyOf, replyTailOf, streamedPastAttempt };

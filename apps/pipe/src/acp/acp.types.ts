@@ -210,7 +210,7 @@ type WakeupTranscriptStep =
       readonly isTruncated?: boolean | undefined;
     }
   | CheckpointStep
-  /** `agy`'s note that a model call or a reply attempt failed, which it writes before it tries again. */
+  /** `agy`'s note that a model call or a reply attempt failed. It may try again after it, or give up. */
   | { readonly kind: "retry_note"; readonly stepIndex?: number | undefined };
 
 interface WakeupWatcher {
@@ -247,6 +247,8 @@ interface AcpSessionDeps extends AcpSessionEdges, DeliveryEdges {
   readonly subagentWatch?: SubagentWatchPort | undefined;
   readonly wakeupWatch?: WakeupWatchPort | undefined;
   readonly unsolicitedIdleMs?: number | undefined;
+  /** How long (ms) a turn waits for `agy` to try again after it threw an attempt at its reply away. */
+  readonly retryWaitMs?: number | undefined;
   /** A second `session/prompt` steers a running one (`agy`); `yieldedIdleMs` is the quiet that means waiting. */
   readonly canSteerTurns?: boolean | undefined;
   readonly yieldedIdleMs?: number | undefined;

@@ -3,6 +3,7 @@ import { describeError } from "./acp-error.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { noteStepUsage } from "./acp-session-context.service.ts";
+import { discardSelfTurnAttempt, discardUserTurnAttempt } from "./acp-turn-discard.service.ts";
 import {
   endTurnAtReply,
   endTurnAtSettledReply,
@@ -12,11 +13,10 @@ import {
 import { lateReplyOf, replyTailOf } from "./acp-turn-reply.policy.ts";
 import { steerAtStepEnd } from "./acp-turn-steer.service.ts";
 import {
-  armAcpIdleTimer,
+  clearAcpIdleTimer,
   clearReplySettleTimer,
   closeSelfTurn,
   continuedTurnText,
-  DEFAULT_UNSOLICITED_IDLE_MS,
   settleOpenAcpTool,
   type WakeupState,
 } from "./acp-wakeup-state.service.ts";
@@ -115,6 +115,8 @@ function handleHostMessageWaiting(state: WakeupState): void {
 
 /** Tracks user-turn ACP updates for reply-tail alignment and cancels or re-arms a pending reply-settle timer. */
 function onUserTurnAcpUpdate(state: WakeupState, update: JsonRecord): void {
+  // Whatever `agy` sends, it is at work: a wait for it to try again is over.
+  clearAcpIdleTimer(state);
   const kind = stringField(update, "sessionUpdate");
   if (kind === "agent_message_chunk") {
     const text = stringField(recordField(update, "content"), "text") ?? "";
@@ -133,57 +135,6 @@ function onUserTurnAcpUpdate(state: WakeupState, update: JsonRecord): void {
       state.hasUserTurnTextOutput = false;
     }
   }
-}
-
-/*
- * `agy` sometimes throws an attempt at a reply away: a content filter blocked it, it ran past the output limit, or
- * it held nothing. The attempt is not the reply. `agy` says next whether it tries again (`awaitRetry`), and then
- * the turn waits for that attempt. Where it says nothing, no reply is coming, and the turn ends after the same short
- * wait a reply's end is given.
- */
-
-/** An attempt thrown away in the running user turn: its text is a message of its own, and no part of the reply. */
-function discardUserTurnAttempt(
-  state: WakeupState,
-  live: LiveSession,
-  step: Extract<WakeupTranscriptStep, { readonly kind: "planner" }>,
-): void {
-  clearReplySettleTimer(state);
-  // What ACP streamed past the attempt's own text is already the next try's.
-  const drawn = continuedTurnText(state);
-  const attempt = step.content.trim();
-  const at = drawn.indexOf(attempt);
-  let streamedSince = "";
-  if (attempt.length > 0 && at !== -1) {
-    streamedSince = drawn.slice(at + attempt.length);
-  }
-  live.drawer.flushOpenMessage("end_turn");
-  persistFlushedTurn(state, live);
-  state.userTurnText = streamedSince;
-  state.hasUserTurnTextOutput = streamedSince.length > 0;
-  state.pendingReplyContent = "";
-  scheduleReplySettle(state, live);
-}
-
-/** An attempt thrown away in a turn `agy` began on its own; nothing is open to end while the session rests. */
-function discardSelfTurnAttempt(state: WakeupState): void {
-  if (state.selfTurnSource === "none") {
-    return;
-  }
-  state.session.live?.drawer.flushOpenMessage("end_turn");
-  state.hasAcpTextOutput = false;
-  state.acpStepText = "";
-  clearTimeout(state.acpIdleTimer);
-  state.acpIdleTimer = setTimeout(() => {
-    state.acpIdleTimer = undefined;
-    closeSelfTurn(state, "end_turn");
-  }, state.session.deps.unsolicitedIdleMs ?? DEFAULT_UNSOLICITED_IDLE_MS);
-}
-
-/** `agy` says it is trying again: nothing so far is the turn's end, and quiet is only what the new try has earned. */
-function awaitRetry(state: WakeupState): void {
-  clearReplySettleTimer(state);
-  armAcpIdleTimer(state);
 }
 
 const SYNTHETIC_DONE_STEP: Extract<WakeupTranscriptStep, { readonly kind: "tool_result" }> = {
@@ -236,8 +187,13 @@ function flushUserTurnPlannerStep(
   if (step.usage !== undefined) {
     noteStepUsage(state.session, step.usage);
   }
+  clearAcpIdleTimer(state);
   if (step.isDiscarded === true) {
-    discardUserTurnAttempt(state, live, step);
+    clearReplySettleTimer(state);
+    const drawn = continuedTurnText(state);
+    live.drawer.flushOpenMessage("end_turn");
+    persistFlushedTurn(state, live);
+    discardUserTurnAttempt(state, drawn, step);
     return;
   }
   if (step.toolCalls.length > 0) {
@@ -283,9 +239,7 @@ function isLateReplyRepeat(state: WakeupState, update: JsonRecord): boolean {
 }
 
 export {
-  awaitRetry,
   DEFAULT_REPLY_SETTLE_MS,
-  discardSelfTurnAttempt,
   finishPendingReplyIfReady,
   flushUserTurnPlannerStep,
   handleHostMessageWaiting,

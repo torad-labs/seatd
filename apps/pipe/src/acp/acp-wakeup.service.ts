@@ -7,10 +7,9 @@ import { backgroundedToolOf } from "./acp-open-tools.policy.ts";
 import { forgetContextSize, noteStepUsage } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
+import { discardSelfTurnAttempt, readRetryNote } from "./acp-turn-discard.service.ts";
 import { isPromptHeld } from "./acp-turn-end.service.ts";
 import {
-  awaitRetry,
-  discardSelfTurnAttempt,
   finishPendingReplyIfReady,
   flushUserTurnPlannerStep,
   handleHostMessageWaiting,
@@ -27,6 +26,7 @@ import {
 } from "./acp-wakeup.policy.ts";
 import {
   armAcpIdleTimer,
+  clearAcpIdleTimer,
   clearReplySettleTimer,
   closeSelfTurn,
   createWakeupState,
@@ -86,7 +86,7 @@ function handleTranscriptPlanner(
     return;
   }
   // A step that stands ends the wait a thrown-away attempt began.
-  armAcpIdleTimer(state);
+  clearAcpIdleTimer(state);
   if (step.usage !== undefined) {
     noteStepUsage(state.session, step.usage);
   }
@@ -168,7 +168,7 @@ function readNoteStep(
     forgetContextSize(state.session);
     state.session.live?.drawer.compact(step);
   } else {
-    awaitRetry(state);
+    readRetryNote(state);
   }
 }
 
@@ -268,6 +268,8 @@ function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
       state.userTurnText = "";
       state.hasUserTurnTextOutput = false;
       if (!session.isClosed && state.selfTurnSource === "none") {
+        // The turn is over: nothing still waits for `agy` to try an attempt of it again.
+        clearAcpIdleTimer(state);
         await resumeWatcher(state);
       }
     },

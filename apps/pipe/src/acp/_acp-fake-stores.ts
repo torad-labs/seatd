@@ -120,8 +120,8 @@ function createFakeWakeupWatch(): {
     }
     for (const step of written.splice(0)) {
       // The look after a turn passes over that turn's own replies and results, which the turn already drew.
-      const isTurnsOwn =
-        step.kind === "planner" || (step.kind === "tool_result" && step.status !== "RUNNING");
+      const isResult = step.kind === "tool_result" && step.status !== "RUNNING";
+      const isTurnsOwn = step.kind === "planner" || step.kind === "retry_note" || isResult;
       if (!(isAfterTurn && isTurnsOwn)) {
         sink?.(step);
       }

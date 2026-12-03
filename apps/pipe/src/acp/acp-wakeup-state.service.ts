@@ -284,11 +284,11 @@ function detachLiveWakeup(state: WakeupState): void {
 export type { WakeupState };
 export {
   armAcpIdleTimer,
+  clearAcpIdleTimer,
   clearReplySettleTimer,
   closeSelfTurn,
   continuedTurnText,
   createWakeupState,
-  DEFAULT_UNSOLICITED_IDLE_MS,
   detachLiveWakeup,
   isDuplicateRecentPlanner,
   openSelfTurn,
