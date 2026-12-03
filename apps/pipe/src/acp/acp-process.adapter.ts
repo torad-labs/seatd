@@ -37,7 +37,7 @@ import type { PeerEnv, PeerInbox, PeerInboxOptions } from "./acp-peer.types.ts";
 import { openAcpPeerInbox } from "./acp-peer-inbox.service.ts";
 import { canNamePeerSocket } from "./acp-peer-record.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
-import type { CommandStop, CommandStopTarget } from "./acp-session-deps.types.ts";
+import type { CommandStopResult, CommandStopTarget } from "./acp-session-deps.types.ts";
 import { createSessionRecordStore } from "./acp-session-record.adapter.ts";
 import { type AcpShutdownSignals, acpShutdownSignals } from "./acp-shutdown-signals.adapter.ts";
 import { createSkillCatalog } from "./acp-skills.adapter.ts";
@@ -188,8 +188,9 @@ async function createAcpProcessDeps(options: AcpProcessOptions): Promise<AcpSess
     ownMcpServers: await ownMcpServersOfBridge(agy, { bridge, cwd }),
     readOwnMcpServers: () => ownMcpServersOfBridge(agy, { bridge, cwd }),
     contextBaselines: createContextBaselineStore(sessionsDir),
-    stopCommand: (target: CommandStopTarget): Promise<CommandStop> =>
+    stopCommand: (target: CommandStopTarget): Promise<CommandStopResult> =>
       stopCommandUnder({ rootPid: process.pid, witnessDir: options.witness?.dir }, target),
+    forgetLaunch: (callId: string): void => options.witness?.forget(callId),
     ...agySpecific,
   };
 }

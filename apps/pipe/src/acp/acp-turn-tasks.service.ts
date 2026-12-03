@@ -3,7 +3,7 @@ import { toolResultTextOf } from "./acp-control.policy.ts";
 import { taskNotificationFrame, taskProgressFrame, taskStartedFrame } from "./acp-control-frames.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { isScheduleDescription } from "./acp-open-tools.policy.ts";
-import { stopIfAwaited } from "./acp-subagent-stop.service.ts";
+import { abandonAwaitedStops, stopAwaitedSubagent } from "./acp-subagent-stop.service.ts";
 import { subagentStepFramesOf } from "./acp-subagent-transcript.policy.ts";
 import type { TrackedTaskKind } from "./acp-task.types.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
@@ -49,7 +49,6 @@ function bindSubagentConversationId(state: DrawerState, taskId: string, conversa
   state.authoritativeSubagentTasks.add(taskId);
   state.subagentTaskByConversationId.set(conversationId, taskId);
   state.subagentWatchers.get(taskId)?.bindConversationId(conversationId);
-  stopIfAwaited(state, taskId, conversationId);
 }
 
 function resolveTrackedTaskId(state: DrawerState, taskIdOrConversationId: string): string | undefined {
@@ -89,7 +88,7 @@ function startSubagentWatch(state: DrawerState, toolCallId: string, card: ToolCa
       !claimed.has(conversationId);
     if (canClaim) {
       claimed.set(conversationId, toolCallId);
-      stopIfAwaited(state, toolCallId, conversationId);
+      stopAwaitedSubagent(state, toolCallId);
     }
   };
   state.subagentWatchers.set(
@@ -199,7 +198,7 @@ function completeTrackedTask(
     return false;
   }
   stopSubagentWatcher(state, taskId);
-  state.pendingSubagentStops.delete(taskId);
+  abandonAwaitedStops(state, taskId);
   state.trackedTasks.delete(taskId);
   let { status } = completion;
   if (tracked.isStopped === true) {
@@ -258,7 +257,9 @@ function closeSubagentWatchers(state: DrawerState): void {
     watcher.stop();
   }
   state.subagentWatchers.clear();
-  state.pendingSubagentStops.clear();
+  for (const taskId of [...state.pendingSubagentStops.keys()]) {
+    abandonAwaitedStops(state, taskId);
+  }
   state.subagentTaskByConversationId.clear();
   state.authoritativeSubagentTasks.clear();
 }

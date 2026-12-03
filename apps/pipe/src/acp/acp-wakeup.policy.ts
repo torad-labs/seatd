@@ -12,7 +12,8 @@ import { parseSystemMessage } from "./acp-wakeup-message.policy.ts";
  */
 
 const BACKGROUND_TASK_ID_PATTERN = /Tool is running as a background task with task id:\s*(?<taskId>[^\s]+)/u;
-const TASK_DESCRIPTION_PREFIX = "\nTask Description: ";
+/** The label before the command, on a line of its own after the task's id; the command keeps its own leading blanks. */
+const TASK_DESCRIPTION = /(?:^|\n)[ \t]*Task Description:[ \t]?/u;
 const TASK_LOGS_PREFIX = "Task logs are available at:";
 
 function parseJsonLine(rawLine: string): JsonRecord | undefined {
@@ -182,11 +183,11 @@ function fullCheckpointSummaryOf(jsonlTail: string, stepIndex: number): string |
 
 /** The command is literal argv text, including all lines before agy's task log footer. */
 function backgroundDescriptionOf(text: string): string | undefined {
-  const prefixAt = text.indexOf(TASK_DESCRIPTION_PREFIX);
-  if (prefixAt < 0) {
+  const label = TASK_DESCRIPTION.exec(text);
+  if (label === null) {
     return undefined;
   }
-  const start = prefixAt + TASK_DESCRIPTION_PREFIX.length;
+  const start = label.index + label[0].length;
   const logsAt = text.lastIndexOf(`\n${TASK_LOGS_PREFIX}`);
   if (logsAt < start) {
     return text.slice(start);

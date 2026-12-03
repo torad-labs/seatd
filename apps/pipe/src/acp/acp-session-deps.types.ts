@@ -27,6 +27,12 @@ interface CommandStopTarget {
   readonly command: string | undefined;
 }
 
+/** What a command stop did, and, when its launch was witnessed, every name that launch is known by. */
+interface CommandStopResult {
+  readonly outcome: CommandStop;
+  readonly knownAs?: readonly string[] | undefined;
+}
+
 interface OwnedScheduleClock {
   now(): number;
   armAt(at: number, wake: () => void): () => void;
@@ -42,7 +48,9 @@ interface AcpSessionEdges extends PeerEdges {
    * Stops a command `agy` runs among this process's descendants, by signalling its process group: the process its
    * call was witnessed to launch, or else the one shell running `bash -c <command>`; what it did.
    */
-  stopCommand?(target: CommandStopTarget): Promise<CommandStop>;
+  stopCommand?(target: CommandStopTarget): Promise<CommandStopResult>;
+  /** A tool call has ended: what the launch witness was told of it, if it never launched, goes. */
+  forgetLaunch?(callId: string): void;
   /** The context size at which the agent compacts on its own (`--acp-compact-at`); none when it is not known to. */
   readonly compactAt?: number | undefined;
   /** Each conversation's measured baseline, so a resumed bridge has it. */
@@ -80,4 +88,4 @@ interface AcpSessionEdges extends PeerEdges {
   readonly rosterSettleMs?: number | undefined;
 }
 
-export type { AcpSessionEdges, CommandStop, CommandStopTarget, OwnedScheduleClock };
+export type { AcpSessionEdges, CommandStop, CommandStopResult, CommandStopTarget, OwnedScheduleClock };

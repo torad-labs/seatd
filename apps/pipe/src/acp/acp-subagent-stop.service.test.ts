@@ -1,0 +1,199 @@
+import { expect, test } from "bun:test";
+import {
+  controlLine,
+  createFakeAgy,
+  createLineStream,
+  createSessionHarness,
+  type FakeAgy,
+  findControlReply,
+  ROSTER_RESULT,
+  type SessionHarness,
+  updateEnvelope,
+} from "./_acp-fake.ts";
+import { createFakeSubagentWatch, type FakeSubagentControl } from "./_acp-fake-stores.ts";
+import { waitUntil } from "./_acp-wait.ts";
+import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import { wireObject } from "./acp-json.policy.ts";
+import { runAcpSession } from "./acp-session.service.ts";
+
+/*
+ * Desktop's `stop_task` of a subagent `agy` has spawned but not yet named the conversation of. Nothing can be
+ * cancelled until the conversation is known, so the stop is answered only when it is: with success once the cancel
+ * is sent, or as not stopped when the subagent ends first.
+ */
+
+const SUB_CONVERSATION = "11111111-1111-4111-8111-111111111111";
+
+const NOT_STOPPED = "stop_task: the subagent's conversation is not known, so it was not stopped";
+
+/** `agy` answers the spawn before it names the conversation the subagent runs in. */
+const SPAWN_ANSWERED = updateEnvelope({
+  sessionUpdate: "tool_call_update",
+  toolCallId: "sub-early",
+  status: "completed",
+  content: [],
+});
+
+function subagentSpawn(isAnswered: boolean): readonly JsonRecord[] {
+  const spawn = [
+    updateEnvelope({
+      sessionUpdate: "tool_call",
+      toolCallId: "sub-early",
+      name: "invoke_subagent",
+      title: "Reviewer",
+      kind: "other",
+      rawInput: wireObject([
+        ["Prompt", "Early spawn"],
+        ["Role", "Reviewer"],
+        ["TypeName", "research"],
+      ]),
+    }),
+  ];
+  if (isAnswered) {
+    spawn.push(SPAWN_ANSWERED);
+  }
+  return spawn;
+}
+
+function stoppedTasks(emitted: readonly JsonRecord[], taskId: string): readonly unknown[] {
+  return emitted
+    .filter((line) => line.subtype === "task_notification" && line.task_id === taskId)
+    .map((line) => line.status);
+}
+
+function stopLine(requestId: string, taskId: string): JsonRecord {
+  return controlLine(
+    requestId,
+    wireObject([
+      ["subtype", "stop_task"],
+      ["task_id", taskId],
+    ]),
+  );
+}
+
+interface EarlyStop {
+  readonly harness: SessionHarness;
+  readonly subWatch: FakeSubagentControl;
+  readonly agy: FakeAgy;
+  /** Desktop asks again for the subagent to be stopped. */
+  stop(requestId: string): void;
+  cancels(): readonly unknown[];
+  end(): Promise<void>;
+}
+
+/** A subagent spawned and stopped before `agy` named its conversation, with the stop known to have been read. */
+async function earlyStop(spawn = { isAnswered: true }): Promise<EarlyStop> {
+  const gate = Promise.withResolvers<AcpAnswer>();
+  const agy = createFakeAgy(async (method, _params, self) => {
+    if (method === "session/new") {
+      return { kind: "result", result: ROSTER_RESULT };
+    }
+    if (method === "session/prompt") {
+      for (const update of subagentSpawn(spawn.isAnswered)) {
+        self.emit(update);
+      }
+      return await gate.promise;
+    }
+    return { kind: "result", result: {} };
+  });
+  const subWatch = createFakeSubagentWatch();
+  const harness = createSessionHarness({
+    argv: ["--model=claude-antigravity--gem-4-neon"],
+    agy,
+    subagentWatch: subWatch.port,
+  });
+  const stdin = createLineStream();
+  const running = runAcpSession(harness.deps, stdin.iterable);
+  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Spawn it" } });
+  await waitUntil(() => harness.emitted.some((line) => line.subtype === "task_started"));
+  stdin.push(stopLine("stop-early", "sub-early"));
+  stdin.push(stopLine("stop-after", "nothing-here"));
+  // Requests are answered in order, so the stop before this one has been read.
+  await waitUntil(() => findControlReply(harness.emitted, "stop-after") !== undefined);
+  return {
+    harness,
+    subWatch,
+    agy,
+    stop: (requestId: string): void => stdin.push(stopLine(requestId, "sub-early")),
+    cancels: (): readonly unknown[] =>
+      agy.calls.filter((call) => call.method === "session/cancel").map((call) => call.params.sessionId),
+    end: async (): Promise<void> => {
+      gate.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+      stdin.end();
+      await running;
+    },
+  };
+}
+
+test("a subagent stopped before its conversation is known is cancelled and answered the moment it is", async () => {
+  const { harness, subWatch, cancels, end } = await earlyStop();
+  expect(findControlReply(harness.emitted, "stop-early")).toBeUndefined();
+  expect(cancels()).toEqual([]);
+  expect(stoppedTasks(harness.emitted, "sub-early")).toEqual([]);
+
+  subWatch.discover("sub-early", SUB_CONVERSATION);
+  expect(cancels()).toEqual([SUB_CONVERSATION]);
+  expect(findControlReply(harness.emitted, "stop-early")).toMatchObject({ response: { subtype: "success" } });
+  expect(stoppedTasks(harness.emitted, "sub-early")).toEqual(["stopped"]);
+  await end();
+});
+
+test("a subagent that ends before its conversation is known is never reported stopped", async () => {
+  const { harness, subWatch, cancels, end } = await earlyStop();
+  subWatch.timeout("sub-early");
+  await waitUntil(() => findControlReply(harness.emitted, "stop-early") !== undefined);
+
+  expect(findControlReply(harness.emitted, "stop-early")).toMatchObject({
+    response: { subtype: "error", error: NOT_STOPPED },
+  });
+  expect(cancels()).toEqual([]);
+  expect(stoppedTasks(harness.emitted, "sub-early")).not.toContain("stopped");
+  await end();
+});
+
+test("a stop is answered as not made when the search for the subagent's conversation gives up, its call still open", async () => {
+  const { harness, subWatch, cancels, end } = await earlyStop({ isAnswered: false });
+  expect(findControlReply(harness.emitted, "stop-early")).toBeUndefined();
+  subWatch.timeout("sub-early");
+
+  expect(findControlReply(harness.emitted, "stop-early")).toMatchObject({
+    response: { subtype: "error", error: NOT_STOPPED },
+  });
+  expect(cancels()).toEqual([]);
+  expect(stoppedTasks(harness.emitted, "sub-early")).toEqual([]);
+  await end();
+});
+
+test("a subagent whose call fails in the update that names its conversation is not cancelled or called stopped", async () => {
+  const { harness, agy, cancels, end } = await earlyStop({ isAnswered: false });
+  agy.emit(
+    updateEnvelope({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "sub-early",
+      status: "failed",
+      rawOutput: { conversationId: SUB_CONVERSATION },
+      content: [{ type: "content", content: { type: "text", text: "The subagent could not start" } }],
+    }),
+  );
+  await waitUntil(() => findControlReply(harness.emitted, "stop-early") !== undefined);
+
+  expect(findControlReply(harness.emitted, "stop-early")).toMatchObject({
+    response: { subtype: "error", error: NOT_STOPPED },
+  });
+  expect(cancels()).toEqual([]);
+  expect(stoppedTasks(harness.emitted, "sub-early")).toEqual(["failed"]);
+  await end();
+});
+
+test("a stop asked once nothing looks for the subagent's conversation any more is answered at once, as not made", async () => {
+  const { harness, subWatch, cancels, stop, end } = await earlyStop({ isAnswered: false });
+  subWatch.timeout("sub-early");
+  stop("stop-late");
+  await waitUntil(() => findControlReply(harness.emitted, "stop-late") !== undefined);
+
+  expect(findControlReply(harness.emitted, "stop-late")).toMatchObject({
+    response: { subtype: "error", error: NOT_STOPPED },
+  });
+  expect(cancels()).toEqual([]);
+  await end();
+});

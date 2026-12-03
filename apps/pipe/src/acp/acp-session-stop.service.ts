@@ -8,12 +8,16 @@ import type { AcpSessionState } from "./acp-session-mcp.service.ts";
  * Desktop's `stop_task` on `agy`, as a native session answers it: the one task stops, the turn and every other task
  * go on, and Desktop sees the task end as stopped. A subagent is its own `agy` conversation, which `session/cancel`
  * with its id stops alone, with the command it is running, whether it has begun or not (measured with agy 1.5.22,
- * December 2, 2026). One whose conversation is not known yet is stopped the moment it is. A command is stopped by
- * signalling the process group `agy` runs it in. The reply says what was done, and an error says why nothing was.
+ * December 2, 2026). One whose conversation is not known yet is stopped, and the stop answered, the moment it is. A
+ * command is stopped by signalling the process group `agy` runs it in. The reply says what was done, and an error says why nothing was.
  */
 
-function stoppedReply(state: AcpSessionState, requestId: string, taskId: string): void {
-  state.live?.drawer.endStoppedTask(taskId);
+function stoppedReply(
+  state: AcpSessionState,
+  requestId: string,
+  task: { readonly taskId: string; readonly knownAs?: readonly string[] | undefined },
+): void {
+  state.live?.drawer.endStoppedTask(task.taskId, task.knownAs);
   state.deps.writeLine(controlOk(requestId));
 }
 
@@ -26,7 +30,10 @@ async function stopCommandTask(
     state.deps.writeLine(controlError(requestId, "stop_task: this command's process cannot be found"));
     return;
   }
-  const outcome = await state.deps.stopCommand({ taskId: target.taskId, command: target.command });
+  const { outcome, knownAs } = await state.deps.stopCommand({
+    taskId: target.taskId,
+    command: target.command,
+  });
   if (outcome === "ambiguous") {
     state.deps.writeLine(
       controlError(requestId, "stop_task: two running commands match this one, so neither was stopped"),
@@ -37,7 +44,7 @@ async function stopCommandTask(
     state.deps.writeLine(controlError(requestId, "stop_task: the command is no longer running"));
     return;
   }
-  stoppedReply(state, requestId, target.taskId);
+  stoppedReply(state, requestId, { taskId: target.taskId, knownAs });
 }
 
 /** Stops the task Desktop names, and ends it as stopped (`endStoppedTask`). */
@@ -75,15 +82,24 @@ async function handleStopTaskControl(
     return;
   }
   if (target.conversationId === undefined) {
-    live.drawer.stopSubagentWhenKnown(target.taskId, (conversationId: string): void => {
-      live.connection.notify("session/cancel", { sessionId: conversationId });
-      live.drawer.endStoppedTask(target.taskId);
+    live.drawer.stopSubagentWhenKnown(target.taskId, {
+      stop: (conversationId: string): void => {
+        live.connection.notify("session/cancel", { sessionId: conversationId });
+        stoppedReply(state, requestId, { taskId: target.taskId });
+      },
+      abandon: (): void => {
+        state.deps.writeLine(
+          controlError(
+            requestId,
+            "stop_task: the subagent's conversation is not known, so it was not stopped",
+          ),
+        );
+      },
     });
-    state.deps.writeLine(controlOk(requestId));
     return;
   }
   live.connection.notify("session/cancel", { sessionId: target.conversationId });
-  stoppedReply(state, requestId, target.taskId);
+  stoppedReply(state, requestId, { taskId: target.taskId });
 }
 
 export { handleStopTaskControl };

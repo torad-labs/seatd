@@ -3,6 +3,7 @@ import type { Compaction } from "./acp-compaction.types.ts";
 import { toolResultTextOf } from "./acp-control.policy.ts";
 import { resultFrame, toolResultBlockOf, toolResultFrame } from "./acp-frames.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
+import { stopAwaitedSubagent } from "./acp-subagent-stop.service.ts";
 import {
   conversationIdFromUpdate,
   subagentConversationIdFromText,
@@ -11,7 +12,7 @@ import { toolCardOf } from "./acp-tool-cards.policy.ts";
 import { compactTranscript, endCompactingShown, showCompacting } from "./acp-turn-compaction.service.ts";
 import type { DrawerState, TurnDrawerDeps } from "./acp-turn-drawer.types.ts";
 import { type DrawerRecordMethods, recordMethodsOf } from "./acp-turn-records.service.ts";
-import { type DrawerTaskMethods, taskMethodsOf } from "./acp-turn-stop.service.ts";
+import { type DrawerTaskMethods, subagentDiscoveryTimedOut, taskMethodsOf } from "./acp-turn-stop.service.ts";
 import {
   appendChunk,
   closeMessage,
@@ -146,6 +147,7 @@ function handleToolUpdate(state: DrawerState, update: JsonRecord, isOutsideTurn:
   }
   const status = stringField(update, "status");
   if (!isTerminalToolStatus(status)) {
+    stopAwaitedSubagent(state, toolCallId);
     emitTaskProgress(state, toolCallId, update);
     return;
   }
@@ -153,6 +155,8 @@ function handleToolUpdate(state: DrawerState, update: JsonRecord, isOutsideTurn:
     state.completedTools.has(toolCallId) ||
     keepLocalAgentAlive(state, toolCallId, { status, text, isOutsideTurn })
   ) {
+    // Only a subagent still running is stopped: one this update ends has its waiting stops given up instead.
+    stopAwaitedSubagent(state, toolCallId);
     return;
   }
   stopSubagentWatcher(state, toolCallId);
@@ -232,13 +236,6 @@ function presentToolCardInTurn(state: DrawerState, toolCallId: string | undefine
   if (toolCallId !== undefined && state.isTurnActive && !state.isSilent) {
     endCompactingShown(state, "over");
     emitToolCard(state, toolCallId, card);
-  }
-}
-
-function subagentDiscoveryTimedOut(state: DrawerState, taskId: string): void {
-  state.subagentWatchers.delete(taskId);
-  if (state.settledToolUses.has(taskId) && !hasBoundSubagentConversation(state, taskId)) {
-    completeTrackedTask(state, taskId, { status: "completed", summary: "Subagent finished" });
   }
 }
 

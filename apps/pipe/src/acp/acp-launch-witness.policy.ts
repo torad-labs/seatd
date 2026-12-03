@@ -8,11 +8,14 @@ import { numberField, recordField, stringField, wireObject } from "./acp-json.po
  * hook is given the call's id (the ACP `toolCallId`), its step and the conversation's id before the launch, and the
  * shell it then starts carries that conversation's id in `ANTIGRAVITY_CONVERSATION_ID`. A command `agy` leaves
  * running becomes its task `<conversation>/task-<step>`, so the hook knows both names Desktop may stop it by: the
- * call, while the command is in the foreground, and that task. One conversation runs a call's hook and launch before
- * its next call's hook, so the hook leaves the names and the command under the conversation's name, and a shim
- * standing in for the shell on `agy`'s PATH takes them when its own command is that command, writes its pid under
- * each name and becomes the real shell (`exec` keeps the pid). The same hook refuses `agy`'s native `schedule`,
- * which nothing outside `agy` can cancel, when the session runs schedules itself.
+ * call, while the command is in the foreground, and that task. The hook leaves the names and the command under the
+ * conversation's and the call's name, and a shim standing in for the shell on `agy`'s PATH takes them when it is
+ * the one launch announced with its command, writes its pid under each name and becomes the real shell (`exec`
+ * keeps the pid). `agy` was measured to run a call's hook and launch before its conversation's next hook; were two
+ * alike ever announced before either launched, the shim records neither (`launchShimOf`). What a call announced and
+ * no shell took (a call refused or cancelled after its hook) goes when the call ends, so it never stands beside the
+ * next call with the same command. The same hook refuses `agy`'s native `schedule`, which nothing outside `agy`
+ * can cancel, when the session runs schedules itself.
  */
 
 const RUN_COMMAND = "run_command";
@@ -34,6 +37,7 @@ const WITNESSED_SHELLS: readonly string[] = ["bash", "sh", "zsh"];
 
 interface LaunchAnnouncement {
   readonly conversationId: string;
+  readonly callId: string;
   /** What a stop may look the launch up by (`launchNameOfTask`). */
   readonly names: readonly string[];
   readonly command: string;
@@ -71,7 +75,7 @@ function launchHookVerdictOf(
   if (step !== undefined && Number.isSafeInteger(step) && step >= 0) {
     names.push(`${conversationId}-task-${step}`);
   }
-  return { kind: "allow", announcement: { conversationId, names, command } };
+  return { kind: "allow", announcement: { conversationId, callId, names, command } };
 }
 
 /** The name a task's launch is recorded under: a call's own id, or the task `agy` made of the call. */
@@ -112,51 +116,76 @@ function launchHooksFileOf(hookArgv: readonly string[]): JsonRecord {
 }
 
 /**
- * The shim `<dir>/bin/<shell>`: takes itself off PATH, so nothing the command starts meets it; when it is the launch
- * its conversation's last call announced, records its pid under each of that call's names; and becomes `realShell`
- * either way.
+ * The shim `<dir>/bin/<shell>`: takes itself off PATH, so nothing the command starts meets it; when it is the one
+ * launch its conversation has announced with this very command, records its pid and that call's names under each of
+ * the names; and becomes `realShell` either way. Two calls of one conversation announced with the same command and
+ * neither launched yet cannot be told apart, so the shim records neither and forgets both: their stops fall back to
+ * the command line, which stops a shell only when it alone runs the command, and never signal the other's process.
+ * What the shim says and sets stays out of the command: its errors go nowhere and its variables are unset.
  */
 function launchShimOf(options: { readonly dir: string; readonly realShell: string }): string {
   return `#!/bin/sh
 # Written by seatd-pipe: records which process a Gemini run_command call launched, then becomes the real shell.
-d=${shellWord(options.dir)}
-p=":$PATH:"
+__seatd_d=${shellWord(options.dir)}
+__seatd_p=":$PATH:"
 while :; do
-  case $p in
-    *":$d/bin:"*) p="\${p%%":$d/bin:"*}:\${p#*":$d/bin:"}" ;;
+  case $__seatd_p in
+    *":$__seatd_d/bin:"*) __seatd_p="\${__seatd_p%%":$__seatd_d/bin:"*}:\${__seatd_p#*":$__seatd_d/bin:"}" ;;
     *) break ;;
   esac
 done
-p=\${p#:}
-PATH=\${p%:}
-k=\${ANTIGRAVITY_CONVERSATION_ID-}
-case $k in '' | *[!A-Za-z0-9_-]*) k= ;; esac
-if [ -n "$k" ] && [ "$#" -eq 2 ] && [ "$1" = -c ] && [ -r "$d/calls/$k.id" ] &&
-  [ "$(cat "$d/calls/$k.cmd"; echo x)" = "\${2}x" ]; then
-  while IFS= read -r id; do
-    case $id in
-      '' | *[!A-Za-z0-9_-]*) ;;
-      *) printf '%s\\n' "$$" > "$d/launches/$id" ;;
-    esac
-  done < "$d/calls/$k.id"
-  rm -f "$d/calls/$k.id" "$d/calls/$k.cmd"
-fi
+__seatd_p=\${__seatd_p#:}
+PATH=\${__seatd_p%:}
+__seatd_k=\${ANTIGRAVITY_CONVERSATION_ID-}
+case $__seatd_k in '' | *[!A-Za-z0-9_-]*) __seatd_k= ;; esac
+if [ -n "$__seatd_k" ] && [ "$#" -eq 2 ] && [ "$1" = -c ]; then
+  __seatd_n=0
+  for __seatd_f in "$__seatd_d/calls/$__seatd_k".*.id; do
+    if [ -r "$__seatd_f" ] && [ "$(cat "\${__seatd_f%.id}.cmd"; echo x)" = "\${2}x" ]; then
+      __seatd_n=$((__seatd_n + 1))
+      __seatd_a=$__seatd_f
+    fi
+  done
+  if [ "$__seatd_n" -eq 1 ]; then
+    while IFS= read -r __seatd_i; do
+      case $__seatd_i in
+        '' | *[!A-Za-z0-9_-]*) ;;
+        *) { printf '%s\\n' "$$"; cat "$__seatd_a"; } > "$__seatd_d/launches/$__seatd_i" ;;
+      esac
+    done < "$__seatd_a"
+  fi
+  if [ "$__seatd_n" -ge 1 ]; then
+    for __seatd_f in "$__seatd_d/calls/$__seatd_k".*.id; do
+      if [ -r "$__seatd_f" ] && [ "$(cat "\${__seatd_f%.id}.cmd"; echo x)" = "\${2}x" ]; then
+        rm -f "$__seatd_f" "\${__seatd_f%.id}.cmd"
+      fi
+    done
+  fi
+fi 2>/dev/null
+unset __seatd_d __seatd_p __seatd_k __seatd_n __seatd_f __seatd_a __seatd_i
 exec ${shellWord(options.realShell)} "$@"
 `;
 }
 
 const RECORDED_PID = /^[1-9]\d*$/u;
 
-/** The pid the shim wrote under a call's id; none when it is not one whole record. */
-function witnessedPidOf(text: string): number | undefined {
-  const pid = Number(text.trim());
-  if (!(RECORDED_PID.test(text.trim()) && Number.isSafeInteger(pid)) || pid <= 1) {
-    return undefined;
-  }
-  return pid;
+interface WitnessedLaunch {
+  readonly pid: number;
+  /** Every name the launch was recorded under: the call's id and the task `agy` makes of it. */
+  readonly names: readonly string[];
 }
 
-export type { LaunchAnnouncement, LaunchHookVerdict };
+/** What the shim wrote under a name: its pid, then the launch's names; none when it is not one whole record. */
+function witnessedLaunchOf(text: string): WitnessedLaunch | undefined {
+  const [first, ...names] = text.split("\n").filter((line) => line.length > 0);
+  const pid = Number(first);
+  if (first === undefined || !RECORDED_PID.test(first) || !Number.isSafeInteger(pid) || pid <= 1) {
+    return undefined;
+  }
+  return { pid, names: names.filter((name) => SAFE_NAME.test(name)) };
+}
+
+export type { LaunchAnnouncement, LaunchHookVerdict, WitnessedLaunch };
 export {
   launchHookReplyOf,
   launchHooksFileOf,
@@ -164,5 +193,5 @@ export {
   launchNameOfTask,
   launchShimOf,
   WITNESSED_SHELLS,
-  witnessedPidOf,
+  witnessedLaunchOf,
 };

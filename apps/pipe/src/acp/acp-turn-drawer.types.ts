@@ -25,6 +25,14 @@ interface TurnDrawerDeps {
   readonly log?: ((line: string) => void) | undefined;
 }
 
+/** A Desktop stop of a subagent whose conversation is not known yet (`acp-subagent-stop.service.ts`). */
+interface SubagentStopWaiter {
+  /** The conversation is known: stop it. */
+  stop(conversationId: string): void;
+  /** The task ended, or nothing looks for its conversation any more, before the conversation was known. */
+  abandon(): void;
+}
+
 interface DrawerState {
   readonly deps: TurnDrawerDeps;
   readonly frameContext: FrameContext;
@@ -32,8 +40,8 @@ interface DrawerState {
   readonly subagentWatchers: Map<string, SubagentWatcher>;
   readonly subagentTaskByConversationId: Map<string, string>;
   readonly authoritativeSubagentTasks: Set<string>;
-  /** Subagents Desktop stopped before their conversation was known: each is stopped as soon as it is. */
-  readonly pendingSubagentStops: Map<string, (conversationId: string) => void>;
+  /** Stops Desktop asked of subagents whose conversation is not known yet (`acp-subagent-stop.service.ts`). */
+  readonly pendingSubagentStops: Map<string, readonly SubagentStopWaiter[]>;
   readonly settledToolUses: Set<string>;
   readonly completedTools: Set<string>;
   readonly seenTools: Set<string>;
@@ -71,4 +79,4 @@ interface QueueOperationRecord {
   readonly origin?: JsonRecord | undefined;
 }
 
-export type { DrawerState, QueueOperationRecord, TurnDrawerDeps };
+export type { DrawerState, QueueOperationRecord, SubagentStopWaiter, TurnDrawerDeps };

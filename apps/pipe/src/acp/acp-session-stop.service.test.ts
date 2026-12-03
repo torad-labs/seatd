@@ -4,17 +4,18 @@ import {
   createFakeAgy,
   createLineStream,
   createSessionHarness,
+  type FakeAgy,
   findControlReply,
   ROSTER_RESULT,
   type SessionHarness,
   updateEnvelope,
 } from "./_acp-fake.ts";
-import { createFakeSubagentWatch } from "./_acp-fake-stores.ts";
+import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AcpAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
-import type { CommandStop, CommandStopTarget } from "./acp-session-deps.types.ts";
+import type { CommandStop, CommandStopResult, CommandStopTarget } from "./acp-session-deps.types.ts";
 
 /*
  * Desktop's `stop_task` of a command `agy` runs, as a native session does it: the command's process is stopped, the
@@ -57,8 +58,8 @@ async function stopScenario(
   task: { readonly id: string; readonly isBackgrounded: boolean } = { id: "bash-1", isBackgrounded: false },
 ): Promise<{
   readonly harness: SessionHarness;
-  readonly stopped: readonly string[];
   readonly targets: readonly CommandStopTarget[];
+  readonly forgotten: readonly string[];
 }> {
   const gate = Promise.withResolvers<AcpAnswer>();
   const agy = createFakeAgy(async (method, _params, self) => {
@@ -75,15 +76,17 @@ async function stopScenario(
     return { kind: "result", result: {} };
   });
   const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy });
-  const stopped: string[] = [];
   const targets: CommandStopTarget[] = [];
-  const stopCommand = (target: CommandStopTarget): Promise<CommandStop> => {
+  const forgotten: string[] = [];
+  const forgetLaunch = (callId: string): void => {
+    forgotten.push(callId);
+  };
+  const stopCommand = (target: CommandStopTarget): Promise<CommandStopResult> => {
     targets.push(target);
-    stopped.push(target.command ?? "");
-    return Promise.resolve(outcome);
+    return Promise.resolve({ outcome });
   };
   const stdin = createLineStream();
-  const running = runAcpSession({ ...harness.deps, stopCommand }, stdin.iterable);
+  const running = runAcpSession({ ...harness.deps, stopCommand, forgetLaunch }, stdin.iterable);
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run tests" } });
   await waitUntil(() =>
     harness.emitted.some((line) => line.subtype === "task_started" && line.task_id === task.id),
@@ -114,7 +117,7 @@ async function stopScenario(
   gate.resolve({ kind: "result", result: { stopReason: "end_turn" } });
   stdin.end();
   await running;
-  return { harness, stopped, targets };
+  return { harness, targets, forgotten };
 }
 
 function notificationsOf(emitted: readonly JsonRecord[]): readonly unknown[] {
@@ -122,8 +125,8 @@ function notificationsOf(emitted: readonly JsonRecord[]): readonly unknown[] {
 }
 
 test("stopping a running command stops its process, keeps agy's result on the call, and ends the task stopped", async () => {
-  const { harness, stopped } = await stopScenario("stopped");
-  expect(stopped).toEqual(["bun test"]);
+  const { harness, targets } = await stopScenario("stopped");
+  expect(targets.map((target) => target.command)).toEqual(["bun test"]);
   expect(findControlReply(harness.emitted, "stop-1")).toMatchObject({ response: { subtype: "success" } });
   expect(JSON.stringify(harness.emitted.filter((line) => line.type === "user"))).toContain("Terminated");
   expect(notificationsOf(harness.emitted)).toEqual(["stopped"]);
@@ -147,6 +150,101 @@ test("a command agy moved to the background is stopped as the task agy made of i
   expect(ended.map((line) => line.status)).toEqual(["stopped"]);
 });
 
+test("a call that has ended has its launch announcement forgotten, so one that never launched misleads no later call", async () => {
+  expect((await stopScenario("none")).forgotten).toEqual(["bash-1"]);
+});
+
+function twinRun(toolCallId: string): JsonRecord {
+  return updateEnvelope({
+    sessionUpdate: "tool_call",
+    toolCallId,
+    name: "run_command",
+    title: "Serve",
+    kind: "execute",
+    rawInput: wireObject([["CommandLine", "bun serve"]]),
+  });
+}
+
+function twinEnd(toolCallId: string, status: string): JsonRecord {
+  return updateEnvelope({
+    sessionUpdate: "tool_call_update",
+    toolCallId,
+    status,
+    content: [{ type: "content", content: { type: "text", text: status } }],
+  });
+}
+
+/** `agy` running the same command in each of `twins`' calls, its turn open until `turnEnd`. */
+function twinsAgy(twins: readonly string[], turnEnd: Promise<AcpAnswer>): FakeAgy {
+  return createFakeAgy(async (method, _params, self) => {
+    if (method === "session/new") {
+      return { kind: "result", result: ROSTER_RESULT };
+    }
+    if (method === "session/prompt") {
+      for (const twin of twins) {
+        self.emit(twinRun(twin));
+      }
+      return await turnEnd;
+    }
+    return { kind: "result", result: {} };
+  });
+}
+
+const TWIN_BACKGROUNDED: WakeupTranscriptStep = {
+  kind: "tool_result",
+  stepIndex: 4,
+  status: "RUNNING",
+  content: "Tool is running as a background task with task id: sess/task-4\nTask Description: bun serve",
+  backgroundTaskId: "sess/task-4",
+  backgroundDescription: "bun serve",
+};
+
+test("a stop of the task agy made of a call ends that call stopped too, and never a twin running the same command", async () => {
+  const gate = Promise.withResolvers<AcpAnswer>();
+  const twins = ["twin-1", "twin-2", "twin-3"];
+  const agy = twinsAgy(twins, gate.promise);
+  const transcript = createFakeWakeupWatch();
+  const harness = createSessionHarness({
+    argv: ["--model=claude-antigravity--gem-4-neon"],
+    agy,
+    wakeupWatch: transcript.port,
+  });
+  // The launch witness found the process twin-3's call launched, and says every name that launch is known by.
+  const stopCommand = (): Promise<CommandStopResult> =>
+    Promise.resolve({ outcome: "stopped", knownAs: ["twin-3", "sess-task-4"] });
+  const stdin = createLineStream();
+  const running = runAcpSession({ ...harness.deps, stopCommand }, stdin.iterable);
+  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Serve three times" } });
+  const started = (): number => harness.emitted.filter((line) => line.subtype === "task_started").length;
+  await waitUntil(() => started() === twins.length);
+  // agy's transcript says one of the three went to the background; its words alone cannot say which call it was.
+  transcript.emit(TWIN_BACKGROUNDED);
+  await waitUntil(() => started() === twins.length + 1);
+  stdin.push(
+    controlLine(
+      "stop-twin",
+      wireObject([
+        ["subtype", "stop_task"],
+        ["task_id", "sess/task-4"],
+      ]),
+    ),
+  );
+  await waitUntil(() => findControlReply(harness.emitted, "stop-twin") !== undefined);
+  agy.emit(twinEnd("twin-3", "failed"));
+  agy.emit(twinEnd("twin-2", "completed"));
+  const endOf = (taskId: string): unknown =>
+    harness.emitted.find((line) => line.subtype === "task_notification" && line.task_id === taskId)?.status;
+  await waitUntil(() => endOf("twin-2") !== undefined && endOf("twin-3") !== undefined);
+  gate.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+  stdin.end();
+  await running;
+
+  expect(findControlReply(harness.emitted, "stop-twin")).toMatchObject({ response: { subtype: "success" } });
+  expect(endOf("sess/task-4")).toBe("stopped");
+  expect(endOf("twin-3")).toBe("stopped");
+  expect(endOf("twin-2")).toBe("completed");
+});
+
 test("a command whose process is already gone is answered as not stopped, and ends as agy reports it", async () => {
   const { harness } = await stopScenario("none");
   expect(findControlReply(harness.emitted, "stop-1")).toMatchObject({
@@ -164,86 +262,4 @@ test("when two running commands match, neither is signalled and the stop says wh
     },
   });
   expect(notificationsOf(harness.emitted)).not.toContain("stopped");
-});
-
-const SUB_CONVERSATION = "11111111-1111-4111-8111-111111111111";
-
-function subagentSpawn(): readonly JsonRecord[] {
-  return [
-    updateEnvelope({
-      sessionUpdate: "tool_call",
-      toolCallId: "sub-early",
-      name: "invoke_subagent",
-      title: "Reviewer",
-      kind: "other",
-      rawInput: wireObject([
-        ["Prompt", "Early spawn"],
-        ["Role", "Reviewer"],
-        ["TypeName", "research"],
-      ]),
-    }),
-    // `agy` answers the spawn before it names the conversation the subagent runs in.
-    updateEnvelope({
-      sessionUpdate: "tool_call_update",
-      toolCallId: "sub-early",
-      status: "completed",
-      content: [],
-    }),
-  ];
-}
-
-function stoppedTasks(emitted: readonly JsonRecord[], taskId: string): readonly unknown[] {
-  return emitted
-    .filter((line) => line.subtype === "task_notification" && line.task_id === taskId)
-    .map((line) => line.status);
-}
-
-test("a subagent stopped before its conversation is known is cancelled the moment it is, and ends stopped", async () => {
-  const gate = Promise.withResolvers<AcpAnswer>();
-  const agy = createFakeAgy(async (method, _params, self) => {
-    if (method === "session/new") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method === "session/prompt") {
-      for (const update of subagentSpawn()) {
-        self.emit(update);
-      }
-      return await gate.promise;
-    }
-    return { kind: "result", result: {} };
-  });
-  const subWatch = createFakeSubagentWatch();
-  const harness = createSessionHarness({
-    argv: ["--model=claude-antigravity--gem-4-neon"],
-    agy,
-    subagentWatch: subWatch.port,
-  });
-  const stdin = createLineStream();
-  const running = runAcpSession(harness.deps, stdin.iterable);
-  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Spawn it" } });
-  await waitUntil(() => harness.emitted.some((line) => line.subtype === "task_started"));
-  stdin.push(
-    controlLine(
-      "stop-early",
-      wireObject([
-        ["subtype", "stop_task"],
-        ["task_id", "sub-early"],
-      ]),
-    ),
-  );
-  await waitUntil(() => findControlReply(harness.emitted, "stop-early") !== undefined);
-  const cancelsOf = (): readonly unknown[] =>
-    agy.calls.filter((call) => call.method === "session/cancel").map((call) => call.params.sessionId);
-
-  expect(findControlReply(harness.emitted, "stop-early")).toMatchObject({ response: { subtype: "success" } });
-  expect(cancelsOf()).toEqual([]);
-  expect(stoppedTasks(harness.emitted, "sub-early")).toEqual([]);
-
-  subWatch.discover("sub-early", SUB_CONVERSATION);
-  expect(cancelsOf()).toEqual([SUB_CONVERSATION]);
-  expect(stoppedTasks(harness.emitted, "sub-early")).toEqual(["stopped"]);
-
-  gate.resolve({ kind: "result", result: { stopReason: "end_turn" } });
-  stdin.end();
-  await running;
 });

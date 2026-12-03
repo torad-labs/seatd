@@ -1,10 +1,10 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 
 /*
  * Confined `node:fs` for the launch witness of `seatd-pipe --acp` (`acp/acp-launch-witness.policy.ts`): one folder of
  * the translator's own, made 0700 under a random name in the user's runtime folder, that `agy` is given as an added
  * directory. It holds the hook file `agy` reads (`.agents/hooks.json`), the shell shims put first on `agy`'s PATH
- * (`bin/`), what a call's hook announces (`calls/<conversation>.id` and `.cmd`) and what a shim records
+ * (`bin/`), what a call's hook announces (`calls/<conversation>.<call>.id` and `.cmd`) and what a shim records
  * (`launches/<name>`). Bun's file API takes no creation mode, and a shim must be executable. The folder goes with
  * the translator.
  */
@@ -40,18 +40,39 @@ function createLaunchWitnessDirSync(root: string, name: string, files: LaunchWit
 }
 
 /**
- * Leaves a call's command and then its names, one a line, under its conversation's name, replacing what an earlier
- * call that never launched left. The names arrive whole by a rename, after the command they stand for.
+ * Leaves a call's command and then its names, one a line, under its conversation's and its own name. The names
+ * arrive whole by a rename, after the command they stand for.
  */
 function announceLaunchSync(
   dir: string,
-  call: { readonly conversationId: string; readonly names: readonly string[]; readonly command: string },
+  call: {
+    readonly conversationId: string;
+    readonly callId: string;
+    readonly names: readonly string[];
+    readonly command: string;
+  },
 ): void {
-  const base = `${dir}/calls/${call.conversationId}`;
-  rmSync(`${base}.id`, { force: true });
+  const base = `${dir}/calls/${call.conversationId}.${call.callId}`;
   writeFileSync(`${base}.cmd`, call.command, { mode: PRIVATE_FILE });
   writeFileSync(`${base}.id.new`, `${call.names.join("\n")}\n`, { mode: PRIVATE_FILE });
   renameSync(`${base}.id.new`, `${base}.id`);
+}
+
+/** Takes away what was announced for a call that will launch nothing more, whichever conversation made it. */
+function forgetAnnouncementSync(dir: string, callId: string): void {
+  let names: readonly string[] = [];
+  try {
+    names = readdirSync(`${dir}/calls`);
+  } catch (error: unknown) {
+    if (!isAbsent(error)) {
+      throw error;
+    }
+  }
+  for (const name of names) {
+    if (name.endsWith(`.${callId}.id`) || name.endsWith(`.${callId}.cmd`)) {
+      rmSync(`${dir}/calls/${name}`, { force: true });
+    }
+  }
 }
 
 interface LaunchRecord {
@@ -78,4 +99,10 @@ function removeLaunchWitnessDirSync(dir: string): void {
 }
 
 export type { LaunchRecord, LaunchWitnessFiles };
-export { announceLaunchSync, createLaunchWitnessDirSync, readLaunchRecordSync, removeLaunchWitnessDirSync };
+export {
+  announceLaunchSync,
+  createLaunchWitnessDirSync,
+  forgetAnnouncementSync,
+  readLaunchRecordSync,
+  removeLaunchWitnessDirSync,
+};

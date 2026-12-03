@@ -114,9 +114,9 @@ function makeOwnedSchedule(state: AcpSessionState, args: JsonRecord): OwnedSched
   if (timing === undefined || prompt === undefined || prompt.trim().length === 0) {
     return undefined;
   }
-  let description = `Schedule: ${stringField(args, "cron") ?? ""}`;
+  let description = `Wakeup on cron ${stringField(args, "cron") ?? ""}`;
   if (timing.kind === "timer") {
-    description = `Timer: ${timing.delayMs / MS_PER_SECOND}s`;
+    description = `Wakeup in ${timing.delayMs / MS_PER_SECOND}s`;
   }
   return { id: `seatd-schedule-${state.deps.uuid()}`, prompt, description, timing };
 }

@@ -1,6 +1,7 @@
 import {
   announceLaunchSync,
   createLaunchWitnessDirSync,
+  forgetAnnouncementSync,
   removeLaunchWitnessDirSync,
 } from "../adapters/host-files/launch-witness-files.adapter.ts";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
@@ -11,6 +12,7 @@ import {
   launchHookReplyOf,
   launchHooksFileOf,
   launchHookVerdictOf,
+  launchNameOfTask,
   launchShimOf,
   WITNESSED_SHELLS,
 } from "./acp-launch-witness.policy.ts";
@@ -30,6 +32,12 @@ interface LaunchWitness {
   readonly dir: string;
   /** Put first on `agy`'s PATH. */
   readonly binDir: string;
+  /**
+   * A call that has ended launches nothing more, so what its hook announced goes. One that never launched (refused,
+   * cancelled, run by a shell with no shim) would otherwise stand beside the next call with the same command, and
+   * the shim, unable to tell the two apart, would record neither.
+   */
+  forget(callId: string): void;
   close(): void;
 }
 
@@ -44,6 +52,17 @@ function runtimeRootsOf(env: LaunchWitnessOptions["env"]): readonly string[] {
   return [env.XDG_RUNTIME_DIR, env.TMPDIR, DEFAULT_TEMP_DIR].filter(
     (root): root is string => root?.startsWith("/") === true,
   );
+}
+
+function forgetLaunch(options: LaunchWitnessOptions, dir: string, callId: string): void {
+  if (launchNameOfTask(callId) !== callId) {
+    return;
+  }
+  try {
+    forgetAnnouncementSync(dir, callId);
+  } catch (error: unknown) {
+    options.log(`seatd-pipe: launch witness: could not forget ${callId}: ${describeError(error)}`);
+  }
 }
 
 /** The witness's folder in the first runtime folder that takes it; none, said once, when none does. */
@@ -70,7 +89,12 @@ function createLaunchWitness(options: LaunchWitnessOptions): LaunchWitness | und
         hooksJson: JSON.stringify(launchHooksFileOf(hookArgv)),
         shims,
       });
-      return { dir, binDir: `${dir}/bin`, close: (): void => removeLaunchWitnessDirSync(dir) };
+      return {
+        dir,
+        binDir: `${dir}/bin`,
+        forget: (callId: string): void => forgetLaunch(options, dir, callId),
+        close: (): void => removeLaunchWitnessDirSync(dir),
+      };
     } catch (error: unknown) {
       failure = describeError(error);
     }

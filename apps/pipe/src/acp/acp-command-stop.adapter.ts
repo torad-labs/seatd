@@ -10,8 +10,8 @@ import {
   witnessedGroupOf,
 } from "./acp-command-stop.policy.ts";
 import { errorCode } from "./acp-error.policy.ts";
-import { launchNameOfTask, witnessedPidOf } from "./acp-launch-witness.policy.ts";
-import type { CommandStop, CommandStopTarget } from "./acp-session-deps.types.ts";
+import { launchNameOfTask, witnessedLaunchOf } from "./acp-launch-witness.policy.ts";
+import type { CommandStop, CommandStopResult, CommandStopTarget } from "./acp-session-deps.types.ts";
 
 const PROC_READ_IGNORED = new Set(["ENOENT", "ESRCH", "EACCES", "EPERM", "ENOTDIR"]);
 
@@ -72,34 +72,45 @@ function signalGroup(group: CommandGroup): CommandStop {
   }
 }
 
+interface WitnessedGroup {
+  readonly group: CommandGroup;
+  readonly knownAs: readonly string[];
+}
+
 /** The group of the process the task was witnessed to launch; undefined when no launch of it was recorded. */
 function witnessedGroup(
   rows: readonly ProcessRow[],
   place: StopPlace,
   taskId: string,
-): CommandGroup | undefined {
+): WitnessedGroup | undefined {
   const name = launchNameOfTask(taskId);
   if (place.witnessDir === undefined || name === undefined) {
     return undefined;
   }
   const record = readLaunchRecordSync(place.witnessDir, name);
-  const pid = witnessedPidOf(record?.text ?? "");
-  if (record === undefined || pid === undefined) {
+  const launch = witnessedLaunchOf(record?.text ?? "");
+  if (record === undefined || launch === undefined) {
     return undefined;
   }
-  return witnessedGroupOf(rows, { rootPid: place.rootPid, pid, atMs: record.atMs, nowMs: Date.now() });
+  const group = witnessedGroupOf(rows, {
+    rootPid: place.rootPid,
+    pid: launch.pid,
+    atMs: record.atMs,
+    nowMs: Date.now(),
+  });
+  return { group, knownAs: launch.names };
 }
 
 /** What stopping the command did: its witnessed process, or else the one shell alone running its command line. */
-async function stopCommandUnder(place: StopPlace, target: CommandStopTarget): Promise<CommandStop> {
+async function stopCommandUnder(place: StopPlace, target: CommandStopTarget): Promise<CommandStopResult> {
   const rows = await processRows();
   const witnessed = witnessedGroup(rows, place, target.taskId);
   if (witnessed !== undefined) {
-    return signalGroup(witnessed);
+    return { outcome: signalGroup(witnessed.group), knownAs: witnessed.knownAs };
   }
   const { command } = target;
   if (command === undefined) {
-    return "none";
+    return { outcome: "none" };
   }
   const descendants = descendantsOf(rows, place.rootPid);
   const withArgv = await Promise.all(
@@ -110,7 +121,7 @@ async function stopCommandUnder(place: StopPlace, target: CommandStopTarget): Pr
       return { ...row, argv: await argvOf(row.pid) };
     }),
   );
-  return signalGroup(commandGroupOf(withArgv, place.rootPid, command));
+  return { outcome: signalGroup(commandGroupOf(withArgv, place.rootPid, command)) };
 }
 
 export type { StopPlace };

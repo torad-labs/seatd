@@ -13,6 +13,7 @@ import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord, SdkBridgeHandle, SdkBridgeOptions } from "./acp.types.ts";
 import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { startSdkMcpBridge } from "./acp-mcp-bridge.adapter.ts";
+import { isScheduleDescription } from "./acp-open-tools.policy.ts";
 import { OWNED_SCHEDULE_SERVER } from "./acp-owned-schedule-mcp.service.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -147,6 +148,23 @@ test("Desktop can send a message and stop one of two Seatd-owned schedules", asy
     expect(agy.calls.some(({ method }) => method === "session/cancel")).toBe(false);
   } finally {
     stdin.end();
+    await world.running;
+  }
+});
+
+test("a Seatd-owned schedule is shown as a wakeup, never as one of agy's own schedule steps", async () => {
+  const world = await openWorld();
+  try {
+    await armSchedule(world.bridge, "Alpha wakeup");
+    await callTool(world.bridge, "schedule", { cron: "25 * * * *", prompt: "Beta wakeup" });
+    const shown = world.emitted
+      .filter((line) => line.subtype === "task_started")
+      .map((line) => stringField(line, "description") ?? "");
+    expect(shown).toEqual(["Wakeup in 1s", "Wakeup on cron 25 * * * *"]);
+    // agy's own steps are told by these labels, and a stop of such a step is refused as one nothing can cancel.
+    expect(shown.filter(isScheduleDescription)).toEqual([]);
+  } finally {
+    world.stdin.end();
     await world.running;
   }
 });
