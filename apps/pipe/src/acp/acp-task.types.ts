@@ -12,6 +12,8 @@ interface TrackedTaskMeta {
   readonly isBackgrounded: boolean;
   /** The command line `agy` runs, for a `local_bash` task: how a stop finds its process. */
   readonly command?: string | undefined;
+  /** Native agy scheduler task, projected as local_bash for Desktop but not backed by a shell. */
+  readonly isNativeSchedule?: boolean | undefined;
   /** Desktop stopped it while its tool result was still to come: its end, when `agy` reports it, is a stop. */
   readonly isStopped?: boolean | undefined;
 }

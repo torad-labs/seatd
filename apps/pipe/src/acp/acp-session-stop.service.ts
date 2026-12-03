@@ -55,6 +55,15 @@ async function handleStopTaskControl(
     state.deps.writeLine(controlError(requestId, `stop_task: no running task ${taskId}`));
     return;
   }
+  if (target.kind === "native_schedule") {
+    state.deps.writeLine(
+      controlError(
+        requestId,
+        `stop_task: Ask Gemini to stop schedule ${target.taskId}; Desktop cannot stop an agy schedule directly.`,
+      ),
+    );
+    return;
+  }
   if (target.kind === "command") {
     await stopCommandTask(state, requestId, target);
     return;

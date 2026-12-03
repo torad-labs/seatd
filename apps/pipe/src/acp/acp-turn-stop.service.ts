@@ -17,9 +17,10 @@ import {
  * a tool call, and closing the subagent watchers.
  */
 
-/** What a Desktop `stop_task` names: a subagent, by its own `agy` conversation when bound, or a command. */
+/** What a Desktop `stop_task` names before choosing how to stop it. */
 type StopTarget =
   | { readonly kind: "not_found" }
+  | { readonly kind: "native_schedule"; readonly taskId: string }
   | { readonly kind: "subagent"; readonly taskId: string; readonly conversationId: string | undefined }
   | {
       readonly kind: "command";
@@ -41,6 +42,9 @@ function stopTargetOf(state: DrawerState, taskId: string): StopTarget {
       }
     }
     return { kind: "subagent", taskId: resolvedId, conversationId };
+  }
+  if (tracked.isNativeSchedule === true) {
+    return { kind: "native_schedule", taskId: resolvedId };
   }
   return { kind: "command", taskId: resolvedId, command: tracked.command };
 }

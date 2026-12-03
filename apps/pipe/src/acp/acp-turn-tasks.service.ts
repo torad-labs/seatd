@@ -2,6 +2,7 @@ import type { JsonRecord, SubagentStepEvent, ToolCard } from "./acp.types.ts";
 import { toolResultTextOf } from "./acp-control.policy.ts";
 import { taskNotificationFrame, taskProgressFrame, taskStartedFrame } from "./acp-control-frames.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
+import { isScheduleDescription } from "./acp-open-tools.policy.ts";
 import { subagentStepFramesOf } from "./acp-subagent-transcript.policy.ts";
 import type { TrackedTaskKind } from "./acp-task.types.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
@@ -149,12 +150,18 @@ function registerTrackedTask(state: DrawerState, task: ExternalTaskRegistration)
   if (state.trackedTasks.has(task.taskId) || state.completedTools.has(task.taskId)) {
     return;
   }
+  const isNativeSchedule = isScheduleDescription(task.description);
+  let { command } = task;
+  if (isNativeSchedule) {
+    command = undefined;
+  }
   state.trackedTasks.set(task.taskId, {
     taskType: task.taskType,
     description: task.description,
     subagentType: undefined,
     isBackgrounded: task.isBackgrounded,
-    command: task.command,
+    command,
+    isNativeSchedule,
   });
   state.deps.writeLine(
     taskStartedFrame(state.frameContext, {
@@ -215,6 +222,16 @@ function completeTrackedTask(
   return true;
 }
 
+const CANCELLED_TASK_RESULT = /(?:^|\n)Task "(?<taskId>[^"\r\n]+)" cancell?ed\.$/u;
+
+/** A successful native kill can report cancellation only on its tool result, without a task wakeup. */
+function completeNativeScheduleCancellation(state: DrawerState, text: string): void {
+  const taskId = CANCELLED_TASK_RESULT.exec(text.trimEnd())?.groups?.taskId;
+  if (taskId !== undefined && state.trackedTasks.get(taskId)?.isNativeSchedule === true) {
+    completeTrackedTask(state, taskId, { status: "stopped", summary: text });
+  }
+}
+
 function hasBackgroundTasks(state: DrawerState): boolean {
   for (const tracked of state.trackedTasks.values()) {
     if (tracked.taskType === "local_agent" || tracked.isBackgrounded) {
@@ -271,6 +288,7 @@ export {
   backgroundTrackedTasks,
   bindSubagentConversationId,
   closeSubagentWatchers,
+  completeNativeScheduleCancellation,
   completeTrackedTask,
   emitTaskProgress,
   hasBackgroundTasks,

@@ -21,6 +21,7 @@ import {
 } from "./acp-turn-stream.service.ts";
 import {
   bindSubagentConversationId,
+  completeNativeScheduleCancellation,
   completeTrackedTask,
   emitTaskProgress,
   hasBoundSubagentConversation,
@@ -149,6 +150,9 @@ function handleToolUpdate(state: DrawerState, update: JsonRecord, isOutsideTurn:
     keepLocalAgentAlive(state, toolCallId, { status, text, isOutsideTurn })
   ) {
     return;
+  }
+  if (status === "completed" && stringField(update, "name") === "manage_task") {
+    completeNativeScheduleCancellation(state, text);
   }
   stopSubagentWatcher(state, toolCallId);
   const overrideText = state.toolResultOverrides.get(toolCallId);
