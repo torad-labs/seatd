@@ -8,7 +8,7 @@ import {
   CHILD,
   desktopArgs,
   FABLE_LAUNCH,
-  leaveIntent,
+  leaveAddressed,
   NEON,
   NOW_MS,
   OPUS,
@@ -62,7 +62,7 @@ interface Synced {
 async function syncAt(model: string, when: "before" | "during" | "after"): Promise<Synced> {
   const sync = desktopControl("sync-1", { subtype: "set_model", model: `${model}[1m]` });
   const store = createMemoryStartRecords();
-  leaveIntent(store, { model });
+  leaveAddressed(store, { model });
   const args = desktopArgs({ model: FABLE_LAUNCH });
   let synced: Synced | undefined;
   const plan = switchPlan(PROGRAM, desktopArgs({ model }), { modelSwitches: SWITCHES });

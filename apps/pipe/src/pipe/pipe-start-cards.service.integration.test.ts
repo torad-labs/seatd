@@ -2,134 +2,228 @@ import { expect, test } from "bun:test";
 import { mcpReplyLine } from "./_pipe-launch-conformance-helpers.ts";
 import { until } from "./_pipe-scene.ts";
 import {
+  type AskerScene,
   answerRecording,
   answersRead,
-  CARD,
   callsOn,
   cardStartCall,
+  desktopControl,
   dismissCall,
   inAskerScene,
-  kept,
   launchChild,
   onChild,
   SESSION_SERVER,
-  STARTED_TEXT,
+  startAnswered,
   startCall,
+  startedText,
 } from "./_pipe-start-gate-scene.ts";
-import { FABLE_LAUNCH, NEON, TITLE } from "./_pipe-start-scene.ts";
+import { CARD, CHILD, FABLE_LAUNCH, kept, leftIn, NEON, OPUS, SOL, TITLE } from "./_pipe-start-scene.ts";
 import { createMemoryStartRecords } from "./pipe-start-records.memory.ts";
 
 /*
- * A session that starts later than the call that asked for it (32-pipe-seats.md section 2.1): from a proposal card
- * a person clicks days on, from a card started by its id, or from an offer the user accepts. What the card asked is
- * kept under the card, removed when the card is withdrawn, and Desktop records the model when the session starts,
- * whether or not the launcher that asked is the one still running.
+ * A session that starts later than the call that asked for it, from a proposal card (32-pipe-seats.md section 2.1).
+ * A click names no card, so what a card asked is taken only by a session that can only be that card's: the one
+ * waiting card of its family whose title names the session's process. It is put only where Desktop launched the
+ * proposer's own model, the sign that it dropped the one asked: a model a person picked on the card stays. What a
+ * card asked goes when the card goes, and is never taken by a session a call started.
  */
 
-const PROPOSED_TEXT = `Proposed "${TITLE}" (task_id: ${CARD}). The user sees a card.`;
-const ACCEPTED_TEXT = `The user chose "New session" for "${TITLE}" (task_id: ${CARD}). Write its brief now: call start_session once more with exactly proposal_id "${CARD}", prompt and background.`;
+const OTHER_CARD = "task_cd34ef56";
+const SIBLING = "local_9b2e4d10-3c5f-4a77-9e21-6f0d8c1b2a34";
+const TWO_CALLS = 2;
+const SEVEN_DAYS_MS = 604_800_000;
 
-test("a card's session, started days later by a click, starts on the model its card asked for and is recorded", async () => {
+function proposedText(card: string = CARD): string {
+  return `Proposed "${TITLE}" (task_id: ${card}). The user sees a card and nothing runs until they start it. It expires in 7 days unless started.`;
+}
+
+/** The program proposes a card that asks for `model`, and Desktop answers that it shows the card `card`. */
+async function propose(
+  scene: AskerScene,
+  requestId: string,
+  proposal: { readonly model?: string; readonly effort?: string; readonly card?: string },
+): Promise<string> {
+  const { model, effort, card } = proposal;
+  const before = callsOn(scene.seen(), SESSION_SERVER).length;
+  scene.program.say(startCall(requestId, { model, effort, initiation: "own_initiative" }));
+  await until(() => callsOn(scene.seen(), SESSION_SERVER).length > before, "Desktop read the proposal");
+  scene.host.send(`${mcpReplyLine(requestId, proposedText(card))}\n`);
+  await until(
+    () => answersRead(scene.program, requestId).length === 1,
+    "the card's answer reached the program",
+  );
+  return answersRead(scene.program, requestId)[0]?.text ?? "";
+}
+
+test("a card's session, started by a click, starts on the model its card asked for, and Desktop records it", async () => {
   await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
-    const { program, host, store, seen } = scene;
-    program.say(startCall("ask-1", { model: NEON, initiation: "own_initiative" }));
-    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
-    const proposed = mcpReplyLine("ask-1", PROPOSED_TEXT);
-    host.send(`${proposed}\n`);
-    await until(() => answersRead(program, "ask-1").length === 1, "the card's answer reached the program");
-    expect(answersRead(program, "ask-1")[0]?.line).toBe(proposed);
-    expect(kept(store, "i")).toMatchObject([{ model: NEON, taskId: CARD }]);
-
-    expect(launchChild(store, FABLE_LAUNCH)).toContain(`--model=${NEON}`);
+    const told = await propose(scene, "ask-1", { model: NEON });
+    const launched = await launchChild(scene.store, FABLE_LAUNCH);
     const [recorded] = await answerRecording(scene, 1);
+
+    expect(told.startsWith(proposedText())).toBe(true);
+    expect(told).toContain("its session starts on that when the card is started");
+    expect(launched.join(" ")).toContain(`--model=${NEON}`);
     expect(recorded).toMatchObject({ tool: "set_session_model", args: onChild({ model: NEON }) });
-    await until(() => store.names().length === 0, "the claim was read");
+    expect(kept(scene.store, "k")).toEqual([]);
   });
 });
 
-test("a card started by its id tells the program what the session started on, from what the card asked", async () => {
+test("a model a person picked on the card stays", async () => {
   await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
-    const { program, host, store, seen } = scene;
-    program.say(startCall("ask-1", { model: NEON, initiation: "own_initiative" }));
-    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the proposal");
-    host.send(`${mcpReplyLine("ask-1", PROPOSED_TEXT)}\n`);
-    await until(() => answersRead(program, "ask-1").length === 1, "the card's answer reached the program");
+    await propose(scene, "ask-1", { model: NEON });
+    const launched = await launchChild(scene.store, SOL);
 
+    expect(launched.join(" ")).toContain(`--model=${SOL}`);
+  });
+});
+
+test("a card's session is matched against the model its proposer runs on at the click, not at the proposal", async () => {
+  await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
+    await propose(scene, "ask-1", { model: NEON });
+    scene.host.send(`${desktopControl("model-1", { subtype: "set_model", model: OPUS })}\n`);
+    await until(() => kept(scene.store, "m")[0]?.askerModel === OPUS, "the proposer said its new model");
+
+    expect((await launchChild(scene.store, OPUS)).join(" ")).toContain(`--model=${NEON}`);
+  });
+});
+
+test("a card started by its id starts on what the card asked, and the program is told", async () => {
+  await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
+    const { program, seen } = scene;
+    await propose(scene, "ask-1", { model: NEON });
     program.say(cardStartCall("ask-2", CARD));
-    await until(() => callsOn(seen(), SESSION_SERVER).length > 1, "Desktop read the card's start");
-    launchChild(store, FABLE_LAUNCH);
-    host.send(`${mcpReplyLine("ask-2", STARTED_TEXT)}\n`);
+    await until(() => callsOn(seen(), SESSION_SERVER).length === TWO_CALLS, "Desktop read the card's start");
+    const launched = await startAnswered(scene, "ask-2", { model: FABLE_LAUNCH });
     await answerRecording(scene, 1);
     await until(() => answersRead(program, "ask-2").length === 1, "the answer reached the program");
 
+    expect(launched).toContain(`--model=${NEON}`);
     expect(answersRead(program, "ask-2")[0]?.text).toContain(`started on "${NEON}" before its first turn`);
   });
 });
 
-test("a card that is withdrawn takes its intent with it, and one Desktop keeps does not", async () => {
-  await inAskerScene({ model: FABLE_LAUNCH }, async ({ program, host, store, seen }) => {
-    program.say(startCall("ask-1", { model: NEON, initiation: "own_initiative" }));
-    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the proposal");
-    host.send(`${mcpReplyLine("ask-1", PROPOSED_TEXT)}\n`);
-    await until(() => answersRead(program, "ask-1").length === 1, "the card's answer reached the program");
+test("a card that is withdrawn takes what it asked with it, and one Desktop keeps does not", async () => {
+  await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
+    const { program, host, store, seen } = scene;
+    await propose(scene, "ask-1", { model: NEON });
 
     program.say(dismissCall("drop-1", CARD));
     host.send(`${mcpReplyLine("drop-1", "Not withdrawn: the user edited the message, so it stays.")}\n`);
     await until(() => answersRead(program, "drop-1").length === 1, "the first dismissal's answer");
-    expect(kept(store, "i")).toHaveLength(1);
+    expect(kept(store, "k")).toHaveLength(1);
 
     program.say(dismissCall("drop-2", CARD));
     await until(() => seen().some((line) => line.includes("drop-2")), "Desktop read the dismissal");
     host.send(`${mcpReplyLine("drop-2", "Withdrawn.")}\n`);
     await until(() => answersRead(program, "drop-2").length === 1, "the second dismissal's answer");
-    expect(store.names()).toEqual([]);
+    expect(leftIn(store)).toEqual([]);
   });
 });
 
-test("an offer the user accepts keeps the model it asked for, for the session its brief then starts", async () => {
+test("what a card asked lasts as long as Desktop says the card does", async () => {
   await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
-    const { program, host, store, seen } = scene;
-    program.say(startCall("ask-1", { model: NEON, initiation: "offer", prompt: undefined }));
-    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the offer");
-    host.send(`${mcpReplyLine("ask-1", ACCEPTED_TEXT)}\n`);
-    await until(() => answersRead(program, "ask-1").length === 1, "the offer's answer reached the program");
-    expect(kept(store, "i")).toMatchObject([{ model: NEON, taskId: CARD }]);
+    await propose(scene, "ask-1", { model: NEON });
+    const [card] = kept(scene.store, "k");
 
-    program.say(cardStartCall("ask-2", CARD, { prompt: "Audit the start path and report." }));
-    await until(() => callsOn(seen(), SESSION_SERVER).length > 1, "Desktop read the brief");
-    expect(launchChild(store, FABLE_LAUNCH)).toContain(`--model=${NEON}`);
-    host.send(`${mcpReplyLine("ask-2", STARTED_TEXT)}\n`);
-    await answerRecording(scene, 1);
-    await until(() => answersRead(program, "ask-2").length === 1, "the answer reached the program");
-
-    expect(answersRead(program, "ask-2")[0]?.text).toContain(`started on "${NEON}"`);
+    expect(Number(card?.expiresAtMs) - Number(card?.madeAtMs)).toBe(SEVEN_DAYS_MS);
   });
 });
 
-test("an offer the user turns down leaves nothing behind", async () => {
-  await inAskerScene({ model: FABLE_LAUNCH }, async ({ program, host, store, seen }) => {
-    program.say(startCall("ask-1", { model: NEON, initiation: "offer", prompt: undefined }));
-    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the offer");
-    const here = `The user chose "Do it here" (task_id: ${CARD}): do the task in this session now.`;
-    host.send(`${mcpReplyLine("ask-1", here)}\n`);
-    await until(() => answersRead(program, "ask-1").length === 1, "the offer's answer reached the program");
+test("a session a call started never takes what a waiting card of its title asked", async () => {
+  await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
+    const { program, seen, store } = scene;
+    await propose(scene, "ask-1", { model: NEON });
+    program.say(startCall("ask-2"));
+    await until(() => callsOn(seen(), SESSION_SERVER).length === TWO_CALLS, "Desktop read the direct start");
+    const launched = await startAnswered(scene, "ask-2", { model: FABLE_LAUNCH, child: SIBLING });
 
-    expect(store.names()).toEqual([]);
+    expect(launched).toContain(`--model=${FABLE_LAUNCH}`);
+    expect(kept(store, "k")).toHaveLength(1);
   });
 });
 
-test("a session a launcher asked for before it was restarted is still recorded when it starts", async () => {
+test("an offer's session never takes what a waiting card of its title asked, and that card's session still does", async () => {
+  await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
+    const { program, host, seen, store } = scene;
+    await propose(scene, "ask-1", { model: NEON });
+    program.say(startCall("ask-2", { initiation: "offer", prompt: undefined }));
+    await until(() => callsOn(seen(), SESSION_SERVER).length === TWO_CALLS, "Desktop read the offer");
+    const offered = await launchChild(store, FABLE_LAUNCH, { child: SIBLING });
+    host.send(
+      `${mcpReplyLine("ask-2", `The user chose "New session" for "${TITLE}" (task_id: ${OTHER_CARD}).`)}\n`,
+    );
+    await until(() => answersRead(program, "ask-2").length === 1, "the offer's answer reached the program");
+    program.say(cardStartCall("ask-3", OTHER_CARD, { prompt: "Audit the start path and report." }));
+    await until(() => callsOn(seen(), SESSION_SERVER).length > TWO_CALLS, "Desktop read the brief");
+    host.send(`${mcpReplyLine("ask-3", startedText(SIBLING))}\n`);
+    await until(() => answersRead(program, "ask-3").length === 1, "the brief's answer reached the program");
+
+    expect(offered.join(" ")).toContain(`--model=${FABLE_LAUNCH}`);
+    expect(kept(store, "k")).toHaveLength(1);
+    expect(kept(store, "a")).toEqual([]);
+    expect((await launchChild(store, FABLE_LAUNCH)).join(" ")).toContain(`--model=${NEON}`);
+  });
+});
+
+test("two waiting cards of one title that ask for different models change neither session, and the proposer is told", async () => {
+  await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
+    await propose(scene, "ask-1", { model: NEON });
+    const told = await propose(scene, "ask-2", { model: SOL, card: OTHER_CARD });
+    const first = await launchChild(scene.store, FABLE_LAUNCH);
+    const second = await launchChild(scene.store, FABLE_LAUNCH, { child: SIBLING });
+
+    expect(told).toContain("another waiting card has this title and asks for something else");
+    expect(first.join(" ")).toContain(`--model=${FABLE_LAUNCH}`);
+    expect(second.join(" ")).toContain(`--model=${FABLE_LAUNCH}`);
+  });
+});
+
+test("two waiting cards of one title that ask for the same model each give their session that model", async () => {
+  await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
+    await propose(scene, "ask-1", { model: NEON });
+    await propose(scene, "ask-2", { model: NEON, card: OTHER_CARD });
+    const first = await launchChild(scene.store, FABLE_LAUNCH);
+    const second = await launchChild(scene.store, FABLE_LAUNCH, { child: SIBLING });
+
+    expect(first.join(" ")).toContain(`--model=${NEON}`);
+    expect(second.join(" ")).toContain(`--model=${NEON}`);
+  });
+});
+
+test("a proposer outside bypass permissions mode is told its card starts on what the card shows", async () => {
+  await inAskerScene({ model: FABLE_LAUNCH, mode: "acceptEdits" }, async (scene) => {
+    const told = await propose(scene, "ask-1", { model: NEON });
+    const launched = await launchChild(scene.store, FABLE_LAUNCH);
+
+    expect(told).toContain("not in bypass permissions mode");
+    expect(launched.join(" ")).toContain(`--model=${FABLE_LAUNCH}`);
+  });
+});
+
+test("a card proposed by a launcher that was since restarted still starts on its model, and Desktop records it", async () => {
   const store = createMemoryStartRecords();
-  await inAskerScene({ model: FABLE_LAUNCH, store }, async ({ program, host, seen }) => {
-    program.say(startCall("ask-1", { model: NEON, initiation: "own_initiative" }));
-    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the proposal");
-    host.send(`${mcpReplyLine("ask-1", PROPOSED_TEXT)}\n`);
-    await until(() => answersRead(program, "ask-1").length === 1, "the card's answer reached the program");
+  await inAskerScene({ model: FABLE_LAUNCH, store }, async (scene) => {
+    await propose(scene, "ask-1", { model: NEON });
   });
   await inAskerScene({ model: FABLE_LAUNCH, store }, async (scene) => {
-    expect(launchChild(store, FABLE_LAUNCH)).toContain(`--model=${NEON}`);
+    const launched = await launchChild(store, FABLE_LAUNCH);
     const [recorded] = await answerRecording(scene, 1);
 
+    expect(launched.join(" ")).toContain(`--model=${NEON}`);
     expect(recorded).toMatchObject({ tool: "set_session_model", args: onChild({ model: NEON }) });
+  });
+});
+
+test("a card's answer that names no session is never mistaken for a start", async () => {
+  await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
+    const { program, host, seen, store } = scene;
+    program.say(startCall("ask-1", { model: NEON, initiation: "own_initiative" }));
+    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the proposal");
+    host.send(`${mcpReplyLine("ask-1", `${proposedText()} Also still waiting: ${startedText(CHILD)}`)}\n`);
+    await until(() => answersRead(program, "ask-1").length === 1, "the card's answer reached the program");
+
+    expect(kept(store, "k")).toHaveLength(1);
+    expect(kept(store, "a")).toEqual([]);
   });
 });

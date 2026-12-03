@@ -1,6 +1,6 @@
 import { describeError } from "./pipe-relay-framing.policy.ts";
 import { answerOfReply } from "./pipe-start-call.policy.ts";
-import { claimOf, isClaimFor, type StartClaim } from "./pipe-start-intent.policy.ts";
+import { claimOf, isRecordOf, recordNameOf, type StartClaim } from "./pipe-start-intent.policy.ts";
 import { type JsonObject, pickerFormOf } from "./pipe-start-model.policy.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
 
@@ -9,8 +9,9 @@ import type { StartRecordStore } from "./pipe-start-records.port.ts";
  * (32-pipe-seats.md section 2.1, `pipe-start-intent.policy.ts`): it has Claude Desktop record the model and effort,
  * since Desktop still holds the ones it chose and would start the session on them again after a restart. The
  * session's program is on that model already, so Desktop's `set_model` to it changes no program and stops no turn.
- * A session that starts later, from a proposal card or after Desktop held its start, leaves its claim when no call
- * waits for it: the claims are watched for as long as this launcher runs.
+ * The claim is removed once Desktop has answered: until then the session's own launcher keeps it on the model it
+ * started on. A session that starts later, from a proposal card or after Desktop held its start, leaves its claim
+ * when no call waits for it: the claims are watched for as long as this launcher runs.
  */
 
 const MANAGEMENT_SERVER = "ccd_session_mgmt";
@@ -26,8 +27,13 @@ interface StartOutcome {
 }
 
 interface StartFollow {
-  /** What `child` started on, waiting a short while for its launcher to say; nothing when it did not in time. */
+  /**
+   * What `child` started on, waiting a short while for its launcher to say and for Desktop to record it; nothing
+   * when its launcher did not say in time.
+   */
   outcomeOf(child: string): Promise<StartOutcome | undefined>;
+  /** Whether `child`'s first launch is over, by the mark its launcher left. */
+  hasStarted(child: string): boolean;
   /** Follows the sessions that start later, when no call waits for them, for as long as the launcher runs. */
   watchLater(): void;
   stop(): void;
@@ -51,6 +57,24 @@ interface FollowState {
   changed: PromiseWithResolvers<void>;
   unwatch: (() => void) | undefined;
   isStopped: boolean;
+}
+
+/** Runs `step` on the records, answering `otherwise` and saying so when they cannot be used. */
+function onStore<Answer>(
+  state: FollowState,
+  otherwise: Answer,
+  step: (store: StartRecordStore) => Answer,
+): Answer {
+  const { store } = state.options;
+  if (store === undefined) {
+    return otherwise;
+  }
+  try {
+    return step(store);
+  } catch (error: unknown) {
+    state.options.onError?.(`seatd-pipe: the start records could not be used: ${describeError(error)}`);
+    return otherwise;
+  }
 }
 
 /** Has Desktop record what `claim`'s session started on, answering why it could not when it could not. */
@@ -91,33 +115,52 @@ async function recordOnDesktop(state: FollowState, claim: StartClaim): Promise<S
   return { claim, unrecorded: failures.find((failure) => failure !== undefined) };
 }
 
+/** Records one claim with Desktop, and removes it once Desktop has answered, whatever it answered. */
+async function settle(state: FollowState, name: string, claim: StartClaim): Promise<StartOutcome> {
+  let outcome: StartOutcome;
+  try {
+    outcome = await recordOnDesktop(state, claim);
+  } catch (error: unknown) {
+    state.options.onError?.(
+      `seatd-pipe: session ${claim.child}'s model was not recorded: ${describeError(error)}`,
+    );
+    outcome = { claim, unrecorded: describeError(error) };
+  }
+  onStore<boolean>(state, false, (store) => store.remove(name));
+  return outcome;
+}
+
 /** Reads every claim left for this session, each once, and starts recording it with Desktop. */
 function readClaims(state: FollowState): void {
-  const { store, hostSession } = state.options;
-  const names = (store?.names() ?? []).filter((name) => isClaimFor(name, hostSession));
+  const { hostSession } = state.options;
+  const names = onStore<readonly string[]>(state, [], (store) =>
+    store.names().filter((name) => isRecordOf(name, "claim", hostSession)),
+  );
   for (const name of names) {
-    const claim = claimOf(store?.read(name) ?? "");
-    if (claim !== undefined && store?.remove(name) === true && !state.settled.has(claim.child)) {
-      const recording = recordOnDesktop(state, claim).catch((error: unknown): StartOutcome => {
-        state.options.onError?.(
-          `seatd-pipe: session ${claim.child}'s model was not recorded: ${describeError(error)}`,
-        );
-        return { claim, unrecorded: describeError(error) };
-      });
-      state.settled.set(claim.child, recording);
+    const claim = claimOf(onStore<string | undefined>(state, undefined, (store) => store.read(name)) ?? "");
+    if (claim !== undefined && claim.asker === hostSession && !state.settled.has(claim.child)) {
+      state.settled.set(claim.child, settle(state, name, claim));
     }
   }
 }
 
 function watchRecords(state: FollowState): void {
-  state.unwatch ??= state.options.store?.watch((): void => {
-    const { changed } = state;
-    state.changed = Promise.withResolvers<void>();
-    changed.resolve();
-    if (!state.isStopped) {
-      readClaims(state);
-    }
-  });
+  state.unwatch ??= onStore<(() => void) | undefined>(state, undefined, (store) =>
+    store.watch((): void => {
+      const { changed } = state;
+      state.changed = Promise.withResolvers<void>();
+      changed.resolve();
+      if (!state.isStopped) {
+        readClaims(state);
+      }
+    }),
+  );
+}
+
+/** Whether `child`'s first launch is over, by the mark its launcher leaves after its claim. */
+function hasStarted(state: FollowState, child: string): boolean {
+  const mark = recordNameOf("started", child, "first");
+  return onStore<boolean>(state, false, (store) => store.read(mark) !== undefined);
 }
 
 async function outcomeBy(
@@ -125,9 +168,11 @@ async function outcomeBy(
   child: string,
   leftMs: number,
 ): Promise<StartOutcome | undefined> {
+  // Looked at before the claims: a launcher leaves its mark after its claim, so a mark with no claim is final.
+  const isOver = hasStarted(state, child);
   readClaims(state);
   const settled = state.settled.get(child);
-  if (settled !== undefined || leftMs <= 0 || state.isStopped) {
+  if (settled !== undefined || isOver || leftMs <= 0 || state.isStopped) {
     return await settled;
   }
   const pause = Math.min(leftMs, CLAIM_LOOK_MS);
@@ -152,6 +197,7 @@ function createStartFollow(options: StartFollowOptions): StartFollow {
       watchRecords(state);
       return await outcomeBy(state, child, options.claimWaitMs ?? CLAIM_WAIT_MS);
     },
+    hasStarted: (child: string): boolean => hasStarted(state, child),
     watchLater: (): void => {
       watchRecords(state);
       readClaims(state);

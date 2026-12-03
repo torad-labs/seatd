@@ -11,7 +11,7 @@ import { isPlainRecord, stringProperty } from "./pipe-child-seats.policy.ts";
 /** The mode in which Desktop changes a session's model at another session's word without asking the user. */
 const BYPASS_MODE = "bypassPermissions";
 /** A context-window tag such as `[1m]`, which Desktop puts on a launch's `--model` and its picker does not list. */
-const WINDOW_TAG = /\[[^\]]*\]$/u;
+const WINDOW_TAG = /\[\d+[km]\]$/iu;
 /** A model's dated form, which Desktop's picker matches to its undated id. */
 const DATE_TAG = /-20\d{6}$/u;
 const MANAGED_SETTINGS_FLAG = "--managed-settings";
@@ -112,9 +112,10 @@ function pickerModelsOf(args: readonly string[]): readonly string[] {
 
 /**
  * The picker's id for `asked`: itself without a window tag when listed, else the listed id of the same name in
- * another case or without its date, else the one listed id that is `asked` behind a provider's prefix
- * (`gem-4-neon` for `claude-antigravity--gem-4-neon`). Nothing when the list holds no such model, or more than one
- * provider's. A launch that was given no list resolves every name to its picker form, for Desktop to judge.
+ * another case or without its date, else the one listed id that holds `asked` as whole words of its name (`opus`
+ * for `claude-opus-5-5`, `gem-4-neon` for `claude-antigravity--gem-4-neon`). Nothing when the list holds no such
+ * model, or more than one. A launch that was given no list resolves every name to its picker form, for Desktop to
+ * judge.
  */
 function resolveModel(asked: string, models: readonly string[]): string | undefined {
   const plain = pickerFormOf(asked);
@@ -125,9 +126,10 @@ function resolveModel(asked: string, models: readonly string[]): string | undefi
   if (same !== undefined || plain.length === 0) {
     return same;
   }
-  const behindPrefix = models.filter((model) => model.toLowerCase().endsWith(`--${plain.toLowerCase()}`));
-  if (behindPrefix.length === 1) {
-    return behindPrefix[0];
+  const words = `-${plain.toLowerCase()}-`;
+  const holding = models.filter((model) => `-${model.toLowerCase()}-`.includes(words));
+  if (holding.length === 1) {
+    return holding[0];
   }
   return undefined;
 }
@@ -157,6 +159,11 @@ function effortFor(args: readonly string[], model: string, effort: string): stri
   return cap;
 }
 
+/** Whether `effort` is one of Desktop's levels: no other word is put on a launch. */
+function isEffort(effort: string | undefined): effort is string {
+  return effort !== undefined && EFFORTS.includes(effort);
+}
+
 /** The effort a launch names. */
 function effortOfArgs(args: readonly string[]): string | undefined {
   return flagValueOf(args, EFFORT_FLAG);
@@ -177,6 +184,7 @@ export {
   BYPASS_MODE,
   effortFor,
   effortOfArgs,
+  isEffort,
   isSameModel,
   parsedObject,
   permissionModeOfArgs,

@@ -2,7 +2,7 @@ import { ASKER, CHILD, NEON, NEON_LAUNCH, NOW_MS, OPUS } from "./_pipe-start-sce
 import { isPlainRecord } from "./pipe-child-seats.policy.ts";
 import type { StartFollow } from "./pipe-start-follow.service.ts";
 import { createStartFollow } from "./pipe-start-follow.service.ts";
-import { claimNameOf, RECORD_TTL_MS, type StartClaim } from "./pipe-start-intent.policy.ts";
+import { CLAIM_TTL_MS, recordNameOf, STARTED_TTL_MS, type StartClaim } from "./pipe-start-intent.policy.ts";
 import type { JsonObject } from "./pipe-start-model.policy.ts";
 import { createMemoryStartRecords } from "./pipe-start-records.memory.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
@@ -32,6 +32,8 @@ interface FollowScene {
   readonly errors: string[];
   /** Resolves when Desktop has been called `count` times. */
   called(count: number): Promise<void>;
+  /** Lets Desktop answer the calls it was holding; only a scene made with `isHolding` holds any. */
+  release(): void;
 }
 
 interface FollowSceneOptions {
@@ -41,6 +43,10 @@ interface FollowSceneOptions {
   readonly isSleepless?: boolean;
   readonly claimWaitMs?: number;
   readonly hasNoStore?: boolean;
+  /** The records the follow keeps, in place of the scene's own in-memory ones. */
+  readonly store?: StartRecordStore;
+  /** Whether Desktop holds each answer until the scene releases it. */
+  readonly isHolding?: boolean;
 }
 
 function claimWith(more: Partial<StartClaim> = {}): StartClaim {
@@ -55,7 +61,7 @@ function claimWith(more: Partial<StartClaim> = {}): StartClaim {
     canApply: true,
     askedModel: NEON,
     askedEffort: undefined,
-    expiresAtMs: NOW_MS + RECORD_TTL_MS,
+    expiresAtMs: NOW_MS + CLAIM_TTL_MS,
     ...more,
   };
 }
@@ -63,7 +69,7 @@ function claimWith(more: Partial<StartClaim> = {}): StartClaim {
 /** Leaves a claim in `store` as a new session's launcher does, answering the record's name. */
 function leaveClaim(store: StartRecordStore, more: Partial<StartClaim> = {}): string {
   const claim = claimWith(more);
-  const name = claimNameOf(claim.asker, claim.child);
+  const name = recordNameOf("claim", claim.asker, claim.child);
   store.write(name, JSON.stringify(claim));
   return name;
 }
@@ -92,7 +98,8 @@ function createFollowScene(options: FollowSceneOptions = {}): FollowScene {
     }
     return options.answer(tool);
   };
-  let followed: StartRecordStore | undefined = store;
+  const held = Promise.withResolvers<void>();
+  let followed: StartRecordStore | undefined = options.store ?? store;
   if (options.hasNoStore === true) {
     followed = undefined;
   }
@@ -106,6 +113,9 @@ function createFollowScene(options: FollowSceneOptions = {}): FollowScene {
         if (calls.length >= waiter.count) {
           waiter.resolve();
         }
+      }
+      if (options.isHolding === true) {
+        return held.promise.then(() => answerOf(call.tool));
       }
       return Promise.resolve(answerOf(call.tool));
     },
@@ -125,6 +135,7 @@ function createFollowScene(options: FollowSceneOptions = {}): FollowScene {
     follow,
     calls,
     errors,
+    release: held.resolve,
     called: (count: number): Promise<void> => {
       if (calls.length >= count) {
         return Promise.resolve();
@@ -136,5 +147,12 @@ function createFollowScene(options: FollowSceneOptions = {}): FollowScene {
   };
 }
 
+/** Leaves the mark that `child`'s first launch is over, as its launcher does after its claim. */
+function leaveStartedMark(store: StartRecordStore, child: string = CHILD): string {
+  const name = recordNameOf("started", child, "first");
+  store.write(name, JSON.stringify({ child, expiresAtMs: NOW_MS + STARTED_TTL_MS }));
+  return name;
+}
+
 export type { DesktopCall, FollowScene };
-export { claimWith, createFollowScene, leaveClaim, replyText };
+export { claimWith, createFollowScene, leaveClaim, leaveStartedMark, replyText };

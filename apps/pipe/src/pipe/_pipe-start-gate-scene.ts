@@ -4,7 +4,7 @@ import { asDesktop } from "./_pipe-desktop.ts";
 import type { FakeProcess, Host } from "./_pipe-host.ts";
 import { mcpCallLine, mcpReplyLine } from "./_pipe-launch-conformance-helpers.ts";
 import { inScene, PROGRAM, until } from "./_pipe-scene.ts";
-import { ASKER, CHILD, desktopArgs, NOW_MS, SWITCHES, TITLE } from "./_pipe-start-scene.ts";
+import { ASKER, CHILD, desktopArgs, kept, NOW_MS, SWITCHES, TITLE } from "./_pipe-start-scene.ts";
 import { cliArgv, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
 import { INITIALIZE } from "./_pipe-turn-scene.ts";
 import { isPlainRecord } from "./pipe-child-seats.policy.ts";
@@ -21,7 +21,6 @@ import type { StartRecordStore } from "./pipe-start-records.port.ts";
 
 const SESSION_SERVER = "ccd_session";
 const MANAGEMENT_SERVER = "ccd_session_mgmt";
-const CARD = "task_ab12cd34";
 const STARTED_TEXT = `Started session "${TITLE}" (session_id: ${CHILD}). It runs on its own.`;
 
 interface AskerScene {
@@ -155,27 +154,71 @@ function answersRead(program: FakeProcess, requestId: string): ReadAnswer[] {
   return answers;
 }
 
-/** The records of one kind kept in `store`: `i` for intents, `c` for claims. */
-function kept(store: StartRecordStore, kind: "i" | "c"): Readonly<Record<string, unknown>>[] {
-  return store
-    .names()
-    .filter((name) => name.startsWith(`${kind}.`))
-    .map((name) => parsed(store.read(name) ?? ""));
+/** The names `store` holds; none when it cannot say, as a store that fails cannot. */
+function namesIn(store: StartRecordStore): readonly string[] {
+  try {
+    return store.names();
+  } catch (error: unknown) {
+    if (error instanceof Error) {
+      return [];
+    }
+    throw error;
+  }
+}
+
+/** Desktop's answer to a direct start of the session `child`, titled `title`. */
+function startedText(child: string, title: string = TITLE): string {
+  return `Started session "${title}" (session_id: ${child}). It runs on its own.`;
 }
 
 /**
- * The new session's launcher takes its first step, as when Desktop starts it on `model`, the asking session's own:
- * the arguments its program then starts by.
+ * The new session's launcher takes its first step, as when Desktop starts the session `launch.child` under
+ * `launch.title` on `model`: the arguments its program then starts by.
  */
-function launchChild(store: StartRecordStore, model: string, effort?: string): readonly string[] {
+async function launchChild(
+  store: StartRecordStore,
+  model: string,
+  launch: { readonly child?: string; readonly title?: string; readonly effort?: string } = {},
+): Promise<readonly string[]> {
   const env = Object.fromEntries([
-    ["CLAUDE_CODE_HOST_SESSION_ID", CHILD],
-    ["CLAUDE_CODE_SESSION_NAME", TITLE],
+    ["CLAUDE_CODE_HOST_SESSION_ID", launch.child ?? CHILD],
+    ["CLAUDE_CODE_SESSION_NAME", launch.title ?? TITLE],
   ]);
-  return startArgsOf(
-    { env, err: (): void => undefined, now: (): number => NOW_MS, startRecords: store },
-    desktopArgs({ model, ...(effort !== undefined && { effort }) }),
+  const said: string[] = [];
+  const deps = {
+    env,
+    err: (line: string): void => {
+      said.push(line);
+    },
+    now: (): number => NOW_MS,
+    sleep: (): Promise<void> => Bun.sleep(1),
+    startRecords: store,
+  };
+  const { effort } = launch;
+  return await startArgsOf(deps, desktopArgs({ model, ...(effort !== undefined && { effort }) }));
+}
+
+/**
+ * Desktop answers the start `requestId` naming the new session, and that session's launcher then takes its first
+ * step as Desktop launched it on `model`: the arguments its program starts by.
+ */
+async function startAnswered(
+  scene: AskerScene,
+  requestId: string,
+  launch: {
+    readonly model: string;
+    readonly effort?: string;
+    readonly child?: string;
+    readonly title?: string;
+  },
+): Promise<string> {
+  const { child, title, model } = launch;
+  scene.host.send(`${mcpReplyLine(requestId, startedText(child ?? CHILD, title))}\n`);
+  await until(
+    () => kept(scene.store, "a").length > 0 || kept(scene.store, "n").length === 0,
+    "the caller's launcher read Desktop's answer",
   );
+  return (await launchChild(scene.store, model, launch)).join(" ");
 }
 
 /** Desktop answers every call the launcher itself made on the session it manages, saying `text`. */
@@ -217,7 +260,7 @@ async function inAskerScene(
           ...bridge,
           write: (bytes: Uint8Array): void | Promise<void> => {
             if (keptAtStartCall === undefined && decoder.decode(bytes).includes('"start_session"')) {
-              keptAtStartCall = store.names();
+              keptAtStartCall = namesIn(store);
             }
             return bridge.write(bytes);
           },
@@ -244,18 +287,18 @@ export type { AskerScene, ReadAnswer, SeenCall };
 export {
   answerRecording,
   answersRead,
-  CARD,
   callsOn,
   cardStartCall,
   desktopControl,
   dismissCall,
   errorAnswer,
   inAskerScene,
-  kept,
   launchChild,
   MANAGEMENT_SERVER,
   onChild,
   SESSION_SERVER,
   STARTED_TEXT,
+  startAnswered,
   startCall,
+  startedText,
 };

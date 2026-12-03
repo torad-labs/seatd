@@ -241,7 +241,7 @@ async function runPipe(argv: readonly string[], deps: PipeRunDeps): Promise<numb
     return USAGE_EXIT;
   }
   // The model another session asked for this one is put in place before anything is started or asked of seatd.
-  const options = { ...asked, args: startArgsOf(deps, asked.args) };
+  const options = { ...asked, args: await startArgsOf(deps, asked.args) };
   const executable = deps.resolve(options.command);
   if (executable === undefined) {
     deps.err(`seatd-pipe: ${options.command}: command not found`);

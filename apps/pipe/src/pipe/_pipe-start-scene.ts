@@ -66,43 +66,76 @@ function desktopArgs(launch: {
   ];
 }
 
-/** Leaves an intent in `store` as the asking session's launcher does, bypass mode and all, changed by `more`. */
-function leaveIntent(store: StartRecordStore, more: JsonObject = {}): void {
-  const intent = {
+const CARD = "task_ab12cd34";
+
+/** What a call asked, as the asking session's launcher writes it: bypass mode and all, changed by `more`. */
+function askedBy(more: JsonObject): JsonObject {
+  return {
     asker: ASKER,
     family: [ASKER],
     askerModel: FABLE,
     askerEffort: "high",
     canApply: true,
     title: TITLE,
+    isFromCard: false,
     madeAtMs: NOW_MS,
     expiresAtMs: NOW_MS + INTENT_LIFE_MS,
     ...more,
   };
-  store.write(`i.${intent.asker}.${crypto.randomUUID()}.json`, JSON.stringify(intent));
+}
+
+/** Leaves in `store` what a call asked, addressed to the new session as its caller's launcher addresses it. */
+function leaveAddressed(store: StartRecordStore, more: JsonObject = {}, asker: string = ASKER): void {
+  store.write(`a.${asker}.${CHILD}.json`, JSON.stringify(askedBy({ asker, family: [asker], ...more })));
+}
+
+/** Leaves in `store` what a proposal asked, kept under its card as the proposing session's launcher keeps it. */
+function leaveCard(store: StartRecordStore, more: JsonObject = {}, card: string = CARD): void {
+  store.write(`k.${ASKER}.${card}.json`, JSON.stringify(askedBy({ isFromCard: true, ...more })));
+}
+
+/** Every record `store` holds but the marks sessions leave of their own first launch. */
+function leftIn(store: StartRecordStore): readonly string[] {
+  return store.names().filter((name) => !name.startsWith("s."));
+}
+
+/** The records of one kind kept in `store`, by the letter their names open with. */
+function kept(
+  store: StartRecordStore,
+  kind: "n" | "a" | "k" | "c" | "s" | "m",
+): Readonly<Record<string, unknown>>[] {
+  return store
+    .names()
+    .filter((name) => name.startsWith(`${kind}.`))
+    .flatMap((name) => {
+      const parsed: unknown = JSON.parse(store.read(name) ?? "null");
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        return [Object.fromEntries(Object.entries(parsed))];
+      }
+      return [];
+    });
 }
 
 /** The one claim in `store`, as the new session's launcher left it. */
-function claimIn(store: StartRecordStore): JsonObject | undefined {
-  const [name] = store.names().filter((kept) => kept.startsWith("c."));
-  const parsed: unknown = JSON.parse(store.read(name ?? "") ?? "null");
-  if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-    return Object.fromEntries(Object.entries(parsed));
-  }
-  return undefined;
+function claimIn(store: StartRecordStore): Readonly<Record<string, unknown>> | undefined {
+  return kept(store, "c")[0];
 }
 
 export {
   ASKER,
   CARBON,
   CARBON_MAX_EFFORT,
+  CARD,
   CHILD,
   CODEX_ARGS,
   claimIn,
   desktopArgs,
   FABLE,
   FABLE_LAUNCH,
-  leaveIntent,
+  kept,
+  leaveAddressed,
+  leaveCard,
+  leftIn,
   NEON,
   NEON_LAUNCH,
   NOTES_ROOT,

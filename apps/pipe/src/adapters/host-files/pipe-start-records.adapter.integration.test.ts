@@ -23,7 +23,7 @@ const WATCH_SETTLE_STEPS = 5;
 const EVENT_WAIT_MS = 3000;
 const POLL_STEP_MS = 20;
 const REWRITE_EVERY_TICKS = 5;
-const INTENT = "i.local_aaa.one.json";
+const INTENT = "n.local_aaa.one.json";
 const CLAIM = "c.local_aaa.local_bbb.json";
 const scratchDirs: string[] = [];
 
@@ -70,7 +70,7 @@ test("the names kept are what was written and nothing else", () => {
   store.write(INTENT, "one");
   store.write(CLAIM, "two");
   writeFileSync(`${dir}/notes.txt`, "not a record", { mode: OWNER_ONLY });
-  writeFileSync(`${dir}/i.a.b.json.tmp`, "a leftover", { mode: OWNER_ONLY });
+  writeFileSync(`${dir}/n.a.b.json.tmp`, "a leftover", { mode: OWNER_ONLY });
 
   expect([...store.names()].sort()).toEqual([CLAIM, INTENT].sort());
   expect(createStartRecordStore(dir).names()).toHaveLength(2);

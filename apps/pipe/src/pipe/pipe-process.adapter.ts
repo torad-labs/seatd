@@ -238,7 +238,7 @@ function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): P
   return {
     env,
     ...(hostSessionOf(env) !== undefined &&
-      recordsDir !== undefined && { startRecords: createStartRecordStore(recordsDir) }),
+      recordsDir !== undefined && { startRecords: createStartRecordStore(recordsDir, err) }),
     cwd,
     self: (): SelfCommand => ownSelfCommand(host.linuxLauncherPid),
     err,

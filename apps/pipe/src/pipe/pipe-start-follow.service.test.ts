@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { leaveClaim, replyText, createFollowScene as sceneWith } from "./_pipe-start-follow-scene.ts";
 import { ASKER, CHILD, NEON, OPUS } from "./_pipe-start-scene.ts";
 import { wireOf } from "./_pipe-start-wire.ts";
-import { claimNameOf } from "./pipe-start-intent.policy.ts";
+import { recordNameOf } from "./pipe-start-intent.policy.ts";
 
 /*
  * What the launcher of a session that started another does once that session's launcher says what it started on
@@ -175,8 +175,8 @@ test("a claim that arrives with no call waiting is recorded with Desktop and rem
       ]),
     },
   ]);
-  expect(scene.store.names()).toEqual([]);
   expect((await scene.follow.outcomeOf(CHILD))?.claim.child).toBe(CHILD);
+  expect(scene.store.names()).toEqual([]);
   expect(scene.calls).toHaveLength(1);
   scene.follow.stop();
 });
@@ -187,6 +187,7 @@ test("a claim left before the later watch began is recorded when it begins", asy
 
   scene.follow.watchLater();
   await scene.called(1);
+  await scene.follow.outcomeOf(CHILD);
 
   expect(scene.store.names()).toEqual([]);
   scene.follow.stop();
@@ -226,7 +227,7 @@ test("a claim for another session of this asker is kept for that session's own c
 
 test("a record that is no claim is left where it is and never recorded", async () => {
   const scene = sceneWith({ isSleepless: true, claimWaitMs: 300 });
-  const name = claimNameOf(ASKER, CHILD);
+  const name = recordNameOf("claim", ASKER, CHILD);
   scene.store.write(name, "not json");
 
   expect(await scene.follow.outcomeOf(CHILD)).toBeUndefined();

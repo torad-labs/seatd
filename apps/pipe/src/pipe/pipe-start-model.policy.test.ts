@@ -12,8 +12,10 @@ import {
 } from "./_pipe-start-scene.ts";
 import {
   effortFor,
+  isEffort,
   isSameModel,
   permissionModeOfArgs,
+  pickerFormOf,
   pickerModelsOf,
   resolveModel,
   unknownModelTextOf,
@@ -49,13 +51,23 @@ test("a bare name resolves to the one listed id that is that name behind a provi
   expect(resolveModel("gem-4-neon[1m]", PICKER)).toBe(NEON);
 });
 
-test("a bare name two providers both list resolves to nothing", () => {
-  expect(resolveModel("gem-4-neon", [NEON, OTHER_NEON, OPUS])).toBeUndefined();
+test("a family word resolves to the one listed id that holds it as a whole word of its name", () => {
+  expect(resolveModel("opus", PICKER)).toBe(OPUS);
+  expect(resolveModel("Sonnet", PICKER)).toBe("claude-sonnet-5-5");
+  expect(resolveModel("neon[1m]", PICKER)).toBe(NEON);
 });
 
-test("a name the picker does not list resolves to nothing, even as the tail of a listed one", () => {
+test("a bare name two listed ids both hold resolves to nothing", () => {
+  expect(resolveModel("gem-4-neon", [NEON, OTHER_NEON, OPUS])).toBeUndefined();
+  expect(resolveModel("gem-4", PICKER)).toBeUndefined();
+  expect(resolveModel("claude", PICKER)).toBeUndefined();
+});
+
+test("a name that is only part of a word of a listed id resolves to nothing", () => {
   expect(resolveModel("claude-invented-9", PICKER)).toBeUndefined();
-  expect(resolveModel("neon", PICKER)).toBeUndefined();
+  expect(resolveModel("opu", PICKER)).toBeUndefined();
+  expect(resolveModel("laude-opus", PICKER)).toBeUndefined();
+  expect(resolveModel("   ", PICKER)).toBeUndefined();
 });
 
 test("a launch that was given no list resolves every name to its picker form, for Desktop to judge", () => {
@@ -101,6 +113,25 @@ test("a model's context-window tag is the bracketed word it ends with, and empty
   expect(windowTagOf(" claude-opus-5-5[200k] ")).toBe("[200k]");
   expect(windowTagOf(FABLE)).toBe("");
   expect(windowTagOf("claude-[1m]-fable")).toBe("");
+});
+
+test("only a bracketed number of thousands or millions is a window tag, so no other bracket is cut off a name", () => {
+  expect(windowTagOf("claude-opus-5-5[1M]")).toBe("[1M]");
+  expect(windowTagOf("claude-opus-5-5[max]")).toBe("");
+  expect(windowTagOf("claude-opus-5-5[1]")).toBe("");
+  expect(windowTagOf("claude-opus-5-5[m]")).toBe("");
+  expect(pickerFormOf("claude-opus-5-5[max]")).toBe("claude-opus-5-5[max]");
+  expect(pickerFormOf(" claude-opus-5-5[200k] ")).toBe(OPUS);
+});
+
+test("an effort is one of Desktop's levels or it is none", () => {
+  for (const level of ["low", "medium", "high", "xhigh", "max"]) {
+    expect(isEffort(level)).toBe(true);
+  }
+  expect(isEffort("turbo")).toBe(false);
+  expect(isEffort("HIGH")).toBe(false);
+  expect(isEffort("")).toBe(false);
+  expect(isEffort(undefined)).toBe(false);
 });
 
 test("an unknown model is refused with the picker's list in the words Desktop's own tool uses", () => {

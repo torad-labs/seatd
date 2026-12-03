@@ -1,31 +1,37 @@
 import { expect, test } from "bun:test";
 import { ASKER, CHILD, FABLE, NOW_MS, OPUS, TITLE } from "./_pipe-start-scene.ts";
 import { wireOf } from "./_pipe-start-wire.ts";
-import { startAskOf } from "./pipe-start-call.policy.ts";
 import {
-  claimNameOf,
+  ADDRESSED_TTL_MS,
+  CLAIM_TTL_MS,
+  cardLifeMsOf,
   claimOf,
-  intentNameOf,
+  expiryOf,
   intentOf,
-  isClaimFor,
-  isIntentBy,
-  isIntentName,
-  RECORD_TTL_MS,
+  isRecordFor,
+  isRecordOf,
+  kindOf,
+  NOTICE_TTL_MS,
+  type RecordKind,
+  recordNameOf,
+  SELF_TTL_MS,
+  STARTED_TTL_MS,
   type StartClaim,
   startRecordsDirOf,
 } from "./pipe-start-intent.policy.ts";
-import { leaveIntent as writeIntent } from "./pipe-start-intents.service.ts";
-import { createMemoryStartRecords } from "./pipe-start-records.memory.ts";
 
 /*
  * What one launcher leaves for another about a `start_session` call (32-pipe-seats.md section 2.1): the records'
- * names and texts, the folder they are kept in, and the note the asking program is told with Desktop's answer.
+ * names by kind, their texts, how long each stands, and the folder they are kept in.
  */
 
 const OTHER_SESSION = "local_0a0a0a0a-1111-4222-8333-444444444444";
-const WRITER_ID = "3f2c";
 const SOON_MS = 1000;
 const NOT_A_SESSION = 7;
+const DAY_MS = 86_400_000;
+const CARD_DAYS = 7;
+const THREE_DAYS = 3;
+const KINDS: readonly RecordKind[] = ["notice", "addressed", "card", "claim", "started", "self"];
 
 /** The environment a launcher reads its records' folder from. */
 function stateEnvOf(
@@ -50,13 +56,30 @@ function claimWith(more: Partial<StartClaim> = {}): StartClaim {
     canApply: true,
     askedModel: OPUS,
     askedEffort: undefined,
-    expiresAtMs: NOW_MS + RECORD_TTL_MS,
+    expiresAtMs: NOW_MS + CLAIM_TTL_MS,
     ...more,
   };
 }
 
 function intentTextWith(more: Record<string, unknown> = {}): string {
   return JSON.stringify({
+    asker: ASKER,
+    family: [OTHER_SESSION],
+    askerModel: FABLE,
+    askerEffort: "high",
+    canApply: true,
+    title: TITLE,
+    model: OPUS,
+    effort: "max",
+    isFromCard: true,
+    madeAtMs: NOW_MS,
+    expiresAtMs: NOW_MS + SOON_MS,
+    ...more,
+  });
+}
+
+test("an intent reads back whole from its text, with the card it came from marked", () => {
+  expect(intentOf(intentTextWith())).toEqual({
     asker: ASKER,
     family: [ASKER, OTHER_SESSION],
     askerModel: FABLE,
@@ -65,45 +88,9 @@ function intentTextWith(more: Record<string, unknown> = {}): string {
     title: TITLE,
     model: OPUS,
     effort: "max",
-    taskId: "task_1",
+    isFromCard: true,
     madeAtMs: NOW_MS,
     expiresAtMs: NOW_MS + SOON_MS,
-    ...more,
-  });
-}
-
-test("an intent the writer leaves reads back whole from its record", () => {
-  const store = createMemoryStartRecords();
-  const ask = startAskOf({ model: OPUS, effort: "max", title: TITLE });
-  const name = writeIntent(
-    {
-      hostSession: ASKER,
-      args: ["--effort=high"],
-      family: [OTHER_SESSION],
-      store,
-      now: () => NOW_MS,
-      uuid: () => WRITER_ID,
-    },
-    ask,
-    { askerModel: FABLE, canApply: true },
-  );
-
-  expect(name).toBe(intentNameOf(ASKER, WRITER_ID));
-  const intent = intentOf(store.read(name ?? "") ?? "");
-
-  expect(intent?.family).toContain(OTHER_SESSION);
-  expect(intent).toEqual({
-    asker: ASKER,
-    family: expect.arrayContaining([ASKER, OTHER_SESSION]),
-    askerModel: FABLE,
-    askerEffort: "high",
-    canApply: true,
-    title: TITLE,
-    model: OPUS,
-    effort: "max",
-    taskId: undefined,
-    madeAtMs: NOW_MS,
-    expiresAtMs: NOW_MS + RECORD_TTL_MS,
   });
 });
 
@@ -115,14 +102,22 @@ test("an intent's text gives its writer first in its family and keeps only real 
   expect(intentOf(intentTextWith({ family: OTHER_SESSION }))?.family).toEqual([ASKER, OTHER_SESSION]);
 });
 
-test("an intent keeps its optional parts only when the text has them, and applies only on a true canApply", () => {
+test("an intent needs no title: a call that gave none still leaves what it asked", () => {
+  const intent = intentOf(intentTextWith({ title: undefined }));
+
+  expect(intent?.title).toBeUndefined();
+  expect(intent?.model).toBe(OPUS);
+  expect(intentOf(intentTextWith({ title: "  " }))?.title).toBeUndefined();
+});
+
+test("an intent applies only on a true canApply and is from a card only on a true isFromCard", () => {
   const bare = intentOf(
     JSON.stringify({
       asker: ASKER,
-      title: TITLE,
       madeAtMs: NOW_MS,
       expiresAtMs: NOW_MS + 1,
       canApply: "yes",
+      isFromCard: "yes",
     }),
   );
 
@@ -131,10 +126,10 @@ test("an intent keeps its optional parts only when the text has them, and applie
     askerEffort: undefined,
     model: undefined,
     effort: undefined,
-    taskId: undefined,
     canApply: false,
+    isFromCard: false,
   });
-  expect(intentOf(intentTextWith())?.taskId).toBe("task_1");
+  expect(intentOf(intentTextWith({ isFromCard: undefined }))?.isFromCard).toBe(false);
 });
 
 test("text that is not one whole intent is no intent", () => {
@@ -142,7 +137,6 @@ test("text that is not one whole intent is no intent", () => {
   expect(intentOf("[]")).toBeUndefined();
   expect(intentOf(intentTextWith({ asker: "someone" }))).toBeUndefined();
   expect(intentOf(intentTextWith({ asker: undefined }))).toBeUndefined();
-  expect(intentOf(intentTextWith({ title: "  " }))).toBeUndefined();
   expect(intentOf(intentTextWith({ madeAtMs: "now" }))).toBeUndefined();
   expect(intentOf(intentTextWith({ expiresAtMs: undefined }))).toBeUndefined();
   expect(intentOf(intentTextWith({ expiresAtMs: null }))).toBeUndefined();
@@ -155,35 +149,83 @@ test("a claim reads back whole from its text", () => {
 });
 
 test("text that is not one whole claim is no claim", () => {
-  const text = JSON.stringify(claimWith());
-
   expect(claimOf("not json")).toBeUndefined();
   expect(claimOf(JSON.stringify({ ...claimWith(), asker: "nobody" }))).toBeUndefined();
   expect(claimOf(JSON.stringify({ ...claimWith(), child: "nobody" }))).toBeUndefined();
   expect(claimOf(JSON.stringify({ ...claimWith(), child: undefined }))).toBeUndefined();
   expect(claimOf(JSON.stringify({ ...claimWith(), expiresAtMs: "never" }))).toBeUndefined();
   expect(claimOf(intentTextWith())).toBeUndefined();
-  expect(claimOf(text)).toBeDefined();
+  expect(claimOf(JSON.stringify(claimWith()))).toBeDefined();
 });
 
 test("a claim made without canApply true does not apply", () => {
   expect(claimOf(JSON.stringify({ ...claimWith(), canApply: "true" }))?.canApply).toBe(false);
 });
 
-test("record names say who wrote them and which kind they are", () => {
-  const intentName = intentNameOf(ASKER, WRITER_ID);
-  const claimName = claimNameOf(ASKER, CHILD);
+test("a record's name says its kind, whose it is and which one, and reads back as that kind alone", () => {
+  for (const kind of KINDS) {
+    expect(kindOf(recordNameOf(kind, ASKER, CHILD))).toBe(kind);
+  }
+  expect(recordNameOf("addressed", ASKER, CHILD)).toBe(`a.${ASKER}.${CHILD}.json`);
+  expect(new Set(KINDS.map((kind) => recordNameOf(kind, ASKER, CHILD))).size).toBe(KINDS.length);
+});
 
-  expect(isIntentName(intentName)).toBe(true);
-  expect(isIntentName(claimName)).toBe(false);
-  expect(isIntentName("i.x.json.bak")).toBe(false);
-  expect(isIntentBy(intentName, ASKER)).toBe(true);
-  expect(isIntentBy(intentName, OTHER_SESSION)).toBe(false);
-  expect(isIntentBy(claimName, ASKER)).toBe(false);
-  expect(isClaimFor(claimName, ASKER)).toBe(true);
-  expect(isClaimFor(claimName, OTHER_SESSION)).toBe(false);
-  expect(isClaimFor(intentName, ASKER)).toBe(false);
-  expect(isClaimFor(`${claimName}.tmp`, ASKER)).toBe(false);
+test("a name that is no record's name has no kind", () => {
+  expect(kindOf(`${recordNameOf("claim", ASKER, CHILD)}.tmp`)).toBeUndefined();
+  expect(kindOf(`i.${ASKER}.one.json`)).toBeUndefined();
+  expect(kindOf("notes.txt")).toBeUndefined();
+  expect(kindOf("")).toBeUndefined();
+});
+
+test("a record is of the session that left it only for that session, and only for its own kind", () => {
+  const notice = recordNameOf("notice", ASKER, "one");
+  const card = recordNameOf("card", ASKER, "task_1");
+
+  expect(isRecordOf(notice, "notice", ASKER)).toBe(true);
+  expect(isRecordOf(notice, "notice", OTHER_SESSION)).toBe(false);
+  expect(isRecordOf(notice, "card", ASKER)).toBe(false);
+  expect(isRecordOf(card, "card", ASKER)).toBe(true);
+  expect(isRecordOf(`${card}.tmp`, "card", ASKER)).toBe(false);
+});
+
+test("what is addressed to a session, and its claim, are that session's whoever left them", () => {
+  const addressed = recordNameOf("addressed", ASKER, CHILD);
+  const claim = recordNameOf("claim", ASKER, CHILD);
+
+  expect(isRecordFor(addressed, "addressed", CHILD)).toBe(true);
+  expect(isRecordFor(addressed, "addressed", OTHER_SESSION)).toBe(false);
+  expect(isRecordFor(claim, "claim", CHILD)).toBe(true);
+  expect(isRecordFor(claim, "claim", OTHER_SESSION)).toBe(false);
+  expect(isRecordFor(claim, "addressed", CHILD)).toBe(false);
+  expect(isRecordFor(`${addressed}.tmp`, "addressed", CHILD)).toBe(false);
+});
+
+test("a record's text says when it stops counting, and text that does not say gives nothing", () => {
+  expect(expiryOf(intentTextWith())).toBe(NOW_MS + SOON_MS);
+  expect(expiryOf(JSON.stringify(claimWith()))).toBe(NOW_MS + CLAIM_TTL_MS);
+  expect(expiryOf("not json")).toBeUndefined();
+  expect(expiryOf(intentTextWith({ expiresAtMs: "never" }))).toBeUndefined();
+  expect(expiryOf(intentTextWith({ expiresAtMs: null }))).toBeUndefined();
+});
+
+test("a card's life is what Desktop's answer says, in days or one day, else Desktop's seven days", () => {
+  expect(cardLifeMsOf(`Card shown. It expires in ${THREE_DAYS} days.`)).toBe(THREE_DAYS * DAY_MS);
+  expect(cardLifeMsOf("Card shown. It expires in 1 day.")).toBe(DAY_MS);
+  expect(cardLifeMsOf("Card shown. task_id: task_1")).toBe(CARD_DAYS * DAY_MS);
+});
+
+test("a card's life is Desktop's seven days when the answer's number is none a card could last", () => {
+  expect(cardLifeMsOf("It expires in 0 days.")).toBe(CARD_DAYS * DAY_MS);
+  expect(cardLifeMsOf(`It expires in ${"9".repeat(CARD_DAYS * THREE_DAYS)} days.`)).toBe(CARD_DAYS * DAY_MS);
+});
+
+test("each kind of record lasts as long as what depends on it can wait", () => {
+  // A mark that a first launch is over outlasts what is addressed, so a later launch never takes it.
+  expect(STARTED_TTL_MS).toBeGreaterThan(ADDRESSED_TTL_MS);
+  // A proposer's word on its model outlasts a card with Desktop's own lifetime.
+  expect(SELF_TTL_MS).toBeGreaterThan(CARD_DAYS * DAY_MS);
+  // A notice only bounds what a launcher that died mid-call leaves behind.
+  expect(NOTICE_TTL_MS).toBeLessThan(ADDRESSED_TTL_MS);
 });
 
 test("the folder is under the state home when it is an absolute path, with trailing slashes dropped", () => {

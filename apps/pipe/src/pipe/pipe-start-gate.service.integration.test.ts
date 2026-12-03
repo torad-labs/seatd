@@ -7,15 +7,16 @@ import {
   desktopControl,
   errorAnswer,
   inAskerScene,
-  kept,
-  launchChild,
   SESSION_SERVER,
   STARTED_TEXT,
+  startAnswered,
   startCall,
 } from "./_pipe-start-gate-scene.ts";
 import {
   ASKER,
   FABLE_LAUNCH,
+  kept,
+  leftIn,
   NEON,
   NEON_LAUNCH,
   OPUS,
@@ -51,7 +52,7 @@ for (const [caller, launched] of CALLERS) {
       expect(answer?.isError).toBe(true);
       expect(answer?.text).toBe(`Unknown model "${INVENTED}". Available: ${LISTED}.`);
       expect(callsOn(seen(), SESSION_SERVER)).toEqual([]);
-      expect(store.names()).toEqual([]);
+      expect(leftIn(store)).toEqual([]);
     });
   });
 }
@@ -70,15 +71,24 @@ test("a call refused here is not left open: a later model switch withdraws nothi
   });
 });
 
-test("the model asked is left for the new session before Desktop reads the call", async () => {
+test("a notice that a session of this family may be starting is left before Desktop reads the call", async () => {
   await inAskerScene({ model: NEON_LAUNCH }, async ({ program, store, seen, keptAtStartCall }) => {
     program.say(startCall("ask-1", { model: SOL, effort: "low" }));
     await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
 
-    expect(keptAtStartCall()).toHaveLength(1);
-    expect(kept(store, "i")).toMatchObject([
+    expect(keptAtStartCall()?.filter((name) => name.startsWith("n."))).toHaveLength(1);
+    expect(kept(store, "n")).toMatchObject([
       { asker: ASKER, title: TITLE, model: SOL, effort: "low", askerModel: NEON_LAUNCH, canApply: true },
     ]);
+  });
+});
+
+test("a start that asks for no model leaves its notice too, so its session knows a call started it", async () => {
+  await inAskerScene({ model: NEON_LAUNCH }, async ({ program, store, seen }) => {
+    program.say(startCall("ask-1"));
+    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
+
+    expect(kept(store, "n")).toHaveLength(1);
   });
 });
 
@@ -90,18 +100,26 @@ test("a model asked by its bare name reaches Desktop under the id its picker lis
     const [call] = callsOn(seen(), SESSION_SERVER);
     expect(call).toMatchObject({ requestId: "ask-1", tool: "start_session" });
     expect(call?.args).toMatchObject({ model: NEON, title: TITLE, initiation: "user_asked" });
-    expect(kept(store, "i")).toMatchObject([{ model: NEON }]);
+    expect(kept(store, "n")).toMatchObject([{ model: NEON }]);
   });
 });
 
 test("a model asked with a context-window tag reaches Desktop without it, and the new session starts with it", async () => {
-  await inAskerScene({ model: NEON_LAUNCH }, async ({ program, store, seen }) => {
-    program.say(startCall("ask-1", { model: OPUS_TAGGED }));
+  await inAskerScene({ model: NEON_LAUNCH }, async (scene) => {
+    scene.program.say(startCall("ask-1", { model: OPUS_TAGGED }));
+    await until(() => callsOn(scene.seen(), SESSION_SERVER).length === 1, "Desktop read the call");
+
+    expect(callsOn(scene.seen(), SESSION_SERVER)[0]?.args).toMatchObject({ model: OPUS });
+    expect(await startAnswered(scene, "ask-1", { model: NEON_LAUNCH })).toContain(`--model=${OPUS_TAGGED}`);
+  });
+});
+
+test("a model asked by its family word alone resolves to the one listed model of that family", async () => {
+  await inAskerScene({ model: NEON_LAUNCH }, async ({ program, seen }) => {
+    program.say(startCall("ask-1", { model: "opus" }));
     await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
 
     expect(callsOn(seen(), SESSION_SERVER)[0]?.args).toMatchObject({ model: OPUS });
-    expect(kept(store, "i")).toMatchObject([{ model: OPUS_TAGGED }]);
-    expect(launchChild(store, NEON_LAUNCH)).toContain(`--model=${OPUS_TAGGED}`);
   });
 });
 
@@ -122,7 +140,7 @@ test("the model Desktop last set on the asking session is the one its intent nam
     program.say(startCall("ask-1", { model: NEON }));
     await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
 
-    expect(kept(store, "i")).toMatchObject([{ askerModel: OPUS }]);
+    expect(kept(store, "n")).toMatchObject([{ askerModel: OPUS }]);
   });
 });
 
@@ -133,7 +151,7 @@ test("a session Desktop moves into bypass permissions mode after its launch may 
     program.say(startCall("ask-1", { model: NEON }));
     await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
 
-    expect(kept(store, "i")).toMatchObject([{ canApply: true }]);
+    expect(kept(store, "n")).toMatchObject([{ canApply: true }]);
   });
 });
 
@@ -146,12 +164,12 @@ test("a start Desktop refuses leaves nothing behind, and its refusal reaches the
     await until(() => answersRead(program, "ask-1").length === 1, "the refusal reached the program");
 
     expect(answersRead(program, "ask-1")[0]?.line).toBe(refusal);
-    expect(store.names()).toEqual([]);
+    expect(leftIn(store)).toEqual([]);
   });
 });
 
-test("a start that asks for no model and no effort is Desktop's alone: nothing is left, and its answer is unchanged", async () => {
-  await inAskerScene({ model: NEON_LAUNCH }, async ({ program, host, store, seen }) => {
+test("a start that asks for no model and no effort has its answer pass as Desktop wrote it", async () => {
+  await inAskerScene({ model: NEON_LAUNCH }, async ({ program, host, seen }) => {
     const call = startCall("ask-1");
     program.say(call);
     await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
@@ -161,24 +179,33 @@ test("a start that asks for no model and no effort is Desktop's alone: nothing i
 
     expect(seen()).toContain(call);
     expect(answersRead(program, "ask-1")[0]?.line).toBe(answer);
-    expect(store.names()).toEqual([]);
   });
 });
 
-for (const [where, elsewhere] of [
-  ["a fork of this conversation", { context: "fork" }],
-  ["another machine", { target: "ssh", host: "devbox" }],
-] as const) {
-  test(`a session started as ${where} has no launcher here to take a model: nothing is left, and the answer is unchanged`, async () => {
-    await inAskerScene({ model: NEON_LAUNCH }, async ({ program, host, store, seen }) => {
-      program.say(startCall("ask-1", { model: SOL, ...elsewhere }));
-      await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
-      const answer = mcpReplyLine("ask-1", STARTED_TEXT);
-      host.send(`${answer}\n`);
-      await until(() => answersRead(program, "ask-1").length === 1, "the answer reached the program");
+test("a fork takes its caller's model by Desktop's own word: nothing is asked of it, and its answer is unchanged", async () => {
+  await inAskerScene({ model: NEON_LAUNCH }, async (scene) => {
+    const { program, host, store, seen } = scene;
+    program.say(startCall("ask-1", { model: SOL, context: "fork" }));
+    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
+    const answer = mcpReplyLine("ask-1", STARTED_TEXT);
+    host.send(`${answer}\n`);
+    await until(() => answersRead(program, "ask-1").length === 1, "the answer reached the program");
 
-      expect(answersRead(program, "ask-1")[0]?.line).toBe(answer);
-      expect(store.names()).toEqual([]);
-    });
+    expect(answersRead(program, "ask-1")[0]?.line).toBe(answer);
+    expect(kept(store, "a")).toHaveLength(1);
+    expect(kept(store, "a")[0]).not.toHaveProperty("model");
   });
-}
+});
+
+test("a session started on another machine has no launcher here: nothing is left, and the answer is unchanged", async () => {
+  await inAskerScene({ model: NEON_LAUNCH }, async ({ program, host, store, seen }) => {
+    program.say(startCall("ask-1", { model: SOL, target: "ssh", host: "devbox" }));
+    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
+    const answer = mcpReplyLine("ask-1", STARTED_TEXT);
+    host.send(`${answer}\n`);
+    await until(() => answersRead(program, "ask-1").length === 1, "the answer reached the program");
+
+    expect(answersRead(program, "ask-1")[0]?.line).toBe(answer);
+    expect(leftIn(store)).toEqual([]);
+  });
+});

@@ -10,11 +10,9 @@ const STARTED_SESSION = /\bsession_id:\s*(?<id>local_[a-zA-Z0-9-]+)\b/u;
 const PROPOSED_TASK = /\btask_id:\s*(?<id>task_[a-zA-Z0-9-]+)\b/u;
 /** Arguments that send a start to a place this machine's launcher never runs in. */
 const ELSEWHERE_FIELDS = ["host", "environment", "repository"] as const;
-/** What Desktop's answer to an offer the user accepted tells the program to call next: the offer's card, by its id. */
-const ACCEPTED_OFFER = /\bproposal_id "(?<id>task_[a-zA-Z0-9-]+)"/u;
 /** The initiation that only shows a card: the session starts later, when the card is started. */
 const CARD_INITIATION = "own_initiative";
-/** The initiation that asks the user on a card first: the session starts with a second call, once they accept. */
+/** The initiation that asks the user on a card first, where the model is the user's to pick: left to Desktop. */
 const OFFER_INITIATION = "offer";
 
 /** One `tools/call` a program makes on a Desktop server. */
@@ -35,8 +33,10 @@ interface StartAsk {
   readonly effort: string | undefined;
   readonly title: string | undefined;
   readonly taskId: string | undefined;
-  /** Whether the session is a fresh one on this machine, which its own launcher starts. */
-  readonly isLocalFresh: boolean;
+  /** Whether the session runs on this machine, where its own launcher starts it. */
+  readonly isLocal: boolean;
+  /** Whether the session starts fresh: a fork takes the caller's model, by Desktop's own word. */
+  readonly isFresh: boolean;
 }
 
 /** Desktop's answer to one of the program's tool calls. */
@@ -105,8 +105,7 @@ function startAskOf(args: JsonObject): StartAsk {
   } else if (args.initiation === OFFER_INITIATION) {
     kind = "offer";
   }
-  const isLocalFresh =
-    args.context !== "fork" &&
+  const isLocal =
     (args.target === undefined || args.target === "local") &&
     ELSEWHERE_FIELDS.every((field) => args[field] === undefined);
   return {
@@ -115,7 +114,8 @@ function startAskOf(args: JsonObject): StartAsk {
     effort: trimmed(args, "effort"),
     title: trimmed(args, "title"),
     taskId,
-    isLocalFresh,
+    isLocal,
+    isFresh: args.context !== "fork",
   };
 }
 
@@ -174,6 +174,26 @@ function withAnswerNote(line: string, note: string): string {
   return JSON.stringify({ ...frame, response: { ...outer, response: { ...inner, ...noted } } });
 }
 
+/** The effort one of Desktop's control lines sets on the program it is written to; nothing for any other line. */
+function effortOfControlLine(line: string): string | undefined {
+  if (!line.includes("apply_flag_settings")) {
+    return undefined;
+  }
+  const request = recordIn(parsedObject(line), "request");
+  if (request?.subtype !== "apply_flag_settings") {
+    return undefined;
+  }
+  return trimmed(recordIn(request, "settings"), "effortLevel");
+}
+
+/**
+ * Whether Desktop's answer to an offer says the user took it, so its session is opening or runs: Desktop words
+ * every such answer with the user's choice of a new session.
+ */
+function isOfferTaken(text: string): boolean {
+  return text.includes('The user chose "New session"') && !text.includes("could not be started");
+}
+
 /** The session a `start_session` answer says it started. */
 function startedSessionOf(text: string): string | undefined {
   return STARTED_SESSION.exec(text)?.groups?.id;
@@ -184,30 +204,17 @@ function proposedTaskOf(text: string): string | undefined {
   return PROPOSED_TASK.exec(text)?.groups?.id;
 }
 
-/**
- * The card Desktop's answer leaves waiting for a session that starts later: the one a proposal shows, or the one an
- * accepted offer is to be started by. Nothing for an answer that leaves none, such as an offer the user declined.
- */
-function waitingCardOf(kind: StartAsk["kind"], text: string): string | undefined {
-  if (kind === "proposal") {
-    return proposedTaskOf(text);
-  }
-  if (kind === "offer") {
-    return ACCEPTED_OFFER.exec(text)?.groups?.id;
-  }
-  return undefined;
-}
-
 export type { StartAsk, ToolAnswer, ToolCall };
 export {
   answerOfReply,
+  effortOfControlLine,
+  isOfferTaken,
   proposedTaskOf,
   startAskOf,
   startedSessionOf,
   toolAnswerOf,
   toolCallOf,
   toolErrorLineOf,
-  waitingCardOf,
   withAnswerNote,
   withModelArgument,
 };

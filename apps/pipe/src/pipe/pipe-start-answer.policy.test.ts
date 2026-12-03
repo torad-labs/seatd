@@ -8,7 +8,6 @@ import {
   startedSessionOf,
   toolAnswerOf,
   toolErrorLineOf,
-  waitingCardOf,
   withAnswerNote,
 } from "./pipe-start-call.policy.ts";
 
@@ -145,24 +144,4 @@ test("the card a start answer says it proposed is the task_ id it names", () => 
   expect(proposedTaskOf("Card shown. task_id: task_9f-2")).toBe("task_9f-2");
   expect(proposedTaskOf(`session_id: ${CHILD}`)).toBeUndefined();
   expect(proposedTaskOf("task_id: other_1")).toBeUndefined();
-});
-
-test("a proposal's answer leaves the card it names waiting for a session that starts later", () => {
-  expect(waitingCardOf("proposal", "Card shown. task_id: task_9f-2")).toBe("task_9f-2");
-  expect(waitingCardOf("proposal", "Card shown.")).toBeUndefined();
-});
-
-test("an accepted offer's answer leaves the card it says to start by waiting", () => {
-  expect(waitingCardOf("offer", 'Accepted: call start_session again with proposal_id "task_7c-1".')).toBe(
-    "task_7c-1",
-  );
-});
-
-test("an offer the user declined, and a start that shows no card, leave no card waiting", () => {
-  expect(waitingCardOf("offer", "The user declined.")).toBeUndefined();
-  expect(waitingCardOf("offer", "Offered. task_id: task_7c-1")).toBeUndefined();
-  expect(
-    waitingCardOf("direct", `session_id: ${CHILD} task_id: task_1 proposal_id "task_1"`),
-  ).toBeUndefined();
-  expect(waitingCardOf("proposalStart", 'proposal_id "task_1"')).toBeUndefined();
 });

@@ -27,57 +27,70 @@ const OWNER_DIR = 0o700;
 const OTHERS_BITS = 0o077;
 const PERMISSION_BITS = 0o777;
 const MAX_RECORD_BYTES = 65_536;
-const RECORD_NAME = /^[ic]\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.json$/u;
+/** How old a temporary file is before it can only be one a write left behind. */
+const STALE_TEMPORARY_MS = 3_600_000;
+const RECORD_NAME = /^[a-z]\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.json$/u;
 const READ_ONLY_NO_FOLLOW: number = constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK;
-/** What the file system answers when a record, or the folder, is not there to be used. */
-const UNUSABLE_CODES: ReadonlySet<string> = new Set([
+/** What the file system answers when a record, or the folder, is simply not there to be used: not worth saying. */
+const QUIET_CODES: ReadonlySet<string> = new Set([
   "ENOENT",
   "ENOTDIR",
-  "EACCES",
-  "EPERM",
-  "EROFS",
-  "ENOSPC",
   "EISDIR",
   "ELOOP",
   "EEXIST",
   "EAGAIN",
-  "EMFILE",
-  "ENAMETOOLONG",
 ]);
 const decoder = new TextDecoder();
 
-function isUnusable(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    "code" in error &&
-    typeof error.code === "string" &&
-    UNUSABLE_CODES.has(error.code)
-  );
+type Report = (line: string) => void;
+
+function codeOf(error: unknown): string {
+  if (error instanceof Error && "code" in error && typeof error.code === "string") {
+    return error.code;
+  }
+  return String(error);
 }
 
-/** Runs `step`, answering `otherwise` when the file system says the record or folder cannot be used. */
-function orElse<Answer>(otherwise: Answer, step: () => Answer): Answer {
+/**
+ * Runs `step`, answering `otherwise` whenever it fails: a record store that cannot be used keeps nothing, and
+ * never stops the launcher that asked. A failure that is more than a record not being there is said.
+ */
+function orElse<Answer>(report: Report, otherwise: Answer, step: () => Answer): Answer {
   try {
     return step();
   } catch (error: unknown) {
-    if (isUnusable(error)) {
-      return otherwise;
+    const code = codeOf(error);
+    if (!QUIET_CODES.has(code)) {
+      report(`seatd-pipe: the start records could not be used (${code})`);
     }
-    throw error;
+    return otherwise;
   }
 }
 
 /** Makes the folder when it is missing and answers whether it is the user's own, closed to everyone else. */
-function isOwnFolder(dir: string): boolean {
-  return orElse<boolean>(false, () => {
+function isOwnFolder(dir: string, report: Report): boolean {
+  return orElse<boolean>(report, false, () => {
     mkdirSync(dir, { recursive: true, mode: OWNER_DIR });
     const stats = lstatSync(dir);
     return stats.isDirectory() && stats.uid === process.getuid?.() && stats.mode % (OTHERS_BITS + 1) === 0;
   });
 }
 
-function readRecord(path: string): string | undefined {
-  return orElse<string | undefined>(undefined, () => {
+/** Removes what a write that never finished left in `dir`: a temporary file no record's name lists. */
+function sweepTemporaries(dir: string, report: Report): void {
+  orElse<void>(report, undefined, () => {
+    const staleBefore = Date.now() - STALE_TEMPORARY_MS;
+    for (const name of readdirSync(dir).filter((left) => left.endsWith(".tmp"))) {
+      const path = `${dir}/${name}`;
+      if (lstatSync(path).mtimeMs < staleBefore) {
+        unlinkSync(path);
+      }
+    }
+  });
+}
+
+function readRecord(path: string, report: Report): string | undefined {
+  return orElse<string | undefined>(report, undefined, () => {
     const descriptor = openSync(path, READ_ONLY_NO_FOLLOW);
     try {
       const stats = fstatSync(descriptor);
@@ -98,9 +111,19 @@ function readRecord(path: string): string | undefined {
   });
 }
 
-/** The start records kept in `dir`. A folder that is not the user's own keeps nothing and answers nothing. */
-function createStartRecordStore(dir: string): StartRecordStore {
-  const isUsable = isOwnFolder(dir);
+/**
+ * The start records kept in `dir`. A folder that is not the user's own keeps nothing and answers nothing, and says
+ * so once through `report`.
+ */
+function createStartRecordStore(dir: string, report: Report = (): void => undefined): StartRecordStore {
+  const isUsable = isOwnFolder(dir, report);
+  if (isUsable) {
+    sweepTemporaries(dir, report);
+  } else {
+    report(
+      `seatd-pipe: ${dir} is not a folder of this user's alone, so a model asked of start_session is left to Desktop`,
+    );
+  }
   const pathOf = (name: string): string | undefined => {
     if (isUsable && RECORD_NAME.test(name)) {
       return `${dir}/${name}`;
@@ -112,21 +135,23 @@ function createStartRecordStore(dir: string): StartRecordStore {
       if (!isUsable) {
         return [];
       }
-      return orElse<readonly string[]>([], () => readdirSync(dir).filter((name) => RECORD_NAME.test(name)));
+      return orElse<readonly string[]>(report, [], () =>
+        readdirSync(dir).filter((name) => RECORD_NAME.test(name)),
+      );
     },
     read: (name: string): string | undefined => {
       const path = pathOf(name);
       if (path === undefined) {
         return undefined;
       }
-      return readRecord(path);
+      return readRecord(path, report);
     },
     write: (name: string, text: string): boolean => {
       const path = pathOf(name);
       if (path === undefined) {
         return false;
       }
-      return orElse<boolean>(false, () => {
+      return orElse<boolean>(report, false, () => {
         replacePrivateFileSync(path, text);
         return true;
       });
@@ -136,7 +161,7 @@ function createStartRecordStore(dir: string): StartRecordStore {
       if (path === undefined) {
         return false;
       }
-      return orElse<boolean>(false, () => {
+      return orElse<boolean>(report, false, () => {
         unlinkSync(path);
         return true;
       });
@@ -145,7 +170,7 @@ function createStartRecordStore(dir: string): StartRecordStore {
       if (!isUsable) {
         return undefined;
       }
-      return orElse<(() => void) | undefined>(undefined, () => {
+      return orElse<(() => void) | undefined>(report, undefined, () => {
         const watcher = watch(dir, { persistent: false }, () => onChange());
         watcher.on("error", () => watcher.close());
         return (): void => watcher.close();

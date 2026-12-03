@@ -19,12 +19,13 @@ import { launchWith } from "./pipe-start-launch.policy.ts";
 import { effortOfArgs } from "./pipe-start-model.policy.ts";
 
 /*
- * What a launch's program starts by when an intent was left for it (32-pipe-seats.md section 2.1): Desktop's model
- * and effort are replaced by the ones asked only where the launch still has the asker's own, and the claim says what
- * the program started on.
+ * What a launch's program starts by when an intent was left for it (32-pipe-seats.md section 2.1): a direct start
+ * gets the model asked whatever Desktop launched, a card's session only has Desktop's own fallback replaced, and
+ * nothing is put that the launch's own picker or Desktop's levels do not hold.
  */
 
 const SOON_MS = 1000;
+const WINDOW_200K = "claude-opus-5-5[200k]";
 
 function intentWith(more: Partial<StartIntent> = {}): StartIntent {
   return {
@@ -36,16 +37,21 @@ function intentWith(more: Partial<StartIntent> = {}): StartIntent {
     title: TITLE,
     model: OPUS,
     effort: undefined,
-    taskId: undefined,
+    isFromCard: false,
     madeAtMs: NOW_MS,
     expiresAtMs: NOW_MS + SOON_MS,
     ...more,
   };
 }
 
+/** What a proposal card's session asks: the same, from a card. */
+function cardWith(more: Partial<StartIntent> = {}): StartIntent {
+  return intentWith({ isFromCard: true, ...more });
+}
+
 const CAN_APPLY_ARGS = desktopArgs({ model: FABLE_LAUNCH, effort: "high" });
 
-test("a model Desktop left at the asker's own is replaced by the one asked", () => {
+test("a direct start's model Desktop left at the asker's own is replaced by the one asked", () => {
   const launch = launchWith(intentWith({ model: OPUS }), CAN_APPLY_ARGS);
 
   expect(modelOfArgs(launch.args)).toBe(OPUS);
@@ -58,6 +64,13 @@ test("a model Desktop left at the asker's own is replaced by the one asked", () 
   });
 });
 
+test("a direct start gets the model asked even when Desktop launched another model than the asker's", () => {
+  const launch = launchWith(intentWith({ model: OPUS }), desktopArgs({ model: NEON_LAUNCH }));
+
+  expect(modelOfArgs(launch.args)).toBe(OPUS);
+  expect(launch.claim).toMatchObject({ runsOn: OPUS, setModel: OPUS, insteadOf: NEON });
+});
+
 test("a model asked under a bare name is put in as the picker's id", () => {
   const launch = launchWith(intentWith({ model: "gem-4-neon" }), CAN_APPLY_ARGS);
 
@@ -65,18 +78,14 @@ test("a model asked under a bare name is put in as the picker's id", () => {
   expect(launch.claim.askedModel).toBe("gem-4-neon");
 });
 
-test("the window tag the model was asked with is kept, and one asked without a tag starts without one", () => {
+test("a model asked by a family word the picker lists once is put in as that id", () => {
+  expect(modelOfArgs(launchWith(intentWith({ model: "opus" }), CAN_APPLY_ARGS).args)).toBe(OPUS);
+});
+
+test("a model asked with a window tag is put in with that tag", () => {
   expect(modelOfArgs(launchWith(intentWith({ model: OPUS_TAGGED }), CAN_APPLY_ARGS).args)).toBe(OPUS_TAGGED);
   expect(modelOfArgs(launchWith(intentWith({ model: NEON_LAUNCH }), CAN_APPLY_ARGS).args)).toBe(NEON_LAUNCH);
   expect(modelOfArgs(launchWith(intentWith({ model: OPUS }), CAN_APPLY_ARGS).args)).toBe(OPUS);
-});
-
-test("a model Desktop picked that is not the asker's is left, for it is one a person chose", () => {
-  const args = desktopArgs({ model: NEON_LAUNCH });
-  const launch = launchWith(intentWith({ model: OPUS }), args);
-
-  expect(launch.args).toEqual(args);
-  expect(launch.claim).toMatchObject({ runsOn: NEON, setModel: undefined, insteadOf: undefined });
 });
 
 test("a launch already on the model asked is left as it is and says it runs on it", () => {
@@ -87,7 +96,22 @@ test("a launch already on the model asked is left as it is and says it runs on i
   expect(launch.claim).toMatchObject({ runsOn: OPUS, setModel: undefined });
 });
 
-test("a model the picker does not list is never put in place", () => {
+test("a model asked without a window tag keeps the window Desktop launched it with", () => {
+  const args = desktopArgs({ model: OPUS_TAGGED });
+  const launch = launchWith(intentWith({ model: OPUS }), args);
+
+  expect(launch.args).toEqual(args);
+  expect(launch.claim).toMatchObject({ runsOn: OPUS, setModel: undefined });
+});
+
+test("a window tag asked for the model Desktop already launched is put on it", () => {
+  const launch = launchWith(intentWith({ model: WINDOW_200K }), desktopArgs({ model: OPUS_TAGGED }));
+
+  expect(modelOfArgs(launch.args)).toBe(WINDOW_200K);
+  expect(launch.claim).toMatchObject({ setModel: WINDOW_200K, insteadOf: OPUS });
+});
+
+test("a model the launch's own picker does not list is never put in place", () => {
   const launch = launchWith(intentWith({ model: "claude-invented-9" }), CAN_APPLY_ARGS);
 
   expect(launch.args).toEqual(CAN_APPLY_ARGS);
@@ -95,11 +119,22 @@ test("a model the picker does not list is never put in place", () => {
   expect(launch.claim.askedModel).toBe("claude-invented-9");
 });
 
-test("a launch with no model of its own is given the one asked", () => {
-  const launch = launchWith(intentWith({ model: OPUS }), ["--effort=high"]);
+test("a bare name that two listed models hold changes nothing", () => {
+  const args = [
+    `--model=${FABLE_LAUNCH}`,
+    "--managed-settings",
+    JSON.stringify({ availableModels: [NEON, "claude-oai--gem-4-neon", FABLE] }),
+  ];
 
-  expect(modelOfArgs(launch.args)).toBe(OPUS);
-  expect(launch.claim).toMatchObject({ setModel: OPUS, insteadOf: undefined });
+  expect(launchWith(intentWith({ model: "gem-4-neon" }), args).claim.setModel).toBeUndefined();
+});
+
+test("a launch with no picker list changes nothing, for the model asked cannot be checked", () => {
+  const args = ["--model", FABLE, "--effort=high"];
+  const launch = launchWith(intentWith({ model: OPUS, effort: "low" }), args);
+
+  expect(launch.args).toEqual(args);
+  expect(launch.claim).toMatchObject({ setModel: undefined, setEffort: undefined, askedModel: OPUS });
 });
 
 test("an effort Desktop left at the asker's own is replaced by the one asked", () => {
@@ -107,6 +142,13 @@ test("an effort Desktop left at the asker's own is replaced by the one asked", (
 
   expect(effortOfArgs(launch.args)).toBe("low");
   expect(launch.claim).toMatchObject({ setEffort: "low", askedEffort: "low" });
+});
+
+test("an effort that is not one of Desktop's levels is never put on a launch", () => {
+  const launch = launchWith(intentWith({ model: OPUS, effort: "turbo" }), CAN_APPLY_ARGS);
+
+  expect(effortOfArgs(launch.args)).toBe("high");
+  expect(launch.claim).toMatchObject({ setEffort: undefined, askedEffort: "turbo", setModel: OPUS });
 });
 
 test("an effort asked above the cap on the model it starts on is put in at the cap", () => {
@@ -129,16 +171,15 @@ test("an effort asked above the cap, where Desktop's own is already the cap, is 
   expect(launch.claim).toMatchObject({ setEffort: undefined, runsAt: CARBON_MAX_EFFORT, askedEffort: "max" });
 });
 
-test("an effort Desktop chose that is not the asker's is left, for it is one a person picked", () => {
+test("a direct start's effort is put in even where Desktop's was not the asker's", () => {
   const args = desktopArgs({ model: FABLE_LAUNCH, effort: "medium" });
   const launch = launchWith(intentWith({ model: OPUS, effort: "low" }), args);
 
-  expect(effortOfArgs(launch.args)).toBe("medium");
-  expect(launch.claim.setEffort).toBeUndefined();
-  expect(modelOfArgs(launch.args)).toBe(OPUS);
+  expect(effortOfArgs(launch.args)).toBe("low");
+  expect(launch.claim.setEffort).toBe("low");
 });
 
-test("an effort is put in on the model the launch already runs when no model was asked", () => {
+test("an effort is put in on the caller's own model when no model was asked", () => {
   const launch = launchWith(intentWith({ model: undefined, effort: "low" }), CAN_APPLY_ARGS);
 
   expect(modelOfArgs(launch.args)).toBe(FABLE_LAUNCH);
@@ -153,11 +194,10 @@ test("an effort already at the one asked is not put in again", () => {
   expect(launch.claim.setEffort).toBeUndefined();
 });
 
-test("an effort is not put in on a model another was picked over, since it was asked for the model asked", () => {
-  const args = desktopArgs({ model: NEON_LAUNCH, effort: "high" });
-  const launch = launchWith(intentWith({ model: OPUS, effort: "low" }), args);
+test("an effort is not put on a model the launcher could not put in place, since it was asked for the model asked", () => {
+  const launch = launchWith(intentWith({ model: "claude-invented-9", effort: "low" }), CAN_APPLY_ARGS);
 
-  expect(launch.args).toEqual(args);
+  expect(launch.args).toEqual(CAN_APPLY_ARGS);
   expect(launch.claim).toMatchObject({ setModel: undefined, setEffort: undefined });
 });
 
@@ -184,4 +224,64 @@ test("a claim says the effort the program started at, whether the launcher set i
     CARBON_MAX_EFFORT,
   );
   expect(launchWith(intentWith(), ["--model", FABLE]).claim.runsAt).toBeUndefined();
+});
+
+test("a card's session has Desktop's fallback, the caller's own model, replaced by the one asked", () => {
+  const launch = launchWith(cardWith({ model: OPUS }), CAN_APPLY_ARGS);
+
+  expect(modelOfArgs(launch.args)).toBe(OPUS);
+  expect(launch.claim).toMatchObject({ setModel: OPUS, insteadOf: FABLE });
+});
+
+test("a card's session keeps a model a person picked on the card, which is not the caller's", () => {
+  const args = desktopArgs({ model: NEON_LAUNCH });
+  const launch = launchWith(cardWith({ model: OPUS }), args);
+
+  expect(launch.args).toEqual(args);
+  expect(launch.claim).toMatchObject({ runsOn: NEON, setModel: undefined, insteadOf: undefined });
+});
+
+test("a card's session never has its window changed, tagged or not", () => {
+  const tagged = desktopArgs({ model: OPUS_TAGGED });
+  const bare = desktopArgs({ model: OPUS });
+
+  expect(launchWith(cardWith({ model: OPUS }), tagged).args).toEqual(tagged);
+  expect(launchWith(cardWith({ model: WINDOW_200K }), tagged).args).toEqual(tagged);
+  expect(launchWith(cardWith({ model: OPUS_TAGGED }), bare).args).toEqual(bare);
+});
+
+test("a card's session keeps an effort that differs from the caller's, for a person picked it", () => {
+  const args = desktopArgs({ model: FABLE_LAUNCH, effort: "medium" });
+  const launch = launchWith(cardWith({ model: OPUS, effort: "low" }), args);
+
+  expect(modelOfArgs(launch.args)).toBe(OPUS);
+  expect(effortOfArgs(launch.args)).toBe("medium");
+  expect(launch.claim.setEffort).toBeUndefined();
+});
+
+test("a card's session has the caller's own effort replaced by the one asked", () => {
+  const launch = launchWith(cardWith({ model: OPUS, effort: "low" }), CAN_APPLY_ARGS);
+
+  expect(effortOfArgs(launch.args)).toBe("low");
+  expect(launch.claim.setEffort).toBe("low");
+});
+
+test("a card's effort alone is put in only while the session is on the caller's own model", () => {
+  const onCallers = launchWith(cardWith({ model: undefined, effort: "low" }), CAN_APPLY_ARGS);
+  const picked = launchWith(
+    cardWith({ model: undefined, effort: "low" }),
+    desktopArgs({ model: NEON_LAUNCH }),
+  );
+
+  expect(effortOfArgs(onCallers.args)).toBe("low");
+  expect(effortOfArgs(picked.args)).toBe("high");
+  expect(picked.claim.setEffort).toBeUndefined();
+});
+
+test("an effort is not put in on a card's model another was picked over", () => {
+  const args = desktopArgs({ model: NEON_LAUNCH, effort: "high" });
+  const launch = launchWith(cardWith({ model: OPUS, effort: "low" }), args);
+
+  expect(launch.args).toEqual(args);
+  expect(launch.claim).toMatchObject({ setModel: undefined, setEffort: undefined });
 });

@@ -28,9 +28,10 @@ import type {
 } from "./pipe-run.types.ts";
 import { signalExitOf } from "./pipe-signals.policy.ts";
 import { createStartFollow } from "./pipe-start-follow.service.ts";
-import { createStartGate, type StartGate } from "./pipe-start-gate.service.ts";
+import { createStartGate } from "./pipe-start-gate.service.ts";
+import type { StartGate } from "./pipe-start-gate.types.ts";
 import { notesSessionsOf } from "./pipe-start-launch.policy.ts";
-import { type JsonObject, permissionModeOfArgs } from "./pipe-start-model.policy.ts";
+import { effortOfArgs, type JsonObject, permissionModeOfArgs } from "./pipe-start-model.policy.ts";
 import { createStdoutRelay, type StdoutRelay } from "./pipe-stdout-relay.service.ts";
 
 interface RelayedProgram {
@@ -197,7 +198,7 @@ function createDesktopOutputFacade(
       onError: deps.err,
       ...(deps.now !== undefined && { now: deps.now }),
     },
-    { model: modelOfArgs(args), mode: permissionModeOfArgs(args) },
+    { model: modelOfArgs(args), effort: effortOfArgs(args), mode: permissionModeOfArgs(args) },
   );
   questions = createQuestionTracker({
     bridge: desktop.startSession,
