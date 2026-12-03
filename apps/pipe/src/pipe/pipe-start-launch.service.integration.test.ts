@@ -14,6 +14,7 @@ import {
   FABLE_LAUNCH,
   kept,
   leaveAddressed,
+  leaveCard,
   NEON,
   NEON_LAUNCH,
   NOW_MS,
@@ -35,6 +36,9 @@ import type { StartRecordStore } from "./pipe-start-records.port.ts";
  * model, and its launcher, finding what the call asked addressed to it, starts the program for the model asked
  * instead, before its first turn. Its brief reaches that one program once: nothing is stopped, cleared or sent again.
  */
+
+/** Longer than the 300 seconds the removed repair watched a card for. */
+const TEN_MINUTES_MS = 600_000;
 
 interface Started {
   readonly argv: readonly string[];
@@ -115,6 +119,19 @@ test("a session asked for on a Gemini model starts on its translator, and its br
     insteadOf: FABLE,
   });
   expect(kept(store, "a")).toEqual([]);
+});
+
+test("a card the user starts minutes after it was proposed comes up on the model asked, on its first turn, with its brief", async () => {
+  const store = createMemoryStartRecords();
+  leaveCard(store, { model: NEON, madeAtMs: NOW_MS - TEN_MINUTES_MS });
+  const started = await startChild(store, desktopArgs({ model: FABLE_LAUNCH }));
+
+  expect(started.argv).toContain("--acp");
+  expect(modelOf(started.argv)).toBe(NEON);
+  expect(started.programs).toBe(1);
+  expect(started.read).toBe(`${INITIALIZE}\n${BRIEF}\n`);
+  expect(claimIn(store)).toMatchObject({ asker: ASKER, child: CHILD, runsOn: NEON, setModel: NEON });
+  expect(kept(store, "k")).toEqual([]);
 });
 
 test("a session asked for on a GPT model from a Gemini session starts on the Codex translator", async () => {
