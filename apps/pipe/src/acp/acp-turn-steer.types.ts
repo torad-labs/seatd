@@ -57,6 +57,7 @@ interface OpenTool {
   readonly name: string;
   readonly title: string;
   readonly kind: string;
+  readonly scheduleKey?: string | undefined;
 }
 
 interface TurnSteerState {

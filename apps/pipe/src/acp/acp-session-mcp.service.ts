@@ -24,6 +24,7 @@ import type { AppliedMcpServer, OwnMcpServer } from "./acp-mcp-status.types.ts";
 import { claudeMemorySectionOf } from "./acp-memory.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { Handoff } from "./acp-open-handoff.policy.ts";
+import type { OwnedSchedules } from "./acp-owned-schedules.service.ts";
 import type {
   PendingMcpCall,
   PendingPermission,
@@ -45,6 +46,7 @@ type QueuedAction =
 
 interface AcpSessionState {
   readonly deps: AcpSessionDeps;
+  ownedSchedules?: OwnedSchedules | undefined;
   readonly pendingPermissions: Map<string, PendingPermission>;
   readonly approvedSessionPlaces: Set<string>;
   readonly pendingMcpCalls: Map<string, PendingMcpCall>;

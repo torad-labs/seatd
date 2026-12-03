@@ -18,6 +18,7 @@ import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
 import { placeKeyOfCard } from "./acp-start-session-approval.service.ts";
 import { observeTurnUpdate } from "./acp-turn-steer.service.ts";
+import { isTerminalToolStatus } from "./acp-turn-tasks.service.ts";
 
 /*
  * Drains incoming JSON-RPC notifications and requests from an `agy acp` connection: routes `session/update`
@@ -123,6 +124,14 @@ function handleSessionUpdate(state: AcpSessionState, wakeup: WakeupCoordinator, 
   wakeup.onUnsolicitedAcpUpdate(update);
 }
 
+/** A call that has ended launches nothing more: what the launch witness was told of it goes. */
+function forgetEndedLaunch(state: AcpSessionState, update: JsonRecord): void {
+  const callId = stringField(update, "toolCallId");
+  if (callId !== undefined && isTerminalToolStatus(stringField(update, "status"))) {
+    state.deps.forgetLaunch?.(callId);
+  }
+}
+
 function handleIncomingAcp(
   state: AcpSessionState,
   wakeup: WakeupCoordinator,
@@ -140,6 +149,7 @@ function handleIncomingAcp(
     const update = recordField(params, "update");
     if (update !== undefined) {
       handleSessionUpdate(state, wakeup, update);
+      forgetEndedLaunch(state, update);
     }
     return;
   }

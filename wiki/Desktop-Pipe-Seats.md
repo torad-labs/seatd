@@ -170,9 +170,18 @@ protocol for other agent CLIs; `--sync-agy` mirrors transcripts and can run with
 
 | Mode | What it does |
 |---|---|
-| `seatd-pipe --acp …` | Translates Desktop's stream to an ACP (Agent Client Protocol) agent subprocess (default `agy acp`). Options: `--acp-bin`, `--acp-arg` (repeatable), `--acp-prefix`, `--acp-add-dir-flag`, `--acp-bypass-flag`, `--acp-mcp-share`, `--acp-compact-at`, `--acp-own-mcp-config`. |
+| `seatd-pipe --acp …` | Translates Desktop's stream to an ACP (Agent Client Protocol) agent subprocess (default `agy acp`). Options: `--acp-bin`, `--acp-arg` (repeatable), `--acp-prefix`, `--acp-add-dir-flag`, `--acp-bypass-flag`, `--acp-mcp-share`, `--acp-compact-at`, `--acp-own-mcp-config`, `--acp-schedule-owner`, `--acp-launch-witness`. |
 | `seatd-pipe --codex …` | Translates Desktop's stream to `codex app-server`. Options: `--codex-bin`, `--codex-prefix` (default model prefix `claude-oai--`). |
 | `seatd-pipe --sync-agy [--watch]` | Mirrors standalone `agy` CLI transcripts into `~/.claude/projects/` so they appear alongside Claude Code's. `--watch` rescans every 5 s. On Linux the optional `seatd-agy-mirror.service` runs it. |
+
+With the default `agy`, Desktop's Stop on a background task ends that one task and nothing else. A command is
+stopped by the process its own call launched, so two tasks running the same command are told apart. A subagent is
+stopped through its own conversation. A schedule is stopped because the session runs schedules itself: `agy`'s
+native `schedule`, which nothing outside `agy` can cancel, is refused, and Gemini is given a
+`seatd_owned_schedules` connector to schedule, list and cancel wakeups instead. These schedules live as long as the
+session's translator does. To do this the translator gives `agy` a private folder (a hook file and shell shims,
+removed when the session ends). `--acp-schedule-owner=agy` leaves schedules to `agy`, and
+`--acp-launch-witness=off` leaves the folder out, which returns command stops to matching by command line.
 
 ## See also
 

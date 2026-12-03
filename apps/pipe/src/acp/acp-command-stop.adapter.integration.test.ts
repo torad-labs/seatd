@@ -39,7 +39,7 @@ done > "$SEATD_TEST_PS_REPORT"
       cmd: [
         bun,
         "-e",
-        `import { stopCommandUnder } from ${JSON.stringify(adapter.href)}; await stopCommandUnder(0, "unused");`,
+        `import { stopCommandUnder } from ${JSON.stringify(adapter.href)}; await stopCommandUnder({ rootPid: 0, witnessDir: undefined }, { taskId: "unused", command: "unused" });`,
       ],
       env,
       stderr: "inherit",

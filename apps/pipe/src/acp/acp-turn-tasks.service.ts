@@ -2,6 +2,8 @@ import type { JsonRecord, SubagentStepEvent, ToolCard } from "./acp.types.ts";
 import { toolResultTextOf } from "./acp-control.policy.ts";
 import { taskNotificationFrame, taskProgressFrame, taskStartedFrame } from "./acp-control-frames.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
+import { isScheduleDescription } from "./acp-open-tools.policy.ts";
+import { abandonAwaitedStops, stopAwaitedSubagent } from "./acp-subagent-stop.service.ts";
 import { subagentStepFramesOf } from "./acp-subagent-transcript.policy.ts";
 import type { TrackedTaskKind } from "./acp-task.types.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
@@ -86,6 +88,7 @@ function startSubagentWatch(state: DrawerState, toolCallId: string, card: ToolCa
       !claimed.has(conversationId);
     if (canClaim) {
       claimed.set(conversationId, toolCallId);
+      stopAwaitedSubagent(state, toolCallId);
     }
   };
   state.subagentWatchers.set(
@@ -149,12 +152,18 @@ function registerTrackedTask(state: DrawerState, task: ExternalTaskRegistration)
   if (state.trackedTasks.has(task.taskId) || state.completedTools.has(task.taskId)) {
     return;
   }
+  const isNativeSchedule = isScheduleDescription(task.description);
+  let { command } = task;
+  if (isNativeSchedule) {
+    command = undefined;
+  }
   state.trackedTasks.set(task.taskId, {
     taskType: task.taskType,
     description: task.description,
     subagentType: undefined,
     isBackgrounded: task.isBackgrounded,
-    command: task.command,
+    command,
+    isNativeSchedule,
   });
   state.deps.writeLine(
     taskStartedFrame(state.frameContext, {
@@ -189,6 +198,7 @@ function completeTrackedTask(
     return false;
   }
   stopSubagentWatcher(state, taskId);
+  abandonAwaitedStops(state, taskId);
   state.trackedTasks.delete(taskId);
   let { status } = completion;
   if (tracked.isStopped === true) {
@@ -247,6 +257,9 @@ function closeSubagentWatchers(state: DrawerState): void {
     watcher.stop();
   }
   state.subagentWatchers.clear();
+  for (const taskId of [...state.pendingSubagentStops.keys()]) {
+    abandonAwaitedStops(state, taskId);
+  }
   state.subagentTaskByConversationId.clear();
   state.authoritativeSubagentTasks.clear();
 }

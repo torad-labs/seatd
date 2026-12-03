@@ -1,0 +1,230 @@
+import { expect, test } from "bun:test";
+import {
+  announcedIn,
+  CONVERSATION,
+  commandCall,
+  inScene,
+  isRunning,
+  launchCall,
+  OTHER_CONVERSATION,
+  recorded,
+  runHook,
+  runHookOn,
+  type SceneOptions,
+  STEP,
+} from "./_acp-launch-witness-scene.ts";
+import { stopCommandUnder } from "./acp-command-stop.adapter.ts";
+import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
+import type { CommandStop } from "./acp-session-deps.types.ts";
+
+/*
+ * The launch witness with its real parts: the hook this program runs as, the shell shim on PATH and real processes.
+ * A stop of one `run_command` call signals the process that call launched, and never a neighbour running the very
+ * same command, a shell that replaced itself with `exec`, or anything else.
+ */
+
+const PLAIN: SceneOptions = { isScheduleDenied: false, host: process };
+const DENYING: SceneOptions = { isScheduleDenied: true, host: process };
+
+async function stop(
+  witness: LaunchWitness,
+  taskId: string,
+  command: string | undefined,
+): Promise<CommandStop> {
+  const stopped = await stopCommandUnder(
+    { rootPid: process.pid, witnessDir: witness.dir },
+    { taskId, command },
+  );
+  return stopped.outcome;
+}
+
+const SETTLE_MS = 20;
+const SETTLE_TRIES = 250;
+
+test("of two calls running the very same command, a stop ends the one it names and leaves the other", async () => {
+  await inScene(PLAIN, async (scene) => {
+    const first = await launchCall(scene, { callId: "call_1", command: "sleep 600" });
+    const second = await launchCall(scene, { callId: "call_2", command: "sleep 600" });
+
+    expect(await stop(scene.witness, "call_2", "sleep 600")).toBe("stopped");
+    await second.exited;
+    expect(isRunning(first)).toBe(true);
+
+    expect(await stop(scene.witness, "call_1", "sleep 600")).toBe("stopped");
+    await first.exited;
+  });
+});
+
+test("a command agy left running is stopped by the task agy made of its call", async () => {
+  await inScene(PLAIN, async (scene) => {
+    const twin = await launchCall(scene, {
+      callId: "call_twin",
+      command: "sleep 600",
+      conversationId: "conv-9",
+    });
+    const child = await launchCall(scene, { callId: "call_bg", command: "sleep 600" });
+    expect(await stop(scene.witness, `${CONVERSATION}/task-${STEP}`, "sleep 600")).toBe("stopped");
+    await child.exited;
+    expect(isRunning(twin)).toBe(true);
+  });
+});
+
+test("a stop says every name its launch is known by: the call and the task agy makes of it", async () => {
+  await inScene(PLAIN, async (scene) => {
+    const child = await launchCall(scene, { callId: "call_names", command: "sleep 600" });
+    const place = { rootPid: process.pid, witnessDir: scene.witness.dir };
+    expect(await stopCommandUnder(place, { taskId: "call_names", command: undefined })).toEqual({
+      outcome: "stopped",
+      knownAs: ["call_names", `${CONVERSATION}-task-${STEP}`],
+    });
+    await child.exited;
+  });
+});
+
+test("two calls of one conversation announced alike before either launches are never mistaken for each other", async () => {
+  await inScene(PLAIN, async ({ witness, launch }) => {
+    await runHook(witness, commandCall("call_a", "sleep 600"));
+    await runHook(witness, commandCall("call_b", "sleep 600"));
+    const first = launch("sleep 600");
+    const second = launch("sleep 600");
+    // Each shim has run once nothing is announced any more: neither could tell the two apart, so both are forgotten.
+    for (let attempt = 0; attempt < SETTLE_TRIES && (await announcedIn(witness)).length > 0; attempt += 1) {
+      await Bun.sleep(SETTLE_MS);
+    }
+    expect(await announcedIn(witness)).toEqual([]);
+
+    const launches = await Array.fromAsync(new Bun.Glob("*").scan(`${witness.dir}/launches`));
+    expect(launches).toEqual([]);
+    // With no record, neither stop signals anything: no shell alone still shows the command line.
+    expect(await stop(witness, "call_a", "sleep 600")).toBe("none");
+    expect(await stop(witness, "call_b", "sleep 600")).toBe("none");
+    expect(isRunning(first)).toBe(true);
+    expect(isRunning(second)).toBe(true);
+
+    // The doubt is forgotten with them: the next call alike is recorded as its own.
+    const third = await launchCall({ witness, launch }, { callId: "call_c", command: "sleep 600" });
+    expect(await stop(witness, "call_c", "sleep 600")).toBe("stopped");
+    await third.exited;
+  });
+});
+
+test("the command's output is its own: the shim says nothing, even of an announcement it cannot read", async () => {
+  await inScene(PLAIN, async ({ witness, launch }) => {
+    await runHook(witness, commandCall("call_torn", "printf done"));
+    await Bun.file(`${witness.dir}/calls/${CONVERSATION}.call_torn.cmd`).delete();
+    const child = launch("printf done");
+    expect(await new Response(child.stdout).text()).toBe("done");
+    expect(await new Response(child.stderr).text()).toBe("");
+    expect(await child.exited).toBe(0);
+  });
+});
+
+test("a call that ended without launching anything leaves the next call alike its own witness", async () => {
+  await inScene(PLAIN, async (scene) => {
+    // The hook ran, and then the call was refused or cancelled: no shell ever took what it announced.
+    await runHook(scene.witness, commandCall("call_refused", "sleep 600"));
+    scene.witness.forget("call_refused");
+    expect(await announcedIn(scene.witness)).toEqual([]);
+
+    const next = await launchCall(scene, { callId: "call_next", command: "sleep 600" });
+    expect(await stop(scene.witness, "call_next", "sleep 600")).toBe("stopped");
+    await next.exited;
+  });
+});
+
+test("a shell that replaced itself with exec is still the call's process", async () => {
+  await inScene(PLAIN, async (scene) => {
+    const child = await launchCall(scene, { callId: "call_exec", command: "exec sleep 600" });
+    expect(await stop(scene.witness, "call_exec", "exec sleep 600")).toBe("stopped");
+    await child.exited;
+  });
+});
+
+test("a multi-line command with quotes is recorded for its own call", async () => {
+  await inScene(PLAIN, async (scene) => {
+    const command = "printf '%s\\n' \"it's\"\nsleep 600\n";
+    const child = await launchCall(scene, { callId: "call_lines", command });
+    expect(await stop(scene.witness, "call_lines", command)).toBe("stopped");
+    await child.exited;
+  });
+});
+
+test("the same command in two conversations at once is each its own call's", async () => {
+  await inScene(PLAIN, async ({ witness, launch }) => {
+    // Both hooks run before either launch, as a subagent's call beside its parent's can.
+    await runHook(witness, commandCall("call_parent", "sleep 600"));
+    await runHook(witness, commandCall("call_child", "sleep 600", OTHER_CONVERSATION));
+    const child = launch("sleep 600", OTHER_CONVERSATION);
+    const parent = launch("sleep 600");
+    await recorded(witness, "call_parent");
+    await recorded(witness, "call_child");
+
+    expect(await stop(witness, "call_child", undefined)).toBe("stopped");
+    await child.exited;
+    expect(isRunning(parent)).toBe(true);
+  });
+});
+
+test("a call that has ended is not running, and its neighbour with the same command is left alone", async () => {
+  await inScene(PLAIN, async (scene) => {
+    const ended = await launchCall(scene, { callId: "call_done", command: "sleep 600" });
+    const neighbour = await launchCall(scene, { callId: "call_live", command: "sleep 600" });
+    process.kill(-ended.pid, "SIGKILL");
+    await ended.exited;
+
+    expect(await stop(scene.witness, "call_done", "sleep 600")).toBe("none");
+    expect(isRunning(neighbour)).toBe(true);
+  });
+});
+
+test("what the command starts never meets the shim, and a shell nobody announced records nothing", async () => {
+  await inScene(PLAIN, async (scene) => {
+    const command = 'printf %s "$PATH"; bash -c true';
+    const child = await launchCall(scene, { callId: "call_path", command });
+    expect(await new Response(child.stdout).text()).toBe(Bun.env.PATH ?? "");
+
+    await scene.launch("true").exited;
+    const launches = await Array.fromAsync(new Bun.Glob("*").scan(`${scene.witness.dir}/launches`));
+    expect(launches.sort()).toEqual(["call_path", `${CONVERSATION}-task-${STEP}`]);
+  });
+});
+
+test("a command the hook announced is recorded only by the shell running that command", async () => {
+  await inScene(PLAIN, async ({ witness, launch }) => {
+    await runHook(witness, commandCall("call_real", "sleep 600"));
+    await launch("true").exited;
+    const real = launch("sleep 600");
+    await recorded(witness, "call_real");
+    expect(await stop(witness, "call_real", undefined)).toBe("stopped");
+    await real.exited;
+  });
+});
+
+test("the hook refuses agy's native schedule only for a session that runs schedules itself", async () => {
+  const schedule = { conversationId: CONVERSATION, toolCall: { id: "call_s", name: "schedule", args: {} } };
+  await inScene(DENYING, async ({ witness }) => {
+    expect(await runHook(witness, schedule)).toEqual({
+      decision: "deny",
+      reason: expect.stringContaining("seatd_owned_schedules"),
+    });
+  });
+  await inScene(PLAIN, async ({ witness }) => {
+    expect(await runHook(witness, schedule)).toEqual({ decision: "allow" });
+  });
+});
+
+test("a call the hook cannot read is allowed as it is", async () => {
+  await inScene(DENYING, async ({ witness }) => {
+    expect(await runHookOn(witness, "not json")).toEqual({ decision: "allow" });
+  });
+});
+
+test("the witness's folder goes when the scene closes it", async () => {
+  const hookFiles: string[] = [];
+  await inScene(PLAIN, async ({ witness }) => {
+    hookFiles.push(`${witness.dir}/.agents/hooks.json`);
+    expect(await Bun.file(hookFiles[0] ?? "").exists()).toBe(true);
+  });
+  expect(hookFiles).toHaveLength(1);
+  expect(await Bun.file(hookFiles[0] ?? "").exists()).toBe(false);
+});

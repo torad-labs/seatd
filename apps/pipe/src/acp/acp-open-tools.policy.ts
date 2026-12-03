@@ -1,52 +1,84 @@
 import type { JsonRecord } from "./acp.types.ts";
-import { stringField } from "./acp-json.policy.ts";
+import { recordField, stringField } from "./acp-json.policy.ts";
 import type { OpenTool } from "./acp-turn-steer.types.ts";
 
 /*
  * The `agy` tool calls still open in a step, and which of them `agy`'s transcript means when it says a call went to
  * the background. For a command the transcript names it in `Task Description:` (its first line), which is the ACP
  * call's title, so a call is found by its command, never by its age alone: `agy` sends calls of one step in parallel.
- * For a timer the transcript writes `Timer: ...`, which is no call's title, so the call is the open one `agy` names
- * `schedule`. The kind `agy` gives that call has not been captured, so nothing here depends on it.
+ * The native scheduler describes one-shot timers and recurring crons differently, but both are `schedule` calls.
+ * The schedule arguments distinguish parallel calls; a result that cannot name one does not close a call by age.
  */
 
 const COMMAND_KIND = "execute";
-const TIMER_TOOL_NAME = "schedule";
-const TIMER_DESCRIPTION = "Timer:";
+const SCHEDULE_TOOL_NAME = "schedule";
 
-function openToolOf(update: JsonRecord): OpenTool {
-  return {
-    name: stringField(update, "name") ?? "",
-    title: stringField(update, "title") ?? "",
-    kind: stringField(update, "kind") ?? "",
-  };
+function isScheduleDescription(description: string): boolean {
+  return description.startsWith("Timer:") || description.startsWith("Cron:");
 }
 
 function firstLineOf(text: string): string {
   return (text.split("\n")[0] ?? "").trim();
 }
 
-function oldestTimerOf(open: ReadonlyMap<string, OpenTool>): string | undefined {
-  for (const [toolCallId, tool] of open) {
-    if (tool.name === TIMER_TOOL_NAME) {
-      return toolCallId;
-    }
+function scheduleKeyOfCall(update: JsonRecord): string | undefined {
+  const raw = recordField(update, "rawInput");
+  const prompt = stringField(raw, "Prompt");
+  if (prompt === undefined) {
+    return undefined;
+  }
+  const cron = stringField(raw, "CronExpression")?.trim();
+  let label = "Timer:";
+  if (cron !== undefined && cron.length > 0) {
+    label = `Cron: ${cron}`;
+  }
+  return firstLineOf(`${label}, Prompt: ${prompt}`);
+}
+
+function openToolOf(update: JsonRecord): OpenTool {
+  const name = stringField(update, "name") ?? "";
+  let scheduleKey: string | undefined;
+  if (name === SCHEDULE_TOOL_NAME) {
+    scheduleKey = scheduleKeyOfCall(update);
+  }
+  return {
+    name,
+    title: stringField(update, "title") ?? "",
+    kind: stringField(update, "kind") ?? "",
+    scheduleKey,
+  };
+}
+
+function scheduledToolOf(open: ReadonlyMap<string, OpenTool>, description: string): string | undefined {
+  const promptAt = description.indexOf(", Prompt:");
+  let key = description;
+  if (description.startsWith("Timer:") && promptAt >= 0) {
+    key = `Timer:${description.slice(promptAt)}`;
+  }
+  const schedules = [...open].filter(([, tool]) => tool.name === SCHEDULE_TOOL_NAME);
+  const matches = schedules.filter(([, tool]) => tool.scheduleKey === key);
+  const [match] = matches;
+  if (matches.length === 1 && match !== undefined) {
+    return match[0];
+  }
+  const [only] = schedules;
+  if (schedules.length === 1 && only !== undefined) {
+    return only[0];
   }
   return undefined;
 }
 
 /**
- * The open call that went to the background. A timer's is the open `schedule` call and no other. A command's is the
- * one whose command is the transcript's description, else the oldest open command. Any other kind of call never runs
- * in the background, so it is never taken for one.
+ * The open call that went to the background. A scheduled task can only settle a `schedule` call. A command's
+ * result settles the matching command, or the oldest open command when its description does not match.
  */
 function backgroundedToolOf(
   open: ReadonlyMap<string, OpenTool>,
   description: string | undefined,
 ): string | undefined {
   const wanted = firstLineOf(description ?? "");
-  if (wanted.startsWith(TIMER_DESCRIPTION)) {
-    return oldestTimerOf(open);
+  if (isScheduleDescription(wanted)) {
+    return scheduledToolOf(open, wanted);
   }
   let oldestCommand: string | undefined;
   for (const [toolCallId, tool] of open) {
@@ -60,4 +92,4 @@ function backgroundedToolOf(
   return oldestCommand;
 }
 
-export { backgroundedToolOf, openToolOf };
+export { backgroundedToolOf, isScheduleDescription, openToolOf };

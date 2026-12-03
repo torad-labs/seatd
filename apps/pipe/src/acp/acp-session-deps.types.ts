@@ -18,16 +18,39 @@ import type { PeerEdges } from "./acp-peer.types.ts";
 /** What stopping a command did: signalled its group, found it not running, or found two running it alike. */
 type CommandStop = "stopped" | "none" | "ambiguous";
 
+/**
+ * The command a `stop_task` names: its task, which is the `run_command` call itself or the task `agy` made of that
+ * call when it left the command running, and its command line.
+ */
+interface CommandStopTarget {
+  readonly taskId: string;
+  readonly command: string | undefined;
+}
+
+/** What a command stop did, and, when its launch was witnessed, every name that launch is known by. */
+interface CommandStopResult {
+  readonly outcome: CommandStop;
+  readonly knownAs?: readonly string[] | undefined;
+}
+
+interface OwnedScheduleClock {
+  now(): number;
+  armAt(at: number, wake: () => void): () => void;
+}
+
 interface AcpSessionEdges extends PeerEdges {
+  readonly ownedScheduleClock?: OwnedScheduleClock | undefined;
   /** The Claude Code settings hooks the session runs (`acp-hooks.service.ts`); none runs none. */
   readonly hooks?: SettingsHooks | undefined;
   /** What each MCP server gets of `agy`'s tool budget, read once at start (`--acp-mcp-share`). */
   readonly mcpShare?: McpShare | undefined;
   /**
-   * Stops the command `agy` runs as `bash -c <command>` among this process's descendants, by signalling its process
-   * group; what it did.
+   * Stops a command `agy` runs among this process's descendants, by signalling its process group: the process its
+   * call was witnessed to launch, or else the one shell running `bash -c <command>`; what it did.
    */
-  stopCommand?(command: string): Promise<CommandStop>;
+  stopCommand?(target: CommandStopTarget): Promise<CommandStopResult>;
+  /** A tool call has ended: what the launch witness was told of it, if it never launched, goes. */
+  forgetLaunch?(callId: string): void;
   /** The context size at which the agent compacts on its own (`--acp-compact-at`); none when it is not known to. */
   readonly compactAt?: number | undefined;
   /** Each conversation's measured baseline, so a resumed bridge has it. */
@@ -65,4 +88,4 @@ interface AcpSessionEdges extends PeerEdges {
   readonly rosterSettleMs?: number | undefined;
 }
 
-export type { AcpSessionEdges, CommandStop };
+export type { AcpSessionEdges, CommandStop, CommandStopResult, CommandStopTarget, OwnedScheduleClock };

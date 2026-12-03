@@ -6,13 +6,16 @@
  * command can be. A shell's command is compared by its exact argv (`/proc/<pid>/cmdline`), since `ps` shows a newline
  * inside an argument as `?`; where argv cannot be read, by `ps`'s line with control characters and runs of
  * whitespace made one space on both sides. Two running shells with the same command are told apart by nothing, so
- * neither is signalled.
+ * neither is signalled. A call whose launch was witnessed (`acp-launch-witness.policy.ts`) is not matched by its
+ * command at all: the process the shim recorded is the one signalled, whatever it has since become.
  */
 
 interface ProcessRow {
   readonly pid: number;
   readonly ppid: number;
   readonly pgid: number;
+  /** How long the process has run, in seconds, when `ps` said. */
+  readonly elapsedSeconds?: number | undefined;
   readonly args: string;
   /** The exact argv, when it could be read. */
   readonly argv?: readonly string[] | undefined;
@@ -25,10 +28,31 @@ type CommandGroup =
 
 const SHELLS: ReadonlySet<string> = new Set(["bash", "sh", "zsh"]);
 const SHELL_ARGV_LENGTH = 3;
-const PS_ROW = /^\s*(?<pid>\d+)\s+(?<ppid>\d+)\s+(?<pgid>\d+)\s+(?<args>.*)$/u;
+const PS_ROW = /^\s*(?<pid>\d+)\s+(?<ppid>\d+)\s+(?<pgid>\d+)\s+(?<etime>[\d:-]+)\s+(?<args>.*)$/u;
+const ELAPSED = /^(?:(?:(?<days>\d+)-)?(?<hours>\d+):)?(?<minutes>\d+):(?<seconds>\d+)$/u;
+const SECONDS_PER_MINUTE = 60;
+const SECONDS_PER_HOUR = 3600;
+const SECONDS_PER_DAY = 86_400;
+const MS_PER_SECOND = 1000;
+/** What `ps`'s whole seconds and the shim's own start can differ by. */
+const LAUNCH_SLACK_MS = 3000;
 const LOOSE_SPACE = /[\s\p{Cc}?]+/gu;
 
-/** `ps -A -ww -o pid=,ppid=,pgid=,args=` output as rows; a line that is not one is left out. */
+/** `ps`'s elapsed time, `[[dd-]hh:]mm:ss`, in seconds. */
+function elapsedSecondsOf(etime: string): number | undefined {
+  const fields = ELAPSED.exec(etime)?.groups;
+  if (fields === undefined) {
+    return undefined;
+  }
+  return (
+    Number(fields.days ?? 0) * SECONDS_PER_DAY +
+    Number(fields.hours ?? 0) * SECONDS_PER_HOUR +
+    Number(fields.minutes) * SECONDS_PER_MINUTE +
+    Number(fields.seconds)
+  );
+}
+
+/** `ps -A -ww -o pid=,ppid=,pgid=,etime=,args=` output as rows; a line that is not one is left out. */
 function processRowsOf(text: string): readonly ProcessRow[] {
   const rows: ProcessRow[] = [];
   for (const line of text.split("\n")) {
@@ -38,6 +62,7 @@ function processRowsOf(text: string): readonly ProcessRow[] {
         pid: Number(fields.pid),
         ppid: Number(fields.ppid),
         pgid: Number(fields.pgid),
+        elapsedSeconds: elapsedSecondsOf(fields.etime ?? ""),
         args: fields.args ?? "",
       });
     }
@@ -107,5 +132,27 @@ function commandGroupOf(rows: readonly ProcessRow[], rootPid: number, command: s
   return { kind: "one", pgid: leader.pgid };
 }
 
+/**
+ * The process group of a witnessed launch: the recorded pid while it is still that process, under `rootPid` and
+ * leading its own group. A pid whose process began after the record was written is another process the number went
+ * to, and nothing is signalled.
+ */
+function witnessedGroupOf(
+  rows: readonly ProcessRow[],
+  launch: { readonly rootPid: number; readonly pid: number; readonly atMs: number; readonly nowMs: number },
+): CommandGroup {
+  const row = rows.find((candidate) => candidate.pid === launch.pid);
+  if (
+    row === undefined ||
+    row.pgid !== row.pid ||
+    row.elapsedSeconds === undefined ||
+    !descendantsOf(rows, launch.rootPid).has(row.pid) ||
+    launch.nowMs - row.elapsedSeconds * MS_PER_SECOND > launch.atMs + LAUNCH_SLACK_MS
+  ) {
+    return { kind: "none" };
+  }
+  return { kind: "one", pgid: row.pgid };
+}
+
 export type { CommandGroup, ProcessRow };
-export { commandGroupOf, descendantsOf, mayRunCommand, processRowsOf };
+export { commandGroupOf, descendantsOf, mayRunCommand, processRowsOf, witnessedGroupOf };

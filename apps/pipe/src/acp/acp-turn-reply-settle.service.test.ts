@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { updateEnvelope } from "./_acp-fake.ts";
+import { controlLine, findControlReply, updateEnvelope } from "./_acp-fake.ts";
 import {
   createSteerableAgy,
   emitReply,
@@ -13,6 +13,8 @@ import {
 } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import { wireObject } from "./acp-json.policy.ts";
+import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
 
 /*
  * Behavior tests for `agy` holding `session/prompt` open after a no-tool-call reply when the drawer has no tracked
@@ -194,4 +196,82 @@ test("a timer agy sets before its reply does not hold the turn open: the reply e
     (line) => line.type === "user" && JSON.stringify(line).includes('"tool_use_id":"sched-1"'),
   );
   expect(schedAnswers).toHaveLength(1);
+});
+
+const CRON_RESULT = JSON.stringify({
+  type: "GENERIC",
+  source: "MODEL",
+  status: "RUNNING",
+  content: [
+    "Created At: 2026-12-02T19:21:10Z",
+    "Tool is running as a background task with task id: agy-sess-1/task-cron",
+    "Task Description: Cron: 25 * * * *, Prompt: Check progress",
+    "Task logs are available at: task-cron.log",
+  ].join("\n"),
+});
+
+const CRON_TASK_ID = "agy-sess-1/task-cron";
+
+function cronCompletionOf(world: SteerWorld): JsonRecord | undefined {
+  return world.harness.emitted.find(
+    (line) => line.type === "system" && line.subtype === "task_notification" && line.task_id === CRON_TASK_ID,
+  );
+}
+
+async function requestNativeScheduleStop(world: SteerWorld): Promise<void> {
+  world.stdin.push(
+    controlLine(
+      "stop-cron",
+      wireObject([
+        ["subtype", "stop_task"],
+        ["task_id", CRON_TASK_ID],
+      ]),
+    ),
+  );
+  await waitUntil(() => findControlReply(world.harness.emitted, "stop-cron") !== undefined);
+}
+
+test("Desktop gets its next turn while an agy cron is still scheduled", async () => {
+  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const secondPrompt = Promise.withResolvers<AcpAnswer>();
+  const agy = createSteerableAgy(firstPrompt, () => secondPrompt.promise);
+  const world = await startTurn(agy, {
+    firstPrompt,
+    canSteerTurns: true,
+    replySettleMs: FAST_REPLY_SETTLE_MS,
+  });
+  try {
+    world.agy.emit(
+      updateEnvelope({ sessionUpdate: "tool_call", toolCallId: "cron-1", name: "schedule", kind: "other" }),
+    );
+    await waitUntil(() => wasDrawn(world, "cron-1"));
+    for (const step of parseWakeupStepsFromChunk(CRON_RESULT)) {
+      world.wakeup.emit(step);
+    }
+    await emitReply(world, "The next sweep is scheduled.");
+    // Desktop holds the next message itself until it receives idle.
+    await Bun.sleep(PAST_SETTLE_MS);
+    expect(sessionStates(world)).toEqual(["running", "idle"]);
+    expect(resultsOf(world)).toHaveLength(1);
+
+    await requestNativeScheduleStop(world);
+    expect(findControlReply(world.harness.emitted, "stop-cron")).toMatchObject({
+      response: {
+        subtype: "error",
+        error: expect.stringContaining(`Ask Gemini to stop schedule ${CRON_TASK_ID}`),
+      },
+    });
+    expect(cronCompletionOf(world)).toBeUndefined();
+
+    queueFollowUp(world);
+    await waitUntil(() => promptCalls(agy).length === TWO_TURNS);
+    secondPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+    await waitUntil(() => resultsOf(world).length === TWO_TURNS);
+    expect(sessionStates(world)).toEqual(["running", "idle", "running", "idle"]);
+  } finally {
+    firstPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+    secondPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+    world.stdin.end();
+    await world.running;
+  }
 });

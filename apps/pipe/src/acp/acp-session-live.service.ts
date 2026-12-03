@@ -12,6 +12,7 @@ import { runSessionStart } from "./acp-hooks.service.ts";
 import { sessionCardServerNamesOf, withLaunchMcpConfigs } from "./acp-mcp.policy.ts";
 import { appliedListOf } from "./acp-mcp-status.policy.ts";
 import { type LiveSession, type OpenedAcpResult, openLiveAcpSession } from "./acp-open.service.ts";
+import { showOwnedSchedules } from "./acp-owned-schedule-mcp.service.ts";
 import { agyModeOf } from "./acp-permission-mode.policy.ts";
 import { refreshMcpOnResume, resetAcpMcp, resolveAcpServers } from "./acp-session-bridge.service.ts";
 import { loadClaudeMemory } from "./acp-session-context.service.ts";
@@ -148,6 +149,7 @@ async function adoptOpenedSession(
   if (!(await resyncEffortAndMcp(state, live, options))) {
     return;
   }
+  showOwnedSchedules(state, live.drawer);
   wakeup.attachLive(live);
   await wakeup.afterUserTurn();
 }

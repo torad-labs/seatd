@@ -38,6 +38,8 @@ const ACP_FLAGS = new Set([
   "--acp-mcp-share",
   "--acp-compact-at",
   "--acp-own-mcp-config",
+  "--acp-schedule-owner",
+  "--acp-launch-witness",
   EXTRA_SETTINGS,
 ]);
 const CODEX_FLAGS = new Set([AGY_READS, "--codex-bin", "--codex-prefix"]);
@@ -54,6 +56,13 @@ interface AcpBridgeConfig {
    */
   readonly bypassFlag: string | undefined;
   readonly isDefaultAgy: boolean;
+  /** The session arms schedules itself and refuses the agent's own (`acp-owned-schedule-mcp.service.ts`). */
+  readonly isScheduleOwner?: boolean | undefined;
+  /**
+   * Each command the default `agy` launches is tied to its call (`acp-launch-witness.policy.ts`);
+   * `--acp-launch-witness=off` leaves it out.
+   */
+  readonly hasLaunchWitness?: boolean | undefined;
   /** A JSON file laid over the built-in MCP share of `agy`'s tool budget (`acp-mcp-share.policy.ts`). */
   readonly mcpSharePath?: string | undefined;
   /** The context size at which the agent compacts on its own (`--acp-compact-at`); `0` says it never does. */
@@ -200,6 +209,18 @@ function compactAtOf(values: ReadonlyMap<string, string[]>, isDefaultAgy: boolea
   return tokens;
 }
 
+/**
+ * Whether the session runs schedules itself (`--acp-schedule-owner=seatd`), as it does for the default `agy`, whose
+ * own schedules nothing outside it can cancel, unless `--acp-schedule-owner=agy` leaves them to it.
+ */
+function scheduleOwnerOf(values: ReadonlyMap<string, readonly string[]>, isDefaultAgy: boolean): boolean {
+  const owner = lastNonEmpty(values.get("--acp-schedule-owner"));
+  if (owner === undefined) {
+    return isDefaultAgy;
+  }
+  return owner === "seatd";
+}
+
 function parseAcpBridgeConfig(argv: readonly string[], homeDir?: string | undefined): AcpBridgeConfig {
   const { values, restArgv, boundary } = extractBridgeFlags(argv, ACP_FLAGS);
   const rawBin = lastNonEmpty(values.get("--acp-bin"));
@@ -226,6 +247,9 @@ function parseAcpBridgeConfig(argv: readonly string[], homeDir?: string | undefi
     addDirFlag,
     bypassFlag,
     isDefaultAgy,
+    ...(scheduleOwnerOf(values, isDefaultAgy) && { isScheduleOwner: true }),
+    ...(isDefaultAgy &&
+      lastNonEmpty(values.get("--acp-launch-witness")) !== "off" && { hasLaunchWitness: true }),
     mcpSharePath: mcpSharePathOf(values, homeDir),
     compactAt: compactAtOf(values, isDefaultAgy),
     ownMcpConfigPath,

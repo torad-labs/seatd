@@ -12,7 +12,9 @@ import { parseSystemMessage } from "./acp-wakeup-message.policy.ts";
  */
 
 const BACKGROUND_TASK_ID_PATTERN = /Tool is running as a background task with task id:\s*(?<taskId>[^\s]+)/u;
-const BACKGROUND_TASK_DESC_PATTERN = /Task Description:\s*(?<desc>[^\n]+)/u;
+/** The label before the command, on a line of its own after the task's id; the command keeps its own leading blanks. */
+const TASK_DESCRIPTION = /(?:^|\n)[ \t]*Task Description:[ \t]?/u;
+const TASK_LOGS_PREFIX = "Task logs are available at:";
 
 function parseJsonLine(rawLine: string): JsonRecord | undefined {
   const trimmed = rawLine.trim();
@@ -76,19 +78,17 @@ function parseGenericResult(record: JsonRecord): WakeupTranscriptStep | undefine
   }
   const content = stringField(record, "content") ?? "";
   const isTruncated = arrayField(record, "truncated_fields").includes("content");
-  let backgroundTaskId: string | undefined;
-  let backgroundDescription: string | undefined;
+  let task: ReturnType<typeof backgroundTaskFromText>;
   if (status === "RUNNING") {
-    backgroundTaskId = BACKGROUND_TASK_ID_PATTERN.exec(content)?.groups?.taskId;
-    backgroundDescription = BACKGROUND_TASK_DESC_PATTERN.exec(content)?.groups?.desc?.trim();
+    task = backgroundTaskFromText(content);
   }
   return {
     kind: "tool_result",
     status,
     content,
     ...(isTruncated && { isTruncated: true }),
-    backgroundTaskId,
-    backgroundDescription,
+    backgroundTaskId: task?.taskId,
+    backgroundDescription: task?.description,
   };
 }
 
@@ -181,20 +181,33 @@ function fullCheckpointSummaryOf(jsonlTail: string, stepIndex: number): string |
   return fullStepContentOf(jsonlTail, { kind: "CHECKPOINT", stepIndex });
 }
 
-/** Extracts a background task id and description from an `agy` `run_command` backgrounding result text. */
-function backgroundTaskFromText(
-  text: string,
-): { readonly taskId: string; readonly description: string } | undefined {
-  const taskId = BACKGROUND_TASK_ID_PATTERN.exec(text)?.groups?.taskId;
-  if (taskId === undefined || taskId.length === 0) {
+/** The command is literal argv text, including all lines before agy's task log footer. */
+function backgroundDescriptionOf(text: string): string | undefined {
+  const label = TASK_DESCRIPTION.exec(text);
+  if (label === null) {
     return undefined;
   }
-  const parsedDesc = BACKGROUND_TASK_DESC_PATTERN.exec(text)?.groups?.desc?.trim();
-  let description = "Background command";
-  if (parsedDesc !== undefined && parsedDesc.length > 0) {
-    description = parsedDesc;
+  const start = label.index + label[0].length;
+  const logsAt = text.lastIndexOf(`\n${TASK_LOGS_PREFIX}`);
+  if (logsAt < start) {
+    return text.slice(start);
   }
-  return { taskId, description };
+  let end = logsAt;
+  if (text[logsAt - 1] === "\r") {
+    end -= 1;
+  }
+  return text.slice(start, end);
+}
+
+/** Extracts the id and description from an agy backgrounding result. */
+function backgroundTaskFromText(
+  text: string,
+): { readonly taskId: string; readonly description: string | undefined } | undefined {
+  const taskId = BACKGROUND_TASK_ID_PATTERN.exec(text)?.groups?.taskId;
+  if (taskId === undefined) {
+    return undefined;
+  }
+  return { taskId, description: backgroundDescriptionOf(text) };
 }
 
 const TOOL_RESULT_STATUS: ReadonlyMap<string, "completed" | "failed" | "cancelled"> = new Map([

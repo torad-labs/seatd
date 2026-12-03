@@ -19,6 +19,12 @@ import {
 } from "./acp-mcp-external.policy.ts";
 import { unwaitedWatchOf } from "./acp-mcp-status.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
+import {
+  handleOwnedScheduleMcp,
+  OWNED_SCHEDULE_SERVER,
+  ownedScheduleManifest,
+  ownedScheduleServerOf,
+} from "./acp-owned-schedule-mcp.service.ts";
 import { type AcpSessionState, storeManifests } from "./acp-session-mcp.service.ts";
 import { approveStartPlace } from "./acp-start-session-approval.service.ts";
 
@@ -126,8 +132,18 @@ async function openSdkBridgeOnce(state: AcpSessionState): Promise<SdkBridgeHandl
     hostSessionId: state.deps.hostSessionId,
     approveCall: (serverName: string, message: JsonRecord, options: { readonly signal: AbortSignal }) =>
       approveStartPlace(state, { serverName, message, signal: options.signal }),
-    forward: (serverName: string, message: JsonRecord) => forwardSdkMessage(state, serverName, message),
-    manifestOf: (serverName: string) => state.sdkManifests.get(serverName),
+    forward: (serverName: string, message: JsonRecord) => {
+      if (serverName === OWNED_SCHEDULE_SERVER && state.ownedSchedules !== undefined) {
+        return Promise.resolve(handleOwnedScheduleMcp(state, message));
+      }
+      return forwardSdkMessage(state, serverName, message);
+    },
+    manifestOf: (serverName: string) => {
+      if (serverName === OWNED_SCHEDULE_SERVER && state.ownedSchedules !== undefined) {
+        return ownedScheduleManifest;
+      }
+      return state.sdkManifests.get(serverName);
+    },
     externalHttpOf: (serverName: string, routeId: string) =>
       externalHttpTargetAt(state.externalHttpTargets, serverName, routeId) ??
       externalHttpTargetAt(state.previousExternalHttpTargets, serverName, routeId),
@@ -216,14 +232,19 @@ async function resolveAcpServers(
     state.previousExternalHttpTargets,
     state.deps.uuid,
   );
-  if (parsed.sdkNames.length > 0 || targets.size > 0) {
+  if (parsed.sdkNames.length > 0 || targets.size > 0 || state.ownedSchedules !== undefined) {
     if (state.bridge === undefined) {
       await ensureSdkBridge(state);
     } else if (!state.hasLoadedGatewayModels) {
       await ensureGatewayModelsNote(state);
     }
   }
-  return acpMcpServersOf(parsed, state.bridge, state.deps.mcpShare, state.externalHttpTargets);
+  const servers = acpMcpServersOf(parsed, state.bridge, state.deps.mcpShare, state.externalHttpTargets);
+  const owned = ownedScheduleServerOf(state);
+  if (owned !== undefined) {
+    return [...servers.filter((server) => server.name !== OWNED_SCHEDULE_SERVER), owned];
+  }
+  return servers;
 }
 
 async function refreshMcpOnResume(

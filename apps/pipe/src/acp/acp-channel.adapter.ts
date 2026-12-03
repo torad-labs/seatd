@@ -16,6 +16,7 @@ import {
 const BYPASS_MODE = "bypassPermissions";
 const DEFAULT_CONTROL_TIMEOUT_MS = 60_000;
 const PROMPT_METHOD = "session/prompt";
+const PATH_VARIABLE = "PATH";
 
 function requestOnChannel(channel: AgyChannel, method: string, params: JsonRecord): Promise<AcpAnswer> {
   if (channel.isEnded) {
@@ -99,14 +100,21 @@ function createBunAcpConnection(
     readonly cwd: string;
     readonly env: Readonly<Record<string, string | undefined>>;
     readonly controlTimeoutMs?: number | undefined;
+    /** The launch witness's folder and shims (`acp-launch-witness.adapter.ts`), for an agent that takes folders. */
+    readonly witness?: { readonly dir: string; readonly binDir: string } | undefined;
   },
 ): { readonly connection: AcpConnection | undefined; readonly reason: string } {
   const { bridge } = options;
+  let { env } = options;
   const cmd: string[] = [Bun.which(bridge.binary) ?? bridge.binary, ...bridge.binaryArgs];
   if (bridge.addDirFlag !== undefined) {
     for (const dir of launch.addDirs) {
       cmd.push(bridge.addDirFlag, dir);
     }
+  }
+  if (options.witness !== undefined && bridge.addDirFlag !== undefined) {
+    cmd.push(bridge.addDirFlag, options.witness.dir);
+    env = { ...env, [PATH_VARIABLE]: `${options.witness.binDir}:${env.PATH ?? ""}` };
   }
   if (launch.permissionMode === BYPASS_MODE && bridge.bypassFlag !== undefined) {
     cmd.push(bridge.bypassFlag);
@@ -116,7 +124,7 @@ function createBunAcpConnection(
     proc = Bun.spawn({
       cmd,
       cwd: options.cwd,
-      env: stripChildCredentials(options.env),
+      env: stripChildCredentials(env),
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
