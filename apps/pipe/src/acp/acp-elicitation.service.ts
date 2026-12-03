@@ -15,6 +15,7 @@ import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { isTypedTurn, queuedOriginOf } from "./acp-typed-turn.policy.ts";
 
 /*
  * Runtime bridge for `agy acp` `elicitation/create` requests:
@@ -198,8 +199,7 @@ function settleElicitationResponse(
 
 /** A message the person typed in Desktop, not one an agent sent through the `seatd` inbox or a peer socket. */
 function isTypedByHuman(line: JsonRecord): boolean {
-  const origin = stringField(recordField(line, "origin"), "kind");
-  return line.seatdInbox !== true && (origin === undefined || origin === "human");
+  return line.seatdInbox !== true && isTypedTurn({ origin: queuedOriginOf(line) });
 }
 
 function canHumanAnswerOpenCard(state: AcpSessionState, line: JsonRecord): boolean {
@@ -216,8 +216,7 @@ function canHumanAnswerOpenCard(state: AcpSessionState, line: JsonRecord): boole
 /**
  * The person typed instead of answering: every open card is closed so their message goes into the turn at once, as
  * `agy` takes no message while one is open. A question is cancelled ("Answered in chat."), a tool permission is
- * denied, and a place approval is refused. "later" leaves the cards open, as does an agent's message, which is never
- * an answer to the person's card.
+ * denied, and a place approval is refused. "later" leaves the cards open, and so does a message from an agent here.
  */
 function closeOpenCardsForHuman(state: AcpSessionState, line: JsonRecord, isBusy: boolean): void {
   if (!canHumanAnswerOpenCard(state, line) || state.pendingPermissions.size === 0) {

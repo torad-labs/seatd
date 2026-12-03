@@ -3,6 +3,7 @@ import type { FakeAgy } from "./_acp-fake.ts";
 import {
   createSteerableAgy,
   PEER_ORIGIN,
+  PERMISSION_REFUSAL,
   promptCalls,
   type SteerWorld,
   startTurn,
@@ -20,14 +21,19 @@ import type { AcpAnswer, JsonRecord, JsonValue } from "./acp.types.ts";
 const PERMISSION_RPC_ID = 55;
 const END: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
 const WORDS = "Skip that, use the staging copy instead";
+/** The first turn, the message agy turned away, and the same message given again. */
+const FIRST_REFUSED_AGAIN = 3;
 const DENIED: JsonRecord = { outcome: { outcome: "selected", optionId: "deny" } };
 
 interface AnsweringAgy extends FakeAgy {
   readonly answers: Map<JsonValue, JsonRecord>;
 }
 
-function createAnsweringAgy(firstPrompt: PromiseWithResolvers<AcpAnswer>): AnsweringAgy {
-  const base = createSteerableAgy(firstPrompt, () => END);
+function createAnsweringAgy(
+  firstPrompt: PromiseWithResolvers<AcpAnswer>,
+  later: (index: number) => AcpAnswer = (): AcpAnswer => END,
+): AnsweringAgy {
+  const base = createSteerableAgy(firstPrompt, later);
   const answers = new Map<JsonValue, JsonRecord>();
   const respond = (id: JsonValue, result: JsonRecord): boolean => {
     answers.set(id, result);
@@ -114,3 +120,32 @@ for (const scenario of cases) {
     expect(lastPrompt.includes(WORDS)).toBe(scenario.expected.prompts === 2);
   });
 }
+
+test("agy refuses the message because it has not yet taken the deny: the message comes back and arrives once", async () => {
+  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const agy = createAnsweringAgy(firstPrompt, (index) => {
+    if (index === 2) {
+      return PERMISSION_REFUSAL;
+    }
+    return END;
+  });
+  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  await openPermissionCard(world);
+
+  world.stdin.push({
+    type: "user",
+    uuid: "u-typed",
+    priority: "next",
+    message: { role: "user", content: WORDS },
+  });
+  await waitUntil(() => promptCalls(agy).length === 2);
+  firstPrompt.resolve(END);
+  await waitUntil(() => world.harness.emitted.filter((line) => line.type === "result").length === 2);
+  world.stdin.end();
+  await world.running;
+
+  const carrying = promptCalls(agy).filter((call) => JSON.stringify(call.prompt).includes(WORDS));
+  expect(agy.answers.get(PERMISSION_RPC_ID)).toEqual(DENIED);
+  expect(carrying).toHaveLength(2);
+  expect(promptCalls(agy)).toHaveLength(FIRST_REFUSED_AGAIN);
+});
