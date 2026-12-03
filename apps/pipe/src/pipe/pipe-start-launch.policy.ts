@@ -5,10 +5,10 @@ import {
   effortFor,
   effortOfArgs,
   isEffort,
+  isListed,
   isSameModel,
   pickerFormOf,
   pickerModelsOf,
-  resolveModel,
   windowTagOf,
   withEffort,
 } from "./pipe-start-model.policy.ts";
@@ -121,17 +121,13 @@ function cardFor(
   return { card: undefined, rivals: named.length };
 }
 
-/** The model a record asks a launch for, when the launch's own picker lists it: its id there, with the tag asked. */
+/** The model a record asks a launch for, as it was asked, when the launch's own picker lists it. */
 function listedModelOf(model: string | undefined, args: readonly string[]): string | undefined {
   const models = pickerModelsOf(args);
-  if (model === undefined || models.length === 0) {
+  if (model === undefined || models.length === 0 || !isListed(model, models)) {
     return undefined;
   }
-  const listed = resolveModel(model, models);
-  if (listed === undefined) {
-    return undefined;
-  }
-  return `${listed}${windowTagOf(model)}`;
+  return model;
 }
 
 /**

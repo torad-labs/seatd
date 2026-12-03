@@ -1,18 +1,12 @@
 import { expect, test } from "bun:test";
-import { callLine, callOf, RPC_ID, SERVER } from "./_pipe-start-lines.ts";
+import { callLine, SERVER } from "./_pipe-start-lines.ts";
 import { FABLE, NEON, OPUS, TITLE } from "./_pipe-start-scene.ts";
 import { wireOf } from "./_pipe-start-wire.ts";
-import {
-  effortOfControlLine,
-  isOfferTaken,
-  startAskOf,
-  toolCallOf,
-  withModelArgument,
-} from "./pipe-start-call.policy.ts";
+import { effortOfControlLine, isOfferTaken, startAskOf, toolCallOf } from "./pipe-start-call.policy.ts";
 
 /*
  * Reading a program's `ccd_session` calls off the program's channel (32-pipe-seats.md section 2.1): which line is a
- * `start_session` call, what it asks for, and the call asked again for another model.
+ * `start_session` call, and what it asks for.
  */
 
 test("a control_request that is an mcp_message tools/call is a call, with its ids, tool and arguments", () => {
@@ -120,34 +114,6 @@ test("blank model, effort and title are not asked for", () => {
     effort: undefined,
     title: undefined,
   });
-});
-
-test("a call asked again for another model changes only the model", () => {
-  const call = callOf({ title: TITLE, model: "gem-4-neon", effort: "high", initiation: "user_asked" });
-  const changed = toolCallOf(withModelArgument(call, NEON));
-
-  expect(changed).toMatchObject({
-    requestId: "req-1",
-    serverName: SERVER,
-    tool: "start_session",
-    args: { title: TITLE, model: NEON, effort: "high", initiation: "user_asked" },
-  });
-  expect(changed?.frame.request).toEqual({
-    subtype: "mcp_message",
-    ...wireOf([["server_name", SERVER]]),
-    message: {
-      jsonrpc: "2.0",
-      id: RPC_ID,
-      method: "tools/call",
-      params: { name: "start_session", arguments: { ...call.args, model: NEON } },
-    },
-  });
-});
-
-test("a call that named no model is given the one asked", () => {
-  const changed = toolCallOf(withModelArgument(callOf({ title: TITLE }), OPUS));
-
-  expect(changed?.args).toEqual({ title: TITLE, model: OPUS });
 });
 
 function controlLineOf(request: Record<string, unknown>): string {

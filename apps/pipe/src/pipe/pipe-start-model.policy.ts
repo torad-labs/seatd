@@ -4,8 +4,9 @@ import { isPlainRecord, stringProperty } from "./pipe-child-seats.policy.ts";
  * The models and efforts a `ccd_session.start_session` call may name (32-pipe-seats.md section 2.1). Claude Desktop
  * ranks a requested model by the family word in its name (haiku, sonnet, opus, fable) and starts the session on the
  * caller's own model, saying nothing, whenever either name has none, as every gateway model's does. So the launcher
- * resolves the model itself against the picker's own list, which Desktop hands every launch in `--managed-settings`,
- * and refuses a name the list does not hold with the list, as `set_session_model` does.
+ * checks the model itself against the picker's own list, which Desktop hands every launch in `--managed-settings`,
+ * and refuses a name the list does not hold with the list, as `set_session_model` does. It never rewrites a name:
+ * what a session asked for is what Desktop reads and what the new session is launched with.
  */
 
 /** The mode in which Desktop changes a session's model at another session's word without asking the user. */
@@ -111,27 +112,12 @@ function pickerModelsOf(args: readonly string[]): readonly string[] {
 }
 
 /**
- * The picker's id for `asked`: itself without a window tag when listed, else the listed id of the same name in
- * another case or without its date, else the one listed id that holds `asked` as whole words of its name (`opus`
- * for `claude-opus-5-5`, `gem-4-neon` for `claude-antigravity--gem-4-neon`). Nothing when the list holds no such
- * model, or more than one. A launch that was given no list resolves every name to its picker form, for Desktop to
- * judge.
+ * Whether Desktop's picker lists `asked`: its name before any context-window tag is one of `models`, exactly as
+ * listed. No other spelling is guessed at. A launch that was given no list has nothing to check a name against, so
+ * every name passes for Desktop to judge.
  */
-function resolveModel(asked: string, models: readonly string[]): string | undefined {
-  const plain = pickerFormOf(asked);
-  if (models.length === 0 || models.includes(plain)) {
-    return plain;
-  }
-  const same = models.find((model) => isSameModel(model, asked));
-  if (same !== undefined || plain.length === 0) {
-    return same;
-  }
-  const words = `-${plain.toLowerCase()}-`;
-  const holding = models.filter((model) => `-${model.toLowerCase()}-`.includes(words));
-  if (holding.length === 1) {
-    return holding[0];
-  }
-  return undefined;
+function isListed(asked: string, models: readonly string[]): boolean {
+  return models.length === 0 || models.includes(pickerFormOf(asked));
 }
 
 /** The context-window tag a model's name ends with, such as `[1m]`; empty when it has none. */
@@ -185,13 +171,13 @@ export {
   effortFor,
   effortOfArgs,
   isEffort,
+  isListed,
   isSameModel,
   parsedObject,
   permissionModeOfArgs,
   pickerFormOf,
   pickerModelsOf,
   recordIn,
-  resolveModel,
   trimmed,
   unknownModelTextOf,
   windowTagOf,

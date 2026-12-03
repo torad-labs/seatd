@@ -193,7 +193,6 @@ function createDesktopOutputFacade(
         onError: deps.err,
         sleep: deps.sleep,
       }),
-      writeToDesktop: (line: string): void => stdout.insertLine(line),
       onAnsweredHere: (requestId: string): void => watch.clearProgramRequest(requestId),
       onError: deps.err,
       ...(deps.now !== undefined && { now: deps.now }),

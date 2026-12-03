@@ -71,15 +71,14 @@ test("a direct start gets the model asked even when Desktop launched another mod
   expect(launch.claim).toMatchObject({ runsOn: OPUS, setModel: OPUS, insteadOf: NEON });
 });
 
-test("a model asked under a bare name is put in as the picker's id", () => {
-  const launch = launchWith(intentWith({ model: "gem-4-neon" }), CAN_APPLY_ARGS);
+test("a model asked under any name but the one the picker lists is never put in place", () => {
+  for (const model of ["gem-4-neon", "opus", "Claude-Opus-5-5"]) {
+    const launch = launchWith(intentWith({ model }), CAN_APPLY_ARGS);
 
-  expect(modelOfArgs(launch.args)).toBe(NEON);
-  expect(launch.claim.askedModel).toBe("gem-4-neon");
-});
-
-test("a model asked by a family word the picker lists once is put in as that id", () => {
-  expect(modelOfArgs(launchWith(intentWith({ model: "opus" }), CAN_APPLY_ARGS).args)).toBe(OPUS);
+    expect(launch.args).toEqual(CAN_APPLY_ARGS);
+    expect(launch.claim.setModel).toBeUndefined();
+    expect(launch.claim.askedModel).toBe(model);
+  }
 });
 
 test("a model asked with a window tag is put in with that tag", () => {
@@ -117,16 +116,6 @@ test("a model the launch's own picker does not list is never put in place", () =
   expect(launch.args).toEqual(CAN_APPLY_ARGS);
   expect(launch.claim.setModel).toBeUndefined();
   expect(launch.claim.askedModel).toBe("claude-invented-9");
-});
-
-test("a bare name that two listed models hold changes nothing", () => {
-  const args = [
-    `--model=${FABLE_LAUNCH}`,
-    "--managed-settings",
-    JSON.stringify({ availableModels: [NEON, "claude-oai--gem-4-neon", FABLE] }),
-  ];
-
-  expect(launchWith(intentWith({ model: "gem-4-neon" }), args).claim.setModel).toBeUndefined();
 });
 
 test("a launch with no picker list changes nothing, for the model asked cannot be checked", () => {

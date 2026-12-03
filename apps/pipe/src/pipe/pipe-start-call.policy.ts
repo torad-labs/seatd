@@ -69,15 +69,6 @@ function toolCallOf(line: string): ToolCall | undefined {
   return { requestId, serverName, tool, args: recordIn(params, "arguments") ?? {}, frame };
 }
 
-/** The call's line again, asking for `model`. */
-function withModelArgument(call: ToolCall, model: string): string {
-  const request = recordIn(call.frame, "request") ?? {};
-  const message = recordIn(request, "message") ?? {};
-  const params = recordIn(message, "params") ?? {};
-  const renamed = { ...params, arguments: { ...call.args, model } };
-  return JSON.stringify({ ...call.frame, request: { ...request, message: { ...message, params: renamed } } });
-}
-
 /** The line that answers `call` to the program as Desktop answers a tool that failed, saying `text`. */
 function toolErrorLineOf(call: ToolCall, text: string): string {
   const message = recordIn(recordIn(call.frame, "request"), "message");
@@ -216,5 +207,4 @@ export {
   toolCallOf,
   toolErrorLineOf,
   withAnswerNote,
-  withModelArgument,
 };

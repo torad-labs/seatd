@@ -19,7 +19,6 @@ interface StartGate {
 
 interface StartGateOptions extends IntentWriter {
   readonly follow: StartFollow;
-  writeToDesktop(line: string): void;
   /** The launcher answered one of the program's calls itself, so Desktop never heard of it. */
   onAnsweredHere(requestId: string): void;
 }

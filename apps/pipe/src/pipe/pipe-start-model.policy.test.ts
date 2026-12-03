@@ -8,71 +8,49 @@ import {
   NEON,
   OPUS,
   PICKER,
-  SOL,
 } from "./_pipe-start-scene.ts";
 import {
   effortFor,
   isEffort,
+  isListed,
   isSameModel,
   permissionModeOfArgs,
   pickerFormOf,
   pickerModelsOf,
-  resolveModel,
   unknownModelTextOf,
   windowTagOf,
 } from "./pipe-start-model.policy.ts";
 
 /*
- * What a `start_session` call may name (32-pipe-seats.md section 2.1): the model the picker lists for a name the
+ * What a `start_session` call may name (32-pipe-seats.md section 2.1): whether the picker lists the name the
  * caller gave, the picker's list as Desktop hands it to a launch, and the effort a model allows.
  */
 
-const OTHER_NEON = "claude-oai--gem-4-neon";
 const NOT_A_MODEL = 7;
 
-test("a model the picker lists resolves to itself", () => {
-  expect(resolveModel(FABLE, PICKER)).toBe(FABLE);
+test("a model is listed when the picker's list holds its name exactly", () => {
+  expect(isListed(FABLE, PICKER)).toBe(true);
+  expect(isListed(NEON, PICKER)).toBe(true);
 });
 
-test("a context-window tag is ignored when a name is matched to the picker's list", () => {
-  expect(resolveModel(FABLE_LAUNCH, PICKER)).toBe(FABLE);
-  expect(resolveModel(`${NEON}[200k]`, PICKER)).toBe(NEON);
+test("a context-window tag is not part of the name the list is asked for", () => {
+  expect(isListed(FABLE_LAUNCH, PICKER)).toBe(true);
+  expect(isListed(`${NEON}[200k]`, PICKER)).toBe(true);
 });
 
-test("a dated name and a name in another case resolve to the id the picker lists", () => {
-  expect(resolveModel("claude-opus-5-5-20261101", PICKER)).toBe(OPUS);
-  expect(resolveModel("Claude-Opus-5-5", PICKER)).toBe(OPUS);
-  expect(resolveModel("CLAUDE-OPUS-5-5-20261101[1m]", PICKER)).toBe(OPUS);
+test("no other spelling of a listed model is guessed at", () => {
+  expect(isListed("gem-4-neon", PICKER)).toBe(false);
+  expect(isListed("opus", PICKER)).toBe(false);
+  expect(isListed("Claude-Opus-5-5", PICKER)).toBe(false);
+  expect(isListed("claude-opus-5-5-20261101", PICKER)).toBe(false);
+  expect(isListed("claude--claude-opus-5-5", PICKER)).toBe(false);
+  expect(isListed(`${OPUS}[max]`, PICKER)).toBe(false);
+  expect(isListed("claude-invented-9", PICKER)).toBe(false);
+  expect(isListed("   ", PICKER)).toBe(false);
 });
 
-test("a bare name resolves to the one listed id that is that name behind a provider's prefix", () => {
-  expect(resolveModel("gem-4-neon", PICKER)).toBe(NEON);
-  expect(resolveModel("6.2-SOL", PICKER)).toBe(SOL);
-  expect(resolveModel("gem-4-neon[1m]", PICKER)).toBe(NEON);
-});
-
-test("a family word resolves to the one listed id that holds it as a whole word of its name", () => {
-  expect(resolveModel("opus", PICKER)).toBe(OPUS);
-  expect(resolveModel("Sonnet", PICKER)).toBe("claude-sonnet-5-5");
-  expect(resolveModel("neon[1m]", PICKER)).toBe(NEON);
-});
-
-test("a bare name two listed ids both hold resolves to nothing", () => {
-  expect(resolveModel("gem-4-neon", [NEON, OTHER_NEON, OPUS])).toBeUndefined();
-  expect(resolveModel("gem-4", PICKER)).toBeUndefined();
-  expect(resolveModel("claude", PICKER)).toBeUndefined();
-});
-
-test("a name that is only part of a word of a listed id resolves to nothing", () => {
-  expect(resolveModel("claude-invented-9", PICKER)).toBeUndefined();
-  expect(resolveModel("opu", PICKER)).toBeUndefined();
-  expect(resolveModel("laude-opus", PICKER)).toBeUndefined();
-  expect(resolveModel("   ", PICKER)).toBeUndefined();
-});
-
-test("a launch that was given no list resolves every name to its picker form, for Desktop to judge", () => {
-  expect(resolveModel("claude-invented-9", [])).toBe("claude-invented-9");
-  expect(resolveModel(`  ${FABLE_LAUNCH} `, [])).toBe(FABLE);
+test("a launch that was given no list has nothing to check a name against, so every name passes", () => {
+  expect(isListed("claude-invented-9", [])).toBe(true);
 });
 
 test("the picker's list is read from the managed settings in either spelling of the flag", () => {

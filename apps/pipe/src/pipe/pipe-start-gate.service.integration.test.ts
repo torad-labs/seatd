@@ -29,7 +29,7 @@ import {
 /*
  * What a session's launcher does with its program's `start_session` call before Claude Desktop reads it
  * (32-pipe-seats.md section 2.1), whatever program runs under it: a model the picker does not list is answered
- * here with the list, a listed one reaches Desktop under the picker's id, and what was asked is left for the new
+ * here with the list, a listed one reaches Desktop exactly as the program wrote it, and a notice is left for the new
  * session's launcher before Desktop can start it.
  */
 
@@ -39,18 +39,27 @@ const CALLERS = [
   ["a Gemini session", NEON_LAUNCH],
   ["a GPT session", SOL],
 ] as const;
+/** Names no list holds: an invented id, a bare name, a family word, and a form Desktop used to register. */
 const INVENTED = "gemini-3-pro-high";
+const UNLISTED = [INVENTED, "gem-4-neon", "opus", "claude--claude-opus-5-5"] as const;
 const LISTED = PICKER.map((model) => `"${model}"`).join(", ");
 
 for (const [caller, launched] of CALLERS) {
   test(`${caller} that asks for a model the picker does not list is told so with the list, and Desktop never reads the call`, async () => {
     await inAskerScene({ model: launched }, async ({ program, store, seen }) => {
-      program.say(startCall("ask-1", { model: INVENTED }));
-      await until(() => answersRead(program, "ask-1").length === 1, "the refusal reached the program");
+      for (const [index, model] of UNLISTED.entries()) {
+        program.say(startCall(`ask-${index}`, { model }));
+      }
+      await until(
+        () => UNLISTED.every((_, index) => answersRead(program, `ask-${index}`).length === 1),
+        "the refusals reached the program",
+      );
 
-      const [answer] = answersRead(program, "ask-1");
-      expect(answer?.isError).toBe(true);
-      expect(answer?.text).toBe(`Unknown model "${INVENTED}". Available: ${LISTED}.`);
+      for (const [index, model] of UNLISTED.entries()) {
+        const [answer] = answersRead(program, `ask-${index}`);
+        expect(answer?.isError).toBe(true);
+        expect(answer?.text).toBe(`Unknown model "${model}". Available: ${LISTED}.`);
+      }
       expect(callsOn(seen(), SESSION_SERVER)).toEqual([]);
       expect(leftIn(store)).toEqual([]);
     });
@@ -92,34 +101,24 @@ test("a start that asks for no model leaves its notice too, so its session knows
   });
 });
 
-test("a model asked by its bare name reaches Desktop under the id its picker lists", async () => {
-  await inAskerScene({ model: NEON_LAUNCH }, async ({ program, store, seen }) => {
-    program.say(startCall("ask-1", { model: "gem-4-neon" }));
-    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
-
-    const [call] = callsOn(seen(), SESSION_SERVER);
-    expect(call).toMatchObject({ requestId: "ask-1", tool: "start_session" });
-    expect(call?.args).toMatchObject({ model: NEON, title: TITLE, initiation: "user_asked" });
-    expect(kept(store, "n")).toMatchObject([{ model: NEON }]);
-  });
-});
-
-test("a model asked with a context-window tag reaches Desktop without it, and the new session starts with it", async () => {
+test("a model asked with a context-window tag reaches Desktop as the program wrote it, and the new session starts with it", async () => {
   await inAskerScene({ model: NEON_LAUNCH }, async (scene) => {
-    scene.program.say(startCall("ask-1", { model: OPUS_TAGGED }));
+    const call = startCall("ask-1", { model: OPUS_TAGGED });
+    scene.program.say(call);
     await until(() => callsOn(scene.seen(), SESSION_SERVER).length === 1, "Desktop read the call");
 
-    expect(callsOn(scene.seen(), SESSION_SERVER)[0]?.args).toMatchObject({ model: OPUS });
+    expect(scene.seen()).toContain(call);
     expect(await startAnswered(scene, "ask-1", { model: NEON_LAUNCH })).toContain(`--model=${OPUS_TAGGED}`);
   });
 });
 
-test("a model asked by its family word alone resolves to the one listed model of that family", async () => {
-  await inAskerScene({ model: NEON_LAUNCH }, async ({ program, seen }) => {
-    program.say(startCall("ask-1", { model: "opus" }));
+test("the launcher writes Desktop nothing of its own for a start: only the program's own call is read", async () => {
+  await inAskerScene({ model: NEON_LAUNCH }, async ({ program, store, seen }) => {
+    program.say(startCall("ask-1", { model: SOL }));
     await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
 
-    expect(callsOn(seen(), SESSION_SERVER)[0]?.args).toMatchObject({ model: OPUS });
+    expect(callsOn(seen(), SESSION_SERVER)[0]?.args).toMatchObject({ model: SOL, title: TITLE });
+    expect(kept(store, "n")).toMatchObject([{ model: SOL }]);
   });
 });
 
