@@ -3,7 +3,10 @@ import { permissionModeSaidBy } from "./pipe-permission-mode.policy.ts";
 import { describeError, joined } from "./pipe-relay-framing.policy.ts";
 import { type DrainTrigger, readStreamWithDrain } from "./pipe-stream-drain.service.ts";
 
-/* Newline-safe stdout serializer with async write backpressure, session learning, and synthetic response absorption. */
+/*
+ * Newline-safe stdout serializer with async write backpressure, session learning, synthetic response absorption,
+ * and a hold on the lines the launcher answers or rewrites itself before Claude Desktop reads them.
+ */
 
 const NEWLINE = 0x0a;
 const MAX_ABSORB_LINE_BYTES = 524_288;
@@ -25,6 +28,7 @@ interface StdoutRelay {
 interface RelayBuffer {
   writeStdout(bytes: Uint8Array): void | Promise<void>;
   readonly onLine: ((line: string) => void) | undefined;
+  readonly takeLine: ((line: string) => boolean) | undefined;
   readonly onError: ((line: string) => void) | undefined;
   readonly queued: Uint8Array[];
   readonly absorbedResponses: Map<string, ((line: string) => void) | undefined>;
@@ -114,7 +118,7 @@ function tryAbsorbLine(buffer: RelayBuffer, text: string): boolean {
 
 function emitBufferedLine(buffer: RelayBuffer, bytes: Uint8Array, isAtEof: boolean): void {
   const text = new TextDecoder().decode(bytes);
-  if (tryAbsorbLine(buffer, text)) {
+  if (tryAbsorbLine(buffer, text) || buffer.takeLine?.(text.trim()) === true) {
     // Kept from Desktop, but the program did say it: whoever tracks what the program has open still reads it.
     buffer.isAtBoundary = true;
     processLine(buffer, text);
@@ -176,14 +180,11 @@ function writeChunk(buffer: RelayBuffer, chunk: Uint8Array): Promise<void> {
   while (at < chunk.length) {
     const end = chunk.indexOf(NEWLINE, at);
     const hasNewline = end !== -1;
-    let stop = chunk.length;
-    if (hasNewline) {
-      stop = end + 1;
-    }
+    const stop = [chunk.length, end + 1][Number(hasNewline)] ?? chunk.length;
     const slice = chunk.subarray(at, stop);
+    const isHeld = buffer.absorbedResponses.size > 0 || buffer.takeLine !== undefined;
     const shouldBuffer =
-      !buffer.isStreamingOversized &&
-      ((buffer.isAtBoundary && buffer.absorbedResponses.size > 0) || buffer.pendingBytes.length > 0);
+      !buffer.isStreamingOversized && ((buffer.isAtBoundary && isHeld) || buffer.pendingBytes.length > 0);
     if (shouldBuffer) {
       buffer.pendingBytes.push(slice.slice());
       buffer.pendingByteCount += slice.length;
@@ -226,12 +227,15 @@ function createStdoutRelay(
   options?: {
     readonly initialSessionId?: string | undefined;
     readonly onLine?: ((line: string) => void) | undefined;
+    /** Asked of each whole line before it is written: true keeps it from Desktop, for the asker to write or answer. */
+    readonly takeLine?: ((line: string) => boolean) | undefined;
     readonly onError?: ((line: string) => void) | undefined;
   },
 ): StdoutRelay {
   const buffer: RelayBuffer = {
     writeStdout,
     onLine: options?.onLine,
+    takeLine: options?.takeLine,
     onError: options?.onError,
     queued: [],
     absorbedResponses: new Map(),
