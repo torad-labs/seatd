@@ -222,16 +222,6 @@ function completeTrackedTask(
   return true;
 }
 
-const CANCELLED_TASK_RESULT = /(?:^|\n)Task "(?<taskId>[^"\r\n]+)" cancell?ed\.$/u;
-
-/** A successful native kill can report cancellation only on its tool result, without a task wakeup. */
-function completeNativeScheduleCancellation(state: DrawerState, text: string): void {
-  const taskId = CANCELLED_TASK_RESULT.exec(text.trimEnd())?.groups?.taskId;
-  if (taskId !== undefined && state.trackedTasks.get(taskId)?.isNativeSchedule === true) {
-    completeTrackedTask(state, taskId, { status: "stopped", summary: text });
-  }
-}
-
 function hasBackgroundTasks(state: DrawerState): boolean {
   for (const tracked of state.trackedTasks.values()) {
     if (tracked.taskType === "local_agent" || tracked.isBackgrounded) {
@@ -288,7 +278,6 @@ export {
   backgroundTrackedTasks,
   bindSubagentConversationId,
   closeSubagentWatchers,
-  completeNativeScheduleCancellation,
   completeTrackedTask,
   emitTaskProgress,
   hasBackgroundTasks,

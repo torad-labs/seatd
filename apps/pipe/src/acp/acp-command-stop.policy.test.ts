@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { commandGroupOf, type ProcessRow, processRowsOf } from "./acp-command-stop.policy.ts";
+import { backgroundTaskFromText, parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
 
 /*
  * Which process group a stop signals: the one shell `agy` runs the command in, only under this process, only when that
@@ -59,4 +60,19 @@ test("a shell sharing its parent's group, a command nobody runs, or two shells a
   expect(commandGroupOf(rows, PIPE_PID, "make")).toEqual({ kind: "none" });
   const twice = processRowsOf(`${PS_TEXT}\n  700   200   700 bash -c sleep 241; echo after`);
   expect(commandGroupOf(twice, PIPE_PID, "sleep 241; echo after")).toEqual({ kind: "ambiguous" });
+});
+
+test("keeps the whole background command for exact process ownership matching", () => {
+  const command = "sleep 592\nprintf 'done\\n'";
+  const content = [
+    "Tool is running as a background task with task id: sess/task-multiline",
+    `Task Description: ${command}`,
+    "Task logs are available at: task-multiline.log",
+  ].join("\n");
+  const record = JSON.stringify({ type: "GENERIC", source: "MODEL", status: "RUNNING", content });
+
+  expect(backgroundTaskFromText(content)).toEqual({ taskId: "sess/task-multiline", description: command });
+  expect(parseWakeupStepsFromChunk(record)).toMatchObject([
+    { kind: "tool_result", backgroundTaskId: "sess/task-multiline", backgroundDescription: command },
+  ]);
 });

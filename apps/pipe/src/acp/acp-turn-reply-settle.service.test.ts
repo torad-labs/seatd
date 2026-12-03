@@ -231,19 +231,6 @@ async function requestNativeScheduleStop(world: SteerWorld): Promise<void> {
   await waitUntil(() => findControlReply(world.harness.emitted, "stop-cron") !== undefined);
 }
 
-async function drawTaskResult(world: SteerWorld, toolCallId: string, name: string): Promise<void> {
-  world.agy.emit(
-    updateEnvelope({
-      sessionUpdate: "tool_call_update",
-      toolCallId,
-      name,
-      status: "completed",
-      rawOutput: `Task "${CRON_TASK_ID}" cancelled.`,
-    }),
-  );
-  await waitUntil(() => wasDrawn(world, toolCallId));
-}
-
 test("Desktop gets its next turn while an agy cron is still scheduled", async () => {
   const firstPrompt = Promise.withResolvers<AcpAnswer>();
   const secondPrompt = Promise.withResolvers<AcpAnswer>();
@@ -278,10 +265,6 @@ test("Desktop gets its next turn while an agy cron is still scheduled", async ()
 
     queueFollowUp(world);
     await waitUntil(() => promptCalls(agy).length === TWO_TURNS);
-    await drawTaskResult(world, "unrelated-command", "run_command");
-    expect(cronCompletionOf(world)).toBeUndefined();
-    await drawTaskResult(world, "native-kill", "manage_task");
-    expect(cronCompletionOf(world)).toMatchObject({ status: "stopped" });
     secondPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
     await waitUntil(() => resultsOf(world).length === TWO_TURNS);
     expect(sessionStates(world)).toEqual(["running", "idle", "running", "idle"]);
