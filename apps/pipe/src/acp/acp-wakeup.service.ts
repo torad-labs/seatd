@@ -7,6 +7,7 @@ import { backgroundedToolOf } from "./acp-open-tools.policy.ts";
 import { forgetContextSize, noteStepUsage } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
+import { discardSelfTurnAttempt, readRetryNote } from "./acp-turn-discard.service.ts";
 import { isPromptHeld } from "./acp-turn-end.service.ts";
 import {
   finishPendingReplyIfReady,
@@ -14,6 +15,7 @@ import {
   handleHostMessageWaiting,
   isLateReplyRepeat,
   onUserTurnAcpUpdate,
+  readSelfTurnPlannerStep,
 } from "./acp-turn-reply.service.ts";
 import { observeInputRead, observeToolBackgrounded } from "./acp-turn-steer.service.ts";
 import {
@@ -24,6 +26,7 @@ import {
 } from "./acp-wakeup.policy.ts";
 import {
   armAcpIdleTimer,
+  clearAcpIdleTimer,
   clearReplySettleTimer,
   closeSelfTurn,
   createWakeupState,
@@ -42,14 +45,6 @@ import { isStaleStepIndex, watchConversation } from "./acp-wakeup-watching.servi
 /* Coordinates reactive between-turn wakeups and transcript reconciliation for `seatd-pipe --acp`. */
 
 const SELF_TURN_TRIGGERS = new Set(["agent_message_chunk", "agent_thought_chunk", "tool_call"]);
-const SYNTHETIC_DONE_STEP: Extract<WakeupTranscriptStep, { readonly kind: "tool_result" }> = {
-  kind: "tool_result",
-  status: "DONE",
-  content: "",
-  backgroundTaskId: undefined,
-  backgroundDescription: undefined,
-};
-
 function handleAcpTranscriptStep(state: WakeupState, step: WakeupTranscriptStep): void {
   const { live } = state.session;
   if (live === undefined) {
@@ -66,27 +61,9 @@ function handleAcpTranscriptStep(state: WakeupState, step: WakeupTranscriptStep)
     }
     return;
   }
-  if (step.kind !== "planner" || isDuplicateRecentPlanner(state, step)) {
-    return;
+  if (step.kind === "planner" && !isDuplicateRecentPlanner(state, step)) {
+    readSelfTurnPlannerStep(state, live, step);
   }
-  if (step.usage !== undefined) {
-    noteStepUsage(state.session, step.usage);
-  }
-  if (step.toolCalls.length > 0) {
-    return;
-  }
-  for (const toolCallId of [...state.openAcpTools.keys()]) {
-    settleOpenAcpTool(state, live, toolCallId, SYNTHETIC_DONE_STEP);
-  }
-  if (!state.hasAcpTextOutput && step.content.trim().length > 0) {
-    live.drawer.onUpdate({
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: step.content },
-    });
-    state.acpStepText = step.content;
-    state.hasAcpTextOutput = true;
-  }
-  closeSelfTurn(state, "end_turn");
 }
 
 function handleTranscriptPlanner(
@@ -97,15 +74,19 @@ function handleTranscriptPlanner(
   if (isPromptHeld(state.session) || state.session.steer.cancellingPrompt !== undefined) {
     return;
   }
-  const isEmpty =
-    step.toolCalls.length === 0 && step.content.trim().length === 0 && step.thinking.trim().length === 0;
-  if (isEmpty || isDuplicateRecentPlanner(state, step)) {
+  if (step.isDiscarded === true) {
+    discardSelfTurnAttempt(state);
+    return;
+  }
+  if (isDuplicateRecentPlanner(state, step)) {
     return;
   }
   const live = openSelfTurn(state, "transcript");
   if (live === undefined) {
     return;
   }
+  // A step that stands ends the wait a thrown-away attempt began.
+  clearAcpIdleTimer(state);
   if (step.usage !== undefined) {
     noteStepUsage(state.session, step.usage);
   }
@@ -175,6 +156,22 @@ function handleUserTurnStep(
   }
 }
 
+/** A step that is no part of a turn's exchange: a task's report, a compaction, or `agy` saying it tries again. */
+function readNoteStep(
+  state: WakeupState,
+  step: Extract<WakeupTranscriptStep, { readonly kind: "wakeup_message" | "checkpoint" | "retry_note" }>,
+): void {
+  if (step.kind === "wakeup_message") {
+    clearReplySettleTimer(state);
+    handleWakeupMessage(state, step);
+  } else if (step.kind === "checkpoint") {
+    forgetContextSize(state.session);
+    state.session.live?.drawer.compact(step);
+  } else {
+    readRetryNote(state);
+  }
+}
+
 function handleTranscriptStep(state: WakeupState, step: WakeupTranscriptStep): void {
   if (state.session.isClosed || isStaleStepIndex(state, step.stepIndex)) {
     return;
@@ -192,14 +189,8 @@ function handleTranscriptStep(state: WakeupState, step: WakeupTranscriptStep): v
   if (readPrompt !== undefined) {
     withdrawReadSteer(state.session, readPrompt);
   }
-  if (step.kind === "wakeup_message") {
-    clearReplySettleTimer(state);
-    handleWakeupMessage(state, step);
-    return;
-  }
-  if (step.kind === "checkpoint") {
-    forgetContextSize(state.session);
-    state.session.live?.drawer.compact(step);
+  if (step.kind === "wakeup_message" || step.kind === "checkpoint" || step.kind === "retry_note") {
+    readNoteStep(state, step);
     return;
   }
   if (state.session.isTurnRunning || state.isResumingTurn) {

@@ -189,6 +189,8 @@ type WakeupTranscriptStep =
       readonly content: string;
       readonly toolCalls: readonly WakeupToolCall[];
       readonly usage: TurnUsage | undefined;
+      /** True for an attempt `agy` threw away and tries again: it failed, or held nothing. Never its reply. */
+      readonly isDiscarded?: boolean | undefined;
     }
   | {
       readonly kind: "tool_result";
@@ -207,7 +209,9 @@ type WakeupTranscriptStep =
       /** True when `agy` cut `content` short, which it does to a long message: part of the text, not the text. */
       readonly isTruncated?: boolean | undefined;
     }
-  | CheckpointStep;
+  | CheckpointStep
+  /** `agy`'s note that a model call or a reply attempt failed. It may try again after it, or give up. */
+  | { readonly kind: "retry_note"; readonly stepIndex?: number | undefined };
 
 interface WakeupWatcher {
   pause(): void;
@@ -243,6 +247,8 @@ interface AcpSessionDeps extends AcpSessionEdges, DeliveryEdges {
   readonly subagentWatch?: SubagentWatchPort | undefined;
   readonly wakeupWatch?: WakeupWatchPort | undefined;
   readonly unsolicitedIdleMs?: number | undefined;
+  /** How long (ms) a turn waits for `agy` to try again after it threw an attempt at its reply away. */
+  readonly retryWaitMs?: number | undefined;
   /** A second `session/prompt` steers a running one (`agy`); `yieldedIdleMs` is the quiet that means waiting. */
   readonly canSteerTurns?: boolean | undefined;
   readonly yieldedIdleMs?: number | undefined;

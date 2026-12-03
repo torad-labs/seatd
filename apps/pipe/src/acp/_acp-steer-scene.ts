@@ -127,6 +127,7 @@ async function startTurn(
     readonly agyUsage?: TurnUsage;
     readonly unsolicitedIdleMs?: number;
     readonly replySettleMs?: number;
+    readonly retryWaitMs?: number;
     readonly readSettleMs?: number;
     /** False when the first prompt's read is not shown: the test shows it later, or the bridge sees no reads. */
     readonly canSeeReads?: boolean;
@@ -148,6 +149,7 @@ async function startTurn(
     canSteerTurns: options.canSteerTurns,
     ...(options.log !== undefined && { log: options.log }),
     ...(options.replySettleMs !== undefined && { replySettleMs: options.replySettleMs }),
+    ...(options.retryWaitMs !== undefined && { retryWaitMs: options.retryWaitMs }),
   };
   const running = runAcpSession(deps, stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
