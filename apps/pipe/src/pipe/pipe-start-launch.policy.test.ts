@@ -134,6 +134,15 @@ test("a call of the launch's family that Desktop has not answered is an unanswer
   expect(hasUnansweredCall([keptWith("notice", { family: [OTHER_SESSION, ASKER] })], LAUNCH)).toBe(true);
 });
 
+test("a call that gave another title is not one this launch could be the answer to", () => {
+  expect(hasUnansweredCall([keptWith("notice", { title: "Another task" })], LAUNCH)).toBe(false);
+  expect(hasUnansweredCall([keptWith("notice", { title: ` ${TITLE}\n` })], LAUNCH)).toBe(true);
+});
+
+test("a call that gave no title, as a card started by its id gives none, may be any launch's", () => {
+  expect(hasUnansweredCall([keptWith("notice", { title: undefined })], LAUNCH)).toBe(true);
+});
+
 test("an unanswered call is only a notice of a session of the launch's own family that another session left", () => {
   expect(hasUnansweredCall([], LAUNCH)).toBe(false);
   expect(hasUnansweredCall([keptWith("addressed"), keptWith("card")], LAUNCH)).toBe(false);

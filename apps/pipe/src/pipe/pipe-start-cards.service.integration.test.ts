@@ -4,8 +4,6 @@ import { until } from "./_pipe-scene.ts";
 import {
   type AskerScene,
   answerRecording,
-  answersRead,
-  callsOn,
   cardStartCall,
   desktopControl,
   dismissCall,
@@ -17,7 +15,21 @@ import {
   startCall,
   startedText,
 } from "./_pipe-start-gate-scene.ts";
-import { CARD, CHILD, FABLE_LAUNCH, kept, leftIn, NEON, OPUS, SOL, TITLE } from "./_pipe-start-scene.ts";
+import {
+  CARD,
+  CHILD,
+  FABLE_LAUNCH,
+  kept,
+  leaveCard,
+  leaveNotice,
+  leftIn,
+  NEON,
+  NOW_MS,
+  OPUS,
+  SOL,
+  TITLE,
+} from "./_pipe-start-scene.ts";
+import { answersRead, callsOn } from "./_pipe-start-seen.ts";
 import { createMemoryStartRecords } from "./pipe-start-records.memory.ts";
 
 /*
@@ -75,6 +87,7 @@ test("a model a person picked on the card stays", async () => {
     const launched = await launchChild(scene.store, SOL);
 
     expect(launched.join(" ")).toContain(`--model=${SOL}`);
+    expect(kept(scene.store, "k")).toEqual([]);
   });
 });
 
@@ -164,6 +177,20 @@ test("an offer's session never takes what a waiting card of its title asked, and
     expect(kept(store, "a")).toEqual([]);
     expect((await launchChild(store, FABLE_LAUNCH)).join(" ")).toContain(`--model=${NEON}`);
   });
+});
+
+test("a card clicked while another call of its line is unanswered starts on the card's model at once, and its record goes", async () => {
+  const store = createMemoryStartRecords();
+  leaveCard(store, { model: SOL });
+  leaveNotice(store, { title: "Port the parser", model: NEON }, SIBLING);
+  const clicked = await launchChild(store, FABLE_LAUNCH);
+  leaveCard(store, { model: NEON, madeAtMs: NOW_MS + 1 }, OTHER_CARD);
+  const next = await launchChild(store, FABLE_LAUNCH, { child: SIBLING });
+
+  expect(clicked.join(" ")).toContain(`--model=${SOL}`);
+  expect(next.join(" ")).toContain(`--model=${NEON}`);
+  expect(kept(store, "k")).toEqual([]);
+  expect(kept(store, "n")).toHaveLength(1);
 });
 
 test("two waiting cards of one title that ask for different models change neither session, and the proposer is told", async () => {

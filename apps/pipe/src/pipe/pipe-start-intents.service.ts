@@ -169,15 +169,19 @@ function rivalCardsOf(writer: IntentWriter, intent: StartIntent): number {
   );
 }
 
+/** What the waiting card `taskId` of this session asked, its title with it; nothing when no such card waits. */
+function cardAsked(writer: IntentWriter, taskId: string): StartIntent | undefined {
+  const card = recordNameOf("card", writer.hostSession, taskId);
+  return onStore<StartIntent | undefined>(writer, undefined, (store) => intentOf(store.read(card) ?? ""));
+}
+
 /**
  * Takes what the card `taskId` asked, for the session Desktop says the card started: removing the card's record
  * is taking it, so the session's own launcher and this one never both do.
  */
 function takeCard(writer: IntentWriter, taskId: string): StartIntent | undefined {
   const card = recordNameOf("card", writer.hostSession, taskId);
-  const intent = onStore<StartIntent | undefined>(writer, undefined, (store) =>
-    intentOf(store.read(card) ?? ""),
-  );
+  const intent = cardAsked(writer, taskId);
   if (intent === undefined || !onStore<boolean>(writer, false, (store) => store.remove(card))) {
     return undefined;
   }
@@ -199,6 +203,7 @@ function hasOpenRecords(writer: IntentWriter): boolean {
 
 export type { AskerNow, IntentWriter };
 export {
+  cardAsked,
   forget,
   hasOpenRecords,
   intentFor,

@@ -2,11 +2,10 @@ import { expect, test } from "bun:test";
 import { mcpReplyLine } from "./_pipe-launch-conformance-helpers.ts";
 import { until } from "./_pipe-scene.ts";
 import {
-  answersRead,
-  callsOn,
   desktopControl,
   errorAnswer,
   inAskerScene,
+  launchChild,
   SESSION_SERVER,
   STARTED_TEXT,
   startAnswered,
@@ -25,6 +24,7 @@ import {
   SOL,
   TITLE,
 } from "./_pipe-start-scene.ts";
+import { answersRead, callsOn } from "./_pipe-start-seen.ts";
 
 /*
  * What a session's launcher does with its program's `start_session` call before Claude Desktop reads it
@@ -92,12 +92,18 @@ test("a notice that a session of this family may be starting is left before Desk
   });
 });
 
-test("a start that asks for no model leaves its notice too, so its session knows a call started it", async () => {
-  await inAskerScene({ model: NEON_LAUNCH }, async ({ program, store, seen }) => {
+test("a start that asks for no model and no effort leaves nothing, so no launch waits for it", async () => {
+  await inAskerScene({ model: NEON_LAUNCH }, async (scene) => {
+    const { program, host, store, seen } = scene;
     program.say(startCall("ask-1"));
     await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
+    const waited: number[] = [];
+    await launchChild(store, NEON_LAUNCH, { waited });
+    host.send(`${mcpReplyLine("ask-1", STARTED_TEXT)}\n`);
+    await until(() => answersRead(program, "ask-1").length === 1, "the answer reached the program");
 
-    expect(kept(store, "n")).toHaveLength(1);
+    expect(waited).toEqual([]);
+    expect(leftIn(store)).toEqual([]);
   });
 });
 
@@ -191,8 +197,7 @@ test("a fork takes its caller's model by Desktop's own word: nothing is asked of
     await until(() => answersRead(program, "ask-1").length === 1, "the answer reached the program");
 
     expect(answersRead(program, "ask-1")[0]?.line).toBe(answer);
-    expect(kept(store, "a")).toHaveLength(1);
-    expect(kept(store, "a")[0]).not.toHaveProperty("model");
+    expect(leftIn(store)).toEqual([]);
   });
 });
 

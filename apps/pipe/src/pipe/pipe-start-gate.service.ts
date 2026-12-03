@@ -2,7 +2,7 @@ import { modelOfControlLine, permissionModeOfControlLine } from "./pipe-model-sw
 import { permissionModeSaidBy } from "./pipe-permission-mode.policy.ts";
 import type { Insertion } from "./pipe-relay.service.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
-import { askerNow, takeAnswerLine, writeToProgram } from "./pipe-start-answers.service.ts";
+import { askerNow, hasAsk, takeAnswerLine, writeToProgram } from "./pipe-start-answers.service.ts";
 import {
   effortOfControlLine,
   type StartAsk,
@@ -12,12 +12,15 @@ import {
   toolErrorLineOf,
 } from "./pipe-start-call.policy.ts";
 import type { GateState, PendingStart, StartGate, StartGateOptions } from "./pipe-start-gate.types.ts";
+import type { StartIntent } from "./pipe-start-intent.policy.ts";
 import {
+  cardAsked,
   forget,
   hasOpenRecords,
   intentFor,
   keepUnder,
   leaveNotice,
+  rivalCardsOf,
   saySelf,
   withdraw,
 } from "./pipe-start-intents.service.ts";
@@ -40,9 +43,27 @@ const START_TOOL = "start_session";
 const DISMISS_TOOL = "dismiss_task";
 
 /**
- * What is left for `ask` before Desktop reads its call. A start leaves a notice: a session of this family may be
- * about to start. An offer waits for the user, and its session takes this session's model or the user's pick, so
- * it keeps a card of its own that asks nothing: its session then never takes what another card of its title asked.
+ * What a call's notice says was asked: the call's own words, or, for a card started by its id, which gives none,
+ * what its card asked under its card's title.
+ */
+function noticedFor(state: GateState, ask: StartAsk, intent: StartIntent): StartIntent {
+  if (ask.kind !== "proposalStart" || ask.taskId === undefined) {
+    return intent;
+  }
+  const card = cardAsked(state.options, ask.taskId);
+  if (card === undefined) {
+    return intent;
+  }
+  return { ...intent, title: card.title, model: card.model, effort: card.effort };
+}
+
+/**
+ * What is left for `ask` before Desktop reads its call. A start that asks for a model or an effort leaves a notice:
+ * a session of this family, by this title, may be about to start, and its launcher waits a moment for what was
+ * asked. A start that asks for nothing leaves none, so no launch waits for it, unless a waiting card has its title:
+ * then its session must know a call started it, or it would take what that card asked. An offer waits for the
+ * user, and its session takes this session's model or the user's pick, so it keeps a card of its own that asks
+ * nothing: its session then never takes what another card of its title asked.
  */
 function pendingFor(state: GateState, ask: StartAsk): PendingStart {
   const { options, generation } = state;
@@ -53,7 +74,10 @@ function pendingFor(state: GateState, ask: StartAsk): PendingStart {
     offerCard = `offer-${(options.uuid ?? ((): string => crypto.randomUUID()))()}`;
     keepUnder(options, intent, { kind: "card", id: offerCard });
   } else if (ask.kind !== "proposal") {
-    notice = leaveNotice(options, intent);
+    const noticed = noticedFor(state, ask, intent);
+    if (hasAsk(noticed) || rivalCardsOf(options, noticed) > 0) {
+      notice = leaveNotice(options, noticed);
+    }
   }
   return { ask, intent, notice, offerCard, generation };
 }

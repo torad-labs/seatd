@@ -136,7 +136,7 @@ function takeStartAnswer(state: GateState, line: string, answer: ToolAnswer): bo
     return false;
   }
   state.pending.delete(answer.requestId);
-  const { ask, notice, generation } = pending;
+  const { ask, notice } = pending;
   if (pending.offerCard !== undefined) {
     takeOfferAnswer(state, answer, { intent: pending.intent, offerCard: pending.offerCard });
     return false;
@@ -148,10 +148,27 @@ function takeStartAnswer(state: GateState, line: string, answer: ToolAnswer): bo
   if (ask.kind === "proposal") {
     return takeProposed(state, line, { text: answer.text, pending });
   }
-  const child = startedSessionOf(answer.text);
-  let { intent } = pending;
+  return takeNamed(state, line, { text: answer.text, pending });
+}
+
+/**
+ * Desktop's answer that a session started: what was asked is addressed to the session it names, and the answer is
+ * kept to be written with what that session started on. True when the gate keeps it.
+ */
+function takeNamed(
+  state: GateState,
+  line: string,
+  named: { readonly text: string; readonly pending: PendingStart },
+): boolean {
+  const { ask, notice, generation } = named.pending;
+  const child = startedSessionOf(named.text);
+  let { intent } = named.pending;
   if (child !== undefined && ask.kind === "proposalStart" && ask.taskId !== undefined) {
     intent = takeCard(state.options, ask.taskId) ?? intent;
+  }
+  if (notice === undefined && !hasAsk(intent)) {
+    // Nothing was asked and no launch waits for this call: nothing is addressed, and the answer is Desktop's own.
+    return false;
   }
   // Addressed before the notice is withdrawn: the new session's launcher never finds neither.
   const isAddressed =
@@ -206,4 +223,4 @@ function takeAnswerLine(state: GateState, line: string): boolean {
   return takeStartAnswer(state, line, answer);
 }
 
-export { askerNow, takeAnswerLine, writeToProgram };
+export { askerNow, hasAsk, takeAnswerLine, writeToProgram };

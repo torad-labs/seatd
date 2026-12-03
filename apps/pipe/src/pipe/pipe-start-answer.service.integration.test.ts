@@ -3,8 +3,6 @@ import { mcpReplyLine } from "./_pipe-launch-conformance-helpers.ts";
 import { until } from "./_pipe-scene.ts";
 import {
   answerRecording,
-  answersRead,
-  callsOn,
   desktopControl,
   errorAnswer,
   inAskerScene,
@@ -27,6 +25,7 @@ import {
   OPUS_TAGGED,
   SOL,
 } from "./_pipe-start-scene.ts";
+import { answersRead, callsOn } from "./_pipe-start-seen.ts";
 
 /*
  * What a session's launcher does with Claude Desktop's answer to its program's `start_session` call

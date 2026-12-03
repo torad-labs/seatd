@@ -86,9 +86,19 @@ function isOfFamily(intent: StartIntent, launch: Launch): boolean {
   return intent.asker !== launch.child && launch.notes.some((session) => intent.family.includes(session));
 }
 
-/** Whether a session of `launch`'s family has a `start_session` call Desktop has not answered yet. */
+/**
+ * Whether a session of `launch`'s family has a `start_session` call Desktop has not answered yet that this launch
+ * could be the answer to: one that gave the title Desktop named this launch's process by, or gave none. A call
+ * for a session of another name is never this launch's, so a card's session, and any other, never waits for it.
+ */
 function hasUnansweredCall(kept: readonly KeptIntent[], launch: Launch): boolean {
-  return kept.some(({ kind, intent }) => kind === "notice" && isOfFamily(intent, launch));
+  const name = processNameOf(launch.title);
+  return kept.some(
+    ({ kind, intent }) =>
+      kind === "notice" &&
+      isOfFamily(intent, launch) &&
+      (name === "" || intent.title === undefined || processNameOf(intent.title) === name),
+  );
 }
 
 /**

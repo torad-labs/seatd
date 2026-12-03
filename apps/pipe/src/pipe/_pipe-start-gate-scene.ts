@@ -5,9 +5,9 @@ import type { FakeProcess, Host } from "./_pipe-host.ts";
 import { mcpCallLine, mcpReplyLine } from "./_pipe-launch-conformance-helpers.ts";
 import { inScene, PROGRAM, until } from "./_pipe-scene.ts";
 import { ASKER, CHILD, desktopArgs, kept, NOW_MS, SWITCHES, TITLE } from "./_pipe-start-scene.ts";
+import { callsOn, type SeenCall } from "./_pipe-start-seen.ts";
 import { cliArgv, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
 import { INITIALIZE } from "./_pipe-turn-scene.ts";
-import { isPlainRecord } from "./pipe-child-seats.policy.ts";
 import { runPipe } from "./pipe-run.service.ts";
 import { startArgsOf } from "./pipe-start-launch.service.ts";
 import { createMemoryStartRecords } from "./pipe-start-records.memory.ts";
@@ -33,38 +33,6 @@ interface AskerScene {
   seen(): readonly string[];
   /** The records kept at the moment Desktop read the first `start_session` call. */
   keptAtStartCall(): readonly string[] | undefined;
-}
-
-/** One call Desktop read. */
-interface SeenCall {
-  readonly requestId: string;
-  readonly tool: string;
-  readonly args: Readonly<Record<string, unknown>>;
-}
-
-/** One answer the program read to a call of its own. */
-interface ReadAnswer {
-  readonly line: string;
-  readonly text: string;
-  readonly isError: boolean;
-}
-
-function objectOf(value: unknown): Readonly<Record<string, unknown>> {
-  if (isPlainRecord(value)) {
-    return value;
-  }
-  return {};
-}
-
-function parsed(line: string): Readonly<Record<string, unknown>> {
-  try {
-    return objectOf(JSON.parse(line));
-  } catch (error: unknown) {
-    if (error instanceof SyntaxError) {
-      return {};
-    }
-    throw error;
-  }
 }
 
 /** The program's `start_session` call, asking for a session by this scene's title unless `args` says otherwise. */
@@ -122,38 +90,6 @@ function onChild(more: Readonly<Record<string, string>>): Readonly<Record<string
   return Object.fromEntries([["session_id", CHILD], ...Object.entries(more)]);
 }
 
-/** The calls Desktop read for `serverName`, in the order it read them. */
-function callsOn(seen: readonly string[], serverName: string): SeenCall[] {
-  const calls: SeenCall[] = [];
-  for (const line of seen) {
-    const frame = parsed(line);
-    const request = objectOf(frame.request);
-    const params = objectOf(objectOf(request.message).params);
-    if (request.server_name === serverName && typeof frame.request_id === "string") {
-      calls.push({
-        requestId: frame.request_id,
-        tool: String(params.name),
-        args: objectOf(params.arguments),
-      });
-    }
-  }
-  return calls;
-}
-
-/** Every answer the program read under `requestId`. */
-function answersRead(program: FakeProcess, requestId: string): ReadAnswer[] {
-  const answers: ReadAnswer[] = [];
-  for (const line of (program.read ?? []).join("").split("\n")) {
-    const response = objectOf(parsed(line).response);
-    if (response.request_id === requestId) {
-      const result = objectOf(objectOf(objectOf(response.response).mcp_response).result);
-      const [first] = [result.content].flat();
-      answers.push({ line, text: String(objectOf(first).text ?? ""), isError: result.isError === true });
-    }
-  }
-  return answers;
-}
-
 /** The names `store` holds; none when it cannot say, as a store that fails cannot. */
 function namesIn(store: StartRecordStore): readonly string[] {
   try {
@@ -178,7 +114,13 @@ function startedText(child: string, title: string = TITLE): string {
 async function launchChild(
   store: StartRecordStore,
   model: string,
-  launch: { readonly child?: string; readonly title?: string; readonly effort?: string } = {},
+  launch: {
+    readonly child?: string;
+    readonly title?: string;
+    readonly effort?: string;
+    /** Each pause the launcher takes while it waits for its caller is put here, in milliseconds. */
+    readonly waited?: number[];
+  } = {},
 ): Promise<readonly string[]> {
   const env = Object.fromEntries([
     ["CLAUDE_CODE_HOST_SESSION_ID", launch.child ?? CHILD],
@@ -191,7 +133,10 @@ async function launchChild(
       said.push(line);
     },
     now: (): number => NOW_MS,
-    sleep: (): Promise<void> => Bun.sleep(1),
+    sleep: (milliseconds: number): Promise<void> => {
+      launch.waited?.push(milliseconds);
+      return Bun.sleep(1);
+    },
     startRecords: store,
   };
   const { effort } = launch;
@@ -283,11 +228,9 @@ async function inAskerScene(
   });
 }
 
-export type { AskerScene, ReadAnswer, SeenCall };
+export type { AskerScene };
 export {
   answerRecording,
-  answersRead,
-  callsOn,
   cardStartCall,
   desktopControl,
   dismissCall,

@@ -89,9 +89,14 @@ function leaveAddressed(store: StartRecordStore, more: JsonObject = {}, asker: s
   store.write(`a.${asker}.${CHILD}.json`, JSON.stringify(askedBy({ asker, family: [asker], ...more })));
 }
 
-/** Leaves in `store` what a proposal asked, kept under its card as the proposing session's launcher keeps it. */
-function leaveCard(store: StartRecordStore, more: JsonObject = {}): void {
-  store.write(`k.${ASKER}.${CARD}.json`, JSON.stringify(askedBy({ isFromCard: true, ...more })));
+/** Leaves in `store` what a proposal asked, kept under `card` as the proposing session's launcher keeps it. */
+function leaveCard(store: StartRecordStore, more: JsonObject = {}, card: string = CARD): void {
+  store.write(`k.${ASKER}.${card}.json`, JSON.stringify(askedBy({ isFromCard: true, ...more })));
+}
+
+/** Leaves in `store` the notice of a call Desktop has not answered, as the calling session's launcher leaves it. */
+function leaveNotice(store: StartRecordStore, more: JsonObject = {}, asker: string = ASKER): void {
+  store.write(`n.${asker}.call-1.json`, JSON.stringify(askedBy({ asker, family: [asker, ASKER], ...more })));
 }
 
 /** Every record `store` holds but the marks sessions leave of their own first launch. */
@@ -135,6 +140,7 @@ export {
   kept,
   leaveAddressed,
   leaveCard,
+  leaveNotice,
   leftIn,
   NEON,
   NEON_LAUNCH,

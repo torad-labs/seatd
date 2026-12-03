@@ -3,8 +3,6 @@ import { mcpReplyLine } from "./_pipe-launch-conformance-helpers.ts";
 import { until } from "./_pipe-scene.ts";
 import { createBrokenStore } from "./_pipe-start-broken-store.ts";
 import {
-  answersRead,
-  callsOn,
   inAskerScene,
   launchChild,
   SESSION_SERVER,
@@ -23,6 +21,7 @@ import {
   SOL,
   TITLE,
 } from "./_pipe-start-scene.ts";
+import { answersRead, callsOn } from "./_pipe-start-seen.ts";
 
 /*
  * Which session takes which model (32-pipe-seats.md section 2.1). Sessions are started several at once, often under
