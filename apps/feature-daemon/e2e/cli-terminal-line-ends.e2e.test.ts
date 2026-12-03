@@ -26,3 +26,14 @@ test.each(AROUND_THE_QUEUES_END)(
     expect(run.out).toBe(text);
   },
 );
+
+test("a line the program itself ended with a carriage return and a newline reads as one line", async () => {
+  // Any terminal answers this with two carriage returns before the newline, so this one needs no queue to fill.
+  const program = `process.stdout.write("a\\r\\nb\\rc\\n")`;
+
+  const run = await ptyRun([process.execPath, "-e", program], envOf("TERM=xterm-256color"), WIDE);
+
+  expect(run.raw).toContain("a\r\r\n");
+  // A carriage return inside a line, as a redraw writes it, is the program's own and stays.
+  expect(run.out).toBe("a\nb\rc\n");
+});
