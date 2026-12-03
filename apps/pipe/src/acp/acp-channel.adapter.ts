@@ -102,6 +102,8 @@ function createBunAcpConnection(
     readonly controlTimeoutMs?: number | undefined;
     /** The launch witness's folder and shims (`acp-launch-witness.adapter.ts`), for an agent that takes folders. */
     readonly witness?: { readonly dir: string; readonly binDir: string } | undefined;
+    /** The folder the agent reads the session's MCP servers from, for an agent that takes folders. */
+    readonly mcpFolder?: string | undefined;
   },
 ): { readonly connection: AcpConnection | undefined; readonly reason: string } {
   const { bridge } = options;
@@ -115,6 +117,9 @@ function createBunAcpConnection(
   if (options.witness !== undefined && bridge.addDirFlag !== undefined) {
     cmd.push(bridge.addDirFlag, options.witness.dir);
     env = { ...env, [PATH_VARIABLE]: `${options.witness.binDir}:${env.PATH ?? ""}` };
+  }
+  if (options.mcpFolder !== undefined && bridge.addDirFlag !== undefined) {
+    cmd.push(bridge.addDirFlag, options.mcpFolder);
   }
   if (launch.permissionMode === BYPASS_MODE && bridge.bypassFlag !== undefined) {
     cmd.push(bridge.bypassFlag);

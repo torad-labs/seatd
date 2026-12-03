@@ -94,7 +94,7 @@ function rosterUpdate(roster: JsonValue): JsonRecord {
 
 /**
  * An `agy` that answers the handshake from `hello`, announces `rosterOnOpen` as it opens when one is given, and
- * takes a resume unless refused.
+ * takes a resume unless told to refuse the conversation it is first asked to resume.
  */
 interface SkillsAgyOptions {
   readonly hello: JsonRecord;
@@ -131,13 +131,16 @@ function promptAnswerOf(
 
 function createSkillsAgy(options: SkillsAgyOptions): FakeAgy {
   let prompts = 0;
+  let hasNewSession = false;
   return createFakeAgy((method, _params, self) => {
     if (method === "initialize") {
       return { kind: "result", result: options.hello };
     }
-    if (method === "session/resume" && options.isResumeAccepted === false) {
+    // `agy` refuses a conversation it does not hold, and takes a resume of one it has just made.
+    if (method === "session/resume" && options.isResumeAccepted === false && !hasNewSession) {
       return { kind: "refused", code: SESSION_NOT_FOUND, message: "session not found" };
     }
+    hasNewSession = hasNewSession || method === "session/new";
     if (method === "session/new" || method === "session/resume") {
       return openAnswerOf(options, self);
     }
@@ -199,6 +202,22 @@ function appendedPromptOf(params: JsonRecord | undefined): string | undefined {
   return stringField(recordField(recordField(meta, "antigravity"), "systemPrompt"), "append");
 }
 
+/** The brief `agy` holds: the append of the last `session/resume` that carried one. */
+function briefGivenTo(agy: FakeAgy): string | undefined {
+  return callsOf(agy, "session/resume")
+    .map(appendedPromptOf)
+    .findLast((append) => append !== undefined);
+}
+
+/** The local skill index in a brief, which closes it; empty when the brief names no skills. */
+function skillIndexIn(brief: string | undefined): string {
+  const at = brief?.indexOf(INDEX_HEADER) ?? -1;
+  if (brief === undefined || at === -1) {
+    return "";
+  }
+  return brief.slice(at);
+}
+
 function blocksOfPrompt(params: JsonRecord | undefined): readonly JsonValue[] {
   return arrayField(params, "prompt");
 }
@@ -241,6 +260,7 @@ export {
   AUDIT_DISCOVERY,
   appendedPromptOf,
   blocksOfPrompt,
+  briefGivenTo,
   callsOf,
   commandRowsOf,
   createSkillsAgy,
@@ -255,6 +275,7 @@ export {
   RESUME_ARGV,
   reloadSkillsIn,
   replyBodyOf,
+  skillIndexIn,
   startSkillsWorld,
   userLine,
   userTurnIn,

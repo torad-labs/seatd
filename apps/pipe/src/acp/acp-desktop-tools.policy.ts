@@ -4,14 +4,13 @@ import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "
 import { agyCatalogNameOf } from "./acp-mcp-status.policy.ts";
 
 /*
- * Desktop MCP schema and call refinements for `agy` (`acp-mcp-bridge.adapter.ts`):
- * 1. Marks `scope` as required on `ccd_turn.update_plan` so `agy` validates `scope` up front instead of sending `{}` or
- *    omitting `scope` on `items` updates, while stripping `scope` on `advance`/`done`/`start`-only forwards where
- *    Desktop expects `scope` omitted.
+ * Desktop MCP call refinements for the loopback bridge (`acp-mcp-bridge.adapter.ts`); what a server says of its
+ * tools is never touched here.
+ * 1. Strips `scope` from a `ccd_turn.update_plan` call that only advances steps, where Desktop expects it omitted.
  * 2. Explains that Claude Desktop session ids look like `local_<uuid>` whenever a bare conversation UUID, `seat_<n>`
  *    seat id, or other non-`local_` id is passed to Desktop session tools (`ccd_session_mgmt`, `ccd_sidebar`,
  *    `ccd_window`).
- * 3. Points the two session model tools to canonical IDs in the server's instructions.
+ * 3. Resolves `session_id: "self"` on `ccd_session_mgmt.list_events` to this Desktop session.
  */
 
 const SESSION_SERVERS: ReadonlySet<string> = new Set([
@@ -27,88 +26,10 @@ const SEAT_ID_PATTERN = /^seat_[1-9]\d*$/u;
 const SESSION_NOT_FOUND_PATTERN = /\bSession (?<id>[^\s"'.]+(?:\.[^\s"'.]+)*) not found\b/u;
 const LOCAL_ID_HINT =
   'Desktop session ids look like "local_<uuid>" (call ccd_session_mgmt list_sessions to find them).';
-const UPDATE_PLAN_SCOPES: readonly string[] = ["first_task", "continuation", "new_task"];
 
 type PreparedDesktopCall =
   | { readonly kind: "call"; readonly message: JsonRecord }
   | { readonly kind: "refused"; readonly reply: JsonRecord };
-
-function withRequiredScope(tool: JsonRecord): JsonRecord {
-  if (stringField(tool, "name") !== "update_plan") {
-    return tool;
-  }
-  const inputSchema = recordField(tool, "inputSchema");
-  if (inputSchema === undefined) {
-    return tool;
-  }
-  const existingRequired = arrayField(inputSchema, "required").filter(
-    (entry): entry is string => typeof entry === "string",
-  );
-  let required = existingRequired;
-  if (!existingRequired.includes("scope")) {
-    required = ["scope", ...existingRequired];
-  }
-  const properties = recordField(inputSchema, "properties");
-  if (properties === undefined || properties.scope === undefined) {
-    return {
-      ...tool,
-      inputSchema: {
-        ...inputSchema,
-        required,
-        properties: {
-          scope: { type: "string", enum: [...UPDATE_PLAN_SCOPES] },
-          ...(properties ?? {}),
-        },
-      },
-    };
-  }
-  return { ...tool, inputSchema: { ...inputSchema, required } };
-}
-
-const MODEL_TOOL_OF_SERVER: ReadonlyMap<string, string> = new Map([
-  ["ccd_session", "start_session"],
-  ["ccd_session_mgmt", "set_session_model"],
-]);
-
-function withModelIdPointer(tool: JsonRecord, name: string): JsonRecord {
-  if (tool.name !== name) {
-    return tool;
-  }
-  const original = stringField(tool, "description")?.trim() ?? "";
-  let description = "Model IDs: instructions.md";
-  if (original.length > 0) {
-    // A sentence break here would make compaction discard the tool's original purpose.
-    description = `${description}; ${original}`;
-  }
-  return { ...tool, description };
-}
-
-/** Normalizes Desktop `tools/list` definitions before schema compaction and `instructions.md` generation. */
-function withDesktopToolSchemas(
-  serverName: string,
-  toolsListResult: JsonRecord | undefined,
-): JsonRecord | undefined {
-  const catalogName = agyCatalogNameOf(serverName);
-  const modelTool = MODEL_TOOL_OF_SERVER.get(catalogName);
-  if (toolsListResult === undefined || (catalogName !== "ccd_turn" && modelTool === undefined)) {
-    return toolsListResult;
-  }
-  const rawTools = toolsListResult.tools;
-  if (!Array.isArray(rawTools)) {
-    return toolsListResult;
-  }
-  const tools: JsonValue[] = [];
-  for (const entry of rawTools) {
-    if (!isJsonRecord(entry)) {
-      tools.push(entry);
-    } else if (modelTool === undefined) {
-      tools.push(withRequiredScope(entry));
-    } else {
-      tools.push(withModelIdPointer(entry, modelTool));
-    }
-  }
-  return { ...toolsListResult, tools };
-}
 
 function isWrongKindDesktopSessionId(candidate: string): boolean {
   const trimmed = candidate.trim();
@@ -225,4 +146,4 @@ function withDesktopToolReply(serverName: string, reply: JsonRecord): JsonRecord
 }
 
 export type { PreparedDesktopCall };
-export { prepareDesktopToolCall, withDesktopToolReply, withDesktopToolSchemas };
+export { prepareDesktopToolCall, withDesktopToolReply };

@@ -1,5 +1,6 @@
 import type {
   AcpConnection,
+  AcpMcpServer,
   AcpSessionDeps,
   AgyCommand,
   DiscoveredSkills,
@@ -10,18 +11,15 @@ import type {
   SessionRecordStore,
   TurnUsage,
 } from "./acp.types.ts";
+import type { BriefModelIds } from "./acp-brief.policy.ts";
 import type { AcpContextState } from "./acp-context.types.ts";
 import { controlError } from "./acp-control-frames.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { agySystemPromptAppendOf } from "./acp-guidance.policy.ts";
 import type { HookSessionState } from "./acp-hooks.types.ts";
-import { offServerNamesOf } from "./acp-mcp.policy.ts";
 import type { ExternalHttpRoutes } from "./acp-mcp-external.policy.ts";
 import type { McpEvidence } from "./acp-mcp-readback.service.ts";
-import { toolNamesOf } from "./acp-mcp-share.policy.ts";
 import type { ExternalHttpReadback } from "./acp-mcp-status.policy.ts";
 import type { AppliedMcpServer, OwnMcpServer } from "./acp-mcp-status.types.ts";
-import { claudeMemorySectionOf } from "./acp-memory.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { Handoff } from "./acp-open-handoff.policy.ts";
 import type { OwnedSchedules } from "./acp-owned-schedules.service.ts";
@@ -35,9 +33,8 @@ import type {
 import type { QueuedUserAction, TurnSteerState } from "./acp-turn-steer.types.ts";
 
 /*
- * Shared `AcpSessionState` shape, immediate-control tracking, and MCP server-sync helpers for `seatd-pipe --acp`:
- * resolves external + loopback SDK bridge servers, caches the appended system prompt across refreshes, and applies
- * live `mcp_set_servers` / `mcp_reconnect` updates over ACP `session/resume`.
+ * Shared `AcpSessionState` shape, immediate-control tracking, and what the session knows of its MCP servers for
+ * `seatd-pipe --acp`: Desktop's manifests, what the loopback served this `agy`, and the evidence Connectors read.
  */
 
 type QueuedAction =
@@ -55,6 +52,14 @@ interface AcpSessionState {
   previousExternalHttpTargets?: ExternalHttpRoutes | undefined;
   /** What `agy` was last served of each relayed server's tools on this session's loopback, and when. */
   readonly relayedListings: Map<string, RelayedListing>;
+  /** What each relayed server answered this `agy`'s `initialize` on the loopback, its `instructions` among it. */
+  readonly relayedInitializes: Map<string, JsonRecord>;
+  /** Every server the live `agy` was handed, by ACP or its MCP folder, to put back when a change is refused. */
+  handedServers: readonly AcpMcpServer[];
+  /** Desktop's `systemPrompt` and `appendSystemPrompt` from its `initialize`, whole, for the brief. */
+  desktopPrompt: string | undefined;
+  /** The model ids the brief lists, or why it lists none; asked again at the next open while there are none. */
+  modelIds: BriefModelIds | undefined;
   readonly queuedActions: QueuedAction[];
   kickActions(): void;
   /** Immediate control replies already under way, so closing can let them land before the process ends. */
@@ -96,14 +101,10 @@ interface AcpSessionState {
   /** Resolves once `agy` announces its roster or the roster is settled, waking turn 1's bounded settle wait. */
   rosterSettled: PromiseWithResolvers<void>;
   pendingHandoff: Handoff | undefined;
-  /** The bridge's appended system prompt, given once with the first prompt when `agy` takes no native append. */
+  /** The session's brief, given once with the first prompt when the agent takes no appended system prompt. */
   pendingBridgeGuidance: string | undefined;
   /** One-shot notice prepended to the next prompt after `reload_skills` sees a changed skill set on a live session. */
   pendingSkillsRefresh: string | undefined;
-  lastSystemPromptKey: string | undefined;
-  lastSystemPromptAppend: string | undefined;
-  gatewayModelsNote: string | undefined;
-  hasLoadedGatewayModels: boolean;
   lastUsage: TurnUsage;
   readonly context: AcpContextState;
   contextWindowOverride: number | undefined;
@@ -150,42 +151,6 @@ function storeManifests(state: AcpSessionState, manifests: ReadonlyMap<string, S
   }
 }
 
-/** Desktop's MCP servers and the user's memory as `agy`'s appended system prompt gives them, the share applied. */
-function guidanceOptionsOf(
-  state: AcpSessionState,
-  parsed: ParsedMcpServers,
-): Parameters<typeof agySystemPromptAppendOf>[0] {
-  const offServerNames = offServerNamesOf(parsed, state.deps.mcpShare);
-  const off = new Set(offServerNames);
-  return {
-    sdkServerNames: parsed.sdkNames.filter((name) => !off.has(name)),
-    manifests: state.sdkManifests,
-    share: state.deps.mcpShare,
-    offServerNames,
-    memory: claudeMemorySectionOf(state.context.claudeMemory),
-  };
-}
-
-/** Keeps the appended system-prompt bytes stable across in-session refreshes unless servers, tools, or memory change. */
-function stableSystemPromptAppendOf(state: AcpSessionState, parsed: ParsedMcpServers): string | undefined {
-  const options = guidanceOptionsOf(state, parsed);
-  const sorted = (names: readonly string[]): readonly string[] => [...new Set(names)].sort();
-  const servers = sorted(options.sdkServerNames);
-  const off = sorted(options.offServerNames ?? []);
-  const manifestTools = servers.map((name) => [
-    name,
-    toolNamesOf(state.sdkManifests.get(name)?.toolsListResult),
-  ]);
-  const key = JSON.stringify({ servers, off, manifestTools, memory: options.memory ?? "" });
-  if (state.lastSystemPromptKey === key) {
-    return state.lastSystemPromptAppend;
-  }
-  const append = agySystemPromptAppendOf(options);
-  state.lastSystemPromptKey = key;
-  state.lastSystemPromptAppend = append;
-  return append;
-}
-
 /** During refresh, status belongs to the last accepted route until agy accepts the proposed one. */
 function externalHttpReadbackOf(
   state: AcpSessionState,
@@ -209,4 +174,4 @@ function mcpViewOf(state: AcpSessionState): McpEvidence {
 }
 
 export type { AcpSessionState, QueuedAction };
-export { mcpViewOf, stableSystemPromptAppendOf, storeManifests, trackImmediate };
+export { mcpViewOf, storeManifests, trackImmediate };

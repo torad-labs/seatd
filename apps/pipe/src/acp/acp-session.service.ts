@@ -13,8 +13,9 @@ import { closeAcpSession, drainBeforeClose, recoverFailedAction } from "./acp-se
 import { handleControlResponse, handleQueuedControl } from "./acp-session-controls.service.ts";
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import { finishImmediateControls, handleImmediateControl } from "./acp-session-immediate.service.ts";
-import { ensureLiveSession, sessionRecordLifetime } from "./acp-session-live.service.ts";
+import { ensureLiveSession } from "./acp-session-live.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
+import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts";
 import { enqueueUserLine, runUserTurn } from "./acp-session-turn.service.ts";
 import { isPromptHeld } from "./acp-turn-end.service.ts";
 import { createTurnSteerState, steerQueuedUser } from "./acp-turn-steer.service.ts";
@@ -128,6 +129,10 @@ function createAcpSessionState(
     pendingMcpCalls: new Map(),
     sdkManifests: new Map(),
     relayedListings: new Map(),
+    relayedInitializes: new Map(),
+    handedServers: [],
+    desktopPrompt: undefined,
+    modelIds: undefined,
     queuedActions: [],
     pendingImmediate: new Set(),
     sessionRecord: sessionRecordLifetime(deps.openSessionRecord(earlySessionId)),
@@ -154,10 +159,6 @@ function createAcpSessionState(
     pendingHandoff: undefined,
     pendingBridgeGuidance: undefined,
     pendingSkillsRefresh: undefined,
-    lastSystemPromptKey: undefined,
-    lastSystemPromptAppend: undefined,
-    gatewayModelsNote: undefined,
-    hasLoadedGatewayModels: false,
     lastUsage: EMPTY_USAGE,
     context: { contextUsed: undefined, baseline: undefined, firstPrompt: undefined, claudeMemory: undefined },
     contextWindowOverride: undefined,

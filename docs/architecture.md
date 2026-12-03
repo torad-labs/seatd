@@ -49,23 +49,42 @@ flowchart LR
 [Harness profiles](harness-profiles.md) provide program-specific behavior as data, not code.
 See the [CLI reference](cli-reference.md) for the commands that operate on seats.
 
-### Antigravity MCP tool budget
+### What a Gemini session is given
 
-In ACP mode, the loopback bridge declares the Desktop SDK tools selected by its share and
-exposes a compact `call_tool` for the rest. To use the same budget for a Desktop external
-Streamable HTTP server with static authentication headers, name it in the file passed to
-`--acp-mcp-share`:
+A session on `agy` is given what a Claude session in Claude Desktop is given, with nothing cut to fit:
+Desktop's system prompt, each MCP server's instructions, every tool with its whole description and
+schema, and the model ids Desktop accepts. Two channels carry it.
+
+- **The brief** is what the agent is told: Desktop's `systemPrompt` and `appendSystemPrompt` whole,
+  each server's `instructions` whole, each tool Desktop marks always-loaded with its whole description
+  and schema, every other tool by name with where its whole definition is read, the model ids from
+  Desktop's `--managed-settings` (or the reason there are none), the person's Claude memory and the
+  skill index. `agy` takes it as an appended system prompt on `session/resume`, at any size, and is
+  given it again whenever it changes; a resume without it clears it, so every resume carries it. An
+  agent that takes no appended system prompt gets it with its first prompt.
+- **The MCP folder** is how `agy` calls tools. `agy` holds servers registered over ACP, with the
+  person's skills and subagents, to one 20,000-token budget and drops whole tools past it (27 of
+  Desktop's 160 stayed callable with agy 1.5.22). A server read from the `.agents/mcp_config.json` of
+  a folder `agy` is given with `--add-dir` is outside that budget: every tool stays callable through
+  `call_mcp_tool`, its whole definition in `agy`'s own schema file. The pipe keeps such a folder,
+  private to the person, for the life of the translator. `agy` connects those servers only as the
+  first prompt of its process starts, so opening sends one short notice as that prompt and ends it once
+  every server has connected; nothing of it is drawn in Desktop. A server `agy`'s own config already
+  names stays `agy`'s own and is left out of the folder. `--acp-mcp-folder=off` sends the servers over
+  ACP instead, as any other agent gets them.
+
+The loopback bridge answers for each Desktop server with what Desktop said of it, unchanged. The
+file passed to `--acp-mcp-share` only keeps a server from the agent (`off`) or routes an external
+Streamable HTTP server with static authentication headers through the bridge (`bridgeHttp`):
 
 ```json
-{ "servers": { "my-http-server": { "bridgeHttp": true, "eager": [] } } }
+{ "servers": { "my-http-server": { "bridgeHttp": true }, "noisy-server": { "off": true } } }
 ```
 
-The pipe keeps the server name, exposes only the local bearer to agy, and sends the
-configured upstream headers only to that upstream. The tool reference is delivered in
-MCP initialization instructions; the dispatcher forwards calls to that same server.
-Leave the opt-in off for servers needing interactive OAuth, raw stdio or legacy SSE.
-Native agy registrations are left alone and can still take precedence over Desktop servers
-of the same name.
+For a routed server the pipe keeps the server name, exposes only the local bearer to agy, and sends
+the configured upstream headers only to that upstream. Leave the opt-in off for servers needing
+interactive OAuth, raw stdio or legacy SSE. The keys that once rationed tools (`dispatcher`,
+`toolBytes`, `eager`, `guide`) do nothing now, and a file that still has one is told so.
 
 An ACP launcher can supply its own server registrations with `--mcp-config /absolute/plan.json`.
 The file contains a standard `{"mcpServers": {...}}` map, must be owner-only and cannot be a symbolic

@@ -170,7 +170,7 @@ protocol for other agent CLIs; `--sync-agy` mirrors transcripts and can run with
 
 | Mode | What it does |
 |---|---|
-| `seatd-pipe --acp …` | Translates Desktop's stream to an ACP (Agent Client Protocol) agent subprocess (default `agy acp`). Options: `--acp-bin`, `--acp-arg` (repeatable), `--acp-prefix`, `--acp-add-dir-flag`, `--acp-bypass-flag`, `--acp-mcp-share`, `--acp-compact-at`, `--acp-own-mcp-config`, `--acp-schedule-owner`, `--acp-launch-witness`. |
+| `seatd-pipe --acp …` | Translates Desktop's stream to an ACP (Agent Client Protocol) agent subprocess (default `agy acp`). Options: `--acp-bin`, `--acp-arg` (repeatable), `--acp-prefix`, `--acp-add-dir-flag`, `--acp-bypass-flag`, `--acp-mcp-share`, `--acp-compact-at`, `--acp-own-mcp-config`, `--acp-schedule-owner`, `--acp-launch-witness`, `--acp-mcp-folder`. |
 | `seatd-pipe --codex …` | Translates Desktop's stream to `codex app-server`. Options: `--codex-bin`, `--codex-prefix` (default model prefix `claude-oai--`). |
 | `seatd-pipe --sync-agy [--watch]` | Mirrors standalone `agy` CLI transcripts into `~/.claude/projects/` so they appear alongside Claude Code's. `--watch` rescans every 5 s. On Linux the optional `seatd-agy-mirror.service` runs it. |
 
@@ -182,6 +182,15 @@ native `schedule`, which nothing outside `agy` can cancel, is refused, and Gemin
 session's translator does. To do this the translator gives `agy` a private folder (a hook file and shell shims,
 removed when the session ends). `--acp-schedule-owner=agy` leaves schedules to `agy`, and
 `--acp-launch-witness=off` leaves the folder out, which returns command stops to matching by command line.
+
+A session on `agy` is given what a Claude session is given: Desktop's whole system prompt, each MCP
+server's instructions, the model ids Desktop accepts, and every tool whole. What it is told goes in
+its appended system prompt, given again whenever it changes; its servers go in a second private
+folder that `agy` reads its MCP config from, where every tool stays callable through
+`call_mcp_tool` whatever else the person installed. `agy` connects those servers at its first prompt,
+so opening sends one short notice and ends it once they have connected. `--acp-mcp-folder=off` sends
+the servers over ACP instead, where `agy` holds them to its 20,000-token tool budget
+(`docs/architecture.md`, "What a Gemini session is given").
 
 ## See also
 

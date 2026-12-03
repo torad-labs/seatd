@@ -1,17 +1,13 @@
-import type { JsonRecord, JsonValue } from "./acp.types.ts";
-import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
-import { isEagerTool } from "./acp-mcp-share.policy.ts";
-import type { ServerShare } from "./acp-mcp-share.types.ts";
-import { argumentSignatureOf, groupedArgumentsOf } from "./acp-mcp-signature.policy.ts";
+import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
+import { isJsonRecord, recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
+import { argumentSignatureOf, groupedArgumentsOf } from "./codex-mcp-signature.policy.ts";
 
 /*
- * Compacts Claude Desktop SDK MCP `tools/list` schemas for `agy`, which declares every MCP tool to the model up
- * front and holds all of them, with skills and subagents, to one 20,000-token customization budget: a tool past it
- * is switched off and its calls refused (`tool … is not enabled for server …`), largest first. Measured on
- * November 24, 2026 with a probe server: about 23 KB of enum-heavy tools or 50 KB of small ones stay enabled beside
- * the global skills. So each tool is held to its server's `toolBytes` (`acp-mcp-share.policy.ts`), and within that it keeps as much of what its
- * arguments are as fits. A tool sent with a bare `{ type: "object" }` was called with wrong shapes (`wrap_up`'s
- * `actions` as strings), since nothing the model is shown says what to send.
+ * Compacts Claude Desktop SDK MCP `tools/list` schemas for the Codex translator, which still serves each tool within
+ * `DEFAULT_TOOL_BYTES` as it did while this sat on the bridge it shares with `seatd-pipe --acp`. A tool keeps as
+ * much of what its arguments are as fits: one sent with a bare `{ type: "object" }` was called with wrong shapes
+ * (`wrap_up`'s `actions` as strings), since nothing the model is shown says what to send. `seatd-pipe --acp` no
+ * longer shortens anything (`acp/acp-agy-registration.policy.ts`); whether Codex needs this was not measured.
  */
 
 const MAX_TOOL_DESC_CHARS = 80;
@@ -190,30 +186,19 @@ function compactToolRecord(tool: JsonRecord, maxBytes: number): JsonRecord {
   return signedToolOf(tool, maxBytes) ?? fallbackCompactTool(tool);
 }
 
-/**
- * Compacts a JSON-RPC `tools/list` result for `agy`. With no `share`, every tool is kept, each within
- * `DEFAULT_TOOL_BYTES`; with one, only the server's eager tools are kept, each within its `toolBytes`, and the rest
- * are reached through the dispatcher `share.dispatcher` that `dispatcherToolOf` builds.
- */
-function compactMcpToolsListResult(
-  toolsListResult: JsonRecord,
-  share?: { readonly server: ServerShare; readonly dispatcher: JsonRecord | undefined },
-): JsonRecord {
+/** Compacts a JSON-RPC `tools/list` result: every tool is kept, each within `DEFAULT_TOOL_BYTES`. */
+function compactMcpToolsListResult(toolsListResult: JsonRecord): JsonRecord {
   const rawTools = toolsListResult.tools;
   if (!Array.isArray(rawTools)) {
     return toolsListResult;
   }
-  const maxBytes = share?.server.toolBytes ?? DEFAULT_TOOL_BYTES;
   const compactedTools: JsonValue[] = [];
   for (const entry of rawTools) {
-    if (!isJsonRecord(entry)) {
+    if (isJsonRecord(entry)) {
+      compactedTools.push(compactToolRecord(entry, DEFAULT_TOOL_BYTES));
+    } else {
       compactedTools.push(entry);
-    } else if (share === undefined || isEagerTool(share.server, stringField(entry, "name") ?? "")) {
-      compactedTools.push(compactToolRecord(entry, maxBytes));
     }
-  }
-  if (share?.dispatcher !== undefined) {
-    compactedTools.push(share.dispatcher);
   }
   return { ...toolsListResult, tools: compactedTools };
 }

@@ -40,6 +40,7 @@ const ACP_FLAGS = new Set([
   "--acp-own-mcp-config",
   "--acp-schedule-owner",
   "--acp-launch-witness",
+  "--acp-mcp-folder",
   EXTRA_SETTINGS,
 ]);
 const CODEX_FLAGS = new Set([AGY_READS, "--codex-bin", "--codex-prefix"]);
@@ -63,7 +64,13 @@ interface AcpBridgeConfig {
    * `--acp-launch-witness=off` leaves it out.
    */
   readonly hasLaunchWitness?: boolean | undefined;
-  /** A JSON file laid over the built-in MCP share of `agy`'s tool budget (`acp-mcp-share.policy.ts`). */
+  /**
+   * The default `agy` reads the session's MCP servers from a folder of the translator's, where every tool stays
+   * callable (`acp-agy-registration.policy.ts`); `--acp-mcp-folder=off` sends them over ACP as any other agent gets
+   * them, which holds them to `agy`'s tool budget.
+   */
+  readonly hasMcpFolder?: boolean | undefined;
+  /** The person's MCP share file: servers kept from the agent or routed through the bridge. */
   readonly mcpSharePath?: string | undefined;
   /** The context size at which the agent compacts on its own (`--acp-compact-at`); `0` says it never does. */
   readonly compactAt: number | undefined;
@@ -250,6 +257,9 @@ function parseAcpBridgeConfig(argv: readonly string[], homeDir?: string | undefi
     ...(scheduleOwnerOf(values, isDefaultAgy) && { isScheduleOwner: true }),
     ...(isDefaultAgy &&
       lastNonEmpty(values.get("--acp-launch-witness")) !== "off" && { hasLaunchWitness: true }),
+    ...(isDefaultAgy &&
+      addDirFlag !== undefined &&
+      lastNonEmpty(values.get("--acp-mcp-folder")) !== "off" && { hasMcpFolder: true }),
     mcpSharePath: mcpSharePathOf(values, homeDir),
     compactAt: compactAtOf(values, isDefaultAgy),
     ownMcpConfigPath,

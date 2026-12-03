@@ -1,7 +1,12 @@
 import type { JsonRecord, TurnUsage } from "./acp.types.ts";
 import { DEFAULT_CONTEXT_WINDOW } from "./acp-args.policy.ts";
 import type { ContextMcpTool, MemoryFileText } from "./acp-context.types.ts";
-import { contextBaselineOf, contextSizeOf, contextUsageResponse } from "./acp-context-usage.policy.ts";
+import {
+  briefedToolsOf,
+  contextBaselineOf,
+  contextSizeOf,
+  contextUsageResponse,
+} from "./acp-context-usage.policy.ts";
 import { controlError } from "./acp-control-frames.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
@@ -97,18 +102,23 @@ async function ensureBaseline(state: AcpSessionState, live: LiveSession): Promis
 }
 
 /**
- * The tools of the servers this session handed `agy` and it connected, by size. A relayed server's are those the
- * loopback served this `agy`, compacted and held to the share; only a server the bridge does not relay is sized from
- * `agy`'s catalog, which every `agy` on the machine shares. `agy`'s own servers stay inside the first row: the 1.9
- * bytes a token measured for Desktop's servers would make their 32 KB catalog (agy 1.5.15, November 24, 2026) the
- * whole of a 17,088-token first call, `agy`'s own prompt left out.
+ * The tools of the servers this session handed the agent and it connected that are in its context, by size
+ * (`briefedToolsOf`). Only a server sent over ACP that the bridge does not relay is sized from `agy`'s catalog, which
+ * every `agy` on the machine shares. `agy`'s own servers stay inside the first row.
  */
 async function contextMcpToolsOf(state: AcpSessionState): Promise<readonly ContextMcpTool[]> {
   const { rows, catalog } = await readSessionMcpStatus(state);
   const handed = rows.filter((row) => row.scope !== "user" && row.status === "connected");
   return handed.flatMap((row) => {
     if (row.transport === "sdk") {
-      return state.relayedListings.get(row.name)?.tools ?? [];
+      const listed =
+        state.sdkManifests.get(row.name)?.toolsListResult ??
+        state.relayedListings.get(row.name)?.toolsListResult;
+      return briefedToolsOf(row.name, listed, { isFolderRead: state.deps.agyRegistration !== undefined });
+    }
+    if (state.deps.agyRegistration !== undefined) {
+      // A server `agy` reads from its MCP folder is in its context by name alone.
+      return [];
     }
     const folder = catalog.find((server) => server.name === row.name);
     return (folder?.tools ?? []).map((tool) => ({

@@ -1,7 +1,7 @@
 import type { JsonRecord, ParsedMcpServers, SdkMcpManifest } from "./acp.types.ts";
 import type { AgyCatalogServer } from "./acp-context.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
-import { shareOfServer } from "./acp-mcp-share.policy.ts";
+import { EMPTY_SHARE, shareOfServer } from "./acp-mcp-share.policy.ts";
 import type { McpShare } from "./acp-mcp-share.types.ts";
 import type {
   AppliedMcpServer,
@@ -69,7 +69,7 @@ function appliedListOf(parsed: ParsedMcpServers, share?: McpShare): readonly App
       }
     }
     let status: McpServerStatus = "connected";
-    if (share !== undefined && shareOfServer(share, name).isOff) {
+    if (shareOfServer(share ?? EMPTY_SHARE, name).isOff) {
       status = "disabled";
     }
     return { name, status, scope: "dynamic", transport };

@@ -31,10 +31,13 @@ const INSTRUCTION = "run the build";
 const CRASH_TEST_MS = 30_000;
 const AFTER_STEER = "a-after-steer";
 
-/** The bridge on its default agent, `agy` (the one that steers a running turn), here the script first on PATH. */
+/**
+ * The bridge on its default agent, `agy` (the one that steers a running turn), here the script first on PATH. The
+ * script reads no MCP folder, so the bridge is told to keep its servers on ACP and sends no notice to connect them.
+ */
 function translator(root: string, args: readonly string[]): Bun.Subprocess<"pipe", "pipe", "ignore"> {
   return Bun.spawn({
-    cmd: [RUNTIME, PIPE, "--acp", ...args],
+    cmd: [RUNTIME, PIPE, "--acp", "--acp-mcp-folder=off", ...args],
     cwd: `${root}/project`,
     env: Object.fromEntries([
       ["HOME", root],

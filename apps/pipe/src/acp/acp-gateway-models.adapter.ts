@@ -1,27 +1,39 @@
 import { errorCode } from "./acp-error.policy.ts";
 import {
+  type GatewayModels,
   gatewayAuthHeadersOf,
   gatewayModelsUrlOf,
   parseGatewayModelIds,
 } from "./acp-gateway-models.policy.ts";
 
 /*
- * Best-effort loopback fetch of `GET ${ANTHROPIC_BASE_URL}/v1/models` with a tight timeout so ACP/Codex sessions
- * learn canonical Splice/gateway model IDs without ever delaying or failing startup. Desktop's key is sent only to
- * a loopback gateway (`gatewayModelsUrlOf`), and only over a direct connection to it: `proxy: false` makes Bun's
- * fetch ignore `http_proxy`, `https_proxy` and `all_proxy`, which it otherwise honors even for 127.0.0.1, so no
- * proxy ever sees the key. An `https` loopback gateway is reached the same direct way, its certificate verified as
- * usual. Any other base URL is never asked, redirects are refused, and no failure is logged.
+ * Loopback fetch of `GET ${ANTHROPIC_BASE_URL}/v1/models`, bounded so it never holds a session's start for long.
+ * Desktop's key is sent only to a loopback gateway (`gatewayModelsUrlOf`), and only over a direct connection to it:
+ * `proxy: false` makes Bun's fetch ignore `http_proxy`, `https_proxy` and `all_proxy`, which it otherwise honors even
+ * for 127.0.0.1, so no proxy ever sees the key. An `https` loopback gateway is reached the same direct way, its
+ * certificate verified as usual. Any other base URL is never asked and redirects are refused. A list that could not
+ * be had comes back as the reason, in words that carry no address and no key, for the session to say.
  */
 
-const GATEWAY_MODELS_TIMEOUT_MS = 500;
+const GATEWAY_MODELS_TIMEOUT_MS = 2000;
 
-async function fetchGatewayModelIds(
-  env: Readonly<Record<string, string | undefined>>,
-): Promise<readonly string[]> {
+function failureOf(error: unknown): Extract<GatewayModels, { kind: "none" }> {
+  if (error instanceof SyntaxError) {
+    return { kind: "none", reason: "the gateway's answer was not a model list" };
+  }
+  if (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) {
+    return { kind: "none", reason: "the gateway did not answer in time" };
+  }
+  if (error instanceof TypeError || errorCode(error) !== undefined) {
+    return { kind: "none", reason: "the gateway could not be reached" };
+  }
+  throw error;
+}
+
+async function readGatewayModels(env: Readonly<Record<string, string | undefined>>): Promise<GatewayModels> {
   const url = gatewayModelsUrlOf(env);
   if (url === undefined) {
-    return [];
+    return { kind: "none", reason: "no gateway on this machine is configured" };
   }
   try {
     const response = await fetch(url, {
@@ -31,22 +43,28 @@ async function fetchGatewayModelIds(
       signal: AbortSignal.timeout(GATEWAY_MODELS_TIMEOUT_MS),
     });
     if (!response.ok) {
-      return [];
+      return { kind: "none", reason: `the gateway answered HTTP ${response.status}` };
     }
     const parsed: unknown = await response.json();
-    return parseGatewayModelIds(parsed);
+    const ids = parseGatewayModelIds(parsed);
+    if (ids.length === 0) {
+      return { kind: "none", reason: "the gateway listed no models" };
+    }
+    return { kind: "ids", ids };
   } catch (error: unknown) {
-    if (error instanceof SyntaxError || error instanceof TypeError) {
-      return [];
-    }
-    if (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) {
-      return [];
-    }
-    if (errorCode(error) !== undefined) {
-      return [];
-    }
-    throw error;
+    return failureOf(error);
   }
 }
 
-export { fetchGatewayModelIds };
+/** The gateway's model ids, and none when they could not be had (`seatd-pipe --codex`). */
+async function fetchGatewayModelIds(
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<readonly string[]> {
+  const models = await readGatewayModels(env);
+  if (models.kind === "ids") {
+    return models.ids;
+  }
+  return [];
+}
+
+export { fetchGatewayModelIds, readGatewayModels };

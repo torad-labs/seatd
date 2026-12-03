@@ -16,6 +16,7 @@ test("parseAcpBridgeConfig keeps default agy settings when no --acp-* flags are 
     isDefaultAgy: true,
     isScheduleOwner: true,
     hasLaunchWitness: true,
+    hasMcpFolder: true,
     compactAt: AGY_COMPACT_AT,
     ownMcpConfigPath: undefined,
     agyReads: "session",
@@ -204,6 +205,15 @@ test("the default agy has its schedules run by Seatd and its launches witnessed,
   const left = parseAcpBridgeConfig(["--acp-schedule-owner=agy", "--acp-launch-witness=off"]);
   expect(left.isScheduleOwner).toBeUndefined();
   expect(left.hasLaunchWitness).toBeUndefined();
+});
+
+test("the default agy reads its MCP servers from a folder, unless told off or given no way to add one", () => {
+  expect(parseAcpBridgeConfig(["--model=example"]).hasMcpFolder).toBe(true);
+  expect(parseAcpBridgeConfig(["--acp-mcp-folder=off"]).hasMcpFolder).toBeUndefined();
+  expect(parseAcpBridgeConfig(["--acp-bin=other-agent"]).hasMcpFolder).toBeUndefined();
+  expect(
+    parseAcpBridgeConfig(["--acp-bin=other-agent", "--acp-add-dir-flag=--dir"]).hasMcpFolder,
+  ).toBeUndefined();
 });
 
 test("another agent keeps its own schedules and launches unless Seatd is named their owner", () => {

@@ -8,15 +8,19 @@ import type {
 } from "./acp.types.ts";
 import { desktopModelOf, upstreamModelOf } from "./acp-args.policy.ts";
 import { isAuthRequired } from "./acp-control.policy.ts";
+import { antigravitySystemPromptMetaOf } from "./acp-guidance.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { acpMcpServerRecordsOf } from "./acp-mcp.policy.ts";
 import { agyModeOf } from "./acp-permission-mode.policy.ts";
 
 /*
  * The ACP session handshake of `acp-open.service.ts`: `session/resume` with `session/new` as its fallback, handing
- * the agent Desktop's MCP servers and, on a new session, the native system-prompt meta, then the launch's initial
- * model and effort. A resume carries no append: `agy` adds a resume's append to what the session already holds,
- * so the append the session was born with persists untouched.
+ * the agent the servers that go over ACP and the session's brief (`acp-brief.policy.ts`), then the launch's initial
+ * model and effort. The brief is only ever given on a `session/resume`. `agy` keeps an append given at `session/new`
+ * for the life of the session, where it can never be corrected, while one given on a resume lasts for that `agy`
+ * process and stands in place of the resume append before it, and a resume that carries none clears it (measured
+ * with agy 1.5.22, December 2026). So a new session is created with no append and resumed at once with the brief,
+ * every later resume carries the brief as it then is, and no session holds a stale one.
  */
 
 function metaFieldOf(meta: JsonRecord | undefined): JsonRecord {
@@ -26,40 +30,60 @@ function metaFieldOf(meta: JsonRecord | undefined): JsonRecord {
   return { _meta: meta };
 }
 
-async function openOrResumeAcp(
-  connection: AcpConnection,
-  options: {
-    readonly cwd: string;
-    readonly resume: string | undefined;
-    readonly mcpServers: readonly AcpMcpServer[];
-    readonly newSystemPromptMeta: JsonRecord | undefined;
-  },
-): Promise<{
+interface BriefedResume {
+  readonly sessionId: string;
+  readonly cwd: string;
+  readonly mcpServers: readonly AcpMcpServer[];
+  /** The session's brief as it is now; none when the agent takes no appended system prompt or there is none. */
+  readonly brief: string | undefined;
+}
+
+/** A `session/resume` carrying the servers that go over ACP and the brief, which every resume must carry. */
+function resumeWithBrief(connection: AcpConnection, options: BriefedResume): Promise<AcpAnswer> {
+  return connection.request("session/resume", {
+    sessionId: options.sessionId,
+    cwd: options.cwd,
+    mcpServers: acpMcpServerRecordsOf(options.mcpServers),
+    ...metaFieldOf(antigravitySystemPromptMetaOf(options.brief)),
+  });
+}
+
+interface OpenedAcp {
   readonly acpSessionId: string | undefined;
   readonly isResumed: boolean;
+  /** The brief reached the session, or there was none to give; false when the agent refused the resume carrying it. */
+  readonly isBriefed: boolean;
   readonly answer: AcpAnswer;
-}> {
-  const mcpServers = acpMcpServerRecordsOf(options.mcpServers);
+}
+
+async function openOrResumeAcp(
+  connection: AcpConnection,
+  options: Omit<BriefedResume, "sessionId"> & { readonly resume: string | undefined },
+): Promise<OpenedAcp> {
+  const { cwd, mcpServers, brief } = options;
   if (options.resume !== undefined) {
-    const resumed = await connection.request("session/resume", {
-      sessionId: options.resume,
-      cwd: options.cwd,
-      mcpServers,
-    });
+    const resumed = await resumeWithBrief(connection, { sessionId: options.resume, cwd, mcpServers, brief });
     if (resumed.kind === "result" || resumed.kind === "ended" || isAuthRequired(resumed)) {
-      return { acpSessionId: options.resume, isResumed: resumed.kind === "result", answer: resumed };
+      const isResumed = resumed.kind === "result";
+      return { acpSessionId: options.resume, isResumed, isBriefed: isResumed, answer: resumed };
     }
   }
   const created = await connection.request("session/new", {
-    cwd: options.cwd,
-    mcpServers,
-    ...metaFieldOf(options.newSystemPromptMeta),
+    cwd,
+    mcpServers: acpMcpServerRecordsOf(mcpServers),
   });
-  let acpSessionId: string | undefined;
-  if (created.kind === "result") {
-    acpSessionId = stringField(created.result, "sessionId");
+  if (created.kind !== "result") {
+    return { acpSessionId: undefined, isResumed: false, isBriefed: false, answer: created };
   }
-  return { acpSessionId, isResumed: false, answer: created };
+  const acpSessionId = stringField(created.result, "sessionId");
+  if (acpSessionId === undefined || brief === undefined) {
+    return { acpSessionId, isResumed: false, isBriefed: true, answer: created };
+  }
+  const briefed = await resumeWithBrief(connection, { sessionId: acpSessionId, cwd, mcpServers, brief });
+  if (briefed.kind === "ended") {
+    return { acpSessionId, isResumed: false, isBriefed: false, answer: briefed };
+  }
+  return { acpSessionId, isResumed: false, isBriefed: briefed.kind === "result", answer: created };
 }
 
 type InitialConfigResult = { readonly kind: "ok" } | { readonly kind: "ended" };
@@ -145,4 +169,5 @@ function resolveInitialModel(
   return { nextModel, chosenModel };
 }
 
-export { applyInitialConfig, openOrResumeAcp, resolveInitialModel };
+export type { BriefedResume };
+export { applyInitialConfig, openOrResumeAcp, resolveInitialModel, resumeWithBrief };

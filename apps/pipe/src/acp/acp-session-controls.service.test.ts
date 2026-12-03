@@ -12,17 +12,14 @@ import {
   updateEnvelope,
 } from "./_acp-fake.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
-import type { MemoryFileText } from "./acp-context.types.ts";
+import type { AcpAnswer } from "./acp.types.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 import { parseAgyTranscriptUsage } from "./acp-transcript.policy.ts";
 
 /*
- * Behavior tests for Desktop control-plane parity on `seatd-pipe --acp`: the bridge's own guidance and memory
- * reaching `agy` while Desktop's `appendSystemPrompt` never does (doc 37 §10, decision 2),
- * `priority: "now"` interrupt + `cancel_async_message` queue operations, `background_tasks`,
- * and `get_context_usage` + `thinking_tokens`.
+ * Behavior tests for Desktop control-plane parity on `seatd-pipe --acp`: `priority: "now"` interrupt and
+ * `cancel_async_message` queue operations, `background_tasks`, and `get_context_usage` with `thinking_tokens`.
  */
 
 const SAMPLE_INPUT_TOKENS = 12_000;
@@ -33,105 +30,6 @@ const EXPECTED_PERCENT = 10;
 const TAIL_INPUT_TOKENS = 400;
 const TAIL_CACHE_READ = 600;
 const TAIL_OUTPUT_TOKENS = 50;
-
-const DESKTOP_APPEND = "Desktop-only rule kappa-93: answer in haiku.";
-const MEMORY_LAW = "Memory law zeta-41: verify before claiming.";
-const CLAUDE_MEMORY: readonly MemoryFileText[] = [
-  { path: "/home/u/.claude/CLAUDE.md", type: "User", text: MEMORY_LAW },
-];
-
-function appendOf(agy: FakeAgy, method: string): string | undefined {
-  const meta = recordField(agy.calls.find((call) => call.method === method)?.params, "_meta");
-  return stringField(recordField(recordField(meta, "antigravity"), "systemPrompt"), "append");
-}
-
-test("without native append, the first fresh prompt carries the bridge's guide and memory but never Desktop's appendSystemPrompt", async () => {
-  const prompts: JsonRecord[] = [];
-  const agy = createFakeAgy((method, params) => {
-    if (method === "session/new") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method === "session/prompt") {
-      prompts.push(params);
-      return { kind: "result", result: { stopReason: "end_turn" } };
-    }
-    return { kind: "result", result: {} };
-  });
-  const argv = ["--model=claude-antigravity--gem-4-neon"];
-  const harness = createSessionHarness({ argv, agy, claudeMemory: CLAUDE_MEMORY });
-  const stdin = createLineStream();
-  const running = runAcpSession(harness.deps, stdin.iterable);
-  stdin.push(
-    controlLine("init-1", {
-      subtype: "initialize",
-      sdkMcpServers: ["ccd_turn"],
-      appendSystemPrompt: DESKTOP_APPEND,
-    }),
-  );
-  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "First question" } });
-  stdin.push({ type: "user", uuid: "u-2", message: { role: "user", content: "Second question" } });
-  stdin.end();
-  await running;
-
-  expect(JSON.stringify(prompts[0])).toContain("<bridge_instructions>");
-  expect(JSON.stringify(prompts[0])).toContain("call_mcp_tool");
-  expect(JSON.stringify(prompts[0])).toContain(MEMORY_LAW);
-  expect(JSON.stringify(prompts[0])).toContain("First question");
-  expect(JSON.stringify(prompts[1])).not.toContain("<bridge_instructions>");
-  expect(JSON.stringify(agy.calls)).not.toContain("kappa-93");
-  expect(JSON.stringify(harness.transcriptLines)).not.toContain("kappa-93");
-  expect(JSON.stringify(harness.transcriptLines)).not.toContain(MEMORY_LAW);
-  const replays = harness.emitted.filter((line) => line.type === "user" && line.isReplay === true);
-  expect(JSON.stringify(replays)).not.toContain("<bridge_instructions>");
-});
-
-test("the native append carries the bridge's guide and memory on session/new alone, never Desktop's appendSystemPrompt", async () => {
-  const prompts: JsonRecord[] = [];
-  const agy = createFakeAgy((method, params) => {
-    if (method === "initialize") {
-      return {
-        kind: "result",
-        result: { agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } } },
-      };
-    }
-    if (method === "session/new" || method === "session/resume") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method === "session/prompt") {
-      prompts.push(params);
-      return { kind: "result", result: { stopReason: "end_turn" } };
-    }
-    return { kind: "result", result: {} };
-  });
-  const argv = ["--model=claude-antigravity--gem-4-neon"];
-  const harness = createSessionHarness({ argv, agy, claudeMemory: CLAUDE_MEMORY });
-  const stdin = createLineStream();
-  const running = runAcpSession(harness.deps, stdin.iterable);
-  stdin.push(
-    controlLine("init-1", {
-      subtype: "initialize",
-      sdkMcpServers: ["ccd_view", "ccd_turn"],
-      sdkMcpServerManifests: wireObject([
-        ["ccd_view", { toolsListResult: { tools: [{ name: "show_pane" }] } }],
-      ]),
-      appendSystemPrompt: ["Use `mcp__ccd_view__show_pane` for diffs.", DESKTOP_APPEND],
-    }),
-  );
-  stdin.push(controlLine("set-1", { subtype: "mcp_set_servers", sdkMcpServers: ["ccd_turn", "ccd_view"] }));
-  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Open the diff" } });
-  stdin.end();
-  await running;
-  const appended = appendOf(agy, "session/new");
-  expect(appended).toContain("call_mcp_tool");
-  expect(appended).toContain("`ccd_view`: show_pane");
-  expect(appended).toContain(MEMORY_LAW);
-  // The refresh resume appends nothing: agy adds a resume's append to what the session already holds.
-  expect(appendOf(agy, "session/resume")).toBeUndefined();
-  expect(JSON.stringify(agy.calls)).not.toContain("kappa-93");
-  expect(JSON.stringify(agy.calls)).not.toContain("mcp__ccd_view__show_pane");
-  expect(JSON.stringify(prompts[0])).not.toContain("<bridge_instructions>");
-  expect(JSON.stringify(prompts[0])).toContain("Open the diff");
-});
 
 async function runPriorityAndCancelScenario(): Promise<{
   readonly promptTexts: readonly string[];
