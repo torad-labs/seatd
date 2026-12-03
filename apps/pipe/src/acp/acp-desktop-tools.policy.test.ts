@@ -4,14 +4,11 @@ import {
   type PreparedDesktopCall,
   prepareDesktopToolCall,
   withDesktopToolReply,
-  withDesktopToolSchemas,
 } from "./acp-desktop-tools.policy.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
-import { compactMcpToolsListResult } from "./acp-mcp-schema.policy.ts";
-import { BUILT_IN_SHARE, shareOfServer } from "./acp-mcp-share.policy.ts";
 
 /*
- * Behavior tests for Desktop tool schema and session-id refinements (`acp-desktop-tools.policy.ts`).
+ * Behavior tests for Desktop tool call and session-id refinements (`acp-desktop-tools.policy.ts`).
  */
 
 function refusedReplyOf(prepared: PreparedDesktopCall): JsonRecord {
@@ -20,64 +17,6 @@ function refusedReplyOf(prepared: PreparedDesktopCall): JsonRecord {
   }
   return prepared.reply;
 }
-
-function updatePlanManifest(): JsonRecord {
-  return {
-    tools: [
-      wireObject([
-        ["name", "update_plan"],
-        ["description", "Keep the task list the app shows under your latest message while you work."],
-        [
-          "inputSchema",
-          wireObject([
-            ["type", "object"],
-            [
-              "properties",
-              wireObject([
-                ["scope", { type: "string", enum: ["first_task", "continuation", "new_task"] }],
-                [
-                  "items",
-                  wireObject([
-                    ["type", "array"],
-                    [
-                      "items",
-                      wireObject([
-                        ["type", "object"],
-                        ["required", ["content", "status"]],
-                        [
-                          "properties",
-                          wireObject([
-                            ["content", { type: "string" }],
-                            ["status", { type: "string", enum: ["pending", "in_progress", "completed"] }],
-                            ["session", { type: "string" }],
-                          ]),
-                        ],
-                      ]),
-                    ],
-                  ]),
-                ],
-                ["advance", { type: "boolean" }],
-                ["done", { type: "array", items: { type: "integer", exclusiveMinimum: 0 } }],
-                ["start", { type: "integer", exclusiveMinimum: 0 }],
-              ]),
-            ],
-          ]),
-        ],
-      ]),
-    ],
-  };
-}
-
-test("makes scope required in ccd_turn update_plan and keeps its compacted schema typed", () => {
-  const normalized = withDesktopToolSchemas("ccd_turn", updatePlanManifest());
-  expect(normalized).toBeDefined();
-  const server = shareOfServer(BUILT_IN_SHARE, "ccd_turn");
-  const compacted = compactMcpToolsListResult(normalized ?? {}, { server, dispatcher: undefined });
-  const [tool] = arrayField(compacted, "tools").filter(isJsonRecord);
-  const schema = recordField(tool, "inputSchema");
-  expect(arrayField(schema, "required")).toEqual(["scope"]);
-  expect(recordField(schema, "properties")).toBeDefined();
-});
 
 test("strips scope on step-only update_plan calls while keeping scope when items are present", () => {
   const stepOnly = prepareDesktopToolCall("ccd_turn", {

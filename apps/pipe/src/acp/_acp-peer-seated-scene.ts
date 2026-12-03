@@ -98,6 +98,16 @@ interface PeerView {
   readonly auth: string;
 }
 
+/** The scripted agent reads no MCP folder, so its servers stay on ACP and no notice is sent to connect them. */
+const BRIDGE_COMMAND: readonly string[] = [
+  RUNTIME,
+  PIPE,
+  "--acp",
+  "--acp-mcp-folder=off",
+  `--session-id=${SESSION}`,
+  "--agy-reads=off",
+];
+
 /**
  * Starts the bridge on a scripted `agy`, the only one its PATH can reach, and waits for its session record. With
  * `agent` left out, the agent opens a conversation, writes every prompt it is given to `prompts` and answers it.
@@ -123,7 +133,7 @@ async function startBridge(options: {
     launcherFlags.push(`--peer-socket=${options.peerSocket}`);
   }
   const child = Bun.spawn({
-    cmd: [RUNTIME, PIPE, "--acp", `--session-id=${SESSION}`, "--agy-reads=off", ...launcherFlags],
+    cmd: [...BRIDGE_COMMAND, ...launcherFlags],
     cwd: `${root}/project`,
     env: Object.fromEntries([
       ["HOME", root],

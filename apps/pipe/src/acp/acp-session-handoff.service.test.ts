@@ -17,11 +17,11 @@ import { runAcpSession } from "./acp-session.service.ts";
 /*
  * Outcome 3 tests for `seatd-pipe --acp`: mid-session `--resume` transcript handoff when `agy` opens a fresh
  * session, replayed `initialize`/`set_model`, and clean refusal of non-prefix `set_model`. On a cold handoff (refused
- * resume, then `session/new`) and a warm one alike, Desktop's `appendSystemPrompt` never reaches `agy`.
+ * resume, then `session/new`) and a warm one alike, Desktop's `appendSystemPrompt` reaches `agy` in its brief.
  */
 
 const NOT_FOUND_CODE = -32_004;
-/** Desktop's own appendSystemPrompt, which agy is never given (doc 37 §10, decision 2). */
+/** Desktop's own appendSystemPrompt, which agy is given whole in the session's brief. */
 const COLD_DESKTOP_APPEND = "Desktop-only cold-handoff rule lambda-77.";
 const EXPECTED_TRANSCRIPT_LINES = 2;
 
@@ -98,8 +98,9 @@ test("Outcome 3: prepends transcript handoff inline onto user prompt, answers se
   expect(agy.calls.map((call) => call.method)).toContain("session/new");
   expect(agy.calls.filter((call) => call.method === "session/resume")).toHaveLength(2);
   expect(findControlReply(harness.emitted, "set-1")).toMatchObject({ response: { subtype: "success" } });
+  // This agy takes no appended system prompt, so the brief, Desktop's prompt in it, rides the first prompt.
   expect(JSON.stringify(promptInputs[0])).toContain("<bridge_instructions>");
-  expect(JSON.stringify(agy.calls)).not.toContain("lambda-77");
+  expect(JSON.stringify(promptInputs[0])).toContain(COLD_DESKTOP_APPEND);
   expect(promptInputs).toHaveLength(1);
   expect(JSON.stringify(promptInputs[0])).toContain("We are debugging seatd.");
   expect(JSON.stringify(promptInputs[0])).toContain("Continue please");
@@ -119,7 +120,7 @@ test("Outcome 3: prepends transcript handoff inline onto user prompt, answers se
   });
 });
 
-test("a cold handoff with native append gives agy the bridge's guide on session/new alone, never Desktop's appendSystemPrompt", async () => {
+test("a cold handoff with native append gives agy the brief on a resume of the new session, and again when servers change", async () => {
   const promptInputs: JsonRecord[] = [];
   const agy = createHandoffAgy(promptInputs, { hasNativeAppend: true });
   const harness = createSessionHarness({
@@ -147,16 +148,17 @@ test("a cold handoff with native append gives agy the bridge's guide on session/
         const meta = recordField(call.params, "_meta");
         return stringField(recordField(recordField(meta, "antigravity"), "systemPrompt"), "append");
       });
-  const [created] = appendsOf("session/new");
-  const [refused, refreshed] = appendsOf("session/resume");
-  expect(created).toContain("call_mcp_tool");
-  // A resume appends nothing: agy adds a resume's append to what the session already holds, so the append the
-  // session was born with persists and a second copy would only stack up.
-  expect(refused).toBeUndefined();
-  expect(refreshed).toBeUndefined();
+  // An append given at session/new is kept for good, so the new session has none and is briefed on a resume.
+  expect(appendsOf("session/new")).toEqual([undefined]);
+  const [refused, briefed, refreshed] = appendsOf("session/resume");
+  expect(refused).toContain(COLD_DESKTOP_APPEND);
+  expect(briefed).toContain(COLD_DESKTOP_APPEND);
+  expect(briefed).not.toContain("### Server `ccd_view`");
+  expect(refreshed).toContain(COLD_DESKTOP_APPEND);
+  expect(refreshed).toContain("### Server `ccd_view`");
   expect(findControlReply(harness.emitted, "set-1")).toMatchObject({ response: { subtype: "success" } });
-  expect(JSON.stringify(agy.calls)).not.toContain("lambda-77");
   expect(JSON.stringify(promptInputs[0])).not.toContain("<bridge_instructions>");
+  expect(JSON.stringify(promptInputs[0])).not.toContain("lambda-77");
   expect(JSON.stringify(promptInputs[0])).toContain("We are debugging seatd.");
 });
 
@@ -230,9 +232,11 @@ test("resumes warm agy session via sessionMap and sends only delta turns added a
 
   const resumeCall = agy.calls.find((call) => call.method === "session/resume");
   expect(resumeCall?.params.sessionId).toBe("agy-warm-99");
-  // A warm resume appends nothing either: the session keeps the guide it was born with.
-  expect(resumeCall?.params).not.toHaveProperty("_meta");
-  expect(JSON.stringify(agy.calls)).not.toContain("kappa-93");
+  // A resume that carried no append would clear the one agy held, so a warm resume carries the whole brief.
+  expect(JSON.stringify(recordField(resumeCall?.params, "_meta"))).toContain(
+    "Desktop-only resume rule kappa-93.",
+  );
+  expect(agy.calls.filter((call) => call.method === "session/resume")).toHaveLength(1);
   expect(agy.calls.some((call) => call.method === "session/new")).toBe(false);
   expect(prompts).toHaveLength(1);
   expect(JSON.stringify(prompts[0])).toContain("Claude middle turn");

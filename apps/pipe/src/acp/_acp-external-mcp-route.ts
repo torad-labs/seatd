@@ -1,5 +1,5 @@
 import type { JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, stringField } from "./acp-json.policy.ts";
+import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 
 interface Endpoint {
   readonly url: string;
@@ -28,5 +28,14 @@ function requestAt(endpoint: Endpoint, method: string, sessionId?: string): Prom
   });
 }
 
+/** The `result` of the JSON-RPC reply a response carries; none when it carries no such reply. */
+async function resultOf(response: Response): Promise<JsonRecord | undefined> {
+  const reply: unknown = await response.json();
+  if (!isJsonRecord(reply)) {
+    return undefined;
+  }
+  return recordField(reply, "result");
+}
+
 export type { Endpoint };
-export { endpointOf, requestAt };
+export { endpointOf, requestAt, resultOf };

@@ -249,7 +249,8 @@ test("Claude's memory reaches agy's appended system prompt, never a transcript l
       { path: rulePath, type: "Project", text: rule },
     ],
   });
-  const opened = agy.calls.find((call) => call.method === "session/new");
+  // A new session is briefed on the resume that follows it (`acp-open-handshake.service.ts`).
+  const opened = agy.calls.find((call) => call.method === "session/resume");
   const append = stringField(
     recordField(recordField(recordField(opened?.params, "_meta"), "antigravity"), "systemPrompt"),
     "append",

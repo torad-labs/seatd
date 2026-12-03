@@ -1,4 +1,4 @@
-import type { JsonRecord, JsonValue } from "./acp.types.ts";
+import type { JsonRecord, JsonValue } from "./acp-json.types.ts";
 
 /*
  * Pure JSON record readers and wire-object builder for `seatd-pipe --acp`. `wireObject` constructs protocol

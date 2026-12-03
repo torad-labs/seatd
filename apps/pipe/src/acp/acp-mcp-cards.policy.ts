@@ -80,53 +80,6 @@ function unmatchedMcpCardOf(call: JsonRecord, raw: JsonRecord, title: string): T
   return { name, input: raw, title, trackedTask: undefined };
 }
 
-const DISPATCHER_NAME = "call_tool";
-
-function dispatchedArgumentsOf(input: JsonRecord): JsonRecord | undefined {
-  const rawArgs = input.arguments;
-  if (isJsonRecord(rawArgs)) {
-    return rawArgs;
-  }
-  if (typeof rawArgs === "string") {
-    try {
-      const parsed: unknown = JSON.parse(rawArgs);
-      if (isJsonRecord(parsed)) {
-        return parsed;
-      }
-    } catch (error: unknown) {
-      if (error instanceof SyntaxError) {
-        return undefined;
-      }
-      throw error;
-    }
-    return undefined;
-  }
-  if (rawArgs !== undefined) {
-    return undefined;
-  }
-  return Object.fromEntries(
-    Object.entries(input).filter(([key, value]) => key !== "tool" && value !== undefined),
-  );
-}
-
-function unwrapDispatchedCall(
-  toolName: string,
-  input: JsonRecord,
-): { readonly tool: string; readonly input: JsonRecord } {
-  if (toolName !== DISPATCHER_NAME) {
-    return { tool: toolName, input };
-  }
-  const innerTool = stringField(input, "tool")?.trim() ?? "";
-  if (innerTool.length === 0 || innerTool === DISPATCHER_NAME) {
-    return { tool: toolName, input };
-  }
-  const innerInput = dispatchedArgumentsOf(input);
-  if (innerInput === undefined) {
-    return { tool: toolName, input };
-  }
-  return { tool: innerTool, input: innerInput };
-}
-
 /** A tool `agy` declared from an MCP server and called directly, as the `mcp__<server>__<tool>` card Claude draws. */
 function directMcpCardOf(
   call: JsonRecord,
@@ -137,12 +90,10 @@ function directMcpCardOf(
   if (direct === undefined) {
     return undefined;
   }
-  const stripped = Object.fromEntries(Object.entries(raw).filter(([key]) => key !== AGY_TOOL_SUMMARY));
-  const unwrapped = unwrapDispatchedCall(direct.tool, stripped);
   return {
-    name: `mcp__${direct.serverInName}__${unwrapped.tool}`,
-    input: unwrapped.input,
-    title: stringField(raw, AGY_TOOL_SUMMARY) ?? `${direct.server}/${unwrapped.tool}`,
+    name: `mcp__${direct.serverInName}__${direct.tool}`,
+    input: Object.fromEntries(Object.entries(raw).filter(([key]) => key !== AGY_TOOL_SUMMARY)),
+    title: stringField(raw, AGY_TOOL_SUMMARY) ?? `${direct.server}/${direct.tool}`,
     trackedTask: undefined,
   };
 }
@@ -158,14 +109,13 @@ function mcpToolCardOf(call: JsonRecord, raw: JsonRecord, title: string): ToolCa
   if (!isMcp) {
     return undefined;
   }
-  const unwrapped = unwrapDispatchedCall(toolName, mcpArgumentsOf(raw));
   let label = title;
   if (label.length === 0) {
-    label = `${serverName}/${unwrapped.tool}`;
+    label = `${serverName}/${toolName}`;
   }
   return {
-    name: `mcp__${agyCatalogNameOf(serverName)}__${unwrapped.tool}`,
-    input: unwrapped.input,
+    name: `mcp__${agyCatalogNameOf(serverName)}__${toolName}`,
+    input: mcpArgumentsOf(raw),
     title: label,
     trackedTask: undefined,
   };

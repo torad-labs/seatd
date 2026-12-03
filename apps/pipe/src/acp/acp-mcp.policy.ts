@@ -7,7 +7,7 @@ import type {
 } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 import { EXTERNAL_ROUTE_PARAM, type ExternalHttpRoutes } from "./acp-mcp-external.policy.ts";
-import { shareOfServer } from "./acp-mcp-share.policy.ts";
+import { EMPTY_SHARE, shareOfServer } from "./acp-mcp-share.policy.ts";
 import type { McpShare } from "./acp-mcp-share.types.ts";
 import type { OwnMcpServer } from "./acp-mcp-status.types.ts";
 
@@ -198,10 +198,7 @@ function sessionCardServerNamesOf(
 
 /** The servers Desktop configured that `share` keeps from `agy`, in Desktop's order. */
 function offServerNamesOf(parsed: ParsedMcpServers, share: McpShare | undefined): readonly string[] {
-  if (share === undefined) {
-    return [];
-  }
-  return parsed.allNames.filter((name) => shareOfServer(share, name).isOff);
+  return parsed.allNames.filter((name) => shareOfServer(share ?? EMPTY_SHARE, name).isOff);
 }
 
 interface LoopbackAddress {
@@ -236,11 +233,7 @@ function acpMcpServersOf(
       if (binding !== undefined && bridge !== undefined) {
         return [loopbackRegistration(server.name, bridge, binding.id)];
       }
-      if (
-        "type" in server &&
-        share !== undefined &&
-        shareOfServer(share, server.name).isHttpBridged === true
-      ) {
+      if ("type" in server && shareOfServer(share ?? EMPTY_SHARE, server.name).isHttpBridged === true) {
         return [];
       }
       return [server];

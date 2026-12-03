@@ -8,8 +8,8 @@ import {
   withLaunchMcpConfigs,
 } from "./acp-mcp.policy.ts";
 import { rearmServerWatch } from "./acp-mcp-readback.service.ts";
+import { refreshMcpOnResume } from "./acp-mcp-resume.service.ts";
 import { appliedListOf } from "./acp-mcp-status.policy.ts";
-import { refreshMcpOnResume } from "./acp-session-bridge.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import { type AcpSessionState, storeManifests } from "./acp-session-mcp.service.ts";
 

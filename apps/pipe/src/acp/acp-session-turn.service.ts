@@ -1,4 +1,5 @@
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import { prepareTurnDelivery } from "./acp-delivery.service.ts";
 import { cancelOpenElicitationsForHuman } from "./acp-elicitation.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { isHeldByHooks } from "./acp-hook-admission.policy.ts";
@@ -16,6 +17,7 @@ import {
   yieldToWaitingNow,
 } from "./acp-inbox-steer.service.ts";
 import { stringField } from "./acp-json.policy.ts";
+import { enqueueMcpMutation } from "./acp-mcp-refresh.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { PeerDelivery } from "./acp-peer.types.ts";
 import { compactsBeforeAnswering } from "./acp-session-context.service.ts";
@@ -110,6 +112,8 @@ async function dispatchTurnPrompt(
   | undefined
 > {
   const { entry, pending } = options;
+  // In line with the session's MCP server changes: a brief built while one is applied would name half of it.
+  await enqueueMcpMutation(state, () => prepareTurnDelivery(state, live));
   state.wakeup?.beforeUserTurn();
   if (entry.peerDelivery !== undefined) {
     const sent = await submitPeerPrompt(state, live, entry, entry.peerDelivery);

@@ -10,12 +10,13 @@ import {
   withSession,
 } from "./acp-external-mcp-http.adapter.ts";
 import { readMcpRpc } from "./acp-external-mcp-response.adapter.ts";
-import { withMcpServerInstructions } from "./acp-guidance.policy.ts";
 import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
-import { dispatcherToolOf, undispatchedCallOf } from "./acp-mcp-dispatch.policy.ts";
-import { compactMcpToolsListResult } from "./acp-mcp-schema.policy.ts";
-import { shareOfServer, toolNamesOf } from "./acp-mcp-share.policy.ts";
-import type { McpShare } from "./acp-mcp-share.types.ts";
+
+/*
+ * The bridge's proxy for an external Streamable HTTP MCP server the person's share routes through it
+ * (`bridgeHttp`): the agent reaches the server on the loopback with the bridge's bearer, and the server's own
+ * headers go only to the server. What the server says of itself and its tools passes through whole.
+ */
 
 const CLEANUP_MS = 5000;
 const HTTP_BAD_REQUEST = 400;
@@ -27,7 +28,6 @@ async function initializeExternal(
   session: ExternalSession,
   rpc: JsonRecord,
   signal: AbortSignal,
-  share: McpShare,
 ): Promise<Response> {
   const response = await sendUpstream(session, "POST", signal, { rpc });
   if (!response.ok) {
@@ -56,39 +56,16 @@ async function initializeExternal(
     }
     session.tools = catalog;
   }
-  const instructions = withMcpServerInstructions(session.target.name, result, session.tools, { share });
-  const welcome = withSession(session, { ...reply, result: instructions });
+  session.initializeResult = result;
+  const welcome = withSession(session, reply);
   session.isReady = true;
   return welcome;
-}
-
-function shareOfCatalog(
-  session: ExternalSession,
-  share: McpShare,
-): {
-  readonly server: ReturnType<typeof shareOfServer>;
-  readonly dispatcher: JsonRecord | undefined;
-} {
-  const tools = session.tools ?? {};
-  const names = toolNamesOf(tools);
-  const server = shareOfServer(share, session.target.name, names.length);
-  if (names.includes(share.dispatcher)) {
-    return { server: { ...server, eager: "*" }, dispatcher: undefined };
-  }
-  const dispatcher = dispatcherToolOf({
-    serverName: session.target.name,
-    server,
-    dispatcher: share.dispatcher,
-    toolsListResult: tools,
-  });
-  return { server, dispatcher };
 }
 
 async function handleExternalPost(
   session: ExternalSession,
   rpc: JsonRecord,
   signal: AbortSignal,
-  share: McpShare,
 ): Promise<Response> {
   const method = stringField(rpc, "method");
   if (method === "notifications/initialized") {
@@ -102,20 +79,11 @@ async function handleExternalPost(
       }
       session.tools = catalog;
     }
-    const result = compactMcpToolsListResult(session.tools, shareOfCatalog(session, share));
-    const response = withSession(session, { jsonrpc: "2.0", id: rpc.id, result });
-    session.listedTools = result;
+    const response = withSession(session, { jsonrpc: "2.0", id: rpc.id, result: session.tools });
+    session.listedTools = session.tools;
     return response;
   }
-  let outgoing = rpc;
-  if (method === "tools/call" && shareOfCatalog(session, share).dispatcher !== undefined) {
-    const dispatched = undispatchedCallOf(rpc, share.dispatcher);
-    if (dispatched.kind === "refused") {
-      return withSession(session, dispatched.reply);
-    }
-    outgoing = dispatched.message;
-  }
-  const response = await sendUpstream(session, "POST", signal, { rpc: outgoing });
+  const response = await sendUpstream(session, "POST", signal, { rpc });
   if (response.status === HTTP_NOT_FOUND) {
     return upstreamFailure(response, rpc.id);
   }
@@ -157,7 +125,6 @@ function closeSession(session: ExternalSession, log: McpLog): void {
 interface ExternalRoute {
   readonly request: Request;
   readonly target: RemoteMcpServer;
-  readonly share: McpShare;
 }
 
 type ExternalSessions = Map<RemoteMcpServer, ExternalSession>;
@@ -165,11 +132,11 @@ type ExternalSessions = Map<RemoteMcpServer, ExternalSession>;
 async function existingResponse(
   session: ExternalSession,
   request: Request,
-  options: { readonly rpc: JsonRecord | undefined; readonly signal: AbortSignal; readonly share: McpShare },
+  options: { readonly rpc: JsonRecord | undefined; readonly signal: AbortSignal },
 ): Promise<Response> {
-  const { rpc, signal, share } = options;
+  const { rpc, signal } = options;
   if (rpc !== undefined) {
-    return handleExternalPost(session, rpc, signal, share);
+    return handleExternalPost(session, rpc, signal);
   }
   if (request.method === "GET" || request.method === "DELETE") {
     const response = await sendUpstream(session, request.method, signal, { request });
@@ -187,13 +154,13 @@ async function serveExisting(
   rpc: JsonRecord | undefined,
   sessions: ExternalSessions,
 ): Promise<Response> {
-  const { request, share, target } = route;
+  const { request, target } = route;
   const isDelete = request.method === "DELETE";
   let { signal } = request;
   if (!isDelete) {
     signal = AbortSignal.any([signal, session.controller.signal]);
   }
-  const response = await existingResponse(session, request, { rpc, signal, share });
+  const response = await existingResponse(session, request, { rpc, signal });
   if ((response.status === HTTP_NOT_FOUND || (isDelete && response.ok)) && sessions.get(target) === session) {
     sessions.delete(target);
     session.controller.abort();
@@ -207,7 +174,7 @@ async function serveExternal(
   rpc: JsonRecord | undefined,
   log: McpLog,
 ): Promise<Response> {
-  const { request, target, share } = route;
+  const { request, target } = route;
   const method = stringField(rpc, "method");
   if (method === "server/discover") {
     return Response.json({ jsonrpc: "2.0", id: rpc?.id, result: {} });
@@ -225,7 +192,7 @@ async function serveExternal(
     sessions.set(target, session);
     const signal = AbortSignal.any([request.signal, session.controller.signal]);
     try {
-      return await initializeExternal(session, rpc, signal, share);
+      return await initializeExternal(session, rpc, signal);
     } finally {
       if (!session.isReady) {
         if (sessions.get(target) === session) {
@@ -244,12 +211,15 @@ async function serveExternal(
 function createExternalMcpProxy(log: McpLog): {
   serve(route: ExternalRoute): Promise<Response>;
   listedToolsOf(target: RemoteMcpServer): JsonRecord | undefined;
+  /** What the server's `initialize` answered on this route, its `instructions` among it. */
+  initializedOf(target: RemoteMcpServer): JsonRecord | undefined;
   clear(): void;
   retain(targets: ReadonlySet<RemoteMcpServer>): void;
 } {
   const sessions: ExternalSessions = new Map();
   return {
     listedToolsOf: (target: RemoteMcpServer) => sessions.get(target)?.listedTools,
+    initializedOf: (target: RemoteMcpServer) => sessions.get(target)?.initializeResult,
     serve: async (route: ExternalRoute): Promise<Response> => {
       const { request } = route;
       let rpc: JsonRecord | undefined;

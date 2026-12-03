@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { controlLine, findControlReply } from "./_acp-fake.ts";
 import {
   AUDIT_DISCOVERY,
-  appendedPromptOf,
   blocksOfPrompt,
+  briefGivenTo,
   callsOf,
   createSkillsAgy,
   finishSkills,
@@ -14,6 +14,7 @@ import {
   promptCallsOf,
   reloadSkillsIn,
   replyBodyOf,
+  skillIndexIn,
   startSkillsWorld,
   userLine,
   userTurnIn,
@@ -26,7 +27,7 @@ import { wireObject } from "./acp-json.policy.ts";
  * Behavior tests for typed skills in a running session, ported from Splice's DesktopSkillsTest and AcpSkillsTest:
  * a typed skill expands for `agy` behind the roster gate while Desktop and the transcript keep what was typed,
  * attachments around it stay attached, and `reload_skills` re-reads the disk (mid-turn and before `initialize`
- * alike). What `session/new` carries is in `acp-session-skills-open.service.test.ts`.
+ * alike). What an opened session is given is in `acp-session-skills-open.service.test.ts`.
  */
 
 // A reply that comes inline arrives within a few polls; one queued behind the turn never does.
@@ -219,5 +220,5 @@ test("reload_skills before initialize lists the local skills without opening agy
   await initializeSkills(world);
   await finishSkills(world);
   expect(callsOf(agy, "session/new")).toHaveLength(1);
-  expect(appendedPromptOf(callsOf(agy, "session/new")[0])).toBe(INDEX_TEXT);
+  expect(skillIndexIn(briefGivenTo(agy))).toBe(INDEX_TEXT);
 });

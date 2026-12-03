@@ -111,81 +111,19 @@ test("of two servers agy writes alike, the one already named as agy writes it na
   }
 });
 
-test("unwraps call_tool dispatcher envelopes into Desktop's own mcp__<server>__<tool> card", () => {
-  expect(
-    toolCardOf(
-      {
-        name: "mcp_ccd_session_call_tool",
-        rawInput: wireObject([
-          ["tool", "start_session"],
-          ["arguments", wireObject([["title", "Worker"]])],
-          ["toolSummary", "Start sibling session"],
-        ]),
-      },
-      SERVERS,
-    ),
-  ).toEqual({
-    name: "mcp__ccd_session__start_session",
-    input: wireObject([["title", "Worker"]]),
-    title: "Start sibling session",
-    trackedTask: undefined,
-  });
-  expect(
-    toolCardOf({
-      name: "call_mcp_tool",
-      rawInput: wireObject([
-        ["ServerName", "ccd_session"],
-        ["ToolName", "call_tool"],
-        [
-          "Arguments",
-          wireObject([
-            ["tool", "start_session"],
-            ["arguments", '{"title":"Worker"}'],
-          ]),
-        ],
-      ]),
-    }),
-  ).toMatchObject({
-    name: "mcp__ccd_session__start_session",
-    input: { title: "Worker" },
-    title: "ccd_session/start_session",
-  });
-});
-
-test("normalizes space-separated ServerName on flat call_tool arguments and preserves refused broken JSON envelopes", () => {
+test("a call through call_mcp_tool is drawn as Desktop's own mcp__<server>__<tool> card, a spaced server name included", () => {
   expect(
     toolCardOf({
       name: "call_mcp_tool",
       rawInput: wireObject([
         ["ServerName", "Claude Browser"],
-        ["ToolName", "call_tool"],
-        [
-          "Arguments",
-          wireObject([
-            ["tool", "tabs_close"],
-            ["tabId", "tab-1"],
-          ]),
-        ],
+        ["ToolName", "tabs_close"],
+        ["Arguments", wireObject([["tabId", "tab-1"]])],
       ]),
     }),
   ).toMatchObject({
     name: "mcp__Claude_Browser__tabs_close",
     input: { tabId: "tab-1" },
     title: "Claude Browser/tabs_close",
-  });
-  expect(
-    toolCardOf(
-      {
-        name: "mcp_ccd_session_call_tool",
-        rawInput: wireObject([
-          ["tool", "start_session"],
-          ["arguments", "{broken"],
-        ]),
-      },
-      SERVERS,
-    ),
-  ).toMatchObject({
-    name: "mcp__ccd_session__call_tool",
-    input: { tool: "start_session", arguments: "{broken" },
   });
 });

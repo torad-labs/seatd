@@ -17,6 +17,7 @@ import { lastUuidOfTranscript } from "../acp/acp-transcript.policy.ts";
 import { createTurnDrawer } from "../acp/acp-turn.service.ts";
 import type { CodexState, LiveCodex } from "./codex.types.ts";
 import { drainCodexIncoming, forwardSdkToDesktop } from "./codex-events.service.ts";
+import { codexBridgeReshapeOf } from "./codex-mcp-reshape.policy.ts";
 import { approvalPolicyOf, type CodexSandboxMode, sandboxModeOf } from "./codex-permission.policy.ts";
 import {
   CODEX_DEFAULT_CONTEXT_WINDOW,
@@ -195,8 +196,11 @@ async function prepareCodexMcp(state: CodexState, parsedMcp: ParsedMcpServers): 
       hostSessionId: state.deps.hostSessionId,
       forward: (serverName: string, message: JsonRecord) => forwardSdkToDesktop(state, serverName, message),
       manifestOf: (serverName: string) => state.sdkManifests.get(serverName),
-      extraInstructionsOf: (serverName: string) =>
-        gatewayModelsNoteForServer(serverName, state.gatewayModelsNote),
+      reshape: codexBridgeReshapeOf({
+        manifestOf: (serverName: string) => state.sdkManifests.get(serverName),
+        extraInstructionsOf: (serverName: string) =>
+          gatewayModelsNoteForServer(serverName, state.gatewayModelsNote),
+      }),
     });
   }
   return effectiveMcp;

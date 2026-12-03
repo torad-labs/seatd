@@ -1,14 +1,13 @@
 import { expect, test } from "bun:test";
-import type { JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
-import { mcpToolReferenceForInstructions } from "./acp-mcp-reference.policy.ts";
-import { compactMcpToolsListResult } from "./acp-mcp-schema.policy.ts";
+import type { JsonRecord } from "../acp/acp.types.ts";
+import { arrayField, isJsonRecord, stringField, wireObject } from "../acp/acp-json.policy.ts";
+import { compactMcpToolsListResult } from "./codex-mcp-compact.policy.ts";
+import { mcpToolReferenceForInstructions } from "./codex-mcp-reference.policy.ts";
 
 /*
- * Behavior tests for `acp-mcp-schema.policy.ts`: verifies Tier-1 structural compaction for compact tools,
- * Tier-2 object fallback for wide multi-parameter tools (like `start_session`) so every Desktop tool stays
- * under `agy`'s eager budget cutoff even in 100+ skill repos, and full typed/enum parameter preservation in
- * `instructions.md`.
+ * Behavior tests for `codex-mcp-compact.policy.ts`, the compaction the Codex translator still asks of the shared
+ * bridge: structural compaction for compact tools, the object fallback for wide multi-parameter tools (like
+ * `start_session`), and typed and enum parameters kept in the instructions' tool reference.
  */
 
 const MAX_TOOL_BYTES = 380;

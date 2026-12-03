@@ -1,7 +1,9 @@
 import type { CheckpointStep } from "./acp-compaction.types.ts";
-import type { McpShare } from "./acp-mcp-share.types.ts";
+import type { DeliveryEdges } from "./acp-delivery.types.ts";
+import type { JsonRecord, JsonValue } from "./acp-json.types.ts";
 import type { AppliedMcpServer } from "./acp-mcp-status.types.ts";
-import type { AcpMcpServer, RemoteMcpServer } from "./acp-mcp-transport.types.ts";
+import type { AcpMcpServer } from "./acp-mcp-transport.types.ts";
+import type { SdkBridgeHandle, SdkBridgeOptions, SdkMcpManifest } from "./acp-sdk-bridge.types.ts";
 import type { AcpSessionEdges } from "./acp-session-deps.types.ts";
 import type { AgyCommand, DiscoveredSkills } from "./acp-skills.types.ts";
 import type { TrackedTaskMeta } from "./acp-task.types.ts";
@@ -10,12 +12,6 @@ import type { TrackedTaskMeta } from "./acp-task.types.ts";
  * Shapes for `seatd-pipe --acp` (Claude Desktop stream-json <-> ACP bridge): protocol records, parsed CLI flags,
  * normalized MCP server entries, tool cards, and the edge ports that isolate I/O so the session logic is pure.
  */
-
-type JsonPrimitive = string | number | boolean | null;
-type JsonValue = JsonPrimitive | readonly JsonValue[] | JsonRecord;
-interface JsonRecord {
-  readonly [key: string]: JsonValue | undefined;
-}
 
 interface AgyModelEntry {
   readonly id: string;
@@ -46,11 +42,6 @@ interface ToolCard {
   readonly input: JsonRecord;
   readonly title: string;
   readonly trackedTask: TrackedTaskMeta | undefined;
-}
-
-interface SdkMcpManifest {
-  readonly initializeResult: JsonRecord | undefined;
-  readonly toolsListResult: JsonRecord | undefined;
 }
 
 interface ParsedMcpServers {
@@ -100,31 +91,6 @@ interface AcpConnection {
   incoming(): AsyncIterable<JsonRecord>;
   lastWords(): string;
   close(): void;
-}
-
-interface SdkBridgeHandle {
-  readonly urlPrefix: string;
-  readonly token: string;
-  resetSessions?(): void;
-  retainExternalHttp?(targets: ReadonlySet<RemoteMcpServer>): void;
-  /** The tools served to agy by this particular loopback route, not the shared on-disk catalog. */
-  listedExternalToolsOf?(target: RemoteMcpServer): JsonRecord | undefined;
-  close(): void;
-}
-
-type SdkMessageForwarder = (serverName: string, message: JsonRecord) => Promise<JsonRecord | undefined>;
-
-interface SdkBridgeOptions {
-  readonly hostSessionId?: string | undefined;
-  approveCall?(serverName: string, message: JsonRecord, options: { signal: AbortSignal }): Promise<boolean>;
-  forward(serverName: string, message: JsonRecord): Promise<JsonRecord | undefined>;
-  externalHttpOf?(serverName: string, routeId: string): RemoteMcpServer | undefined;
-  manifestOf?(serverName: string): SdkMcpManifest | undefined;
-  extraInstructionsOf?(serverName: string): string | undefined;
-  readonly share?: McpShare | undefined;
-  /** `agy` listed a relayed server's tools on the loopback, given `toolsListResult`: it is connecting that server. */
-  onToolsListed?(serverName: string, toolsListResult: JsonRecord): void;
-  readonly log?: ((line: string) => void) | undefined;
 }
 
 interface TranscriptStore {
@@ -236,7 +202,7 @@ interface WakeupWatchPort {
   watch(options: { readonly agySessionId: string; onStep(step: WakeupTranscriptStep): void }): WakeupWatcher;
 }
 
-interface AcpSessionDeps extends AcpSessionEdges {
+interface AcpSessionDeps extends AcpSessionEdges, DeliveryEdges {
   readonly hostSessionId?: string | undefined;
   readonly cwd: string;
   readonly prefix: string;
@@ -255,7 +221,6 @@ interface AcpSessionDeps extends AcpSessionEdges {
   openSessionRecord(sessionId: string): SessionRecordStore;
   readonly sessionMap?: AcpSessionMapStore;
   readAgyUsage?(agySessionId: string): Promise<TurnUsage | undefined>;
-  listGatewayModels?(): Promise<readonly string[]>;
   discoverSkills?(): Promise<DiscoveredSkills>;
   readonly subagentWatch?: SubagentWatchPort | undefined;
   readonly wakeupWatch?: WakeupWatchPort | undefined;
@@ -265,7 +230,15 @@ interface AcpSessionDeps extends AcpSessionEdges {
   readonly yieldedIdleMs?: number | undefined;
 }
 
+export type { McpRegistration } from "./acp-delivery.types.ts";
+export type { JsonRecord, JsonValue } from "./acp-json.types.ts";
 export type { AcpMcpServer, NameValuePair, RemoteMcpServer } from "./acp-mcp-transport.types.ts";
+export type {
+  SdkBridgeHandle,
+  SdkBridgeOptions,
+  SdkMcpManifest,
+  SdkMessageForwarder,
+} from "./acp-sdk-bridge.types.ts";
 // The skill shapes live with the catalog; every other bridge file reads them through here.
 export type { AgyCommand, DiscoveredSkills } from "./acp-skills.types.ts";
 export type {
@@ -277,14 +250,7 @@ export type {
   AgyModelEntry,
   AgyRoster,
   ClaudeLaunchArgs,
-  JsonPrimitive,
-  JsonRecord,
-  JsonValue,
   ParsedMcpServers,
-  SdkBridgeHandle,
-  SdkBridgeOptions,
-  SdkMcpManifest,
-  SdkMessageForwarder,
   SessionLook,
   SessionRecordStore,
   SubagentStepEvent,

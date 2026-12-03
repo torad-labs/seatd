@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type Endpoint, endpointOf, requestAt } from "./_acp-external-mcp-route.ts";
+import { type Endpoint, endpointOf, requestAt, resultOf } from "./_acp-external-mcp-route.ts";
 import {
   controlLine,
   createFakeAgy,
@@ -12,7 +12,7 @@ import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 import { startSdkMcpBridge } from "./acp-mcp-bridge.adapter.ts";
-import { BUILT_IN_SHARE, parseMcpShare } from "./acp-mcp-share.policy.ts";
+import { EMPTY_SHARE, parseMcpShare } from "./acp-mcp-share.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 const SERVER = "external-test";
@@ -116,7 +116,7 @@ function startUpstream(firstTool = ORIGINAL_TOOL): ReturnType<typeof Bun.serve> 
   });
 }
 
-test("a large external HTTP catalog stays discoverable and a dispatcher call reaches its authenticated upstream", async () => {
+test("a large external HTTP catalog is listed whole and a call to any tool reaches its authenticated upstream", async () => {
   const upstream = startUpstream();
   const target = {
     name: SERVER,
@@ -125,7 +125,7 @@ test("a large external HTTP catalog stays discoverable and a dispatcher call rea
     headers: [{ name: "Authorization", value: UPSTREAM_AUTH }],
   };
   const bridge = await startSdkMcpBridge({
-    share: BUILT_IN_SHARE,
+    share: EMPTY_SHARE,
     externalHttpOf: (name: string, routeId: string) => {
       if (name === SERVER && routeId === ROUTE_ID) {
         return target;
@@ -149,23 +149,23 @@ test("a large external HTTP catalog stays discoverable and a dispatcher call rea
     expect(initialized.status).toBe(HTTP_OK);
     expect(initialized.headers.get("mcp-session-id")).toBe(UPSTREAM_SESSION);
     headers.set("mcp-session-id", UPSTREAM_SESSION);
-    const hello: unknown = await initialized.json();
-    expect(isJsonRecord(hello) && stringField(recordField(hello, "result"), "instructions")).toContain(
-      "tool_64",
-    );
+    expect(await resultOf(initialized)).toEqual({
+      protocolVersion: "2025-03-26",
+      serverInfo: { name: SERVER, version: "1" },
+      capabilities: { tools: {} },
+    });
 
-    const listed = await post(2, "tools/list");
-    const list: unknown = await listed.json();
-    expect(
-      isJsonRecord(list) &&
-        arrayField(recordField(list, "result"), "tools")
-          .filter(isJsonRecord)
-          .map((tool) => tool.name),
-    ).toEqual(["call_tool"]);
+    const tools = arrayField(await resultOf(await post(2, "tools/list")), "tools").filter(isJsonRecord);
+    expect(tools).toHaveLength(TOOL_COUNT);
+    expect(tools.at(-1)).toEqual({
+      name: LAST_TOOL,
+      description: "Return the supplied value from tool 64.",
+      inputSchema: HTTP_TOOL_SCHEMA,
+    });
 
     const result = await post(FIXTURE_CALL_ID, "tools/call", {
-      name: "call_tool",
-      arguments: { tool: LAST_TOOL, arguments: { value: "hello" } },
+      name: LAST_TOOL,
+      arguments: { value: "hello" },
     });
     expect(result.headers.get("content-type")).toContain("text/event-stream");
     expect(await result.text()).toContain('"text":"tool_64:hello"');
@@ -231,7 +231,11 @@ async function connector(
 }
 
 function connectedTo(tool: string): JsonRecord {
-  return { status: "connected", config: { type: "http" }, tools: [{ name: tool }, { name: "call_tool" }] };
+  return {
+    status: "connected",
+    config: { type: "http" },
+    tools: expect.arrayContaining([expect.objectContaining({ name: tool })]),
+  };
 }
 
 test.each(["accepted", "refused"] as const)(
@@ -247,7 +251,7 @@ test.each(["accepted", "refused"] as const)(
     const harness = createSessionHarness({ agy, argv: [], agyCatalog: catalog });
     const { share } = parseMcpShare(
       JSON.stringify({
-        servers: { [SERVER]: { bridgeHttp: true, eager: [ORIGINAL_TOOL, REPLACEMENT_TOOL] } },
+        servers: { [SERVER]: { bridgeHttp: true } },
       }),
     );
     const stdin = createLineStream();

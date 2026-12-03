@@ -1,14 +1,14 @@
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
 import {
-  appendedPromptOf,
   blocksOfPrompt,
-  callsOf,
+  briefGivenTo,
   commandRowsOf,
   createSkillsAgy,
   finishSkills,
   helloWithAppend,
   initializeSkills,
   promptCallsOf,
+  skillIndexIn,
   startSkillsWorld,
   userLine,
   userTurnIn,
@@ -41,7 +41,7 @@ async function realOf(path: string): Promise<string> {
 }
 
 interface Opened {
-  /** The skill index `agy` was given as the new session's appended system prompt, line by line. */
+  /** The skill index `agy` was given in the new session's brief, line by line. */
   readonly index: readonly string[];
   /** What Desktop's slash menu offers: each name the person can type, with the description shown. */
   readonly menu: ReadonlyMap<string, string | undefined>;
@@ -59,7 +59,7 @@ async function openedOver(catalog: SkillCatalog, typed: readonly string[] = []):
   }
   await finishSkills(world);
   return {
-    index: (appendedPromptOf(callsOf(agy, "session/new")[0]) ?? "").split("\n"),
+    index: skillIndexIn(briefGivenTo(agy)).split("\n"),
     menu: new Map(
       commandRowsOf(reply).map((row) => [stringField(row, "name") ?? "", stringField(row, "description")]),
     ),

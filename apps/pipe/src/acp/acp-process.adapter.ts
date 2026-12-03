@@ -7,6 +7,7 @@ import type {
   SessionRecordStore,
   TurnUsage,
 } from "./acp.types.ts";
+import { type AgyRegistration, createAgyRegistration } from "./acp-agy-registration.adapter.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { parseClaudeArgs } from "./acp-args.policy.ts";
 import { type AcpBridgeConfig, parseAcpBridgeConfig } from "./acp-bridge-config.policy.ts";
@@ -25,12 +26,14 @@ import {
   linesOfBytes,
   translatorFilesOf,
 } from "./acp-files.adapter.ts";
-import { fetchGatewayModelIds } from "./acp-gateway-models.adapter.ts";
+import { readGatewayModels } from "./acp-gateway-models.adapter.ts";
+import type { GatewayModels } from "./acp-gateway-models.policy.ts";
 import { hookEdgesOf } from "./acp-hook-edges.adapter.ts";
 import { createLaunchWitness, type LaunchWitness } from "./acp-launch-witness.adapter.ts";
 import { startSdkMcpBridge } from "./acp-mcp-bridge.adapter.ts";
 import { readMcpShare } from "./acp-mcp-share.adapter.ts";
 import { readClaudeMemory } from "./acp-memory.adapter.ts";
+import { desktopModelIdsOf } from "./acp-model-ids.policy.ts";
 import { readOwnMcpServers } from "./acp-own-mcp.adapter.ts";
 import { ownedScheduleClock } from "./acp-owned-schedules.service.ts";
 import type { PeerEnv, PeerInbox, PeerInboxOptions } from "./acp-peer.types.ts";
@@ -74,7 +77,6 @@ function agyEdgesOf(options: {
     readAgyRuleFiles: (): Promise<readonly MemoryFileText[]> => readAgyRuleFiles(agy, cwd),
     readClaudeMemory: (): Promise<readonly MemoryFileText[]> =>
       readClaudeMemory({ cwd, configDir, home: Bun.env.HOME, agy }),
-    listGatewayModels: (): Promise<readonly string[]> => fetchGatewayModelIds(Bun.env),
     subagentWatch: createSubagentWatchPort(agy),
     wakeupWatch: createWakeupWatchPort(agy),
     canSteerTurns: true,
@@ -88,6 +90,8 @@ interface AcpProcessOptions {
   readonly agy: AgyState;
   /** Ties each command `agy` launches to its call (`acp-launch-witness.adapter.ts`); none when it is left out. */
   readonly witness?: LaunchWitness | undefined;
+  /** `agy`'s MCP folder (`acp-agy-registration.adapter.ts`); none when its servers go over ACP. */
+  readonly registration?: AgyRegistration | undefined;
 }
 
 function ownMcpServersOfBridge(
@@ -124,12 +128,7 @@ async function ownSetupOf(
   });
   return {
     discoverSkills: () => skillCatalog.load(),
-    mcpShare: await readMcpShare({
-      path: bridge.mcpSharePath,
-      isDefaultAgy: bridge.isDefaultAgy,
-      log,
-      resolve,
-    }),
+    mcpShare: await readMcpShare({ path: bridge.mcpSharePath, log, resolve }),
     ...(await hookEdgesOf({
       bridge,
       cwd,
@@ -139,6 +138,7 @@ async function ownSetupOf(
       log,
       resolve,
       witness: options.witness,
+      mcpFolder: options.registration?.dir,
     })),
   };
 }
@@ -191,6 +191,9 @@ async function createAcpProcessDeps(options: AcpProcessOptions): Promise<AcpSess
     stopCommand: (target: CommandStopTarget): Promise<CommandStopResult> =>
       stopCommandUnder({ rootPid: process.pid, witnessDir: options.witness?.dir }, target),
     forgetLaunch: (callId: string): void => options.witness?.forget(callId),
+    desktopModelIds: desktopModelIdsOf(bridge.restArgv),
+    readGatewayModels: (): Promise<GatewayModels> => readGatewayModels(Bun.env),
+    agyRegistration: options.registration,
     ...agySpecific,
   };
 }
@@ -218,7 +221,12 @@ async function runAcpProcess(bridge: AcpBridgeConfig, signals: AcpShutdownSignal
     witness = createLaunchWitness({ env: Bun.env, isScheduleDenied: bridge.isScheduleOwner === true, log });
     signals.cleanup.add((): void => witness?.close());
   }
-  const deps = await createAcpProcessDeps({ bridge, launch, cwd, agy, witness });
+  let registration: AgyRegistration | undefined;
+  if (bridge.hasMcpFolder === true) {
+    registration = createAgyRegistration({ env: Bun.env });
+    signals.cleanup.add((): void => registration?.close());
+  }
+  const deps = await createAcpProcessDeps({ bridge, launch, cwd, agy, witness, registration });
   await runAcpSession(deps, linesOfBytes(process.stdin), {
     shutdown: signals.requested,
     onPart: signals.cleanup.add,

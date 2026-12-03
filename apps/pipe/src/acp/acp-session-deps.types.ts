@@ -42,7 +42,7 @@ interface AcpSessionEdges extends PeerEdges {
   readonly ownedScheduleClock?: OwnedScheduleClock | undefined;
   /** The Claude Code settings hooks the session runs (`acp-hooks.service.ts`); none runs none. */
   readonly hooks?: SettingsHooks | undefined;
-  /** What each MCP server gets of `agy`'s tool budget, read once at start (`--acp-mcp-share`). */
+  /** The servers the person keeps from the agent or routes through the bridge, read once at start (`--acp-mcp-share`). */
   readonly mcpShare?: McpShare | undefined;
   /**
    * Stops a command `agy` runs among this process's descendants, by signalling its process group: the process its

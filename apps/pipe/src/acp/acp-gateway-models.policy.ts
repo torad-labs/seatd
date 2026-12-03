@@ -123,6 +123,12 @@ function gatewayModelsNoteForServer(serverName: string, note: string | undefined
   return note;
 }
 
+/** The gateway's model ids, or why there are none. */
+type GatewayModels =
+  | { readonly kind: "ids"; readonly ids: readonly string[] }
+  | { readonly kind: "none"; readonly reason: string };
+
+export type { GatewayModels };
 export {
   gatewayAuthHeadersOf,
   gatewayModelsNoteForServer,

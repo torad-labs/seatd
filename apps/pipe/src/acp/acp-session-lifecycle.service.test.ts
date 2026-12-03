@@ -18,8 +18,8 @@ import { runAcpSession } from "./acp-session.service.ts";
 /*
  * Lifecycle tests for `seatd-pipe --acp`: the `<pid>.json` record lives from startup to EOF whether or not `agy`
  * opened; a failed open closes the agent it started and the next turn tries again; a dead `agy` releases the SDK
- * MCP calls it was waiting on; a fresh session after a crash gets the bridge's guidance again, and never Desktop's
- * `appendSystemPrompt`; and Desktop is offered agy's commands followed by the skills and commands on disk.
+ * MCP calls it was waiting on; a fresh session after a crash gets the session's brief again, Desktop's prompt in
+ * it; and Desktop is offered agy's commands followed by the skills and commands on disk.
  */
 
 const SESSION_NOT_FOUND = -32_002;
@@ -179,7 +179,7 @@ function guidanceAgy(options: { readonly canResume: boolean }): FakeAgy {
   });
 }
 
-test("a brand-new agy session after a crash gets the bridge's guidance on its first prompt again, never Desktop's", async () => {
+test("a brand-new agy session after a crash gets the whole brief, Desktop's prompt in it, on its first prompt again", async () => {
   const first = guidanceAgy({ canResume: true });
   const second = guidanceAgy({ canResume: false });
   const spawnOrder = [first.connection];
@@ -209,9 +209,11 @@ test("a brand-new agy session after a crash gets the bridge's guidance on its fi
   const firstPrompt = first.calls.find((call) => call.method === "session/prompt");
   const secondPrompt = second.calls.find((call) => call.method === "session/prompt");
   expect(second.calls.some((call) => call.method === "session/new")).toBe(true);
-  expect(JSON.stringify(firstPrompt?.params.prompt)).toContain("call_mcp_tool");
-  expect(JSON.stringify(secondPrompt?.params.prompt)).toContain("call_mcp_tool");
-  expect(JSON.stringify([first.calls, second.calls])).not.toContain("Answer in haiku.");
+  for (const prompt of [firstPrompt, secondPrompt]) {
+    expect(JSON.stringify(prompt?.params.prompt)).toContain("<bridge_instructions>");
+    expect(JSON.stringify(prompt?.params.prompt)).toContain("Answer in haiku.");
+    expect(JSON.stringify(prompt?.params.prompt)).toContain("### Server `ccd_turn`");
+  }
 });
 
 test("Desktop is offered agy's commands first, then the skills and commands on disk, each name once", async () => {

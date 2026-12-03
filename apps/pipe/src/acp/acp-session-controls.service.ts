@@ -1,5 +1,6 @@
 import type { AcpAnswer, JsonRecord, ParsedMcpServers } from "./acp.types.ts";
 import { upstreamModelOf } from "./acp-args.policy.ts";
+import { desktopPromptOf } from "./acp-brief.policy.ts";
 import { permissionOutcomeOf, pickPermissionOption, unusableReasonOf } from "./acp-control.policy.ts";
 import { controlError, controlOk, initializedResponse } from "./acp-control-frames.policy.ts";
 import { settleElicitationResponse } from "./acp-elicitation.service.ts";
@@ -16,10 +17,11 @@ import {
   handleSetMcpServersControl,
   pruneRemovedManifests,
 } from "./acp-mcp-refresh.service.ts";
+import { refreshMcpOnResume } from "./acp-mcp-resume.service.ts";
 import { appliedListOf } from "./acp-mcp-status.policy.ts";
 import { writeMcpStatus } from "./acp-mcp-status.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
-import { refreshMcpOnResume, settleMcpResponse } from "./acp-session-bridge.service.ts";
+import { settleMcpResponse } from "./acp-session-bridge.service.ts";
 import { handleDesktopCommand } from "./acp-session-commands.service.ts";
 import { writeContextUsage } from "./acp-session-context.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
@@ -30,8 +32,8 @@ import { startPlaceKey } from "./acp-start-session-approval.service.ts";
 import { steerQueuedUser } from "./acp-turn-steer.service.ts";
 
 /*
- * Queued control-plane dispatch for `seatd-pipe --acp`: `initialize` (whose `appendSystemPrompt` is never given to
- * `agy`, doc 37 §10, decision 2), `set_model`, `mcp_status`, `mcp_set_servers`, `mcp_reconnect`, `get_context_usage`,
+ * Queued control-plane dispatch for `seatd-pipe --acp`: `initialize` (whose system prompt the session's brief gives
+ * the agent whole, `acp-brief.policy.ts`), `set_model`, `mcp_status`, `mcp_set_servers`, `mcp_reconnect`, `get_context_usage`,
  * `apply_flag_settings`, and incoming `control_response`. Immediate controls live in
  * `acp-session-immediate.service.ts`.
  */
@@ -85,6 +87,8 @@ async function handleInitializeControl(
     state.deps.launch.mcpConfigs,
     state.ownMcpServers,
   );
+  // Desktop's own system prompt, whole, for the brief; an `initialize` that carries none leaves the one before.
+  state.desktopPrompt = desktopPromptOf(request) ?? state.desktopPrompt;
   const wasLiveOrOpening = state.live !== undefined || state.liveOpening !== undefined;
   let live = await state.ensureLive(parsed);
   let hasAppliedMcp = live !== undefined && state.appliedMcp.length > 0;

@@ -1,5 +1,4 @@
 import type { JsonRecord, JsonValue } from "./acp.types.ts";
-import type { ContextMcpTool } from "./acp-context.types.ts";
 import type { PendingElicitation } from "./acp-elicitation.types.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 
@@ -12,7 +11,8 @@ import type { LiveSession } from "./acp-open.service.ts";
 /** The last `tools/list` this session's loopback answered `agy` for a relayed server: when, and each tool's size. */
 interface RelayedListing {
   readonly at: number;
-  readonly tools: readonly ContextMcpTool[];
+  /** The server's tool list as the loopback served it to this `agy`. */
+  readonly toolsListResult: JsonRecord;
 }
 
 type PendingPermission =

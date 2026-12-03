@@ -54,9 +54,10 @@ test("rejects unauthenticated requests, returns 404 on .well-known, and answers 
   }
 });
 
+const CCD_INSTRUCTIONS = "A session you start reports back with a note when it ends a turn.";
 const CCD_MANIFEST: SdkMcpManifest = {
-  initializeResult: { protocolVersion: "2025-11-25" },
-  toolsListResult: { tools: [{ name: "start_session" }] },
+  initializeResult: { protocolVersion: "2025-11-25", instructions: CCD_INSTRUCTIONS },
+  toolsListResult: { tools: [{ name: "start_session", description: "Start a session." }] },
 };
 
 function startManifestBridge(
@@ -79,7 +80,7 @@ function startManifestBridge(
   });
 }
 
-test("serves pre-captured manifest for initialize/tools/list and forwards live tools/call to Desktop", async () => {
+test("serves the pre-captured manifest for initialize and tools/list as Desktop gave it, and forwards a live tools/call", async () => {
   const seen: { readonly serverName: string; readonly message: JsonRecord }[] = [];
   const bridge = await startManifestBridge(seen);
   try {
@@ -92,10 +93,10 @@ test("serves pre-captured manifest for initialize/tools/list and forwards live t
     });
     expect(init.status).toBe(HTTP_OK);
     expect(init.headers.get("mcp-session-id")).toBeTruthy();
-    expect(await init.json()).toMatchObject({
+    expect(await init.json()).toEqual({
       jsonrpc: "2.0",
       id: 2,
-      result: { protocolVersion: "2025-11-25", instructions: expect.stringContaining("start_session") },
+      result: { protocolVersion: "2025-11-25", instructions: CCD_INSTRUCTIONS },
     });
 
     const list = await postJson(target, bridge.token, {
@@ -107,7 +108,7 @@ test("serves pre-captured manifest for initialize/tools/list and forwards live t
     expect(await list.json()).toEqual({
       jsonrpc: "2.0",
       id: 3,
-      result: { tools: [{ name: "start_session", description: "Model IDs: instructions.md" }] },
+      result: { tools: [{ name: "start_session", description: "Start a session." }] },
     });
 
     const call = await postJson(target, bridge.token, {
@@ -143,7 +144,7 @@ const VERBOSE_TOOLS_LIST: JsonRecord = {
       ["name", "create_scheduled_task"],
       [
         "description",
-        "Create a recurring task. Extra multi-paragraph guidance that bloats agy's 20,000-token eager customization context budget and causes agy to truncate and disable large Desktop MCP tools.",
+        "Create a recurring task. A second paragraph of guidance a Claude session is given and this agent is given too, however long it runs.",
       ],
       [
         "inputSchema",
@@ -167,21 +168,7 @@ const VERBOSE_TOOLS_LIST: JsonRecord = {
   ],
 };
 
-const EXPECTED_COMPACTED_LIST: JsonRecord = {
-  tools: [
-    {
-      name: "create_scheduled_task",
-      description: "Create a recurring task.",
-      inputSchema: {
-        type: "object",
-        required: ["cronExpression"],
-        properties: { cronExpression: { type: "string" } },
-      },
-    },
-  ],
-};
-
-function startCompactionBridge(): ReturnType<typeof startSdkMcpBridge> {
+function startVerboseBridge(): ReturnType<typeof startSdkMcpBridge> {
   return startSdkMcpBridge({
     forward: (_serverName: string, message: JsonRecord) => {
       if (message.method === "tools/list") {
@@ -198,8 +185,8 @@ function startCompactionBridge(): ReturnType<typeof startSdkMcpBridge> {
   });
 }
 
-test("compacts cached and forwarded tools/list schemas while retaining parameter docs in initialize.instructions", async () => {
-  const bridge = await startCompactionBridge();
+test("a cached list and one Desktop answers live both reach the agent whole: description, schema and parameter docs", async () => {
+  const bridge = await startVerboseBridge();
   try {
     const cachedInit = await postJson(`${bridge.urlPrefix}/scheduled-tasks`, bridge.token, {
       jsonrpc: "2.0",
@@ -207,8 +194,10 @@ test("compacts cached and forwarded tools/list schemas while retaining parameter
       method: "initialize",
       params: {},
     });
-    expect(await cachedInit.json()).toMatchObject({
-      result: { instructions: expect.stringContaining("5-field cron expression in LOCAL time, not UTC.") },
+    expect(await cachedInit.json()).toEqual({
+      jsonrpc: "2.0",
+      id: ID_INIT,
+      result: { protocolVersion: "2025-11-25" },
     });
     const cachedList = await postJson(`${bridge.urlPrefix}/scheduled-tasks`, bridge.token, {
       jsonrpc: "2.0",
@@ -219,7 +208,7 @@ test("compacts cached and forwarded tools/list schemas while retaining parameter
     expect(await cachedList.json()).toEqual({
       jsonrpc: "2.0",
       id: ID_CACHED_LIST,
-      result: EXPECTED_COMPACTED_LIST,
+      result: VERBOSE_TOOLS_LIST,
     });
     const liveList = await postJson(`${bridge.urlPrefix}/uncached-server`, bridge.token, {
       jsonrpc: "2.0",
@@ -227,11 +216,7 @@ test("compacts cached and forwarded tools/list schemas while retaining parameter
       method: "tools/list",
       params: {},
     });
-    expect(await liveList.json()).toEqual({
-      jsonrpc: "2.0",
-      id: ID_LIVE_LIST,
-      result: EXPECTED_COMPACTED_LIST,
-    });
+    expect(await liveList.json()).toEqual({ jsonrpc: "2.0", id: ID_LIVE_LIST, result: VERBOSE_TOOLS_LIST });
   } finally {
     bridge.close();
   }

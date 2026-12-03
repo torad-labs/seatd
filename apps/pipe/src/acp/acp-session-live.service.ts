@@ -1,24 +1,24 @@
-import type {
-  AcpConnection,
-  AcpMcpServer,
-  AgyCommand,
-  ParsedMcpServers,
-  SessionRecordStore,
-  UserSessionTitle,
-} from "./acp.types.ts";
+import type { AcpConnection, AcpMcpServer, AgyCommand, ParsedMcpServers } from "./acp.types.ts";
 import { upstreamModelOf } from "./acp-args.policy.ts";
+import {
+  ensureModelIds,
+  mcpFolderNamesOf,
+  registerMcpServers,
+  sessionBriefTextOf,
+} from "./acp-delivery.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { runSessionStart } from "./acp-hooks.service.ts";
 import { sessionCardServerNamesOf, withLaunchMcpConfigs } from "./acp-mcp.policy.ts";
+import { refreshMcpOnResume } from "./acp-mcp-resume.service.ts";
 import { appliedListOf } from "./acp-mcp-status.policy.ts";
 import { type LiveSession, type OpenedAcpResult, openLiveAcpSession } from "./acp-open.service.ts";
 import { showOwnedSchedules } from "./acp-owned-schedule-mcp.service.ts";
 import { agyModeOf } from "./acp-permission-mode.policy.ts";
-import { refreshMcpOnResume, resetAcpMcp, resolveAcpServers } from "./acp-session-bridge.service.ts";
+import { resetAcpMcp, resolveAcpServers } from "./acp-session-bridge.service.ts";
 import { loadClaudeMemory } from "./acp-session-context.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import { drainIncomingAcp } from "./acp-session-incoming.service.ts";
-import { type AcpSessionState, mcpViewOf, stableSystemPromptAppendOf } from "./acp-session-mcp.service.ts";
+import { type AcpSessionState, mcpViewOf } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
 import { mergeSlashCommands } from "./acp-skills.policy.ts";
 
@@ -127,18 +127,19 @@ async function resyncEffortAndMcp(
 async function adoptOpenedSession(
   state: AcpSessionState,
   wakeup: WakeupCoordinator,
-  options: OpenedSnapshot & {
-    readonly live: LiveSession;
-    readonly append: string | undefined;
-  },
+  options: OpenedSnapshot & { readonly live: LiveSession },
 ): Promise<void> {
   const { live } = options;
   if (live.hasNativeSystemPromptAppend) {
     state.pendingBridgeGuidance = undefined;
   } else if (live.isFreshAgySession) {
-    // A brand-new agy session (first open, or a crash whose resume fell back to session/new) has never seen the
-    // bridge's guidance, so the next prompt carries it again, as this open's MCP servers give it.
-    state.pendingBridgeGuidance = options.append;
+    // A brand-new session (first open, or a crash whose resume fell back to session/new) of an agent that takes no
+    // appended system prompt has never seen the brief, so the next prompt carries it, as this open's servers give it.
+    state.pendingBridgeGuidance = sessionBriefTextOf(state, options.effectiveMcp);
+  }
+  if (live.isFreshAgySession && live.noticeChars !== undefined) {
+    // The notice that connected the MCP folder's servers is what opened this conversation.
+    state.context.firstPrompt = { agySessionId: live.acpSessionId, chars: live.noticeChars };
   }
   state.resumeSessionId = live.sessionId;
   state.hasEmittedSystemInit = true;
@@ -158,8 +159,10 @@ async function spawnLiveAcp(
   state: AcpSessionState,
   wakeup: WakeupCoordinator,
   options: OpenedSnapshot & {
+    /** Every server the session hands the agent. */
+    readonly servers: readonly AcpMcpServer[];
+    /** Those of them that go over ACP. */
     readonly acpServers: readonly AcpMcpServer[];
-    readonly append: string | undefined;
   },
 ): Promise<OpenedAcpResult> {
   let openedConnection: AcpConnection | undefined;
@@ -168,14 +171,15 @@ async function spawnLiveAcp(
       sessionId: state.earlySessionId,
       hookEnv: state.hookEnv,
       acpServers: options.acpServers,
+      mcpFolderServers: mcpFolderNamesOf(state, options.servers),
+      serverNames: options.servers.map((server) => server.name),
       mcp: mcpViewOf(state),
       currentModel: options.openedModel,
       currentEffort: options.openedEffort,
       permissionMode: options.openedPermissionMode,
       resumeSessionId: state.resumeSessionId,
       shouldSkipSystemInit: state.hasEmittedSystemInit,
-      systemPromptAppend: options.append,
-      skillIndex: state.discovered?.index,
+      brief: () => sessionBriefTextOf(state, options.effectiveMcp),
       sessionRecord: state.sessionRecord,
       commands: () => slashCommandsOf(state),
       skills: () => state.discovered?.skillNames ?? [],
@@ -217,8 +221,10 @@ async function openAndAdoptLiveSession(
     desktopMcp = state.lastParsedMcp;
   }
   const effectiveMcp = withLaunchMcpConfigs(desktopMcp, state.deps.launch.mcpConfigs, state.ownMcpServers);
-  const acpServers = await resolveAcpServers(state, effectiveMcp);
-  const append = stableSystemPromptAppendOf(state, effectiveMcp);
+  await ensureModelIds(state);
+  const servers = await resolveAcpServers(state, effectiveMcp);
+  const acpServers = registerMcpServers(state, servers);
+  state.handedServers = servers;
   // Desktop's servers are the session's whether or not agy opens, so Connectors shows each, failed, if it does not.
   state.appliedMcp = appliedListOf(effectiveMcp, state.deps.mcpShare);
   state.lastParsedMcp = effectiveMcp;
@@ -228,7 +234,7 @@ async function openAndAdoptLiveSession(
     openedEffort: state.currentEffort,
     openedPermissionMode: state.permissionMode,
   };
-  const opened = await spawnLiveAcp(state, wakeup, { ...snapshot, acpServers, append });
+  const opened = await spawnLiveAcp(state, wakeup, { ...snapshot, servers, acpServers });
   if (state.isClosed) {
     opened.live?.connection.close();
     return undefined;
@@ -240,7 +246,7 @@ async function openAndAdoptLiveSession(
   state.unusableReason = opened.unusableReason;
   state.live = opened.live;
   if (opened.live !== undefined) {
-    await adoptOpenedSession(state, wakeup, { live: opened.live, ...snapshot, append });
+    await adoptOpenedSession(state, wakeup, { live: opened.live, ...snapshot });
   }
   return state.live;
 }
@@ -272,33 +278,4 @@ async function ensureLiveSession(
   }
 }
 
-/** A stopped session drains the record writes it already accepted, then withdraws the record for good. */
-function sessionRecordLifetime(store: SessionRecordStore): SessionRecordStore {
-  let pending = Promise.resolve();
-  let isRemoved = false;
-  const enqueue = (change: () => Promise<void>): Promise<void> => {
-    if (isRemoved) {
-      return Promise.resolve();
-    }
-    pending = pending.then(change, change);
-    return pending;
-  };
-  return {
-    ...store,
-    write: (input: Parameters<SessionRecordStore["write"]>[0]): Promise<void> =>
-      enqueue(() => store.write(input)),
-    rename: (title: UserSessionTitle): Promise<void> =>
-      enqueue(() => store.rename?.(title) ?? Promise.resolve()),
-    remove: (): Promise<void> => {
-      isRemoved = true;
-      const remove = (): Promise<void> => store.remove();
-      return pending.then(remove, remove);
-    },
-    removeSync: (): void => {
-      isRemoved = true;
-      store.removeSync?.();
-    },
-  };
-}
-
-export { ensureLiveSession, sessionRecordLifetime, slashCommandsOf };
+export { ensureLiveSession, slashCommandsOf };

@@ -19,6 +19,9 @@ const SCHEDULE_ORIGIN = "seatd_schedule";
 const MS_PER_SECOND = 1000;
 const MCP_INVALID_ARGUMENTS = -32_602;
 
+/** Desktop's mark for a tool the agent holds from its first message; the brief gives such a tool whole. */
+const ALWAYS_LOADED = { "anthropic/alwaysLoad": true } as const;
+
 const ownedScheduleManifest: SdkMcpManifest = {
   initializeResult: {
     protocolVersion: "2025-03-26",
@@ -29,6 +32,7 @@ const ownedScheduleManifest: SdkMcpManifest = {
     tools: [
       {
         name: SCHEDULE,
+        _meta: ALWAYS_LOADED,
         description: "Schedule a wakeup of this conversation. Desktop Stop Task cancels the exact schedule.",
         inputSchema: {
           type: "object",
@@ -44,11 +48,13 @@ const ownedScheduleManifest: SdkMcpManifest = {
       },
       {
         name: LIST_SCHEDULES,
+        _meta: ALWAYS_LOADED,
         description: "List this conversation's running schedules, each with the id cancel_schedule takes.",
         inputSchema: { type: "object", properties: {}, additionalProperties: false },
       },
       {
         name: CANCEL_SCHEDULE,
+        _meta: ALWAYS_LOADED,
         description: "Cancel one running schedule of this conversation by its id.",
         inputSchema: {
           type: "object",

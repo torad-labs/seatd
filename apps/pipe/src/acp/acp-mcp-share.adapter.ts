@@ -1,12 +1,12 @@
 import { describeError } from "./acp-error.policy.ts";
-import { BUILT_IN_SHARE, parseMcpShare } from "./acp-mcp-share.policy.ts";
+import { EMPTY_SHARE, parseMcpShare } from "./acp-mcp-share.policy.ts";
 import type { McpShare } from "./acp-mcp-share.types.ts";
 
 /*
- * Reads the MCP share a `seatd-pipe --acp` launch holds `agy`'s tool budget to (`acp-mcp-share.policy.ts`): the
- * built-in share for `agy`, laid under the file `--acp-mcp-share` names. Read once per launch, so an edit takes
- * effect in the next session Desktop starts. A missing or broken file is logged and changes nothing, and so is one
- * its resolver refuses (with `--agy-reads=off`, a file in `agy`'s tree, or one a link leads into it).
+ * Reads the person's MCP share for a `seatd-pipe --acp` launch (`acp-mcp-share.policy.ts`) from the file
+ * `--acp-mcp-share` names. Read once per launch, so an edit takes effect in the next session Desktop starts. A
+ * missing or broken file is logged and changes nothing, and so is one its resolver refuses (with `--agy-reads=off`,
+ * a file in `agy`'s tree, or one a link leads into it).
  */
 
 type ShareRead =
@@ -24,26 +24,22 @@ async function textOf(path: string | undefined): Promise<ShareRead> {
   }
 }
 
-/** The share for this launch, or undefined for an ACP agent that is not `agy` and was given no share file. */
+/** The share for this launch: what the file `--acp-mcp-share` names says, or nothing off and nothing routed. */
 async function readMcpShare(options: {
   readonly path: string | undefined;
-  readonly isDefaultAgy: boolean;
   log(line: string): void;
   resolve(path: string): Promise<string | undefined>;
-}): Promise<McpShare | undefined> {
+}): Promise<McpShare> {
   if (options.path === undefined) {
-    if (options.isDefaultAgy) {
-      return BUILT_IN_SHARE;
-    }
-    return undefined;
+    return EMPTY_SHARE;
   }
   const real = await options.resolve(options.path);
   const read = await textOf(real);
   if (!read.ok) {
     options.log(
-      `seatd-pipe: MCP share file ${options.path} could not be read (${read.reason}); the built-in share is used`,
+      `seatd-pipe: MCP share file ${options.path} could not be read (${read.reason}) and is ignored`,
     );
-    return BUILT_IN_SHARE;
+    return EMPTY_SHARE;
   }
   const parsed = parseMcpShare(read.text);
   for (const warning of parsed.warnings) {

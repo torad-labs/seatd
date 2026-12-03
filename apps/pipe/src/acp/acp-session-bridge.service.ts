@@ -1,24 +1,12 @@
-import type {
-  AcpAnswer,
-  AcpMcpServer,
-  JsonRecord,
-  ParsedMcpServers,
-  SdkBridgeHandle,
-  SdkMcpManifest,
-} from "./acp.types.ts";
-import { servedToolsOf } from "./acp-context-usage.policy.ts";
+import type { AcpMcpServer, JsonRecord, ParsedMcpServers, SdkBridgeHandle } from "./acp.types.ts";
 import { controlCancelRequest, mcpMessageRequest } from "./acp-control-frames.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
-import { gatewayModelsNoteForServer, gatewayModelsNoteOf } from "./acp-gateway-models.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
-import { acpMcpServerRecordsOf, acpMcpServersOf } from "./acp-mcp.policy.ts";
+import { acpMcpServersOf } from "./acp-mcp.policy.ts";
 import {
   bindExternalHttpTargets,
   externalHttpTargetAt,
   externalHttpTargetsOf,
 } from "./acp-mcp-external.policy.ts";
-import { unwaitedWatchOf } from "./acp-mcp-status.policy.ts";
-import type { LiveSession } from "./acp-open.service.ts";
 import {
   handleOwnedScheduleMcp,
   OWNED_SCHEDULE_SERVER,
@@ -98,36 +86,14 @@ function settlePendingMcpCalls(state: AcpSessionState): void {
 function resetAcpMcp(state: AcpSessionState): void {
   settlePendingMcpCalls(state);
   state.relayedListings.clear();
+  state.relayedInitializes.clear();
+  state.handedServers = [];
   state.externalHttpTargets = undefined;
   state.previousExternalHttpTargets = undefined;
   state.bridge?.resetSessions?.();
 }
 
-async function ensureGatewayModelsNote(state: AcpSessionState): Promise<void> {
-  if (state.hasLoadedGatewayModels) {
-    return;
-  }
-  if (state.deps.listGatewayModels === undefined) {
-    state.hasLoadedGatewayModels = true;
-    return;
-  }
-  try {
-    const ids = await state.deps.listGatewayModels();
-    const note = gatewayModelsNoteOf(ids);
-    if (note !== undefined) {
-      state.gatewayModelsNote = note;
-      state.hasLoadedGatewayModels = true;
-    }
-  } catch (error: unknown) {
-    state.deps.log(`seatd-pipe: could not list gateway models: ${describeError(error)}`);
-  }
-}
-
 async function openSdkBridgeOnce(state: AcpSessionState): Promise<SdkBridgeHandle | undefined> {
-  await ensureGatewayModelsNote(state);
-  if (state.isClosed) {
-    return undefined;
-  }
   const bridge = await state.deps.startSdkBridge({
     hostSessionId: state.deps.hostSessionId,
     approveCall: (serverName: string, message: JsonRecord, options: { readonly signal: AbortSignal }) =>
@@ -147,12 +113,12 @@ async function openSdkBridgeOnce(state: AcpSessionState): Promise<SdkBridgeHandl
     externalHttpOf: (serverName: string, routeId: string) =>
       externalHttpTargetAt(state.externalHttpTargets, serverName, routeId) ??
       externalHttpTargetAt(state.previousExternalHttpTargets, serverName, routeId),
-    extraInstructionsOf: (serverName: string) =>
-      gatewayModelsNoteForServer(serverName, state.gatewayModelsNote),
     share: state.deps.mcpShare,
+    onInitialized: (serverName: string, initializeResult: JsonRecord): void => {
+      state.relayedInitializes.set(serverName, initializeResult);
+    },
     onToolsListed: (serverName: string, toolsListResult: JsonRecord): void => {
-      const tools = servedToolsOf(serverName, toolsListResult);
-      state.relayedListings.set(serverName, { at: state.deps.now(), tools });
+      state.relayedListings.set(serverName, { at: state.deps.now(), toolsListResult });
     },
     log: (line: string): void => state.deps.log(line),
   });
@@ -210,16 +176,7 @@ function settleMcpResponse(state: AcpSessionState, requestId: string, response: 
   mcpCall.deferred.resolve(undefined);
 }
 
-function restoreManifests(
-  target: Map<string, SdkMcpManifest>,
-  snapshot: ReadonlyMap<string, SdkMcpManifest>,
-): void {
-  target.clear();
-  for (const [name, manifest] of snapshot.entries()) {
-    target.set(name, manifest);
-  }
-}
-
+/** Every server the session hands the agent for `parsed`, whichever road each then takes. */
 async function resolveAcpServers(
   state: AcpSessionState,
   parsed: ParsedMcpServers,
@@ -233,11 +190,7 @@ async function resolveAcpServers(
     state.deps.uuid,
   );
   if (parsed.sdkNames.length > 0 || targets.size > 0 || state.ownedSchedules !== undefined) {
-    if (state.bridge === undefined) {
-      await ensureSdkBridge(state);
-    } else if (!state.hasLoadedGatewayModels) {
-      await ensureGatewayModelsNote(state);
-    }
+    await ensureSdkBridge(state);
   }
   const servers = acpMcpServersOf(parsed, state.bridge, state.deps.mcpShare, state.externalHttpTargets);
   const owned = ownedScheduleServerOf(state);
@@ -247,55 +200,4 @@ async function resolveAcpServers(
   return servers;
 }
 
-async function refreshMcpOnResume(
-  state: AcpSessionState,
-  live: LiveSession,
-  parsed: ParsedMcpServers,
-): Promise<AcpAnswer["kind"]> {
-  const previousManifests = new Map(state.sdkManifests);
-  const previousTargets = state.externalHttpTargets;
-  state.previousExternalHttpTargets = previousTargets;
-  let isApplied = false;
-  try {
-    const acpServers = await resolveAcpServers(state, parsed);
-    const at = state.deps.now();
-    // A resume only supplies server registrations: an append would duplicate the original system prompt.
-    const updated = await live.connection.request("session/resume", {
-      sessionId: live.acpSessionId,
-      cwd: state.deps.cwd,
-      mcpServers: acpMcpServerRecordsOf(acpServers),
-    });
-    if (updated.kind === "result") {
-      isApplied = true;
-      // Same-process resume keeps existing connections; a new HTTP route has to connect again.
-      const watch = unwaitedWatchOf(at);
-      for (const { name } of acpServers) {
-        if (
-          !live.mcpWatches.has(name) ||
-          previousTargets?.get(name) !== state.externalHttpTargets?.get(name)
-        ) {
-          live.mcpWatches.set(name, watch);
-        }
-      }
-    }
-    return updated.kind;
-  } finally {
-    if (!isApplied) {
-      restoreManifests(state.sdkManifests, previousManifests);
-      state.externalHttpTargets = previousTargets;
-    }
-    state.previousExternalHttpTargets = undefined;
-    state.bridge?.retainExternalHttp?.(
-      new Set(Array.from(state.externalHttpTargets?.values() ?? [], ({ target }) => target)),
-    );
-  }
-}
-
-export {
-  closeSdkBridge,
-  refreshMcpOnResume,
-  resetAcpMcp,
-  resolveAcpServers,
-  settleMcpResponse,
-  settlePendingMcpCalls,
-};
+export { closeSdkBridge, resetAcpMcp, resolveAcpServers, settleMcpResponse, settlePendingMcpCalls };

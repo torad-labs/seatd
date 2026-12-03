@@ -2,7 +2,7 @@ import type { JsonRecord, JsonValue, SdkBridgeHandle, SdkBridgeOptions } from ".
 import { prepareDesktopToolCall, withDesktopToolReply } from "./acp-desktop-tools.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { createExternalMcpProxy } from "./acp-external-mcp.adapter.ts";
-import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
+import { isJsonRecord, stringField } from "./acp-json.policy.ts";
 import {
   isAuthorized,
   isLoopbackHostHeader,
@@ -10,13 +10,9 @@ import {
   randomBearerToken,
   serverNameFromPath,
 } from "./acp-mcp-bridge-http.policy.ts";
-import {
-  cachedManifestReply,
-  enrichForwardedReply,
-  undispatchedOf,
-} from "./acp-mcp-bridge-manifest.policy.ts";
+import { cachedManifestReply, servedReplyOf } from "./acp-mcp-bridge-manifest.policy.ts";
 import { EXTERNAL_ROUTE_PARAM } from "./acp-mcp-external.policy.ts";
-import { shareOfServer } from "./acp-mcp-share.policy.ts";
+import { EMPTY_SHARE, shareOfServer } from "./acp-mcp-share.policy.ts";
 import {
   createStartSessionEnforcer,
   type StartSessionEnforcer,
@@ -24,7 +20,7 @@ import {
 
 /*
  * Loopback Streamable HTTP bridge for Claude Desktop's in-app SDK MCP servers: answers `server/discover`, serves
- * pre-captured manifests, enforces share/dispatcher rewriting, and forwards live calls to Desktop via `mcp_message`.
+ * pre-captured manifests as Desktop gave them, and forwards live calls to Desktop via `mcp_message`, each reply whole.
  */
 
 const HTTP_OK = 200;
@@ -41,7 +37,6 @@ const JSON_HEADERS = { "content-type": "application/json" } as const;
 
 interface BridgeState {
   readonly sessions: Map<string, string>;
-  readonly dispatching: Map<string, boolean>;
   readonly bridge: SdkBridgeOptions;
   readonly enforcer: StartSessionEnforcer;
   readonly external: ReturnType<typeof createExternalMcpProxy>;
@@ -106,11 +101,7 @@ async function forwardPost(
   options: { readonly state: BridgeState; readonly serverName: string; readonly signal: AbortSignal },
 ): Promise<Response> {
   const { state, serverName, signal } = options;
-  const undispatched = undispatchedOf(state.bridge, serverName, parsed, state.dispatching);
-  if (undispatched.kind === "refused") {
-    return jsonResponse(undispatched.reply);
-  }
-  const prepared = prepareDesktopToolCall(serverName, undispatched.message, state.bridge.hostSessionId);
+  const prepared = prepareDesktopToolCall(serverName, parsed, state.bridge.hostSessionId);
   if (prepared.kind === "refused") {
     return jsonResponse(prepared.reply);
   }
@@ -140,10 +131,10 @@ async function forwardPost(
     return internalErrorResponse(parsed.id, `MCP call to ${serverName} returned no response`);
   }
   const enforced = await state.enforcer.afterCall({ serverName, message: prepared.message, reply });
-  const body = enrichForwardedReply(state.bridge, state.dispatching, {
+  const body = servedReplyOf(state.bridge, {
     serverName,
     method,
-    body: withDesktopToolReply(serverName, enforced),
+    reply: withDesktopToolReply(serverName, enforced),
   });
   return jsonResponse(body, sessionHeadersOf(state.sessions, serverName, method));
 }
@@ -157,13 +148,10 @@ async function handlePost(request: Request, state: BridgeState, serverName: stri
   if (method === "server/discover") {
     return jsonResponse({ jsonrpc: "2.0", id: parsed.id ?? null, result: {} });
   }
-  const cached = cachedManifestReply(state.bridge, serverName, parsed, state.dispatching);
-  const cachedList = recordField(cached, "result");
-  if (method === "tools/list" && cachedList !== undefined) {
-    state.bridge.onToolsListed?.(serverName, cachedList);
-  }
+  const cached = cachedManifestReply(state.bridge, serverName, parsed);
   if (cached !== undefined) {
-    return jsonResponse(cached, sessionHeadersOf(state.sessions, serverName, method));
+    const body = servedReplyOf(state.bridge, { serverName, method, reply: cached });
+    return jsonResponse(body, sessionHeadersOf(state.sessions, serverName, method));
   }
   if (method === "tools/call" && (parsed.id === undefined || parsed.id === null)) {
     return new Response("tools/call needs a request id", { status: HTTP_BAD_REQUEST });
@@ -203,17 +191,15 @@ function handleFetch(request: Request, state: BridgeState): Promise<Response> | 
   }
   const serverName = serverNameFromPath(pathname);
   const isOff =
-    state.bridge.share !== undefined &&
-    serverName !== undefined &&
-    shareOfServer(state.bridge.share, serverName).isOff;
+    serverName !== undefined && shareOfServer(state.bridge.share ?? EMPTY_SHARE, serverName).isOff;
   if (serverName === undefined || isOff) {
     return new Response("not found", { status: HTTP_NOT_FOUND });
   }
   const routeId = searchParams.get(EXTERNAL_ROUTE_PARAM);
   if (routeId !== null) {
     const upstream = state.bridge.externalHttpOf?.(serverName, routeId);
-    if (upstream !== undefined && state.bridge.share !== undefined) {
-      return state.external.serve({ request, target: upstream, share: state.bridge.share });
+    if (upstream !== undefined) {
+      return state.external.serve({ request, target: upstream });
     }
     return new Response("not found", { status: HTTP_NOT_FOUND });
   }
@@ -237,7 +223,6 @@ function startSdkMcpBridge(bridge: SdkBridgeOptions): Promise<SdkBridgeHandle> {
     });
   const state: BridgeState = {
     sessions: new Map(),
-    dispatching: new Map(),
     bridge,
     expectedAuthBytes: encoder.encode(`Bearer ${token}`),
     external: createExternalMcpProxy(log),
@@ -258,11 +243,11 @@ function startSdkMcpBridge(bridge: SdkBridgeOptions): Promise<SdkBridgeHandle> {
     token,
     resetSessions: (): void => {
       state.sessions.clear();
-      state.dispatching.clear();
       state.external.clear();
     },
     retainExternalHttp: state.external.retain,
     listedExternalToolsOf: state.external.listedToolsOf,
+    initializedExternalOf: state.external.initializedOf,
     close: (): void => {
       state.external.clear();
       state.enforcer.close();

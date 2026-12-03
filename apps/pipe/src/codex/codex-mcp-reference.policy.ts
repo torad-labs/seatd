@@ -1,6 +1,6 @@
-import type { JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
-import { clipProse } from "./acp-mcp-schema.policy.ts";
+import type { JsonRecord } from "../acp/acp.types.ts";
+import { arrayField, isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
+import { clipProse } from "./codex-mcp-compact.policy.ts";
 
 /*
  * The typed tool and parameter reference written into each Desktop MCP server's `instructions.md` for `agy`: every

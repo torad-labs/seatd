@@ -12,6 +12,7 @@ interface ExternalSession {
   readonly controller: AbortController;
   sessionId?: string | undefined;
   protocolVersion?: string | undefined;
+  initializeResult?: JsonRecord | undefined;
   tools?: JsonRecord | undefined;
   listedTools?: JsonRecord | undefined;
   isReady: boolean;

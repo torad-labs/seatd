@@ -3,6 +3,7 @@ import {
   AUDIT_DISCOVERY,
   appendedPromptOf,
   blocksOfPrompt,
+  briefGivenTo,
   callsOf,
   commandRowsOf,
   createSkillsAgy,
@@ -15,6 +16,7 @@ import {
   MEMORY,
   promptCallsOf,
   RESUME_ARGV,
+  skillIndexIn,
   startSkillsWorld,
   userLine,
   userTurnIn,
@@ -24,10 +26,12 @@ import { arrayField, stringField } from "./acp-json.policy.ts";
 
 /*
  * Behavior tests for skills when an `agy` session opens, ported from Splice's DesktopSkillsTest and AcpSkillsTest:
- * Desktop is offered `agy`'s commands with the discovered ones, the local skill index rides `session/new` alone
- * and only when `agy` advertises a native append, and a resume appends nothing, since `agy` keeps the append the
- * session was born with. What a typed skill becomes is in `acp-session-skills.service.test.ts`.
+ * Desktop is offered `agy`'s commands with the discovered ones, and the local skill index closes the session's
+ * brief: given on a resume when `agy` advertises a native append (a new session's and a resumed one's alike), and
+ * with the first prompt when it does not. What a typed skill becomes is in `acp-session-skills.service.test.ts`.
  */
+
+const OPEN_METHODS = new Set(["session/new", "session/resume"]);
 
 test("initialize and system/init offer agy's commands with the discovered ones, and a new session carries the index", async () => {
   const agy = createSkillsAgy({ hello: helloWithAppend(true), rosterOnOpen: [GOAL_NATIVE] });
@@ -47,20 +51,21 @@ test("initialize and system/init offer agy's commands with the discovered ones, 
   expect(["goal", "audit", "harden", "eli"].every((name) => slash.includes(name))).toBe(true);
   expect(["audit", "harden", "goal"].every((name) => skills.includes(name))).toBe(true);
   expect(skills).not.toContain("eli");
-  // With nothing else to append, the new session's append is the index itself.
-  expect(appendedPromptOf(callsOf(agy, "session/new")[0])).toBe(INDEX_TEXT);
-  expect(callsOf(agy, "session/resume")).toHaveLength(0);
+  // A new session is made with no append, which agy would keep for good, and is given the brief on a resume.
+  expect(callsOf(agy, "session/new")[0]).not.toHaveProperty("_meta");
+  expect(callsOf(agy, "session/resume")).toHaveLength(1);
+  expect(skillIndexIn(briefGivenTo(agy))).toBe(INDEX_TEXT);
 });
 
-test("the index follows the bridge's append on a new session, and a resume appends nothing at all", async () => {
+test("the index closes the brief, after the person's memory, on a new session and on a resume alike", async () => {
   const fresh = createSkillsAgy({ hello: helloWithAppend(true) });
   const freshWorld = startSkillsWorld({ agy: fresh, discoveries: [AUDIT_DISCOVERY], claudeMemory: MEMORY });
   await initializeSkills(freshWorld);
-  const freshAppend = appendedPromptOf(callsOf(fresh, "session/new")[0]) ?? "";
+  const freshBrief = briefGivenTo(fresh) ?? "";
   await finishSkills(freshWorld);
-  expect(freshAppend).toContain("Remember this.");
-  expect(freshAppend.indexOf("Remember this.")).toBeLessThan(freshAppend.indexOf(INDEX_HEADER));
-  expect(freshAppend.endsWith(INDEX_TEXT)).toBe(true);
+  expect(freshBrief).toContain("Remember this.");
+  expect(freshBrief.indexOf("Remember this.")).toBeLessThan(freshBrief.indexOf(INDEX_HEADER));
+  expect(freshBrief.endsWith(INDEX_TEXT)).toBe(true);
 
   const resumed = createSkillsAgy({ hello: helloWithAppend(true) });
   const resumedWorld = startSkillsWorld({
@@ -70,15 +75,15 @@ test("the index follows the bridge's append on a new session, and a resume appen
     claudeMemory: MEMORY,
   });
   await initializeSkills(resumedWorld);
-  const [resumeCall] = callsOf(resumed, "session/resume");
+  const resumeCalls = callsOf(resumed, "session/resume");
   await finishSkills(resumedWorld);
   expect(callsOf(resumed, "session/new")).toHaveLength(0);
-  // agy adds a resume's append to what the session already holds, so the append (memory and index alike) the
-  // session was born with persists untouched; the resume carries no append of its own.
-  expect(resumeCall).not.toHaveProperty("_meta");
+  // A resume that carries no append clears the one agy held, so the one resume carries the whole brief again.
+  expect(resumeCalls).toHaveLength(1);
+  expect(appendedPromptOf(resumeCalls[0])).toBe(freshBrief);
 });
 
-test("a refused resume falls back to a new session, and only that new session carries the index", async () => {
+test("a refused resume falls back to a new session, which is then given the brief", async () => {
   const agy = createSkillsAgy({ hello: helloWithAppend(true), isResumeAccepted: false });
   const world = startSkillsWorld({
     agy,
@@ -88,20 +93,27 @@ test("a refused resume falls back to a new session, and only that new session ca
   });
   await initializeSkills(world);
   await finishSkills(world);
-  expect(callsOf(agy, "session/resume")[0]).not.toHaveProperty("_meta");
-  expect(appendedPromptOf(callsOf(agy, "session/new")[0]) ?? "").toContain(INDEX_TEXT);
+  const opens = agy.calls.map((call) => call.method).filter((method) => OPEN_METHODS.has(method));
+  expect(opens).toEqual(["session/resume", "session/new", "session/resume"]);
+  expect(callsOf(agy, "session/new")[0]).not.toHaveProperty("_meta");
+  expect(briefGivenTo(agy) ?? "").toContain(INDEX_TEXT);
 });
 
-test("when agy offers no native append, the index is not sent by meta or by prompt", async () => {
+test("when agy offers no native append, the index reaches it with its first prompt and no later one", async () => {
   const hellos: readonly JsonRecord[] = [{}, helloWithAppend(false), helloWithAppend("true")];
   for (const hello of hellos) {
     const agy = createSkillsAgy({ hello, rosterOnOpen: [] });
     const world = startSkillsWorld({ agy, discoveries: [AUDIT_DISCOVERY] });
     await initializeSkills(world);
     await userTurnIn(world, userLine("u-1", "First question"));
+    await userTurnIn(world, userLine("u-2", "Second question"));
     await finishSkills(world);
     expect(callsOf(agy, "session/new")[0]).not.toHaveProperty("_meta");
-    expect(JSON.stringify(promptCallsOf(agy))).not.toContain(INDEX_HEADER);
+    expect(callsOf(agy, "session/resume")).toHaveLength(0);
+    const [first, second] = promptCallsOf(agy).map((call) => JSON.stringify(call));
+    expect(first).toContain(INDEX_HEADER);
+    expect(first).toContain("First question");
+    expect(second).not.toContain(INDEX_HEADER);
   }
 });
 
@@ -116,7 +128,7 @@ test("a skill only the model can choose rides the index but is not offered or ex
   const reply = await initializeSkills(world);
   await userTurnIn(world, userLine("u-1", "/hidden go"));
   await finishSkills(world);
-  expect(appendedPromptOf(callsOf(agy, "session/new")[0])).toContain("- hidden: Hidden helper");
+  expect(briefGivenTo(agy)).toContain("- hidden: Hidden helper");
   expect(commandRowsOf(reply).map((row) => stringField(row, "name"))).not.toContain("hidden");
   expect(blocksOfPrompt(promptCallsOf(agy)[0])).toEqual([{ type: "text", text: "/hidden go" }]);
 });

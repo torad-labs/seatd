@@ -1,4 +1,5 @@
 import type { JsonRecord, JsonValue, TurnUsage } from "./acp.types.ts";
+import { isAlwaysLoaded } from "./acp-brief.policy.ts";
 import type { AgyTranscriptHead, ContextMcpTool, ContextUsageInput } from "./acp-context.types.ts";
 import { controlOk } from "./acp-control-frames.policy.ts";
 import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
@@ -43,10 +44,19 @@ function contextSizeOf(usage: TurnUsage): number {
   return usage.inputTokens + usage.cacheReadInputTokens + usage.cacheCreationInputTokens + usage.outputTokens;
 }
 
-/** Each tool of a `tools/list` result the loopback served `agy`, sized as served. */
-function servedToolsOf(serverName: string, toolsListResult: JsonRecord): readonly ContextMcpTool[] {
+/**
+ * The tools of a server's `tools/list` result that are in the agent's context, each sized as given. An agent sent
+ * the server over ACP declares every tool; `agy` reading it from its MCP folder holds only the tools the session's
+ * brief writes out, those Desktop marks as always loaded (`acp-brief.policy.ts`).
+ */
+function briefedToolsOf(
+  serverName: string,
+  toolsListResult: JsonRecord | undefined,
+  options: { readonly isFolderRead: boolean },
+): readonly ContextMcpTool[] {
   return arrayField(toolsListResult, "tools")
     .filter(isJsonRecord)
+    .filter((tool) => !options.isFolderRead || isAlwaysLoaded(tool))
     .map((tool) => ({
       serverName,
       name: stringField(tool, "name") ?? "",
@@ -294,4 +304,4 @@ function contextUsageResponse(requestId: string, input: ContextUsageInput): Json
   });
 }
 
-export { contextBaselineOf, contextSizeOf, contextUsageResponse, servedToolsOf };
+export { briefedToolsOf, contextBaselineOf, contextSizeOf, contextUsageResponse };

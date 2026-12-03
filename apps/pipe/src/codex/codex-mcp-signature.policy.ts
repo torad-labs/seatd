@@ -1,5 +1,5 @@
-import type { JsonRecord, JsonValue } from "./acp.types.ts";
-import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
+import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
+import { arrayField, isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
 
 /*
  * A tool's arguments as one line, the shape a type would give them:
