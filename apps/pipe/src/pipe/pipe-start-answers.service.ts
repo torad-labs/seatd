@@ -19,7 +19,7 @@ import {
   withdraw,
 } from "./pipe-start-intents.service.ts";
 import { BYPASS_MODE } from "./pipe-start-model.policy.ts";
-import { cardNoteOf, startNoteOf } from "./pipe-start-note.policy.ts";
+import { cardNoteOf, startNoteOf, unkeptNoteOf } from "./pipe-start-note.policy.ts";
 
 /*
  * What a session's launcher does with Claude Desktop's answers to its program's `start_session` and `dismiss_task`
@@ -67,7 +67,8 @@ async function answerStarted(
       forget(state.options, "addressed", child);
     }
     const asked = { model: intent.model, effort: intent.effort };
-    const said = { claim: outcome?.claim, unrecorded: outcome?.unrecorded, hasStarted };
+    const ranOn = state.options.follow.ranOn(child);
+    const said = { claim: outcome?.claim, unrecorded: outcome?.unrecorded, hasStarted, ranOn };
     noted = withAnswerNote(line, startNoteOf(asked, said));
   } catch (error: unknown) {
     state.options.onError?.(`seatd-pipe: start_session follow-up failed: ${describeError(error)}`);
@@ -174,6 +175,12 @@ function takeNamed(
   const isAddressed =
     child !== undefined && keepUnder(state.options, intent, { kind: "addressed", id: child });
   withdraw(state.options, notice);
+  if (child !== undefined && !isAddressed && hasAsk(intent) && state.insertToChild !== undefined) {
+    // What was asked could not be left for the session: the program is told, not left to think it was.
+    const asked = { model: intent.model, effort: intent.effort };
+    writeToProgram(state, withAnswerNote(line, unkeptNoteOf(asked)));
+    return true;
+  }
   if (child === undefined || !isAddressed) {
     return false;
   }

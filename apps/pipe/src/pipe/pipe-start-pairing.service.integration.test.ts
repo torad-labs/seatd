@@ -118,7 +118,9 @@ test("a session whose call Desktop never answers starts as Desktop launched it, 
     await until(() => answersRead(program, "ask-1").length === 1, "the caller was told");
 
     expect(launched.join(" ")).toContain(`--model=${FABLE_LAUNCH}`);
-    expect(answersRead(program, "ask-1")[0]?.text).toContain(`left on what Desktop chose, not "${NEON}"`);
+    expect(answersRead(program, "ask-1")[0]?.text).toContain(
+      `left on what Desktop chose ("${FABLE}" at high effort), not "${NEON}"`,
+    );
     expect(kept(store, "a")).toEqual([]);
   });
 });
@@ -178,16 +180,18 @@ test("a record store that fails at every step keeps no session from starting", a
   expect(launched.join(" ")).toContain(`--model=${FABLE_LAUNCH}`);
 });
 
-test("a record store that fails at every step stops no call and no answer of the asking session", async () => {
+test("a record store that fails at every step stops no call and no answer of the asking session, which is told what was asked was not kept", async () => {
   const launch = { model: FABLE_LAUNCH, store: createBrokenStore() };
   await inAskerScene(launch, async ({ program, host, seen }) => {
     program.say(startCall("ask-1", { model: NEON }));
     await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
-    const answer = mcpReplyLine("ask-1", startedText(CHILD));
-    host.send(`${answer}\n`);
+    host.send(`${mcpReplyLine("ask-1", startedText(CHILD))}\n`);
     await until(() => answersRead(program, "ask-1").length === 1, "the answer reached the program");
 
-    expect(answersRead(program, "ask-1")[0]?.line).toBe(answer);
+    const [told] = answersRead(program, "ask-1");
+    expect(told?.text.startsWith(startedText(CHILD))).toBe(true);
+    expect(told?.text).toContain(`"${NEON}" could not be left for the new session`);
+    expect(told?.text).toContain("get_session shows what it runs on");
   });
 });
 

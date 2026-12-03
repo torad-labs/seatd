@@ -25,6 +25,16 @@ function askedWordsOf(asked: Asked): string {
   return parts.join(" at ");
 }
 
+/** The note for a session that started before it could be told what was asked, naming what it started on. */
+function leftNoteOf(words: string, ranOn: Asked | undefined): string {
+  const chosen = askedWordsOf(ranOn ?? { model: undefined, effort: undefined });
+  let named = "";
+  if (chosen !== "") {
+    named = ` (${chosen})`;
+  }
+  return `[seatd-pipe: the new session was left on what Desktop chose${named}, not ${words}: it had started before this session's launcher could tell its launcher what was asked. Changing its model now would stop its first turn; get_session shows what it runs on.]`;
+}
+
 /**
  * The note for a start that named a session. `claim` is what the new session's launcher left, none when it has not
  * said yet; `unrecorded` is why Desktop's record of the session could not be brought to the model, when it could not.
@@ -36,12 +46,14 @@ function startNoteOf(
     readonly unrecorded?: string | undefined;
     /** Whether the session's first launch is over, though it left no claim: it started without what was asked. */
     readonly hasStarted?: boolean;
+    /** What that launch says it started on, when it said. */
+    readonly ranOn?: Asked;
   },
 ): string {
   const { claim, unrecorded } = outcome;
   const words = askedWordsOf(asked);
   if (claim === undefined && outcome.hasStarted === true) {
-    return `[seatd-pipe: the new session was left on what Desktop chose, not ${words}: it had started before this session's launcher could tell its launcher what was asked. Changing its model now would stop its first turn; get_session shows what it runs on.]`;
+    return leftNoteOf(words, outcome.ranOn);
   }
   if (claim === undefined) {
     return `[seatd-pipe: the new session's launcher has not said what it started on yet, so it is not confirmed on ${words}. It takes that when it starts on this machine; get_session shows what it runs on.]`;
@@ -67,6 +79,14 @@ function startNoteOf(
 }
 
 /**
+ * The note for a start whose ask could not be left for the new session at all, because the launcher's records
+ * could not be used: the session starts as Desktop launched it, and Desktop's rule decides on what.
+ */
+function unkeptNoteOf(asked: Asked): string {
+  return `[seatd-pipe: ${askedWordsOf(asked)} could not be left for the new session, because this launcher's start records could not be used, so it starts as Desktop launched it: on that only if Desktop kept it, else on this session's own model. get_session shows what it runs on.]`;
+}
+
+/**
  * The note for a proposal that showed a card. Desktop's card shows the model asked only where Desktop's own rule
  * kept it. `isKept` is whether the launcher kept what was asked for the card's session to start on, and `rivals`
  * how many other waiting cards of the family have this title and ask for something else.
@@ -88,4 +108,5 @@ function cardNoteOf(
   return `[seatd-pipe: the card may not show ${words}, but its session starts on that when the card is started, before its first turn. It starts on what the card shows instead when the user picks another model there.]`;
 }
 
-export { cardNoteOf, startNoteOf };
+export type { Asked };
+export { cardNoteOf, startNoteOf, unkeptNoteOf };

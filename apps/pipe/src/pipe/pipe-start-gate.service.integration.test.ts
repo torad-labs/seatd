@@ -53,6 +53,8 @@ const UNLISTED = [
   "claude--claude-opus-5-5",
 ] as const;
 const DATED_OPUS = "claude-opus-5-5-20261001";
+/** Longer than the 512 KiB a line was once read whole up to. */
+const LONG_PROMPT_BYTES = 600_000;
 const LISTED = PICKER.map((model) => `"${model}"`).join(", ");
 
 for (const [caller, launched] of CALLERS) {
@@ -85,6 +87,16 @@ test("a listed id asked with a date after it is not refused: the call reaches De
 
     expect(scene.seen()).toContain(call);
     expect(await startAnswered(scene, "ask-1", { model: NEON_LAUNCH })).toContain(`--model=${OPUS} `);
+  });
+});
+
+test("a start call far longer than a line is held for is still read: an unlisted model in it is refused with the list", async () => {
+  await inAskerScene({ model: FABLE_LAUNCH }, async ({ program, seen }) => {
+    program.say(startCall("ask-1", { model: INVENTED, prompt: "x".repeat(LONG_PROMPT_BYTES) }));
+    await until(() => answersRead(program, "ask-1").length === 1, "the refusal reached the program");
+
+    expect(answersRead(program, "ask-1")[0]?.text).toBe(`Unknown model "${INVENTED}". Available: ${LISTED}.`);
+    expect(callsOn(seen(), SESSION_SERVER)).toEqual([]);
   });
 });
 

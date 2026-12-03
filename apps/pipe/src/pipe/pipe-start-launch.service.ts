@@ -1,4 +1,5 @@
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
+import { modelOfArgs } from "./pipe-model-switch.policy.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
 import type { PipeRunDeps } from "./pipe-run.types.ts";
 import {
@@ -21,6 +22,7 @@ import {
   launchWith,
   notesSessionsOf,
 } from "./pipe-start-launch.policy.ts";
+import { effortOfArgs, pickerFormOf } from "./pipe-start-model.policy.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
 
 /*
@@ -180,6 +182,15 @@ function startBy(
   return { args: started.args, claim: said };
 }
 
+/** The model a launch's arguments start a program on, as the picker lists it. */
+function runModelOf(args: readonly string[]): string | undefined {
+  const model = modelOfArgs(args);
+  if (model === undefined) {
+    return undefined;
+  }
+  return pickerFormOf(model);
+}
+
 /** Whether an earlier launch of the session `child` left its mark: its first launch is over. */
 function hasStarted(store: StartRecordStore, child: string): boolean {
   return store.names().some((name) => isRecordOf(name, "started", child));
@@ -206,7 +217,8 @@ async function argsBy(deps: StartDeps, args: readonly string[]): Promise<readonl
   // taken. The mark says again what the claim says, so a caller that finds the mark and no claim, because the
   // claim could not be written, still reads what the session started on; a mark that says nothing means the
   // session started without what was asked.
-  const mark = JSON.stringify({ ...started.claim, child, expiresAtMs: nowMs + STARTED_TTL_MS });
+  const ranOn = { runsOn: runModelOf(started.args), runsAt: effortOfArgs(started.args) };
+  const mark = JSON.stringify({ ...ranOn, ...started.claim, child, expiresAtMs: nowMs + STARTED_TTL_MS });
   store.write(recordNameOf("started", child, "first"), mark);
   return started.args;
 }

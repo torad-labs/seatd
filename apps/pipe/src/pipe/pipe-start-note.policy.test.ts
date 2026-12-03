@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { ASKER, CHILD, FABLE, NEON, NOW_MS, OPUS } from "./_pipe-start-scene.ts";
 import { CLAIM_TTL_MS, type StartClaim } from "./pipe-start-intent.policy.ts";
-import { cardNoteOf, startNoteOf } from "./pipe-start-note.policy.ts";
+import { cardNoteOf, startNoteOf, unkeptNoteOf } from "./pipe-start-note.policy.ts";
 
 /*
  * The notes the asking program is told with Desktop's answer to its `start_session` call (32-pipe-seats.md section
@@ -44,6 +44,23 @@ test("a note for a session whose first launch is over with no claim says it was 
   expect(note).toContain(`not "${OPUS}" at high effort`);
   expect(note).toContain("had started before");
   expect(note).not.toContain("not confirmed");
+});
+
+test("a note for a session that started before it could be told names what it started on, when its launcher said", () => {
+  const note = startNoteOf(
+    { model: OPUS, effort: undefined },
+    { claim: undefined, hasStarted: true, ranOn: { model: FABLE, effort: "high" } },
+  );
+
+  expect(note).toContain(`left on what Desktop chose ("${FABLE}" at high effort), not "${OPUS}"`);
+});
+
+test("a note for what could not be left for the new session says so, and where to see what it runs on", () => {
+  const note = unkeptNoteOf({ model: OPUS, effort: "high" });
+
+  expect(note).toContain(`"${OPUS}" at high effort could not be left for the new session`);
+  expect(note).toContain("get_session shows what it runs on");
+  expect(note.startsWith("[seatd-pipe: ")).toBe(true);
 });
 
 test("a claim outweighs the mark that the first launch is over", () => {

@@ -1,7 +1,14 @@
 import { describeError } from "./pipe-relay-framing.policy.ts";
 import { answerOfReply } from "./pipe-start-call.policy.ts";
 import { claimOf, isRecordOf, recordNameOf, type StartClaim } from "./pipe-start-intent.policy.ts";
-import { isSameModel, type JsonObject, pickerFormOf } from "./pipe-start-model.policy.ts";
+import {
+  isSameModel,
+  type JsonObject,
+  parsedObject,
+  pickerFormOf,
+  trimmed,
+} from "./pipe-start-model.policy.ts";
+import type { Asked } from "./pipe-start-note.policy.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
 
 /*
@@ -34,6 +41,8 @@ interface StartFollow {
   outcomeOf(child: string): Promise<StartOutcome | undefined>;
   /** Whether `child`'s first launch is over, by the mark its launcher left. */
   hasStarted(child: string): boolean;
+  /** What `child`'s launcher says it started on, by that mark; nothing when it left none, or said nothing. */
+  ranOn(child: string): Asked;
   /** Follows the sessions that start later, when no call waits for them, for as long as the launcher runs. */
   watchLater(): void;
   stop(): void;
@@ -229,6 +238,10 @@ function createStartFollow(options: StartFollowOptions): StartFollow {
       return await outcomeBy(state, child, options.claimWaitMs ?? CLAIM_WAIT_MS);
     },
     hasStarted: (child: string): boolean => hasStarted(state, child),
+    ranOn: (child: string): Asked => {
+      const mark = parsedObject(markOf(state, child) ?? "");
+      return { model: trimmed(mark, "runsOn"), effort: trimmed(mark, "runsAt") };
+    },
     watchLater: (): void => {
       watchRecords(state);
       readClaims(state);
