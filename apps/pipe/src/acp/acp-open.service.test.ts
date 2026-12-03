@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { createFakeAgy, createSessionHarness, ROSTER_RESULT } from "./_acp-fake.ts";
 import type { AcpAnswer, AcpConnection, JsonRecord } from "./acp.types.ts";
 import { openLiveAcpSession } from "./acp-open.service.ts";
+import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts";
 
 /*
  * Behavioral tests for `openLiveAcpSession` + `applyInitialConfig`:
@@ -59,7 +60,7 @@ function openWithFake(options: OpenAttemptOptions): Promise<OpenAttempt> {
     startAgy: (): Promise<{ readonly connection: AcpConnection | undefined; readonly reason: string }> =>
       Promise.resolve({ connection: wrapped, reason: "" }),
   };
-  const sessionRecord = deps.openSessionRecord("desktop-open-1");
+  const sessionRecord = sessionRecordLifetime(deps.openSessionRecord("desktop-open-1"), "desktop-open-1");
   return openLiveAcpSession(deps, {
     sessionId: "desktop-open-1",
     hookEnv: {},

@@ -45,7 +45,7 @@ async function renameSession(state: AcpSessionState, requestId: string, request:
   const userTitle = { name: title, since: state.deps.now() };
   try {
     await appendUserSessionTitle(transcript, { sessionId, title: userTitle });
-    await state.sessionRecord.rename?.(userTitle);
+    await state.sessionRecord.rename(userTitle);
   } catch (error: unknown) {
     const message = describeError(error);
     state.deps.log(`seatd-pipe: rename_session failed: ${message}`);

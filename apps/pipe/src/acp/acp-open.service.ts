@@ -54,8 +54,7 @@ async function buildLiveSession(deps: AcpSessionDeps, options: Handshaken): Prom
   const lastUuid = lastUuidOfTranscript(existingTranscript);
   const drawer = drawerOf(deps, { sessionId, transcript, parentSessionId: options.acpSessionId });
   drawer.setParentUuid(lastUuid);
-  await sessionOptions.sessionRecord.write({
-    isBusy: false,
+  await sessionOptions.sessionRecord.identify({
     sessionId,
     userTitle: lastUserSessionTitle(existingTranscript, deps.now()),
   });
@@ -73,7 +72,6 @@ async function buildLiveSession(deps: AcpSessionDeps, options: Handshaken): Prom
       isFreshAgySession: !options.isResumed,
       hasNativeSystemPromptAppend: options.hasNativeSystemPromptAppend,
       transcript,
-      sessionRecord: sessionOptions.sessionRecord,
       drawer,
       canTakeImages: options.canTakeImages,
       roster,

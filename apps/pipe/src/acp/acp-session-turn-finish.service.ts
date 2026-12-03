@@ -56,6 +56,13 @@ function writeTurnSessionState(state: AcpSessionState, live: LiveSession, value:
   );
 }
 
+/** Desktop is told the session rests, unless a turn `agy` began on its own is still open: that turn's end says so. */
+function tellDesktopTurnEnded(state: AcpSessionState, live: LiveSession): void {
+  if (state.wakeup?.isSelfTurnActive() !== true) {
+    writeTurnSessionState(state, live, "idle");
+  }
+}
+
 async function endPromptTurn(
   state: AcpSessionState,
   live: LiveSession,
@@ -113,7 +120,7 @@ async function finishPromptTurn(
     observeStop(state);
     await keepFirstTurnBaseline(state, live);
     if (!state.isClosed) {
-      writeTurnSessionState(state, live, "idle");
+      tellDesktopTurnEnded(state, live);
       hasWrittenIdle = true;
     }
     await live.drawer.flushTranscript();
@@ -121,7 +128,7 @@ async function finishPromptTurn(
       agySessionId: live.acpSessionId,
       lastSyncedUuid: live.drawer.parentUuid,
     });
-    await state.sessionRecord.write({ isBusy: false, sessionId: live.sessionId });
+    await state.sessionRecord.setWorking("prompt", false);
     hasClearedBusy = true;
     await state.wakeup?.afterUserTurn();
   } finally {
@@ -129,14 +136,12 @@ async function finishPromptTurn(
     endSteerableTurn(state);
     dropPendingPermissions(state);
     if (!(hasWrittenIdle || state.isClosed)) {
-      writeTurnSessionState(state, live, "idle");
+      tellDesktopTurnEnded(state, live);
     }
     if (!hasClearedBusy) {
-      await state.sessionRecord
-        .write({ isBusy: false, sessionId: live.sessionId })
-        .catch((error: unknown) => {
-          state.deps.log(`seatd-pipe: could not clear busy record at turn end: ${describeError(error)}`);
-        });
+      await state.sessionRecord.setWorking("prompt", false).catch((error: unknown) => {
+        state.deps.log(`seatd-pipe: could not clear busy record at turn end: ${describeError(error)}`);
+      });
     }
     if (answer.kind === "ended") {
       detachDeadAcpSession(state, live.connection);
@@ -250,14 +255,12 @@ async function cleanupAbortedTurn(
     endSteerableTurn(state);
     dropPendingPermissions(state);
     if (!state.isClosed) {
-      writeTurnSessionState(state, live, "idle");
+      tellDesktopTurnEnded(state, live);
     }
   }
-  await state.sessionRecord
-    .write({ isBusy: false, sessionId: live.sessionId })
-    .catch((error: unknown): void => {
-      state.deps.log(`seatd-pipe: could not clear busy record after turn exit: ${describeError(error)}`);
-    });
+  await state.sessionRecord.setWorking("prompt", false).catch((error: unknown): void => {
+    state.deps.log(`seatd-pipe: could not clear busy record after turn exit: ${describeError(error)}`);
+  });
 }
 
 function savedPromptContextOf(state: AcpSessionState): SavedPromptContext {

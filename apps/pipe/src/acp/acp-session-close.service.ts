@@ -37,7 +37,7 @@ async function recoverFailedAction(
       action.peerDelivery.drop(message);
     }
   }
-  await state.sessionRecord.write({ isBusy: false, sessionId }).catch((writeError: unknown): void => {
+  await state.sessionRecord.setWorking("prompt", false).catch((writeError: unknown): void => {
     state.deps.log(
       `seatd-pipe: could not clear busy record after failed action: ${describeError(writeError)}`,
     );
