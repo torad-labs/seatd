@@ -62,13 +62,16 @@ test("a shell sharing its parent's group, a command nobody runs, or two shells a
   expect(commandGroupOf(twice, PIPE_PID, "sleep 241; echo after")).toEqual({ kind: "ambiguous" });
 });
 
-test("keeps the whole background command for exact process ownership matching", () => {
+test.each([
+  { separator: "\n", footer: "\nTask logs are available at: task-multiline.log" },
+  { separator: "\r\n", footer: "\r\nTask logs are available at: task-multiline.log" },
+  { separator: "\n", footer: "" },
+])("keeps a background command whole for Stop Task (%j)", ({ separator, footer }) => {
   const command = "sleep 592\nprintf 'done\\n'";
   const content = [
     "Tool is running as a background task with task id: sess/task-multiline",
-    `Task Description: ${command}`,
-    "Task logs are available at: task-multiline.log",
-  ].join("\n");
+    `Task Description: ${command}${footer}`,
+  ].join(separator);
   const record = JSON.stringify({ type: "GENERIC", source: "MODEL", status: "RUNNING", content });
 
   expect(backgroundTaskFromText(content)).toEqual({ taskId: "sess/task-multiline", description: command });

@@ -1,5 +1,5 @@
 import type { JsonRecord } from "./acp.types.ts";
-import { stringField } from "./acp-json.policy.ts";
+import { recordField, stringField } from "./acp-json.policy.ts";
 import type { OpenTool } from "./acp-turn-steer.types.ts";
 
 /*
@@ -7,7 +7,7 @@ import type { OpenTool } from "./acp-turn-steer.types.ts";
  * the background. For a command the transcript names it in `Task Description:` (its first line), which is the ACP
  * call's title, so a call is found by its command, never by its age alone: `agy` sends calls of one step in parallel.
  * The native scheduler describes one-shot timers and recurring crons differently, but both are `schedule` calls.
- * Neither result belongs to a shell command that was opened alongside it.
+ * The schedule arguments distinguish parallel calls; a result that cannot name one does not close a call by age.
  */
 
 const COMMAND_KIND = "execute";
@@ -17,23 +17,53 @@ function isScheduleDescription(description: string): boolean {
   return description.startsWith("Timer:") || description.startsWith("Cron:");
 }
 
-function openToolOf(update: JsonRecord): OpenTool {
-  return {
-    name: stringField(update, "name") ?? "",
-    title: stringField(update, "title") ?? "",
-    kind: stringField(update, "kind") ?? "",
-  };
-}
-
 function firstLineOf(text: string): string {
   return (text.split("\n")[0] ?? "").trim();
 }
 
-function oldestScheduleOf(open: ReadonlyMap<string, OpenTool>): string | undefined {
-  for (const [toolCallId, tool] of open) {
-    if (tool.name === SCHEDULE_TOOL_NAME) {
-      return toolCallId;
-    }
+function scheduleKeyOfCall(update: JsonRecord): string | undefined {
+  const raw = recordField(update, "rawInput");
+  const prompt = stringField(raw, "Prompt");
+  if (prompt === undefined) {
+    return undefined;
+  }
+  const cron = stringField(raw, "CronExpression")?.trim();
+  let label = "Timer:";
+  if (cron !== undefined && cron.length > 0) {
+    label = `Cron: ${cron}`;
+  }
+  return firstLineOf(`${label}, Prompt: ${prompt}`);
+}
+
+function openToolOf(update: JsonRecord): OpenTool {
+  const name = stringField(update, "name") ?? "";
+  let scheduleKey: string | undefined;
+  if (name === SCHEDULE_TOOL_NAME) {
+    scheduleKey = scheduleKeyOfCall(update);
+  }
+  return {
+    name,
+    title: stringField(update, "title") ?? "",
+    kind: stringField(update, "kind") ?? "",
+    scheduleKey,
+  };
+}
+
+function scheduledToolOf(open: ReadonlyMap<string, OpenTool>, description: string): string | undefined {
+  const promptAt = description.indexOf(", Prompt:");
+  let key = description;
+  if (description.startsWith("Timer:") && promptAt >= 0) {
+    key = `Timer:${description.slice(promptAt)}`;
+  }
+  const schedules = [...open].filter(([, tool]) => tool.name === SCHEDULE_TOOL_NAME);
+  const matches = schedules.filter(([, tool]) => tool.scheduleKey === key);
+  const [match] = matches;
+  if (matches.length === 1 && match !== undefined) {
+    return match[0];
+  }
+  const [only] = schedules;
+  if (schedules.length === 1 && only !== undefined && only[1].scheduleKey === undefined) {
+    return only[0];
   }
   return undefined;
 }
@@ -48,7 +78,7 @@ function backgroundedToolOf(
 ): string | undefined {
   const wanted = firstLineOf(description ?? "");
   if (isScheduleDescription(wanted)) {
-    return oldestScheduleOf(open);
+    return scheduledToolOf(open, wanted);
   }
   let oldestCommand: string | undefined;
   for (const [toolCallId, tool] of open) {

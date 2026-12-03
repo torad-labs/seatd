@@ -13,7 +13,7 @@ import { parseSystemMessage } from "./acp-wakeup-message.policy.ts";
 
 const BACKGROUND_TASK_ID_PATTERN = /Tool is running as a background task with task id:\s*(?<taskId>[^\s]+)/u;
 const TASK_DESCRIPTION_PREFIX = "\nTask Description: ";
-const TASK_LOGS_PREFIX = "\nTask logs are available at:";
+const TASK_LOGS_PREFIX = "Task logs are available at:";
 
 function parseJsonLine(rawLine: string): JsonRecord | undefined {
   const trimmed = rawLine.trim();
@@ -187,15 +187,19 @@ function backgroundDescriptionOf(text: string): string | undefined {
     return undefined;
   }
   const start = prefixAt + TASK_DESCRIPTION_PREFIX.length;
-  const logsAt = text.lastIndexOf(TASK_LOGS_PREFIX);
+  let separator = "\n";
+  if (text[prefixAt - 1] === "\r") {
+    separator = "\r\n";
+  }
+  const logsAt = text.lastIndexOf(`${separator}${TASK_LOGS_PREFIX}`);
   if (logsAt >= start) {
     return text.slice(start, logsAt);
   }
-  const lineEnd = text.indexOf("\n", start);
-  if (lineEnd < 0) {
-    return text.slice(start);
+  const description = text.slice(start);
+  if (description.endsWith(separator)) {
+    return description.slice(0, -separator.length);
   }
-  return text.slice(start, lineEnd);
+  return description;
 }
 
 /** Extracts the id and description from an agy backgrounding result. */

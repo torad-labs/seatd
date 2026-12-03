@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { backgroundedToolOf } from "./acp-open-tools.policy.ts";
+import { wireObject } from "./acp-json.policy.ts";
+import { backgroundedToolOf, openToolOf } from "./acp-open-tools.policy.ts";
 import type { OpenTool } from "./acp-turn-steer.types.ts";
 
 /*
@@ -28,4 +29,25 @@ test.each(SCHEDULE_STEPS)("%s with no schedule call open closes nothing", (descr
 test("a command step never closes the one open call that is not a command", () => {
   const open: Map<string, OpenTool> = new Map([["search", SEARCH]]);
   expect(backgroundedToolOf(open, "bun test")).toBeUndefined();
+});
+
+function cronTool(cron: string, prompt: string): OpenTool {
+  return openToolOf({
+    ...TIMER,
+    rawInput: wireObject([
+      ["CronExpression", cron],
+      ["Prompt", prompt],
+    ]),
+  });
+}
+
+test("a recurring schedule settles its own call when another schedule started first", () => {
+  const open = new Map([
+    ["first", cronTool("0 3 * * *", "Check A")],
+    ["second", cronTool("0 4 * * *", "Check B")],
+  ]);
+  expect(backgroundedToolOf(open, "Cron: 0 4 * * *, Prompt: Check B")).toBe("second");
+  expect(backgroundedToolOf(open, "Cron: 0 5 * * *, Prompt: Check C")).toBeUndefined();
+  open.set("duplicate", cronTool("0 4 * * *", "Check B"));
+  expect(backgroundedToolOf(open, "Cron: 0 4 * * *, Prompt: Check B")).toBeUndefined();
 });

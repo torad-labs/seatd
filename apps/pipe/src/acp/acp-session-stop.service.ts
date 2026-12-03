@@ -59,7 +59,7 @@ async function handleStopTaskControl(
     state.deps.writeLine(
       controlError(
         requestId,
-        `stop_task: Ask Gemini to stop schedule ${target.taskId}; Desktop cannot stop an agy schedule directly.`,
+        `stop_task: Ask Gemini to stop schedule ${target.taskId}; Seatd has no direct cancel for this agy schedule.`,
       ),
     );
     return;
