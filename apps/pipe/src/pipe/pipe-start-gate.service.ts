@@ -24,7 +24,7 @@ import {
   saySelf,
   withdraw,
 } from "./pipe-start-intents.service.ts";
-import { isListed, pickerModelsOf, unknownModelTextOf } from "./pipe-start-model.policy.ts";
+import { listedIdOf, pickerModelsOf, unknownModelTextOf } from "./pipe-start-model.policy.ts";
 
 /*
  * What a Desktop pipe seat's launcher does with its program's `ccd_session.start_session` calls
@@ -90,7 +90,7 @@ function takeStartCall(state: GateState, call: ToolCall): boolean {
   const ask = startAskOf(call.args);
   if (ask.model !== undefined) {
     const models = pickerModelsOf(state.options.args);
-    if (!isListed(ask.model, models) && state.insertToChild !== undefined) {
+    if (listedIdOf(ask.model, models) === undefined && state.insertToChild !== undefined) {
       // The call's own line is still read by whoever tracks what the program has open: told once that is done.
       queueMicrotask(() => state.options.onAnsweredHere(call.requestId));
       writeToProgram(state, toolErrorLineOf(call, unknownModelTextOf(ask.model, models)));

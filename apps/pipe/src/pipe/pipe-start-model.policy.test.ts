@@ -12,8 +12,8 @@ import {
 import {
   effortFor,
   isEffort,
-  isListed,
   isSameModel,
+  listedIdOf,
   permissionModeOfArgs,
   pickerFormOf,
   pickerModelsOf,
@@ -28,29 +28,42 @@ import {
 
 const NOT_A_MODEL = 7;
 
-test("a model is listed when the picker's list holds its name exactly", () => {
-  expect(isListed(FABLE, PICKER)).toBe(true);
-  expect(isListed(NEON, PICKER)).toBe(true);
+test("a model the picker's list holds exactly is its own listed id", () => {
+  expect(listedIdOf(FABLE, PICKER)).toBe(FABLE);
+  expect(listedIdOf(NEON, PICKER)).toBe(NEON);
 });
 
 test("a context-window tag is not part of the name the list is asked for", () => {
-  expect(isListed(FABLE_LAUNCH, PICKER)).toBe(true);
-  expect(isListed(`${NEON}[200k]`, PICKER)).toBe(true);
+  expect(listedIdOf(FABLE_LAUNCH, PICKER)).toBe(FABLE);
+  expect(listedIdOf(`${NEON}[200k]`, PICKER)).toBe(NEON);
 });
 
-test("no other spelling of a listed model is guessed at", () => {
-  expect(isListed("gem-4-neon", PICKER)).toBe(false);
-  expect(isListed("opus", PICKER)).toBe(false);
-  expect(isListed("Claude-Opus-5-5", PICKER)).toBe(false);
-  expect(isListed("claude-opus-5-5-20261101", PICKER)).toBe(false);
-  expect(isListed("claude--claude-opus-5-5", PICKER)).toBe(false);
-  expect(isListed(`${OPUS}[max]`, PICKER)).toBe(false);
-  expect(isListed("claude-invented-9", PICKER)).toBe(false);
-  expect(isListed("   ", PICKER)).toBe(false);
+test("a listed id with a date after it names that id, as Desktop takes it", () => {
+  expect(listedIdOf("claude-opus-5-5-20261001", PICKER)).toBe(OPUS);
+  expect(listedIdOf("claude-opus-5-5-20261001[1m]", PICKER)).toBe(OPUS);
+  expect(listedIdOf(OPUS, ["claude-opus-5-5-20261001", FABLE])).toBe("claude-opus-5-5-20261001");
 });
 
-test("a launch that was given no list has nothing to check a name against, so every name passes", () => {
-  expect(isListed("claude-invented-9", [])).toBe(true);
+/** Each name Desktop starts on the caller's model with nothing said, so each is refused here. */
+const DROPPED_BY_DESKTOP = [
+  ["a family word", "opus"],
+  ["a listed id in another case", "Claude-Opus-5-5"],
+  ["a short name", "gem-4-neon"],
+  ["a form Desktop once registered", "claude--claude-opus-5-5"],
+  ["a model the list does not hold", "claude-haiku-4-5"],
+  ["a bracket that is no window tag", `${OPUS}[max]`],
+  ["an invented id", "claude-invented-9"],
+  ["a blank", "   "],
+] as const;
+
+for (const [what, name] of DROPPED_BY_DESKTOP) {
+  test(`${what} is no listed model: "${name}"`, () => {
+    expect(listedIdOf(name, PICKER)).toBeUndefined();
+  });
+}
+
+test("a launch that was given no list has nothing to check a name against, so every name is its own id", () => {
+  expect(listedIdOf("claude-invented-9", [])).toBe("claude-invented-9");
 });
 
 test("the picker's list is read from the managed settings in either spelling of the flag", () => {

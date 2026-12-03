@@ -39,9 +39,20 @@ const CALLERS = [
   ["a Gemini session", NEON_LAUNCH],
   ["a GPT session", SOL],
 ] as const;
-/** Names no list holds: an invented id, a bare name, a family word, and a form Desktop used to register. */
+/**
+ * Names Desktop starts on the caller's own model with nothing said: an invented id, a short name, a family word,
+ * a listed id in another case, an unlisted model, and a form Desktop used to register.
+ */
 const INVENTED = "gemini-3-pro-high";
-const UNLISTED = [INVENTED, "gem-4-neon", "opus", "claude--claude-opus-5-5"] as const;
+const UNLISTED = [
+  INVENTED,
+  "gem-4-neon",
+  "opus",
+  "Claude-Opus-5-5",
+  "claude-haiku-4-5",
+  "claude--claude-opus-5-5",
+] as const;
+const DATED_OPUS = "claude-opus-5-5-20261001";
 const LISTED = PICKER.map((model) => `"${model}"`).join(", ");
 
 for (const [caller, launched] of CALLERS) {
@@ -65,6 +76,17 @@ for (const [caller, launched] of CALLERS) {
     });
   });
 }
+
+test("a listed id asked with a date after it is not refused: the call reaches Desktop as written, and the session starts on the listed id", async () => {
+  await inAskerScene({ model: NEON_LAUNCH }, async (scene) => {
+    const call = startCall("ask-1", { model: DATED_OPUS });
+    scene.program.say(call);
+    await until(() => callsOn(scene.seen(), SESSION_SERVER).length === 1, "Desktop read the call");
+
+    expect(scene.seen()).toContain(call);
+    expect(await startAnswered(scene, "ask-1", { model: NEON_LAUNCH })).toContain(`--model=${OPUS} `);
+  });
+});
 
 test("a call refused here is not left open: a later model switch withdraws nothing for it", async () => {
   await inAskerScene({ model: FABLE_LAUNCH }, async ({ program, host, seen }) => {

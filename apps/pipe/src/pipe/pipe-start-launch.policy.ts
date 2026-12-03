@@ -5,8 +5,8 @@ import {
   effortFor,
   effortOfArgs,
   isEffort,
-  isListed,
   isSameModel,
+  listedIdOf,
   pickerFormOf,
   pickerModelsOf,
   windowTagOf,
@@ -131,13 +131,20 @@ function cardFor(
   return { card: undefined, rivals: named.length };
 }
 
-/** The model a record asks a launch for, as it was asked, when the launch's own picker lists it. */
+/**
+ * The model a record asks a launch for, when the launch's own picker lists it: the listed id it names, as Desktop
+ * itself would start it, with the context-window tag it was asked with.
+ */
 function listedModelOf(model: string | undefined, args: readonly string[]): string | undefined {
   const models = pickerModelsOf(args);
-  if (model === undefined || models.length === 0 || !isListed(model, models)) {
+  if (model === undefined || models.length === 0) {
     return undefined;
   }
-  return model;
+  const listed = listedIdOf(model, models);
+  if (listed === undefined) {
+    return undefined;
+  }
+  return `${listed}${windowTagOf(model)}`;
 }
 
 /**

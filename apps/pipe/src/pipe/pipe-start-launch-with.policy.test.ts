@@ -71,6 +71,13 @@ test("a direct start gets the model asked even when Desktop launched another mod
   expect(launch.claim).toMatchObject({ runsOn: OPUS, setModel: OPUS, insteadOf: NEON });
 });
 
+test("a model asked as a listed id with a date after it is put in as the listed id, with the tag asked", () => {
+  const launch = launchWith(intentWith({ model: "claude-opus-5-5-20261001[1m]" }), CAN_APPLY_ARGS);
+
+  expect(modelOfArgs(launch.args)).toBe(OPUS_TAGGED);
+  expect(launch.claim.askedModel).toBe("claude-opus-5-5-20261001[1m]");
+});
+
 test("a model asked under any name but the one the picker lists is never put in place", () => {
   for (const model of ["gem-4-neon", "opus", "Claude-Opus-5-5"]) {
     const launch = launchWith(intentWith({ model }), CAN_APPLY_ARGS);
