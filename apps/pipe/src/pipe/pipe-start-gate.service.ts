@@ -15,7 +15,7 @@ import {
   withModelArgument,
 } from "./pipe-start-call.policy.ts";
 import type { StartFollow } from "./pipe-start-follow.service.ts";
-import { isIntentBy, startNoteOf } from "./pipe-start-intent.policy.ts";
+import { isClaimFor, isIntentBy, startNoteOf } from "./pipe-start-intent.policy.ts";
 import {
   hasCardIntent,
   type IntentWriter,
@@ -89,7 +89,8 @@ interface GateState {
 
 /** Answers `call` to the program here, as a tool that failed saying `text`: Desktop never reads the call. */
 function refuseHere(state: GateState, call: ToolCall, text: string): void {
-  state.options.onAnsweredHere(call.requestId);
+  // The call's own line is still read by whoever tracks what the program has open: told once that is done.
+  queueMicrotask(() => state.options.onAnsweredHere(call.requestId));
   void state.insertToChild?.(toolErrorLineOf(call, text)).catch((error: unknown) => {
     state.options.onError?.(`seatd-pipe: start_session refusal was not written: ${describeError(error)}`);
   });
@@ -120,7 +121,10 @@ function takeStartCall(state: GateState, call: ToolCall): boolean {
   if (hasAsk) {
     const { model: askerModel, mode } = state;
     const intentName = leaveIntent(state.options, ask, { askerModel, canApply: mode === BYPASS_MODE });
-    state.pending.set(call.requestId, { ask, intentName, generation: state.generation });
+    // A start no intent could be left for (elsewhere, a fork, untitled) is Desktop's alone: its answer says it all.
+    if (intentName !== undefined) {
+      state.pending.set(call.requestId, { ask, intentName, generation: state.generation });
+    }
   }
   if (model === undefined || pickerFormOf(model) === raw.model) {
     return false;
@@ -154,6 +158,9 @@ async function answerStarted(
   let noted = line;
   try {
     const outcome = await state.options.follow.outcomeOf(child);
+    if (outcome === undefined) {
+      state.options.follow.watchLater();
+    }
     const asked = {
       model: pending.ask.model ?? outcome?.claim.askedModel,
       effort: pending.ask.effort ?? outcome?.claim.askedEffort,
@@ -191,7 +198,7 @@ function takeStartAnswer(state: GateState, line: string, answer: ToolAnswer): bo
     const taskId = keepCardIntent(state.options.store, pending.intentName, answer.text);
     if (taskId !== undefined && pending.intentName !== undefined) {
       state.cards.set(taskId, pending.intentName);
-      state.options.follow.watchCards();
+      state.options.follow.watchLater();
     }
   } else if (pending.intentName !== undefined && child === undefined) {
     // Nothing started: the intent has no session to wait for.
@@ -236,9 +243,11 @@ function createStartGate(
     generation: 0,
     isStopped: false,
   };
-  // Cards this session proposed before its launcher last started may still start: their sessions are followed.
-  if ((options.store?.names() ?? []).some((name) => isIntentBy(name, options.hostSession))) {
-    options.follow.watchCards();
+  // Sessions this one asked for before its launcher last started may still start, or have: they are followed.
+  const isOwn = (name: string): boolean =>
+    isIntentBy(name, options.hostSession) || isClaimFor(name, options.hostSession);
+  if ((options.store?.names() ?? []).some(isOwn)) {
+    options.follow.watchLater();
   }
   return {
     takeChildLine: (line: string): boolean => takeChildLine(state, line),

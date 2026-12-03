@@ -178,16 +178,10 @@ function proposedTaskOf(text: string): string | undefined {
   return PROPOSED_TASK.exec(text)?.groups?.id;
 }
 
-/** The model a `get_session` answer's JSON names. */
-function sessionModelOf(text: string): string | undefined {
-  return trimmed(parsedObject(text.trim()), "model");
-}
-
 export type { StartAsk, ToolAnswer, ToolCall };
 export {
   answerOfReply,
   proposedTaskOf,
-  sessionModelOf,
   startAskOf,
   startedSessionOf,
   toolAnswerOf,

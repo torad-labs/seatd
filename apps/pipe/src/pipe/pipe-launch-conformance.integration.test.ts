@@ -10,7 +10,6 @@ import {
   mcpCallLine,
   mcpReplyLine,
   PLAIN_MODEL,
-  requestIdInJson,
   SESSION_ID,
   switchedPlainArgsOf,
   TRANSLATOR_MODEL,
@@ -33,8 +32,9 @@ import { PEER_SOCKET_ON } from "./pipe-translator-args.policy.ts";
  * - verifies all 42 `CLAUDE_LAUNCHER_CONTRACT` launch flags (`required_value` + `required_flag`), repeated
  *   `--add-dir`, `--managed-settings` sentinel, `--settings`, and unfamiliar future flags/env/initialize fields
  *   pass through untouched on startup and across a plain <-> translator `set_model` round-trip;
- * - verifies `ccd_session.start_session` interception enforces model/effort and reinserts the finalized reply
- *   into the child while passing neighboring and unfamiliar `mcp_message` calls straight through.
+ * - verifies a `ccd_session.start_session` call that asks for a model reaches Desktop as the program wrote it,
+ *   with neighboring and unfamiliar `mcp_message` calls, that the launcher makes no call of its own on the
+ *   started session, and that Desktop's answer reaches the program whole.
  */
 
 const CONTRACT_PATH = "fixtures/desktop-cli-protocol/protocol-contract.json";
@@ -116,6 +116,7 @@ async function runLaunchSwitchScenario(
   return result;
 }
 
+const STARTED_REPLY = 'Started session "Child" (session_id: local_child-1).';
 const START_SESSION_CALL = mcpCallLine("mcp-intercept-1", "ccd_session", "start_session", {
   prompt: "hi",
   initiation: "user_asked",
@@ -123,15 +124,13 @@ const START_SESSION_CALL = mcpCallLine("mcp-intercept-1", "ccd_session", "start_
   model: TRANSLATOR_MODEL,
 });
 
-async function runStartSessionInterceptionScenario(): Promise<{
+async function runStartSessionScenario(): Promise<{
   readonly exitCode: number;
-  readonly countBeforeInterceptReply: number;
-  readonly isHeldBeforeVerify: boolean;
+  readonly seenByDesktop: readonly string[];
   readonly finalChildRead: string;
 }> {
   let exitCode = -1;
-  let countBeforeInterceptReply = 0;
-  let isHeldBeforeVerify = false;
+  let seenByDesktop: readonly string[] = [];
   let finalChildRead = "";
   await inScene({}, async ({ daemon, host, deps }) => {
     const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
@@ -148,35 +147,18 @@ async function runStartSessionInterceptionScenario(): Promise<{
     await until(() => desktop.seen().length === INITIAL_MCP_CALLS, "three mcp_message calls reached Desktop");
 
     host.send(`${mcpReplyLine("mcp-pass-1", "ok")}\n${mcpReplyLine("mcp-pass-2", "pong")}\n`);
-    await until(
-      () =>
-        (child?.read?.join("") ?? "").includes('"request_id":"mcp-pass-1"') &&
-        (child?.read?.join("") ?? "").includes('"request_id":"mcp-pass-2"'),
-      "pass-through replies reached child",
-    );
-    countBeforeInterceptReply = desktop.seen().length;
-
-    host.send(`${mcpReplyLine("mcp-intercept-1", 'Started session "Child" (session_id: local_child-1).')}\n`);
-    await until(
-      () => desktop.seen().some((line) => line.includes('"server_name":"ccd_session_mgmt"')),
-      "start_session reply held for ccd_session_mgmt verification",
-    );
-    isHeldBeforeVerify = !(child?.read?.join("") ?? "").includes('"request_id":"mcp-intercept-1"');
-    const mgmtId = requestIdInJson(
-      desktop.seen().find((line) => line.includes('"server_name":"ccd_session_mgmt"')),
-    );
-    const verifiedSession = JSON.stringify({ sessionId: "local_child-1", model: TRANSLATOR_MODEL });
-    host.send(`${mcpReplyLine(mgmtId, verifiedSession)}\n`);
+    host.send(`${mcpReplyLine("mcp-intercept-1", STARTED_REPLY)}\n`);
     await until(
       () => (child?.read?.join("") ?? "").includes('"request_id":"mcp-intercept-1"'),
-      "finalized start_session reply reinserted to child",
+      "the start_session answer reached the program",
     );
+    seenByDesktop = desktop.seen();
     finalChildRead = child?.read?.join("") ?? "";
     host.close();
     child?.end({ code: 0, signal: undefined });
     exitCode = await running;
   });
-  return { exitCode, countBeforeInterceptReply, isHeldBeforeVerify, finalChildRead };
+  return { exitCode, seenByDesktop, finalChildRead };
 }
 
 test("preserves all mapped launch flags, unfamiliar flags, caller env, and initialize payload across switches", async () => {
@@ -220,10 +202,13 @@ test("preserves all mapped launch flags, unfamiliar flags, caller env, and initi
   }
 });
 
-test("intercepts ccd_session.start_session model enforcement and reinserts finalized reply to child", async () => {
-  const outcome = await runStartSessionInterceptionScenario();
+test("a start_session call and its neighbors reach Desktop as written, and its answer reaches the program whole", async () => {
+  const outcome = await runStartSessionScenario();
   expect(outcome.exitCode).toBe(0);
-  expect(outcome.countBeforeInterceptReply).toBe(INITIAL_MCP_CALLS);
-  expect(outcome.isHeldBeforeVerify).toBe(true);
-  expect(outcome.finalChildRead).toContain('"request_id":"mcp-intercept-1"');
+  expect(outcome.seenByDesktop).toHaveLength(INITIAL_MCP_CALLS);
+  expect(outcome.seenByDesktop[0]).toBe(START_SESSION_CALL);
+  expect(outcome.seenByDesktop.some((line) => line.includes('"server_name":"ccd_session_mgmt"'))).toBe(false);
+  expect(outcome.finalChildRead).toContain(STARTED_REPLY.replaceAll('"', '\\"'));
+  expect(outcome.finalChildRead).toContain('"request_id":"mcp-pass-1"');
+  expect(outcome.finalChildRead).toContain('"request_id":"mcp-pass-2"');
 });

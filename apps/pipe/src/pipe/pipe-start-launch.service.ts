@@ -1,12 +1,12 @@
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
 import type { PipeRunDeps } from "./pipe-run.types.ts";
 import {
-  CLAIM_TTL_MS,
   claimNameOf,
   claimOf,
   intentOf,
   isIntentName,
   type KeptIntent,
+  RECORD_TTL_MS,
 } from "./pipe-start-intent.policy.ts";
 import { intentFor, isFirstLaunch, launchWith, notesSessionsOf } from "./pipe-start-launch.policy.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
@@ -63,7 +63,7 @@ function startArgsOf(
   }
   const { asker } = taken.intent;
   const launch = launchWith(taken.intent, args);
-  const claim = { asker, child, ...launch.claim, expiresAtMs: nowMs + CLAIM_TTL_MS };
+  const claim = { asker, child, ...launch.claim, expiresAtMs: nowMs + RECORD_TTL_MS };
   if (!store.write(claimNameOf(asker, child), JSON.stringify(claim))) {
     deps.err(`seatd-pipe: could not tell session ${asker} what session ${child} started on`);
   }

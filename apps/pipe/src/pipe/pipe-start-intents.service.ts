@@ -2,8 +2,8 @@ import { proposedTaskOf, type StartAsk } from "./pipe-start-call.policy.ts";
 import {
   intentNameOf,
   intentOf,
-  intentTtlMs,
   isIntentBy,
+  RECORD_TTL_MS,
   type StartIntent,
 } from "./pipe-start-intent.policy.ts";
 import { effortOfArgs } from "./pipe-start-model.policy.ts";
@@ -54,7 +54,7 @@ function leaveIntent(
     effort: ask.effort,
     taskId: undefined,
     madeAtMs,
-    expiresAtMs: madeAtMs + intentTtlMs(ask.kind === "proposal"),
+    expiresAtMs: madeAtMs + RECORD_TTL_MS,
   };
   const name = intentNameOf(hostSession, (writer.uuid ?? ((): string => crypto.randomUUID()))());
   if (store.write(name, JSON.stringify(intent))) {

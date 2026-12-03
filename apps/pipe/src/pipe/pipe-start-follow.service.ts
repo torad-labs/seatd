@@ -9,8 +9,8 @@ import type { StartRecordStore } from "./pipe-start-records.port.ts";
  * (32-pipe-seats.md section 2.1, `pipe-start-intent.policy.ts`): it has Claude Desktop record the model and effort,
  * since Desktop still holds the ones it chose and would start the session on them again after a restart. The
  * session's program is on that model already, so Desktop's `set_model` to it changes no program and stops no turn.
- * A session started later, from a proposal card, leaves its claim when no call waits for it: the claims are watched
- * for as long as this launcher has cards out.
+ * A session that starts later, from a proposal card or after Desktop held its start, leaves its claim when no call
+ * waits for it: the claims are watched for as long as this launcher runs.
  */
 
 const MANAGEMENT_SERVER = "ccd_session_mgmt";
@@ -28,8 +28,8 @@ interface StartOutcome {
 interface StartFollow {
   /** What `child` started on, waiting a short while for its launcher to say; nothing when it did not in time. */
   outcomeOf(child: string): Promise<StartOutcome | undefined>;
-  /** Follows the sessions that start later, from cards, for as long as the launcher runs. */
-  watchCards(): void;
+  /** Follows the sessions that start later, when no call waits for them, for as long as the launcher runs. */
+  watchLater(): void;
   stop(): void;
 }
 
@@ -146,6 +146,9 @@ function createStartFollow(options: StartFollowOptions): StartFollow {
   };
   return {
     outcomeOf: async (child: string): Promise<StartOutcome | undefined> => {
+      if (options.store === undefined) {
+        return undefined;
+      }
       const isWatching = state.unwatch !== undefined;
       watchRecords(state);
       try {
@@ -157,7 +160,7 @@ function createStartFollow(options: StartFollowOptions): StartFollow {
         }
       }
     },
-    watchCards: (): void => {
+    watchLater: (): void => {
       watchRecords(state);
       readClaims(state);
     },
@@ -171,4 +174,4 @@ function createStartFollow(options: StartFollowOptions): StartFollow {
 }
 
 export type { StartFollow, StartOutcome };
-export { createStartFollow };
+export { CLAIM_LOOK_MS, createStartFollow };

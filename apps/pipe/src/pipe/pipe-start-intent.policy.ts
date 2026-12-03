@@ -13,12 +13,12 @@ import { isSameModel, parsedObject, trimmed } from "./pipe-start-model.policy.ts
 const INTENT_PREFIX = "i.";
 const CLAIM_PREFIX = "c.";
 const RECORD_SUFFIX = ".json";
-/** How long a start that Desktop was asked for at once may take to launch. */
-const DIRECT_TTL_MS = 900_000;
-/** A proposal card lasts seven days; its intent a day more. */
-const CARD_TTL_MS = 691_200_000;
-/** A claim is kept until its caller reads it, and no longer than a card could have waited. */
-const CLAIM_TTL_MS: number = CARD_TTL_MS;
+/**
+ * How long an intent and a claim are kept. A proposal card lasts seven days, and Desktop may hold a start it was
+ * asked for at once, so both are kept a day longer than a card: one that expired sooner would leave its session
+ * on another model with nothing said.
+ */
+const RECORD_TTL_MS = 691_200_000;
 const TRAILING_SLASHES = /\/+$/u;
 const RECORDS_FOLDER = "seatd-pipe/starts";
 
@@ -89,12 +89,6 @@ function isIntentBy(name: string, asker: string): boolean {
 /** Whether `name` is a claim on an intent of `asker`'s. */
 function isClaimFor(name: string, asker: string): boolean {
   return name.startsWith(`${CLAIM_PREFIX}${asker}.`) && name.endsWith(RECORD_SUFFIX);
-}
-
-/** How long an intent is kept: a card's life for a proposal, minutes for a start asked for at once. */
-function intentTtlMs(isCard: boolean): number {
-  const lifetimes: readonly number[] = [DIRECT_TTL_MS, CARD_TTL_MS];
-  return lifetimes[Number(isCard)] ?? DIRECT_TTL_MS;
 }
 
 function finiteNumber(value: unknown): number | undefined {
@@ -214,24 +208,27 @@ function startNoteOf(
   if (!isOnModel) {
     return `[seatd-pipe: the new session runs on "${claim.runsOn ?? "Desktop's default"}", not "${asked.model ?? ""}": another model was picked for it when it started.]`;
   }
+  let lowered = "";
+  if (asked.effort !== undefined && claim.setEffort !== undefined && claim.setEffort !== asked.effort) {
+    lowered = ` Its effort is ${claim.setEffort}, the highest Desktop allows that model.`;
+  }
   let recorded = "";
   if (unrecorded !== undefined) {
     recorded = ` Desktop's own record of it was not updated (${unrecorded}), so get_session may name another.`;
   }
-  return `[seatd-pipe: the new session started on ${words} before its first turn, as asked.${recorded}]`;
+  return `[seatd-pipe: the new session started on ${words} before its first turn, as asked.${lowered}${recorded}]`;
 }
 
 export type { KeptIntent, StartClaim, StartIntent };
 export {
-  CLAIM_TTL_MS,
   claimNameOf,
   claimOf,
   intentNameOf,
   intentOf,
-  intentTtlMs,
   isClaimFor,
   isIntentBy,
   isIntentName,
+  RECORD_TTL_MS,
   startNoteOf,
   startRecordsDirOf,
 };
