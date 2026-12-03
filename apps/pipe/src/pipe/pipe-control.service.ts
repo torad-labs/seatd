@@ -11,6 +11,8 @@ import {
 } from "./pipe-control-local.service.ts";
 import type { DesktopRecord, DesktopStartSession } from "./pipe-desktop.port.ts";
 import type { QuestionTracker } from "./pipe-questions.service.ts";
+import { answerOfReply } from "./pipe-start-call.policy.ts";
+import { type JsonObject, pickerFormOf } from "./pipe-start-model.policy.ts";
 import { type PipeTimer, SYSTEM_TIMER } from "./pipe-timer.service.ts";
 
 /*
@@ -30,21 +32,12 @@ interface PipeControlRunner {
 }
 
 interface DesktopMcpChannel {
-  readonly bridge: Pick<
-    DesktopStartSession,
-    | "isJsonRecord"
-    | "recordField"
-    | "stringField"
-    | "wireObject"
-    | "pickerModelIdOf"
-    | "isMcpReplyError"
-    | "mcpReplyTextOf"
-  >;
+  readonly bridge: Pick<DesktopStartSession, "isJsonRecord" | "recordField" | "stringField" | "wireObject">;
   forwardMcp(
     serverName: string,
     message: DesktopRecord,
     options?: { readonly timeoutMs?: number },
-  ): Promise<DesktopRecord | undefined>;
+  ): Promise<JsonObject | undefined>;
 }
 
 interface PipeControlOptions extends LocalSwitchPorts {
@@ -81,7 +74,7 @@ async function runDesktopSetModel(
     };
   }
   const { bridge } = channel;
-  const pickerModel = bridge.pickerModelIdOf(command.model);
+  const pickerModel = pickerFormOf(command.model);
   if (pickerModel.length === 0) {
     return {
       id: command.id,
@@ -115,22 +108,18 @@ async function runDesktopSetModel(
       errorKind: "uncertain",
     };
   }
-  if (bridge.isMcpReplyError(reply)) {
+  const answer = answerOfReply(reply);
+  if (answer.isError) {
     // A tool error says why in its text; a JSON-RPC error says why in `error.message`.
-    const said = [
-      bridge.mcpReplyTextOf(reply),
-      bridge.stringField(bridge.recordField(reply, "error"), "message") ?? "",
-    ]
-      .map((text) => text.trim())
-      .find((text) => text.length > 0);
+    const said = answer.text.trim();
     return {
       id: command.id,
       ok: false,
-      reason: said ?? "Desktop refused set_session_model",
+      reason: [said, "Desktop refused set_session_model"].find((text) => text.length > 0) ?? said,
       errorKind: "refused",
     };
   }
-  const note = bridge.mcpReplyTextOf(reply).trim();
+  const note = answer.text.trim();
   return { id: command.id, ok: true, via: "desktop", ...(note.length > 0 && { note }) };
 }
 

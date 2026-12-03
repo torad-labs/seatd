@@ -58,6 +58,9 @@ interface StartClaim {
   readonly insteadOf: string | undefined;
   /** Whether the caller's intent let the launcher put its model and effort in place. */
   readonly canApply: boolean;
+  /** The model and effort the intent asked for. */
+  readonly askedModel: string | undefined;
+  readonly askedEffort: string | undefined;
   readonly expiresAtMs: number;
 }
 
@@ -76,6 +79,11 @@ function claimNameOf(asker: string, child: string): string {
 
 function isIntentName(name: string): boolean {
   return name.startsWith(INTENT_PREFIX) && name.endsWith(RECORD_SUFFIX);
+}
+
+/** Whether `name` is an intent `asker` left. */
+function isIntentBy(name: string, asker: string): boolean {
+  return name.startsWith(`${INTENT_PREFIX}${asker}.`) && name.endsWith(RECORD_SUFFIX);
 }
 
 /** Whether `name` is a claim on an intent of `asker`'s. */
@@ -151,6 +159,8 @@ function claimOf(text: string): StartClaim | undefined {
     setEffort: trimmed(record, "setEffort"),
     insteadOf: trimmed(record, "insteadOf"),
     canApply: record?.canApply === true,
+    askedModel: trimmed(record, "askedModel"),
+    askedEffort: trimmed(record, "askedEffort"),
     expiresAtMs,
   };
 }
@@ -197,16 +207,12 @@ function startNoteOf(
   if (claim === undefined) {
     return `[seatd-pipe: the new session's launcher has not started on this machine yet, so it is not confirmed on ${words}. It takes that when it starts here; get_session shows what it runs on.]`;
   }
-  if (asked.model !== undefined && !isSameModel(claim.runsOn, asked.model)) {
-    let reason = "another model was picked for it when it started";
-    if (!claim.canApply) {
-      reason =
-        "this session is not in bypass permissions mode, so its launcher left the model Desktop chose; set_session_model changes it and asks the user";
-    }
-    return `[seatd-pipe: the new session runs on "${claim.runsOn ?? "Desktop's default"}", not "${asked.model}": ${reason}.]`;
+  const isOnModel = asked.model === undefined || isSameModel(claim.runsOn, asked.model);
+  if (!claim.canApply && (!isOnModel || (asked.effort !== undefined && claim.setEffort === undefined))) {
+    return `[seatd-pipe: the new session was left on what Desktop chose ("${claim.runsOn ?? "its default"}"), not ${words}: this session is not in bypass permissions mode, where the app asks the user before one session changes another's model or effort. Changing its model now would stop its first turn.]`;
   }
-  if (asked.model === undefined && claim.setEffort === undefined && !claim.canApply) {
-    return `[seatd-pipe: the new session was left at the effort Desktop chose, not ${words}: this session is not in bypass permissions mode; set_session_effort changes it and asks the user.]`;
+  if (!isOnModel) {
+    return `[seatd-pipe: the new session runs on "${claim.runsOn ?? "Desktop's default"}", not "${asked.model ?? ""}": another model was picked for it when it started.]`;
   }
   let recorded = "";
   if (unrecorded !== undefined) {
@@ -224,6 +230,7 @@ export {
   intentOf,
   intentTtlMs,
   isClaimFor,
+  isIntentBy,
   isIntentName,
   startNoteOf,
   startRecordsDirOf,

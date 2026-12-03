@@ -117,7 +117,7 @@ function launchWith(
   args: readonly string[],
 ): {
   readonly args: readonly string[];
-  readonly claim: Pick<StartClaim, "runsOn" | "setModel" | "setEffort" | "insteadOf" | "canApply">;
+  readonly claim: Omit<StartClaim, "asker" | "child" | "expiresAtMs">;
 } {
   const launched = modelOfArgs(args);
   const asked = askedModelOf(intent, args);
@@ -154,7 +154,8 @@ function launchWith(
   if (setModel !== undefined && launched !== undefined) {
     insteadOf = pickerFormOf(launched);
   }
-  return { args: next, claim: { runsOn, setModel, setEffort, insteadOf, canApply: intent.canApply } };
+  const { canApply, model: askedModel, effort: askedEffort } = intent;
+  return { args: next, claim: { runsOn, setModel, setEffort, insteadOf, canApply, askedModel, askedEffort } };
 }
 
 export { intentFor, isFirstLaunch, isSameTitle, launchWith, notesSessionsOf };

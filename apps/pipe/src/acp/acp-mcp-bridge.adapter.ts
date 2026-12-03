@@ -13,10 +13,6 @@ import {
 import { cachedManifestReply, servedReplyOf } from "./acp-mcp-bridge-manifest.policy.ts";
 import { EXTERNAL_ROUTE_PARAM } from "./acp-mcp-external.policy.ts";
 import { EMPTY_SHARE, shareOfServer } from "./acp-mcp-share.policy.ts";
-import {
-  createStartSessionEnforcer,
-  type StartSessionEnforcer,
-} from "./acp-start-session-proposals.service.ts";
 
 /*
  * Loopback Streamable HTTP bridge for Claude Desktop's in-app SDK MCP servers: answers `server/discover`, serves
@@ -38,7 +34,6 @@ const JSON_HEADERS = { "content-type": "application/json" } as const;
 interface BridgeState {
   readonly sessions: Map<string, string>;
   readonly bridge: SdkBridgeOptions;
-  readonly enforcer: StartSessionEnforcer;
   readonly external: ReturnType<typeof createExternalMcpProxy>;
   readonly expectedAuthBytes: Uint8Array;
 }
@@ -130,11 +125,10 @@ async function forwardPost(
     logBridge(state.bridge, `seatd-pipe: MCP forward to ${serverName} returned no response`);
     return internalErrorResponse(parsed.id, `MCP call to ${serverName} returned no response`);
   }
-  const enforced = await state.enforcer.afterCall({ serverName, message: prepared.message, reply });
   const body = servedReplyOf(state.bridge, {
     serverName,
     method,
-    reply: withDesktopToolReply(serverName, enforced),
+    reply: withDesktopToolReply(serverName, reply),
   });
   return jsonResponse(body, sessionHeadersOf(state.sessions, serverName, method));
 }
@@ -226,10 +220,6 @@ function startSdkMcpBridge(bridge: SdkBridgeOptions): Promise<SdkBridgeHandle> {
     bridge,
     expectedAuthBytes: encoder.encode(`Bearer ${token}`),
     external: createExternalMcpProxy(log),
-    enforcer: createStartSessionEnforcer({
-      forward: bridge.forward,
-      log,
-    }),
   };
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -250,7 +240,6 @@ function startSdkMcpBridge(bridge: SdkBridgeOptions): Promise<SdkBridgeHandle> {
     initializedExternalOf: state.external.initializedOf,
     close: (): void => {
       state.external.clear();
-      state.enforcer.close();
       void server.stop(true).catch((error: unknown) => {
         log(`seatd-pipe: MCP bridge server stop failed: ${String(error)}`);
       });
