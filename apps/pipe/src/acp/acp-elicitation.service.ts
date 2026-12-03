@@ -1,4 +1,5 @@
 import type { AcpConnection, JsonRecord, JsonValue, ToolCard } from "./acp.types.ts";
+import { permissionOutcomeOf, pickPermissionOption } from "./acp-control.policy.ts";
 import { canUseToolRequest, controlCancelRequest } from "./acp-control-frames.policy.ts";
 import { elicitationPlanOf } from "./acp-elicitation.policy.ts";
 import type {
@@ -14,13 +15,15 @@ import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { isTypedTurn, queuedOriginOf } from "./acp-typed-turn.policy.ts";
 
 /*
  * Runtime bridge for `agy acp` `elicitation/create` requests:
  * - always prompts Desktop via `AskUserQuestion` `can_use_tool` (never bypassed in `bypassPermissions` mode);
  * - splits `> 4` questions into sequential `<= 4`-question batches;
  * - translates `allow`, `deny`, `interrupt`, and mid-question human chat messages into `accept`, `decline`, and
- *   `cancel` ACP elicitation results, and supplies Desktop's `AskUserQuestion` `tool_result` text.
+ *   `cancel` ACP elicitation results, and supplies Desktop's `AskUserQuestion` `tool_result` text;
+ * - closes every open card, tool permissions included, when the person types instead of answering.
  */
 
 const DECLINED_TEXT = "The user declined to answer these questions.";
@@ -194,7 +197,15 @@ function settleElicitationResponse(
   });
 }
 
-function canHumanAnswerOpenElicitation(state: AcpSessionState, line: JsonRecord): boolean {
+/** A message the person typed in Desktop, not one an agent sent through the `seatd` inbox or a peer socket. */
+function isTypedByHuman(line: JsonRecord): boolean {
+  return line.seatdInbox !== true && isTypedTurn({ origin: queuedOriginOf(line) });
+}
+
+function canHumanAnswerOpenCard(state: AcpSessionState, line: JsonRecord): boolean {
+  if (!isTypedByHuman(line)) {
+    return false;
+  }
   const priority = stringField(line, "priority");
   if (priority === "now") {
     return true;
@@ -202,31 +213,33 @@ function canHumanAnswerOpenElicitation(state: AcpSessionState, line: JsonRecord)
   return (priority === undefined || priority === "next") && state.deps.canSteerTurns === true;
 }
 
-/** Cancels any open `AskUserQuestion` elicitations when a human sends an interrupting or steerable chat message. */
-function cancelOpenElicitationsForHuman(state: AcpSessionState, line: JsonRecord, isBusy: boolean): void {
-  if (!canHumanAnswerOpenElicitation(state, line)) {
+/**
+ * The person typed instead of answering: every open card is closed so their message goes into the turn at once, as
+ * `agy` takes no message while one is open. A question is cancelled ("Answered in chat."), a tool permission is
+ * denied, and a place approval is refused. "later" leaves the cards open, and so does a message from an agent here.
+ */
+function closeOpenCardsForHuman(state: AcpSessionState, line: JsonRecord, isBusy: boolean): void {
+  if (!canHumanAnswerOpenCard(state, line) || state.pendingPermissions.size === 0) {
     return;
   }
-  let didCancel = false;
-  for (const [questionId, pending] of [...state.pendingPermissions.entries()]) {
+  for (const [questionId, pending] of state.pendingPermissions.entries()) {
     if (pending.kind === "elicitation") {
-      didCancel = true;
-      state.pendingPermissions.delete(questionId);
       settleElicitationCard(state.live, pending, "Answered in chat.");
       state.live?.connection.respond(pending.agyRequestId, { action: "cancel" });
-      state.deps.writeLine(controlCancelRequest(questionId));
+    } else if (pending.kind === "place") {
+      pending.resolve(false);
+    } else {
+      const denied = pickPermissionOption(pending.options, "reject");
+      state.live?.connection.respond(pending.agyRequestId, permissionOutcomeOf(denied));
     }
+    state.deps.writeLine(controlCancelRequest(questionId));
   }
-  if (didCancel && state.live !== undefined && state.pendingPermissions.size === 0 && isBusy) {
+  state.pendingPermissions.clear();
+  if (state.live !== undefined && isBusy) {
     state.deps.writeLine(
       sessionStateChangedFrame({ sessionId: state.live.sessionId, uuid: () => state.deps.uuid() }, "running"),
     );
   }
 }
 
-export {
-  cancelOpenElicitationsForHuman,
-  handleElicitationRequest,
-  settleElicitationCard,
-  settleElicitationResponse,
-};
+export { closeOpenCardsForHuman, handleElicitationRequest, settleElicitationCard, settleElicitationResponse };
