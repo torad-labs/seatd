@@ -89,11 +89,6 @@ function leaveAddressed(store: StartRecordStore, more: JsonObject = {}, asker: s
   store.write(`a.${asker}.${CHILD}.json`, JSON.stringify(askedBy({ asker, family: [asker], ...more })));
 }
 
-/** Leaves in `store` what a proposal asked, kept under its card as the proposing session's launcher keeps it. */
-function leaveCard(store: StartRecordStore, more: JsonObject = {}, card: string = CARD): void {
-  store.write(`k.${ASKER}.${card}.json`, JSON.stringify(askedBy({ isFromCard: true, ...more })));
-}
-
 /** Every record `store` holds but the marks sessions leave of their own first launch. */
 function leftIn(store: StartRecordStore): readonly string[] {
   return store.names().filter((name) => !name.startsWith("s."));
@@ -134,7 +129,6 @@ export {
   FABLE_LAUNCH,
   kept,
   leaveAddressed,
-  leaveCard,
   leftIn,
   NEON,
   NEON_LAUNCH,
