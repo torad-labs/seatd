@@ -1,6 +1,7 @@
 import { controlResponseRequestIdOf, sessionIdFromJsonLine } from "./pipe-control-replay.policy.ts";
 import { permissionModeSaidBy } from "./pipe-permission-mode.policy.ts";
 import { describeError, joined } from "./pipe-relay-framing.policy.ts";
+import { createStdoutQueue, type StdoutQueue } from "./pipe-stdout-queue.service.ts";
 import { type DrainTrigger, readStreamWithDrain } from "./pipe-stream-drain.service.ts";
 
 /*
@@ -9,6 +10,11 @@ import { type DrainTrigger, readStreamWithDrain } from "./pipe-stream-drain.serv
  */
 
 const NEWLINE = 0x0a;
+/**
+ * How much of a line is held to see whether it is an answer the launcher keeps from Desktop. A longer line is none
+ * of those, and goes on as it arrives. A line the launcher is asked about (`takeLine`) is held whole whatever its
+ * length: one that went on before it was read could not be kept or answered any more.
+ */
 const MAX_ABSORB_LINE_BYTES = 524_288;
 const encoder = new TextEncoder();
 const LINE_END = new Uint8Array([NEWLINE]);
@@ -26,7 +32,7 @@ interface StdoutRelay {
 }
 
 interface RelayBuffer {
-  writeStdout(bytes: Uint8Array): void | Promise<void>;
+  readonly out: StdoutQueue;
   readonly onLine: ((line: string) => void) | undefined;
   readonly takeLine: ((line: string) => boolean) | undefined;
   readonly onError: ((line: string) => void) | undefined;
@@ -40,46 +46,6 @@ interface RelayBuffer {
   modeSaid: string | undefined;
   readonly decoder: TextDecoder;
   lineBuffer: string;
-  writeChain: Promise<void>;
-  pendingWrites: number;
-  hasWriteFailed: boolean;
-}
-
-function failWrite(buffer: RelayBuffer, error: unknown): void {
-  buffer.hasWriteFailed = true;
-  buffer.onError?.(`seatd-pipe: stdout write failed: ${describeError(error)}`);
-}
-
-function runWrite(buffer: RelayBuffer, bytes: Uint8Array): void | Promise<void> {
-  if (buffer.hasWriteFailed) {
-    return;
-  }
-  try {
-    const result = buffer.writeStdout(bytes);
-    return result?.catch((error: unknown) => failWrite(buffer, error));
-  } catch (error: unknown) {
-    failWrite(buffer, error);
-  }
-}
-
-function queueWrite(buffer: RelayBuffer, bytes: Uint8Array): void {
-  if (bytes.length === 0 || buffer.hasWriteFailed) {
-    return;
-  }
-  const done = (): void => {
-    buffer.pendingWrites -= 1;
-  };
-  if (buffer.pendingWrites === 0) {
-    const pending = runWrite(buffer, bytes);
-    if (pending === undefined) {
-      return;
-    }
-    buffer.pendingWrites = 1;
-    buffer.writeChain = pending.finally(done);
-    return;
-  }
-  buffer.pendingWrites += 1;
-  buffer.writeChain = buffer.writeChain.then(() => runWrite(buffer, bytes)).finally(done);
 }
 
 function processLine(buffer: RelayBuffer, rawLine: string): void {
@@ -97,7 +63,7 @@ function flushQueued(buffer: RelayBuffer): void {
     return;
   }
   for (const next of buffer.queued.splice(0)) {
-    queueWrite(buffer, next);
+    buffer.out.write(next);
   }
 }
 
@@ -125,9 +91,9 @@ function emitBufferedLine(buffer: RelayBuffer, bytes: Uint8Array, isAtEof: boole
     flushQueued(buffer);
     return;
   }
-  queueWrite(buffer, bytes);
+  buffer.out.write(bytes);
   if (isAtEof && bytes.at(-1) !== NEWLINE) {
-    queueWrite(buffer, LINE_END);
+    buffer.out.write(LINE_END);
   }
   buffer.isAtBoundary = true;
   processLine(buffer, text);
@@ -149,7 +115,7 @@ function flushOversizedPending(buffer: RelayBuffer): void {
   buffer.isStreamingOversized = true;
   buffer.isAtBoundary = false;
   buffer.lineBuffer += buffer.decoder.decode(combined, { stream: true });
-  queueWrite(buffer, combined);
+  buffer.out.write(combined);
 }
 
 function drainLineBuffer(buffer: RelayBuffer): void {
@@ -165,7 +131,7 @@ function drainLineBuffer(buffer: RelayBuffer): void {
 function writeDirectSegment(buffer: RelayBuffer, segment: Uint8Array): void {
   buffer.lineBuffer += buffer.decoder.decode(segment, { stream: true });
   drainLineBuffer(buffer);
-  queueWrite(buffer, segment);
+  buffer.out.write(segment);
   if (segment.at(-1) === NEWLINE) {
     buffer.isAtBoundary = true;
     buffer.isStreamingOversized = false;
@@ -175,30 +141,44 @@ function writeDirectSegment(buffer: RelayBuffer, segment: Uint8Array): void {
   }
 }
 
+/** True when the next bytes are held until their line is whole: one the launcher may keep, or one being held. */
+function isLineHeld(buffer: RelayBuffer): boolean {
+  if (buffer.isStreamingOversized) {
+    return false;
+  }
+  const mayBeKept = buffer.absorbedResponses.size > 0 || buffer.takeLine !== undefined;
+  return (buffer.isAtBoundary && mayBeKept) || buffer.pendingBytes.length > 0;
+}
+
+/** Holds a piece of a line, and reads the line once it is whole or lets it go once it is too long to be an answer. */
+function holdSlice(buffer: RelayBuffer, slice: Uint8Array, isLineEnd: boolean): void {
+  buffer.pendingBytes.push(slice.slice());
+  buffer.pendingByteCount += slice.length;
+  if (isLineEnd) {
+    emitBufferedLine(buffer, flushPendingBytes(buffer), false);
+  } else if (buffer.takeLine === undefined && buffer.pendingByteCount > MAX_ABSORB_LINE_BYTES) {
+    flushOversizedPending(buffer);
+  }
+}
+
 function writeChunk(buffer: RelayBuffer, chunk: Uint8Array): Promise<void> {
   let at = 0;
   while (at < chunk.length) {
     const end = chunk.indexOf(NEWLINE, at);
     const hasNewline = end !== -1;
-    const stop = [chunk.length, end + 1][Number(hasNewline)] ?? chunk.length;
+    let stop = chunk.length;
+    if (hasNewline) {
+      stop = end + 1;
+    }
     const slice = chunk.subarray(at, stop);
-    const isHeld = buffer.absorbedResponses.size > 0 || buffer.takeLine !== undefined;
-    const shouldBuffer =
-      !buffer.isStreamingOversized && ((buffer.isAtBoundary && isHeld) || buffer.pendingBytes.length > 0);
-    if (shouldBuffer) {
-      buffer.pendingBytes.push(slice.slice());
-      buffer.pendingByteCount += slice.length;
-      if (hasNewline) {
-        emitBufferedLine(buffer, flushPendingBytes(buffer), false);
-      } else if (buffer.pendingByteCount > MAX_ABSORB_LINE_BYTES) {
-        flushOversizedPending(buffer);
-      }
+    if (isLineHeld(buffer)) {
+      holdSlice(buffer, slice, hasNewline);
     } else {
       writeDirectSegment(buffer, slice);
     }
     at = stop;
   }
-  return buffer.writeChain;
+  return buffer.out.done();
 }
 
 function flushOnEof(buffer: RelayBuffer): Promise<void> {
@@ -206,7 +186,7 @@ function flushOnEof(buffer: RelayBuffer): Promise<void> {
     emitBufferedLine(buffer, flushPendingBytes(buffer), true);
   } else {
     if (!buffer.isAtBoundary) {
-      queueWrite(buffer, LINE_END);
+      buffer.out.write(LINE_END);
     }
     buffer.lineBuffer += buffer.decoder.decode();
     drainLineBuffer(buffer);
@@ -218,7 +198,7 @@ function flushOnEof(buffer: RelayBuffer): Promise<void> {
   buffer.isAtBoundary = true;
   buffer.isStreamingOversized = false;
   flushQueued(buffer);
-  return buffer.writeChain;
+  return buffer.out.done();
 }
 
 /** Creates a stdout relay that writes child output unchanged and inserts synthetic lines at newline boundaries. */
@@ -233,7 +213,7 @@ function createStdoutRelay(
   },
 ): StdoutRelay {
   const buffer: RelayBuffer = {
-    writeStdout,
+    out: createStdoutQueue(writeStdout, options?.onError),
     onLine: options?.onLine,
     takeLine: options?.takeLine,
     onError: options?.onError,
@@ -247,9 +227,6 @@ function createStdoutRelay(
     modeSaid: undefined,
     decoder: new TextDecoder(),
     lineBuffer: "",
-    writeChain: Promise.resolve(),
-    pendingWrites: 0,
-    hasWriteFailed: false,
   };
   return {
     attach: async (
@@ -274,7 +251,7 @@ function createStdoutRelay(
       }
       const encoded = encoder.encode(`${line}\n`);
       if (buffer.isAtBoundary && buffer.pendingBytes.length === 0) {
-        queueWrite(buffer, encoded);
+        buffer.out.write(encoded);
       } else {
         buffer.queued.push(encoded);
       }
@@ -287,7 +264,7 @@ function createStdoutRelay(
         }
       };
     },
-    flush: (): Promise<void> => buffer.writeChain,
+    flush: (): Promise<void> => buffer.out.done(),
     sessionId: (): string | undefined => buffer.learnedSessionId,
     takeModeSaid: (): string | undefined => {
       const said = buffer.modeSaid;
