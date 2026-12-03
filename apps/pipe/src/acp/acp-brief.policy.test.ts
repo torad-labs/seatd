@@ -75,7 +75,38 @@ test("a tool Desktop does not load up front is named with where its whole defini
   expect(brief).toContain("Tools of `ccd_session` to read before the first call: `list_start_targets`.");
   expect(brief).toContain("read that file before your first call to the tool");
   expect(brief).not.toContain("Lists places.");
+});
+
+test("a server Desktop said nothing of is named with where agy keeps its instructions and tools", () => {
+  const brief = sessionBriefOf(input()) ?? "";
+
   expect(brief).toContain("### Server `exa`");
+  expect(brief).toContain(
+    "They are in its folder, `<appDataDir>/mcp/exa/` (`instructions.md` when it gives any, and one schema file per tool)",
+  );
+});
+
+test("a server the agent's own config also names is said to be the agent's own", () => {
+  const own =
+    "Your own configuration has an MCP server of this name, and that one is the server your calls reach";
+  expect(sessionBriefOf(input()) ?? "").not.toContain(own);
+
+  const servers = [{ name: "exa", instructions: undefined, tools: undefined, isAgentsOwn: true }];
+  expect(sessionBriefOf(input({ servers })) ?? "").toContain(`### Server \`exa\`\n\n${own}`);
+});
+
+test("a tool's Desktop name is written as Desktop writes it, whatever the server's name holds", () => {
+  const servers = [
+    {
+      name: "Claude Browser",
+      instructions: undefined,
+      tools: [{ name: "navigate", description: "Opens a page.", _meta: { "anthropic/alwaysLoad": true } }],
+    },
+  ];
+  const brief = sessionBriefOf(input({ callStyle: "declared", servers })) ?? "";
+  expect(brief).toContain(
+    "#### `Claude Browser` tool `navigate` (Claude Desktop's `mcp__Claude_Browser__navigate`)",
+  );
 });
 
 test("agy is told its tools go through call_mcp_tool; an agent sent the servers over ACP is told they are its own", () => {
@@ -87,6 +118,11 @@ test("agy is told its tools go through call_mcp_tool; an agent sent the servers 
   const declared = sessionBriefOf(input({ callStyle: "declared" })) ?? "";
   expect(declared).not.toContain("call_mcp_tool");
   expect(declared).toContain("one of the MCP servers registered with this session");
+  // Its agent declares the tools itself: no file is named for it to read, and a tool it was not given is said.
+  expect(declared).toContain("Other tools of `ccd_session`: `list_start_targets`.");
+  expect(declared).not.toContain("to read before the first call");
+  expect(declared).not.toContain("schema file");
+  expect(declared).toContain("is not among the tools declared to you cannot be called in this session");
 });
 
 test("the model ids Desktop accepts are listed exactly, and a list that could not be had is said with its reason", () => {

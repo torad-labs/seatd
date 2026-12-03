@@ -86,12 +86,14 @@ async function refreshMcpOnResume(
     if (!isApplied) {
       restoreManifests(state.sdkManifests, previousManifests);
       state.externalHttpTargets = previousTargets;
-      registerMcpServers(state, previousServers);
     }
     state.previousExternalHttpTargets = undefined;
     state.bridge?.retainExternalHttp?.(
       new Set(Array.from(state.externalHttpTargets?.values() ?? [], ({ target }) => target)),
     );
+    if (!isApplied) {
+      registerMcpServers(state, previousServers);
+    }
   }
 }
 

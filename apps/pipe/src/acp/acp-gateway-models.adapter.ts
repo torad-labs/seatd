@@ -16,6 +16,8 @@ import {
  */
 
 const GATEWAY_MODELS_TIMEOUT_MS = 2000;
+/** The Codex translator's bound, which holds its `initialize` reply. */
+const CODEX_GATEWAY_MODELS_TIMEOUT_MS = 500;
 
 function failureOf(error: unknown): Extract<GatewayModels, { kind: "none" }> {
   if (error instanceof SyntaxError) {
@@ -30,7 +32,10 @@ function failureOf(error: unknown): Extract<GatewayModels, { kind: "none" }> {
   throw error;
 }
 
-async function readGatewayModels(env: Readonly<Record<string, string | undefined>>): Promise<GatewayModels> {
+async function readGatewayModels(
+  env: Readonly<Record<string, string | undefined>>,
+  timeoutMs: number = GATEWAY_MODELS_TIMEOUT_MS,
+): Promise<GatewayModels> {
   const url = gatewayModelsUrlOf(env);
   if (url === undefined) {
     return { kind: "none", reason: "no gateway on this machine is configured" };
@@ -40,7 +45,7 @@ async function readGatewayModels(env: Readonly<Record<string, string | undefined
       headers: gatewayAuthHeadersOf(env),
       proxy: false,
       redirect: "error",
-      signal: AbortSignal.timeout(GATEWAY_MODELS_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
       return { kind: "none", reason: `the gateway answered HTTP ${response.status}` };
@@ -60,7 +65,7 @@ async function readGatewayModels(env: Readonly<Record<string, string | undefined
 async function fetchGatewayModelIds(
   env: Readonly<Record<string, string | undefined>>,
 ): Promise<readonly string[]> {
-  const models = await readGatewayModels(env);
+  const models = await readGatewayModels(env, CODEX_GATEWAY_MODELS_TIMEOUT_MS);
   if (models.kind === "ids") {
     return models.ids;
   }

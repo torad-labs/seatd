@@ -1,4 +1,5 @@
 import type { AcpAnswer, AcpMcpServer, JsonRecord, ParsedMcpServers, SdkMcpManifest } from "./acp.types.ts";
+import { agyServerNameOf } from "./acp-agy-registration.policy.ts";
 import { type BriefCallStyle, type BriefServer, sessionBriefOf, toolRecordsOf } from "./acp-brief.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
@@ -27,6 +28,17 @@ import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 
 const NO_GATEWAY = { kind: "none", reason: "no gateway on this machine is configured" } as const;
 
+/** Whether `agy`'s own config has an enabled server under the name `serverName` is registered by. */
+function isAgentsOwn(state: AcpSessionState, serverName: string): boolean {
+  if (state.deps.agyRegistration === undefined) {
+    return false;
+  }
+  const registered = agyServerNameOf(serverName);
+  return state.ownMcpServers.some(
+    (own) => !own.isDisabled && (own.name === serverName || own.name === registered),
+  );
+}
+
 /**
  * The servers that go in the agent's MCP folder: all of them, but one `agy`'s own config already names. That server
  * is `agy`'s own, connected from its start, and a second entry under its name is not one `agy` was seen to take: of
@@ -36,13 +48,14 @@ function folderServersOf(state: AcpSessionState, servers: readonly AcpMcpServer[
   if (state.deps.agyRegistration === undefined) {
     return [];
   }
-  const own = new Set(
-    state.ownMcpServers.filter((server) => !server.isDisabled).map((server) => server.name),
-  );
-  return servers.filter((server) => !own.has(server.name));
+  return servers.filter((server) => !isAgentsOwn(state, server.name));
 }
 
-/** Registers `servers` with the agent's MCP folder when it has one; what is left to go over ACP. */
+/**
+ * Registers `servers` with the agent's MCP folder when it has one; what is left to go over ACP. A folder that cannot
+ * be written throws, so the open or the server change it was for fails with that reason in front of the person: a
+ * session that went on would tell its agent of tools it cannot call.
+ */
 function registerMcpServers(
   state: AcpSessionState,
   servers: readonly AcpMcpServer[],
@@ -51,11 +64,7 @@ function registerMcpServers(
   if (agyRegistration === undefined) {
     return servers;
   }
-  try {
-    agyRegistration.write(folderServersOf(state, servers));
-  } catch (error: unknown) {
-    state.deps.log(`seatd-pipe: could not write agy's MCP folder: ${describeError(error)}`);
-  }
+  agyRegistration.write(folderServersOf(state, servers));
   return [];
 }
 
@@ -108,7 +117,16 @@ function briefServerOf(state: AcpSessionState, name: string): BriefServer {
     initialized = state.bridge?.initializedExternalOf?.(route.target);
     listed = state.bridge?.listedExternalToolsOf?.(route.target);
   }
-  return { name, instructions: stringField(initialized, "instructions"), tools: toolRecordsOf(listed) };
+  let calledAs = name;
+  if (state.deps.agyRegistration !== undefined) {
+    calledAs = agyServerNameOf(name);
+  }
+  return {
+    name: calledAs,
+    instructions: stringField(initialized, "instructions"),
+    tools: toolRecordsOf(listed),
+    isAgentsOwn: isAgentsOwn(state, name),
+  };
 }
 
 function callStyleOf(state: AcpSessionState): BriefCallStyle {

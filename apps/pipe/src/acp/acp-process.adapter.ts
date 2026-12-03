@@ -77,7 +77,6 @@ function agyEdgesOf(options: {
     readAgyRuleFiles: (): Promise<readonly MemoryFileText[]> => readAgyRuleFiles(agy, cwd),
     readClaudeMemory: (): Promise<readonly MemoryFileText[]> =>
       readClaudeMemory({ cwd, configDir, home: Bun.env.HOME, agy }),
-    readGatewayModels: (): Promise<GatewayModels> => readGatewayModels(Bun.env),
     subagentWatch: createSubagentWatchPort(agy),
     wakeupWatch: createWakeupWatchPort(agy),
     canSteerTurns: true,
@@ -193,6 +192,7 @@ async function createAcpProcessDeps(options: AcpProcessOptions): Promise<AcpSess
       stopCommandUnder({ rootPid: process.pid, witnessDir: options.witness?.dir }, target),
     forgetLaunch: (callId: string): void => options.witness?.forget(callId),
     desktopModelIds: desktopModelIdsOf(bridge.restArgv),
+    readGatewayModels: (): Promise<GatewayModels> => readGatewayModels(Bun.env),
     agyRegistration: options.registration,
     ...agySpecific,
   };
@@ -223,7 +223,7 @@ async function runAcpProcess(bridge: AcpBridgeConfig, signals: AcpShutdownSignal
   }
   let registration: AgyRegistration | undefined;
   if (bridge.hasMcpFolder === true) {
-    registration = createAgyRegistration({ env: Bun.env, log });
+    registration = createAgyRegistration({ env: Bun.env });
     signals.cleanup.add((): void => registration?.close());
   }
   const deps = await createAcpProcessDeps({ bridge, launch, cwd, agy, witness, registration });

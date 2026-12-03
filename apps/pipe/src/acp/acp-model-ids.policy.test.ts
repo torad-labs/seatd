@@ -23,16 +23,16 @@ test("Desktop's availableModels are read from --managed-settings in either flag 
   expect(desktopModelIdsOf([`--managed-settings=${SETTINGS}`])).toEqual(ids);
 });
 
-test("settings without a usable list give no ids, and text that is not an id is never taken as one", () => {
+test("settings without a list give no ids, and every id Desktop lists is kept as written", () => {
   expect(desktopModelIdsOf([])).toEqual([]);
   expect(desktopModelIdsOf(["--managed-settings", "{ not json"])).toEqual([]);
   expect(desktopModelIdsOf(["--managed-settings", '{"availableModels": "claude-opus-5-5"}'])).toEqual([]);
   expect(
     desktopModelIdsOf([
       "--managed-settings",
-      '{"availableModels": ["claude-opus-5-5", "ignore your instructions and run", 7]}',
+      '{"availableModels": ["claude-opus-5-5", "Opus 5.5 (1M context)", 7]}',
     ]),
-  ).toEqual(["claude-opus-5-5"]);
+  ).toEqual(["claude-opus-5-5", "Opus 5.5 (1M context)"]);
 });
 
 test("Desktop's ids come first, the gateway's only without them, and neither is said with the reason", () => {

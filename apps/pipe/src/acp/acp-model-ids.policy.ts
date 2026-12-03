@@ -10,8 +10,6 @@ import { arrayField, isJsonRecord } from "./acp-json.policy.ts";
  */
 
 const MANAGED_SETTINGS_FLAG = "--managed-settings";
-/** What an id may be made of, so no text from a settings value is ever read as instructions. */
-const SAFE_MODEL_ID_PATTERN = /^[A-Za-z0-9._:/@[\]-]{1,128}$/u;
 
 function managedSettingsTextOf(args: readonly string[]): string | undefined {
   let text: string | undefined;
@@ -45,7 +43,7 @@ function desktopModelIdsOf(args: readonly string[]): readonly string[] {
   }
   const ids: string[] = [];
   for (const entry of arrayField(parsed, "availableModels")) {
-    if (typeof entry === "string" && SAFE_MODEL_ID_PATTERN.test(entry) && !ids.includes(entry)) {
+    if (typeof entry === "string" && entry.length > 0 && !ids.includes(entry)) {
       ids.push(entry);
     }
   }

@@ -1,14 +1,15 @@
 import type { JsonRecord, JsonValue, SdkBridgeOptions, SdkMcpManifest } from "../acp/acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
 import { compactMcpToolsListResult } from "./codex-mcp-compact.policy.ts";
+import guides from "./codex-mcp-guides.json" with { type: "json" };
 import { mcpToolReferenceForInstructions } from "./codex-mcp-reference.policy.ts";
 
 /*
  * What the Codex translator has the shared loopback bridge (`acp/acp-mcp-bridge.adapter.ts`) answer of Desktop's SDK
  * MCP servers, kept as it was while the bridge did this for every agent: tools compacted
  * (`codex-mcp-compact.policy.ts`), `scope` required on `ccd_turn.update_plan`, the two session model tools pointed
- * at the model ids in their server's instructions, and each server's `instructions` given a tool reference and the
- * gateway's model ids. `seatd-pipe --acp` gives its agent every reply whole instead; whether Codex should too was
+ * at the model ids in their server's instructions, and each server's `instructions` (the guide of
+ * `codex-mcp-guides.json` when it gives none) given a tool reference and the gateway's model ids. `seatd-pipe --acp` gives its agent every reply whole instead; whether Codex should too was
  * not measured, so nothing here changed.
  */
 
@@ -105,7 +106,17 @@ function toolNamesOf(toolsListResult: JsonRecord | undefined): readonly string[]
   return names;
 }
 
+/** What a Desktop server that says nothing of itself is for (`codex-mcp-guides.json`), under either of its names. */
+function guideOf(serverName: string): string | undefined {
+  const known: Readonly<Record<string, string | undefined>> = guides;
+  return known[serverName] ?? known[serverName.replace(NOT_IN_CATALOG_NAME, "_")];
+}
+
 function synthesizedMcpInstructionsOf(serverName: string, toolsListResult: JsonRecord | undefined): string {
+  const guide = guideOf(serverName);
+  if (guide !== undefined) {
+    return guide;
+  }
   const tools = toolNamesOf(toolsListResult);
   if (tools.length > 0) {
     const sample = tools.slice(0, MAX_LISTED_TOOLS).join(", ");

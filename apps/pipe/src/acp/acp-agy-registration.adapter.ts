@@ -24,7 +24,6 @@ interface AgyRegistration extends McpRegistration {
 
 interface AgyRegistrationOptions {
   readonly env: Readonly<Record<string, string | undefined>>;
-  log(line: string): void;
 }
 
 function runtimeRootsOf(env: AgyRegistrationOptions["env"]): readonly string[] {
@@ -33,8 +32,11 @@ function runtimeRootsOf(env: AgyRegistrationOptions["env"]): readonly string[] {
   );
 }
 
-/** The folder in the first runtime folder that takes it; none, said once, when none does. */
-function createAgyRegistration(options: AgyRegistrationOptions): AgyRegistration | undefined {
+/**
+ * The folder in the first runtime folder that takes it. Throws when none does: over ACP instead, `agy` would drop
+ * most of the session's tools without a word, so the session does not start and the reason names the way out.
+ */
+function createAgyRegistration(options: AgyRegistrationOptions): AgyRegistration {
   const name = `seatd-pipe-mcp-${crypto.randomUUID()}`;
   let failure = "no runtime folder";
   for (const root of runtimeRootsOf(options.env)) {
@@ -51,8 +53,9 @@ function createAgyRegistration(options: AgyRegistrationOptions): AgyRegistration
       failure = describeError(error);
     }
   }
-  options.log(`seatd-pipe: agy gets no MCP servers from this session; no MCP folder (${failure})`);
-  return undefined;
+  throw new Error(
+    `no folder for agy's MCP servers could be made (${failure}); --acp-mcp-folder=off sends them over ACP instead, where agy's tool budget drops most of their tools`,
+  );
 }
 
 export type { AgyRegistration };

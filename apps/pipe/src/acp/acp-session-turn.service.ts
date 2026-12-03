@@ -17,6 +17,7 @@ import {
   yieldToWaitingNow,
 } from "./acp-inbox-steer.service.ts";
 import { stringField } from "./acp-json.policy.ts";
+import { enqueueMcpMutation } from "./acp-mcp-refresh.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { PeerDelivery } from "./acp-peer.types.ts";
 import { compactsBeforeAnswering } from "./acp-session-context.service.ts";
@@ -111,7 +112,8 @@ async function dispatchTurnPrompt(
   | undefined
 > {
   const { entry, pending } = options;
-  await prepareTurnDelivery(state, live);
+  // In line with the session's MCP server changes: a brief built while one is applied would name half of it.
+  await enqueueMcpMutation(state, () => prepareTurnDelivery(state, live));
   state.wakeup?.beforeUserTurn();
   if (entry.peerDelivery !== undefined) {
     const sent = await submitPeerPrompt(state, live, entry, entry.peerDelivery);

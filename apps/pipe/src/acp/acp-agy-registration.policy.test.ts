@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { agyMcpConfigOf } from "./acp-agy-registration.policy.ts";
-import { wireObject } from "./acp-json.policy.ts";
+import { recordField, wireObject } from "./acp-json.policy.ts";
 
 /*
  * `agy` reads the session's MCP servers from a config file, where every tool stays callable. This protects that each
@@ -32,6 +32,17 @@ test("each server is written as agy's mcp_config.json reads it: a URL with its h
       ["ast-grep", { command: "ast-grep-mcp", args: ["--stdio"], env: wireObject([["LANG", "C"]]) }],
     ]),
   });
+});
+
+test("a server is registered under the name Desktop writes in its tools' names, which agy takes calls under", () => {
+  const config = agyMcpConfigOf([
+    { name: "Claude Browser", type: "http", url: "http://127.0.0.1:4100/mcp/browser", headers: [] },
+    { name: "plugin:figma:figma", command: "figma-mcp", args: [], env: [] },
+  ]);
+  expect(Object.keys(recordField(config, "mcpServers") ?? {})).toEqual([
+    "Claude_Browser",
+    "plugin_figma_figma",
+  ]);
 });
 
 test("a session with no servers leaves agy an empty list, so servers it held before are gone", () => {

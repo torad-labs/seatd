@@ -69,9 +69,13 @@ schema, and the model ids Desktop accepts. Two channels carry it.
   `call_mcp_tool`, its whole definition in `agy`'s own schema file. The pipe keeps such a folder,
   private to the person, for the life of the translator. `agy` connects those servers only as the
   first prompt of its process starts, so opening sends one short notice as that prompt and ends it once
-  every server has connected; nothing of it is drawn in Desktop. A server `agy`'s own config already
-  names stays `agy`'s own and is left out of the folder. `--acp-mcp-folder=off` sends the servers over
-  ACP instead, as any other agent gets them.
+  every server has connected; nothing of it is drawn in Desktop. A server is registered under its
+  name as Desktop writes it in a tool's name (`Claude Browser` is `Claude_Browser`): `agy` refuses
+  every call to a server whose name has a space. A server `agy`'s own config already names stays
+  `agy`'s own and is left out of the folder, and the brief says so. A folder that cannot be made stops
+  the session from starting, and one that cannot be written fails the open or the server change, each
+  with its reason; `--acp-mcp-folder=off` sends the servers over ACP instead, as any other agent gets
+  them, where `agy`'s budget applies.
 
 The loopback bridge answers for each Desktop server with what Desktop said of it, unchanged. The
 file passed to `--acp-mcp-share` only keeps a server from the agent (`off`) or routes an external
