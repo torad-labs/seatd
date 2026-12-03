@@ -3,8 +3,10 @@ import { mcpReplyLine } from "./_pipe-launch-conformance-helpers.ts";
 import { until } from "./_pipe-scene.ts";
 import { createBrokenStore } from "./_pipe-start-broken-store.ts";
 import {
+  answerRecording,
   inAskerScene,
   launchChild,
+  onChild,
   SESSION_SERVER,
   startAnswered,
   startCall,
@@ -22,6 +24,8 @@ import {
   TITLE,
 } from "./_pipe-start-scene.ts";
 import { answersRead, callsOn } from "./_pipe-start-seen.ts";
+import { createMemoryStartRecords } from "./pipe-start-records.memory.ts";
+import type { StartRecordStore } from "./pipe-start-records.port.ts";
 
 /*
  * Which session takes which model (32-pipe-seats.md section 2.1). Sessions are started several at once, often under
@@ -184,5 +188,31 @@ test("a record store that fails at every step stops no call and no answer of the
     await until(() => answersRead(program, "ask-1").length === 1, "the answer reached the program");
 
     expect(answersRead(program, "ask-1")[0]?.line).toBe(answer);
+  });
+});
+
+/** `store`, but for a claim, which it refuses to keep: the write a new session's launcher makes last. */
+function withoutClaims(store: StartRecordStore): StartRecordStore {
+  return {
+    ...store,
+    write: (name: string, text: string): boolean => !name.startsWith("c.") && store.write(name, text),
+  };
+}
+
+test("a session whose launcher could not leave its claim is still reported on the model it started on, and Desktop records it", async () => {
+  const store = withoutClaims(createMemoryStartRecords());
+  await inAskerScene({ model: FABLE_LAUNCH, store }, async (scene) => {
+    const { program, seen } = scene;
+    program.say(startCall("ask-1", { model: NEON }));
+    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
+    const launched = await startAnswered(scene, "ask-1", { model: FABLE_LAUNCH });
+    const [recorded] = await answerRecording(scene, 1);
+    await until(() => answersRead(program, "ask-1").length === 1, "the answer reached the program");
+
+    expect(launched).toContain(`--model=${NEON}`);
+    expect(recorded).toMatchObject({ tool: "set_session_model", args: onChild({ model: NEON }) });
+    expect(answersRead(program, "ask-1")[0]?.text).toContain(
+      `started on "${NEON}" before its first turn, as asked`,
+    );
   });
 });

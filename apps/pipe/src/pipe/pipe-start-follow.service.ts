@@ -118,8 +118,15 @@ async function recordOnDesktop(state: FollowState, claim: StartClaim): Promise<S
   return { claim, unrecorded: failures.find((failure) => failure !== undefined) };
 }
 
-/** Records one claim with Desktop, and removes it once Desktop has answered, whatever it answered. */
-async function settle(state: FollowState, name: string, claim: StartClaim): Promise<StartOutcome> {
+/**
+ * Records one claim with Desktop, and removes the record `name` it was read from once Desktop has answered,
+ * whatever it answered; a claim read from a session's own mark has no record to remove.
+ */
+async function settle(
+  state: FollowState,
+  name: string | undefined,
+  claim: StartClaim,
+): Promise<StartOutcome> {
   let outcome: StartOutcome;
   try {
     outcome = await recordOnDesktop(state, claim);
@@ -129,7 +136,9 @@ async function settle(state: FollowState, name: string, claim: StartClaim): Prom
     );
     outcome = { claim, unrecorded: describeError(error) };
   }
-  onStore<boolean>(state, false, (store) => store.remove(name));
+  if (name !== undefined) {
+    onStore<boolean>(state, false, (store) => store.remove(name));
+  }
   return outcome;
 }
 
@@ -160,10 +169,27 @@ function watchRecords(state: FollowState): void {
   );
 }
 
+/** The mark `child`'s launcher leaves after its claim, when its first launch is over. */
+function markOf(state: FollowState, child: string): string | undefined {
+  const mark = recordNameOf("started", child, "first");
+  return onStore<string | undefined>(state, undefined, (store) => store.read(mark));
+}
+
 /** Whether `child`'s first launch is over, by the mark its launcher leaves after its claim. */
 function hasStarted(state: FollowState, child: string): boolean {
-  const mark = recordNameOf("started", child, "first");
-  return onStore<boolean>(state, false, (store) => store.read(mark) !== undefined);
+  return markOf(state, child) !== undefined;
+}
+
+/**
+ * Reads what `child` started on from its own mark, where its launcher took what this session asked and could not
+ * leave the claim that says so: the mark says it again, so the session is never reported as left on Desktop's
+ * choice when it was not.
+ */
+function readMark(state: FollowState, child: string, mark: string | undefined): void {
+  const claim = claimOf(mark ?? "");
+  if (claim?.asker === state.options.hostSession && claim.child === child && !state.settled.has(child)) {
+    state.settled.set(child, settle(state, undefined, claim));
+  }
 }
 
 async function outcomeBy(
@@ -172,8 +198,10 @@ async function outcomeBy(
   leftMs: number,
 ): Promise<StartOutcome | undefined> {
   // Looked at before the claims: a launcher leaves its mark after its claim, so a mark with no claim is final.
-  const isOver = hasStarted(state, child);
+  const mark = markOf(state, child);
+  const isOver = mark !== undefined;
   readClaims(state);
+  readMark(state, child, mark);
   const settled = state.settled.get(child);
   if (settled !== undefined || isOver || leftMs <= 0 || state.isStopped) {
     return await settled;

@@ -11,6 +11,7 @@ import {
   kindOf,
   recordNameOf,
   STARTED_TTL_MS,
+  type StartClaim,
 } from "./pipe-start-intent.policy.ts";
 import {
   cardFor,
@@ -143,20 +144,27 @@ function recordFor(deps: StartDeps, found: Found, launch: Launch): KeptIntent | 
   return withProposerNow(deps.startRecords, card);
 }
 
+/** What a launch started by, and what it says of that: the claim its caller reads, when anything was asked. */
+interface StartedBy {
+  readonly args: readonly string[];
+  readonly claim?: Omit<StartClaim, "expiresAtMs">;
+}
+
 /** Starts by `taken`, the record this launch took, leaving the claim its caller reads. */
 function startBy(
   deps: StartDeps,
   taken: KeptIntent,
   launch: { readonly child: string; readonly args: readonly string[]; readonly nowMs: number },
-): readonly string[] {
+): StartedBy {
   const { child, args, nowMs } = launch;
   const { intent } = taken;
   if (intent.model === undefined && intent.effort === undefined) {
-    return args;
+    return { args };
   }
   const { asker } = intent;
   const started = launchWith(intent, args);
-  const claim = { asker, child, ...started.claim, expiresAtMs: nowMs + CLAIM_TTL_MS };
+  const said = { asker, child, ...started.claim };
+  const claim = { ...said, expiresAtMs: nowMs + CLAIM_TTL_MS };
   if (deps.startRecords?.write(recordNameOf("claim", asker, child), JSON.stringify(claim)) !== true) {
     deps.err(`seatd-pipe: could not tell session ${asker} what session ${child} started on`);
   }
@@ -169,7 +177,7 @@ function startBy(
   if (setEffort !== undefined) {
     deps.err(`seatd-pipe: session ${child} starts at ${setEffort} effort, which session ${asker} asked for`);
   }
-  return started.args;
+  return { args: started.args, claim: said };
 }
 
 /** Whether an earlier launch of the session `child` left its mark: its first launch is over. */
@@ -189,16 +197,18 @@ async function argsBy(deps: StartDeps, args: readonly string[]): Promise<readonl
   const launch: Launch = { child, title, notes: notesSessionsOf(args) };
   const found = await lookFor({ ...launch, store, nowMs, sleep: deps.sleep }, ADDRESS_WAIT_MS);
   const taken = recordFor(deps, found, launch);
-  let next = args;
+  let started: StartedBy = { args };
   // Removing a record is taking it: only one launch is ever told it did.
   if (taken !== undefined && store.remove(taken.name)) {
-    next = startBy(deps, taken, { child, args, nowMs });
+    started = startBy(deps, taken, { child, args, nowMs });
   }
   // This session's first launch is over, said after its claim: whatever is addressed to it from now on is not
-  // taken, and a caller that reads this mark and no claim knows it started without what was asked.
-  const mark = JSON.stringify({ child, expiresAtMs: nowMs + STARTED_TTL_MS });
+  // taken. The mark says again what the claim says, so a caller that finds the mark and no claim, because the
+  // claim could not be written, still reads what the session started on; a mark that says nothing means the
+  // session started without what was asked.
+  const mark = JSON.stringify({ ...started.claim, child, expiresAtMs: nowMs + STARTED_TTL_MS });
   store.write(recordNameOf("started", child, "first"), mark);
-  return next;
+  return started.args;
 }
 
 /**
