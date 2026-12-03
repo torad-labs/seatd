@@ -44,10 +44,14 @@ test("a listed id with a date after it names that id, as Desktop takes it", () =
   expect(listedIdOf(OPUS, ["claude-opus-5-5-20261001", FABLE])).toBe("claude-opus-5-5-20261001");
 });
 
+test("a listed id written in another case names that id: the launcher starts the session on it itself", () => {
+  expect(listedIdOf("Claude-Opus-5-5", PICKER)).toBe(OPUS);
+  expect(listedIdOf("CLAUDE-OPUS-5-5-20261001[1M]", PICKER)).toBe(OPUS);
+});
+
 /** Each name Desktop starts on the caller's model with nothing said, so each is refused here. */
 const DROPPED_BY_DESKTOP = [
   ["a family word", "opus"],
-  ["a listed id in another case", "Claude-Opus-5-5"],
   ["a short name", "gem-4-neon"],
   ["a form Desktop once registered", "claude--claude-opus-5-5"],
   ["a model the list does not hold", "claude-haiku-4-5"],

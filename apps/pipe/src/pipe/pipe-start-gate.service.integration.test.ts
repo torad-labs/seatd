@@ -40,19 +40,13 @@ const CALLERS = [
   ["a GPT session", SOL],
 ] as const;
 /**
- * Names Desktop starts on the caller's own model with nothing said: an invented id, a short name, a family word,
- * a listed id in another case, an unlisted model, and a form Desktop used to register.
+ * Names Desktop starts on the caller's own model with nothing said, and that name no listed id: an invented id, a
+ * short name, a family word, an unlisted model, and a form Desktop used to register.
  */
 const INVENTED = "gemini-3-pro-high";
-const UNLISTED = [
-  INVENTED,
-  "gem-4-neon",
-  "opus",
-  "Claude-Opus-5-5",
-  "claude-haiku-4-5",
-  "claude--claude-opus-5-5",
-] as const;
+const UNLISTED = [INVENTED, "gem-4-neon", "opus", "claude-haiku-4-5", "claude--claude-opus-5-5"] as const;
 const DATED_OPUS = "claude-opus-5-5-20261001";
+const OPUS_IN_ANOTHER_CASE = "Claude-Opus-5-5";
 /** Longer than the 512 KiB a line was once read whole up to. */
 const LONG_PROMPT_BYTES = 600_000;
 const LISTED = PICKER.map((model) => `"${model}"`).join(", ");
@@ -82,6 +76,17 @@ for (const [caller, launched] of CALLERS) {
 test("a listed id asked with a date after it is not refused: the call reaches Desktop as written, and the session starts on the listed id", async () => {
   await inAskerScene({ model: NEON_LAUNCH }, async (scene) => {
     const call = startCall("ask-1", { model: DATED_OPUS });
+    scene.program.say(call);
+    await until(() => callsOn(scene.seen(), SESSION_SERVER).length === 1, "Desktop read the call");
+
+    expect(scene.seen()).toContain(call);
+    expect(await startAnswered(scene, "ask-1", { model: NEON_LAUNCH })).toContain(`--model=${OPUS} `);
+  });
+});
+
+test("a listed id asked in another case is not refused: the call reaches Desktop as written, and the session starts on the listed id", async () => {
+  await inAskerScene({ model: NEON_LAUNCH }, async (scene) => {
+    const call = startCall("ask-1", { model: OPUS_IN_ANOTHER_CASE });
     scene.program.say(call);
     await until(() => callsOn(scene.seen(), SESSION_SERVER).length === 1, "Desktop read the call");
 

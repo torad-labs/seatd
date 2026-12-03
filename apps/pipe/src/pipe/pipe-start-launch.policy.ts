@@ -30,6 +30,9 @@ const NAME_LENGTH = 64;
 const SPACING = /[\p{Cc}\p{Zl}\p{Zp}]/gu;
 const UNSEEN = /(?![‌‍])[\p{Cf}\p{Cs}]/gu;
 const SPACES = /\s+/gu;
+/** The two ids Desktop spells out, in any case, where it shows a title; both sides of a match are read alike. */
+const SESSION_ID = /session_id/giu;
+const TASK_ID = /task_id/giu;
 const characters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /** A launch as it identifies itself: its session, the name Desktop gave its process, and its notes folders. */
@@ -46,7 +49,8 @@ interface Launch {
 function processNameOf(title: string): string {
   const clean = title
     .replaceAll("`", "'")
-    .replaceAll("session_id", "session id")
+    .replaceAll(SESSION_ID, "session id")
+    .replaceAll(TASK_ID, "task id")
     .replaceAll("⏎", " ")
     .replaceAll(SPACING, " ")
     .replaceAll(UNSEEN, "")

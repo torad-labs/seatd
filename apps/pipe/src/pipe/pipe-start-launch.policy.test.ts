@@ -139,6 +139,16 @@ test("a call that gave another title is not one this launch could be the answer 
   expect(hasUnansweredCall([keptWith("notice", { title: ` ${TITLE}\n` })], LAUNCH)).toBe(true);
 });
 
+test("a call's title is this launch's whether or not Desktop spelled out the ids in it when it named the process", () => {
+  for (const [asked, named] of [
+    ["Close task_id 42", "Close task id 42"],
+    ["Read Session_ID notes", "Read session id notes"],
+    ["Close TASK_ID 42", "Close TASK_ID 42"],
+  ] as const) {
+    expect(hasUnansweredCall([keptWith("notice", { title: asked })], { ...LAUNCH, title: named })).toBe(true);
+  }
+});
+
 test("a call that gave no title, as a card started by its id gives none, may be any launch's", () => {
   expect(hasUnansweredCall([keptWith("notice", { title: undefined })], LAUNCH)).toBe(true);
 });
