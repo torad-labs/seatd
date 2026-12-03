@@ -101,6 +101,7 @@ test.each([
   ["with its text whole", BLOCKED, ATTEMPT],
   ["whose long text agy cut short", BLOCKED_AND_CUT, ATTEMPT],
   ["that had no text of its own", TOO_LONG, ""],
+  ["whose text agy cut short and ACP never streamed", BLOCKED_AND_CUT, ""],
 ])(
   "a reply streamed whole before the step of an attempt %s is read is not drawn twice",
   async (_why, attempt, streamed) => {
