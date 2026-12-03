@@ -189,6 +189,8 @@ type WakeupTranscriptStep =
       readonly content: string;
       readonly toolCalls: readonly WakeupToolCall[];
       readonly usage: TurnUsage | undefined;
+      /** True for an attempt `agy` threw away and tries again: it failed, or held nothing. Never its reply. */
+      readonly isDiscarded?: boolean | undefined;
     }
   | {
       readonly kind: "tool_result";

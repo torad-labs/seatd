@@ -14,6 +14,7 @@ import {
   handleHostMessageWaiting,
   isLateReplyRepeat,
   onUserTurnAcpUpdate,
+  readSelfTurnPlannerStep,
 } from "./acp-turn-reply.service.ts";
 import { observeInputRead, observeToolBackgrounded } from "./acp-turn-steer.service.ts";
 import {
@@ -42,14 +43,6 @@ import { isStaleStepIndex, watchConversation } from "./acp-wakeup-watching.servi
 /* Coordinates reactive between-turn wakeups and transcript reconciliation for `seatd-pipe --acp`. */
 
 const SELF_TURN_TRIGGERS = new Set(["agent_message_chunk", "agent_thought_chunk", "tool_call"]);
-const SYNTHETIC_DONE_STEP: Extract<WakeupTranscriptStep, { readonly kind: "tool_result" }> = {
-  kind: "tool_result",
-  status: "DONE",
-  content: "",
-  backgroundTaskId: undefined,
-  backgroundDescription: undefined,
-};
-
 function handleAcpTranscriptStep(state: WakeupState, step: WakeupTranscriptStep): void {
   const { live } = state.session;
   if (live === undefined) {
@@ -66,27 +59,9 @@ function handleAcpTranscriptStep(state: WakeupState, step: WakeupTranscriptStep)
     }
     return;
   }
-  if (step.kind !== "planner" || isDuplicateRecentPlanner(state, step)) {
-    return;
+  if (step.kind === "planner" && !isDuplicateRecentPlanner(state, step)) {
+    readSelfTurnPlannerStep(state, live, step);
   }
-  if (step.usage !== undefined) {
-    noteStepUsage(state.session, step.usage);
-  }
-  if (step.toolCalls.length > 0) {
-    return;
-  }
-  for (const toolCallId of [...state.openAcpTools.keys()]) {
-    settleOpenAcpTool(state, live, toolCallId, SYNTHETIC_DONE_STEP);
-  }
-  if (!state.hasAcpTextOutput && step.content.trim().length > 0) {
-    live.drawer.onUpdate({
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: step.content },
-    });
-    state.acpStepText = step.content;
-    state.hasAcpTextOutput = true;
-  }
-  closeSelfTurn(state, "end_turn");
 }
 
 function handleTranscriptPlanner(
@@ -97,9 +72,7 @@ function handleTranscriptPlanner(
   if (isPromptHeld(state.session) || state.session.steer.cancellingPrompt !== undefined) {
     return;
   }
-  const isEmpty =
-    step.toolCalls.length === 0 && step.content.trim().length === 0 && step.thinking.trim().length === 0;
-  if (isEmpty || isDuplicateRecentPlanner(state, step)) {
+  if (step.isDiscarded === true || isDuplicateRecentPlanner(state, step)) {
     return;
   }
   const live = openSelfTurn(state, "transcript");

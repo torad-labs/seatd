@@ -12,9 +12,11 @@ import {
 import { lateReplyOf, replyTailOf } from "./acp-turn-reply.policy.ts";
 import { steerAtStepEnd } from "./acp-turn-steer.service.ts";
 import {
+  armAcpIdleTimer,
   clearReplySettleTimer,
   closeSelfTurn,
   continuedTurnText,
+  settleOpenAcpTool,
   type WakeupState,
 } from "./acp-wakeup-state.service.ts";
 
@@ -132,12 +134,80 @@ function onUserTurnAcpUpdate(state: WakeupState, update: JsonRecord): void {
   }
 }
 
+/**
+ * An attempt at the reply that `agy` threw away, in the running user turn: what it streamed is closed as a message
+ * of its own, and none of it counts toward the reply `agy` gives next. The turn goes on.
+ */
+function discardUserTurnAttempt(state: WakeupState): void {
+  clearReplySettleTimer(state);
+  const { live } = state.session;
+  if (live !== undefined) {
+    live.drawer.flushOpenMessage("end_turn");
+    persistFlushedTurn(state, live);
+  }
+  state.userTurnText = "";
+  state.hasUserTurnTextOutput = false;
+}
+
+/**
+ * An attempt at a reply that `agy` threw away in a turn it began on its own: what it streamed is closed as a message
+ * of its own and is not the reply, so quiet after it does not end the turn. `agy` tries again.
+ */
+function discardSelfTurnAttempt(state: WakeupState, live: LiveSession): void {
+  live.drawer.flushOpenMessage("end_turn");
+  state.hasAcpTextOutput = false;
+  state.acpStepText = "";
+  armAcpIdleTimer(state);
+}
+
+const SYNTHETIC_DONE_STEP: Extract<WakeupTranscriptStep, { readonly kind: "tool_result" }> = {
+  kind: "tool_result",
+  status: "DONE",
+  content: "",
+  backgroundTaskId: undefined,
+  backgroundDescription: undefined,
+};
+
+/** A planner step of a turn `agy` began on its own over ACP: its reply, a step with no tool calls, ends that turn. */
+function readSelfTurnPlannerStep(
+  state: WakeupState,
+  live: LiveSession,
+  step: Extract<WakeupTranscriptStep, { readonly kind: "planner" }>,
+): void {
+  if (step.isDiscarded === true) {
+    discardSelfTurnAttempt(state, live);
+    return;
+  }
+  if (step.usage !== undefined) {
+    noteStepUsage(state.session, step.usage);
+  }
+  if (step.toolCalls.length > 0) {
+    return;
+  }
+  for (const toolCallId of [...state.openAcpTools.keys()]) {
+    settleOpenAcpTool(state, live, toolCallId, SYNTHETIC_DONE_STEP);
+  }
+  if (!state.hasAcpTextOutput && step.content.trim().length > 0) {
+    live.drawer.onUpdate({
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: step.content },
+    });
+    state.acpStepText = step.content;
+    state.hasAcpTextOutput = true;
+  }
+  closeSelfTurn(state, "end_turn");
+}
+
 /** A planner step of the running user turn: with no tool calls, the reply is flushed and may end the turn. */
 function flushUserTurnPlannerStep(
   state: WakeupState,
   step: Extract<WakeupTranscriptStep, { readonly kind: "planner" }>,
 ): void {
   const { live } = state.session;
+  if (step.isDiscarded === true) {
+    discardUserTurnAttempt(state);
+    return;
+  }
   if (live === undefined) {
     return;
   }
@@ -193,4 +263,5 @@ export {
   handleHostMessageWaiting,
   isLateReplyRepeat,
   onUserTurnAcpUpdate,
+  readSelfTurnPlannerStep,
 };
