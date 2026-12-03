@@ -8,6 +8,8 @@ import { isPlainRecord, stringProperty } from "./pipe-child-seats.policy.ts";
  * and refuses a name the list does not hold with the list, as `set_session_model` does.
  */
 
+/** The mode in which Desktop changes a session's model at another session's word without asking the user. */
+const BYPASS_MODE = "bypassPermissions";
 /** A context-window tag such as `[1m]`, which Desktop puts on a launch's `--model` and its picker does not list. */
 const WINDOW_TAG = /\[[^\]]*\]$/u;
 /** A model's dated form, which Desktop's picker matches to its undated id. */
@@ -16,8 +18,6 @@ const MANAGED_SETTINGS_FLAG = "--managed-settings";
 const SETTINGS_FLAG = "--settings";
 const EFFORT_FLAG = "--effort";
 const PERMISSION_MODE_FLAG = "--permission-mode";
-const SKIP_PERMISSIONS_FLAG = "--dangerously-skip-permissions";
-const BYPASS_MODE = "bypassPermissions";
 /** Desktop's effort levels, lowest first. */
 const EFFORTS: readonly string[] = ["low", "medium", "high", "xhigh", "max"];
 
@@ -167,9 +167,9 @@ function withEffort(args: readonly string[], effort: string): string[] {
   return withFlagValue(args, EFFORT_FLAG, effort);
 }
 
-/** Whether a launch starts in bypass permissions mode, where Desktop changes a session's model without asking. */
-function isBypassLaunch(args: readonly string[]): boolean {
-  return flagValueOf(args, PERMISSION_MODE_FLAG) === BYPASS_MODE || args.includes(SKIP_PERMISSIONS_FLAG);
+/** The permission mode Desktop started a launch in. */
+function permissionModeOfArgs(args: readonly string[]): string | undefined {
+  return flagValueOf(args, PERMISSION_MODE_FLAG);
 }
 
 export type { JsonObject };
@@ -177,9 +177,9 @@ export {
   BYPASS_MODE,
   effortFor,
   effortOfArgs,
-  isBypassLaunch,
   isSameModel,
   parsedObject,
+  permissionModeOfArgs,
   pickerFormOf,
   pickerModelsOf,
   recordIn,

@@ -1,16 +1,5 @@
 import { isHostSession } from "@seatd/protocol/host-session";
-import { modelOfArgs, withModel } from "./pipe-model-switch.policy.ts";
-import {
-  effortFor,
-  effortOfArgs,
-  isSameModel,
-  parsedObject,
-  pickerFormOf,
-  pickerModelsOf,
-  resolveModel,
-  trimmed,
-  withEffort,
-} from "./pipe-start-model.policy.ts";
+import { isSameModel, parsedObject, trimmed } from "./pipe-start-model.policy.ts";
 
 /*
  * What the launcher of a session that calls `start_session` leaves for the launcher of the session it starts
@@ -29,13 +18,9 @@ const DIRECT_TTL_MS = 900_000;
 /** A proposal card lasts seven days; its intent a day more. */
 const CARD_TTL_MS = 691_200_000;
 /** A claim is kept until its caller reads it, and no longer than a card could have waited. */
-const CLAIM_TTL_MS = CARD_TTL_MS;
+const CLAIM_TTL_MS: number = CARD_TTL_MS;
+const TRAILING_SLASHES = /\/+$/u;
 const RECORDS_FOLDER = "seatd-pipe/starts";
-const NOTES_FOLDER = "/side-session-notes/";
-const ADD_DIR_FLAG = "--add-dir";
-const RESUME_FLAG = "--resume";
-/** A title this long is one title even where Desktop cut one of its two copies short. */
-const CUT_TITLE_LENGTH = 24;
 
 /** What a caller's launcher asks of the launcher of the session `title` names. */
 interface StartIntent {
@@ -175,12 +160,59 @@ function startRecordsDirOf(env: Readonly<Record<string, string | undefined>>): s
   const stateHome = env.XDG_STATE_HOME?.trim() ?? "";
   const home = env.HOME?.trim() ?? "";
   if (stateHome.startsWith("/")) {
-    return `${stateHome.replace(/\/+$/u, "")}/${RECORDS_FOLDER}`;
+    return `${stateHome.replace(TRAILING_SLASHES, "")}/${RECORDS_FOLDER}`;
   }
   if (home.startsWith("/")) {
-    return `${home.replace(/\/+$/u, "")}/.local/state/${RECORDS_FOLDER}`;
+    return `${home.replace(TRAILING_SLASHES, "")}/.local/state/${RECORDS_FOLDER}`;
   }
   return undefined;
+}
+
+/** What a call asked for, as a note names it: `"model" at high effort`, either part alone, or neither. */
+function askedWordsOf(asked: {
+  readonly model: string | undefined;
+  readonly effort: string | undefined;
+}): string {
+  const parts: string[] = [];
+  if (asked.model !== undefined) {
+    parts.push(`"${asked.model}"`);
+  }
+  if (asked.effort !== undefined) {
+    parts.push(`${asked.effort} effort`);
+  }
+  return parts.join(" at ");
+}
+
+/**
+ * What the caller's program is told with Desktop's answer to its start: what the new session started on, or plainly
+ * why it is not on what was asked. `claim` is what the new session's launcher left, none when it has not started
+ * here; `unrecorded` is why Desktop's record of the session could not be brought to the model, when it could not.
+ */
+function startNoteOf(
+  asked: { readonly model: string | undefined; readonly effort: string | undefined },
+  outcome: { readonly claim: StartClaim | undefined; readonly unrecorded?: string | undefined },
+): string {
+  const { claim, unrecorded } = outcome;
+  const words = askedWordsOf(asked);
+  if (claim === undefined) {
+    return `[seatd-pipe: the new session's launcher has not started on this machine yet, so it is not confirmed on ${words}. It takes that when it starts here; get_session shows what it runs on.]`;
+  }
+  if (asked.model !== undefined && !isSameModel(claim.runsOn, asked.model)) {
+    let reason = "another model was picked for it when it started";
+    if (!claim.canApply) {
+      reason =
+        "this session is not in bypass permissions mode, so its launcher left the model Desktop chose; set_session_model changes it and asks the user";
+    }
+    return `[seatd-pipe: the new session runs on "${claim.runsOn ?? "Desktop's default"}", not "${asked.model}": ${reason}.]`;
+  }
+  if (asked.model === undefined && claim.setEffort === undefined && !claim.canApply) {
+    return `[seatd-pipe: the new session was left at the effort Desktop chose, not ${words}: this session is not in bypass permissions mode; set_session_effort changes it and asks the user.]`;
+  }
+  let recorded = "";
+  if (unrecorded !== undefined) {
+    recorded = ` Desktop's own record of it was not updated (${unrecorded}), so get_session may name another.`;
+  }
+  return `[seatd-pipe: the new session started on ${words} before its first turn, as asked.${recorded}]`;
 }
 
 export type { KeptIntent, StartClaim, StartIntent };
@@ -188,15 +220,11 @@ export {
   CLAIM_TTL_MS,
   claimNameOf,
   claimOf,
-  intentFor,
   intentNameOf,
   intentOf,
   intentTtlMs,
   isClaimFor,
-  isFirstLaunch,
   isIntentName,
-  isSameTitle,
-  launchWith,
-  notesSessionsOf,
+  startNoteOf,
   startRecordsDirOf,
 };
