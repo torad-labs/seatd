@@ -6,6 +6,7 @@ import type { Environment } from "@seatd/protocol/variable-names";
 import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import type { DesktopOutput } from "./pipe-desktop.port.ts";
 import type { RelayOptions, RelaySink } from "./pipe-relay.service.ts";
+import type { StartRecordStore } from "./pipe-start-records.port.ts";
 
 /** How the program ended: its exit code, or the name of the signal that ended it. */
 export interface ChildExit {
@@ -73,6 +74,11 @@ export interface PipeRunDeps {
   ): PipeChild;
   /** Desktop stream-json output and the bridge's frame/session policy. */
   readonly desktop?: DesktopOutput;
+  /**
+   * What launchers leave each other about `start_session` calls (`pipe-start-intent.policy.ts`); none for a launcher
+   * Desktop did not start, or one with no folder to keep them in.
+   */
+  readonly startRecords?: StartRecordStore | undefined;
   /** Writes version output, or mirrors raw stdout for a recorded session without a Desktop bridge. */
   writeStdout?(bytes: Uint8Array): void | Promise<void>;
   /** Appends one serialized NDJSON record line when `--record <dir>` is enabled. */

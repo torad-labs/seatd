@@ -69,7 +69,7 @@ function orElse<Answer>(otherwise: Answer, step: () => Answer): Answer {
 
 /** Makes the folder when it is missing and answers whether it is the user's own, closed to everyone else. */
 function isOwnFolder(dir: string): boolean {
-  return orElse(false, () => {
+  return orElse<boolean>(false, () => {
     mkdirSync(dir, { recursive: true, mode: OWNER_DIR });
     const stats = lstatSync(dir);
     return stats.isDirectory() && stats.uid === process.getuid?.() && stats.mode % (OTHERS_BITS + 1) === 0;
@@ -77,7 +77,7 @@ function isOwnFolder(dir: string): boolean {
 }
 
 function readRecord(path: string): string | undefined {
-  return orElse(undefined, () => {
+  return orElse<string | undefined>(undefined, () => {
     const descriptor = openSync(path, READ_ONLY_NO_FOLLOW);
     try {
       const stats = fstatSync(descriptor);
@@ -112,7 +112,7 @@ function createStartRecordStore(dir: string): StartRecordStore {
       if (!isUsable) {
         return [];
       }
-      return orElse([], () => readdirSync(dir).filter((name) => RECORD_NAME.test(name)));
+      return orElse<readonly string[]>([], () => readdirSync(dir).filter((name) => RECORD_NAME.test(name)));
     },
     read: (name: string): string | undefined => {
       const path = pathOf(name);
@@ -126,7 +126,7 @@ function createStartRecordStore(dir: string): StartRecordStore {
       if (path === undefined) {
         return false;
       }
-      return orElse(false, () => {
+      return orElse<boolean>(false, () => {
         replacePrivateFileSync(path, text);
         return true;
       });
@@ -136,7 +136,7 @@ function createStartRecordStore(dir: string): StartRecordStore {
       if (path === undefined) {
         return false;
       }
-      return orElse(false, () => {
+      return orElse<boolean>(false, () => {
         unlinkSync(path);
         return true;
       });
@@ -145,7 +145,7 @@ function createStartRecordStore(dir: string): StartRecordStore {
       if (!isUsable) {
         return undefined;
       }
-      return orElse(undefined, () => {
+      return orElse<(() => void) | undefined>(undefined, () => {
         const watcher = watch(dir, { persistent: false }, () => onChange());
         watcher.on("error", () => watcher.close());
         return (): void => watcher.close();
