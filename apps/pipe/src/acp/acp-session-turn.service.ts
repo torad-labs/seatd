@@ -212,7 +212,7 @@ async function executePromptTurn(
 }
 
 async function runUserTurn(state: AcpSessionState, entry: QueuedUserAction): Promise<void> {
-  if (entry.peerDelivery?.isExpired() === true) {
+  if (entry.peerDelivery?.isDropped() === true) {
     return;
   }
   const pending = watchInboxPrompt(state, entry);

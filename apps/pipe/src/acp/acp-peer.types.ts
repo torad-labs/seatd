@@ -24,7 +24,7 @@ interface PeerWireReceipt {
 }
 
 interface PeerDelivery {
-  isExpired(): boolean;
+  isDropped(): boolean;
   onDrop(observe: (detail: string) => void): void;
   /**
    * Writes the message's transcript record, then gives it to `agy`: the receipt says `delivered` only once `give`

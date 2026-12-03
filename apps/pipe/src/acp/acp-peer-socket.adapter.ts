@@ -7,7 +7,7 @@ import {
 } from "../adapters/host-files/peer-files.adapter.ts";
 import { describeError, errorCode } from "./acp-error.policy.ts";
 import type { PeerInbox, PeerOutcome, PeerWireMessage } from "./acp-peer.types.ts";
-import { MAX_INFLIGHT_RECEIPTS, peerSocketHash, sendBoundedPeerReceipt } from "./acp-peer-return.adapter.ts";
+import { isReceiptQueueFull, peerSocketHash, sendBoundedPeerReceipt } from "./acp-peer-return.adapter.ts";
 import { reapExistingPeerSocket } from "./acp-peer-stale.adapter.ts";
 import {
   decodePeerFrame,
@@ -218,14 +218,14 @@ function servePeerSocket(
   const listener = bindPeerSocket(socketPath, {
     expected: encoder.encode(options.token),
     onMessage: (message: PeerWireMessage, isVerified: boolean): void => {
-      if (!isVerified && receipts.size >= MAX_INFLIGHT_RECEIPTS) {
+      if (!isVerified && isReceiptQueueFull()) {
         options.log("seatd-pipe: peer receipt queue full; dropping denied receipt");
         return;
       }
       const { parent, log } = options;
       const task = peerOutcome(message, { isVerified, isClosing, onMessage: options.onMessage, log })
         .then((outcome) =>
-          sendBoundedPeerReceipt(receipts.size, { message, outcome, socketPath, parent, sessionsDirs, log }),
+          sendBoundedPeerReceipt({ message, outcome, socketPath, parent, sessionsDirs, log }),
         )
         .catch((error: unknown) => {
           log(`seatd-pipe: peer receipt failed: ${describeError(error)}`);

@@ -170,7 +170,7 @@ function finishPeerSteer(
   const queuedAt = state.queuedActions.findIndex(
     (action) => action === peer.entry || (action.kind === "user" && action.uuid === peer.entry.uuid),
   );
-  if (!peer.delivery.isExpired()) {
+  if (!peer.delivery.isDropped()) {
     if (options.hasReplayed && queuedAt >= 0) {
       state.queuedActions[queuedAt] = { ...peer.entry, isReplayed: true };
     }

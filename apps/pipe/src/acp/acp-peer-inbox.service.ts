@@ -9,54 +9,44 @@ import type {
 } from "./acp-peer.types.ts";
 import { openAcpPeerSocket } from "./acp-peer-socket.adapter.ts";
 
-const DELIVERY_MS = 5000;
 const CLOSED = "session closed";
-const TIMED_OUT = "session did not accept message in time";
 const FAILED = "delivery failed";
 
-type DeliveryPhase = "pending" | "recording" | "giving" | "expired" | "delivered";
+type DeliveryPhase = "pending" | "recording" | "giving" | "dropped" | "delivered";
 
 /**
- * One peer message's way to `agy`. The deadline can win while it waits, while `agy` opens and while its record is
- * written, never once it is being given. Each `deliver` writes the message's record, then gives it, one attempt at a
- * time; an attempt whose `give` finds it cannot go now leaves it waiting for the next one, its record kept.
+ * One peer message's way to `agy`. It waits as long as a line Desktop typed would: while `agy` opens, while a turn
+ * runs, while a permission card is open. Only a closing session, a cancel, an unusable `agy` or a failed record drops
+ * it, never the time it waited, and never once it is being given. Each `deliver` writes the message's record, then
+ * gives it, one attempt at a time; an attempt whose `give` finds it cannot go now leaves it waiting for the next one,
+ * its record kept.
  */
 class InboxDelivery implements PeerDelivery {
   readonly #result = Promise.withResolvers<PeerOutcome>();
-  readonly #deadline: number;
-  readonly #timer: ReturnType<typeof setTimeout>;
   readonly #log: ((line: string) => void) | undefined;
   #phase: DeliveryPhase = "pending";
   #dropDetail: string | undefined;
   #attempts: Promise<boolean> = Promise.resolve(false);
   #observeDrop: ((detail: string) => void) | undefined;
 
-  constructor(timeoutMs: number, log?: (line: string) => void) {
-    this.#deadline = performance.now() + timeoutMs;
+  constructor(log?: (line: string) => void) {
     this.#log = log;
-    this.#timer = setTimeout(() => this.drop(TIMED_OUT), timeoutMs);
   }
 
   get outcome(): Promise<PeerOutcome> {
     return this.#result.promise;
   }
 
-  isExpired(): boolean {
-    if (performance.now() >= this.#deadline) {
-      this.drop(TIMED_OUT);
-    }
-    return this.#phase === "expired";
+  isDropped(): boolean {
+    return this.#phase === "dropped";
   }
 
   onDrop(observe: (detail: string) => void): void {
-    if (this.#phase === "expired") {
-      observe(this.#dropDetail ?? TIMED_OUT);
+    if (this.#phase === "dropped") {
+      observe(this.#dropDetail ?? FAILED);
       return;
     }
     this.#observeDrop = observe;
-    if (performance.now() >= this.#deadline) {
-      this.drop(TIMED_OUT);
-    }
   }
 
   deliver(record: () => Promise<void>, give: () => boolean): Promise<boolean> {
@@ -66,7 +56,7 @@ class InboxDelivery implements PeerDelivery {
   }
 
   async #attempt(record: () => Promise<void>, give: () => boolean): Promise<boolean> {
-    if (this.isExpired() || this.#phase === "delivered") {
+    if (this.#phase === "dropped" || this.#phase === "delivered") {
       return false;
     }
     this.#phase = "recording";
@@ -77,7 +67,7 @@ class InboxDelivery implements PeerDelivery {
       this.drop(FAILED);
       return false;
     }
-    if (this.isExpired()) {
+    if (this.isDropped()) {
       return false;
     }
     this.#phase = "giving";
@@ -97,18 +87,16 @@ class InboxDelivery implements PeerDelivery {
       this.#phase = "pending";
       return false;
     }
-    clearTimeout(this.#timer);
     this.#phase = "delivered";
     this.#result.resolve({ status: "delivered" });
     return true;
   }
 
   drop(detail: string): void {
-    if (this.#phase === "expired" || this.#phase === "delivered" || this.#phase === "giving") {
+    if (this.#phase === "dropped" || this.#phase === "delivered" || this.#phase === "giving") {
       return;
     }
-    clearTimeout(this.#timer);
-    this.#phase = "expired";
+    this.#phase = "dropped";
     this.#dropDetail = detail;
     this.#result.resolve({ status: "dropped", detail });
     this.#observeDrop?.(detail);
@@ -123,11 +111,11 @@ interface PeerDeliveries {
   dropAll(): void;
 }
 
-function createPeerDeliveries(timeoutMs: number = DELIVERY_MS, log?: (line: string) => void): PeerDeliveries {
+function createPeerDeliveries(log?: (line: string) => void): PeerDeliveries {
   const pending = new Set<InboxDelivery>();
   return {
     accept: (_message: PeerWireMessage, enqueue: (delivery: PeerDelivery) => void): Promise<PeerOutcome> => {
-      const delivery = new InboxDelivery(timeoutMs, log);
+      const delivery = new InboxDelivery(log);
       pending.add(delivery);
       try {
         enqueue(delivery);
@@ -157,14 +145,13 @@ async function openAcpPeerInbox(
   options: PeerInboxOptions & {
     readonly pid: number;
     readonly sessionsDir: string | undefined;
-    readonly timeoutMs?: number | undefined;
   },
 ): Promise<PeerInbox | undefined> {
   const { sessionsDir } = options;
   if (sessionsDir === undefined) {
     return undefined;
   }
-  const deliveries = createPeerDeliveries(options.timeoutMs, options.log);
+  const deliveries = createPeerDeliveries(options.log);
   const socket = await openAcpPeerSocket({
     runtimeDir: env.XDG_RUNTIME_DIR,
     sessionsDir,

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
 import type { PeerDelivery, PeerWireMessage } from "./acp-peer.types.ts";
 import { createPeerDeliveries } from "./acp-peer-inbox.service.ts";
 
@@ -10,19 +10,18 @@ import { createPeerDeliveries } from "./acp-peer-inbox.service.ts";
  */
 
 const MESSAGE: PeerWireMessage = { kind: "message", text: "the cache is stale" };
-const TIMEOUT_MS = 60;
-const SHORT_TIMEOUT_MS = 10;
-/** Longer than SHORT_TIMEOUT_MS, so the deadline wins while the record is being written. */
-const SLOW_RECORD_MS = 40;
+/** Far longer than any wait a session puts a message through: opening `agy`, a long turn, a card left open. */
+const HOUR_MS = 3_600_000;
 
-function accepted(timeoutMs = TIMEOUT_MS): {
+function accepted(): {
+  readonly deliveries: ReturnType<typeof createPeerDeliveries>;
   readonly delivery: Promise<PeerDelivery>;
   readonly outcome: Promise<{ readonly status: string; readonly detail?: string | undefined }>;
 } {
-  const deliveries = createPeerDeliveries(timeoutMs);
+  const deliveries = createPeerDeliveries();
   const held = Promise.withResolvers<PeerDelivery>();
   const outcome = deliveries.accept(MESSAGE, (delivery: PeerDelivery): void => held.resolve(delivery));
-  return { delivery: held.promise, outcome };
+  return { deliveries, delivery: held.promise, outcome };
 }
 
 test("a message is recorded before it is given, and its sender told delivered only once it was", async () => {
@@ -54,7 +53,7 @@ test("a message that cannot be given now keeps its record, waits, and is deliver
   };
 
   expect(await peer.deliver(record, (): boolean => false)).toBe(false);
-  expect(peer.isExpired()).toBe(false);
+  expect(peer.isDropped()).toBe(false);
   expect(await peer.deliver(record, (): boolean => true)).toBe(true);
   expect(records).toBe(2);
   expect(await outcome).toEqual({ status: "delivered" });
@@ -76,12 +75,33 @@ test("a message whose record could not be written is dropped and never given", a
   expect(await outcome).toEqual({ status: "dropped", detail: "delivery failed" });
 });
 
-test("a message that expires while its record is written is never given", async () => {
-  const { delivery, outcome } = accepted(SHORT_TIMEOUT_MS);
+test("a message waits as long as the session needs, and is still delivered once it can be given", async () => {
+  jest.useFakeTimers();
+  try {
+    const { delivery, outcome } = accepted();
+    const peer = await delivery;
+    const record = (): Promise<void> => Promise.resolve();
+    const stillWaiting = "still waiting";
+
+    expect(await peer.deliver(record, (): boolean => false)).toBe(false);
+    jest.advanceTimersByTime(HOUR_MS);
+
+    expect(await Promise.race([outcome, Promise.resolve(stillWaiting)])).toBe(stillWaiting);
+    expect(peer.isDropped()).toBe(false);
+    expect(await peer.deliver(record, (): boolean => true)).toBe(true);
+    expect(await outcome).toEqual({ status: "delivered" });
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test("a message whose session closes while its record is written is never given", async () => {
+  const { deliveries, delivery, outcome } = accepted();
   let gave = false;
   const given = await (await delivery).deliver(
     async (): Promise<void> => {
-      await Bun.sleep(SLOW_RECORD_MS);
+      deliveries.dropAll();
+      await Promise.resolve();
     },
     (): boolean => {
       gave = true;
@@ -91,25 +111,21 @@ test("a message that expires while its record is written is never given", async 
 
   expect(given).toBe(false);
   expect(gave).toBe(false);
-  expect((await outcome).status).toBe("dropped");
+  expect(await outcome).toEqual({ status: "dropped", detail: "session closed" });
 });
 
 test("a session that closes drops every message still on its way, and none is reported delivered", async () => {
-  const deliveries = createPeerDeliveries(TIMEOUT_MS);
-  const held = Promise.withResolvers<PeerDelivery>();
-  const outcome = deliveries.accept(MESSAGE, (delivery: PeerDelivery): void => held.resolve(delivery));
-  await held.promise;
+  const { deliveries, delivery, outcome } = accepted();
+  await delivery;
 
   deliveries.dropAll();
 
   expect(await outcome).toEqual({ status: "dropped", detail: "session closed" });
 });
 
-test("registering onDrop after a delivery has already expired invokes the callback immediately", async () => {
-  const deliveries = createPeerDeliveries(TIMEOUT_MS);
-  const held = Promise.withResolvers<PeerDelivery>();
-  const outcome = deliveries.accept(MESSAGE, (delivery: PeerDelivery): void => held.resolve(delivery));
-  const peer = await held.promise;
+test("registering onDrop after a delivery was already dropped invokes the callback immediately", async () => {
+  const { deliveries, delivery, outcome } = accepted();
+  const peer = await delivery;
 
   deliveries.dropAll();
   await outcome;

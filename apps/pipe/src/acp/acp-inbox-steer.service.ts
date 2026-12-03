@@ -114,7 +114,7 @@ function markWaitingEnqueued(state: AcpSessionState, live: LiveSession): void {
   }
 }
 
-/** Removes a queued peer entry and records `peer_delivery_dropped` if its delivery expires before submission. */
+/** Removes a queued peer entry and records `peer_delivery_dropped` if its delivery is dropped before submission. */
 function observeQueuedPeerDrop(
   state: AcpSessionState,
   options: { readonly entry: QueuedUserAction; readonly live: LiveSession },
