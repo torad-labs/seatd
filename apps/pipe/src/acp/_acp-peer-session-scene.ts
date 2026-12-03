@@ -9,13 +9,7 @@ import {
   updateEnvelope,
 } from "./_acp-fake.ts";
 import { inboxKeyPath, peerFolder, validPeerAuth } from "./_acp-peer-scene.ts";
-import type {
-  AcpAnswer,
-  AcpSessionDeps,
-  DiscoveredSkills,
-  JsonRecord,
-  SessionRecordStore,
-} from "./acp.types.ts";
+import type { AcpAnswer, AcpSessionDeps, DiscoveredSkills, SessionRecordStore } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { createTranscriptStore } from "./acp-files.adapter.ts";
@@ -27,7 +21,6 @@ import { createSessionRecordStore } from "./acp-session-record.adapter.ts";
 import { discoverClaudeSkills } from "./acp-skills.adapter.ts";
 
 interface SceneOptions {
-  readonly timeoutMs?: number;
   readonly open?: Promise<AcpAnswer>;
   readonly firstPrompt?: Promise<AcpAnswer>;
   readonly canSteer?: boolean;
@@ -37,7 +30,6 @@ interface SceneOptions {
   readonly failedInput?: Promise<void>;
   readonly blockedRemoval?: Promise<void>;
   readonly isTranscriptBroken?: boolean;
-  readonly blockedPeerReplayMs?: number;
   readonly shutdown?: Promise<void>;
   readonly hooks?: SettingsHooks;
   beforeBusyWrite?(): Promise<void>;
@@ -133,19 +125,12 @@ function sceneDeps(
     }),
     ...(options.discovery !== undefined && { discoverSkills: options.discovery }),
     ...(options.hooks !== undefined && { hooks: options.hooks }),
-    writeLine: (line: JsonRecord): void => {
-      if (options.blockedPeerReplayMs !== undefined && line.type === "user") {
-        Bun.sleepSync(options.blockedPeerReplayMs);
-      }
-      harness.deps.writeLine(line);
-    },
     peerEnv: env,
     openPeerInbox: (sessionEnv: PeerEnv, inboxOptions: PeerInboxOptions): Promise<PeerInbox | undefined> =>
       openAcpPeerInbox(sessionEnv, {
         ...inboxOptions,
         pid: options.pid,
         sessionsDir: `${root}/sessions`,
-        timeoutMs: options.timeoutMs,
       }),
     openSessionRecord: (): SessionRecordStore => record,
   };

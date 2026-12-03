@@ -1,14 +1,11 @@
 import { afterAll, expect, test } from "bun:test";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
-import { controlLine, findControlReply, ROSTER_RESULT } from "./_acp-fake.ts";
+import { controlLine, findControlReply } from "./_acp-fake.ts";
 import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
 import { type SceneOptions, startPeerSession, TURN_END } from "./_acp-peer-session-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer } from "./acp.types.ts";
 import { isJsonRecord, wireObject } from "./acp-json.policy.ts";
-
-const TIMEOUT_MS = 100;
-const BLOCKED_MS = 150;
 
 const roots: string[] = [];
 afterAll(async () => {
@@ -114,27 +111,6 @@ test("an unusable ACP agent returns dropped rather than acknowledging a queued t
   }
 });
 
-test("a peer that expires during agent open is never forwarded after that agent becomes ready", async () => {
-  const open = Promise.withResolvers<AcpAnswer>();
-  const world = await startSession({ open: open.promise, timeoutMs: TIMEOUT_MS });
-  const sender = await receivePeerReceipt(world.root);
-  try {
-    await sendPeerLines(world.socketPath, [world.auth, peerMessage(world.root, "m7", "too late"), ""]);
-    await waitUntil(() => world.agy.calls.some((call) => call.method === "session/new"));
-    expect(await sender.receipt).toMatchObject({
-      status: "dropped",
-      ...wireObject([["status_detail", "session did not accept message in time"]]),
-    });
-  } finally {
-    sender.close();
-    open.resolve({ kind: "result", result: ROSTER_RESULT });
-    world.stdin.end();
-    await world.running;
-  }
-  expect(world.agy.calls.some((call) => call.method === "session/prompt")).toBe(false);
-  expect(world.harness.emitted.some((line) => line.type === "user")).toBe(false);
-});
-
 test("a socket stays up during blocked cleanup, but new messages get dropped without starting an agent", async () => {
   const blockedRemoval = Promise.withResolvers<void>();
   const world = await startSession({ blockedRemoval: blockedRemoval.promise });
@@ -165,23 +141,6 @@ test("a failed transcript append drops the peer message before submitting it to 
     expect(await sender.receipt).toMatchObject({
       status: "dropped",
       ...wireObject([["status_detail", "delivery failed"]]),
-    });
-    expect(world.agy.calls.some((call) => call.method === "session/prompt")).toBe(false);
-  } finally {
-    sender.close();
-    world.stdin.end();
-    await world.running;
-  }
-});
-
-test("a replay blocked past its deadline never submits a peer prompt", async () => {
-  const world = await startSession({ timeoutMs: TIMEOUT_MS, blockedPeerReplayMs: BLOCKED_MS });
-  const sender = await receivePeerReceipt(world.root);
-  try {
-    await sendPeerLines(world.socketPath, [world.auth, peerMessage(world.root, "m10", "blocked"), ""]);
-    expect(await sender.receipt).toMatchObject({
-      status: "dropped",
-      ...wireObject([["status_detail", "session did not accept message in time"]]),
     });
     expect(world.agy.calls.some((call) => call.method === "session/prompt")).toBe(false);
   } finally {

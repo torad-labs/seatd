@@ -7,7 +7,11 @@ import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, wireObject } from "./acp-json.policy.ts";
 
-const TIMEOUT_MS = 100;
+/** How long a busy-record write is held to show the shutdown waits for it. */
+const HELD_WRITE_MS = 100;
+/** Longer than the 5 s after which the pipe once dropped a peer message still waiting for its turn. */
+const LONG_WAIT_MS = 5200;
+const LONG_TEST_MS = 30_000;
 
 const roots: string[] = [];
 afterAll(async () => {
@@ -60,7 +64,6 @@ test("a peer steers immediately but stays behind the foreground tool result on D
   const world = await startSession({
     firstPrompt: firstPrompt.promise,
     canSteer: true,
-    timeoutMs: TIMEOUT_MS,
   });
   const sender = await receivePeerReceipt(world.root);
   try {
@@ -102,7 +105,6 @@ test("a peer steered during a foreground tool whose line cannot be saved is drop
   const world = await startSession({
     firstPrompt: firstPrompt.promise,
     canSteer: true,
-    timeoutMs: TIMEOUT_MS,
     isTranscriptBroken: true,
   });
   const sender = await receivePeerReceipt(world.root);
@@ -127,28 +129,48 @@ test("a peer steered during a foreground tool whose line cannot be saved is drop
   }
 });
 
-test("an expired peer entry is removed from the transcript while the earlier turn is still running", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const world = await startSession({ firstPrompt: firstPrompt.promise, timeoutMs: TIMEOUT_MS });
-  const sender = await receivePeerReceipt(world.root);
-  try {
-    world.stdin.push({ type: "user", message: { role: "user", content: "hold" } });
-    await waitUntil(() => world.agy.calls.some((call) => call.method === "session/prompt"));
-    await sendPeerLines(world.socketPath, [world.auth, peerMessage(world.root, "expires", "expired"), ""]);
-    expect((await sender.receipt).status).toBe("dropped");
-    const queued = world.harness.transcriptLines
-      .map((line): unknown => JSON.parse(line))
-      .filter(isJsonRecord)
-      .filter((line) => line.type === "queue-operation");
-    expect(queued.map((line) => line.operation)).toEqual(["enqueue", "remove"]);
-    expect(queued[0]?.commandUuid).toBe(queued[1]?.commandUuid);
-  } finally {
-    sender.close();
-    firstPrompt.resolve(TURN_END);
-    world.stdin.end();
-    await world.running;
-  }
-});
+test(
+  "a peer message queued behind a running turn waits for it, then starts the next turn and is delivered once",
+  async () => {
+    const firstPrompt = Promise.withResolvers<AcpAnswer>();
+    const world = await startSession({ firstPrompt: firstPrompt.promise });
+    const sender = await receivePeerReceipt(world.root);
+    try {
+      world.stdin.push({ type: "user", message: { role: "user", content: "hold" } });
+      await waitUntil(() => world.agy.calls.some((call) => call.method === "session/prompt"));
+      await sendPeerLines(world.socketPath, [
+        world.auth,
+        peerMessage(world.root, "waits", "after the turn"),
+        "",
+      ]);
+      await Bun.sleep(LONG_WAIT_MS);
+      expect(sender.received).toEqual([]);
+
+      firstPrompt.resolve(TURN_END);
+
+      expect(await sender.receipt).toMatchObject(
+        wireObject([
+          ["status", "delivered"],
+          ["orig_msg_id", "waits"],
+        ]),
+      );
+      const prompts = world.agy.calls.filter((call) => call.method === "session/prompt");
+      expect(prompts).toHaveLength(2);
+      expect(JSON.stringify(prompts[1]?.params.prompt)).toContain("after the turn");
+      const queued = transcriptRecords(world.harness.transcriptLines).filter(
+        (line) => line.type === "queue-operation",
+      );
+      expect(queued.map((line) => line.operation)).not.toContain("remove");
+    } finally {
+      sender.close();
+      firstPrompt.resolve(TURN_END);
+      world.stdin.end();
+      await world.running;
+    }
+    expect(sender.received).toHaveLength(1);
+  },
+  LONG_TEST_MS,
+);
 
 test("signal shutdown removes the record after an in-flight busy write", async () => {
   const shutdown = Promise.withResolvers<void>();
@@ -167,7 +189,7 @@ test("signal shutdown removes the record after an in-flight busy write", async (
     shutdown.resolve();
     const hasExitedEarly = await Promise.race([
       world.running.then(() => true),
-      Bun.sleep(TIMEOUT_MS).then(() => false),
+      Bun.sleep(HELD_WRITE_MS).then(() => false),
     ]);
     expect(hasExitedEarly).toBe(false);
   } finally {
@@ -184,7 +206,6 @@ test("a human next message and a peer message arriving during a turn both steer 
   const world = await startSession({
     firstPrompt: firstPrompt.promise,
     canSteer: true,
-    timeoutMs: TIMEOUT_MS,
   });
   const sender = await receivePeerReceipt(world.root);
   try {

@@ -9,6 +9,37 @@ const KEY_RETRY_MS = 25;
 const MAX_INFLIGHT_RECEIPTS = 128;
 const ADDRESS_PREFIX = "uds:";
 
+/**
+ * Receipts this process is writing now, at most `MAX_INFLIGHT_RECEIPTS` at once; the rest wait their turn in order. A
+ * burst that waited together, as when `agy` opens, is answered in full: only a denied receipt is refused when full.
+ */
+let writing = 0;
+const waitingToWrite: (() => void)[] = [];
+
+function isReceiptQueueFull(): boolean {
+  return writing >= MAX_INFLIGHT_RECEIPTS;
+}
+
+async function takeWriteSlot(): Promise<void> {
+  if (!isReceiptQueueFull()) {
+    writing += 1;
+    return;
+  }
+  const slot = Promise.withResolvers<void>();
+  waitingToWrite.push(slot.resolve);
+  await slot.promise;
+}
+
+/** Hands this slot to the next receipt waiting, or frees it. */
+function releaseWriteSlot(): void {
+  const next = waitingToWrite.shift();
+  if (next === undefined) {
+    writing -= 1;
+  } else {
+    next();
+  }
+}
+
 function logReceiptWarning(log: ((line: string) => void) | undefined, message: string): void {
   if (log === undefined) {
     process.stderr.write(`${message}\n`);
@@ -161,32 +192,30 @@ async function returnPeerReceipt(
   return await writeReceipt(path, { parent: options.parent, wire: auth + wire, log: options.log });
 }
 
-/** Sends a receipt unless the in-flight receipt set is already past capacity. */
-async function sendBoundedPeerReceipt(
-  inflightCount: number,
-  context: {
-    readonly message: PeerWireMessage;
-    readonly outcome: PeerOutcome;
-    readonly socketPath: string;
-    readonly parent: string;
-    readonly sessionsDirs: readonly string[];
-    log(line: string): void;
-  },
-): Promise<void> {
-  if (inflightCount > MAX_INFLIGHT_RECEIPTS) {
-    context.log("seatd-pipe: peer receipt queue full; dropping receipt");
-    return;
-  }
-  const sent = await returnPeerReceipt(context.message, {
-    outcome: context.outcome,
-    socketPath: context.socketPath,
-    parent: context.parent,
-    sessionsDirs: context.sessionsDirs,
-    log: context.log,
-  });
-  if (!sent) {
-    context.log("seatd-pipe: peer receipt could not be sent");
+/** Sends a receipt once a write slot is free; says so in the log when the sender could not be reached. */
+async function sendBoundedPeerReceipt(context: {
+  readonly message: PeerWireMessage;
+  readonly outcome: PeerOutcome;
+  readonly socketPath: string;
+  readonly parent: string;
+  readonly sessionsDirs: readonly string[];
+  log(line: string): void;
+}): Promise<void> {
+  await takeWriteSlot();
+  try {
+    const sent = await returnPeerReceipt(context.message, {
+      outcome: context.outcome,
+      socketPath: context.socketPath,
+      parent: context.parent,
+      sessionsDirs: context.sessionsDirs,
+      log: context.log,
+    });
+    if (!sent) {
+      context.log("seatd-pipe: peer receipt could not be sent");
+    }
+  } finally {
+    releaseWriteSlot();
   }
 }
 
-export { MAX_INFLIGHT_RECEIPTS, peerSocketHash, returnPeerReceipt, sendBoundedPeerReceipt };
+export { isReceiptQueueFull, peerSocketHash, returnPeerReceipt, sendBoundedPeerReceipt };
