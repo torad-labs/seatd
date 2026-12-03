@@ -209,7 +209,9 @@ type WakeupTranscriptStep =
       /** True when `agy` cut `content` short, which it does to a long message: part of the text, not the text. */
       readonly isTruncated?: boolean | undefined;
     }
-  | CheckpointStep;
+  | CheckpointStep
+  /** `agy`'s note that a model call or a reply attempt failed, which it writes before it tries again. */
+  | { readonly kind: "retry_note"; readonly stepIndex?: number | undefined };
 
 interface WakeupWatcher {
   pause(): void;

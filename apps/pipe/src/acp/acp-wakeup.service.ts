@@ -9,6 +9,8 @@ import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
 import { isPromptHeld } from "./acp-turn-end.service.ts";
 import {
+  awaitRetry,
+  discardSelfTurnAttempt,
   finishPendingReplyIfReady,
   flushUserTurnPlannerStep,
   handleHostMessageWaiting,
@@ -72,13 +74,19 @@ function handleTranscriptPlanner(
   if (isPromptHeld(state.session) || state.session.steer.cancellingPrompt !== undefined) {
     return;
   }
-  if (step.isDiscarded === true || isDuplicateRecentPlanner(state, step)) {
+  if (step.isDiscarded === true) {
+    discardSelfTurnAttempt(state);
+    return;
+  }
+  if (isDuplicateRecentPlanner(state, step)) {
     return;
   }
   const live = openSelfTurn(state, "transcript");
   if (live === undefined) {
     return;
   }
+  // A step that stands ends the wait a thrown-away attempt began.
+  armAcpIdleTimer(state);
   if (step.usage !== undefined) {
     noteStepUsage(state.session, step.usage);
   }
@@ -148,6 +156,22 @@ function handleUserTurnStep(
   }
 }
 
+/** A step that is no part of a turn's exchange: a task's report, a compaction, or `agy` saying it tries again. */
+function readNoteStep(
+  state: WakeupState,
+  step: Extract<WakeupTranscriptStep, { readonly kind: "wakeup_message" | "checkpoint" | "retry_note" }>,
+): void {
+  if (step.kind === "wakeup_message") {
+    clearReplySettleTimer(state);
+    handleWakeupMessage(state, step);
+  } else if (step.kind === "checkpoint") {
+    forgetContextSize(state.session);
+    state.session.live?.drawer.compact(step);
+  } else {
+    awaitRetry(state);
+  }
+}
+
 function handleTranscriptStep(state: WakeupState, step: WakeupTranscriptStep): void {
   if (state.session.isClosed || isStaleStepIndex(state, step.stepIndex)) {
     return;
@@ -165,14 +189,8 @@ function handleTranscriptStep(state: WakeupState, step: WakeupTranscriptStep): v
   if (readPrompt !== undefined) {
     withdrawReadSteer(state.session, readPrompt);
   }
-  if (step.kind === "wakeup_message") {
-    clearReplySettleTimer(state);
-    handleWakeupMessage(state, step);
-    return;
-  }
-  if (step.kind === "checkpoint") {
-    forgetContextSize(state.session);
-    state.session.live?.drawer.compact(step);
+  if (step.kind === "wakeup_message" || step.kind === "checkpoint" || step.kind === "retry_note") {
+    readNoteStep(state, step);
     return;
   }
   if (state.session.isTurnRunning || state.isResumingTurn) {

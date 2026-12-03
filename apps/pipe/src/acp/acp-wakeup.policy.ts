@@ -160,6 +160,9 @@ function parseRecord(record: JsonRecord): WakeupTranscriptStep | undefined {
   if (kind === "CHECKPOINT") {
     return withStepIndex(parseCheckpoint(record), stepIndex);
   }
+  if (kind === "ERROR_MESSAGE") {
+    return withStepIndex({ kind: "retry_note" }, stepIndex);
+  }
   return undefined;
 }
 

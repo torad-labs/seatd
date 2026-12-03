@@ -288,6 +288,7 @@ export {
   closeSelfTurn,
   continuedTurnText,
   createWakeupState,
+  DEFAULT_UNSOLICITED_IDLE_MS,
   detachLiveWakeup,
   isDuplicateRecentPlanner,
   openSelfTurn,
