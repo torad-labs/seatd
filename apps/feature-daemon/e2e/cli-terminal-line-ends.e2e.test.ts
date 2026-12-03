@@ -1,0 +1,28 @@
+import { expect, test } from "bun:test";
+import { envOf, ptyRun } from "./_rich-cli.ts";
+
+/*
+ * The terminal tests read what a program printed on a PTY as the text it wrote, a newline at each line's end. A
+ * terminal puts a carriage return before each newline, and macOS puts two when the newline is the byte its
+ * 1024-byte output queue has no room for. Which line that is depends on where the program's writes fall, so a
+ * `seatd list` of a dozen seats got one in about one run in two hundred, and its text is the same either way.
+ */
+
+/** The bytes macOS's terminal queues for its reader before a write has to wait. */
+const QUEUE_BYTES = 1024;
+const AROUND_THE_QUEUES_END: readonly number[] = [QUEUE_BYTES - 2, QUEUE_BYTES - 1, QUEUE_BYTES];
+const NEXT_LINE = "y".repeat(60);
+const WIDE = { cols: 200 };
+
+test.each(AROUND_THE_QUEUES_END)(
+  "a line whose newline comes after %i bytes of one write reads on a terminal as the program wrote it",
+  async (before) => {
+    const text = `${"x".repeat(before)}\n${NEXT_LINE}\n`;
+    const program = `process.stdout.write(${JSON.stringify(text)})`;
+
+    const run = await ptyRun([process.execPath, "-e", program], envOf("TERM=xterm-256color"), WIDE);
+
+    expect(run.code).toBe(0);
+    expect(run.out).toBe(text);
+  },
+);

@@ -17,6 +17,13 @@ const POLL_MS = 100;
 const SETTLE_MS = 150;
 const DEFAULT_GRID = { cols: 100, rows: 50 };
 const LAST_NEWLINE = /\n$/u;
+/**
+ * A line end as a terminal writes it: the newline the program wrote, with the carriage return the terminal puts
+ * before it. macOS writes that carriage return twice when the newline is the byte its 1024-byte output queue has no
+ * room for (a plain program whose newline is byte 1023 of one write gets `\r\r\n` back every time, and none at 1022
+ * or 1024), so where a program's writes happen to fall decides it, and the text is the same either way.
+ */
+const TERMINAL_LINE_END = /\r+\n/gu;
 const ESC = "\u001b";
 /** The seat cap counts every seat scope of the user, the fleet's and other tests' too, so a private daemon takes the most it may. */
 const MAX_SEATS = "256";
@@ -132,7 +139,7 @@ async function ptyRun(
     await Bun.sleep(SETTLE_MS);
     child.terminal?.close();
     raw += decoder.decode();
-    return { code, out: raw.replaceAll("\r\n", "\n"), err: await readIfThere(errFile), raw };
+    return { code, out: raw.replaceAll(TERMINAL_LINE_END, "\n"), err: await readIfThere(errFile), raw };
   } finally {
     await removeFolder(dir);
   }
@@ -157,7 +164,7 @@ function resultOf(run: RichRun, args: readonly string[]): Record<string, unknown
   return reply.result;
 }
 
-/** What one run printed and how it ended. A PTY's CRLF line ends are read as LF in `out`. */
+/** What one run printed and how it ended. A PTY's line ends are read as LF in `out`. */
 export interface RichRun {
   readonly code: number;
   readonly out: string;
@@ -289,4 +296,4 @@ export function widestCells(text: string): number {
   return Math.max(0, ...linesOf(stripEscapes(text)).map((line) => Bun.stringWidth(line)));
 }
 
-export { envOf };
+export { envOf, ptyRun };
