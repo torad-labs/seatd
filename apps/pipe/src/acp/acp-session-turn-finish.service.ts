@@ -56,6 +56,13 @@ function writeTurnSessionState(state: AcpSessionState, live: LiveSession, value:
   );
 }
 
+/** Desktop is told the session rests, unless a turn `agy` began on its own is still open: that turn's end says so. */
+function tellDesktopTurnEnded(state: AcpSessionState, live: LiveSession): void {
+  if (state.wakeup?.isSelfTurnActive() !== true) {
+    writeTurnSessionState(state, live, "idle");
+  }
+}
+
 async function endPromptTurn(
   state: AcpSessionState,
   live: LiveSession,
@@ -113,7 +120,7 @@ async function finishPromptTurn(
     observeStop(state);
     await keepFirstTurnBaseline(state, live);
     if (!state.isClosed) {
-      writeTurnSessionState(state, live, "idle");
+      tellDesktopTurnEnded(state, live);
       hasWrittenIdle = true;
     }
     await live.drawer.flushTranscript();
@@ -129,7 +136,7 @@ async function finishPromptTurn(
     endSteerableTurn(state);
     dropPendingPermissions(state);
     if (!(hasWrittenIdle || state.isClosed)) {
-      writeTurnSessionState(state, live, "idle");
+      tellDesktopTurnEnded(state, live);
     }
     if (!hasClearedBusy) {
       await state.sessionRecord.setWorking("prompt", false).catch((error: unknown) => {
@@ -248,7 +255,7 @@ async function cleanupAbortedTurn(
     endSteerableTurn(state);
     dropPendingPermissions(state);
     if (!state.isClosed) {
-      writeTurnSessionState(state, live, "idle");
+      tellDesktopTurnEnded(state, live);
     }
   }
   await state.sessionRecord.setWorking("prompt", false).catch((error: unknown): void => {
