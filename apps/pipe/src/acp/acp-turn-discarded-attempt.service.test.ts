@@ -25,10 +25,10 @@ import {
   startWorld,
   TOO_LONG,
   TRIES_AGAIN,
+  toolStep,
 } from "./_acp-discard-scene.ts";
-import { sessionStates, wasDrawn } from "./_acp-steer-scene.ts";
+import { type SteerWorld, sessionStates, wasDrawn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import { wireObject } from "./acp-json.policy.ts";
 import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
 
 /*
@@ -130,19 +130,34 @@ test.each([
   },
 );
 
-test("a new try that runs a tool is agy at work: the wait for it to try again is over, however long the tool runs", async () => {
-  const world = await startWorld(SHORT_RETRY_WAIT_MS);
-  await agyStreams(world, "agent_message_chunk", ATTEMPT);
-  agyWrites(world, [BLOCKED, TRIES_AGAIN]);
+test.each([
+  ["runs a tool", async (world: SteerWorld): Promise<void> => agyWrites(world, [toolStep(REPLY_STEP)])],
+  [
+    "thinks",
+    async (world: SteerWorld): Promise<void> =>
+      await agyStreams(world, "agent_thought_chunk", "Shorter this time."),
+  ],
+])(
+  "a new try in which agy %s is agy at work: the wait for it to try again is over, however long the work takes",
+  async (_how, agyWorks) => {
+    const world = await startWorld(SHORT_RETRY_WAIT_MS);
+    await agyStreams(world, "agent_message_chunk", ATTEMPT);
+    agyWrites(world, [BLOCKED, TRIES_AGAIN]);
 
-  const toolStep = wireObject([
-    ["step_index", REPLY_STEP],
-    ["source", "MODEL"],
-    ["type", "PLANNER_RESPONSE"],
-    ["status", "DONE"],
-    ["tool_calls", [{ name: "run_command", args: wireObject([["CommandLine", "bun test"]]) }]],
-  ]);
-  agyWrites(world, [toolStep]);
+    await agyWorks(world);
+    await Bun.sleep(PAST_A_REPLYS_WAITS_MS);
+    expect(resultsOf(world)).toHaveLength(0);
+    expect(sessionStates(world)).toEqual(["running"]);
+    await endSession(world);
+  },
+);
+
+test("an attempt thrown away after a reply that stood keeps the turn open: agy went on past that reply", async () => {
+  const world = await startWorld();
+  await agyStreams(world, "agent_message_chunk", STOOD);
+
+  const laterAttempt = replyStep(REPLY_STEP + 1, "ERROR", [["thinking", "The build reported; reading it."]]);
+  agyWrites(world, [REPLY_THAT_STOOD, laterAttempt, note(REPLY_STEP + 2, MODEL_ERROR)]);
   await Bun.sleep(PAST_A_REPLYS_WAITS_MS);
   expect(resultsOf(world)).toHaveLength(0);
   expect(sessionStates(world)).toEqual(["running"]);

@@ -189,6 +189,7 @@ function flushUserTurnPlannerStep(
   }
   clearAcpIdleTimer(state);
   if (step.isDiscarded === true) {
+    // A reply that stood before this attempt no longer ends the turn: `agy` went on past it.
     clearReplySettleTimer(state);
     const drawn = continuedTurnText(state);
     live.drawer.flushOpenMessage("end_turn");

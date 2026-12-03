@@ -11,7 +11,8 @@ import { clearAcpIdleTimer, closeSelfTurn, type WakeupState } from "./acp-wakeup
  * So an attempt thrown away, and each note after it, starts a wait for `agy` to try again. Whatever `agy` does next
  * (a thought, a tool call, text, a step that stands) ends the wait, and the turn goes on for as long as that takes.
  * The wait is longer than the gap `agy` leaves between two notes while it is still trying (4 to 54 s in its own
- * transcripts), so it runs out only once `agy` has stopped, and then the turn is over: no reply is coming.
+ * transcripts), so it runs out only once `agy` has stopped, and then the turn is over: no reply is coming. A wait
+ * that runs out with no turn open ends nothing, and the start of every turn ends a wait left from before it.
  */
 
 /** How long a turn waits for `agy` to try again before it is taken as over. */
@@ -40,11 +41,8 @@ function discardUserTurnAttempt(state: WakeupState, drawn: string, step: Planner
   awaitRetry(state);
 }
 
-/** An attempt thrown away in a turn `agy` began on its own; nothing is open to end while the session rests. */
+/** An attempt thrown away outside the person's turn: what `agy` streamed of it is a message of its own. */
 function discardSelfTurnAttempt(state: WakeupState): void {
-  if (state.selfTurnSource === "none") {
-    return;
-  }
   state.session.live?.drawer.flushOpenMessage("end_turn");
   state.hasAcpTextOutput = false;
   state.acpStepText = "";

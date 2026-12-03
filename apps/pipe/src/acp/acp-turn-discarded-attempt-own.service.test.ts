@@ -5,6 +5,7 @@ import {
   agyStreams,
   agyWrites,
   BLOCKED,
+  END_TURN,
   endSession,
   MODEL_ERROR,
   messagesOf,
@@ -12,10 +13,14 @@ import {
   PAST_A_REPLYS_WAITS_MS,
   REPLY_STEP,
   REPLY_THAT_STOOD,
+  replyStep,
+  resultsOf,
   SHORT_RETRY_WAIT_MS,
   STOOD,
   startOwnTurn,
+  startWorld,
   TRIES_AGAIN,
+  toolStep,
 } from "./_acp-discard-scene.ts";
 import { sessionStates } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
@@ -29,19 +34,25 @@ import { waitUntil } from "./_acp-wait.ts";
 const OWN_TURN: readonly string[] = ["running", "idle", "running"];
 const OWN_TURN_ENDED: readonly string[] = [...OWN_TURN, "idle"];
 
-test("a new try slower than the quiet a reply is given does not end the turn agy began", async () => {
-  const world = await startOwnTurn();
-  await agyStreams(world, "agent_message_chunk", ATTEMPT);
-  agyWrites(world, [BLOCKED, TRIES_AGAIN]);
-  await Bun.sleep(PAST_A_REPLYS_WAITS_MS);
-  expect(sessionStates(world)).toEqual(OWN_TURN);
+test.each([
+  ["and said so", [BLOCKED, TRIES_AGAIN]],
+  ["and said nothing yet", [BLOCKED]],
+])(
+  "an attempt thrown away %s is not given a reply's quiet: a slower new try does not end the turn agy began",
+  async (_how, records) => {
+    const world = await startOwnTurn();
+    await agyStreams(world, "agent_message_chunk", ATTEMPT);
+    agyWrites(world, records);
+    await Bun.sleep(PAST_A_REPLYS_WAITS_MS);
+    expect(sessionStates(world)).toEqual(OWN_TURN);
 
-  await agyStreams(world, "agent_message_chunk", STOOD);
-  agyWrites(world, [REPLY_THAT_STOOD]);
-  await waitUntil(() => sessionStates(world).at(-1) === "idle");
-  await endSession(world);
-  expect(sessionStates(world)).toEqual(OWN_TURN_ENDED);
-});
+    await agyStreams(world, "agent_message_chunk", STOOD);
+    agyWrites(world, [REPLY_THAT_STOOD]);
+    await waitUntil(() => sessionStates(world).at(-1) === "idle");
+    await endSession(world);
+    expect(sessionStates(world)).toEqual(OWN_TURN_ENDED);
+  },
+);
 
 test("the reply that stood is drawn from its step where ACP streamed only the attempt thrown away", async () => {
   const world = await startOwnTurn();
@@ -51,6 +62,23 @@ test("the reply that stood is drawn from its step where ACP streamed only the at
   await waitUntil(() => sessionStates(world).at(-1) === "idle");
   await endSession(world);
   expect(messagesOf(world).slice(1)).toEqual([ATTEMPT, STOOD]);
+});
+
+test("a new try that runs a tool is agy at work, however long the tool runs, where agy streams nothing", async () => {
+  const world = await startWorld(SHORT_RETRY_WAIT_MS);
+  world.firstPrompt.resolve(END_TURN);
+  await waitUntil(() => resultsOf(world).length === 1);
+  agyWrites(world, [toolStep(ATTEMPT_STEP - 1)]);
+  await waitUntil(() => sessionStates(world).at(-1) === "running");
+
+  agyWrites(world, [BLOCKED, TRIES_AGAIN, toolStep(REPLY_STEP)]);
+  await Bun.sleep(PAST_A_REPLYS_WAITS_MS);
+  expect(sessionStates(world)).toEqual(OWN_TURN);
+
+  agyWrites(world, [replyStep(REPLY_STEP + 1, "DONE", [["content", STOOD]])]);
+  await waitUntil(() => sessionStates(world).at(-1) === "idle");
+  await endSession(world);
+  expect(sessionStates(world)).toEqual(OWN_TURN_ENDED);
 });
 
 test.each([

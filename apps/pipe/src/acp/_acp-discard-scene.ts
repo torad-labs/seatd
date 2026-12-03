@@ -38,6 +38,17 @@ function replyStep(
   ]);
 }
 
+/** A step in which `agy` calls a tool, which is no reply and ends no turn. */
+function toolStep(stepIndex: number): JsonRecord {
+  return wireObject([
+    ["step_index", stepIndex],
+    ["source", "MODEL"],
+    ["type", "PLANNER_RESPONSE"],
+    ["status", "DONE"],
+    ["tool_calls", [{ name: "run_command", args: wireObject([["CommandLine", "bun test"]]) }]],
+  ]);
+}
+
 /** `agy`'s note that an attempt or a model call failed; it writes one before each new try, and before giving up. */
 function note(stepIndex: number, error: string): JsonRecord {
   return wireObject([
@@ -162,4 +173,5 @@ export {
   startWorld,
   TOO_LONG,
   TRIES_AGAIN,
+  toolStep,
 };

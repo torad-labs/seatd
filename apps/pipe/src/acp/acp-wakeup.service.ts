@@ -268,8 +268,6 @@ function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
       state.userTurnText = "";
       state.hasUserTurnTextOutput = false;
       if (!session.isClosed && state.selfTurnSource === "none") {
-        // The turn is over: nothing still waits for `agy` to try an attempt of it again.
-        clearAcpIdleTimer(state);
         await resumeWatcher(state);
       }
     },
