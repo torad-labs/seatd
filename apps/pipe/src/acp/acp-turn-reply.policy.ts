@@ -14,23 +14,39 @@ function replyTailOf(drawn: string, content: string): string {
   return whole.slice(said.length);
 }
 
+/** Where `agy` cut a long step's text short: it keeps the start and the end, and says how many bytes it left out. */
+const CUT_MARK = /\n<truncated (?<omitted>\d+) bytes>\n/u;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+/** What ACP streamed past a text `agy` cut short in its step, or undefined where its start is not found. */
+function pastCutText(streamed: string, said: string, cut: RegExpExecArray): string | undefined {
+  const head = said.slice(0, cut.index);
+  const tail = said.slice(cut.index + cut[0].length);
+  const at = streamed.indexOf(head);
+  if (at === -1) {
+    return undefined;
+  }
+  const length = encoder.encode(head + tail).length + Number(cut.groups?.omitted);
+  return decoder.decode(encoder.encode(streamed.slice(at)).subarray(length));
+}
+
 /**
  * What ACP has streamed past an attempt `agy` threw away, given the turn's text so far and the attempt's text as its
- * step holds it: that much is already the next try's. Where the attempt had no text (cut off while still thinking,
- * or empty), or its text is not found, as when `agy` cut a long step's text short, all of the turn's text is kept
- * as drawn: text kept is never drawn a second time, where text forgotten would be.
+ * step holds it: that much is already the next try's. The attempt is the first place its text stands, since a new
+ * try often opens with the same words, and it is as long as its step says, counting what `agy` cut from a long one.
+ * Where the attempt had no text (cut off while still thinking, or empty) or is not found, all of the turn's text is
+ * kept as drawn: text kept is never drawn a second time, where text forgotten would be.
  */
 function streamedPastAttempt(drawn: string, attempt: string): string {
   const said = attempt.trim();
   const text = drawn.trimStart();
-  if (said.length === 0) {
-    return drawn;
+  const cut = CUT_MARK.exec(said);
+  if (cut !== null) {
+    return pastCutText(text, said, cut) ?? drawn;
   }
-  if (text.startsWith(said)) {
-    return text.slice(said.length);
-  }
-  const at = text.lastIndexOf(said);
-  if (at === -1) {
+  const at = text.indexOf(said);
+  if (said.length === 0 || at === -1) {
     return drawn;
   }
   return text.slice(at + said.length);

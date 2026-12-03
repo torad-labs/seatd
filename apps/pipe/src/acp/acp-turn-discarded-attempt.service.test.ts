@@ -10,11 +10,13 @@ import {
   END_TURN,
   endSession,
   framed,
+  LONG_RETRY_WAIT_MS,
   MODEL_ERROR,
   messagesOf,
   note,
   OPENING,
   PAST_A_REPLYS_WAITS_MS,
+  PAST_THE_LONG_WAIT_MS,
   REPLY_STEP,
   REPLY_THAT_STOOD,
   RETRY_NOTE_STEP,
@@ -22,12 +24,13 @@ import {
   resultsOf,
   SHORT_RETRY_WAIT_MS,
   STOOD,
+  startWaitingToSend,
   startWorld,
   TOO_LONG,
   TRIES_AGAIN,
   toolStep,
 } from "./_acp-discard-scene.ts";
-import { type SteerWorld, sessionStates, wasDrawn } from "./_acp-steer-scene.ts";
+import { agyReads, promptCalls, type SteerWorld, sessionStates, wasDrawn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
 
@@ -115,6 +118,35 @@ test.each([
 );
 
 test.each([
+  ["with its text whole", BLOCKED],
+  ["whose long text agy cut short", BLOCKED_AND_CUT],
+])(
+  "a reply ACP streamed in part before the step of an attempt %s is read is finished from its own step",
+  async (_why, attempt) => {
+    const world = await startWorld();
+    await agyStreams(world, "agent_message_chunk", ATTEMPT);
+    await agyStreams(world, "agent_message_chunk", "One\nTwo");
+
+    agyWrites(world, [attempt, TRIES_AGAIN, REPLY_THAT_STOOD]);
+    await waitUntil(() => resultsOf(world).length === 1);
+    await endSession(world);
+    expect(messagesOf(world).join("")).toBe(`${OPENING}${ATTEMPT}${STOOD}`);
+  },
+);
+
+test("a new try that opens with the attempt's own words is still finished from its step", async () => {
+  const world = await startWorld();
+  const reply = `${ATTEMPT}\nfour`;
+  await agyStreams(world, "agent_message_chunk", ATTEMPT);
+  await agyStreams(world, "agent_message_chunk", `${ATTEMPT}\nfo`);
+
+  agyWrites(world, [BLOCKED, TRIES_AGAIN, replyStep(REPLY_STEP, "DONE", [["content", reply]])]);
+  await waitUntil(() => resultsOf(world).length === 1);
+  await endSession(world);
+  expect(messagesOf(world).join("")).toBe(`${OPENING}${ATTEMPT}${reply}`);
+});
+
+test.each([
   ["writes nothing more", [BLOCKED]],
   ["says it tries again and then gives up", [BLOCKED, TRIES_AGAIN]],
 ])(
@@ -172,6 +204,19 @@ test("a note agy writes after a reply that stood does not keep the turn open", a
   await waitUntil(() => resultsOf(world).length === 1);
   await endSession(world);
   expect(sessionStates(world)).toEqual(["running", "idle"]);
+});
+
+test("an attempt agy threw away just before the person's message reached it does not end the person's turn", async () => {
+  const world = await startWaitingToSend(LONG_RETRY_WAIT_MS);
+  agyWrites(world, [BLOCKED, TRIES_AGAIN]);
+
+  // The message reaches agy, which reads it and works on it without a word for longer than the wait.
+  await waitUntil(() => promptCalls(world.agy).length === 1);
+  agyReads(world, 1);
+  await Bun.sleep(PAST_THE_LONG_WAIT_MS);
+  expect(resultsOf(world)).toHaveLength(0);
+  expect(sessionStates(world)).toEqual(["running"]);
+  await endSession(world);
 });
 
 test("an attempt agy threw away while the session rested is no turn of its own and is not drawn", async () => {

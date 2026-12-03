@@ -1,8 +1,18 @@
-import { updateEnvelope } from "./_acp-fake.ts";
+import {
+  controlLine,
+  createFakeAgy,
+  createLineStream,
+  createSessionHarness,
+  findControlReply,
+  ROSTER_RESULT,
+  updateEnvelope,
+} from "./_acp-fake.ts";
+import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { createSteerableAgy, type SteerWorld, startTurn, wasDrawn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AcpAnswer, DiscoveredSkills, JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import { runAcpSession } from "./acp-session.service.ts";
 import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
 
 /*
@@ -17,6 +27,11 @@ const QUIET_MS = 40;
 const PAST_A_REPLYS_WAITS_MS = 140;
 /** A wait for `agy` to try again short enough to run out in a test. */
 const SHORT_RETRY_WAIT_MS = 60;
+/** How long the scene's bridge holds a message back for `agy`'s list of skills. */
+const SKILL_LIST_WAIT_MS = 30;
+/** A wait for `agy` to try again that outlasts that hold, and a pause that outlasts the wait. */
+const LONG_RETRY_WAIT_MS = 100;
+const PAST_THE_LONG_WAIT_MS = 180;
 const END_TURN: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
 const ATTEMPT_STEP = 6;
 const RETRY_NOTE_STEP = 7;
@@ -71,7 +86,7 @@ const BLOCKED = replyStep(ATTEMPT_STEP, "ERROR", [
 /** `agy` keeps the start and the end of a long step's text and says how much it left out between them. */
 const BLOCKED_AND_CUT = replyStep(ATTEMPT_STEP, "ERROR", [
   ["error", FILTERED],
-  ["content", "one\n<truncated 3 bytes>\nthree"],
+  ["content", "one\n<truncated 5 bytes>\nthree"],
 ]);
 const TOO_LONG = replyStep(ATTEMPT_STEP, "ERROR", [
   ["error", "response exceeded the output token limit"],
@@ -140,6 +155,49 @@ async function startOwnTurn(retryWaitMs?: number): Promise<SteerWorld> {
   return world;
 }
 
+/**
+ * A resumed session whose first message names a skill: the bridge holds the message back a moment for `agy`'s list
+ * of skills, so the person's turn has not begun though their message is in. `agy` then holds the prompt open.
+ */
+async function startWaitingToSend(retryWaitMs: number): Promise<SteerWorld> {
+  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const agy = createFakeAgy((method) => {
+    if (method === "session/resume") {
+      return { kind: "result", result: { ...ROSTER_RESULT, sessionId: "resumed-1" } };
+    }
+    if (method === "session/prompt") {
+      return firstPrompt.promise;
+    }
+    return { kind: "result", result: {} };
+  });
+  const wakeup = createFakeWakeupWatch();
+  const harness = createSessionHarness({
+    argv: ["--resume=resumed-1", "--model=claude-antigravity--gem-4-neon"],
+    agy,
+    wakeupWatch: wakeup.port,
+  });
+  const discoverSkills = (): Promise<DiscoveredSkills> =>
+    Promise.resolve({
+      commands: [{ name: "audit", description: "Audit", hint: "", body: "Run audit on $ARGUMENTS." }],
+      skillNames: ["audit"],
+    });
+  const stdin = createLineStream();
+  const deps = {
+    ...harness.deps,
+    discoverSkills,
+    canSteerTurns: true,
+    rosterSettleMs: SKILL_LIST_WAIT_MS,
+    replySettleMs: REPLY_SETTLE_MS,
+    retryWaitMs,
+  };
+  const running = runAcpSession(deps, stdin.iterable);
+  stdin.push(controlLine("init-1", { subtype: "initialize" }));
+  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
+  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "/audit src/a.ts" } });
+  await waitUntil(() => harness.transcriptLines.some((line) => line.includes("/audit src/a.ts")));
+  return { agy, harness, wakeup, stdin, running, firstPrompt };
+}
+
 async function endSession(world: SteerWorld): Promise<void> {
   world.firstPrompt.resolve(END_TURN);
   world.stdin.end();
@@ -157,11 +215,13 @@ export {
   END_TURN,
   endSession,
   framed,
+  LONG_RETRY_WAIT_MS,
   MODEL_ERROR,
   messagesOf,
   note,
   OPENING,
   PAST_A_REPLYS_WAITS_MS,
+  PAST_THE_LONG_WAIT_MS,
   REPLY_STEP,
   REPLY_THAT_STOOD,
   RETRY_NOTE_STEP,
@@ -170,6 +230,7 @@ export {
   SHORT_RETRY_WAIT_MS,
   STOOD,
   startOwnTurn,
+  startWaitingToSend,
   startWorld,
   TOO_LONG,
   TRIES_AGAIN,

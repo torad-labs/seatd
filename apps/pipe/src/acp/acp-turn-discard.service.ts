@@ -43,6 +43,10 @@ function discardUserTurnAttempt(state: WakeupState, drawn: string, step: Planner
 
 /** An attempt thrown away outside the person's turn: what `agy` streamed of it is a message of its own. */
 function discardSelfTurnAttempt(state: WakeupState): void {
+  // While the session rests no turn is open to end. A wait begun then would run into the person's next turn.
+  if (state.selfTurnSource === "none") {
+    return;
+  }
   state.session.live?.drawer.flushOpenMessage("end_turn");
   state.hasAcpTextOutput = false;
   state.acpStepText = "";
