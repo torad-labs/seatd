@@ -3,15 +3,19 @@ import {
   announcedIn,
   CONVERSATION,
   commandCall,
+  doubtedIn,
   inScene,
   isRunning,
   launchCall,
+  launchesIn,
+  moveGateIn,
   OTHER_CONVERSATION,
   recorded,
   runHook,
   runHookOn,
   type SceneOptions,
   STEP,
+  waitReady,
 } from "./_acp-launch-witness-scene.ts";
 import { stopCommandUnder } from "./acp-command-stop.adapter.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
@@ -78,18 +82,6 @@ test("a stop says every name its launch is known by: the call and the task agy m
   });
 });
 
-async function waitReady(child: Bun.Subprocess<"ignore", "pipe", "pipe">): Promise<void> {
-  const reader = child.stdout.getReader();
-  try {
-    const chunk = await reader.read();
-    if (chunk.done) {
-      throw new Error("launched command ended before signalling ready");
-    }
-  } finally {
-    reader.releaseLock();
-  }
-}
-
 test("two calls of one conversation announced alike before either launches are never mistaken for each other", async () => {
   await inScene(PLAIN, async ({ witness, launch }) => {
     // The `:` after the sleep keeps each shell running its command line on every bash: bash 5 would otherwise become
@@ -102,38 +94,89 @@ test("two calls of one conversation announced alike before either launches are n
     // Both shims have left the shim and exec'd the real shell once both commands print ready.
     await Promise.all([waitReady(first), waitReady(second)]);
     expect(await announcedIn(witness)).toEqual([]);
+    expect(await doubtedIn(witness)).toEqual([`${CONVERSATION}.call_a`, `${CONVERSATION}.call_b`]);
 
-    const launches = await Array.fromAsync(new Bun.Glob("*").scan(`${witness.dir}/launches`));
-    expect(launches).toEqual([]);
+    expect(await launchesIn(witness)).toEqual([]);
     // With no record, a stop falls back to the command line, which both shells show, so neither stop signals anything.
     expect(await stop(witness, "call_a", cmd)).toBe("ambiguous");
     expect(await stop(witness, "call_b", cmd)).toBe("ambiguous");
     expect(isRunning(first)).toBe(true);
     expect(isRunning(second)).toBe(true);
 
-    // The doubt is forgotten with them: the next call alike is recorded as its own.
+    // Once both calls have ended, nothing of them is left in doubt, and the next call alike is recorded as its own.
+    witness.forget("call_a");
+    witness.forget("call_b");
+    expect(await doubtedIn(witness)).toEqual([]);
     const third = await launchCall({ witness, launch }, { callId: "call_c", command: cmd });
     expect(await stop(witness, "call_c", cmd)).toBe("stopped");
     await third.exited;
   });
 });
 
-test("a stale lock left by a killed shim is cleared so subsequent calls are still witnessed", async () => {
-  await inScene(PLAIN, async (scene) => {
-    const dead = Bun.spawn(["true"], { stdout: "ignore", stderr: "ignore" });
-    await dead.exited;
-    await Bun.write(`${scene.witness.dir}/lock.${CONVERSATION}/pid`, `${dead.pid}\n`);
+test("a shim held right after its first step, among two calls alike, leaves the other shim nothing to take", async () => {
+  await inScene(PLAIN, async ({ witness, launch }) => {
+    const cmd = "printf r; sleep 600; :";
+    await runHook(witness, commandCall("call_a", cmd));
+    await runHook(witness, commandCall("call_b", cmd));
+    const gate = await moveGateIn(witness);
+    const first = launch(cmd, gate.launchOptions);
+    // The first shim has taken one of the two announcements away and is held before the other.
+    await gate.held();
+    const second = launch(cmd, gate.launchOptions);
+    await waitReady(second);
+    await gate.open();
+    await waitReady(first);
 
-    const child = await launchCall(scene, { callId: "call_after_stale", command: "sleep 600" });
-    expect(await stop(scene.witness, "call_after_stale", "sleep 600")).toBe("stopped");
-    await child.exited;
+    expect(await launchesIn(witness)).toEqual([]);
+    expect(await stop(witness, "call_a", cmd)).toBe("ambiguous");
+    expect(await stop(witness, "call_b", cmd)).toBe("ambiguous");
+    expect(isRunning(first)).toBe(true);
+    expect(isRunning(second)).toBe(true);
+  });
+});
+
+test("a call alike announced while two are in doubt is taken by no launch, not even the one still to come", async () => {
+  await inScene(PLAIN, async ({ witness, launch }) => {
+    const cmd = "printf r; sleep 600; :";
+    await runHook(witness, commandCall("call_a", cmd));
+    await runHook(witness, commandCall("call_b", cmd));
+    const first = launch(cmd);
+    await waitReady(first);
+    // call_c is announced before the second of call_a and call_b launches, and that launch cannot take it.
+    await runHook(witness, commandCall("call_c", cmd));
+    const second = launch(cmd);
+    await waitReady(second);
+    const third = launch(cmd);
+    await waitReady(third);
+
+    expect(await launchesIn(witness)).toEqual([]);
+    expect(await announcedIn(witness)).toEqual([]);
+    expect(await doubtedIn(witness)).toEqual([
+      `${CONVERSATION}.call_a`,
+      `${CONVERSATION}.call_b`,
+      `${CONVERSATION}.call_c`,
+    ]);
+    expect(await stop(witness, "call_c", cmd)).toBe("ambiguous");
+    expect([first, second, third].every(isRunning)).toBe(true);
+  });
+});
+
+test("a command no launch was recorded for is answered as not identified while it runs, never as ended", async () => {
+  await inScene(PLAIN, async ({ witness, launch }) => {
+    // No hook announced it, and `exec` leaves no shell showing its command line.
+    const cmd = "printf r; exec sleep 600";
+    const child = launch(cmd);
+    await waitReady(child);
+    expect(await stop(witness, "call_unseen", cmd)).toBe("unidentified");
+    expect(isRunning(child)).toBe(true);
   });
 });
 
 test("the command's output is its own: the shim says nothing, even of an announcement it cannot read", async () => {
   await inScene(PLAIN, async ({ witness, launch }) => {
     await runHook(witness, commandCall("call_torn", "printf done"));
-    await Bun.file(`${witness.dir}/calls/${CONVERSATION}.call_torn.cmd`).delete();
+    // Root reads it anyway, takes it, and still says nothing.
+    await Bun.$`chmod 000 ${witness.dir}/calls/${CONVERSATION}.call_torn`;
     const child = launch("printf done");
     expect(await new Response(child.stdout).text()).toBe("done");
     expect(await new Response(child.stderr).text()).toBe("");
@@ -176,7 +219,7 @@ test("the same command in two conversations at once is each its own call's", asy
     // Both hooks run before either launch, as a subagent's call beside its parent's can.
     await runHook(witness, commandCall("call_parent", "sleep 600"));
     await runHook(witness, commandCall("call_child", "sleep 600", OTHER_CONVERSATION));
-    const child = launch("sleep 600", OTHER_CONVERSATION);
+    const child = launch("sleep 600", { conversationId: OTHER_CONVERSATION });
     const parent = launch("sleep 600");
     await recorded(witness, "call_parent");
     await recorded(witness, "call_child");
@@ -206,8 +249,7 @@ test("what the command starts never meets the shim, and a shell nobody announced
     expect(await new Response(child.stdout).text()).toBe(Bun.env.PATH ?? "");
 
     await scene.launch("true").exited;
-    const launches = await Array.fromAsync(new Bun.Glob("*").scan(`${scene.witness.dir}/launches`));
-    expect(launches.sort()).toEqual(["call_path", `${CONVERSATION}-task-${STEP}`]);
+    expect(await launchesIn(scene.witness)).toEqual(["call_path", `${CONVERSATION}-task-${STEP}`]);
   });
 });
 

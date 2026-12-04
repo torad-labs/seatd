@@ -19,7 +19,9 @@ const PROC_READ_IGNORED = new Set(["ENOENT", "ESRCH", "EACCES", "EPERM", "ENOTDI
  * Stops a command `agy` runs, for a Desktop `stop_task` (`acp-command-stop.policy.ts`): reads the process table once
  * and signals the one command's own process group with SIGTERM. A task whose launch the shim recorded
  * (`acp-launch-witness.policy.ts`) is stopped by that record alone; any other by the exact argv of this process's
- * descendants that may be a shell running its command.
+ * descendants that may be a shell running its command. Without a record, finding no shell that shows the command
+ * does not mean it ended: a shell that became its command's last program (`exec`, or bash running a lone command)
+ * shows that program instead, so the stop says it could not identify the command.
  */
 
 interface StopPlace {
@@ -110,7 +112,7 @@ async function stopCommandUnder(place: StopPlace, target: CommandStopTarget): Pr
   }
   const { command } = target;
   if (command === undefined) {
-    return { outcome: "none" };
+    return { outcome: "unidentified" };
   }
   const descendants = descendantsOf(rows, place.rootPid);
   const withArgv = await Promise.all(
@@ -121,7 +123,11 @@ async function stopCommandUnder(place: StopPlace, target: CommandStopTarget): Pr
       return { ...row, argv: await argvOf(row.pid) };
     }),
   );
-  return { outcome: signalGroup(commandGroupOf(withArgv, place.rootPid, command)) };
+  const group = commandGroupOf(withArgv, place.rootPid, command);
+  if (group.kind === "none") {
+    return { outcome: "unidentified" };
+  }
+  return { outcome: signalGroup(group) };
 }
 
 export type { StopPlace };

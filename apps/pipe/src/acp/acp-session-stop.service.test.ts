@@ -253,6 +253,17 @@ test("a command whose process is already gone is answered as not stopped, and en
   expect(notificationsOf(harness.emitted)).not.toContain("stopped");
 });
 
+test("a command whose process cannot be identified is answered as such, never as ended", async () => {
+  const { harness } = await stopScenario("unidentified");
+  expect(findControlReply(harness.emitted, "stop-1")).toMatchObject({
+    response: {
+      subtype: "error",
+      error: "stop_task: this command's process could not be identified, so nothing was stopped",
+    },
+  });
+  expect(notificationsOf(harness.emitted)).not.toContain("stopped");
+});
+
 test("when two running commands match, neither is signalled and the stop says why", async () => {
   const { harness } = await stopScenario("ambiguous");
   expect(findControlReply(harness.emitted, "stop-1")).toMatchObject({

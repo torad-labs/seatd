@@ -12,10 +12,10 @@ import { numberField, recordField, stringField, wireObject } from "./acp-json.po
  * conversation's and the call's name, and a shim standing in for the shell on `agy`'s PATH takes them when it is
  * the one launch announced with its command, writes its pid under each name and becomes the real shell (`exec`
  * keeps the pid). `agy` was measured to run a call's hook and launch before its conversation's next hook; were two
- * alike ever announced before either launched, the shim records neither (`launchShimOf`). What a call announced and
- * no shell took (a call refused or cancelled after its hook) goes when the call ends, so it never stands beside the
- * next call with the same command. The same hook refuses `agy`'s native `schedule`, which nothing outside `agy`
- * can cancel, when the session runs schedules itself.
+ * alike ever announced before either launched, the shim records neither, nor any call alike announced before both
+ * have ended (`launchShimOf`). What a call announced and no shell took (a call refused or cancelled after its hook)
+ * goes when the call ends, so it never stands beside the next call with the same command. The same hook refuses
+ * `agy`'s native `schedule`, which nothing outside `agy` can cancel, when the session runs schedules itself.
  */
 
 const RUN_COMMAND = "run_command";
@@ -116,12 +116,18 @@ function launchHooksFileOf(hookArgv: readonly string[]): JsonRecord {
 }
 
 /**
- * The shim `<dir>/bin/<shell>`: takes itself off PATH, so nothing the command starts meets it; when it is the one
- * launch its conversation has announced with this very command, records its pid and that call's names under each of
- * the names; and becomes `realShell` either way. Two calls of one conversation announced with the same command and
- * neither launched yet cannot be told apart, so the shim records neither and forgets both: their stops fall back to
- * the command line, which stops a shell only when it alone runs the command, and never signal the other's process.
- * What the shim says and sets stays out of the command: its errors go nowhere and its variables are unset.
+ * The shim `<dir>/bin/<shell>`: takes itself off PATH, so nothing the command starts meets it; records which call it is
+ * when that can be told; and becomes `realShell` either way, keeping its pid. It is a call's launch when its
+ * conversation has exactly one announced call with this very command waiting (`calls/`) and none put in doubt
+ * (`doubt/`): it takes that announcement by a rename, which only one shim can win, and writes its pid under each of
+ * the call's names, each record whole by a rename. When two or more alike wait, or one waits beside an alike already
+ * in doubt, it cannot tell which call it is: it moves every alike announcement it saw to `doubt/` and records
+ * nothing, and a stop then falls back to the command line, which never signals another call's process. An
+ * announcement in doubt stays there until its call ends (`forget`), so a later call alike is never taken by a launch
+ * still to come from the doubtful ones. An announcement only moves out of `calls/`, to a taker or to `doubt/`, and the
+ * shim reads `calls/` before `doubt/`, so one that moved while it read is seen in `doubt/`: nothing is locked, waited
+ * for or retried. What the shim says and sets stays out of the command: it reads no input, writes no output, and its
+ * variables live in a subshell.
  */
 function launchShimOf(options: { readonly dir: string; readonly realShell: string }): string {
   return `#!/bin/sh
@@ -139,66 +145,44 @@ PATH=\${__seatd_p%:}
 __seatd_k=\${ANTIGRAVITY_CONVERSATION_ID-}
 case $__seatd_k in '' | *[!A-Za-z0-9_-]*) __seatd_k= ;; esac
 if [ -n "$__seatd_k" ] && [ "$#" -eq 2 ] && [ "$1" = -c ]; then
-  __seatd_pid=$$
   (
-    __seatd_l="$__seatd_d/lock.$__seatd_k"
-    __seatd_t=0
-    __seatd_locked=0
-    while [ "$__seatd_t" -lt 100 ]; do
-      if mkdir "$__seatd_l" 2>/dev/null; then
-        __seatd_locked=1
-        break
+    c="$__seatd_d/calls"
+    n=0
+    a=
+    for f in "$c/$__seatd_k".*; do
+      if [ -f "$f" ] && [ "$(tail -n +2 "$f"; echo x)" = "\${2}x" ]; then
+        n=$((n + 1))
+        a="$a \${f##*/}"
       fi
-      [ -d "$__seatd_d" ] || break
-      __seatd_t=$((__seatd_t + 1))
-      if [ "$__seatd_t" -ge 5 ]; then
-        __seatd_o=$(cat "$__seatd_l/pid" 2>/dev/null)
-        case $__seatd_o in
-          '' | *[!0-9]*)
-            if [ "$__seatd_t" -ge 50 ]; then
-              rmdir "$__seatd_l" 2>/dev/null
-            fi
-            ;;
-          *)
-            if ! kill -0 "$__seatd_o" 2>/dev/null; then
-              rm -f "$__seatd_l/pid" 2>/dev/null
-              rmdir "$__seatd_l" 2>/dev/null
-            fi
-            ;;
-        esac
-      fi
-      sleep 0.01
     done
-    if [ "$__seatd_locked" -eq 1 ]; then
-      trap 'rm -f "$__seatd_l/pid" 2>/dev/null; rmdir "$__seatd_l" 2>/dev/null' EXIT
-      trap 'trap - EXIT INT TERM HUP; rm -f "$__seatd_l/pid" 2>/dev/null; rmdir "$__seatd_l" 2>/dev/null; exit 1' INT TERM HUP
-      printf '%s\\n' "$__seatd_pid" > "$__seatd_l/pid"
-      __seatd_n=0
-      for __seatd_f in "$__seatd_d/calls/$__seatd_k".*.id; do
-        if [ -r "$__seatd_f" ] && [ "$(cat "\${__seatd_f%.id}.cmd"; echo x)" = "\${2}x" ]; then
-          __seatd_n=$((__seatd_n + 1))
-          __seatd_a=$__seatd_f
+    if [ "$n" -eq 1 ]; then
+      for f in "$__seatd_d/doubt/$__seatd_k".*; do
+        if [ -f "$f" ] && [ "$(tail -n +2 "$f"; echo x)" = "\${2}x" ]; then
+          n=2
+          break
         fi
       done
-      if [ "$__seatd_n" -eq 1 ]; then
-        while IFS= read -r __seatd_i; do
-          case $__seatd_i in
-            '' | *[!A-Za-z0-9_-]*) ;;
-            *) { printf '%s\\n' "$__seatd_pid"; cat "$__seatd_a"; } > "$__seatd_d/launches/$__seatd_i" ;;
+    fi
+    set -f
+    if [ "$n" -eq 1 ]; then
+      t="$c/.taken-$$"
+      if mv -f "$c/\${a# }" "$t" && IFS= read -r m < "$t"; then
+        for i in $m; do
+          case $i in
+            *[!A-Za-z0-9_-]*) ;;
+            *) printf '%s\\n' "$$" $m > "$__seatd_d/launches/.$i-$$" && mv -f "$__seatd_d/launches/.$i-$$" "$__seatd_d/launches/$i" ;;
           esac
-        done < "$__seatd_a"
-        rm -f "$__seatd_a" "\${__seatd_a%.id}.cmd"
-      elif [ "$__seatd_n" -gt 1 ]; then
-        for __seatd_f in "$__seatd_d/calls/$__seatd_k".*.id; do
-          if [ -r "$__seatd_f" ] && [ "$(cat "\${__seatd_f%.id}.cmd"; echo x)" = "\${2}x" ]; then
-            rm -f "$__seatd_f" "\${__seatd_f%.id}.cmd"
-          fi
         done
       fi
+      rm -f "$t"
+    else
+      for b in $a; do
+        mv -f "$c/$b" "$__seatd_d/doubt/$b"
+      done
     fi
-  ) 2>/dev/null
+  ) < /dev/null > /dev/null 2>&1
 fi
-unset __seatd_d __seatd_p __seatd_k __seatd_pid
+unset __seatd_d __seatd_p __seatd_k
 exec ${shellWord(options.realShell)} "$@"
 `;
 }
