@@ -86,6 +86,8 @@ interface Handshaken {
   readonly openResult: JsonRecord;
   readonly canTakeImages: boolean;
   readonly resumeId: string | undefined;
+  /** `agy`'s store was read holding none of a launcher's bridge servers just before this resume. */
+  readonly hasCleanStore: boolean;
   readonly sessionOptions: OpenSessionOptions;
   readonly opened: { readonly agyStartedAt: number; readonly since: number };
 }

@@ -83,9 +83,36 @@ schema, and the model ids Desktop accepts. Two channels carry it.
   bearer die with it. With the MCP folder a resume names no server, so a conversation created holding
   servers (by a build before the folder, or with `--acp-mcp-folder=off`) would call them at that dead
   address. The session map records whether a conversation was created with servers
-  (`hasPinnedServers`); with the folder, one that was, or one no record speaks for, is not resumed:
-  a new `agy` conversation is opened and handed the Claude transcript as text, and the map names it
-  from then on (`acp-pinned-servers.policy.ts`).
+  (`hasPinnedServers`). With the folder, every resume first reads the conversation's row in `agy`'s
+  own store (`agy-pinned-servers.sqlite.ts`): `agy` keeps the servers there, in
+  `trajectory_metadata_blob`, and declares their tools up front, where its budget drops most of them.
+  The row is read without a lock, so a conversation already clean resumes even while another `agy`
+  writes to the store. One that holds a dead bridge's servers has them taken out under the write lock
+  (`agy-pinned-servers.policy.ts`), and the same conversation resumes with its own context and the
+  folder's servers, lazily, at the live address. After a resume of a conversation the store showed
+  clean, the map records that it holds none, so a launch with `--agy-reads=off`, which never opens
+  `agy`'s store, resumes it on that record; any other conversation such a launch is handed over.
+
+  Before the row changes, its original is written whole under a name of its own, owner-only, synced,
+  and only then linked to `<sessions>/agy-originals/<agy conversation>.trajectory_metadata_blob`
+  (by default `~/.claude/sessions/agy-originals/`), so that place holds either nothing or a whole
+  original. The first one is never replaced. When it cannot be written, or something is already there
+  that is not an original of the conversation (an empty or cut off file, a link, another's), the row is
+  not touched and the conversation is handed over. These copies hold the dead launcher's bearer, like
+  the store itself, and nothing removes them; they are the folder's whole content, and their owner may
+  delete any once the way back is not wanted. To put one back by hand, with no `agy` running on that
+  conversation:
+
+  ```
+  sqlite3 ~/.gemini/antigravity-cli/conversations/<id>.db \
+    "UPDATE trajectory_metadata_blob SET data = readfile('$HOME/.claude/sessions/agy-originals/<id>.trajectory_metadata_blob')"
+  ```
+
+  A restored conversation is cleaned again at its next open through seatd (with `--agy-reads=off` it
+  would resume holding the dead servers, on the map's record), so a restore is for reading the original
+  or for using the conversation outside seatd. A store the policy does not recognise is left
+  untouched, and that conversation is not resumed: a new `agy` conversation is opened and handed the
+  Claude transcript as text, and the map names it from then on (`acp-pinned-servers.policy.ts`).
 
 The loopback bridge answers for each Desktop server with what Desktop said of it, unchanged. The
 file passed to `--acp-mcp-share` only keeps a server from the agent (`off`) or routes an external
