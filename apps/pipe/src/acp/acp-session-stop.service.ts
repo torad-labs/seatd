@@ -2,6 +2,7 @@ import type { JsonRecord } from "./acp.types.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { stopOwnedSchedule } from "./acp-owned-schedule-mcp.service.ts";
+import type { CommandStop } from "./acp-session-deps.types.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 
 /*
@@ -11,6 +12,13 @@ import type { AcpSessionState } from "./acp-session-mcp.service.ts";
  * December 2, 2026). One whose conversation is not known yet is stopped, and the stop answered, the moment it is. A
  * command is stopped by signalling the process group `agy` runs it in. The reply says what was done, and an error says why nothing was.
  */
+
+/** Why a command stop signalled nothing, by what it found. */
+const NOT_STOPPED: Readonly<Record<Exclude<CommandStop, "stopped">, string>> = {
+  none: "stop_task: the command is no longer running",
+  ambiguous: "stop_task: two running commands match this one, so neither was stopped",
+  unidentified: "stop_task: this command's process could not be identified, so nothing was stopped",
+};
 
 function stoppedReply(
   state: AcpSessionState,
@@ -34,14 +42,8 @@ async function stopCommandTask(
     taskId: target.taskId,
     command: target.command,
   });
-  if (outcome === "ambiguous") {
-    state.deps.writeLine(
-      controlError(requestId, "stop_task: two running commands match this one, so neither was stopped"),
-    );
-    return;
-  }
   if (outcome !== "stopped") {
-    state.deps.writeLine(controlError(requestId, "stop_task: the command is no longer running"));
+    state.deps.writeLine(controlError(requestId, NOT_STOPPED[outcome]));
     return;
   }
   stoppedReply(state, requestId, { taskId: target.taskId, knownAs });
