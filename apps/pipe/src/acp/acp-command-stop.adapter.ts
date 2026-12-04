@@ -4,6 +4,7 @@ import {
   type CommandGroup,
   commandGroupOf,
   descendantsOf,
+  isGroupRunning,
   mayRunCommand,
   type ProcessRow,
   processRowsOf,
@@ -16,10 +17,10 @@ import type { CommandStop, CommandStopResult, CommandStopTarget } from "./acp-se
 const PROC_READ_IGNORED = new Set(["ENOENT", "ESRCH", "EACCES", "EPERM", "ENOTDIR"]);
 
 /*
- * Stops a command `agy` runs, for a Desktop `stop_task` (`acp-command-stop.policy.ts`): reads the process table once
- * and signals the one command's own process group with SIGTERM. A task whose launch the shim recorded
- * (`acp-launch-witness.policy.ts`) is stopped by that record alone; any other by the exact argv of this process's
- * descendants that may be a shell running its command.
+ * Stops a command `agy` runs, for a Desktop `stop_task` (`acp-command-stop.policy.ts`): reads the process table, again
+ * only when macOS refuses the signal, and signals the one command's own process group with SIGTERM. A task whose
+ * launch the shim recorded (`acp-launch-witness.policy.ts`) is stopped by that record alone; any other by the exact
+ * argv of this process's descendants that may be a shell running its command.
  */
 
 interface StopPlace {
@@ -47,7 +48,7 @@ async function argvOf(pid: number): Promise<readonly string[] | undefined> {
 }
 
 async function processRows(): Promise<readonly ProcessRow[]> {
-  const listing = Bun.spawn(["ps", "-A", "-ww", "-o", "pid=,ppid=,pgid=,etime=,args="], {
+  const listing = Bun.spawn(["ps", "-A", "-ww", "-o", "pid=,ppid=,pgid=,etime=,stat=,args="], {
     env: stripChildCredentials(Bun.env),
     stdout: "pipe",
     stderr: "ignore",
@@ -57,7 +58,12 @@ async function processRows(): Promise<readonly ProcessRow[]> {
   return processRowsOf(text);
 }
 
-function signalGroup(group: CommandGroup): CommandStop {
+/**
+ * Signals the group, or says why not. macOS refuses (EPERM) a group whose processes have all exited and are not yet
+ * reaped, which can happen between the reading of the process table and the signal: a group with nothing still
+ * running in it has ended. A refusal while something in it still runs is an error.
+ */
+async function signalGroup(group: CommandGroup): Promise<CommandStop> {
   if (group.kind !== "one") {
     return group.kind;
   }
@@ -65,7 +71,8 @@ function signalGroup(group: CommandGroup): CommandStop {
     process.kill(-group.pgid, "SIGTERM");
     return "stopped";
   } catch (error: unknown) {
-    if (errorCode(error) === "ESRCH") {
+    const code = errorCode(error);
+    if (code === "ESRCH" || (code === "EPERM" && !isGroupRunning(await processRows(), group.pgid))) {
       return "none";
     }
     throw error;
@@ -106,7 +113,7 @@ async function stopCommandUnder(place: StopPlace, target: CommandStopTarget): Pr
   const rows = await processRows();
   const witnessed = witnessedGroup(rows, place, target.taskId);
   if (witnessed !== undefined) {
-    return { outcome: signalGroup(witnessed.group), knownAs: witnessed.knownAs };
+    return { outcome: await signalGroup(witnessed.group), knownAs: witnessed.knownAs };
   }
   const { command } = target;
   if (command === undefined) {
@@ -121,7 +128,7 @@ async function stopCommandUnder(place: StopPlace, target: CommandStopTarget): Pr
       return { ...row, argv: await argvOf(row.pid) };
     }),
   );
-  return { outcome: signalGroup(commandGroupOf(withArgv, place.rootPid, command)) };
+  return { outcome: await signalGroup(commandGroupOf(withArgv, place.rootPid, command)) };
 }
 
 export type { StopPlace };

@@ -28,13 +28,13 @@ const FIVE_SECONDS_MS = 5000;
 const HEREDOC = "cat <<EOF\nline one\nEOF";
 
 const PS_TEXT = [
-  "  100     1   100 1-02:03:04 seatd-pipe --acp",
-  "  200   100   200    01:00:00 agy acp",
-  "  300   200   300       00:40 bash -c sleep 241; echo after",
-  "  301   300   300       00:40 sleep 241",
-  "  400     1   400       00:40 bash -c sleep 241; echo after",
-  "  500   200   200       00:05 bash -c bun test",
-  "  600   200   600       10:00 bash -c cat <<EOF?line one?EOF",
+  "  100     1   100 1-02:03:04 S    seatd-pipe --acp",
+  "  200   100   200    01:00:00 S    agy acp",
+  "  300   200   300       00:40 S    bash -c sleep 241; echo after",
+  "  301   300   300       00:40 S    sleep 241",
+  "  400     1   400       00:40 S    bash -c sleep 241; echo after",
+  "  500   200   200       00:05 S    bash -c bun test",
+  "  600   200   600       10:00 S    bash -c cat <<EOF?line one?EOF",
 ].join("\n");
 
 function withArgv(rows: readonly ProcessRow[], pid: number, argv: readonly string[]): readonly ProcessRow[] {
@@ -53,6 +53,7 @@ test("the shell running the command under this process is chosen, never another 
     ppid: AGY_PID,
     pgid: SHELL_PID,
     elapsedSeconds: SHELL_ELAPSED_SECONDS,
+    isEnded: false,
     args: "bash -c sleep 241; echo after",
   });
   expect(commandGroupOf(rows, PIPE_PID, "sleep 241; echo after")).toEqual({ kind: "one", pgid: SHELL_PID });
@@ -71,7 +72,7 @@ test("a shell sharing its parent's group, a command nobody runs, or two shells a
   const rows = processRowsOf(PS_TEXT);
   expect(commandGroupOf(rows, PIPE_PID, "bun test")).toEqual({ kind: "none" });
   expect(commandGroupOf(rows, PIPE_PID, "make")).toEqual({ kind: "none" });
-  const twice = processRowsOf(`${PS_TEXT}\n  700   200   700 00:40 bash -c sleep 241; echo after`);
+  const twice = processRowsOf(`${PS_TEXT}\n  700   200   700 00:40 S    bash -c sleep 241; echo after`);
   expect(commandGroupOf(twice, PIPE_PID, "sleep 241; echo after")).toEqual({ kind: "ambiguous" });
 });
 
@@ -79,11 +80,11 @@ test("a witnessed launch is signalled by its recorded process, whatever its comm
   // The shell replaced itself with `exec`, and a neighbour runs the very same command.
   const rows = processRowsOf(
     [
-      "  100     1   100 01:00:00 seatd-pipe --acp",
-      "  200   100   200 01:00:00 agy acp",
-      "  300   200   300    00:40 sleep 598",
-      "  700   200   700    00:40 sleep 598",
-      "  500   200   200    00:40 sleep 598",
+      "  100     1   100 01:00:00 S    seatd-pipe --acp",
+      "  200   100   200 01:00:00 S    agy acp",
+      "  300   200   300    00:40 S    sleep 598",
+      "  700   200   700    00:40 S    sleep 598",
+      "  500   200   200    00:40 S    sleep 598",
     ].join("\n"),
   );
   const launch = { rootPid: PIPE_PID, atMs: NOW_MS - SHELL_ELAPSED_MS, nowMs: NOW_MS };
@@ -96,9 +97,30 @@ test("a witnessed launch is signalled by its recorded process, whatever its comm
   expect(witnessedGroupOf(rows, { ...launch, pid: SHARED_GROUP_PID })).toEqual({ kind: "none" });
 });
 
+test("a witnessed group whose processes have all exited is no longer running, unless something in it still runs", () => {
+  // The shell exited and waits for agy to reap it, shown as Linux and as macOS show it.
+  const launch = { rootPid: PIPE_PID, pid: SHELL_PID, atMs: NOW_MS - SHELL_ELAPSED_MS, nowMs: NOW_MS };
+  const ended = [
+    "  100     1   100 01:00:00 S    seatd-pipe --acp",
+    "  200   100   200 01:00:00 S    agy acp",
+    "  300   200   300    00:40 Z    [bash] <defunct>",
+  ];
+  expect(witnessedGroupOf(processRowsOf(ended.join("\n")), launch)).toEqual({ kind: "none" });
+  const endedOnMacos = ended.with(2, "  300   200   300    00:40 Z    <defunct>");
+  expect(witnessedGroupOf(processRowsOf(endedOnMacos.join("\n")), launch)).toEqual({ kind: "none" });
+  // A command the shell left running in its group is still stopped with the group.
+  const leftRunning = [...ended, "  301     1   300    00:40 S    sleep 598"];
+  expect(witnessedGroupOf(processRowsOf(leftRunning.join("\n")), launch)).toEqual({
+    kind: "one",
+    pgid: SHELL_PID,
+  });
+});
+
 test("a pid that went to a process begun after the launch was recorded is never signalled", () => {
   const rows = processRowsOf(
-    ["  100     1   100 01:00:00 seatd-pipe --acp", "  300   100   300    00:05 sleep 598"].join("\n"),
+    ["  100     1   100 01:00:00 S    seatd-pipe --acp", "  300   100   300    00:05 S    sleep 598"].join(
+      "\n",
+    ),
   );
   const reused = { rootPid: PIPE_PID, pid: SHELL_PID, atMs: NOW_MS - TEN_MINUTES_MS, nowMs: NOW_MS };
   expect(witnessedGroupOf(rows, reused)).toEqual({ kind: "none" });
