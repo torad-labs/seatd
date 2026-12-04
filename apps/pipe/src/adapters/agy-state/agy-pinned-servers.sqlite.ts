@@ -15,7 +15,9 @@ import { unpinnedBridgeServersOf } from "./agy-pinned-servers.policy.ts";
  * its store is not written: a read-write connection that is the last to close checkpoints the WAL into the database.
  * A store with no WAL is opened immutable, since a read-only open would create the WAL and its index and leave them;
  * with no WAL there is no newer row to miss. One with a WAL is opened read-only and read through it, which writes
- * nothing but a reader's mark in the WAL's shared-memory index, as `agy`'s own readers do. Only a conversation with
+ * nothing but a reader's mark in the WAL's shared-memory index, as `agy`'s own readers do. Apple's SQLite keeps an
+ * empty WAL and its index beside a closed store, so on macOS a store at rest takes that path; measured there, it
+ * leaves the database and the WAL as they were. Only a conversation with
  * servers to remove is opened for writing, takes the write lock, reads the row again under it, and rewrites it.
  *
  * The person's conversation is what cannot be restored, so the row's original bytes are handed to `keepOriginal`

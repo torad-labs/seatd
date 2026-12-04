@@ -81,13 +81,65 @@ test("a conversation whose newest row, in the WAL, holds the servers is rewritte
   });
 });
 
+/**
+ * Leaves the closed store at `path` with no WAL and no WAL index beside it. SQLite that deletes them when the last
+ * connection closes leaves it so already; Apple's keeps an empty WAL and its index, which hold no row.
+ */
+async function withoutWalFiles(path: string): Promise<void> {
+  for (const suffix of ["-wal", "-shm"]) {
+    const file = Bun.file(`${path}${suffix}`);
+    if (await file.exists()) {
+      await file.delete();
+    }
+  }
+}
+
+/** Leaves the closed store at `path` with an empty WAL beside it, its index there or not, as Apple's SQLite does. */
+async function withEmptyWal(path: string, hasIndex: boolean): Promise<void> {
+  if (!(await Bun.file(`${path}-wal`).exists())) {
+    await Bun.write(`${path}-wal`, "");
+  }
+  const index = Bun.file(`${path}-shm`);
+  if (!hasIndex && (await index.exists())) {
+    await index.delete();
+  }
+}
+
 test("a clean conversation whose store has no WAL is read without creating one", async () => {
   await withStore([EMPTIED], async (home, path) => {
+    await withoutWalFiles(path);
     const files = await storeFilesOf(path);
     expect(files.slice(1)).toEqual([undefined, undefined]);
     expect(await unpinAgyConversation(home, CONVERSATION, keptBy([]))).toEqual({ kind: "clean", removed: 0 });
     expect(await storeFilesOf(path)).toEqual(files);
   });
+});
+
+test("beside an empty WAL, a clean row leaves the database and the WAL as they were, and a pinned one is rewritten", async () => {
+  const pinned = metadataWith(BRIDGE_SPEC);
+  for (const hasIndex of [true, false]) {
+    await withStore([EMPTIED], async (home, path) => {
+      await withEmptyWal(path, hasIndex);
+      const [database, wal] = await storeFilesOf(path);
+      expect(await unpinAgyConversation(home, CONVERSATION, keptBy([]))).toEqual({
+        kind: "clean",
+        removed: 0,
+      });
+      const [databaseAfter, walAfter] = await storeFilesOf(path);
+      expect(databaseAfter).toEqual(database);
+      expect(walAfter).toEqual(wal);
+    });
+    await withStore([pinned], async (home, path) => {
+      await withEmptyWal(path, hasIndex);
+      const originals: Uint8Array[] = [];
+      expect(await unpinAgyConversation(home, CONVERSATION, keptBy(originals))).toEqual({
+        kind: "clean",
+        removed: 1,
+      });
+      expect(originals).toEqual([pinned]);
+      expect(rowsOf(path)).toEqual([EMPTIED]);
+    });
+  }
 });
 
 test("a clean conversation is called clean while another writer holds its store", async () => {
