@@ -83,9 +83,14 @@ schema, and the model ids Desktop accepts. Two channels carry it.
   bearer die with it. With the MCP folder a resume names no server, so a conversation created holding
   servers (by a build before the folder, or with `--acp-mcp-folder=off`) would call them at that dead
   address. The session map records whether a conversation was created with servers
-  (`hasPinnedServers`); with the folder, one that was, or one no record speaks for, is not resumed:
-  a new `agy` conversation is opened and handed the Claude transcript as text, and the map names it
-  from then on (`acp-pinned-servers.policy.ts`).
+  (`hasPinnedServers`). With the folder, one that was, or one no record speaks for, first has the
+  dead bridge's servers taken out of `agy`'s own store (`agy-pinned-servers.policy.ts`): `agy` keeps
+  them in the conversation's `trajectory_metadata_blob` and declares their tools up front, where its
+  budget drops most of them, so without them the same conversation resumes with its own context and
+  the folder's servers, lazily, at the live address; the map then records it holds none. A store the
+  policy does not recognise is left untouched, and that conversation is not resumed: a new `agy`
+  conversation is opened and handed the Claude transcript as text, and the map names it from then
+  on (`acp-pinned-servers.policy.ts`).
 
 The loopback bridge answers for each Desktop server with what Desktop said of it, unchanged. The
 file passed to `--acp-mcp-share` only keeps a server from the agent (`off`) or routes an external

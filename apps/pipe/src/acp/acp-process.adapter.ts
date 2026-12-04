@@ -1,3 +1,7 @@
+import {
+  type AgyUnpinOutcome,
+  unpinAgyConversation,
+} from "../adapters/agy-state/agy-pinned-servers.sqlite.ts";
 import type { AgyState } from "../adapters/agy-state/agy-state.adapter.ts";
 import { resolveMcpLaunchInputs } from "../adapters/host-files/mcp-launch-files.adapter.ts";
 import type {
@@ -194,6 +198,11 @@ async function createAcpProcessDeps(options: AcpProcessOptions): Promise<AcpSess
     desktopModelIds: desktopModelIdsOf(bridge.restArgv),
     readGatewayModels: (): Promise<GatewayModels> => readGatewayModels(Bun.env),
     agyRegistration: options.registration,
+    ...(bridge.isDefaultAgy &&
+      options.registration !== undefined && {
+        unpinAgyConversation: (id: string): Promise<AgyUnpinOutcome> =>
+          unpinAgyConversation(Bun.env.HOME, id),
+      }),
     ...agySpecific,
   };
 }

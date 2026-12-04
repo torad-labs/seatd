@@ -1,0 +1,126 @@
+import { Database } from "bun:sqlite";
+import { expect, test } from "bun:test";
+import { unpinAgyConversation } from "./agy-pinned-servers.sqlite.ts";
+
+/*
+ * The store edge of taking a dead launcher's bridge servers out of an `agy` conversation: the one metadata row is
+ * rewritten in `agy`'s own database file, and a file it does not recognise is left byte for byte as it was.
+ */
+
+const CONVERSATION = "8fbb9b4a-c811-4044-83fc-829ee10c94a1";
+const encoder = new TextEncoder();
+
+const SEVEN_BITS = 0x80;
+const LENGTH_DELIMITED = 2;
+const TAG_SHIFT = 8;
+
+function varint(value: number): number[] {
+  const out: number[] = [];
+  let rest = value;
+  while (rest >= SEVEN_BITS) {
+    out.push((rest % SEVEN_BITS) + SEVEN_BITS);
+    rest = Math.floor(rest / SEVEN_BITS);
+  }
+  out.push(rest);
+  return out;
+}
+
+/** A length-delimited protobuf field, as `agy` writes each message and string in its metadata. */
+function field(number: number, value: Uint8Array | string): number[] {
+  let encoded = value;
+  if (typeof encoded === "string") {
+    encoded = encoder.encode(encoded);
+  }
+  return [...varint(number * TAG_SHIFT + LENGTH_DELIMITED), ...varint(encoded.length), ...encoded];
+}
+
+function bytes(...parts: number[][]): Uint8Array {
+  return Uint8Array.from(parts.flat());
+}
+
+/** The way from a conversation's metadata to the server list as it now stands, `10.11.1.57.3`, outermost first. */
+const TRAJECTORY_CURRENT = 10;
+const RUN_CONFIG = 11;
+const CONFIG_BODY = 1;
+const SERVERS_BLOCK = 57;
+const BLOCK_LIST = 3;
+const CURRENT_LIST_PATH: readonly number[] = [
+  TRAJECTORY_CURRENT,
+  RUN_CONFIG,
+  CONFIG_BODY,
+  SERVERS_BLOCK,
+  BLOCK_LIST,
+];
+const LIST_SPEC = 2;
+const SPEC_NAME = 1;
+const SPEC_URL = 6;
+
+/** Metadata whose current server list holds `list`. */
+function metadataHolding(list: Uint8Array): Uint8Array {
+  return CURRENT_LIST_PATH.toReversed().reduce((inner, number) => bytes(field(number, inner)), list);
+}
+
+function metadataWith(spec: Uint8Array): Uint8Array {
+  return metadataHolding(bytes(field(LIST_SPEC, spec)));
+}
+
+const BRIDGE_SPEC = bytes(
+  field(SPEC_NAME, "ccd_turn"),
+  field(SPEC_URL, "http://127.0.0.1:46861/mcp/ccd_turn"),
+);
+const EMPTIED = metadataHolding(new Uint8Array());
+
+async function withStore(
+  rows: readonly Uint8Array[],
+  run: (home: string, path: string) => Promise<void>,
+): Promise<void> {
+  const home = `/tmp/seatd-agy-unpin-${crypto.randomUUID()}`;
+  const path = `${home}/.gemini/antigravity-cli/conversations/${CONVERSATION}.db`;
+  await Bun.$`mkdir -p ${home}/.gemini/antigravity-cli/conversations`.quiet();
+  try {
+    {
+      using db = new Database(path, { create: true });
+      db.exec("CREATE TABLE trajectory_metadata_blob (id text DEFAULT 'main', data blob, PRIMARY KEY (id))");
+      rows.forEach((metadata, index) => {
+        db.query("INSERT INTO trajectory_metadata_blob (id, data) VALUES (?, ?)").run(
+          `row-${index}`,
+          metadata,
+        );
+      });
+    }
+    await run(home, path);
+  } finally {
+    await Bun.$`rm -rf ${home}`.quiet();
+  }
+}
+
+function rowsOf(path: string): readonly Uint8Array[] {
+  using db = new Database(path, { readonly: true });
+  return db
+    .query<{ metadata: Uint8Array }, []>("SELECT data AS metadata FROM trajectory_metadata_blob ORDER BY id")
+    .all()
+    .map((row) => new Uint8Array(row.metadata));
+}
+
+test("a conversation's bridge servers are taken out of agy's own store, and a second run finds it clean", async () => {
+  await withStore([metadataWith(BRIDGE_SPEC)], async (home, path) => {
+    expect(await unpinAgyConversation(home, CONVERSATION)).toEqual({ kind: "clean", removed: 1 });
+    expect(rowsOf(path)).toEqual([EMPTIED]);
+    expect(await unpinAgyConversation(home, CONVERSATION)).toEqual({ kind: "clean", removed: 0 });
+  });
+});
+
+test("a store with metadata in a shape agy is not known to write is left untouched", async () => {
+  const rows = [metadataWith(BRIDGE_SPEC), metadataWith(BRIDGE_SPEC)];
+  await withStore(rows, async (home, path) => {
+    expect(await unpinAgyConversation(home, CONVERSATION)).toMatchObject({ kind: "kept" });
+    expect(rowsOf(path)).toEqual(rows);
+  });
+});
+
+test("a conversation agy does not keep is reported, not created", async () => {
+  await withStore([], async (home) => {
+    expect(await unpinAgyConversation(home, "not-here")).toMatchObject({ kind: "kept" });
+    expect(await Bun.file(`${home}/.gemini/antigravity-cli/conversations/not-here.db`).exists()).toBe(false);
+  });
+});

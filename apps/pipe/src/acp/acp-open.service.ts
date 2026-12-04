@@ -106,14 +106,37 @@ function logUnresumed(deps: AcpSessionDeps, unresumed: Parameters<typeof unresum
   }
 }
 
-/** The Claude transcript a resume continues, what the map says of it, and which `agy` conversation is asked for. */
+/**
+ * The Claude transcript a resume continues, what the map says of it, and which `agy` conversation is asked for. A
+ * conversation that would be handed over for the servers it may hold is first rid of a dead launcher's bridge
+ * servers in `agy`'s own store; when that leaves it clean it is resumed, going on with its own context, and the map
+ * says from then on that it holds none.
+ */
 async function resumePlanOf(
   deps: AcpSessionDeps,
   resumeId: string | undefined,
 ): Promise<Awaited<ReturnType<typeof resumedOf>> & { readonly resume: AgyResume }> {
   const { mapped, existing } = await resumedOf(deps, resumeId);
   const resume = agyResumeOf(resumeId, { mapped, hasMcpFolder: deps.agyRegistration !== undefined });
-  return { mapped, existing, resume };
+  const held = mapped?.agySessionId ?? resumeId;
+  if (resume.agySessionId !== undefined || held === undefined || deps.unpinAgyConversation === undefined) {
+    return { mapped, existing, resume };
+  }
+  const unpinned = await deps.unpinAgyConversation(held);
+  if (unpinned.kind === "kept") {
+    deps.log(
+      `seatd-pipe: agy's conversation ${held} keeps the servers it was created with: ${unpinned.reason}`,
+    );
+    return { mapped, existing, resume };
+  }
+  if (unpinned.removed > 0) {
+    deps.log(`seatd-pipe: took ${unpinned.removed} dead bridge servers out of agy's conversation ${held}`);
+  }
+  const lastSyncedUuid = mapped?.lastSyncedUuid ?? null;
+  if (resumeId !== undefined) {
+    await deps.sessionMap?.write(resumeId, { agySessionId: held, lastSyncedUuid, hasPinnedServers: false });
+  }
+  return { mapped, existing, resume: { agySessionId: held, lastSyncedUuid, why: undefined } };
 }
 
 /** Starts `agy`, runs ACP `initialize` + `session/resume|new`, and prepares the Desktop session state. */
