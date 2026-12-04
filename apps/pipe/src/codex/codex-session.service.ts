@@ -4,7 +4,8 @@ import { EMPTY_USAGE } from "../acp/acp-control.policy.ts";
 import { controlError } from "../acp/acp-control-frames.policy.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
 import { errorResultFrame, userReplayFrame } from "../acp/acp-frames.policy.ts";
-import { isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
+import { translatorInput } from "../acp/acp-input-admission.service.ts";
+import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { messageTextOf } from "../acp/acp-transcript.policy.ts";
 import type { CodexSessionDeps, CodexState, LiveCodex, QueuedCodexAction } from "./codex.types.ts";
 import { dropApprovals, settlePendingMcp } from "./codex-events.service.ts";
@@ -98,22 +99,10 @@ function enqueueCodexUser(state: CodexState, parsed: JsonRecord, kick: () => voi
 }
 
 function dispatchCodexLine(state: CodexState, rawLine: string, kick: () => void): void {
-  const trimmed = rawLine.trim();
-  if (trimmed.length === 0) {
-    return;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch (error: unknown) {
-    if (error instanceof SyntaxError) {
-      // Log only the error name, never SyntaxError.message, which can echo fragments of private stdin lines.
-      state.deps.log(`seatd-pipe --codex: ignoring malformed input line (${error.name})`);
-      return;
-    }
-    throw error;
-  }
-  if (!isJsonRecord(parsed)) {
+  const parsed = translatorInput(state, rawLine, (): void =>
+    state.deps.log("seatd-pipe --codex: ignoring malformed input line (SyntaxError)"),
+  );
+  if (parsed === undefined) {
     return;
   }
   const kind = stringField(parsed, "type");
@@ -127,7 +116,11 @@ function dispatchCodexLine(state: CodexState, rawLine: string, kick: () => void)
       request !== undefined &&
       !handleImmediateCodexControl(state, requestId, request)
     ) {
-      if (!holdDrain(state, requestId, request)) {
+      if (
+        !holdDrain(state, requestId, request, {
+          canInterrupt: () => state.isTurnRunning && state.queued.length === 0,
+        })
+      ) {
         state.queued.push({ kind: "control", requestId, request });
       }
       kick();

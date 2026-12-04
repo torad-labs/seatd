@@ -30,6 +30,7 @@ interface Ledger {
   readonly pending: Set<InputKey>;
   /** Repeated echoes of the same generated UUID cannot pay for two identical anonymous inputs. */
   readonly taken: Set<string>;
+  readonly pendingReceipts: Set<() => void>;
   /** The current turn's admission, retained after its echo so an interrupted turn can still be identified. */
   first: InputKey | undefined;
   readonly desktopAsked: Map<string, DesktopRequest>;
@@ -44,6 +45,7 @@ function newLedger(): Ledger {
     isTurnStarted: false,
     pending: new Set(),
     taken: new Set(),
+    pendingReceipts: new Set(),
     first: undefined,
     desktopAsked: new Map(),
     programAsked: new Set(),
@@ -68,6 +70,10 @@ function hasQueuedInput(ledger: Ledger): boolean {
 function endTurn(ledger: Ledger): void {
   ledger.isTurnStarted = false;
   ledger.pending.clear();
+  for (const remove of ledger.pendingReceipts) {
+    remove();
+  }
+  ledger.pendingReceipts.clear();
   ledger.taken.clear();
   ledger.first = undefined;
 }
@@ -112,7 +118,10 @@ function readTurnLine(ledger: Ledger, line: string, isUser: boolean): void {
   }
   if (!ledger.isTurnStarted) {
     ledger.isTurnStarted = true;
-    ledger.first = echoed ?? ledger.pending.values().next().value;
+    ledger.first = echoed;
+    if (!isUser) {
+      ledger.first = ledger.pending.values().next().value;
+    }
   }
   if (echoed !== undefined) {
     takeEcho(ledger, echoed, uuid);

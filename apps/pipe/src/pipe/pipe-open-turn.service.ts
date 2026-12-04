@@ -1,7 +1,7 @@
 import type { DesktopTurnFrames } from "./pipe-desktop.port.ts";
-import { unwrittenFrame } from "./pipe-held-input.policy.ts";
-import { inputKeyOf, seatLineOf } from "./pipe-open-turn.policy.ts";
-import { settleAccepted } from "./pipe-open-turn-exit.service.ts";
+import { seatLineOf } from "./pipe-open-turn.policy.ts";
+import { admitInput } from "./pipe-open-turn-admission.service.ts";
+import { settleAccepted, settleUnwritten } from "./pipe-open-turn-exit.service.ts";
 import {
   closeOut,
   emitFailedSwitchError,
@@ -10,7 +10,6 @@ import {
   isLedgerOpen,
   type Ledger,
   newLedger,
-  openTurn,
   payOwedOf,
   readOutput,
   settleControls,
@@ -70,7 +69,8 @@ interface OpenTurnWatch {
   /** One of Desktop's control lines, and whether it went to the running program or the launcher took it. */
   onControlLine(line: string, isPassed: boolean): void;
   /** A user message went to the running program: its text, or as much of it as has gone, when known. */
-  onUserLine(text?: string): void;
+  onUserLine(text?: string, isTranslated?: boolean): Uint8Array | undefined;
+  rejectControl(line: string, reason: string): void;
   onHeldUnwritten(line: string, isTerminal: boolean): void;
   /** Whether a turn is currently open on the active program. */
   isTurnOpen(): boolean;
@@ -250,19 +250,15 @@ function createOpenTurnWatch(
       readOutput(state.reading, line);
       notifyWatchIdle(state);
     },
-    onUserLine: (text?: string): void => openTurn(state.running, inputKeyOf(text)),
-    onHeldUnwritten: (line: string, isTerminal: boolean): void => {
-      const frame = unwrittenFrame(line, state.frames, {
-        isTerminal,
-        sessionId: stdout.sessionId() ?? "",
-        uuid: state.uuid,
-      });
-      if (isTerminal) {
-        state.terminalLines.push(frame);
-      } else {
-        stdout.insertLine(frame);
+    onUserLine: (text?: string, isTranslated?: boolean): Uint8Array | undefined =>
+      admitInput(state.running, stdout, text, isTranslated),
+    rejectControl: (line: string, reason: string): void => {
+      const asked = seatLineOf(line);
+      if (asked.kind === "request") {
+        stdout.insertLine(JSON.stringify(state.frames.controlError(asked.requestId, reason)));
       }
     },
+    onHeldUnwritten: (line: string, isTerminal: boolean): void => settleUnwritten(state, line, isTerminal),
     confirmDrained: (): void => {
       endTurn(state.running);
       notifyWatchIdle(state);

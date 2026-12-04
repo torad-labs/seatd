@@ -24,7 +24,7 @@ import {
   SWITCHES,
   TITLE,
 } from "./_pipe-start-scene.ts";
-import { cliArgv, switchPlan, TRANSLATOR, wireHost } from "./_pipe-switch-scene.ts";
+import { cliArgv, desktopInputOf, switchPlan, TRANSLATOR, wireHost } from "./_pipe-switch-scene.ts";
 import { BRIEF, INITIALIZE } from "./_pipe-turn-scene.ts";
 import { runPipe } from "./pipe-run.service.ts";
 import { createMemoryStartRecords } from "./pipe-start-records.memory.ts";
@@ -77,7 +77,7 @@ async function startChild(
       await until(() => program?.read?.join("").endsWith(`${BRIEF}\n`) === true, "the brief reached it");
       started = {
         argv: program?.argv ?? [],
-        read: program?.read?.join("") ?? "",
+        read: desktopInputOf(program),
         programs: host.started.length,
         askedOfSeatd: daemon.sent("pipeSpawn")[0]?.extraArgs,
         said: [...lines],

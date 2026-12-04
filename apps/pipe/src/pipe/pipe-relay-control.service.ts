@@ -60,7 +60,8 @@ async function passHeldLine(
   held: { readonly text: string; readonly isUser: boolean },
 ): Promise<void> {
   if (held.isUser) {
-    host.options?.onUserLine?.(held.text);
+    await host.sendCaller(line, host.options?.onUserLine?.(held.text));
+    return;
   }
   await host.sendCaller(line);
 }
@@ -162,7 +163,8 @@ async function applyBufferedStep(host: RelayControlHost, step: BufferedStep): Pr
     // A line too long to be a control line goes on undecided, a user message's as it comes; the relay lets go of one
     // only when nothing must wait for it to be decided.
     if (host.options?.onUserLine !== undefined && opensUserFrame(step.bytes)) {
-      host.options.onUserLine(decoder.decode(step.bytes));
+      await host.sendCaller(step.bytes, host.options.onUserLine(decoder.decode(step.bytes)));
+      return;
     }
     await host.sendCaller(step.bytes);
   } else if (step.kind === "sniffed") {
@@ -172,7 +174,8 @@ async function applyBufferedStep(host: RelayControlHost, step: BufferedStep): Pr
       return;
     }
     if (host.options?.onUserLine !== undefined && isUserFrameLine(text)) {
-      host.options.onUserLine(text);
+      await host.sendCaller(step.line, host.options.onUserLine(text));
+      return;
     }
     await host.sendCaller(step.line);
   }
@@ -192,7 +195,7 @@ interface RelayControlActions {
   preparing(line: Uint8Array | undefined): void;
   isClosed(): boolean;
   send(bytes: Uint8Array): Promise<void>;
-  sendCaller(bytes: Uint8Array): Promise<void>;
+  sendCaller(bytes: Uint8Array, marker?: Uint8Array): Promise<void>;
   putWaiting(): Promise<void>;
   holdUntil(line: Uint8Array, wait: Promise<unknown>): void;
 }

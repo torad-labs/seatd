@@ -16,7 +16,7 @@ import {
   SWITCHES,
   TITLE,
 } from "./_pipe-start-scene.ts";
-import { cliArgv, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
+import { cliArgv, desktopInputOf, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
 import { BRIEF, INITIALIZE, SESSION_ID } from "./_pipe-turn-scene.ts";
 import { runPipe } from "./pipe-run.service.ts";
 import { createMemoryStartRecords } from "./pipe-start-records.memory.ts";
@@ -87,7 +87,7 @@ async function syncAt(model: string, when: "before" | "during" | "after"): Promi
     }
     synced = {
       programs: host.started.length,
-      read: program?.read?.join("") ?? "",
+      read: desktopInputOf(program),
       signals: [...(program?.signals ?? [])],
       seen: desktop.seen(),
     };

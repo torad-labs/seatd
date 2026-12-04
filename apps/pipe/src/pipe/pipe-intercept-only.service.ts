@@ -32,7 +32,7 @@ function interceptOnlyOptions(
     ...(options?.onError !== undefined && { onError: options.onError }),
     ...(options?.openTurn !== undefined && {
       userPrefix: USER_LINE_PREFIX,
-      onUserLine: (text?: string): void => options.openTurn?.onUserLine(text),
+      onUserLine: (text?: string): Uint8Array | undefined => options.openTurn?.onUserLine(text),
     }),
   };
 }

@@ -6,7 +6,8 @@ import { admitTypedLine } from "./acp-hook-admission.service.ts";
 import { createHookSessionState } from "./acp-hook-runs.service.ts";
 import type { PromptVerdict } from "./acp-hooks.types.ts";
 import { nextRunnableActionIndex } from "./acp-inbox-steer.service.ts";
-import { parseJsonRecordLine, recordField, stringField } from "./acp-json.policy.ts";
+import { translatorInput } from "./acp-input-admission.service.ts";
+import { recordField, stringField } from "./acp-json.policy.ts";
 import { ownedSchedulesOf } from "./acp-owned-schedule-mcp.service.ts";
 import type { PeerDelivery, PeerWireMessage } from "./acp-peer.types.ts";
 import { peerUserLine } from "./acp-peer-wire.policy.ts";
@@ -62,8 +63,8 @@ function onTypedLineSettled(state: AcpSessionState, line: JsonRecord, verdict: P
   state.kickActions();
 }
 
-function dispatchInputLine(state: AcpSessionState, rawLine: string): void {
-  const parsed = parseJsonRecordLine(rawLine);
+function dispatchInputLine(state: AcpSessionState, rawLine: string, sealInbox: () => void): void {
+  const parsed = translatorInput(state, rawLine);
   if (parsed === undefined) {
     return;
   }
@@ -84,7 +85,16 @@ function dispatchInputLine(state: AcpSessionState, rawLine: string): void {
       trackImmediate(state, handleQueuedControl(state, requestId, request), { requestId });
       return;
     }
-    if (!holdDrain(state, requestId, request)) {
+    if (
+      !holdDrain(state, requestId, request, {
+        canInterrupt: () =>
+          state.isTurnRunning &&
+          state.queuedActions.length === 0 &&
+          state.steer.unshown.length === 0 &&
+          state.steer.activePrompt?.previous === undefined,
+        sealInbox,
+      })
+    ) {
       state.queuedActions.push({ kind: "control", requestId, request });
     }
     state.kickActions();
@@ -203,12 +213,16 @@ function createActionDrain(
   return { kick, finish: () => draining, failure: failed.promise };
 }
 
-async function readAcpInput(state: AcpSessionState, inputLines: AsyncIterable<string>): Promise<void> {
+async function readAcpInput(
+  state: AcpSessionState,
+  inputLines: AsyncIterable<string>,
+  sealInbox: () => void,
+): Promise<void> {
   for await (const rawLine of inputLines) {
     if (state.isClosed) {
       return;
     }
-    dispatchInputLine(state, rawLine);
+    dispatchInputLine(state, rawLine, sealInbox);
   }
 }
 
@@ -235,7 +249,8 @@ async function runAcpSession(
   state.ownedSchedules = ownedSchedulesOf(state);
   const wakeup = createWakeupCoordinator(state);
   state.wakeup = wakeup;
-  const drain = createActionDrain(state, (): void => inbox?.beginShutdown());
+  const sealInbox = (): void => inbox?.beginShutdown();
+  const drain = createActionDrain(state, sealInbox);
   options.onPart?.((): void => {
     // No hook starts after a forced end, and every one running is killed with its group, its env file removed.
     state.isClosed = true;
@@ -258,7 +273,7 @@ async function runAcpSession(
     options.onPart?.(inbox.closeSync);
   }
   const readSession = async (): Promise<void> => {
-    await readAcpInput(state, inputLines);
+    await readAcpInput(state, inputLines, sealInbox);
     inbox?.beginShutdown();
     await drainBeforeClose(state, drain);
     await finishImmediateControls(state);

@@ -1,5 +1,14 @@
 import { expect, test } from "bun:test";
-import { BRIEF, GEMINI, inputOf, launchArgsOn, onSession, SET_FABLE, typed } from "./_pipe-clear-scene.ts";
+import {
+  answerDrain,
+  BRIEF,
+  GEMINI,
+  inputOf,
+  launchArgsOn,
+  onSession,
+  SET_FABLE,
+  typed,
+} from "./_pipe-clear-scene.ts";
 import { until } from "./_pipe-scene.ts";
 import {
   askToSwitch,
@@ -22,13 +31,14 @@ test("a clear behind a queued switch to native Claude goes to the replacement, n
       const later = typed("after the clear", "", LATER);
       host.send(`${clear}\n${later}\n`);
       await oldProgramAnswers(scene, "after-clear-and-later");
-      expect(inputOf(first)).not.toContain("seatd_drain_before_replace");
+      expect(inputOf(first).split("seatd_drain_before_replace")).toHaveLength(2);
       expect(inputOf(first)).not.toContain(clear);
       expect(inputOf(first)).not.toContain(later);
 
       first?.say(resultFor("brief-1"));
       first?.say(echoOf(MESSAGE));
       first?.say(resultFor(MESSAGE));
+      await answerDrain(first);
       await until(() => inputOf(host.started[1]).includes(later), "the replacement received all held input");
       const [, native] = host.started;
       expect(

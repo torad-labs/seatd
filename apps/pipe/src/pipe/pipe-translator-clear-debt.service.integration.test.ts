@@ -97,6 +97,7 @@ for (const scene of [
       });
 
       host.send(`${SET_FABLE}\n`);
+      await answerDrain(cleared.fresh);
       await until(() => host.started.length === THIRD, "switched to plain Claude");
       const [, , plain] = host.started;
       expect(plain?.argv).toContain(`--resume=${cleared.id}`);

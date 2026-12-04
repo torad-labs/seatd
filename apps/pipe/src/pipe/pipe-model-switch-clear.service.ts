@@ -1,4 +1,3 @@
-import { drainRequest, isDrainReceipt } from "../translator-drain.policy.ts";
 import {
   clearEchoFrame,
   clearResultFrame,
@@ -10,7 +9,7 @@ import {
 import { isInitializeControlLine, modelOfArgs } from "./pipe-model-switch.policy.ts";
 import { executeModelSwap } from "./pipe-model-switch-swap.service.ts";
 import type { SwitchState } from "./pipe-model-switch-swap.types.ts";
-import { behindSwap, finishSwapWait } from "./pipe-model-switch-wait.service.ts";
+import { askForDrain, behindSwap, finishSwapWait } from "./pipe-model-switch-wait.service.ts";
 import type { ControlDecision, SwapResult } from "./pipe-relay.types.ts";
 import type { PipeChild } from "./pipe-run.types.ts";
 import { prepareSwap } from "./pipe-session-learn.service.ts";
@@ -93,24 +92,6 @@ async function runClear(
   return swapped;
 }
 
-/** Send the inquiry where the clear stood in stdin. Its private answer is evidence about this child alone. */
-function askForDrain(state: SwitchState, clear: TypedClear): ControlDecision {
-  const id = crypto.randomUUID();
-  const reply = Promise.withResolvers<void>();
-  const drain = { isDrained: false, cancel: reply.resolve };
-  state.waitingSwap = {
-    line: clear.line,
-    reason: CLEAR_RUNS_FIRST,
-    done: Promise.withResolvers<void>(),
-    drain,
-  };
-  state.stdoutRelay?.absorbResponse(id, (line: string): void => {
-    drain.isDrained = isDrainReceipt(line);
-    reply.resolve();
-  });
-  return { inquiry: drainRequest(id), later: reply.promise };
-}
-
 /** What becomes of a user message from Desktop: a typed clear on a translator is run here; the rest go on. */
 function decideTypedClear(state: SwitchState, line: string, hooks: ClearHooks): ControlDecision {
   const waiting = behindSwap(state, line);
@@ -128,9 +109,9 @@ function decideTypedClear(state: SwitchState, line: string, hooks: ClearHooks): 
   }
   const drain = state.waitingSwap?.drain;
   if (drain === undefined) {
-    return askForDrain(state, clear);
+    return askForDrain(state, line, CLEAR_RUNS_FIRST, false);
   }
-  if (!drain.isDrained) {
+  if (drain.boundary !== "drained") {
     state.stdoutRelay.insertLine(
       notClearedFrame(clear, {
         oldId: state.sessionId ?? "",

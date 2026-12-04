@@ -63,6 +63,7 @@ interface AcpSessionState {
   readonly queuedActions: QueuedAction[];
   /** Answered by the action drain, never by a turn-result or a provisional replay. */
   drainRequests?: string[];
+  identifyNext?: string | undefined;
   kickActions(): void;
   /** Immediate control replies already under way, so closing can let them land before the process ends. */
   readonly pendingImmediate: Set<Promise<void>>;

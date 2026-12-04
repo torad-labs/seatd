@@ -85,6 +85,7 @@ for (const scene of [
       expect(result).toMatchObject(JSON.parse(`{"type":"result","is_error":false,"session_id":"${newId}"}`));
 
       host.send(`${SET_FABLE}\n`);
+      await answerDrain(fresh);
       await until(() => host.started.length === THIRD, "switched to plain Claude");
       const [, , plain] = host.started;
       expect(plain?.argv).toContain(`--resume=${newId}`);

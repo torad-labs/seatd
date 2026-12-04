@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  answerDrain,
   BRIEF,
   FABLE,
   GEMINI,
@@ -41,6 +42,7 @@ test("a model switch lets the queued message finish once in the original program
       await until(() => seen().includes(echoOf(MESSAGE)), "Desktop saw M start");
       await oldProgramAnswers(scene, "during-M");
       first?.say(resultFor(MESSAGE));
+      await answerDrain(first);
       await until(() => inputOf(host.started[1]).includes(LATER), "later message reached the replacement");
       const [, fresh] = host.started;
       const answer = '{"type":"control_response","response":{"subtype":"success","request_id":"r-fable"}}';
@@ -81,6 +83,9 @@ for (const source of [GEMINI, FABLE]) {
         const answer = `{"type":"control_response","response":{"subtype":"success","request_id":"withdraw-M","response":${detail}}}`;
         first?.say(answer);
         first?.say(resultFor("brief-1"));
+        if (source === GEMINI) {
+          await answerDrain(first);
+        }
         await until(() => inputOf(host.started[1]).includes(change), "switched after the original turn");
         expect(seen()).toContain(answer);
         expect(seen().filter((line) => line.includes('"type":"result"'))).toEqual([resultFor("brief-1")]);
@@ -104,6 +109,7 @@ test("a failed replacement rolls back without replaying the queued message or lo
       first?.say(resultFor("brief-1"));
       first?.say(echoOf(MESSAGE));
       first?.say(resultFor(MESSAGE));
+      await answerDrain(first);
       await until(
         () => seen().some((line) => line.includes('"r-fable"')),
         "Desktop received the model switch failure",
@@ -160,6 +166,7 @@ test("a switch requested between results waits for both messages left in the que
         '{"type":"user","uuid":"assigned-by-program","isReplay":true,"message":{"role":"user","content":"also queued"}}',
       );
       first?.say(resultFor("assigned-by-program"));
+      await answerDrain(first);
       await until(() => inputOf(host.started[1]).includes(SET_FABLE), "switched after both");
       expect(seen().filter((line) => line.includes('"type":"result"'))).toEqual([
         resultFor("brief-1"),
@@ -184,6 +191,7 @@ test("when neither replacement nor rollback starts, Desktop keeps M's success an
       first?.say(resultFor("brief-1"));
       first?.say(echoOf(MESSAGE));
       first?.say(resultFor(MESSAGE));
+      await answerDrain(first);
       expect(await running).not.toBe(0);
       expect(seen().filter((line) => line.includes('"type":"result"'))).toEqual([
         resultFor("brief-1"),

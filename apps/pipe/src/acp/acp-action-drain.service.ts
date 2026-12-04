@@ -8,9 +8,19 @@ interface DrainOwner {
 }
 
 /** Not a queued control: it cannot block permission, status or withdrawal controls while work finishes. */
-function holdDrain(state: DrainOwner, requestId: string, request: JsonRecord): boolean {
+function holdDrain(
+  state: DrainOwner,
+  requestId: string,
+  request: JsonRecord,
+  selection: { canInterrupt(): boolean; sealInbox?(): void },
+): boolean {
   if (request.subtype !== TRANSLATOR_DRAIN) {
     return false;
+  }
+  if (request.canInterrupt === true && selection.canInterrupt()) {
+    selection.sealInbox?.();
+    state.deps.writeLine(controlOk(requestId, { interruptible: true }));
+    return true;
   }
   state.drainRequests ??= [];
   state.drainRequests.push(requestId);

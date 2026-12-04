@@ -1,4 +1,5 @@
 import type { DesktopTurnFrames } from "./pipe-desktop.port.ts";
+import { unwrittenFrame } from "./pipe-held-input.policy.ts";
 import type { InputKey } from "./pipe-open-turn.policy.ts";
 import type { Ledger } from "./pipe-open-turn-ledger.service.ts";
 import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
@@ -35,4 +36,21 @@ function settleAccepted(output: ExitOutput, ledger: Ledger): void {
   }
 }
 
-export { settleAccepted };
+function settleUnwritten(
+  output: ExitOutput & { readonly terminalLines: string[] },
+  line: string,
+  isTerminal: boolean,
+): void {
+  const frame = unwrittenFrame(line, output.frames, {
+    isTerminal,
+    sessionId: output.stdout.sessionId() ?? "",
+    uuid: output.uuid,
+  });
+  if (isTerminal) {
+    output.terminalLines.push(frame);
+  } else {
+    output.stdout.insertLine(frame);
+  }
+}
+
+export { settleAccepted, settleUnwritten };

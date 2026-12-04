@@ -179,6 +179,7 @@ test("a model switch whose program took over and died at once tells Desktop the 
       first?.say(initOf(OLD_ID, GEMINI));
       await until(() => seen().length === 1, "the first conversation's init");
       host.send(`${SET_FABLE}\n`);
+      await answerDrain(first);
       expect(await running).not.toBe(0);
       const answered = wordsOf(seen().find((line) => line.includes('"r-fable"')));
       expect(answered).toContain(`The model was changed to ${FABLE}`);

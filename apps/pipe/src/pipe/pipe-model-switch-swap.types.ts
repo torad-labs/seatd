@@ -1,4 +1,5 @@
 import type { PipeModelSwitch, PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
+import type { Boundary } from "../translator-drain.policy.ts";
 import type { InitialProgram } from "./pipe-model-switch.policy.ts";
 import type { AttachChildOptions, OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import type { ChildExit, ModelSwitchDeps, PipeChild, Registration } from "./pipe-run.types.ts";
@@ -32,6 +33,7 @@ type SwitchOpenTurn = Pick<
   | "onControlLine"
   | "onUserLine"
   | "onHeldUnwritten"
+  | "rejectControl"
   | "endUnstarted"
   | "isTurnOpen"
   | "hasQueuedMessages"
@@ -70,13 +72,13 @@ interface SwitchState {
   readonly firstLaunchSuffix: readonly string[];
   isNoSessionSaid: boolean;
   failedExit: ChildExit | undefined;
-  /** Both kinds of replacement hold their position; only a translated clear needs the child's drain receipt. */
+  /** Both kinds of replacement hold their position; a translated program supplies the child's drain receipt. */
   waitingSwap?:
     | {
         readonly line: string;
         readonly reason: string;
         readonly done: PromiseWithResolvers<void>;
-        readonly drain?: { isDrained: boolean; cancel(): void };
+        readonly drain?: { boundary: Boundary; cancel(): void };
       }
     | undefined;
 }

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  answerDrain,
   BRIEF,
   GEMINI,
   inputOf,
@@ -149,6 +150,7 @@ test("failed replacement and rollback also settle each later held message and se
       scene.first?.say(resultFor("brief-1"));
       scene.first?.say(echoOf(MESSAGE));
       scene.first?.say(resultFor(MESSAGE));
+      await answerDrain(scene.first);
       expect(await scene.running).not.toBe(0);
       await closeCaller(scene.host);
       const told = scene.seen();

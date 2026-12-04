@@ -99,26 +99,34 @@ async function putWaiting(state: RelayState): Promise<void> {
   }
   state.isAtBoundary = false;
   try {
-    await send(state, next.bytes);
+    let { bytes } = next;
+    if (isUserLine) {
+      const marker = state.options?.onUserLine?.(text);
+      if (marker !== undefined) {
+        bytes = joined([marker, bytes]);
+      }
+    }
+    await send(state, bytes);
   } catch (error) {
     next.settle("uncertain");
     throw error;
   }
   state.isAtBoundary = true;
-  if (isUserLine) {
-    state.options?.onUserLine?.(text);
-  }
   next.settle("written");
   await putWaiting(state);
 }
 
-async function sendCaller(state: RelayState, bytes: Uint8Array): Promise<void> {
+async function sendCaller(state: RelayState, bytes: Uint8Array, marker?: Uint8Array): Promise<void> {
   if (bytes.length === 0) {
     return;
   }
   keepFirstLine(state, bytes);
   state.isAtBoundary = false;
-  await send(state, bytes);
+  if (marker === undefined) {
+    await send(state, bytes);
+  } else {
+    await send(state, joined([marker, bytes]));
+  }
   if (bytes.at(-1) === NEWLINE) {
     state.isAtBoundary = true;
     state.hasFirstLine = true;
@@ -134,7 +142,7 @@ function controlHostOf(state: RelayState): RelayControlHost {
     },
     isClosed: (): boolean => state.isClosed,
     send: (bytes: Uint8Array): Promise<void> => send(state, bytes),
-    sendCaller: (bytes: Uint8Array): Promise<void> => sendCaller(state, bytes),
+    sendCaller: (bytes: Uint8Array, marker?: Uint8Array): Promise<void> => sendCaller(state, bytes, marker),
     putWaiting: (): Promise<void> => putWaiting(state),
     holdUntil: (line: Uint8Array, wait: Promise<unknown>): void =>
       deferUntil(state, line, wait, () => putWaiting(state)),

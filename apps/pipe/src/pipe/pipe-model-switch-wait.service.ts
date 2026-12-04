@@ -1,3 +1,4 @@
+import { type Boundary, boundaryOf, drainRequest } from "../translator-drain.policy.ts";
 import type { SwitchState } from "./pipe-model-switch-swap.types.ts";
 
 const SWITCH_RUNS_FIRST =
@@ -17,7 +18,25 @@ function behindSwap(state: SwitchState, line: string): Later | undefined {
 }
 
 /** A lone active turn may be interrupted. A switch waiting for queued work leaves the relay free for controls. */
-function afterQueuedTurns(state: SwitchState, line: string): Later | undefined {
+function afterQueuedTurns(state: SwitchState, line: string): Later | "consume" | undefined {
+  if (state.activeSwitch !== undefined && state.stdoutRelay !== undefined) {
+    const drain = state.waitingSwap?.drain;
+    if (drain === undefined) {
+      return askForDrain(state, line, SWITCH_RUNS_FIRST, true);
+    }
+    if (drain.boundary === "unconfirmed") {
+      state.openTurn?.rejectControl(
+        line,
+        "The model was not changed: the running program did not confirm it was safe to stop.",
+      );
+      finishSwapWait(state, line);
+      return "consume";
+    }
+    if (drain.boundary === "drained") {
+      state.openTurn?.confirmDrained();
+    }
+    return undefined;
+  }
   const watch = state.openTurn;
   if (watch === undefined || !watch.isTurnOpen()) {
     return undefined;
@@ -29,6 +48,24 @@ function afterQueuedTurns(state: SwitchState, line: string): Later | undefined {
   return { later: watch.waitUntilIdle() };
 }
 
+/** Install the private filter before the inquiry goes to the child. It remains through terminal stdout drain. */
+function askForDrain(
+  state: SwitchState,
+  line: string,
+  reason: string,
+  canInterrupt: boolean,
+): Later & { readonly inquiry: Uint8Array } {
+  const id = crypto.randomUUID();
+  const reply = Promise.withResolvers<void>();
+  const drain: { boundary: Boundary; cancel(): void } = { boundary: "unconfirmed", cancel: reply.resolve };
+  state.waitingSwap = { line, reason, done: Promise.withResolvers<void>(), drain };
+  state.stdoutRelay?.absorbResponse(id, (answer: string): void => {
+    drain.boundary = boundaryOf(answer);
+    reply.resolve();
+  });
+  return { inquiry: drainRequest(id, canInterrupt), later: reply.promise };
+}
+
 function finishSwapWait(state: SwitchState, line: string): void {
   const waiting = state.waitingSwap;
   if (waiting?.line === line) {
@@ -38,4 +75,4 @@ function finishSwapWait(state: SwitchState, line: string): void {
   }
 }
 
-export { afterQueuedTurns, behindSwap, finishSwapWait };
+export { afterQueuedTurns, askForDrain, behindSwap, finishSwapWait };

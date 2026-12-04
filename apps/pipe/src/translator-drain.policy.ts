@@ -1,15 +1,29 @@
-/** A private launcher request. Only a translator that has finished its admitted actions can give this receipt. */
+/** The launcher asks at the replacement's position in stdin. Only a selection may interrupt a lone active turn. */
 const TRANSLATOR_DRAIN = "seatd_drain_before_replace";
+type Boundary = "drained" | "interruptible" | "unconfirmed";
 
-function drainRequest(id: string): Uint8Array {
+function drainRequest(id: string, canInterrupt: boolean): Uint8Array {
+  let option = "";
+  if (canInterrupt) {
+    option = ',"canInterrupt":true';
+  }
   return new TextEncoder().encode(
-    `{"type":"control_request","request_id":"${id}","request":{"subtype":"${TRANSLATOR_DRAIN}"}}\n`,
+    `{"type":"control_request","request_id":"${id}","request":{"subtype":"${TRANSLATOR_DRAIN}"${option}}}\n`,
   );
 }
 
-function isDrainReceipt(line: string): boolean {
+function boundaryOf(line: string): Boundary {
   const { response } = JSON.parse(line);
-  return response?.subtype === "success" && response.response?.drained === true;
+  if (response?.subtype === "success") {
+    if (response.response?.drained === true) {
+      return "drained";
+    }
+    if (response.response?.interruptible === true) {
+      return "interruptible";
+    }
+  }
+  return "unconfirmed";
 }
 
-export { drainRequest, isDrainReceipt, TRANSLATOR_DRAIN };
+export type { Boundary };
+export { boundaryOf, drainRequest, TRANSLATOR_DRAIN };

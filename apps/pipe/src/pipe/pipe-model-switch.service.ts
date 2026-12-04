@@ -215,7 +215,7 @@ function relayOptionsOf(state: SwitchState): RelayOptions {
     replayStateKeyOf: replayedControlSubtypeOf,
     prepareReplayLine: (line: string): string => prepareReplayLine(state, line),
     userPrefix: USER_LINE_PREFIX,
-    onUserLine: (text?: string): void => state.openTurn?.onUserLine(text),
+    onUserLine: (text?: string) => state.openTurn?.onUserLine(text, state.activeSwitch !== undefined),
     decideUserLine: (line: string): ControlDecision => decideTypedClear(state, line, clearHooksOf(state)),
     onHeldUnwritten: (line: string, isTerminal: boolean): void => {
       finishSwapWait(state, line);

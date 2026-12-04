@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createFakeAgy } from "../acp/_acp-fake.ts";
-import { BRIEF, CODEX, inputOf, launchArgsOn, onSession, typed } from "./_pipe-clear-scene.ts";
+import { BRIEF, CODEX, inputOf, launchArgsOn, onSession, SET_FABLE, typed } from "./_pipe-clear-scene.ts";
 import { beforeReset, control, feedThrough, type Scene } from "./_pipe-drain-scene.ts";
 import { attachCodex } from "./_pipe-live-codex.ts";
 import { until } from "./_pipe-scene.ts";
@@ -46,53 +46,127 @@ async function submit(scene: Scene, isStock: boolean): Promise<void> {
   }
 }
 
-for (const route of ["stock anonymous", "streamed late UUID"]) {
-  test(`Codex withdraws a ${route} admission by its actual queue UUID; only the brief finishes before reset`, async () => {
-    await onSession(
-      launchArgsOn(CODEX),
-      async (scene) => {
-        const called: string[] = [];
-        const edge = backend(called);
-        const codex = attachCodex(scene, {
-          start: () => Promise.resolve({ connection: edge.connection, reason: "" }),
-        });
-        try {
-          await feedThrough(scene, codex, BRIEF);
-          await until(() => called.length === 1, "brief running");
-          await submit(scene, route === "stock anonymous");
-          codex.feed();
-          const enqueued = (): string | undefined =>
-            codex.saved.find((line) => line.includes("enqueue") && line.includes(TASK));
-          await until(() => enqueued() !== undefined, "Codex recorded its admission");
-          const target: string = JSON.parse(enqueued() ?? "{}").commandUuid;
-          const cancel = control(
-            "withdraw",
-            "cancel_async_message",
-            Object.fromEntries([["message_uuid", target]]),
-          );
-          scene.host.send(`${typed("/clear")}\n${cancel}\n`);
-          await feedThrough(scene, codex, cancel);
-          await until(
-            () => scene.seen().some((line) => line.includes('"cancelled":true')),
-            "withdrawn by Codex",
-          );
-          complete(edge, "turn-1");
-          const before = await beforeReset(scene);
-          expect(called).toHaveLength(1);
-          expect(before.filter((line) => line.includes('"request_id":"withdraw"'))).toEqual([
-            expect.stringContaining('"cancelled":true'),
-          ]);
-          expect(before.filter((line) => line.includes('"type":"result"'))).toEqual([
-            expect.stringContaining('"is_error":false'),
-          ]);
-        } finally {
-          await codex.stop();
-        }
-      },
-      { hasSeatdLines: true, firstLines: [BRIEF] },
-    );
-  });
+async function withdraw(
+  scene: Scene,
+  codex: ReturnType<typeof attachCodex>,
+  replacement: string,
+): Promise<void> {
+  codex.feed();
+  const enqueued = (): string | undefined =>
+    codex.saved.find((line) => line.includes("enqueue") && line.includes(TASK));
+  await until(() => enqueued() !== undefined, "Codex recorded its admission");
+  const target: string = JSON.parse(enqueued() ?? "{}").commandUuid;
+  const cancel = control("withdraw", "cancel_async_message", Object.fromEntries([["message_uuid", target]]));
+  scene.host.send(`${replacement}\n${cancel}\n`);
+  await feedThrough(scene, codex, cancel);
+  await until(() => scene.seen().some((line) => line.includes('"cancelled":true')), "withdrawn by Codex");
 }
+
+async function exitAfterBrief(scene: Scene): Promise<number> {
+  await until(
+    () => scene.seen().some((line) => line.includes('"type":"result"')),
+    "brief finished before exit",
+  );
+  scene.first?.end({ code: 1, signal: undefined });
+  return await scene.running;
+}
+
+for (const route of ["stock anonymous", "streamed late UUID"]) {
+  for (const { outcome, replacement, programs, exit, errors } of [
+    { outcome: "clear", replacement: typed("/clear"), programs: 2, exit: undefined, errors: 0 },
+    { outcome: "select", replacement: SET_FABLE, programs: 2, exit: undefined, errors: 0 },
+    { outcome: "exit", replacement: SET_FABLE, programs: 1, exit: 1, errors: 1 },
+  ]) {
+    test(`Codex withdraws a ${route} admission before ${outcome}; only the brief gets a result`, async () => {
+      await onSession(
+        launchArgsOn(CODEX),
+        async (scene) => {
+          const called: string[] = [];
+          const edge = backend(called);
+          const save = Promise.withResolvers<void>();
+          const codex = attachCodex(scene, {
+            start: () => Promise.resolve({ connection: edge.connection, reason: "" }),
+            idle: (): Promise<void> => {
+              if (outcome === "exit" && called.length > 0) {
+                return save.promise;
+              }
+              return Promise.resolve();
+            },
+          });
+          try {
+            await feedThrough(scene, codex, BRIEF);
+            await until(() => called.length === 1, "brief running");
+            await submit(scene, route === "stock anonymous");
+            await withdraw(scene, codex, replacement);
+            complete(edge, "turn-1");
+            let before: readonly string[];
+            let code: number | undefined;
+            if (outcome === "clear") {
+              before = await beforeReset(scene);
+            } else if (outcome === "select") {
+              await until(
+                () => inputOf(scene.host.started[1]).includes(SET_FABLE),
+                "selection reached replacement",
+              );
+              before = scene.seen();
+            } else {
+              code = await exitAfterBrief(scene);
+              before = scene.seen();
+            }
+            expect(code).toBe(exit);
+            expect(scene.host.started).toHaveLength(programs);
+            expect(
+              before.filter(
+                (line) => line.includes('"request_id":"r-fable"') && line.includes('"subtype":"error"'),
+              ),
+            ).toHaveLength(errors);
+            expect(called).toHaveLength(1);
+            expect(before.filter((line) => line.includes('"request_id":"withdraw"'))).toEqual([
+              expect.stringContaining('"cancelled":true'),
+            ]);
+            expect(before.filter((line) => line.includes('"type":"result"'))).toEqual([
+              expect.stringContaining('"is_error":false'),
+            ]);
+          } finally {
+            save.resolve();
+            await codex.stop();
+          }
+        },
+        { hasSeatdLines: true, firstLines: [BRIEF] },
+      );
+    });
+  }
+}
+
+test("a selection can interrupt a lone running Codex turn without claiming it finished", async () => {
+  await onSession(
+    launchArgsOn(CODEX),
+    async (scene) => {
+      const called: string[] = [];
+      const edge = backend(called);
+      const codex = attachCodex(scene, {
+        start: () => Promise.resolve({ connection: edge.connection, reason: "" }),
+      });
+      try {
+        await feedThrough(scene, codex, BRIEF);
+        await until(() => called.length === 1, "only the brief is active");
+        scene.host.send(`${SET_FABLE}\n`);
+        await feedThrough(scene, codex, "seatd_drain_before_replace");
+        await until(
+          () => inputOf(scene.host.started[1]).includes(SET_FABLE),
+          "selection reached replacement",
+        );
+        expect(scene.seen().filter((line) => line.includes('"type":"result"'))).toEqual([
+          expect.stringContaining('"is_error":true'),
+        ]);
+        expect(called).toHaveLength(1);
+      } finally {
+        await codex.stop();
+      }
+    },
+    { firstLines: [BRIEF] },
+  );
+});
 
 function reorderingBackend(scene: Scene): {
   readonly gate: PromiseWithResolvers<void>;

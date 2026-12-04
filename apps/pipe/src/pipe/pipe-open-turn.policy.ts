@@ -172,7 +172,7 @@ interface AnonymousInput {
   readonly signature: bigint | undefined;
 }
 
-type InputKey = string | AnonymousInput;
+type InputKey = string | AnonymousInput | symbol;
 
 function signatureOf(frame: Readonly<Record<string, unknown>> | undefined): bigint | undefined {
   if (frame?.message === undefined) {
@@ -197,7 +197,7 @@ function matchingAnonymous(
 ): AnonymousInput | undefined {
   let partial: AnonymousInput | undefined;
   for (const key of pending) {
-    if (typeof key !== "string") {
+    if (typeof key === "object") {
       if (key.signature === signature) {
         return key;
       }
@@ -215,7 +215,7 @@ function anonymousEchoOf(line: string, pending: ReadonlySet<InputKey>): Anonymou
     return undefined;
   }
   for (const key of pending) {
-    if (typeof key !== "string") {
+    if (typeof key === "object") {
       const frame = parsed(line);
       if (frame?.isReplay === true) {
         return matchingAnonymous(pending, signatureOf(frame));

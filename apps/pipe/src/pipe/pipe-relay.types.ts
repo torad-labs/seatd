@@ -78,7 +78,7 @@ interface RelayOptions {
   /** Lines that open with this, from the caller or put in, are user messages: each is told as it goes to the program. */
   readonly userPrefix?: string;
   /** A user message goes to the program: its text, or as much of it as the relay read before it went on, when known. */
-  onUserLine?(text?: string): void;
+  onUserLine?(text?: string): Uint8Array | undefined;
   /** When given, the caller's user messages are held whole and decided as control lines are, such as a typed clear. */
   decideUserLine?(line: string): ControlDecision;
   /**
