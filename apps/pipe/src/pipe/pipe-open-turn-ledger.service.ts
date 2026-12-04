@@ -1,4 +1,5 @@
 import type { DesktopRecord, DesktopTurnFrames } from "./pipe-desktop.port.ts";
+import { topLevelStringOf } from "./pipe-json-field.policy.ts";
 import {
   anonymousEchoOf,
   type DesktopRequest,
@@ -118,11 +119,17 @@ function readTurnLine(ledger: Ledger, line: string, isUser: boolean): void {
   }
 }
 
-/** A backend can fail to open before any echo: in that case just the oldest admission received this result. */
-function readResult(ledger: Ledger): void {
+/** A result naming another pending admission does not end this turn. Untagged pre-echo results pay the oldest. */
+function readResult(ledger: Ledger, line: string): void {
   let key = ledger.first;
   if (!ledger.isTurnStarted) {
     key = ledger.pending.values().next().value;
+  }
+  if (ledger.pending.size > 0) {
+    const named = topLevelStringOf(line, "user_message_uuid");
+    if (named !== undefined && named !== key && ledger.pending.delete(named)) {
+      return;
+    }
   }
   if (key !== undefined) {
     takeInput(ledger, key);
@@ -139,7 +146,7 @@ function readOutput(ledger: Ledger, line: string): void {
   if (read.kind === "turn") {
     readTurnLine(ledger, line, read.isUser === true);
   } else if (read.kind === "result") {
-    readResult(ledger);
+    readResult(ledger, line);
   } else if (read.kind === "request") {
     ledger.programAsked.add(read.requestId);
   } else if (read.kind === "response") {

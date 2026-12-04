@@ -15,7 +15,7 @@ import { LATER, MESSAGE, queueMessage, resultFor } from "./_pipe-switch-queued-s
 const A = "brief-1";
 
 for (const hasClear of [true, false]) {
-  for (const buffered of [[], [A], [A, MESSAGE]]) {
+  for (const buffered of [[], [A], [MESSAGE], [A, MESSAGE]]) {
     test(`outgoing child exit pays each admitted or held message once (clear=${hasClear}, buffered=[${buffered.join(", ")}])`, async () => {
       await onSession(
         launchArgsOn(GEMINI),
@@ -44,7 +44,7 @@ for (const hasClear of [true, false]) {
           host.close();
           await until(() => !host.isReadingCaller(), "the caller reader finished after exit");
           const results = seen().filter((line) => line.includes('"type":"result"'));
-          const ids = [A, MESSAGE];
+          const ids = [...buffered, ...[A, MESSAGE].filter((id) => !buffered.includes(id))];
           if (hasClear) {
             ids.push(CLEAR_UUID);
           }
