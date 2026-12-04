@@ -161,6 +161,7 @@ test("a selection can interrupt a lone running Codex turn without claiming it fi
         ]);
         expect(called).toHaveLength(1);
       } finally {
+        edge.closeIncoming();
         await codex.stop();
       }
     },
