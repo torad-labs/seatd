@@ -150,6 +150,41 @@ test("a claim that could not be applied but already ran on what was asked is tol
   expect(note).not.toContain("bypass permissions");
 });
 
+test("a claim outside bypass mode left on a wrong-case model is not told as asked", () => {
+  const note = startNoteOf(
+    { model: OPUS, effort: undefined },
+    { claim: claimWith({ canApply: false, runsOn: "Claude-Opus-5-5", setModel: undefined }) },
+  );
+
+  expect(note).toContain("bypass permissions");
+  expect(note).toContain('"Claude-Opus-5-5"');
+  expect(note).toContain(`not "${OPUS}"`);
+  expect(note).not.toContain("as asked");
+});
+
+test("a claim outside bypass mode left without the window asked is not told as asked", () => {
+  const note = startNoteOf(
+    { model: `${OPUS}[1m]`, effort: undefined },
+    { claim: claimWith({ canApply: false, runsOn: OPUS, setModel: undefined }) },
+  );
+
+  expect(note).toContain("bypass permissions");
+  expect(note).toContain(`not "${OPUS}[1m]"`);
+  expect(note).not.toContain("as asked");
+});
+
+test("a claim outside bypass mode left on a different window names the window it runs on", () => {
+  const note = startNoteOf(
+    { model: `${OPUS}[200k]`, effort: undefined },
+    { claim: claimWith({ canApply: false, runsOn: OPUS, runsWindow: "[1m]", setModel: undefined }) },
+  );
+
+  expect(note).toContain("bypass permissions");
+  expect(note).toContain(`"${OPUS}[1m]"`);
+  expect(note).toContain(`not "${OPUS}[200k]"`);
+  expect(note).not.toContain("as asked");
+});
+
 test("a note for a claim on another model says which model the session runs on and that the launcher could not change it", () => {
   const note = startNoteOf(
     { model: OPUS, effort: undefined },

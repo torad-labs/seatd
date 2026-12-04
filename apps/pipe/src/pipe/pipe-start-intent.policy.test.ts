@@ -143,7 +143,12 @@ test("text that is not one whole intent is no intent", () => {
 });
 
 test("a claim reads back whole from its text", () => {
-  const claim = claimWith({ setEffort: "high", askedEffort: "max", insteadOf: undefined });
+  const claim = claimWith({
+    runsWindow: "[1m]",
+    setEffort: "high",
+    askedEffort: "max",
+    insteadOf: undefined,
+  });
 
   expect(claimOf(JSON.stringify(claim))).toEqual(claim);
 });

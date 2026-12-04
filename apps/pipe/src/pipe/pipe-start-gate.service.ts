@@ -97,7 +97,7 @@ function takeStartCall(state: GateState, call: ToolCall): boolean {
   let ask = startAskOf(call.args);
   const models = pickerModelsOf(state.options.args);
   if (ask.model !== undefined && listedIdOf(ask.model, models) === undefined) {
-    const own = ownModelNamedBy(ask.model, state.model);
+    const own = ownModelNamedBy(ask.model, state.model, models);
     if (own !== undefined) {
       ask = { ...ask, model: own };
     } else if (state.insertToChild !== undefined) {

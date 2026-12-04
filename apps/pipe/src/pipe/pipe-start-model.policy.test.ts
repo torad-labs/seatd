@@ -46,18 +46,20 @@ test("a listed id with a date after it names that id, as Desktop takes it", () =
 });
 
 test("the caller's own model in another case is named by its own id, with the window asked for and none else", () => {
-  expect(ownModelNamedBy("Claude-Opus-5-5", OPUS)).toBe(OPUS);
-  expect(ownModelNamedBy("Claude-Opus-5-5", `${OPUS}[1m]`)).toBe(OPUS);
-  expect(ownModelNamedBy("CLAUDE-OPUS-5-5[1m]", OPUS)).toBe(`${OPUS}[1m]`);
-  expect(ownModelNamedBy("CLAUDE-OPUS-5-5[1M]", `${OPUS}[1m]`)).toBe(`${OPUS}[1m]`);
-  expect(ownModelNamedBy("Claude-Opus-5-5[200k]", `${OPUS}[1m]`)).toBe(`${OPUS}[200k]`);
+  expect(ownModelNamedBy("Claude-Opus-5-5", OPUS, PICKER)).toBe(OPUS);
+  expect(ownModelNamedBy("Claude-Opus-5-5", `${OPUS}[1m]`, PICKER)).toBe(OPUS);
+  expect(ownModelNamedBy("CLAUDE-OPUS-5-5[1m]", OPUS, PICKER)).toBe(`${OPUS}[1m]`);
+  expect(ownModelNamedBy("CLAUDE-OPUS-5-5[1M]", `${OPUS}[1m]`, PICKER)).toBe(`${OPUS}[1m]`);
+  expect(ownModelNamedBy("Claude-Opus-5-5[200k]", `${OPUS}[1m]`, PICKER)).toBe(`${OPUS}[200k]`);
+  expect(ownModelNamedBy("Claude-Opus-5-5-20261001", OPUS, PICKER)).toBe(OPUS);
+  expect(ownModelNamedBy("Claude-Opus-5-5-20261001[1M]", OPUS, PICKER)).toBe(`${OPUS}[1m]`);
 });
 
-test("no other name is the caller's own model: another model, a family word, a short name or a caller that has none", () => {
-  expect(ownModelNamedBy("Claude-Sonnet-5-5", OPUS)).toBeUndefined();
-  expect(ownModelNamedBy("opus", OPUS)).toBeUndefined();
-  expect(ownModelNamedBy("claude-opus-5-5-20261001", OPUS)).toBeUndefined();
-  expect(ownModelNamedBy("Claude-Opus-5-5", undefined)).toBeUndefined();
+test("no other name is the caller's own model: another model, a family word, an unlisted own model or a caller that has none", () => {
+  expect(ownModelNamedBy("Claude-Sonnet-5-5", OPUS, PICKER)).toBeUndefined();
+  expect(ownModelNamedBy("opus", OPUS, PICKER)).toBeUndefined();
+  expect(ownModelNamedBy("Claude-Custom-1", "claude-custom-1", PICKER)).toBeUndefined();
+  expect(ownModelNamedBy("Claude-Opus-5-5", undefined, PICKER)).toBeUndefined();
 });
 
 /** Each name Desktop starts on the caller's model with nothing said, so each is refused here. */

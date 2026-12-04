@@ -1,7 +1,17 @@
 import { expect, test } from "bun:test";
+import { mcpReplyLine } from "./_pipe-launch-conformance-helpers.ts";
 import { until } from "./_pipe-scene.ts";
-import { inAskerScene, SESSION_SERVER, startAnswered, startCall } from "./_pipe-start-gate-scene.ts";
-import { leftIn, OPUS, OPUS_TAGGED, PICKER } from "./_pipe-start-scene.ts";
+import {
+  answerRecording,
+  inAskerScene,
+  launchChild,
+  MANAGEMENT_SERVER,
+  onChild,
+  SESSION_SERVER,
+  startAnswered,
+  startCall,
+} from "./_pipe-start-gate-scene.ts";
+import { CARD, leftIn, OPUS, OPUS_TAGGED, PICKER, TITLE } from "./_pipe-start-scene.ts";
 import { answersRead, callsOn } from "./_pipe-start-seen.ts";
 
 /*
@@ -56,13 +66,113 @@ test("an uppercase window tag on the caller's own model stays lowercase and neve
   });
 });
 
-test("when Desktop launches the child with the caller's wrong-case spelling verbatim, the child normalizes it to its id", async () => {
+test("when Desktop launches the child with the caller's wrong-case spelling verbatim, the child normalizes it and updates Desktop's record", async () => {
   await inAskerScene({ model: OPUS }, async (scene) => {
     scene.program.say(startCall("ask-1", { model: OWN_MODEL_IN_OTHER_CASE }));
     await until(() => callsOn(scene.seen(), SESSION_SERVER).length === 1, "Desktop read the call");
 
     expect(await startAnswered(scene, "ask-1", { model: OWN_MODEL_IN_OTHER_CASE })).toContain(
       `--model=${OPUS} `,
+    );
+    const [recorded] = await answerRecording(scene, 1);
+    await until(() => answersRead(scene.program, "ask-1").length === 1, "the answer reached the program");
+
+    expect(recorded).toMatchObject({ tool: "set_session_model", args: onChild({ model: OPUS }) });
+    expect(answersRead(scene.program, "ask-1")[0]?.text).toContain(
+      `started on "${OPUS}" before its first turn, as asked`,
+    );
+  });
+});
+
+test("outside bypass mode, a child Desktop launched with a wrong-case spelling is reported as left on Desktop's choice, not as asked", async () => {
+  await inAskerScene({ model: OPUS, mode: "acceptEdits" }, async (scene) => {
+    scene.program.say(startCall("ask-1", { model: OWN_MODEL_IN_OTHER_CASE }));
+    await until(() => callsOn(scene.seen(), SESSION_SERVER).length === 1, "Desktop read the call");
+
+    expect(await startAnswered(scene, "ask-1", { model: OWN_MODEL_IN_OTHER_CASE })).toContain(
+      `--model=${OWN_MODEL_IN_OTHER_CASE} `,
+    );
+    await until(() => answersRead(scene.program, "ask-1").length === 1, "the answer reached the program");
+
+    const [answer] = answersRead(scene.program, "ask-1");
+    expect(answer?.text).toContain("not in bypass permissions mode");
+    expect(answer?.text).toContain(`"${OWN_MODEL_IN_OTHER_CASE}"`);
+    expect(answer?.text).not.toContain("as asked");
+    expect(callsOn(scene.seen(), MANAGEMENT_SERVER)).toEqual([]);
+  });
+});
+
+test("outside bypass mode, a window asked for on the caller's own model is reported as not applied when Desktop omits it", async () => {
+  await inAskerScene({ model: OPUS, mode: "acceptEdits" }, async (scene) => {
+    scene.program.say(startCall("ask-1", { model: `${OWN_MODEL_IN_OTHER_CASE}[1m]` }));
+    await until(() => callsOn(scene.seen(), SESSION_SERVER).length === 1, "Desktop read the call");
+
+    expect(await startAnswered(scene, "ask-1", { model: OPUS })).toContain(`--model=${OPUS} `);
+    await until(() => answersRead(scene.program, "ask-1").length === 1, "the answer reached the program");
+
+    const [answer] = answersRead(scene.program, "ask-1");
+    expect(answer?.text).toContain("not in bypass permissions mode");
+    expect(answer?.text).toContain(`not "${OPUS_TAGGED}"`);
+    expect(answer?.text).not.toContain("as asked");
+  });
+});
+
+test("a card proposing the caller's own model in another case normalizes a verbatim launch and updates Desktop's record", async () => {
+  await inAskerScene({ model: OPUS }, async (scene) => {
+    scene.program.say(startCall("ask-1", { model: OWN_MODEL_IN_OTHER_CASE, initiation: "own_initiative" }));
+    await until(() => callsOn(scene.seen(), SESSION_SERVER).length === 1, "Desktop read the proposal");
+    scene.host.send(`${mcpReplyLine("ask-1", `Proposed "${TITLE}" (task_id: ${CARD}).`)}\n`);
+    await until(() => answersRead(scene.program, "ask-1").length === 1, "card answer reached the program");
+
+    const launched = await launchChild(scene.store, OWN_MODEL_IN_OTHER_CASE);
+    const [recorded] = await answerRecording(scene, 1);
+
+    expect(launched.join(" ")).toContain(`--model=${OPUS}`);
+    expect(recorded).toMatchObject({ tool: "set_session_model", args: onChild({ model: OPUS }) });
+  });
+});
+
+test("an offer naming the caller's own model in another case is not refused and reaches Desktop as written", async () => {
+  await inAskerScene({ model: OPUS }, async (scene) => {
+    const call = startCall("ask-1", {
+      model: OWN_MODEL_IN_OTHER_CASE,
+      initiation: "offer",
+      prompt: undefined,
+    });
+    scene.program.say(call);
+    await until(() => callsOn(scene.seen(), SESSION_SERVER).length === 1, "Desktop read the offer");
+
+    expect(scene.seen()).toContain(call);
+  });
+});
+
+test("a caller on an unlisted model asking for it in another case with an effort is refused with the picker list", async () => {
+  await inAskerScene({ model: "claude-custom-unlisted" }, async ({ program, seen, store }) => {
+    program.say(startCall("ask-1", { model: "Claude-Custom-Unlisted", effort: "low" }));
+    await until(() => answersRead(program, "ask-1").length === 1, "refusal reached the program");
+
+    const [answer] = answersRead(program, "ask-1");
+    expect(answer?.isError).toBe(true);
+    expect(answer?.text).toBe(`Unknown model "Claude-Custom-Unlisted". Available: ${LISTED}.`);
+    expect(callsOn(seen(), SESSION_SERVER)).toEqual([]);
+    expect(leftIn(store)).toEqual([]);
+  });
+});
+
+test("the caller's own model in another case with a date suffix is accepted and normalized on launch", async () => {
+  await inAskerScene({ model: OPUS }, async (scene) => {
+    scene.program.say(startCall("ask-1", { model: "Claude-Opus-5-5-20261001" }));
+    await until(() => callsOn(scene.seen(), SESSION_SERVER).length === 1, "Desktop read the call");
+
+    expect(await startAnswered(scene, "ask-1", { model: "Claude-Opus-5-5-20261001" })).toContain(
+      `--model=${OPUS} `,
+    );
+    const [recorded] = await answerRecording(scene, 1);
+    await until(() => answersRead(scene.program, "ask-1").length === 1, "answer reached the program");
+
+    expect(recorded).toMatchObject({ tool: "set_session_model", args: onChild({ model: OPUS }) });
+    expect(answersRead(scene.program, "ask-1")[0]?.text).toContain(
+      `started on "${OPUS}" before its first turn, as asked`,
     );
   });
 });

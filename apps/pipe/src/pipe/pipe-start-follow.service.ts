@@ -1,13 +1,7 @@
 import { describeError } from "./pipe-relay-framing.policy.ts";
 import { answerOfReply } from "./pipe-start-call.policy.ts";
 import { claimOf, isRecordOf, recordNameOf, type StartClaim } from "./pipe-start-intent.policy.ts";
-import {
-  isSameModel,
-  type JsonObject,
-  parsedObject,
-  pickerFormOf,
-  trimmed,
-} from "./pipe-start-model.policy.ts";
+import { type JsonObject, parsedObject, pickerFormOf, trimmed } from "./pipe-start-model.policy.ts";
 import type { Asked } from "./pipe-start-note.policy.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
 
@@ -89,11 +83,18 @@ function onStore<Answer>(
 /** Has Desktop record what `claim`'s session started on, answering why it could not when it could not. */
 async function recordOnDesktop(state: FollowState, claim: StartClaim): Promise<StartOutcome> {
   let model: string | undefined;
-  // Where the launcher put only a context window on the model Desktop launched, Desktop already records that
-  // model, and asking it to record it again has Desktop send the session its own form of it, which takes the
-  // window asked for off again. So Desktop is asked only where the model itself is another one.
-  if (claim.setModel !== undefined && !isSameModel(claim.setModel, claim.insteadOf)) {
-    model = pickerFormOf(claim.setModel);
+  // Where the launcher put only a context window on the model Desktop launched, Desktop already records that exact
+  // id, and asking it to record it again has Desktop send the session its own form of it, which takes the window
+  // asked for off again. Where the picker id itself differs (including a letter-case fix), Desktop's record updates.
+  if (claim.setModel !== undefined) {
+    const nextModel = pickerFormOf(claim.setModel);
+    let oldModel: string | undefined;
+    if (claim.insteadOf !== undefined) {
+      oldModel = pickerFormOf(claim.insteadOf);
+    }
+    if (nextModel !== oldModel) {
+      model = nextModel;
+    }
   }
   const settings: (readonly [string, string, string | undefined])[] = [
     ["set_session_model", "model", model],

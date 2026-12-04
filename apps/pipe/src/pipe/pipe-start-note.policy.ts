@@ -1,5 +1,5 @@
 import type { StartClaim } from "./pipe-start-intent.policy.ts";
-import { isSameModel } from "./pipe-start-model.policy.ts";
+import { isExactModel, windowTagOf } from "./pipe-start-model.policy.ts";
 
 /*
  * What a session's program is told, with Claude Desktop's answer to its `start_session` call, about the model and
@@ -35,6 +35,25 @@ function leftNoteOf(words: string, ranOn: Asked | undefined): string {
   return `[seatd-pipe: the new session was left on what Desktop chose${named}, not ${words}: it had started before this session's launcher could tell its launcher what was asked. Changing its model now would stop its first turn; get_session shows what it runs on.]`;
 }
 
+/** Whether `claim` runs on `askedModel` (same case and requested context window), and the display model name. */
+function modelMatchOf(
+  askedModel: string | undefined,
+  claim: StartClaim,
+): { readonly isOnModel: boolean; readonly ranModel: string | undefined } {
+  if (askedModel === undefined) {
+    return { isOnModel: true, ranModel: claim.runsOn };
+  }
+  const askedWindow = windowTagOf(askedModel).toLowerCase();
+  const actualWindow = (claim.runsWindow ?? windowTagOf(claim.runsOn ?? "")).toLowerCase();
+  const isOnModel =
+    isExactModel(claim.runsOn, askedModel) && (askedWindow === "" || actualWindow === askedWindow);
+  let ranModel = claim.runsOn;
+  if (ranModel !== undefined && askedWindow !== "" && actualWindow !== "" && windowTagOf(ranModel) === "") {
+    ranModel = `${ranModel}${actualWindow}`;
+  }
+  return { isOnModel, ranModel };
+}
+
 /**
  * The note for a start that named a session. `claim` is what the new session's launcher left, none when it has not
  * said yet; `unrecorded` is why Desktop's record of the session could not be brought to the model, when it could not.
@@ -58,14 +77,14 @@ function startNoteOf(
   if (claim === undefined) {
     return `[seatd-pipe: the new session's launcher has not said what it started on yet, so it is not confirmed on ${words}. It takes that when it starts on this machine; get_session shows what it runs on.]`;
   }
-  const isOnModel = asked.model === undefined || isSameModel(claim.runsOn, asked.model);
+  const { isOnModel, ranModel } = modelMatchOf(asked.model, claim);
   const isAtEffort = asked.effort === undefined || claim.runsAt === asked.effort;
-  const ranOn = askedWordsOf({ model: claim.runsOn, effort: claim.runsAt });
+  const ranOn = askedWordsOf({ model: ranModel, effort: claim.runsAt });
   if (!(claim.canApply || (isOnModel && isAtEffort))) {
     return `[seatd-pipe: the new session was left on what Desktop chose (${ranOn}), not ${words}: this session is not in bypass permissions mode, where the app asks the user before one session changes another's model or effort. Changing its model now would stop its first turn.]`;
   }
   if (!isOnModel) {
-    return `[seatd-pipe: the new session runs on "${claim.runsOn ?? "Desktop's default"}", not "${asked.model ?? ""}": its launcher could not put that model on its launch, and left it as Desktop launched it.]`;
+    return `[seatd-pipe: the new session runs on "${ranModel ?? "Desktop's default"}", not "${asked.model ?? ""}": its launcher could not put that model on its launch, and left it as Desktop launched it.]`;
   }
   let recorded = "";
   if (unrecorded !== undefined) {

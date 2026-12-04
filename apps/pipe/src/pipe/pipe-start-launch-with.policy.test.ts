@@ -117,6 +117,14 @@ test("a window tag asked for the model Desktop already launched is put on it", (
   expect(launch.claim).toMatchObject({ setModel: WINDOW_200K, insteadOf: OPUS });
 });
 
+test("an uppercase window tag on a listed model is lower-cased and never rewrites a matching launch", () => {
+  const tagged = desktopArgs({ model: OPUS_TAGGED });
+  expect(launchWith(intentWith({ model: `${OPUS}[1M]` }), tagged).args).toEqual(tagged);
+
+  const upgraded = launchWith(intentWith({ model: `${OPUS}[1M]` }), desktopArgs({ model: OPUS }));
+  expect(modelOfArgs(upgraded.args)).toBe(OPUS_TAGGED);
+});
+
 test("a model the launch's own picker does not list is never put in place", () => {
   const launch = launchWith(intentWith({ model: "claude-invented-9" }), CAN_APPLY_ARGS);
 
@@ -203,6 +211,7 @@ test("nothing is changed when the intent may not be applied, and the claim says 
   expect(launch.args).toEqual(CAN_APPLY_ARGS);
   expect(launch.claim).toEqual({
     runsOn: FABLE,
+    runsWindow: "[1m]",
     runsAt: "high",
     setModel: undefined,
     setEffort: undefined,
@@ -235,6 +244,15 @@ test("a card's session keeps a model a person picked on the card, which is not t
 
   expect(launch.args).toEqual(args);
   expect(launch.claim).toMatchObject({ runsOn: NEON, setModel: undefined, insteadOf: undefined });
+});
+
+test("a card's session keeps a dated form of the asked model a person picked on the card", () => {
+  const dated = "claude-opus-5-5-20261001";
+  const args = desktopArgs({ model: dated });
+  const launch = launchWith(cardWith({ model: OPUS }), args);
+
+  expect(launch.args).toEqual(args);
+  expect(launch.claim).toMatchObject({ runsOn: dated, setModel: undefined, insteadOf: undefined });
 });
 
 test("a card's session never has its window changed, tagged or not", () => {

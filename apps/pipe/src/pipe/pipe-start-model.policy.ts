@@ -64,13 +64,22 @@ function pickerFormOf(model: string): string {
   return model.trim().replace(WINDOW_TAG, "");
 }
 
+function undatedFormOf(model: string): string {
+  return pickerFormOf(model).replace(DATE_TAG, "");
+}
+
 function normalFormOf(model: string): string {
-  return pickerFormOf(model).replace(DATE_TAG, "").toLowerCase();
+  return undatedFormOf(model).toLowerCase();
 }
 
 /** Whether two names are one model to Desktop's picker, whatever their window tag, date or case. */
 function isSameModel(one: string | undefined, other: string | undefined): boolean {
   return one !== undefined && other !== undefined && normalFormOf(one) === normalFormOf(other);
+}
+
+/** Whether two names are one model in the same letter case, ignoring date and window tag. */
+function isExactModel(one: string | undefined, other: string | undefined): boolean {
+  return one !== undefined && other !== undefined && undatedFormOf(one) === undatedFormOf(other);
 }
 
 /** What follows `flag` on a launch, in either spelling. */
@@ -131,17 +140,25 @@ function listedIdOf(asked: string, models: readonly string[]): string | undefine
 }
 
 /**
- * The caller's own model as the id its own launch names it, with the window tag `asked` carries, when `asked` is that
- * model in another letter case (`Claude-Opus-5-5` for a caller on `claude-opus-5-5[1m]`); nothing for any other name.
- * Desktop starts the child of such a call on the caller's model, which is the model asked, so the call is no wrong
- * id. The window is no part of the name: a caller that names none asked for none, and its child keeps the window
- * Desktop gives it.
+ * The caller's own model as its listed id, with the window tag `asked` carries (lower-cased), when `asked` names
+ * that model in another letter case (with or without a date suffix) and the caller's own model is listed in `models`;
+ * nothing for any other name or an unlisted own model. Desktop drops an unknown case to the caller's model on 3P
+ * Desktop and passes it verbatim on 1P Desktop (where the child's launcher normalizes it). The window is no part of
+ * the name: a caller that names none asked for none, and its child keeps the window Desktop gives it.
  */
-function ownModelNamedBy(asked: string, own: string | undefined): string | undefined {
-  if (own === undefined || pickerFormOf(asked).toLowerCase() !== pickerFormOf(own).toLowerCase()) {
+function ownModelNamedBy(
+  asked: string,
+  own: string | undefined,
+  models: readonly string[] = [],
+): string | undefined {
+  if (own === undefined || !isSameModel(asked, own)) {
     return undefined;
   }
-  return `${pickerFormOf(own)}${windowTagOf(asked).toLowerCase()}`;
+  const listed = listedIdOf(own, models);
+  if (listed === undefined) {
+    return undefined;
+  }
+  return `${listed}${windowTagOf(asked).toLowerCase()}`;
 }
 
 /** The context-window tag a model's name ends with, such as `[1m]`; empty when it has none. */
@@ -195,6 +212,7 @@ export {
   effortFor,
   effortOfArgs,
   isEffort,
+  isExactModel,
   isSameModel,
   listedIdOf,
   ownModelNamedBy,
