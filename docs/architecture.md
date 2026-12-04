@@ -87,8 +87,10 @@ schema, and the model ids Desktop accepts. Two channels carry it.
   own store (`agy-pinned-servers.sqlite.ts`): `agy` keeps the servers there, in
   `trajectory_metadata_blob`, and declares their tools up front, where its budget drops most of them.
   The row is read without a lock and without write access, so a conversation already clean resumes
-  even while another `agy` writes to the store, and nothing is written to the store for it: no
-  checkpoint, and no WAL created where there was none. One that holds a dead bridge's servers has them taken out under the write lock
+  even while another `agy` writes to the store, and its database and WAL are not written: no
+  checkpoint, and no WAL created where there was none. A store with a WAL is read through it, which
+  marks the read in the WAL's shared-memory index (`-shm`), creating that index if it is missing, as
+  `agy`'s own readers do. One that holds a dead bridge's servers has them taken out under the write lock
   (`agy-pinned-servers.policy.ts`), and the same conversation resumes with its own context and the
   folder's servers, lazily, at the live address. After a resume of a conversation the store showed
   clean, the map records that it holds none, so a launch with `--agy-reads=off`, which never opens

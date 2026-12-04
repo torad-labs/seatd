@@ -142,6 +142,40 @@ test("beside an empty WAL, a clean row leaves the database and the WAL as they w
   }
 });
 
+test("a store reached through a link to its file is read through the WAL beside the file it links to", async () => {
+  await withStore([EMPTIED], async (home, path) => {
+    // The person keeps the conversation's file elsewhere, and agy's folder holds a link to it.
+    const target = `${home}/disk/${CONVERSATION}.db`;
+    await Bun.$`mkdir -p ${home}/disk && mv ${path} ${target} && ln -s ${target} ${path}`.quiet();
+    await withoutWalFiles(path);
+    const latest = metadataWith(BRIDGE_SPEC);
+    await leftByStoppedAgy(target, latest);
+    const originals: Uint8Array[] = [];
+    expect(await unpinAgyConversation(home, CONVERSATION, keptBy(originals))).toEqual({
+      kind: "clean",
+      removed: 1,
+    });
+    expect(originals).toEqual([latest]);
+    expect(rowsOf(target)).toEqual([EMPTIED]);
+  });
+});
+
+test("a store reached through a linked folder is read through the WAL beside it", async () => {
+  await withStore([EMPTIED], async (home, path) => {
+    // The person moved agy's folder to another disk and linked it back.
+    await Bun.$`mkdir -p ${home}/disk && mv ${home}/.gemini ${home}/disk/gemini && ln -s ${home}/disk/gemini ${home}/.gemini`.quiet();
+    const latest = metadataWith(BRIDGE_SPEC);
+    await leftByStoppedAgy(path, latest);
+    const originals: Uint8Array[] = [];
+    expect(await unpinAgyConversation(home, CONVERSATION, keptBy(originals))).toEqual({
+      kind: "clean",
+      removed: 1,
+    });
+    expect(originals).toEqual([latest]);
+    expect(rowsOf(path)).toEqual([EMPTIED]);
+  });
+});
+
 test("a clean conversation is called clean while another writer holds its store", async () => {
   await withStore([EMPTIED], async (home, path) => {
     await whileWriteLocked(path, async () => {

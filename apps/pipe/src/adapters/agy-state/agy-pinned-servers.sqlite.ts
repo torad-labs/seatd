@@ -12,10 +12,12 @@ import { unpinnedBridgeServersOf } from "./agy-pinned-servers.policy.ts";
  *
  * The row is first read without a lock and without write access (`agy` keeps its store in WAL mode, where a reader
  * waits for no writer), so a conversation already clean is called clean even while another `agy` writes to it, and
- * its store is not written: a read-write connection that is the last to close checkpoints the WAL into the database.
- * A store with no WAL is opened immutable, since a read-only open would create the WAL and its index and leave them;
- * with no WAL there is no newer row to miss. One with a WAL is opened read-only and read through it, which writes
- * nothing but a reader's mark in the WAL's shared-memory index, as `agy`'s own readers do. Apple's SQLite keeps an
+ * its database and WAL are not written: a read-write connection that is the last to close checkpoints the WAL into
+ * the database.
+ * A store with no WAL beside the file SQLite opens for it is read immutable, since a read-only open would create the
+ * WAL and its index and leave them; with no WAL there is no newer row to miss. One with a WAL is opened read-only and
+ * read through it, which writes to neither the database nor the WAL: it marks its read in the WAL's shared-memory
+ * index (the `-shm`), creating that index when it is missing, as `agy`'s own readers do. Apple's SQLite keeps an
  * empty WAL and its index beside a closed store, so on macOS a store at rest takes that path; measured there, it
  * leaves the database and the WAL as they were. Only a conversation with
  * servers to remove is opened for writing, takes the write lock, reads the row again under it, and rewrites it.
@@ -122,24 +124,40 @@ function rewrittenUnderLock(db: Database, options: UnpinOptions): AgyUnpinOutcom
     .immediate();
 }
 
-/** What the row calls for, read without writing anything to the store at `path`. */
-function seenPlanOf(path: string, hasWal: boolean): RowPlan {
-  if (!hasWal) {
-    const uriPath = path.split("/").map(encodeURIComponent).join("/");
-    using db = new Database(
-      `file:${uriPath}?immutable=1`,
-      constants.SQLITE_OPEN_READONLY + constants.SQLITE_OPEN_URI,
-    );
-    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
-    return rowPlanOf(db);
+function immutableOpenOf(path: string): Database {
+  const uriPath = path.split("/").map(encodeURIComponent).join("/");
+  const db = new Database(
+    `file:${uriPath}?immutable=1`,
+    constants.SQLITE_OPEN_READONLY + constants.SQLITE_OPEN_URI,
+  );
+  db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+  return db;
+}
+
+/**
+ * What the row calls for, read without writing to the database or its WAL at `path`. SQLite names the WAL after the
+ * file it resolves `path` to, a link to the file followed, so the WAL is looked for beside the file SQLite names.
+ */
+async function seenPlanOf(path: string): Promise<RowPlan> {
+  {
+    using db = immutableOpenOf(path);
+    const named = db
+      .query<{ file: string }, []>("SELECT file FROM pragma_database_list WHERE name = 'main'")
+      .get();
+    if (named === null) {
+      throw new Error("SQLite names no file for it");
+    }
+    if (!(await Bun.file(`${named.file}-wal`).exists())) {
+      return rowPlanOf(db);
+    }
   }
   using db = new Database(path, { readonly: true });
   db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
   return rowPlanOf(db);
 }
 
-function unpinIn(path: string, options: UnpinOptions, hasWal: boolean): AgyUnpinOutcome {
-  const seen = seenPlanOf(path, hasWal);
+async function unpinIn(path: string, options: UnpinOptions): Promise<AgyUnpinOutcome> {
+  const seen = await seenPlanOf(path);
   if (seen.kind !== "unpin") {
     return seen;
   }
@@ -165,7 +183,7 @@ async function unpinAgyConversation(
     return { kind: "kept", reason: "agy has no store file for it here" };
   }
   try {
-    return unpinIn(path, options, await Bun.file(`${path}-wal`).exists());
+    return await unpinIn(path, options);
   } catch (error: unknown) {
     return { kind: "kept", reason: `its store could not be rewritten (${String(error)})` };
   }
