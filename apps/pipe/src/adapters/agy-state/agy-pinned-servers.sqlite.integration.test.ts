@@ -75,6 +75,7 @@ const EMPTIED = metadataHolding(new Uint8Array());
 async function withStore(
   rows: readonly Uint8Array[],
   run: (home: string, path: string) => Promise<void>,
+  rowId: (index: number) => string | null = (index: number): string => `row-${index}`,
 ): Promise<void> {
   const home = `/tmp/seatd-agy-unpin-${crypto.randomUUID()}`;
   const path = `${home}/.gemini/antigravity-cli/conversations/${CONVERSATION}.db`;
@@ -84,10 +85,7 @@ async function withStore(
       using db = new Database(path, { create: true });
       db.exec("CREATE TABLE trajectory_metadata_blob (id text DEFAULT 'main', data blob, PRIMARY KEY (id))");
       rows.forEach((metadata, index) => {
-        db.query("INSERT INTO trajectory_metadata_blob (id, data) VALUES (?, ?)").run(
-          `row-${index}`,
-          metadata,
-        );
+        db.query("INSERT INTO trajectory_metadata_blob (id, data) VALUES (?, ?)").run(rowId(index), metadata);
       });
     }
     await run(home, path);
@@ -121,6 +119,20 @@ test("a conversation's bridge servers are taken out of agy's own store, and a se
     expect(rowsOf(path)).toEqual([EMPTIED]);
     expect(await unpinAgyConversation(home, CONVERSATION, kept)).toEqual({ kind: "clean", removed: 0 });
   });
+});
+
+test("the one row is rewritten even when its id is NULL, which SQLite allows in a text primary key", async () => {
+  await withStore(
+    [metadataWith(BRIDGE_SPEC)],
+    async (home, path) => {
+      expect(await unpinAgyConversation(home, CONVERSATION, keptBy([]))).toEqual({
+        kind: "clean",
+        removed: 1,
+      });
+      expect(rowsOf(path)).toEqual([EMPTIED]);
+    },
+    () => null,
+  );
 });
 
 test("the row's original is handed over byte for byte while the store still holds it, before the row changes", async () => {

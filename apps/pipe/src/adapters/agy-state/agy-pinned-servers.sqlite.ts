@@ -32,7 +32,8 @@ interface UnpinOptions {
 }
 
 interface MetadataRow {
-  readonly id: string;
+  /** SQLite's own row id: unlike `id`, never NULL, so the UPDATE reaches the row that was read. */
+  readonly rowNumber: number;
   readonly metadata: Uint8Array;
 }
 
@@ -53,7 +54,7 @@ function unpinIn(path: string, options: UnpinOptions): AgyUnpinOutcome {
   return db
     .transaction((): AgyUnpinOutcome => {
       const rows = db
-        .query<MetadataRow, []>("SELECT id, data AS metadata FROM trajectory_metadata_blob")
+        .query<MetadataRow, []>("SELECT rowid AS rowNumber, data AS metadata FROM trajectory_metadata_blob")
         .all();
       const [row, extra] = rows;
       if (row === undefined || extra !== undefined || !(row.metadata instanceof Uint8Array)) {
@@ -67,7 +68,10 @@ function unpinIn(path: string, options: UnpinOptions): AgyUnpinOutcome {
         return { kind: "clean", removed: 0 };
       }
       options.keepOriginal(row.metadata);
-      db.query("UPDATE trajectory_metadata_blob SET data = ? WHERE id = ?").run(unpinned.metadata, row.id);
+      db.query("UPDATE trajectory_metadata_blob SET data = ? WHERE rowid = ?").run(
+        unpinned.metadata,
+        row.rowNumber,
+      );
       return { kind: "clean", removed: unpinned.removed };
     })
     .immediate();
@@ -83,8 +87,11 @@ async function unpinAgyConversation(
     return { kind: "kept", reason: "agy's own files are not opened here (--agy-reads=off)" };
   }
   const path = conversationPathOf(home, agySessionId);
-  if (path === undefined || !(await Bun.file(path).exists())) {
-    return { kind: "kept", reason: "agy keeps no such conversation here" };
+  if (path === undefined) {
+    return { kind: "kept", reason: "no agy home, or the id cannot name a conversation of agy's" };
+  }
+  if (!(await Bun.file(path).exists())) {
+    return { kind: "kept", reason: "agy has no store file for it here" };
   }
   try {
     return unpinIn(path, options);

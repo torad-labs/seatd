@@ -125,9 +125,7 @@ async function resumePlanOf(
   }
   const unpinned = await deps.unpinAgyConversation(held);
   if (unpinned.kind === "kept") {
-    deps.log(
-      `seatd-pipe: agy's conversation ${held} keeps the servers it was created with: ${unpinned.reason}`,
-    );
+    deps.log(`seatd-pipe: left agy's conversation ${held} as it was: ${unpinned.reason}`);
     return { mapped, existing, resume };
   }
   if (unpinned.removed > 0) {
