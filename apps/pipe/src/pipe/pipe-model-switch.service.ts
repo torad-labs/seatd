@@ -71,12 +71,14 @@ function watchChild(state: SwitchState, child: PipeChild): void {
   void child.exited.then(
     (exit) => {
       if (child === state.current && !state.isSwitching) {
+        state.clearWaiting?.cancel();
         state.finished.resolve(exit);
       }
     },
     (error: unknown) => {
       state.deps.err(`seatd-pipe: child exit watch failed: ${describeError(error)}`);
       if (child === state.current && !state.isSwitching) {
+        state.clearWaiting?.cancel();
         state.finished.reject(error);
       }
     },
@@ -153,6 +155,9 @@ function decideControl(state: SwitchState, line: string): ControlDecision {
     return "consume";
   }
   const model = modelOfControlLine(line);
+  if (model !== undefined && state.clearWaiting !== undefined) {
+    return { later: state.clearWaiting.done.promise };
+  }
   const nextSwitch = switchForModel(state.switches, model);
   if (model === undefined || nextSwitch?.prefix === state.activeSwitch?.prefix) {
     if (model !== undefined) {

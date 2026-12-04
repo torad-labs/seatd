@@ -137,10 +137,10 @@ function clearResultFrame(clear: TypedClear, ids: { readonly newId: string; read
  */
 function notClearedFrame(
   clear: TypedClear,
-  ids: { readonly oldId: string; readonly uuid: string },
+  ids: { readonly oldId: string; readonly uuid: string; readonly reason?: string },
   unstartedModel?: string,
 ): string {
-  let words = NOT_CLEARED_WORDS;
+  let words = ids.reason ?? NOT_CLEARED_WORDS;
   if (unstartedModel !== undefined) {
     words = `The conversation was not cleared: neither a new program for ${unstartedModel} nor the one before could be started.`;
   }

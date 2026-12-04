@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  answerDrain,
   answerInitialize,
   CLEAR_UUID,
   clearFramesOf,
@@ -67,6 +68,7 @@ async function clearUnanswered(
 ): Promise<{ readonly fresh: FakeProcess | undefined; readonly id: string }> {
   const { host } = session;
   host.send(`${typed("/clear", "", clear.uuid)}\n`);
+  await answerDrain(host.started.at(-1));
   await until(() => host.started.length === clear.startedAfter, "a fresh translator for the clear");
   const fresh = host.started[clear.startedAfter - 1];
   const id = freshIdOf(fresh) ?? "";
@@ -153,6 +155,7 @@ test("a second clear that is rolled back still gives Desktop the first clear's e
       await until(() => seen().length === 1, "the first conversation's init");
       const one = await clearUnanswered(session, { uuid: CLEAR_UUID, startedAfter: SECOND });
       host.send(`${typed("/clear", "", SECOND_CLEAR)}\n`);
+      await answerDrain(one.fresh);
       await until(() => host.started.length === FOURTH, "the second clear rolled back");
       const rolledBack = host.started.at(-1);
       expect(rolledBack?.argv).toContain(`--resume=${one.id}`);

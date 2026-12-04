@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  answerDrain,
   answerInitialize,
   BRIEF,
   CLEAR_UUID,
@@ -55,6 +56,7 @@ for (const scene of [
       await until(() => seen().length === 1, "the first conversation's init");
 
       host.send(`${typed("/clear")}\n`);
+      await answerDrain(first);
       await until(() => host.started.length === SECOND, "a fresh program for the same model");
       const [, fresh] = host.started;
       const newId = freshIdOf(fresh) ?? "";
@@ -97,6 +99,7 @@ test("/reset and /new, typed with words after them, clear a translated session a
     await onSession(launchArgsOn(GEMINI), async ({ host, running, first }) => {
       first?.say(initOf(OLD_ID, GEMINI));
       host.send(`${typed(words)}\n`);
+      await answerDrain(first);
       await until(() => host.started.length === SECOND, `cleared by ${words}`);
       const [, fresh] = host.started;
       expect(inputOf(first)).not.toContain(words);
@@ -126,6 +129,7 @@ test("a /clear sent while a turn runs is run once that turn's result has passed,
       expect(inputOf(first)).not.toContain("/clear");
 
       first?.say(resultOf(OLD_ID));
+      await answerDrain(first);
       await until(() => host.started.length === SECOND, "cleared after the turn's result");
       const [, fresh] = host.started;
       const newId = freshIdOf(fresh) ?? "";
@@ -151,6 +155,7 @@ test("a /clear whose fresh program cannot start leaves the session on its conver
     async ({ host, running, first, seen }) => {
       first?.say(initOf(OLD_ID, GEMINI));
       host.send(`${typed("/clear")}\n`);
+      await answerDrain(first);
       await until(() => host.started.length === THIRD, "rolled back");
       const [, , rolledBack] = host.started;
       expect(rolledBack?.argv).toContain(`--resume=${OLD_ID}`);

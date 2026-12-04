@@ -61,6 +61,8 @@ interface AcpSessionState {
   /** The model ids the brief lists, or why it lists none; asked again at the next open while there are none. */
   modelIds: BriefModelIds | undefined;
   readonly queuedActions: QueuedAction[];
+  /** Answered by the action drain, never by a turn-result or a provisional replay. */
+  drainRequests?: string[];
   kickActions(): void;
   /** Immediate control replies already under way, so closing can let them land before the process ends. */
   readonly pendingImmediate: Set<Promise<void>>;

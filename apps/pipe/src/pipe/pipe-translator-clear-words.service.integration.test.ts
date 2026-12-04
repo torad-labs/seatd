@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  answerDrain,
   CLEAR_UUID,
   clearFramesOf,
   FABLE,
@@ -38,6 +39,24 @@ function wordsOf(line: string | undefined): string {
   return JSON.stringify(JSON.parse(line ?? "{}"));
 }
 
+test("an old translator without a positive drain receipt stays on its conversation and receives later input", async () => {
+  await onSession(launchArgsOn(GEMINI), async ({ host, first, seen, running }) => {
+    const next = typed("keep this conversation", "", "after-clear");
+    host.send(`${typed("/clear")}\n${next}\n`);
+    await answerDrain(first, false);
+    await until(() => inputOf(first).includes(next), "later input released to the unchanged program");
+    expect(host.started).toHaveLength(1);
+    expect(seen().filter((line) => line.includes('"type":"result"'))).toEqual([
+      expect.stringContaining("not cleared"),
+    ]);
+    expect(seen().some((line) => line.includes("drained") || line.includes("conversation_reset"))).toBe(
+      false,
+    );
+    first?.end({ code: 0, signal: undefined });
+    expect(await running).toBe(0);
+  });
+});
+
 test("a request of Desktop's the program never answered before a clear is said not done because the conversation was cleared", async () => {
   await onSession(launchArgsOn(GEMINI), async ({ host, running, first, seen }) => {
     first?.say(initOf(OLD_ID, GEMINI));
@@ -45,6 +64,7 @@ test("a request of Desktop's the program never answered before a clear is said n
     await until(() => inputOf(first).includes('"ctx-1"'), "the request reached the program");
 
     host.send(`${typed("/clear")}\n`);
+    await answerDrain(first);
     await until(() => host.started.length === SECOND, "a fresh translator for the clear");
     await until(() => seen().some((line) => line.includes('"ctx-1"')), "the request answered");
     const answered = wordsOf(seen().find((line) => line.includes('"ctx-1"')));
@@ -62,6 +82,7 @@ test("a clear whose fresh translator and rollback both fail to start answers the
     async ({ host, running, first, seen }) => {
       first?.say(initOf(OLD_ID, GEMINI));
       host.send(`${typed("/clear")}\n`);
+      await answerDrain(first);
       await until(() => host.started.length === THIRD, "the fresh translator and the rollback tried");
       const code = await running;
       expect(code).not.toBe(0);
@@ -91,6 +112,7 @@ test("a fresh translator that takes over and dies at once leaves Desktop the cle
       first?.say(initOf(OLD_ID, GEMINI));
       await until(() => seen().length === 1, "the first conversation's init");
       host.send(`${typed("/clear")}\n`);
+      await answerDrain(first);
       expect(await running).not.toBe(0);
       const told = clearFramesOf(seen());
       expect(told).toMatchObject([
@@ -121,6 +143,7 @@ test("a fresh translator that took over before seatd could be told of it leaves 
       await until(() => seen().length === 1, "the first conversation's init");
       isClearing = true;
       host.send(`${typed("/clear")}\n`);
+      await answerDrain(first);
       await running;
       const told = clearFramesOf(seen());
       expect(told).toMatchObject([

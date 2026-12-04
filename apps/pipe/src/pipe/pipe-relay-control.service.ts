@@ -130,6 +130,9 @@ async function completeControlLine(host: RelayControlHost, line: Uint8Array, tex
   }
   if (decision === "consume" || "later" in decision) {
     if (decision !== "consume") {
+      if (decision.inquiry !== undefined) {
+        await host.send(decision.inquiry);
+      }
       host.holdUntil(line, decision.later);
     }
     host.isAtBoundary = true;

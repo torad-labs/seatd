@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import {
+  answerDrain,
   BRIEF,
   GEMINI,
   INITIALIZE,
@@ -61,6 +62,7 @@ test("a line seatd puts in while a /clear waits is handed back unwritten, and th
       expect(inputOf(first)).not.toContain(PEER_UUID);
 
       first?.say(resultOf(OLD_ID));
+      await answerDrain(first);
       await until(() => host.started.length === SECOND, "cleared after the turn's result");
       const [, fresh] = host.started;
       offerLine(daemon, "43", peerLine);

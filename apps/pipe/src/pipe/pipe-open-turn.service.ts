@@ -69,6 +69,8 @@ interface OpenTurnWatch {
   onUserLine(text?: string): void;
   /** Whether a turn is currently open on the active program. */
   isTurnOpen(): boolean;
+  /** The current translator acknowledged the in-order queue boundary after writing its results. */
+  confirmDrained(): void;
   /** Waits until no turn is open: true then, false once `signal` aborts first. */
   waitUntilIdle(options?: { readonly signal?: AbortSignal }): Promise<boolean>;
   /** Clears a program-initiated request (e.g. AskUserQuestion) that was answered out-of-band. */
@@ -224,6 +226,10 @@ function createOpenTurnWatch(
       notifyWatchIdle(state);
     },
     onUserLine: (text?: string): void => openTurn(state.running, inputKeyOf(text)),
+    confirmDrained: (): void => {
+      endTurn(state.running);
+      notifyWatchIdle(state);
+    },
     isTurnOpen: (): boolean => isWatchTurnOpen(state),
     waitUntilIdle: (waitOptions?: { readonly signal?: AbortSignal }): Promise<boolean> =>
       waitForIdle(() => isWatchTurnOpen(state), state.idleWaiters, waitOptions?.signal),

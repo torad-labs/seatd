@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  answerDrain,
   BRIEF,
   GEMINI,
   INITIALIZE,
@@ -70,6 +71,7 @@ test("a message queued behind the running turn runs before the /clear typed afte
       first?.say(echoOf(FIRST_UUID));
       first?.say(RUNNING);
       first?.say(resultOf(OLD_ID));
+      await answerDrain(first);
       await until(() => host.started.length === SECOND, "cleared once the queued message's turn ended");
       const [, fresh] = host.started;
       expect(inputOf(fresh)).not.toContain(FIRST_UUID);
@@ -94,6 +96,7 @@ test("two messages queued behind the running turn both run before the /clear typ
 
       first?.say(echoOf(SECOND_UUID));
       first?.say(resultOf(OLD_ID));
+      await answerDrain(first);
       await until(() => host.started.length === SECOND, "cleared once both had run");
       host.started.at(-1)?.end({ code: 0, signal: undefined });
       expect(await running).toBe(0);
@@ -110,6 +113,7 @@ test("a message the program takes into the running turn keeps no turn open after
       await queueThenClear(scene, [FIRST_UUID]);
       first?.say(echoOf(FIRST_UUID));
       first?.say(resultOf(OLD_ID));
+      await answerDrain(first);
       await until(() => host.started.length === SECOND, "cleared after the one turn's result");
       host.started.at(-1)?.end({ code: 0, signal: undefined });
       expect(await running).toBe(0);
@@ -129,6 +133,7 @@ test("a message sent after the /clear goes to the new conversation once the mess
       first?.say(resultOf(OLD_ID));
       first?.say(echoOf(FIRST_UUID));
       first?.say(resultOf(OLD_ID));
+      await answerDrain(first);
       await until(() => host.started.length === SECOND, "cleared");
       const [, fresh] = host.started;
       await until(
@@ -158,6 +163,7 @@ test("of two messages sent at once, the second keeps the turn open after the fir
 
     first?.say(echoOf(SECOND_UUID));
     first?.say(resultOf(OLD_ID));
+    await answerDrain(first);
     await until(() => host.started.length === SECOND, "cleared once the second had run");
     host.started.at(-1)?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
@@ -194,6 +200,7 @@ test("only distinct main-turn user echoes take identical anonymous admissions; t
       expect(inputOf(first)).toContain(barrier);
       first?.say(merged.replace('"merged"', '"second-copy"'));
       first?.say(resultOf(OLD_ID));
+      await answerDrain(first);
       await until(() => host.started.length === SECOND, "cleared after the second copy");
       host.started[1]?.end({ code: 0, signal: undefined });
       expect(await running).toBe(0);

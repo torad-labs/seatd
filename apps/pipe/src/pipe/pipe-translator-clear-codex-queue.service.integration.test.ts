@@ -114,6 +114,7 @@ for (const { what, extra } of [
             "Codex queued the UUID-less line",
           );
           await clearIsWaiting(scene);
+          codex.feed();
           complete("turn-1");
           expect(await afterFirstResult(scene)).toBe(true);
           resume.resolve();

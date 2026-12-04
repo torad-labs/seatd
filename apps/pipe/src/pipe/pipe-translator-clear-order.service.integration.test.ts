@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  answerDrain,
   BRIEF,
   GEMINI,
   INITIALIZE,
@@ -48,6 +49,7 @@ test("a message over 64 KiB that comes in pieces after a waiting /clear runs aft
       expect(inputOf(first)).not.toContain(PASTE_UUID);
 
       first?.say(resultOf(OLD_ID));
+      await answerDrain(first);
       await until(() => host.started.length === SECOND, "cleared after the turn's result");
       const [, fresh] = host.started;
       await until(
@@ -75,6 +77,7 @@ test("a message still coming when the running turn ends lets the waiting /clear 
       await Bun.sleep(PAUSE_FOR_LINE_MS);
 
       first?.say(resultOf(OLD_ID));
+      await answerDrain(first);
       await until(() => host.started.length === SECOND, "cleared before the message's end came");
       const [, fresh] = host.started;
       host.send(`${pasted.slice(SECOND_READ)}\n`);
@@ -113,6 +116,7 @@ test("a subagent's line after its turn's result keeps no turn open, so a /clear 
       await Bun.sleep(PAUSE_FOR_LINE_MS);
 
       host.send(`${typed("/clear")}\n`);
+      await answerDrain(first);
       await until(() => host.started.length === SECOND, "cleared at once");
       const [, fresh] = host.started;
       expect(inputOf(first)).not.toContain("/clear");

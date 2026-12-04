@@ -1,3 +1,4 @@
+import { drainRequest, isDrainReceipt } from "../translator-drain.policy.ts";
 import {
   clearEchoFrame,
   clearResultFrame,
@@ -103,6 +104,25 @@ function settleClear(state: SwitchState, clear: TypedClear): void {
   }
 }
 
+/** Send the inquiry where the clear stood in stdin. Its private answer is evidence about this child alone. */
+function askForDrain(state: SwitchState, clear: TypedClear): ControlDecision {
+  const id = crypto.randomUUID();
+  const reply = Promise.withResolvers<void>();
+  const done = Promise.withResolvers<void>();
+  const waiting = { uuid: clear.uuid, done, isDrained: false, cancel: (): void => undefined };
+  state.clearWaiting = waiting;
+  const forget = state.stdoutRelay?.absorbResponse(id, (line: string): void => {
+    waiting.isDrained = isDrainReceipt(line);
+    reply.resolve();
+  });
+  waiting.cancel = (): void => {
+    forget?.();
+    waiting.isDrained = false;
+    reply.resolve();
+  };
+  return { inquiry: drainRequest(id), later: reply.promise };
+}
+
 /** What becomes of a user message from Desktop: a typed clear on a translator is run here; the rest go on. */
 function decideTypedClear(state: SwitchState, line: string, hooks: ClearHooks): ControlDecision {
   const waiting = state.clearWaiting;
@@ -117,11 +137,26 @@ function decideTypedClear(state: SwitchState, line: string, hooks: ClearHooks): 
     }
     return "pass";
   }
-  if (state.openTurn?.isTurnOpen() === true) {
-    state.clearWaiting ??= { uuid: clear.uuid, done: Promise.withResolvers<void>() };
-    return { later: state.openTurn.waitUntilIdle() };
+  if (state.stdoutRelay === undefined) {
+    state.deps.err("seatd-pipe: the conversation was not cleared: translator output is not relayed.");
+    return "consume";
   }
-  state.clearWaiting ??= { uuid: clear.uuid, done: Promise.withResolvers<void>() };
+  if (waiting === undefined) {
+    return askForDrain(state, clear);
+  }
+  if (!waiting.isDrained) {
+    state.stdoutRelay.insertLine(
+      notClearedFrame(clear, {
+        oldId: state.sessionId ?? "",
+        uuid: crypto.randomUUID(),
+        reason:
+          "The conversation was not cleared: the running program did not confirm that its queued work finished.",
+      }),
+    );
+    settleClear(state, clear);
+    return "consume";
+  }
+  state.openTurn?.confirmDrained();
   return clearSwapOf(state, clear, hooks);
 }
 

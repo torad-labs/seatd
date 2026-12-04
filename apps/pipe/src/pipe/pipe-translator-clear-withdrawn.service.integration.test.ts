@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  answerDrain,
   BRIEF,
   GEMINI,
   initOf,
@@ -51,6 +52,7 @@ test("a message withdrawn before the program started it keeps no turn open, so a
     first?.say(withdrawn(true));
 
     host.send(`${typed("/clear")}\n`);
+    await answerDrain(first);
     await until(() => host.started.length === SECOND, "cleared at once");
     host.started.at(-1)?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
@@ -83,6 +85,7 @@ test("a message withdrawn behind a running turn keeps the /clear waiting until t
       await withdrawThenClear(scene, true);
       expect(host.started.length).toBe(1);
       first?.say(resultOf(OLD_ID));
+      await answerDrain(first);
       await until(() => host.started.length === SECOND, "cleared after the running turn's result");
       host.started.at(-1)?.end({ code: 0, signal: undefined });
       expect(await running).toBe(0);
@@ -104,6 +107,7 @@ test("a withdrawal the program refused keeps the /clear waiting until the messag
         `{"type":"user","uuid":"${QUEUED_UUID}","isReplay":true,"message":{"role":"user","content":"x"}}`,
       );
       first?.say(resultOf(OLD_ID));
+      await answerDrain(first);
       await until(() => host.started.length === SECOND, "cleared after the message's own turn");
       host.started.at(-1)?.end({ code: 0, signal: undefined });
       expect(await running).toBe(0);

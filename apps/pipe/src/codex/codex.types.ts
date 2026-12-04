@@ -89,6 +89,7 @@ interface CodexState {
   readonly pendingMcp: Map<string, PendingMcp>;
   readonly sdkManifests: Map<string, SdkMcpManifest>;
   readonly queued: QueuedCodexAction[];
+  drainRequests?: string[];
   /** `<config>/sessions/<pid>.json`, written from startup until EOF whether or not codex is live. */
   readonly sessionRecord: SessionRecordStore;
   /** The Desktop session id the record carries until a thread opens (`--resume`, `--session-id` or a fresh id). */

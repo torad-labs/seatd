@@ -1,4 +1,5 @@
 import type { AcpSessionDeps, JsonRecord, ParsedMcpServers } from "./acp.types.ts";
+import { answerDrains, holdDrain } from "./acp-action-drain.service.ts";
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
 import { closeOpenCardsForHuman } from "./acp-elicitation.service.ts";
 import { admitTypedLine } from "./acp-hook-admission.service.ts";
@@ -83,7 +84,9 @@ function dispatchInputLine(state: AcpSessionState, rawLine: string): void {
       trackImmediate(state, handleQueuedControl(state, requestId, request), { requestId });
       return;
     }
-    state.queuedActions.push({ kind: "control", requestId, request });
+    if (!holdDrain(state, requestId, request)) {
+      state.queuedActions.push({ kind: "control", requestId, request });
+    }
     state.kickActions();
   } else if (kind === "user") {
     admitTypedLine(state, parsed, (verdict: PromptVerdict): void =>
@@ -174,7 +177,10 @@ function createAcpSessionState(
   };
 }
 
-function createActionDrain(state: AcpSessionState): {
+function createActionDrain(
+  state: AcpSessionState,
+  sealInbox: () => void,
+): {
   kick(): void;
   finish(): Promise<void> | undefined;
   readonly failure: Promise<never>;
@@ -189,6 +195,8 @@ function createActionDrain(state: AcpSessionState): {
       draining = undefined;
       if (nextRunnableActionIndex(state) >= 0) {
         kick();
+      } else if (state.queuedActions.length === 0 && state.wakeup?.isSelfTurnActive() !== true) {
+        answerDrains(state, sealInbox);
       }
     }, failed.reject);
   };
@@ -227,7 +235,7 @@ async function runAcpSession(
   state.ownedSchedules = ownedSchedulesOf(state);
   const wakeup = createWakeupCoordinator(state);
   state.wakeup = wakeup;
-  const drain = createActionDrain(state);
+  const drain = createActionDrain(state, (): void => inbox?.beginShutdown());
   options.onPart?.((): void => {
     // No hook starts after a forced end, and every one running is killed with its group, its env file removed.
     state.isClosed = true;

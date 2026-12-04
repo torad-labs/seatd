@@ -57,7 +57,7 @@ type SwapResult = RelaySink | { readonly sink: RelaySink; readonly isRolledBack?
 type ControlDecision =
   | "pass"
   | "consume"
-  | { readonly later: Promise<unknown> }
+  | { readonly later: Promise<unknown>; readonly inquiry?: Uint8Array }
   | { swap(): Promise<SwapResult>; onFailed?(): void; readonly shouldSendLine?: boolean };
 
 interface RelayOptions {

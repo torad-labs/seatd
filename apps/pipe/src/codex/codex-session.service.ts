@@ -1,4 +1,5 @@
 import type { JsonRecord } from "../acp/acp.types.ts";
+import { answerDrains, holdDrain } from "../acp/acp-action-drain.service.ts";
 import { EMPTY_USAGE } from "../acp/acp-control.policy.ts";
 import { controlError } from "../acp/acp-control-frames.policy.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
@@ -23,17 +24,16 @@ import { ensureHandoffForTurn, executeUserTurn } from "./codex-turn.service.ts";
  * `priority: "now"` via `turn/interrupt`, runs cross-model silent handoffs, and persists transcripts + thread maps.
  */
 
-function emitTurnError(state: CodexState, reason: string): void {
-  state.deps.writeLine(
-    errorResultFrame(
-      // The session the seat last ran, once one opened; until then the one it was started as.
-      { sessionId: state.resumeSessionId ?? state.earlySessionId, uuid: () => state.deps.uuid() },
-      reason,
-    ),
+function emitTurnError(state: CodexState, uuid: string, reason: string): void {
+  const frame = errorResultFrame(
+    // The session the seat last ran, once one opened; until then the one it was started as.
+    { sessionId: state.resumeSessionId ?? state.earlySessionId, uuid: () => state.deps.uuid() },
+    reason,
   );
+  state.deps.writeLine({ ...frame, ...Object.fromEntries([["user_message_uuid", uuid]]) });
 }
 
-async function liveForTurn(state: CodexState): Promise<LiveCodex | undefined> {
+async function liveForTurn(state: CodexState, uuid: string): Promise<LiveCodex | undefined> {
   const live = await ensureLiveCodex(state, {
     external: [],
     sdkNames: [],
@@ -41,7 +41,7 @@ async function liveForTurn(state: CodexState): Promise<LiveCodex | undefined> {
     manifests: new Map(),
   });
   if (live === undefined) {
-    emitTurnError(state, state.unusableReason ?? "codex is unavailable");
+    emitTurnError(state, uuid, state.unusableReason ?? "codex is unavailable");
   }
   return live;
 }
@@ -50,7 +50,7 @@ async function runCodexUserTurn(
   state: CodexState,
   entry: Extract<QueuedCodexAction, { readonly kind: "user" }>,
 ): Promise<void> {
-  const initial = await liveForTurn(state);
+  const initial = await liveForTurn(state, entry.uuid);
   if (initial === undefined) {
     return;
   }
@@ -63,8 +63,8 @@ async function runCodexUserTurn(
     });
   }
   const live = await ensureHandoffForTurn(state, initial, {
-    reopen: () => liveForTurn(state),
-    emitError: (reason: string) => emitTurnError(state, reason),
+    reopen: () => liveForTurn(state, entry.uuid),
+    emitError: (reason: string) => emitTurnError(state, entry.uuid, reason),
   });
   if (live === undefined || state.deps.shutdown?.aborted === true) {
     return;
@@ -127,7 +127,9 @@ function dispatchCodexLine(state: CodexState, rawLine: string, kick: () => void)
       request !== undefined &&
       !handleImmediateCodexControl(state, requestId, request)
     ) {
-      state.queued.push({ kind: "control", requestId, request });
+      if (!holdDrain(state, requestId, request)) {
+        state.queued.push({ kind: "control", requestId, request });
+      }
       kick();
     }
   } else if (kind === "user") {
@@ -153,7 +155,7 @@ async function runQueuedCodexAction(state: CodexState, next: QueuedCodexAction):
     if (next.kind === "control") {
       state.deps.writeLine(controlError(next.requestId, message));
     } else {
-      emitTurnError(state, message);
+      emitTurnError(state, next.uuid, message);
     }
     await state.sessionRecord
       .write({ isBusy: false, sessionId: state.resumeSessionId ?? state.earlySessionId })
@@ -268,6 +270,8 @@ async function runCodexSession(deps: CodexSessionDeps, inputLines: AsyncIterable
       drainTask = undefined;
       if (state.queued.length > 0) {
         kick();
+      } else if (state.deps.shutdown?.aborted !== true) {
+        answerDrains(state);
       }
     });
   };

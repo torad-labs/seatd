@@ -60,22 +60,9 @@ function depsOf(scene: Scene, edges: CodexEdges, shutdown: AbortSignal, saved: s
   };
 }
 
-/** Connect the production translator to the original child's input/output. Signals really stop this instance. */
-function attachCodex(scene: Scene, edges: CodexEdges): Translator {
-  const stdin = createLineStream();
-  const saved: string[] = [];
-  const shutdown = new AbortController();
+function childInput(scene: Scene, stdin: ReturnType<typeof createLineStream>): { feed(): void } {
   let fed = 0;
-  const session = runCodexSession(depsOf(scene, edges, shutdown.signal, saved), stdin.iterable);
-  scene.host.onSignal((child: FakeProcess, signal: string): void => {
-    if (child === scene.first) {
-      shutdown.abort();
-      stdin.end();
-    }
-    child.end({ code: undefined, signal });
-  });
   return {
-    saved,
     feed: (): void => {
       const lines = inputOf(scene.first).split("\n").slice(0, -1);
       for (const line of lines.slice(fed)) {
@@ -86,6 +73,25 @@ function attachCodex(scene: Scene, edges: CodexEdges): Translator {
       }
       fed = lines.length;
     },
+  };
+}
+
+/** Connect the production translator to the original child's input/output. Signals really stop this instance. */
+function attachCodex(scene: Scene, edges: CodexEdges): Translator {
+  const stdin = createLineStream();
+  const saved: string[] = [];
+  const shutdown = new AbortController();
+  const session = runCodexSession(depsOf(scene, edges, shutdown.signal, saved), stdin.iterable);
+  scene.host.onSignal((child: FakeProcess, signal: string): void => {
+    if (child === scene.first) {
+      shutdown.abort();
+      stdin.end();
+    }
+    child.end({ code: undefined, signal });
+  });
+  return {
+    saved,
+    ...childInput(scene, stdin),
     stop: async (): Promise<void> => {
       shutdown.abort();
       stdin.end();
@@ -96,4 +102,4 @@ function attachCodex(scene: Scene, edges: CodexEdges): Translator {
   };
 }
 
-export { attachCodex };
+export { attachCodex, childInput };

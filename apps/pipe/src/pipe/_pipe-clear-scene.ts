@@ -104,6 +104,19 @@ function answerInitialize(started: FakeProcess | undefined): void {
   );
 }
 
+/** The fake translator answers the in-order inquiry when the scenario has finished its last accepted action. */
+async function answerDrain(started: FakeProcess | undefined, drained = true): Promise<void> {
+  const inquiry = (): string | undefined =>
+    inputOf(started)
+      .split("\n")
+      .find((line) => line.includes('"subtype":"seatd_drain_before_replace"'));
+  await until(() => inquiry() !== undefined, "the translator received the drain inquiry");
+  const requestId = REQUEST_ID.exec(inquiry() ?? "")?.groups?.id;
+  started?.say(
+    `{"type":"control_response","response":{"subtype":"success","request_id":"${requestId}","response":{"drained":${drained}}}}`,
+  );
+}
+
 /** What Desktop was told from the clear on: the reset, the new conversation's init, the echo and the result. */
 function clearFramesOf(seen: readonly string[]): readonly unknown[] {
   const at = seen.findIndex((line) => line.includes('"conversation_reset"'));
@@ -161,6 +174,7 @@ async function onSession(
 }
 
 export {
+  answerDrain,
   answerInitialize,
   BRIEF,
   CLEAR_UUID,
