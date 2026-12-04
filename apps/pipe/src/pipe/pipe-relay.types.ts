@@ -66,6 +66,11 @@ interface RelayOptions {
   onUserLine?(): void;
   /** When given, the caller's user messages are held whole and decided as control lines are, such as a typed clear. */
   decideUserLine?(line: string): ControlDecision;
+  /**
+   * What a user message seatd puts in waits for before it goes on, such as a clear not yet run; undefined when it may go
+   * now. Such a line is never decided as the caller's are: it is never a clear, whatever its words.
+   */
+  waitOfInsertedUserLine?(): Promise<unknown> | undefined;
 }
 
 interface Relay {

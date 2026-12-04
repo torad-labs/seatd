@@ -15,10 +15,16 @@ import {
   permissionModeOfControlLine,
   sessionIdOf,
 } from "./pipe-model-switch.policy.ts";
-import { type ClearHooks, decideTypedClear, takeAfterInitialize } from "./pipe-model-switch-clear.service.ts";
+import {
+  type ClearEnding,
+  type ClearHooks,
+  decideTypedClear,
+  payOnInitialize,
+  waitOfInsertedUserLine,
+} from "./pipe-model-switch-clear.service.ts";
 import { executeModelSwap } from "./pipe-model-switch-swap.service.ts";
-import type { ChildStartedOptions, SwitchState } from "./pipe-model-switch-swap.types.ts";
-import { type OpenTurnWatch, USER_LINE_PREFIX } from "./pipe-open-turn.service.ts";
+import type { ChildStartedOptions, SwitchOpenTurn, SwitchState } from "./pipe-model-switch-swap.types.ts";
+import { type UnstartedEnding, USER_LINE_PREFIX } from "./pipe-open-turn.service.ts";
 import type { ControlDecision, RelayOptions, SwapResult } from "./pipe-relay.types.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
 import type {
@@ -47,9 +53,7 @@ interface ControllerInput {
   readonly isStdoutRelayed?: boolean;
   onChildStarted?(child: PipeChild, options?: ChildStartedOptions): void;
   onInterceptControl?(line: string): boolean;
-  readonly openTurn?:
-    | Pick<OpenTurnWatch, "onControlLine" | "onUserLine" | "endUnstarted" | "isTurnOpen" | "waitUntilIdle">
-    | undefined;
+  readonly openTurn?: SwitchOpenTurn | undefined;
   readonly stdoutRelay?: SwitchStdoutRelay | undefined;
 }
 
@@ -116,12 +120,13 @@ async function performSwap(
     model,
     nextSwitch,
     line,
+    cause: "modelChange",
     cancelScopeOf: (argv: readonly string[]): string | undefined => newCancelScope(state, argv),
     watch: (child: PipeChild): void => watchChild(state, child),
   });
 }
 
-async function settleFailedSwap(state: SwitchState, line: string, model: string): Promise<void> {
+async function settleFailedSwap(state: SwitchState, line: string, ending: UnstartedEnding): Promise<void> {
   if (state.isAbortedBySignal && state.failedExit !== undefined) {
     state.finished.resolve(state.failedExit);
     return;
@@ -130,9 +135,9 @@ async function settleFailedSwap(state: SwitchState, line: string, model: string)
   // Post-swap replay/line write failed after a replacement became current: stop it so we never deadlock.
   exit ??= await stopOutgoingChild(state.deps, state.current);
   try {
-    await state.openTurn?.endUnstarted(line, model);
+    await state.openTurn?.endUnstarted(line, ending);
   } catch (error: unknown) {
-    state.deps.err(`seatd-pipe: failed to close unstarted turn for ${model}: ${describeError(error)}`);
+    state.deps.err(`seatd-pipe: failed to close unstarted turn for ${ending.model}: ${describeError(error)}`);
   }
   state.finished.resolve(exit);
 }
@@ -157,7 +162,7 @@ function decideControl(state: SwitchState, line: string): ControlDecision {
   return {
     swap: () => performSwap(state, model, nextSwitch, line),
     onFailed: (): void => {
-      void settleFailedSwap(state, line, model).catch((error: unknown) => {
+      void settleFailedSwap(state, line, { model, by: "modelChange" }).catch((error: unknown) => {
         state.deps.err(`seatd-pipe: failed to settle failed swap for ${model}: ${describeError(error)}`);
         state.finished.resolve(state.failedExit ?? { code: 1, signal: undefined });
       });
@@ -171,7 +176,7 @@ function prepareReplayLine(state: SwitchState, line: string): string {
   if (rewritten === undefined) {
     return line;
   }
-  state.stdoutRelay?.absorbResponse(syntheticId, takeAfterInitialize(state, line));
+  state.stdoutRelay?.absorbResponse(syntheticId, payOnInitialize(state, line));
   return rewritten;
 }
 
@@ -186,6 +191,7 @@ function relayOptionsOf(state: SwitchState): RelayOptions {
     userPrefix: USER_LINE_PREFIX,
     onUserLine: (): void => state.openTurn?.onUserLine(),
     decideUserLine: (line: string): ControlDecision => decideTypedClear(state, line, clearHooksOf(state)),
+    waitOfInsertedUserLine: (): Promise<void> | undefined => waitOfInsertedUserLine(state),
   };
 }
 
@@ -193,9 +199,11 @@ function clearHooksOf(state: SwitchState): ClearHooks {
   return {
     cancelScopeOf: (argv: readonly string[]): string | undefined => newCancelScope(state, argv),
     watch: (child: PipeChild): void => watchChild(state, child),
-    settleFailed: (clearLine: string, model: string): void => {
-      void settleFailedSwap(state, clearLine, model).catch((error: unknown) => {
-        state.deps.err(`seatd-pipe: failed to settle failed clear on ${model}: ${describeError(error)}`);
+    settleFailed: (clearLine: string, ending: ClearEnding): void => {
+      void settleFailedSwap(state, clearLine, { ...ending, by: "clear" }).catch((error: unknown) => {
+        state.deps.err(
+          `seatd-pipe: failed to settle failed clear on ${ending.model}: ${describeError(error)}`,
+        );
         state.finished.resolve(state.failedExit ?? { code: 1, signal: undefined });
       });
     },

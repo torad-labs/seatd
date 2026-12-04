@@ -2,7 +2,9 @@
  * What one stream-json line says about what a pipe seat's program has open with Desktop (32-pipe-seats.md section
  * 2.1): a line of a turn (a user message it runs, its echo, a stream event or an assistant message), the `result` that
  * ends a turn, or a control request or answer with its id. A program replaced under the seat answers none of what it
- * left open, so the launcher keeps this ledger of it.
+ * left open, so the launcher keeps this ledger of it. A subagent's line (one with a `parent_tool_use_id`) is part of
+ * the turn that started the subagent and opens none: a background subagent goes on writing after that turn's `result`,
+ * and no `result` follows its lines, so reading them as a turn would leave one open with nothing running.
  */
 
 const TURN_LINE_PREFIXES: readonly string[] = [
@@ -14,6 +16,8 @@ const TURN_LINE_TYPES: ReadonlySet<string> = new Set(["user", "stream_event", "a
 const RESULT_LINE_PREFIX = '{"type":"result"';
 const TYPE_MARKER = '"type"';
 const CONTROL_MARKER = '"control_';
+const PARENT_MARKER = '"parent_tool_use_id"';
+const NO_PARENT_MARKER = '"parent_tool_use_id":null';
 
 /** One line as the ledger reads it. */
 type SeatLine =
@@ -86,13 +90,24 @@ function controlLineOf(record: Readonly<Record<string, unknown>>): SeatLine {
   return OTHER;
 }
 
+/** A line of a turn, unless a subagent wrote it: the fast path reads the main chain's marker without parsing. */
+function turnLineOf(line: string, record?: Readonly<Record<string, unknown>>): SeatLine {
+  if (!line.includes(PARENT_MARKER) || line.includes(NO_PARENT_MARKER)) {
+    return { kind: "turn" };
+  }
+  if (stringOf(record ?? parsed(line), "parent_tool_use_id") !== undefined) {
+    return OTHER;
+  }
+  return { kind: "turn" };
+}
+
 /** Reads one line, in either direction; handles any JSON key order while keeping a fast path for common lines. */
 function seatLineOf(line: string): SeatLine {
   if (line.startsWith(RESULT_LINE_PREFIX)) {
     return { kind: "result" };
   }
   if (TURN_LINE_PREFIXES.some((prefix) => line.startsWith(prefix))) {
-    return { kind: "turn" };
+    return turnLineOf(line);
   }
   if (!(line.includes(TYPE_MARKER) || line.includes(CONTROL_MARKER))) {
     return OTHER;
@@ -106,7 +121,7 @@ function seatLineOf(line: string): SeatLine {
     return { kind: "result" };
   }
   if (type !== undefined && TURN_LINE_TYPES.has(type)) {
-    return { kind: "turn" };
+    return turnLineOf(line, record);
   }
   return controlLineOf(record);
 }

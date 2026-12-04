@@ -3,6 +3,7 @@ import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import type { FakeProcess, Host } from "./_pipe-host.ts";
 import { GROUP, inScene, PROGRAM, SCOPE, SEAT, SEAT_TOKEN, until, WRAPPER } from "./_pipe-scene.ts";
+import type { StandIn } from "./_pipe-stand-in.ts";
 import { wireHost } from "./_pipe-switch-scene.ts";
 import { DESKTOP_SESSION } from "./_pipe-turn-scene.ts";
 import { runPipe } from "./pipe-run.service.ts";
@@ -32,9 +33,9 @@ const RESUMING_ARG = /^(?:--resume|--continue|--fork-session|-r$|-c$)/u;
 const REQUEST_ID = /"request_id":"(?<id>[^"]+)"/u;
 
 /** Desktop's line for a message the person typed, as it writes one; `more` holds fields such as a priority. */
-function typed(content: string, more = ""): string {
+function typed(content: string, more = "", uuid = CLEAR_UUID): string {
   const words = JSON.stringify(content);
-  return `{"type":"user","uuid":"${CLEAR_UUID}","session_id":"","parent_tool_use_id":null,${more}"origin":{"kind":"human"},"message":{"role":"user","content":${words}}}`;
+  return `{"type":"user","uuid":"${uuid}","session_id":"","parent_tool_use_id":null,${more}"origin":{"kind":"human"},"message":{"role":"user","content":${words}}}`;
 }
 
 function initOf(sessionId: string, model: string): string {
@@ -114,19 +115,28 @@ function clearFramesOf(seen: readonly string[]): readonly unknown[] {
 
 /** A running session: the launcher, its host and Desktop, the session started on `args`, its first program up. */
 interface ClearSession {
+  readonly daemon: StandIn;
   readonly host: Host;
   readonly running: Promise<number>;
   readonly first: FakeProcess | undefined;
   seen(): readonly string[];
 }
 
-/** Runs `body` on a session Desktop launched with `args`, after Desktop's `initialize` and then `firstLines`. */
+/**
+ * Runs `body` on a session Desktop launched with `args`, after Desktop's `initialize` and then `firstLines`; with
+ * `hasSeatdLines`, the daemon is one that hands seatd's own lines over, each when the test offers it.
+ */
 async function onSession(
   args: readonly string[],
   body: (session: ClearSession) => Promise<void>,
-  options?: { readonly firstLines?: readonly string[]; onStart?(started: FakeProcess, index: number): void },
+  options?: {
+    readonly firstLines?: readonly string[];
+    readonly hasSeatdLines?: boolean;
+    onStart?(started: FakeProcess, index: number): void;
+  },
 ): Promise<void> {
-  await inScene({ pipeSpawn: planFor(args) }, async ({ daemon, host, deps }) => {
+  const script = { pipeSpawn: planFor(args), ...(options?.hasSeatdLines === true && { pipeInput: [] }) };
+  await inScene(script, async ({ daemon, host, deps }) => {
     wireHost(host);
     if (options?.onStart !== undefined) {
       host.onStart(options.onStart);
@@ -140,7 +150,7 @@ async function onSession(
     );
     await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");
     const [first] = host.started;
-    await body({ host, running, first, seen: desktop.seen });
+    await body({ daemon, host, running, first, seen: desktop.seen });
   });
 }
 

@@ -28,8 +28,8 @@ interface RelayControlHost extends ReplayStore {
   send(bytes: Uint8Array): Promise<void>;
   sendCaller(bytes: Uint8Array): Promise<void>;
   putWaiting(): Promise<void>;
-  /** Puts a held line back in line, to be decided again when its turn comes. */
-  requeue(line: Uint8Array): void;
+  /** Holds a line until `wait` is over, then puts it back in line, to be decided again when its turn comes. */
+  holdUntil(line: Uint8Array, wait: Promise<unknown>): void;
 }
 
 async function sendEach(host: RelayControlHost, lines: readonly Uint8Array[], index: number): Promise<void> {
@@ -123,13 +123,7 @@ async function completeControlLine(host: RelayControlHost, line: Uint8Array): Pr
   }
   if (decision === "consume" || "later" in decision) {
     if (decision !== "consume") {
-      decision.later.then(
-        (): void => host.requeue(line),
-        (error: unknown): void => {
-          host.onError?.(`seatd-pipe: a held line's wait failed, so it goes on now: ${describeError(error)}`);
-          host.requeue(line);
-        },
-      );
+      host.holdUntil(line, decision.later);
     }
     host.isAtBoundary = true;
     await host.putWaiting();
@@ -138,23 +132,12 @@ async function completeControlLine(host: RelayControlHost, line: Uint8Array): Pr
   await runSwapDecision(host, options, decision, line);
 }
 
-function opensAsUserLine(options: RelayOptions | undefined, bytes: Uint8Array): boolean {
-  if (options?.decideUserLine === undefined || options.userPrefix === undefined) {
-    return false;
-  }
-  const opening = new TextDecoder().decode(bytes.subarray(0, options.userPrefix.length));
-  return opening === options.userPrefix;
-}
-
 /** Handles one completed buffered control, sniffed JSON, or oversized-flush segment from the relay. */
 async function applyBufferedStep(host: RelayControlHost, step: BufferedStep): Promise<void> {
   if (step.kind === "control") {
     await completeControlLine(host, step.line);
   } else if (step.kind === "flush") {
-    // A held line too long to be decided goes on as it is; a user message is told of as it goes.
-    if (opensAsUserLine(host.options, step.bytes)) {
-      host.options?.onUserLine?.();
-    }
+    // A line too long to be a control line goes on undecided; the relay never lets go of one it must decide.
     await host.sendCaller(step.bytes);
   } else if (step.kind === "sniffed") {
     const text = lineTextOf(step.line);
@@ -183,7 +166,7 @@ interface RelayControlActions {
   send(bytes: Uint8Array): Promise<void>;
   sendCaller(bytes: Uint8Array): Promise<void>;
   putWaiting(): Promise<void>;
-  requeue(line: Uint8Array): void;
+  holdUntil(line: Uint8Array, wait: Promise<unknown>): void;
 }
 
 function controlHostOf(state: RelayControlState, actions: RelayControlActions): RelayControlHost {

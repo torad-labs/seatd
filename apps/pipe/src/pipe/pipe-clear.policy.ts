@@ -131,8 +131,19 @@ function clearResultFrame(clear: TypedClear, ids: { readonly newId: string; read
   );
 }
 
-/** The `result` Desktop is given when the clear could not be run: the session stays on its conversation. */
-function notClearedFrame(clear: TypedClear, ids: { readonly oldId: string; readonly uuid: string }): string {
+/**
+ * The `result` Desktop is given when the clear could not be run: the session stays on its conversation, or, when
+ * `unstartedModel` is given, no program could be started at all, neither a fresh one for it nor the one before.
+ */
+function notClearedFrame(
+  clear: TypedClear,
+  ids: { readonly oldId: string; readonly uuid: string },
+  unstartedModel?: string,
+): string {
+  let words = NOT_CLEARED_WORDS;
+  if (unstartedModel !== undefined) {
+    words = `The conversation was not cleared: neither a new program for ${unstartedModel} nor the one before could be started.`;
+  }
   return JSON.stringify(
     Object.fromEntries([
       ["type", "result"],
@@ -141,8 +152,8 @@ function notClearedFrame(clear: TypedClear, ids: { readonly oldId: string; reado
       ["duration_ms", 0],
       ["duration_api_ms", 0],
       ["num_turns", 0],
-      ["result", NOT_CLEARED_WORDS],
-      ["errors", [NOT_CLEARED_WORDS]],
+      ["result", words],
+      ["errors", [words]],
       ["user_message_uuid", clear.uuid],
       ["uuid", ids.uuid],
       ["session_id", ids.oldId],

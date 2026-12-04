@@ -1,0 +1,51 @@
+/*
+ * What Desktop is told when the launcher closes what a stopped program left open (`pipe-open-turn.service.ts`), worded
+ * by what stopped it, so that each says what happened: a model change, a clear, or a restart of the program the session
+ * was on after its replacement could not be started.
+ */
+
+/** What replaced a program under the seat: a model change, a clear, or the program before them, started again. */
+type ReplacedBy = "modelChange" | "clear" | "restart";
+
+/** What Desktop is told when the launcher closes what a stopped program left open. */
+interface ClosingWords {
+  /** The `result` that ends an open turn. */
+  readonly turn: string;
+  /** The error that answers a request of Desktop's the program never answered. */
+  readonly unanswered: string;
+}
+
+function replacedWords(by: ReplacedBy): ClosingWords {
+  if (by === "clear") {
+    return {
+      turn: "The conversation was cleared while this turn was running, so the turn was stopped.",
+      unanswered: "The conversation was cleared before the program answered, so it was not done.",
+    };
+  }
+  if (by === "restart") {
+    return {
+      turn: "The program was restarted while this turn was running, so the turn was stopped.",
+      unanswered: "The program was restarted before it answered, so it was not done.",
+    };
+  }
+  return {
+    turn: "The model was changed while this turn was running, so the turn was stopped.",
+    unanswered: "The model was changed before the program answered, so it was not done.",
+  };
+}
+
+/** The words when no program could be started after the running one was stopped for `by`, and the seat ends. */
+function unstartedWords(model: string, by: Exclude<ReplacedBy, "restart">): ClosingWords {
+  const unstarted = `The program for ${model} could not be started`;
+  let left = "the model was not changed";
+  if (by === "clear") {
+    left = "the conversation was not cleared";
+  }
+  return {
+    turn: `${unstarted}, so the turn was stopped and ${left}.`,
+    unanswered: `${unstarted}, so this was not done.`,
+  };
+}
+
+export type { ClosingWords, ReplacedBy };
+export { replacedWords, unstartedWords };

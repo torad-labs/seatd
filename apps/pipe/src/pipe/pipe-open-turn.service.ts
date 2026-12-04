@@ -1,5 +1,14 @@
-import type { DesktopRecord, DesktopTurnFrames } from "./pipe-desktop.port.ts";
+import type { DesktopTurnFrames } from "./pipe-desktop.port.ts";
 import { seatLineOf } from "./pipe-open-turn.policy.ts";
+import {
+  closeOut,
+  emitFailedSwitchError,
+  type Ledger,
+  newLedger,
+  payOwedOf,
+  readOutput,
+} from "./pipe-open-turn-ledger.service.ts";
+import { type ReplacedBy, replacedWords, unstartedWords } from "./pipe-open-turn-words.policy.ts";
 import type { PipeChild } from "./pipe-run.types.ts";
 import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
 import { createDrainTrigger, type DrainTrigger } from "./pipe-stream-drain.service.ts";
@@ -13,48 +22,32 @@ import { createDrainTrigger, type DrainTrigger } from "./pipe-stream-drain.servi
  * replacement takes over, the launcher closes what the stopped program left open, once its output has been read to
  * its end (bounded by an idle grace timeout after exit so a lingering grandchild holding stdout cannot deadlock swaps
  * or exit), and only then relays the replacement's output. When no replacement could be started, it closes the same,
- * saying so, before the launcher ends. A turn is open from the moment a user line goes to the program.
+ * saying so, before the launcher ends. A turn is open from the moment a user line goes to the program. Lines the
+ * launcher owes Desktop on a program's behalf, such as a clear's echo and `result` that wait for the fresh program to
+ * answer, are the launcher's debt: paid when that program answers, and otherwise before whatever follows it, once.
  */
 
-const STOPPED_BY_SWITCH = "The model was changed while this turn was running, so the turn was stopped.";
-const UNANSWERED_BY_SWITCH = "The model was changed before the program answered, so it was not done.";
-const INTERRUPT_SUBTYPE = "interrupt";
 /** How a user message line opens, as Desktop and seatd write it. */
 const USER_LINE_PREFIX = '{"type":"user"';
 /** Idle grace window after a child exits before cancelling a stdout reader held open by a grandchild. */
 const DEFAULT_DRAIN_GRACE_MS = 2000;
 
-/** What Desktop is told when the launcher closes what a stopped program left open. */
-interface ClosingWords {
-  /** The `result` that ends an open turn. */
-  readonly turn: string;
-  /** The error that answers a request of Desktop's the program never answered. */
-  readonly unanswered: string;
-}
-
-const SWITCHED: ClosingWords = { turn: STOPPED_BY_SWITCH, unanswered: UNANSWERED_BY_SWITCH };
-
-function unstartedWords(model: string): ClosingWords {
-  const unstarted = `The program for ${model} could not be started`;
-  return {
-    turn: `${unstarted}, so the turn was stopped and the model was not changed.`,
-    unanswered: `${unstarted}, so this was not done.`,
-  };
-}
-
-/** What one program under the seat has open with Desktop. */
-interface Ledger {
-  isTurnOpen: boolean;
-  /** Desktop's requests to the program, by id, with each one's subtype. */
-  readonly desktopAsked: Map<string, string>;
-  /** The program's requests to Desktop, by id. */
-  readonly programAsked: Set<string>;
-}
-
 interface AttachChildOptions {
   readonly failedSwitch?: { readonly line: string; readonly model: string } | undefined;
+  /** What replaced the stopped program, to word what Desktop is told of what it left open; a model change if unsaid. */
+  readonly replacedBy?: ReplacedBy | undefined;
   /** Lines Desktop is given after what the stopped program left is closed, before the new program's own output. */
   readonly openingLines?: readonly string[] | undefined;
+  /** Lines the new program owes Desktop until `payOwed` is called, written before whatever follows it if never. */
+  readonly owed?: readonly string[] | undefined;
+}
+
+/** How a seat that could start no program after stopping its own ends: why it stopped it, and what `line` is told. */
+interface UnstartedEnding {
+  readonly model: string;
+  readonly by: Exclude<ReplacedBy, "restart">;
+  /** Lines that answer `line` once what the stopped program left is closed, when it is no request to answer. */
+  readonly answer?: readonly string[] | undefined;
 }
 
 interface OpenTurnWatch {
@@ -72,79 +65,15 @@ interface OpenTurnWatch {
   clearProgramRequest(requestId: string): void;
   /** Relays `child`'s output once its predecessor's has ended, closing what the predecessor left open. */
   attach(child: PipeChild, options?: AttachChildOptions): void;
+  /** What writes what the running program owes Desktop, unless written already; undefined when it owes nothing. */
+  payOwed(): (() => void) | undefined;
   /**
-   * No program for `model` could be started after the running one was stopped: once its output has ended, closes what
-   * it left open and answers `line`, the request that asked for the switch, and resolves when Desktop has been told.
+   * No program could be started after the running one was stopped: once its output has ended, closes what it left
+   * open and answers `line`, the line that asked for the switch, and resolves when Desktop has been told.
    */
-  endUnstarted(line: string, model: string): Promise<void>;
+  endUnstarted(line: string, ending: UnstartedEnding): Promise<void>;
   /** Waits for the active child's stdout relay (bounded after exit) and all queued writes to drain to Desktop. */
   drain(): Promise<void>;
-}
-
-function newLedger(): Ledger {
-  return { isTurnOpen: false, desktopAsked: new Map(), programAsked: new Set() };
-}
-
-function readOutput(ledger: Ledger, line: string): void {
-  const read = seatLineOf(line);
-  if (read.kind === "turn") {
-    ledger.isTurnOpen = true;
-  } else if (read.kind === "result") {
-    ledger.isTurnOpen = false;
-  } else if (read.kind === "request") {
-    ledger.programAsked.add(read.requestId);
-  } else if (read.kind === "response") {
-    ledger.desktopAsked.delete(read.requestId);
-  } else if (read.kind === "cancel") {
-    ledger.programAsked.delete(read.requestId);
-  }
-}
-
-/** The answer Desktop gets for a request the stopped program left: an interrupt did stop the turn; the rest failed. */
-function answerOf(
-  frames: DesktopTurnFrames,
-  answer: { readonly requestId: string; readonly subtype: string; readonly error: string },
-): DesktopRecord {
-  const { requestId, subtype, error } = answer;
-  if (subtype === INTERRUPT_SUBTYPE) {
-    return frames.controlOk(requestId);
-  }
-  return frames.controlError(requestId, error);
-}
-
-function closeOut(
-  stdout: StdoutRelay,
-  ledger: Ledger,
-  closing: { uuid(): string; readonly words: ClosingWords; readonly frames: DesktopTurnFrames },
-): void {
-  const { uuid, words, frames } = closing;
-  for (const [requestId, subtype] of ledger.desktopAsked) {
-    stdout.insertLine(JSON.stringify(answerOf(frames, { requestId, subtype, error: words.unanswered })));
-  }
-  for (const requestId of ledger.programAsked) {
-    stdout.insertLine(JSON.stringify(frames.controlCancelRequest(requestId)));
-  }
-  ledger.desktopAsked.clear();
-  ledger.programAsked.clear();
-  if (!ledger.isTurnOpen) {
-    return;
-  }
-  ledger.isTurnOpen = false;
-  const context = { sessionId: stdout.sessionId() ?? "", uuid };
-  stdout.insertLine(JSON.stringify(frames.errorResultFrame(context, words.turn)));
-  stdout.insertLine(JSON.stringify(frames.sessionStateChangedFrame(context, "idle")));
-}
-
-function emitFailedSwitchError(
-  stdout: StdoutRelay,
-  frames: DesktopTurnFrames,
-  failedSwitch: { readonly line: string; readonly model: string },
-): void {
-  const asked = seatLineOf(failedSwitch.line);
-  if (asked.kind === "request") {
-    const error = unstartedWords(failedSwitch.model).unanswered;
-    stdout.insertLine(JSON.stringify(frames.controlError(asked.requestId, error)));
-  }
 }
 
 function outputOf(stdout: StdoutRelay, child: PipeChild, drain: DrainTrigger): Promise<void> {
@@ -218,9 +147,11 @@ function attachWatchChild(state: WatchState, child: PipeChild, attachOptions?: A
   state.activeDrain = nextDrain;
   const left = state.running;
   const next = newLedger();
+  next.owed.push(...(attachOptions?.owed ?? []));
   state.running = next;
+  const words = replacedWords(attachOptions?.replacedBy ?? "modelChange");
   state.drained = previous.then(() => {
-    closeOut(state.stdout, left, { frames: state.frames, uuid: state.uuid, words: SWITCHED });
+    closeOut(state.stdout, left, { frames: state.frames, uuid: state.uuid, words });
     if (attachOptions?.failedSwitch !== undefined) {
       emitFailedSwitchError(state.stdout, state.frames, attachOptions.failedSwitch);
     }
@@ -231,6 +162,34 @@ function attachWatchChild(state: WatchState, child: PipeChild, attachOptions?: A
     notifyWatchIdle(state);
     return outputOf(state.stdout, child, nextDrain);
   });
+}
+
+/** What writes what the running program owes Desktop, bound to that program's ledger; undefined when it owes nothing. */
+function payerOfOwed(state: WatchState): (() => void) | undefined {
+  const ledger = state.running;
+  if (ledger.owed.length === 0) {
+    return undefined;
+  }
+  return (): void => payOwedOf(state.stdout, ledger);
+}
+
+async function endUnstartedIn(state: WatchState, line: string, ending: UnstartedEnding): Promise<void> {
+  const asked = seatLineOf(line);
+  if (asked.kind === "request") {
+    state.running.desktopAsked.set(asked.requestId, asked.subtype);
+  }
+  state.activeDrain?.trigger(state.drainGraceMs);
+  await state.drained;
+  closeOut(state.stdout, state.running, {
+    frames: state.frames,
+    uuid: state.uuid,
+    words: unstartedWords(ending.model, ending.by),
+  });
+  for (const answerLine of ending.answer ?? []) {
+    state.stdout.insertLine(answerLine);
+  }
+  notifyWatchIdle(state);
+  await state.stdout.flush();
 }
 
 function createOpenTurnWatch(
@@ -275,24 +234,14 @@ function createOpenTurnWatch(
     },
     attach: (child: PipeChild, attachOptions?: AttachChildOptions): void =>
       attachWatchChild(state, child, attachOptions),
-    endUnstarted: async (line: string, model: string): Promise<void> => {
-      const asked = seatLineOf(line);
-      if (asked.kind === "request") {
-        state.running.desktopAsked.set(asked.requestId, asked.subtype);
-      }
-      state.activeDrain?.trigger(state.drainGraceMs);
-      await state.drained;
-      closeOut(state.stdout, state.running, {
-        frames: state.frames,
-        uuid: state.uuid,
-        words: unstartedWords(model),
-      });
-      notifyWatchIdle(state);
-      await state.stdout.flush();
-    },
+    payOwed: (): (() => void) | undefined => payerOfOwed(state),
+    endUnstarted: (line: string, ending: UnstartedEnding): Promise<void> =>
+      endUnstartedIn(state, line, ending),
     drain: async (): Promise<void> => {
       state.activeDrain?.trigger(state.drainGraceMs);
       await state.drained;
+      payOwedOf(state.stdout, state.reading);
+      payOwedOf(state.stdout, state.running);
       state.running.isTurnOpen = false;
       state.reading.isTurnOpen = false;
       notifyWatchIdle(state);
@@ -301,5 +250,5 @@ function createOpenTurnWatch(
   };
 }
 
-export type { AttachChildOptions, OpenTurnWatch };
+export type { AttachChildOptions, OpenTurnWatch, UnstartedEnding };
 export { createOpenTurnWatch, DEFAULT_DRAIN_GRACE_MS, USER_LINE_PREFIX };

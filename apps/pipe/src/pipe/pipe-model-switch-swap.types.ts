@@ -17,8 +17,19 @@ interface ChildStartedOptions extends AttachChildOptions {
 /** What a swap tells Desktop before the program it ends on speaks: one set if the replacement took over, one if not. */
 interface OpeningLines {
   readonly replaced: readonly string[];
+  /**
+   * What the replacement, once it took over, owes Desktop when it answers the replayed `initialize`; written before
+   * whatever comes next instead, if it is stopped before it answers.
+   */
+  readonly owed: readonly string[];
   readonly rolledBack: readonly string[];
 }
+
+/** What a pipe seat's program can be asked to do with Desktop through the open-turn watch. */
+type SwitchOpenTurn = Pick<
+  OpenTurnWatch,
+  "onControlLine" | "onUserLine" | "endUnstarted" | "isTurnOpen" | "waitUntilIdle" | "payOwed"
+>;
 
 interface SwitchState {
   readonly deps: ModelSwitchDeps;
@@ -26,9 +37,7 @@ interface SwitchState {
   readonly registration: Registration;
   readonly onChildStarted?: ((child: PipeChild, options?: ChildStartedOptions) => void) | undefined;
   readonly onInterceptControl?: ((line: string) => boolean) | undefined;
-  readonly openTurn?:
-    | Pick<OpenTurnWatch, "onControlLine" | "onUserLine" | "endUnstarted" | "isTurnOpen" | "waitUntilIdle">
-    | undefined;
+  readonly openTurn?: SwitchOpenTurn | undefined;
   readonly stdoutRelay?: SwitchStdoutRelay | undefined;
   readonly wrapper: readonly string[];
   readonly env: Record<string, string>;
@@ -54,8 +63,6 @@ interface SwitchState {
   failedExit: ChildExit | undefined;
   /** A typed clear not yet run; every user message after it waits until it is done. */
   clearWaiting?: { readonly uuid: string; readonly done: PromiseWithResolvers<void> } | undefined;
-  /** Lines Desktop is given once the replacement answers the replayed `initialize`, after its own `system:init`. */
-  afterInitialize?: readonly string[] | undefined;
 }
 
-export type { ChildStartedOptions, OpeningLines, SwitchState };
+export type { ChildStartedOptions, OpeningLines, SwitchOpenTurn, SwitchState };

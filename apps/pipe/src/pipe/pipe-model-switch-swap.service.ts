@@ -4,6 +4,7 @@ import type { PipeModelSwitch } from "@seatd/protocol/verb-pipe-seat-results";
 import { stopOutgoingChild } from "./pipe-child-stop.service.ts";
 import { replacementArgvOf, rollbackArgvOf } from "./pipe-model-launch.policy.ts";
 import type { OpeningLines, SwitchState } from "./pipe-model-switch-swap.types.ts";
+import type { ReplacedBy } from "./pipe-open-turn-words.policy.ts";
 import { EXIT_REPORT_MS, report } from "./pipe-registration.service.ts";
 import type { RelaySink, SwapResult } from "./pipe-relay.types.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
@@ -132,7 +133,9 @@ async function commitChild(
     readonly line: string;
     readonly isRolledBack: boolean;
     readonly failedModel?: string;
+    readonly replacedBy: ReplacedBy;
     readonly openingLines?: readonly string[] | undefined;
+    readonly owed?: readonly string[] | undefined;
     watch(child: PipeChild): void;
   },
 ): Promise<SwapResult> {
@@ -152,8 +155,10 @@ async function commitChild(
   }
   state.onChildStarted?.(child, {
     isNative: committed.targetSwitch === undefined,
+    replacedBy: committed.replacedBy,
     ...(failedSwitch !== undefined && { failedSwitch }),
     ...(committed.openingLines !== undefined && { openingLines: committed.openingLines }),
+    ...(committed.owed !== undefined && { owed: committed.owed }),
   });
   if (!committed.isRolledBack) {
     state.openTurn?.onControlLine(committed.line, true);
@@ -167,6 +172,8 @@ interface SwapRequest {
   readonly model: string;
   readonly nextSwitch: PipeModelSwitch | undefined;
   readonly line: string;
+  /** Why the program is replaced: a model change, or a clear that begins a new conversation on the same model. */
+  readonly cause: Exclude<ReplacedBy, "restart">;
   /** A new conversation the replacement begins, resuming none; the rollback, if any, resumes the one left. */
   readonly freshSessionId?: string | undefined;
   readonly openingLines?: OpeningLines | undefined;
@@ -174,14 +181,17 @@ interface SwapRequest {
   watch(child: PipeChild): void;
 }
 
+/** The program the seat ran before a swap, and how it ended when stopped. */
+interface PreviousProgram {
+  readonly previousSwitch: PipeModelSwitch | undefined;
+  readonly previousModel: string | undefined;
+  readonly oldExit: ChildExit;
+}
+
 async function replaceOrRollback(
   state: SwitchState,
   request: SwapRequest,
-  previous: {
-    readonly previousSwitch: PipeModelSwitch | undefined;
-    readonly previousModel: string | undefined;
-    readonly oldExit: ChildExit;
-  },
+  previous: PreviousProgram,
 ): Promise<SwapResult> {
   const { model, nextSwitch, line, cancelScopeOf, watch, freshSessionId } = request;
   state.permissionMode = state.stdoutRelay?.takeModeSaid() ?? state.permissionMode;
@@ -204,12 +214,24 @@ async function replaceOrRollback(
       model,
       line,
       isRolledBack: false,
+      replacedBy: request.cause,
       openingLines: request.openingLines?.replaced,
+      owed: request.openingLines?.owed,
       watch,
     });
   }
   state.deps.err(`seatd-pipe: the program for ${model} could not be started: ${launched.error.reason}`);
-  const primaryExit = launched.error.exit ?? previous.oldExit;
+  return await rollBack(state, request, { previous, failed: launched.error });
+}
+
+/** Starts the program the seat ran before again, once its replacement could not be started, or ends the swap. */
+async function rollBack(
+  state: SwitchState,
+  request: SwapRequest,
+  outcome: { readonly previous: PreviousProgram; readonly failed: StartFailure },
+): Promise<SwapResult> {
+  const { model, line, cancelScopeOf, watch } = request;
+  const { previous, failed } = outcome;
   await abortIfSignalled(state);
   if (state.wrapper.length > 0 && state.plan.scope !== undefined) {
     await state.deps.releaseScope?.(state.plan.scope, state.env);
@@ -235,14 +257,15 @@ async function replaceOrRollback(
       line,
       isRolledBack: true,
       failedModel: model,
+      replacedBy: "restart",
       openingLines: request.openingLines?.rolledBack,
       watch,
     });
   }
   state.deps.err(`seatd-pipe: rollback to previous program failed: ${rolledBack.error.reason}`);
   await abortIfSignalled(state);
-  state.failedExit = primaryExit;
-  throw new Error(launched.error.reason);
+  state.failedExit = failed.exit ?? previous.oldExit;
+  throw new Error(failed.reason);
 }
 
 /** Executes a model swap with mid-switch stop preservation and automatic rollback on replacement failure. */

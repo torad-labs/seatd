@@ -150,8 +150,24 @@ function toldUserPrefixes(
   return [options.userPrefix];
 }
 
-/** Advances any buffered control or sniffed JSON line in `chunk` starting at `at`. */
-function stepBufferedLine(state: PrefixScanState, chunk: Uint8Array, at: number): BufferedStep | undefined {
+/**
+ * How long a sniffed line is held before it goes on undecided: whole, when the options decide user messages, since a
+ * user message is decided whole however long it is (a pasted image); else as long as a control line can be.
+ */
+function sniffLimitOf(options: { decideUserLine?(line: string): unknown } | undefined): number {
+  if (options?.decideUserLine !== undefined) {
+    return Number.POSITIVE_INFINITY;
+  }
+  return MAX_SNIFF_BYTES;
+}
+
+/** Advances any buffered control or sniffed JSON line in `chunk` starting at `at`, held up to `sniffLimit` bytes. */
+function stepBufferedLine(
+  state: PrefixScanState,
+  chunk: Uint8Array,
+  scan: { readonly at: number; readonly sniffLimit: number },
+): BufferedStep | undefined {
+  const { at } = scan;
   if (state.control !== undefined) {
     const end = chunk.indexOf(NEWLINE, at);
     if (end === -1) {
@@ -169,7 +185,7 @@ function stepBufferedLine(state: PrefixScanState, chunk: Uint8Array, at: number)
   const end = chunk.indexOf(NEWLINE, at);
   if (end === -1) {
     const piece = chunk.subarray(at);
-    if (state.sniff.length + piece.length > MAX_SNIFF_BYTES) {
+    if (state.sniff.length + piece.length > scan.sniffLimit) {
       const bytes = joined([state.sniff, piece]);
       state.sniff = undefined;
       return { kind: "flush", bytes, next: chunk.length };
@@ -225,6 +241,7 @@ export {
   NEWLINE,
   nextPlainSegment,
   scanPrefix,
+  sniffLimitOf,
   startsJsonObjectMidLine,
   startsWithBytes,
   stepBufferedLine,
