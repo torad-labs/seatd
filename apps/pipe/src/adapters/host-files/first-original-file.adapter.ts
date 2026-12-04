@@ -6,6 +6,7 @@ import {
   linkSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeSync,
@@ -17,7 +18,9 @@ import {
  * under a name of its own in the same folder and synced, and only then linked to its place; link(2) refuses when
  * anything is already there, a dangling link included, and replaces nothing. So the place holds either nothing or a
  * whole, synced original, wherever the process stops. What is already at the place is handed back, its bytes when
- * it is a regular file, for the caller to judge whether it is an original; nothing is judged here. Bun's file API
+ * it is a regular file, for the caller to judge whether it is an original; nothing is judged here. A save stopped
+ * part way leaves its own name behind, holding part of an original; each save of the same original removes those
+ * first, and only those: the dotted name, then a random UUID. Bun's file API
  * takes no creation mode and cannot refuse an existing file. `11-bun-native-policy.md` lists the exception.
  */
 
@@ -25,6 +28,8 @@ const OWNER_ONLY = 0o600;
 const OWNER_DIR = 0o700;
 const EXCLUSIVE_FLAGS: number =
   constants.O_WRONLY + constants.O_CREAT + constants.O_EXCL + constants.O_NOFOLLOW;
+/** The random part of a save's own name, as `crypto.randomUUID` writes it. */
+const SAVE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const READ_WITHOUT_FOLLOWING: number = constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK;
 
 type FirstOriginal =
@@ -80,12 +85,23 @@ function regularFileBytesSync(path: string): Uint8Array | undefined {
   }
 }
 
+/** Removes what earlier saves of `name` left in `dir` when they stopped part way. */
+function removeStoppedSavesSync(dir: string, name: string): void {
+  const prefix = `.${name}.`;
+  for (const entry of readdirSync(dir)) {
+    if (entry.startsWith(prefix) && SAVE_ID.test(entry.slice(prefix.length))) {
+      rmSync(`${dir}/${entry}`, { force: true });
+    }
+  }
+}
+
 /**
  * Keeps `bytes` at `dir/name`, owner-only and synced with its folder, unless something is already there, which is
  * left as it is and handed back. Throws when it can do neither, so the caller changes nothing.
  */
 function keepFirstOriginalSync(dir: string, name: string, bytes: Uint8Array): FirstOriginal {
   mkdirSync(dir, { recursive: true, mode: OWNER_DIR });
+  removeStoppedSavesSync(dir, name);
   const place = `${dir}/${name}`;
   const pending = `${dir}/.${name}.${crypto.randomUUID()}`;
   try {

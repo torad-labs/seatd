@@ -74,6 +74,34 @@ test("a link at the original's place, even a dangling one, is handed back with n
   });
 });
 
+test("what an earlier save of the same original left half done goes when a save starts, and nothing else does", async () => {
+  await withFolder(async (dir) => {
+    mkdirSync(dir, { recursive: true });
+    const stale = [
+      `.conv.trajectory_metadata_blob.${crypto.randomUUID()}`,
+      `.conv.trajectory_metadata_blob.${crypto.randomUUID()}`,
+    ];
+    const others = [
+      `.other.trajectory_metadata_blob.${crypto.randomUUID()}`,
+      ".conv.trajectory_metadata_blob.not-a-save",
+      "conv.trajectory_metadata_blob.notes",
+    ];
+    for (const name of [...stale, ...others]) {
+      await Bun.write(`${dir}/${name}`, "part of a save");
+    }
+    const original = encoder.encode("original");
+    expect(keepFirstOriginalSync(dir, "conv.trajectory_metadata_blob", original)).toEqual({ kind: "saved" });
+    expect(readdirSync(dir).toSorted()).toEqual(["conv.trajectory_metadata_blob", ...others].toSorted());
+    // A later save finds the original and takes it for nothing half done.
+    await Bun.write(`${dir}/${stale[0]}`, "part of a later save");
+    expect(keepFirstOriginalSync(dir, "conv.trajectory_metadata_blob", encoder.encode("later"))).toEqual({
+      kind: "found",
+      existing: original,
+    });
+    expect(readdirSync(dir).toSorted()).toEqual(["conv.trajectory_metadata_blob", ...others].toSorted());
+  });
+});
+
 test("an original that cannot be kept throws, so the caller changes nothing", async () => {
   await withFolder(async (dir) => {
     await Bun.write(dir, "a file where the folder should be");
