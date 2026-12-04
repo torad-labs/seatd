@@ -76,6 +76,16 @@ schema, and the model ids Desktop accepts. Two channels carry it.
   the session from starting, and one that cannot be written fails the open or the server change, each
   with its reason; `--acp-mcp-folder=off` sends the servers over ACP instead, as any other agent gets
   them, where `agy`'s budget applies.
+- **A conversation keeps the servers it was created with.** `agy` holds the servers handed over ACP
+  at `session/new` for the conversation's whole life, across processes; a resume that names a server
+  stands in for it in that process, and one that names none leaves the old one standing. A server
+  handed over ACP is the loopback bridge of the launcher that created the conversation, whose port and
+  bearer die with it. With the MCP folder a resume names no server, so a conversation created holding
+  servers (by a build before the folder, or with `--acp-mcp-folder=off`) would call them at that dead
+  address. The session map records whether a conversation was created with servers
+  (`hasPinnedServers`); with the folder, one that was, or one no record speaks for, is not resumed:
+  a new `agy` conversation is opened and handed the Claude transcript as text, and the map names it
+  from then on (`acp-pinned-servers.policy.ts`).
 
 The loopback bridge answers for each Desktop server with what Desktop said of it, unchanged. The
 file passed to `--acp-mcp-share` only keeps a server from the agent (`off`) or routes an external

@@ -94,12 +94,14 @@ function unresumedNoteOf(resume: {
   readonly isResumed: boolean;
   /** The Claude transcript the new `agy` session would be handed; none when there is none to hand over. */
   readonly transcript: string | undefined;
+  /** Why the conversation the map names was not asked for (`acp-pinned-servers.policy.ts`); none when it was. */
+  readonly why?: string | undefined;
 }): string | undefined {
   if (resume.id === undefined || resume.isResumed) {
     return undefined;
   }
-  let why = "agy refused it";
-  if (!resume.isMapped) {
+  let why = resume.why ?? "agy refused it";
+  if (!resume.isMapped && resume.why === undefined) {
     why = "no session map names agy's conversation for it";
   }
   let goesOn = "it starts afresh, with no transcript to hand over";

@@ -64,6 +64,23 @@ async function openedLogs(
   return logs;
 }
 
+test("what the map knows of a conversation's servers outlives the turns' writes, and goes with a new conversation", async () => {
+  const root = `/tmp/seatd-acp-map-${crypto.randomUUID()}`;
+  scratchDirs.push(root);
+  const map = createSessionMapStore(`${root}/sessions`);
+
+  await map.write("s-1", { agySessionId: "agy-1", lastSyncedUuid: null, hasPinnedServers: false });
+  await map.write("s-1", { agySessionId: "agy-1", lastSyncedUuid: "u-2" });
+  expect(await map.read("s-1")).toEqual({
+    agySessionId: "agy-1",
+    lastSyncedUuid: "u-2",
+    hasPinnedServers: false,
+  });
+
+  await map.write("s-1", { agySessionId: "agy-2", lastSyncedUuid: "u-3" });
+  expect(await map.read("s-1")).toEqual({ agySessionId: "agy-2", lastSyncedUuid: "u-3" });
+});
+
 test("a session map that cannot be saved is said on the log, not dropped in silence", async () => {
   const root = `/tmp/seatd-acp-map-${crypto.randomUUID()}`;
   scratchDirs.push(root);

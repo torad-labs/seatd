@@ -10,6 +10,7 @@ import { openOrResumeAcp, resolveInitialModel } from "./acp-open-handshake.servi
 import { drawerOf, emitSystemInit } from "./acp-open-init.service.ts";
 import { configureAndSettle, watchesAtOpen } from "./acp-open-settle.service.ts";
 import { readTranscriptOf, resumedOf } from "./acp-open-transcript.service.ts";
+import { type AgyResume, agyResumeOf } from "./acp-pinned-servers.policy.ts";
 import { lastUserSessionTitle } from "./acp-session-title.service.ts";
 import { lastUuidOfTranscript } from "./acp-transcript.policy.ts";
 
@@ -58,7 +59,12 @@ async function buildLiveSession(deps: AcpSessionDeps, options: Handshaken): Prom
     sessionId,
     userTitle: lastUserSessionTitle(existingTranscript, deps.now()),
   });
-  await deps.sessionMap?.write(sessionId, { agySessionId: options.acpSessionId, lastSyncedUuid: lastUuid });
+  await deps.sessionMap?.write(sessionId, {
+    agySessionId: options.acpSessionId,
+    lastSyncedUuid: lastUuid,
+    // A conversation's servers are fixed when it is created, so only an open that created one says what they are.
+    ...(!options.isResumed && { hasPinnedServers: sessionOptions.acpServers.length > 0 }),
+  });
   const watched = watchesAtOpen(deps, options);
   if (sessionOptions.shouldSkipSystemInit !== true) {
     const watches = { watches: watched.mcpWatches, ownWatch: watched.ownMcpWatch };
@@ -100,6 +106,16 @@ function logUnresumed(deps: AcpSessionDeps, unresumed: Parameters<typeof unresum
   }
 }
 
+/** The Claude transcript a resume continues, what the map says of it, and which `agy` conversation is asked for. */
+async function resumePlanOf(
+  deps: AcpSessionDeps,
+  resumeId: string | undefined,
+): Promise<Awaited<ReturnType<typeof resumedOf>> & { readonly resume: AgyResume }> {
+  const { mapped, existing } = await resumedOf(deps, resumeId);
+  const resume = agyResumeOf(resumeId, { mapped, hasMcpFolder: deps.agyRegistration !== undefined });
+  return { mapped, existing, resume };
+}
+
 /** Starts `agy`, runs ACP `initialize` + `session/resume|new`, and prepares the Desktop session state. */
 async function openLiveAcpSession(
   deps: AcpSessionDeps,
@@ -128,11 +144,11 @@ async function openLiveAcpSession(
   const hasNativeAppend = supportsNativeSystemPromptAppend(hello.result);
   const brief = nativeBriefOf(options, hasNativeAppend);
   const resumeId = options.resumeSessionId ?? deps.launch.resume;
-  const { mapped, existing } = await resumedOf(deps, resumeId);
+  const { mapped, existing, resume } = await resumePlanOf(deps, resumeId);
   const since = deps.now();
   const opened = await openOrResumeAcp(connection, {
     cwd: deps.cwd,
-    resume: mapped?.agySessionId ?? resumeId,
+    resume: resume.agySessionId,
     mcpServers: options.acpServers,
     brief,
   });
@@ -147,6 +163,7 @@ async function openLiveAcpSession(
     isMapped: mapped !== undefined,
     isResumed: opened.isResumed,
     transcript: existing?.text,
+    why: resume.why,
   });
   return await buildLiveSession(deps, {
     connection,
@@ -155,7 +172,7 @@ async function openLiveAcpSession(
     // An agent that refused the resume carrying the brief is given it with its first prompt instead.
     hasNativeSystemPromptAppend: hasNativeAppend && opened.isBriefed,
     sentBrief: brief,
-    lastSyncedUuid: mapped?.lastSyncedUuid,
+    lastSyncedUuid: resume.lastSyncedUuid,
     existing,
     openResult: opened.answer.result,
     canTakeImages,

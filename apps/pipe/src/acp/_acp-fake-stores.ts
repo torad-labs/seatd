@@ -15,6 +15,7 @@ import type { AgyCatalogServer, AgyTranscriptHead, MemoryFileText } from "./acp-
 import { arrayField, isJsonRecord, stringField } from "./acp-json.policy.ts";
 import { agyCatalogNameOf } from "./acp-mcp-status.policy.ts";
 import type { OwnMcpServer } from "./acp-mcp-status.types.ts";
+import { mappingAfterWrite } from "./acp-pinned-servers.policy.ts";
 import { subagentStepsFromChunk } from "./acp-subagent-transcript.policy.ts";
 
 /*
@@ -202,7 +203,7 @@ function createFakeStores(options: {
     sessionMap: {
       read: (sessionId: string) => Promise.resolve(sessionMappings.get(sessionId)),
       write: (sessionId: string, mapping: AcpSessionMapping): Promise<void> => {
-        sessionMappings.set(sessionId, mapping);
+        sessionMappings.set(sessionId, mappingAfterWrite(sessionMappings.get(sessionId), mapping));
         return Promise.resolve();
       },
     },
