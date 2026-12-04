@@ -24,7 +24,12 @@ import {
   saySelf,
   withdraw,
 } from "./pipe-start-intents.service.ts";
-import { listedIdOf, pickerModelsOf, unknownModelTextOf } from "./pipe-start-model.policy.ts";
+import {
+  listedIdOf,
+  ownModelNamedBy,
+  pickerModelsOf,
+  unknownModelTextOf,
+} from "./pipe-start-model.policy.ts";
 
 /*
  * What a Desktop pipe seat's launcher does with its program's `ccd_session.start_session` calls
@@ -84,13 +89,18 @@ function pendingFor(state: GateState, ask: StartAsk): PendingStart {
 
 /**
  * A program's `start_session` call, before Desktop reads it: refused here when it names a model the picker does
- * not list, else left to pass exactly as the program wrote it.
+ * not list, else left to pass exactly as the program wrote it. The caller's own model in another letter case is not
+ * refused: 3P Desktop drops it to the caller's model, and 1P Desktop's verbatim pass-through is normalized by the
+ * child's launcher (`modelToPut`). The call reaches Desktop as written; the launcher records and reports its id.
  */
 function takeStartCall(state: GateState, call: ToolCall): boolean {
-  const ask = startAskOf(call.args);
-  if (ask.model !== undefined) {
-    const models = pickerModelsOf(state.options.args);
-    if (listedIdOf(ask.model, models) === undefined && state.insertToChild !== undefined) {
+  let ask = startAskOf(call.args);
+  const models = pickerModelsOf(state.options.args);
+  if (ask.model !== undefined && listedIdOf(ask.model, models) === undefined) {
+    const own = ownModelNamedBy(ask.model, state.model);
+    if (own !== undefined) {
+      ask = { ...ask, model: own };
+    } else if (state.insertToChild !== undefined) {
       // The call's own line is still read by whoever tracks what the program has open: told once that is done.
       queueMicrotask(() => state.options.onAnsweredHere(call.requestId));
       writeToProgram(state, toolErrorLineOf(call, unknownModelTextOf(ask.model, models)));
