@@ -1,10 +1,9 @@
 import type { Membership } from "@seatd/host/containment-membership.port";
 import { signalNumbersOf } from "@seatd/host/signal-numbers";
-import { outputOf } from "./_pipe-desktop.ts";
+import { inputOf, outputOf } from "./_pipe-desktop.ts";
 import { connectToStandIn } from "./_pipe-stand-in.ts";
 import { ADMIT_DEADLINE_MS } from "./pipe-admit.service.ts";
 import { EXIT_REPORT_MS } from "./pipe-registration.service.ts";
-import type { RelaySink } from "./pipe-relay.service.ts";
 import type { ChildExit, PipeChild, PipeRunDeps } from "./pipe-run.types.ts";
 import { SCOPE_POLL_MS } from "./pipe-scope.service.ts";
 
@@ -35,6 +34,8 @@ interface FakeProcess {
   moveTo(unit: string): void;
   /** The host can no longer say where the process is, as on a host whose containment cannot be read. */
   unreadable(): void;
+  /** The process's input closes, as a program that dies at once leaves it: every later write to it fails. */
+  closeInput(): void;
   end(exit: ChildExit): void;
 }
 
@@ -87,20 +88,6 @@ function membershipIn(
   return "outside";
 }
 
-/** A relayed process's input, written into `read` as text; none for a process with the launcher's own. */
-function inputInto(read: string[] | undefined): RelaySink | undefined {
-  if (read === undefined) {
-    return undefined;
-  }
-  const decoder = new TextDecoder();
-  return {
-    write: (bytes: Uint8Array): void => {
-      read.push(decoder.decode(bytes));
-    },
-    end: (): void => undefined,
-  };
-}
-
 /** How a process is started: its environment, and whether the launcher relays its input and its output. */
 interface StartOptions {
   readonly env: Record<string, string>;
@@ -127,16 +114,13 @@ function makeFakeProcess(
   const stdout = outputOf(options.isStdoutRelayed);
   const ended = Promise.withResolvers<ChildExit>();
   state.units.set(pid, CALLER_UNIT);
-  let read: string[] | undefined;
-  if (options.isRelayed === true) {
-    read = [];
-  }
+  const stdin = inputOf(options.isRelayed);
   const signals: string[] = [];
   const process: FakeProcess = {
     argv,
     env: options.env,
     pid,
-    read,
+    read: stdin.read,
     signals,
     say: stdout.say,
     moveTo: (unit: string): void => {
@@ -145,6 +129,7 @@ function makeFakeProcess(
     unreadable: (): void => {
       state.units.set(pid, undefined);
     },
+    closeInput: stdin.close,
     end: (exit: ChildExit): void => {
       state.units.delete(pid);
       state.sessions.delete(pid);
@@ -156,7 +141,7 @@ function makeFakeProcess(
   state.hooks.onStart(process, state.started.length - 1);
   return {
     pid,
-    input: inputInto(read),
+    input: stdin.input,
     output: stdout.output,
     exited: ended.promise,
     signal: (signal: string): void => {

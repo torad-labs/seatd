@@ -14,7 +14,7 @@ import { createDesktopCalls, type DesktopCalls } from "./pipe-desktop-calls.serv
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
 import { initialProgramOf, modelOfArgs } from "./pipe-model-switch.policy.ts";
 import { createModelSwitchController } from "./pipe-model-switch.service.ts";
-import type { ChildStartedOptions } from "./pipe-model-switch-swap.service.ts";
+import type { ChildStartedOptions } from "./pipe-model-switch-swap.types.ts";
 import { createOpenTurnWatch, type OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import { type AttachedProtocolRecorder, attachProtocolRecorder } from "./pipe-protocol-recorder.service.ts";
 import { createQuestionTracker, type QuestionTracker } from "./pipe-questions.service.ts";

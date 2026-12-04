@@ -8,7 +8,6 @@ import {
 } from "./pipe-relay-control.service.ts";
 import {
   bytesOf,
-  describeError,
   EMPTY,
   type FirstLineState,
   joined,
@@ -18,52 +17,39 @@ import {
   nextPlainSegment,
   type PrefixScanState,
   scanPrefix,
+  sniffLimitOf,
+  startSniff,
   startsJsonObjectMidLine,
   startsWithBytes,
   stepBufferedLine,
   toldUserPrefixes,
 } from "./pipe-relay-framing.policy.ts";
+import {
+  deferUntil,
+  enqueue,
+  inTurn,
+  settleUnwritten,
+  type Waiting,
+  type WaitingQueue,
+} from "./pipe-relay-waiting.service.ts";
 
-// 32-pipe-seats.md: copy caller bytes, buffer control lines across swaps, and insert seatd lines only at boundaries.
+// 32-pipe-seats.md: copy caller bytes, buffer control lines across swaps, and insert seatd lines only at boundaries. A
+// user message seatd puts in while one of the caller's waits, such as a clear not yet run, is handed back unwritten.
 const encoder = new TextEncoder();
 
-interface Waiting {
-  readonly bytes: Uint8Array;
-  readonly isCurrent: (() => boolean) | undefined;
-  readonly isControl?: true | undefined;
-  settle(insertion: Insertion): void;
-}
-
-interface RelayState extends PrefixScanState, FirstLineState, ReplayStore {
+interface RelayState extends PrefixScanState, FirstLineState, ReplayStore, WaitingQueue {
   sink: RelaySink;
-  readonly waiting: Waiting[];
   hasFirstLine: boolean;
   isClosed: boolean;
-  turn: Promise<void>;
   readonly options: RelayOptions | undefined;
-  readonly onError: ((line: string) => void) | undefined;
   readonly prefixBytes: readonly Uint8Array[] | undefined;
   readonly userBytes: readonly Uint8Array[];
-}
-
-async function inTurn(state: RelayState, step: () => Promise<void>): Promise<void> {
-  const previous = state.turn;
-  const next = Promise.withResolvers<void>();
-  state.turn = next.promise;
-  await previous;
-  try {
-    await step();
-  } finally {
-    next.resolve();
-  }
 }
 
 function close(state: RelayState): void {
   state.isClosed = true;
   state.isAtBoundary = false;
-  for (const waiting of state.waiting.splice(0)) {
-    waiting.settle("unwritten");
-  }
+  settleUnwritten(state);
 }
 
 async function send(state: RelayState, bytes: Uint8Array): Promise<void> {
@@ -103,11 +89,23 @@ async function putWaiting(state: RelayState): Promise<void> {
     await putWaiting(state);
     return;
   }
-  state.isAtBoundary = false;
   if (next.isControl === true) {
+    state.isAtBoundary = false;
     await runWaitingControl(state, next);
     return;
   }
+  const text = lineTextOf(next.bytes);
+  const isUserLine =
+    state.userBytes.some((prefix) => startsWithBytes(next.bytes, prefix)) ||
+    (state.options?.onUserLine !== undefined && isUserFrameLine(text));
+  // A user message seatd put in is never read as the caller's, a clear among them, and cannot pass one waiting.
+  const whyItWaits = state.options?.whyUserLinesWait?.();
+  if (isUserLine && whyItWaits !== undefined) {
+    next.settle({ handedBack: whyItWaits });
+    await putWaiting(state);
+    return;
+  }
+  state.isAtBoundary = false;
   try {
     await send(state, next.bytes);
   } catch (error) {
@@ -115,11 +113,8 @@ async function putWaiting(state: RelayState): Promise<void> {
     throw error;
   }
   state.isAtBoundary = true;
-  const isUserLine =
-    state.userBytes.some((prefix) => startsWithBytes(next.bytes, prefix)) ||
-    (state.options?.onUserLine !== undefined && isUserFrameLine(lineTextOf(next.bytes)));
   if (isUserLine) {
-    state.options?.onUserLine?.();
+    state.options?.onUserLine?.(text);
   }
   next.settle("written");
   await putWaiting(state);
@@ -145,6 +140,15 @@ function controlHostOf(state: RelayState): RelayControlHost {
     send: (bytes: Uint8Array): Promise<void> => send(state, bytes),
     sendCaller: (bytes: Uint8Array): Promise<void> => sendCaller(state, bytes),
     putWaiting: (): Promise<void> => putWaiting(state),
+    holdUntil: (line: Uint8Array, wait: Promise<unknown>): void =>
+      deferUntil(
+        state,
+        {
+          next: { bytes: line, isCurrent: undefined, isControl: true, settle: (): void => undefined },
+          wait,
+        },
+        () => putWaiting(state),
+      ),
   });
 }
 
@@ -157,7 +161,7 @@ async function carryFrom(state: RelayState, chunk: Uint8Array, at: number): Prom
     await sendCaller(state, chunk);
     return;
   }
-  const buffered = stepBufferedLine(state, chunk, at);
+  const buffered = stepBufferedLine(state, chunk, { at, sniffLimit: sniffLimitOf(state.options) });
   if (buffered !== undefined) {
     await applyBufferedStep(controlHostOf(state), buffered);
     await carryFrom(state, chunk, buffered.next);
@@ -167,8 +171,11 @@ async function carryFrom(state: RelayState, chunk: Uint8Array, at: number): Prom
     const scanned = scanPrefix(state, state.prefixBytes, chunk, { from: at, marks: state.userBytes });
     if (scanned.flush !== undefined) {
       if (startsJsonObjectMidLine(scanned.flush, scanned.isMarked)) {
-        state.sniff = scanned.flush;
-        state.isAtBoundary = false;
+        startSniff(state, scanned.flush);
+        // Nothing of a held line has reached the program, whose input is at a line's end: a line waiting for one, such
+        // as a clear its turn's end let go, goes on now rather than after a held line that may be long in coming.
+        state.isAtBoundary = true;
+        await putWaiting(state);
       } else {
         await sendCaller(state, scanned.flush);
       }
@@ -196,12 +203,13 @@ async function pump(state: RelayState, source: AsyncIterable<Uint8Array>): Promi
     await inTurn(state, async () => {
       const wasOpen = !state.isClosed;
       if (wasOpen) {
-        const trailing = [state.pending, state.control, state.sniff].filter(
-          (part): part is Uint8Array => part !== undefined && part.length > 0,
+        const trailing = [state.pending, ...(state.control ?? []), ...(state.sniff ?? [])].filter(
+          (part) => part.length > 0,
         );
         state.pending = EMPTY;
         state.control = undefined;
         state.sniff = undefined;
+        state.sniffLength = 0;
         if (trailing.length > 0) {
           await sendCaller(state, joined(trailing));
         }
@@ -223,15 +231,13 @@ function enqueueWaiting(
     return Promise.resolve("unwritten");
   }
   return new Promise((settle) => {
-    state.waiting.push({
+    const next: Waiting = {
       bytes: encoder.encode(`${line}\n`),
       isCurrent: options?.isCurrent,
       ...(options?.isControl === true && { isControl: true }),
       settle,
-    });
-    void inTurn(state, () => putWaiting(state)).catch((error: unknown) => {
-      state.onError?.(`seatd-pipe: relay insert failed: ${describeError(error)}`);
-    });
+    };
+    enqueue(state, next, () => putWaiting(state));
   });
 }
 
@@ -245,6 +251,7 @@ function createRelay(sink: RelaySink, options?: RelayOptions, onError?: (line: s
   const state: RelayState = {
     sink,
     waiting: [],
+    deferred: new Set(),
     isAtBoundary: true,
     hasFirstLine: false,
     isClosed: false,
@@ -257,6 +264,7 @@ function createRelay(sink: RelaySink, options?: RelayOptions, onError?: (line: s
     pending: EMPTY,
     control: undefined,
     sniff: undefined,
+    sniffLength: 0,
     firstLine,
     initLine: undefined,
     postInitLines: new Map(),

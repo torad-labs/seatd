@@ -162,6 +162,14 @@ function discardPending(lanes: Lanes, seat: SeatName, pending: Pending, reason: 
   }
 }
 
+/** A line the launcher wrote nothing of: handed back with its reason, or left when its program's input closed. */
+function unwrittenOf(reason: string | undefined): PipeOffer {
+  if (reason === undefined) {
+    return { kind: "notTaken", reason: "the program's input closed before the line went in" };
+  }
+  return { kind: "notTaken", reason, isHandedBack: true };
+}
+
 function handleAck(lanes: Lanes, seat: SeatName, ask: PipeAsk): boolean {
   const pending = lanes.pending.get(seat);
   if (pending !== undefined && pending.token !== ask.token) {
@@ -170,10 +178,7 @@ function handleAck(lanes: Lanes, seat: SeatName, ask: PipeAsk): boolean {
   const active = lanes.pending.get(seat);
   if (ask.unwritten !== undefined) {
     if (active?.isHanded === true && ask.unwritten === active.id) {
-      settlePending(lanes, seat, {
-        kind: "notTaken",
-        reason: "the program's input closed before the line went in",
-      });
+      settlePending(lanes, seat, unwrittenOf(ask.unwrittenReason));
     }
     return true;
   }

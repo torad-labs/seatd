@@ -1,4 +1,5 @@
 import { type PipeModelSwitch, switchForModel } from "@seatd/pipe-plan/model-switch";
+import { topLevelStringOf } from "./pipe-json-field.policy.ts";
 
 /*
  * `seatd-pipe`'s model switch (32-pipe-seats.md section 2.1): Claude Desktop writes a `set_model` control line on the
@@ -22,6 +23,8 @@ const MODEL_FLAG = "--model";
 const RESUME_FLAG = "--resume";
 const SESSION_ID_FLAG = "--session-id";
 const SESSION_FLAGS = [RESUME_FLAG, SESSION_ID_FLAG] as const;
+/** Flags that only mean something beside a resume: a fresh conversation drops them. */
+const RESUME_ONLY_FLAGS: ReadonlySet<string> = new Set(["--fork-session", "--continue"]);
 const FLAG_AND_VALUE_LEN = 2;
 
 /** What program the seat began on: plain, or already the translator standing in for `plainExecutable`. */
@@ -36,6 +39,10 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
 }
 
 function controlRequestOf(line: string): Readonly<Record<string, unknown>> | undefined {
+  // Read by its own `type` first: a user message megabytes long is not parsed whole to learn it is no request.
+  if (topLevelStringOf(line, "type") !== "control_request") {
+    return undefined;
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(line);
@@ -210,9 +217,16 @@ function withResume(args: readonly string[], session: string): string[] {
   return withSessionFlag(args, RESUME_FLAG, session);
 }
 
-/** Pins a fresh zero-turn swap to `session` via `--session-id` so plain Claude starts without a transcript file. */
+/**
+ * Pins a fresh swap to `session` via `--session-id`, so the program starts a new conversation under that id; a flag
+ * that only qualifies a resume, such as Desktop's `--fork-session`, goes with the resume it qualified.
+ */
 function withSessionId(args: readonly string[], session: string): string[] {
-  return withSessionFlag(args, SESSION_ID_FLAG, session);
+  return withSessionFlag(
+    args.filter((arg) => !RESUME_ONLY_FLAGS.has(arg)),
+    SESSION_ID_FLAG,
+    session,
+  );
 }
 
 /** The arguments a swapped-in program starts by: model updated and, when known, resuming or pinning `session`. */
