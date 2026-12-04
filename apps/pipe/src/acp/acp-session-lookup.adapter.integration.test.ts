@@ -24,7 +24,7 @@ function makeConfigEnv(): { readonly env: Environment; readonly sessionsDir: str
   return { env, sessionsDir: `${configDir}/sessions` };
 }
 
-test("returns sessionId for a live process whose procStart matches or is absent", async () => {
+test("returns sessionId for a live process whose procStart matches", async () => {
   const { env, sessionsDir } = makeConfigEnv();
   const procStart = await readProcStart(process.pid);
   expect(procStart).toBeDefined();
@@ -34,6 +34,10 @@ test("returns sessionId for a live process whose procStart matches or is absent"
     JSON.stringify({ pid: process.pid, sessionId: "live-with-start", procStart }),
   );
   expect(await sessionIdOfPid(env, process.pid)).toBe("live-with-start");
+});
+
+test("returns sessionId for a live process when procStart is absent", async () => {
+  const { env, sessionsDir } = makeConfigEnv();
 
   await Bun.write(
     `${sessionsDir}/${process.pid}.json`,
