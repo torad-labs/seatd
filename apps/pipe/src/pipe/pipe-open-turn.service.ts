@@ -4,6 +4,7 @@ import {
   closeOut,
   emitFailedSwitchError,
   endTurn,
+  hasQueuedInput,
   isLedgerOpen,
   type Ledger,
   newLedger,
@@ -69,6 +70,8 @@ interface OpenTurnWatch {
   onUserLine(text?: string): void;
   /** Whether a turn is currently open on the active program. */
   isTurnOpen(): boolean;
+  /** Whether a switch would discard a message queued behind the turn it stops. */
+  hasQueuedMessages(): boolean;
   /** Waits until no turn is open: true then, false once `signal` aborts first. */
   waitUntilIdle(options?: { readonly signal?: AbortSignal }): Promise<boolean>;
   /** Clears a program-initiated request (e.g. AskUserQuestion) that was answered out-of-band. */
@@ -225,6 +228,7 @@ function createOpenTurnWatch(
     },
     onUserLine: (text?: string): void => openTurn(state.running, inputKeyOf(text)),
     isTurnOpen: (): boolean => isWatchTurnOpen(state),
+    hasQueuedMessages: (): boolean => hasQueuedInput(state.running),
     waitUntilIdle: (waitOptions?: { readonly signal?: AbortSignal }): Promise<boolean> =>
       waitForIdle(() => isWatchTurnOpen(state), state.idleWaiters, waitOptions?.signal),
     clearProgramRequest: (requestId: string): void => {

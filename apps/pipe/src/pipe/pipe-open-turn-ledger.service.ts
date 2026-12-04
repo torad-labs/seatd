@@ -55,6 +55,14 @@ function isLedgerOpen(ledger: Ledger): boolean {
   return ledger.isTurnStarted || ledger.pending.size > 0;
 }
 
+/** Would stopping this turn discard an admission behind it, including one still waiting after the previous result? */
+function hasQueuedInput(ledger: Ledger): boolean {
+  if (ledger.first === undefined) {
+    return ledger.pending.size > 0;
+  }
+  return ledger.pending.size > 1;
+}
+
 /** Forgets every turn and message, as when the program is gone. */
 function endTurn(ledger: Ledger): void {
   ledger.isTurnStarted = false;
@@ -193,4 +201,14 @@ function emitFailedSwitchError(
 }
 
 export type { Ledger };
-export { closeOut, emitFailedSwitchError, endTurn, isLedgerOpen, newLedger, openTurn, payOwedOf, readOutput };
+export {
+  closeOut,
+  emitFailedSwitchError,
+  endTurn,
+  hasQueuedInput,
+  isLedgerOpen,
+  newLedger,
+  openTurn,
+  payOwedOf,
+  readOutput,
+};
