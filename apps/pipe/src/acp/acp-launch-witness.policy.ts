@@ -139,30 +139,46 @@ PATH=\${__seatd_p%:}
 __seatd_k=\${ANTIGRAVITY_CONVERSATION_ID-}
 case $__seatd_k in '' | *[!A-Za-z0-9_-]*) __seatd_k= ;; esac
 if [ -n "$__seatd_k" ] && [ "$#" -eq 2 ] && [ "$1" = -c ]; then
-  __seatd_n=0
-  for __seatd_f in "$__seatd_d/calls/$__seatd_k".*.id; do
-    if [ -r "$__seatd_f" ] && [ "$(cat "\${__seatd_f%.id}.cmd"; echo x)" = "\${2}x" ]; then
-      __seatd_n=$((__seatd_n + 1))
-      __seatd_a=$__seatd_f
+  __seatd_l="$__seatd_d/lock.$__seatd_k"
+  __seatd_t=0
+  __seatd_locked=0
+  while [ "$__seatd_t" -lt 200 ]; do
+    if mkdir "$__seatd_l" 2>/dev/null; then
+      __seatd_locked=1
+      break
     fi
+    __seatd_t=$((__seatd_t + 1))
+    sleep 0.01
   done
-  if [ "$__seatd_n" -eq 1 ]; then
-    while IFS= read -r __seatd_i; do
-      case $__seatd_i in
-        '' | *[!A-Za-z0-9_-]*) ;;
-        *) { printf '%s\\n' "$$"; cat "$__seatd_a"; } > "$__seatd_d/launches/$__seatd_i" ;;
-      esac
-    done < "$__seatd_a"
-  fi
-  if [ "$__seatd_n" -ge 1 ]; then
+  if [ "$__seatd_locked" -eq 1 ]; then
+    trap 'rmdir "$__seatd_l" 2>/dev/null' EXIT INT TERM HUP
+    __seatd_n=0
     for __seatd_f in "$__seatd_d/calls/$__seatd_k".*.id; do
       if [ -r "$__seatd_f" ] && [ "$(cat "\${__seatd_f%.id}.cmd"; echo x)" = "\${2}x" ]; then
-        rm -f "$__seatd_f" "\${__seatd_f%.id}.cmd"
+        __seatd_n=$((__seatd_n + 1))
+        __seatd_a=$__seatd_f
       fi
     done
+    if [ "$__seatd_n" -eq 1 ]; then
+      while IFS= read -r __seatd_i; do
+        case $__seatd_i in
+          '' | *[!A-Za-z0-9_-]*) ;;
+          *) { printf '%s\\n' "$$"; cat "$__seatd_a"; } > "$__seatd_d/launches/$__seatd_i" ;;
+        esac
+      done < "$__seatd_a"
+    fi
+    if [ "$__seatd_n" -ge 1 ]; then
+      for __seatd_f in "$__seatd_d/calls/$__seatd_k".*.id; do
+        if [ -r "$__seatd_f" ] && [ "$(cat "\${__seatd_f%.id}.cmd"; echo x)" = "\${2}x" ]; then
+          rm -f "$__seatd_f" "\${__seatd_f%.id}.cmd"
+        fi
+      done
+    fi
+    rmdir "$__seatd_l" 2>/dev/null
+    trap - EXIT INT TERM HUP
   fi
 fi 2>/dev/null
-unset __seatd_d __seatd_p __seatd_k __seatd_n __seatd_f __seatd_a __seatd_i
+unset __seatd_d __seatd_p __seatd_k __seatd_l __seatd_t __seatd_locked __seatd_n __seatd_f __seatd_a __seatd_i
 exec ${shellWord(options.realShell)} "$@"
 `;
 }
