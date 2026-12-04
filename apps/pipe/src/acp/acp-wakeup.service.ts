@@ -7,7 +7,7 @@ import { backgroundedToolOf } from "./acp-open-tools.policy.ts";
 import { forgetContextSize, noteStepUsage } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
-import { discardSelfTurnAttempt, readRetryNote } from "./acp-turn-discard.service.ts";
+import { awaitRetry, discardSelfTurnAttempt, readRetryNote } from "./acp-turn-discard.service.ts";
 import { isPromptHeld } from "./acp-turn-end.service.ts";
 import {
   finishPendingReplyIfReady,
@@ -30,17 +30,20 @@ import {
   clearReplySettleTimer,
   closeSelfTurn,
   createWakeupState,
-  detachLiveWakeup,
   isDuplicateRecentPlanner,
   openSelfTurn,
   recordRecentTurnDedup,
   registerBackgroundTask,
-  resumeWatcher,
   settleOpenAcpTool,
   trackAcpUpdateState,
   type WakeupState,
 } from "./acp-wakeup-state.service.ts";
-import { isStaleStepIndex, watchConversation } from "./acp-wakeup-watching.service.ts";
+import {
+  detachLiveWakeup,
+  isStaleStepIndex,
+  resumeWatcher,
+  watchConversation,
+} from "./acp-wakeup-watching.service.ts";
 
 /* Coordinates reactive between-turn wakeups and transcript reconciliation for `seatd-pipe --acp`. */
 
@@ -115,13 +118,10 @@ function handleTranscriptToolResult(
   registerBackgroundTask(live, step);
 }
 
-function handleWakeupMessage(
-  state: WakeupState,
-  step: Extract<WakeupTranscriptStep, { readonly kind: "wakeup_message" }>,
-): void {
-  if (!(state.session.isTurnRunning || state.isResumingTurn)) {
-    state.recentTurnDedup = undefined;
-  }
+type WakeupMessageStep = Extract<WakeupTranscriptStep, { readonly kind: "wakeup_message" }>;
+
+/** The task the message reports on shows its progress or its end. */
+function noteTaskReport(state: WakeupState, step: WakeupMessageStep): void {
   const targetId = step.taskId ?? step.sender;
   if (targetId === undefined) {
     return;
@@ -131,6 +131,25 @@ function handleWakeupMessage(
     return;
   }
   state.session.live?.drawer.completeExternalTask(targetId, { status: step.status, summary: step.summary });
+}
+
+/**
+ * The message that wakes `agy`: a task of its reported, or a schedule fired. Read outside the person's turn, it
+ * begins a turn of `agy`'s own, which works from this step on, though `agy` may say nothing for seconds yet. `agy`
+ * does not always answer, so the turn ends if it stays silent as long as it is given to try again.
+ */
+function handleWakeupMessage(state: WakeupState, step: WakeupMessageStep): void {
+  const isAtRest = !(state.session.isTurnRunning || state.isResumingTurn);
+  if (isAtRest) {
+    state.recentTurnDedup = undefined;
+  }
+  noteTaskReport(state, step);
+  const isWaking = state.selfTurnSource === "none" || state.selfTurnSource === "wakeup";
+  // While `agy` cancels a prompt nothing it says is drawn, so a turn opened then could only wait out its silence.
+  const canWake = isAtRest && isWaking && state.session.steer.cancellingPrompt === undefined;
+  if (canWake && openSelfTurn(state, "wakeup") !== undefined) {
+    awaitRetry(state);
+  }
 }
 
 function handleUserTurnStep(

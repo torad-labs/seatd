@@ -1,7 +1,12 @@
 import type { WakeupTranscriptStep } from "./acp.types.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { createPromptReads } from "./acp-prompt-reads.policy.ts";
-import type { WakeupState } from "./acp-wakeup-state.service.ts";
+import {
+  clearAcpIdleTimer,
+  clearReplySettleTimer,
+  closeSelfTurn,
+  type WakeupState,
+} from "./acp-wakeup-state.service.ts";
 
 /*
  * Which conversation's transcript the bridge is watching, and which of its steps are new. Both belong to one `agy`
@@ -37,4 +42,26 @@ function isStaleStepIndex(state: WakeupState, stepIndex: number | undefined): bo
   return false;
 }
 
-export { isStaleStepIndex, watchConversation };
+/** Reads what `agy` wrote while the person's turn ran, as part of that turn, and watches on from there. */
+async function resumeWatcher(state: WakeupState): Promise<void> {
+  state.isResumingTurn = true;
+  try {
+    await state.watcher?.resumeFromEnd();
+  } finally {
+    state.isResumingTurn = false;
+  }
+}
+
+/** Closes any active unsolicited self-turn and stops the wakeup watcher and timers when `agy` dies. */
+function detachLiveWakeup(state: WakeupState): void {
+  clearReplySettleTimer(state);
+  clearAcpIdleTimer(state);
+  state.recentTurnDedup = undefined;
+  state.lateReplyTail = "";
+  state.hasReadLateReply = false;
+  closeSelfTurn(state, "end_turn", { shouldKick: false });
+  state.watcher?.stop();
+  state.watcher = undefined;
+}
+
+export { detachLiveWakeup, isStaleStepIndex, resumeWatcher, watchConversation };

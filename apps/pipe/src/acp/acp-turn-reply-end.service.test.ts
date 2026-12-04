@@ -217,8 +217,9 @@ test("a command sent to the background is answered before the turn ends, and its
   expect(emitted.findIndex(isAnswerToCommand)).toBeLessThan(
     emitted.findIndex((line) => line.type === "result"),
   );
+  // The suite's end wakes agy, which works from that step on: its own turn, which drew nothing and gave no result.
   expect(resultsOf(world)).toHaveLength(1);
-  expect(sessionStates(world)).toEqual(["running", "idle"]);
+  expect(sessionStates(world)).toEqual(["running", "idle", "running", "idle"]);
   const suiteEnds = emitted.filter(
     (line) => line.subtype === "task_notification" && line.task_id === BACKGROUND_TASK,
   );

@@ -22,7 +22,11 @@ interface WakeupState {
   readonly session: AcpSessionState;
   watcher: WakeupWatcher | undefined;
   isResumingTurn: boolean;
-  selfTurnSource: "none" | "transcript" | "acp";
+  /**
+   * What drew the turn `agy` began on its own: its transcript, ACP, or nothing yet while it has only been woken (the
+   * session works from the wake, and the turn is drawn from whichever of the two `agy` speaks through first).
+   */
+  selfTurnSource: "none" | "wakeup" | "transcript" | "acp";
   selfTurnStartedAt: number;
   userTurnText: string;
   hasUserTurnTextOutput: boolean;
@@ -112,7 +116,7 @@ function registerBackgroundTask(
   }
 }
 
-function openSelfTurn(state: WakeupState, source: "transcript" | "acp"): LiveSession | undefined {
+function openSelfTurn(state: WakeupState, source: "wakeup" | "transcript" | "acp"): LiveSession | undefined {
   const { live } = state.session;
   if (live === undefined || state.session.isClosed) {
     return undefined;
@@ -124,18 +128,15 @@ function openSelfTurn(state: WakeupState, source: "transcript" | "acp"): LiveSes
     state.hasAcpTextOutput = false;
     tellDesktop(state.session, live, "running");
     markSelfTurn(state.session, true);
+  } else if (state.selfTurnSource !== "wakeup" || source === "wakeup") {
+    return live;
+  }
+  if (source !== "wakeup") {
+    // The woken turn is drawn from what `agy` says first.
+    state.selfTurnSource = source;
     live.drawer.beginTurn({ model: state.session.currentModel, isSilent: false });
   }
   return live;
-}
-
-async function resumeWatcher(state: WakeupState): Promise<void> {
-  state.isResumingTurn = true;
-  try {
-    await state.watcher?.resumeFromEnd();
-  } finally {
-    state.isResumingTurn = false;
-  }
 }
 
 function closeSelfTurn(
@@ -158,7 +159,10 @@ function closeSelfTurn(
   if (previousSource === "acp") {
     recordRecentTurnDedup(state, acpText);
   }
-  if (live !== undefined) {
+  if (live !== undefined && previousSource === "wakeup") {
+    // `agy` was woken and said nothing: no turn was drawn, so none is ended, and the session rests.
+    tellDesktop(state.session, live, "idle");
+  } else if (live !== undefined) {
     live.drawer.endTurn({
       stopReason,
       error: undefined,
@@ -269,18 +273,6 @@ function trackAcpUpdateState(state: WakeupState, kind: string, update: JsonRecor
   }
 }
 
-/** Closes any active unsolicited self-turn and stops the wakeup watcher and timers when `agy` dies. */
-function detachLiveWakeup(state: WakeupState): void {
-  clearReplySettleTimer(state);
-  clearAcpIdleTimer(state);
-  state.recentTurnDedup = undefined;
-  state.lateReplyTail = "";
-  state.hasReadLateReply = false;
-  closeSelfTurn(state, "end_turn", { shouldKick: false });
-  state.watcher?.stop();
-  state.watcher = undefined;
-}
-
 export type { WakeupState };
 export {
   armAcpIdleTimer,
@@ -289,12 +281,10 @@ export {
   closeSelfTurn,
   continuedTurnText,
   createWakeupState,
-  detachLiveWakeup,
   isDuplicateRecentPlanner,
   openSelfTurn,
   recordRecentTurnDedup,
   registerBackgroundTask,
-  resumeWatcher,
   settleOpenAcpTool,
   trackAcpUpdateState,
 };
