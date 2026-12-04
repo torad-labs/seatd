@@ -185,6 +185,18 @@ test("a claim outside bypass mode left on a different window names the window it
   expect(note).not.toContain("as asked");
 });
 
+test("a claim for a card whose context window was kept says the card rule, not that the launcher could not put the model", () => {
+  const note = startNoteOf(
+    { model: `${OPUS}[1m]`, effort: undefined },
+    { claim: claimWith({ runsOn: OPUS, setModel: undefined }), isFromCard: true },
+  );
+
+  expect(note).toContain(`runs on "${OPUS}"`);
+  expect(note).toContain(`not "${OPUS}[1m]"`);
+  expect(note).toContain("a card's session keeps the context window Desktop launched it with");
+  expect(note).not.toContain("could not put that model");
+});
+
 test("a note for a claim on another model says which model the session runs on and that the launcher could not change it", () => {
   const note = startNoteOf(
     { model: OPUS, effort: undefined },

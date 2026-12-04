@@ -54,6 +54,19 @@ function modelMatchOf(
   return { isOnModel, ranModel };
 }
 
+function offModelNoteOf(
+  askedModel: string | undefined,
+  ranModel: string | undefined,
+  claim: StartClaim,
+  isFromCard: boolean,
+): string {
+  const shown = ranModel ?? "Desktop's default";
+  if (isFromCard && isExactModel(claim.runsOn, askedModel)) {
+    return `[seatd-pipe: the new session runs on "${shown}", not "${askedModel ?? ""}": a card's session keeps the context window Desktop launched it with.]`;
+  }
+  return `[seatd-pipe: the new session runs on "${shown}", not "${askedModel ?? ""}": its launcher could not put that model on its launch, and left it as Desktop launched it.]`;
+}
+
 /**
  * The note for a start that named a session. `claim` is what the new session's launcher left, none when it has not
  * said yet; `unrecorded` is why Desktop's record of the session could not be brought to the model, when it could not.
@@ -67,6 +80,8 @@ function startNoteOf(
     readonly hasStarted?: boolean;
     /** What that launch says it started on, when it said. */
     readonly ranOn?: Asked;
+    /** Whether the start came from a proposal card, which keeps the window Desktop launched it with. */
+    readonly isFromCard?: boolean;
   },
 ): string {
   const { claim, unrecorded } = outcome;
@@ -84,7 +99,7 @@ function startNoteOf(
     return `[seatd-pipe: the new session was left on what Desktop chose (${ranOn}), not ${words}: this session is not in bypass permissions mode, where the app asks the user before one session changes another's model or effort. Changing its model now would stop its first turn.]`;
   }
   if (!isOnModel) {
-    return `[seatd-pipe: the new session runs on "${ranModel ?? "Desktop's default"}", not "${asked.model ?? ""}": its launcher could not put that model on its launch, and left it as Desktop launched it.]`;
+    return offModelNoteOf(asked.model, ranModel, claim, outcome.isFromCard === true);
   }
   let recorded = "";
   if (unrecorded !== undefined) {

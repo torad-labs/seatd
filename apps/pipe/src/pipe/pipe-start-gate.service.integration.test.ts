@@ -79,6 +79,21 @@ for (const [caller, launched] of CALLERS) {
   });
 }
 
+test("a caller asking for its own model in another letter case is also refused with the list", async () => {
+  for (const launched of [OPUS, OPUS_TAGGED] as const) {
+    await inAskerScene({ model: launched }, async ({ program, store, seen }) => {
+      program.say(startCall("ask-1", { model: "Claude-Opus-5-5" }));
+      await until(() => answersRead(program, "ask-1").length === 1, "refusal reached the program");
+
+      const [answer] = answersRead(program, "ask-1");
+      expect(answer?.isError).toBe(true);
+      expect(answer?.text).toBe(`Unknown model "Claude-Opus-5-5". Available: ${LISTED}.`);
+      expect(callsOn(seen(), SESSION_SERVER)).toEqual([]);
+      expect(leftIn(store)).toEqual([]);
+    });
+  }
+});
+
 test("a listed id asked with a date after it is not refused: the call reaches Desktop as written, and the session starts on the listed id", async () => {
   await inAskerScene({ model: NEON_LAUNCH }, async (scene) => {
     const call = startCall("ask-1", { model: DATED_OPUS });

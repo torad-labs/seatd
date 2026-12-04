@@ -5,7 +5,6 @@ import {
   effortFor,
   effortOfArgs,
   isEffort,
-  isExactModel,
   isSameModel,
   listedIdOf,
   pickerFormOf,
@@ -169,9 +168,6 @@ function modelToPut(
   if (isSameModel(launched, asked)) {
     if (!intent.isFromCard && windowTagOf(asked) !== "") {
       return asked;
-    }
-    if (launched !== undefined && !isExactModel(launched, asked)) {
-      return `${pickerFormOf(asked)}${windowTagOf(launched).toLowerCase()}`;
     }
     return undefined;
   }

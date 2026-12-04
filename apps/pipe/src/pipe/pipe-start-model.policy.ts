@@ -126,7 +126,7 @@ function pickerModelsOf(args: readonly string[]): readonly string[] {
  * listed id with a date after it (`claude-opus-5-5-20261001`), which Desktop takes for that id. Nothing else is a
  * listed model to Desktop: a family word (`opus`), another case (`Claude-Opus-5-5`), a short name (`gem-4-neon`)
  * or a form it once registered each start the session on the caller's model, with nothing said. So those are the
- * names refused, and no name is guessed at, but for the caller's own model in another case (`ownModelNamedBy`). A context-window tag is not part of the name: the list holds none.
+ * names refused, and no name is guessed at. A context-window tag is not part of the name: the list holds none.
  * Nothing when the list does not hold the model; a launch that was given no list has nothing to check a name
  * against, so there every name is its own id, for Desktop to judge.
  */
@@ -137,28 +137,6 @@ function listedIdOf(asked: string, models: readonly string[]): string | undefine
   }
   const undated = plain.replace(DATE_TAG, "");
   return models.find((model) => model.replace(DATE_TAG, "") === undated);
-}
-
-/**
- * The caller's own model as its listed id, with the window tag `asked` carries (lower-cased), when `asked` names
- * that model in another letter case (with or without a date suffix) and the caller's own model is listed in `models`;
- * nothing for any other name or an unlisted own model. Desktop drops an unknown case to the caller's model on 3P
- * Desktop and passes it verbatim on 1P Desktop (where the child's launcher normalizes it). The window is no part of
- * the name: a caller that names none asked for none, and its child keeps the window Desktop gives it.
- */
-function ownModelNamedBy(
-  asked: string,
-  own: string | undefined,
-  models: readonly string[] = [],
-): string | undefined {
-  if (own === undefined || !isSameModel(asked, own)) {
-    return undefined;
-  }
-  const listed = listedIdOf(own, models);
-  if (listed === undefined) {
-    return undefined;
-  }
-  return `${listed}${windowTagOf(asked).toLowerCase()}`;
 }
 
 /** The context-window tag a model's name ends with, such as `[1m]`; empty when it has none. */
@@ -215,7 +193,6 @@ export {
   isExactModel,
   isSameModel,
   listedIdOf,
-  ownModelNamedBy,
   parsedObject,
   permissionModeOfArgs,
   pickerFormOf,
