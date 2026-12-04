@@ -4,15 +4,17 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, wri
  * Confined `node:fs` for the launch witness of `seatd-pipe --acp` (`acp/acp-launch-witness.policy.ts`): one folder of
  * the translator's own, made 0700 under a random name in the user's runtime folder, that `agy` is given as an added
  * directory. It holds the hook file `agy` reads (`.agents/hooks.json`), the shell shims put first on `agy`'s PATH
- * (`bin/`), what a call's hook announces (`calls/<conversation>.<call>.id` and `.cmd`) and what a shim records
- * (`launches/<name>`). Bun's file API takes no creation mode, and a shim must be executable. The folder goes with
- * the translator.
+ * (`bin/`), what a call's hook announces (`calls/<conversation>.<call>`: the call's names on its first line, then its
+ * command), the announcements a shim could not tell apart (`doubt/`), and what a shim records (`launches/<name>`).
+ * Bun's file API takes no creation mode, and a shim must be executable. The folder goes with the translator.
  */
 
 const PRIVATE_FOLDER = 0o700;
 const PRIVATE_FILE = 0o600;
 const EXECUTABLE = 0o700;
 const ABSENT: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"]);
+/** Where a call's announcement stands until its call ends: waiting for its launch, or put in doubt by a shim. */
+const ANNOUNCEMENT_FOLDERS: readonly string[] = ["calls", "doubt"];
 
 interface LaunchWitnessFiles {
   readonly hooksJson: string;
@@ -29,7 +31,7 @@ function isAbsent(error: unknown): boolean {
 function createLaunchWitnessDirSync(root: string, name: string, files: LaunchWitnessFiles): string {
   const dir = `${root}/${name}`;
   mkdirSync(dir, { mode: PRIVATE_FOLDER });
-  for (const folder of [".agents", "bin", "calls", "launches"]) {
+  for (const folder of [".agents", "bin", ...ANNOUNCEMENT_FOLDERS, "launches"]) {
     mkdirSync(`${dir}/${folder}`, { mode: PRIVATE_FOLDER });
   }
   writeFileSync(`${dir}/.agents/hooks.json`, files.hooksJson, { mode: PRIVATE_FILE });
@@ -40,8 +42,8 @@ function createLaunchWitnessDirSync(root: string, name: string, files: LaunchWit
 }
 
 /**
- * Leaves a call's command and then its names, one a line, under its conversation's and its own name. The names
- * arrive whole by a rename, after the command they stand for.
+ * Leaves a call's names, on one line, and its command under its conversation's and its own name. The announcement
+ * arrives whole by a rename, so a shim reads all of it or none.
  */
 function announceLaunchSync(
   dir: string,
@@ -52,25 +54,33 @@ function announceLaunchSync(
     readonly command: string;
   },
 ): void {
-  const base = `${dir}/calls/${call.conversationId}.${call.callId}`;
-  writeFileSync(`${base}.cmd`, call.command, { mode: PRIVATE_FILE });
-  writeFileSync(`${base}.id.new`, `${call.names.join("\n")}\n`, { mode: PRIVATE_FILE });
-  renameSync(`${base}.id.new`, `${base}.id`);
+  const name = `${call.conversationId}.${call.callId}`;
+  const pending = `${dir}/calls/.${name}.new`;
+  writeFileSync(pending, `${call.names.join(" ")}\n${call.command}`, { mode: PRIVATE_FILE });
+  renameSync(pending, `${dir}/calls/${name}`);
 }
 
-/** Takes away what was announced for a call that will launch nothing more, whichever conversation made it. */
-function forgetAnnouncementSync(dir: string, callId: string): void {
-  let names: readonly string[] = [];
+function entriesOf(folder: string): readonly string[] {
   try {
-    names = readdirSync(`${dir}/calls`);
+    return readdirSync(folder);
   } catch (error: unknown) {
-    if (!isAbsent(error)) {
-      throw error;
+    if (isAbsent(error)) {
+      return [];
     }
+    throw error;
   }
-  for (const name of names) {
-    if (name.endsWith(`.${callId}.id`) || name.endsWith(`.${callId}.cmd`)) {
-      rmSync(`${dir}/calls/${name}`, { force: true });
+}
+
+/**
+ * Takes away what was announced for a call that will launch nothing more, whichever conversation made it and whether
+ * it still waits or was put in doubt. A shim's own files there start with a dot and are left to it.
+ */
+function forgetAnnouncementSync(dir: string, callId: string): void {
+  for (const folder of ANNOUNCEMENT_FOLDERS) {
+    for (const name of entriesOf(`${dir}/${folder}`)) {
+      if (!name.startsWith(".") && name.endsWith(`.${callId}`)) {
+        rmSync(`${dir}/${folder}/${name}`, { force: true });
+      }
     }
   }
 }

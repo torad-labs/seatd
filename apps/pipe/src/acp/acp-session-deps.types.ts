@@ -16,8 +16,11 @@ import type { PeerEdges } from "./acp-peer.types.ts";
  * runs, and what `get_context_usage` reads of `agy`'s context.
  */
 
-/** What stopping a command did: signalled its group, found it not running, or found two running it alike. */
-type CommandStop = "stopped" | "none" | "ambiguous";
+/**
+ * What stopping a command did: signalled its group, found it not running, found two running it alike, or could not
+ * tell which process runs it, which says nothing of whether it still does.
+ */
+type CommandStop = "stopped" | "none" | "ambiguous" | "unidentified";
 
 /**
  * The command a `stop_task` names: its task, which is the `run_command` call itself or the task `agy` made of that
