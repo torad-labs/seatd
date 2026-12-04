@@ -37,10 +37,13 @@ import type { StartRecordStore } from "./pipe-start-records.port.ts";
 /** Where Claude Desktop names the session a launcher is started for: the title its `start_session` call gave. */
 const SESSION_NAME_VARIABLE = "CLAUDE_CODE_SESSION_NAME";
 /**
- * How long a new session waits for what its caller addresses to it, while a call of its family is unanswered:
- * Desktop answers a start and starts the session at about one moment, so the launcher can be the first to run.
+ * How long a new session waits for what its caller addresses to it, while a call of its family is unanswered.
+ * Desktop launches the session and then answers the call, and for a session it gives a worktree it first counts the
+ * commits the worktree lacks, for six seconds at most (`G1` beside `q1` in its bundle). The wait is longer than
+ * that by the time an answer takes to pass a busy caller's launcher, so an answer still to come is never taken
+ * for none. It ends the moment the call is answered, so only a call whose launcher died keeps a session this long.
  */
-const ADDRESS_WAIT_MS = 5000;
+const ADDRESS_WAIT_MS = 10_000;
 const ADDRESS_LOOK_MS = 50;
 
 type StartDeps = Pick<PipeRunDeps, "env" | "err" | "now" | "sleep" | "startRecords">;
