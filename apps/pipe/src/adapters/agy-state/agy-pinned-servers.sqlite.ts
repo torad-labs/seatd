@@ -1,4 +1,4 @@
-import { Database } from "bun:sqlite";
+import { constants, Database } from "bun:sqlite";
 import { isOriginalOf } from "./agy-kept-original.policy.ts";
 import { type AgyReadMode, agyRootOf, isSessionId, pathUnderRoot } from "./agy-paths.policy.ts";
 import { unpinnedBridgeServersOf } from "./agy-pinned-servers.policy.ts";
@@ -10,9 +10,13 @@ import { unpinnedBridgeServersOf } from "./agy-pinned-servers.policy.ts";
  * writes its later rows from what it read. Anything the policy does not recognise is left as it was and the
  * conversation is not called clean.
  *
- * The row is first read without a lock (`agy` keeps its store in WAL mode, where a reader waits for no writer), so a
- * conversation already clean is called clean even while another `agy` writes to it. Only one with servers to remove
- * takes the write lock, reads the row again under it, and rewrites it.
+ * The row is first read without a lock and without write access (`agy` keeps its store in WAL mode, where a reader
+ * waits for no writer), so a conversation already clean is called clean even while another `agy` writes to it, and
+ * its store is not written: a read-write connection that is the last to close checkpoints the WAL into the database.
+ * A store with no WAL is opened immutable, since a read-only open would create the WAL and its index and leave them;
+ * with no WAL there is no newer row to miss. One with a WAL is opened read-only and read through it, which writes
+ * nothing but a reader's mark in the WAL's shared-memory index, as `agy`'s own readers do. Only a conversation with
+ * servers to remove is opened for writing, takes the write lock, reads the row again under it, and rewrites it.
  *
  * The person's conversation is what cannot be restored, so the row's original bytes are handed to `keepOriginal`
  * under the lock, before the row changes. When they cannot be kept, it throws and the row stays as it was; when
@@ -116,13 +120,29 @@ function rewrittenUnderLock(db: Database, options: UnpinOptions): AgyUnpinOutcom
     .immediate();
 }
 
-function unpinIn(path: string, options: UnpinOptions): AgyUnpinOutcome {
-  using db = new Database(path, { readwrite: true, create: false });
+/** What the row calls for, read without writing anything to the store at `path`. */
+function seenPlanOf(path: string, hasWal: boolean): RowPlan {
+  if (!hasWal) {
+    const uriPath = path.split("/").map(encodeURIComponent).join("/");
+    using db = new Database(
+      `file:${uriPath}?immutable=1`,
+      constants.SQLITE_OPEN_READONLY + constants.SQLITE_OPEN_URI,
+    );
+    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+    return rowPlanOf(db);
+  }
+  using db = new Database(path, { readonly: true });
   db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
-  const seen = rowPlanOf(db);
+  return rowPlanOf(db);
+}
+
+function unpinIn(path: string, options: UnpinOptions, hasWal: boolean): AgyUnpinOutcome {
+  const seen = seenPlanOf(path, hasWal);
   if (seen.kind !== "unpin") {
     return seen;
   }
+  using db = new Database(path, { readwrite: true, create: false });
+  db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
   return rewrittenUnderLock(db, options);
 }
 
@@ -143,7 +163,7 @@ async function unpinAgyConversation(
     return { kind: "kept", reason: "agy has no store file for it here" };
   }
   try {
-    return unpinIn(path, options);
+    return unpinIn(path, options, await Bun.file(`${path}-wal`).exists());
   } catch (error: unknown) {
     return { kind: "kept", reason: `its store could not be rewritten (${String(error)})` };
   }

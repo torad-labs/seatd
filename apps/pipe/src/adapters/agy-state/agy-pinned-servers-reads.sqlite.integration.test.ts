@@ -1,0 +1,116 @@
+import { Database } from "bun:sqlite";
+import { expect, test } from "bun:test";
+import {
+  BRIDGE_SPEC,
+  CONVERSATION,
+  EMPTIED,
+  keptBy,
+  metadataWith,
+  rowsOf,
+  withStore,
+} from "./_agy-pinned-store-scene.ts";
+import { unpinAgyConversation } from "./agy-pinned-servers.sqlite.ts";
+
+/*
+ * How a conversation's row is read beside a running or stopped `agy`: a clean conversation is called clean without
+ * waiting for another writer and without anything written to its store (no checkpoint, no WAL created where there
+ * was none), its newest row is read through the WAL, and only one with servers to remove takes the write lock.
+ */
+
+/** Runs `run` while another connection holds `agy`'s store for writing, as a running `agy` does mid-write. */
+async function whileWriteLocked(path: string, run: () => Promise<void>): Promise<void> {
+  using writer = new Database(path);
+  writer.exec("BEGIN IMMEDIATE");
+  try {
+    await run();
+  } finally {
+    writer.exec("ROLLBACK");
+  }
+}
+
+/** The file's bytes, or none when it does not exist. */
+async function bytesAt(path: string): Promise<Uint8Array | undefined> {
+  const file = Bun.file(path);
+  if (!(await file.exists())) {
+    return undefined;
+  }
+  return await file.bytes();
+}
+
+async function storeFilesOf(path: string): Promise<readonly (Uint8Array | undefined)[]> {
+  return await Promise.all(["", "-wal", "-shm"].map((suffix) => bytesAt(`${path}${suffix}`)));
+}
+
+/**
+ * Leaves `path` as an `agy` that stopped mid-session leaves its store: the row's newest version `latest` only in the
+ * WAL, beside a database file still holding the one before it, with no connection open.
+ */
+async function leftByStoppedAgy(path: string, latest: Uint8Array): Promise<void> {
+  const live = `${path}.live`;
+  await Bun.write(live, Bun.file(path));
+  using writer = new Database(live);
+  writer.exec("PRAGMA wal_autocheckpoint = 0");
+  writer.query("UPDATE trajectory_metadata_blob SET data = ?").run(latest);
+  for (const suffix of ["", "-wal", "-shm"]) {
+    await Bun.write(`${path}${suffix}`, Bun.file(`${live}${suffix}`));
+  }
+}
+
+test("a conversation whose newest row, clean, sits in the WAL is read as clean and its store left byte for byte", async () => {
+  await withStore([metadataWith(BRIDGE_SPEC)], async (home, path) => {
+    await leftByStoppedAgy(path, EMPTIED);
+    const [database, wal] = await storeFilesOf(path);
+    expect(await unpinAgyConversation(home, CONVERSATION, keptBy([]))).toEqual({ kind: "clean", removed: 0 });
+    const [databaseAfter, walAfter] = await storeFilesOf(path);
+    expect(databaseAfter).toEqual(database);
+    expect(walAfter).toEqual(wal);
+  });
+});
+
+test("a conversation whose newest row, in the WAL, holds the servers is rewritten from that row", async () => {
+  await withStore([EMPTIED], async (home, path) => {
+    const latest = metadataWith(BRIDGE_SPEC);
+    await leftByStoppedAgy(path, latest);
+    const originals: Uint8Array[] = [];
+    expect(await unpinAgyConversation(home, CONVERSATION, keptBy(originals))).toEqual({
+      kind: "clean",
+      removed: 1,
+    });
+    expect(originals).toEqual([latest]);
+    expect(rowsOf(path)).toEqual([EMPTIED]);
+  });
+});
+
+test("a clean conversation whose store has no WAL is read without creating one", async () => {
+  await withStore([EMPTIED], async (home, path) => {
+    const files = await storeFilesOf(path);
+    expect(files.slice(1)).toEqual([undefined, undefined]);
+    expect(await unpinAgyConversation(home, CONVERSATION, keptBy([]))).toEqual({ kind: "clean", removed: 0 });
+    expect(await storeFilesOf(path)).toEqual(files);
+  });
+});
+
+test("a clean conversation is called clean while another writer holds its store", async () => {
+  await withStore([EMPTIED], async (home, path) => {
+    await whileWriteLocked(path, async () => {
+      expect(await unpinAgyConversation(home, CONVERSATION, keptBy([]))).toEqual({
+        kind: "clean",
+        removed: 0,
+      });
+    });
+  });
+});
+
+test("a conversation with servers to take out waits for the write lock, and is left as it was without it", async () => {
+  const original = metadataWith(BRIDGE_SPEC);
+  await withStore([original], async (home, path) => {
+    const originals: Uint8Array[] = [];
+    await whileWriteLocked(path, async () => {
+      expect(await unpinAgyConversation(home, CONVERSATION, keptBy(originals))).toMatchObject({
+        kind: "kept",
+      });
+    });
+    expect(rowsOf(path)).toEqual([original]);
+    expect(originals).toEqual([]);
+  });
+});
