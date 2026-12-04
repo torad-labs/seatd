@@ -4,7 +4,7 @@ import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adap
 import type { AcpSessionMapping, AcpSessionMapStore, TranscriptStore } from "./acp.types.ts";
 import { claudeProjectFolderOf } from "./acp-args.policy.ts";
 import { describeError, errorCode } from "./acp-error.policy.ts";
-import { isJsonRecord, stringField } from "./acp-json.policy.ts";
+import { mappingAfterWrite, sessionMappingOf } from "./acp-pinned-servers.policy.ts";
 import {
   mendTranscriptBeforeRead,
   type TranscriptMendPlaces,
@@ -203,42 +203,31 @@ function mapFilePathOf(sessionsDir: string, sessionId: string, filePrefix: strin
   return `${sessionsDir}/${filePrefix}${safeId}.json`;
 }
 
-function parseSessionMapping(text: string): AcpSessionMapping | undefined {
-  const parsed: unknown = JSON.parse(text);
-  if (!isJsonRecord(parsed)) {
-    return undefined;
-  }
-  const agySessionId = stringField(parsed, "agySessionId");
-  if (agySessionId === undefined || agySessionId.length === 0) {
-    return undefined;
-  }
-  return { agySessionId, lastSyncedUuid: stringField(parsed, "lastSyncedUuid") ?? null };
-}
-
 function createSessionMapStore(
   sessionsDir: string | undefined,
   options?: { readonly filePrefix?: string; log?(line: string): void },
 ): AcpSessionMapStore {
   const filePrefix = options?.filePrefix ?? "acp-map-";
   const writeChains = new Map<string, Promise<void>>();
+  const read = async (sessionId: string): Promise<AcpSessionMapping | undefined> => {
+    if (sessionsDir === undefined || sessionId.length === 0) {
+      return undefined;
+    }
+    const file = Bun.file(mapFilePathOf(sessionsDir, sessionId, filePrefix));
+    if (!(await file.exists())) {
+      return undefined;
+    }
+    try {
+      return sessionMappingOf(JSON.parse(await file.text()));
+    } catch (error: unknown) {
+      if (errorCode(error) !== "ENOENT") {
+        options?.log?.(`seatd-pipe: could not read session map for ${sessionId}: ${describeError(error)}`);
+      }
+      return undefined;
+    }
+  };
   return {
-    read: async (sessionId: string): Promise<AcpSessionMapping | undefined> => {
-      if (sessionsDir === undefined || sessionId.length === 0) {
-        return undefined;
-      }
-      const file = Bun.file(mapFilePathOf(sessionsDir, sessionId, filePrefix));
-      if (!(await file.exists())) {
-        return undefined;
-      }
-      try {
-        return parseSessionMapping(await file.text());
-      } catch (error: unknown) {
-        if (errorCode(error) !== "ENOENT") {
-          options?.log?.(`seatd-pipe: could not read session map for ${sessionId}: ${describeError(error)}`);
-        }
-        return undefined;
-      }
-    },
+    read,
     write: (sessionId: string, mapping: AcpSessionMapping): Promise<void> => {
       if (sessionsDir === undefined || sessionId.length === 0) {
         return Promise.resolve();
@@ -246,9 +235,10 @@ function createSessionMapStore(
       const previous = writeChains.get(sessionId) ?? Promise.resolve();
       const done = Promise.withResolvers<void>();
       writeChains.set(sessionId, done.promise);
-      return previous.then(() => {
+      return previous.then(async () => {
         try {
-          replacePrivateFileSync(mapFilePathOf(sessionsDir, sessionId, filePrefix), JSON.stringify(mapping));
+          const kept = mappingAfterWrite(await read(sessionId), mapping);
+          replacePrivateFileSync(mapFilePathOf(sessionsDir, sessionId, filePrefix), JSON.stringify(kept));
         } catch (error: unknown) {
           // Desktop's turns go on, but a later resume of this id cannot find agy's conversation: say so.
           options?.log?.(
