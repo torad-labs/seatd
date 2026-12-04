@@ -31,7 +31,7 @@ import type {
   Registration,
 } from "./pipe-run.types.ts";
 import { seatEnvOf } from "./pipe-seat-env.policy.ts";
-import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
+import type { SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
 
 // A model change can replace the child, but keeps the Desktop session, scope, and seat (doc 32 section 2.1).
 const SYNTHETIC_REPLAY_PREFIX = "seatd-pipe-replay-";
@@ -49,7 +49,7 @@ interface ControllerInput {
   onChildStarted?(child: PipeChild, options?: ChildStartedOptions): void;
   onInterceptControl?(line: string): boolean;
   readonly openTurn?: Pick<OpenTurnWatch, "onControlLine" | "onUserLine" | "endUnstarted"> | undefined;
-  readonly stdoutRelay?: Pick<StdoutRelay, "sessionId" | "takeModeSaid" | "absorbResponse"> | undefined;
+  readonly stdoutRelay?: SwitchStdoutRelay | undefined;
 }
 
 function newCancelScope(
@@ -100,9 +100,15 @@ async function performSwap(
     throw new Error(`model switch aborted by ${state.pendingSignal}`);
   }
   const old = state.current;
-  // The program's own record names the conversation it is on now, which a `/clear` moves away from the launch's.
-  state.sessionId =
-    (await state.deps.sessionIdOfPid(old.pid)) ?? state.sessionId ?? state.stdoutRelay?.sessionId();
+  // Prefer an authoritative conversation id the running program emitted on stdout (for instance after `/clear`,
+  // before its async `<pid>.json` write lands or in diskless modes); else read `<pid>.json`, then last known id.
+  const saidSessionId = state.stdoutRelay?.takeSessionIdSaid();
+  const pidSessionId = await state.deps.sessionIdOfPid(old.pid);
+  if (saidSessionId !== undefined && saidSessionId !== state.sessionId) {
+    state.sessionId = saidSessionId;
+  } else {
+    state.sessionId = pidSessionId ?? saidSessionId ?? state.sessionId ?? state.stdoutRelay?.sessionId();
+  }
   if (state.pendingSignal !== undefined) {
     state.isAbortedBySignal = true;
     state.failedExit = { code: undefined, signal: state.pendingSignal };

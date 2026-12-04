@@ -10,7 +10,7 @@ import type { RelaySink, SwapResult } from "./pipe-relay.types.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
 import type { ChildExit, ModelSwitchDeps, PipeChild, Registration } from "./pipe-run.types.ts";
 import { arrivalIn } from "./pipe-scope.service.ts";
-import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
+import type { SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
 
 /*
  * Child lifecycle mechanics for `pipe-model-switch.service.ts`: stops the outgoing program, preserves
@@ -30,7 +30,7 @@ interface SwitchState {
   readonly onChildStarted?: ((child: PipeChild, options?: ChildStartedOptions) => void) | undefined;
   readonly onInterceptControl?: ((line: string) => boolean) | undefined;
   readonly openTurn?: Pick<OpenTurnWatch, "onControlLine" | "onUserLine" | "endUnstarted"> | undefined;
-  readonly stdoutRelay?: Pick<StdoutRelay, "sessionId" | "takeModeSaid" | "absorbResponse"> | undefined;
+  readonly stdoutRelay?: SwitchStdoutRelay | undefined;
   readonly wrapper: readonly string[];
   readonly env: Record<string, string>;
   readonly initial: InitialProgram;

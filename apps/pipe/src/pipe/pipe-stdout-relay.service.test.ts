@@ -157,3 +157,21 @@ test("while only an answer is awaited, a line too long to be one goes on to Desk
   expect(sizes.length).toBeGreaterThan(1);
   expect(sizes.reduce((total, size) => total + size, 0)).toBe(line.length);
 });
+
+test("updates sessionId and takeSessionIdSaid on authoritative main-session frames and ignores sidechain or subagent frames", async () => {
+  const relay = createStdoutRelay(() => undefined, { initialSessionId: "old-id" });
+  const frames = [
+    '{"type":"system","subtype":"init","session_id":"old-id"}',
+    '{"type":"system","subtype":"init","session_id":"cleared-id"}',
+    '{"type":"result","subtype":"success","parent_tool_use_id":"toolu_1","session_id":"subagent-id"}',
+    '{"type":"result","subtype":"success","isSidechain":true,"session_id":"sidechain-id"}',
+    '{"type":"assistant","session_id":"other-non-authoritative"}',
+    '{"type":"conversation_reset","new_conversation_id":"reset-id","session_id":"cleared-id","trigger":"clear"}',
+  ].join("\n");
+
+  await relay.attach(outputOf(encoder.encode(`${frames}\n`)));
+
+  expect(relay.sessionId()).toBe("reset-id");
+  expect(relay.takeSessionIdSaid()).toBe("reset-id");
+  expect(relay.takeSessionIdSaid()).toBeUndefined();
+});

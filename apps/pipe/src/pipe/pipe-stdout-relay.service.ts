@@ -1,4 +1,8 @@
-import { controlResponseRequestIdOf, sessionIdFromJsonLine } from "./pipe-control-replay.policy.ts";
+import {
+  authoritativeSessionIdFromJsonLine,
+  controlResponseRequestIdOf,
+  sessionIdFromJsonLine,
+} from "./pipe-control-replay.policy.ts";
 import { permissionModeSaidBy } from "./pipe-permission-mode.policy.ts";
 import { describeError, joined } from "./pipe-relay-framing.policy.ts";
 import { createStdoutQueue, type StdoutQueue } from "./pipe-stdout-queue.service.ts";
@@ -10,26 +14,29 @@ import { type DrainTrigger, readStreamWithDrain } from "./pipe-stream-drain.serv
  */
 
 const NEWLINE = 0x0a;
-/**
- * How much of a line is held to see whether it is an answer the launcher keeps from Desktop. A longer line is none
- * of those, and goes on as it arrives. A line the launcher is asked about (`takeLine`) is held whole whatever its
- * length: one that went on before it was read could not be kept or answered any more.
- */
+/** Byte ceiling held for synthetic-response matching; `takeLine` holds full lines regardless of length. */
 const MAX_ABSORB_LINE_BYTES = 524_288;
 const encoder = new TextEncoder();
 const LINE_END = new Uint8Array([NEWLINE]);
 
+interface AttachOptions {
+  readonly drain?: DrainTrigger | undefined;
+}
+
 interface StdoutRelay {
-  attach(
-    source: AsyncIterable<Uint8Array>,
-    options?: { readonly drain?: DrainTrigger | undefined },
-  ): Promise<void>;
+  attach(source: AsyncIterable<Uint8Array>, options?: AttachOptions): Promise<void>;
   insertLine(line: string): void;
   absorbResponse(requestId: string, onAbsorbed?: (line: string) => void): () => void;
   flush(): Promise<void>;
   sessionId(): string | undefined;
+  takeSessionIdSaid(): string | undefined;
   takeModeSaid(): string | undefined;
 }
+
+type SwitchStdoutRelay = Pick<
+  StdoutRelay,
+  "sessionId" | "takeSessionIdSaid" | "takeModeSaid" | "absorbResponse"
+>;
 
 interface RelayBuffer {
   readonly out: StdoutQueue;
@@ -43,6 +50,7 @@ interface RelayBuffer {
   isStreamingOversized: boolean;
   isAtBoundary: boolean;
   learnedSessionId: string | undefined;
+  sessionIdSaid: string | undefined;
   modeSaid: string | undefined;
   readonly decoder: TextDecoder;
   lineBuffer: string;
@@ -53,7 +61,13 @@ function processLine(buffer: RelayBuffer, rawLine: string): void {
   if (trimmed.length === 0) {
     return;
   }
-  buffer.learnedSessionId ??= sessionIdFromJsonLine(trimmed);
+  const authoritative = authoritativeSessionIdFromJsonLine(trimmed);
+  if (authoritative === undefined) {
+    buffer.learnedSessionId ??= sessionIdFromJsonLine(trimmed);
+  } else {
+    buffer.learnedSessionId = authoritative;
+    buffer.sessionIdSaid = authoritative;
+  }
   buffer.modeSaid = permissionModeSaidBy(trimmed) ?? buffer.modeSaid;
   buffer.onLine?.(trimmed);
 }
@@ -201,6 +215,25 @@ function flushOnEof(buffer: RelayBuffer): Promise<void> {
   return buffer.out.done();
 }
 
+async function attachStream(
+  buffer: RelayBuffer,
+  source: AsyncIterable<Uint8Array>,
+  attachOptions?: AttachOptions,
+): Promise<void> {
+  buffer.sessionIdSaid = undefined;
+  try {
+    await readStreamWithDrain(source, {
+      onChunk: (chunk: Uint8Array): Promise<void> => writeChunk(buffer, chunk),
+      drain: attachOptions?.drain,
+      onError: buffer.onError,
+    });
+  } catch (error: unknown) {
+    buffer.onError?.(`seatd-pipe: child stdout stream failed: ${describeError(error)}`);
+  } finally {
+    await flushOnEof(buffer);
+  }
+}
+
 /** Creates a stdout relay that writes child output unchanged and inserts synthetic lines at newline boundaries. */
 function createStdoutRelay(
   writeStdout: (bytes: Uint8Array) => void | Promise<void>,
@@ -224,27 +257,14 @@ function createStdoutRelay(
     isStreamingOversized: false,
     isAtBoundary: true,
     learnedSessionId: options?.initialSessionId,
+    sessionIdSaid: undefined,
     modeSaid: undefined,
     decoder: new TextDecoder(),
     lineBuffer: "",
   };
   return {
-    attach: async (
-      source: AsyncIterable<Uint8Array>,
-      attachOptions?: { readonly drain?: DrainTrigger | undefined },
-    ): Promise<void> => {
-      try {
-        await readStreamWithDrain(source, {
-          onChunk: (chunk: Uint8Array): Promise<void> => writeChunk(buffer, chunk),
-          drain: attachOptions?.drain,
-          onError: buffer.onError,
-        });
-      } catch (error: unknown) {
-        buffer.onError?.(`seatd-pipe: child stdout stream failed: ${describeError(error)}`);
-      } finally {
-        await flushOnEof(buffer);
-      }
-    },
+    attach: (source: AsyncIterable<Uint8Array>, attachOptions?: AttachOptions): Promise<void> =>
+      attachStream(buffer, source, attachOptions),
     insertLine: (line: string): void => {
       if (tryAbsorbLine(buffer, line)) {
         return;
@@ -266,6 +286,11 @@ function createStdoutRelay(
     },
     flush: (): Promise<void> => buffer.out.done(),
     sessionId: (): string | undefined => buffer.learnedSessionId,
+    takeSessionIdSaid: (): string | undefined => {
+      const said = buffer.sessionIdSaid;
+      buffer.sessionIdSaid = undefined;
+      return said;
+    },
     takeModeSaid: (): string | undefined => {
       const said = buffer.modeSaid;
       buffer.modeSaid = undefined;
@@ -274,5 +299,5 @@ function createStdoutRelay(
   };
 }
 
-export type { StdoutRelay };
+export type { StdoutRelay, SwitchStdoutRelay };
 export { createStdoutRelay };

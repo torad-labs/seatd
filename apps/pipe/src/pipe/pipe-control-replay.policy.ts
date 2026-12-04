@@ -152,21 +152,51 @@ function collectReplayLines(store: ReplayStore, hooks: ReplayHooks): Uint8Array[
   return replay;
 }
 
+function nonEmptyString(value: unknown): string | undefined {
+  if (typeof value === "string" && value.length > 0) {
+    return value;
+  }
+  return undefined;
+}
+
 /** Extracts a non-empty top-level `session_id` from a JSON line, if present. */
 function sessionIdFromJsonLine(rawLine: string): string | undefined {
   if (!rawLine.includes("session_id")) {
     return undefined;
   }
-  const parsed = parseJsonRecord(rawLine);
-  const candidate = parsed?.session_id;
-  if (typeof candidate === "string" && candidate.length > 0) {
-    return candidate;
+  return nonEmptyString(parseJsonRecord(rawLine)?.session_id);
+}
+
+/**
+ * Authoritative main-session conversation id from a program's stream-json frame (`system:init`, `result`, or
+ * `conversation_reset`). Sidechain and subagent frames (`isSidechain`, `parent_tool_use_id`) are ignored so they
+ * never overwrite the main conversation's id after a `/clear`.
+ */
+function authoritativeSessionIdFromJsonLine(rawLine: string): string | undefined {
+  if (!(rawLine.includes("session_id") || rawLine.includes("new_conversation_id"))) {
+    return undefined;
   }
-  return undefined;
+  const parsed = parseJsonRecord(rawLine);
+  if (
+    parsed === undefined ||
+    parsed.isSidechain === true ||
+    nonEmptyString(parsed.parent_tool_use_id) !== undefined
+  ) {
+    return undefined;
+  }
+  if (parsed.type === "conversation_reset") {
+    return nonEmptyString(parsed.new_conversation_id) ?? nonEmptyString(parsed.session_id);
+  }
+  const isMainTurnFrame = (parsed.type === "system" && parsed.subtype === "init") || parsed.type === "result";
+  if (!isMainTurnFrame) {
+    return undefined;
+  }
+  return nonEmptyString(parsed.session_id);
 }
 
 export type { ReplayHooks, ReplayStore };
 export {
+  authoritativeSessionIdFromJsonLine,
   collectReplayLines,
   controlResponseRequestIdOf,
   isControlFrameLine,
