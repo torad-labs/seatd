@@ -64,13 +64,22 @@ function pickerFormOf(model: string): string {
   return model.trim().replace(WINDOW_TAG, "");
 }
 
+function undatedFormOf(model: string): string {
+  return pickerFormOf(model).replace(DATE_TAG, "");
+}
+
 function normalFormOf(model: string): string {
-  return pickerFormOf(model).replace(DATE_TAG, "").toLowerCase();
+  return undatedFormOf(model).toLowerCase();
 }
 
 /** Whether two names are one model to Desktop's picker, whatever their window tag, date or case. */
 function isSameModel(one: string | undefined, other: string | undefined): boolean {
   return one !== undefined && other !== undefined && normalFormOf(one) === normalFormOf(other);
+}
+
+/** Whether two names are one model in the same letter case, ignoring date and window tag. */
+function isExactModel(one: string | undefined, other: string | undefined): boolean {
+  return one !== undefined && other !== undefined && undatedFormOf(one) === undatedFormOf(other);
 }
 
 /** What follows `flag` on a launch, in either spelling. */
@@ -181,6 +190,7 @@ export {
   effortFor,
   effortOfArgs,
   isEffort,
+  isExactModel,
   isSameModel,
   listedIdOf,
   parsedObject,

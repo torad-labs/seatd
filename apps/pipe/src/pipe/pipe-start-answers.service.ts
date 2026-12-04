@@ -68,7 +68,13 @@ async function answerStarted(
     }
     const asked = { model: intent.model, effort: intent.effort };
     const ranOn = state.options.follow.ranOn(child);
-    const said = { claim: outcome?.claim, unrecorded: outcome?.unrecorded, hasStarted, ranOn };
+    const said = {
+      claim: outcome?.claim,
+      unrecorded: outcome?.unrecorded,
+      hasStarted,
+      ranOn,
+      isFromCard: intent.isFromCard,
+    };
     noted = withAnswerNote(line, startNoteOf(asked, said));
   } catch (error: unknown) {
     state.options.onError?.(`seatd-pipe: start_session follow-up failed: ${describeError(error)}`);

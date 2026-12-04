@@ -204,6 +204,23 @@ test("a caller outside bypass permissions mode is told the session was left on D
   });
 });
 
+test("a caller outside bypass permissions mode asking for a context window Desktop omits is told it was left on Desktop's choice", async () => {
+  await inAskerScene({ model: OPUS, mode: "acceptEdits" }, async (scene) => {
+    const { program, seen } = scene;
+    program.say(startCall("ask-1", { model: OPUS_TAGGED }));
+    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
+    const launched = await startAnswered(scene, "ask-1", { model: OPUS });
+    await until(() => answersRead(program, "ask-1").length === 1, "the answer reached the program");
+
+    const [answer] = answersRead(program, "ask-1");
+    expect(launched).toContain(`--model=${OPUS} `);
+    expect(answer?.text).toContain(`not "${OPUS_TAGGED}"`);
+    expect(answer?.text).toContain("not in bypass permissions mode");
+    expect(answer?.text).not.toContain("as asked");
+    expect(callsOn(seen(), MANAGEMENT_SERVER)).toEqual([]);
+  });
+});
+
 test("when Desktop will not record the model, the program is told the session runs on it and the record may differ", async () => {
   await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
     const { program, host, seen } = scene;

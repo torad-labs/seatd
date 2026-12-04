@@ -26,6 +26,7 @@ import {
   NEON,
   NOW_MS,
   OPUS,
+  OPUS_TAGGED,
   SOL,
   TITLE,
 } from "./_pipe-start-scene.ts";
@@ -113,6 +114,23 @@ test("a card started by its id starts on what the card asked, and the program is
 
     expect(launched).toContain(`--model=${NEON}`);
     expect(answersRead(program, "ask-2")[0]?.text).toContain(`started on "${NEON}" before its first turn`);
+  });
+});
+
+test("a card started by id that asked for a window Desktop omitted explains that cards keep Desktop's window", async () => {
+  await inAskerScene({ model: OPUS }, async (scene) => {
+    const { program, seen } = scene;
+    await propose(scene, "ask-1", { model: OPUS_TAGGED });
+    program.say(cardStartCall("ask-2", CARD));
+    await until(() => callsOn(seen(), SESSION_SERVER).length === TWO_CALLS, "Desktop read the card's start");
+    const launched = await startAnswered(scene, "ask-2", { model: OPUS });
+    await until(() => answersRead(program, "ask-2").length === 1, "the answer reached the program");
+
+    expect(launched).toContain(`--model=${OPUS} `);
+    const [answer] = answersRead(program, "ask-2");
+    expect(answer?.text).toContain("a card's session keeps the context window Desktop launched it with");
+    expect(answer?.text).not.toContain("as asked");
+    expect(answer?.text).not.toContain("could not put that model");
   });
 });
 

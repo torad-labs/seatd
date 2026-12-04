@@ -83,8 +83,9 @@ interface StartIntent {
 interface StartClaim {
   readonly asker: string;
   readonly child: string;
-  /** The model its program started on, and the effort it started at. */
+  /** The model its program started on, its context-window tag if any, and the effort it started at. */
   readonly runsOn: string | undefined;
+  readonly runsWindow?: string | undefined;
   readonly runsAt: string | undefined;
   /** The model and effort the launcher put in place of Desktop's; neither when Desktop's own were left. */
   readonly setModel: string | undefined;
@@ -183,7 +184,8 @@ function claimOf(text: string): StartClaim | undefined {
   ) {
     return undefined;
   }
-  return {
+  const runsWindow = trimmed(record, "runsWindow");
+  const claim: StartClaim = {
     asker,
     child,
     runsOn: trimmed(record, "runsOn"),
@@ -196,6 +198,10 @@ function claimOf(text: string): StartClaim | undefined {
     askedEffort: trimmed(record, "askedEffort"),
     expiresAtMs,
   };
+  if (runsWindow !== undefined) {
+    return { ...claim, runsWindow };
+  }
+  return claim;
 }
 
 /** When a record's text says it stops counting; nothing for text that does not say. */

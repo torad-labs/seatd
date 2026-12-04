@@ -12,6 +12,7 @@ import {
 import {
   effortFor,
   isEffort,
+  isExactModel,
   isSameModel,
   listedIdOf,
   permissionModeOfArgs,
@@ -42,6 +43,15 @@ test("a listed id with a date after it names that id, as Desktop takes it", () =
   expect(listedIdOf("claude-opus-5-5-20261001", PICKER)).toBe(OPUS);
   expect(listedIdOf("claude-opus-5-5-20261001[1m]", PICKER)).toBe(OPUS);
   expect(listedIdOf(OPUS, ["claude-opus-5-5-20261001", FABLE])).toBe("claude-opus-5-5-20261001");
+});
+
+test("isExactModel matches same-case models across date and window tags, and rejects another letter case", () => {
+  expect(isExactModel(OPUS, OPUS)).toBe(true);
+  expect(isExactModel(OPUS, "claude-opus-5-5-20261001")).toBe(true);
+  expect(isExactModel(`${OPUS}[1m]`, OPUS)).toBe(true);
+  expect(isExactModel("Claude-Opus-5-5", OPUS)).toBe(false);
+  expect(isExactModel("CLAUDE-OPUS-5-5-20261001", OPUS)).toBe(false);
+  expect(isExactModel(undefined, OPUS)).toBe(false);
 });
 
 /** Each name Desktop starts on the caller's model with nothing said, so each is refused here. */

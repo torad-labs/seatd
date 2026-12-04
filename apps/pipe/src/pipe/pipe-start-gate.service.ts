@@ -88,14 +88,16 @@ function pendingFor(state: GateState, ask: StartAsk): PendingStart {
  */
 function takeStartCall(state: GateState, call: ToolCall): boolean {
   const ask = startAskOf(call.args);
-  if (ask.model !== undefined) {
-    const models = pickerModelsOf(state.options.args);
-    if (listedIdOf(ask.model, models) === undefined && state.insertToChild !== undefined) {
-      // The call's own line is still read by whoever tracks what the program has open: told once that is done.
-      queueMicrotask(() => state.options.onAnsweredHere(call.requestId));
-      writeToProgram(state, toolErrorLineOf(call, unknownModelTextOf(ask.model, models)));
-      return true;
-    }
+  const models = pickerModelsOf(state.options.args);
+  if (
+    ask.model !== undefined &&
+    listedIdOf(ask.model, models) === undefined &&
+    state.insertToChild !== undefined
+  ) {
+    // The call's own line is still read by whoever tracks what the program has open: told once that is done.
+    queueMicrotask(() => state.options.onAnsweredHere(call.requestId));
+    writeToProgram(state, toolErrorLineOf(call, unknownModelTextOf(ask.model, models)));
+    return true;
   }
   // A session elsewhere has no launcher here: its call and its answer are Desktop's alone.
   if (ask.isLocal) {
