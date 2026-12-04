@@ -259,7 +259,7 @@ test.each(["deadline", "second signal"] as const)(
 
 test("the pipe finds a translator session record under HOME when CLAUDE_CONFIG_DIR is empty", async () => {
   const home = `/tmp/seatd-codex-session-record-${crypto.randomUUID()}`;
-  const pid = 42;
+  const { pid } = process;
   await Bun.write(
     `${home}/.claude/sessions/${pid}.json`,
     JSON.stringify({ sessionId: "translator-session" }),
