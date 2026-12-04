@@ -1,5 +1,5 @@
 import type { DesktopTurnFrames } from "./pipe-desktop.port.ts";
-import { seatLineOf, uuidOfUserLine } from "./pipe-open-turn.policy.ts";
+import { inputKeyOf, seatLineOf } from "./pipe-open-turn.policy.ts";
 import {
   closeOut,
   emitFailedSwitchError,
@@ -186,7 +186,7 @@ function payerOfOwed(state: WatchState): (() => void) | undefined {
 async function endUnstartedIn(state: WatchState, line: string, ending: UnstartedEnding): Promise<void> {
   const asked = seatLineOf(line);
   if (asked.kind === "request") {
-    state.running.desktopAsked.set(asked.requestId, asked.subtype);
+    state.running.desktopAsked.set(asked.requestId, asked);
   }
   state.activeDrain?.trigger(state.drainGraceMs);
   await state.drained;
@@ -223,7 +223,7 @@ function createOpenTurnWatch(
       readOutput(state.reading, line);
       notifyWatchIdle(state);
     },
-    onUserLine: (text?: string): void => openTurn(state.running, uuidOfUserLine(text)),
+    onUserLine: (text?: string): void => openTurn(state.running, inputKeyOf(text)),
     isTurnOpen: (): boolean => isWatchTurnOpen(state),
     waitUntilIdle: (waitOptions?: { readonly signal?: AbortSignal }): Promise<boolean> =>
       waitForIdle(() => isWatchTurnOpen(state), state.idleWaiters, waitOptions?.signal),
@@ -234,7 +234,7 @@ function createOpenTurnWatch(
     onControlLine: (line: string, isPassed: boolean): void => {
       const read = seatLineOf(line);
       if (read.kind === "request" && isPassed) {
-        state.running.desktopAsked.set(read.requestId, read.subtype);
+        state.running.desktopAsked.set(read.requestId, read);
       } else if (read.kind === "response") {
         state.running.programAsked.delete(read.requestId);
         state.reading.programAsked.delete(read.requestId);

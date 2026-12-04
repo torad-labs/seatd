@@ -1,5 +1,11 @@
 import type { DesktopRecord, DesktopTurnFrames } from "./pipe-desktop.port.ts";
-import { seatLineOf, uuidOfUserLine } from "./pipe-open-turn.policy.ts";
+import {
+  anonymousEchoOf,
+  type DesktopRequest,
+  type InputKey,
+  seatLineOf,
+  uuidOfUserLine,
+} from "./pipe-open-turn.policy.ts";
 import { type ClosingWords, unstartedWords } from "./pipe-open-turn-words.policy.ts";
 import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
 
@@ -9,8 +15,8 @@ import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
  * then Desktop's unanswered requests, the program's own requests, and an open turn. A turn is open while the program
  * runs one and while it holds a message it has not taken: one sent while it was idle, until its turn starts, and one
  * sent while a turn ran, until the program echoes it under its uuid, taken into that turn or starting its own after
- * the `result`. A message the program holds that is withdrawn owes no `result`, so it keeps nothing open. A message
- * with no uuid sent while a turn runs cannot be told from the others when it is taken, so it is not waited for.
+ * the `result`. A message the program holds that is withdrawn owes no `result`, so it keeps nothing open. Anonymous
+ * admissions have distinct places in the same queue. A result with no preceding echo pays for the oldest one only.
  */
 
 const INTERRUPT_SUBTYPE = "interrupt";
@@ -19,12 +25,13 @@ const INTERRUPT_SUBTYPE = "interrupt";
 interface Ledger {
   /** Whether the program wrote a line of a turn since its last `result`, so it runs one that a `result` ends. */
   isTurnStarted: boolean;
-  /** The user messages that open the next turn, by uuid ("" for one without): sent while none ran, or held at a result. */
-  readonly unstarted: Set<string>;
-  /** The user messages sent while a turn runs that the program has not yet taken, by uuid. */
-  readonly queued: Set<string>;
-  /** Desktop's requests to the program, by id, with each one's subtype. */
-  readonly desktopAsked: Map<string, string>;
+  /** Accepted messages not yet echoed or settled by a result, in arrival order. */
+  readonly pending: Set<InputKey>;
+  /** Repeated echoes of the same generated UUID cannot pay for two identical anonymous inputs. */
+  readonly taken: Set<string>;
+  /** The admission that the current result settles if no echo has already taken it. */
+  first: InputKey | undefined;
+  readonly desktopAsked: Map<string, DesktopRequest>;
   /** The program's requests to Desktop, by id. */
   readonly programAsked: Set<string>;
   /** Lines Desktop is owed for what this program was started to finish, written once, by whoever comes first. */
@@ -34,8 +41,9 @@ interface Ledger {
 function newLedger(): Ledger {
   return {
     isTurnStarted: false,
-    unstarted: new Set(),
-    queued: new Set(),
+    pending: new Set(),
+    taken: new Set(),
+    first: undefined,
     desktopAsked: new Map(),
     programAsked: new Set(),
     owed: [],
@@ -44,64 +52,69 @@ function newLedger(): Ledger {
 
 /** Whether the program runs a turn, or holds a message it has not taken. */
 function isLedgerOpen(ledger: Ledger): boolean {
-  return ledger.isTurnStarted || ledger.unstarted.size > 0 || ledger.queued.size > 0;
+  return ledger.isTurnStarted || ledger.pending.size > 0;
 }
 
 /** Forgets every turn and message, as when the program is gone. */
 function endTurn(ledger: Ledger): void {
   ledger.isTurnStarted = false;
-  ledger.unstarted.clear();
-  ledger.queued.clear();
+  ledger.pending.clear();
+  ledger.taken.clear();
+  ledger.first = undefined;
 }
 
-/** A user message went to the program: it opens the next turn, or waits behind the running one. */
-function openTurn(ledger: Ledger, uuid: string | undefined): void {
-  if (!ledger.isTurnStarted) {
-    ledger.unstarted.add(uuid ?? "");
-  } else if (uuid !== undefined) {
-    ledger.queued.add(uuid);
+function openTurn(ledger: Ledger, key: InputKey): void {
+  if (!isLedgerOpen(ledger)) {
+    ledger.first = key;
+  }
+  ledger.pending.add(key);
+}
+
+function takeInput(ledger: Ledger, key: InputKey): void {
+  ledger.pending.delete(key);
+  if (ledger.first === key) {
+    ledger.first = undefined;
   }
 }
 
-/** A message withdrawn before the program took it owes no `result`, so it keeps nothing open. */
-function withdraw(ledger: Ledger, uuid: string): void {
-  ledger.unstarted.delete(uuid);
-  ledger.queued.delete(uuid);
-}
-
-/**
- * A line of a turn: the first after a `result` starts one. When it echoes a message of those waiting, that one
- * started it and the rest wait for theirs; otherwise which started is not said, and the rest are taken as its.
- */
 function readTurnLine(ledger: Ledger, line: string, isUser: boolean): void {
-  let echoed: string | undefined;
-  if (isUser && ledger.unstarted.size + ledger.queued.size > 0) {
-    echoed = uuidOfUserLine(line);
+  let echoed: InputKey | undefined;
+  if (isUser && ledger.pending.size > 0) {
+    const uuid = uuidOfUserLine(line);
+    if (uuid !== undefined && ledger.taken.has(uuid)) {
+      return;
+    }
+    if (uuid !== undefined && ledger.pending.has(uuid)) {
+      echoed = uuid;
+    } else {
+      echoed = anonymousEchoOf(line, ledger.pending);
+    }
+    if (uuid !== undefined && echoed !== undefined) {
+      ledger.taken.add(uuid);
+    }
   }
   if (!ledger.isTurnStarted) {
     ledger.isTurnStarted = true;
-    if (echoed !== undefined && ledger.unstarted.delete(echoed)) {
-      for (const uuid of ledger.unstarted) {
-        if (uuid !== "") {
-          ledger.queued.add(uuid);
-        }
-      }
-    }
-    ledger.unstarted.clear();
+    ledger.first = echoed ?? ledger.pending.values().next().value;
   }
   if (echoed !== undefined) {
-    ledger.queued.delete(echoed);
+    takeInput(ledger, echoed);
   }
 }
 
-/** A `result` ends the running turn; what the program holds untaken opens the next one. */
+/** A backend can fail to open before any echo: in that case just the oldest admission received this result. */
 function readResult(ledger: Ledger): void {
-  ledger.isTurnStarted = false;
-  ledger.unstarted.clear();
-  for (const uuid of ledger.queued) {
-    ledger.unstarted.add(uuid);
+  let key = ledger.first;
+  if (!ledger.isTurnStarted) {
+    key = ledger.pending.values().next().value;
   }
-  ledger.queued.clear();
+  if (key !== undefined) {
+    takeInput(ledger, key);
+  }
+  ledger.isTurnStarted = false;
+  if (ledger.pending.size === 0) {
+    ledger.taken.clear();
+  }
 }
 
 function readOutput(ledger: Ledger, line: string): void {
@@ -113,9 +126,11 @@ function readOutput(ledger: Ledger, line: string): void {
   } else if (read.kind === "request") {
     ledger.programAsked.add(read.requestId);
   } else if (read.kind === "response") {
+    const asked = ledger.desktopAsked.get(read.requestId);
     ledger.desktopAsked.delete(read.requestId);
-    if (read.withdrawn !== undefined) {
-      withdraw(ledger, read.withdrawn);
+    const target = read.withdrawn ?? asked?.withdraws;
+    if (read.isCancelled === true && target !== undefined) {
+      takeInput(ledger, target);
     }
   } else if (read.kind === "cancel") {
     ledger.programAsked.delete(read.requestId);
@@ -148,7 +163,7 @@ function closeOut(
 ): void {
   const { uuid, words, frames } = closing;
   payOwedOf(stdout, ledger);
-  for (const [requestId, subtype] of ledger.desktopAsked) {
+  for (const { requestId, subtype } of ledger.desktopAsked.values()) {
     stdout.insertLine(JSON.stringify(answerOf(frames, { requestId, subtype, error: words.unanswered })));
   }
   for (const requestId of ledger.programAsked) {

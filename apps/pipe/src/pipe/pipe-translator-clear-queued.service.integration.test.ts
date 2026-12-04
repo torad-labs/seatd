@@ -163,3 +163,41 @@ test("of two messages sent at once, the second keeps the turn open after the fir
     expect(await running).toBe(0);
   });
 });
+
+test("only distinct main-turn user echoes take identical anonymous admissions; tool, sidechain and duplicate replays do not", async () => {
+  await onSession(
+    launchArgsOn(GEMINI),
+    async ({ host, running, first, seen }) => {
+      const message = '{"role":"user","content":"same words"}';
+      const anonymous = `{"type":"user","message":${message}}`;
+      const merged = `{"type":"user","message":${message},"uuid":"merged","isReplay":true}`;
+      const child = `{"type":"user","message":${message},"uuid":"side","isReplay":true,"parent_tool_use_id":"side-task"}`;
+      const tool = `{"type":"user","message":${message},"uuid":"not-a-user-replay"}`;
+      const unrelated = echoOf("other-origin");
+      first?.say(initOf(OLD_ID, GEMINI));
+      await until(() => inputOf(first).includes(BRIEF), "brief went in");
+      first?.say(echoOf(BRIEF_UUID));
+      await until(() => seen().includes(echoOf(BRIEF_UUID)), "brief started");
+      host.send(`${anonymous}\n${anonymous}\n${typed("/clear")}\n`);
+      await until(() => inputOf(first).split(anonymous).length - 1 === SECOND, "both copies admitted");
+      for (const frame of [child, tool, unrelated, merged, merged, resultOf(OLD_ID)]) {
+        first?.say(frame);
+      }
+      await until(() => seen().includes(resultOf(OLD_ID)), "brief and one merged copy finished");
+      const barrier =
+        '{"type":"control_request","request_id":"still-alive","request":{"subtype":"get_context_usage"}}';
+      host.send(`${barrier}\n`);
+      await until(
+        () => host.started.length > 1 || inputOf(first).includes(barrier),
+        "old program can still run the second copy",
+      );
+      expect(inputOf(first)).toContain(barrier);
+      first?.say(merged.replace('"merged"', '"second-copy"'));
+      first?.say(resultOf(OLD_ID));
+      await until(() => host.started.length === SECOND, "cleared after the second copy");
+      host.started[1]?.end({ code: 0, signal: undefined });
+      expect(await running).toBe(0);
+    },
+    { firstLines: [BRIEF] },
+  );
+});

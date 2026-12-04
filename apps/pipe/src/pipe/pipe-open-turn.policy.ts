@@ -26,11 +26,23 @@ const PARENT_MARKER = '"parent_tool_use_id"';
 const NO_PARENT_MARKER = '"parent_tool_use_id":null';
 
 /** One line as the ledger reads it. */
+interface DesktopRequest {
+  readonly kind: "request";
+  readonly requestId: string;
+  readonly subtype: string;
+  readonly withdraws?: string | undefined;
+}
+
 type SeatLine =
   | { readonly kind: "turn"; readonly isUser?: true }
   | { readonly kind: "result" }
-  | { readonly kind: "request"; readonly requestId: string; readonly subtype: string }
-  | { readonly kind: "response"; readonly requestId: string; readonly withdrawn?: string | undefined }
+  | DesktopRequest
+  | {
+      readonly kind: "response";
+      readonly requestId: string;
+      readonly isCancelled?: true;
+      readonly withdrawn?: string | undefined;
+    }
   | { readonly kind: "cancel"; readonly requestId: string }
   | { readonly kind: "other" };
 
@@ -84,7 +96,7 @@ function controlLineOf(record: Readonly<Record<string, unknown>>): SeatLine {
     }
     const answer = response && recordOf(response, "response");
     if (answer?.cancelled === true) {
-      return { kind: "response", requestId, withdrawn: stringOf(answer, "message_uuid") };
+      return { kind: "response", requestId, isCancelled: true, withdrawn: stringOf(answer, "message_uuid") };
     }
     return { kind: "response", requestId };
   }
@@ -96,7 +108,12 @@ function controlLineOf(record: Readonly<Record<string, unknown>>): SeatLine {
     return { kind: "cancel", requestId };
   }
   if (type === "control_request") {
-    return { kind: "request", requestId, subtype: stringOf(recordOf(record, "request"), "subtype") ?? "" };
+    const request = recordOf(record, "request");
+    const subtype = stringOf(request, "subtype") ?? "";
+    if (subtype === "cancel_async_message") {
+      return { kind: "request", requestId, subtype, withdraws: stringOf(request, "message_uuid") };
+    }
+    return { kind: "request", requestId, subtype };
   }
   return OTHER;
 }
@@ -150,4 +167,64 @@ function uuidOfUserLine(text: string | undefined): string | undefined {
   return topLevelStringOf(text, "uuid");
 }
 
-export { seatLineOf, uuidOfUserLine };
+/** Each UUID-less admission gets its own place even when two messages have identical content. */
+interface AnonymousInput {
+  readonly signature: bigint | undefined;
+}
+
+type InputKey = string | AnonymousInput;
+
+function signatureOf(frame: Readonly<Record<string, unknown>> | undefined): bigint | undefined {
+  if (frame?.message === undefined) {
+    return undefined;
+  }
+  // Replays preserve the message and origin but add a UUID and session metadata. Keep no second copy of the body.
+  return Bun.hash(JSON.stringify([frame.message, frame.origin]));
+}
+
+function inputKeyOf(line: string | undefined): InputKey {
+  const uuid = uuidOfUserLine(line);
+  if (uuid !== undefined) {
+    return uuid;
+  }
+  return { signature: signatureOf(parsed(line ?? "")) };
+}
+
+/** Prefer an exact message and origin. Only a streamed head with no visible UUID or full message needs FIFO. */
+function matchingAnonymous(
+  pending: ReadonlySet<InputKey>,
+  signature: bigint | undefined,
+): AnonymousInput | undefined {
+  let partial: AnonymousInput | undefined;
+  for (const key of pending) {
+    if (typeof key !== "string") {
+      if (key.signature === signature) {
+        return key;
+      }
+      if (key.signature === undefined) {
+        partial ??= key;
+      }
+    }
+  }
+  return partial;
+}
+
+/** An unfamiliar UUID can belong to a generated echo, a tool result or a replay unrelated to this queue. */
+function anonymousEchoOf(line: string, pending: ReadonlySet<InputKey>): AnonymousInput | undefined {
+  if (!line.includes('"isReplay"')) {
+    return undefined;
+  }
+  for (const key of pending) {
+    if (typeof key !== "string") {
+      const frame = parsed(line);
+      if (frame?.isReplay === true) {
+        return matchingAnonymous(pending, signatureOf(frame));
+      }
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+export type { DesktopRequest, InputKey };
+export { anonymousEchoOf, inputKeyOf, seatLineOf, uuidOfUserLine };
