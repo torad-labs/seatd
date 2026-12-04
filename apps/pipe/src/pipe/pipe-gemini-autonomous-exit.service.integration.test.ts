@@ -196,7 +196,7 @@ for (const { name, clear, finishA, owed, owners } of [
           expect(await scene.running).toBe(1);
           expect(scene.host.started).toHaveLength(1);
           const results = scene.seen().filter((line) => line.includes('"type":"result"'));
-          expect(results.slice(0, owners.length)).toEqual(gemini.real);
+          expect(results.slice(0, owners.length)).toEqual([...gemini.real]);
           expect(gemini.real.map((line) => JSON.parse(line).user_message_uuid)).toEqual(owners);
           expect(gemini.real.every((line) => JSON.parse(line).is_error === false)).toBe(true);
           const failures = results.slice(owners.length);
