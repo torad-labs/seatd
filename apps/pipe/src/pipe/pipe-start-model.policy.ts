@@ -141,7 +141,7 @@ function ownModelNamedBy(asked: string, own: string | undefined): string | undef
   if (own === undefined || pickerFormOf(asked).toLowerCase() !== pickerFormOf(own).toLowerCase()) {
     return undefined;
   }
-  return `${pickerFormOf(own)}${windowTagOf(asked)}`;
+  return `${pickerFormOf(own)}${windowTagOf(asked).toLowerCase()}`;
 }
 
 /** The context-window tag a model's name ends with, such as `[1m]`; empty when it has none. */

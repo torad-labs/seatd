@@ -90,8 +90,8 @@ function pendingFor(state: GateState, ask: StartAsk): PendingStart {
 /**
  * A program's `start_session` call, before Desktop reads it: refused here when it names a model the picker does
  * not list, else left to pass exactly as the program wrote it. The caller's own model in another letter case is not
- * refused: Desktop drops the name and starts the child on the caller's model, which is the one asked. The call still
- * reaches Desktop as written; only what the launcher keeps and tells the caller names the model by its id.
+ * refused: 3P Desktop drops it to the caller's model, and 1P Desktop's verbatim pass-through is normalized by the
+ * child's launcher (`modelToPut`). The call reaches Desktop as written; the launcher records and reports its id.
  */
 function takeStartCall(state: GateState, call: ToolCall): boolean {
   let ask = startAskOf(call.args);

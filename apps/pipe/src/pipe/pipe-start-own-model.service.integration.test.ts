@@ -47,6 +47,26 @@ test("a caller on its model plain that asks for it in another case with a window
   });
 });
 
+test("an uppercase window tag on the caller's own model stays lowercase and never rewrites a matching launch", async () => {
+  await inAskerScene({ model: OPUS_TAGGED }, async (scene) => {
+    scene.program.say(startCall("ask-1", { model: "CLAUDE-OPUS-5-5[1M]" }));
+    await until(() => callsOn(scene.seen(), SESSION_SERVER).length === 1, "Desktop read the call");
+
+    expect(await startAnswered(scene, "ask-1", { model: OPUS_TAGGED })).toContain(`--model=${OPUS_TAGGED} `);
+  });
+});
+
+test("when Desktop launches the child with the caller's wrong-case spelling verbatim, the child normalizes it to its id", async () => {
+  await inAskerScene({ model: OPUS }, async (scene) => {
+    scene.program.say(startCall("ask-1", { model: OWN_MODEL_IN_OTHER_CASE }));
+    await until(() => callsOn(scene.seen(), SESSION_SERVER).length === 1, "Desktop read the call");
+
+    expect(await startAnswered(scene, "ask-1", { model: OWN_MODEL_IN_OTHER_CASE })).toContain(
+      `--model=${OPUS} `,
+    );
+  });
+});
+
 /** Each name that is still no model Desktop would start the child on, for a caller on `claude-opus-5-5`. */
 const STILL_REFUSED_FOR_OPUS = [
   "Claude-Sonnet-5-5",

@@ -49,6 +49,7 @@ test("the caller's own model in another case is named by its own id, with the wi
   expect(ownModelNamedBy("Claude-Opus-5-5", OPUS)).toBe(OPUS);
   expect(ownModelNamedBy("Claude-Opus-5-5", `${OPUS}[1m]`)).toBe(OPUS);
   expect(ownModelNamedBy("CLAUDE-OPUS-5-5[1m]", OPUS)).toBe(`${OPUS}[1m]`);
+  expect(ownModelNamedBy("CLAUDE-OPUS-5-5[1M]", `${OPUS}[1m]`)).toBe(`${OPUS}[1m]`);
   expect(ownModelNamedBy("Claude-Opus-5-5[200k]", `${OPUS}[1m]`)).toBe(`${OPUS}[200k]`);
 });
 

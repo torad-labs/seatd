@@ -166,10 +166,13 @@ function modelToPut(
     return undefined;
   }
   if (isSameModel(launched, asked)) {
-    if (intent.isFromCard || windowTagOf(asked) === "") {
-      return undefined;
+    if (!intent.isFromCard && windowTagOf(asked) !== "") {
+      return asked;
     }
-    return asked;
+    if (launched !== undefined && pickerFormOf(launched) !== pickerFormOf(asked)) {
+      return `${pickerFormOf(asked)}${windowTagOf(launched)}`;
+    }
+    return undefined;
   }
   if (intent.isFromCard && !isSameModel(launched, intent.askerModel)) {
     return undefined;
