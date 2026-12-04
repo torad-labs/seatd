@@ -1,3 +1,4 @@
+import type { AgyUnpinOutcome } from "../adapters/agy-state/agy-pinned-servers.sqlite.ts";
 import type {
   AgyCatalogServer,
   AgyTranscriptHead,
@@ -57,6 +58,11 @@ interface AcpSessionEdges extends PeerEdges {
   readonly contextBaselines?: ContextBaselineStore | undefined;
   /** The head of the conversation's own transcript. */
   readAgyTranscriptHead?(agySessionId: string): Promise<AgyTranscriptHead | undefined>;
+  /**
+   * Takes a dead launcher's bridge servers out of an `agy` conversation's own metadata, before it is resumed
+   * (`agy-pinned-servers.sqlite.ts`); whether it now holds none, or why it was left as it was.
+   */
+  unpinAgyConversation?(agySessionId: string): Promise<AgyUnpinOutcome>;
   /** The catalog folders `agy` wrote for these servers. */
   readAgyCatalog?(
     serverNames: readonly string[],
