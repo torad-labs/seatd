@@ -148,7 +148,7 @@ function listedModelOf(model: string | undefined, args: readonly string[]): stri
   if (listed === undefined) {
     return undefined;
   }
-  return `${listed}${windowTagOf(model)}`;
+  return `${listed}${windowTagOf(model).toLowerCase()}`;
 }
 
 /**
@@ -168,9 +168,6 @@ function modelToPut(
   if (isSameModel(launched, asked)) {
     if (!intent.isFromCard && windowTagOf(asked) !== "") {
       return asked;
-    }
-    if (launched !== undefined && pickerFormOf(launched) !== pickerFormOf(asked)) {
-      return `${pickerFormOf(asked)}${windowTagOf(launched)}`;
     }
     return undefined;
   }
@@ -238,12 +235,29 @@ function launchWith(
   }
   const model = modelOfArgs(next);
   let runsOn: string | undefined;
+  let runsWindow: string | undefined;
   if (model !== undefined) {
     runsOn = pickerFormOf(model);
+    const tag = windowTagOf(model).toLowerCase();
+    if (tag !== "") {
+      runsWindow = tag;
+    }
   }
   const { canApply, model: askedModel, effort: askedEffort } = intent;
-  const claim = { runsOn, runsAt: effortOfArgs(next), setModel, setEffort, insteadOf, canApply };
-  return { args: next, claim: { ...claim, askedModel, askedEffort } };
+  const baseClaim = {
+    runsOn,
+    runsAt: effortOfArgs(next),
+    setModel,
+    setEffort,
+    insteadOf,
+    canApply,
+    askedModel,
+    askedEffort,
+  };
+  if (runsWindow !== undefined) {
+    return { args: next, claim: { ...baseClaim, runsWindow } };
+  }
+  return { args: next, claim: baseClaim };
 }
 
 export type { Launch };
