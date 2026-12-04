@@ -9,7 +9,7 @@ interface ExitOutput {
   uuid(): string;
 }
 
-function failMessage(output: ExitOutput, key: InputKey | undefined, reason: string): void {
+function failMessage(output: ExitOutput, key: InputKey, reason: string): void {
   const context = { sessionId: output.stdout.sessionId() ?? "", uuid: output.uuid };
   const result = output.frames.errorResultFrame(context, reason);
   if (typeof key === "string") {
@@ -24,7 +24,8 @@ function failMessage(output: ExitOutput, key: InputKey | undefined, reason: stri
 /** Only work left after the final stdout drain needs a result. A turn and its unechoed first admission are one debt. */
 function settleAccepted(output: ExitOutput, ledger: Ledger): void {
   const reason = "The program exited before it returned a result for this message.";
-  if (ledger.isTurnStarted || ledger.first !== undefined) {
+  // Output can open a turn without any caller input. Only admissions are owed a terminal message result.
+  if (ledger.first !== undefined) {
     failMessage(output, ledger.first, reason);
   }
   for (const key of ledger.pending) {
