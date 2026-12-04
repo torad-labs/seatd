@@ -100,7 +100,9 @@ async function performSwap(
     throw new Error(`model switch aborted by ${state.pendingSignal}`);
   }
   const old = state.current;
-  state.sessionId ??= (await state.deps.sessionIdOfPid(old.pid)) ?? state.stdoutRelay?.sessionId();
+  // The program's own record names the conversation it is on now, which a `/clear` moves away from the launch's.
+  state.sessionId =
+    (await state.deps.sessionIdOfPid(old.pid)) ?? state.sessionId ?? state.stdoutRelay?.sessionId();
   if (state.pendingSignal !== undefined) {
     state.isAbortedBySignal = true;
     state.failedExit = { code: undefined, signal: state.pendingSignal };
