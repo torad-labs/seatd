@@ -4,9 +4,10 @@ import {
   sessionIdFromJsonLine,
 } from "./pipe-control-replay.policy.ts";
 import { permissionModeSaidBy } from "./pipe-permission-mode.policy.ts";
+import type { AttachOptions, SessionIdSaid, StdoutRelay } from "./pipe-relay.types.ts";
 import { describeError, joined } from "./pipe-relay-framing.policy.ts";
 import { createStdoutQueue, type StdoutQueue } from "./pipe-stdout-queue.service.ts";
-import { type DrainTrigger, readStreamWithDrain } from "./pipe-stream-drain.service.ts";
+import { readStreamWithDrain } from "./pipe-stream-drain.service.ts";
 
 /*
  * Newline-safe stdout serializer with async write backpressure, session learning, synthetic response absorption,
@@ -18,25 +19,6 @@ const NEWLINE = 0x0a;
 const MAX_ABSORB_LINE_BYTES = 524_288;
 const encoder = new TextEncoder();
 const LINE_END = new Uint8Array([NEWLINE]);
-
-interface AttachOptions {
-  readonly drain?: DrainTrigger | undefined;
-}
-
-interface StdoutRelay {
-  attach(source: AsyncIterable<Uint8Array>, options?: AttachOptions): Promise<void>;
-  insertLine(line: string): void;
-  absorbResponse(requestId: string, onAbsorbed?: (line: string) => void): () => void;
-  flush(): Promise<void>;
-  sessionId(): string | undefined;
-  takeSessionIdSaid(): string | undefined;
-  takeModeSaid(): string | undefined;
-}
-
-type SwitchStdoutRelay = Pick<
-  StdoutRelay,
-  "sessionId" | "takeSessionIdSaid" | "takeModeSaid" | "absorbResponse"
->;
 
 interface RelayBuffer {
   readonly out: StdoutQueue;
@@ -51,6 +33,7 @@ interface RelayBuffer {
   isAtBoundary: boolean;
   learnedSessionId: string | undefined;
   sessionIdSaid: string | undefined;
+  readonly priorSessionIds: Set<string>;
   modeSaid: string | undefined;
   readonly decoder: TextDecoder;
   lineBuffer: string;
@@ -65,6 +48,10 @@ function processLine(buffer: RelayBuffer, rawLine: string): void {
   if (authoritative === undefined) {
     buffer.learnedSessionId ??= sessionIdFromJsonLine(trimmed);
   } else {
+    if (buffer.sessionIdSaid !== undefined && buffer.sessionIdSaid !== authoritative) {
+      buffer.priorSessionIds.add(buffer.sessionIdSaid);
+    }
+    buffer.priorSessionIds.delete(authoritative);
     buffer.learnedSessionId = authoritative;
     buffer.sessionIdSaid = authoritative;
   }
@@ -221,6 +208,7 @@ async function attachStream(
   attachOptions?: AttachOptions,
 ): Promise<void> {
   buffer.sessionIdSaid = undefined;
+  buffer.priorSessionIds.clear();
   try {
     await readStreamWithDrain(source, {
       onChunk: (chunk: Uint8Array): Promise<void> => writeChunk(buffer, chunk),
@@ -258,6 +246,7 @@ function createStdoutRelay(
     isAtBoundary: true,
     learnedSessionId: options?.initialSessionId,
     sessionIdSaid: undefined,
+    priorSessionIds: new Set(),
     modeSaid: undefined,
     decoder: new TextDecoder(),
     lineBuffer: "",
@@ -286,9 +275,13 @@ function createStdoutRelay(
     },
     flush: (): Promise<void> => buffer.out.done(),
     sessionId: (): string | undefined => buffer.learnedSessionId,
-    takeSessionIdSaid: (): string | undefined => {
-      const said = buffer.sessionIdSaid;
+    takeSessionIdSaid: (): SessionIdSaid | undefined => {
+      if (buffer.sessionIdSaid === undefined) {
+        return undefined;
+      }
+      const said: SessionIdSaid = { id: buffer.sessionIdSaid, priorIds: new Set(buffer.priorSessionIds) };
       buffer.sessionIdSaid = undefined;
+      buffer.priorSessionIds.clear();
       return said;
     },
     takeModeSaid: (): string | undefined => {
@@ -299,5 +292,5 @@ function createStdoutRelay(
   };
 }
 
-export type { StdoutRelay, SwitchStdoutRelay };
+export type { StdoutRelay, SwitchStdoutRelay } from "./pipe-relay.types.ts";
 export { createStdoutRelay };

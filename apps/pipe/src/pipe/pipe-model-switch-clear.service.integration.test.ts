@@ -14,6 +14,7 @@ import { runPipe } from "./pipe-run.service.ts";
 
 const CLEARED_ID = "cfb182dd-0000-4000-8000-0000000000c1";
 const SECOND_CLEARED_ID = "cfb182dd-0000-4000-8000-0000000000c2";
+const FRESH_ARGS: readonly string[] = ["--output-format", "stream-json", "--model", "claude-opus-5-5"];
 const SET_PLAIN =
   '{"type":"control_request","request_id":"r2","request":{"subtype":"set_model","model":"claude-opus-5-5"}}';
 const SET_TRANSLATOR_AGAIN =
@@ -187,6 +188,53 @@ test("multiple clears across model swaps always resume the newest conversation",
     expect(resumedBy(plain?.argv)).toEqual([`--resume=${CLEARED_ID}`]);
     expect(resumedBy(secondTranslator?.argv)).toEqual([`--resume=${SECOND_CLEARED_ID}`]);
     secondTranslator?.end({ code: 0, signal: undefined });
+    expect(await running).toBe(0);
+  });
+});
+
+test("a fresh Desktop session cleared before post-clear init reaches stdout still uses the updated session record", async () => {
+  await inScene({ pipeSpawn: switchPlan(PROGRAM, FRESH_ARGS) }, async ({ daemon, host, deps }) => {
+    wireHost(host);
+    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+    host.send(`${INITIALIZE}\n`);
+    const running = runPipe(cliArgv(daemon.root, PROGRAM, FRESH_ARGS), desktop.deps);
+    await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");
+    const [first] = host.started;
+    if (first !== undefined) {
+      first.say(initFrame(SESSION_ID));
+      host.setSessionId(first.pid, CLEARED_ID);
+    }
+    await until(() => desktop.seen().some((line) => line.includes(SESSION_ID)), "first turn init");
+
+    host.send(`${SET_TRANSLATOR}\n`);
+    await until(() => host.started.length === SECOND_LAUNCH, "swapped");
+    const [, translator] = host.started;
+    expect(resumedBy(translator?.argv)).toEqual([`--resume=${CLEARED_ID}`]);
+    translator?.end({ code: 0, signal: undefined });
+    expect(await running).toBe(0);
+  });
+});
+
+test("a fresh Desktop session whose post-clear init reaches stdout beats a lagging session record", async () => {
+  await inScene({ pipeSpawn: switchPlan(PROGRAM, FRESH_ARGS) }, async ({ daemon, host, deps }) => {
+    wireHost(host);
+    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+    host.send(`${INITIALIZE}\n`);
+    const running = runPipe(cliArgv(daemon.root, PROGRAM, FRESH_ARGS), desktop.deps);
+    await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");
+    const [first] = host.started;
+    if (first !== undefined) {
+      host.setSessionId(first.pid, SESSION_ID);
+      first.say(initFrame(SESSION_ID));
+      first.say(initFrame(CLEARED_ID));
+    }
+    await until(() => desktop.seen().some((line) => line.includes(CLEARED_ID)), "post-clear init");
+
+    host.send(`${SET_TRANSLATOR}\n`);
+    await until(() => host.started.length === SECOND_LAUNCH, "swapped");
+    const [, translator] = host.started;
+    expect(resumedBy(translator?.argv)).toEqual([`--resume=${CLEARED_ID}`]);
+    translator?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });
 });

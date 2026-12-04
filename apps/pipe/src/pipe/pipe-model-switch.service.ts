@@ -100,14 +100,18 @@ async function performSwap(
     throw new Error(`model switch aborted by ${state.pendingSignal}`);
   }
   const old = state.current;
-  // Prefer an authoritative conversation id the running program emitted on stdout (for instance after `/clear`,
-  // before its async `<pid>.json` write lands or in diskless modes); else read `<pid>.json`, then last known id.
-  const saidSessionId = state.stdoutRelay?.takeSessionIdSaid();
+  // Prefer an authoritative conversation id the running program emitted on stdout when `<pid>.json` is missing or
+  // still lags on an earlier id; prefer `<pid>.json` when it already names a newer id not yet seen on stdout.
+  const said = state.stdoutRelay?.takeSessionIdSaid();
   const pidSessionId = await state.deps.sessionIdOfPid(old.pid);
-  if (saidSessionId !== undefined && saidSessionId !== state.sessionId) {
-    state.sessionId = saidSessionId;
+  const isPidStale =
+    pidSessionId === undefined ||
+    pidSessionId === state.sessionId ||
+    said?.priorIds.has(pidSessionId) === true;
+  if (said !== undefined && isPidStale) {
+    state.sessionId = said.id;
   } else {
-    state.sessionId = pidSessionId ?? saidSessionId ?? state.sessionId ?? state.stdoutRelay?.sessionId();
+    state.sessionId = pidSessionId ?? state.sessionId ?? state.stdoutRelay?.sessionId();
   }
   if (state.pendingSignal !== undefined) {
     state.isAbortedBySignal = true;

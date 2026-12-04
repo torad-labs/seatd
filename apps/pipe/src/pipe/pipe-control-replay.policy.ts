@@ -168,12 +168,12 @@ function sessionIdFromJsonLine(rawLine: string): string | undefined {
 }
 
 /**
- * Authoritative main-session conversation id from a program's stream-json frame (`system:init`, `result`, or
- * `conversation_reset`). Sidechain and subagent frames (`isSidechain`, `parent_tool_use_id`) are ignored so they
- * never overwrite the main conversation's id after a `/clear`.
+ * Authoritative main-session conversation id from a program's stream-json frame (`system:init` or `result`).
+ * Sidechain and subagent frames (`isSidechain`, `parent_tool_use_id`) are ignored so they never overwrite the main
+ * conversation's id after a `/clear`. `conversation_reset.new_conversation_id` is not a CLI session id.
  */
 function authoritativeSessionIdFromJsonLine(rawLine: string): string | undefined {
-  if (!(rawLine.includes("session_id") || rawLine.includes("new_conversation_id"))) {
+  if (!rawLine.includes("session_id")) {
     return undefined;
   }
   const parsed = parseJsonRecord(rawLine);
@@ -183,9 +183,6 @@ function authoritativeSessionIdFromJsonLine(rawLine: string): string | undefined
     nonEmptyString(parsed.parent_tool_use_id) !== undefined
   ) {
     return undefined;
-  }
-  if (parsed.type === "conversation_reset") {
-    return nonEmptyString(parsed.new_conversation_id) ?? nonEmptyString(parsed.session_id);
   }
   const isMainTurnFrame = (parsed.type === "system" && parsed.subtype === "init") || parsed.type === "result";
   if (!isMainTurnFrame) {
