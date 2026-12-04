@@ -131,11 +131,20 @@ function keepFirstLine(state: FirstLineState, bytes: Uint8Array): void {
   state.isFirstLineDone = true;
 }
 
-/** The user prefix the relay looks for, when it has someone to tell of a user line. */
+/**
+ * The user prefix the relay streams on, telling of each user line as it passes: when it has someone to tell, and the
+ * options do not decide user lines, which are then read whole (`stepBufferedLine` sniffs them) and told when sent.
+ */
 function toldUserPrefixes(
-  options: { readonly userPrefix?: string; onUserLine?(): void } | undefined,
+  options:
+    | { readonly userPrefix?: string; onUserLine?(): void; decideUserLine?(line: string): unknown }
+    | undefined,
 ): readonly string[] {
-  if (options?.userPrefix === undefined || options.onUserLine === undefined) {
+  if (
+    options?.userPrefix === undefined ||
+    options.onUserLine === undefined ||
+    options.decideUserLine !== undefined
+  ) {
     return [];
   }
   return [options.userPrefix];

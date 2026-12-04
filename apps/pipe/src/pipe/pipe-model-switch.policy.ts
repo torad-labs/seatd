@@ -22,6 +22,8 @@ const MODEL_FLAG = "--model";
 const RESUME_FLAG = "--resume";
 const SESSION_ID_FLAG = "--session-id";
 const SESSION_FLAGS = [RESUME_FLAG, SESSION_ID_FLAG] as const;
+/** Flags that only mean something beside a resume: a fresh conversation drops them. */
+const RESUME_ONLY_FLAGS: ReadonlySet<string> = new Set(["--fork-session", "--continue"]);
 const FLAG_AND_VALUE_LEN = 2;
 
 /** What program the seat began on: plain, or already the translator standing in for `plainExecutable`. */
@@ -210,9 +212,16 @@ function withResume(args: readonly string[], session: string): string[] {
   return withSessionFlag(args, RESUME_FLAG, session);
 }
 
-/** Pins a fresh zero-turn swap to `session` via `--session-id` so plain Claude starts without a transcript file. */
+/**
+ * Pins a fresh swap to `session` via `--session-id`, so the program starts a new conversation under that id; a flag
+ * that only qualifies a resume, such as Desktop's `--fork-session`, goes with the resume it qualified.
+ */
 function withSessionId(args: readonly string[], session: string): string[] {
-  return withSessionFlag(args, SESSION_ID_FLAG, session);
+  return withSessionFlag(
+    args.filter((arg) => !RESUME_ONLY_FLAGS.has(arg)),
+    SESSION_ID_FLAG,
+    session,
+  );
 }
 
 /** The arguments a swapped-in program starts by: model updated and, when known, resuming or pinning `session`. */

@@ -15,11 +15,9 @@ import {
   permissionModeOfControlLine,
   sessionIdOf,
 } from "./pipe-model-switch.policy.ts";
-import {
-  type ChildStartedOptions,
-  executeModelSwap,
-  type SwitchState,
-} from "./pipe-model-switch-swap.service.ts";
+import { type ClearHooks, decideTypedClear, takeAfterInitialize } from "./pipe-model-switch-clear.service.ts";
+import { executeModelSwap } from "./pipe-model-switch-swap.service.ts";
+import type { ChildStartedOptions, SwitchState } from "./pipe-model-switch-swap.types.ts";
 import { type OpenTurnWatch, USER_LINE_PREFIX } from "./pipe-open-turn.service.ts";
 import type { ControlDecision, RelayOptions, SwapResult } from "./pipe-relay.types.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
@@ -31,6 +29,7 @@ import type {
   Registration,
 } from "./pipe-run.types.ts";
 import { seatEnvOf } from "./pipe-seat-env.policy.ts";
+import { learnSessionId } from "./pipe-session-learn.service.ts";
 import type { SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
 
 // A model change can replace the child, but keeps the Desktop session, scope, and seat (doc 32 section 2.1).
@@ -48,7 +47,9 @@ interface ControllerInput {
   readonly isStdoutRelayed?: boolean;
   onChildStarted?(child: PipeChild, options?: ChildStartedOptions): void;
   onInterceptControl?(line: string): boolean;
-  readonly openTurn?: Pick<OpenTurnWatch, "onControlLine" | "onUserLine" | "endUnstarted"> | undefined;
+  readonly openTurn?:
+    | Pick<OpenTurnWatch, "onControlLine" | "onUserLine" | "endUnstarted" | "isTurnOpen" | "waitUntilIdle">
+    | undefined;
   readonly stdoutRelay?: SwitchStdoutRelay | undefined;
 }
 
@@ -99,20 +100,7 @@ async function performSwap(
     state.failedExit = { code: undefined, signal: state.pendingSignal };
     throw new Error(`model switch aborted by ${state.pendingSignal}`);
   }
-  const old = state.current;
-  // Prefer an authoritative conversation id the running program emitted on stdout when `<pid>.json` is missing or
-  // still lags on an earlier id; prefer `<pid>.json` when it already names a newer id not yet seen on stdout.
-  const said = state.stdoutRelay?.takeSessionIdSaid();
-  const pidSessionId = await state.deps.sessionIdOfPid(old.pid);
-  const isPidStale =
-    pidSessionId === undefined ||
-    pidSessionId === state.sessionId ||
-    said?.priorIds.has(pidSessionId) === true;
-  if (said !== undefined && isPidStale) {
-    state.sessionId = said.id;
-  } else {
-    state.sessionId = pidSessionId ?? state.sessionId ?? state.stdoutRelay?.sessionId();
-  }
+  await learnSessionId(state);
   if (state.pendingSignal !== undefined) {
     state.isAbortedBySignal = true;
     state.failedExit = { code: undefined, signal: state.pendingSignal };
@@ -183,7 +171,7 @@ function prepareReplayLine(state: SwitchState, line: string): string {
   if (rewritten === undefined) {
     return line;
   }
-  state.stdoutRelay?.absorbResponse(syntheticId);
+  state.stdoutRelay?.absorbResponse(syntheticId, takeAfterInitialize(state, line));
   return rewritten;
 }
 
@@ -197,6 +185,20 @@ function relayOptionsOf(state: SwitchState): RelayOptions {
     prepareReplayLine: (line: string): string => prepareReplayLine(state, line),
     userPrefix: USER_LINE_PREFIX,
     onUserLine: (): void => state.openTurn?.onUserLine(),
+    decideUserLine: (line: string): ControlDecision => decideTypedClear(state, line, clearHooksOf(state)),
+  };
+}
+
+function clearHooksOf(state: SwitchState): ClearHooks {
+  return {
+    cancelScopeOf: (argv: readonly string[]): string | undefined => newCancelScope(state, argv),
+    watch: (child: PipeChild): void => watchChild(state, child),
+    settleFailed: (clearLine: string, model: string): void => {
+      void settleFailedSwap(state, clearLine, model).catch((error: unknown) => {
+        state.deps.err(`seatd-pipe: failed to settle failed clear on ${model}: ${describeError(error)}`);
+        state.finished.resolve(state.failedExit ?? { code: 1, signal: undefined });
+      });
+    },
   };
 }
 

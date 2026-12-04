@@ -1,16 +1,14 @@
 import { err as errOf, ok, type Result } from "@seatd/protocol/protocol-result";
 import type { PipeReportEvent } from "@seatd/protocol/verb-pipe-seat";
-import type { PipeModelSwitch, PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
+import type { PipeModelSwitch } from "@seatd/protocol/verb-pipe-seat-results";
 import { stopOutgoingChild } from "./pipe-child-stop.service.ts";
 import { replacementArgvOf, rollbackArgvOf } from "./pipe-model-launch.policy.ts";
-import type { InitialProgram } from "./pipe-model-switch.policy.ts";
-import type { AttachChildOptions, OpenTurnWatch } from "./pipe-open-turn.service.ts";
+import type { OpeningLines, SwitchState } from "./pipe-model-switch-swap.types.ts";
 import { EXIT_REPORT_MS, report } from "./pipe-registration.service.ts";
 import type { RelaySink, SwapResult } from "./pipe-relay.types.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
-import type { ChildExit, ModelSwitchDeps, PipeChild, Registration } from "./pipe-run.types.ts";
+import type { ChildExit, PipeChild } from "./pipe-run.types.ts";
 import { arrivalIn } from "./pipe-scope.service.ts";
-import type { SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
 
 /*
  * Child lifecycle mechanics for `pipe-model-switch.service.ts`: stops the outgoing program, preserves
@@ -18,42 +16,6 @@ import type { SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
  * previous program on replacement failure, kills any partially-started child on post-spawn error, and
  * ensures `isSwitching` and `spawningChild` always reset cleanly.
  */
-
-interface ChildStartedOptions extends AttachChildOptions {
-  readonly isNative: boolean;
-}
-
-interface SwitchState {
-  readonly deps: ModelSwitchDeps;
-  readonly plan: PipeSpawnResult;
-  readonly registration: Registration;
-  readonly onChildStarted?: ((child: PipeChild, options?: ChildStartedOptions) => void) | undefined;
-  readonly onInterceptControl?: ((line: string) => boolean) | undefined;
-  readonly openTurn?: Pick<OpenTurnWatch, "onControlLine" | "onUserLine" | "endUnstarted"> | undefined;
-  readonly stdoutRelay?: SwitchStdoutRelay | undefined;
-  readonly wrapper: readonly string[];
-  readonly env: Record<string, string>;
-  readonly initial: InitialProgram;
-  readonly switches: readonly PipeModelSwitch[];
-  readonly isStdoutRelayed: boolean;
-  readonly isStartedOnTranslator: boolean;
-  readonly finished: PromiseWithResolvers<ChildExit>;
-  readonly swapsAllowed: PromiseWithResolvers<void>;
-  current: PipeChild;
-  spawningChild: PipeChild | undefined;
-  isSwitching: boolean;
-  pendingSignal: string | undefined;
-  isAbortedBySignal: boolean;
-  activeSwitch: PipeModelSwitch | undefined;
-  activeModel: string | undefined;
-  childId: string;
-  cancelScope: string | undefined;
-  sessionId: string | undefined;
-  permissionMode: string | undefined;
-  readonly firstLaunchSuffix: readonly string[];
-  isNoSessionSaid: boolean;
-  failedExit: ChildExit | undefined;
-}
 
 interface StartSuccess {
   readonly child: PipeChild;
@@ -170,6 +132,7 @@ async function commitChild(
     readonly line: string;
     readonly isRolledBack: boolean;
     readonly failedModel?: string;
+    readonly openingLines?: readonly string[] | undefined;
     watch(child: PipeChild): void;
   },
 ): Promise<SwapResult> {
@@ -190,6 +153,7 @@ async function commitChild(
   state.onChildStarted?.(child, {
     isNative: committed.targetSwitch === undefined,
     ...(failedSwitch !== undefined && { failedSwitch }),
+    ...(committed.openingLines !== undefined && { openingLines: committed.openingLines }),
   });
   if (!committed.isRolledBack) {
     state.openTurn?.onControlLine(committed.line, true);
@@ -203,6 +167,9 @@ interface SwapRequest {
   readonly model: string;
   readonly nextSwitch: PipeModelSwitch | undefined;
   readonly line: string;
+  /** A new conversation the replacement begins, resuming none; the rollback, if any, resumes the one left. */
+  readonly freshSessionId?: string | undefined;
+  readonly openingLines?: OpeningLines | undefined;
   cancelScopeOf(argv: readonly string[]): string | undefined;
   watch(child: PipeChild): void;
 }
@@ -216,11 +183,14 @@ async function replaceOrRollback(
     readonly oldExit: ChildExit;
   },
 ): Promise<SwapResult> {
-  const { model, nextSwitch, line, cancelScopeOf, watch } = request;
+  const { model, nextSwitch, line, cancelScopeOf, watch, freshSessionId } = request;
   state.permissionMode = state.stdoutRelay?.takeModeSaid() ?? state.permissionMode;
-  const isFresh = await isFreshSessionFor(state, nextSwitch);
+  const isFresh = freshSessionId !== undefined || (await isFreshSessionFor(state, nextSwitch));
   await abortIfSignalled(state);
-  const argv = replacementArgvOf(state, { model, nextSwitch, isFreshSession: isFresh });
+  const argv = replacementArgvOf(
+    { ...state, sessionId: freshSessionId ?? state.sessionId },
+    { model, nextSwitch, isFreshSession: isFresh },
+  );
   const launched = await tryStartChild(state, {
     argv,
     label: model,
@@ -234,6 +204,7 @@ async function replaceOrRollback(
       model,
       line,
       isRolledBack: false,
+      openingLines: request.openingLines?.replaced,
       watch,
     });
   }
@@ -264,6 +235,7 @@ async function replaceOrRollback(
       line,
       isRolledBack: true,
       failedModel: model,
+      openingLines: request.openingLines?.rolledBack,
       watch,
     });
   }
@@ -301,5 +273,5 @@ async function executeModelSwap(state: SwitchState, request: SwapRequest): Promi
   }
 }
 
-export type { ChildStartedOptions, SwitchState };
+export type { SwapRequest };
 export { executeModelSwap };

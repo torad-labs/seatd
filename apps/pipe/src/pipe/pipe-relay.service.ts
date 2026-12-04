@@ -139,12 +139,24 @@ async function sendCaller(state: RelayState, bytes: Uint8Array): Promise<void> {
   }
 }
 
+/** Puts a held line that waited back in line, after what is already waiting, to be decided again in its turn. */
+function requeue(state: RelayState, line: Uint8Array): void {
+  if (state.isClosed) {
+    return;
+  }
+  state.waiting.push({ bytes: line, isCurrent: undefined, isControl: true, settle: (): void => undefined });
+  void inTurn(state, () => putWaiting(state)).catch((error: unknown) => {
+    state.onError?.(`seatd-pipe: a held line could not be put back in: ${describeError(error)}`);
+  });
+}
+
 function controlHostOf(state: RelayState): RelayControlHost {
   return buildControlHost(state, {
     close: (): void => close(state),
     send: (bytes: Uint8Array): Promise<void> => send(state, bytes),
     sendCaller: (bytes: Uint8Array): Promise<void> => sendCaller(state, bytes),
     putWaiting: (): Promise<void> => putWaiting(state),
+    requeue: (line: Uint8Array): void => requeue(state, line),
   });
 }
 

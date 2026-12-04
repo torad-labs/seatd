@@ -53,6 +53,8 @@ interface Ledger {
 
 interface AttachChildOptions {
   readonly failedSwitch?: { readonly line: string; readonly model: string } | undefined;
+  /** Lines Desktop is given after what the stopped program left is closed, before the new program's own output. */
+  readonly openingLines?: readonly string[] | undefined;
 }
 
 interface OpenTurnWatch {
@@ -221,6 +223,9 @@ function attachWatchChild(state: WatchState, child: PipeChild, attachOptions?: A
     closeOut(state.stdout, left, { frames: state.frames, uuid: state.uuid, words: SWITCHED });
     if (attachOptions?.failedSwitch !== undefined) {
       emitFailedSwitchError(state.stdout, state.frames, attachOptions.failedSwitch);
+    }
+    for (const line of attachOptions?.openingLines ?? []) {
+      state.stdout.insertLine(line);
     }
     state.reading = next;
     notifyWatchIdle(state);

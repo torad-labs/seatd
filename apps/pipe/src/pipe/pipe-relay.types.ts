@@ -26,7 +26,7 @@ interface StdoutRelay {
 
 type SwitchStdoutRelay = Pick<
   StdoutRelay,
-  "sessionId" | "takeSessionIdSaid" | "takeModeSaid" | "absorbResponse"
+  "sessionId" | "takeSessionIdSaid" | "takeModeSaid" | "absorbResponse" | "insertLine"
 >;
 
 /** Where the program's input goes: its standard input's write end. A write rejects once the program closed it. */
@@ -41,10 +41,16 @@ type Insertion = "written" | "unwritten" | "uncertain" | "replaced";
 type SwapResult = RelaySink | { readonly sink: RelaySink; readonly isRolledBack?: boolean } | undefined;
 
 /**
- * A control line goes on, is taken, or swaps the program. A failed swap closes the relay, every waiting line said
- * unwritten, before `onFailed` is told, so seatd hears which lines were not written before the launcher stops asking.
+ * A held line goes on, is taken, waits, or swaps the program. A line that waits is kept from the program until `later`
+ * settles and is then decided again, while the lines after it go on. A swap's line goes on to the replacement unless
+ * `shouldSendLine` is false. A failed swap closes the relay, every waiting line said unwritten, before `onFailed` is
+ * told, so seatd hears which lines were not written before the launcher stops asking.
  */
-type ControlDecision = "pass" | "consume" | { swap(): Promise<SwapResult>; onFailed?(): void };
+type ControlDecision =
+  | "pass"
+  | "consume"
+  | { readonly later: Promise<unknown> }
+  | { swap(): Promise<SwapResult>; onFailed?(): void; readonly shouldSendLine?: boolean };
 
 interface RelayOptions {
   readonly controlPrefixes: readonly string[];
@@ -58,6 +64,8 @@ interface RelayOptions {
   /** Lines that open with this, from the caller or put in, are user messages: each is told as it goes to the program. */
   readonly userPrefix?: string;
   onUserLine?(): void;
+  /** When given, the caller's user messages are held whole and decided as control lines are, such as a typed clear. */
+  decideUserLine?(line: string): ControlDecision;
 }
 
 interface Relay {
