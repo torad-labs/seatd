@@ -1,16 +1,19 @@
 import type { DesktopTurnFrames } from "./pipe-desktop.port.ts";
 import { unwrittenFrame } from "./pipe-held-input.policy.ts";
 import { inputKeyOf, seatLineOf } from "./pipe-open-turn.policy.ts";
+import { settleAccepted } from "./pipe-open-turn-exit.service.ts";
 import {
   closeOut,
   emitFailedSwitchError,
   endTurn,
+  hasQueuedInput,
   isLedgerOpen,
   type Ledger,
   newLedger,
   openTurn,
   payOwedOf,
   readOutput,
+  settleControls,
 } from "./pipe-open-turn-ledger.service.ts";
 import {
   type ReplacedBy,
@@ -73,6 +76,8 @@ interface OpenTurnWatch {
   isTurnOpen(): boolean;
   /** The current translator acknowledged the in-order queue boundary after writing its results. */
   confirmDrained(): void;
+  /** Whether a switch would discard a message queued behind the turn it stops. */
+  hasQueuedMessages(): boolean;
   /** Waits until no turn is open: true then, false once `signal` aborts first. */
   waitUntilIdle(options?: { readonly signal?: AbortSignal }): Promise<boolean>;
   /** Clears a program-initiated request (e.g. AskUserQuestion) that was answered out-of-band. */
@@ -212,6 +217,8 @@ async function drainOnExit(state: WatchState): Promise<void> {
   await state.drained;
   for (const ledger of new Set([state.reading, state.running])) {
     payOwedOf(state.stdout, ledger);
+    settleControls(state.stdout, ledger, state.frames, "The program exited before it answered this request.");
+    settleAccepted(state, ledger);
     endTurn(ledger);
   }
   for (const line of state.terminalLines.splice(0)) {
@@ -246,6 +253,7 @@ function createOpenTurnWatch(
     onUserLine: (text?: string): void => openTurn(state.running, inputKeyOf(text)),
     onHeldUnwritten: (line: string, isTerminal: boolean): void => {
       const frame = unwrittenFrame(line, state.frames, {
+        isTerminal,
         sessionId: stdout.sessionId() ?? "",
         uuid: state.uuid,
       });
@@ -260,6 +268,7 @@ function createOpenTurnWatch(
       notifyWatchIdle(state);
     },
     isTurnOpen: (): boolean => isWatchTurnOpen(state),
+    hasQueuedMessages: (): boolean => hasQueuedInput(state.running),
     waitUntilIdle: (waitOptions?: { readonly signal?: AbortSignal }): Promise<boolean> =>
       waitForIdle(() => isWatchTurnOpen(state), state.idleWaiters, waitOptions?.signal),
     clearProgramRequest: (requestId: string): void => {

@@ -28,7 +28,15 @@ interface OpeningLines {
 /** What a pipe seat's program can be asked to do with Desktop through the open-turn watch. */
 type SwitchOpenTurn = Pick<
   OpenTurnWatch,
-  "onControlLine" | "onUserLine" | "onHeldUnwritten" | "endUnstarted" | "confirmDrained" | "payOwed"
+  | "confirmDrained"
+  | "onControlLine"
+  | "onUserLine"
+  | "onHeldUnwritten"
+  | "endUnstarted"
+  | "isTurnOpen"
+  | "hasQueuedMessages"
+  | "waitUntilIdle"
+  | "payOwed"
 >;
 
 interface SwitchState {
@@ -62,13 +70,13 @@ interface SwitchState {
   readonly firstLaunchSuffix: readonly string[];
   isNoSessionSaid: boolean;
   failedExit: ChildExit | undefined;
-  /** A typed clear not yet run; every user message after it waits until it is done. */
-  clearWaiting?:
+  /** Both kinds of replacement hold their position; only a translated clear needs the child's drain receipt. */
+  waitingSwap?:
     | {
-        readonly uuid: string;
+        readonly line: string;
+        readonly reason: string;
         readonly done: PromiseWithResolvers<void>;
-        isDrained: boolean;
-        cancel(): void;
+        readonly drain?: { isDrained: boolean; cancel(): void };
       }
     | undefined;
 }

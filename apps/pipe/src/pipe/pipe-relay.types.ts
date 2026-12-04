@@ -91,6 +91,7 @@ interface RelayOptions {
 }
 
 interface Relay {
+  /** Stops admission and settles held lines before the program's terminal stdout drain. */
   stop(): void;
   pump(source: AsyncIterable<Uint8Array>): Promise<void>;
   insert(line: string, isCurrent?: () => boolean): Promise<Insertion>;

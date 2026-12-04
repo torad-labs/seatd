@@ -29,7 +29,7 @@ interface Ledger {
   readonly pending: Set<InputKey>;
   /** Repeated echoes of the same generated UUID cannot pay for two identical anonymous inputs. */
   readonly taken: Set<string>;
-  /** The admission that the current result settles if no echo has already taken it. */
+  /** The current turn's admission, retained after its echo so an interrupted turn can still be identified. */
   first: InputKey | undefined;
   readonly desktopAsked: Map<string, DesktopRequest>;
   /** The program's requests to Desktop, by id. */
@@ -55,6 +55,14 @@ function isLedgerOpen(ledger: Ledger): boolean {
   return ledger.isTurnStarted || ledger.pending.size > 0;
 }
 
+/** Would stopping this turn discard an admission behind it, including one still waiting after the previous result? */
+function hasQueuedInput(ledger: Ledger): boolean {
+  if (ledger.first !== undefined && ledger.pending.has(ledger.first)) {
+    return ledger.pending.size > 1;
+  }
+  return ledger.pending.size > 0;
+}
+
 /** Forgets every turn and message, as when the program is gone. */
 function endTurn(ledger: Ledger): void {
   ledger.isTurnStarted = false;
@@ -77,10 +85,18 @@ function takeInput(ledger: Ledger, key: InputKey): void {
   }
 }
 
+function takeEcho(ledger: Ledger, key: InputKey, uuid: string | undefined): void {
+  ledger.pending.delete(key);
+  if (ledger.first === key) {
+    ledger.first = uuid ?? key;
+  }
+}
+
 function readTurnLine(ledger: Ledger, line: string, isUser: boolean): void {
   let echoed: InputKey | undefined;
+  let uuid: string | undefined;
   if (isUser && ledger.pending.size > 0) {
-    const uuid = uuidOfUserLine(line);
+    uuid = uuidOfUserLine(line);
     if (uuid !== undefined && ledger.taken.has(uuid)) {
       return;
     }
@@ -98,7 +114,7 @@ function readTurnLine(ledger: Ledger, line: string, isUser: boolean): void {
     ledger.first = echoed ?? ledger.pending.values().next().value;
   }
   if (echoed !== undefined) {
-    takeInput(ledger, echoed);
+    takeEcho(ledger, echoed, uuid);
   }
 }
 
@@ -111,6 +127,7 @@ function readResult(ledger: Ledger): void {
   if (key !== undefined) {
     takeInput(ledger, key);
   }
+  ledger.first = undefined;
   ledger.isTurnStarted = false;
   if (ledger.pending.size === 0) {
     ledger.taken.clear();
@@ -156,6 +173,17 @@ function payOwedOf(stdout: StdoutRelay, ledger: Ledger): void {
   }
 }
 
+function settleControls(stdout: StdoutRelay, ledger: Ledger, frames: DesktopTurnFrames, error: string): void {
+  for (const { requestId, subtype } of ledger.desktopAsked.values()) {
+    stdout.insertLine(JSON.stringify(answerOf(frames, { requestId, subtype, error })));
+  }
+  for (const requestId of ledger.programAsked) {
+    stdout.insertLine(JSON.stringify(frames.controlCancelRequest(requestId)));
+  }
+  ledger.desktopAsked.clear();
+  ledger.programAsked.clear();
+}
+
 function closeOut(
   stdout: StdoutRelay,
   ledger: Ledger,
@@ -163,14 +191,7 @@ function closeOut(
 ): void {
   const { uuid, words, frames } = closing;
   payOwedOf(stdout, ledger);
-  for (const { requestId, subtype } of ledger.desktopAsked.values()) {
-    stdout.insertLine(JSON.stringify(answerOf(frames, { requestId, subtype, error: words.unanswered })));
-  }
-  for (const requestId of ledger.programAsked) {
-    stdout.insertLine(JSON.stringify(frames.controlCancelRequest(requestId)));
-  }
-  ledger.desktopAsked.clear();
-  ledger.programAsked.clear();
+  settleControls(stdout, ledger, frames, words.unanswered);
   if (!isLedgerOpen(ledger)) {
     return;
   }
@@ -193,4 +214,15 @@ function emitFailedSwitchError(
 }
 
 export type { Ledger };
-export { closeOut, emitFailedSwitchError, endTurn, isLedgerOpen, newLedger, openTurn, payOwedOf, readOutput };
+export {
+  closeOut,
+  emitFailedSwitchError,
+  endTurn,
+  hasQueuedInput,
+  isLedgerOpen,
+  newLedger,
+  openTurn,
+  payOwedOf,
+  readOutput,
+  settleControls,
+};

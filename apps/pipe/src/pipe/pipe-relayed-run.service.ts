@@ -61,7 +61,6 @@ interface DesktopOutputFacade {
   readonly openTurn: OpenTurnWatch;
   readonly stdout: StdoutRelay;
   bindInput(insert: (line: string, isCurrent?: () => boolean) => Promise<Insertion>): void;
-  drainOutput(): Promise<void>;
   readonly controllerHooks: {
     onChildStarted(child: PipeChild, options?: ChildStartedOptions): void;
     onInterceptControl(line: string): boolean;
@@ -121,7 +120,6 @@ function buildDesktopFacade(input: {
       gate.bindInsert(insert);
       questions.bindInsert(insert);
     },
-    drainOutput: (): Promise<void> => openTurn.drain(),
     controllerHooks: {
       onChildStarted: (child: PipeChild, options?: ChildStartedOptions): void => {
         if (options !== undefined) {
@@ -275,7 +273,7 @@ function attachRelayedProgram(deps: PipeRunDeps, input: RelayedInput): RelayedPr
     recorder,
     drainOutput: async (): Promise<void> => {
       relay?.stop();
-      await facade?.drainOutput();
+      await facade?.openTurn.drain();
     },
   };
 }

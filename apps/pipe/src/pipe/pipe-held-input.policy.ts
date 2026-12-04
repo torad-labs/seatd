@@ -6,7 +6,7 @@ import { seatLineOf, uuidOfUserLine } from "./pipe-open-turn.policy.ts";
 function unwrittenFrame(
   line: string,
   frames: DesktopTurnFrames,
-  context: { readonly sessionId: string; uuid(): string },
+  context: { readonly sessionId: string; readonly isTerminal: boolean; uuid(): string },
 ): string {
   const clear = typedClearOf(line);
   if (clear !== undefined) {
@@ -18,7 +18,11 @@ function unwrittenFrame(
   }
   const asked = seatLineOf(line);
   if (asked.kind === "request") {
-    return JSON.stringify(frames.controlError(asked.requestId, "Input closed before the model was changed."));
+    let reason = "Input closed before the model was changed.";
+    if (context.isTerminal) {
+      reason = "The session ended before the model was changed.";
+    }
+    return JSON.stringify(frames.controlError(asked.requestId, reason));
   }
   const result = frames.errorResultFrame(
     context,

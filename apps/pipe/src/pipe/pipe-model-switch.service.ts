@@ -20,10 +20,10 @@ import {
   type ClearHooks,
   decideTypedClear,
   payOnInitialize,
-  whyUserLinesWait,
 } from "./pipe-model-switch-clear.service.ts";
 import { executeModelSwap } from "./pipe-model-switch-swap.service.ts";
 import type { ChildStartedOptions, SwitchOpenTurn, SwitchState } from "./pipe-model-switch-swap.types.ts";
+import { afterQueuedTurns, behindSwap, finishSwapWait } from "./pipe-model-switch-wait.service.ts";
 import { type UnstartedEnding, USER_LINE_PREFIX } from "./pipe-open-turn.service.ts";
 import type { ControlDecision, RelayOptions, SwapResult } from "./pipe-relay.types.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
@@ -130,8 +130,12 @@ async function settleFailedSwap(state: SwitchState, line: string, ending: Unstar
     return;
   }
   let exit = state.failedExit;
-  // Post-swap replay/line write failed after a replacement became current: stop it so we never deadlock.
-  exit ??= await stopOutgoingChild(state.deps, state.current);
+  // This path owns the exit it requests: the child watcher must not finish the session before Desktop
+  // is told that the replacement took over but could not receive its input.
+  if (exit === undefined) {
+    state.isSwitching = true;
+    exit = await stopOutgoingChild(state.deps, state.current);
+  }
   try {
     await state.openTurn?.endUnstarted(line, ending);
   } catch (error: unknown) {
@@ -149,17 +153,29 @@ function decideControl(state: SwitchState, line: string): ControlDecision {
     return "consume";
   }
   const model = modelOfControlLine(line);
-  if (model !== undefined && state.clearWaiting !== undefined) {
-    return { later: state.clearWaiting.done.promise };
-  }
-  const nextSwitch = switchForModel(state.switches, model);
-  if (model === undefined || nextSwitch?.prefix === state.activeSwitch?.prefix) {
-    if (model !== undefined) {
-      state.activeModel = model;
-    }
+  if (model === undefined) {
     state.openTurn?.onControlLine(line, true);
     return "pass";
   }
+  const waiting = behindSwap(state, line);
+  if (waiting !== undefined) {
+    return waiting;
+  }
+  const nextSwitch = switchForModel(state.switches, model);
+  if (nextSwitch?.prefix === state.activeSwitch?.prefix) {
+    state.activeModel = model;
+    state.openTurn?.onControlLine(line, true);
+    return "pass";
+  }
+  return afterQueuedTurns(state, line) ?? switchDecision(state, line, model, nextSwitch);
+}
+
+function switchDecision(
+  state: SwitchState,
+  line: string,
+  model: string,
+  nextSwitch: ReturnType<typeof switchForModel>,
+): ControlDecision {
   // The replacement took over once it is committed, even if what follows fails: the model was changed.
   let hasTakenOver = false;
   const onTakenOver = (): void => {
@@ -167,7 +183,8 @@ function decideControl(state: SwitchState, line: string): ControlDecision {
   };
   return {
     prepare: () => prepareSwap(state),
-    swap: () => performSwap(state, model, nextSwitch, { line, onTakenOver }),
+    swap: () =>
+      performSwap(state, model, nextSwitch, { line, onTakenOver }).finally(() => finishSwapWait(state, line)),
     onFailed: (): void => {
       void settleFailedSwap(state, line, { model, by: "modelChange", hasTakenOver }).catch(
         (error: unknown) => {
@@ -201,11 +218,10 @@ function relayOptionsOf(state: SwitchState): RelayOptions {
     onUserLine: (text?: string): void => state.openTurn?.onUserLine(text),
     decideUserLine: (line: string): ControlDecision => decideTypedClear(state, line, clearHooksOf(state)),
     onHeldUnwritten: (line: string, isTerminal: boolean): void => {
-      state.clearWaiting?.cancel();
-      state.clearWaiting = undefined;
+      finishSwapWait(state, line);
       state.openTurn?.onHeldUnwritten(line, isTerminal);
     },
-    whyUserLinesWait: (): string | undefined => whyUserLinesWait(state),
+    whyUserLinesWait: (): string | undefined => state.waitingSwap?.reason,
   };
 }
 

@@ -1,0 +1,37 @@
+import type { DesktopTurnFrames } from "./pipe-desktop.port.ts";
+import type { InputKey } from "./pipe-open-turn.policy.ts";
+import type { Ledger } from "./pipe-open-turn-ledger.service.ts";
+import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
+
+interface ExitOutput {
+  readonly stdout: StdoutRelay;
+  readonly frames: DesktopTurnFrames;
+  uuid(): string;
+}
+
+function failMessage(output: ExitOutput, key: InputKey | undefined, reason: string): void {
+  const context = { sessionId: output.stdout.sessionId() ?? "", uuid: output.uuid };
+  const result = output.frames.errorResultFrame(context, reason);
+  if (typeof key === "string") {
+    output.stdout.insertLine(
+      JSON.stringify({ ...result, ...Object.fromEntries([["user_message_uuid", key]]) }),
+    );
+    return;
+  }
+  output.stdout.insertLine(JSON.stringify(result));
+}
+
+/** Only work left after the final stdout drain needs a result. A turn and its unechoed first admission are one debt. */
+function settleAccepted(output: ExitOutput, ledger: Ledger): void {
+  const reason = "The program exited before it returned a result for this message.";
+  if (ledger.isTurnStarted || ledger.first !== undefined) {
+    failMessage(output, ledger.first, reason);
+  }
+  for (const key of ledger.pending) {
+    if (key !== ledger.first) {
+      failMessage(output, key, reason);
+    }
+  }
+}
+
+export { settleAccepted };

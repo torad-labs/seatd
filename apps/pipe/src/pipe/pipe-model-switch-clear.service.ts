@@ -10,7 +10,7 @@ import {
 import { isInitializeControlLine, modelOfArgs } from "./pipe-model-switch.policy.ts";
 import { executeModelSwap } from "./pipe-model-switch-swap.service.ts";
 import type { SwitchState } from "./pipe-model-switch-swap.types.ts";
-import { uuidOfUserLine } from "./pipe-open-turn.policy.ts";
+import { behindSwap, finishSwapWait } from "./pipe-model-switch-wait.service.ts";
 import type { ControlDecision, SwapResult } from "./pipe-relay.types.ts";
 import type { PipeChild } from "./pipe-run.types.ts";
 import { prepareSwap } from "./pipe-session-learn.service.ts";
@@ -93,32 +93,19 @@ async function runClear(
   return swapped;
 }
 
-/** Ends the wait of the messages behind a clear, once it is done, whether it cleared or not. */
-function settleClear(state: SwitchState, clear: TypedClear): void {
-  const waiting = state.clearWaiting;
-  if (waiting?.uuid === clear.uuid) {
-    state.clearWaiting = undefined;
-    waiting.done.resolve();
-  }
-}
-
 /** Send the inquiry where the clear stood in stdin. Its private answer is evidence about this child alone. */
 function askForDrain(state: SwitchState, clear: TypedClear): ControlDecision {
   const id = crypto.randomUUID();
   const reply = Promise.withResolvers<void>();
-  const done = Promise.withResolvers<void>();
-  const waiting = {
-    uuid: clear.uuid,
-    done,
-    isDrained: false,
-    cancel: (): void => {
-      done.resolve();
-      reply.resolve();
-    },
+  const drain = { isDrained: false, cancel: reply.resolve };
+  state.waitingSwap = {
+    line: clear.line,
+    reason: CLEAR_RUNS_FIRST,
+    done: Promise.withResolvers<void>(),
+    drain,
   };
-  state.clearWaiting = waiting;
   state.stdoutRelay?.absorbResponse(id, (line: string): void => {
-    waiting.isDrained = isDrainReceipt(line);
+    drain.isDrained = isDrainReceipt(line);
     reply.resolve();
   });
   return { inquiry: drainRequest(id), later: reply.promise };
@@ -126,26 +113,24 @@ function askForDrain(state: SwitchState, clear: TypedClear): ControlDecision {
 
 /** What becomes of a user message from Desktop: a typed clear on a translator is run here; the rest go on. */
 function decideTypedClear(state: SwitchState, line: string, hooks: ClearHooks): ControlDecision {
-  const waiting = state.clearWaiting;
-  // While a clear waits, a line's own uuid says whether it is that clear, so the others wait unparsed.
-  if (waiting !== undefined && uuidOfUserLine(line) !== waiting.uuid) {
-    return { later: waiting.done.promise };
+  const waiting = behindSwap(state, line);
+  if (waiting !== undefined) {
+    return waiting;
   }
   const clear = typedClearOf(line);
   if (clear === undefined || state.activeSwitch === undefined) {
-    if (clear !== undefined) {
-      settleClear(state, clear);
-    }
+    finishSwapWait(state, line);
     return "pass";
   }
   if (state.stdoutRelay === undefined) {
     state.deps.err("seatd-pipe: the conversation was not cleared: translator output is not relayed.");
     return "consume";
   }
-  if (waiting === undefined) {
+  const drain = state.waitingSwap?.drain;
+  if (drain === undefined) {
     return askForDrain(state, clear);
   }
-  if (!waiting.isDrained) {
+  if (!drain.isDrained) {
     state.stdoutRelay.insertLine(
       notClearedFrame(clear, {
         oldId: state.sessionId ?? "",
@@ -154,7 +139,7 @@ function decideTypedClear(state: SwitchState, line: string, hooks: ClearHooks): 
           "The conversation was not cleared: the running program did not confirm that its queued work finished.",
       }),
     );
-    settleClear(state, clear);
+    finishSwapWait(state, line);
     return "consume";
   }
   state.openTurn?.confirmDrained();
@@ -174,11 +159,11 @@ function clearSwapOf(state: SwitchState, clear: TypedClear, hooks: ClearHooks): 
       try {
         return await runClear(state, clear, { ...hooks, onTakenOver });
       } finally {
-        settleClear(state, clear);
+        finishSwapWait(state, clear.line);
       }
     },
     onFailed: (): void => {
-      settleClear(state, clear);
+      finishSwapWait(state, clear.line);
       const model = modelOfSession(state);
       // A fresh program that took over cleared the conversation, and the echo and result it owes say so.
       if (hasTakenOver) {
@@ -203,13 +188,5 @@ function payOnInitialize(state: SwitchState, line: string): (() => void) | undef
 const CLEAR_RUNS_FIRST: string =
   "a /clear typed in the session runs first, once its running turn ends, and this would have gone to the conversation it clears; nothing of it was written, so send it again once the clear has run";
 
-/** Why a user message cannot go to the program now: a clear typed before it and not yet run. */
-function whyUserLinesWait(state: SwitchState): string | undefined {
-  if (state.clearWaiting === undefined) {
-    return undefined;
-  }
-  return CLEAR_RUNS_FIRST;
-}
-
 export type { ClearEnding, ClearHooks };
-export { decideTypedClear, payOnInitialize, whyUserLinesWait };
+export { decideTypedClear, payOnInitialize };
