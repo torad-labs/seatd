@@ -5,16 +5,27 @@ import {
   BLOCKED,
   END_TURN,
   endSession,
+  LONG_RETRY_WAIT_MS,
   PAST_A_REPLYS_WAITS_MS,
+  PAST_THE_LONG_WAIT_MS,
   replyStep,
   resultsOf,
   SHORT_RETRY_WAIT_MS,
   STOOD,
+  startWaitingToSend,
   startWorld,
   TRIES_AGAIN,
   toolStep,
 } from "./_acp-discard-scene.ts";
-import { type SteerWorld, sessionStates, wasDrawn } from "./_acp-steer-scene.ts";
+import { controlLine } from "./_acp-fake.ts";
+import {
+  agyReads,
+  backgroundTheSuite,
+  promptCalls,
+  type SteerWorld,
+  sessionStates,
+  wasDrawn,
+} from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
@@ -32,6 +43,8 @@ const WAKE_STEP = 151;
 const REPLY_STEP = 152;
 /** A pause that outlasts the short wait the scene gives `agy` to answer. */
 const PAST_THE_SHORT_WAIT_MS: number = SHORT_RETRY_WAIT_MS + PAST_A_REPLYS_WAITS_MS;
+/** Long enough for a message to be kept, and short of the moment the scene's bridge waits for `agy`'s skills. */
+const KEPT_MS = 5;
 /** Longer than the quiet that settles a streamed reply, so a turn that is still open has stayed open past it. */
 const SECONDS_LATER_MS: number = PAST_A_REPLYS_WAITS_MS;
 const WOKE = "woke: WOKE-FOUR";
@@ -66,6 +79,15 @@ async function startAtRest(retryWaitMs?: number): Promise<SteerWorld> {
   world.firstPrompt.resolve(END_TURN);
   await waitUntil(() => resultsOf(world).length === 1);
   await waitUntil(() => recordSaysBusy(world) === false);
+  return world;
+}
+
+/** The person's message is shown and kept, and waits a moment for `agy`'s list of skills before it is sent. */
+async function messageWaitsToBeSent(retryWaitMs: number): Promise<SteerWorld> {
+  const world = await startWaitingToSend(retryWaitMs);
+  // The message is kept, and the bridge goes on to wait for the list: measured, the wait began a millisecond
+  // before this point and the message was sent 30 ms after it began, so a wake written now falls inside it.
+  await Bun.sleep(KEPT_MS);
   return world;
 }
 
@@ -199,6 +221,69 @@ test("a wake read while the person's turn runs begins no turn of its own, and le
   await Bun.sleep(PAST_THE_SHORT_WAIT_MS);
   expect(sessionStates(world)).toEqual(["running", "idle"]);
   expect(resultsOf(world)).toHaveLength(1);
+  expect(recordSaysBusy(world)).toBe(false);
+  await endSession(world);
+});
+
+/*
+ * A message that names a skill waits a moment for `agy`'s list of skills before it is sent, as the first message
+ * after a resume does; a task from before the resume often reports in that moment. The wake begins `agy`'s own turn
+ * as any wake does, and the person's turn takes over from it when their message is sent, as it does from any turn
+ * `agy` began on its own: nothing of the wake's turn is left working, and it does not end the person's turn.
+ */
+
+test("a wake read while the person's message waits to be sent leaves the session resting after their turn", async () => {
+  // The wait for agy to answer outlasts the test: only the person's turn taking over can end the wake's turn here.
+  const world = await messageWaitsToBeSent(PAST_THE_LONG_WAIT_MS * PAST_THE_LONG_WAIT_MS);
+  agyWrites(world, [wake(WAKE_STEP)]);
+
+  await waitUntil(() => promptCalls(world.agy).length === 1);
+  agyReads(world, 1);
+  world.firstPrompt.resolve(END_TURN);
+  await waitUntil(() => resultsOf(world).length === 1);
+  await Bun.sleep(PAST_A_REPLYS_WAITS_MS);
+  expect(sessionStates(world).at(-1)).toBe("idle");
+  expect(recordSaysBusy(world)).toBe(false);
+  expect(resultsOf(world)).toHaveLength(1);
+  await endSession(world);
+});
+
+test("a wake read while the person's message waits to be sent does not end their turn while agy works on it", async () => {
+  const world = await messageWaitsToBeSent(LONG_RETRY_WAIT_MS);
+  agyWrites(world, [wake(WAKE_STEP)]);
+
+  // agy reads the message and works on it without a word over ACP for longer than the wait.
+  await waitUntil(() => promptCalls(world.agy).length === 1);
+  agyReads(world, 1);
+  await Bun.sleep(PAST_THE_LONG_WAIT_MS);
+  expect(resultsOf(world)).toHaveLength(0);
+  expect(sessionStates(world).at(-1)).toBe("running");
+  expect(recordSaysBusy(world)).toBe(true);
+  await endSession(world);
+});
+
+test("a wake read while agy draws a turn of its own over ACP leaves that turn to end at its reply's quiet", async () => {
+  // The scene's wait for agy to answer is far longer than the test: a turn left to it would never end here.
+  const world = await startAtRest(PAST_THE_LONG_WAIT_MS * PAST_THE_LONG_WAIT_MS);
+  await agyStreams(world, "agent_message_chunk", WOKE);
+  agyWrites(world, [wake(WAKE_STEP)]);
+
+  await waitUntil(() => sessionStates(world).at(-1) === "idle");
+  await endSession(world);
+  expect(sessionStates(world)).toEqual(OWN_TURN_ENDED);
+});
+
+test("a wake read while agy stops what the person interrupted begins no turn that would outlast the stop", async () => {
+  const world = await startWorld(PAST_THE_LONG_WAIT_MS * PAST_THE_LONG_WAIT_MS);
+  backgroundTheSuite(world);
+  await waitUntil(() => resultsOf(world).length === 1);
+  world.stdin.push(controlLine("stop-1", { subtype: "interrupt" }));
+  await waitUntil(() => world.agy.calls.some((call) => call.method === "session/cancel"));
+
+  agyWrites(world, [wake(WAKE_STEP)]);
+  world.firstPrompt.resolve({ kind: "result", result: { stopReason: "cancelled" } });
+  await Bun.sleep(PAST_A_REPLYS_WAITS_MS);
+  expect(sessionStates(world).at(-1)).toBe("idle");
   expect(recordSaysBusy(world)).toBe(false);
   await endSession(world);
 });

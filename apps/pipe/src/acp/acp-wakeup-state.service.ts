@@ -132,9 +132,8 @@ function openSelfTurn(state: WakeupState, source: "wakeup" | "transcript" | "acp
     return live;
   }
   if (source !== "wakeup") {
-    // The woken turn is drawn from what `agy` says first; its saying anything ends the wait for it to answer.
+    // The woken turn is drawn from what `agy` says first.
     state.selfTurnSource = source;
-    clearAcpIdleTimer(state);
     live.drawer.beginTurn({ model: state.session.currentModel, isSilent: false });
   }
   return live;

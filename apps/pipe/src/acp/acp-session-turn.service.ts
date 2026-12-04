@@ -125,7 +125,6 @@ async function dispatchTurnPrompt(
   }
   if (pending === undefined) {
     await presentUserEntry(state, live, entry);
-    state.wakeup?.beforeUserTurn();
   } else {
     pending.onTaken = (): void => recordInboxOutcome(live, entry.uuid, "inbox_entered");
     void presentUserEntry(state, live, { ...entry, isProvisional: true }).catch((error: unknown): void => {
@@ -136,6 +135,8 @@ async function dispatchTurnPrompt(
   if (state.isClosed || !stillAdmitted(state, pending)) {
     return undefined;
   }
+  // What `agy` began on its own while the message waited ends here: from now on `agy` works on the person's turn.
+  state.wakeup?.beforeUserTurn();
   const answered = sendUserPrompt(state, live, entry);
   let inboxAnswered: PromiseWithResolvers<AcpAnswer> | undefined;
   if (pending !== undefined) {
