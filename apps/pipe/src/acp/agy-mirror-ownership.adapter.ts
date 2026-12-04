@@ -167,4 +167,4 @@ async function readAgyToClaudeMap(sessionsDir: string | undefined): Promise<Read
   return reverse;
 }
 
-export { readActiveOwnedSessions, readAgyToClaudeMap };
+export { isLiveSessionRecord, readActiveOwnedSessions, readAgyToClaudeMap };

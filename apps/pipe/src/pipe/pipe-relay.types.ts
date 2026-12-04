@@ -1,7 +1,33 @@
+import type { DrainTrigger } from "./pipe-stream-drain.service.ts";
+
 /*
- * Public types for `seatd-pipe`'s byte-level stdin relay (`pipe-relay.service.ts`): the sink interface,
- * insertion outcomes, swap results, and control-line interception hooks.
+ * Public types for `seatd-pipe`'s byte-level stdin/stdout relays (`pipe-relay.service.ts`,
+ * `pipe-stdout-relay.service.ts`): sinks, insertion outcomes, swap results, control hooks, and stdout relay API.
  */
+
+interface AttachOptions {
+  readonly drain?: DrainTrigger | undefined;
+}
+
+interface SessionIdSaid {
+  readonly id: string;
+  readonly priorIds: ReadonlySet<string>;
+}
+
+interface StdoutRelay {
+  attach(source: AsyncIterable<Uint8Array>, options?: AttachOptions): Promise<void>;
+  insertLine(line: string): void;
+  absorbResponse(requestId: string, onAbsorbed?: (line: string) => void): () => void;
+  flush(): Promise<void>;
+  sessionId(): string | undefined;
+  takeSessionIdSaid(): SessionIdSaid | undefined;
+  takeModeSaid(): string | undefined;
+}
+
+type SwitchStdoutRelay = Pick<
+  StdoutRelay,
+  "sessionId" | "takeSessionIdSaid" | "takeModeSaid" | "absorbResponse"
+>;
 
 /** Where the program's input goes: its standard input's write end. A write rejects once the program closed it. */
 interface RelaySink {
@@ -47,4 +73,15 @@ interface Relay {
   hasFirstLine(): boolean;
 }
 
-export type { ControlDecision, Insertion, Relay, RelayOptions, RelaySink, SwapResult };
+export type {
+  AttachOptions,
+  ControlDecision,
+  Insertion,
+  Relay,
+  RelayOptions,
+  RelaySink,
+  SessionIdSaid,
+  StdoutRelay,
+  SwapResult,
+  SwitchStdoutRelay,
+};

@@ -32,7 +32,7 @@ import { createStartGate } from "./pipe-start-gate.service.ts";
 import type { StartGate } from "./pipe-start-gate.types.ts";
 import { notesSessionsOf } from "./pipe-start-launch.policy.ts";
 import { effortOfArgs, type JsonObject, permissionModeOfArgs } from "./pipe-start-model.policy.ts";
-import { createStdoutRelay, type StdoutRelay } from "./pipe-stdout-relay.service.ts";
+import { createStdoutRelay, type StdoutRelay, type SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
 
 interface RelayedProgram {
   readonly deps: PipeRunDeps;
@@ -66,7 +66,7 @@ interface DesktopOutputFacade {
     onChildStarted(child: PipeChild, options?: ChildStartedOptions): void;
     onInterceptControl(line: string): boolean;
     readonly openTurn: OpenTurnWatch;
-    readonly stdoutRelay: Pick<StdoutRelay, "sessionId" | "takeModeSaid" | "absorbResponse">;
+    readonly stdoutRelay: SwitchStdoutRelay;
   };
 }
 
