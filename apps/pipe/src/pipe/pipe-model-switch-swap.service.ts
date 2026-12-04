@@ -137,6 +137,7 @@ async function commitChild(
     readonly openingLines?: readonly string[] | undefined;
     readonly owed?: readonly string[] | undefined;
     watch(child: PipeChild): void;
+    onTakenOver?(): void;
   },
 ): Promise<SwapResult> {
   await abortIfSignalled(state, committed.started.child);
@@ -162,6 +163,7 @@ async function commitChild(
   });
   if (!committed.isRolledBack) {
     state.openTurn?.onControlLine(committed.line, true);
+    committed.onTakenOver?.();
   }
   committed.watch(child);
   await tellDaemon(state, { kind: "replaced", pid: child.pid });
@@ -179,6 +181,8 @@ interface SwapRequest {
   readonly openingLines?: OpeningLines | undefined;
   cancelScopeOf(argv: readonly string[]): string | undefined;
   watch(child: PipeChild): void;
+  /** The replacement became the program the seat runs: the swap happened, whatever fails after. */
+  onTakenOver?(): void;
 }
 
 /** The program the seat ran before a swap, and how it ended when stopped. */
@@ -218,6 +222,7 @@ async function replaceOrRollback(
       openingLines: request.openingLines?.replaced,
       owed: request.openingLines?.owed,
       watch,
+      ...(request.onTakenOver !== undefined && { onTakenOver: request.onTakenOver }),
     });
   }
   state.deps.err(`seatd-pipe: the program for ${model} could not be started: ${launched.error.reason}`);

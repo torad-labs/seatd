@@ -59,10 +59,14 @@ function decideHeldLine(
   }
 }
 
-/** Sends a held line on to the program, telling of it first when it is a user message. */
-async function passHeldLine(host: RelayControlHost, line: Uint8Array, isUser: boolean): Promise<void> {
-  if (isUser) {
-    host.options?.onUserLine?.(lineTextOf(line));
+/** Sends a held line on to the program, telling of it first, by its text, when it is a user message. */
+async function passHeldLine(
+  host: RelayControlHost,
+  line: Uint8Array,
+  held: { readonly text: string; readonly isUser: boolean },
+): Promise<void> {
+  if (held.isUser) {
+    host.options?.onUserLine?.(held.text);
   }
   await host.sendCaller(line);
 }
@@ -83,7 +87,6 @@ async function runSwapDecision(
   decision: SwapDecision,
   line: Uint8Array,
 ): Promise<void> {
-  let hasTakenOver = false;
   try {
     const swapped = await decision.swap();
     if (swapped === undefined) {
@@ -92,14 +95,13 @@ async function runSwapDecision(
     }
     const { sink, isRolledBack } = unwrapSwap(swapped);
     host.sink = sink;
-    hasTakenOver = !isRolledBack;
     await sendEach(host, collectReplayLines(host, options), 0);
     if (!isRolledBack && decision.shouldSendLine !== false) {
       await host.send(line);
     }
   } catch (error) {
     host.close();
-    decision.onFailed?.({ hasTakenOver });
+    decision.onFailed?.();
     throw error;
   }
   host.isAtBoundary = true;
@@ -107,22 +109,23 @@ async function runSwapDecision(
   await host.putWaiting();
 }
 
-async function completeControlLine(host: RelayControlHost, line: Uint8Array): Promise<void> {
+/** Decides a held line, `text` its decoded form when the caller has it, decoded here otherwise and only once. */
+async function completeControlLine(host: RelayControlHost, line: Uint8Array, text?: string): Promise<void> {
   if (host.options === undefined) {
     await host.sendCaller(line);
     return;
   }
   const { options } = host;
-  const text = lineTextOf(line);
-  const isUser = options.decideUserLine !== undefined && isUserFrameLine(text);
-  recordReplayableLine(host, options, text, line);
+  const lineText = text ?? lineTextOf(line);
+  const held = { text: lineText, isUser: options.decideUserLine !== undefined && isUserFrameLine(lineText) };
+  recordReplayableLine(host, options, lineText, line);
   if (!host.isFirstLineDone) {
-    await passHeldLine(host, line, isUser);
+    await passHeldLine(host, line, held);
     return;
   }
-  const decision = decideHeldLine(host, options, { text, isUser });
+  const decision = decideHeldLine(host, options, held);
   if (decision === "pass") {
-    await passHeldLine(host, line, isUser);
+    await passHeldLine(host, line, held);
     return;
   }
   if (decision === "consume" || "later" in decision) {
@@ -150,7 +153,7 @@ async function applyBufferedStep(host: RelayControlHost, step: BufferedStep): Pr
   } else if (step.kind === "sniffed") {
     const text = lineTextOf(step.line);
     if (isControlFrameLine(text) || (host.options?.decideUserLine !== undefined && isUserFrameLine(text))) {
-      await completeControlLine(host, step.line);
+      await completeControlLine(host, step.line, text);
       return;
     }
     if (host.options?.onUserLine !== undefined && isUserFrameLine(text)) {

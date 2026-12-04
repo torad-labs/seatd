@@ -47,10 +47,20 @@ function unstartedWords(model: string, by: Exclude<ReplacedBy, "restart">): Clos
   };
 }
 
-/** The words when a replacement took over, so the change it was started for was made, and then stopped at once. */
-function stoppedAtOnceWords(model: string): ClosingWords {
-  const stopped = `The program for ${model} stopped taking input as soon as it started`;
-  return { turn: `${stopped}, so the turn was stopped.`, unanswered: `${stopped}, so this was not done.` };
+/**
+ * The words when a replacement took over, so the change it was started for was made, and then stopped at once: a
+ * model change made is not called undone, and what the program never answered ended with the session.
+ */
+function stoppedAtOnceWords(model: string, by: Exclude<ReplacedBy, "restart">): ClosingWords {
+  let made = `The model was changed to ${model}`;
+  if (by === "clear") {
+    made = `The conversation was cleared on a new program for ${model}`;
+  }
+  const stopped = `${made}, but that program stopped taking input as soon as it started`;
+  return {
+    turn: `${stopped}, so this turn was stopped and the session ended.`,
+    unanswered: `${stopped}, so the session ended before this was answered.`,
+  };
 }
 
 export type { ClosingWords, ReplacedBy };

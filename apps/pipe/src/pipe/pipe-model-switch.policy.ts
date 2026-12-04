@@ -1,4 +1,5 @@
 import { type PipeModelSwitch, switchForModel } from "@seatd/pipe-plan/model-switch";
+import { topLevelStringOf } from "./pipe-json-field.policy.ts";
 
 /*
  * `seatd-pipe`'s model switch (32-pipe-seats.md section 2.1): Claude Desktop writes a `set_model` control line on the
@@ -38,6 +39,10 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
 }
 
 function controlRequestOf(line: string): Readonly<Record<string, unknown>> | undefined {
+  // Read by its own `type` first: a user message megabytes long is not parsed whole to learn it is no request.
+  if (topLevelStringOf(line, "type") !== "control_request") {
+    return undefined;
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(line);

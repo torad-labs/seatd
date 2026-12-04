@@ -4,6 +4,7 @@ import {
   closeOut,
   emitFailedSwitchError,
   endTurn,
+  isLedgerOpen,
   type Ledger,
   newLedger,
   openTurn,
@@ -131,7 +132,7 @@ interface WatchState {
 }
 
 function isWatchTurnOpen(state: WatchState): boolean {
-  return state.running.isTurnOpen || state.reading.isTurnOpen;
+  return isLedgerOpen(state.running) || isLedgerOpen(state.reading);
 }
 
 function notifyWatchIdle(state: WatchState): void {
@@ -191,7 +192,7 @@ async function endUnstartedIn(state: WatchState, line: string, ending: Unstarted
   await state.drained;
   let words = unstartedWords(ending.model, ending.by);
   if (ending.hasTakenOver === true) {
-    words = stoppedAtOnceWords(ending.model);
+    words = stoppedAtOnceWords(ending.model, ending.by);
   }
   closeOut(state.stdout, state.running, { frames: state.frames, uuid: state.uuid, words });
   for (const answerLine of ending.answer ?? []) {

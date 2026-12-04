@@ -9,7 +9,8 @@ import {
 import { isInitializeControlLine, modelOfArgs } from "./pipe-model-switch.policy.ts";
 import { executeModelSwap } from "./pipe-model-switch-swap.service.ts";
 import type { SwitchState } from "./pipe-model-switch-swap.types.ts";
-import type { ControlDecision, SwapFailure, SwapResult } from "./pipe-relay.types.ts";
+import { uuidOfUserLine } from "./pipe-open-turn.policy.ts";
+import type { ControlDecision, SwapResult } from "./pipe-relay.types.ts";
 import type { PipeChild } from "./pipe-run.types.ts";
 import { learnSessionId } from "./pipe-session-learn.service.ts";
 
@@ -56,7 +57,11 @@ function modelOfSession(state: SwitchState): string {
   );
 }
 
-async function runClear(state: SwitchState, clear: TypedClear, hooks: ClearHooks): Promise<SwapResult> {
+async function runClear(
+  state: SwitchState,
+  clear: TypedClear,
+  hooks: ClearHooks & { onTakenOver(): void },
+): Promise<SwapResult> {
   await state.swapsAllowed.promise;
   if (state.pendingSignal !== undefined) {
     state.isAbortedBySignal = true;
@@ -80,6 +85,7 @@ async function runClear(state: SwitchState, clear: TypedClear, hooks: ClearHooks
     },
     cancelScopeOf: hooks.cancelScopeOf,
     watch: hooks.watch,
+    onTakenOver: hooks.onTakenOver,
   });
   const isRolledBack = swapped !== undefined && "sink" in swapped && swapped.isRolledBack === true;
   if (!isRolledBack) {
@@ -99,11 +105,12 @@ function settleClear(state: SwitchState, clear: TypedClear): void {
 
 /** What becomes of a user message from Desktop: a typed clear on a translator is run here; the rest go on. */
 function decideTypedClear(state: SwitchState, line: string, hooks: ClearHooks): ControlDecision {
-  const clear = typedClearOf(line);
   const waiting = state.clearWaiting;
-  if (waiting !== undefined && clear?.uuid !== waiting.uuid) {
+  // While a clear waits, a line's own uuid says whether it is that clear, so the others wait unparsed.
+  if (waiting !== undefined && uuidOfUserLine(line) !== waiting.uuid) {
     return { later: waiting.done.promise };
   }
+  const clear = typedClearOf(line);
   if (clear === undefined || state.activeSwitch === undefined) {
     if (clear !== undefined) {
       settleClear(state, clear);
@@ -115,16 +122,25 @@ function decideTypedClear(state: SwitchState, line: string, hooks: ClearHooks): 
     return { later: state.openTurn.waitUntilIdle() };
   }
   state.clearWaiting ??= { uuid: clear.uuid, done: Promise.withResolvers<void>() };
+  return clearSwapOf(state, clear, hooks);
+}
+
+/** The swap that runs a clear, and how the seat ends if it fails: cleared, if the fresh program took over first. */
+function clearSwapOf(state: SwitchState, clear: TypedClear, hooks: ClearHooks): ControlDecision {
+  let hasTakenOver = false;
+  const onTakenOver = (): void => {
+    hasTakenOver = true;
+  };
   return {
     shouldSendLine: false,
     swap: async (): Promise<SwapResult> => {
       try {
-        return await runClear(state, clear, hooks);
+        return await runClear(state, clear, { ...hooks, onTakenOver });
       } finally {
         settleClear(state, clear);
       }
     },
-    onFailed: ({ hasTakenOver }: SwapFailure): void => {
+    onFailed: (): void => {
       settleClear(state, clear);
       const model = modelOfSession(state);
       // A fresh program that took over cleared the conversation, and the echo and result it owes say so.

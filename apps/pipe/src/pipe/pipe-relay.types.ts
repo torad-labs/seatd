@@ -49,14 +49,6 @@ type Insertion = "written" | "unwritten" | "uncertain" | "replaced" | HandedBack
 type SwapResult = RelaySink | { readonly sink: RelaySink; readonly isRolledBack?: boolean } | undefined;
 
 /**
- * How a swap failed: before its replacement took over, or after, when the replacement became the program the relay
- * writes to and then took nothing more, as one that dies at once. A replacement that took over made the swap happen.
- */
-interface SwapFailure {
-  readonly hasTakenOver: boolean;
-}
-
-/**
  * A held line goes on, is taken, waits, or swaps the program. A line that waits is kept from the program until `later`
  * settles and is then decided again, while the lines after it go on. A swap's line goes on to the replacement unless
  * `shouldSendLine` is false. A failed swap closes the relay, every waiting line said unwritten, before `onFailed` is
@@ -66,7 +58,7 @@ type ControlDecision =
   | "pass"
   | "consume"
   | { readonly later: Promise<unknown> }
-  | { swap(): Promise<SwapResult>; onFailed?(failure: SwapFailure): void; readonly shouldSendLine?: boolean };
+  | { swap(): Promise<SwapResult>; onFailed?(): void; readonly shouldSendLine?: boolean };
 
 interface RelayOptions {
   readonly controlPrefixes: readonly string[];
@@ -114,7 +106,6 @@ export type {
   RelaySink,
   SessionIdSaid,
   StdoutRelay,
-  SwapFailure,
   SwapResult,
   SwitchStdoutRelay,
 };

@@ -25,7 +25,7 @@ import {
 import { executeModelSwap } from "./pipe-model-switch-swap.service.ts";
 import type { ChildStartedOptions, SwitchOpenTurn, SwitchState } from "./pipe-model-switch-swap.types.ts";
 import { type UnstartedEnding, USER_LINE_PREFIX } from "./pipe-open-turn.service.ts";
-import type { ControlDecision, RelayOptions, SwapFailure, SwapResult } from "./pipe-relay.types.ts";
+import type { ControlDecision, RelayOptions, SwapResult } from "./pipe-relay.types.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
 import type {
   ChildExit,
@@ -96,8 +96,9 @@ async function performSwap(
   state: SwitchState,
   model: string,
   nextSwitch: ReturnType<typeof switchForModel>,
-  line: string,
+  asked: { readonly line: string; onTakenOver(): void },
 ): Promise<SwapResult> {
+  const { line, onTakenOver } = asked;
   await state.swapsAllowed.promise;
   if (state.pendingSignal !== undefined) {
     state.isAbortedBySignal = true;
@@ -123,6 +124,7 @@ async function performSwap(
     cause: "modelChange",
     cancelScopeOf: (argv: readonly string[]): string | undefined => newCancelScope(state, argv),
     watch: (child: PipeChild): void => watchChild(state, child),
+    onTakenOver,
   });
 }
 
@@ -159,9 +161,14 @@ function decideControl(state: SwitchState, line: string): ControlDecision {
     state.openTurn?.onControlLine(line, true);
     return "pass";
   }
+  // The replacement took over once it is committed, even if what follows fails: the model was changed.
+  let hasTakenOver = false;
+  const onTakenOver = (): void => {
+    hasTakenOver = true;
+  };
   return {
-    swap: () => performSwap(state, model, nextSwitch, line),
-    onFailed: ({ hasTakenOver }: SwapFailure): void => {
+    swap: () => performSwap(state, model, nextSwitch, { line, onTakenOver }),
+    onFailed: (): void => {
       void settleFailedSwap(state, line, { model, by: "modelChange", hasTakenOver }).catch(
         (error: unknown) => {
           state.deps.err(`seatd-pipe: failed to settle failed swap for ${model}: ${describeError(error)}`);

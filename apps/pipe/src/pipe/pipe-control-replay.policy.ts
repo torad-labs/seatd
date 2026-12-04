@@ -1,3 +1,4 @@
+import { topLevelStringOf } from "./pipe-json-field.policy.ts";
 import { joined, lineTextOf } from "./pipe-relay-framing.policy.ts";
 
 /*
@@ -5,10 +6,16 @@ import { joined, lineTextOf } from "./pipe-relay-framing.policy.ts";
  * post-init control requests (`apply_flag_settings`, `mcp_set_servers`, `set_max_thinking_tokens`, `set_cwd`),
  * rewrites replayed control requests with synthetic `request_id`s so replacement responses can be absorbed
  * without leaking duplicate `control_response` frames to Desktop, classifies JSON frames in any key order,
- * and collects/prepares the replayable control lines kept by the input relay.
+ * and collects/prepares the replayable control lines kept by the input relay. A line is classified by its own `type`
+ * field, read without parsing the rest, so a user message megabytes long is not parsed whole to learn it is no control.
  */
 
 const REQUEST_ID_KEY = "request_id";
+const CONTROL_TYPES: ReadonlySet<string> = new Set([
+  "control_request",
+  "control_response",
+  "control_cancel_request",
+]);
 const encoder = new TextEncoder();
 const REPLAYED_CONTROL_SUBTYPES: ReadonlySet<string> = new Set([
   "apply_flag_settings",
@@ -51,6 +58,9 @@ function parseJsonRecord(line: string): Readonly<Record<string, unknown>> | unde
 
 /** Returns the replay key for stateful post-init control requests that must be replayed after a model swap. */
 function replayedControlSubtypeOf(line: string): string | undefined {
+  if (topLevelStringOf(line, "type") !== "control_request") {
+    return undefined;
+  }
   const parsed = parseJsonRecord(line);
   if (parsed === undefined || parsed.type !== "control_request") {
     return undefined;
@@ -96,27 +106,15 @@ function controlResponseRequestIdOf(line: string): string | undefined {
 
 /** Whether `line` is a JSON `control_request`, `control_response`, or `control_cancel_request` in any key order. */
 function isControlFrameLine(line: string): boolean {
-  if (!line.includes('"control_')) {
+  if (!(line.includes('"control_') && CONTROL_TYPES.has(topLevelStringOf(line, "type") ?? ""))) {
     return false;
   }
-  const parsed = parseJsonRecord(line);
-  if (parsed === undefined) {
-    return false;
-  }
-  return (
-    parsed.type === "control_request" ||
-    parsed.type === "control_response" ||
-    parsed.type === "control_cancel_request"
-  );
+  return parseJsonRecord(line) !== undefined;
 }
 
-/** Whether `line` is a JSON `user` message frame in any key order. */
+/** Whether `line` is a JSON `user` message frame in any key order, by its own `type`. */
 function isUserFrameLine(line: string): boolean {
-  if (!line.includes('"user"')) {
-    return false;
-  }
-  const parsed = parseJsonRecord(line);
-  return parsed !== undefined && parsed.type === "user";
+  return line.includes('"user"') && topLevelStringOf(line, "type") === "user";
 }
 
 /** Remembers `initialize` and latest stateful post-init control lines for replay after a swap. */

@@ -1,3 +1,5 @@
+import { topLevelStringOf } from "./pipe-json-field.policy.ts";
+
 /*
  * What one stream-json line says about what a pipe seat's program has open with Desktop (32-pipe-seats.md section
  * 2.1): a line of a turn (a user message it runs, its echo, a stream event or an assistant message), the `result` that
@@ -6,13 +8,15 @@
  * the turn that started the subagent and opens none: a background subagent goes on writing after that turn's `result`,
  * and no `result` follows its lines, so reading them as a turn would leave one open with nothing running. A message
  * withdrawn (`cancel_async_message`) before the program started it is answered `cancelled: true`, and the translators
- * name it there (`message_uuid`); no `result` follows for it.
+ * name it there (`message_uuid`); no `result` follows for it. The program shows Desktop each message it takes, into a
+ * turn of its own or the running one, by echoing it under its uuid (`isReplay`), as Claude Code (`replayMerged`) and
+ * the translators (`presentUserEntry`) do; a user line it writes is read for that uuid.
  */
 
-const TURN_LINE_PREFIXES: readonly string[] = [
-  '{"type":"user"',
-  '{"type":"stream_event"',
-  '{"type":"assistant"',
+const TURN_LINE_PREFIXES: readonly { readonly text: string; readonly type: string }[] = [
+  { text: '{"type":"user"', type: "user" },
+  { text: '{"type":"stream_event"', type: "stream_event" },
+  { text: '{"type":"assistant"', type: "assistant" },
 ];
 const TURN_LINE_TYPES: ReadonlySet<string> = new Set(["user", "stream_event", "assistant"]);
 const RESULT_LINE_PREFIX = '{"type":"result"';
@@ -20,12 +24,10 @@ const TYPE_MARKER = '"type"';
 const CONTROL_MARKER = '"control_';
 const PARENT_MARKER = '"parent_tool_use_id"';
 const NO_PARENT_MARKER = '"parent_tool_use_id":null';
-/** A user message's own uuid, as Desktop writes it first and seatd last; a string's quotes inside it are escaped. */
-const UUID_FIELD = /"uuid":"(?<uuid>[^"\\]+)"/u;
 
 /** One line as the ledger reads it. */
 type SeatLine =
-  | { readonly kind: "turn" }
+  | { readonly kind: "turn"; readonly isUser?: true }
   | { readonly kind: "result" }
   | { readonly kind: "request"; readonly requestId: string; readonly subtype: string }
   | { readonly kind: "response"; readonly requestId: string; readonly withdrawn?: string | undefined }
@@ -100,14 +102,18 @@ function controlLineOf(record: Readonly<Record<string, unknown>>): SeatLine {
 }
 
 /** A line of a turn, unless a subagent wrote it: the fast path reads the main chain's marker without parsing. */
-function turnLineOf(line: string, record?: Readonly<Record<string, unknown>>): SeatLine {
+function turnLineOf(line: string, type: string, record?: Readonly<Record<string, unknown>>): SeatLine {
+  let turn: SeatLine = { kind: "turn" };
+  if (type === "user") {
+    turn = { kind: "turn", isUser: true };
+  }
   if (!line.includes(PARENT_MARKER) || line.includes(NO_PARENT_MARKER)) {
-    return { kind: "turn" };
+    return turn;
   }
   if (stringOf(record ?? parsed(line), "parent_tool_use_id") !== undefined) {
     return OTHER;
   }
-  return { kind: "turn" };
+  return turn;
 }
 
 /** Reads one line, in either direction; handles any JSON key order while keeping a fast path for common lines. */
@@ -115,8 +121,9 @@ function seatLineOf(line: string): SeatLine {
   if (line.startsWith(RESULT_LINE_PREFIX)) {
     return { kind: "result" };
   }
-  if (TURN_LINE_PREFIXES.some((prefix) => line.startsWith(prefix))) {
-    return turnLineOf(line);
+  const prefixed = TURN_LINE_PREFIXES.find((prefix) => line.startsWith(prefix.text));
+  if (prefixed !== undefined) {
+    return turnLineOf(line, prefixed.type);
   }
   if (!(line.includes(TYPE_MARKER) || line.includes(CONTROL_MARKER))) {
     return OTHER;
@@ -130,14 +137,17 @@ function seatLineOf(line: string): SeatLine {
     return { kind: "result" };
   }
   if (type !== undefined && TURN_LINE_TYPES.has(type)) {
-    return turnLineOf(line, record);
+    return turnLineOf(line, type, record);
   }
   return controlLineOf(record);
 }
 
-/** The uuid of a user message from its text, or from as much of it as has come; undefined when none is there. */
+/** The uuid of a user message, its own top-level field, from its text or as much of it as has come. */
 function uuidOfUserLine(text: string | undefined): string | undefined {
-  return text?.match(UUID_FIELD)?.groups?.uuid;
+  if (text === undefined) {
+    return undefined;
+  }
+  return topLevelStringOf(text, "uuid");
 }
 
 export { seatLineOf, uuidOfUserLine };

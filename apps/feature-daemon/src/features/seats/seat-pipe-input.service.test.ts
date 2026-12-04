@@ -203,7 +203,7 @@ test("a line its launcher hands back, saying why it cannot go now, fails with th
       unwrittenReason: why,
     }),
   ).toEqual({ ok: true, value: undefined });
-  expect(await offered).toEqual({ kind: "notTaken", reason: why });
+  expect(await offered).toEqual({ kind: "notTaken", reason: why, isHandedBack: true });
   const askingAgain = ask(world);
   const next = world.inputs.offer(seat, LINE, SENT);
   const again = await lineOf(askingAgain);

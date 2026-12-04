@@ -1,24 +1,28 @@
 import type { DesktopRecord, DesktopTurnFrames } from "./pipe-desktop.port.ts";
-import { seatLineOf } from "./pipe-open-turn.policy.ts";
+import { seatLineOf, uuidOfUserLine } from "./pipe-open-turn.policy.ts";
 import { type ClosingWords, unstartedWords } from "./pipe-open-turn-words.policy.ts";
 import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
 
 /*
  * What one program under a Desktop pipe seat has open with Desktop (`pipe-open-turn.service.ts`), read from its lines
  * in both directions, and how the launcher closes it when the program is stopped: what the program owes Desktop first,
- * then Desktop's unanswered requests, the program's own requests, and an open turn. A turn that user messages opened
- * and the program has not started closes when each of them is withdrawn, since no `result` comes for one.
+ * then Desktop's unanswered requests, the program's own requests, and an open turn. A turn is open while the program
+ * runs one and while it holds a message it has not taken: one sent while it was idle, until its turn starts, and one
+ * sent while a turn ran, until the program echoes it under its uuid, taken into that turn or starting its own after
+ * the `result`. A message the program holds that is withdrawn owes no `result`, so it keeps nothing open. A message
+ * with no uuid sent while a turn runs cannot be told from the others when it is taken, so it is not waited for.
  */
 
 const INTERRUPT_SUBTYPE = "interrupt";
 
 /** What one program under the seat has open with Desktop. */
 interface Ledger {
-  isTurnOpen: boolean;
-  /** Whether the program wrote a line of the open turn, so it runs it and its `result` ends it. */
+  /** Whether the program wrote a line of a turn since its last `result`, so it runs one that a `result` ends. */
   isTurnStarted: boolean;
-  /** The user messages that opened the turn before the program started it, by uuid ("" for one without). */
+  /** The user messages that open the next turn, by uuid ("" for one without): sent while none ran, or held at a result. */
   readonly unstarted: Set<string>;
+  /** The user messages sent while a turn runs that the program has not yet taken, by uuid. */
+  readonly queued: Set<string>;
   /** Desktop's requests to the program, by id, with each one's subtype. */
   readonly desktopAsked: Map<string, string>;
   /** The program's requests to Desktop, by id. */
@@ -29,44 +33,83 @@ interface Ledger {
 
 function newLedger(): Ledger {
   return {
-    isTurnOpen: false,
     isTurnStarted: false,
     unstarted: new Set(),
+    queued: new Set(),
     desktopAsked: new Map(),
     programAsked: new Set(),
     owed: [],
   };
 }
 
-function endTurn(ledger: Ledger): void {
-  ledger.isTurnOpen = false;
-  ledger.isTurnStarted = false;
-  ledger.unstarted.clear();
+/** Whether the program runs a turn, or holds a message it has not taken. */
+function isLedgerOpen(ledger: Ledger): boolean {
+  return ledger.isTurnStarted || ledger.unstarted.size > 0 || ledger.queued.size > 0;
 }
 
-/** A user message went to the program: it opens a turn, or joins the open one. */
+/** Forgets every turn and message, as when the program is gone. */
+function endTurn(ledger: Ledger): void {
+  ledger.isTurnStarted = false;
+  ledger.unstarted.clear();
+  ledger.queued.clear();
+}
+
+/** A user message went to the program: it opens the next turn, or waits behind the running one. */
 function openTurn(ledger: Ledger, uuid: string | undefined): void {
   if (!ledger.isTurnStarted) {
     ledger.unstarted.add(uuid ?? "");
+  } else if (uuid !== undefined) {
+    ledger.queued.add(uuid);
   }
-  ledger.isTurnOpen = true;
 }
 
-/** A message withdrawn before the program started it owes no `result`: the turn it alone kept open is over. */
+/** A message withdrawn before the program took it owes no `result`, so it keeps nothing open. */
 function withdraw(ledger: Ledger, uuid: string): void {
-  if (ledger.unstarted.delete(uuid) && ledger.unstarted.size === 0 && !ledger.isTurnStarted) {
-    endTurn(ledger);
+  ledger.unstarted.delete(uuid);
+  ledger.queued.delete(uuid);
+}
+
+/**
+ * A line of a turn: the first after a `result` starts one. When it echoes a message of those waiting, that one
+ * started it and the rest wait for theirs; otherwise which started is not said, and the rest are taken as its.
+ */
+function readTurnLine(ledger: Ledger, line: string, isUser: boolean): void {
+  let echoed: string | undefined;
+  if (isUser && ledger.unstarted.size + ledger.queued.size > 0) {
+    echoed = uuidOfUserLine(line);
   }
+  if (!ledger.isTurnStarted) {
+    ledger.isTurnStarted = true;
+    if (echoed !== undefined && ledger.unstarted.delete(echoed)) {
+      for (const uuid of ledger.unstarted) {
+        if (uuid !== "") {
+          ledger.queued.add(uuid);
+        }
+      }
+    }
+    ledger.unstarted.clear();
+  }
+  if (echoed !== undefined) {
+    ledger.queued.delete(echoed);
+  }
+}
+
+/** A `result` ends the running turn; what the program holds untaken opens the next one. */
+function readResult(ledger: Ledger): void {
+  ledger.isTurnStarted = false;
+  ledger.unstarted.clear();
+  for (const uuid of ledger.queued) {
+    ledger.unstarted.add(uuid);
+  }
+  ledger.queued.clear();
 }
 
 function readOutput(ledger: Ledger, line: string): void {
   const read = seatLineOf(line);
   if (read.kind === "turn") {
-    ledger.isTurnOpen = true;
-    ledger.isTurnStarted = true;
-    ledger.unstarted.clear();
+    readTurnLine(ledger, line, read.isUser === true);
   } else if (read.kind === "result") {
-    endTurn(ledger);
+    readResult(ledger);
   } else if (read.kind === "request") {
     ledger.programAsked.add(read.requestId);
   } else if (read.kind === "response") {
@@ -113,7 +156,7 @@ function closeOut(
   }
   ledger.desktopAsked.clear();
   ledger.programAsked.clear();
-  if (!ledger.isTurnOpen) {
+  if (!isLedgerOpen(ledger)) {
     return;
   }
   endTurn(ledger);
@@ -135,4 +178,4 @@ function emitFailedSwitchError(
 }
 
 export type { Ledger };
-export { closeOut, emitFailedSwitchError, endTurn, newLedger, openTurn, payOwedOf, readOutput };
+export { closeOut, emitFailedSwitchError, endTurn, isLedgerOpen, newLedger, openTurn, payOwedOf, readOutput };

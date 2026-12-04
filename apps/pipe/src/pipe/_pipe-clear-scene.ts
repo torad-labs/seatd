@@ -124,7 +124,8 @@ interface ClearSession {
 
 /**
  * Runs `body` on a session Desktop launched with `args`, after Desktop's `initialize` and then `firstLines`; with
- * `hasSeatdLines`, the daemon is one that hands seatd's own lines over, each when the test offers it.
+ * `hasSeatdLines`, the daemon is one that hands seatd's own lines over, each when the test offers it; with `sleep`, the
+ * launcher's waits go through it, given the scene's own.
  */
 async function onSession(
   args: readonly string[],
@@ -133,6 +134,7 @@ async function onSession(
     readonly firstLines?: readonly string[];
     readonly hasSeatdLines?: boolean;
     onStart?(started: FakeProcess, index: number): void;
+    sleep?(ms: number, scene: (ms: number) => Promise<void>): Promise<void>;
   },
 ): Promise<void> {
   const script = { pipeSpawn: planFor(args), ...(options?.hasSeatdLines === true && { pipeInput: [] }) };
@@ -143,7 +145,11 @@ async function onSession(
     }
     const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
     host.send([INITIALIZE, ...(options?.firstLines ?? [])].map((line) => `${line}\n`).join(""));
-    const launched: PipeRunDeps = desktop.deps;
+    let launched: PipeRunDeps = desktop.deps;
+    const { sleep } = options ?? {};
+    if (sleep !== undefined) {
+      launched = { ...launched, sleep: (ms: number): Promise<void> => sleep(ms, desktop.deps.sleep) };
+    }
     const running = runPipe(
       ["--root", daemon.root, "--name", SEAT, "--group", GROUP, "--", PROGRAM, ...args],
       launched,
