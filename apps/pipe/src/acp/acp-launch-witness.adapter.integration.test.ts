@@ -38,9 +38,6 @@ async function stop(
   return stopped.outcome;
 }
 
-const SETTLE_MS = 20;
-const SETTLE_TRIES = 250;
-
 test("of two calls running the very same command, a stop ends the one it names and leaves the other", async () => {
   await inScene(PLAIN, async (scene) => {
     const first = await launchCall(scene, { callId: "call_1", command: "sleep 600" });
@@ -81,30 +78,53 @@ test("a stop says every name its launch is known by: the call and the task agy m
   });
 });
 
+async function waitReady(child: Bun.Subprocess<"ignore", "pipe", "pipe">): Promise<void> {
+  const reader = child.stdout.getReader();
+  try {
+    const chunk = await reader.read();
+    if (chunk.done) {
+      throw new Error("launched command ended before signalling ready");
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 test("two calls of one conversation announced alike before either launches are never mistaken for each other", async () => {
   await inScene(PLAIN, async ({ witness, launch }) => {
-    await runHook(witness, commandCall("call_a", "sleep 600"));
-    await runHook(witness, commandCall("call_b", "sleep 600"));
-    const first = launch("sleep 600");
-    const second = launch("sleep 600");
-    // Each shim has run once nothing is announced any more: neither could tell the two apart, so both are forgotten.
-    for (let attempt = 0; attempt < SETTLE_TRIES && (await announcedIn(witness)).length > 0; attempt += 1) {
-      await Bun.sleep(SETTLE_MS);
-    }
+    const cmd = "printf r; sleep 600";
+    await runHook(witness, commandCall("call_a", cmd));
+    await runHook(witness, commandCall("call_b", cmd));
+    const first = launch(cmd);
+    const second = launch(cmd);
+    // Both shims have left the shim and exec'd the real shell once both commands print ready.
+    await Promise.all([waitReady(first), waitReady(second)]);
     expect(await announcedIn(witness)).toEqual([]);
 
     const launches = await Array.fromAsync(new Bun.Glob("*").scan(`${witness.dir}/launches`));
     expect(launches).toEqual([]);
     // With no record, neither stop signals anything: no shell alone still shows the command line.
-    expect(await stop(witness, "call_a", "sleep 600")).toBe("none");
-    expect(await stop(witness, "call_b", "sleep 600")).toBe("none");
+    expect(await stop(witness, "call_a", cmd)).toBe("none");
+    expect(await stop(witness, "call_b", cmd)).toBe("none");
     expect(isRunning(first)).toBe(true);
     expect(isRunning(second)).toBe(true);
 
     // The doubt is forgotten with them: the next call alike is recorded as its own.
-    const third = await launchCall({ witness, launch }, { callId: "call_c", command: "sleep 600" });
-    expect(await stop(witness, "call_c", "sleep 600")).toBe("stopped");
+    const third = await launchCall({ witness, launch }, { callId: "call_c", command: cmd });
+    expect(await stop(witness, "call_c", cmd)).toBe("stopped");
     await third.exited;
+  });
+});
+
+test("a stale lock left by a killed shim is cleared so subsequent calls are still witnessed", async () => {
+  await inScene(PLAIN, async (scene) => {
+    const dead = Bun.spawn(["true"], { stdout: "ignore", stderr: "ignore" });
+    await dead.exited;
+    await Bun.write(`${scene.witness.dir}/lock.${CONVERSATION}/pid`, `${dead.pid}\n`);
+
+    const child = await launchCall(scene, { callId: "call_after_stale", command: "sleep 600" });
+    expect(await stop(scene.witness, "call_after_stale", "sleep 600")).toBe("stopped");
+    await child.exited;
   });
 });
 
