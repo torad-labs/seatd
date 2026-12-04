@@ -89,3 +89,16 @@ test("a card clicked beside a call Desktop answers that late still starts on the
   expect(kept(store, "k")).toEqual([]);
   expect(said.filter((line) => line.includes("was not answered"))).toEqual([]);
 });
+
+test("a card clicked beside a same-titled notice whose caller never answers falls back safely, warns on stderr and keeps its card record", async () => {
+  const store = createMemoryStartRecords();
+  leaveCard(store, { model: SOL });
+  leaveNotice(store, { model: NEON });
+  const { args, said } = await launchedWhileAnswerLags(store, () => {
+    // The caller launcher died before Desktop's answer reached it, so its notice never clears.
+  });
+
+  expect(args.join(" ")).toContain(`--model=${FABLE_LAUNCH}`);
+  expect(kept(store, "k")).toHaveLength(1);
+  expect(said.some((line) => line.includes("was not answered"))).toBe(true);
+});
