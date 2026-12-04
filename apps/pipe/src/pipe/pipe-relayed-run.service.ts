@@ -236,7 +236,9 @@ function attachRelayedProgram(deps: PipeRunDeps, input: RelayedInput): RelayedPr
   const recorder = attachProtocolRecorder(deps, options, registration);
   const activeDeps = recorder?.deps ?? deps;
   const facade = createDesktopOutputFacade(activeDeps, registration, child);
+  let relay: Relay | undefined;
   const program = createModelSwitchController({
+    onTerminal: (): void => relay?.stop(),
     deps: activeDeps,
     plan,
     executable,
@@ -248,7 +250,6 @@ function attachRelayedProgram(deps: PipeRunDeps, input: RelayedInput): RelayedPr
     isStdoutRelayed,
     ...(facade?.controllerHooks ?? recorder?.plainOutputHooks(child)),
   });
-  let relay: Relay | undefined;
   if (child.input !== undefined) {
     const attached = createRelay(child.input, program.relayOptions, activeDeps.err);
     facade?.bindInput((line: string, isCurrent?: () => boolean) => attached.insert(line, isCurrent));
@@ -273,6 +274,7 @@ function attachRelayedProgram(deps: PipeRunDeps, input: RelayedInput): RelayedPr
     pipeControl,
     recorder,
     drainOutput: async (): Promise<void> => {
+      relay?.stop();
       await facade?.drainOutput();
     },
   };

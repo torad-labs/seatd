@@ -28,13 +28,14 @@ interface OpeningLines {
 /** What a pipe seat's program can be asked to do with Desktop through the open-turn watch. */
 type SwitchOpenTurn = Pick<
   OpenTurnWatch,
-  "onControlLine" | "onUserLine" | "endUnstarted" | "confirmDrained" | "payOwed"
+  "onControlLine" | "onUserLine" | "onHeldUnwritten" | "endUnstarted" | "confirmDrained" | "payOwed"
 >;
 
 interface SwitchState {
   readonly deps: ModelSwitchDeps;
   readonly plan: PipeSpawnResult;
   readonly registration: Registration;
+  onTerminal?(): void;
   readonly onChildStarted?: ((child: PipeChild, options?: ChildStartedOptions) => void) | undefined;
   readonly onInterceptControl?: ((line: string) => boolean) | undefined;
   readonly openTurn?: SwitchOpenTurn | undefined;

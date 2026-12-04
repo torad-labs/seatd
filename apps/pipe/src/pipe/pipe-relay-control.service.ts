@@ -19,24 +19,18 @@ const decoder = new TextDecoder();
 
 type SwapDecision = Exclude<ControlDecision, "pass" | "consume" | { readonly later: Promise<unknown> }>;
 
-interface RelayControlHost extends ReplayStore {
+interface RelayControlHost extends ReplayStore, RelayControlActions {
   sink: RelaySink;
   isFirstLineDone: boolean;
   isAtBoundary: boolean;
   hasFirstLine: boolean;
   readonly options: RelayOptions | undefined;
   readonly onError: ((line: string) => void) | undefined;
-  close(): void;
-  send(bytes: Uint8Array): Promise<void>;
-  sendCaller(bytes: Uint8Array): Promise<void>;
-  putWaiting(): Promise<void>;
-  /** Holds a line until `wait` is over, then puts it back in line, to be decided again when its turn comes. */
-  holdUntil(line: Uint8Array, wait: Promise<unknown>): void;
 }
 
 async function sendEach(host: RelayControlHost, lines: readonly Uint8Array[], index: number): Promise<void> {
   const current = lines[index];
-  if (current === undefined) {
+  if (current === undefined || host.isClosed()) {
     return;
   }
   await host.send(current);
@@ -88,7 +82,25 @@ async function runSwapDecision(
   line: Uint8Array,
 ): Promise<void> {
   try {
+    if (decision.prepare !== undefined) {
+      host.preparing(line);
+      try {
+        await decision.prepare();
+      } catch (error) {
+        if (!host.isClosed()) {
+          throw error;
+        }
+      } finally {
+        host.preparing(undefined);
+      }
+      if (host.isClosed()) {
+        return;
+      }
+    }
     const swapped = await decision.swap();
+    if (host.isClosed()) {
+      return;
+    }
     if (swapped === undefined) {
       await host.sendCaller(line);
       return;
@@ -96,7 +108,7 @@ async function runSwapDecision(
     const { sink, isRolledBack } = unwrapSwap(swapped);
     host.sink = sink;
     await sendEach(host, collectReplayLines(host, options), 0);
-    if (!isRolledBack && decision.shouldSendLine !== false) {
+    if (!(host.isClosed() || isRolledBack) && decision.shouldSendLine !== false) {
       await host.send(line);
     }
   } catch (error) {
@@ -130,10 +142,10 @@ async function completeControlLine(host: RelayControlHost, line: Uint8Array, tex
   }
   if (decision === "consume" || "later" in decision) {
     if (decision !== "consume") {
+      host.holdUntil(line, decision.later);
       if (decision.inquiry !== undefined) {
         await host.send(decision.inquiry);
       }
-      host.holdUntil(line, decision.later);
     }
     host.isAtBoundary = true;
     await host.putWaiting();
@@ -177,6 +189,8 @@ interface RelayControlState extends ReplayStore {
 
 interface RelayControlActions {
   close(): void;
+  preparing(line: Uint8Array | undefined): void;
+  isClosed(): boolean;
   send(bytes: Uint8Array): Promise<void>;
   sendCaller(bytes: Uint8Array): Promise<void>;
   putWaiting(): Promise<void>;

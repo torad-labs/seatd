@@ -25,4 +25,12 @@ async function learnSessionId(state: SwitchState): Promise<void> {
   }
 }
 
-export { learnSessionId };
+/** Reading the record claims no right to replace the program. The relay keeps the caller's line until this finishes. */
+async function prepareSwap(state: SwitchState): Promise<void> {
+  await state.swapsAllowed.promise;
+  if (state.pendingSignal === undefined) {
+    await learnSessionId(state);
+  }
+}
+
+export { prepareSwap };

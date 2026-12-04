@@ -13,7 +13,7 @@ import type { SwitchState } from "./pipe-model-switch-swap.types.ts";
 import { uuidOfUserLine } from "./pipe-open-turn.policy.ts";
 import type { ControlDecision, SwapResult } from "./pipe-relay.types.ts";
 import type { PipeChild } from "./pipe-run.types.ts";
-import { learnSessionId } from "./pipe-session-learn.service.ts";
+import { prepareSwap } from "./pipe-session-learn.service.ts";
 
 /*
  * A clear typed on a session that runs on a translator (32-pipe-seats.md section 2.1, `pipe-clear.policy.ts`). The
@@ -63,13 +63,11 @@ async function runClear(
   clear: TypedClear,
   hooks: ClearHooks & { onTakenOver(): void },
 ): Promise<SwapResult> {
-  await state.swapsAllowed.promise;
   if (state.pendingSignal !== undefined) {
     state.isAbortedBySignal = true;
     state.failedExit = { code: undefined, signal: state.pendingSignal };
     throw new Error(`clear aborted by ${state.pendingSignal}`);
   }
-  await learnSessionId(state);
   const oldId = state.sessionId ?? "";
   const newId = crypto.randomUUID();
   const now = new Date().toISOString();
@@ -109,17 +107,20 @@ function askForDrain(state: SwitchState, clear: TypedClear): ControlDecision {
   const id = crypto.randomUUID();
   const reply = Promise.withResolvers<void>();
   const done = Promise.withResolvers<void>();
-  const waiting = { uuid: clear.uuid, done, isDrained: false, cancel: (): void => undefined };
+  const waiting = {
+    uuid: clear.uuid,
+    done,
+    isDrained: false,
+    cancel: (): void => {
+      done.resolve();
+      reply.resolve();
+    },
+  };
   state.clearWaiting = waiting;
-  const forget = state.stdoutRelay?.absorbResponse(id, (line: string): void => {
+  state.stdoutRelay?.absorbResponse(id, (line: string): void => {
     waiting.isDrained = isDrainReceipt(line);
     reply.resolve();
   });
-  waiting.cancel = (): void => {
-    forget?.();
-    waiting.isDrained = false;
-    reply.resolve();
-  };
   return { inquiry: drainRequest(id), later: reply.promise };
 }
 
@@ -167,6 +168,7 @@ function clearSwapOf(state: SwitchState, clear: TypedClear, hooks: ClearHooks): 
     hasTakenOver = true;
   };
   return {
+    prepare: () => prepareSwap(state),
     shouldSendLine: false,
     swap: async (): Promise<SwapResult> => {
       try {

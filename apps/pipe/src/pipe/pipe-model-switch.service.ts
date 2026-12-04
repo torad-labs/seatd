@@ -35,7 +35,7 @@ import type {
   Registration,
 } from "./pipe-run.types.ts";
 import { seatEnvOf } from "./pipe-seat-env.policy.ts";
-import { learnSessionId } from "./pipe-session-learn.service.ts";
+import { prepareSwap } from "./pipe-session-learn.service.ts";
 import type { SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
 
 // A model change can replace the child, but keeps the Desktop session, scope, and seat (doc 32 section 2.1).
@@ -51,6 +51,7 @@ interface ControllerInput {
   readonly firstChild: PipeChild;
   readonly firstChildArgv: readonly string[];
   readonly isStdoutRelayed?: boolean;
+  onTerminal?(): void;
   onChildStarted?(child: PipeChild, options?: ChildStartedOptions): void;
   onInterceptControl?(line: string): boolean;
   readonly openTurn?: SwitchOpenTurn | undefined;
@@ -71,14 +72,14 @@ function watchChild(state: SwitchState, child: PipeChild): void {
   void child.exited.then(
     (exit) => {
       if (child === state.current && !state.isSwitching) {
-        state.clearWaiting?.cancel();
+        state.onTerminal?.();
         state.finished.resolve(exit);
       }
     },
     (error: unknown) => {
       state.deps.err(`seatd-pipe: child exit watch failed: ${describeError(error)}`);
       if (child === state.current && !state.isSwitching) {
-        state.clearWaiting?.cancel();
+        state.onTerminal?.();
         state.finished.reject(error);
       }
     },
@@ -101,13 +102,6 @@ async function performSwap(
   asked: { readonly line: string; onTakenOver(): void },
 ): Promise<SwapResult> {
   const { line, onTakenOver } = asked;
-  await state.swapsAllowed.promise;
-  if (state.pendingSignal !== undefined) {
-    state.isAbortedBySignal = true;
-    state.failedExit = { code: undefined, signal: state.pendingSignal };
-    throw new Error(`model switch aborted by ${state.pendingSignal}`);
-  }
-  await learnSessionId(state);
   if (state.pendingSignal !== undefined) {
     state.isAbortedBySignal = true;
     state.failedExit = { code: undefined, signal: state.pendingSignal };
@@ -172,6 +166,7 @@ function decideControl(state: SwitchState, line: string): ControlDecision {
     hasTakenOver = true;
   };
   return {
+    prepare: () => prepareSwap(state),
     swap: () => performSwap(state, model, nextSwitch, { line, onTakenOver }),
     onFailed: (): void => {
       void settleFailedSwap(state, line, { model, by: "modelChange", hasTakenOver }).catch(
@@ -205,6 +200,11 @@ function relayOptionsOf(state: SwitchState): RelayOptions {
     userPrefix: USER_LINE_PREFIX,
     onUserLine: (text?: string): void => state.openTurn?.onUserLine(text),
     decideUserLine: (line: string): ControlDecision => decideTypedClear(state, line, clearHooksOf(state)),
+    onHeldUnwritten: (line: string, isTerminal: boolean): void => {
+      state.clearWaiting?.cancel();
+      state.clearWaiting = undefined;
+      state.openTurn?.onHeldUnwritten(line, isTerminal);
+    },
     whyUserLinesWait: (): string | undefined => whyUserLinesWait(state),
   };
 }

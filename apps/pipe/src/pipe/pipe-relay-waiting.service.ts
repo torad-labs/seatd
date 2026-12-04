@@ -1,5 +1,5 @@
-import type { Insertion } from "./pipe-relay.types.ts";
-import { describeError } from "./pipe-relay-framing.policy.ts";
+import type { Insertion, RelayOptions } from "./pipe-relay.types.ts";
+import { describeError, lineTextOf } from "./pipe-relay-framing.policy.ts";
 
 /*
  * The lines `pipe-relay.service.ts` holds for the program apart from its caller's stream (32-pipe-seats.md): seatd's,
@@ -16,6 +16,11 @@ interface Waiting {
 }
 
 interface WaitingQueue {
+  isClosed: boolean;
+  isAtBoundary: boolean;
+  isTerminal: boolean;
+  preparing?: Uint8Array | undefined;
+  readonly options: RelayOptions | undefined;
   readonly waiting: Waiting[];
   /** Lines held until something they wait for is over, then put back in line. */
   readonly deferred: Set<Waiting>;
@@ -46,10 +51,20 @@ function enqueue(queue: WaitingQueue, next: Waiting, putWaiting: () => Promise<v
 /** Holds `next` until `wait` is over, then puts it in line; a line said unwritten meanwhile is not put back. */
 function deferUntil(
   queue: WaitingQueue,
-  held: { readonly next: Waiting; readonly wait: Promise<unknown> },
+  line: Uint8Array,
+  wait: Promise<unknown>,
   putWaiting: () => Promise<void>,
 ): void {
-  const { next, wait } = held;
+  const next: Waiting = {
+    bytes: line,
+    isCurrent: undefined,
+    isControl: true,
+    settle: (result: Insertion): void => {
+      if (result === "unwritten") {
+        queue.options?.onHeldUnwritten?.(lineTextOf(line), queue.isTerminal);
+      }
+    },
+  };
   queue.deferred.add(next);
   const putBack = (): void => {
     if (queue.deferred.delete(next)) {
@@ -63,7 +78,16 @@ function deferUntil(
 }
 
 /** Says every line still held unwritten, as when the program's input closed first. */
-function settleUnwritten(queue: WaitingQueue): void {
+function close(queue: WaitingQueue): void {
+  if (queue.isClosed) {
+    return;
+  }
+  queue.isClosed = true;
+  queue.isAtBoundary = false;
+  if (queue.preparing !== undefined) {
+    queue.options?.onHeldUnwritten?.(lineTextOf(queue.preparing), queue.isTerminal);
+    queue.preparing = undefined;
+  }
   for (const waiting of [...queue.waiting.splice(0), ...queue.deferred]) {
     waiting.settle("unwritten");
   }
@@ -71,4 +95,4 @@ function settleUnwritten(queue: WaitingQueue): void {
 }
 
 export type { Waiting, WaitingQueue };
-export { deferUntil, enqueue, inTurn, settleUnwritten };
+export { close, deferUntil, enqueue, inTurn };

@@ -46,6 +46,8 @@ interface Host {
   send(text: string): void;
   /** The caller closes its end of the launcher's standard input. */
   close(): void;
+  /** Whether the launcher still has the caller's input stream open for reading. */
+  isReadingCaller(): boolean;
   /** Fires the admission deadline, as five seconds with no plan would. */
   passDeadline(): void;
   /**
@@ -177,6 +179,7 @@ function processTable(): {
     releasedScopes,
     send: caller.send,
     close: caller.close,
+    isReadingCaller: caller.isReading,
     passDeadline: (): void => deadline.resolve(),
     holdLooks: (): void => {
       heldLooks ??= Promise.withResolvers<void>();
@@ -221,6 +224,7 @@ function callerEnd(): {
   send(text: string): void;
   close(): void;
   input(): AsyncIterable<Uint8Array>;
+  isReading(): boolean;
 } {
   const encoder = new TextEncoder();
   const opened = Promise.withResolvers<ReadableStreamDefaultController<Uint8Array>>();
@@ -243,6 +247,7 @@ function callerEnd(): {
         });
     },
     input: (): AsyncIterable<Uint8Array> => stream,
+    isReading: (): boolean => stream.locked,
   };
 }
 /** The launcher's deps over the host's table, with `env` as its caller gave it; `lines` holds what it says. */

@@ -129,6 +129,7 @@ function clearFramesOf(seen: readonly string[]): readonly unknown[] {
 /** A running session: the launcher, its host and Desktop, the session started on `args`, its first program up. */
 interface ClearSession {
   readonly daemon: StandIn;
+  readonly diagnostics: readonly string[];
   readonly host: Host;
   readonly running: Promise<number>;
   readonly first: FakeProcess | undefined;
@@ -146,12 +147,13 @@ async function onSession(
   options?: {
     readonly firstLines?: readonly string[];
     readonly hasSeatdLines?: boolean;
+    beforeRecordRead?(): Promise<void>;
     onStart?(started: FakeProcess, index: number): void;
     sleep?(ms: number, scene: (ms: number) => Promise<void>): Promise<void>;
   },
 ): Promise<void> {
   const script = { pipeSpawn: planFor(args), ...(options?.hasSeatdLines === true && { pipeInput: [] }) };
-  await inScene(script, async ({ daemon, host, deps }) => {
+  await inScene(script, async ({ daemon, host, deps, lines }) => {
     wireHost(host);
     if (options?.onStart !== undefined) {
       host.onStart(options.onStart);
@@ -159,6 +161,16 @@ async function onSession(
     const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
     host.send([INITIALIZE, ...(options?.firstLines ?? [])].map((line) => `${line}\n`).join(""));
     let launched: PipeRunDeps = desktop.deps;
+    const read = options?.beforeRecordRead;
+    if (read !== undefined) {
+      launched = {
+        ...launched,
+        sessionIdOfPid: async (pid: number) => {
+          await read();
+          return desktop.deps.sessionIdOfPid(pid);
+        },
+      };
+    }
     const { sleep } = options ?? {};
     if (sleep !== undefined) {
       launched = { ...launched, sleep: (ms: number): Promise<void> => sleep(ms, desktop.deps.sleep) };
@@ -169,7 +181,7 @@ async function onSession(
     );
     await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");
     const [first] = host.started;
-    await body({ daemon, host, running, first, seen: desktop.seen });
+    await body({ daemon, host, running, first, diagnostics: lines, seen: desktop.seen });
   });
 }
 

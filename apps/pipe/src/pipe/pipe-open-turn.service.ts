@@ -1,4 +1,5 @@
 import type { DesktopTurnFrames } from "./pipe-desktop.port.ts";
+import { unwrittenFrame } from "./pipe-held-input.policy.ts";
 import { inputKeyOf, seatLineOf } from "./pipe-open-turn.policy.ts";
 import {
   closeOut,
@@ -67,6 +68,7 @@ interface OpenTurnWatch {
   onControlLine(line: string, isPassed: boolean): void;
   /** A user message went to the running program: its text, or as much of it as has gone, when known. */
   onUserLine(text?: string): void;
+  onHeldUnwritten(line: string, isTerminal: boolean): void;
   /** Whether a turn is currently open on the active program. */
   isTurnOpen(): boolean;
   /** The current translator acknowledged the in-order queue boundary after writing its results. */
@@ -126,6 +128,7 @@ interface WatchState {
   readonly frames: DesktopTurnFrames;
   uuid(): string;
   readonly drainGraceMs: number;
+  readonly terminalLines: string[];
   readonly idleWaiters: Set<() => void>;
   running: Ledger;
   reading: Ledger;
@@ -204,6 +207,20 @@ async function endUnstartedIn(state: WatchState, line: string, ending: Unstarted
   await state.stdout.flush();
 }
 
+async function drainOnExit(state: WatchState): Promise<void> {
+  state.activeDrain?.trigger(state.drainGraceMs);
+  await state.drained;
+  for (const ledger of new Set([state.reading, state.running])) {
+    payOwedOf(state.stdout, ledger);
+    endTurn(ledger);
+  }
+  for (const line of state.terminalLines.splice(0)) {
+    state.stdout.insertLine(line);
+  }
+  notifyWatchIdle(state);
+  await state.stdout.flush();
+}
+
 function createOpenTurnWatch(
   stdout: StdoutRelay,
   options: { readonly frames: DesktopTurnFrames; uuid?(): string; readonly drainGraceMs?: number },
@@ -214,6 +231,7 @@ function createOpenTurnWatch(
     frames: options.frames,
     uuid: options.uuid ?? ((): string => crypto.randomUUID()),
     drainGraceMs: options.drainGraceMs ?? DEFAULT_DRAIN_GRACE_MS,
+    terminalLines: [],
     idleWaiters: new Set(),
     running: initial,
     reading: initial,
@@ -226,6 +244,17 @@ function createOpenTurnWatch(
       notifyWatchIdle(state);
     },
     onUserLine: (text?: string): void => openTurn(state.running, inputKeyOf(text)),
+    onHeldUnwritten: (line: string, isTerminal: boolean): void => {
+      const frame = unwrittenFrame(line, state.frames, {
+        sessionId: stdout.sessionId() ?? "",
+        uuid: state.uuid,
+      });
+      if (isTerminal) {
+        state.terminalLines.push(frame);
+      } else {
+        stdout.insertLine(frame);
+      }
+    },
     confirmDrained: (): void => {
       endTurn(state.running);
       notifyWatchIdle(state);
@@ -251,16 +280,7 @@ function createOpenTurnWatch(
     payOwed: (): (() => void) | undefined => payerOfOwed(state),
     endUnstarted: (line: string, ending: UnstartedEnding): Promise<void> =>
       endUnstartedIn(state, line, ending),
-    drain: async (): Promise<void> => {
-      state.activeDrain?.trigger(state.drainGraceMs);
-      await state.drained;
-      payOwedOf(state.stdout, state.reading);
-      payOwedOf(state.stdout, state.running);
-      endTurn(state.running);
-      endTurn(state.reading);
-      notifyWatchIdle(state);
-      await state.stdout.flush();
-    },
+    drain: (): Promise<void> => drainOnExit(state),
   };
 }
 

@@ -58,11 +58,17 @@ type ControlDecision =
   | "pass"
   | "consume"
   | { readonly later: Promise<unknown>; readonly inquiry?: Uint8Array }
-  | { swap(): Promise<SwapResult>; onFailed?(): void; readonly shouldSendLine?: boolean };
+  | {
+      prepare?(): Promise<void>;
+      swap(): Promise<SwapResult>;
+      onFailed?(): void;
+      readonly shouldSendLine?: boolean;
+    };
 
 interface RelayOptions {
   readonly controlPrefixes: readonly string[];
   onControlLine(line: string): ControlDecision;
+  onHeldUnwritten?(line: string, isTerminal: boolean): void;
   onError?(line: string): void;
   isInitLine?(line: string): boolean;
   /** Returns the replay key for stateful post-init control requests replayed across swaps. */
@@ -85,6 +91,7 @@ interface RelayOptions {
 }
 
 interface Relay {
+  stop(): void;
   pump(source: AsyncIterable<Uint8Array>): Promise<void>;
   insert(line: string, isCurrent?: () => boolean): Promise<Insertion>;
   /**

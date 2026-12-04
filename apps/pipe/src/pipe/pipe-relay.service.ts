@@ -25,10 +25,10 @@ import {
   toldUserPrefixes,
 } from "./pipe-relay-framing.policy.ts";
 import {
+  close,
   deferUntil,
   enqueue,
   inTurn,
-  settleUnwritten,
   type Waiting,
   type WaitingQueue,
 } from "./pipe-relay-waiting.service.ts";
@@ -40,16 +40,8 @@ const encoder = new TextEncoder();
 interface RelayState extends PrefixScanState, FirstLineState, ReplayStore, WaitingQueue {
   sink: RelaySink;
   hasFirstLine: boolean;
-  isClosed: boolean;
-  readonly options: RelayOptions | undefined;
   readonly prefixBytes: readonly Uint8Array[] | undefined;
   readonly userBytes: readonly Uint8Array[];
-}
-
-function close(state: RelayState): void {
-  state.isClosed = true;
-  state.isAtBoundary = false;
-  settleUnwritten(state);
 }
 
 async function send(state: RelayState, bytes: Uint8Array): Promise<void> {
@@ -137,18 +129,15 @@ async function sendCaller(state: RelayState, bytes: Uint8Array): Promise<void> {
 function controlHostOf(state: RelayState): RelayControlHost {
   return buildControlHost(state, {
     close: (): void => close(state),
+    preparing: (line: Uint8Array | undefined): void => {
+      state.preparing = line;
+    },
+    isClosed: (): boolean => state.isClosed,
     send: (bytes: Uint8Array): Promise<void> => send(state, bytes),
     sendCaller: (bytes: Uint8Array): Promise<void> => sendCaller(state, bytes),
     putWaiting: (): Promise<void> => putWaiting(state),
     holdUntil: (line: Uint8Array, wait: Promise<unknown>): void =>
-      deferUntil(
-        state,
-        {
-          next: { bytes: line, isCurrent: undefined, isControl: true, settle: (): void => undefined },
-          wait,
-        },
-        () => putWaiting(state),
-      ),
+      deferUntil(state, line, wait, () => putWaiting(state)),
   });
 }
 
@@ -255,6 +244,7 @@ function createRelay(sink: RelaySink, options?: RelayOptions, onError?: (line: s
     isAtBoundary: true,
     hasFirstLine: false,
     isClosed: false,
+    isTerminal: false,
     turn: Promise.resolve(),
     options,
     onError: onError ?? options?.onError,
@@ -275,6 +265,10 @@ function createRelay(sink: RelaySink, options?: RelayOptions, onError?: (line: s
     insert: (line: string, isCurrent?: () => boolean) => enqueueWaiting(state, line, { isCurrent }),
     insertControl: (line: string, isCurrent?: () => boolean) =>
       enqueueWaiting(state, line, { isCurrent, isControl: true }),
+    stop: (): void => {
+      state.isTerminal = true;
+      close(state);
+    },
     isOpen: (): boolean => !state.isClosed,
     hasFirstLine: (): boolean => state.hasFirstLine,
   };
