@@ -248,3 +248,28 @@ test("a card of another title is no rival of the launch's card", () => {
 
   expect(cardFor([mine, other], LAUNCH)).toEqual({ card: mine, rivals: 0 });
 });
+
+test("a card whose title Desktop spells out (task_id, Session_ID) still pairs with its launch", () => {
+  const card = keptWith("card", { title: "Spelling check task_id and Session_ID", model: OPUS });
+
+  expect(cardFor([card], { ...LAUNCH, title: "Spelling check task id and session id" })).toEqual({
+    card,
+    rivals: 0,
+  });
+});
+
+test("two cards differing only by task_id or session_id spelling or case are rivals because Desktop names them alike", () => {
+  const underscore = keptWith("card", { title: "Spelling check task_id and Session_ID", model: OPUS });
+  const spaced = keptWith("card", {
+    title: "Spelling check task id and session id",
+    model: NEON,
+    madeAtMs: NOW_MS + 1,
+  });
+
+  expect(
+    cardFor([underscore, spaced], { ...LAUNCH, title: "Spelling check task id and session id" }),
+  ).toEqual({
+    card: undefined,
+    rivals: TWO_CARDS,
+  });
+});
