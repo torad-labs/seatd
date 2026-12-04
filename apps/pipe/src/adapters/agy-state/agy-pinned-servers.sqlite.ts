@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { agyRootOf, isSessionId, pathUnderRoot } from "./agy-paths.policy.ts";
+import { type AgyReadMode, agyRootOf, isSessionId, pathUnderRoot } from "./agy-paths.policy.ts";
 import { unpinnedBridgeServersOf } from "./agy-pinned-servers.policy.ts";
 
 /*
@@ -8,6 +8,11 @@ import { unpinnedBridgeServersOf } from "./agy-pinned-servers.policy.ts";
  * It is run before `agy` is asked to resume the conversation: `agy` reads the metadata when a resume opens it, and
  * writes its later rows from what it read. The one row is rewritten in a transaction; anything the policy does not
  * recognise is left as it was and the conversation is not called clean.
+ *
+ * The person's conversation is what cannot be restored, so the row's original bytes are handed to `keepOriginal`
+ * inside the transaction, before the row changes; when they cannot be kept, it throws, the transaction rolls back and
+ * the row stays as it was. With the original put back, the conversation is as `agy` last wrote it. A launcher told
+ * not to read `agy`'s files (`--agy-reads=off`) does not open its store either, so it never writes it.
  */
 
 const CONVERSATIONS_DIR = "antigravity-cli/conversations";
@@ -18,6 +23,13 @@ type AgyUnpinOutcome =
   | { readonly kind: "clean"; readonly removed: number }
   /** It could not be made clean, and was left as it was. */
   | { readonly kind: "kept"; readonly reason: string };
+
+interface UnpinOptions {
+  /** Whether `agy`'s own files may be opened at all; with `off` the store is never opened. */
+  readonly reads: AgyReadMode;
+  /** Keeps the row's original bytes where they can be put back, before it changes; throws when it cannot. */
+  keepOriginal(original: Uint8Array): void;
+}
 
 interface MetadataRow {
   readonly id: string;
@@ -35,7 +47,7 @@ function conversationPathOf(home: string | undefined, agySessionId: string): str
   return pathUnderRoot(root, `${CONVERSATIONS_DIR}/${agySessionId}.db`);
 }
 
-function unpinIn(path: string): AgyUnpinOutcome {
+function unpinIn(path: string, options: UnpinOptions): AgyUnpinOutcome {
   using db = new Database(path, { readwrite: true, create: false });
   db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
   return db
@@ -54,6 +66,7 @@ function unpinIn(path: string): AgyUnpinOutcome {
       if (unpinned.kind === "clean") {
         return { kind: "clean", removed: 0 };
       }
+      options.keepOriginal(row.metadata);
       db.query("UPDATE trajectory_metadata_blob SET data = ? WHERE id = ?").run(unpinned.metadata, row.id);
       return { kind: "clean", removed: unpinned.removed };
     })
@@ -64,17 +77,21 @@ function unpinIn(path: string): AgyUnpinOutcome {
 async function unpinAgyConversation(
   home: string | undefined,
   agySessionId: string,
+  options: UnpinOptions,
 ): Promise<AgyUnpinOutcome> {
+  if (options.reads === "off") {
+    return { kind: "kept", reason: "agy's own files are not opened here (--agy-reads=off)" };
+  }
   const path = conversationPathOf(home, agySessionId);
   if (path === undefined || !(await Bun.file(path).exists())) {
     return { kind: "kept", reason: "agy keeps no such conversation here" };
   }
   try {
-    return unpinIn(path);
+    return unpinIn(path, options);
   } catch (error: unknown) {
     return { kind: "kept", reason: `its store could not be rewritten (${String(error)})` };
   }
 }
 
-export type { AgyUnpinOutcome };
+export type { AgyUnpinOutcome, UnpinOptions };
 export { unpinAgyConversation };

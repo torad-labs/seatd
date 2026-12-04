@@ -1,10 +1,12 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { unpinAgyConversation } from "./agy-pinned-servers.sqlite.ts";
+import { type UnpinOptions, unpinAgyConversation } from "./agy-pinned-servers.sqlite.ts";
 
 /*
  * The store edge of taking a dead launcher's bridge servers out of an `agy` conversation: the one metadata row is
- * rewritten in `agy`'s own database file, and a file it does not recognise is left byte for byte as it was.
+ * rewritten in `agy`'s own database file only once its original is kept where it can be put back, and a file it does
+ * not recognise, or whose original cannot be kept, is left byte for byte as it was. Keeping the original on disk,
+ * once and owner-only, is `first-original-file.adapter.ts`'s; here each original handed over is held as it came.
  */
 
 const CONVERSATION = "8fbb9b4a-c811-4044-83fc-829ee10c94a1";
@@ -102,25 +104,81 @@ function rowsOf(path: string): readonly Uint8Array[] {
     .map((row) => new Uint8Array(row.metadata));
 }
 
+/** The originals a run hands over to be kept, in order, as they came. */
+function keptBy(originals: Uint8Array[]): UnpinOptions {
+  return {
+    reads: "session",
+    keepOriginal: (original: Uint8Array): void => {
+      originals.push(Uint8Array.from(original));
+    },
+  };
+}
+
 test("a conversation's bridge servers are taken out of agy's own store, and a second run finds it clean", async () => {
   await withStore([metadataWith(BRIDGE_SPEC)], async (home, path) => {
-    expect(await unpinAgyConversation(home, CONVERSATION)).toEqual({ kind: "clean", removed: 1 });
+    const kept = keptBy([]);
+    expect(await unpinAgyConversation(home, CONVERSATION, kept)).toEqual({ kind: "clean", removed: 1 });
     expect(rowsOf(path)).toEqual([EMPTIED]);
-    expect(await unpinAgyConversation(home, CONVERSATION)).toEqual({ kind: "clean", removed: 0 });
+    expect(await unpinAgyConversation(home, CONVERSATION, kept)).toEqual({ kind: "clean", removed: 0 });
   });
 });
 
-test("a store with metadata in a shape agy is not known to write is left untouched", async () => {
+test("the row's original is handed over byte for byte while the store still holds it, before the row changes", async () => {
+  const original = metadataWith(BRIDGE_SPEC);
+  await withStore([original], async (home, path) => {
+    const storeWhenKept: Uint8Array[][] = [];
+    const originals: Uint8Array[] = [];
+    await unpinAgyConversation(home, CONVERSATION, {
+      reads: "session",
+      keepOriginal: (bytesKept: Uint8Array): void => {
+        storeWhenKept.push([...rowsOf(path)]);
+        originals.push(Uint8Array.from(bytesKept));
+      },
+    });
+    expect(storeWhenKept).toEqual([[original]]);
+    expect(originals).toEqual([original]);
+    expect(rowsOf(path)).toEqual([EMPTIED]);
+  });
+});
+
+test("when the original cannot be kept, the row is not touched", async () => {
+  const original = metadataWith(BRIDGE_SPEC);
+  await withStore([original], async (home, path) => {
+    const outcome = await unpinAgyConversation(home, CONVERSATION, {
+      reads: "session",
+      keepOriginal: (): void => {
+        throw new Error("no space left on device");
+      },
+    });
+    expect(outcome).toMatchObject({ kind: "kept" });
+    expect(rowsOf(path)).toEqual([original]);
+  });
+});
+
+test("a launcher told not to read agy's files leaves its store as it was", async () => {
+  const original = metadataWith(BRIDGE_SPEC);
+  await withStore([original], async (home, path) => {
+    const originals: Uint8Array[] = [];
+    const outcome = await unpinAgyConversation(home, CONVERSATION, { ...keptBy(originals), reads: "off" });
+    expect(outcome).toMatchObject({ kind: "kept" });
+    expect(rowsOf(path)).toEqual([original]);
+    expect(originals).toEqual([]);
+  });
+});
+
+test("a store with metadata in a shape agy is not known to write is left untouched, and nothing is kept", async () => {
   const rows = [metadataWith(BRIDGE_SPEC), metadataWith(BRIDGE_SPEC)];
   await withStore(rows, async (home, path) => {
-    expect(await unpinAgyConversation(home, CONVERSATION)).toMatchObject({ kind: "kept" });
+    const originals: Uint8Array[] = [];
+    expect(await unpinAgyConversation(home, CONVERSATION, keptBy(originals))).toMatchObject({ kind: "kept" });
     expect(rowsOf(path)).toEqual(rows);
+    expect(originals).toEqual([]);
   });
 });
 
 test("a conversation agy does not keep is reported, not created", async () => {
   await withStore([], async (home) => {
-    expect(await unpinAgyConversation(home, "not-here")).toMatchObject({ kind: "kept" });
+    expect(await unpinAgyConversation(home, "not-here", keptBy([]))).toMatchObject({ kind: "kept" });
     expect(await Bun.file(`${home}/.gemini/antigravity-cli/conversations/not-here.db`).exists()).toBe(false);
   });
 });

@@ -155,6 +155,24 @@ test("a loopback server whose path is not its own name is not a bridge's, and st
   expect(unpinnedBridgeServersOf(trajectoryMetadata([local]))).toEqual({ kind: "clean" });
 });
 
+test("a server whose name or URL is written twice is judged by the last, the one agy reads", () => {
+  const ownLast = message(
+    bytesField(SPEC.name, "local"),
+    bytesField(SPEC.url, `http://127.0.0.1:${PORT}/mcp/local`),
+    bytesField(SPEC.url, "https://mcp.example.test/local"),
+  );
+  const bridgeLast = message(
+    bytesField(SPEC.name, "other"),
+    bytesField(SPEC.url, `http://127.0.0.1:${PORT}/mcp/ccd_turn`),
+    bytesField(SPEC.name, "ccd_turn"),
+  );
+  expect(unpinnedBridgeServersOf(trajectoryMetadata([ownLast, bridgeLast]))).toEqual({
+    kind: "unpinned",
+    removed: PLACES,
+    metadata: trajectoryMetadata([ownLast]),
+  });
+});
+
 test("a conversation created holding no servers is left as it is", () => {
   expect(unpinnedBridgeServersOf(trajectoryMetadata([]))).toEqual({ kind: "clean" });
 });

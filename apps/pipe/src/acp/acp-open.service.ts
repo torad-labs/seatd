@@ -109,8 +109,9 @@ function logUnresumed(deps: AcpSessionDeps, unresumed: Parameters<typeof unresum
 /**
  * The Claude transcript a resume continues, what the map says of it, and which `agy` conversation is asked for. A
  * conversation that would be handed over for the servers it may hold is first rid of a dead launcher's bridge
- * servers in `agy`'s own store; when that leaves it clean it is resumed, going on with its own context, and the map
- * says from then on that it holds none.
+ * servers in `agy`'s own store; when that leaves it clean it is resumed, going on with its own context. The map is
+ * not told it holds none: the store is what knows, so each such open reads its one row again rather than trusting
+ * an earlier open's word for it.
  */
 async function resumePlanOf(
   deps: AcpSessionDeps,
@@ -132,11 +133,11 @@ async function resumePlanOf(
   if (unpinned.removed > 0) {
     deps.log(`seatd-pipe: took ${unpinned.removed} dead bridge servers out of agy's conversation ${held}`);
   }
-  const lastSyncedUuid = mapped?.lastSyncedUuid ?? null;
-  if (resumeId !== undefined) {
-    await deps.sessionMap?.write(resumeId, { agySessionId: held, lastSyncedUuid, hasPinnedServers: false });
-  }
-  return { mapped, existing, resume: { agySessionId: held, lastSyncedUuid, why: undefined } };
+  return {
+    mapped,
+    existing,
+    resume: { agySessionId: held, lastSyncedUuid: mapped?.lastSyncedUuid, why: undefined },
+  };
 }
 
 /** Starts `agy`, runs ACP `initialize` + `session/resume|new`, and prepares the Desktop session state. */

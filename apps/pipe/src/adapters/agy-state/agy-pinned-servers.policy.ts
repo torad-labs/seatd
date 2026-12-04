@@ -196,8 +196,8 @@ function unescapedBytesOf(segment: string): number[] {
 /** True for a server the launcher's bridge served: its URL is the bridge's route for the server's own name. */
 function isBridgeSpec(spec: Uint8Array): boolean {
   const fields = fieldsOf(spec);
-  const name = fields?.find((field) => field.field === SPEC_NAME && field.wire === WIRE_BYTES);
-  const url = fields?.find((field) => field.field === SPEC_URL && field.wire === WIRE_BYTES);
+  const name = fields?.findLast((field) => field.field === SPEC_NAME && field.wire === WIRE_BYTES);
+  const url = fields?.findLast((field) => field.field === SPEC_URL && field.wire === WIRE_BYTES);
   if (name === undefined || url === undefined) {
     return false;
   }

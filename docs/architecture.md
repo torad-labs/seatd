@@ -87,7 +87,11 @@ schema, and the model ids Desktop accepts. Two channels carry it.
   dead bridge's servers taken out of `agy`'s own store (`agy-pinned-servers.policy.ts`): `agy` keeps
   them in the conversation's `trajectory_metadata_blob` and declares their tools up front, where its
   budget drops most of them, so without them the same conversation resumes with its own context and
-  the folder's servers, lazily, at the live address; the map then records it holds none. A store the
+  the folder's servers, lazily, at the live address. The map is not told it holds none: every such
+  open reads the row again, so the store, not an earlier open's word, decides.
+  None of this runs with `--agy-reads=off`. Before the row changes, its original is written, owner-only and synced, to
+  `<sessions>/agy-originals/<conversation>.trajectory_metadata_blob` beside the session maps, and the
+  first one written is never replaced; when it cannot be written the row is not touched. A store the
   policy does not recognise is left untouched, and that conversation is not resumed: a new `agy`
   conversation is opened and handed the Claude transcript as text, and the map names it from then
   on (`acp-pinned-servers.policy.ts`).

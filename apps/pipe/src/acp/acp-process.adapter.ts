@@ -3,6 +3,7 @@ import {
   unpinAgyConversation,
 } from "../adapters/agy-state/agy-pinned-servers.sqlite.ts";
 import type { AgyState } from "../adapters/agy-state/agy-state.adapter.ts";
+import { keepFirstOriginalSync } from "../adapters/host-files/first-original-file.adapter.ts";
 import { resolveMcpLaunchInputs } from "../adapters/host-files/mcp-launch-files.adapter.ts";
 import type {
   AcpSessionDeps,
@@ -57,6 +58,10 @@ import { createWakeupWatchPort } from "./acp-wakeup-watch.adapter.ts";
  * any `--acp-bin` agent) to `runAcpSession` from `process.stdin` to `process.stdout`.
  */
 
+/** Where an `agy` conversation's metadata is kept as it was before its dead bridge servers were taken out. */
+const AGY_ORIGINALS_DIR = "agy-originals";
+const AGY_ORIGINAL_SUFFIX = ".trajectory_metadata_blob";
+
 /** What only the default `agy` has: its transcripts, MCP catalog and rule files, the gateway's models, steering. */
 function agyEdgesOf(options: {
   readonly cwd: string;
@@ -96,6 +101,33 @@ interface AcpProcessOptions {
   readonly witness?: LaunchWitness | undefined;
   /** `agy`'s MCP folder (`acp-agy-registration.adapter.ts`); none when its servers go over ACP. */
   readonly registration?: AgyRegistration | undefined;
+}
+
+/**
+ * Takes a dead launcher's bridge servers out of a default `agy` conversation before it is resumed with the MCP folder,
+ * keeping each conversation's first original metadata beside the session maps so it can be put back by hand.
+ */
+function agyUnpinOf(
+  options: AcpProcessOptions,
+  sessionsDir: string | undefined,
+): Pick<AcpSessionDeps, "unpinAgyConversation"> {
+  const { bridge } = options;
+  if (!bridge.isDefaultAgy || options.registration === undefined || sessionsDir === undefined) {
+    return {};
+  }
+  return {
+    unpinAgyConversation: (id: string): Promise<AgyUnpinOutcome> =>
+      unpinAgyConversation(Bun.env.HOME, id, {
+        reads: bridge.agyReads,
+        keepOriginal: (original: Uint8Array): void => {
+          keepFirstOriginalSync(
+            `${sessionsDir}/${AGY_ORIGINALS_DIR}`,
+            `${id}${AGY_ORIGINAL_SUFFIX}`,
+            original,
+          );
+        },
+      }),
+  };
 }
 
 function ownMcpServersOfBridge(
@@ -198,11 +230,7 @@ async function createAcpProcessDeps(options: AcpProcessOptions): Promise<AcpSess
     desktopModelIds: desktopModelIdsOf(bridge.restArgv),
     readGatewayModels: (): Promise<GatewayModels> => readGatewayModels(Bun.env),
     agyRegistration: options.registration,
-    ...(bridge.isDefaultAgy &&
-      options.registration !== undefined && {
-        unpinAgyConversation: (id: string): Promise<AgyUnpinOutcome> =>
-          unpinAgyConversation(Bun.env.HOME, id),
-      }),
+    ...agyUnpinOf(options, sessionsDir),
     ...agySpecific,
   };
 }

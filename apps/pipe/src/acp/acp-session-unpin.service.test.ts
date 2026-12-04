@@ -17,7 +17,8 @@ import { runAcpSession } from "./acp-session.service.ts";
  * launcher's dead bridge, in `agy`'s own store. Taken out of the store before the resume, they no longer stand in
  * for the MCP folder's servers, so the same conversation goes on with its own memory instead of a new one handed the
  * transcript (proved with agy 1.5.23 on copies of real conversations, December 2026). This protects that such a
- * conversation is resumed once its store is clean, and handed over as before when its store cannot be made clean.
+ * conversation is resumed once its store is clean, that every open looks at the store again rather than at an
+ * earlier open's word, and that it is handed over as before when its store cannot be made clean.
  */
 
 const DESKTOP_SESSION = "claude-sess-1";
@@ -122,8 +123,27 @@ test("a conversation that holds a dead launcher's servers is cleaned in agy's st
   expect(world.harness.sessionMappings.get(DESKTOP_SESSION)).toEqual({
     agySessionId: OLD_AGY,
     lastSyncedUuid: "u-Ship it",
-    hasPinnedServers: false,
+    hasPinnedServers: true,
   });
+});
+
+test("a conversation found holding the servers again at a later open is cleaned again before it resumes", async () => {
+  const first = worldOf({
+    mapping: { agySessionId: OLD_AGY, lastSyncedUuid: "prior-a1", hasPinnedServers: true },
+    unpin: unpinnedInStore,
+  });
+  await runTurn(first.deps, "Ship it");
+  const leftByFirst = first.harness.sessionMappings.get(DESKTOP_SESSION);
+  if (leftByFirst === undefined) {
+    throw new Error("the first open left no record");
+  }
+  // The store holds the dead servers again, whatever put them there: the map's record does not speak for it.
+  const next = worldOf({ mapping: leftByFirst, unpin: unpinnedInStore });
+  await runTurn(next.deps, "And the notes");
+
+  expect(next.store.get(OLD_AGY)).toEqual([]);
+  expect(callsOf(next.agy, "session/resume").map((call) => call.sessionId)).toContain(OLD_AGY);
+  expect(callsOf(next.agy, "session/new")).toEqual([]);
 });
 
 test("a conversation no record speaks for is cleaned and resumed the same way", async () => {
@@ -135,7 +155,7 @@ test("a conversation no record speaks for is cleaned and resumed the same way", 
 
   expect(callsOf(world.agy, "session/resume").map((call) => call.sessionId)).toContain(OLD_AGY);
   expect(callsOf(world.agy, "session/new")).toEqual([]);
-  expect(world.harness.sessionMappings.get(DESKTOP_SESSION)?.hasPinnedServers).toBe(false);
+  expect(world.harness.sessionMappings.get(DESKTOP_SESSION)?.hasPinnedServers).toBeUndefined();
 });
 
 test("a conversation whose store cannot be made clean is left as it was and goes on in a new one, as before", async () => {
