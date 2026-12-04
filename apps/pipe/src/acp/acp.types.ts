@@ -137,6 +137,11 @@ interface SessionRecord {
 interface AcpSessionMapping {
   readonly agySessionId: string;
   readonly lastSyncedUuid: string | null;
+  /**
+   * Whether `agy`'s conversation was created holding MCP servers handed over ACP, which it keeps for good
+   * (`acp-pinned-servers.policy.ts`); absent when nothing recorded it.
+   */
+  readonly hasPinnedServers?: boolean | undefined;
 }
 
 interface AcpSessionMapStore {
