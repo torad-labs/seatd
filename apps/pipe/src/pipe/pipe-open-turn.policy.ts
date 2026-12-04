@@ -4,7 +4,9 @@
  * ends a turn, or a control request or answer with its id. A program replaced under the seat answers none of what it
  * left open, so the launcher keeps this ledger of it. A subagent's line (one with a `parent_tool_use_id`) is part of
  * the turn that started the subagent and opens none: a background subagent goes on writing after that turn's `result`,
- * and no `result` follows its lines, so reading them as a turn would leave one open with nothing running.
+ * and no `result` follows its lines, so reading them as a turn would leave one open with nothing running. A message
+ * withdrawn (`cancel_async_message`) before the program started it is answered `cancelled: true`, and the translators
+ * name it there (`message_uuid`); no `result` follows for it.
  */
 
 const TURN_LINE_PREFIXES: readonly string[] = [
@@ -18,13 +20,15 @@ const TYPE_MARKER = '"type"';
 const CONTROL_MARKER = '"control_';
 const PARENT_MARKER = '"parent_tool_use_id"';
 const NO_PARENT_MARKER = '"parent_tool_use_id":null';
+/** A user message's own uuid, as Desktop writes it first and seatd last; a string's quotes inside it are escaped. */
+const UUID_FIELD = /"uuid":"(?<uuid>[^"\\]+)"/u;
 
 /** One line as the ledger reads it. */
 type SeatLine =
   | { readonly kind: "turn" }
   | { readonly kind: "result" }
   | { readonly kind: "request"; readonly requestId: string; readonly subtype: string }
-  | { readonly kind: "response"; readonly requestId: string }
+  | { readonly kind: "response"; readonly requestId: string; readonly withdrawn?: string | undefined }
   | { readonly kind: "cancel"; readonly requestId: string }
   | { readonly kind: "other" };
 
@@ -71,11 +75,16 @@ function parsed(line: string): Readonly<Record<string, unknown>> | undefined {
 function controlLineOf(record: Readonly<Record<string, unknown>>): SeatLine {
   const type = stringOf(record, "type");
   if (type === "control_response") {
-    const requestId = stringOf(recordOf(record, "response"), "request_id");
-    if (requestId !== undefined) {
-      return { kind: "response", requestId };
+    const response = recordOf(record, "response");
+    const requestId = stringOf(response, "request_id");
+    if (requestId === undefined) {
+      return OTHER;
     }
-    return OTHER;
+    const answer = response && recordOf(response, "response");
+    if (answer?.cancelled === true) {
+      return { kind: "response", requestId, withdrawn: stringOf(answer, "message_uuid") };
+    }
+    return { kind: "response", requestId };
   }
   const requestId = stringOf(record, "request_id");
   if (requestId === undefined) {
@@ -126,4 +135,9 @@ function seatLineOf(line: string): SeatLine {
   return controlLineOf(record);
 }
 
-export { seatLineOf };
+/** The uuid of a user message from its text, or from as much of it as has come; undefined when none is there. */
+function uuidOfUserLine(text: string | undefined): string | undefined {
+  return text?.match(UUID_FIELD)?.groups?.uuid;
+}
+
+export { seatLineOf, uuidOfUserLine };

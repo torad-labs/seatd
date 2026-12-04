@@ -189,6 +189,28 @@ test("a line its launcher could not write, its program's input closed first, fai
   expect(await offered).toMatchObject({ kind: "notTaken" });
 });
 
+test("a line its launcher hands back, saying why it cannot go now, fails with that reason and the next is handed on", async () => {
+  const world = lanes();
+  const asking = ask(world);
+  const offered = world.inputs.offer(seat, LINE, SENT);
+  const handed = await lineOf(asking);
+  const why = "a clear typed in the session runs first";
+  expect(
+    await world.inputs.take(seat, {
+      token: TOKEN,
+      written: undefined,
+      unwritten: handed.id,
+      unwrittenReason: why,
+    }),
+  ).toEqual({ ok: true, value: undefined });
+  expect(await offered).toEqual({ kind: "notTaken", reason: why });
+  const askingAgain = ask(world);
+  const next = world.inputs.offer(seat, LINE, SENT);
+  const again = await lineOf(askingAgain);
+  background(ask(world, TOKEN, again.id));
+  expect(await next).toEqual({ kind: "written" });
+});
+
 test("a turn sent the very moment the seat's session started is not that session's", async () => {
   const world = lanes();
   background(ask(world));

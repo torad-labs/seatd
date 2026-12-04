@@ -17,17 +17,14 @@ import { replayedLinesMatch } from "./_pipe-switch-scene.ts";
 /*
  * A clear typed on a translated session while a turn runs waits for that turn's `result`, as Claude Code's queue holds
  * it, and what comes after it waits behind it and runs in the new conversation, in order (32-pipe-seats.md section
- * 2.1): a message too long to be read in one piece, such as a pasted image, and a line seatd puts in, such as another
- * session's message. A line seatd puts in is never read as a clear, whatever its words, so another session cannot
- * clear this one. A subagent's line that comes after its turn's `result` is part of no turn of the session's, so it
- * keeps no clear waiting.
+ * 2.1), a message too long to be read in one piece, such as a pasted image, among them. With no clear waiting, such a
+ * message goes on to the program as it comes, never held whole. A subagent's line that comes after its turn's
+ * `result` is part of no turn of the session's, so it keeps no clear waiting.
  */
 
 const SECOND = 2;
 const PAUSE_FOR_LINE_MS = 30;
 const PASTE_UUID = "0d1e2f30-0000-4000-8000-0000000000d1";
-const PEER_UUID = "0d1e2f30-0000-4000-8000-0000000000e1";
-const SEATD_LINE_ID = "41";
 const FIRST_READ = 30_000;
 const SECOND_READ = 70_000;
 /** Half of a pasted message's words, so that the whole line is longer than 64 KiB. */
@@ -66,38 +63,43 @@ test("a message over 64 KiB that comes in pieces after a waiting /clear runs aft
   );
 });
 
-test("a line seatd puts in while a /clear waits runs after it in the new conversation, and is not read as a clear", async () => {
+test("a message still coming when the running turn ends lets the waiting /clear run, and the rest of it follows", async () => {
   await onSession(
     launchArgsOn(GEMINI),
-    async ({ daemon, host, running, first }) => {
+    async ({ host, running, first }) => {
       first?.say(initOf(OLD_ID, GEMINI));
       await until(() => inputOf(first).includes("Run the brief"), "the turn's message");
-      await until(() => daemon.sent("pipeInput").length === 1, "asking seatd for lines");
       host.send(`${typed("/clear", '"priority":"next",')}\n`);
+      const pasted = typed(`${PASTE_HALF}${PASTE_HALF}`, "", PASTE_UUID);
+      host.send(pasted.slice(0, SECOND_READ));
       await Bun.sleep(PAUSE_FOR_LINE_MS);
-      // Another session's message whose words are a clear, as seatd would put one in.
-      const peerLine = typed("/clear", "", PEER_UUID);
-      daemon.offer({ ok: true, result: { id: SEATD_LINE_ID, line: peerLine } });
-      await Bun.sleep(PAUSE_FOR_LINE_MS);
-      expect(inputOf(first)).not.toContain(PEER_UUID);
 
       first?.say(resultOf(OLD_ID));
-      await until(() => host.started.length === SECOND, "cleared after the turn's result");
+      await until(() => host.started.length === SECOND, "cleared before the message's end came");
       const [, fresh] = host.started;
-      await until(() => inputOf(fresh).includes(PEER_UUID), "seatd's line reached the new conversation");
-      expect(replayedLinesMatch(inputOf(fresh), INITIALIZE, [peerLine])).toBe(true);
-      await until(
-        () => daemon.sent("pipeInput").some((args) => args.written === SEATD_LINE_ID),
-        "seatd told the line was written",
-      );
-      await Bun.sleep(PAUSE_FOR_LINE_MS);
-      expect(host.started.length).toBe(SECOND);
-      expect(inputOf(first)).not.toContain(PEER_UUID);
+      host.send(`${pasted.slice(SECOND_READ)}\n`);
+      await until(() => inputOf(fresh).includes(`${pasted}\n`), "the message reached the new conversation");
+      expect(replayedLinesMatch(inputOf(fresh), INITIALIZE, [pasted])).toBe(true);
+      expect(inputOf(first)).not.toContain(PASTE_UUID);
       fresh?.end({ code: 0, signal: undefined });
       expect(await running).toBe(0);
     },
-    { firstLines: [BRIEF], hasSeatdLines: true },
+    { firstLines: [BRIEF] },
   );
+});
+
+test("with no clear waiting, a message over 64 KiB goes on to the program as it comes, before its end has come", async () => {
+  await onSession(launchArgsOn(GEMINI), async ({ host, running, first }) => {
+    first?.say(initOf(OLD_ID, GEMINI));
+    const pasted = typed(`${PASTE_HALF}${PASTE_HALF}`, "", PASTE_UUID);
+    host.send(pasted.slice(0, SECOND_READ));
+    await until(() => inputOf(first).includes(PASTE_UUID), "the message's start reached the program");
+    host.send(`${pasted.slice(SECOND_READ)}\n`);
+    await until(() => inputOf(first).includes(`${pasted}\n`), "the whole message reached the program");
+    expect(inputOf(first).split(PASTE_UUID)).toHaveLength(SECOND);
+    first?.end({ code: 0, signal: undefined });
+    expect(await running).toBe(0);
+  });
 });
 
 test("a subagent's line after its turn's result keeps no turn open, so a /clear typed then runs at once", async () => {

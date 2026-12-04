@@ -1,7 +1,7 @@
 /*
  * What Desktop is told when the launcher closes what a stopped program left open (`pipe-open-turn.service.ts`), worded
- * by what stopped it, so that each says what happened: a model change, a clear, or a restart of the program the session
- * was on after its replacement could not be started.
+ * by what stopped it, so that each says what happened: a model change, a clear, a restart of the program the session
+ * was on after its replacement could not be started, or a replacement that took over and stopped at once.
  */
 
 /** What replaced a program under the seat: a model change, a clear, or the program before them, started again. */
@@ -47,5 +47,11 @@ function unstartedWords(model: string, by: Exclude<ReplacedBy, "restart">): Clos
   };
 }
 
+/** The words when a replacement took over, so the change it was started for was made, and then stopped at once. */
+function stoppedAtOnceWords(model: string): ClosingWords {
+  const stopped = `The program for ${model} stopped taking input as soon as it started`;
+  return { turn: `${stopped}, so the turn was stopped.`, unanswered: `${stopped}, so this was not done.` };
+}
+
 export type { ClosingWords, ReplacedBy };
-export { replacedWords, unstartedWords };
+export { replacedWords, stoppedAtOnceWords, unstartedWords };

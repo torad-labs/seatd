@@ -35,10 +35,26 @@ interface RelaySink {
   end(): void | Promise<void>;
 }
 
-/** What became of a line put in: written whole, unwritten (closed first), or uncertain (its write failed). */
-type Insertion = "written" | "unwritten" | "uncertain" | "replaced";
+/** A line put in that cannot go to the program now, handed back with nothing of it written, and why. */
+interface HandedBack {
+  readonly handedBack: string;
+}
+
+/**
+ * What became of a line put in: written whole, unwritten (closed first), uncertain (its write failed), replaced (meant
+ * for a program no longer running), or handed back.
+ */
+type Insertion = "written" | "unwritten" | "uncertain" | "replaced" | HandedBack;
 
 type SwapResult = RelaySink | { readonly sink: RelaySink; readonly isRolledBack?: boolean } | undefined;
+
+/**
+ * How a swap failed: before its replacement took over, or after, when the replacement became the program the relay
+ * writes to and then took nothing more, as one that dies at once. A replacement that took over made the swap happen.
+ */
+interface SwapFailure {
+  readonly hasTakenOver: boolean;
+}
 
 /**
  * A held line goes on, is taken, waits, or swaps the program. A line that waits is kept from the program until `later`
@@ -50,7 +66,7 @@ type ControlDecision =
   | "pass"
   | "consume"
   | { readonly later: Promise<unknown> }
-  | { swap(): Promise<SwapResult>; onFailed?(): void; readonly shouldSendLine?: boolean };
+  | { swap(): Promise<SwapResult>; onFailed?(failure: SwapFailure): void; readonly shouldSendLine?: boolean };
 
 interface RelayOptions {
   readonly controlPrefixes: readonly string[];
@@ -63,14 +79,17 @@ interface RelayOptions {
   prepareReplayLine?(line: string): string;
   /** Lines that open with this, from the caller or put in, are user messages: each is told as it goes to the program. */
   readonly userPrefix?: string;
-  onUserLine?(): void;
+  /** A user message goes to the program: its text, or as much of it as the relay read before it went on, when known. */
+  onUserLine?(text?: string): void;
   /** When given, the caller's user messages are held whole and decided as control lines are, such as a typed clear. */
   decideUserLine?(line: string): ControlDecision;
   /**
-   * What a user message seatd puts in waits for before it goes on, such as a clear not yet run; undefined when it may go
-   * now. Such a line is never decided as the caller's are: it is never a clear, whatever its words.
+   * Why user messages cannot go to the program now, such as a clear typed before them and not yet run; undefined when
+   * they may. The caller's are then held whole, however long, to be decided in order once the wait is over. One seatd
+   * puts in is handed back unwritten with this reason rather than kept, since seatd hands the launcher nothing else
+   * until it hears what became of it; it is never decided as the caller's are, so never a clear, whatever its words.
    */
-  waitOfInsertedUserLine?(): Promise<unknown> | undefined;
+  whyUserLinesWait?(): string | undefined;
 }
 
 interface Relay {
@@ -95,6 +114,7 @@ export type {
   RelaySink,
   SessionIdSaid,
   StdoutRelay,
+  SwapFailure,
   SwapResult,
   SwitchStdoutRelay,
 };

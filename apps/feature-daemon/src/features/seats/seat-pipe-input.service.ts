@@ -172,7 +172,7 @@ function handleAck(lanes: Lanes, seat: SeatName, ask: PipeAsk): boolean {
     if (active?.isHanded === true && ask.unwritten === active.id) {
       settlePending(lanes, seat, {
         kind: "notTaken",
-        reason: "the program's input closed before the line went in",
+        reason: ask.unwrittenReason ?? "the program's input closed before the line went in",
       });
     }
     return true;

@@ -1,14 +1,21 @@
 import type { DesktopTurnFrames } from "./pipe-desktop.port.ts";
-import { seatLineOf } from "./pipe-open-turn.policy.ts";
+import { seatLineOf, uuidOfUserLine } from "./pipe-open-turn.policy.ts";
 import {
   closeOut,
   emitFailedSwitchError,
+  endTurn,
   type Ledger,
   newLedger,
+  openTurn,
   payOwedOf,
   readOutput,
 } from "./pipe-open-turn-ledger.service.ts";
-import { type ReplacedBy, replacedWords, unstartedWords } from "./pipe-open-turn-words.policy.ts";
+import {
+  type ReplacedBy,
+  replacedWords,
+  stoppedAtOnceWords,
+  unstartedWords,
+} from "./pipe-open-turn-words.policy.ts";
 import type { PipeChild } from "./pipe-run.types.ts";
 import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
 import { createDrainTrigger, type DrainTrigger } from "./pipe-stream-drain.service.ts";
@@ -48,6 +55,8 @@ interface UnstartedEnding {
   readonly by: Exclude<ReplacedBy, "restart">;
   /** Lines that answer `line` once what the stopped program left is closed, when it is no request to answer. */
   readonly answer?: readonly string[] | undefined;
+  /** Whether the replacement took over before it stopped, so the change was made: it is then not said undone. */
+  readonly hasTakenOver?: boolean | undefined;
 }
 
 interface OpenTurnWatch {
@@ -55,8 +64,8 @@ interface OpenTurnWatch {
   onChildLine(line: string): void;
   /** One of Desktop's control lines, and whether it went to the running program or the launcher took it. */
   onControlLine(line: string, isPassed: boolean): void;
-  /** A user message line went to the running program. */
-  onUserLine(): void;
+  /** A user message went to the running program: its text, or as much of it as has gone, when known. */
+  onUserLine(text?: string): void;
   /** Whether a turn is currently open on the active program. */
   isTurnOpen(): boolean;
   /** Waits until no turn is open: true then, false once `signal` aborts first. */
@@ -180,11 +189,11 @@ async function endUnstartedIn(state: WatchState, line: string, ending: Unstarted
   }
   state.activeDrain?.trigger(state.drainGraceMs);
   await state.drained;
-  closeOut(state.stdout, state.running, {
-    frames: state.frames,
-    uuid: state.uuid,
-    words: unstartedWords(ending.model, ending.by),
-  });
+  let words = unstartedWords(ending.model, ending.by);
+  if (ending.hasTakenOver === true) {
+    words = stoppedAtOnceWords(ending.model);
+  }
+  closeOut(state.stdout, state.running, { frames: state.frames, uuid: state.uuid, words });
   for (const answerLine of ending.answer ?? []) {
     state.stdout.insertLine(answerLine);
   }
@@ -213,9 +222,7 @@ function createOpenTurnWatch(
       readOutput(state.reading, line);
       notifyWatchIdle(state);
     },
-    onUserLine: (): void => {
-      state.running.isTurnOpen = true;
-    },
+    onUserLine: (text?: string): void => openTurn(state.running, uuidOfUserLine(text)),
     isTurnOpen: (): boolean => isWatchTurnOpen(state),
     waitUntilIdle: (waitOptions?: { readonly signal?: AbortSignal }): Promise<boolean> =>
       waitForIdle(() => isWatchTurnOpen(state), state.idleWaiters, waitOptions?.signal),
@@ -242,8 +249,8 @@ function createOpenTurnWatch(
       await state.drained;
       payOwedOf(state.stdout, state.reading);
       payOwedOf(state.stdout, state.running);
-      state.running.isTurnOpen = false;
-      state.reading.isTurnOpen = false;
+      endTurn(state.running);
+      endTurn(state.reading);
       notifyWatchIdle(state);
       await state.stdout.flush();
     },

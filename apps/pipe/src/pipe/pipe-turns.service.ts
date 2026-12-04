@@ -9,16 +9,17 @@ import {
 } from "@seatd/protocol/verb-pipe-input";
 import type { PipeControlRunner } from "./pipe-control.service.ts";
 import { RECONNECT_MS } from "./pipe-registration.service.ts";
-import type { Relay } from "./pipe-relay.service.ts";
+import type { Insertion, Relay } from "./pipe-relay.service.ts";
 import type { ModelSwitchController, PipeRunDeps, Registration } from "./pipe-run.types.ts";
 import { type LoopStep, runUntilDone } from "./pipe-stream-drain.service.ts";
 import { controlFieldsFor, launchControlCommand } from "./pipe-turns-control.service.ts";
 
 /*
  * A relayed pipe seat's lines from seatd (32-pipe-seats.md): while the program runs, the launcher asks seatd for the
- * next line, puts it in between its caller's lines, and says it wrote it on its next ask. A connection that ends, as
- * at a restart of seatd, is made again, and any pending written/unwritten ack is carried over so seatd hears of it.
- * Permanent refusals stop polling instead of spinning.
+ * next line, puts it in between its caller's lines, and says it wrote it on its next ask; a line that cannot go now is
+ * handed back on the next ask with why, and the launcher goes on asking. A connection that ends, as at a restart of
+ * seatd, is made again, and any pending written/unwritten ack is carried over so seatd hears of it. Permanent refusals
+ * stop polling instead of spinning.
  * A seatd that sends control commands hands them over on the same asks (`pipe-turns-control.service.ts`).
  */
 
@@ -34,6 +35,8 @@ interface Asker {
 interface PendingAck {
   readonly written: string | undefined;
   readonly unwritten: string | undefined;
+  /** Why `unwritten` was handed back while the program's input was open; absent when the input closed. */
+  readonly unwrittenReason?: string | undefined;
   readonly controlResult?: PipeControlOutcome | undefined;
 }
 
@@ -152,8 +155,8 @@ async function afterFailedAsk(
   }
   // Any pending written/unwritten ack, and any control outcome, is said again on the next attempt so seatd hears of it.
   await deps.sleep(RECONNECT_MS);
-  const { written, unwritten, controlResult } = failed.unsent;
-  return { kind: "continue", next: { written, unwritten, controlResult } };
+  const { written, unwritten, unwrittenReason, controlResult } = failed.unsent;
+  return { kind: "continue", next: { written, unwritten, unwrittenReason, controlResult } };
 }
 
 async function pollOneTurn(
@@ -186,6 +189,7 @@ async function pollOneTurn(
       token: plan.token,
       written: pendingAck.written,
       unwritten: pendingAck.unwritten,
+      unwrittenReason: pendingAck.unwrittenReason,
       childId,
       cancelScope,
       ...toldOfControl,
@@ -207,15 +211,31 @@ async function pollOneTurn(
     next.line,
     (): boolean => next.isPinned !== true || childId === program.childId(),
   );
+  return afterInsertion(deps, asking, { id: next.id, insertion });
+}
+
+/** What the next ask says of a line put in, or that asking stops. */
+async function afterInsertion(
+  deps: PipeRunDeps,
+  asking: Asking,
+  put: { readonly id: string; readonly insertion: Insertion },
+): Promise<LoopStep<PendingAck>> {
+  const { id, insertion } = put;
   if (insertion === "written") {
-    return { kind: "continue", next: { written: next.id, unwritten: undefined } };
+    return { kind: "continue", next: { written: id, unwritten: undefined } };
+  }
+  if (typeof insertion === "object") {
+    return {
+      kind: "continue",
+      next: { written: undefined, unwritten: id, unwrittenReason: insertion.handedBack },
+    };
   }
   if (insertion === "replaced") {
     // Carry the unwritten ack into the next poll so neither the ack nor seatd's next line is dropped.
-    return { kind: "continue", next: { written: undefined, unwritten: next.id } };
+    return { kind: "continue", next: { written: undefined, unwritten: id } };
   }
   if (insertion === "unwritten") {
-    await acknowledgeUnwritten(deps, asking, next.id);
+    await acknowledgeUnwritten(deps, asking, id);
   }
   // An uncertain line may have reached the program in part, so nothing is said of it and seatd counts it unconfirmed.
   return { kind: "done" };

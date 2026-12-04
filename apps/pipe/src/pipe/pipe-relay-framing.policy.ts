@@ -2,19 +2,26 @@
  * Pure byte-level framing for `seatd-pipe`'s input relay (pipe-relay.service.ts): concatenating chunks and scanning
  * the opening bytes of a line against a control prefix so non-control lines stream through without being held. The
  * same scan tells a line that opens with a marked prefix, such as a user message's, which streams on as any other.
+ * A line held until its end is kept as the pieces it came in and joined once, at its end, so holding it costs what it
+ * weighs: a 50 MB message read in 64 KiB pieces was copied whole at every piece, 21.7 s of nothing else read.
  */
 
 const NEWLINE = 0x0a;
 const OPEN_BRACE = 0x7b;
 const MAX_SNIFF_BYTES = 65_536;
+/** A JSON line's first `type`: a string's own quotes are escaped, so this matches the line's fields alone. */
+const FIRST_TYPE = /"type":"(?<type>[^"\\]*)"/u;
 const EMPTY = new Uint8Array(0);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 interface PrefixScanState {
   pending: Uint8Array;
-  control: Uint8Array | undefined;
-  sniff: Uint8Array | undefined;
+  /** A control line's pieces, held until its end. */
+  control: Uint8Array[] | undefined;
+  /** A JSON line's pieces, held until it is told apart or grows past the limit it may be held to. */
+  sniff: Uint8Array[] | undefined;
+  sniffLength: number;
   isLineStart: boolean;
   isAtBoundary: boolean;
 }
@@ -91,7 +98,7 @@ function scanPrefix(
       return { flush, next, isMarked: true };
     }
     if (isExactly(state.pending, prefixes)) {
-      state.control = state.pending;
+      state.control = [state.pending];
       state.pending = EMPTY;
       state.isLineStart = false;
       state.isAtBoundary = false;
@@ -151,14 +158,50 @@ function toldUserPrefixes(
 }
 
 /**
- * How long a sniffed line is held before it goes on undecided: whole, when the options decide user messages, since a
- * user message is decided whole however long it is (a pasted image); else as long as a control line can be.
+ * How long a sniffed line is held before it goes on undecided. A user message the options decide is held whole while
+ * user messages must wait, as behind a clear not yet run, since nothing of it may reach the program before the clear,
+ * and the relay goes on reading meanwhile, since the running turn may wait on a line behind it; that wait ends with the
+ * running turn. Else it is held as long as a control line can be and then streams on, so a line that never ends is
+ * never held past 64 KiB, and a message longer than that is never decided, a clear among them.
  */
-function sniffLimitOf(options: { decideUserLine?(line: string): unknown } | undefined): number {
-  if (options?.decideUserLine !== undefined) {
+function sniffLimitOf(
+  options: { decideUserLine?(line: string): unknown; whyUserLinesWait?(): string | undefined } | undefined,
+): number {
+  if (options?.decideUserLine !== undefined && options.whyUserLinesWait?.() !== undefined) {
     return Number.POSITIVE_INFINITY;
   }
   return MAX_SNIFF_BYTES;
+}
+
+/** Starts holding a JSON line whose opening bytes have come. */
+function startSniff(state: PrefixScanState, bytes: Uint8Array): void {
+  state.sniff = [bytes];
+  state.sniffLength = bytes.length;
+}
+
+/** The held pieces and `last`, joined once; the hold is let go. */
+function takeSniffed(state: PrefixScanState, last: Uint8Array): Uint8Array {
+  const bytes = joined([...(state.sniff ?? []), last]);
+  state.sniff = undefined;
+  state.sniffLength = 0;
+  return bytes;
+}
+
+function stepControlLine(
+  state: PrefixScanState,
+  control: Uint8Array[],
+  chunk: Uint8Array,
+  at: number,
+): BufferedStep {
+  const end = chunk.indexOf(NEWLINE, at);
+  if (end === -1) {
+    control.push(chunk.slice(at));
+    return { kind: "hold", next: chunk.length };
+  }
+  const line = joined([...control, chunk.subarray(at, end + 1)]);
+  state.control = undefined;
+  state.isLineStart = true;
+  return { kind: "control", line, next: end + 1 };
 }
 
 /** Advances any buffered control or sniffed JSON line in `chunk` starting at `at`, held up to `sniffLimit` bytes. */
@@ -169,15 +212,7 @@ function stepBufferedLine(
 ): BufferedStep | undefined {
   const { at } = scan;
   if (state.control !== undefined) {
-    const end = chunk.indexOf(NEWLINE, at);
-    if (end === -1) {
-      state.control = joined([state.control, chunk.subarray(at)]);
-      return { kind: "hold", next: chunk.length };
-    }
-    const line = joined([state.control, chunk.subarray(at, end + 1)]);
-    state.control = undefined;
-    state.isLineStart = true;
-    return { kind: "control", line, next: end + 1 };
+    return stepControlLine(state, state.control, chunk, at);
   }
   if (state.sniff === undefined) {
     return undefined;
@@ -185,18 +220,21 @@ function stepBufferedLine(
   const end = chunk.indexOf(NEWLINE, at);
   if (end === -1) {
     const piece = chunk.subarray(at);
-    if (state.sniff.length + piece.length > scan.sniffLimit) {
-      const bytes = joined([state.sniff, piece]);
-      state.sniff = undefined;
-      return { kind: "flush", bytes, next: chunk.length };
+    if (state.sniffLength + piece.length > scan.sniffLimit) {
+      return { kind: "flush", bytes: takeSniffed(state, piece), next: chunk.length };
     }
-    state.sniff = joined([state.sniff, piece]);
+    state.sniff.push(piece.slice());
+    state.sniffLength += piece.length;
     return { kind: "hold", next: chunk.length };
   }
-  const line = joined([state.sniff, chunk.subarray(at, end + 1)]);
-  state.sniff = undefined;
+  const line = takeSniffed(state, chunk.subarray(at, end + 1));
   state.isLineStart = true;
   return { kind: "sniffed", line, next: end + 1 };
+}
+
+/** Whether as much of a JSON line as has come opens a user message: its first `type` is `user`. */
+function opensUserFrame(bytes: Uint8Array): boolean {
+  return decoder.decode(bytes).match(FIRST_TYPE)?.groups?.type === "user";
 }
 
 /** Returns the next plain-line segment in `chunk` from `at`, updating `state.isLineStart` at newlines. */
@@ -240,8 +278,10 @@ export {
   lineTextOf,
   NEWLINE,
   nextPlainSegment,
+  opensUserFrame,
   scanPrefix,
   sniffLimitOf,
+  startSniff,
   startsJsonObjectMidLine,
   startsWithBytes,
   stepBufferedLine,

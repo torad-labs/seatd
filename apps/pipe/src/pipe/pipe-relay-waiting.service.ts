@@ -3,8 +3,8 @@ import { describeError } from "./pipe-relay-framing.policy.ts";
 
 /*
  * The lines `pipe-relay.service.ts` holds for the program apart from its caller's stream (32-pipe-seats.md): seatd's,
- * put in at line boundaries in the order they came, and lines that must wait for something first, such as user
- * messages behind a clear not yet run, which go back in line, in the order they came, once it is over. The relay's
+ * put in at line boundaries in the order they came, and the caller's lines that must wait for something first, such
+ * as those behind a clear not yet run, which go back in line, in the order they came, once it is over. The relay's
  * steps run one at a time, each in its turn.
  */
 

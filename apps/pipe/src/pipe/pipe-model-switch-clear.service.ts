@@ -9,7 +9,7 @@ import {
 import { isInitializeControlLine, modelOfArgs } from "./pipe-model-switch.policy.ts";
 import { executeModelSwap } from "./pipe-model-switch-swap.service.ts";
 import type { SwitchState } from "./pipe-model-switch-swap.types.ts";
-import type { ControlDecision, SwapResult } from "./pipe-relay.types.ts";
+import type { ControlDecision, SwapFailure, SwapResult } from "./pipe-relay.types.ts";
 import type { PipeChild } from "./pipe-run.types.ts";
 import { learnSessionId } from "./pipe-session-learn.service.ts";
 
@@ -24,21 +24,28 @@ import { learnSessionId } from "./pipe-session-learn.service.ts";
  * if it is stopped before it answers, by a switch, another clear or the launcher's end, they are written before what
  * comes next (`pipe-open-turn.service.ts`). A replacement that cannot start is rolled back onto the conversation the
  * session was on, and Desktop is told it was not cleared. A clear sent while a turn runs waits for that turn's
- * `result`, as Claude Code's queue holds one, and the user messages after it, the person's and seatd's, wait behind
- * it and go to the new conversation; Desktop's other lines, such as a permission answer or an interrupt, go on to the
- * running program meanwhile. On plain Claude the line goes to Claude Code, which clears natively.
+ * `result`, as Claude Code's queue holds one, and the person's user messages after it wait behind it and go to the new
+ * conversation; Desktop's other lines, such as a permission answer or an interrupt, go on to the running program
+ * meanwhile. A user message seatd puts in meanwhile is handed back unwritten, saying why, since seatd hands the
+ * launcher nothing else, a question's answer among them, until it hears what became of the line. A fresh program that
+ * took over and then stopped at once still cleared the conversation, so Desktop is given the echo and result alone. On
+ * plain Claude the line goes to Claude Code, which clears natively.
  */
 
-/** How a seat ends when a clear could start no program: the model it was for, and the answer to the typed message. */
+/**
+ * How a seat ends when a clear's program stopped: the model it was for, the answer to the typed message, and whether
+ * the fresh program took over first, so the conversation was cleared.
+ */
 interface ClearEnding {
   readonly model: string;
   readonly answer: readonly string[];
+  readonly hasTakenOver: boolean;
 }
 
 interface ClearHooks {
   cancelScopeOf(argv: readonly string[]): string | undefined;
   watch(child: PipeChild): void;
-  /** Ends the seat when neither a fresh program nor the one before could be started, telling Desktop `answer`. */
+  /** Ends the seat when the clear's program stopped, or neither it nor the one before started, telling Desktop `answer`. */
   settleFailed(line: string, ending: ClearEnding): void;
 }
 
@@ -117,11 +124,16 @@ function decideTypedClear(state: SwitchState, line: string, hooks: ClearHooks): 
         settleClear(state, clear);
       }
     },
-    onFailed: (): void => {
+    onFailed: ({ hasTakenOver }: SwapFailure): void => {
       settleClear(state, clear);
       const model = modelOfSession(state);
+      // A fresh program that took over cleared the conversation, and the echo and result it owes say so.
+      if (hasTakenOver) {
+        hooks.settleFailed(clear.line, { model, answer: [], hasTakenOver });
+        return;
+      }
       const ids = { oldId: state.sessionId ?? "", uuid: crypto.randomUUID() };
-      hooks.settleFailed(clear.line, { model, answer: [notClearedFrame(clear, ids, model)] });
+      hooks.settleFailed(clear.line, { model, answer: [notClearedFrame(clear, ids, model)], hasTakenOver });
     },
   };
 }
@@ -134,10 +146,17 @@ function payOnInitialize(state: SwitchState, line: string): (() => void) | undef
   return state.openTurn?.payOwed();
 }
 
-/** What a user line seatd puts in waits for before it goes on: a clear not yet run, else nothing. */
-function waitOfInsertedUserLine(state: SwitchState): Promise<void> | undefined {
-  return state.clearWaiting?.done.promise;
+/** What seatd's sender is told of a line handed back while a clear waits. */
+const CLEAR_RUNS_FIRST: string =
+  "a /clear typed in the session runs first, once its running turn ends, and this would have gone to the conversation it clears; nothing of it was written, so send it again once the clear has run";
+
+/** Why a user message cannot go to the program now: a clear typed before it and not yet run. */
+function whyUserLinesWait(state: SwitchState): string | undefined {
+  if (state.clearWaiting === undefined) {
+    return undefined;
+  }
+  return CLEAR_RUNS_FIRST;
 }
 
 export type { ClearEnding, ClearHooks };
-export { decideTypedClear, payOnInitialize, waitOfInsertedUserLine };
+export { decideTypedClear, payOnInitialize, whyUserLinesWait };

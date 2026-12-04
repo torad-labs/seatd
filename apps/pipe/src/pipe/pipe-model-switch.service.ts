@@ -20,12 +20,12 @@ import {
   type ClearHooks,
   decideTypedClear,
   payOnInitialize,
-  waitOfInsertedUserLine,
+  whyUserLinesWait,
 } from "./pipe-model-switch-clear.service.ts";
 import { executeModelSwap } from "./pipe-model-switch-swap.service.ts";
 import type { ChildStartedOptions, SwitchOpenTurn, SwitchState } from "./pipe-model-switch-swap.types.ts";
 import { type UnstartedEnding, USER_LINE_PREFIX } from "./pipe-open-turn.service.ts";
-import type { ControlDecision, RelayOptions, SwapResult } from "./pipe-relay.types.ts";
+import type { ControlDecision, RelayOptions, SwapFailure, SwapResult } from "./pipe-relay.types.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
 import type {
   ChildExit,
@@ -161,11 +161,13 @@ function decideControl(state: SwitchState, line: string): ControlDecision {
   }
   return {
     swap: () => performSwap(state, model, nextSwitch, line),
-    onFailed: (): void => {
-      void settleFailedSwap(state, line, { model, by: "modelChange" }).catch((error: unknown) => {
-        state.deps.err(`seatd-pipe: failed to settle failed swap for ${model}: ${describeError(error)}`);
-        state.finished.resolve(state.failedExit ?? { code: 1, signal: undefined });
-      });
+    onFailed: ({ hasTakenOver }: SwapFailure): void => {
+      void settleFailedSwap(state, line, { model, by: "modelChange", hasTakenOver }).catch(
+        (error: unknown) => {
+          state.deps.err(`seatd-pipe: failed to settle failed swap for ${model}: ${describeError(error)}`);
+          state.finished.resolve(state.failedExit ?? { code: 1, signal: undefined });
+        },
+      );
     },
   };
 }
@@ -189,9 +191,9 @@ function relayOptionsOf(state: SwitchState): RelayOptions {
     replayStateKeyOf: replayedControlSubtypeOf,
     prepareReplayLine: (line: string): string => prepareReplayLine(state, line),
     userPrefix: USER_LINE_PREFIX,
-    onUserLine: (): void => state.openTurn?.onUserLine(),
+    onUserLine: (text?: string): void => state.openTurn?.onUserLine(text),
     decideUserLine: (line: string): ControlDecision => decideTypedClear(state, line, clearHooksOf(state)),
-    waitOfInsertedUserLine: (): Promise<void> | undefined => waitOfInsertedUserLine(state),
+    whyUserLinesWait: (): string | undefined => whyUserLinesWait(state),
   };
 }
 

@@ -71,6 +71,8 @@ interface PipeAsk extends PipeTarget {
   readonly written: string | undefined;
   /** A line the launcher was handed and wrote nothing of, as when the program's input closed first. */
   readonly unwritten?: string | undefined;
+  /** Why it wrote nothing of `unwritten` while its program's input was open, told to the line's sender. */
+  readonly unwrittenReason?: string | undefined;
   readonly capabilities?: readonly PipeControlCapabilityName[] | undefined;
   readonly controlResult?: PipeControlOutcomeIn | undefined;
   readonly isControlReport?: true | undefined;

@@ -6,7 +6,7 @@ import {
   recordReplayableLine,
 } from "./pipe-control-replay.policy.ts";
 import type { ControlDecision, RelayOptions, RelaySink, SwapResult } from "./pipe-relay.types.ts";
-import { type BufferedStep, describeError, lineTextOf } from "./pipe-relay-framing.policy.ts";
+import { type BufferedStep, describeError, lineTextOf, opensUserFrame } from "./pipe-relay-framing.policy.ts";
 
 /*
  * Held-line dispatch and post-swap replay for `pipe-relay.service.ts`: decides control frames, and user messages when
@@ -14,6 +14,8 @@ import { type BufferedStep, describeError, lineTextOf } from "./pipe-relay-frami
  * routes both swap and post-swap write failures through `onFailed` so `seatd-pipe` never deadlocks. A line told to
  * wait is put back in line once its wait ends, and the lines after it go on meanwhile.
  */
+
+const decoder = new TextDecoder();
 
 type SwapDecision = Exclude<ControlDecision, "pass" | "consume" | { readonly later: Promise<unknown> }>;
 
@@ -60,7 +62,7 @@ function decideHeldLine(
 /** Sends a held line on to the program, telling of it first when it is a user message. */
 async function passHeldLine(host: RelayControlHost, line: Uint8Array, isUser: boolean): Promise<void> {
   if (isUser) {
-    host.options?.onUserLine?.();
+    host.options?.onUserLine?.(lineTextOf(line));
   }
   await host.sendCaller(line);
 }
@@ -81,6 +83,7 @@ async function runSwapDecision(
   decision: SwapDecision,
   line: Uint8Array,
 ): Promise<void> {
+  let hasTakenOver = false;
   try {
     const swapped = await decision.swap();
     if (swapped === undefined) {
@@ -89,13 +92,14 @@ async function runSwapDecision(
     }
     const { sink, isRolledBack } = unwrapSwap(swapped);
     host.sink = sink;
+    hasTakenOver = !isRolledBack;
     await sendEach(host, collectReplayLines(host, options), 0);
     if (!isRolledBack && decision.shouldSendLine !== false) {
       await host.send(line);
     }
   } catch (error) {
     host.close();
-    decision.onFailed?.();
+    decision.onFailed?.({ hasTakenOver });
     throw error;
   }
   host.isAtBoundary = true;
@@ -137,7 +141,11 @@ async function applyBufferedStep(host: RelayControlHost, step: BufferedStep): Pr
   if (step.kind === "control") {
     await completeControlLine(host, step.line);
   } else if (step.kind === "flush") {
-    // A line too long to be a control line goes on undecided; the relay never lets go of one it must decide.
+    // A line too long to be a control line goes on undecided, a user message's as it comes; the relay lets go of one
+    // only when nothing must wait for it to be decided.
+    if (host.options?.onUserLine !== undefined && opensUserFrame(step.bytes)) {
+      host.options.onUserLine(decoder.decode(step.bytes));
+    }
     await host.sendCaller(step.bytes);
   } else if (step.kind === "sniffed") {
     const text = lineTextOf(step.line);
@@ -146,7 +154,7 @@ async function applyBufferedStep(host: RelayControlHost, step: BufferedStep): Pr
       return;
     }
     if (host.options?.onUserLine !== undefined && isUserFrameLine(text)) {
-      host.options.onUserLine();
+      host.options.onUserLine(text);
     }
     await host.sendCaller(step.line);
   }
