@@ -141,10 +141,12 @@ function immutableOpenOf(path: string): Database {
 async function seenPlanOf(path: string): Promise<RowPlan> {
   {
     using db = immutableOpenOf(path);
+    // The statement names open files without reading page one; the table-valued form reads it without the WAL.
     const named = db
-      .query<{ file: string }, []>("SELECT file FROM pragma_database_list WHERE name = 'main'")
-      .get();
-    if (named === null) {
+      .query<{ name: string; file: string }, []>("PRAGMA database_list")
+      .all()
+      .find((entry) => entry.name === "main");
+    if (named === undefined) {
       throw new Error("SQLite names no file for it");
     }
     if (!(await Bun.file(`${named.file}-wal`).exists())) {

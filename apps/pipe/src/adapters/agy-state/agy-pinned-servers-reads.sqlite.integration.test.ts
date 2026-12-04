@@ -56,6 +56,29 @@ async function leftByStoppedAgy(path: string, latest: Uint8Array): Promise<void>
   }
 }
 
+test("a clean conversation resumes while the checkpoint has copied page one but not the new final page", async () => {
+  await withStore([EMPTIED], async (home, path) => {
+    const sizeBeforeGrowth = Bun.file(path).size;
+    let wal: Uint8Array;
+    {
+      using writer = new Database(path);
+      writer.exec("PRAGMA wal_autocheckpoint = 0");
+      writer.exec("CREATE TABLE growth (value TEXT)");
+      wal = await Bun.file(`${path}-wal`).bytes();
+    }
+    // Freeze a checkpoint in progress: the header has the new page count, but the last page is still only in the WAL.
+    expect(Bun.file(path).size).toBeGreaterThan(sizeBeforeGrowth);
+    const copiedPages = await Bun.file(path).slice(0, sizeBeforeGrowth).bytes();
+    await Bun.write(path, copiedPages);
+    await Bun.write(`${path}-wal`, wal);
+    {
+      using reader = new Database(path, { readonly: true });
+      expect(reader.query("PRAGMA integrity_check").values()).toEqual([["ok"]]);
+    }
+    expect(await unpinAgyConversation(home, CONVERSATION, keptBy([]))).toEqual({ kind: "clean", removed: 0 });
+  });
+});
+
 test("a conversation whose newest row, clean, sits in the WAL is read as clean and its store left byte for byte", async () => {
   await withStore([metadataWith(BRIDGE_SPEC)], async (home, path) => {
     await leftByStoppedAgy(path, EMPTIED);
