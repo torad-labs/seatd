@@ -7,6 +7,8 @@ import {
   claudeSessionsDirOf,
   claudeTranscriptPathOf,
 } from "./acp-files.adapter.ts";
+import { isJsonRecord, stringField } from "./acp-json.policy.ts";
+import { isLiveSessionRecord } from "./agy-mirror-ownership.adapter.ts";
 
 /*
  * What the launcher asks of Claude's own files before it resumes or reports a session: whether a session has a
@@ -43,13 +45,17 @@ async function sessionIdOfPid(env: Environment, pid: number): Promise<string | u
   }
   try {
     const parsed: unknown = JSON.parse(await file.text());
-    if (typeof parsed !== "object" || parsed === null || !("sessionId" in parsed)) {
+    if (!isJsonRecord(parsed)) {
       return undefined;
     }
-    const { sessionId } = parsed;
-    if (typeof sessionId === "string" && sessionId.length > 0) {
-      return sessionId;
+    const sessionId = stringField(parsed, "sessionId");
+    if (sessionId === undefined || sessionId.length === 0) {
+      return undefined;
     }
+    if (!(await isLiveSessionRecord(pid, stringField(parsed, "procStart")))) {
+      return undefined;
+    }
+    return sessionId;
   } catch (error: unknown) {
     if (error instanceof SyntaxError || errorCode(error) === "ENOENT") {
       return undefined;
@@ -57,7 +63,6 @@ async function sessionIdOfPid(env: Environment, pid: number): Promise<string | u
     process.stderr.write(`seatd-pipe: could not read session record ${path}: ${describeError(error)}\n`);
     return undefined;
   }
-  return undefined;
 }
 
 export { hasTranscript, sessionIdOfPid };

@@ -173,7 +173,10 @@ function sessionIdFromJsonLine(rawLine: string): string | undefined {
  * conversation's id after a `/clear`. `conversation_reset.new_conversation_id` is not a CLI session id.
  */
 function authoritativeSessionIdFromJsonLine(rawLine: string): string | undefined {
-  if (!rawLine.includes("session_id")) {
+  const hasCandidate =
+    rawLine.includes("session_id") &&
+    (rawLine.includes('"subtype":"init"') || rawLine.includes('"type":"result"'));
+  if (!hasCandidate) {
     return undefined;
   }
   const parsed = parseJsonRecord(rawLine);

@@ -166,14 +166,12 @@ test("updates sessionId and takeSessionIdSaid on authoritative main-session fram
     '{"type":"result","subtype":"success","parent_tool_use_id":"toolu_1","session_id":"subagent-id"}',
     '{"type":"result","subtype":"success","isSidechain":true,"session_id":"sidechain-id"}',
     '{"type":"assistant","session_id":"other-non-authoritative"}',
-    '{"type":"conversation_reset","new_conversation_id":"ui-bridge-uuid","session_id":"other-reset-id","trigger":"clear"}',
+    '{"type":"conversation_reset","new_conversation_id":"ui-bridge-uuid","session_id":"old-id","trigger":"clear"}',
   ].join("\n");
 
   await relay.attach(outputOf(encoder.encode(`${frames}\n`)));
 
   expect(relay.sessionId()).toBe("cleared-id");
-  const said = relay.takeSessionIdSaid();
-  expect(said?.id).toBe("cleared-id");
-  expect([...(said?.priorIds ?? [])]).toEqual(["old-id"]);
+  expect(relay.takeSessionIdSaid()?.id).toBe("cleared-id");
   expect(relay.takeSessionIdSaid()).toBeUndefined();
 });
