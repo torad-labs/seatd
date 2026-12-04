@@ -1,4 +1,4 @@
-import type { AcpConnection, AcpSessionDeps } from "./acp.types.ts";
+import type { AcpConnection, AcpSessionDeps, AcpSessionMapping } from "./acp.types.ts";
 import { DEFAULT_CONTEXT_WINDOW, rosterOfSession } from "./acp-args.policy.ts";
 import { bridgeClientInfoOf } from "./acp-client-info.policy.ts";
 import { unusableReasonOf } from "./acp-control.policy.ts";
@@ -38,6 +38,22 @@ function failedOpen(
   };
 }
 
+/**
+ * What the map is told of the servers `agy`'s conversation holds. They are fixed when it is created, so an open that
+ * created one says what they are; a resume says it holds none only when the store was read clean just before it, so
+ * a later launch that may not read the store (`--agy-reads=off`) resumes it rather than handing it over. Any other
+ * resume says nothing, and the map keeps what it knew.
+ */
+function pinnedServersRecordOf(options: Handshaken): Pick<AcpSessionMapping, "hasPinnedServers"> {
+  if (!options.isResumed) {
+    return { hasPinnedServers: options.sessionOptions.acpServers.length > 0 };
+  }
+  if (options.hasCleanStore) {
+    return { hasPinnedServers: false };
+  }
+  return {};
+}
+
 async function buildLiveSession(deps: AcpSessionDeps, options: Handshaken): Promise<OpenedAcpResult> {
   const { sessionOptions } = options;
   const roster = rosterOfSession(options.openResult, DEFAULT_CONTEXT_WINDOW);
@@ -62,8 +78,7 @@ async function buildLiveSession(deps: AcpSessionDeps, options: Handshaken): Prom
   await deps.sessionMap?.write(sessionId, {
     agySessionId: options.acpSessionId,
     lastSyncedUuid: lastUuid,
-    // A conversation's servers are fixed when it is created, so only an open that created one says what they are.
-    ...(!options.isResumed && { hasPinnedServers: sessionOptions.acpServers.length > 0 }),
+    ...pinnedServersRecordOf(options),
   });
   const watched = watchesAtOpen(deps, options);
   if (sessionOptions.shouldSkipSystemInit !== true) {
@@ -107,34 +122,45 @@ function logUnresumed(deps: AcpSessionDeps, unresumed: Parameters<typeof unresum
 }
 
 /**
- * The Claude transcript a resume continues, what the map says of it, and which `agy` conversation is asked for. A
- * conversation that would be handed over for the servers it may hold is first rid of a dead launcher's bridge
- * servers in `agy`'s own store; when that leaves it clean it is resumed, going on with its own context. The map is
- * not told it holds none: the store is what knows, so each such open reads its one row again rather than trusting
- * an earlier open's word for it.
+ * The Claude transcript a resume continues, what the map says of it, and which `agy` conversation is asked for. With
+ * the MCP folder, `agy`'s own store is read first, whatever the map says, and a dead launcher's bridge servers are
+ * taken out of it; a conversation the store shows clean is resumed, going on with its own context
+ * (`hasCleanStore`). When the store cannot be read or made clean, the map decides as before: a conversation it says
+ * holds none (such as one an earlier open cleaned, under `--agy-reads=off`) is resumed, and any other is handed over.
  */
 async function resumePlanOf(
   deps: AcpSessionDeps,
-  resumeId: string | undefined,
-): Promise<Awaited<ReturnType<typeof resumedOf>> & { readonly resume: AgyResume }> {
+  options: OpenSessionOptions,
+): Promise<
+  Awaited<ReturnType<typeof resumedOf>> & {
+    readonly resumeId: string | undefined;
+    readonly resume: AgyResume;
+    readonly hasCleanStore: boolean;
+  }
+> {
+  const resumeId = options.resumeSessionId ?? deps.launch.resume;
   const { mapped, existing } = await resumedOf(deps, resumeId);
   const resume = agyResumeOf(resumeId, { mapped, hasMcpFolder: deps.agyRegistration !== undefined });
   const held = mapped?.agySessionId ?? resumeId;
-  if (resume.agySessionId !== undefined || held === undefined || deps.unpinAgyConversation === undefined) {
-    return { mapped, existing, resume };
+  if (held === undefined || deps.unpinAgyConversation === undefined) {
+    return { resumeId, mapped, existing, resume, hasCleanStore: false };
   }
   const unpinned = await deps.unpinAgyConversation(held);
   if (unpinned.kind === "kept") {
-    deps.log(`seatd-pipe: left agy's conversation ${held} as it was: ${unpinned.reason}`);
-    return { mapped, existing, resume };
+    if (resume.agySessionId === undefined) {
+      deps.log(`seatd-pipe: left agy's conversation ${held} as it was: ${unpinned.reason}`);
+    }
+    return { resumeId, mapped, existing, resume, hasCleanStore: false };
   }
   if (unpinned.removed > 0) {
     deps.log(`seatd-pipe: took ${unpinned.removed} dead bridge servers out of agy's conversation ${held}`);
   }
   return {
+    resumeId,
     mapped,
     existing,
     resume: { agySessionId: held, lastSyncedUuid: mapped?.lastSyncedUuid, why: undefined },
+    hasCleanStore: true,
   };
 }
 
@@ -165,8 +191,7 @@ async function openLiveAcpSession(
     recordField(recordField(hello.result, "agentCapabilities"), "promptCapabilities")?.image === true;
   const hasNativeAppend = supportsNativeSystemPromptAppend(hello.result);
   const brief = nativeBriefOf(options, hasNativeAppend);
-  const resumeId = options.resumeSessionId ?? deps.launch.resume;
-  const { mapped, existing, resume } = await resumePlanOf(deps, resumeId);
+  const { resumeId, mapped, existing, resume, hasCleanStore } = await resumePlanOf(deps, options);
   const since = deps.now();
   const opened = await openOrResumeAcp(connection, {
     cwd: deps.cwd,
@@ -199,6 +224,7 @@ async function openLiveAcpSession(
     openResult: opened.answer.result,
     canTakeImages,
     resumeId,
+    hasCleanStore,
     sessionOptions: options,
     opened: { agyStartedAt, since },
   });

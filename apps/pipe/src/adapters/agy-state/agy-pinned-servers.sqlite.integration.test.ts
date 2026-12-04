@@ -2,6 +2,8 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { type UnpinOptions, unpinAgyConversation } from "./agy-pinned-servers.sqlite.ts";
 
+type KeptOriginal = ReturnType<UnpinOptions["keepOriginal"]>;
+
 /*
  * The store edge of taking a dead launcher's bridge servers out of an `agy` conversation: the one metadata row is
  * rewritten in `agy`'s own database file only once its original is kept where it can be put back, and a file it does
@@ -83,6 +85,8 @@ async function withStore(
   try {
     {
       using db = new Database(path, { create: true });
+      // As agy keeps its conversations: in WAL mode, where a reader waits for no writer.
+      db.exec("PRAGMA journal_mode = WAL");
       db.exec("CREATE TABLE trajectory_metadata_blob (id text DEFAULT 'main', data blob, PRIMARY KEY (id))");
       rows.forEach((metadata, index) => {
         db.query("INSERT INTO trajectory_metadata_blob (id, data) VALUES (?, ?)").run(rowId(index), metadata);
@@ -106,8 +110,9 @@ function rowsOf(path: string): readonly Uint8Array[] {
 function keptBy(originals: Uint8Array[]): UnpinOptions {
   return {
     reads: "session",
-    keepOriginal: (original: Uint8Array): void => {
+    keepOriginal: (original: Uint8Array): KeptOriginal => {
       originals.push(Uint8Array.from(original));
+      return { kind: "saved" };
     },
   };
 }
@@ -142,13 +147,86 @@ test("the row's original is handed over byte for byte while the store still hold
     const originals: Uint8Array[] = [];
     await unpinAgyConversation(home, CONVERSATION, {
       reads: "session",
-      keepOriginal: (bytesKept: Uint8Array): void => {
+      keepOriginal: (bytesKept: Uint8Array): KeptOriginal => {
         storeWhenKept.push([...rowsOf(path)]);
         originals.push(Uint8Array.from(bytesKept));
+        return { kind: "saved" };
       },
     });
     expect(storeWhenKept).toEqual([[original]]);
     expect(originals).toEqual([original]);
+    expect(rowsOf(path)).toEqual([EMPTIED]);
+  });
+});
+
+/** Runs `run` while another connection holds `agy`'s store for writing, as a running `agy` does mid-write. */
+async function whileWriteLocked(path: string, run: () => Promise<void>): Promise<void> {
+  using writer = new Database(path);
+  writer.exec("BEGIN IMMEDIATE");
+  try {
+    await run();
+  } finally {
+    writer.exec("ROLLBACK");
+  }
+}
+
+test("a clean conversation is called clean while another writer holds its store", async () => {
+  await withStore([EMPTIED], async (home, path) => {
+    await whileWriteLocked(path, async () => {
+      expect(await unpinAgyConversation(home, CONVERSATION, keptBy([]))).toEqual({
+        kind: "clean",
+        removed: 0,
+      });
+    });
+  });
+});
+
+test("a conversation with servers to take out waits for the write lock, and is left as it was without it", async () => {
+  const original = metadataWith(BRIDGE_SPEC);
+  await withStore([original], async (home, path) => {
+    const originals: Uint8Array[] = [];
+    await whileWriteLocked(path, async () => {
+      expect(await unpinAgyConversation(home, CONVERSATION, keptBy(originals))).toMatchObject({
+        kind: "kept",
+      });
+    });
+    expect(rowsOf(path)).toEqual([original]);
+    expect(originals).toEqual([]);
+  });
+});
+
+test("what is already where the original is kept, when it is no original of the conversation, leaves the row as it was", async () => {
+  const original = metadataWith(BRIDGE_SPEC);
+  const notOriginals: readonly (Uint8Array | undefined)[] = [
+    new Uint8Array(),
+    original.slice(0, original.length - 1),
+    EMPTIED,
+    metadataHolding(bytes(field(LIST_SPEC, BRIDGE_SPEC), field(LIST_SPEC, bytes(field(SPEC_NAME, "kept"))))),
+    undefined,
+  ];
+  for (const existing of notOriginals) {
+    await withStore([original], async (home, path) => {
+      const outcome = await unpinAgyConversation(home, CONVERSATION, {
+        reads: "session",
+        keepOriginal: (): KeptOriginal => ({ kind: "found", existing }),
+      });
+      expect(outcome).toMatchObject({ kind: "kept" });
+      expect(rowsOf(path)).toEqual([original]);
+    });
+  }
+});
+
+test("a first original already kept lets the row be rewritten, though a later launcher gave it another port", async () => {
+  const first = metadataWith(BRIDGE_SPEC);
+  const later = metadataWith(
+    bytes(field(SPEC_NAME, "ccd_turn"), field(SPEC_URL, "http://127.0.0.1:39273/mcp/ccd_turn")),
+  );
+  await withStore([later], async (home, path) => {
+    const outcome = await unpinAgyConversation(home, CONVERSATION, {
+      reads: "session",
+      keepOriginal: (): KeptOriginal => ({ kind: "found", existing: first }),
+    });
+    expect(outcome).toEqual({ kind: "clean", removed: 1 });
     expect(rowsOf(path)).toEqual([EMPTIED]);
   });
 });
@@ -158,7 +236,7 @@ test("when the original cannot be kept, the row is not touched", async () => {
   await withStore([original], async (home, path) => {
     const outcome = await unpinAgyConversation(home, CONVERSATION, {
       reads: "session",
-      keepOriginal: (): void => {
+      keepOriginal: (): KeptOriginal => {
         throw new Error("no space left on device");
       },
     });

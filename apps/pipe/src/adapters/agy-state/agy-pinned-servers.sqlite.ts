@@ -1,4 +1,5 @@
 import { Database } from "bun:sqlite";
+import { isOriginalOf } from "./agy-kept-original.policy.ts";
 import { type AgyReadMode, agyRootOf, isSessionId, pathUnderRoot } from "./agy-paths.policy.ts";
 import { unpinnedBridgeServersOf } from "./agy-pinned-servers.policy.ts";
 
@@ -6,13 +7,19 @@ import { unpinnedBridgeServersOf } from "./agy-pinned-servers.policy.ts";
  * Takes a launcher's dead loopback bridge servers out of one `agy` conversation's own metadata
  * (`agy-pinned-servers.policy.ts`), so the same conversation resumes with the session's MCP folder in their place.
  * It is run before `agy` is asked to resume the conversation: `agy` reads the metadata when a resume opens it, and
- * writes its later rows from what it read. The one row is rewritten in a transaction; anything the policy does not
- * recognise is left as it was and the conversation is not called clean.
+ * writes its later rows from what it read. Anything the policy does not recognise is left as it was and the
+ * conversation is not called clean.
+ *
+ * The row is first read without a lock (`agy` keeps its store in WAL mode, where a reader waits for no writer), so a
+ * conversation already clean is called clean even while another `agy` writes to it. Only one with servers to remove
+ * takes the write lock, reads the row again under it, and rewrites it.
  *
  * The person's conversation is what cannot be restored, so the row's original bytes are handed to `keepOriginal`
- * inside the transaction, before the row changes; when they cannot be kept, it throws, the transaction rolls back and
- * the row stays as it was. With the original put back, the conversation is as `agy` last wrote it. A launcher told
- * not to read `agy`'s files (`--agy-reads=off`) does not open its store either, so it never writes it.
+ * under the lock, before the row changes. When they cannot be kept, it throws and the row stays as it was; when
+ * something is already where they would be kept, the row changes only if that is an original of this conversation
+ * (`isOriginalOf`), so the way back is never an empty, cut off or foreign file. With the original put back, the
+ * conversation is as `agy` last wrote it. A launcher told not to read `agy`'s files (`--agy-reads=off`) does not
+ * open its store either, so it never writes it.
  */
 
 const CONVERSATIONS_DIR = "antigravity-cli/conversations";
@@ -24,11 +31,17 @@ type AgyUnpinOutcome =
   /** It could not be made clean, and was left as it was. */
   | { readonly kind: "kept"; readonly reason: string };
 
+type KeptOriginal =
+  /** The original is kept whole where it can be put back. */
+  | { readonly kind: "saved" }
+  /** Something was already where it would be kept: its bytes when it is a regular file, else none. */
+  | { readonly kind: "found"; readonly existing: Uint8Array | undefined };
+
 interface UnpinOptions {
   /** Whether `agy`'s own files may be opened at all; with `off` the store is never opened. */
   readonly reads: AgyReadMode;
   /** Keeps the row's original bytes where they can be put back, before it changes; throws when it cannot. */
-  keepOriginal(original: Uint8Array): void;
+  keepOriginal(original: Uint8Array): KeptOriginal;
 }
 
 interface MetadataRow {
@@ -36,6 +49,15 @@ interface MetadataRow {
   readonly rowNumber: number;
   readonly metadata: Uint8Array;
 }
+
+type RowPlan =
+  | AgyUnpinOutcome
+  | {
+      readonly kind: "unpin";
+      readonly row: MetadataRow;
+      readonly removed: number;
+      readonly metadata: Uint8Array;
+    };
 
 function conversationPathOf(home: string | undefined, agySessionId: string): string | undefined {
   if (home === undefined || home.length === 0) {
@@ -48,33 +70,60 @@ function conversationPathOf(home: string | undefined, agySessionId: string): str
   return pathUnderRoot(root, `${CONVERSATIONS_DIR}/${agySessionId}.db`);
 }
 
+/** What the store's metadata rows, as they now stand, call for. */
+function rowPlanOf(db: Database): RowPlan {
+  const rows = db
+    .query<MetadataRow, []>("SELECT rowid AS rowNumber, data AS metadata FROM trajectory_metadata_blob")
+    .all();
+  const [row, extra] = rows;
+  if (row === undefined || extra !== undefined || !(row.metadata instanceof Uint8Array)) {
+    return { kind: "kept", reason: `it has ${rows.length} metadata rows, not the one agy writes` };
+  }
+  const unpinned = unpinnedBridgeServersOf(row.metadata);
+  if (unpinned.kind === "refused") {
+    return { kind: "kept", reason: unpinned.reason };
+  }
+  if (unpinned.kind === "clean") {
+    return { kind: "clean", removed: 0 };
+  }
+  return { kind: "unpin", row, removed: unpinned.removed, metadata: unpinned.metadata };
+}
+
+function rewrittenUnderLock(db: Database, options: UnpinOptions): AgyUnpinOutcome {
+  return db
+    .transaction((): AgyUnpinOutcome => {
+      const plan = rowPlanOf(db);
+      if (plan.kind !== "unpin") {
+        return plan;
+      }
+      const kept = options.keepOriginal(plan.row.metadata);
+      if (
+        kept.kind === "found" &&
+        (kept.existing === undefined || !isOriginalOf(kept.existing, plan.metadata))
+      ) {
+        return {
+          kind: "kept",
+          reason:
+            "what is already where its original is kept is not an original of it, so nothing could put it back",
+        };
+      }
+      db.query("UPDATE trajectory_metadata_blob SET data = ? WHERE rowid = ?").run(
+        plan.metadata,
+        plan.row.rowNumber,
+      );
+      return { kind: "clean", removed: plan.removed };
+    })
+    .immediate();
+}
+
 function unpinIn(path: string, options: UnpinOptions): AgyUnpinOutcome {
   using db = new Database(path, { readwrite: true, create: false });
   db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
-  return db
-    .transaction((): AgyUnpinOutcome => {
-      const rows = db
-        .query<MetadataRow, []>("SELECT rowid AS rowNumber, data AS metadata FROM trajectory_metadata_blob")
-        .all();
-      const [row, extra] = rows;
-      if (row === undefined || extra !== undefined || !(row.metadata instanceof Uint8Array)) {
-        return { kind: "kept", reason: `it has ${rows.length} metadata rows, not the one agy writes` };
-      }
-      const unpinned = unpinnedBridgeServersOf(row.metadata);
-      if (unpinned.kind === "refused") {
-        return { kind: "kept", reason: unpinned.reason };
-      }
-      if (unpinned.kind === "clean") {
-        return { kind: "clean", removed: 0 };
-      }
-      options.keepOriginal(row.metadata);
-      db.query("UPDATE trajectory_metadata_blob SET data = ? WHERE rowid = ?").run(
-        unpinned.metadata,
-        row.rowNumber,
-      );
-      return { kind: "clean", removed: unpinned.removed };
-    })
-    .immediate();
+  const seen = rowPlanOf(db);
+  if (seen.kind !== "unpin") {
+    return seen;
+  }
+  return rewrittenUnderLock(db, options);
 }
 
 /** Makes `agy`'s conversation `agySessionId` under `home` hold none of a launcher's bridge servers, if it can. */

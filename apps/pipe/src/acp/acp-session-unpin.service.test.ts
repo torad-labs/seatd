@@ -17,8 +17,9 @@ import { runAcpSession } from "./acp-session.service.ts";
  * launcher's dead bridge, in `agy`'s own store. Taken out of the store before the resume, they no longer stand in
  * for the MCP folder's servers, so the same conversation goes on with its own memory instead of a new one handed the
  * transcript (proved with agy 1.5.23 on copies of real conversations, December 2026). This protects that such a
- * conversation is resumed once its store is clean, that every open looks at the store again rather than at an
- * earlier open's word, and that it is handed over as before when its store cannot be made clean.
+ * conversation is resumed once its store is clean, that every open that can read the store looks at it again rather
+ * than at an earlier open's word, that one that may not read it (`--agy-reads=off`) resumes a conversation an earlier
+ * open found clean, and that it is handed over as before when its store cannot be made clean.
  */
 
 const DESKTOP_SESSION = "claude-sess-1";
@@ -123,7 +124,7 @@ test("a conversation that holds a dead launcher's servers is cleaned in agy's st
   expect(world.harness.sessionMappings.get(DESKTOP_SESSION)).toEqual({
     agySessionId: OLD_AGY,
     lastSyncedUuid: "u-Ship it",
-    hasPinnedServers: true,
+    hasPinnedServers: false,
   });
 });
 
@@ -155,7 +156,27 @@ test("a conversation no record speaks for is cleaned and resumed the same way", 
 
   expect(callsOf(world.agy, "session/resume").map((call) => call.sessionId)).toContain(OLD_AGY);
   expect(callsOf(world.agy, "session/new")).toEqual([]);
-  expect(world.harness.sessionMappings.get(DESKTOP_SESSION)?.hasPinnedServers).toBeUndefined();
+  expect(world.harness.sessionMappings.get(DESKTOP_SESSION)?.hasPinnedServers).toBe(false);
+});
+
+test("a conversation an earlier open found clean is resumed by a launch that may not read agy's store", async () => {
+  const first = worldOf({
+    mapping: { agySessionId: OLD_AGY, lastSyncedUuid: "prior-a1", hasPinnedServers: true },
+    unpin: unpinnedInStore,
+  });
+  await runTurn(first.deps, "Ship it");
+  const leftByFirst = first.harness.sessionMappings.get(DESKTOP_SESSION);
+  if (leftByFirst === undefined) {
+    throw new Error("the first open left no record");
+  }
+  const next = worldOf({
+    mapping: leftByFirst,
+    unpin: () => ({ kind: "kept", reason: "agy's own files are not opened here (--agy-reads=off)" }),
+  });
+  await runTurn(next.deps, "And the notes");
+
+  expect(callsOf(next.agy, "session/resume").map((call) => call.sessionId)).toContain(OLD_AGY);
+  expect(callsOf(next.agy, "session/new")).toEqual([]);
 });
 
 test("a conversation whose store cannot be made clean is left as it was and goes on in a new one, as before", async () => {

@@ -1,21 +1,40 @@
-import { closeSync, constants, fsyncSync, mkdirSync, openSync, unlinkSync, writeSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  fsyncSync,
+  linkSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeSync,
+} from "node:fs";
 
 /*
  * Confined `node:fs` for keeping the first original of something seatd-pipe is about to change in another program's
- * store (`agy-pinned-servers.sqlite.ts`), so it can be put back by hand. The file is created owner-only and
- * exclusively, so a later run never replaces the first original, and is on disk before the caller goes on. Bun's file
- * API takes no creation mode and cannot refuse an existing file. `11-bun-native-policy.md` lists the exception.
+ * store (`agy-pinned-servers.sqlite.ts`), so it can be put back by hand. The original is written whole, owner-only,
+ * under a name of its own in the same folder and synced, and only then linked to its place; link(2) refuses when
+ * anything is already there, a dangling link included, and replaces nothing. So the place holds either nothing or a
+ * whole, synced original, wherever the process stops. What is already at the place is handed back, its bytes when
+ * it is a regular file, for the caller to judge whether it is an original; nothing is judged here. Bun's file API
+ * takes no creation mode and cannot refuse an existing file. `11-bun-native-policy.md` lists the exception.
  */
 
 const OWNER_ONLY = 0o600;
 const OWNER_DIR = 0o700;
 const EXCLUSIVE_FLAGS: number =
   constants.O_WRONLY + constants.O_CREAT + constants.O_EXCL + constants.O_NOFOLLOW;
+const READ_WITHOUT_FOLLOWING: number = constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK;
 
-type FirstOriginal = "saved" | "already-kept";
+type FirstOriginal =
+  /** The original is now whole and synced at its place. */
+  | { readonly kind: "saved" }
+  /** Something was already at its place and was left there: its bytes when it is a regular file, else none. */
+  | { readonly kind: "found"; readonly existing: Uint8Array | undefined };
 
-function isAlreadyThere(error: unknown): boolean {
-  return error instanceof Error && "code" in error && error.code === "EEXIST";
+function hasCode(error: unknown, code: string): boolean {
+  return error instanceof Error && "code" in error && error.code === code;
 }
 
 function syncDirSync(dir: string): void {
@@ -27,36 +46,61 @@ function syncDirSync(dir: string): void {
   }
 }
 
-/**
- * Writes `bytes` to `dir/name`, owner-only, and syncs the file and its folder, unless a first original is already
- * kept there, which is left as it is. Throws when it cannot, so the caller changes nothing.
- */
-function keepFirstOriginalSync(dir: string, name: string, bytes: Uint8Array): FirstOriginal {
-  mkdirSync(dir, { recursive: true, mode: OWNER_DIR });
-  let descriptor: number;
-  try {
-    descriptor = openSync(`${dir}/${name}`, EXCLUSIVE_FLAGS, OWNER_ONLY);
-  } catch (error: unknown) {
-    if (isAlreadyThere(error)) {
-      return "already-kept";
-    }
-    throw error;
-  }
+function writeWholeSync(path: string, bytes: Uint8Array): void {
+  const descriptor = openSync(path, EXCLUSIVE_FLAGS, OWNER_ONLY);
   try {
     let written = 0;
     while (written < bytes.length) {
       written += writeSync(descriptor, bytes, written);
     }
     fsyncSync(descriptor);
-  } catch (error: unknown) {
-    // A part of the original is no original: it goes, so a later run saves the whole one instead of keeping it.
+  } finally {
     closeSync(descriptor);
-    unlinkSync(`${dir}/${name}`);
+  }
+}
+
+/** The bytes at `path` when it is a regular file; none for a link, a folder or anything else. */
+function regularFileBytesSync(path: string): Uint8Array | undefined {
+  let descriptor: number;
+  try {
+    descriptor = openSync(path, READ_WITHOUT_FOLLOWING);
+  } catch (error: unknown) {
+    if (hasCode(error, "ELOOP")) {
+      return undefined;
+    }
     throw error;
   }
-  closeSync(descriptor);
+  try {
+    if (!fstatSync(descriptor).isFile()) {
+      return undefined;
+    }
+    return new Uint8Array(readFileSync(descriptor));
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+/**
+ * Keeps `bytes` at `dir/name`, owner-only and synced with its folder, unless something is already there, which is
+ * left as it is and handed back. Throws when it can do neither, so the caller changes nothing.
+ */
+function keepFirstOriginalSync(dir: string, name: string, bytes: Uint8Array): FirstOriginal {
+  mkdirSync(dir, { recursive: true, mode: OWNER_DIR });
+  const place = `${dir}/${name}`;
+  const pending = `${dir}/.${name}.${crypto.randomUUID()}`;
+  try {
+    writeWholeSync(pending, bytes);
+    linkSync(pending, place);
+  } catch (error: unknown) {
+    if (!hasCode(error, "EEXIST")) {
+      throw error;
+    }
+    return { kind: "found", existing: regularFileBytesSync(place) };
+  } finally {
+    rmSync(pending, { force: true });
+  }
   syncDirSync(dir);
-  return "saved";
+  return { kind: "saved" };
 }
 
 export type { FirstOriginal };

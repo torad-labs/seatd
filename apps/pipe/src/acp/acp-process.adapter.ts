@@ -3,7 +3,10 @@ import {
   unpinAgyConversation,
 } from "../adapters/agy-state/agy-pinned-servers.sqlite.ts";
 import type { AgyState } from "../adapters/agy-state/agy-state.adapter.ts";
-import { keepFirstOriginalSync } from "../adapters/host-files/first-original-file.adapter.ts";
+import {
+  type FirstOriginal,
+  keepFirstOriginalSync,
+} from "../adapters/host-files/first-original-file.adapter.ts";
 import { resolveMcpLaunchInputs } from "../adapters/host-files/mcp-launch-files.adapter.ts";
 import type {
   AcpSessionDeps,
@@ -119,13 +122,12 @@ function agyUnpinOf(
     unpinAgyConversation: (id: string): Promise<AgyUnpinOutcome> =>
       unpinAgyConversation(Bun.env.HOME, id, {
         reads: bridge.agyReads,
-        keepOriginal: (original: Uint8Array): void => {
+        keepOriginal: (original: Uint8Array): FirstOriginal =>
           keepFirstOriginalSync(
             `${sessionsDir}/${AGY_ORIGINALS_DIR}`,
             `${id}${AGY_ORIGINAL_SUFFIX}`,
             original,
-          );
-        },
+          ),
       }),
   };
 }
