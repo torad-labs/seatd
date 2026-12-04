@@ -14,6 +14,7 @@ import {
   isEffort,
   isSameModel,
   listedIdOf,
+  ownModelNamedBy,
   permissionModeOfArgs,
   pickerFormOf,
   pickerModelsOf,
@@ -42,6 +43,20 @@ test("a listed id with a date after it names that id, as Desktop takes it", () =
   expect(listedIdOf("claude-opus-5-5-20261001", PICKER)).toBe(OPUS);
   expect(listedIdOf("claude-opus-5-5-20261001[1m]", PICKER)).toBe(OPUS);
   expect(listedIdOf(OPUS, ["claude-opus-5-5-20261001", FABLE])).toBe("claude-opus-5-5-20261001");
+});
+
+test("the caller's own model in another case is named by its own id, with the window asked for and none else", () => {
+  expect(ownModelNamedBy("Claude-Opus-5-5", OPUS)).toBe(OPUS);
+  expect(ownModelNamedBy("Claude-Opus-5-5", `${OPUS}[1m]`)).toBe(OPUS);
+  expect(ownModelNamedBy("CLAUDE-OPUS-5-5[1m]", OPUS)).toBe(`${OPUS}[1m]`);
+  expect(ownModelNamedBy("Claude-Opus-5-5[200k]", `${OPUS}[1m]`)).toBe(`${OPUS}[200k]`);
+});
+
+test("no other name is the caller's own model: another model, a family word, a short name or a caller that has none", () => {
+  expect(ownModelNamedBy("Claude-Sonnet-5-5", OPUS)).toBeUndefined();
+  expect(ownModelNamedBy("opus", OPUS)).toBeUndefined();
+  expect(ownModelNamedBy("claude-opus-5-5-20261001", OPUS)).toBeUndefined();
+  expect(ownModelNamedBy("Claude-Opus-5-5", undefined)).toBeUndefined();
 });
 
 /** Each name Desktop starts on the caller's model with nothing said, so each is refused here. */
