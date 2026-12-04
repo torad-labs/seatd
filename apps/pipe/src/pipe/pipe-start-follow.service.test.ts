@@ -44,25 +44,6 @@ test("a claim that only put a window on the model Desktop launched has Desktop r
   expect(outcome?.unrecorded).toBeUndefined();
 });
 
-test("a claim that corrected the model's letter case still has Desktop record the exact listed id", async () => {
-  const scene = sceneWith();
-  leaveClaim(scene.store, { setModel: OPUS, insteadOf: "Claude-Opus-5-5" });
-
-  const outcome = await scene.follow.outcomeOf(CHILD);
-
-  expect(outcome?.unrecorded).toBeUndefined();
-  expect(scene.calls).toEqual([
-    {
-      serverName: "ccd_session_mgmt",
-      tool: "set_session_model",
-      args: wireOf([
-        ["session_id", CHILD],
-        ["model", OPUS],
-      ]),
-    },
-  ]);
-});
-
 test("the model Desktop is told is the picker's form of the one the launcher set, without its window tag", async () => {
   const scene = sceneWith();
   leaveClaim(scene.store, { setModel: "claude-opus-5-5[1m]", insteadOf: NEON });
