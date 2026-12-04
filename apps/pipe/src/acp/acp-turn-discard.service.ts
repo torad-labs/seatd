@@ -64,4 +64,4 @@ function readRetryNote(state: WakeupState): void {
   }
 }
 
-export { discardSelfTurnAttempt, discardUserTurnAttempt, readRetryNote };
+export { awaitRetry, discardSelfTurnAttempt, discardUserTurnAttempt, readRetryNote };
