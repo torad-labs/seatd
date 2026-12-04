@@ -92,7 +92,9 @@ async function waitReady(child: Bun.Subprocess<"ignore", "pipe", "pipe">): Promi
 
 test("two calls of one conversation announced alike before either launches are never mistaken for each other", async () => {
   await inScene(PLAIN, async ({ witness, launch }) => {
-    const cmd = "printf r; sleep 600";
+    // The `:` after the sleep keeps each shell running its command line on every bash: bash 5 would otherwise become
+    // the `sleep` itself, and bash 3.2 (macOS) would not.
+    const cmd = "printf r; sleep 600; :";
     await runHook(witness, commandCall("call_a", cmd));
     await runHook(witness, commandCall("call_b", cmd));
     const first = launch(cmd);
@@ -103,9 +105,9 @@ test("two calls of one conversation announced alike before either launches are n
 
     const launches = await Array.fromAsync(new Bun.Glob("*").scan(`${witness.dir}/launches`));
     expect(launches).toEqual([]);
-    // With no record, neither stop signals anything: no shell alone still shows the command line.
-    expect(await stop(witness, "call_a", cmd)).toBe("none");
-    expect(await stop(witness, "call_b", cmd)).toBe("none");
+    // With no record, a stop falls back to the command line, which both shells show, so neither stop signals anything.
+    expect(await stop(witness, "call_a", cmd)).toBe("ambiguous");
+    expect(await stop(witness, "call_b", cmd)).toBe("ambiguous");
     expect(isRunning(first)).toBe(true);
     expect(isRunning(second)).toBe(true);
 
