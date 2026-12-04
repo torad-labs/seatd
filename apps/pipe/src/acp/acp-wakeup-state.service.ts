@@ -164,6 +164,7 @@ function closeSelfTurn(
     tellDesktop(state.session, live, "idle");
   } else if (live !== undefined) {
     live.drawer.endTurn({
+      userMessageUuid: null,
       stopReason,
       error: undefined,
       durationMs: Math.max(0, state.session.deps.now() - state.selfTurnStartedAt),

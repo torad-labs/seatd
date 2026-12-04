@@ -135,6 +135,7 @@ function resultFrame(context: FrameContext, end: TurnEnd): JsonRecord {
   return wireObject([
     ["type", "result"],
     ["subtype", "success"],
+    ["user_message_uuid", end.userMessageUuid],
     ["is_error", end.error !== undefined],
     ["duration_ms", end.durationMs],
     ["duration_api_ms", end.durationMs],
@@ -151,10 +152,11 @@ function resultFrame(context: FrameContext, end: TurnEnd): JsonRecord {
   ]);
 }
 
-function errorResultFrame(context: FrameContext, error: string): JsonRecord {
+function errorResultFrame(context: FrameContext, error: string, userMessageUuid?: string): JsonRecord {
   return wireObject([
     ["type", "result"],
     ["subtype", "error_during_execution"],
+    ["user_message_uuid", userMessageUuid],
     ["is_error", true],
     ["duration_ms", 0],
     ["duration_api_ms", 0],

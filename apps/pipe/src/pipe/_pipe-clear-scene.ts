@@ -148,6 +148,7 @@ async function onSession(
     readonly firstLines?: readonly string[];
     readonly hasSeatdLines?: boolean;
     beforeRecordRead?(): Promise<void>;
+    beforeOutput?(bytes: Uint8Array): Promise<void> | undefined;
     onStart?(started: FakeProcess, index: number): void;
     sleep?(ms: number, scene: (ms: number) => Promise<void>): Promise<void>;
   },
@@ -161,6 +162,20 @@ async function onSession(
     const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
     host.send([INITIALIZE, ...(options?.firstLines ?? [])].map((line) => `${line}\n`).join(""));
     let launched: PipeRunDeps = desktop.deps;
+    const output = launched.desktop;
+    const beforeOutput = options?.beforeOutput;
+    if (output !== undefined && beforeOutput !== undefined) {
+      launched = {
+        ...launched,
+        desktop: {
+          ...output,
+          write: async (bytes: Uint8Array): Promise<void> => {
+            await beforeOutput(bytes);
+            await output.write(bytes);
+          },
+        },
+      };
+    }
     const read = options?.beforeRecordRead;
     if (read !== undefined) {
       launched = {

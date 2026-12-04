@@ -1,9 +1,9 @@
 import type { DesktopRecord, DesktopTurnFrames } from "./pipe-desktop.port.ts";
-import { topLevelStringOf } from "./pipe-json-field.policy.ts";
 import {
   anonymousEchoOf,
   type DesktopRequest,
   type InputKey,
+  resultOwnerOf,
   seatLineOf,
   uuidOfUserLine,
 } from "./pipe-open-turn.policy.ts";
@@ -17,7 +17,7 @@ import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
  * runs one and while it holds a message it has not taken: one sent while it was idle, until its turn starts, and one
  * sent while a turn ran, until the program echoes it under its uuid, taken into that turn or starting its own after
  * the `result`. A message the program holds that is withdrawn owes no `result`, so it keeps nothing open. Anonymous
- * admissions have distinct places in the same queue. A result with no preceding echo pays for the oldest one only.
+ * admissions have distinct places in the same queue. Only an unattributed result relies on observed turn order.
  */
 
 const INTERRUPT_SUBTYPE = "interrupt";
@@ -93,10 +93,10 @@ function takeInput(ledger: Ledger, key: InputKey): void {
 }
 
 function takeEcho(ledger: Ledger, key: InputKey, uuid: string | undefined): void {
-  ledger.pending.delete(key);
-  if (ledger.first === key) {
+  if (ledger.first === undefined || ledger.pending.has(ledger.first)) {
     ledger.first = uuid ?? key;
   }
+  ledger.pending.delete(key);
 }
 
 function readTurnLine(ledger: Ledger, line: string, isUser: boolean): void {
@@ -128,20 +128,25 @@ function readTurnLine(ledger: Ledger, line: string, isUser: boolean): void {
   }
 }
 
-/** A result naming another pending admission does not end this turn. Untagged pre-echo results pay the oldest. */
+/** A source-attributed result pays only its own input. A different echoed turn remains owed; an
+ * unechoed first is still in pending. Only legacy results rely on the observed turn or input order. */
 function readResult(ledger: Ledger, line: string): void {
-  let key = ledger.first;
-  if (!ledger.isTurnStarted) {
-    key = ledger.pending.values().next().value;
-  }
-  if (ledger.pending.size > 0) {
-    const named = topLevelStringOf(line, "user_message_uuid");
-    if (named !== undefined && named !== key && ledger.pending.delete(named)) {
+  const owner = resultOwnerOf(line);
+  if (owner === undefined) {
+    let key = ledger.first;
+    if (!ledger.isTurnStarted) {
+      key = ledger.pending.values().next().value;
+    }
+    if (key !== undefined) {
+      takeInput(ledger, key);
+    }
+  } else {
+    if (owner !== null) {
+      ledger.pending.delete(owner);
+    }
+    if (ledger.first !== undefined && ledger.first !== owner && !ledger.pending.has(ledger.first)) {
       return;
     }
-  }
-  if (key !== undefined) {
-    takeInput(ledger, key);
   }
   ledger.first = undefined;
   ledger.isTurnStarted = false;

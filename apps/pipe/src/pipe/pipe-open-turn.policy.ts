@@ -86,6 +86,17 @@ function parsed(line: string): Readonly<Record<string, unknown>> | undefined {
   return undefined;
 }
 
+/** null is the translator's positive statement that this result belongs to no user, not a missing legacy field. */
+function resultOwnerOf(line: string): string | null | undefined {
+  if (line.includes('"user_message_uuid"')) {
+    const owner = parsed(line)?.user_message_uuid;
+    if (owner === null || typeof owner === "string") {
+      return owner;
+    }
+  }
+  return undefined;
+}
+
 function controlLineOf(record: Readonly<Record<string, unknown>>): SeatLine {
   const type = stringOf(record, "type");
   if (type === "control_response") {
@@ -227,4 +238,4 @@ function anonymousEchoOf(line: string, pending: ReadonlySet<InputKey>): Anonymou
 }
 
 export type { DesktopRequest, InputKey };
-export { anonymousEchoOf, inputKeyOf, seatLineOf, uuidOfUserLine };
+export { anonymousEchoOf, inputKeyOf, resultOwnerOf, seatLineOf, uuidOfUserLine };
