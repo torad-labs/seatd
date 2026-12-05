@@ -74,7 +74,8 @@ test("parses PLANNER_RESPONSE tool_calls and thinking into task_progress and par
       },
     },
     {
-      taskId: "sub-call-1",
+      taskId: "review-row",
+      toolUseId: "sub-call-1",
       description: "Codebase Researcher",
       isBackgrounded: false,
       model: "claude-antigravity--gem-4-neon",
@@ -86,7 +87,8 @@ test("parses PLANNER_RESPONSE tool_calls and thinking into task_progress and par
     wireObject([
       ["type", "system"],
       ["subtype", "task_progress"],
-      ["task_id", "sub-call-1"],
+      ["task_id", "review-row"],
+      ["tool_use_id", "sub-call-1"],
       ["summary", "Read main.ts · Running git status"],
     ]),
   );

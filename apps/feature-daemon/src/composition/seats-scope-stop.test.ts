@@ -31,3 +31,31 @@ describe("runScopeStop rejection handling", () => {
     expect(seat.pid).toBeGreaterThan(0);
   });
 });
+
+test.each(["failed", "threw", "rejected"])(
+  "an episode Stop reports false when its scope stop %s, then retries",
+  async (failure) => {
+    const world = createSeatWorld({ isCapping: true });
+    const { episode } = await world.spawned(spawnRequest("child"));
+    if (episode === undefined) {
+      throw new Error("the spawned child has no episode");
+    }
+    const { stop } = world.scopes;
+    if (failure === "failed") {
+      world.scopes.failNextStops(1);
+    } else {
+      world.scopes.stop = (): Promise<never> => {
+        if (failure === "threw") {
+          throw new Error("scope stop threw");
+        }
+        return Promise.reject(new Error("scope stop rejected"));
+      };
+    }
+
+    expect(await world.seats.killEpisode(episode)).toBe(false);
+    expect(world.scopes.running).toHaveLength(1);
+    world.scopes.stop = stop;
+    world.clock.advance(SCOPE_STOP_RETRY_MS);
+    await until(() => world.scopes.running.length === 0);
+  },
+);

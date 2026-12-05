@@ -4,7 +4,7 @@ import type { JsonRecord, JsonValue } from "./acp-json.types.ts";
 import type { AppliedMcpServer } from "./acp-mcp-status.types.ts";
 import type { AcpMcpServer } from "./acp-mcp-transport.types.ts";
 import type { SdkBridgeHandle, SdkBridgeOptions, SdkMcpManifest } from "./acp-sdk-bridge.types.ts";
-import type { AcpSessionEdges } from "./acp-session-deps.types.ts";
+import type { AcpSessionEdges, ConnectionLaunches } from "./acp-session-deps.types.ts";
 import type { AgyCommand, DiscoveredSkills } from "./acp-skills.types.ts";
 import type { TrackedTaskMeta } from "./acp-task.types.ts";
 
@@ -88,10 +88,14 @@ interface AcpConnection {
   request(method: string, params: JsonRecord): Promise<AcpAnswer>;
   post(method: string, params: JsonRecord): number | undefined;
   notify(method: string, params: JsonRecord): boolean;
+  /** Resolves after stdin has written and flushed the notification, not when the agent acts on it. */
+  notifyFlushed?(method: string, params: JsonRecord): Promise<boolean>;
   respond(id: JsonValue, result: JsonRecord): boolean;
   refuse(id: JsonValue, options: { readonly code: number; readonly message: string }): boolean;
   incoming(): AsyncIterable<JsonRecord>;
   lastWords(): string;
+  /** Stops the commands this connection's `agy` ran, through its own launch witness and no other's. */
+  readonly launches?: ConnectionLaunches | undefined;
   close(): void;
 }
 
@@ -157,7 +161,7 @@ interface SubagentStepEvent {
 }
 
 interface SubagentWatcher {
-  bindConversationId(conversationId: string): void;
+  bindConversationId(conversationId: string | undefined): void;
   stop(): void;
 }
 

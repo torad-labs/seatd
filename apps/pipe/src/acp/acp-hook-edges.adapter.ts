@@ -1,6 +1,7 @@
 import type { AcpSessionDeps, ClaudeLaunchArgs } from "./acp.types.ts";
 import type { AcpBridgeConfig } from "./acp-bridge-config.policy.ts";
 import { createBunAcpConnection } from "./acp-channel.adapter.ts";
+import type { ConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
 import type { HookTable } from "./acp-hook-edge.types.ts";
 import { childEnvWith } from "./acp-hook-env.policy.ts";
 import { createHookRunner } from "./acp-hook-run.adapter.ts";
@@ -34,8 +35,8 @@ interface HookProcessOptions {
   readonly cwd: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly configDir: string | undefined;
-  /** The launch witness `agy` starts with (`acp-launch-witness.adapter.ts`); none when launches are not witnessed. */
-  readonly witness?: { readonly dir: string; readonly binDir: string } | undefined;
+  /** Makes each `agy` connection its own launch witness (`acp-connection-witnesses.adapter.ts`); none leaves launches unwitnessed. */
+  readonly witnesses?: Pick<ConnectionWitnesses, "start"> | undefined;
   /** The folder `agy` reads the session's MCP servers from (`acp-agy-registration.adapter.ts`); none without one. */
   readonly mcpFolder?: string | undefined;
   transcriptPathOf(sessionId: string): string | undefined;
@@ -59,16 +60,19 @@ async function hookEdgesOf(options: HookProcessOptions): Promise<Pick<AcpSession
   const startAgy: AcpSessionDeps["startAgy"] = (
     launch: ClaudeLaunchArgs,
     started?: { readonly hookEnv: Readonly<Record<string, string>> },
-  ) =>
-    Promise.resolve(
+  ) => {
+    // One environment for the witness and the `agy` it watches: its shims resolve the shells that `agy`'s PATH finds.
+    const childEnv = childEnvWith(env, started?.hookEnv ?? {});
+    return Promise.resolve(
       createBunAcpConnection(launch, {
         bridge,
         cwd,
-        env: childEnvWith(env, started?.hookEnv ?? {}),
-        witness: options.witness,
+        env: childEnv,
+        witness: options.witnesses?.start(childEnv),
         mcpFolder: options.mcpFolder,
       }),
     );
+  };
   if (Object.keys(table).length === 0) {
     return { startAgy, hooks: undefined };
   }

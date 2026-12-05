@@ -3,11 +3,9 @@ import type { Compaction } from "./acp-compaction.types.ts";
 import { toolResultTextOf } from "./acp-control.policy.ts";
 import { resultFrame, toolResultBlockOf, toolResultFrame } from "./acp-frames.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
+import { bindSubagentConversationId, hasBoundSubagentConversation } from "./acp-subagent-bindings.service.ts";
 import { stopAwaitedSubagent } from "./acp-subagent-stop.service.ts";
-import {
-  conversationIdFromUpdate,
-  subagentConversationIdFromText,
-} from "./acp-subagent-transcript.policy.ts";
+import { conversationIdFromUpdate } from "./acp-subagent-transcript.policy.ts";
 import { toolCardOf } from "./acp-tool-cards.policy.ts";
 import { compactTranscript, endCompactingShown, showCompacting } from "./acp-turn-compaction.service.ts";
 import type { DrawerState, TurnDrawerDeps } from "./acp-turn-drawer.types.ts";
@@ -21,10 +19,8 @@ import {
   recordTranscript,
 } from "./acp-turn-stream.service.ts";
 import {
-  bindSubagentConversationId,
   completeTrackedTask,
   emitTaskProgress,
-  hasBoundSubagentConversation,
   isTerminalToolStatus,
   registerTrackedTask,
   startTrackedToolTask,
@@ -44,9 +40,9 @@ interface TurnDrawer extends DrawerTaskMethods, DrawerRecordMethods {
   beginTurn(options: { readonly model: string; readonly isSilent: boolean }): void;
   /** `agy` compacts before it answers the turn begun: Desktop is told until `agy` draws, compacts or the turn ends. */
   showCompacting(): void;
-  onUpdate(update: JsonRecord): void;
-  onUpdateOutsideTurn(update: JsonRecord): void;
-  cardForCall(call: JsonRecord): ToolCard;
+  onUpdate(update: JsonRecord, source?: "acp"): void;
+  onAcpUpdateOutsideTurn(update: JsonRecord): void;
+  cardForCall(call: JsonRecord, source?: "acp"): ToolCard;
   presentToolCard(toolCallId: string, card: ToolCard): void;
   setToolResultOverride(toolCallId: string, text: string): void;
   completeSyntheticToolUse(toolCallId: string, text: string): void;
@@ -87,7 +83,8 @@ function emitToolResultFrame(
 function canTrackAsyncSubagent(state: DrawerState, toolCallId: string, text: string): boolean {
   return (
     hasBoundSubagentConversation(state, toolCallId) ||
-    (text.trim().length === 0 && state.subagentWatchers.has(toolCallId))
+    (state.subagentWatchers.has(toolCallId) &&
+      (text.trim().length === 0 || conversationIdFromUpdate({ rawOutput: text }) !== undefined))
   );
 }
 
@@ -135,15 +132,18 @@ function registerBackgroundedCommand(state: DrawerState, text: string): void {
   }
 }
 
-function handleToolUpdate(state: DrawerState, update: JsonRecord, isOutsideTurn: boolean): void {
+function handleToolUpdate(state: DrawerState, update: JsonRecord, source?: "acp" | "outside"): void {
   const toolCallId = stringField(update, "toolCallId");
   if (toolCallId === undefined) {
     return;
   }
   const text = toolResultTextOf(update);
-  const conversationId = conversationIdFromUpdate(update) ?? subagentConversationIdFromText(text);
-  if (conversationId !== undefined) {
-    bindSubagentConversationId(state, toolCallId, conversationId);
+  const isOutsideTurn = source === "outside";
+  if (source !== undefined && state.trackedTasks.get(toolCallId)?.isAcpSpawn === true) {
+    const conversationId = conversationIdFromUpdate(update);
+    if (conversationId !== undefined) {
+      bindSubagentConversationId(state, toolCallId, conversationId);
+    }
   }
   const status = stringField(update, "status");
   if (!isTerminalToolStatus(status)) {
@@ -181,7 +181,7 @@ function emitToolCard(state: DrawerState, toolCallId: string, card: ToolCard): v
   }
 }
 
-function handleActiveUpdate(state: DrawerState, update: JsonRecord): void {
+function handleActiveUpdate(state: DrawerState, update: JsonRecord, source?: "acp"): void {
   if (!state.isTurnActive || state.isSilent) {
     return;
   }
@@ -194,13 +194,10 @@ function handleActiveUpdate(state: DrawerState, update: JsonRecord): void {
   } else if (kind === "agent_thought_chunk") {
     appendChunk(state, "thinking", stringField(recordField(update, "content"), "text") ?? "");
   } else if (kind === "tool_call") {
-    emitToolCard(
-      state,
-      stringField(update, "toolCallId") ?? state.deps.uuid(),
-      toolCardOf(update, state.mcpServerNames),
-    );
+    const id = stringField(update, "toolCallId");
+    emitToolCard(state, id ?? state.deps.uuid(), toolCardOf(update, state.mcpServerNames, source));
   } else if (kind === "tool_call_update") {
-    handleToolUpdate(state, update, false);
+    handleToolUpdate(state, update, source);
   }
 }
 
@@ -267,13 +264,14 @@ function createTurnDrawer(deps: TurnDrawerDeps): TurnDrawer {
         showCompacting(state);
       }
     },
-    onUpdate: (update: JsonRecord): void => handleActiveUpdate(state, update),
-    onUpdateOutsideTurn: (update: JsonRecord): void => {
+    onUpdate: (update: JsonRecord, source?: "acp"): void => handleActiveUpdate(state, update, source),
+    onAcpUpdateOutsideTurn: (update: JsonRecord): void => {
       if (stringField(update, "sessionUpdate") === "tool_call_update") {
-        handleToolUpdate(state, update, true);
+        handleToolUpdate(state, update, "outside");
       }
     },
-    cardForCall: (call: JsonRecord): ToolCard => toolCardOf(call, state.mcpServerNames),
+    cardForCall: (call: JsonRecord, source?: "acp"): ToolCard =>
+      toolCardOf(call, state.mcpServerNames, source),
     presentToolCard: (toolCallId: string, card: ToolCard): void =>
       presentToolCardInTurn(state, toolCallId, card),
     setToolResultOverride: (toolCallId: string, text: string): void => {

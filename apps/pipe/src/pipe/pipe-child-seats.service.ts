@@ -1,8 +1,12 @@
 import { describeFailure } from "@seatd/client/client-failure";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { err as errOf, ok, type Result } from "@seatd/protocol/protocol-result";
+import {
+  isSeatEpisodeId,
+  KILL_EPISODE_CAPABILITY,
+  KILL_EPISODE_VERB,
+} from "@seatd/protocol/verb-kill-episode";
 import { activityOfRow, readListResult, type SeatRow } from "@seatd/protocol/verb-results-roster";
-import { readKillResult } from "@seatd/protocol/verb-results-seat-input";
 import {
   childBackgroundTasksLine,
   childTaskNotificationLine,
@@ -15,6 +19,7 @@ import {
   stopTaskAckLine,
   stopTaskErrorLine,
   type TrackedChildSeat,
+  UNREPORTED_END_SUMMARY,
 } from "./pipe-child-seats.policy.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
 import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
@@ -22,15 +27,15 @@ import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
 /*
  * Surfaces any `seatd` child seat spawned from inside a Desktop pipe seat (where `requester === "seat:<parent>"`)
  * as a native Claude Desktop background subagent pane (`task_started`, `task_progress`, `task_notification`,
- * `background_tasks_changed`), and wires Desktop's `stop_task` control request to `seatd`'s `kill` verb,
- * checking the kill outcome before hiding the child seat from Desktop.
+ * `background_tasks_changed`), and wires Desktop's `stop_task` control request to `seatd`'s `killEpisode` verb,
+ * acknowledging delivery separately from the roster update that ends the task.
  */
 
 const POLL_INTERVAL_MS = 1500;
 
 interface ChildSeatClient {
   listSeats(): Promise<readonly SeatRow[] | undefined>;
-  killSeat(seat: string): Promise<Result<void, string>>;
+  killEpisode(episodeId: string): Promise<Result<void, string>>;
 }
 
 interface ChildSeatSource {
@@ -51,11 +56,33 @@ interface WatcherState {
   readonly source: ChildSeatSource;
   readonly stdout: StdoutRelay;
   readonly active: Map<string, TrackedChildSeat>;
-  readonly stoppedByUser: Set<string>;
+  readonly acknowledgedStops: Set<string>;
   readonly onError: ((line: string) => void) | undefined;
   uuid(): string;
   isStopped: boolean;
   isPolling: boolean;
+}
+
+/** A colon cannot occur in a seat name, including legacy names. Only episode keys authorize Stop. */
+function childKeyOf(row: SeatRow): string {
+  if (isSeatEpisodeId(row.id)) {
+    return `episode:${row.id}`;
+  }
+  return row.seat;
+}
+
+function trackedChild(key: string, row: SeatRow): TrackedChildSeat {
+  let episodeId: string | undefined;
+  if (isSeatEpisodeId(row.id)) {
+    episodeId = row.id;
+  }
+  return {
+    key,
+    episodeId,
+    description: descriptionOfSeat(row),
+    activity: activityOfRow(row),
+    work: row.work,
+  };
 }
 
 function reconcileLiveChildren(
@@ -63,27 +90,21 @@ function reconcileLiveChildren(
   sessionId: string,
   childrenBySeat: ReadonlyMap<string, SeatRow>,
 ): boolean {
-  for (const seat of state.stoppedByUser) {
-    if (!childrenBySeat.has(seat)) {
-      state.stoppedByUser.delete(seat);
-    }
-  }
   let hasChangedList = false;
-  for (const row of childrenBySeat.values()) {
-    if (!(row.hasExited || state.stoppedByUser.has(row.seat))) {
-      const existing = state.active.get(row.seat);
-      const next: TrackedChildSeat = {
-        seat: row.seat,
-        description: descriptionOfSeat(row),
-        activity: activityOfRow(row),
-        work: row.work,
-      };
+  for (const [key, row] of childrenBySeat) {
+    if (!row.hasExited) {
+      const existing = state.active.get(key);
+      const next = trackedChild(key, row);
       if (existing === undefined) {
-        state.active.set(row.seat, next);
+        state.active.set(key, next);
         state.stdout.insertLine(childTaskStartedLine(next, { sessionId, uuid: state.uuid() }));
         hasChangedList = true;
-      } else if (existing.activity !== next.activity || existing.work !== next.work) {
-        state.active.set(row.seat, next);
+      } else if (
+        existing.description !== next.description ||
+        existing.activity !== next.activity ||
+        existing.work !== next.work
+      ) {
+        state.active.set(key, next);
         const meta = { sessionId, uuid: state.uuid(), summary: progressSummaryOfSeat(row) };
         state.stdout.insertLine(childTaskProgressLine(next, meta));
       }
@@ -98,12 +119,19 @@ function reconcileExitedChildren(
   childrenBySeat: ReadonlyMap<string, SeatRow>,
 ): boolean {
   let hasChangedList = false;
-  for (const [seat] of [...state.active.entries()]) {
+  for (const [seat, tracked] of [...state.active.entries()]) {
     const row = childrenBySeat.get(seat);
     if (row === undefined || row.hasExited) {
       state.active.delete(seat);
-      const outcome = exitOutcomeOfSeat(row);
-      state.stdout.insertLine(childTaskNotificationLine({ seat, ...outcome, sessionId, uuid: state.uuid() }));
+      const outcome = exitOutcomeOfSeat(row, state.acknowledgedStops.delete(seat));
+      if (outcome === undefined) {
+        const meta = { sessionId, uuid: state.uuid(), summary: UNREPORTED_END_SUMMARY };
+        state.stdout.insertLine(childTaskProgressLine(tracked, meta));
+      } else {
+        state.stdout.insertLine(
+          childTaskNotificationLine({ seat, ...outcome, sessionId, uuid: state.uuid() }),
+        );
+      }
       hasChangedList = true;
     }
   }
@@ -114,7 +142,7 @@ function reconcileRows(state: WatcherState, sessionId: string, rows: readonly Se
   const childrenBySeat = new Map<string, SeatRow>();
   for (const row of rows) {
     if (row.requester === state.parentRequester && row.seat !== state.parentSeat) {
-      childrenBySeat.set(row.seat, row);
+      childrenBySeat.set(childKeyOf(row), row);
     }
   }
   const liveChanged = reconcileLiveChildren(state, sessionId, childrenBySeat);
@@ -152,6 +180,13 @@ async function stopChildSeat(
   state: WatcherState,
   stop: { readonly requestId: string; readonly seat: string },
 ): Promise<void> {
+  const entry = state.active.get(stop.seat);
+  if (state.isStopped || entry?.episodeId === undefined) {
+    state.stdout.insertLine(
+      stopTaskErrorLine(stop.requestId, "Child seat invocation could not be identified; nothing was stopped"),
+    );
+    return;
+  }
   const client = state.source.client();
   if (client === undefined) {
     const reason = "seatd daemon is unavailable";
@@ -163,7 +198,7 @@ async function stopChildSeat(
   }
   let outcome: Result<void, string>;
   try {
-    outcome = await client.killSeat(stop.seat);
+    outcome = await client.killEpisode(entry.episodeId);
   } catch (error: unknown) {
     outcome = errOf(describeError(error));
   }
@@ -174,20 +209,8 @@ async function stopChildSeat(
     );
     return;
   }
-  state.stoppedByUser.add(stop.seat);
-  const sessionId = state.stdout.sessionId();
-  if (state.active.delete(stop.seat) && sessionId !== undefined) {
-    const stopped = {
-      seat: stop.seat,
-      status: "stopped" as const,
-      summary: "Stopped from Desktop",
-      sessionId,
-      uuid: state.uuid(),
-    };
-    state.stdout.insertLine(childTaskNotificationLine(stopped));
-    state.stdout.insertLine(
-      childBackgroundTasksLine([...state.active.values()], { sessionId, uuid: state.uuid() }),
-    );
+  if (state.active.has(stop.seat)) {
+    state.acknowledgedStops.add(stop.seat);
   }
   state.stdout.insertLine(stopTaskAckLine(stop.requestId));
 }
@@ -212,12 +235,21 @@ function clientOfSeatd(client: SeatdClient): ChildSeatClient {
       }
       return undefined;
     },
-    killSeat: async (seat: string): Promise<Result<void, string>> => {
-      const killed = await client.call("kill", { args: { seat }, read: readKillResult });
-      if (killed.ok) {
-        return ok(undefined);
+    killEpisode: async (episodeId: string): Promise<Result<void, string>> => {
+      if (!client.hasCapability(KILL_EPISODE_CAPABILITY)) {
+        return errOf("the daemon does not support stopping an exact seat episode");
       }
-      return errOf(describeFailure(killed.error));
+      const killed = await client.call("killEpisode", {
+        args: { episodeId },
+        read: KILL_EPISODE_VERB.readResult,
+      });
+      if (!killed.ok) {
+        return errOf(describeFailure(killed.error));
+      }
+      if (!killed.value.isKilled) {
+        return errOf("the daemon did not confirm the stop request for this seat episode");
+      }
+      return ok(undefined);
     },
   };
 }
@@ -236,7 +268,7 @@ function createChildSeatWatcher(options: {
     source: options.source,
     stdout: options.stdout,
     active: new Map(),
-    stoppedByUser: new Set(),
+    acknowledgedStops: new Set(),
     onError: options.onError,
     uuid: options.uuid ?? ((): string => crypto.randomUUID()),
     isStopped: false,

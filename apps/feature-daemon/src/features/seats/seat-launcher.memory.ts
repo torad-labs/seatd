@@ -95,6 +95,7 @@ function createMemoryProcess(spec: ProcessSpec, pid: number): MemoryProcess {
     resize: (next: GridSize): void => {
       state.size = next;
     },
+    isSignalBound: (): boolean => !state.hasExited,
     signal: (signal: SeatSignal): void => {
       signalProcess(state, signal);
     },

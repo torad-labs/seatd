@@ -1,13 +1,15 @@
 import {
   announceLaunchSync,
+  announceLegacyLaunchSync,
   createLaunchWitnessDirSync,
-  forgetAnnouncementSync,
+  readLaunchRecordSync,
   removeLaunchWitnessDirSync,
 } from "../adapters/host-files/launch-witness-files.adapter.ts";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
 import { ACP_LAUNCH_HOOK_FLAG } from "../pipe/pipe-model-launch.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { parseJsonRecordLine } from "./acp-json.policy.ts";
+import { type LaunchIdentity, launchIdentityOf } from "./acp-launch-identity.policy.ts";
 import {
   launchHookReplyOf,
   launchHooksFileOf,
@@ -18,11 +20,11 @@ import {
 } from "./acp-launch-witness.policy.ts";
 
 /*
- * The launch witness of a `seatd-pipe --acp` process (`acp-launch-witness.policy.ts`): its folder, made once before
- * `agy` starts and removed with the translator, and the hook `agy` runs from it, which is this program started as
+ * The launch witness of a `seatd-pipe --acp` process (`acp-launch-witness.policy.ts`): its private folder, removed with its connection, and the hook `agy` runs from it, which is this program started as
  * `seatd-pipe --acp-launch-hook <folder>`.
  */
 
+const BOUND_LAUNCH_FLAG = "--bound-launch";
 const DENY_SCHEDULE_FLAG = "--deny-schedule";
 const PATH_VARIABLE = "PATH";
 const DEFAULT_TEMP_DIR = "/tmp";
@@ -32,12 +34,6 @@ interface LaunchWitness {
   readonly dir: string;
   /** Put first on `agy`'s PATH. */
   readonly binDir: string;
-  /**
-   * A call that has ended launches nothing more, so what its hook announced goes. One that never launched (refused,
-   * cancelled, run by a shell with no shim) would otherwise stand beside the next call with the same command, and
-   * the shim, unable to tell the two apart, would record neither.
-   */
-  forget(callId: string): void;
   close(): void;
 }
 
@@ -48,21 +44,34 @@ interface LaunchWitnessOptions {
   log(line: string): void;
 }
 
+/** Do not put a user's directory name into shell input. */
+function scopeOf(dir: string): string {
+  return new Bun.CryptoHasher("sha256").update(dir).digest("hex");
+}
+
 function runtimeRootsOf(env: LaunchWitnessOptions["env"]): readonly string[] {
   return [env.XDG_RUNTIME_DIR, env.TMPDIR, DEFAULT_TEMP_DIR].filter(
     (root): root is string => root?.startsWith("/") === true,
   );
 }
 
-function forgetLaunch(options: LaunchWitnessOptions, dir: string, callId: string): void {
-  if (launchNameOfTask(callId) !== callId) {
-    return;
+/** The identity known under a Desktop name, including uncertainty; no command-line inference is made here. */
+function recordedLaunchOf(
+  dir: string,
+  taskId: string,
+): { readonly identity: LaunchIdentity; readonly names: readonly string[] } | undefined {
+  const name = launchNameOfTask(taskId);
+  if (name === undefined) {
+    return undefined;
   }
-  try {
-    forgetAnnouncementSync(dir, callId);
-  } catch (error: unknown) {
-    options.log(`seatd-pipe: launch witness: could not forget ${callId}: ${describeError(error)}`);
+  const record = readLaunchRecordSync(dir, name);
+  if (record === undefined) {
+    return undefined;
   }
+  if (record === "ambiguous") {
+    return { identity: { kind: "ambiguous" }, names: [] };
+  }
+  return { identity: launchIdentityOf(record.arrivals), names: record.names };
 }
 
 /** The witness's folder in the first runtime folder that takes it; none, said once, when none does. */
@@ -73,16 +82,19 @@ function createLaunchWitness(options: LaunchWitnessOptions): LaunchWitness | und
   let failure = "no runtime folder";
   for (const root of runtimeRootsOf(env)) {
     const dir = `${root}/${name}`;
-    const hookArgv = [self.path, ...self.leadingArgs, ACP_LAUNCH_HOOK_FLAG, dir];
+    const hookArgv = [self.path, ...self.leadingArgs, ACP_LAUNCH_HOOK_FLAG, dir, BOUND_LAUNCH_FLAG];
     if (options.isScheduleDenied) {
       hookArgv.push(DENY_SCHEDULE_FLAG);
     }
     const shims = WITNESSED_SHELLS.flatMap((shell) => {
-      const realShell = Bun.which(shell, { [PATH_VARIABLE]: env.PATH ?? "" });
+      if (env.PATH === undefined) {
+        return [];
+      }
+      const realShell = Bun.which(shell, { [PATH_VARIABLE]: env.PATH });
       if (realShell === null) {
         return [];
       }
-      return [{ name: shell, script: launchShimOf({ dir, realShell }) }];
+      return [{ name: shell, script: launchShimOf({ dir, realShell, scope: scopeOf(dir) }) }];
     });
     try {
       createLaunchWitnessDirSync(root, name, {
@@ -92,32 +104,41 @@ function createLaunchWitness(options: LaunchWitnessOptions): LaunchWitness | und
       return {
         dir,
         binDir: `${dir}/bin`,
-        forget: (callId: string): void => forgetLaunch(options, dir, callId),
         close: (): void => removeLaunchWitnessDirSync(dir),
       };
     } catch (error: unknown) {
       failure = describeError(error);
     }
   }
-  options.log(`seatd-pipe: commands will be stopped by their command line; no launch witness (${failure})`);
+  options.log(`seatd-pipe: cannot identify command processes for Stop Task; no launch witness (${failure})`);
   return undefined;
 }
 
 /**
- * `seatd-pipe --acp-launch-hook <folder> [--deny-schedule]`, as `agy` runs it before a schedule or a command: reads
- * the call on stdin, announces a command's launch, and answers on stdout. A call it cannot read or announce is
- * allowed as it is, since `agy` fails a call whose hook fails.
+ * With --bound-launch, return the annotated command only after its invocation has a binding on disk.
+ * Hooks registered by older translators have no such flag and still write their original announcement format.
  */
 async function runAcpLaunchHook(argv: readonly string[]): Promise<number> {
   const [dir, ...flags] = argv;
-  let reply = launchHookReplyOf({ kind: "allow", announcement: undefined });
+  let reply = launchHookReplyOf({
+    kind: "deny",
+    reason: "Launch hook could not record the call; nothing was started.",
+  });
   try {
     const input = parseJsonRecordLine(await Bun.stdin.text());
     const verdict = launchHookVerdictOf(input, { isScheduleDenied: flags.includes(DENY_SCHEDULE_FLAG) });
-    if (verdict.kind === "allow" && verdict.announcement !== undefined && dir !== undefined) {
-      announceLaunchSync(dir, verdict.announcement);
+    let binding: { readonly scope: string; readonly token: string } | undefined;
+    if (verdict.kind === "allow" && verdict.announcement !== undefined) {
+      if (dir === undefined) {
+        throw new Error("missing launch directory");
+      }
+      if (flags.includes(BOUND_LAUNCH_FLAG)) {
+        binding = { scope: scopeOf(dir), token: announceLaunchSync(dir, verdict.announcement) };
+      } else {
+        announceLegacyLaunchSync(dir, verdict.announcement);
+      }
     }
-    reply = launchHookReplyOf(verdict);
+    reply = launchHookReplyOf(verdict, binding);
   } catch (error: unknown) {
     process.stderr.write(`seatd-pipe: launch hook: ${describeError(error)}\n`);
   }
@@ -126,4 +147,4 @@ async function runAcpLaunchHook(argv: readonly string[]): Promise<number> {
 }
 
 export type { LaunchWitness };
-export { createLaunchWitness, runAcpLaunchHook };
+export { createLaunchWitness, recordedLaunchOf, runAcpLaunchHook };

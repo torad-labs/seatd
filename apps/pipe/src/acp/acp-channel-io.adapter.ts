@@ -18,8 +18,13 @@ interface PendingRequest {
   readonly timer: ReturnType<typeof setTimeout> | undefined;
 }
 
+type Child = Bun.Subprocess<"pipe", "pipe", "pipe">;
+type AgyProcess = Pick<Child, "stdout" | "stderr" | "exited" | "exitCode" | "signalCode" | "kill"> & {
+  readonly stdin: Pick<Child["stdin"], "write" | "flush" | "end">;
+};
+
 interface AgyChannel {
-  readonly proc: Bun.Subprocess<"pipe", "pipe", "pipe">;
+  readonly proc: AgyProcess;
   readonly encoder: TextEncoder;
   readonly pending: Map<number, PendingRequest>;
   readonly queue: JsonRecord[];
@@ -33,7 +38,7 @@ interface AgyChannel {
   stderrTail: string;
 }
 
-function hasProcessExited(proc: Bun.Subprocess<"pipe", "pipe", "pipe">): boolean {
+function hasProcessExited(proc: AgyProcess): boolean {
   return proc.exitCode !== null || proc.signalCode !== null;
 }
 
@@ -112,22 +117,38 @@ function closeChannel(channel: AgyChannel): void {
   }
 }
 
-function writeChannelJson(channel: AgyChannel, payload: JsonRecord): boolean {
+/** Synchronous senders observe immediate refusal; delivery-sensitive callers await both sink operations. */
+function sendChannelJson(channel: AgyChannel, payload: JsonRecord): boolean | Promise<boolean> {
   if (channel.isEnded) {
     return false;
   }
   try {
-    void Promise.resolve(
-      channel.proc.stdin.write(channel.encoder.encode(`${JSON.stringify(payload)}\n`)),
-    ).catch((error: unknown) => noteWriteFailure(channel, error));
-    void Promise.resolve(channel.proc.stdin.flush()).catch((error: unknown) =>
-      noteWriteFailure(channel, error),
+    const { stdin } = channel.proc;
+    const written = stdin.write(channel.encoder.encode(`${JSON.stringify(payload)}\n`));
+    let flushed: number | Promise<number>;
+    if (typeof written === "number") {
+      flushed = stdin.flush();
+    } else {
+      flushed = written.then(() => stdin.flush());
+    }
+    if (typeof flushed === "number") {
+      return true;
+    }
+    return flushed.then(
+      () => true,
+      (error: unknown) => {
+        noteWriteFailure(channel, error);
+        return false;
+      },
     );
-    return true;
   } catch (error: unknown) {
     noteWriteFailure(channel, error);
     return false;
   }
+}
+
+function writeChannelJson(channel: AgyChannel, payload: JsonRecord): boolean {
+  return sendChannelJson(channel, payload) !== false;
 }
 
 function resolvePending(channel: AgyChannel, id: number, parsed: JsonRecord): void {
@@ -236,4 +257,4 @@ function startChannelDrains(channel: AgyChannel): void {
 }
 
 export type { AgyChannel };
-export { closeChannel, startChannelDrains, writeChannelJson };
+export { closeChannel, sendChannelJson, startChannelDrains, writeChannelJson };

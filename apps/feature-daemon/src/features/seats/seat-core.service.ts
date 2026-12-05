@@ -12,6 +12,7 @@ import type { EpisodeEnd, SpawnRequest } from "./seat.types.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
 import type { OutputLogSink } from "./seat-output-log.port.ts";
 import type { ExternalLaunch } from "./seat-pipe.port.ts";
+import type { ScopeStopOutcome } from "./seat-scopes.port.ts";
 import type { SeatServiceDeps, SpawnFailure } from "./seat-service-deps.port.ts";
 import type { TerminalReplay } from "./terminal-holder.port.ts";
 
@@ -39,7 +40,7 @@ export interface SeatRuntime {
   rawTerminals?: Set<symbol>;
   stopTimer: TimerId | undefined;
   /** The scope stop most recently started; a kill waits for it to answer. */
-  pendingStop: Promise<void> | undefined;
+  pendingStop: Promise<ScopeStopOutcome> | undefined;
   /** The labels the spawn stamps on this generation's episode (17-evaluation-layer.md section 1.4). */
   readonly labels: LabelMap;
   /**

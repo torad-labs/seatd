@@ -4,9 +4,12 @@ import type { AcpBridgeConfig } from "./acp-bridge-config.policy.ts";
 import {
   type AgyChannel,
   closeChannel,
+  sendChannelJson,
   startChannelDrains,
   writeChannelJson,
 } from "./acp-channel-io.adapter.ts";
+import { agyCommandStops } from "./acp-command-stop.adapter.ts";
+import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 /*
  * Stdio JSON-RPC subprocess channel for `seatd-pipe --acp`: spawns an ACP-speaking binary, bounds non-prompt
@@ -50,7 +53,7 @@ function requestOnChannel(channel: AgyChannel, method: string, params: JsonRecor
   return deferred.promise;
 }
 
-function connectionOfChannel(channel: AgyChannel): AcpConnection {
+function connectionOfChannel(channel: AgyChannel, witness: LaunchWitness | undefined): AcpConnection {
   return {
     request: (method: string, params: JsonRecord): Promise<AcpAnswer> =>
       requestOnChannel(channel, method, params),
@@ -64,6 +67,8 @@ function connectionOfChannel(channel: AgyChannel): AcpConnection {
     },
     notify: (method: string, params: JsonRecord): boolean =>
       writeChannelJson(channel, { jsonrpc: "2.0", method, params }),
+    notifyFlushed: async (method: string, params: JsonRecord): Promise<boolean> =>
+      await sendChannelJson(channel, { jsonrpc: "2.0", method, params }),
     respond: (id: JsonValue, result: JsonRecord): boolean =>
       writeChannelJson(channel, { jsonrpc: "2.0", id, result }),
     refuse: (id: JsonValue, failure: { readonly code: number; readonly message: string }): boolean =>
@@ -89,7 +94,12 @@ function connectionOfChannel(channel: AgyChannel): AcpConnection {
       }),
     }),
     lastWords: (): string => channel.stderrTail,
-    close: (): void => closeChannel(channel),
+    launches: agyCommandStops,
+    close: (): void => {
+      closeChannel(channel);
+      // The agent's shells that outlive it read no folder then: a shim that finds none runs its shell as it is.
+      witness?.close();
+    },
   };
 }
 
@@ -100,8 +110,11 @@ function createBunAcpConnection(
     readonly cwd: string;
     readonly env: Readonly<Record<string, string | undefined>>;
     readonly controlTimeoutMs?: number | undefined;
-    /** The launch witness's folder and shims (`acp-launch-witness.adapter.ts`), for an agent that takes folders. */
-    readonly witness?: { readonly dir: string; readonly binDir: string } | undefined;
+    /**
+     * The connection's own launch witness, for an agent that takes folders. It is the connection's from here: closed
+     * with it, or at once when the agent cannot be started.
+     */
+    readonly witness?: LaunchWitness | undefined;
     /** The folder the agent reads the session's MCP servers from, for an agent that takes folders. */
     readonly mcpFolder?: string | undefined;
   },
@@ -116,7 +129,9 @@ function createBunAcpConnection(
   }
   if (options.witness !== undefined && bridge.addDirFlag !== undefined) {
     cmd.push(bridge.addDirFlag, options.witness.dir);
-    env = { ...env, [PATH_VARIABLE]: `${options.witness.binDir}:${env.PATH ?? ""}` };
+    if (env.PATH !== undefined) {
+      env = { ...env, [PATH_VARIABLE]: `${options.witness.binDir}:${env.PATH}` };
+    }
   }
   if (options.mcpFolder !== undefined && bridge.addDirFlag !== undefined) {
     cmd.push(bridge.addDirFlag, options.mcpFolder);
@@ -135,14 +150,23 @@ function createBunAcpConnection(
       stderr: "pipe",
     });
   } catch (error) {
+    options.witness?.close();
     return { connection: undefined, reason: `${bridge.binary} could not be started (${String(error)})` };
   }
+  return { connection: createAcpChannel(proc, options.controlTimeoutMs, options.witness), reason: "" };
+}
+
+function createAcpChannel(
+  proc: AgyChannel["proc"],
+  controlTimeoutMs?: number,
+  witness?: LaunchWitness,
+): AcpConnection {
   const channel: AgyChannel = {
     proc,
     encoder: new TextEncoder(),
     pending: new Map(),
     queue: [],
-    controlTimeoutMs: options.controlTimeoutMs ?? DEFAULT_CONTROL_TIMEOUT_MS,
+    controlTimeoutMs: controlTimeoutMs ?? DEFAULT_CONTROL_TIMEOUT_MS,
     waiter: undefined,
     exitGraceTimer: undefined,
     killTimer: undefined,
@@ -152,7 +176,7 @@ function createBunAcpConnection(
     stderrTail: "",
   };
   startChannelDrains(channel);
-  return { connection: connectionOfChannel(channel), reason: "" };
+  return connectionOfChannel(channel, witness);
 }
 
-export { createBunAcpConnection };
+export { createAcpChannel, createBunAcpConnection };

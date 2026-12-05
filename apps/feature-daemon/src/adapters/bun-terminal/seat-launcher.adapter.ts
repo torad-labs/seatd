@@ -153,6 +153,7 @@ function createSeatProcess(options: {
         }
       }
     },
+    isSignalBound: (): boolean => !hasExited,
     signal: (signal: SeatSignal): void => {
       if (hasExited) {
         return;

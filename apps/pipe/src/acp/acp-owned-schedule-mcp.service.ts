@@ -102,6 +102,7 @@ function timingOf(args: JsonRecord): OwnedScheduleTiming | undefined {
 function registerOwnedSchedule(drawer: TurnDrawer, task: OwnedSchedule): void {
   drawer.registerExternalTask({
     taskId: task.id,
+    rowId: task.id,
     taskType: "local_bash",
     description: task.description ?? "Scheduled wakeup",
     isBackgrounded: true,

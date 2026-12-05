@@ -8,6 +8,12 @@ import { isTranscriptForPrompt, subagentStepsFromChunk } from "./acp-subagent-tr
  * `~/.gemini/antigravity-cli/brain/<conversationId>/.system_generated/logs/transcript.jsonl` (by authoritative
  * conversation id or newest unclaimed prompt-head match), stops scanning after a bounded discovery timeout,
  * and tails newly appended `PLANNER_RESPONSE` lines without `node:*`.
+ *
+ * A transcript a watcher followed belongs to that watcher's spawn for as long as the process lives: once the watcher
+ * stops, because its task ended or because the connection it drew for was replaced, no later watcher discovers it.
+ * The drawer that claims conversations is made again with each connection, so without this memory a new spawn with
+ * the same prompt would adopt a finished sibling's transcript and draw its whole progress again under its own row.
+ * Discovery only chooses what to draw; it never gives a task a conversation to cancel (`acp-subagent-bindings.service.ts`).
  */
 
 const POLL_INTERVAL_MS = 500;
@@ -28,6 +34,8 @@ interface WatchState {
   readonly parentSessionId: string;
   readonly startedAt: number;
   readonly discoveryTimeoutMs: number;
+  /** The conversations earlier watchers of this process followed to their end. */
+  readonly retired: Set<string>;
   readonly isConversationClaimed: ((conversationId: string) => boolean) | undefined;
   readonly onConversationId: ((conversationId: string) => void) | undefined;
   readonly onDiscoveryTimeout: (() => void) | undefined;
@@ -44,7 +52,7 @@ interface WatchState {
 }
 
 async function matchTranscript(state: WatchState, id: string): Promise<DiscoveredTranscript | undefined> {
-  if (id === state.parentSessionId || state.isConversationClaimed?.(id) === true) {
+  if (id === state.parentSessionId || state.retired.has(id) || state.isConversationClaimed?.(id) === true) {
     return undefined;
   }
   const stat = await state.agy.statTranscript(id);
@@ -149,7 +157,12 @@ type WatchInput = Parameters<SubagentWatchPort["watch"]>[0];
 
 function watchStateOf(
   input: WatchInput,
-  edges: { readonly agy: AgyState; readonly discoveryTimeoutMs: number; stopTimer(): void },
+  edges: {
+    readonly agy: AgyState;
+    readonly discoveryTimeoutMs: number;
+    readonly retired: Set<string>;
+    stopTimer(): void;
+  },
 ): WatchState {
   return {
     agy: edges.agy,
@@ -157,6 +170,7 @@ function watchStateOf(
     parentSessionId: input.parentSessionId,
     startedAt: Date.now(),
     discoveryTimeoutMs: edges.discoveryTimeoutMs,
+    retired: edges.retired,
     isConversationClaimed: input.isConversationClaimed,
     onConversationId: input.onConversationId,
     onDiscoveryTimeout: input.onDiscoveryTimeout,
@@ -173,12 +187,12 @@ function watchStateOf(
   };
 }
 
-/** The conversation `agy` named for this subagent: its transcript is tailed from the start, over any discovered. */
-function bindConversation(state: WatchState, conversationId: string): void {
-  if (state.isStopped || conversationId.length === 0) {
+/** Follow the named conversation, or rediscover when ACP assigned the tentative transcript to a sibling. */
+function bindConversation(state: WatchState, conversationId: string | undefined): void {
+  if (state.isStopped || conversationId === "") {
     return;
   }
-  state.isAuthoritative = true;
+  state.isAuthoritative = conversationId !== undefined;
   if (state.conversationId !== conversationId) {
     state.conversationId = conversationId;
     state.byteOffset = 0;
@@ -193,7 +207,12 @@ function bindConversation(state: WatchState, conversationId: string): void {
 
 function startWatch(
   input: WatchInput,
-  edges: { readonly agy: AgyState; readonly pollMs: number; readonly discoveryTimeoutMs: number },
+  edges: {
+    readonly agy: AgyState;
+    readonly pollMs: number;
+    readonly discoveryTimeoutMs: number;
+    readonly retired: Set<string>;
+  },
 ): SubagentWatcher {
   let timer: ReturnType<typeof setInterval> | undefined;
   const stopTimer = (): void => {
@@ -208,8 +227,11 @@ function startWatch(
   }, edges.pollMs);
   scheduleSubagentPoll(state);
   return {
-    bindConversationId: (conversationId: string): void => bindConversation(state, conversationId),
+    bindConversationId: (conversationId: string | undefined): void => bindConversation(state, conversationId),
     stop: (): void => {
+      if (state.conversationId !== undefined) {
+        state.retired.add(state.conversationId);
+      }
       state.isStopped = true;
       state.generation += 1;
       stopTimer();
@@ -224,12 +246,13 @@ function createSubagentWatchPort(
 ): SubagentWatchPort {
   const pollMs = options?.pollMs ?? POLL_INTERVAL_MS;
   const discoveryTimeoutMs = options?.discoveryTimeoutMs ?? DEFAULT_DISCOVERY_TIMEOUT_MS;
+  const retired = new Set<string>();
   return {
     watch: (input: WatchInput): SubagentWatcher => {
       if (!agy.canRead) {
         return { bindConversationId: (): void => undefined, stop: (): void => undefined };
       }
-      return startWatch(input, { agy, pollMs, discoveryTimeoutMs });
+      return startWatch(input, { agy, pollMs, discoveryTimeoutMs, retired });
     },
   };
 }

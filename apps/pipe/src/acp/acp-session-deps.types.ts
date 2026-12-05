@@ -12,12 +12,12 @@ import type { PeerEdges } from "./acp-peer.types.ts";
 
 /*
  * The edges of a `seatd-pipe --acp` session beyond `acp.types.ts`'s `AcpSessionDeps`, which extends this: what the
- * session holds `agy`'s tool budget to, the process table through which a Desktop `stop_task` stops a command `agy`
+ * session holds `agy`'s tool budget to, the cancellation edge for a command `agy`
  * runs, and what `get_context_usage` reads of `agy`'s context.
  */
 
 /**
- * What stopping a command did: signalled its group, found it not running, found two running it alike, or could not
+ * What stopping a command did: signalled its group, found it not running, found its launch ambiguous, or could not
  * tell which process runs it, which says nothing of whether it still does.
  */
 type CommandStop = "stopped" | "none" | "ambiguous" | "unidentified";
@@ -37,6 +37,17 @@ interface CommandStopResult {
   readonly knownAs?: readonly string[] | undefined;
 }
 
+/**
+ * What one `agy` connection's own launch witness (`acp-launch-witness.adapter.ts`) does for the commands that
+ * connection ran, and only for them: no other connection's calls are seen or stopped through it.
+ */
+interface ConnectionLaunches {
+  /**
+   * Stops only through a handle bound to this invocation. Without one, it must not signal or report exit.
+   */
+  stopCommand(target: CommandStopTarget): Promise<CommandStopResult>;
+}
+
 interface OwnedScheduleClock {
   now(): number;
   armAt(at: number, wake: () => void): () => void;
@@ -48,13 +59,6 @@ interface AcpSessionEdges extends PeerEdges {
   readonly hooks?: SettingsHooks | undefined;
   /** The servers the person keeps from the agent or routes through the bridge, read once at start (`--acp-mcp-share`). */
   readonly mcpShare?: McpShare | undefined;
-  /**
-   * Stops a command `agy` runs among this process's descendants, by signalling its process group: the process its
-   * call was witnessed to launch, or else the one shell running `bash -c <command>`; what it did.
-   */
-  stopCommand?(target: CommandStopTarget): Promise<CommandStopResult>;
-  /** A tool call has ended: what the launch witness was told of it, if it never launched, goes. */
-  forgetLaunch?(callId: string): void;
   /** The context size at which the agent compacts on its own (`--acp-compact-at`); none when it is not known to. */
   readonly compactAt?: number | undefined;
   /** Each conversation's measured baseline, so a resumed bridge has it. */
@@ -97,4 +101,11 @@ interface AcpSessionEdges extends PeerEdges {
   readonly rosterSettleMs?: number | undefined;
 }
 
-export type { AcpSessionEdges, CommandStop, CommandStopResult, CommandStopTarget, OwnedScheduleClock };
+export type {
+  AcpSessionEdges,
+  CommandStop,
+  CommandStopResult,
+  CommandStopTarget,
+  ConnectionLaunches,
+  OwnedScheduleClock,
+};

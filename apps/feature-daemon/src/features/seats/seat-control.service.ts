@@ -1,10 +1,12 @@
+import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import { ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatGone, SeatSignal } from "./seat.types.ts";
-import type { SeatCore, SeatRuntime } from "./seat-core.service.ts";
+import type { SeatCore, SeatGeneration, SeatRuntime } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
+import type { ScopeStopOutcome } from "./seat-scopes.port.ts";
 import { seatGone } from "./seat-state-view.policy.ts";
 
 /** Bytes for one seat. */
@@ -49,6 +51,18 @@ function typeIfStillLive(core: SeatCore, target: SeatBytes, seatProcess: SeatPro
     return;
   }
   seatProcess.write(target.bytes, "caller");
+}
+
+/** Deliver to the captured runtime. Lifecycle dispatch and scope retries keep that generation, not its name. */
+async function stopGeneration(generation: SeatGeneration): Promise<ScopeStopOutcome | undefined> {
+  dispatch(generation, { kind: "killRequested" });
+  return await generation.runtime.pendingStop;
+}
+
+async function stopBoundProcess(generation: SeatGeneration, child: SeatProcess): Promise<boolean> {
+  await stopGeneration(generation);
+  const { signal } = await child.exited;
+  return signal === "SIGKILL" || signal === "SIG9";
 }
 
 /** Keys to a live seat, typed in the seat's input turn. */
@@ -136,6 +150,36 @@ export function forgetExitedSeat(core: SeatCore, seat: SeatName): boolean {
 }
 
 /**
+ * Only the exact live episode qualifies, and a true answer is evidence the stop happened. A scoped seat's stop is bound
+ * to its scope, so it answers true only when the scope reports `stopped`: `gone` stopped nothing and `failed` is
+ * unknown, and the seat's own retries go on. A scopeless seat answers true only once its process's exit was observed,
+ * and only when its process says a signal reaches it through a bound handle: a process whose signal would be queued, or
+ * that is known by its pid alone, is refused before anything is dispatched, so it stays live with nothing sent.
+ */
+export async function killEpisode(core: SeatCore, episode: EpisodeId): Promise<boolean> {
+  const record = core.deps.registry.live().find((candidate) => candidate.episode === episode);
+  if (record === undefined) {
+    return false;
+  }
+  const { state } = record;
+  if (state.kind !== "live") {
+    return false;
+  }
+  const runtime = core.runtimes.get(record.seat);
+  if (runtime === undefined) {
+    return false;
+  }
+  const generation = { core, seat: record.seat, runtime };
+  if (state.scope !== undefined) {
+    return (await stopGeneration(generation)) === "stopped";
+  }
+  if (runtime.process?.isSignalBound?.() !== true) {
+    return false;
+  }
+  return await stopBoundProcess(generation, runtime.process);
+}
+
+/**
  * Resolves once the kill is issued and, for a scoped seat, its first scope stop has answered. With an
  * `episodeLabel`, the seat is killed only if its current generation was spawned under exactly that label.
  */
@@ -167,7 +211,6 @@ export async function killSeat(
   if (record.state.kind !== "live") {
     return seatGone(seat);
   }
-  dispatch({ core, seat, runtime }, { kind: "killRequested" });
-  await runtime.pendingStop;
+  await stopGeneration({ core, seat, runtime });
   return ok();
 }

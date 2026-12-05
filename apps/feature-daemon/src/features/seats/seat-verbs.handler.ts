@@ -1,5 +1,6 @@
 import { withExtensionFields } from "@seatd/protocol/extension-fields";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
+import type { KillEpisodeArguments } from "@seatd/protocol/verb-kill-episode";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import type { KillArguments, SignalArguments, WriteArguments } from "@seatd/protocol/verbs-seat-input";
 import type { NoArguments, SeatArguments } from "@seatd/protocol/verbs-seat-or-nothing";
@@ -7,6 +8,7 @@ import type { SpawnArguments } from "@seatd/protocol/verbs-spawn-labels";
 import { invalidSeatNameFailure, seatUnknownFailure } from "@seatd/protocol/wire-refusals";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
+import { parseSeatId } from "#kernel/seat-id.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
 import { connectionOwned } from "./connection-owned.policy.ts";
@@ -209,6 +211,12 @@ async function runKill(context: SeatContext, args: KillArguments): Promise<VerbR
   return { kind: "reply", result: { killed: true } };
 }
 
+async function runKillEpisode(context: SeatContext, args: KillEpisodeArguments): Promise<VerbReply> {
+  const episode = parseSeatId(args.episodeId);
+  const killed = episode !== undefined && (await context.features.seats.killEpisode(episode));
+  return { kind: "reply", result: { killed } };
+}
+
 function runAlive(context: SeatContext, args: SeatArguments): Promise<VerbReply> {
   const { features } = context;
   const seat = parseSeatName(args.seat);
@@ -226,7 +234,7 @@ function runAlive(context: SeatContext, args: SeatArguments): Promise<VerbReply>
 interface SeatVerbPorts extends SeatListPorts {
   readonly seats: Pick<
     SeatService,
-    "spawn" | "write" | "signal" | "kill" | "list" | "isAlive" | "liveEpisode" | "isPipeSeat"
+    "spawn" | "write" | "signal" | "kill" | "killEpisode" | "list" | "isAlive" | "liveEpisode" | "isPipeSeat"
   >;
   readonly attribution: {
     recordAttachWrite(request: {
@@ -244,6 +252,7 @@ interface SeatVerbs {
   readonly write: VerbHandler<WriteArguments, VerbReply>;
   readonly signal: VerbHandler<SignalArguments, VerbReply>;
   readonly kill: VerbHandler<KillArguments, VerbReply>;
+  readonly killEpisode: VerbHandler<KillEpisodeArguments, VerbReply>;
   readonly list: VerbHandler<NoArguments, VerbReply>;
   readonly alive: VerbHandler<SeatArguments, VerbReply>;
 }
@@ -254,6 +263,7 @@ function seatVerbs(features: SeatVerbPorts): SeatVerbs {
     write: handlerOf(features, { run: runWrite }),
     signal: handlerOf(features, { run: runSignal }),
     kill: handlerOf(features, { run: runKill }),
+    killEpisode: handlerOf(features, { run: runKillEpisode }),
     list: handlerOf(features, { run: runList }),
     alive: handlerOf(features, { run: runAlive }),
   };

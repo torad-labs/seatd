@@ -10,7 +10,14 @@ import type { DrawerState, SubagentStopWaiter } from "./acp-turn-drawer.types.ts
 
 /** Keeps a stop for a subagent still running, to be made with its conversation once it is known. */
 function awaitSubagentStop(state: DrawerState, taskId: string, waiter: SubagentStopWaiter): void {
-  if (!(state.trackedTasks.has(taskId) && state.subagentWatchers.has(taskId))) {
+  if (!(state.trackedTasks.get(taskId)?.isAcpSpawn === true && state.subagentWatchers.has(taskId))) {
+    waiter.abandon();
+    return;
+  }
+  if (
+    [...state.subagentTaskByConversationId.values()].includes(taskId) &&
+    !state.authoritativeSubagentTasks.has(taskId)
+  ) {
     waiter.abandon();
     return;
   }
@@ -21,7 +28,7 @@ function awaitSubagentStop(state: DrawerState, taskId: string, waiter: SubagentS
 /** Makes the stops Desktop asked of a running subagent before its conversation was known, once it is. */
 function stopAwaitedSubagent(state: DrawerState, taskId: string): void {
   const waiting = state.pendingSubagentStops.get(taskId);
-  if (waiting === undefined) {
+  if (waiting === undefined || !state.authoritativeSubagentTasks.has(taskId)) {
     return;
   }
   for (const [conversationId, mappedTaskId] of state.subagentTaskByConversationId.entries()) {

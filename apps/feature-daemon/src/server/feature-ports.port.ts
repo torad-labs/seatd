@@ -113,6 +113,7 @@ export interface ServerSeats {
   signal(seat: SeatName, signal: SeatSignal): Result<void, SeatGone>;
   /** With `episodeLabel`, only a seat whose current generation was spawned under it (`SeatService.kill`). */
   kill(seat: SeatName, episodeLabel?: string): Promise<Result<void, SeatGone>>;
+  killEpisode(episode: EpisodeId): Promise<boolean>;
   /**
    * Resolves once every spawn of this seat in flight when it was asked has answered; true when
    * there was one. `stop` waits on it, so a seat still waiting for admission is stopped, not missed.

@@ -8,6 +8,7 @@ import {
   findControlReply,
   ROSTER_RESULT,
   type SessionHarness,
+  taskRowId,
   updateEnvelope,
 } from "./_acp-fake.ts";
 import { createFakeSubagentWatch, type FakeSubagentControl } from "./_acp-fake-stores.ts";
@@ -57,7 +58,7 @@ function subagentSpawn(isAnswered: boolean): readonly JsonRecord[] {
 
 function stoppedTasks(emitted: readonly JsonRecord[], taskId: string): readonly unknown[] {
   return emitted
-    .filter((line) => line.subtype === "task_notification" && line.task_id === taskId)
+    .filter((line) => line.subtype === "task_notification" && line.tool_use_id === taskId)
     .map((line) => line.status);
 }
 
@@ -106,7 +107,8 @@ async function earlyStop(spawn = { isAnswered: true }): Promise<EarlyStop> {
   const running = runAcpSession(harness.deps, stdin.iterable);
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Spawn it" } });
   await waitUntil(() => harness.emitted.some((line) => line.subtype === "task_started"));
-  stdin.push(stopLine("stop-early", "sub-early"));
+  const rowId = taskRowId(harness.emitted, "sub-early");
+  stdin.push(stopLine("stop-early", rowId));
   stdin.push(stopLine("stop-after", "nothing-here"));
   // Requests are answered in order, so the stop before this one has been read.
   await waitUntil(() => findControlReply(harness.emitted, "stop-after") !== undefined);
@@ -114,7 +116,7 @@ async function earlyStop(spawn = { isAnswered: true }): Promise<EarlyStop> {
     harness,
     subWatch,
     agy,
-    stop: (requestId: string): void => stdin.push(stopLine(requestId, "sub-early")),
+    stop: (requestId: string): void => stdin.push(stopLine(requestId, rowId)),
     cancels: (): readonly unknown[] =>
       agy.calls.filter((call) => call.method === "session/cancel").map((call) => call.params.sessionId),
     end: async (): Promise<void> => {
@@ -125,16 +127,46 @@ async function earlyStop(spawn = { isAnswered: true }): Promise<EarlyStop> {
   };
 }
 
-test("a subagent stopped before its conversation is known is cancelled and answered the moment it is", async () => {
-  const { harness, subWatch, cancels, end } = await earlyStop();
+test("a transcript match cannot authorize a pending stop; an acknowledgement from the actual spawn can", async () => {
+  const { harness, agy, subWatch, cancels, stop, end } = await earlyStop();
   expect(findControlReply(harness.emitted, "stop-early")).toBeUndefined();
   expect(cancels()).toEqual([]);
   expect(stoppedTasks(harness.emitted, "sub-early")).toEqual([]);
 
-  subWatch.discover("sub-early", SUB_CONVERSATION);
+  subWatch.discover("sub-early", "22222222-2222-4222-8222-222222222222");
+  expect(cancels()).toEqual([]);
+  expect(findControlReply(harness.emitted, "stop-early")).toMatchObject({ response: { subtype: "error" } });
+  agy.emit(
+    updateEnvelope({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "sub-early",
+      rawOutput: { conversationId: SUB_CONVERSATION },
+      status: "in_progress",
+    }),
+  );
+  agy.emit(
+    updateEnvelope({
+      sessionUpdate: "tool_call",
+      toolCallId: "cmd",
+      name: "run_command",
+      kind: "execute",
+      title: "Read",
+    }),
+  );
+  agy.emit(
+    updateEnvelope({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "cmd",
+      status: "completed",
+      rawOutput: { conversationId: SUB_CONVERSATION },
+    }),
+  );
+  await waitUntil(() => stoppedTasks(harness.emitted, "cmd").includes("completed"));
+  stop("stop-bound");
+  await waitUntil(() => findControlReply(harness.emitted, "stop-bound") !== undefined);
   expect(cancels()).toEqual([SUB_CONVERSATION]);
-  expect(findControlReply(harness.emitted, "stop-early")).toMatchObject({ response: { subtype: "success" } });
-  expect(stoppedTasks(harness.emitted, "sub-early")).toEqual(["stopped"]);
+  expect(findControlReply(harness.emitted, "stop-bound")).toMatchObject({ response: { subtype: "success" } });
+  expect(stoppedTasks(harness.emitted, "sub-early")).toEqual([]);
   await end();
 });
 

@@ -8,6 +8,7 @@ import { type AdoptedSeat, takeOverSeats } from "./seat-adoption.service.ts";
 import {
   delegateTerminalReplies,
   forgetExitedSeat,
+  killEpisode,
   killSeat,
   replyToSeat,
   resizeSeat,
@@ -196,6 +197,7 @@ export interface SeatService {
    * that could answer ok. Without it, the seat is killed whichever generation it is.
    */
   kill(seat: SeatName, episodeLabel?: string): Promise<Result<void, SeatGone>>;
+  killEpisode(episode: EpisodeId): Promise<boolean>;
   /**
    * Resolves once every spawn of this seat that was in flight when it was asked has answered, and
    * says whether there was one. A spawn is in flight from its call to its answer. While it waits on
@@ -330,6 +332,7 @@ export function createSeatService(deps: SeatServiceDeps): SeatService {
     resize: (seat: SeatName, size: GridSize) => resizeSeat(core, { seat, size }),
     signal: (seat: SeatName, signal: SeatSignal) => signalSeat(core, { seat, signal }),
     kill: (seat: SeatName, episodeLabel?: string) => killSeat(core, { seat, episodeLabel }),
+    killEpisode: (episode: EpisodeId) => killEpisode(core, episode),
     awaitSpawns: (seat: SeatName) => awaitSpawns(core, seat),
     forgetExited: (seat: SeatName) => forgetExitedSeat(core, seat),
     list: () => listSeats(core),

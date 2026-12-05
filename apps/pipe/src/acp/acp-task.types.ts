@@ -8,6 +8,8 @@ type TrackedTaskKind = "local_agent" | "local_bash";
 interface TrackedTaskMeta {
   readonly taskType: TrackedTaskKind;
   readonly description: string;
+  /** Started by a named invoke_subagent call on this drawer’s ACP connection, not a transcript projection. */
+  readonly isAcpSpawn?: boolean;
   readonly subagentType: string | undefined;
   readonly isBackgrounded: boolean;
   /** The command line `agy` runs, for a `local_bash` task: how a stop finds its process. */

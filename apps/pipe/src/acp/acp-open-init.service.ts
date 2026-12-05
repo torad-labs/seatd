@@ -62,6 +62,7 @@ function drawerOf(
       entrypoint: "claude-desktop",
     },
     transcript: options.transcript,
+    newTaskRowId: () => `acp-task-${deps.uuid()}`,
     parentSessionId: options.parentSessionId,
     subagentWatch: deps.subagentWatch,
     now: () => deps.now(),

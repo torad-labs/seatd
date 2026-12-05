@@ -45,6 +45,7 @@ function faultingProcess(child: SeatProcess, inner: SeatLauncherMemory, faults: 
       }
       child.resize(size);
     },
+    isSignalBound: (): boolean => child.isSignalBound?.() === true,
     signal: (signal: SeatSignal) => child.signal(signal),
     onData: (listener: (chunk: Uint8Array) => void) => child.onData(listener),
     [Symbol.dispose]: () => child[Symbol.dispose](),

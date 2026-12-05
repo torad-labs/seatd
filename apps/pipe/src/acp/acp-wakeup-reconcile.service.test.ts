@@ -193,7 +193,7 @@ test("an unsolicited wakeup survives a thinking pause and closes while its tool 
     harness.emitted.some(
       (line) =>
         line.subtype === "task_started" &&
-        line.task_id === "agy-sess-1/task-4276" &&
+        line.tool_use_id === "agy-sess-1/task-4276" &&
         line.task_type === "local_bash",
     ),
   ).toBe(true);
@@ -217,7 +217,7 @@ test("a late background completion still notifies without stalling a later text-
       harness.emitted.some(
         (line) =>
           line.subtype === "task_notification" &&
-          line.task_id === "agy-sess-1/task-4276" &&
+          line.tool_use_id === "agy-sess-1/task-4276" &&
           line.status === "completed",
       ),
     );

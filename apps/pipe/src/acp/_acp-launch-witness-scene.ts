@@ -1,32 +1,26 @@
+import { type End, endEach, own, ownChild, waitFor } from "./_acp-owned-processes.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { errorCode } from "./acp-error.policy.ts";
-import { parseJsonRecordLine, wireObject } from "./acp-json.policy.ts";
-import { createLaunchWitness, type LaunchWitness } from "./acp-launch-witness.adapter.ts";
+import { parseJsonRecordLine, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import { createLaunchWitness, type LaunchWitness, recordedLaunchOf } from "./acp-launch-witness.adapter.ts";
 
 /*
  * One launch-witness test's world (`acp-launch-witness.adapter.integration.test.ts`): a witness of its own, the hook
- * run as `agy` runs it, and commands launched as `agy` launches them, each ended when the scene closes.
+ * run as `agy` runs it, and commands launched as `agy` launches them, each ended when the scene closes, or by the
+ * test file's `afterAll` (`endOwned`) when a timed-out body never reached its `finally` (`_acp-owned-processes.ts`).
  */
 
 const CONVERSATION = "conv-1";
-const OTHER_CONVERSATION = "conv-2";
 const CONVERSATION_VARIABLE = "ANTIGRAVITY_CONVERSATION_ID";
 const PATH_VARIABLE = "PATH";
 const HOOK_COMMAND = /"command":"(?<command>(?:[^"\\]|\\.)*)"/u;
 const STEP = 7;
-const SETTLE_MS = 20;
-const SETTLE_TRIES = 250;
-const GATE_VARIABLE = "SEATD_TEST_GATE";
-/** The programs a shim takes an announcement away with: `mv` now, and `rm` in the shims before it. */
-const GATED_PROGRAMS: readonly string[] = ["mv", "rm"];
 
 type Launched = Bun.Subprocess<"ignore", "pipe", "pipe">;
 
 interface LaunchOptions {
   readonly conversationId?: string | undefined;
-  /** A folder put on PATH right after the shims', whose programs the shim meets before the system's. */
-  readonly pathFirst?: string | undefined;
-  readonly env?: Readonly<Record<string, string>> | undefined;
+  readonly shell?: string | undefined;
+  readonly args?: readonly string[] | undefined;
 }
 
 /** One test's own witness and processes: integration tests run side by side (`bunfig.toml`). */
@@ -36,30 +30,8 @@ interface Scene {
   launch(command: string, options?: LaunchOptions): Launched;
 }
 
-/** The test's own process: the one a stop looks under, and the one that ends what a scene started. */
-interface SceneHost {
-  readonly pid: number;
-  kill(pid: number, signal: string): void;
-}
-
 interface SceneOptions {
   readonly isScheduleDenied: boolean;
-  readonly host: SceneHost;
-}
-
-/** What a group that holds nothing still running answers: none left, or (macOS) only ended ones not yet reaped. */
-const ENDED_GROUP: ReadonlySet<string> = new Set(["ESRCH", "EPERM"]);
-
-function endGroup(host: SceneHost, child: Launched): void {
-  try {
-    host.kill(-child.pid, "SIGKILL");
-  } catch (error: unknown) {
-    // A group that has already ended is what the test asked for.
-    const code = errorCode(error);
-    if (code === undefined || !ENDED_GROUP.has(code)) {
-      throw error;
-    }
-  }
 }
 
 async function inScene(options: SceneOptions, body: (scene: Scene) => Promise<void>): Promise<void> {
@@ -71,14 +43,13 @@ async function inScene(options: SceneOptions, body: (scene: Scene) => Promise<vo
   if (witness === undefined) {
     throw new Error("no launch witness could be made");
   }
-  const started: Launched[] = [];
+  // Ended last: the folder goes after every process the scene started.
+  const ends: End[] = [own(() => witness.close())];
   const launch = (command: string, how: LaunchOptions = {}): Launched => {
-    const path = [witness.binDir, how.pathFirst, Bun.env.PATH ?? ""].filter((part) => part !== undefined);
-    const child = Bun.spawn(["bash", "-c", command], {
+    const child = Bun.spawn([how.shell ?? "bash", "-c", command, ...(how.args ?? [])], {
       env: {
         ...Bun.env,
-        ...how.env,
-        [PATH_VARIABLE]: path.join(":"),
+        [PATH_VARIABLE]: `${witness.binDir}:${Bun.env.PATH ?? ""}`,
         [CONVERSATION_VARIABLE]: how.conversationId ?? CONVERSATION,
       },
       detached: true,
@@ -86,16 +57,13 @@ async function inScene(options: SceneOptions, body: (scene: Scene) => Promise<vo
       stdout: "pipe",
       stderr: "pipe",
     });
-    started.push(child);
+    ends.push(ownChild(child));
     return child;
   };
   try {
     await body({ witness, launch });
   } finally {
-    for (const child of started) {
-      endGroup(options.host, child);
-    }
-    witness.close();
+    endEach(ends);
   }
 }
 
@@ -116,11 +84,16 @@ async function runHookOn(witness: LaunchWitness, input: string): Promise<JsonRec
     stdout: "pipe",
     stderr: "inherit",
   });
-  const answer = parseJsonRecordLine(await new Response(hook.stdout).text());
-  if ((await hook.exited) !== 0 || answer === undefined) {
-    throw new Error("the hook failed, which fails the call agy asked about");
+  const endHook = ownChild(hook);
+  try {
+    const answer = parseJsonRecordLine(await new Response(hook.stdout).text());
+    if ((await hook.exited) !== 0 || answer === undefined) {
+      throw new Error("the hook failed, which fails the call agy asked about");
+    }
+    return answer;
+  } finally {
+    endHook();
   }
-  return answer;
 }
 
 function runHook(witness: LaunchWitness, call: JsonRecord): Promise<JsonRecord> {
@@ -135,14 +108,27 @@ function commandCall(callId: string, command: string, conversationId = CONVERSAT
   };
 }
 
+/** Whether the witness's folder has gone, so nothing it waits for will ever come (its scene or connection closed). */
+async function isClosed(witness: LaunchWitness): Promise<boolean> {
+  return !(await Bun.file(`${witness.dir}/.agents/hooks.json`).exists());
+}
+
 async function recorded(witness: LaunchWitness, callId: string): Promise<void> {
-  for (let attempt = 0; attempt < SETTLE_TRIES; attempt += 1) {
-    if (await Bun.file(`${witness.dir}/launches/${callId}`).exists()) {
-      return;
-    }
-    await Bun.sleep(SETTLE_MS);
+  await waitFor(
+    () => recordedLaunchOf(witness.dir, callId)?.identity.kind === "one",
+    `a launch recorded for ${callId}`,
+    () => isClosed(witness),
+  );
+}
+
+/** The arguments a backend honoring PreToolUse.overwrite actually executes. */
+async function announcedCommand(witness: LaunchWitness, call: JsonRecord): Promise<string> {
+  const reply = await runHook(witness, call);
+  const command = stringField(recordField(reply, "overwrite"), "CommandLine");
+  if (reply.decision !== "allow" || command === undefined) {
+    throw new Error("the hook did not return a bound command");
   }
-  throw new Error(`no launch was recorded for ${callId}`);
+  return command;
 }
 
 /** One call as `agy` makes it: the hook first, then the launch, which the shim records. */
@@ -151,84 +137,18 @@ async function launchCall(
   call: { readonly callId: string; readonly command: string; readonly conversationId?: string },
 ): Promise<Launched> {
   const { witness } = scene;
-  const answer = await runHook(witness, commandCall(call.callId, call.command, call.conversationId));
-  if (answer.decision !== "allow") {
-    throw new Error("the hook did not allow the command");
-  }
-  const child = scene.launch(call.command, { conversationId: call.conversationId });
+  const command = await announcedCommand(
+    witness,
+    commandCall(call.callId, call.command, call.conversationId),
+  );
+  const child = scene.launch(command, { conversationId: call.conversationId });
   await recorded(witness, call.callId);
   return child;
 }
 
-/**
- * A pause for the first shim to take an announcement away: the programs it does that with, put on its PATH ahead of
- * the system's, run the real program, and the first of them to run then holds until the gate opens. It stops a shim
- * right after its first step, so a test can show what another shim does meanwhile.
- */
-interface MoveGate {
-  readonly launchOptions: LaunchOptions;
-  /** Resolves once a shim is held. */
-  held(): Promise<void>;
-  open(): Promise<void>;
-}
-
-function gatedProgramOf(realProgram: string): string {
-  const gate = `"$${GATE_VARIABLE}"`;
-  return [
-    "#!/bin/sh",
-    `'${realProgram}' "$@"`,
-    "s=$?",
-    `if mkdir ${gate}/taken 2>/dev/null; then`,
-    `  : > ${gate}/held`,
-    `  while [ ! -e ${gate}/open ]; do sleep 0.01; done`,
-    "fi",
-    'exit "$s"',
-    "",
-  ].join("\n");
-}
-
-async function moveGateIn(witness: LaunchWitness): Promise<MoveGate> {
-  const gate = `${witness.dir}/test-gate`;
-  const programs: string[] = [];
-  for (const program of GATED_PROGRAMS) {
-    const realProgram = Bun.which(program);
-    if (realProgram === null) {
-      throw new Error(`no ${program} on PATH`);
-    }
-    programs.push(`${gate}/bin/${program}`);
-    await Bun.write(`${gate}/bin/${program}`, gatedProgramOf(realProgram));
-  }
-  await Bun.$`chmod 700 ${programs}`;
-  return {
-    launchOptions: { pathFirst: `${gate}/bin`, env: { [GATE_VARIABLE]: gate } },
-    held: async (): Promise<void> => {
-      for (let attempt = 0; attempt < SETTLE_TRIES; attempt += 1) {
-        if (await Bun.file(`${gate}/held`).exists()) {
-          return;
-        }
-        await Bun.sleep(SETTLE_MS);
-      }
-      throw new Error("no shim reached the gate");
-    },
-    open: async (): Promise<void> => {
-      await Bun.write(`${gate}/open`, "");
-    },
-  };
-}
-
-/** What hooks have announced and no shim has taken yet, by file. */
-async function announcedIn(witness: LaunchWitness): Promise<readonly string[]> {
-  return await Array.fromAsync(new Bun.Glob("*").scan(`${witness.dir}/calls`));
-}
-
-/** What a shim could not tell apart and put in doubt, by file, sorted. */
-async function doubtedIn(witness: LaunchWitness): Promise<readonly string[]> {
-  return (await Array.fromAsync(new Bun.Glob("*").scan(`${witness.dir}/doubt`))).toSorted();
-}
-
-/** Every name a launch was recorded under, sorted. */
-async function launchesIn(witness: LaunchWitness): Promise<readonly string[]> {
-  return (await Array.fromAsync(new Bun.Glob("*").scan(`${witness.dir}/launches`))).toSorted();
+/** Names with an identified shell, not merely an announcement. */
+function launchesIn(witness: LaunchWitness, ...names: readonly string[]): readonly string[] {
+  return names.filter((name) => recordedLaunchOf(witness.dir, name)?.identity.kind === "one").toSorted();
 }
 
 function isRunning(child: Launched): boolean {
@@ -250,16 +170,13 @@ async function waitReady(child: Launched): Promise<void> {
 
 export type { Launched, Scene, SceneOptions };
 export {
-  announcedIn,
+  announcedCommand,
   CONVERSATION,
   commandCall,
-  doubtedIn,
   inScene,
   isRunning,
   launchCall,
   launchesIn,
-  moveGateIn,
-  OTHER_CONVERSATION,
   recorded,
   runHook,
   runHookOn,

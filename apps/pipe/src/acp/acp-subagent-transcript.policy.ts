@@ -1,7 +1,14 @@
 import type { JsonRecord, JsonValue, SubagentStepEvent, ToolCard } from "./acp.types.ts";
 import { taskProgressFrame } from "./acp-control-frames.policy.ts";
 import { assistantFrame, type FrameContext } from "./acp-frames.policy.ts";
-import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import {
+  arrayField,
+  isJsonRecord,
+  parseJsonRecordLine,
+  recordField,
+  stringField,
+  wireObject,
+} from "./acp-json.policy.ts";
 import { toolCardOf } from "./acp-tool-cards.policy.ts";
 
 /*
@@ -11,7 +18,7 @@ import { toolCardOf } from "./acp-tool-cards.policy.ts";
  * `parent_tool_use_id`-scoped tool cards.
  */
 
-const UUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/iu;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const NUMERIC_PATTERN = /^-?\d+(?:\.\d+)?$/u;
 const SUMMARY_LIMIT = 120;
 const PROMPT_MATCH_PREFIX_LEN = 80;
@@ -24,60 +31,52 @@ function clipSummary(text: string): string {
   return `${singleLine.slice(0, SUMMARY_LIMIT - 1)}…`;
 }
 
-function parseRecord(rawLine: string): JsonRecord | undefined {
-  const trimmed = rawLine.trim();
-  if (trimmed.length === 0) {
-    return undefined;
-  }
-  try {
-    const parsed: unknown = JSON.parse(trimmed);
-    if (isJsonRecord(parsed)) {
-      return parsed;
-    }
-  } catch (error: unknown) {
-    if (error instanceof SyntaxError) {
-      return undefined;
-    }
-    throw error;
-  }
-  return undefined;
-}
-
 /** Extracts a subagent UUID from tool result text such as `Created the following subagent: { "conversationId": "..." }`. */
 function subagentConversationIdFromText(text: string): string | undefined {
-  if (!(text.includes("conversationId") || text.includes("conversation_id"))) {
-    return undefined;
+  const reply = text.trim();
+  const label = "Launched conversationId: ";
+  if (reply.startsWith(label)) {
+    const id = reply.slice(label.length);
+    if (UUID_PATTERN.test(id)) {
+      return id;
+    }
   }
-  const match = UUID_PATTERN.exec(text);
-  if (match !== null) {
-    return match[0];
+  const created = "Created the following subagent:";
+  if (reply.startsWith(created)) {
+    const trailer =
+      "\nThe subagent will send you a message when it has completed its task or requires guidance. There is no need to poll for its response.";
+    let body = reply.slice(created.length);
+    if (body.endsWith(trailer)) {
+      body = body.slice(0, -trailer.length);
+    }
+    return spawnIdOf(parseJsonRecordLine(body));
   }
   return undefined;
 }
 
-/** Extracts a subagent `conversationId` from an ACP `tool_call_update` when `agy` emits one. */
+function spawnIdOf(record: JsonRecord | undefined): string | undefined {
+  const id = stringField(record, "conversationId") ?? stringField(record, "conversation_id");
+  if (id !== undefined && UUID_PATTERN.test(id)) {
+    return id;
+  }
+  return undefined;
+}
+
+/** Only the spawn's own ID field or its complete acknowledgement, not arbitrary output mentioning a UUID. */
 function conversationIdFromUpdate(update: JsonRecord): string | undefined {
   const { rawOutput } = update;
   if (isJsonRecord(rawOutput)) {
-    const direct = stringField(rawOutput, "conversationId") ?? stringField(rawOutput, "conversation_id");
-    if (direct !== undefined && UUID_PATTERN.test(direct)) {
-      return direct;
-    }
+    return spawnIdOf(rawOutput);
   }
   if (typeof rawOutput === "string") {
-    const match = UUID_PATTERN.exec(rawOutput);
-    if (match !== null) {
-      return match[0];
+    const id = subagentConversationIdFromText(rawOutput) ?? spawnIdOf(parseJsonRecordLine(rawOutput));
+    if (id !== undefined) {
+      return id;
     }
   }
-  for (const entry of arrayField(update, "content").filter(isJsonRecord)) {
-    const text = stringField(recordField(entry, "content"), "text");
-    if (text !== undefined) {
-      const matched = subagentConversationIdFromText(text);
-      if (matched !== undefined) {
-        return matched;
-      }
-    }
+  const entries = arrayField(update, "content");
+  if (entries.length === 1 && isJsonRecord(entries[0])) {
+    return subagentConversationIdFromText(stringField(recordField(entries[0], "content"), "text") ?? "");
   }
   return undefined;
 }
@@ -90,7 +89,7 @@ function isTranscriptForPrompt(jsonlHead: string, prompt: string, parentSessionI
   }
   const hasParentFilter = parentSessionId !== undefined && parentSessionId.length > 0;
   for (const rawLine of jsonlHead.split("\n")) {
-    const record = parseRecord(rawLine);
+    const record = parseJsonRecordLine(rawLine);
     const kind = stringField(record, "type");
     if (kind === "USER_INPUT" || kind === "SYSTEM_MESSAGE") {
       const content = stringField(record, "content") ?? "";
@@ -169,7 +168,7 @@ function rawInputFromToolCall(toolCall: JsonRecord): JsonRecord {
   }
   const argsJson = stringField(toolCall, "arguments_json") ?? stringField(toolCall, "arguments");
   if (argsJson !== undefined) {
-    const parsed = parseRecord(argsJson);
+    const parsed = parseJsonRecordLine(argsJson);
     if (parsed !== undefined) {
       return normalizeTranscriptArgs(parsed);
     }
@@ -233,7 +232,7 @@ function subagentStepsFromChunk(
 ): readonly SubagentStepEvent[] {
   const steps: SubagentStepEvent[] = [];
   for (const rawLine of jsonlChunk.split("\n")) {
-    const record = parseRecord(rawLine);
+    const record = parseJsonRecordLine(rawLine);
     if (record !== undefined && stringField(record, "type") === "PLANNER_RESPONSE") {
       const step = stepFromPlannerRecord(record, mcpServerNames);
       if (step !== undefined) {
@@ -254,6 +253,7 @@ function subagentStepFramesOf(
   context: FrameContext,
   options: {
     readonly taskId: string;
+    readonly toolUseId: string;
     readonly description: string;
     readonly isBackgrounded: boolean;
     readonly model: string;
@@ -263,6 +263,7 @@ function subagentStepFramesOf(
   const frames: JsonRecord[] = [
     taskProgressFrame(context, {
       taskId: options.taskId,
+      toolUseId: options.toolUseId,
       taskType: "local_agent",
       description: options.description,
       isBackgrounded: options.isBackgrounded,
@@ -287,7 +288,10 @@ function subagentStepFramesOf(
       ["usage", ZERO_USAGE],
     ]);
     frames.push(
-      assistantFrame(context.sessionId, message, { uuid: context.uuid(), parentToolUseId: options.taskId }),
+      assistantFrame(context.sessionId, message, {
+        uuid: context.uuid(),
+        parentToolUseId: options.toolUseId,
+      }),
     );
   }
   return frames;

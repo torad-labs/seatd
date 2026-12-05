@@ -21,6 +21,8 @@ interface TurnDrawerDeps {
   readonly subagentWatch?: SubagentWatchPort | undefined;
   now(): number;
   uuid(): string;
+  /** ACP can reuse a call id after reconnect. Desktop acts on the row minted for this invocation instead. */
+  newTaskRowId?(): string;
   writeLine(line: JsonRecord): void;
   readonly log?: ((line: string) => void) | undefined;
 }
@@ -36,9 +38,10 @@ interface SubagentStopWaiter {
 interface DrawerState {
   readonly deps: TurnDrawerDeps;
   readonly frameContext: FrameContext;
-  readonly trackedTasks: Map<string, TrackedTaskMeta>;
+  readonly trackedTasks: Map<string, TrackedTaskMeta & { readonly rowId: string }>;
   readonly subagentWatchers: Map<string, SubagentWatcher>;
-  readonly subagentTaskByConversationId: Map<string, string>;
+  /** A null owner is a completed ACP-confirmed child, whose transcript is not available for discovery. */
+  readonly subagentTaskByConversationId: Map<string, string | null>;
   readonly authoritativeSubagentTasks: Set<string>;
   /** Stops Desktop asked of subagents whose conversation is not known yet (`acp-subagent-stop.service.ts`). */
   readonly pendingSubagentStops: Map<string, readonly SubagentStopWaiter[]>;

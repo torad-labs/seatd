@@ -6,6 +6,7 @@ import {
   createSessionHarness,
   findControlReply,
   ROSTER_RESULT,
+  ROSTER_SESSION_ID,
 } from "./_acp-fake.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
@@ -24,7 +25,7 @@ function permissionRequest(id: number, toolCallId: string, kind: string): JsonRe
     id,
     method: "session/request_permission",
     params: {
-      sessionId: "acp-1",
+      sessionId: ROSTER_SESSION_ID,
       toolCall: { toolCallId, kind, title: toolCallId, rawInput: {} },
       options: [
         { optionId: "allow", kind: "allow_once", name: "Allow" },

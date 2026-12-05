@@ -1,0 +1,58 @@
+import type { DrawerState } from "./acp-turn-drawer.types.ts";
+
+function clearSubagentBindings(state: DrawerState, taskId: string): void {
+  const wasConfirmed = state.authoritativeSubagentTasks.delete(taskId);
+  for (const [conversationId, mappedTaskId] of state.subagentTaskByConversationId.entries()) {
+    if (mappedTaskId === taskId) {
+      if (wasConfirmed) {
+        state.subagentTaskByConversationId.set(conversationId, null);
+      } else {
+        state.subagentTaskByConversationId.delete(conversationId);
+      }
+    }
+  }
+}
+
+function hasBoundSubagentConversation(state: DrawerState, taskId: string): boolean {
+  return [...state.subagentTaskByConversationId.values()].includes(taskId);
+}
+
+function bindSubagentConversationId(state: DrawerState, taskId: string, conversationId: string): void {
+  if (
+    conversationId === state.deps.parentSessionId ||
+    state.trackedTasks.get(taskId)?.taskType !== "local_agent"
+  ) {
+    return;
+  }
+  const other = state.subagentTaskByConversationId.get(conversationId);
+  if (
+    other === null ||
+    (other !== undefined && other !== taskId && state.authoritativeSubagentTasks.has(other))
+  ) {
+    return;
+  }
+  if (state.authoritativeSubagentTasks.has(taskId)) {
+    return;
+  }
+  clearSubagentBindings(state, taskId);
+  state.authoritativeSubagentTasks.add(taskId);
+  state.subagentTaskByConversationId.set(conversationId, taskId);
+  if (other !== undefined && other !== taskId) {
+    state.subagentWatchers.get(other)?.bindConversationId(undefined);
+  }
+  state.subagentWatchers.get(taskId)?.bindConversationId(conversationId);
+}
+
+function resolveTrackedTaskId(state: DrawerState, taskIdOrConversationId: string): string | undefined {
+  if (state.trackedTasks.has(taskIdOrConversationId)) {
+    return taskIdOrConversationId;
+  }
+  return state.subagentTaskByConversationId.get(taskIdOrConversationId) ?? undefined;
+}
+
+export {
+  bindSubagentConversationId,
+  clearSubagentBindings,
+  hasBoundSubagentConversation,
+  resolveTrackedTaskId,
+};

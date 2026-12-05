@@ -241,7 +241,7 @@ function genericCardOf(call: JsonRecord, raw: JsonRecord, title: string): ToolCa
  * Converts an ACP `tool_call` (or permission request's `toolCall`) into a Claude Desktop `ToolCard`; `mcpServerNames`
  * are the session's MCP servers, which tell a direct `mcp_<server>_<tool>` call's server from its tool.
  */
-function toolCardOf(call: JsonRecord, mcpServerNames: readonly string[] = []): ToolCard {
+function toolCardOf(call: JsonRecord, mcpServerNames: readonly string[] = [], source?: "acp"): ToolCard {
   const title = stringField(call, "title") ?? "";
   const raw = recordField(call, "rawInput") ?? {};
   // The four task tools are decided here alone, by name: their mapped card or agy's own name, never an
@@ -255,6 +255,14 @@ function toolCardOf(call: JsonRecord, mcpServerNames: readonly string[] = []): T
     unmatchedMcpCardOf(call, raw, title) ??
     mcpToolCardOf(call, raw, title) ??
     delegationCardOf(call, raw, title);
+  if (
+    source === "acp" &&
+    typeof call.toolCallId === "string" &&
+    call.name === "invoke_subagent" &&
+    special?.trackedTask?.taskType === "local_agent"
+  ) {
+    return { ...special, trackedTask: { ...special.trackedTask, isAcpSpawn: true } };
+  }
   if (special !== undefined) {
     return special;
   }
