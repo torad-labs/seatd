@@ -13,9 +13,11 @@ import {
 } from "./_acp-fake.ts";
 import { createFakeSubagentWatch, type FakeSubagentControl } from "./_acp-fake-stores.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AcpAnswer, JsonRecord, SubagentWatchPort } from "./acp.types.ts";
+import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
+import { createSubagentWatchPort } from "./acp-subagent-watch.adapter.ts";
 
 /*
  * Desktop's `stop_task` of a subagent `agy` has spawned but not yet named the conversation of. Nothing can be
@@ -25,7 +27,8 @@ import { runAcpSession } from "./acp-session.service.ts";
 
 const SUB_CONVERSATION = "11111111-1111-4111-8111-111111111111";
 
-const NOT_STOPPED = "stop_task: the subagent's conversation is not known, so it was not stopped";
+const NOT_STOPPED =
+  "stop_task: the subagent's conversation is not known, so it was not stopped; ask Gemini to stop it";
 
 /** `agy` answers the spawn before it names the conversation the subagent runs in. */
 const SPAWN_ANSWERED = updateEnvelope({
@@ -83,7 +86,7 @@ interface EarlyStop {
 }
 
 /** A subagent spawned and stopped before `agy` named its conversation, with the stop known to have been read. */
-async function earlyStop(spawn = { isAnswered: true }): Promise<EarlyStop> {
+async function earlyStop(spawn = { isAnswered: true }, watchPort?: SubagentWatchPort): Promise<EarlyStop> {
   const gate = Promise.withResolvers<AcpAnswer>();
   const agy = createFakeAgy(async (method, _params, self) => {
     if (method === "session/new") {
@@ -101,7 +104,7 @@ async function earlyStop(spawn = { isAnswered: true }): Promise<EarlyStop> {
   const harness = createSessionHarness({
     argv: ["--model=claude-antigravity--gem-4-neon"],
     agy,
-    subagentWatch: subWatch.port,
+    subagentWatch: watchPort ?? subWatch.port,
   });
   const stdin = createLineStream();
   const running = runAcpSession(harness.deps, stdin.iterable);
@@ -228,4 +231,22 @@ test("a stop asked once nothing looks for the subagent's conversation any more i
   });
   expect(cancels()).toEqual([]);
   await end();
+});
+
+const READS_OFF_TIMEOUT_MS = 100;
+
+test("with reads off, a stop for a subagent no one names is answered once as not made, though nothing can look for it", async () => {
+  // The real port over an agy whose files are not read: its watcher can find nothing, and no spawn result names one.
+  const reader = createTranslatorAgyState(undefined, "off");
+  const port = createSubagentWatchPort(reader, { discoveryTimeoutMs: READS_OFF_TIMEOUT_MS });
+  const { harness, cancels, end } = await earlyStop({ isAnswered: false }, port);
+  await waitUntil(() => findControlReply(harness.emitted, "stop-early") !== undefined, "the stop's answer");
+  await end();
+
+  const answers = harness.emitted.filter((line) => findControlReply([line], "stop-early") !== undefined);
+  expect(answers).toHaveLength(1);
+  expect(findControlReply(harness.emitted, "stop-early")).toMatchObject({
+    response: { subtype: "error", error: NOT_STOPPED },
+  });
+  expect(cancels()).toEqual([]);
 });

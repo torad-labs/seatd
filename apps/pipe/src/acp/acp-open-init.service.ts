@@ -52,6 +52,7 @@ function drawerOf(
     readonly sessionId: string;
     readonly transcript: TranscriptStore;
     readonly parentSessionId: string;
+    readonly isResumedConversation: boolean;
   },
 ): TurnDrawer {
   return createTurnDrawer({
@@ -65,6 +66,7 @@ function drawerOf(
     newTaskRowId: () => `acp-task-${deps.uuid()}`,
     parentSessionId: options.parentSessionId,
     subagentWatch: deps.subagentWatch,
+    isResumedConversation: options.isResumedConversation,
     now: () => deps.now(),
     uuid: () => deps.uuid(),
     writeLine: (line: JsonRecord): void => deps.writeLine(line),

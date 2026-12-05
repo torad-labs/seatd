@@ -10,10 +10,15 @@ import { isTranscriptForPrompt, subagentStepsFromChunk } from "./acp-subagent-tr
  * and tails newly appended `PLANNER_RESPONSE` lines without `node:*`.
  *
  * A transcript a watcher followed belongs to that watcher's spawn for as long as the process lives: once the watcher
- * stops, because its task ended or because the connection it drew for was replaced, no later watcher discovers it.
- * The drawer that claims conversations is made again with each connection, so without this memory a new spawn with
- * the same prompt would adopt a finished sibling's transcript and draw its whole progress again under its own row.
+ * stops, no later watcher discovers it, so a finished sibling's progress is not drawn again under another row.
+ *
+ * That memory cannot hold a child that finished before any scan named it, as one that ended while `agy` was being
+ * replaced. When the conversation is one this process resumes (`isBindingRequired`), a prompt match is therefore
+ * never drawn: the watcher follows only the conversation `agy` names for its spawn, from the start, once it is named.
  * Discovery only chooses what to draw; it never gives a task a conversation to cancel (`acp-subagent-bindings.service.ts`).
+ *
+ * With reads off nothing can be scanned or tailed: the watcher still says, at the discovery timeout, that no
+ * conversation was found, so whatever waits for one (a Desktop stop) is answered instead of waiting forever.
  */
 
 const POLL_INTERVAL_MS = 500;
@@ -36,6 +41,7 @@ interface WatchState {
   readonly discoveryTimeoutMs: number;
   /** The conversations earlier watchers of this process followed to their end. */
   readonly retired: Set<string>;
+  readonly isBindingRequired: boolean;
   readonly isConversationClaimed: ((conversationId: string) => boolean) | undefined;
   readonly onConversationId: ((conversationId: string) => void) | undefined;
   readonly onDiscoveryTimeout: (() => void) | undefined;
@@ -101,7 +107,10 @@ async function tailTranscript(
 }
 
 async function resolveDiscoveredPath(state: WatchState, epoch: number): Promise<void> {
-  const discovered = await discoverTranscript(state);
+  let discovered: DiscoveredTranscript | undefined;
+  if (!state.isBindingRequired) {
+    discovered = await discoverTranscript(state);
+  }
   if (state.isStopped || state.generation !== epoch || state.isAuthoritative) {
     return;
   }
@@ -171,6 +180,7 @@ function watchStateOf(
     startedAt: Date.now(),
     discoveryTimeoutMs: edges.discoveryTimeoutMs,
     retired: edges.retired,
+    isBindingRequired: input.isBindingRequired === true,
     isConversationClaimed: input.isConversationClaimed,
     onConversationId: input.onConversationId,
     onDiscoveryTimeout: input.onDiscoveryTimeout,
@@ -239,6 +249,36 @@ function startWatch(
   };
 }
 
+/** What watches a subagent where `agy`'s files are not read: it finds nothing, and says so at the timeout. */
+function idleWatcher(input: WatchInput, discoveryTimeoutMs: number): SubagentWatcher {
+  let isBound = false;
+  let isStopped = false;
+  let hasExpired = false;
+  const settle = (): void => {
+    if (hasExpired && !isBound && !isStopped) {
+      isStopped = true;
+      input.onDiscoveryTimeout?.();
+    }
+  };
+  const timer = setTimeout(() => {
+    hasExpired = true;
+    settle();
+  }, discoveryTimeoutMs);
+  return {
+    bindConversationId: (conversationId: string | undefined): void => {
+      if (isStopped || conversationId === "") {
+        return;
+      }
+      isBound = conversationId !== undefined;
+      settle();
+    },
+    stop: (): void => {
+      isStopped = true;
+      clearTimeout(timer);
+    },
+  };
+}
+
 /** Discovers and tails subagent transcripts through the confined reader. */
 function createSubagentWatchPort(
   agy: AgyState,
@@ -250,7 +290,7 @@ function createSubagentWatchPort(
   return {
     watch: (input: WatchInput): SubagentWatcher => {
       if (!agy.canRead) {
-        return { bindConversationId: (): void => undefined, stop: (): void => undefined };
+        return idleWatcher(input, discoveryTimeoutMs);
       }
       return startWatch(input, { agy, pollMs, discoveryTimeoutMs, retired });
     },

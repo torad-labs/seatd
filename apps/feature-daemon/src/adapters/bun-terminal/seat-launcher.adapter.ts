@@ -153,7 +153,21 @@ function createSeatProcess(options: {
         }
       }
     },
-    isSignalBound: (): boolean => !hasExited,
+    stopExact: async (): Promise<boolean> => {
+      if (hasExited || subprocess.exitCode !== null || subprocess.signalCode !== null) {
+        return false;
+      }
+      try {
+        subprocess.kill("SIGKILL");
+      } catch (error) {
+        if (!isExpectedSignalRace(error)) {
+          throw error;
+        }
+        return false;
+      }
+      const { signal } = await exited;
+      return signal === "SIGKILL" || signal === "SIG9";
+    },
     signal: (signal: SeatSignal): void => {
       if (hasExited) {
         return;

@@ -108,7 +108,7 @@ test("surfaces child seats as task_started, task_progress, task_notification and
     frames.filter(
       (frame) => frame.subtype === "task_notification" && frame.task_id === "seatd:episode:seat_41",
     ),
-  ).toMatchObject([{ status: "stopped" }]);
+  ).toEqual([]);
   expect(killed).toEqual(["seat_41"]);
   expect(frames.some((frame) => stringProperty(frame, "type") === "control_response")).toBe(true);
   expect(JSON.stringify(frames)).not.toContain("unrelated-seat");

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
-import { KILLED_EXIT, type ScopeStopLimits, type SeatState } from "./seat.types.ts";
+import { type ScopeStopLimits, type SeatState, UNOBSERVED_EXIT } from "./seat.types.ts";
 import { liveLeaderOf } from "./seat-scope-stop.policy.ts";
 
 /** Which leader a scope's stop names: the seat's pid while its process may run, none once it has exited. */
@@ -40,7 +40,7 @@ describe("the leader a scope's stop names", () => {
       kind: "exitedAwaitingScope",
       seat,
       scope,
-      exit: KILLED_EXIT,
+      exit: UNOBSERVED_EXIT,
       deferredStamp: undefined,
       scopeStopAttempts: 1,
       scopeStops: LIMITS,

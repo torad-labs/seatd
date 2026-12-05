@@ -43,12 +43,8 @@ export interface SeatProcess extends Disposable {
   write(bytes: Uint8Array, origin: WriteOrigin): void;
   resize(size: GridSize): void;
   signal(signal: SeatSignal): void;
-  /**
-   * Whether a signal sent now goes straight to this process through a handle bound to it. A process that is held
-   * across a lost link, where a signal waits to be replayed, or that is known only by its pid, never says so: absent
-   * or false means the signal's reach is unknown, and a Stop by episode refuses it before it signals anything.
-   */
-  isSignalBound?(): boolean;
+  /** Requests SIGKILL through this invocation's own handle. False means delivery is not confirmed. */
+  stopExact?(): Promise<boolean>;
   /** Exactly one listener, handed each chunk as delivered, with no copy. */
   onData(listener: (chunk: Uint8Array) => void): void;
   readonly exited: Promise<ProcessExit>;

@@ -77,7 +77,10 @@ export function listen(generation: SeatGeneration, seatProcess: SeatProcess): vo
   });
   void seatProcess.exited
     .then(
-      (exit) => {
+      async (exit) => {
+        if (runtime.exactStop !== undefined) {
+          await runtime.exactStop;
+        }
         dispatch(generation, { kind: "processExited", at: clock.monotonicMs(), exit });
       },
       (error: unknown) => {

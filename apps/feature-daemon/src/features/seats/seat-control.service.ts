@@ -60,9 +60,24 @@ async function stopGeneration(generation: SeatGeneration): Promise<ScopeStopOutc
 }
 
 async function stopBoundProcess(generation: SeatGeneration, child: SeatProcess): Promise<boolean> {
-  await stopGeneration(generation);
-  const { signal } = await child.exited;
-  return signal === "SIGKILL" || signal === "SIG9";
+  const { runtime } = generation;
+  if (child.stopExact === undefined || runtime.exactStop !== undefined) {
+    return false;
+  }
+  const delivery = child.stopExact().catch((error: unknown) => {
+    generation.core.deps.logger.warn("exact Stop was not confirmed", { seat: generation.seat, error });
+    return false;
+  });
+  runtime.exactStop = delivery;
+  try {
+    const delivered = await delivery;
+    if (delivered === true && liveRuntime(generation.core, generation.seat) === runtime) {
+      dispatch(generation, { kind: "killRequested", isAlreadyDelivered: true });
+    }
+    return delivered;
+  } finally {
+    runtime.exactStop = undefined;
+  }
 }
 
 /** Keys to a live seat, typed in the seat's input turn. */
@@ -150,11 +165,8 @@ export function forgetExitedSeat(core: SeatCore, seat: SeatName): boolean {
 }
 
 /**
- * Only the exact live episode qualifies, and a true answer is evidence the stop happened. A scoped seat's stop is bound
- * to its scope, so it answers true only when the scope reports `stopped`: `gone` stopped nothing and `failed` is
- * unknown, and the seat's own retries go on. A scopeless seat answers true only once its process's exit was observed,
- * and only when its process says a signal reaches it through a bound handle: a process whose signal would be queued, or
- * that is known by its pid alone, is refused before anything is dispatched, so it stays live with nothing sent.
+ * Stop this live episode through a host-owned scope or its process handle. A scope implemented by scanning PIDs,
+ * a PID-only process, and a lost holder acknowledgement cannot confirm delivery. None falls back to a seat name.
  */
 export async function killEpisode(core: SeatCore, episode: EpisodeId): Promise<boolean> {
   const record = core.deps.registry.live().find((candidate) => candidate.episode === episode);
@@ -171,9 +183,12 @@ export async function killEpisode(core: SeatCore, episode: EpisodeId): Promise<b
   }
   const generation = { core, seat: record.seat, runtime };
   if (state.scope !== undefined) {
+    if (core.deps.scopes.capabilities.canLeave) {
+      return false;
+    }
     return (await stopGeneration(generation)) === "stopped";
   }
-  if (runtime.process?.isSignalBound?.() !== true) {
+  if (runtime.process === undefined) {
     return false;
   }
   return await stopBoundProcess(generation, runtime.process);

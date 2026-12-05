@@ -67,12 +67,13 @@ interface ExitOutcome {
 const UNREPORTED_END_SUMMARY = "Seat no longer listed as running; its exit status was not reported";
 
 /**
- * The terminal claim the evidence supports, or undefined when it supports none. A confirmed Stop delivery with the
- * seat gone is `stopped`, said no more strongly than delivery and removal. Otherwise only the roster's own exit code
- * or signal speaks; a gone row, or an exit with neither, proves no completion, failure or stop, because a Stop can fail
- * to deliver after the program was already signalled.
+ * Only observed exit evidence ends a task. Delivery is acknowledged separately: a missing row
+ * or a row with no exit code or signal cannot establish that the process ended.
  */
 function exitOutcomeOfSeat(row: SeatRow | undefined, isStopConfirmed: boolean): ExitOutcome | undefined {
+  if (row?.exitCode === undefined && row?.signal === undefined) {
+    return undefined;
+  }
   if (isStopConfirmed) {
     return { status: "stopped", summary: "Stop delivered from Desktop; the seat has ended" };
   }

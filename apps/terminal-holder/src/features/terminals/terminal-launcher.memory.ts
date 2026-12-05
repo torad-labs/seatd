@@ -1,5 +1,11 @@
 import { err, ok, type Result } from "#kernel/result.ts";
-import type { GridSize, TerminalExit, TerminalSignal, TerminalSpec } from "./terminal.types.ts";
+import type {
+  GridSize,
+  TerminalExit,
+  TerminalRefusal,
+  TerminalSignal,
+  TerminalSpec,
+} from "./terminal.types.ts";
 import type {
   LaunchedTerminal,
   LaunchFailure,
@@ -16,9 +22,10 @@ import type {
 const FIRST_PID = 7000;
 const textEncoder = new TextEncoder();
 
-interface MemoryTerminalState extends Omit<MemoryTerminal, "isClosed" | "isEnded"> {
+interface MemoryTerminalState extends Omit<MemoryTerminal, "isClosed" | "isEnded" | "exactStops"> {
   isClosed: boolean;
   isEnded: boolean;
+  exactStops: number;
 }
 
 interface MemoryProcess {
@@ -26,10 +33,36 @@ interface MemoryProcess {
   readonly launched: LaunchedTerminal;
 }
 
+function _stopExactly(
+  terminal: MemoryTerminalState,
+  mode: MemoryExactStop,
+): Promise<Result<void, TerminalRefusal>> {
+  terminal.exactStops += 1;
+  if (mode === "throws") {
+    throw new Error("the memory terminal's kill threw");
+  }
+  if (mode === "refuses") {
+    return Promise.resolve(err({ reason: "the system refused the kill" }));
+  }
+  if (mode === "rejects") {
+    return Promise.reject(new Error("the memory terminal's kill rejected"));
+  }
+  if (terminal.isEnded) {
+    return Promise.resolve(err({ reason: "the process has already ended" }));
+  }
+  terminal.signals.push("SIGKILL");
+  terminal.exit({ code: undefined, signal: "SIGKILL" });
+  return Promise.resolve(ok());
+}
+
 function _createProcess(
   spec: TerminalSpec,
   output: TerminalOutput,
-  options: { readonly pid: number; readonly isHangupIgnored: boolean },
+  options: {
+    readonly pid: number;
+    readonly isHangupIgnored: boolean;
+    readonly exactStop: MemoryExactStop;
+  },
 ): MemoryProcess {
   let settleExit: (exit: TerminalExit) => void = (): void => undefined;
   const exited = new Promise<TerminalExit>((settle: (exit: TerminalExit) => void): void => {
@@ -41,6 +74,7 @@ function _createProcess(
     written: [],
     sizes: [],
     signals: [],
+    exactStops: 0,
     isClosed: false,
     isEnded: false,
     emit: (chunk: Uint8Array | string): void => {
@@ -81,6 +115,10 @@ function _createProcess(
     },
     exited,
   };
+  if (options.exactStop !== "unsupported") {
+    launched.stopExact = (): Promise<Result<void, TerminalRefusal>> =>
+      _stopExactly(terminal, options.exactStop);
+  }
   return { terminal, launched };
 }
 
@@ -92,6 +130,8 @@ export interface MemoryTerminal {
   readonly written: Uint8Array[];
   readonly sizes: GridSize[];
   readonly signals: TerminalSignal[];
+  /** How many exact stops the holder asked of this process, whatever came of them. */
+  readonly exactStops: number;
   readonly isClosed: boolean;
   readonly isEnded: boolean;
   /** The process writes: the holder reads one chunk. */
@@ -109,7 +149,15 @@ export interface MemoryTerminalLauncher extends TerminalLauncher {
   refuseNext(reason: string): void;
 }
 
+/**
+ * How a memory terminal answers an exact stop: it kills its process (`kills`, the default), the launcher cannot kill by
+ * handle (`unsupported`, so the terminal offers no `stopExact`), the system refuses the kill (`refuses`), or the kill
+ * throws (`throws`) or rejects (`rejects`).
+ */
+export type MemoryExactStop = "kills" | "unsupported" | "refuses" | "throws" | "rejects";
+
 export interface MemoryLauncherOptions {
+  readonly exactStop?: MemoryExactStop;
   /** Processes that ignore the hangup a close sends, and end only on SIGKILL. Default false. */
   readonly isHangupIgnored?: boolean;
 }
@@ -131,6 +179,7 @@ export function createMemoryTerminalLauncher(options: MemoryLauncherOptions = {}
       const started = _createProcess(spec, output, {
         pid: FIRST_PID + launched.length,
         isHangupIgnored: options.isHangupIgnored ?? false,
+        exactStop: options.exactStop ?? "kills",
       });
       launched.push(started.terminal);
       return ok(started.launched);

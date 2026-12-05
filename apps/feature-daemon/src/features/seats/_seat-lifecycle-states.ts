@@ -28,9 +28,10 @@ export const SCOPE = scopeNamed("seatd-spawn-eli-7-0a1b2c3d.scope");
 export const SPAWNED_AT = 1_000_000;
 export const LATER: number = SPAWNED_AT + MINUTE_MS;
 export const CLEAN_EXIT = { code: 0, signal: undefined };
-export const SIGKILL_CAUSE =
-  "sigkill: oom-kill suspected under seat memory caps; journal evidence unavailable — " +
-  "failing toward fault_truncated; exitCode=none signal=SIGKILL";
+/** The exits a killed process reports itself: the signal that ended it, as the host hands it over. */
+export const SIGKILLED_EXIT = { code: undefined, signal: "SIGKILL" };
+export const HUNG_UP_EXIT = { code: undefined, signal: "SIGHUP" };
+export const VANISHED_CAUSE = "leader vanished without an observed process exit";
 
 export const absent: SeatState = { kind: "absent", seat: SEAT };
 export const spawning: SeatState = {

@@ -111,7 +111,7 @@ async function handleStopTaskControl(
         state.deps.writeLine(
           controlError(
             requestId,
-            "stop_task: the subagent's conversation is not known, so it was not stopped",
+            "stop_task: the subagent's conversation is not known, so it was not stopped; ask Gemini to stop it",
           ),
         );
       },

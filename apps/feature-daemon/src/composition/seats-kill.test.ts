@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createEpisodeRepositoryMemory } from "#features/seats/episode.repository.memory.ts";
 import type { StoredEpisode } from "#features/seats/episode.repository.ts";
+import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
 import { createSeatStorageMemory } from "#features/seats/seat-storage.memory.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import { createJournalRepositoryMemory } from "#kernel/journal.repository.memory.ts";
@@ -76,7 +77,7 @@ describe("kill", () => {
     expect(exitsHeard(watched)).toEqual([]);
     world.processOf(seat).exit({ code: undefined, signal: "SIGHUP" });
     await until(() => exitsHeard(watched).length === 1);
-    expect(exitsHeard(watched)).toEqual([KILL_EXIT]);
+    expect(exitsHeard(watched)).toEqual([{ code: undefined, signal: "SIGHUP" }]);
     expect(world.stampOf(seat.episode)?.reason).toBe("killed");
     expect(world.seats.list()).toEqual([]);
   });
@@ -118,7 +119,7 @@ describe("kill of a scoped seat that lost its disk or its leader", () => {
     await world.seats.kill(seat.seat);
     expect(exitsHeard(watched)).toEqual([]);
     const again = await world.spawned(spawnRequest("eli-1"));
-    expect(exitsHeard(watched)).toEqual([KILL_EXIT]);
+    expect(exitsHeard(watched)).toEqual([UNOBSERVED_EXIT]);
     expect(world.stampOf(seat.episode)?.reason).toBe("killed");
     expect(world.screens.readFrame(again.seat).ok).toBe(true);
     expect(world.seats.list().map((summary) => summary.pid)).toEqual([again.pid]);
@@ -132,7 +133,7 @@ describe("kill of a scoped seat that lost its disk or its leader", () => {
     world.scopes.loseLeader(scopeOf(world, ghost));
     await world.seats.kill(ghost.seat);
     const third = await world.spawned(spawnRequest("eli-3"));
-    expect(exitsHeard(watched)).toEqual([KILL_EXIT]);
+    expect(exitsHeard(watched)).toEqual([UNOBSERVED_EXIT]);
     expect(world.seats.list().map((summary) => summary.pid)).toEqual([other.pid, third.pid]);
   });
 });

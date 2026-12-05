@@ -27,8 +27,11 @@ export interface SeatExit {
   readonly signal: string | undefined;
 }
 
-/** The terminal values an explicit kill reports, since the real exit is not awaited (`server/Dispatch.kt:54-59`). */
-export const KILLED_EXIT: SeatExit = { code: 137, signal: "SIGKILL" };
+/**
+ * The exit of a seat whose end no one saw: its leader left its scope, or its scope never stopped. It claims no code
+ * and no signal, since a roster that showed a kill's would be saying what no process reported.
+ */
+export const UNOBSERVED_EXIT: SeatExit = { code: undefined, signal: undefined };
 
 /**
  * The cause a seat's episode is stamped `faultTruncated` with when the terminal holder that held its
@@ -135,7 +138,7 @@ export type SeatLifecycleEvent =
       /** Whether this host holds a memory cap on the seat, which a SIGKILL is suspected of; absent, it does. */
       readonly isMemoryCapHeld?: boolean;
     }
-  | { readonly kind: "killRequested" }
+  | { readonly kind: "killRequested"; readonly isAlreadyDelivered?: boolean }
   /**
    * A pipe seat's caller replaced the program under the seat, and this is the new process's pid (32-pipe-seats.md
    * section 2.1). The seat, its episode and its name stay; only the pid its transcript is found by and signals go to

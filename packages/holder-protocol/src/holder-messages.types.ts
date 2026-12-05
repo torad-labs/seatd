@@ -162,6 +162,28 @@ export interface WaitObservedFields extends ObserveWaitFields {
   readonly reason: string;
 }
 
+/** The fields of `stopExact`: stop the process terminal `id` holds, and answer `request`. */
+export interface StopExactFields {
+  readonly request: number;
+  readonly id: number;
+}
+
+/**
+ * The fields of `stopAnswered`, which travels as `delivered`. `isDelivered` is true only when the holder killed the process that terminal `id` holds
+ * through its own handle and saw that process end by that kill. False says no stop is confirmed: the terminal is gone
+ * or its process had ended, the holder cannot kill by handle, the kill failed, or no end was seen in time.
+ */
+export interface StopAnsweredFields extends StopExactFields {
+  readonly isDelivered: boolean;
+}
+
+export interface StopExactMessage extends StopExactFields {
+  readonly kind: "stopExact";
+}
+export interface StopAnsweredMessage extends StopAnsweredFields {
+  readonly kind: "stopAnswered";
+}
+
 export interface ObserveWaitMessage extends ObserveWaitFields {
   readonly kind: "observeWait";
 }
@@ -204,6 +226,7 @@ export type ControllerMessage =
   | CheckpointMessage
   | ReleaseMessage
   | ObserveWaitMessage
+  | StopExactMessage
   | DetachMessage;
 
 export interface WelcomeMessage extends WelcomeFields {
@@ -261,4 +284,5 @@ export type HolderMessage =
   | DataMessage
   | ExitedMessage
   | WaitObservedMessage
+  | StopAnsweredMessage
   | StoppingMessage;

@@ -38,6 +38,8 @@ export interface SeatRuntime {
   /** False once the screen's parser failed, so no further chunk reaches it. */
   isFeeding: boolean;
   rawTerminals?: Set<symbol>;
+  /** A racing exit is classified after this generation learns if its Stop was delivered. */
+  exactStop?: Promise<boolean> | undefined;
   stopTimer: TimerId | undefined;
   /** The scope stop most recently started; a kill waits for it to answer. */
   pendingStop: Promise<ScopeStopOutcome> | undefined;

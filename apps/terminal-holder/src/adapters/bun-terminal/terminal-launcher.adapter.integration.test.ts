@@ -1,6 +1,7 @@
 import { describe, expect, test } from "@seatd/host/_seated-tests";
 import type { TerminalSpec } from "#features/terminals/terminal.types.ts";
 import type { LaunchedTerminal } from "#features/terminals/terminal-launcher.port.ts";
+import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { createBunTerminalLauncher } from "./terminal-launcher.adapter.ts";
 
 /*
@@ -44,7 +45,10 @@ async function launchWatched(spec: TerminalSpec): Promise<Watched> {
   const ended = new Promise<void>((settle: () => void): void => {
     settleEnded = settle;
   });
-  const launched = await createBunTerminalLauncher({ evidence: undefined }).launch(spec, {
+  const launched = await createBunTerminalLauncher({
+    evidence: undefined,
+    clock: createManualClock(0),
+  }).launch(spec, {
     chunkRead: (chunk: Uint8Array): void => {
       output += textDecoder.decode(chunk);
       events.push("chunk");
@@ -145,7 +149,10 @@ describe("the bun-terminal launcher's ends", () => {
   );
 
   test("a program that does not exist starts nothing, and the reason names it", async () => {
-    const launched = await createBunTerminalLauncher({ evidence: undefined }).launch(
+    const launched = await createBunTerminalLauncher({
+      evidence: undefined,
+      clock: createManualClock(0),
+    }).launch(
       { ...specOf(""), argv: ["/no/such/program"] },
       {
         chunkRead: (): void => undefined,
@@ -159,7 +166,10 @@ describe("the bun-terminal launcher's ends", () => {
   });
 
   test("a working folder that does not exist starts nothing, and the reason names it", async () => {
-    const launched = await createBunTerminalLauncher({ evidence: undefined }).launch(
+    const launched = await createBunTerminalLauncher({
+      evidence: undefined,
+      clock: createManualClock(0),
+    }).launch(
       { ...specOf("true"), cwd: "/no/such/folder" },
       {
         chunkRead: (): void => undefined,
@@ -171,4 +181,42 @@ describe("the bun-terminal launcher's ends", () => {
       error: { reason: expect.stringContaining("/no/such/folder") },
     });
   });
+});
+
+describe("the bun-terminal launcher's exact stop", () => {
+  test(
+    "an exact stop kills the process through its handle, and is delivered only once the process is seen to end by SIGKILL",
+    async () => {
+      const watched = await launchWatched(specOf("sleep 30"));
+      expect(await watched.launched.stopExact?.()).toEqual({ ok: true, value: undefined });
+      expect(await watched.launched.exited).toEqual({ code: undefined, signal: "SIGKILL" });
+    },
+    SETTLE_MS,
+  );
+
+  test(
+    "an exact stop of a process that has ended is refused, and sends nothing to its pid",
+    async () => {
+      const watched = await launchWatched(specOf("exit 0"));
+      expect(await watched.launched.exited).toEqual({ code: 0, signal: undefined });
+      expect(await watched.launched.stopExact?.()).toEqual({
+        ok: false,
+        error: { reason: "the process has already ended" },
+      });
+    },
+    SETTLE_MS,
+  );
+
+  test(
+    "an exact stop reaches a process that ignores SIGTERM and SIGHUP",
+    async () => {
+      const watched = await launchWatched(
+        specOf("trap '' TERM HUP; printf ready; while :; do sleep 1; done"),
+      );
+      await watched.saw("ready");
+      expect(await watched.launched.stopExact?.()).toEqual({ ok: true, value: undefined });
+      expect(await watched.launched.exited).toEqual({ code: undefined, signal: "SIGKILL" });
+    },
+    SETTLE_MS,
+  );
 });

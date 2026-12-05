@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
+import { readKillResult } from "@seatd/protocol/verb-results-seat-input";
 import { createSystemClock } from "#adapters/system-clock/system-clock.adapter.ts";
 import { createTerminalHolderAdapter } from "#adapters/terminal-holder/terminal-holder.adapter.ts";
 import { holderLaunch } from "#composition/own-build.ts";
@@ -120,6 +121,25 @@ async function seatsLeft(
 }
 
 describe("a seatd stop across a restart of the feature daemon alone", () => {
+  test("the new daemon gets an acknowledgement from the holder for the adopted episode, then observes its exit", async () => {
+    const home = await makeRealHome();
+    cleanups.add(home.remove);
+    const holder = await startRealHolder(home.rootDir);
+    cleanups.add(() => holder.stop());
+    const first = await bootOver(home);
+    const target = unwrap(await first.host.spawn({ seat: TARGET, provider: "claude" })).pid;
+    const row = unwrap(await first.host.list()).seats.find((seat) => seat.pid === target);
+    if (row?.id === undefined) {
+      throw new Error("the disposable terminal had no episode");
+    }
+    await stopForRelease(first);
+    const next = await bootOver(home);
+    expect(await isRunning(target)).toBe(true);
+    const result = await next.host.call("killEpisode", { args: { episodeId: row.id }, read: readKillResult });
+    expect(unwrap(result).isKilled).toBe(true);
+    expect(await seatsLeft(next, target)).toEqual([]);
+  });
+
   test("a stop the quiesced daemon refuses ends its seat on the next daemon, and the other seat runs on", async () => {
     const { home, first, target, beside } = await twoHeldSeats();
     unwrap(await first.host.quiesce());

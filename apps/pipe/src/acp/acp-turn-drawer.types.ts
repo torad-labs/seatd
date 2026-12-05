@@ -19,6 +19,8 @@ interface TurnDrawerDeps {
   readonly transcript: TranscriptStore;
   readonly parentSessionId: string;
   readonly subagentWatch?: SubagentWatchPort | undefined;
+  /** The conversation is one this process resumes: its earlier subagents are unknown (`SubagentWatchPort`). */
+  readonly isResumedConversation?: boolean | undefined;
   now(): number;
   uuid(): string;
   /** ACP can reuse a call id after reconnect. Desktop acts on the row minted for this invocation instead. */

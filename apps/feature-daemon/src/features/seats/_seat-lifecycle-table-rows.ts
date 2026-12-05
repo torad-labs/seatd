@@ -4,6 +4,7 @@ import {
   awaiting,
   CLEAN_EXIT,
   exited,
+  HUNG_UP_EXIT,
   killing,
   liveBare,
   liveScoped,
@@ -11,14 +12,15 @@ import {
   removed,
   SCOPE,
   SEAT,
-  SIGKILL_CAUSE,
+  SIGKILLED_EXIT,
   SPAWNED_AT,
   settled,
   spawning,
   spawnRequested,
   stuck,
+  VANISHED_CAUSE,
 } from "./_seat-lifecycle-states.ts";
-import { KILLED_EXIT } from "./seat.types.ts";
+import { UNOBSERVED_EXIT } from "./seat.types.ts";
 
 // One row per row of 06-state-machines.md section 1, in its order, then the guards' other sides.
 export const tableRows: readonly Row[] = [
@@ -88,10 +90,10 @@ export const tableRows: readonly Row[] = [
     name: "live, leaderVanished, has scope: exitedAwaitingScope, stop scope, stamp faultTruncated",
     from: liveScoped,
     event: { kind: "leaderVanished" },
-    to: awaiting({ exit: { code: undefined, signal: "SIGKILL" }, deferredStamp: undefined, attempts: 1 }),
+    to: awaiting({ exit: UNOBSERVED_EXIT, deferredStamp: undefined, attempts: 1 }),
     effects: [
       { kind: "revokeToken" },
-      { kind: "stampEpisode", reason: "faultTruncated", cause: SIGKILL_CAUSE },
+      { kind: "stampEpisode", reason: "faultTruncated", cause: VANISHED_CAUSE },
       { kind: "stopScope", scope: SCOPE, attempt: 1 },
     ],
   },
@@ -118,18 +120,18 @@ export const tableRows: readonly Row[] = [
     ],
   },
   {
-    name: "killing, processExited, no scope: settled, publish Exit 137 SIGKILL, close the screen",
+    name: "killing, processExited, no scope: settled, publish the exit the process reported, close the screen",
     from: killing({ scope: undefined, attempts: 0, isConfirmed: false }),
-    event: exited({ code: undefined, signal: "SIGKILL" }),
-    to: { kind: "settled", seat: SEAT, exit: KILLED_EXIT },
-    effects: [{ kind: "publishExit", exit: KILLED_EXIT }, { kind: "closeScreen" }],
+    event: exited(SIGKILLED_EXIT),
+    to: { kind: "settled", seat: SEAT, exit: SIGKILLED_EXIT },
+    effects: [{ kind: "publishExit", exit: SIGKILLED_EXIT }, { kind: "closeScreen" }],
   },
   {
-    name: "killing, processExited, scope stop confirmed: settled, publish Exit 137 SIGKILL, close the screen",
+    name: "killing, processExited, scope stop confirmed: settled, publish the exit the process reported, close the screen",
     from: killing({ scope: SCOPE, attempts: 1, isConfirmed: true }),
-    event: exited({ code: undefined, signal: "SIGHUP" }),
-    to: { kind: "settled", seat: SEAT, exit: KILLED_EXIT },
-    effects: [{ kind: "publishExit", exit: KILLED_EXIT }, { kind: "closeScreen" }],
+    event: exited(HUNG_UP_EXIT),
+    to: { kind: "settled", seat: SEAT, exit: HUNG_UP_EXIT },
+    effects: [{ kind: "publishExit", exit: HUNG_UP_EXIT }, { kind: "closeScreen" }],
   },
   {
     name: "exitedAwaitingScope, scopeStopped: settled, stamp natural, publish Exit, close the screen",

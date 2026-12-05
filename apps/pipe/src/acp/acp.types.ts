@@ -172,6 +172,12 @@ interface SubagentWatchPort {
     readonly parentSessionId: string;
     /** The session's MCP servers now, which tell a direct `mcp_<server>_<tool>` call's server from its tool. */
     mcpServerNames(): readonly string[];
+    /**
+     * True when the conversation may hold subagents this process never saw spawn, finished before any scan named
+     * them. Their transcripts are indistinguishable from this spawn's by prompt, so nothing is drawn from a match:
+     * only the conversation `agy` names for the spawn (`bindConversationId`) is followed.
+     */
+    readonly isBindingRequired?: boolean;
     isConversationClaimed?(conversationId: string): boolean;
     onConversationId?(conversationId: string): void;
     onDiscoveryTimeout?(): void;

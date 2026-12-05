@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
 import { encodeHello, encodeObserveWait, encodeSpawn } from "@seatd/holder-protocol/holder-encoders";
 import type { HolderMessage } from "@seatd/holder-protocol/holder-messages.types";
-import { HOLDER_CAPABILITIES } from "@seatd/holder-protocol/holder-protocol";
+import { EXACT_STOP_CAPABILITY, HOLDER_CAPABILITIES } from "@seatd/holder-protocol/holder-protocol";
 import { testsOn } from "@seatd/host/_platform-tests";
 import { SEATED_PLATFORMS } from "@seatd/host/host-platform";
 import { connect, freshHome, startHolder } from "./_holder-controller.ts";
 
 /*
- * The real holder given no terminal evidence, as on a host that has none (macOS, milestone 06): it offers no
- * capability and proves no wait, however its controller asks, while it holds terminals as ever.
+ * The real holder given no terminal evidence, as on a host that has none (macOS, milestone 06): it offers no wait
+ * capability (only exact stop, which needs no evidence) and proves no wait, however its controller asks, while it holds terminals as ever.
  */
 
 const ENTRY = `${import.meta.dir}/_holder-without-evidence.ts`;
@@ -18,7 +18,7 @@ const ANY_START = "1";
 
 testsOn(SEATED_PLATFORMS, () => {
   test(
-    "a holder with no evidence welcomes with no capability, and answers every wait request as not waiting",
+    "a holder with no evidence welcomes with no wait capability, and answers every wait request as not waiting",
     async () => {
       const home = freshHome();
       const holder = await startHolder(home.root, { entry: ENTRY });
@@ -31,7 +31,7 @@ testsOn(SEATED_PLATFORMS, () => {
         if (welcome.kind !== "welcome") {
           throw new Error("No welcome");
         }
-        expect(welcome.capabilities).toEqual([]);
+        expect(welcome.capabilities).toEqual([EXACT_STOP_CAPABILITY]);
         controller.send(
           encodeSpawn({
             request: 1,

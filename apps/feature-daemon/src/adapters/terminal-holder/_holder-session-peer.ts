@@ -25,12 +25,12 @@ function socketPeer(socket: Bun.Socket<undefined>): ReceivingPeer {
     }
     socket.write(frame.value);
   };
-  const welcome = (protocol = 1): void => {
+  const welcome = (protocol = 1, capabilities: readonly string[] = []): void => {
     send(
       encodeWelcome({
         protocol,
         holder: { pid: 4242, instance: "fixture-holder", startedAt: 1 },
-        capabilities: [],
+        capabilities,
         replayBytes: 1024,
       }),
     );
@@ -116,7 +116,7 @@ export interface SessionPeer {
   readonly messages: readonly ControllerMessage[];
   readonly isClosed: boolean;
   send(frame: EncodedFrame): void;
-  welcome(protocol?: number): void;
+  welcome(protocol?: number, capabilities?: readonly string[]): void;
   handOver(): void;
   close(): void;
 }

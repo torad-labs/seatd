@@ -1,12 +1,12 @@
 import type { ScopeName } from "#kernel/scope-name.ts";
 import {
-  KILLED_EXIT,
   type ScopeStopLimits,
   type SeatEffect,
   type SeatExit,
   type SeatLifecycleEvent,
   type SeatState,
   type SeatTransition,
+  UNOBSERVED_EXIT,
 } from "./seat.types.ts";
 
 function toStuck(
@@ -29,22 +29,29 @@ function hasAttemptsLeft(attempts: number, limits: ScopeStopLimits): boolean {
 }
 
 /**
- * The process of a killed seat exited, or its leader is gone with no exit delivered. A scoped seat
- * whose stop has not confirmed keeps its name blocked until it does, as the legacy keeps the handle
- * (`pty/Lifecycle.kt:1098-1102`). A vanished leader ends a killed seat the way an exit does, since the
- * kill reports its own exit either way; the legacy reconciles a killed handle the same
+ * The process of a killed seat exited, or its leader is gone with no exit delivered. The seat ends with the exit the
+ * process reported, or with none claimed when its leader only vanished. A scoped seat whose stop has not confirmed
+ * keeps its name blocked until it does, as the legacy keeps the handle (`pty/Lifecycle.kt:1098-1102`). A vanished
+ * leader ends a killed seat the way an exit does; the legacy reconciles a killed handle the same
  * (`pty/Lifecycle.kt:1508-1531`, `removeKilledHandleIfSafe`).
  */
-function exitFromKilling(state: StateOf<"killing">): SeatTransition {
+function exitFromKilling(
+  state: StateOf<"killing">,
+  event: Extract<SeatLifecycleEvent, { readonly kind: "processExited" | "leaderVanished" }>,
+): SeatTransition {
+  let exit = UNOBSERVED_EXIT;
+  if (event.kind === "processExited") {
+    ({ exit } = event);
+  }
   if (state.scope === undefined || state.isScopeStopConfirmed) {
-    return settle(state, KILLED_EXIT);
+    return settle(state, exit);
   }
   return {
     state: {
       kind: "exitedAwaitingScope",
       seat: state.seat,
       scope: state.scope,
-      exit: KILLED_EXIT,
+      exit,
       deferredStamp: undefined,
       scopeStopAttempts: state.scopeStopAttempts,
       scopeStops: state.scopeStops,
@@ -79,7 +86,7 @@ export function settle(
 
 export function fromKilling(state: StateOf<"killing">, event: SeatLifecycleEvent): SeatTransition {
   if (event.kind === "processExited" || event.kind === "leaderVanished") {
-    return exitFromKilling(state);
+    return exitFromKilling(state, event);
   }
   if (state.scope === undefined || state.isScopeStopConfirmed) {
     return rejected(state, event);
@@ -91,7 +98,7 @@ export function fromKilling(state: StateOf<"killing">, event: SeatLifecycleEvent
     return rejected(state, event);
   }
   if (!hasAttemptsLeft(state.scopeStopAttempts, state.scopeStops)) {
-    return toStuck(state, { scope: state.scope, exit: KILLED_EXIT });
+    return toStuck(state, { scope: state.scope, exit: UNOBSERVED_EXIT });
   }
   const attempt = state.scopeStopAttempts + 1;
   return {

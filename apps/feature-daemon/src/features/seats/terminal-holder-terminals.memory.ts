@@ -185,16 +185,17 @@ export function releaseTerminal(state: HolderState, id: number): void {
 export function signalTerminal(
   state: HolderState,
   signaled: { readonly id: number; readonly signal: SeatSignal },
-): void {
+): boolean {
   const { id, signal } = signaled;
   const terminal = state.terminals.get(id);
-  if (terminal === undefined) {
-    return;
+  if (terminal === undefined || terminal.exit !== undefined) {
+    return false;
   }
   terminal.signals.push(signal);
   if (signal === "SIGKILL") {
     endTerminal(state, { terminal, exit: { code: undefined, signal } });
   }
+  return true;
 }
 
 export interface TerminalHolderMemoryOptions {

@@ -71,20 +71,31 @@ interface Replaced {
   finish(): Promise<void>;
 }
 
-function harnessOver(agy: FakeAgy, subagentWatch: SubagentWatchPort | undefined): SessionHarness {
+function harnessOver(
+  agy: FakeAgy,
+  options: { readonly subagentWatch: SubagentWatchPort | undefined; readonly argv: readonly string[] },
+): SessionHarness {
+  const { argv, subagentWatch } = options;
   if (subagentWatch === undefined) {
-    return createSessionHarness({ argv: ARGV, agy });
+    return createSessionHarness({ argv, agy });
   }
-  return createSessionHarness({ argv: ARGV, agy, subagentWatch });
+  return createSessionHarness({ argv, agy, subagentWatch });
 }
 
-/** A session whose connections are `agents` in the order it starts them, as when its `agy` dies and it resumes. */
-function sessionOver(agents: readonly FakeAgy[], subagentWatch?: SubagentWatchPort): Replaced {
+/**
+ * A session whose connections are `agents` in the order it starts them, as when its `agy` dies and it resumes;
+ * `argv` is Desktop's launch (`--resume=<id>` opens a conversation that is not new).
+ */
+function sessionOver(
+  agents: readonly FakeAgy[],
+  subagentWatch?: SubagentWatchPort,
+  argv: readonly string[] = ARGV,
+): Replaced {
   const [first] = agents;
   if (first === undefined) {
     throw new Error("a session needs an agent");
   }
-  const harness = harnessOver(first, subagentWatch);
+  const harness = harnessOver(first, { subagentWatch, argv });
   let started = 0;
   const deps = {
     ...harness.deps,

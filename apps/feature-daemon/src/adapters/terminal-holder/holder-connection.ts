@@ -6,10 +6,15 @@ import {
   encodeResize,
   encodeSignal,
   encodeSpawn,
+  encodeStopExact,
   encodeWrite,
 } from "@seatd/holder-protocol/holder-encoders";
 import type { WelcomeFields } from "@seatd/holder-protocol/holder-messages.types";
-import { isHolderSignal, TERMINAL_WAIT_CAPABILITY } from "@seatd/holder-protocol/holder-protocol";
+import {
+  EXACT_STOP_CAPABILITY,
+  isHolderSignal,
+  TERMINAL_WAIT_CAPABILITY,
+} from "@seatd/holder-protocol/holder-protocol";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
 import type {
   HeldTerminal,
@@ -130,6 +135,19 @@ function signal(session: Session, id: number, name: SeatSignal): void {
   send(session, encodeSignal({ id, signal: name }));
 }
 
+function stopExact(session: Session, id: number): Promise<boolean> {
+  if (session.phase.kind !== "live" || session.isDetaching) {
+    return Promise.resolve(false);
+  }
+  session.waits?.invalidate(id);
+  session.nextRequest += 1;
+  const request = session.nextRequest;
+  const answer = Promise.withResolvers<boolean>();
+  session.stops.set(request, { id, answer: answer.resolve });
+  send(session, encodeStopExact({ request, id }));
+  return answer.promise;
+}
+
 export function connectionOf(
   session: Session,
   handed: { readonly welcome: WelcomeFields; readonly held: readonly HeldTerminal[] },
@@ -143,6 +161,9 @@ export function connectionOf(
   });
   session.waits = waits;
   return {
+    ...(welcome.capabilities.includes(EXACT_STOP_CAPABILITY) && {
+      stopExact: (id: number) => stopExact(session, id),
+    }),
     observeInput: waits.read,
     identity: {
       instance: welcome.holder.instance,

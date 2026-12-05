@@ -232,6 +232,13 @@ attach token is limited to its own seat. The holder has a separate protocol, not
 client endpoint. See [Wire protocol 1](agent-integration.md#3-wire-protocol-1) for the
 handshake, framing, examples and typed client.
 
+A Desktop child-seat Stop uses the roster episode ID, never a reusable seat name. For a scoped
+seat, `killEpisode` requires a host-managed scope; it refuses PID-scanned session scopes. For a
+scopeless held terminal, the holder must acknowledge the request for that terminal on the same
+connection. An older holder or a lost reply means delivery is unconfirmed: the daemon does not
+queue a signal for reconnect. A later Stop is a new request. Losing the roster row alone does
+not establish how the process ended.
+
 ## Bun and the native screen engine
 
 The TypeScript runtime is Bun. seatd uses Bun's terminal API for PTYs, `Bun.listen` and

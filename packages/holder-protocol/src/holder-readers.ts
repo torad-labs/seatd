@@ -145,6 +145,12 @@ const CONTROLLER_READERS: KindReaders<ControllerMessage> = Object.freeze({
     })),
   spawn: (frame: RawFrame) => _jsonMessage(frame, _spawnMessage),
   observeWait: (frame: RawFrame) => _jsonMessage(frame, observeWaitFields),
+  stopExact: (frame: RawFrame) =>
+    _jsonMessage(frame, (scope: FieldScope) => ({
+      kind: "stopExact" as const,
+      request: count(scope, "request"),
+      id: terminalId(scope),
+    })),
   write: (frame: RawFrame) => _bytesMessage(frame, "write"),
   resize: (frame: RawFrame) =>
     _jsonMessage(frame, (scope: FieldScope) => ({
@@ -176,6 +182,13 @@ const CONTROLLER_READERS: KindReaders<ControllerMessage> = Object.freeze({
 const HOLDER_READERS: KindReaders<HolderMessage> = Object.freeze({
   welcome: (frame: RawFrame) => _jsonMessage(frame, _welcomeMessage),
   waitObserved: (frame: RawFrame) => _jsonMessage(frame, waitObservedFields),
+  stopAnswered: (frame: RawFrame) =>
+    _jsonMessage(frame, (scope: FieldScope) => ({
+      kind: "stopAnswered" as const,
+      request: count(scope, "request"),
+      id: terminalId(scope),
+      isDelivered: flag(scope, "delivered"),
+    })),
   refused: (frame: RawFrame) =>
     _jsonMessage(frame, (scope: FieldScope) => ({ kind: "refused" as const, reason: text(scope, "reason") })),
   superseded: (frame: RawFrame) => _jsonMessage(frame, () => ({ kind: "superseded" as const })),

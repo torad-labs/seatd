@@ -1,5 +1,11 @@
 import type { Result } from "#kernel/result.ts";
-import type { GridSize, TerminalExit, TerminalSignal, TerminalSpec } from "./terminal.types.ts";
+import type {
+  GridSize,
+  TerminalExit,
+  TerminalRefusal,
+  TerminalSignal,
+  TerminalSpec,
+} from "./terminal.types.ts";
 import type { TerminalWaitObservation } from "./terminal-wait.port.ts";
 
 /** Where a launched terminal's output goes. Both are called on later turns, never inside `launch`. */
@@ -20,6 +26,13 @@ export interface LaunchedTerminal {
   write(bytes: Uint8Array): void;
   resize(size: GridSize): void;
   signal(signal: TerminalSignal): void;
+  /**
+   * Kills the very process this terminal started, through the handle that started it, and never through its pid, which
+   * another process may hold by now. Ok only when the process was seen to end by this kill: a kill that returns
+   * nothing, as Bun's does, proves nothing. Otherwise the refusal says why: it had ended, the system refused the kill,
+   * or no end was seen. Absent when the launcher cannot kill by handle.
+   */
+  stopExact?(): Promise<Result<void, TerminalRefusal>>;
   /** Closes the pseudo-terminal, which hangs it up: its process gets SIGHUP, as from a real terminal's close. */
   close(): void;
   /** Settles once the process has ended. Never rejects. */
