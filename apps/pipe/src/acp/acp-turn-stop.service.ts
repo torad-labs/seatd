@@ -1,6 +1,6 @@
 import { taskProgressFrame } from "./acp-control-frames.policy.ts";
 import { launchNameOfTask } from "./acp-launch-witness.policy.ts";
-import { hasBoundSubagentConversation, resolveTrackedTaskId } from "./acp-subagent-bindings.service.ts";
+import { resolveTrackedTaskId } from "./acp-subagent-bindings.service.ts";
 import { abandonAwaitedStops, awaitSubagentStop } from "./acp-subagent-stop.service.ts";
 import type { DrawerState, SubagentStopWaiter } from "./acp-turn-drawer.types.ts";
 import {
@@ -136,15 +136,17 @@ function taskMethodsOf(state: DrawerState): DrawerTaskMethods {
 }
 
 /**
- * Nothing looks for the subagent's conversation any more: a stop waiting for it is given up, and a subagent whose
- * spawn `agy` already answered, never found, is taken as finished.
+ * Nothing looks for the subagent's conversation any more: a stop waiting for it is given up, and one asked later is
+ * answered as not made. The subagent is not ended: that the search found nothing says nothing of whether it still
+ * runs, and its watcher stays so that a name `agy` gives it later is followed and can be stopped. Only what `agy`
+ * says of the task, or Desktop's stop of a named one, ends it.
  */
 function subagentDiscoveryTimedOut(state: DrawerState, taskId: string): void {
-  state.subagentWatchers.delete(taskId);
-  abandonAwaitedStops(state, taskId);
-  if (state.settledToolUses.has(taskId) && !hasBoundSubagentConversation(state, taskId)) {
-    completeTrackedTask(state, taskId, { status: "completed", summary: "Subagent finished" });
+  if (!state.trackedTasks.has(taskId)) {
+    return;
   }
+  state.unfoundSubagents.add(taskId);
+  abandonAwaitedStops(state, taskId);
 }
 
 export type { DrawerTaskMethods, StopTarget };

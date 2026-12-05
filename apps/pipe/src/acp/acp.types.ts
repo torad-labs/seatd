@@ -174,10 +174,11 @@ interface SubagentWatchPort {
     mcpServerNames(): readonly string[];
     /**
      * True when the conversation may hold subagents this process never saw spawn, finished before any scan named
-     * them. Their transcripts are indistinguishable from this spawn's by prompt, so nothing is drawn from a match:
-     * only the conversation `agy` names for the spawn (`bindConversationId`) is followed.
+     * them, or still running from a replaced connection. Their transcripts are indistinguishable from this spawn's by
+     * prompt, so nothing is drawn from a match: only the conversation `agy` names for the spawn
+     * (`bindConversationId`) is followed.
      */
-    readonly isBindingRequired?: boolean;
+    readonly canHoldUnseenSiblings?: boolean;
     isConversationClaimed?(conversationId: string): boolean;
     onConversationId?(conversationId: string): void;
     onDiscoveryTimeout?(): void;

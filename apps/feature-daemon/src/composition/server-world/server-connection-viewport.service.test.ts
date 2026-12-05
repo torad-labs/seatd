@@ -154,3 +154,15 @@ describe("viewport revision paints", () => {
     await world.server.close();
   });
 });
+
+describe("a viewport stream whose seat's exit no one observed", () => {
+  test("ends without a code or a signal", async () => {
+    const world = await startedWorld();
+    const { seat, process } = await liveSeat(world, "agent-1");
+    const { peer } = await viewportPeer(world, seat);
+    process.exit({ code: undefined, signal: undefined });
+    await untilUnread(peer, 1);
+    expect(eventsRead(peer)).toEqual([{ kind: "exit", seat: "agent-1" }]);
+    await world.server.close();
+  });
+});

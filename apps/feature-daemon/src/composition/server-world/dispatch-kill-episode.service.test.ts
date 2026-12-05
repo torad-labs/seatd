@@ -6,6 +6,8 @@ import { okResult, onlyResponse, type Peer, untilUnread } from "./_connection-pe
 import { liveSeat, seatNamed, startedWorld, tokenPeer } from "./_connection-world.ts";
 import { attached, harness, refusalOf } from "./_dispatch-world.ts";
 
+const SIGKILL_NUMBER = 9;
+
 async function reply(peer: Peer, verb: VerbName, args?: JsonObject): Promise<JsonObject> {
   peer.verb(verb, args);
   await untilUnread(peer, 1);
@@ -29,7 +31,10 @@ test("a parent stops its disposable child by the listed episode after rename, ne
       throw new Error("the child's roster entry did not identify its episode");
     }
     expect(world.features.seats.rename(seatNamed("worker"), seatNamed("renamed")).ok).toBe(true);
-    expect(await reply(peer, "killEpisode", { episodeId })).toEqual({ killed: true });
+    expect(await reply(peer, "killEpisode", { episodeId })).toEqual({
+      killed: true,
+      observedExit: { signal: SIGKILL_NUMBER },
+    });
     expect(child.hasExited).toBe(true);
     await reply(peer, "spawn", spawn);
     expect(await reply(peer, "killEpisode", { episodeId })).toEqual({ killed: false });

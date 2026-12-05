@@ -39,9 +39,12 @@ export function hasExited(state: SeatState): boolean {
   return exitOf(state) !== undefined;
 }
 
-/** The leader completed before shutdown; scope cleanup still decides its final natural or fault stamp. */
-export function isNaturalEndPending(state: SeatState): boolean {
-  return state.kind === "exitedAwaitingScope" && state.deferredStamp === "natural";
+/**
+ * The leader completed before shutdown; scope cleanup still decides its final stamp: natural or fault, or `killed`
+ * when the exit followed a kill that a stop is yet to prove.
+ */
+export function isEndPending(state: SeatState): boolean {
+  return state.kind === "exitedAwaitingScope" && state.deferredStamp !== undefined;
 }
 
 export function seatGone(seat: SeatName): Result<never, SeatGone> {

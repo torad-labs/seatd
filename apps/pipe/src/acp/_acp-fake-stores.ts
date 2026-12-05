@@ -76,7 +76,6 @@ function createFakeSubagentWatch(): FakeSubagentControl {
     timeout: (taskId: string): void => {
       const entry = handles.get(taskId);
       if (entry !== undefined) {
-        entry.isStopped = true;
         entry.onDiscoveryTimeout?.();
       }
     },

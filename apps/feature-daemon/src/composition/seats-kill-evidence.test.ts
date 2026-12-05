@@ -87,7 +87,7 @@ test("a Stop by episode on a containment whose processes can leave is refused be
     throw new Error("the spawned child has no episode");
   }
 
-  expect(await world.seats.killEpisode(episode)).toBe(false);
+  expect((await world.seats.killEpisode(episode)).isStopped).toBe(false);
 
   expect(world.scopes.stops).toEqual([]);
   expect(world.processOf(spawned).signals).toEqual([]);

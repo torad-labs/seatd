@@ -7,6 +7,7 @@ import type { SeatGone, SeatSignal, SpawnRequest } from "./seat.types.ts";
 import { type AdoptedSeat, takeOverSeats } from "./seat-adoption.service.ts";
 import {
   delegateTerminalReplies,
+  type EpisodeStop,
   forgetExitedSeat,
   killEpisode,
   killSeat,
@@ -197,7 +198,7 @@ export interface SeatService {
    * that could answer ok. Without it, the seat is killed whichever generation it is.
    */
   kill(seat: SeatName, episodeLabel?: string): Promise<Result<void, SeatGone>>;
-  killEpisode(episode: EpisodeId): Promise<boolean>;
+  killEpisode(episode: EpisodeId): Promise<EpisodeStop>;
   /**
    * Resolves once every spawn of this seat that was in flight when it was asked has answered, and
    * says whether there was one. A spawn is in flight from its call to its answer. While it waits on

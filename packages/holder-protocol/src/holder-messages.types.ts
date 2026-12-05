@@ -169,9 +169,9 @@ export interface StopExactFields {
 }
 
 /**
- * The fields of `stopAnswered`, which travels as `delivered`. `isDelivered` is true only when the holder killed the process that terminal `id` holds
- * through its own handle and saw that process end by that kill. False says no stop is confirmed: the terminal is gone
- * or its process had ended, the holder cannot kill by handle, the kill failed, or no end was seen in time.
+ * On the wire, `delivered` is true when the holder requested SIGKILL through this terminal's process handle
+ * and then observed a SIGKILL exit on that same handle. This does not identify which sender caused the exit.
+ * False means unconfirmed, including a process that already ended or no exit observed within the deadline.
  */
 export interface StopAnsweredFields extends StopExactFields {
   readonly isDelivered: boolean;

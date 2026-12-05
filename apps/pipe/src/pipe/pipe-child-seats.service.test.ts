@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { err as errOf, ok, type Result } from "@seatd/protocol/protocol-result";
+import type { ObservedExit } from "@seatd/protocol/verb-kill-episode";
 import type { SeatRow } from "@seatd/protocol/verb-results-roster";
 import {
   createFakeSeatClient,
@@ -160,7 +161,8 @@ async function runFailedStopScenario(): Promise<{
       isDone: false,
       client: () => ({
         listSeats: (): Promise<readonly SeatRow[]> => Promise.resolve(rows),
-        killEpisode: (): Promise<Result<void, string>> => Promise.resolve(errOf("permission denied")),
+        killEpisode: (): Promise<Result<ObservedExit | undefined, string>> =>
+          Promise.resolve(errOf("permission denied")),
       }),
     },
     stdout,
@@ -259,7 +261,7 @@ test("a stale child task cannot stop the next episode under its name, or an unbo
 
 test("a late Stop acknowledgment does not hide the replacement episode in the drawer", async () => {
   let id = "seat_21";
-  const delivery = Promise.withResolvers<Result<void, string>>();
+  const delivery = Promise.withResolvers<Result<ObservedExit | undefined, string>>();
   const { stdout, emitted, acknowledged } = recordingRelay("session");
   const watcher = createChildSeatWatcher({
     source: {
@@ -278,8 +280,15 @@ test("a late Stop acknowledgment does not hide the replacement episode in the dr
     expect(watcher.tryInterceptControl(stopTaskLine("old", "seatd:episode:seat_21"))).toBe(true);
     id = "seat_22";
     await watcher.pollOnce();
+    const whileAwaiting = parseEmittedFrames(emitted).findLast(
+      (frame) => frame.subtype === "background_tasks_changed",
+    );
+    expect(whileAwaiting?.tasks).toContainEqual(
+      expect.objectContaining(Object.fromEntries([["task_id", "seatd:episode:seat_22"]])),
+    );
     delivery.resolve(ok(undefined));
     await acknowledged;
+    await watcher.pollOnce();
     const frames = parseEmittedFrames(emitted);
     const drawer = frames.findLast((frame) => frame.subtype === "background_tasks_changed");
     expect(drawer?.tasks).toMatchObject([Object.fromEntries([["task_id", "seatd:episode:seat_22"]])]);

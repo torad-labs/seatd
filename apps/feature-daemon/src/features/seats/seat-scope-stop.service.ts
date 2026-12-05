@@ -20,7 +20,7 @@ function scopeStopEvent(outcome: ScopeStopOutcome, stop: ScopeStop): SeatLifecyc
       reason: `the stop of ${stop.scope} failed, attempt ${stop.attempt}`,
     };
   }
-  return { kind: "scopeStopped" };
+  return { kind: "scopeStopped", outcome };
 }
 
 function invokeScopeStop(
@@ -119,7 +119,7 @@ export function scheduleStuckHeal(
         if (outcome === "failed") {
           healAgain();
         } else {
-          options.onEvent({ kind: "scopeStopped" });
+          options.onEvent({ kind: "scopeStopped", outcome });
         }
         return outcome;
       },

@@ -29,6 +29,7 @@ describe("the leader a scope's stop names", () => {
       scope,
       scopeStopAttempts: 1,
       isScopeStopConfirmed: false,
+      isStamped: false,
       scopeStops: LIMITS,
     };
     expect([liveLeaderOf(live), liveLeaderOf(killing)]).toEqual([PID, PID]);
@@ -42,6 +43,7 @@ describe("the leader a scope's stop names", () => {
       scope,
       exit: UNOBSERVED_EXIT,
       deferredStamp: undefined,
+      isKillUnconfirmed: false,
       scopeStopAttempts: 1,
       scopeStops: LIMITS,
     };

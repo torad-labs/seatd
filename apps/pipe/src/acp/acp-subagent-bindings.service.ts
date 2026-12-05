@@ -2,6 +2,7 @@ import type { DrawerState } from "./acp-turn-drawer.types.ts";
 
 function clearSubagentBindings(state: DrawerState, taskId: string): void {
   const wasConfirmed = state.authoritativeSubagentTasks.delete(taskId);
+  state.unfoundSubagents.delete(taskId);
   for (const [conversationId, mappedTaskId] of state.subagentTaskByConversationId.entries()) {
     if (mappedTaskId === taskId) {
       if (wasConfirmed) {

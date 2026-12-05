@@ -1,5 +1,7 @@
 import type { ScopeName } from "#kernel/scope-name.ts";
 import {
+  type DeferredStamp,
+  LEADER_VANISHED_CAUSE,
   type ScopeStopLimits,
   type SeatEffect,
   type SeatExit,
@@ -8,6 +10,10 @@ import {
   type SeatTransition,
   UNOBSERVED_EXIT,
 } from "./seat.types.ts";
+import { classifySeatExit } from "./seat-exit.policy.ts";
+
+/** The stamp a kill whose delivery is proved writes. */
+const KILLED_STAMP: SeatEffect = Object.freeze({ kind: "stampEpisode", reason: "killed", cause: undefined });
 
 function toStuck(
   state: StateOf<"killing" | "exitedAwaitingScope">,
@@ -28,12 +34,47 @@ function hasAttemptsLeft(attempts: number, limits: ScopeStopLimits): boolean {
   return attempts < limits.attemptLimit;
 }
 
+/** Whether an exit is the SIGKILL a kill sends, by its name or by the number a bare signal is spelled with. */
+function isSigkillExit(exit: SeatExit): boolean {
+  return exit.signal === "SIGKILL" || exit.signal === "SIG9";
+}
+
+/**
+ * What a killed seat's end was, from the exit alone, when no stop has proved the kill landed. A scopeless seat's exit
+ * by the SIGKILL it was sent is the proof. Anything else is what the exit says it was, so a process that ended on its
+ * own before the kill landed is not recorded as killed; a leader that only vanished is a truncation.
+ */
+function endOfKilledSeat(
+  state: StateOf<"killing">,
+  event: Extract<SeatLifecycleEvent, { readonly kind: "processExited" | "leaderVanished" }>,
+): DeferredStamp {
+  if (event.kind === "leaderVanished") {
+    return { reason: "faultTruncated", cause: LEADER_VANISHED_CAUSE };
+  }
+  if (state.scope === undefined && isSigkillExit(event.exit)) {
+    return { reason: "killed", cause: undefined };
+  }
+  const { reason, cause } = classifySeatExit(event.exit, {
+    uptimeMs: undefined,
+    isMemoryCapHeld: event.isMemoryCapHeld,
+  });
+  return { reason, cause };
+}
+
+function stampEffects(stamp: DeferredStamp | undefined): readonly SeatEffect[] {
+  if (stamp === undefined) {
+    return [];
+  }
+  return [{ kind: "stampEpisode", reason: stamp.reason, cause: stamp.cause }];
+}
+
 /**
  * The process of a killed seat exited, or its leader is gone with no exit delivered. The seat ends with the exit the
- * process reported, or with none claimed when its leader only vanished. A scoped seat whose stop has not confirmed
- * keeps its name blocked until it does, as the legacy keeps the handle (`pty/Lifecycle.kt:1098-1102`). A vanished
- * leader ends a killed seat the way an exit does; the legacy reconciles a killed handle the same
- * (`pty/Lifecycle.kt:1508-1531`, `removeKilledHandleIfSafe`).
+ * process reported, or with none claimed when its leader only vanished. A kill that no stop has proved landed is
+ * stamped as the exit shows. A scoped seat whose stop has not answered waits for it, keeping that stamp as a candidate
+ * a landed stop turns into `killed`, and keeps its name blocked until it does, as the legacy keeps the handle
+ * (`pty/Lifecycle.kt:1098-1102`). A vanished leader ends a killed seat the way an exit does; the legacy reconciles a
+ * killed handle the same (`pty/Lifecycle.kt:1508-1531`, `removeKilledHandleIfSafe`).
  */
 function exitFromKilling(
   state: StateOf<"killing">,
@@ -43,8 +84,13 @@ function exitFromKilling(
   if (event.kind === "processExited") {
     ({ exit } = event);
   }
+  let end: DeferredStamp | undefined;
+  if (!state.isStamped) {
+    end = endOfKilledSeat(state, event);
+  }
   if (state.scope === undefined || state.isScopeStopConfirmed) {
-    return settle(state, exit);
+    const settled = settle(state, exit);
+    return { state: settled.state, effects: [...stampEffects(end), ...settled.effects] };
   }
   return {
     state: {
@@ -52,7 +98,8 @@ function exitFromKilling(
       seat: state.seat,
       scope: state.scope,
       exit,
-      deferredStamp: undefined,
+      deferredStamp: end,
+      isKillUnconfirmed: end !== undefined,
       scopeStopAttempts: state.scopeStopAttempts,
       scopeStops: state.scopeStops,
     },
@@ -60,14 +107,42 @@ function exitFromKilling(
   };
 }
 
-/** The stamp a natural exit deferred until its scope was proven empty, as the effects that write it. */
+/**
+ * A stop answered for a kill. One that ended the scope proves the kill landed, so `killed` is stamped now, since the
+ * exit may never be observed. One that found nothing to stop (`gone`) delivered nothing, and the exit's own evidence
+ * decides when it comes.
+ */
+function stopAnsweredFor(
+  state: StateOf<"killing">,
+  event: Extract<SeatLifecycleEvent, { readonly kind: "scopeStopped" }>,
+): SeatTransition {
+  const isProved = event.outcome === "stopped" && !state.isStamped;
+  const confirmed: StateOf<"killing"> = {
+    ...state,
+    isScopeStopConfirmed: true,
+    isStamped: state.isStamped || isProved,
+  };
+  if (isProved) {
+    return { state: confirmed, effects: [KILLED_STAMP] };
+  }
+  return { state: confirmed, effects: [] };
+}
+
+/**
+ * The stamp an exit deferred until its scope was proven empty, as the effects that write it. A kill no stop had yet
+ * confirmed gives way to `killed` when a stop ended the scope.
+ */
 function deferredStampEffects(
-  deferredStamp: StateOf<"exitedAwaitingScope">["deferredStamp"],
+  state: StateOf<"exitedAwaitingScope">,
+  event: Extract<SeatLifecycleEvent, { readonly kind: "scopeStopped" }>,
 ): readonly SeatEffect[] {
-  if (deferredStamp === undefined) {
+  if (state.deferredStamp === undefined) {
     return [];
   }
-  return [{ kind: "stampEpisode", reason: deferredStamp, cause: undefined }];
+  if (state.isKillUnconfirmed && event.outcome === "stopped") {
+    return [KILLED_STAMP];
+  }
+  return stampEffects(state.deferredStamp);
 }
 
 export function rejected(state: SeatState, event: SeatLifecycleEvent): SeatTransition {
@@ -92,7 +167,7 @@ export function fromKilling(state: StateOf<"killing">, event: SeatLifecycleEvent
     return rejected(state, event);
   }
   if (event.kind === "scopeStopped") {
-    return { state: { ...state, isScopeStopConfirmed: true }, effects: [] };
+    return stopAnsweredFor(state, event);
   }
   if (event.kind !== "scopeStopFailed") {
     return rejected(state, event);
@@ -120,7 +195,7 @@ export function fromExitedAwaitingScope(
       const settled = settle(state, state.exit);
       return {
         state: settled.state,
-        effects: [...deferredStampEffects(state.deferredStamp), ...settled.effects],
+        effects: [...deferredStampEffects(state, event), ...settled.effects],
       };
     }
     case "scopeStopFailed": {

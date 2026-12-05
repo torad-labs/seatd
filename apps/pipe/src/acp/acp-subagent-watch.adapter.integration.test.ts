@@ -219,3 +219,36 @@ test("a transcript claimed by a sibling no longer draws progress under its tenta
     drawer.close();
   }
 });
+
+test("a watcher whose search gave up still follows the conversation named afterward, from its start", async () => {
+  await using fixture = subagentFixture();
+  const brain = fixtureBrainOf(fixture.home);
+  const steps: SubagentStepEvent[] = [];
+  let timeouts = 0;
+  const watcher = createSubagentWatchPort(createTranslatorAgyState(fixture.home, "session"), {
+    pollMs: POLL_MS,
+    discoveryTimeoutMs: DISCOVERY_TIMEOUT_MS,
+  }).watch({
+    taskId: "sub-late",
+    prompt: "Never spawned anywhere",
+    parentSessionId: "parent-0",
+    mcpServerNames: () => [],
+    onDiscoveryTimeout: (): void => {
+      timeouts += 1;
+    },
+    onStep: (step: SubagentStepEvent): void => {
+      steps.push(step);
+    },
+  });
+  await waitFor(() => timeouts > 0);
+  await writeReview(brain, "late-name", "Late step");
+  watcher.bindConversationId("late-name");
+  await waitFor(() => steps.length > 0);
+  // Losing the name to a sibling does not start a search again, nor say the search gave up a second time.
+  watcher.bindConversationId(undefined);
+  await Bun.sleep(DISCOVERY_TIMEOUT_MS * 2);
+  watcher.stop();
+
+  expect(steps.map((step) => step.summary)).toEqual(["Late step"]);
+  expect(timeouts).toBe(1);
+});

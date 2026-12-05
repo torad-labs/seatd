@@ -45,6 +45,8 @@ interface DrawerState {
   /** A null owner is a completed ACP-confirmed child, whose transcript is not available for discovery. */
   readonly subagentTaskByConversationId: Map<string, string | null>;
   readonly authoritativeSubagentTasks: Set<string>;
+  /** Subagents whose conversation search gave up: running, as far as anything shows, and not named yet. */
+  readonly unfoundSubagents: Set<string>;
   /** Stops Desktop asked of subagents whose conversation is not known yet (`acp-subagent-stop.service.ts`). */
   readonly pendingSubagentStops: Map<string, readonly SubagentStopWaiter[]>;
   readonly settledToolUses: Set<string>;

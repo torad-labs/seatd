@@ -272,9 +272,8 @@ test("N3/N4/N6/N7: requests cancellation only for the bound subagent, overrides 
   expect(taskNotificationsFor(harness.emitted, "sub-err")).toEqual([
     expect.objectContaining({ status: "completed", summary: "Unknown subagent type: broken" }),
   ]);
-  expect(taskNotificationsFor(harness.emitted, "sub-timeout")).toEqual([
-    expect.objectContaining({ status: "completed", summary: "Subagent finished" }),
-  ]);
+  // The search for its conversation gave up, which says nothing of whether it is still running.
+  expect(taskNotificationsFor(harness.emitted, "sub-timeout")).toEqual([]);
   expect(isFirstConvClaimed).toBe(true);
   expect(staleSecondCount).toBe(0);
   expect(taskNotificationsFor(harness.emitted, "sub-2")).toEqual([

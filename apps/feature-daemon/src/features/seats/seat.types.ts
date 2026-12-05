@@ -33,6 +33,18 @@ export interface SeatExit {
  */
 export const UNOBSERVED_EXIT: SeatExit = { code: undefined, signal: undefined };
 
+/** The cause an episode is stamped `faultTruncated` with when its leader left the scope with no exit delivered. */
+export const LEADER_VANISHED_CAUSE = "leader vanished without an observed process exit";
+
+/**
+ * An end an exit waits to write until its scope is proven empty, or until a kill's delivery is proved, with the cause
+ * journaled beside it when it wins.
+ */
+export interface DeferredStamp {
+  readonly reason: EpisodeEnd;
+  readonly cause: string | undefined;
+}
+
 /**
  * The cause a seat's episode is stamped `faultTruncated` with when the terminal holder that held its
  * process ended, or never handed it over (20-terminal-holder.md section 6.4).
@@ -74,7 +86,12 @@ export type SeatState =
       readonly spawnedAt: number;
       readonly scopeStops: ScopeStopLimits;
     }
-  /** A kill was issued. `scopeStopAttempts` is 0 when the seat has no scope and was sent SIGKILL. */
+  /**
+   * A kill was issued. `scopeStopAttempts` is 0 when the seat has no scope and was sent SIGKILL. A request to kill is
+   * not a kill that landed, so the episode is stamped only on proof: `isStamped` is whether it already has its end,
+   * because a stop that ended the scope, a SIGKILL exit or a Stop its process's own handle confirmed proved the kill, or
+   * because a hard cap truncated it. `isScopeStopConfirmed` is whether a stop answered `stopped` or `gone`.
+   */
   | {
       readonly kind: "killing";
       readonly seat: SeatName;
@@ -82,18 +99,21 @@ export type SeatState =
       readonly scope: ScopeName | undefined;
       readonly scopeStopAttempts: number;
       readonly isScopeStopConfirmed: boolean;
+      readonly isStamped: boolean;
       readonly scopeStops: ScopeStopLimits;
     }
   /**
-   * The process is gone and its scope is being stopped. `deferredStamp` is the stamp that waits
-   * for the scope to be proven empty, or undefined when the episode was already stamped.
+   * The process is gone and its scope is being stopped. `deferredStamp` is the stamp that waits for the scope to be
+   * proven empty, or undefined when the episode was already stamped. `isKillUnconfirmed` marks a kill whose delivery no
+   * stop has yet confirmed: a stop that ended the scope proves it landed, and the deferred stamp gives way to `killed`.
    */
   | {
       readonly kind: "exitedAwaitingScope";
       readonly seat: SeatName;
       readonly scope: ScopeName;
       readonly exit: SeatExit;
-      readonly deferredStamp: EpisodeEnd | undefined;
+      readonly deferredStamp: DeferredStamp | undefined;
+      readonly isKillUnconfirmed: boolean;
       readonly scopeStopAttempts: number;
       readonly scopeStops: ScopeStopLimits;
     }
@@ -138,6 +158,10 @@ export type SeatLifecycleEvent =
       /** Whether this host holds a memory cap on the seat, which a SIGKILL is suspected of; absent, it does. */
       readonly isMemoryCapHeld?: boolean;
     }
+  /**
+   * The seat is to be killed. `isAlreadyDelivered` says the process's own handle confirmed the Stop before this event,
+   * which is proof the kill landed; without it the request proves nothing, and `killed` waits for proof.
+   */
   | { readonly kind: "killRequested"; readonly isAlreadyDelivered?: boolean }
   /**
    * A pipe seat's caller replaced the program under the seat, and this is the new process's pid (32-pipe-seats.md
@@ -152,8 +176,11 @@ export type SeatLifecycleEvent =
    * on unparsed output is gone here: nothing waits ahead of the parser (06-state-machines.md, section 4).
    */
   | { readonly kind: "backlogHardCap"; readonly cause: string }
-  /** The containment answered `stopped` or `gone`. */
-  | { readonly kind: "scopeStopped" }
+  /**
+   * The containment answered `stopped` or `gone`. Either proves the scope empty; only `stopped` proves a kill landed,
+   * since `gone` found nothing to stop.
+   */
+  | { readonly kind: "scopeStopped"; readonly outcome: "stopped" | "gone" }
   | { readonly kind: "scopeStopFailed"; readonly reason: string }
   | { readonly kind: "reaped" };
 

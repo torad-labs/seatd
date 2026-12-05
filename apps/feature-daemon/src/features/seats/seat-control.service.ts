@@ -2,7 +2,7 @@ import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import { ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { SeatGone, SeatSignal } from "./seat.types.ts";
+import type { SeatExit, SeatGone, SeatSignal } from "./seat.types.ts";
 import type { SeatCore, SeatGeneration, SeatRuntime } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
@@ -59,25 +59,70 @@ async function stopGeneration(generation: SeatGeneration): Promise<ScopeStopOutc
   return await generation.runtime.pendingStop;
 }
 
-async function stopBoundProcess(generation: SeatGeneration, child: SeatProcess): Promise<boolean> {
+/**
+ * How long, after a process's handle reported its Stop delivered, the answer waits for the process's exit to be
+ * reported too. A held terminal reports the two apart, and an exit that does not come in this time is not waited for.
+ */
+const EXIT_EVIDENCE_WAIT_MS = 1000;
+
+/** What a Stop by episode answered: whether it was delivered, and how the process was seen to end by then, if seen. */
+interface EpisodeStop {
+  readonly isStopped: boolean;
+  /**
+   * The exit the stopped episode's own process reported by the time of the answer: what was observed, which another
+   * signal or the process itself may have caused as much as the Stop. Absent where no end was seen, as for a scope's
+   * acknowledgement, and never filled in from the Stop having been delivered.
+   */
+  readonly exit: SeatExit | undefined;
+}
+
+const NOT_STOPPED: EpisodeStop = { isStopped: false, exit: undefined };
+
+/** The process's exit if it is reported within the wait, and undefined for an exit nobody saw. */
+async function exitSeenWithin(generation: SeatGeneration, child: SeatProcess): Promise<SeatExit | undefined> {
+  const { clock } = generation.core.deps;
+  const lapse = Promise.withResolvers<undefined>();
+  const timer = clock.setTimer(EXIT_EVIDENCE_WAIT_MS, () => lapse.resolve(undefined));
+  try {
+    const exit = await Promise.race([child.exited, lapse.promise]);
+    if (exit?.code === undefined && exit?.signal === undefined) {
+      return undefined;
+    }
+    return exit;
+  } catch (error: unknown) {
+    generation.core.deps.logger.warn("a stopped process's exit could not be read", {
+      seat: generation.seat,
+      error,
+    });
+    return undefined;
+  } finally {
+    clock.clearTimer(timer);
+  }
+}
+
+async function stopBoundProcess(generation: SeatGeneration, child: SeatProcess): Promise<EpisodeStop> {
   const { runtime } = generation;
   if (child.stopExact === undefined || runtime.exactStop !== undefined) {
-    return false;
+    return NOT_STOPPED;
   }
-  const delivery = child.stopExact().catch((error: unknown) => {
+  const delivery = child.stopExact(generation.core.deps.clock).catch((error: unknown) => {
     generation.core.deps.logger.warn("exact Stop was not confirmed", { seat: generation.seat, error });
     return false;
   });
   runtime.exactStop = delivery;
+  let delivered: boolean;
   try {
-    const delivered = await delivery;
+    delivered = await delivery;
     if (delivered === true && liveRuntime(generation.core, generation.seat) === runtime) {
       dispatch(generation, { kind: "killRequested", isAlreadyDelivered: true });
     }
-    return delivered;
   } finally {
     runtime.exactStop = undefined;
   }
+  if (!delivered) {
+    return NOT_STOPPED;
+  }
+  return { isStopped: true, exit: await exitSeenWithin(generation, child) };
 }
 
 /** Keys to a live seat, typed in the seat's input turn. */
@@ -167,29 +212,31 @@ export function forgetExitedSeat(core: SeatCore, seat: SeatName): boolean {
 /**
  * Stop this live episode through a host-owned scope or its process handle. A scope implemented by scanning PIDs,
  * a PID-only process, and a lost holder acknowledgement cannot confirm delivery. None falls back to a seat name.
+ * A scope's acknowledgement says the scope stopped and nothing of its leader's exit, so it answers none. A process
+ * handle answers the exit it reported, when it did.
  */
-export async function killEpisode(core: SeatCore, episode: EpisodeId): Promise<boolean> {
+export async function killEpisode(core: SeatCore, episode: EpisodeId): Promise<EpisodeStop> {
   const record = core.deps.registry.live().find((candidate) => candidate.episode === episode);
   if (record === undefined) {
-    return false;
+    return NOT_STOPPED;
   }
   const { state } = record;
   if (state.kind !== "live") {
-    return false;
+    return NOT_STOPPED;
   }
   const runtime = core.runtimes.get(record.seat);
   if (runtime === undefined) {
-    return false;
+    return NOT_STOPPED;
   }
   const generation = { core, seat: record.seat, runtime };
   if (state.scope !== undefined) {
     if (core.deps.scopes.capabilities.canLeave) {
-      return false;
+      return NOT_STOPPED;
     }
-    return (await stopGeneration(generation)) === "stopped";
+    return { isStopped: (await stopGeneration(generation)) === "stopped", exit: undefined };
   }
   if (runtime.process === undefined) {
-    return false;
+    return NOT_STOPPED;
   }
   return await stopBoundProcess(generation, runtime.process);
 }
@@ -229,3 +276,6 @@ export async function killSeat(
   await stopGeneration({ core, seat, runtime });
   return ok();
 }
+
+export type { EpisodeStop };
+export { EXIT_EVIDENCE_WAIT_MS };

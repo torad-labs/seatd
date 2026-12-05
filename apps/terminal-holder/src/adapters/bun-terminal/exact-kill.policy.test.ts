@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { EXACT_STOP_OBSERVE_MS, type KillableProcess, killProcessExactly } from "@seatd/host/exact-stop";
 import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { createManualClock } from "#kernel/manual-clock.memory.ts";
-import { EXACT_STOP_OBSERVE_MS, type KillableProcess, killProcessExactly } from "./exact-kill.policy.ts";
 
 /* The kill behind an exact stop, over a process handle the test drives. A kill that returns proves nothing. */
 
@@ -102,7 +102,7 @@ describe("the exact kill that is not delivered", () => {
     const world = rig({ onKill: "dies-by-another-signal" });
     expect(await world.stop()).toMatchObject({
       ok: false,
-      error: { reason: expect.stringContaining("not by this SIGKILL") },
+      error: { reason: expect.stringContaining("not SIGKILL") },
     });
   });
 

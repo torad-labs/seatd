@@ -6,7 +6,7 @@ import { EPISODE_END_NAMES, HOLDER_ENDED_CAUSE, type SeatRecord } from "./seat.t
 import { appendJournal, type SeatCore, type SeatGeneration } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
 import { retryPendingStamps, stamp } from "./seat-stamps.service.ts";
-import { isNaturalEndPending, scopeOf } from "./seat-state-view.policy.ts";
+import { isEndPending, scopeOf } from "./seat-state-view.policy.ts";
 
 /** The cause every episode recovered at startup is stamped with after a run that did not end gracefully. */
 const RECOVERY_CAUSE = "daemon restart: the previous run did not end gracefully";
@@ -21,7 +21,7 @@ function stampAndStop(generation: SeatGeneration, record: SeatRecord): void {
     generation.core.deps.clock.clearTimer(generation.runtime.stopTimer);
     generation.runtime.stopTimer = undefined;
   }
-  if (hasUnstampedEnd(kind) && !isNaturalEndPending(record.state)) {
+  if (hasUnstampedEnd(kind) && !isEndPending(record.state)) {
     stamp(generation.core, record, { reason: "daemonShutdown", cause: undefined });
   }
   if (kind === "live") {

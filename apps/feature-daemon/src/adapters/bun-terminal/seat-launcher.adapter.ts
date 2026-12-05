@@ -1,3 +1,4 @@
+import { killProcessExactly } from "@seatd/host/exact-stop";
 import type { SeatExit, SeatSignal } from "#features/seats/seat.types.ts";
 import type {
   ProcessExit,
@@ -6,6 +7,7 @@ import type {
   SeatLauncher,
   SeatProcess,
 } from "#features/seats/seat-launcher.port.ts";
+import type { Clock } from "#kernel/clock.port.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 
@@ -153,21 +155,7 @@ function createSeatProcess(options: {
         }
       }
     },
-    stopExact: async (): Promise<boolean> => {
-      if (hasExited || subprocess.exitCode !== null || subprocess.signalCode !== null) {
-        return false;
-      }
-      try {
-        subprocess.kill("SIGKILL");
-      } catch (error) {
-        if (!isExpectedSignalRace(error)) {
-          throw error;
-        }
-        return false;
-      }
-      const { signal } = await exited;
-      return signal === "SIGKILL" || signal === "SIG9";
-    },
+    stopExact: async (clock: Clock): Promise<boolean> => (await killProcessExactly(subprocess, { clock })).ok,
     signal: (signal: SeatSignal): void => {
       if (hasExited) {
         return;

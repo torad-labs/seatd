@@ -1,4 +1,5 @@
 import { ok, type Result } from "@seatd/protocol/protocol-result";
+import type { ObservedExit } from "@seatd/protocol/verb-kill-episode";
 import type { SeatRow } from "@seatd/protocol/verb-results-roster";
 import { isPlainRecord } from "./pipe-child-seats.policy.ts";
 import type { ChildSeatClient } from "./pipe-child-seats.service.ts";
@@ -40,7 +41,7 @@ function stopTaskLine(requestId: string, taskId: string): string {
 function createFakeSeatClient(getRows: () => readonly SeatRow[], killed: string[]): ChildSeatClient {
   return {
     listSeats: (): Promise<readonly SeatRow[]> => Promise.resolve(getRows()),
-    killEpisode: (seat: string): Promise<Result<void, string>> => {
+    killEpisode: (seat: string): Promise<Result<ObservedExit | undefined, string>> => {
       killed.push(seat);
       return Promise.resolve(ok(undefined));
     },

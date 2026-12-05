@@ -66,7 +66,7 @@ function startSubagentWatch(state: DrawerState, toolCallId: string, card: ToolCa
       taskId: toolCallId,
       prompt: stringField(card.input, "prompt") ?? "",
       parentSessionId: state.deps.parentSessionId,
-      isBindingRequired: state.deps.isResumedConversation === true,
+      canHoldUnseenSiblings: state.deps.isResumedConversation === true,
       mcpServerNames: (): readonly string[] => state.mcpServerNames,
       isConversationClaimed: (id: string): boolean => claimed.has(id),
       onConversationId,
@@ -240,6 +240,7 @@ function closeSubagentWatchers(state: DrawerState): void {
   }
   state.subagentTaskByConversationId.clear();
   state.authoritativeSubagentTasks.clear();
+  state.unfoundSubagents.clear();
 }
 
 /** The task outcome an ACP tool status ends a task with. */

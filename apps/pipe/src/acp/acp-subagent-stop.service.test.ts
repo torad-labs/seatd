@@ -233,6 +233,32 @@ test("a stop asked once nothing looks for the subagent's conversation any more i
   await end();
 });
 
+test("a subagent whose conversation search gave up is still running: its watcher is kept, and the name that comes later is bound and stopped", async () => {
+  const { harness, agy, subWatch, cancels, stop, end } = await earlyStop();
+  subWatch.timeout("sub-early");
+  await waitUntil(() => findControlReply(harness.emitted, "stop-early") !== undefined);
+  expect(stoppedTasks(harness.emitted, "sub-early")).toEqual([]);
+  expect(subWatch.isStopped("sub-early")).toBe(false);
+
+  agy.emit(
+    updateEnvelope({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "sub-early",
+      rawOutput: { conversationId: SUB_CONVERSATION },
+      status: "in_progress",
+    }),
+  );
+  await waitUntil(() => subWatch.boundId("sub-early") === SUB_CONVERSATION, "the late name bound");
+  stop("stop-late-named");
+  await waitUntil(() => findControlReply(harness.emitted, "stop-late-named") !== undefined);
+  expect(findControlReply(harness.emitted, "stop-late-named")).toMatchObject({
+    response: { subtype: "success" },
+  });
+  expect(cancels()).toEqual([SUB_CONVERSATION]);
+  expect(stoppedTasks(harness.emitted, "sub-early")).not.toContain("completed");
+  await end();
+});
+
 const READS_OFF_TIMEOUT_MS = 100;
 
 test("with reads off, a stop for a subagent no one names is answered once as not made, though nothing can look for it", async () => {

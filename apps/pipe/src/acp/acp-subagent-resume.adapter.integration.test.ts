@@ -137,3 +137,32 @@ test("an agy replaced under a conversation draws nothing from a prompt match in 
   expect(progressOf(emitted, NAMED_STEP)).toHaveLength(1);
   expect(progressOf(emitted, STALE_STEP)).toEqual([]);
 });
+
+const FRESH = "33333333-3333-4333-8333-333333333333";
+const FRESH_STEP = "Fresh spawn step";
+
+test("a conversation Desktop resumes draws no same-prompt transcript, old or written after its spawn, and follows only the name agy gives", async () => {
+  await using fixture = subagentFixture();
+  await writeReview(fixture.brain, STALE, STALE_STEP);
+  const turn = Promise.withResolvers<AcpAnswer>();
+  const agy = openingAgy({ updates: [spawn()], end: turn.promise });
+  const session = sessionOver([agy], portOver(fixture.home), ["--resume=claude-session-1"]);
+  const { emitted } = session.harness;
+
+  session.say("Review it");
+  await waitUntil(() => emitted.some((line) => line.subtype === "task_started"), "the subagent");
+  await Bun.sleep(SETTLE_POLLS * POLL_MS);
+  // A same-prompt transcript appears after the spawn: it may be a sibling's, so it is not drawn without a name.
+  await writeReview(fixture.brain, FRESH, FRESH_STEP);
+  await Bun.sleep(SETTLE_POLLS * POLL_MS);
+  expect(emitted.filter((line) => line.subtype === "task_progress")).toEqual([]);
+
+  // Only the name `agy` gives is followed and stopped.
+  await writeReview(fixture.brain, NAMED, NAMED_STEP);
+  agy.emit(named(NAMED));
+  await waitUntil(() => progressOf(emitted, NAMED_STEP).length > 0, "the named conversation's progress");
+  turn.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+  await session.finish();
+  expect(progressOf(emitted, FRESH_STEP)).toEqual([]);
+  expect(progressOf(emitted, STALE_STEP)).toEqual([]);
+});

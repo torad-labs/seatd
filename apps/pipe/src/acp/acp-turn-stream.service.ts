@@ -261,6 +261,7 @@ function createDrawerState(
     subagentWatchers: new Map(),
     subagentTaskByConversationId: new Map(),
     authoritativeSubagentTasks: new Set(),
+    unfoundSubagents: new Set(),
     pendingSubagentStops: new Map(),
     settledToolUses: new Set(),
     completedTools: new Set(),

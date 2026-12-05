@@ -76,10 +76,10 @@ async function takenOver(cut?: {
 test("an adopted legacy seat named like another's ID never receives the other episode's Stop", async () => {
   const { world, target, legacy } = await takenOver();
 
-  expect(await world.seats.killEpisode(target.episode)).toBe(true);
+  expect((await world.seats.killEpisode(target.episode)).isStopped).toBe(true);
   expect(target.terminal.signals).toEqual(["SIGKILL"]);
   expect(target.terminal.exit).toEqual({ code: undefined, signal: "SIGKILL" });
-  expect(await world.seats.killEpisode(target.episode)).toBe(false);
+  expect((await world.seats.killEpisode(target.episode)).isStopped).toBe(false);
   expect(legacy.terminal.signals).toEqual([]);
   expect(legacy.terminal.exit).toBeUndefined();
   expect(world.seats.isAlive(seatNamed(formatSeatId(target.episode)))).toBe(true);
@@ -91,7 +91,7 @@ test("a held seat whose holder link is down is refused, with no signal sent or q
   previous.holder.dropConnection();
   await settle();
 
-  expect(await world.seats.killEpisode(target.episode)).toBe(false);
+  expect((await world.seats.killEpisode(target.episode)).isStopped).toBe(false);
 
   expect(target.terminal.signals).toEqual([]);
   expect(target.terminal.exit).toBeUndefined();
@@ -101,13 +101,13 @@ test("a held seat whose holder link is down is refused, with no signal sent or q
 test("losing the holder during Stop answers once without preventing a fresh Stop of the same episode", async () => {
   const cut = { isArmed: true };
   const { target, legacy, world } = await takenOver(cut);
-  expect(await world.seats.killEpisode(target.episode)).toBe(false);
+  expect((await world.seats.killEpisode(target.episode)).isStopped).toBe(false);
   await settle();
   expect(target.terminal.exit).toBeUndefined();
   expect(target.terminal.signals).toEqual([]);
   expect(world.seats.isAlive(seatNamed("child"))).toBe(true);
 
-  expect(await world.seats.killEpisode(target.episode)).toBe(true);
+  expect((await world.seats.killEpisode(target.episode)).isStopped).toBe(true);
   expect(target.terminal.exit?.signal).toBe("SIGKILL");
   expect(legacy.terminal.signals).toEqual([]);
 });

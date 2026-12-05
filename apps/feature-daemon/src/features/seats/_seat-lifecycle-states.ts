@@ -1,6 +1,12 @@
 import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
-import type { ScopeStopLimits, SeatEffect, SeatLifecycleEvent, SeatState } from "./seat.types.ts";
+import type {
+  DeferredStamp,
+  ScopeStopLimits,
+  SeatEffect,
+  SeatLifecycleEvent,
+  SeatState,
+} from "./seat.types.ts";
 
 function seatNamed(raw: string): SeatName {
   const parsed = parseSeatName(raw);
@@ -50,10 +56,21 @@ export const liveScoped: SeatState = {
 };
 export const liveBare: SeatState = { ...liveScoped, scope: undefined };
 
+/** The containment ended the scope that was running: a kill's stop landed. */
+export const STOPPED: SeatLifecycleEvent = { kind: "scopeStopped", outcome: "stopped" };
+/** The containment had nothing of that id: no stop was delivered, the scope was already empty. */
+export const GONE: SeatLifecycleEvent = { kind: "scopeStopped", outcome: "gone" };
+/** The stamp a kill whose delivery was confirmed writes. */
+export const KILLED_STAMP: SeatEffect = { kind: "stampEpisode", reason: "killed", cause: undefined };
+/** The exit a process that ended by SIGKILL reports, as a Linux wait status hands over the signal's number spelling. */
+export const SIG9_EXIT = { code: undefined, signal: "SIG9" };
+
+/** A kill in flight. `isStamped` is whether its episode already has its end; a kill stamps only on proof. */
 export function killing(options: {
   scope: ScopeName | undefined;
   attempts: number;
   isConfirmed: boolean;
+  isStamped?: boolean;
 }): SeatState {
   return {
     kind: "killing",
@@ -62,21 +79,33 @@ export function killing(options: {
     scope: options.scope,
     scopeStopAttempts: options.attempts,
     isScopeStopConfirmed: options.isConfirmed,
+    isStamped: options.isStamped ?? false,
     scopeStops: LIMITS,
   };
 }
 
 export function awaiting(options: {
   exit: { code: number | undefined; signal: string | undefined };
-  deferredStamp: "natural" | undefined;
+  /** The stamp that waits for the scope to be proven empty: `"natural"`, or a full stamp when a kill is in flight. */
+  deferredStamp: "natural" | DeferredStamp | undefined;
   attempts: number;
+  /** A kill is in flight whose delivery no stop has confirmed: a stop that ends the scope makes it `killed`. */
+  isKillUnconfirmed?: boolean;
 }): SeatState {
+  const { deferredStamp: requested } = options;
+  let deferredStamp: DeferredStamp | undefined;
+  if (requested === "natural") {
+    deferredStamp = { reason: "natural", cause: undefined };
+  } else {
+    deferredStamp = requested;
+  }
   return {
     kind: "exitedAwaitingScope",
     seat: SEAT,
     scope: SCOPE,
     exit: options.exit,
-    deferredStamp: options.deferredStamp,
+    deferredStamp,
+    isKillUnconfirmed: options.isKillUnconfirmed ?? false,
     scopeStopAttempts: options.attempts,
     scopeStops: LIMITS,
   };

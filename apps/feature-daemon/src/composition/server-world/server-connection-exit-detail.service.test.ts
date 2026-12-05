@@ -219,3 +219,41 @@ describe("a subscription with exitDetail: a later generation, and a raw attach",
     await world.server.close();
   });
 });
+
+describe("a raw attach's exit that carries no evidence", () => {
+  test("a raw attach's exit that no one observed ends the stream without a code or a signal, never as a clean 0", async () => {
+    const world = await startedWorld();
+    const { seat, process } = await liveSeat(world, "agent-1");
+    const peer = await attachedPeer(world, seat);
+    process.exit({ code: undefined, signal: undefined });
+    await untilUnread(peer, 1);
+    expect(freshWireText(peer)).toEqual(['{"type":"event","event":"exit","seat":"agent-1"}']);
+    // The stream is over: the next seat under the name prints, and this peer hears none of it.
+    const next = await liveSeat(world, "agent-1");
+    await printed(next.process, "after the end");
+    expect(peer.unreadCount()).toBe(0);
+    await world.server.close();
+  });
+
+  test("a raw attach's exit by a signal that has no number is no clean 0 either", async () => {
+    const world = await startedWorld();
+    const { seat, process } = await liveSeat(world, "agent-1");
+    const peer = await attachedPeer(world, seat);
+    process.exit({ code: undefined, signal: "SIGNOTREAL" });
+    await untilUnread(peer, 1);
+    expect(freshWireText(peer)).toEqual(['{"type":"event","event":"exit","seat":"agent-1"}']);
+    await world.server.close();
+  });
+
+  test("a raw attach's clean exit, which the process did report, still says 0 and signal 0", async () => {
+    const world = await startedWorld();
+    const { seat, process } = await liveSeat(world, "agent-1");
+    const peer = await attachedPeer(world, seat);
+    process.exit({ code: 0, signal: undefined });
+    await untilUnread(peer, 1);
+    expect(freshWireText(peer)).toEqual([
+      '{"type":"event","event":"exit","seat":"agent-1","exitCode":0,"signal":0}',
+    ]);
+    await world.server.close();
+  });
+});

@@ -89,7 +89,7 @@ function killLeader(generation: SeatGeneration, record: SeatRecord): void {
     runtime.process?.signal("SIGKILL");
     return;
   }
-  runtime.process?.stopExact?.().catch((error: unknown) => {
+  runtime.process?.stopExact?.(core.deps.clock).catch((error: unknown) => {
     core.deps.logger.warn("the kill backing up a scope stop was not confirmed", {
       seat,
       error: String(error),

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
-import { readKillResult } from "@seatd/protocol/verb-results-seat-input";
+import { KILL_EPISODE_VERB } from "@seatd/protocol/verb-kill-episode";
 import { createSystemClock } from "#adapters/system-clock/system-clock.adapter.ts";
 import { createTerminalHolderAdapter } from "#adapters/terminal-holder/terminal-holder.adapter.ts";
 import { holderLaunch } from "#composition/own-build.ts";
@@ -135,8 +135,11 @@ describe("a seatd stop across a restart of the feature daemon alone", () => {
     await stopForRelease(first);
     const next = await bootOver(home);
     expect(await isRunning(target)).toBe(true);
-    const result = await next.host.call("killEpisode", { args: { episodeId: row.id }, read: readKillResult });
-    expect(unwrap(result).isKilled).toBe(true);
+    const result = await next.host.call("killEpisode", {
+      args: { episodeId: row.id },
+      read: KILL_EPISODE_VERB.readResult,
+    });
+    expect(unwrap(result)).toMatchObject({ isKilled: true, observedExit: { signal: 9 } });
     expect(await seatsLeft(next, target)).toEqual([]);
   });
 

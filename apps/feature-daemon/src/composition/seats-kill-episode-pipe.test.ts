@@ -41,7 +41,7 @@ describe("a Stop of a pipe seat's child that runs in no scope", () => {
     const world = createSeatWorld();
     const episode = await startedWithoutScope(world);
 
-    expect(await world.seats.killEpisode(episode)).toBe(false);
+    expect((await world.seats.killEpisode(episode)).isStopped).toBe(false);
 
     expect(world.pids.signals).toEqual([]);
     expect(await world.pids.startOf(CALLER_PID)).toBeDefined();
@@ -51,11 +51,11 @@ describe("a Stop of a pipe seat's child that runs in no scope", () => {
   test("stays refused when asked again later, and is never retried on its own", async () => {
     const world = createSeatWorld();
     const episode = await startedWithoutScope(world);
-    expect(await world.seats.killEpisode(episode)).toBe(false);
+    expect((await world.seats.killEpisode(episode)).isStopped).toBe(false);
 
     world.clock.advance(SCOPE_STOP_RETRY_MS);
     await lookOnce(world);
-    expect(await world.seats.killEpisode(episode)).toBe(false);
+    expect((await world.seats.killEpisode(episode)).isStopped).toBe(false);
 
     expect(world.pids.signals).toEqual([]);
     expect(world.seats.isAlive(SEAT)).toBe(true);
@@ -68,7 +68,7 @@ describe("a Stop of a pipe seat's child that runs in a scope", () => {
     const target = await started(world);
     const other = await started(world, { seat: OTHER_SEAT, pid: OTHER_PID });
 
-    expect(await world.seats.killEpisode(episodeOf(target.spawned))).toBe(true);
+    expect((await world.seats.killEpisode(episodeOf(target.spawned))).isStopped).toBe(true);
 
     expect(world.scopes.stops).toEqual([target.scope]);
     expect(world.scopes.running).toEqual([other.scope]);
@@ -80,9 +80,9 @@ describe("a Stop of a pipe seat's child that runs in a scope", () => {
     const world = createSeatWorld({ isCapping: true });
     const { spawned } = await started(world);
     const episode = episodeOf(spawned);
-    expect(await world.seats.killEpisode(episode)).toBe(true);
+    expect((await world.seats.killEpisode(episode)).isStopped).toBe(true);
 
-    expect(await world.seats.killEpisode(episode)).toBe(false);
+    expect((await world.seats.killEpisode(episode)).isStopped).toBe(false);
     expect(world.scopes.stops).toHaveLength(1);
   });
 
@@ -91,6 +91,6 @@ describe("a Stop of a pipe seat's child that runs in a scope", () => {
     const { spawned } = await started(world);
     world.scopes.stop = (): Promise<ScopeStopOutcome> => Promise.resolve(outcome);
 
-    expect(await world.seats.killEpisode(episodeOf(spawned))).toBe(false);
+    expect((await world.seats.killEpisode(episodeOf(spawned))).isStopped).toBe(false);
   });
 });

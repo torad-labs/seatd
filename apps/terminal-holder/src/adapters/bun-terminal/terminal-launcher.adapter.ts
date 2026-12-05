@@ -1,3 +1,4 @@
+import { killProcessExactly } from "@seatd/host/exact-stop";
 import type {
   GridSize,
   TerminalExit,
@@ -19,7 +20,6 @@ import type {
 import type { Clock } from "#kernel/clock.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
-import { killProcessExactly } from "./exact-kill.policy.ts";
 
 /*
  * The real `TerminalLauncher`: one pseudo-terminal per process through `Bun.spawn({ terminal })`. The process gets
@@ -27,7 +27,7 @@ import { killProcessExactly } from "./exact-kill.policy.ts";
  * every decision about a seat's environment is the feature daemon's (doc 20 section 2). Each chunk Bun reads goes
  * on as the same `Uint8Array`, never decoded or copied. Bun reports the pseudo-terminal's end, its EOF or read
  * error, apart from the process's exit, and the table waits for both before it reports the exit. An exact stop kills
- * through the subprocess handle and says delivered only once it has seen the process end by that SIGKILL. What the holder can
+ * through the subprocess handle and says delivered only once it has seen the process end by SIGKILL after the request. What the holder can
  * prove about a terminal's input is the evidence it is given (terminal-evidence.port.ts); given none, it proves nothing.
  */
 

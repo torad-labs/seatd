@@ -52,7 +52,7 @@ test.each(["failed", "threw", "rejected"])(
       };
     }
 
-    expect(await world.seats.killEpisode(episode)).toBe(false);
+    expect((await world.seats.killEpisode(episode)).isStopped).toBe(false);
     expect(world.scopes.running).toHaveLength(1);
     world.scopes.stop = stop;
     world.clock.advance(SCOPE_STOP_RETRY_MS);

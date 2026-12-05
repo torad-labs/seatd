@@ -66,25 +66,26 @@ interface ExitOutcome {
 /** What a task shows when its seat leaves the roster with nothing to say how it ended. */
 const UNREPORTED_END_SUMMARY = "Seat no longer listed as running; its exit status was not reported";
 
+/** An exit as the roster or a Stop's answer states it: a code, a signal's number, or neither. */
+interface ExitEvidence {
+  readonly exitCode: number | undefined;
+  readonly signal: number | undefined;
+}
+
 /**
- * Only observed exit evidence ends a task. Delivery is acknowledged separately: a missing row
- * or a row with no exit code or signal cannot establish that the process ended.
+ * Only observed exit evidence ends a task, and it says only what was observed. A delivered Stop is not evidence of an
+ * exit, nor of why one happened, since the process may have ended on its own or by another signal: a missing row, or
+ * one with no code or signal, ends nothing.
  */
-function exitOutcomeOfSeat(row: SeatRow | undefined, isStopConfirmed: boolean): ExitOutcome | undefined {
-  if (row?.exitCode === undefined && row?.signal === undefined) {
-    return undefined;
+function exitOutcomeOfSeat(evidence: ExitEvidence | undefined): ExitOutcome | undefined {
+  if (evidence?.signal !== undefined) {
+    return { status: "stopped", summary: `Seat stopped by signal ${evidence.signal}` };
   }
-  if (isStopConfirmed) {
-    return { status: "stopped", summary: "Stop delivered from Desktop; the seat has ended" };
-  }
-  if (row?.signal !== undefined) {
-    return { status: "stopped", summary: `Seat stopped by signal ${row.signal}` };
-  }
-  if (row?.exitCode === 0) {
+  if (evidence?.exitCode === 0) {
     return { status: "completed", summary: "Seat exited cleanly" };
   }
-  if (row?.exitCode !== undefined) {
-    return { status: "failed", summary: `Seat exited with code ${row.exitCode}` };
+  if (evidence?.exitCode !== undefined) {
+    return { status: "failed", summary: `Seat exited with code ${evidence.exitCode}` };
   }
   return undefined;
 }
@@ -228,7 +229,7 @@ function parseStopSeatRequest(
   return { requestId, seat };
 }
 
-export type { TrackedChildSeat };
+export type { ExitEvidence, ExitOutcome, TrackedChildSeat };
 export {
   CHILD_TASK_PREFIX,
   childBackgroundTasksLine,

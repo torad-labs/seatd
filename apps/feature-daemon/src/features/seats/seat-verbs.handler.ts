@@ -1,5 +1,5 @@
 import { withExtensionFields } from "@seatd/protocol/extension-fields";
-import type { JsonValue } from "@seatd/protocol/json-value.types";
+import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { KillEpisodeArguments } from "@seatd/protocol/verb-kill-episode";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import type { KillArguments, SignalArguments, WriteArguments } from "@seatd/protocol/verbs-seat-input";
@@ -24,7 +24,7 @@ import {
   workDirFailure,
   writeEncodingFailure,
 } from "./seat-refusals.handler.ts";
-import { isSeatSignal } from "./seat-signal.policy.ts";
+import { isSeatSignal, signalNumberOf } from "./seat-signal.policy.ts";
 
 type SeatContext = VerbContext<SeatVerbPorts>;
 
@@ -211,10 +211,32 @@ async function runKill(context: SeatContext, args: KillArguments): Promise<VerbR
   return { kind: "reply", result: { killed: true } };
 }
 
+/**
+ * `killed` says the Stop was delivered. `observedExit` is added only to a positive one, and only when the episode's own
+ * process was seen to end by then: it states what was seen, as a roster row does, never that this Stop ended the
+ * process. A signal that has no number in the roster's table is not stated, so no peer reads a signal that never was.
+ */
 async function runKillEpisode(context: SeatContext, args: KillEpisodeArguments): Promise<VerbReply> {
   const episode = parseSeatId(args.episodeId);
-  const killed = episode !== undefined && (await context.features.seats.killEpisode(episode));
-  return { kind: "reply", result: { killed } };
+  if (episode === undefined) {
+    return { kind: "reply", result: { killed: false } };
+  }
+  const { isStopped, exit } = await context.features.seats.killEpisode(episode);
+  if (!isStopped || exit === undefined) {
+    return { kind: "reply", result: { killed: isStopped } };
+  }
+  const signal = signalNumberOf(exit.signal);
+  let observedExit: JsonObject = {};
+  if (exit.code !== undefined) {
+    observedExit = { ...observedExit, exitCode: exit.code };
+  }
+  if (signal !== 0) {
+    observedExit = { ...observedExit, signal };
+  }
+  if (Object.keys(observedExit).length === 0) {
+    return { kind: "reply", result: { killed: true } };
+  }
+  return { kind: "reply", result: { killed: true, observedExit } };
 }
 
 function runAlive(context: SeatContext, args: SeatArguments): Promise<VerbReply> {

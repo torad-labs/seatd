@@ -1,4 +1,5 @@
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
+import type { Clock } from "#kernel/clock.port.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { Result } from "#kernel/result.ts";
 import type { SeatExit, SeatSignal } from "./seat.types.ts";
@@ -44,7 +45,7 @@ export interface SeatProcess extends Disposable {
   resize(size: GridSize): void;
   signal(signal: SeatSignal): void;
   /** Requests SIGKILL through this invocation's own handle. False means delivery is not confirmed. */
-  stopExact?(): Promise<boolean>;
+  stopExact?(clock: Clock): Promise<boolean>;
   /** Exactly one listener, handed each chunk as delivered, with no copy. */
   onData(listener: (chunk: Uint8Array) => void): void;
   readonly exited: Promise<ProcessExit>;
