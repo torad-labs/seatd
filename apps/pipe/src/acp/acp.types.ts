@@ -6,7 +6,7 @@ import type { AcpMcpServer } from "./acp-mcp-transport.types.ts";
 import type { SdkBridgeHandle, SdkBridgeOptions, SdkMcpManifest } from "./acp-sdk-bridge.types.ts";
 import type { AcpSessionEdges, ConnectionLaunches } from "./acp-session-deps.types.ts";
 import type { AgyCommand, DiscoveredSkills } from "./acp-skills.types.ts";
-import type { TrackedTaskMeta } from "./acp-task.types.ts";
+import type { SubagentWatchPort } from "./acp-subagent.types.ts";
 
 /*
  * Shapes for `seatd-pipe --acp` (Claude Desktop stream-json <-> ACP bridge): protocol records, parsed CLI flags,
@@ -35,13 +35,6 @@ interface ClaudeLaunchArgs {
   readonly addDirs: readonly string[];
   readonly version: string;
   readonly mcpConfigs?: readonly string[] | undefined;
-}
-
-interface ToolCard {
-  readonly name: string;
-  readonly input: JsonRecord;
-  readonly title: string;
-  readonly trackedTask: TrackedTaskMeta | undefined;
 }
 
 interface ParsedMcpServers {
@@ -155,37 +148,6 @@ interface AcpSessionMapStore {
   write(sessionId: string, mapping: AcpSessionMapping): Promise<void>;
 }
 
-interface SubagentStepEvent {
-  readonly summary: string;
-  readonly toolCards: readonly ToolCard[];
-}
-
-interface SubagentWatcher {
-  bindConversationId(conversationId: string | undefined): void;
-  stop(): void;
-}
-
-interface SubagentWatchPort {
-  watch(options: {
-    readonly taskId: string;
-    readonly prompt: string;
-    readonly parentSessionId: string;
-    /** The session's MCP servers now, which tell a direct `mcp_<server>_<tool>` call's server from its tool. */
-    mcpServerNames(): readonly string[];
-    /**
-     * True when the conversation may hold subagents this process never saw spawn, finished before any scan named
-     * them, or still running from a replaced connection. Their transcripts are indistinguishable from this spawn's by
-     * prompt, so nothing is drawn from a match: only the conversation `agy` names for the spawn
-     * (`bindConversationId`) is followed.
-     */
-    readonly canHoldUnseenSiblings?: boolean;
-    isConversationClaimed?(conversationId: string): boolean;
-    onConversationId?(conversationId: string): void;
-    onDiscoveryTimeout?(): void;
-    onStep(event: SubagentStepEvent): void;
-  }): SubagentWatcher;
-}
-
 interface WakeupToolCall {
   readonly name: string;
   readonly input: JsonRecord;
@@ -284,6 +246,12 @@ export type {
 // The skill shapes live with the catalog; every other bridge file reads them through here.
 export type { AgyCommand, DiscoveredSkills } from "./acp-skills.types.ts";
 export type {
+  SubagentStepEvent,
+  SubagentWatcher,
+  SubagentWatchPort,
+  ToolCard,
+} from "./acp-subagent.types.ts";
+export type {
   AcpAnswer,
   AcpConnection,
   AcpSessionDeps,
@@ -297,10 +265,6 @@ export type {
   SessionRecord,
   SessionRecordStore,
   SessionWork,
-  SubagentStepEvent,
-  SubagentWatcher,
-  SubagentWatchPort,
-  ToolCard,
   TranscriptStore,
   TurnEnd,
   TurnUsage,
