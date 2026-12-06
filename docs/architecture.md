@@ -86,8 +86,11 @@ schema, and the model ids Desktop accepts. Two channels carry it.
   (`hasPinnedServers`). With the folder, every resume first reads the conversation's row in `agy`'s
   own store (`agy-pinned-servers.sqlite.ts`): `agy` keeps the servers there, in
   `trajectory_metadata_blob`, and declares their tools up front, where its budget drops most of them.
-  The row is read without a lock, so a conversation already clean resumes even while another `agy`
-  writes to the store. One that holds a dead bridge's servers has them taken out under the write lock
+  The row is read without a lock and without write access, so a conversation already clean resumes
+  even while another `agy` writes to the store, and its database and WAL are not written: no
+  checkpoint, and no WAL created where there was none. A store with a WAL is read through it, which
+  marks the read in the WAL's shared-memory index (`-shm`), creating that index if it is missing, as
+  `agy`'s own readers do. One that holds a dead bridge's servers has them taken out under the write lock
   (`agy-pinned-servers.policy.ts`), and the same conversation resumes with its own context and the
   folder's servers, lazily, at the live address. After a resume of a conversation the store showed
   clean, the map records that it holds none, so a launch with `--agy-reads=off`, which never opens
@@ -96,7 +99,8 @@ schema, and the model ids Desktop accepts. Two channels carry it.
   Before the row changes, its original is written whole under a name of its own, owner-only, synced,
   and only then linked to `<sessions>/agy-originals/<agy conversation>.trajectory_metadata_blob`
   (by default `~/.claude/sessions/agy-originals/`), so that place holds either nothing or a whole
-  original. The first one is never replaced. When it cannot be written, or something is already there
+  original. A save stopped part way leaves only its own dotted name, which the next save of that
+  conversation removes. The first original is never replaced. When it cannot be written, or something is already there
   that is not an original of the conversation (an empty or cut off file, a link, another's), the row is
   not touched and the conversation is handed over. These copies hold the dead launcher's bearer, like
   the store itself, and nothing removes them; they are the folder's whole content, and their owner may
