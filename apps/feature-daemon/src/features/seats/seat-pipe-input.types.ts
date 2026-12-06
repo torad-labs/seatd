@@ -6,7 +6,11 @@ import type { SeatName } from "#kernel/seat-name.ts";
 /** What became of a line handed to a pipe seat's launcher. */
 type PipeOffer =
   | { readonly kind: "written" }
-  | { readonly kind: "notTaken"; readonly reason: string }
+  /**
+   * Nothing of the line went in. `isHandedBack`: the launcher gave it back while its program runs on, as while a clear
+   * typed before it waits, so the same line can go in once it is through.
+   */
+  | { readonly kind: "notTaken"; readonly reason: string; readonly isHandedBack?: true }
   | { readonly kind: "takenUnconfirmed" };
 
 interface PipeLineOut {
@@ -71,6 +75,8 @@ interface PipeAsk extends PipeTarget {
   readonly written: string | undefined;
   /** A line the launcher was handed and wrote nothing of, as when the program's input closed first. */
   readonly unwritten?: string | undefined;
+  /** Why it wrote nothing of `unwritten` while its program's input was open, told to the line's sender. */
+  readonly unwrittenReason?: string | undefined;
   readonly capabilities?: readonly PipeControlCapabilityName[] | undefined;
   readonly controlResult?: PipeControlOutcomeIn | undefined;
   readonly isControlReport?: true | undefined;

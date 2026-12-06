@@ -44,6 +44,15 @@ flowchart LR
   inherits stdout and stderr directly. When Claude Desktop launched the wrapper
   (`CLAUDE_CODE_HOST_SESSION_ID` set), it relays stdout instead so it can add its own
   stream-JSON events. The wrapper can re-register a live child after daemon restart.
+  For a typed clear on a translator, the wrapper sends a private drain request at the clear's
+  position on stdin. The translator acknowledges only after its action queue has finished. A peer's
+  replay, a withdrawal, or a single turn result is not that acknowledgement. Permission answers
+  still pass while the clear waits; a translator that refuses the request is not replaced.
+  The launcher owns the clear until the replacement can start, including while it reads the old
+  session record. If input closes first, it reports the clear and later held messages as unexecuted.
+  A terminal child exit closes input before its remaining stdout is drained: real replies still reach
+  Desktop, the private receipt never does, and neither can start another program. Caller stdin EOF
+  closes only input; the current program can still speak. Plain Claude handles its own clear.
   No holder or screen parser is involved.
 
 [Harness profiles](harness-profiles.md) provide program-specific behavior as data, not code.

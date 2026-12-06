@@ -232,6 +232,7 @@ async function runPipeInput(context: PipeContext, args: PipeInputArguments): Pro
     token: args.token,
     written: args.written,
     unwritten: args.unwritten,
+    unwrittenReason: args.unwrittenReason,
     childId: args.childId,
     cancelScope: args.cancelScope,
     capabilities: args.capabilities,

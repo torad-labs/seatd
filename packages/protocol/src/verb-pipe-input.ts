@@ -45,6 +45,11 @@ interface PipeInputArguments extends PipeTarget {
   readonly written: string | undefined;
   /** The id of a line the launcher was handed and wrote nothing of, as when the program's input closed first. */
   readonly unwritten?: string | undefined;
+  /**
+   * Why the launcher wrote nothing of `unwritten` when its program's input was still open, such as a clear typed in the
+   * session that must run first: the daemon tells the line's sender this. Absent, the input closed first.
+   */
+  readonly unwrittenReason?: string | undefined;
   /** Optional control capabilities this launcher supports (omitted by older launchers). */
   readonly capabilities?: readonly PipeControlCapability[] | undefined;
   /** Optional outcome of a prior control command executed by the launcher. */
@@ -112,12 +117,15 @@ function parsePipeInput(args: JsonObject | undefined): ParseResult<PipeInputArgu
   if (!token.ok) {
     return token;
   }
-  const { written, unwritten } = fields;
+  const { written, unwritten, unwrittenReason } = fields;
   if (written !== undefined && written !== null && typeof written !== "string") {
     return malformed("pipeInput written must be the id of a line");
   }
   if (unwritten !== undefined && unwritten !== null && typeof unwritten !== "string") {
     return malformed("pipeInput unwritten must be the id of a line");
+  }
+  if (unwrittenReason !== undefined && unwrittenReason !== null && typeof unwrittenReason !== "string") {
+    return malformed("pipeInput unwrittenReason must be words");
   }
   const target = parsePipeTarget(fields);
   if (!target.ok) {
@@ -132,6 +140,7 @@ function parsePipeInput(args: JsonObject | undefined): ParseResult<PipeInputArgu
     token: token.value,
     written: written ?? undefined,
     unwritten: unwritten ?? undefined,
+    ...(typeof unwrittenReason === "string" && { unwrittenReason }),
     ...target.value,
     ...control.value,
   });
@@ -145,6 +154,9 @@ function pipeInputArgumentsOf(args: PipeInputArguments): JsonObject {
   }
   if (args.unwritten !== undefined) {
     json = { ...json, unwritten: args.unwritten };
+  }
+  if (args.unwrittenReason !== undefined) {
+    json = { ...json, unwrittenReason: args.unwrittenReason };
   }
   if (args.childId !== undefined) {
     json = { ...json, childId: args.childId };

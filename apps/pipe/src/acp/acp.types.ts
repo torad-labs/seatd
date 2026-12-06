@@ -69,6 +69,8 @@ interface TurnUsage {
 }
 
 interface TurnEnd {
+  /** The input this turn answers; null declares a self-turn, distinct from a program that supplies no attribution. */
+  readonly userMessageUuid?: string | null;
   readonly stopReason: string | undefined;
   readonly error: string | undefined;
   readonly durationMs: number;

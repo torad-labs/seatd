@@ -3,6 +3,7 @@ import { CONTROL_PREFIXES, isInitializeControlLine } from "./pipe-model-switch.p
 import {
   type ControlDecision,
   createRelay,
+  type Insertion,
   type RelayOptions,
   type RelaySink,
 } from "./pipe-relay.service.ts";
@@ -48,10 +49,10 @@ async function* piecesOf(
 /** The caller's bytes cut as `texts`, with seatd's turn asked for once the first piece went on: what the program read, and whether the turn was written. */
 async function relayed(
   texts: readonly string[],
-): Promise<{ readonly read: string; readonly insertion: string }> {
+): Promise<{ readonly read: string; readonly insertion: Insertion | "never asked" }> {
   const target = program();
   const relay = createRelay(target.sink);
-  let inserted: Promise<string> = Promise.resolve("never asked");
+  let inserted: Promise<Insertion | "never asked"> = Promise.resolve("never asked");
   await relay.pump(
     piecesOf(texts, () => {
       inserted = relay.insert(TURN);
@@ -71,7 +72,7 @@ test("a turn waiting mid-line goes in after that line, however the caller's next
 test("a program that closed its input before the turn's write says it unwritten, and the relay stops", async () => {
   const target = program();
   const relay = createRelay(target.sink);
-  let inserted: Promise<string> | undefined;
+  let inserted: Promise<Insertion> | undefined;
   const pumping = relay.pump(
     piecesOf(["half a line", " and the rest\n"], () => {
       inserted = relay.insert(TURN);
@@ -239,7 +240,7 @@ test("a turn whose own write fails may have reached the program in part, so it i
     },
     end: (): void => undefined,
   });
-  let inserted: Promise<string> = Promise.resolve("never asked");
+  let inserted: Promise<Insertion | "never asked"> = Promise.resolve("never asked");
   const pumping = relay.pump(
     piecesOf(["the caller's first line\n", "and another\n"], () => {
       inserted = relay.insert(TURN);

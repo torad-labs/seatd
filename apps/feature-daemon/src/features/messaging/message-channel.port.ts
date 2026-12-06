@@ -4,7 +4,13 @@ import type { SeatName } from "#kernel/seat-name.ts";
 export type MessageChannelOutcome =
   /** Bytes were written, but this protocol has no synchronous receipt: the transcript must confirm. */
   | { readonly kind: "sent" }
-  | { readonly kind: "refused"; readonly reason: string; readonly retryable?: true }
+  /** `isHandedBack`: the recipient's session runs on and gave the message back until it can take it. */
+  | {
+      readonly kind: "refused";
+      readonly reason: string;
+      readonly retryable?: true;
+      readonly isHandedBack?: true;
+    }
   | { readonly kind: "uncertain"; readonly reason: string };
 
 export interface ChannelMessage {

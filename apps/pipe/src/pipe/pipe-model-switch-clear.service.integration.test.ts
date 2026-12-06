@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { pipeBindings } from "../composition/pipe-bindings.ts";
+import { answerDrain } from "./_pipe-clear-scene.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { inScene, PROGRAM, SCOPE, until } from "./_pipe-scene.ts";
 import { cliArgv, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
@@ -177,6 +178,7 @@ test("multiple clears across model swaps always resume the newest conversation",
     host.send(`${SET_TRANSLATOR}\n`);
     await until(() => host.started.length === SECOND_LAUNCH, "first swap to translator");
     host.send(`${SET_PLAIN}\n`);
+    await answerDrain(host.started[1]);
     await until(() => host.started.length === THIRD_LAUNCH, "swap back to plain Claude");
     host.started[2]?.say(initFrame(SECOND_CLEARED_ID));
     await until(() => desktop.seen().some((line) => line.includes(SECOND_CLEARED_ID)), "second clear init");
