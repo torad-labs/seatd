@@ -1,6 +1,11 @@
 import type { EncodedFrame } from "@seatd/holder-protocol/holder-encoders";
 import type { HolderFrameDecoder } from "@seatd/holder-protocol/holder-frames";
-import type { HolderExit, TerminalFields, WelcomeFields } from "@seatd/holder-protocol/holder-messages.types";
+import type {
+  HolderExit,
+  StopAnsweredFields,
+  TerminalFields,
+  WelcomeFields,
+} from "@seatd/holder-protocol/holder-messages.types";
 import type { SeatExit } from "#features/seats/seat.types.ts";
 import type {
   HeldTerminal,
@@ -62,6 +67,7 @@ export interface Session {
   readonly socket: SessionSocket;
   readonly decoder: HolderFrameDecoder;
   readonly answer: PromiseWithResolvers<Result<HolderConnection, HolderRefusal>>;
+  readonly stops: Map<number, { readonly id: number; answer(isDelivered: boolean): void }>;
   readonly spawns: Map<number, (answer: SpawnAnswer) => void>;
   /** Bytes the socket did not take yet, sent in order once it drains. */
   readonly unsent: Uint8Array[];
@@ -89,6 +95,7 @@ export function createSession(options: {
 }): Session {
   return {
     ...options,
+    stops: new Map(),
     spawns: new Map(),
     unsent: [],
     handing: new Map(),
@@ -98,6 +105,14 @@ export function createSession(options: {
     isDetaching: false,
     drained: undefined,
   };
+}
+
+export function answerStop(session: Session, reply: StopAnsweredFields): void {
+  const pending = session.stops.get(reply.request);
+  if (pending?.id === reply.id) {
+    session.stops.delete(reply.request);
+    pending.answer(reply.isDelivered);
+  }
 }
 
 export function exitOf(exit: HolderExit): SeatExit {
@@ -175,6 +190,10 @@ export function end(session: Session, reason: string): void {
     answer(err({ reason: CONNECTION_ENDED }));
   }
   session.spawns.clear();
+  for (const stop of session.stops.values()) {
+    stop.answer(false);
+  }
+  session.stops.clear();
   if (phase.kind !== "live") {
     session.answer.resolve(err({ kind: "unreachable", reason }));
   } else if (!session.isDetached) {

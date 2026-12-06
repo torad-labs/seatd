@@ -96,6 +96,7 @@ async function answerBlockedPrompt(
     content: { type: "text", text: blocked.reason },
   });
   live.drawer.endTurn({
+    userMessageUuid: blocked.entry.uuid,
     stopReason: "end_turn",
     error: undefined,
     durationMs: 0,

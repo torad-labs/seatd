@@ -95,6 +95,13 @@ function createMemoryProcess(spec: ProcessSpec, pid: number): MemoryProcess {
     resize: (next: GridSize): void => {
       state.size = next;
     },
+    stopExact: (): Promise<boolean> => {
+      if (state.hasExited) {
+        return Promise.resolve(false);
+      }
+      signalProcess(state, "SIGKILL");
+      return Promise.resolve(true);
+    },
     signal: (signal: SeatSignal): void => {
       signalProcess(state, signal);
     },

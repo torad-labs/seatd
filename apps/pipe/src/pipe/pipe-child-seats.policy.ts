@@ -3,14 +3,16 @@ import { activityOfRow, type SeatRow } from "@seatd/protocol/verb-results-roster
 /*
  * Pure Desktop stream-json frame builders and control-request parsing for `seatd` child seats projected into
  * Claude Desktop's background subagent pane (`task_started`, `task_progress`, `task_notification`,
- * `background_tasks_changed`, and `stop_task` interception for `seatd:<seat>`).
+ * `background_tasks_changed`, and `stop_task` interception for daemon-owned task IDs).
  */
 
 const CHILD_TASK_PREFIX = "seatd:";
 const SUBAGENT_TYPE = "seatd-seat";
 
 interface TrackedChildSeat {
-  readonly seat: string;
+  /** Drawer key; a legacy name is display-only. Stop uses the separately bound roster episode. */
+  readonly key: string;
+  readonly episodeId: string | undefined;
   readonly description: string;
   readonly activity: string;
   readonly work: string | undefined;
@@ -56,27 +58,43 @@ function progressSummaryOfSeat(row: SeatRow): string {
   return activity;
 }
 
-function exitOutcomeOfSeat(row: SeatRow | undefined): {
+interface ExitOutcome {
   readonly status: "completed" | "failed" | "stopped";
   readonly summary: string;
-} {
-  if (row === undefined) {
-    return { status: "completed", summary: "Seat exited" };
+}
+
+/** What a task shows when its seat leaves the roster with nothing to say how it ended. */
+const UNREPORTED_END_SUMMARY = "Seat no longer listed as running; its exit status was not reported";
+
+/** An exit as the roster or a Stop's answer states it: a code, a signal's number, or neither. */
+interface ExitEvidence {
+  readonly exitCode: number | undefined;
+  readonly signal: number | undefined;
+}
+
+/**
+ * Only observed exit evidence ends a task, and it says only what was observed. A delivered Stop is not evidence of an
+ * exit, nor of why one happened, since the process may have ended on its own or by another signal: a missing row, or
+ * one with no code or signal, ends nothing.
+ */
+function exitOutcomeOfSeat(evidence: ExitEvidence | undefined): ExitOutcome | undefined {
+  if (evidence?.signal !== undefined) {
+    return { status: "stopped", summary: `Seat stopped by signal ${evidence.signal}` };
   }
-  if (row.signal !== undefined) {
-    return { status: "stopped", summary: `Seat stopped by signal ${row.signal}` };
-  }
-  if (row.exitCode === 0 || row.exitCode === undefined) {
+  if (evidence?.exitCode === 0) {
     return { status: "completed", summary: "Seat exited cleanly" };
   }
-  return { status: "failed", summary: `Seat exited with code ${row.exitCode}` };
+  if (evidence?.exitCode !== undefined) {
+    return { status: "failed", summary: `Seat exited with code ${evidence.exitCode}` };
+  }
+  return undefined;
 }
 
 function childTaskStartedLine(
   entry: TrackedChildSeat,
   options: { readonly sessionId: string; readonly uuid: string },
 ): string {
-  const taskId = `${CHILD_TASK_PREFIX}${entry.seat}`;
+  const taskId = `${CHILD_TASK_PREFIX}${entry.key}`;
   return wireJson([
     ["type", "system"],
     ["subtype", "task_started"],
@@ -95,7 +113,7 @@ function childTaskProgressLine(
   entry: TrackedChildSeat,
   options: { readonly sessionId: string; readonly uuid: string; readonly summary: string },
 ): string {
-  const taskId = `${CHILD_TASK_PREFIX}${entry.seat}`;
+  const taskId = `${CHILD_TASK_PREFIX}${entry.key}`;
   return wireJson([
     ["type", "system"],
     ["subtype", "task_progress"],
@@ -138,7 +156,7 @@ function childBackgroundTasksLine(
 ): string {
   const tasks = active.map((entry) =>
     Object.fromEntries([
-      ["task_id", `${CHILD_TASK_PREFIX}${entry.seat}`],
+      ["task_id", `${CHILD_TASK_PREFIX}${entry.key}`],
       ["task_type", "local_agent"],
       ["description", entry.description],
     ]),
@@ -211,7 +229,7 @@ function parseStopSeatRequest(
   return { requestId, seat };
 }
 
-export type { TrackedChildSeat };
+export type { ExitEvidence, ExitOutcome, TrackedChildSeat };
 export {
   CHILD_TASK_PREFIX,
   childBackgroundTasksLine,
@@ -226,4 +244,5 @@ export {
   stopTaskAckLine,
   stopTaskErrorLine,
   stringProperty,
+  UNREPORTED_END_SUMMARY,
 };

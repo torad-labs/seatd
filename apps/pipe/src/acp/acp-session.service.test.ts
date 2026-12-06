@@ -115,7 +115,7 @@ async function runDelegationScenario(): Promise<{
       (line) =>
         line.type === "system" &&
         line.subtype === "task_notification" &&
-        stringField(line, "task_id") === "sub-after-turn",
+        stringField(line, "tool_use_id") === "sub-after-turn",
     ),
   );
   stdin.end();
@@ -130,7 +130,6 @@ function systemTaskFrame(fields: readonly (readonly [string, string | boolean])[
 const OUTCOME_ONE_EXPECTED_FRAMES = [
   systemTaskFrame([
     ["subtype", "task_started"],
-    ["task_id", "sub-in-turn"],
     ["tool_use_id", "sub-in-turn"],
     ["task_type", "local_agent"],
     ["description", "Codebase Researcher"],
@@ -139,18 +138,18 @@ const OUTCOME_ONE_EXPECTED_FRAMES = [
   ]),
   systemTaskFrame([
     ["subtype", "task_progress"],
-    ["task_id", "sub-in-turn"],
+    ["tool_use_id", "sub-in-turn"],
     ["summary", "Inspecting acp-turn.service.ts"],
   ]),
   systemTaskFrame([
     ["subtype", "task_notification"],
-    ["task_id", "sub-in-turn"],
+    ["tool_use_id", "sub-in-turn"],
     ["status", "completed"],
     ["summary", "Found 3 files"],
   ]),
   systemTaskFrame([
     ["subtype", "task_notification"],
-    ["task_id", "sub-after-turn"],
+    ["tool_use_id", "sub-after-turn"],
     ["status", "completed"],
     ["summary", "Audit passed"],
   ]),

@@ -55,8 +55,8 @@ export const LISTED_EXITS_LIMIT = 64;
 /** An exit with the code 0, which is how a seat's process ends when nothing went wrong. */
 export const NATURAL_EXIT: SeatExit = { code: 0, signal: undefined };
 
-/** The exit a kill reports: SIGKILL, as a shell reports it. */
-export const KILL_EXIT: SeatExit = { code: 137, signal: "SIGKILL" };
+/** The exit a SIGKILLed process reports, which is the exit a kill publishes: only what the process itself reported. */
+export const KILL_EXIT: SeatExit = { code: undefined, signal: "SIGKILL" };
 
 /** A labeled episode's labels as the spawn's parse leaves them, protocol 1's lineage mapped in. */
 export const LABELS: Readonly<Record<string, string>> = {

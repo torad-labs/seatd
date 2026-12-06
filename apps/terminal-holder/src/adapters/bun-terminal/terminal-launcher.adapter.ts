@@ -1,6 +1,8 @@
+import { killProcessExactly } from "@seatd/host/exact-stop";
 import type {
   GridSize,
   TerminalExit,
+  TerminalRefusal,
   TerminalSignal,
   TerminalSpec,
 } from "#features/terminals/terminal.types.ts";
@@ -15,6 +17,7 @@ import type {
   TerminalLauncher,
   TerminalOutput,
 } from "#features/terminals/terminal-launcher.port.ts";
+import type { Clock } from "#kernel/clock.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 
@@ -23,7 +26,8 @@ import { err, ok, type Result } from "#kernel/result.ts";
  * exactly the argv, working folder, environment, size and terminal name it is given: the holder adds nothing, since
  * every decision about a seat's environment is the feature daemon's (doc 20 section 2). Each chunk Bun reads goes
  * on as the same `Uint8Array`, never decoded or copied. Bun reports the pseudo-terminal's end, its EOF or read
- * error, apart from the process's exit, and the table waits for both before it reports the exit. What the holder can
+ * error, apart from the process's exit, and the table waits for both before it reports the exit. An exact stop kills
+ * through the subprocess handle and says delivered only once it has seen the process end by SIGKILL after the request. What the holder can
  * prove about a terminal's input is the evidence it is given (terminal-evidence.port.ts); given none, it proves nothing.
  */
 
@@ -87,9 +91,13 @@ function _invalidateWatch(watch: TerminalWatch | undefined, pid: number, logger:
 function _launchedOf(
   subprocess: Bun.Subprocess,
   terminal: Bun.Terminal,
-  options: { readonly watch: TerminalWatch | undefined; readonly logger: Logger | undefined },
+  options: {
+    readonly watch: TerminalWatch | undefined;
+    readonly logger: Logger | undefined;
+    readonly clock: Clock;
+  },
 ): LaunchedTerminal {
-  const { watch, logger } = options;
+  const { watch, logger, clock } = options;
   const launched: LaunchedTerminal = {
     pid: subprocess.pid,
     write: (bytes: Uint8Array): void => {
@@ -103,6 +111,10 @@ function _launchedOf(
     signal: (signal: TerminalSignal): void => {
       _invalidateWatch(watch, subprocess.pid, logger);
       _killSubprocess(subprocess, signal, logger);
+    },
+    stopExact: (): Promise<Result<void, TerminalRefusal>> => {
+      _invalidateWatch(watch, subprocess.pid, logger);
+      return killProcessExactly(subprocess, { clock, logger });
     },
     // The master's close hangs the terminal up, and the kernel sends its session SIGHUP. With evidence it closes in the
     // evidence's turn, so the descriptor and pty index it frees never go to a launch the evidence is bracketing.
@@ -132,9 +144,13 @@ function _launchedOf(
 function _launch(
   spec: TerminalSpec,
   output: TerminalOutput,
-  options: { readonly bracket: LaunchBracket | undefined; readonly logger: Logger | undefined },
+  options: {
+    readonly bracket: LaunchBracket | undefined;
+    readonly logger: Logger | undefined;
+    readonly clock: Clock;
+  },
 ): Result<LaunchedTerminal, LaunchFailure> {
-  const { bracket, logger } = options;
+  const { bracket, logger, clock } = options;
   let subprocess: Bun.Subprocess;
   let watch: TerminalWatch | undefined;
   try {
@@ -170,7 +186,7 @@ function _launch(
     pid: subprocess.pid,
     isLive: (): boolean => !terminal.closed && subprocess.exitCode === null && subprocess.signalCode === null,
   });
-  return ok(_launchedOf(subprocess, terminal, { watch, logger }));
+  return ok(_launchedOf(subprocess, terminal, { watch, logger, clock }));
 }
 
 /**
@@ -179,9 +195,11 @@ function _launch(
  */
 export function createBunTerminalLauncher(options: {
   readonly evidence: TerminalEvidence | undefined;
+  /** Bounds how long an exact stop waits to see its process end. */
+  readonly clock: Clock;
   readonly logger?: Logger | undefined;
 }): TerminalLauncher {
-  const { evidence, logger } = options;
+  const { evidence, clock, logger } = options;
   return {
     launch: async (
       spec: TerminalSpec,
@@ -192,7 +210,7 @@ export function createBunTerminalLauncher(options: {
         bracket?.abandoned();
         return err({ reason: "the holder is stopping and starts nothing" });
       }
-      return _launch(spec, output, { bracket, logger });
+      return _launch(spec, output, { bracket, logger, clock });
     },
   };
 }

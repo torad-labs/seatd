@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { guardRows } from "./_seat-lifecycle-guard-rows.ts";
+import { killRows } from "./_seat-lifecycle-kill-rows.ts";
 import {
   absent,
   adopted,
@@ -12,6 +13,7 @@ import {
   rejection,
   removed,
   SCOPE,
+  STOPPED,
   settled,
   spawning,
   spawnRequested,
@@ -28,14 +30,14 @@ const rejectionRows: readonly Row[] = [
   rejection(removed, spawnRequested({ isCapacityOpen: true, isProviderTrusted: true })),
   rejection(absent, { kind: "killRequested" }),
   rejection(spawning, { kind: "killRequested" }),
-  rejection(liveScoped, { kind: "scopeStopped" }),
+  rejection(liveScoped, STOPPED),
   rejection(killing({ scope: SCOPE, attempts: 1, isConfirmed: false }), { kind: "killRequested" }),
   rejection(killing({ scope: undefined, attempts: 0, isConfirmed: false }), {
     kind: "scopeStopFailed",
     reason: "x",
   }),
   rejection(awaiting({ exit: CLEAN_EXIT, deferredStamp: "natural", attempts: 1 }), exited(CLEAN_EXIT)),
-  rejection(settled, { kind: "scopeStopped" }),
+  rejection(settled, STOPPED),
   rejection(stuck, { kind: "killRequested" }),
   rejection(stuck, { kind: "reaped" }),
   rejection(removed, { kind: "reaped" }),
@@ -46,7 +48,7 @@ const rejectionRows: readonly Row[] = [
 ];
 
 describe("seat lifecycle machine", () => {
-  for (const row of [...tableRows, ...guardRows, ...rejectionRows]) {
+  for (const row of [...tableRows, ...guardRows, ...killRows, ...rejectionRows]) {
     test(`${row.name}`, () => {
       expect(transitionSeat(row.from, row.event)).toEqual({ state: row.to, effects: row.effects });
     });
@@ -59,8 +61,8 @@ describe("seat lifecycle machine", () => {
       { kind: "scopeStopFailed", reason: "b" },
       { kind: "scopeStopFailed", reason: "c" },
       { kind: "scopeStopFailed", reason: "d" },
-      { kind: "scopeStopped" },
-      { kind: "scopeStopped" },
+      STOPPED,
+      STOPPED,
       { kind: "reaped" },
     ];
     let state: SeatState = liveScoped;
@@ -82,7 +84,7 @@ describe("seat lifecycle machine", () => {
       { kind: "scopeStopFailed", reason: "c" },
       { kind: "scopeStopFailed", reason: "d" },
       { kind: "scopeStopFailed", reason: "e" },
-      { kind: "scopeStopped" },
+      STOPPED,
     ];
     let state: SeatState = liveScoped;
     const effects: SeatEffect[] = [];

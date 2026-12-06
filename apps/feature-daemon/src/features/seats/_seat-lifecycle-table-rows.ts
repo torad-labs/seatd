@@ -4,6 +4,8 @@ import {
   awaiting,
   CLEAN_EXIT,
   exited,
+  HUNG_UP_EXIT,
+  KILLED_STAMP,
   killing,
   liveBare,
   liveScoped,
@@ -11,14 +13,16 @@ import {
   removed,
   SCOPE,
   SEAT,
-  SIGKILL_CAUSE,
+  SIGKILLED_EXIT,
   SPAWNED_AT,
+  STOPPED,
   settled,
   spawning,
   spawnRequested,
   stuck,
+  VANISHED_CAUSE,
 } from "./_seat-lifecycle-states.ts";
-import { KILLED_EXIT } from "./seat.types.ts";
+import { UNOBSERVED_EXIT } from "./seat.types.ts";
 
 // One row per row of 06-state-machines.md section 1, in its order, then the guards' other sides.
 export const tableRows: readonly Row[] = [
@@ -63,35 +67,27 @@ export const tableRows: readonly Row[] = [
     ],
   },
   {
-    name: "live, killRequested, has scope: killing, stop the scope, stamp killed, revoke",
+    name: "live, killRequested, has scope: killing, stop the scope, revoke, and no stamp until a stop proves the kill landed",
     from: liveScoped,
     event: { kind: "killRequested" },
     to: killing({ scope: SCOPE, attempts: 1, isConfirmed: false }),
-    effects: [
-      { kind: "stopScope", scope: SCOPE, attempt: 1 },
-      { kind: "stampEpisode", reason: "killed", cause: undefined },
-      { kind: "revokeToken" },
-    ],
+    effects: [{ kind: "stopScope", scope: SCOPE, attempt: 1 }, { kind: "revokeToken" }],
   },
   {
-    name: "live, killRequested, no scope: killing, SIGKILL the process, stamp killed, revoke",
+    name: "live, killRequested, no scope: killing, SIGKILL the process, revoke, and no stamp until its exit proves the kill landed",
     from: liveBare,
     event: { kind: "killRequested" },
     to: killing({ scope: undefined, attempts: 0, isConfirmed: false }),
-    effects: [
-      { kind: "killProcess" },
-      { kind: "stampEpisode", reason: "killed", cause: undefined },
-      { kind: "revokeToken" },
-    ],
+    effects: [{ kind: "killProcess" }, { kind: "revokeToken" }],
   },
   {
     name: "live, leaderVanished, has scope: exitedAwaitingScope, stop scope, stamp faultTruncated",
     from: liveScoped,
     event: { kind: "leaderVanished" },
-    to: awaiting({ exit: { code: undefined, signal: "SIGKILL" }, deferredStamp: undefined, attempts: 1 }),
+    to: awaiting({ exit: UNOBSERVED_EXIT, deferredStamp: undefined, attempts: 1 }),
     effects: [
       { kind: "revokeToken" },
-      { kind: "stampEpisode", reason: "faultTruncated", cause: SIGKILL_CAUSE },
+      { kind: "stampEpisode", reason: "faultTruncated", cause: VANISHED_CAUSE },
       { kind: "stopScope", scope: SCOPE, attempt: 1 },
     ],
   },
@@ -99,7 +95,7 @@ export const tableRows: readonly Row[] = [
     name: "live, backlogHardCap, has scope: killing, stop the scope, stamp faultTruncated, revoke",
     from: liveScoped,
     event: { kind: "backlogHardCap", cause: "screen_backlog_exceeded" },
-    to: killing({ scope: SCOPE, attempts: 1, isConfirmed: false }),
+    to: killing({ scope: SCOPE, attempts: 1, isConfirmed: false, isStamped: true }),
     effects: [
       { kind: "stopScope", scope: SCOPE, attempt: 1 },
       { kind: "stampEpisode", reason: "faultTruncated", cause: "screen_backlog_exceeded" },
@@ -110,7 +106,7 @@ export const tableRows: readonly Row[] = [
     name: "live, backlogHardCap, no scope: killing, SIGKILL the process, stamp faultTruncated, revoke",
     from: liveBare,
     event: { kind: "backlogHardCap", cause: "screen_write_failed" },
-    to: killing({ scope: undefined, attempts: 0, isConfirmed: false }),
+    to: killing({ scope: undefined, attempts: 0, isConfirmed: false, isStamped: true }),
     effects: [
       { kind: "killProcess" },
       { kind: "stampEpisode", reason: "faultTruncated", cause: "screen_write_failed" },
@@ -118,23 +114,23 @@ export const tableRows: readonly Row[] = [
     ],
   },
   {
-    name: "killing, processExited, no scope: settled, publish Exit 137 SIGKILL, close the screen",
+    name: "killing, processExited by SIGKILL, no scope: the exit proves the kill landed, so stamp killed, publish the exit the process reported, close the screen",
     from: killing({ scope: undefined, attempts: 0, isConfirmed: false }),
-    event: exited({ code: undefined, signal: "SIGKILL" }),
-    to: { kind: "settled", seat: SEAT, exit: KILLED_EXIT },
-    effects: [{ kind: "publishExit", exit: KILLED_EXIT }, { kind: "closeScreen" }],
+    event: exited(SIGKILLED_EXIT),
+    to: { kind: "settled", seat: SEAT, exit: SIGKILLED_EXIT },
+    effects: [KILLED_STAMP, { kind: "publishExit", exit: SIGKILLED_EXIT }, { kind: "closeScreen" }],
   },
   {
-    name: "killing, processExited, scope stop confirmed: settled, publish Exit 137 SIGKILL, close the screen",
-    from: killing({ scope: SCOPE, attempts: 1, isConfirmed: true }),
-    event: exited({ code: undefined, signal: "SIGHUP" }),
-    to: { kind: "settled", seat: SEAT, exit: KILLED_EXIT },
-    effects: [{ kind: "publishExit", exit: KILLED_EXIT }, { kind: "closeScreen" }],
+    name: "killing, processExited, scope stop confirmed that landed: settled with the killed stamp it already wrote, publish the exit the process reported",
+    from: killing({ scope: SCOPE, attempts: 1, isConfirmed: true, isStamped: true }),
+    event: exited(HUNG_UP_EXIT),
+    to: { kind: "settled", seat: SEAT, exit: HUNG_UP_EXIT },
+    effects: [{ kind: "publishExit", exit: HUNG_UP_EXIT }, { kind: "closeScreen" }],
   },
   {
     name: "exitedAwaitingScope, scopeStopped: settled, stamp natural, publish Exit, close the screen",
     from: awaiting({ exit: CLEAN_EXIT, deferredStamp: "natural", attempts: 1 }),
-    event: { kind: "scopeStopped" },
+    event: STOPPED,
     to: { kind: "settled", seat: SEAT, exit: CLEAN_EXIT },
     effects: [
       { kind: "stampEpisode", reason: "natural", cause: undefined },
@@ -170,7 +166,7 @@ export const tableRows: readonly Row[] = [
   {
     name: "stuck, scopeStopped: removed, free the name",
     from: stuck,
-    event: { kind: "scopeStopped" },
+    event: STOPPED,
     to: removed,
     effects: [{ kind: "freeName" }],
   },

@@ -32,7 +32,9 @@ async function recoverFailedAction(
     if (action.kind === "control") {
       state.deps.writeLine(controlError(action.requestId, message));
     } else if (action.peerDelivery === undefined) {
-      state.deps.writeLine(errorResultFrame({ sessionId, uuid: () => state.deps.uuid() }, message));
+      state.deps.writeLine(
+        errorResultFrame({ sessionId, uuid: () => state.deps.uuid() }, message, action.uuid),
+      );
     } else {
       action.peerDelivery.drop(message);
     }

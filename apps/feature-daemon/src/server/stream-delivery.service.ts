@@ -18,11 +18,17 @@ import { paintViewport } from "./viewport-paint.service.ts";
 /**
  * The frame an exit ends a stream with. A plain subscriber's is payload-free, a detailed one's adds
  * the end, pid and labels (17-evaluation-layer.md section 4), and an attach carries the exit code
- * and signal number.
+ * and signal number. An attach whose seat's end no one observed, with neither a code nor a signal
+ * number to report, ends with the payload-free frame too, which every client reads as a stream that
+ * ended with no exit to claim; a 0 there would say the process exited clean.
  */
 function exitFrameFor(flavor: StreamFlavor, seat: SeatName, exit: SeatExitNotice): JsonObject {
   if (flavor.kind !== "subscriber") {
-    return buildAttachExitFrame({ seat, exitCode: exit.code ?? 0, signal: signalNumberOf(exit.signal) });
+    const signal = signalNumberOf(exit.signal);
+    if (exit.code === undefined && signal === 0) {
+      return buildEventFrame("exit", seat);
+    }
+    return buildAttachExitFrame({ seat, exitCode: exit.code ?? 0, signal });
   }
   if (!flavor.isExitDetailed) {
     return buildEventFrame("exit", seat);

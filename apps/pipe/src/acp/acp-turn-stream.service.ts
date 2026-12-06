@@ -23,9 +23,9 @@ const ZERO_USAGE: JsonRecord = wireObject([
 
 function emitBackgroundTasksSnapshot(state: DrawerState): void {
   const tasks: ActiveTaskSummary[] = [];
-  for (const [taskId, task] of state.trackedTasks.entries()) {
+  for (const task of state.trackedTasks.values()) {
     if (task.taskType === "local_agent" || task.isBackgrounded) {
-      tasks.push({ taskId, taskType: task.taskType, description: task.description });
+      tasks.push({ taskId: task.rowId, taskType: task.taskType, description: task.description });
     }
   }
   state.deps.writeLine(backgroundTasksChangedFrame(state.frameContext, tasks));
@@ -261,6 +261,7 @@ function createDrawerState(
     subagentWatchers: new Map(),
     subagentTaskByConversationId: new Map(),
     authoritativeSubagentTasks: new Set(),
+    unfoundSubagents: new Set(),
     pendingSubagentStops: new Map(),
     settledToolUses: new Set(),
     completedTools: new Set(),

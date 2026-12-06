@@ -1,5 +1,6 @@
 import { withExtensionFields } from "@seatd/protocol/extension-fields";
-import type { JsonValue } from "@seatd/protocol/json-value.types";
+import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import type { KillEpisodeArguments } from "@seatd/protocol/verb-kill-episode";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import type { KillArguments, SignalArguments, WriteArguments } from "@seatd/protocol/verbs-seat-input";
 import type { NoArguments, SeatArguments } from "@seatd/protocol/verbs-seat-or-nothing";
@@ -7,6 +8,7 @@ import type { SpawnArguments } from "@seatd/protocol/verbs-spawn-labels";
 import { invalidSeatNameFailure, seatUnknownFailure } from "@seatd/protocol/wire-refusals";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
+import { parseSeatId } from "#kernel/seat-id.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
 import { connectionOwned } from "./connection-owned.policy.ts";
@@ -22,7 +24,7 @@ import {
   workDirFailure,
   writeEncodingFailure,
 } from "./seat-refusals.handler.ts";
-import { isSeatSignal } from "./seat-signal.policy.ts";
+import { isSeatSignal, signalNumberOf } from "./seat-signal.policy.ts";
 
 type SeatContext = VerbContext<SeatVerbPorts>;
 
@@ -209,6 +211,34 @@ async function runKill(context: SeatContext, args: KillArguments): Promise<VerbR
   return { kind: "reply", result: { killed: true } };
 }
 
+/**
+ * `killed` says the Stop was delivered. `observedExit` is added only to a positive one, and only when the episode's own
+ * process was seen to end by then: it states what was seen, as a roster row does, never that this Stop ended the
+ * process. A signal that has no number in the roster's table is not stated, so no peer reads a signal that never was.
+ */
+async function runKillEpisode(context: SeatContext, args: KillEpisodeArguments): Promise<VerbReply> {
+  const episode = parseSeatId(args.episodeId);
+  if (episode === undefined) {
+    return { kind: "reply", result: { killed: false } };
+  }
+  const { isStopped, exit } = await context.features.seats.killEpisode(episode);
+  if (!isStopped || exit === undefined) {
+    return { kind: "reply", result: { killed: isStopped } };
+  }
+  const signal = signalNumberOf(exit.signal);
+  let observedExit: JsonObject = {};
+  if (exit.code !== undefined) {
+    observedExit = { ...observedExit, exitCode: exit.code };
+  }
+  if (signal !== 0) {
+    observedExit = { ...observedExit, signal };
+  }
+  if (Object.keys(observedExit).length === 0) {
+    return { kind: "reply", result: { killed: true } };
+  }
+  return { kind: "reply", result: { killed: true, observedExit } };
+}
+
 function runAlive(context: SeatContext, args: SeatArguments): Promise<VerbReply> {
   const { features } = context;
   const seat = parseSeatName(args.seat);
@@ -226,7 +256,7 @@ function runAlive(context: SeatContext, args: SeatArguments): Promise<VerbReply>
 interface SeatVerbPorts extends SeatListPorts {
   readonly seats: Pick<
     SeatService,
-    "spawn" | "write" | "signal" | "kill" | "list" | "isAlive" | "liveEpisode" | "isPipeSeat"
+    "spawn" | "write" | "signal" | "kill" | "killEpisode" | "list" | "isAlive" | "liveEpisode" | "isPipeSeat"
   >;
   readonly attribution: {
     recordAttachWrite(request: {
@@ -244,6 +274,7 @@ interface SeatVerbs {
   readonly write: VerbHandler<WriteArguments, VerbReply>;
   readonly signal: VerbHandler<SignalArguments, VerbReply>;
   readonly kill: VerbHandler<KillArguments, VerbReply>;
+  readonly killEpisode: VerbHandler<KillEpisodeArguments, VerbReply>;
   readonly list: VerbHandler<NoArguments, VerbReply>;
   readonly alive: VerbHandler<SeatArguments, VerbReply>;
 }
@@ -254,6 +285,7 @@ function seatVerbs(features: SeatVerbPorts): SeatVerbs {
     write: handlerOf(features, { run: runWrite }),
     signal: handlerOf(features, { run: runSignal }),
     kill: handlerOf(features, { run: runKill }),
+    killEpisode: handlerOf(features, { run: runKillEpisode }),
     list: handlerOf(features, { run: runList }),
     alive: handlerOf(features, { run: runAlive }),
   };

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { controlLine, findControlReply, updateEnvelope } from "./_acp-fake.ts";
+import { controlLine, findControlReply, taskRowId, updateEnvelope } from "./_acp-fake.ts";
 import {
   createSteerableAgy,
   emitReply,
@@ -214,7 +214,8 @@ const CRON_TASK_ID = "agy-sess-1/task-cron";
 
 function cronCompletionOf(world: SteerWorld): JsonRecord | undefined {
   return world.harness.emitted.find(
-    (line) => line.type === "system" && line.subtype === "task_notification" && line.task_id === CRON_TASK_ID,
+    (line) =>
+      line.type === "system" && line.subtype === "task_notification" && line.tool_use_id === CRON_TASK_ID,
   );
 }
 
@@ -224,7 +225,7 @@ async function requestNativeScheduleStop(world: SteerWorld): Promise<void> {
       "stop-cron",
       wireObject([
         ["subtype", "stop_task"],
-        ["task_id", CRON_TASK_ID],
+        ["task_id", taskRowId(world.harness.emitted, CRON_TASK_ID)],
       ]),
     ),
   );

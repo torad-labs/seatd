@@ -237,7 +237,7 @@ function handleUnsolicitedAcpUpdate(state: WakeupState, update: JsonRecord): voi
   }
   const kind = stringField(update, "sessionUpdate") ?? "";
   if (kind === "tool_call_update" && state.selfTurnSource !== "acp") {
-    live.drawer.onUpdateOutsideTurn(update);
+    live.drawer.onAcpUpdateOutsideTurn(update);
     return;
   }
   if (!SELF_TURN_TRIGGERS.has(kind) && state.selfTurnSource !== "acp") {
@@ -250,7 +250,7 @@ function handleUnsolicitedAcpUpdate(state: WakeupState, update: JsonRecord): voi
     return;
   }
   trackAcpUpdateState(state, kind, update);
-  live.drawer.onUpdate(update);
+  live.drawer.onUpdate(update, "acp");
   armAcpIdleTimer(state);
 }
 

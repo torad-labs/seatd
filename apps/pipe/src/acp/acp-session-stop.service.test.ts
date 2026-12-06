@@ -8,6 +8,7 @@ import {
   findControlReply,
   ROSTER_RESULT,
   type SessionHarness,
+  taskRowId,
   updateEnvelope,
 } from "./_acp-fake.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
@@ -15,7 +16,12 @@ import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
-import type { CommandStop, CommandStopResult, CommandStopTarget } from "./acp-session-deps.types.ts";
+import type {
+  CommandStop,
+  CommandStopResult,
+  CommandStopTarget,
+  ConnectionLaunches,
+} from "./acp-session-deps.types.ts";
 
 /*
  * Desktop's `stop_task` of a command `agy` runs, as a native session does it: the command's process is stopped, the
@@ -53,15 +59,30 @@ function commandBackgrounded(): JsonRecord {
   });
 }
 
+/** The connection's witness, as the process table at the edge: it records what it is asked and answers `outcome`. */
+function recordingLaunches(outcome: CommandStop): {
+  readonly launches: ConnectionLaunches;
+  readonly targets: CommandStopTarget[];
+} {
+  const targets: CommandStopTarget[] = [];
+  const launches: ConnectionLaunches = {
+    stopCommand: (target: CommandStopTarget): Promise<CommandStopResult> => {
+      targets.push(target);
+      return Promise.resolve({ outcome });
+    },
+  };
+  return { launches, targets };
+}
+
 async function stopScenario(
   outcome: CommandStop,
   task: { readonly id: string; readonly isBackgrounded: boolean } = { id: "bash-1", isBackgrounded: false },
 ): Promise<{
   readonly harness: SessionHarness;
   readonly targets: readonly CommandStopTarget[];
-  readonly forgotten: readonly string[];
 }> {
   const gate = Promise.withResolvers<AcpAnswer>();
+  const { launches, targets } = recordingLaunches(outcome);
   const agy = createFakeAgy(async (method, _params, self) => {
     if (method === "session/new") {
       return { kind: "result", result: ROSTER_RESULT };
@@ -74,29 +95,20 @@ async function stopScenario(
       return await gate.promise;
     }
     return { kind: "result", result: {} };
-  });
+  }, launches);
   const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy });
-  const targets: CommandStopTarget[] = [];
-  const forgotten: string[] = [];
-  const forgetLaunch = (callId: string): void => {
-    forgotten.push(callId);
-  };
-  const stopCommand = (target: CommandStopTarget): Promise<CommandStopResult> => {
-    targets.push(target);
-    return Promise.resolve({ outcome });
-  };
   const stdin = createLineStream();
-  const running = runAcpSession({ ...harness.deps, stopCommand, forgetLaunch }, stdin.iterable);
+  const running = runAcpSession(harness.deps, stdin.iterable);
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run tests" } });
   await waitUntil(() =>
-    harness.emitted.some((line) => line.subtype === "task_started" && line.task_id === task.id),
+    harness.emitted.some((line) => line.subtype === "task_started" && line.tool_use_id === task.id),
   );
   stdin.push(
     controlLine(
       "stop-1",
       wireObject([
         ["subtype", "stop_task"],
-        ["task_id", task.id],
+        ["task_id", taskRowId(harness.emitted, task.id)],
       ]),
     ),
   );
@@ -117,7 +129,7 @@ async function stopScenario(
   gate.resolve({ kind: "result", result: { stopReason: "end_turn" } });
   stdin.end();
   await running;
-  return { harness, targets, forgotten };
+  return { harness, targets };
 }
 
 function notificationsOf(emitted: readonly JsonRecord[]): readonly unknown[] {
@@ -145,13 +157,9 @@ test("a command agy moved to the background is stopped as the task agy made of i
   expect(targets).toEqual([{ taskId: "sess/task-7", command: "bun test" }]);
   expect(findControlReply(harness.emitted, "stop-1")).toMatchObject({ response: { subtype: "success" } });
   const ended = harness.emitted.filter(
-    (line) => line.subtype === "task_notification" && line.task_id === "sess/task-7",
+    (line) => line.subtype === "task_notification" && line.tool_use_id === "sess/task-7",
   );
   expect(ended.map((line) => line.status)).toEqual(["stopped"]);
-});
-
-test("a call that has ended has its launch announcement forgotten, so one that never launched misleads no later call", async () => {
-  expect((await stopScenario("none")).forgotten).toEqual(["bash-1"]);
 });
 
 function twinRun(toolCallId: string): JsonRecord {
@@ -175,7 +183,11 @@ function twinEnd(toolCallId: string, status: string): JsonRecord {
 }
 
 /** `agy` running the same command in each of `twins`' calls, its turn open until `turnEnd`. */
-function twinsAgy(twins: readonly string[], turnEnd: Promise<AcpAnswer>): FakeAgy {
+function twinsAgy(
+  twins: readonly string[],
+  turnEnd: Promise<AcpAnswer>,
+  launches: ConnectionLaunches,
+): FakeAgy {
   return createFakeAgy(async (method, _params, self) => {
     if (method === "session/new") {
       return { kind: "result", result: ROSTER_RESULT };
@@ -187,7 +199,7 @@ function twinsAgy(twins: readonly string[], turnEnd: Promise<AcpAnswer>): FakeAg
       return await turnEnd;
     }
     return { kind: "result", result: {} };
-  });
+  }, launches);
 }
 
 const TWIN_BACKGROUNDED: WakeupTranscriptStep = {
@@ -199,41 +211,55 @@ const TWIN_BACKGROUNDED: WakeupTranscriptStep = {
   backgroundDescription: "bun serve",
 };
 
-test("a stop of the task agy made of a call ends that call stopped too, and never a twin running the same command", async () => {
+test.each([
+  { label: "with an explicit call alias", aliases: ["twin-3", "sess/task-4"], expected: "stopped" },
+  { label: "without an alias even for the last matching call", aliases: undefined, expected: "failed" },
+])("a background stop updates the drawer by identity: $label", async ({ aliases, expected }) => {
   const gate = Promise.withResolvers<AcpAnswer>();
   const twins = ["twin-1", "twin-2", "twin-3"];
-  const agy = twinsAgy(twins, gate.promise);
+  // The invocation owner can confirm a stop without knowing any other drawer names.
+  const launches: ConnectionLaunches = {
+    stopCommand: (): Promise<CommandStopResult> => Promise.resolve({ outcome: "stopped", knownAs: aliases }),
+  };
+  const agy = twinsAgy(twins, gate.promise, launches);
   const transcript = createFakeWakeupWatch();
   const harness = createSessionHarness({
     argv: ["--model=claude-antigravity--gem-4-neon"],
     agy,
     wakeupWatch: transcript.port,
   });
-  // The launch witness found the process twin-3's call launched, and says every name that launch is known by.
-  const stopCommand = (): Promise<CommandStopResult> =>
-    Promise.resolve({ outcome: "stopped", knownAs: ["twin-3", "sess-task-4"] });
   const stdin = createLineStream();
-  const running = runAcpSession({ ...harness.deps, stopCommand }, stdin.iterable);
+  const running = runAcpSession(harness.deps, stdin.iterable);
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Serve three times" } });
   const started = (): number => harness.emitted.filter((line) => line.subtype === "task_started").length;
   await waitUntil(() => started() === twins.length);
   // agy's transcript says one of the three went to the background; its words alone cannot say which call it was.
   transcript.emit(TWIN_BACKGROUNDED);
   await waitUntil(() => started() === twins.length + 1);
+  if (aliases === undefined) {
+    agy.emit(twinEnd("twin-1", "completed"));
+    agy.emit(twinEnd("twin-2", "completed"));
+    await waitUntil(() =>
+      harness.emitted.some((line) => line.subtype === "task_notification" && line.tool_use_id === "twin-2"),
+    );
+  }
   stdin.push(
     controlLine(
       "stop-twin",
       wireObject([
         ["subtype", "stop_task"],
-        ["task_id", "sess/task-4"],
+        ["task_id", taskRowId(harness.emitted, "sess/task-4")],
       ]),
     ),
   );
   await waitUntil(() => findControlReply(harness.emitted, "stop-twin") !== undefined);
   agy.emit(twinEnd("twin-3", "failed"));
-  agy.emit(twinEnd("twin-2", "completed"));
+  if (aliases !== undefined) {
+    agy.emit(twinEnd("twin-2", "completed"));
+  }
   const endOf = (taskId: string): unknown =>
-    harness.emitted.find((line) => line.subtype === "task_notification" && line.task_id === taskId)?.status;
+    harness.emitted.find((line) => line.subtype === "task_notification" && line.tool_use_id === taskId)
+      ?.status;
   await waitUntil(() => endOf("twin-2") !== undefined && endOf("twin-3") !== undefined);
   gate.resolve({ kind: "result", result: { stopReason: "end_turn" } });
   stdin.end();
@@ -241,7 +267,7 @@ test("a stop of the task agy made of a call ends that call stopped too, and neve
 
   expect(findControlReply(harness.emitted, "stop-twin")).toMatchObject({ response: { subtype: "success" } });
   expect(endOf("sess/task-4")).toBe("stopped");
-  expect(endOf("twin-3")).toBe("stopped");
+  expect(endOf("twin-3")).toBe(expected);
   expect(endOf("twin-2")).toBe("completed");
 });
 
@@ -253,12 +279,12 @@ test("a command whose process is already gone is answered as not stopped, and en
   expect(notificationsOf(harness.emitted)).not.toContain("stopped");
 });
 
-test("a command whose process cannot be identified is answered as such, never as ended", async () => {
+test("a command without a per-command cancellation handle is refused and keeps its reported outcome", async () => {
   const { harness } = await stopScenario("unidentified");
   expect(findControlReply(harness.emitted, "stop-1")).toMatchObject({
     response: {
       subtype: "error",
-      error: "stop_task: this command's process could not be identified, so nothing was stopped",
+      error: "stop_task: Gemini provides no per-command cancellation handle, so nothing was stopped",
     },
   });
   expect(notificationsOf(harness.emitted)).not.toContain("stopped");
@@ -269,7 +295,7 @@ test("when two running commands match, neither is signalled and the stop says wh
   expect(findControlReply(harness.emitted, "stop-1")).toMatchObject({
     response: {
       subtype: "error",
-      error: "stop_task: two running commands match this one, so neither was stopped",
+      error: "stop_task: more than one command could belong to this task, so nothing was stopped",
     },
   });
   expect(notificationsOf(harness.emitted)).not.toContain("stopped");

@@ -1,4 +1,6 @@
 import { describe, expect, test } from "@seatd/host/_seated-tests";
+import { EXACT_STOP_OBSERVE_MS } from "@seatd/host/exact-stop";
+import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { collect, LOOP_FOREVER, reap, scriptSpec, start } from "./_seat-launcher-fixtures.ts";
 
 const KILLING = [
@@ -41,6 +43,15 @@ describe("bun terminal launcher: resize and signals", () => {
 });
 
 describe("bun terminal launcher: how a process ends", () => {
+  test("an exact Stop whose observation deadline passes answers unconfirmed", async () => {
+    using child = await start(scriptSpec("exec sleep 30"));
+    const clock = createManualClock();
+    const answer = child.stopExact?.(clock);
+    clock.advance(EXACT_STOP_OBSERVE_MS);
+    expect(await answer).toBe(false);
+    expect(await child.exited).toEqual({ code: undefined, signal: "SIGKILL" });
+  });
+
   for (const row of KILLING) {
     test(`a process killed by ${row.signal} exits with that signal and no code`, async () => {
       // Whether the signal lands before or after the shell becomes sleep, the default action ends it.

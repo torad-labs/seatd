@@ -46,6 +46,7 @@ import type {
   SpawnFailure,
 } from "#features/seats/seat.service.ts";
 import type { SeatGone, SeatSignal, SpawnRequest } from "#features/seats/seat.types.ts";
+import type { EpisodeStop } from "#features/seats/seat-control.service.ts";
 import type { ExternalLaunch } from "#features/seats/seat-pipe.port.ts";
 import type { PipeLaunches } from "#features/seats/seat-pipes.service.ts";
 import type { SessionIdentity } from "#features/sessions/session-identity.port.ts";
@@ -113,6 +114,7 @@ export interface ServerSeats {
   signal(seat: SeatName, signal: SeatSignal): Result<void, SeatGone>;
   /** With `episodeLabel`, only a seat whose current generation was spawned under it (`SeatService.kill`). */
   kill(seat: SeatName, episodeLabel?: string): Promise<Result<void, SeatGone>>;
+  killEpisode(episode: EpisodeId): Promise<EpisodeStop>;
   /**
    * Resolves once every spawn of this seat in flight when it was asked has answered; true when
    * there was one. `stop` waits on it, so a seat still waiting for admission is stopped, not missed.

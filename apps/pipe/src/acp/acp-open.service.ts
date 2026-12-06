@@ -69,7 +69,13 @@ async function buildLiveSession(deps: AcpSessionDeps, options: Handshaken): Prom
   const { transcript, text: existingTranscript } =
     options.existing ?? (await readTranscriptOf(deps, sessionId));
   const lastUuid = lastUuidOfTranscript(existingTranscript);
-  const drawer = drawerOf(deps, { sessionId, transcript, parentSessionId: options.acpSessionId });
+  const drawer = drawerOf(deps, {
+    sessionId,
+    transcript,
+    parentSessionId: options.acpSessionId,
+    // A conversation asked for again, by a replacement or a resume, may hold children that finished unseen.
+    isResumedConversation: options.resumeId !== undefined,
+  });
   drawer.setParentUuid(lastUuid);
   await sessionOptions.sessionRecord.identify({
     sessionId,

@@ -1,25 +1,36 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
 import { controlLine } from "./_acp-fake.ts";
-import { inboxKeyPath, readyWithin } from "./_acp-peer-scene.ts";
-import { isPidAliveOnError } from "./acp-error.policy.ts";
+import {
+  holdingHook,
+  isEnded,
+  leaseOf,
+  stopAsLauncher,
+  type Translator,
+  waitHookGone,
+} from "./_acp-launcher-stop-scene.ts";
+import { type End, endEach, endOwned, ownChild, ownFolder, waitFor } from "./_acp-owned-processes.ts";
+import { inboxKeyPath } from "./_acp-peer-scene.ts";
 
 /*
- * A real `seatd-pipe --acp` stopped the way the launcher stops an outgoing translator at a model swap
- * (`apps/pipe/src/pipe/pipe-child-stop.service.ts`): its input closed, SIGTERM at once, and SIGKILL 5 s later if it
- * is still there. SIGKILL leaves no code to run, so a hook the bridge started must be gone by then whatever the
- * settings give SessionEnd: a hook asking for 30 s, which Claude Code would wait out, is killed before the launcher's
- * kill, and the record, socket and key are gone too.
+ * A real `seatd-pipe --acp` stopped the way the launcher stops an outgoing translator at a model swap: by the
+ * launcher's own `stopOutgoingChild` (`apps/pipe/src/pipe/pipe-child-stop.service.ts`), its input closed, SIGTERM at
+ * once, and SIGKILL 5 s later if it is still there. SIGKILL leaves no code to run, so a hook the bridge started must
+ * be gone by then whatever the settings give SessionEnd: a hook asking for 30 s, which Claude Code would wait out, is
+ * killed by the translator, never left to end by its own sleep, and the record, socket and key are gone too.
+ *
+ * What the launcher's stop answers is what is measured: how the translator ended. How long a process or a reap took
+ * on a loaded machine is not, so nothing here waits a count of milliseconds for a process to show something. What a
+ * test starts is ended by its own `finally`, and by the file's `afterAll` when Bun timed the test out first
+ * (`_acp-owned-processes.ts`).
  */
 
+// A test Bun timed out never reached its `finally`: the file's own scope ends what it left.
+afterAll(endOwned);
+
 const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
-/** The launcher's own delay before SIGKILL (`SWAP_TERM_TIMEOUT_MS`). */
-const LAUNCHER_KILL_MS = 5000;
-const HOOK_SLEEP_S = 30;
+const HOOK_TIMEOUT_S = 30;
 const TEST_TIMEOUT_MS = 20_000;
-const REAP_POLL_MS = 10;
-/** How long a killed hook may stay unreaped after the translator is gone, far under the hook's 30 s sleep. */
-const REAP_BOUND_MS = 1000;
 
 /** An agent that answers every ACP request with a session, and marks `opened` when it is asked to open one. */
 function agentOf(opened: string): string {
@@ -35,33 +46,18 @@ function agentOf(opened: string): string {
   ].join("\n");
 }
 
-function isGroupAlive(pid: number): boolean {
-  try {
-    process.kill(-pid, 0);
-    return true;
-  } catch (error: unknown) {
-    return isPidAliveOnError(error);
-  }
-}
-
-async function isGroupGoneWithin(pid: number, ms: number): Promise<boolean> {
-  const until = Date.now() + ms;
-  while (isGroupAlive(pid) && Date.now() < until) {
-    await Bun.sleep(REAP_POLL_MS);
-  }
-  return !isGroupAlive(pid);
-}
-
 /** A launched translator (it stands in for a program, as only a launcher starts one) whose SessionEnd hook sleeps. */
-async function launchedTranslator(root: string): Promise<Bun.Subprocess<"pipe", "ignore", "ignore">> {
+async function launchedTranslator(root: string, ends: End[]): Promise<Translator> {
   const hook = {
     type: "command",
-    command: `echo $$ > '${root}/hook-pid'; sleep ${HOOK_SLEEP_S}`,
-    timeout: HOOK_SLEEP_S,
+    command: holdingHook(root, `${root}/hook-pid`),
+    timeout: HOOK_TIMEOUT_S,
   };
+  await Bun.$`mkdir -p ${root}/project`.quiet();
+  await Bun.write(leaseOf(root), "");
   await Bun.write(`${root}/agent.sh`, agentOf(`${root}/agy-opened`));
   await Bun.write(`${root}/hooks.json`, `{"hooks": {"SessionEnd": [{"hooks": [${JSON.stringify(hook)}]}]}}`);
-  await Bun.$`mkdir -p ${root}/project && chmod 700 ${root}/agent.sh`.quiet();
+  await Bun.$`chmod 700 ${root}/agent.sh`.quiet();
   const flags = [
     `--acp-bin=${root}/agent.sh`,
     `--extra-settings=${root}/hooks.json`,
@@ -79,6 +75,7 @@ async function launchedTranslator(root: string): Promise<Bun.Subprocess<"pipe", 
     stdout: "ignore",
     stderr: "ignore",
   });
+  ends.push(ownChild(child));
   child.stdin.write(`${JSON.stringify(controlLine("init-1", { subtype: "initialize" }))}\n`);
   return child;
 }
@@ -87,36 +84,31 @@ test(
   "the launcher's EOF, SIGTERM and SIGKILL 5 s later leave no hook alive, though SessionEnd's own timeout is 30 s",
   async () => {
     const root = `/tmp/seatd-acp-launcher-stop-${crypto.randomUUID()}`;
-    const child = await launchedTranslator(root);
-    const record = `${root}/.claude/sessions/${child.pid}.json`;
-    const socket = `${root}/cc-socks/${child.pid}.sock`;
-    const key = inboxKeyPath(`${root}/.claude`, child.pid, socket);
-    let pid = 0;
-    let kill: ReturnType<typeof setTimeout> | undefined;
+    const ends: End[] = [ownFolder(root)];
     try {
-      await readyWithin(
+      const child = await launchedTranslator(root, ends);
+      const record = `${root}/.claude/sessions/${child.pid}.json`;
+      const socket = `${root}/cc-socks/${child.pid}.sock`;
+      const key = inboxKeyPath(`${root}/.claude`, child.pid, socket);
+      await waitFor(
         () => peerPathExists(`${root}/agy-opened`) && peerPathExists(key),
         "the agent open and the key",
+        () => isEnded(child),
       );
-      // As the launcher stops it: input closed, SIGTERM at once, SIGKILL after its delay if it is still there.
-      await child.stdin.end();
-      child.kill("SIGTERM");
-      kill = setTimeout(() => child.kill("SIGKILL"), LAUNCHER_KILL_MS);
-      await readyWithin(() => peerPathExists(`${root}/hook-pid`), "the SessionEnd hook start");
-      pid = Number.parseInt(await Bun.file(`${root}/hook-pid`).text(), 10);
-      await child.exited;
-      expect(await isGroupGoneWithin(pid, REAP_BOUND_MS)).toBe(true);
+      // The launcher's own stop runs while the SessionEnd hook it asks for starts and is killed.
+      const stopping = stopAsLauncher(child);
+      await waitFor(
+        () => peerPathExists(`${root}/hook-pid`),
+        "the SessionEnd hook start",
+        () => isEnded(child),
+      );
+      const pid = Number.parseInt(await Bun.file(`${root}/hook-pid`).text(), 10);
+      expect(await stopping).toMatchObject({ said: [] });
+      // The lease is held until the folder goes, after this test: only the translator's kill can end the hook before.
+      await waitHookGone(process, pid);
       expect([socket, key, record].filter(peerPathExists)).toEqual([]);
     } finally {
-      clearTimeout(kill);
-      if (pid > 0 && isGroupAlive(pid)) {
-        process.kill(-pid, "SIGKILL");
-      }
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill("SIGKILL");
-        await child.exited;
-      }
-      await Bun.$`rm -rf ${root}`.quiet();
+      endEach(ends);
     }
   },
   TEST_TIMEOUT_MS,
@@ -125,12 +117,11 @@ test(
 /** Where startup is held when the launcher stops the translator, and what is laid to hold it there. */
 type StartupStall = "mcp share" | "agy open" | "SessionStart";
 
-type StalledChild = Bun.Subprocess<"pipe", "ignore", "ignore">;
+type StalledChild = Translator;
 
 interface StalledTranslator {
   readonly child: StalledChild;
   readonly entered: string;
-  readonly fifoWriter: StalledChild | undefined;
 }
 
 /** Open a write end, mark the reader's arrival, then hold the pipe open without supplying any bytes. */
@@ -151,19 +142,20 @@ function holdShareRead(root: string, entered: string): StalledChild {
 }
 
 /** The marker is written by the FIFO writer, fake agent, or hook once startup really reaches the stall. */
-async function stalledAt(root: string, stall: StartupStall): Promise<StalledTranslator> {
+async function stalledAt(root: string, stall: StartupStall, ends: End[]): Promise<StalledTranslator> {
   const entered = `${root}/startup-entered`;
   // The translator's own flags first: what follows `--stands-in-for` is the stood-in program's, as the launcher lays it.
   const flags = [`--acp-bin=${root}/agent.sh`, "--agy-reads=off"];
   let agent = agentOf(`${root}/agy-opened`);
   await Bun.$`mkdir -p ${root}/project`.quiet();
+  await Bun.write(leaseOf(root), "");
   if (stall === "mcp share") {
     await Bun.$`mkfifo ${root}/share.json`.quiet();
     flags.push(`--acp-mcp-share=${root}/share.json`);
   } else if (stall === "agy open") {
     agent = `#!/bin/sh\nwhile IFS= read -r line; do touch '${entered}'; done\n`;
   } else {
-    const hook = { type: "command", command: `echo $$ > '${entered}'; sleep ${HOOK_SLEEP_S}` };
+    const hook = { type: "command", command: holdingHook(root, entered) };
     await Bun.write(
       `${root}/hooks.json`,
       `{"hooks": {"SessionStart": [{"hooks": [${JSON.stringify(hook)}]}]}}`,
@@ -186,33 +178,34 @@ async function stalledAt(root: string, stall: StartupStall): Promise<StalledTran
     stdout: "ignore",
     stderr: "ignore",
   });
+  ends.push(ownChild(child));
   child.stdin.write(`${JSON.stringify(controlLine("init-1", { subtype: "initialize" }))}\n`);
-  let fifoWriter: StalledChild | undefined;
   if (stall === "mcp share") {
-    fifoWriter = holdShareRead(root, entered);
+    ends.push(ownChild(holdShareRead(root, entered)));
   }
-  return { child, entered, fifoWriter };
+  return { child, entered };
 }
 
 test.each(["mcp share", "agy open", "SessionStart"] as const)(
   "stopped while startup waits on its %s, a launched translator ends under the launcher's kill, leaving nothing",
   async (stall) => {
     const root = `/tmp/seatd-acp-startup-stop-${crypto.randomUUID()}`;
-    const { child, entered, fifoWriter } = await stalledAt(root, stall);
-    let kill: ReturnType<typeof setTimeout> | undefined;
-    let pid = 0;
+    const ends: End[] = [ownFolder(root)];
     try {
-      await readyWithin(() => peerPathExists(entered), `startup at ${stall}`);
+      const { child, entered } = await stalledAt(root, stall, ends);
+      await waitFor(
+        () => peerPathExists(entered),
+        `startup at ${stall}`,
+        () => isEnded(child),
+      );
+      let pid = 0;
       if (stall === "SessionStart") {
         pid = Number.parseInt(await Bun.file(entered).text(), 10);
       }
-      const stoppedAt = Date.now();
-      await child.stdin.end();
-      child.kill("SIGTERM");
-      kill = setTimeout(() => child.kill("SIGKILL"), LAUNCHER_KILL_MS);
-      await child.exited;
-      expect(child.signalCode).toBeNull();
-      expect(Date.now() - stoppedAt).toBeLessThan(LAUNCHER_KILL_MS);
+      // Ended by its own SIGTERM handling, which is what the launcher's SIGKILL 5 s on would otherwise replace.
+      const { exit, said } = await stopAsLauncher(child);
+      expect(said).toEqual([]);
+      expect(exit.signal).toBeUndefined();
       const left = await Bun.$`ls -A ${root}/cc-socks ${root}/.claude/sessions`.nothrow().quiet().text();
       expect(
         left
@@ -220,22 +213,12 @@ test.each(["mcp share", "agy open", "SessionStart"] as const)(
           .filter((name) => name.endsWith(".sock") || name.endsWith(".key") || name.endsWith(".json")),
       ).toEqual([]);
       expect(await Bun.$`ls ${root}`.text()).not.toContain("seatd-hook-env-");
-      // A step held before any hook ran has no group to look at, and passes this as one that is gone.
-      expect(pid === 0 || (await isGroupGoneWithin(pid, REAP_BOUND_MS))).toBe(true);
+      // A step held before any hook ran has no group to look at.
+      if (pid > 0) {
+        await waitHookGone(process, pid);
+      }
     } finally {
-      clearTimeout(kill);
-      if (pid > 0 && isGroupAlive(pid)) {
-        process.kill(-pid, "SIGKILL");
-      }
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill("SIGKILL");
-        await child.exited;
-      }
-      if (fifoWriter !== undefined) {
-        fifoWriter.kill();
-        await fifoWriter.exited;
-      }
-      await Bun.$`rm -rf ${root}`.quiet();
+      endEach(ends);
     }
   },
   TEST_TIMEOUT_MS,

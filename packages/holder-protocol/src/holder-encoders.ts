@@ -16,6 +16,8 @@ import type {
   SpawnedFields,
   SpawnFailedFields,
   SpawnFields,
+  StopAnsweredFields,
+  StopExactFields,
   StoppingFields,
   TerminalFields,
   TerminalRef,
@@ -168,6 +170,16 @@ export function encodeWaitObserved(fields: WaitObservedFields): EncodedFrame {
   return jsonFrame(HOLDER_FRAME_KIND.waitObserved, { ...fields });
 }
 
+export function encodeStopExact(fields: StopExactFields): EncodedFrame {
+  const { request, id } = fields;
+  return jsonFrame(HOLDER_FRAME_KIND.stopExact, { request, id });
+}
+
+export function encodeStopAnswered(fields: StopAnsweredFields): EncodedFrame {
+  const { request, id, isDelivered } = fields;
+  return jsonFrame(HOLDER_FRAME_KIND.stopAnswered, { request, id, delivered: isDelivered });
+}
+
 /** Any message a controller sends, by its kind. */
 export function encodeControllerMessage(message: ControllerMessage): EncodedFrame {
   switch (message.kind) {
@@ -177,6 +189,8 @@ export function encodeControllerMessage(message: ControllerMessage): EncodedFram
       return encodeSpawn(message);
     case "observeWait":
       return encodeObserveWait(message);
+    case "stopExact":
+      return encodeStopExact(message);
     case "write":
       return encodeWrite(message);
     case "resize":
@@ -227,6 +241,8 @@ export function encodeHolderMessage(message: HolderMessage): EncodedFrame {
       return encodeStopping(message);
     case "waitObserved":
       return encodeWaitObserved(message);
+    case "stopAnswered":
+      return encodeStopAnswered(message);
     default: {
       const unreachable: never = message;
       throw new Error(`a holder message this build does not know: ${JSON.stringify(unreachable)}`);

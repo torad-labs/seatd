@@ -1,5 +1,14 @@
 import type { ScopeName } from "#kernel/scope-name.ts";
-import type { SeatEffect, SeatExit, SeatLifecycleEvent, SeatState, SeatTransition } from "./seat.types.ts";
+import {
+  type DeferredStamp,
+  LEADER_VANISHED_CAUSE,
+  type SeatEffect,
+  type SeatExit,
+  type SeatLifecycleEvent,
+  type SeatState,
+  type SeatTransition,
+  UNOBSERVED_EXIT,
+} from "./seat.types.ts";
 import { classifySeatExit } from "./seat-exit.policy.ts";
 import {
   fromExitedAwaitingScope,
@@ -8,9 +17,6 @@ import {
   type StateOf,
   settle,
 } from "./seat-lifecycle-scope.machine.ts";
-
-/** What a vanished leader reports: no code, and the signal the legacy stamps (`pty/Lifecycle.kt:80,1516`). */
-const VANISHED_EXIT: SeatExit = { code: undefined, signal: "SIGKILL" };
 
 type EventOf<K extends SeatLifecycleEvent["kind"]> = Extract<SeatLifecycleEvent, { readonly kind: K }>;
 
@@ -99,7 +105,7 @@ function awaitScope(
   options: {
     scope: ScopeName;
     exit: SeatExit;
-    deferredStamp: StateOf<"exitedAwaitingScope">["deferredStamp"];
+    deferredStamp: DeferredStamp | undefined;
   },
 ): SeatState {
   return {
@@ -108,6 +114,7 @@ function awaitScope(
     scope: options.scope,
     exit: options.exit,
     deferredStamp: options.deferredStamp,
+    isKillUnconfirmed: false,
     scopeStopAttempts: 1,
     scopeStops: state.scopeStops,
   };
@@ -134,7 +141,11 @@ function exitFromLive(state: StateOf<"live">, event: EventOf<"processExited">): 
   }
   if (classification.reason === "natural") {
     return {
-      state: awaitScope(state, { scope: state.scope, exit: event.exit, deferredStamp: "natural" }),
+      state: awaitScope(state, {
+        scope: state.scope,
+        exit: event.exit,
+        deferredStamp: { reason: "natural", cause: undefined },
+      }),
       effects: [{ kind: "revokeToken" }, { kind: "stopScope", scope: state.scope, attempt: 1 }],
     };
   }
@@ -145,18 +156,17 @@ function exitFromLive(state: StateOf<"live">, event: EventOf<"processExited">): 
 }
 
 function vanishFromLive(state: StateOf<"live">): SeatTransition {
-  const classification = classifySeatExit(VANISHED_EXIT, { uptimeMs: undefined });
   const stamp: SeatEffect = {
     kind: "stampEpisode",
-    reason: classification.reason,
-    cause: classification.cause,
+    reason: "faultTruncated",
+    cause: LEADER_VANISHED_CAUSE,
   };
   if (state.scope === undefined) {
-    const settled = settle(state, VANISHED_EXIT);
+    const settled = settle(state, UNOBSERVED_EXIT);
     return { state: settled.state, effects: [{ kind: "revokeToken" }, stamp, ...settled.effects] };
   }
   return {
-    state: awaitScope(state, { scope: state.scope, exit: VANISHED_EXIT, deferredStamp: undefined }),
+    state: awaitScope(state, { scope: state.scope, exit: UNOBSERVED_EXIT, deferredStamp: undefined }),
     effects: [{ kind: "revokeToken" }, stamp, { kind: "stopScope", scope: state.scope, attempt: 1 }],
   };
 }
@@ -177,9 +187,24 @@ function firstStopAttempts(scope: ScopeName | undefined): 0 | 1 {
   return 1;
 }
 
-/** Kill and hard-cap share one path: stop the scope, or SIGKILL a scopeless seat; stamp; revoke. */
-function killFromLive(state: StateOf<"live">, stamp: SeatEffect): SeatTransition {
-  const stop = stopEffectFor(state.scope);
+/**
+ * Kill and hard-cap share one path: stop the scope, or SIGKILL a scopeless seat; revoke. A hard cap stamps its
+ * truncation at once, since it is the reason the seat is ending. A kill stamps nothing: asking is not a kill that
+ * landed, so `killed` waits for proof, a stop that ended the scope or a SIGKILL exit, or is stamped now when the
+ * process's own handle already confirmed the Stop.
+ */
+function killFromLive(
+  state: StateOf<"live">,
+  options: { stamp: SeatEffect | undefined; isAlreadyDelivered?: boolean | undefined },
+): SeatTransition {
+  const effects: SeatEffect[] = [];
+  if (options.isAlreadyDelivered !== true) {
+    effects.push(stopEffectFor(state.scope));
+  }
+  if (options.stamp !== undefined) {
+    effects.push(options.stamp);
+  }
+  effects.push({ kind: "revokeToken" });
   return {
     state: {
       kind: "killing",
@@ -188,9 +213,10 @@ function killFromLive(state: StateOf<"live">, stamp: SeatEffect): SeatTransition
       scope: state.scope,
       scopeStopAttempts: firstStopAttempts(state.scope),
       isScopeStopConfirmed: false,
+      isStamped: options.stamp !== undefined,
       scopeStops: state.scopeStops,
     },
-    effects: [stop, stamp, { kind: "revokeToken" }],
+    effects,
   };
 }
 
@@ -206,6 +232,14 @@ function replacedFromLive(state: StateOf<"live">, event: EventOf<"leaderReplaced
   };
 }
 
+/** The stamp a kill request writes at once: `killed` only when the process's own handle already confirmed the Stop. */
+function killStampFor(event: EventOf<"killRequested">): SeatEffect | undefined {
+  if (event.isAlreadyDelivered === true) {
+    return { kind: "stampEpisode", reason: "killed", cause: undefined };
+  }
+  return undefined;
+}
+
 function fromLive(state: StateOf<"live">, event: SeatLifecycleEvent): SeatTransition {
   switch (event.kind) {
     case "processExited":
@@ -213,11 +247,16 @@ function fromLive(state: StateOf<"live">, event: SeatLifecycleEvent): SeatTransi
     case "leaderReplaced":
       return replacedFromLive(state, event);
     case "killRequested":
-      return killFromLive(state, { kind: "stampEpisode", reason: "killed", cause: undefined });
+      return killFromLive(state, {
+        stamp: killStampFor(event),
+        isAlreadyDelivered: event.isAlreadyDelivered,
+      });
     case "leaderVanished":
       return vanishFromLive(state);
     case "backlogHardCap":
-      return killFromLive(state, { kind: "stampEpisode", reason: "faultTruncated", cause: event.cause });
+      return killFromLive(state, {
+        stamp: { kind: "stampEpisode", reason: "faultTruncated", cause: event.cause },
+      });
     default:
       return rejected(state, event);
   }

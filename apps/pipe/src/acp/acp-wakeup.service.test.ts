@@ -9,6 +9,7 @@ import {
   parsedRecord,
   ROSTER_RESULT,
   type SessionHarness,
+  taskRowId,
   updateEnvelope,
 } from "./_acp-fake.ts";
 import { waitUntil } from "./_acp-wait.ts";
@@ -191,11 +192,12 @@ function taskEventsOf(emitted: readonly JsonRecord[], taskId: string): readonly 
 test("Path A: streams agy transcript reactive wakeup turns into Desktop and tracks backgrounded commands", async () => {
   const { harness, resultsAfterStray } = await runTranscriptWakeupScenario();
   expect(resultsAfterStray).toBe(1);
-  expect(taskEventsOf(harness.emitted, "agy-sess-1/task-1235")).toEqual([
+  const rowId = taskRowId(harness.emitted, "agy-sess-1/task-1235");
+  expect(taskEventsOf(harness.emitted, rowId)).toEqual([
     expect.objectContaining(
       wireObject([
         ["subtype", "task_started"],
-        ["task_id", "agy-sess-1/task-1235"],
+        ["tool_use_id", "agy-sess-1/task-1235"],
         ["task_type", "local_bash"],
         ["is_backgrounded", true],
       ]),
@@ -203,7 +205,7 @@ test("Path A: streams agy transcript reactive wakeup turns into Desktop and trac
     expect.objectContaining(
       wireObject([
         ["subtype", "task_progress"],
-        ["task_id", "agy-sess-1/task-1235"],
+        ["tool_use_id", "agy-sess-1/task-1235"],
         ["description", "git push origin dev"],
         ["summary", "Background command is still running after 600s: git push origin dev"],
       ]),
@@ -211,7 +213,7 @@ test("Path A: streams agy transcript reactive wakeup turns into Desktop and trac
     expect.objectContaining(
       wireObject([
         ["subtype", "task_notification"],
-        ["task_id", "agy-sess-1/task-1235"],
+        ["tool_use_id", "agy-sess-1/task-1235"],
         ["status", "completed"],
       ]),
     ),

@@ -9,6 +9,7 @@ import {
 import type { RawFrame } from "@seatd/holder-protocol/holder-frames";
 import type { HelloMessage } from "@seatd/holder-protocol/holder-messages.types";
 import {
+  EXACT_STOP_CAPABILITY,
   FRAME_KIND_BYTES,
   FRAME_LENGTH_BYTES,
   TERMINAL_ID_BYTES,
@@ -18,7 +19,7 @@ import { readControllerFrame } from "@seatd/holder-protocol/holder-readers";
 import type { TerminalExit } from "#features/terminals/terminal.types.ts";
 import { dispatchControllerFrame } from "./controller-dispatch.service.ts";
 import { handOverFrames } from "./hand-over.policy.ts";
-import { helloRefusal } from "./hello.policy.ts";
+import { helloRefusal, isNegotiated } from "./hello.policy.ts";
 import {
   createHolderConnection,
   encodeFrames,
@@ -167,9 +168,9 @@ function _greet(state: ServerState, connection: HolderConnection, frame: RawFram
   }
   _stopHelloTimer(state, connection);
   const hello: HelloMessage = read.value;
-  connection.canObserveWait =
-    hello.capabilities.includes(TERMINAL_WAIT_CAPABILITY) &&
-    state.deps.capabilities.includes(TERMINAL_WAIT_CAPABILITY);
+  const terms = { offered: hello.capabilities, advertised: state.deps.capabilities };
+  connection.canObserveWait = isNegotiated(terms, TERMINAL_WAIT_CAPABILITY);
+  connection.canStopExact = isNegotiated(terms, EXACT_STOP_CAPABILITY);
   const refusal = helloRefusal({ token: state.deps.token, protocol: state.deps.protocol }, hello);
   if (refusal !== undefined) {
     state.deps.logger.warn("a controller was refused", { connection: connection.serial, reason: refusal });
@@ -191,6 +192,7 @@ function _frameArrived(state: ServerState, connection: HolderConnection, frame: 
         isController: (): boolean => _isActiveController(state, connection),
         holderInstance: state.deps.identity.instance,
         canObserveWait: connection.canObserveWait,
+        canStopExact: connection.canStopExact,
         logger: state.deps.logger,
         answer: (answer: EncodedFrame): void => _sendControl(state, connection, answer),
         dropTerminal: (id: number): void => {

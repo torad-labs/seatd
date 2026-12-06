@@ -160,7 +160,7 @@ export interface AttachExitFrameInput {
   readonly signal: number;
 }
 
-/** An attach observer's exit. A kill reports 137 and signal 9 (`server/Dispatch.kt:1267`). */
+/** The exit reported to an attach observer, without inferring a code from a signal. */
 export function buildAttachExitFrame(exit: AttachExitFrameInput): JsonObject {
   return {
     type: EVENT_FRAME_TYPE,

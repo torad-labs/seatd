@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { pipeBindings } from "../composition/pipe-bindings.ts";
+import { answerDrain } from "./_pipe-clear-scene.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { inScene, PROGRAM, SCOPE, until } from "./_pipe-scene.ts";
-import { cliArgv, replayedLinesMatch, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
+import { cliArgv, desktopInputOf, replayedLinesMatch, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
 import {
   BRIEF,
   DESKTOP_SESSION,
@@ -76,9 +77,7 @@ test("a switch while a turn runs ends that turn once, between the stopped progra
     expect(ended).toContain("The model was changed while this turn was running");
     expect(summaryOf(idle)).toBe(`system session_state_changed idle ${SESSION_ID}`);
     expect(after).toEqual([NEW_INIT]);
-    expect(replayedLinesMatch(translator?.read?.join("") ?? "", INITIALIZE, [SET_TRANSLATOR, NEXT])).toBe(
-      true,
-    );
+    expect(replayedLinesMatch(desktopInputOf(translator), INITIALIZE, [SET_TRANSLATOR, NEXT])).toBe(true);
     expect(first?.read?.join("")).not.toContain(NEXT);
 
     translator?.end({ code: 0, signal: undefined });
@@ -168,7 +167,7 @@ test("a line seatd puts in while the swap runs reaches the replacement, and seat
       host.releaseLooks();
 
       await until(
-        () => replayedLinesMatch(translator?.read?.join("") ?? "", INITIALIZE, [SET_TRANSLATOR, SEATD_LINE]),
+        () => replayedLinesMatch(desktopInputOf(translator), INITIALIZE, [SET_TRANSLATOR, SEATD_LINE]),
         "seatd's line reached the translator",
       );
       await until(() => daemon.sent("pipeInput").length === 2, "the ask that says the line was written");
@@ -240,6 +239,7 @@ test("a set_model the replacement has not answered when it is swapped again is a
     await until(() => desktop.seen().includes(NEW_INIT), "the translator's own output");
 
     host.send(`${setPlain}\n`);
+    await answerDrain(host.started[1]);
     await until(() => host.started.length === THIRD_LAUNCH, "plain Claude started again");
     await until(() => desktop.seen().length === THIRD_LAUNCH, "what the translator left open");
     expect(desktop.seen().map(summaryOf).at(-1)).toBe("control_response error r1");

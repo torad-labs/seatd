@@ -1,4 +1,4 @@
-import { HOLDER_PROTOCOL_VERSION } from "@seatd/holder-protocol/holder-protocol";
+import { EXACT_STOP_CAPABILITY, HOLDER_PROTOCOL_VERSION } from "@seatd/holder-protocol/holder-protocol";
 import type { HostPlatform } from "@seatd/host/host-platform";
 import type { HostService } from "@seatd/host/host-service.port";
 import type { HeldLease, SocketLease } from "@seatd/host/socket-lease.port";
@@ -93,7 +93,7 @@ async function _started(base: Base, config: HolderConfig): Promise<Result<Runnin
   }
   const { logger, clock } = base;
   const table = createTerminalTable({
-    launcher: createBunTerminalLauncher({ evidence: base.evidence, logger }),
+    launcher: createBunTerminalLauncher({ evidence: base.evidence, clock, logger }),
     clock,
     logger,
     replayBytes: config.replayBytes,
@@ -105,7 +105,7 @@ async function _started(base: Base, config: HolderConfig): Promise<Result<Runnin
     token,
     protocol: HOLDER_PROTOCOL_VERSION,
     // What the evidence can prove is what the holder offers, so the list and the answers cannot disagree.
-    capabilities: base.evidence?.capabilities ?? [],
+    capabilities: [...(base.evidence?.capabilities ?? []), EXACT_STOP_CAPABILITY],
     identity: { pid: base.pid, instance: base.ids.uuid(), startedAt: clock.now() },
     replayBytes: config.replayBytes,
   });

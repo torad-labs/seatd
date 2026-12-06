@@ -61,7 +61,7 @@ function createFakeSubagentWatch(): FakeSubagentControl {
         };
         handles.set(options.taskId, entry);
         return {
-          bindConversationId: (conversationId: string): void => {
+          bindConversationId: (conversationId: string | undefined): void => {
             entry.boundId = conversationId;
           },
           stop: (): void => {
@@ -76,7 +76,6 @@ function createFakeSubagentWatch(): FakeSubagentControl {
     timeout: (taskId: string): void => {
       const entry = handles.get(taskId);
       if (entry !== undefined) {
-        entry.isStopped = true;
         entry.onDiscoveryTimeout?.();
       }
     },

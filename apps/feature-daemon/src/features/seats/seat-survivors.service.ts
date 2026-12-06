@@ -12,7 +12,7 @@ function reclaimClearedStuckScopes(core: SeatCore, liveScopes: readonly ScopeNam
     if (record.state.kind === "stuck" && !active.has(record.state.scope)) {
       const runtime = core.runtimes.get(record.seat);
       if (runtime !== undefined) {
-        dispatch({ core, seat: record.seat, runtime }, { kind: "scopeStopped" });
+        dispatch({ core, seat: record.seat, runtime }, { kind: "scopeStopped", outcome: "gone" });
       }
     }
   }

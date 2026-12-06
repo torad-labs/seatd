@@ -16,11 +16,15 @@ import {
   sessionIdOf,
 } from "./pipe-model-switch.policy.ts";
 import {
-  type ChildStartedOptions,
-  executeModelSwap,
-  type SwitchState,
-} from "./pipe-model-switch-swap.service.ts";
-import { type OpenTurnWatch, USER_LINE_PREFIX } from "./pipe-open-turn.service.ts";
+  type ClearEnding,
+  type ClearHooks,
+  decideTypedClear,
+  payOnInitialize,
+} from "./pipe-model-switch-clear.service.ts";
+import { executeModelSwap } from "./pipe-model-switch-swap.service.ts";
+import type { ChildStartedOptions, SwitchOpenTurn, SwitchState } from "./pipe-model-switch-swap.types.ts";
+import { afterQueuedTurns, behindSwap, finishSwapWait } from "./pipe-model-switch-wait.service.ts";
+import { type UnstartedEnding, USER_LINE_PREFIX } from "./pipe-open-turn.service.ts";
 import type { ControlDecision, RelayOptions, SwapResult } from "./pipe-relay.types.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
 import type {
@@ -31,6 +35,7 @@ import type {
   Registration,
 } from "./pipe-run.types.ts";
 import { seatEnvOf } from "./pipe-seat-env.policy.ts";
+import { prepareSwap } from "./pipe-session-learn.service.ts";
 import type { SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
 
 // A model change can replace the child, but keeps the Desktop session, scope, and seat (doc 32 section 2.1).
@@ -46,9 +51,10 @@ interface ControllerInput {
   readonly firstChild: PipeChild;
   readonly firstChildArgv: readonly string[];
   readonly isStdoutRelayed?: boolean;
+  onTerminal?(): void;
   onChildStarted?(child: PipeChild, options?: ChildStartedOptions): void;
   onInterceptControl?(line: string): boolean;
-  readonly openTurn?: Pick<OpenTurnWatch, "onControlLine" | "onUserLine" | "endUnstarted"> | undefined;
+  readonly openTurn?: SwitchOpenTurn | undefined;
   readonly stdoutRelay?: SwitchStdoutRelay | undefined;
 }
 
@@ -66,12 +72,14 @@ function watchChild(state: SwitchState, child: PipeChild): void {
   void child.exited.then(
     (exit) => {
       if (child === state.current && !state.isSwitching) {
+        state.onTerminal?.();
         state.finished.resolve(exit);
       }
     },
     (error: unknown) => {
       state.deps.err(`seatd-pipe: child exit watch failed: ${describeError(error)}`);
       if (child === state.current && !state.isSwitching) {
+        state.onTerminal?.();
         state.finished.reject(error);
       }
     },
@@ -91,28 +99,9 @@ async function performSwap(
   state: SwitchState,
   model: string,
   nextSwitch: ReturnType<typeof switchForModel>,
-  line: string,
+  asked: { readonly line: string; onTakenOver(): void },
 ): Promise<SwapResult> {
-  await state.swapsAllowed.promise;
-  if (state.pendingSignal !== undefined) {
-    state.isAbortedBySignal = true;
-    state.failedExit = { code: undefined, signal: state.pendingSignal };
-    throw new Error(`model switch aborted by ${state.pendingSignal}`);
-  }
-  const old = state.current;
-  // Prefer an authoritative conversation id the running program emitted on stdout when `<pid>.json` is missing or
-  // still lags on an earlier id; prefer `<pid>.json` when it already names a newer id not yet seen on stdout.
-  const said = state.stdoutRelay?.takeSessionIdSaid();
-  const pidSessionId = await state.deps.sessionIdOfPid(old.pid);
-  const isPidStale =
-    pidSessionId === undefined ||
-    pidSessionId === state.sessionId ||
-    said?.priorIds.has(pidSessionId) === true;
-  if (said !== undefined && isPidStale) {
-    state.sessionId = said.id;
-  } else {
-    state.sessionId = pidSessionId ?? state.sessionId ?? state.stdoutRelay?.sessionId();
-  }
+  const { line, onTakenOver } = asked;
   if (state.pendingSignal !== undefined) {
     state.isAbortedBySignal = true;
     state.failedExit = { code: undefined, signal: state.pendingSignal };
@@ -128,23 +117,29 @@ async function performSwap(
     model,
     nextSwitch,
     line,
+    cause: "modelChange",
     cancelScopeOf: (argv: readonly string[]): string | undefined => newCancelScope(state, argv),
     watch: (child: PipeChild): void => watchChild(state, child),
+    onTakenOver,
   });
 }
 
-async function settleFailedSwap(state: SwitchState, line: string, model: string): Promise<void> {
+async function settleFailedSwap(state: SwitchState, line: string, ending: UnstartedEnding): Promise<void> {
   if (state.isAbortedBySignal && state.failedExit !== undefined) {
     state.finished.resolve(state.failedExit);
     return;
   }
   let exit = state.failedExit;
-  // Post-swap replay/line write failed after a replacement became current: stop it so we never deadlock.
-  exit ??= await stopOutgoingChild(state.deps, state.current);
+  // This path owns the exit it requests: the child watcher must not finish the session before Desktop
+  // is told that the replacement took over but could not receive its input.
+  if (exit === undefined) {
+    state.isSwitching = true;
+    exit = await stopOutgoingChild(state.deps, state.current);
+  }
   try {
-    await state.openTurn?.endUnstarted(line, model);
+    await state.openTurn?.endUnstarted(line, ending);
   } catch (error: unknown) {
-    state.deps.err(`seatd-pipe: failed to close unstarted turn for ${model}: ${describeError(error)}`);
+    state.deps.err(`seatd-pipe: failed to close unstarted turn for ${ending.model}: ${describeError(error)}`);
   }
   state.finished.resolve(exit);
 }
@@ -158,21 +153,45 @@ function decideControl(state: SwitchState, line: string): ControlDecision {
     return "consume";
   }
   const model = modelOfControlLine(line);
-  const nextSwitch = switchForModel(state.switches, model);
-  if (model === undefined || nextSwitch?.prefix === state.activeSwitch?.prefix) {
-    if (model !== undefined) {
-      state.activeModel = model;
-    }
+  if (model === undefined) {
     state.openTurn?.onControlLine(line, true);
     return "pass";
   }
+  const waiting = behindSwap(state, line);
+  if (waiting !== undefined) {
+    return waiting;
+  }
+  const nextSwitch = switchForModel(state.switches, model);
+  if (nextSwitch?.prefix === state.activeSwitch?.prefix) {
+    state.activeModel = model;
+    state.openTurn?.onControlLine(line, true);
+    return "pass";
+  }
+  return afterQueuedTurns(state, line) ?? switchDecision(state, line, model, nextSwitch);
+}
+
+function switchDecision(
+  state: SwitchState,
+  line: string,
+  model: string,
+  nextSwitch: ReturnType<typeof switchForModel>,
+): ControlDecision {
+  // The replacement took over once it is committed, even if what follows fails: the model was changed.
+  let hasTakenOver = false;
+  const onTakenOver = (): void => {
+    hasTakenOver = true;
+  };
   return {
-    swap: () => performSwap(state, model, nextSwitch, line),
+    prepare: () => prepareSwap(state),
+    swap: () =>
+      performSwap(state, model, nextSwitch, { line, onTakenOver }).finally(() => finishSwapWait(state, line)),
     onFailed: (): void => {
-      void settleFailedSwap(state, line, model).catch((error: unknown) => {
-        state.deps.err(`seatd-pipe: failed to settle failed swap for ${model}: ${describeError(error)}`);
-        state.finished.resolve(state.failedExit ?? { code: 1, signal: undefined });
-      });
+      void settleFailedSwap(state, line, { model, by: "modelChange", hasTakenOver }).catch(
+        (error: unknown) => {
+          state.deps.err(`seatd-pipe: failed to settle failed swap for ${model}: ${describeError(error)}`);
+          state.finished.resolve(state.failedExit ?? { code: 1, signal: undefined });
+        },
+      );
     },
   };
 }
@@ -183,7 +202,7 @@ function prepareReplayLine(state: SwitchState, line: string): string {
   if (rewritten === undefined) {
     return line;
   }
-  state.stdoutRelay?.absorbResponse(syntheticId);
+  state.stdoutRelay?.absorbResponse(syntheticId, payOnInitialize(state, line));
   return rewritten;
 }
 
@@ -196,7 +215,28 @@ function relayOptionsOf(state: SwitchState): RelayOptions {
     replayStateKeyOf: replayedControlSubtypeOf,
     prepareReplayLine: (line: string): string => prepareReplayLine(state, line),
     userPrefix: USER_LINE_PREFIX,
-    onUserLine: (): void => state.openTurn?.onUserLine(),
+    onUserLine: (text?: string) => state.openTurn?.onUserLine(text, state.activeSwitch !== undefined),
+    decideUserLine: (line: string): ControlDecision => decideTypedClear(state, line, clearHooksOf(state)),
+    onHeldUnwritten: (line: string, isTerminal: boolean): void => {
+      finishSwapWait(state, line);
+      state.openTurn?.onHeldUnwritten(line, isTerminal);
+    },
+    whyUserLinesWait: (): string | undefined => state.waitingSwap?.reason,
+  };
+}
+
+function clearHooksOf(state: SwitchState): ClearHooks {
+  return {
+    cancelScopeOf: (argv: readonly string[]): string | undefined => newCancelScope(state, argv),
+    watch: (child: PipeChild): void => watchChild(state, child),
+    settleFailed: (clearLine: string, ending: ClearEnding): void => {
+      void settleFailedSwap(state, clearLine, { ...ending, by: "clear" }).catch((error: unknown) => {
+        state.deps.err(
+          `seatd-pipe: failed to settle failed clear on ${ending.model}: ${describeError(error)}`,
+        );
+        state.finished.resolve(state.failedExit ?? { code: 1, signal: undefined });
+      });
+    },
   };
 }
 

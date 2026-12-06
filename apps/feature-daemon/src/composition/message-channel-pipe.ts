@@ -128,6 +128,9 @@ async function sendOverPipeInput(
   if (offered.kind === "written") {
     return { kind: "sent" };
   }
+  if (offered.kind === "notTaken" && offered.isHandedBack === true) {
+    return { kind: "refused", reason: offered.reason, retryable: true, isHandedBack: true };
+  }
   if (offered.kind === "notTaken") {
     return { kind: "refused", reason: offered.reason, retryable: true };
   }

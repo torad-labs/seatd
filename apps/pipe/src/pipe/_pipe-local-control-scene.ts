@@ -4,7 +4,7 @@ import { type FakeSpawnedChild, makeFakeChild } from "./_pipe-fake-child.ts";
 import { until } from "./_pipe-scene.ts";
 import { createPipeControl, type PipeControlRunner } from "./pipe-control.service.ts";
 import { createModelSwitchController } from "./pipe-model-switch.service.ts";
-import type { ChildStartedOptions } from "./pipe-model-switch-swap.service.ts";
+import type { ChildStartedOptions } from "./pipe-model-switch-swap.types.ts";
 import { createOpenTurnWatch, type OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import { createRelay } from "./pipe-relay.service.ts";
 import type { ModelSwitchController, ModelSwitchDeps, PipeChild, Registration } from "./pipe-run.types.ts";

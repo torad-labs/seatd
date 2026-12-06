@@ -5,7 +5,7 @@ import { drainSeats, hasUnstampedEnd, waitForSettled } from "./seat-drain.servic
 import type { SeatHolding } from "./seat-holding.port.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
 import { retryPendingStamps, stamp } from "./seat-stamps.service.ts";
-import { isNaturalEndPending } from "./seat-state-view.policy.ts";
+import { isEndPending } from "./seat-state-view.policy.ts";
 import type { TerminalReplay } from "./terminal-holder.port.ts";
 
 /*
@@ -95,7 +95,7 @@ function armCheckpoints(core: SeatCore, holding: SeatHolding, clock: CheckpointC
 function stampHolderStopping(core: SeatCore): void {
   for (const record of core.deps.registry.live()) {
     const isPipe = core.runtimes.get(record.seat)?.external !== undefined;
-    if (!isPipe && hasUnstampedEnd(record.state.kind) && !isNaturalEndPending(record.state)) {
+    if (!isPipe && hasUnstampedEnd(record.state.kind) && !isEndPending(record.state)) {
       stamp(core, record, { reason: "daemonShutdown", cause: undefined });
     }
   }
@@ -143,7 +143,7 @@ function rebuildScreen(core: SeatCore, process: SeatProcess, replay: TerminalRep
 function stampPipeSeatsLeft(core: SeatCore): void {
   for (const record of core.deps.registry.live()) {
     const isPipe = core.runtimes.get(record.seat)?.external !== undefined;
-    if (isPipe && hasUnstampedEnd(record.state.kind) && !isNaturalEndPending(record.state)) {
+    if (isPipe && hasUnstampedEnd(record.state.kind) && !isEndPending(record.state)) {
       stamp(core, record, { reason: "faultTruncated", cause: PIPE_LEFT_RUNNING_CAUSE });
     }
   }

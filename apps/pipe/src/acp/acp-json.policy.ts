@@ -63,7 +63,7 @@ function wireObject(entries: readonly (readonly [string, JsonValue | undefined])
   return Object.fromEntries(present);
 }
 
-function parseJsonRecordLine(raw: string): JsonRecord | undefined {
+function readJsonRecordLine(raw: string, malformed?: () => void): JsonRecord | undefined {
   const trimmed = raw.trim();
   if (trimmed.length === 0) {
     return undefined;
@@ -75,6 +75,7 @@ function parseJsonRecordLine(raw: string): JsonRecord | undefined {
     }
   } catch (error: unknown) {
     if (error instanceof SyntaxError) {
+      malformed?.();
       return undefined;
     }
     throw error;
@@ -82,4 +83,17 @@ function parseJsonRecordLine(raw: string): JsonRecord | undefined {
   return undefined;
 }
 
-export { arrayField, isJsonRecord, numberField, parseJsonRecordLine, recordField, stringField, wireObject };
+function parseJsonRecordLine(raw: string): JsonRecord | undefined {
+  return readJsonRecordLine(raw);
+}
+
+export {
+  arrayField,
+  isJsonRecord,
+  numberField,
+  parseJsonRecordLine,
+  readJsonRecordLine,
+  recordField,
+  stringField,
+  wireObject,
+};

@@ -37,6 +37,13 @@ function _refusal(reason: string): Result<never, TerminalRefusal> {
   return err({ reason });
 }
 
+function _reasonOf(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
 function _chunkRead(state: TableState, id: number, chunk: Uint8Array): void {
   const entry = state.entries.get(id);
   if (entry === undefined) {
@@ -155,6 +162,25 @@ function _signal(state: TableState, id: number, signal: TerminalSignal): Result<
   return ok();
 }
 
+async function _stopExact(state: TableState, id: number): Promise<Result<void, TerminalRefusal>> {
+  const entry = visibleTerminal(state, id);
+  if (entry === undefined) {
+    return _refusal(`no terminal ${id} is held`);
+  }
+  if (!isRunning(entry)) {
+    return _refusal(`terminal ${id}'s process has ended`);
+  }
+  if (entry.launched.stopExact === undefined) {
+    return _refusal(`terminal ${id}'s launcher cannot kill the process by its handle`);
+  }
+  try {
+    return await entry.launched.stopExact();
+  } catch (error: unknown) {
+    state.deps.logger.warn("an exact stop failed", { id, pid: entry.pid, reason: _reasonOf(error) });
+    return _refusal(`the kill failed: ${_reasonOf(error)}`);
+  }
+}
+
 function _release(state: TableState, id: number): Result<void, TerminalRefusal> {
   const entry = visibleTerminal(state, id);
   if (entry === undefined) {
@@ -226,6 +252,7 @@ export function createTerminalTable(deps: TerminalTableDeps): TerminalTable {
       return open;
     },
     signal: (id: number, signal: TerminalSignal): Result<void, TerminalRefusal> => _signal(state, id, signal),
+    stopExact: (id: number): Promise<Result<void, TerminalRefusal>> => _stopExact(state, id),
     checkpoint: (id: number, order: CheckpointOrder): Result<void, TerminalRefusal> => {
       const entry = visibleTerminal(state, id);
       if (entry === undefined) {

@@ -37,6 +37,12 @@ export interface TerminalTable {
   resize(id: number, size: GridSize): Result<void, TerminalRefusal>;
   /** Never sent to a process that has ended, since its pid may be another process's by now. */
   signal(id: number, signal: TerminalSignal): Result<void, TerminalRefusal>;
+  /**
+   * Kills the exact process terminal `id` holds, never by its pid. Ok only when the launcher saw that process end by
+   * this kill; refused when no such terminal is held, its process has ended, the launcher cannot kill by handle, the
+   * kill failed, or no end was seen. A kill that throws or rejects is a refusal, never an escape.
+   */
+  stopExact(id: number): Promise<Result<void, TerminalRefusal>>;
   checkpoint(id: number, order: CheckpointOrder): Result<void, TerminalRefusal>;
   /** Closes the terminal if it is open and forgets it. Its exit, if it comes later, is not reported. */
   release(id: number): Result<void, TerminalRefusal>;

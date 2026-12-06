@@ -223,6 +223,12 @@ export function createEntry(
       write: (bytes: Uint8Array, _origin: WriteOrigin): void =>
         whileConnected(holding, entry, (connection) => connection.write(entry.id, bytes)),
       resize: (size: GridSize): void => resizeOrQueue(holding, entry, size),
+      stopExact: (): Promise<boolean> => {
+        if (entry.hasExited || holding.state.entries.get(entry.id) !== entry) {
+          return Promise.resolve(false);
+        }
+        return holding.state.connection?.stopExact?.(entry.id) ?? Promise.resolve(false);
+      },
       signal: (signal: SeatSignal): void => signalOrQueue(holding, entry, signal),
       onData: (listener: ChunkListener): void => {
         if (entry.listener !== undefined) {

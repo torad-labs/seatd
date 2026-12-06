@@ -8,13 +8,16 @@ import {
   findControlReply,
   ROSTER_RESULT,
   type SessionHarness,
+  taskRowId,
   updateEnvelope,
 } from "./_acp-fake.ts";
 import { createFakeSubagentWatch, type FakeSubagentControl } from "./_acp-fake-stores.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AcpAnswer, JsonRecord, SubagentWatchPort } from "./acp.types.ts";
+import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
+import { createSubagentWatchPort } from "./acp-subagent-watch.adapter.ts";
 
 /*
  * Desktop's `stop_task` of a subagent `agy` has spawned but not yet named the conversation of. Nothing can be
@@ -24,7 +27,8 @@ import { runAcpSession } from "./acp-session.service.ts";
 
 const SUB_CONVERSATION = "11111111-1111-4111-8111-111111111111";
 
-const NOT_STOPPED = "stop_task: the subagent's conversation is not known, so it was not stopped";
+const NOT_STOPPED =
+  "stop_task: the subagent's conversation is not known, so it was not stopped; ask Gemini to stop it";
 
 /** `agy` answers the spawn before it names the conversation the subagent runs in. */
 const SPAWN_ANSWERED = updateEnvelope({
@@ -57,7 +61,7 @@ function subagentSpawn(isAnswered: boolean): readonly JsonRecord[] {
 
 function stoppedTasks(emitted: readonly JsonRecord[], taskId: string): readonly unknown[] {
   return emitted
-    .filter((line) => line.subtype === "task_notification" && line.task_id === taskId)
+    .filter((line) => line.subtype === "task_notification" && line.tool_use_id === taskId)
     .map((line) => line.status);
 }
 
@@ -82,7 +86,7 @@ interface EarlyStop {
 }
 
 /** A subagent spawned and stopped before `agy` named its conversation, with the stop known to have been read. */
-async function earlyStop(spawn = { isAnswered: true }): Promise<EarlyStop> {
+async function earlyStop(spawn = { isAnswered: true }, watchPort?: SubagentWatchPort): Promise<EarlyStop> {
   const gate = Promise.withResolvers<AcpAnswer>();
   const agy = createFakeAgy(async (method, _params, self) => {
     if (method === "session/new") {
@@ -100,13 +104,14 @@ async function earlyStop(spawn = { isAnswered: true }): Promise<EarlyStop> {
   const harness = createSessionHarness({
     argv: ["--model=claude-antigravity--gem-4-neon"],
     agy,
-    subagentWatch: subWatch.port,
+    subagentWatch: watchPort ?? subWatch.port,
   });
   const stdin = createLineStream();
   const running = runAcpSession(harness.deps, stdin.iterable);
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Spawn it" } });
   await waitUntil(() => harness.emitted.some((line) => line.subtype === "task_started"));
-  stdin.push(stopLine("stop-early", "sub-early"));
+  const rowId = taskRowId(harness.emitted, "sub-early");
+  stdin.push(stopLine("stop-early", rowId));
   stdin.push(stopLine("stop-after", "nothing-here"));
   // Requests are answered in order, so the stop before this one has been read.
   await waitUntil(() => findControlReply(harness.emitted, "stop-after") !== undefined);
@@ -114,7 +119,7 @@ async function earlyStop(spawn = { isAnswered: true }): Promise<EarlyStop> {
     harness,
     subWatch,
     agy,
-    stop: (requestId: string): void => stdin.push(stopLine(requestId, "sub-early")),
+    stop: (requestId: string): void => stdin.push(stopLine(requestId, rowId)),
     cancels: (): readonly unknown[] =>
       agy.calls.filter((call) => call.method === "session/cancel").map((call) => call.params.sessionId),
     end: async (): Promise<void> => {
@@ -125,16 +130,46 @@ async function earlyStop(spawn = { isAnswered: true }): Promise<EarlyStop> {
   };
 }
 
-test("a subagent stopped before its conversation is known is cancelled and answered the moment it is", async () => {
-  const { harness, subWatch, cancels, end } = await earlyStop();
+test("a transcript match cannot authorize a pending stop; an acknowledgement from the actual spawn can", async () => {
+  const { harness, agy, subWatch, cancels, stop, end } = await earlyStop();
   expect(findControlReply(harness.emitted, "stop-early")).toBeUndefined();
   expect(cancels()).toEqual([]);
   expect(stoppedTasks(harness.emitted, "sub-early")).toEqual([]);
 
-  subWatch.discover("sub-early", SUB_CONVERSATION);
+  subWatch.discover("sub-early", "22222222-2222-4222-8222-222222222222");
+  expect(cancels()).toEqual([]);
+  expect(findControlReply(harness.emitted, "stop-early")).toMatchObject({ response: { subtype: "error" } });
+  agy.emit(
+    updateEnvelope({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "sub-early",
+      rawOutput: { conversationId: SUB_CONVERSATION },
+      status: "in_progress",
+    }),
+  );
+  agy.emit(
+    updateEnvelope({
+      sessionUpdate: "tool_call",
+      toolCallId: "cmd",
+      name: "run_command",
+      kind: "execute",
+      title: "Read",
+    }),
+  );
+  agy.emit(
+    updateEnvelope({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "cmd",
+      status: "completed",
+      rawOutput: { conversationId: SUB_CONVERSATION },
+    }),
+  );
+  await waitUntil(() => stoppedTasks(harness.emitted, "cmd").includes("completed"));
+  stop("stop-bound");
+  await waitUntil(() => findControlReply(harness.emitted, "stop-bound") !== undefined);
   expect(cancels()).toEqual([SUB_CONVERSATION]);
-  expect(findControlReply(harness.emitted, "stop-early")).toMatchObject({ response: { subtype: "success" } });
-  expect(stoppedTasks(harness.emitted, "sub-early")).toEqual(["stopped"]);
+  expect(findControlReply(harness.emitted, "stop-bound")).toMatchObject({ response: { subtype: "success" } });
+  expect(stoppedTasks(harness.emitted, "sub-early")).toEqual([]);
   await end();
 });
 
@@ -196,4 +231,48 @@ test("a stop asked once nothing looks for the subagent's conversation any more i
   });
   expect(cancels()).toEqual([]);
   await end();
+});
+
+test("a subagent whose conversation search gave up is still running: its watcher is kept, and the name that comes later is bound and stopped", async () => {
+  const { harness, agy, subWatch, cancels, stop, end } = await earlyStop();
+  subWatch.timeout("sub-early");
+  await waitUntil(() => findControlReply(harness.emitted, "stop-early") !== undefined);
+  expect(stoppedTasks(harness.emitted, "sub-early")).toEqual([]);
+  expect(subWatch.isStopped("sub-early")).toBe(false);
+
+  agy.emit(
+    updateEnvelope({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "sub-early",
+      rawOutput: { conversationId: SUB_CONVERSATION },
+      status: "in_progress",
+    }),
+  );
+  await waitUntil(() => subWatch.boundId("sub-early") === SUB_CONVERSATION, "the late name bound");
+  stop("stop-late-named");
+  await waitUntil(() => findControlReply(harness.emitted, "stop-late-named") !== undefined);
+  expect(findControlReply(harness.emitted, "stop-late-named")).toMatchObject({
+    response: { subtype: "success" },
+  });
+  expect(cancels()).toEqual([SUB_CONVERSATION]);
+  expect(stoppedTasks(harness.emitted, "sub-early")).not.toContain("completed");
+  await end();
+});
+
+const READS_OFF_TIMEOUT_MS = 100;
+
+test("with reads off, a stop for a subagent no one names is answered once as not made, though nothing can look for it", async () => {
+  // The real port over an agy whose files are not read: its watcher can find nothing, and no spawn result names one.
+  const reader = createTranslatorAgyState(undefined, "off");
+  const port = createSubagentWatchPort(reader, { discoveryTimeoutMs: READS_OFF_TIMEOUT_MS });
+  const { harness, cancels, end } = await earlyStop({ isAnswered: false }, port);
+  await waitUntil(() => findControlReply(harness.emitted, "stop-early") !== undefined, "the stop's answer");
+  await end();
+
+  const answers = harness.emitted.filter((line) => findControlReply([line], "stop-early") !== undefined);
+  expect(answers).toHaveLength(1);
+  expect(findControlReply(harness.emitted, "stop-early")).toMatchObject({
+    response: { subtype: "error", error: NOT_STOPPED },
+  });
+  expect(cancels()).toEqual([]);
 });

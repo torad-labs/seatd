@@ -31,6 +31,7 @@ export interface HolderConnection {
   phase: Phase;
   helloTimer: TimerId | undefined;
   canObserveWait: boolean;
+  canStopExact: boolean;
 }
 
 export function createHolderConnection(
@@ -62,6 +63,7 @@ export function createHolderConnection(
     phase: "greeting",
     helloTimer: undefined,
     canObserveWait: false,
+    canStopExact: false,
   };
 }
 

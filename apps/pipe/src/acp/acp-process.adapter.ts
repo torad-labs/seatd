@@ -19,7 +19,7 @@ import { type AgyRegistration, createAgyRegistration } from "./acp-agy-registrat
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { parseClaudeArgs } from "./acp-args.policy.ts";
 import { type AcpBridgeConfig, parseAcpBridgeConfig } from "./acp-bridge-config.policy.ts";
-import { stopCommandUnder } from "./acp-command-stop.adapter.ts";
+import { type ConnectionWitnesses, createConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
 import {
   createContextBaselineStore,
   readAgyCatalog,
@@ -37,7 +37,6 @@ import {
 import { readGatewayModels } from "./acp-gateway-models.adapter.ts";
 import type { GatewayModels } from "./acp-gateway-models.policy.ts";
 import { hookEdgesOf } from "./acp-hook-edges.adapter.ts";
-import { createLaunchWitness, type LaunchWitness } from "./acp-launch-witness.adapter.ts";
 import { startSdkMcpBridge } from "./acp-mcp-bridge.adapter.ts";
 import { readMcpShare } from "./acp-mcp-share.adapter.ts";
 import { readClaudeMemory } from "./acp-memory.adapter.ts";
@@ -48,7 +47,6 @@ import type { PeerEnv, PeerInbox, PeerInboxOptions } from "./acp-peer.types.ts";
 import { openAcpPeerInbox } from "./acp-peer-inbox.service.ts";
 import { canNamePeerSocket } from "./acp-peer-record.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
-import type { CommandStopResult, CommandStopTarget } from "./acp-session-deps.types.ts";
 import { createSessionRecordStore } from "./acp-session-record.adapter.ts";
 import { type AcpShutdownSignals, acpShutdownSignals } from "./acp-shutdown-signals.adapter.ts";
 import { createSkillCatalog } from "./acp-skills.adapter.ts";
@@ -100,8 +98,8 @@ interface AcpProcessOptions {
   readonly launch: ClaudeLaunchArgs;
   readonly cwd: string;
   readonly agy: AgyState;
-  /** Ties each command `agy` launches to its call (`acp-launch-witness.adapter.ts`); none when it is left out. */
-  readonly witness?: LaunchWitness | undefined;
+  /** Ties each command a connection's `agy` launches to its call, in a witness of that connection's own; none when left out. */
+  readonly witnesses?: ConnectionWitnesses | undefined;
   /** `agy`'s MCP folder (`acp-agy-registration.adapter.ts`); none when its servers go over ACP. */
   readonly registration?: AgyRegistration | undefined;
 }
@@ -175,7 +173,7 @@ async function ownSetupOf(
       transcriptPathOf,
       log,
       resolve,
-      witness: options.witness,
+      witnesses: options.witnesses,
       mcpFolder: options.registration?.dir,
     })),
   };
@@ -226,9 +224,6 @@ async function createAcpProcessDeps(options: AcpProcessOptions): Promise<AcpSess
     ownMcpServers: await ownMcpServersOfBridge(agy, { bridge, cwd }),
     readOwnMcpServers: () => ownMcpServersOfBridge(agy, { bridge, cwd }),
     contextBaselines: createContextBaselineStore(sessionsDir),
-    stopCommand: (target: CommandStopTarget): Promise<CommandStopResult> =>
-      stopCommandUnder({ rootPid: process.pid, witnessDir: options.witness?.dir }, target),
-    forgetLaunch: (callId: string): void => options.witness?.forget(callId),
     desktopModelIds: desktopModelIdsOf(bridge.restArgv),
     readGatewayModels: (): Promise<GatewayModels> => readGatewayModels(Bun.env),
     agyRegistration: options.registration,
@@ -255,17 +250,21 @@ async function runAcpProcess(bridge: AcpBridgeConfig, signals: AcpShutdownSignal
   });
   const cwd = process.cwd();
   const agy = createTranslatorAgyState(Bun.env.HOME, bridge.agyReads);
-  let witness: LaunchWitness | undefined;
+  let witnesses: ConnectionWitnesses | undefined;
   if (bridge.hasLaunchWitness === true) {
-    witness = createLaunchWitness({ env: Bun.env, isScheduleDenied: bridge.isScheduleOwner === true, log });
-    signals.cleanup.add((): void => witness?.close());
+    witnesses = createConnectionWitnesses({
+      env: Bun.env,
+      isScheduleDenied: bridge.isScheduleOwner === true,
+      log,
+    });
+    signals.cleanup.add((): void => witnesses?.closeAll());
   }
   let registration: AgyRegistration | undefined;
   if (bridge.hasMcpFolder === true) {
     registration = createAgyRegistration({ env: Bun.env });
     signals.cleanup.add((): void => registration?.close());
   }
-  const deps = await createAcpProcessDeps({ bridge, launch, cwd, agy, witness, registration });
+  const deps = await createAcpProcessDeps({ bridge, launch, cwd, agy, witnesses, registration });
   await runAcpSession(deps, linesOfBytes(process.stdin), {
     shutdown: signals.requested,
     onPart: signals.cleanup.add,

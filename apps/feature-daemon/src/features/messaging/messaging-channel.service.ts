@@ -6,6 +6,17 @@ import { actuating, advance, commit, refuse, settleActuated } from "./messaging-
 import type { MessagingState } from "./messaging-state.service.ts";
 
 /**
+ * When a refused message's hold window starts: a session that handed the message back runs on and takes it once what
+ * it waits for is through, so each hand-back starts the window again and the window counts only after they stop.
+ */
+function holdSinceOf(outcome: MessageChannelOutcome, heldSince: number | undefined): number | undefined {
+  if (outcome.kind === "refused" && outcome.isHandedBack === true) {
+    return undefined;
+  }
+  return heldSince;
+}
+
+/**
  * Freeze the actual route before enqueue: a later default change cannot alter a user turn. A message to a pipe seat
  * that is not a person's own turn goes to its inbox whatever its profile says, so an inbox switched off fails it
  * there and never makes it a turn of the user's (32-pipe-seats.md).
@@ -83,7 +94,10 @@ export async function deliverOverChannel(
   }
   try {
     if (outcome.kind === "refused" && outcome.retryable === true) {
-      return holdNative(state, ready, { since: options.heldSince, reason: outcome.reason });
+      return holdNative(state, ready, {
+        since: holdSinceOf(outcome, options.heldSince),
+        reason: outcome.reason,
+      });
     }
     if (outcome.kind === "sent") {
       commit(

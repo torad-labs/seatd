@@ -1,10 +1,45 @@
 import type { DesktopBridge } from "./pipe-desktop.port.ts";
+import type { RelaySink } from "./pipe-relay.types.ts";
 import type { PipeRunDeps } from "./pipe-run.types.ts";
 
 /*
  * Claude Desktop's side of a pipe seat in `seatd-pipe`'s tests: the launcher started with Desktop's session named and
- * its standard output read as Desktop reads it, and each program's own output, which the test writes lines on.
+ * its standard output read as Desktop reads it, and each program's own input and output, which the test reads and
+ * writes lines on.
  */
+
+/**
+ * A relayed process's input, which the test reads as text, until it closes and every later write to it fails; none
+ * for a process with the launcher's own.
+ */
+function inputOf(isRelayed: boolean | undefined): {
+  readonly input: RelaySink | undefined;
+  readonly read: string[] | undefined;
+  close(): void;
+} {
+  if (isRelayed !== true) {
+    return { input: undefined, read: undefined, close: (): void => undefined };
+  }
+  const decoder = new TextDecoder();
+  const read: string[] = [];
+  let isClosed = false;
+  const input: RelaySink = {
+    write: (bytes: Uint8Array): void => {
+      if (isClosed) {
+        throw new Error("EPIPE: the program's input is closed");
+      }
+      read.push(decoder.decode(bytes));
+    },
+    end: (): void => undefined,
+  };
+  return {
+    input,
+    read,
+    close: (): void => {
+      isClosed = true;
+    },
+  };
+}
 
 /** A relayed process's output, which the test writes lines on and its end closes; none for a process with the launcher's own. */
 function outputOf(isRelayed: boolean | undefined): {
@@ -64,4 +99,4 @@ function asDesktop(
   };
 }
 
-export { asDesktop, outputOf };
+export { asDesktop, inputOf, outputOf };

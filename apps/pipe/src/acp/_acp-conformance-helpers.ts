@@ -15,7 +15,10 @@ import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.p
 
 const PERM_RPC_ID = 77;
 
-function requestBodyForSubtype(subtype: string, options?: { readonly model?: string }): JsonRecord {
+function requestBodyForSubtype(
+  subtype: string,
+  options?: { readonly model?: string; readonly taskId?: string },
+): JsonRecord {
   if (subtype === "set_model") {
     return { subtype, model: options?.model ?? "claude-antigravity--gem-4-argon" };
   }
@@ -31,7 +34,7 @@ function requestBodyForSubtype(subtype: string, options?: { readonly model?: str
   if (subtype === "stop_task") {
     return wireObject([
       ["subtype", subtype],
-      ["task_id", "task-live-1"],
+      ["task_id", options?.taskId ?? "task-live-1"],
     ]);
   }
   if (subtype === "background_tasks") {

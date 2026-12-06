@@ -18,7 +18,6 @@ import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
 import { placeKeyOfCard } from "./acp-start-session-approval.service.ts";
 import { observeTurnUpdate } from "./acp-turn-steer.service.ts";
-import { isTerminalToolStatus } from "./acp-turn-tasks.service.ts";
 
 /*
  * Drains incoming JSON-RPC notifications and requests from an `agy acp` connection: routes `session/update`
@@ -34,7 +33,7 @@ function handlePermissionRequest(
   request: { readonly id: JsonValue; readonly params: JsonRecord },
 ): void {
   const { live } = state;
-  if (live === undefined || live.connection !== connection) {
+  if (live === undefined || !ownsUpdate(state, connection, request.params)) {
     connection.respond(request.id, permissionOutcomeOf(undefined));
     return;
   }
@@ -45,7 +44,7 @@ function handlePermissionRequest(
     live.connection.respond(request.id, permissionOutcomeOf(undefined));
     return;
   }
-  const card = live.drawer.cardForCall(call);
+  const card = live.drawer.cardForCall(call, "acp");
   // A shell permission mode cannot approve a place on Desktop's behalf.
   const placeKey = placeKeyOfCard(card);
   if (unprompted !== undefined && !(unprompted === "allow" && placeKey !== undefined)) {
@@ -116,7 +115,7 @@ function handleSessionUpdate(state: AcpSessionState, wakeup: WakeupCoordinator, 
       state.hasTurnDrawnOutput = true;
     }
     wakeup.onTurnAcpUpdate(update);
-    state.live.drawer.onUpdate(update);
+    state.live.drawer.onUpdate(update, "acp");
     observeTurnUpdate(state, update);
     observeTurnText(state, update);
     return;
@@ -124,12 +123,13 @@ function handleSessionUpdate(state: AcpSessionState, wakeup: WakeupCoordinator, 
   wakeup.onUnsolicitedAcpUpdate(update);
 }
 
-/** A call that has ended launches nothing more: what the launch witness was told of it goes. */
-function forgetEndedLaunch(state: AcpSessionState, update: JsonRecord): void {
-  const callId = stringField(update, "toolCallId");
-  if (callId !== undefined && isTerminalToolStatus(stringField(update, "status"))) {
-    state.deps.forgetLaunch?.(callId);
-  }
+function ownsUpdate(state: AcpSessionState, connection: AcpConnection, params: JsonRecord): boolean {
+  const { live } = state;
+  return (
+    live === undefined ||
+    (live.connection === connection &&
+      (params.sessionId === undefined || params.sessionId === live.acpSessionId))
+  );
 }
 
 function handleIncomingAcp(
@@ -147,9 +147,8 @@ function handleIncomingAcp(
   const params = recordField(message, "params");
   if (method === "session/update" && params !== undefined) {
     const update = recordField(params, "update");
-    if (update !== undefined) {
+    if (update !== undefined && ownsUpdate(state, connection, params)) {
       handleSessionUpdate(state, wakeup, update);
-      forgetEndedLaunch(state, update);
     }
     return;
   }

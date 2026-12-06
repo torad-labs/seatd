@@ -80,6 +80,8 @@ function connectionOf(state: HolderState, controller: Controller): HolderConnect
         signalTerminal(state, { id, signal });
       }
     },
+    stopExact: (id: number): Promise<boolean> =>
+      Promise.resolve(controller.isOpen && signalTerminal(state, { id, signal: "SIGKILL" })),
     checkpoint: (id: number, checkpoint: ScreenCheckpoint): void => {
       const terminal = terminalOf(id);
       if (terminal !== undefined) {

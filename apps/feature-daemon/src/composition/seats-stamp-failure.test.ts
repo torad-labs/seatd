@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { MemoryObserver } from "#features/events/seat-observer.memory.ts";
 import type { SpawnedSeat } from "#features/seats/seat.service.ts";
+import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
 import {
   createSeatWorld,
   exitReportsHeard,
@@ -77,7 +78,7 @@ describe("a vanished leader", () => {
     world.scopes.loseLeader(scopeOf(world, seat));
     const again = await world.spawned(spawnRequest("eli-1"));
     expect(world.stampOf(seat.episode)?.reason).toBe("faultTruncated");
-    expect(exitsHeard(watched)).toEqual([{ code: undefined, signal: "SIGKILL" }]);
+    expect(exitsHeard(watched)).toEqual([UNOBSERVED_EXIT]);
     expect(world.seats.list().map((summary) => summary.pid)).toEqual([again.pid]);
   });
 });

@@ -183,7 +183,7 @@ test("background_tasks during cancel returns false and cancelling clears unfinis
   expect(
     world.harness.emitted.some(
       (line) =>
-        line.subtype === "task_notification" && line.task_id === "bash-1" && line.status === "stopped",
+        line.subtype === "task_notification" && line.tool_use_id === "bash-1" && line.status === "stopped",
     ),
   ).toBe(true);
 });

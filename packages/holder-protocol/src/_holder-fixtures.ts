@@ -50,6 +50,7 @@ export const CONTROLLER_FIXTURES: readonly ControllerMessage[] = [
     startIdentity: "12345",
     holderInstance: "holder-instance-one",
   },
+  { kind: "stopExact", request: 13, id: 3 },
 ];
 
 export const HOLDER_FIXTURES: readonly HolderMessage[] = [
@@ -95,6 +96,7 @@ export const HOLDER_FIXTURES: readonly HolderMessage[] = [
     hasTerminalInputWait: true,
     reason: "The holder confirmed its owned PTY input wait.",
   },
+  { kind: "stopAnswered", request: 13, id: 3, isDelivered: true },
 ];
 
 /** Bytes laid end to end. */

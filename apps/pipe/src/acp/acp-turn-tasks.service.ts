@@ -3,7 +3,8 @@ import { toolResultTextOf } from "./acp-control.policy.ts";
 import { taskNotificationFrame, taskProgressFrame, taskStartedFrame } from "./acp-control-frames.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { isScheduleDescription } from "./acp-open-tools.policy.ts";
-import { abandonAwaitedStops, stopAwaitedSubagent } from "./acp-subagent-stop.service.ts";
+import { clearSubagentBindings, resolveTrackedTaskId } from "./acp-subagent-bindings.service.ts";
+import { abandonAwaitedStops } from "./acp-subagent-stop.service.ts";
 import { subagentStepFramesOf } from "./acp-subagent-transcript.policy.ts";
 import type { TrackedTaskKind } from "./acp-task.types.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
@@ -17,45 +18,12 @@ import { emitBackgroundTasksSnapshot } from "./acp-turn-stream.service.ts";
 type TaskOutcome = "completed" | "failed" | "stopped";
 interface ExternalTaskRegistration {
   readonly taskId: string;
+  /** A schedule owned by the launcher keeps its row when the ACP connection changes. */
+  readonly rowId?: string;
   readonly taskType: TrackedTaskKind;
   readonly description: string;
   readonly isBackgrounded: boolean;
   readonly command?: string | undefined;
-}
-
-function clearSubagentBindings(state: DrawerState, taskId: string): void {
-  state.authoritativeSubagentTasks.delete(taskId);
-  for (const [conversationId, mappedTaskId] of state.subagentTaskByConversationId.entries()) {
-    if (mappedTaskId === taskId) {
-      state.subagentTaskByConversationId.delete(conversationId);
-    }
-  }
-}
-
-function hasBoundSubagentConversation(state: DrawerState, taskId: string): boolean {
-  for (const mappedTaskId of state.subagentTaskByConversationId.values()) {
-    if (mappedTaskId === taskId) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function bindSubagentConversationId(state: DrawerState, taskId: string, conversationId: string): void {
-  if (conversationId.length === 0 || !state.trackedTasks.has(taskId)) {
-    return;
-  }
-  clearSubagentBindings(state, taskId);
-  state.authoritativeSubagentTasks.add(taskId);
-  state.subagentTaskByConversationId.set(conversationId, taskId);
-  state.subagentWatchers.get(taskId)?.bindConversationId(conversationId);
-}
-
-function resolveTrackedTaskId(state: DrawerState, taskIdOrConversationId: string): string | undefined {
-  if (state.trackedTasks.has(taskIdOrConversationId)) {
-    return taskIdOrConversationId;
-  }
-  return state.subagentTaskByConversationId.get(taskIdOrConversationId);
 }
 
 function emitSubagentStep(state: DrawerState, taskId: string, step: SubagentStepEvent): void {
@@ -64,7 +32,8 @@ function emitSubagentStep(state: DrawerState, taskId: string, step: SubagentStep
     return;
   }
   const frames = subagentStepFramesOf(state.frameContext, {
-    taskId,
+    taskId: tracked.rowId,
+    toolUseId: taskId,
     description: tracked.description,
     isBackgrounded: tracked.isBackgrounded,
     model: state.currentModel,
@@ -88,7 +57,7 @@ function startSubagentWatch(state: DrawerState, toolCallId: string, card: ToolCa
       !claimed.has(conversationId);
     if (canClaim) {
       claimed.set(conversationId, toolCallId);
-      stopAwaitedSubagent(state, toolCallId);
+      abandonAwaitedStops(state, toolCallId);
     }
   };
   state.subagentWatchers.set(
@@ -97,6 +66,7 @@ function startSubagentWatch(state: DrawerState, toolCallId: string, card: ToolCa
       taskId: toolCallId,
       prompt: stringField(card.input, "prompt") ?? "",
       parentSessionId: state.deps.parentSessionId,
+      canHoldUnseenSiblings: state.deps.isResumedConversation === true,
       mcpServerNames: (): readonly string[] => state.mcpServerNames,
       isConversationClaimed: (id: string): boolean => claimed.has(id),
       onConversationId,
@@ -110,8 +80,11 @@ function startTrackedToolTask(state: DrawerState, toolCallId: string, card: Tool
   if (card.trackedTask === undefined) {
     return;
   }
-  state.trackedTasks.set(toolCallId, card.trackedTask);
-  state.deps.writeLine(taskStartedFrame(state.frameContext, { taskId: toolCallId, ...card.trackedTask }));
+  const rowId = state.deps.newTaskRowId?.() ?? toolCallId;
+  state.trackedTasks.set(toolCallId, { ...card.trackedTask, rowId });
+  state.deps.writeLine(
+    taskStartedFrame(state.frameContext, { taskId: rowId, toolUseId: toolCallId, ...card.trackedTask }),
+  );
   if (card.trackedTask.taskType === "local_agent" || card.trackedTask.isBackgrounded) {
     emitBackgroundTasksSnapshot(state);
   }
@@ -138,7 +111,8 @@ function emitTaskProgress(state: DrawerState, toolCallId: string, update: JsonRe
   if (text.length > 0) {
     state.deps.writeLine(
       taskProgressFrame(state.frameContext, {
-        taskId: toolCallId,
+        taskId: tracked.rowId,
+        toolUseId: toolCallId,
         taskType: tracked.taskType,
         description: tracked.description,
         isBackgrounded: tracked.isBackgrounded,
@@ -157,7 +131,9 @@ function registerTrackedTask(state: DrawerState, task: ExternalTaskRegistration)
   if (isNativeSchedule) {
     command = undefined;
   }
+  const rowId = task.rowId ?? state.deps.newTaskRowId?.() ?? task.taskId;
   state.trackedTasks.set(task.taskId, {
+    rowId,
     taskType: task.taskType,
     description: task.description,
     subagentType: undefined,
@@ -167,7 +143,8 @@ function registerTrackedTask(state: DrawerState, task: ExternalTaskRegistration)
   });
   state.deps.writeLine(
     taskStartedFrame(state.frameContext, {
-      taskId: task.taskId,
+      taskId: rowId,
+      toolUseId: task.taskId,
       taskType: task.taskType,
       description: task.description,
       subagentType: undefined,
@@ -212,7 +189,8 @@ function completeTrackedTask(
   }
   state.deps.writeLine(
     taskNotificationFrame(state.frameContext, {
-      taskId,
+      taskId: tracked.rowId,
+      toolUseId: taskId,
       taskType: tracked.taskType,
       isBackgrounded: tracked.isBackgrounded,
       status,
@@ -262,6 +240,7 @@ function closeSubagentWatchers(state: DrawerState): void {
   }
   state.subagentTaskByConversationId.clear();
   state.authoritativeSubagentTasks.clear();
+  state.unfoundSubagents.clear();
 }
 
 /** The task outcome an ACP tool status ends a task with. */
@@ -282,15 +261,12 @@ function isTerminalToolStatus(status: string | undefined): status is "completed"
 export type { ExternalTaskCompletion, ExternalTaskRegistration, TaskOutcome };
 export {
   backgroundTrackedTasks,
-  bindSubagentConversationId,
   closeSubagentWatchers,
   completeTrackedTask,
   emitTaskProgress,
   hasBackgroundTasks,
-  hasBoundSubagentConversation,
   isTerminalToolStatus,
   registerTrackedTask,
-  resolveTrackedTaskId,
   startTrackedToolTask,
   stopSubagentWatcher,
   taskStatusOf,

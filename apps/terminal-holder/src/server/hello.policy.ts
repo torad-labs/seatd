@@ -16,6 +16,17 @@ function _isSameToken(expected: string, presented: string): boolean {
   return mismatches === 0;
 }
 
+/** What a controller offered in its `hello` and what the holder advertises in its `welcome`. */
+export interface CapabilityTerms {
+  readonly offered: readonly string[];
+  readonly advertised: readonly string[];
+}
+
+/** Whether a capability is in use on a connection: only when the controller offered it and the holder advertises it. */
+export function isNegotiated(terms: CapabilityTerms, capability: string): boolean {
+  return terms.offered.includes(capability) && terms.advertised.includes(capability);
+}
+
 /** What the holder expects of every `hello`. */
 export interface HelloTerms {
   readonly token: string;

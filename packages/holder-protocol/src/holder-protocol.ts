@@ -35,6 +35,8 @@
  * |     21 | `stopping`     | holder     | `{ deadlineMs }`                                                         |
  * |     22 | `observeWait`  | controller | `{ request, id, pid, startIdentity, holderInstance }` (terminal-wait-v1) |
  * |     23 | `waitObserved` | holder     | correlation fields plus `{ sampledAt, cpuTicks, hasTerminalInputWait, reason }` |
+ * |     24 | `stopExact`    | controller | `{ request, id }` (exact-stop-v1)                                        |
+ * |     25 | `stopAnswered` | holder     | `{ request, id, delivered }`                                             |
  *
  * Kind 0 is never a frame. `exit` in a `terminal` frame is `{ code, signal }` as in `exited`, and is left out while
  * the process runs.
@@ -64,6 +66,8 @@ const FRAME_KINDS = {
   stopping: 21,
   observeWait: 22,
   waitObserved: 23,
+  stopExact: 24,
+  stopAnswered: 25,
 } as const;
 
 const SIGNALS = [
@@ -107,8 +111,16 @@ export function holderFrameKindName(kind: number): HolderFrameKindName | undefin
 export const HOLDER_PROTOCOL_VERSION = 1;
 
 export const TERMINAL_WAIT_CAPABILITY = "terminal-wait-v1";
+/**
+ * `stopExact` and its answer. A holder offers it when its terminals can kill the very process they hold, through the
+ * handle that spawned it and never through a number a later process may have been given.
+ */
+export const EXACT_STOP_CAPABILITY = "exact-stop-v1";
 /** Additional requests are sent only after the holder advertises their capability. */
-export const HOLDER_CAPABILITIES: readonly string[] = Object.freeze([TERMINAL_WAIT_CAPABILITY]);
+export const HOLDER_CAPABILITIES: readonly string[] = Object.freeze([
+  TERMINAL_WAIT_CAPABILITY,
+  EXACT_STOP_CAPABILITY,
+]);
 
 /**
  * The holder's two files in seatd's root (`docs/architecture.md`). The root itself is found by the rule every reader

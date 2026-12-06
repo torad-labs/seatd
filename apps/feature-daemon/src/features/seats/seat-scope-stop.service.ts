@@ -20,7 +20,7 @@ function scopeStopEvent(outcome: ScopeStopOutcome, stop: ScopeStop): SeatLifecyc
       reason: `the stop of ${stop.scope} failed, attempt ${stop.attempt}`,
     };
   }
-  return { kind: "scopeStopped" };
+  return { kind: "scopeStopped", outcome };
 }
 
 function invokeScopeStop(
@@ -38,13 +38,14 @@ function invokeScopeStop(
 export function runScopeStop(
   generation: SeatGeneration,
   options: { readonly stop: ScopeStop; onEvent(event: SeatLifecycleEvent): void },
-): Promise<void> {
+): Promise<ScopeStopOutcome> {
   const leader = liveLeaderOf(generation.core.deps.registry.get(generation.seat)?.state);
   return invokeScopeStop(generation, options.stop.scope, leader).then(
     (outcome) => {
       options.onEvent(scopeStopEvent(outcome, options.stop));
+      return outcome;
     },
-    (error: unknown) => {
+    (error: unknown): "failed" => {
       generation.core.deps.logger.warn("stopping a seat's scope threw", {
         seat: generation.seat,
         scope: options.stop.scope,
@@ -55,6 +56,7 @@ export function runScopeStop(
         kind: "scopeStopFailed",
         reason: `the stop of ${options.stop.scope} threw, attempt ${options.stop.attempt}: ${String(error)}`,
       });
+      return "failed";
     },
   );
 }
@@ -114,19 +116,21 @@ export function scheduleStuckHeal(
     }
     runtime.pendingStop = invokeScopeStop(generation, options.scope, undefined).then(
       (outcome) => {
-        if (outcome !== "failed") {
-          options.onEvent({ kind: "scopeStopped" });
-          return;
+        if (outcome === "failed") {
+          healAgain();
+        } else {
+          options.onEvent({ kind: "scopeStopped", outcome });
         }
-        healAgain();
+        return outcome;
       },
-      (stopError: unknown) => {
+      (stopError: unknown): "failed" => {
         core.deps.logger.warn("stuck scope heal threw", {
           seat,
           scope: options.scope,
           stopError: String(stopError),
         });
         healAgain();
+        return "failed";
       },
     );
   });

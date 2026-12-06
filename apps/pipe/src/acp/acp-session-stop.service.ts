@@ -1,44 +1,64 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
+import type { LiveSession } from "./acp-open.service.ts";
 import { stopOwnedSchedule } from "./acp-owned-schedule-mcp.service.ts";
-import type { CommandStop } from "./acp-session-deps.types.ts";
-import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import type { CommandStop, ConnectionLaunches } from "./acp-session-deps.types.ts";
+import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
 
 /*
- * Desktop's `stop_task` on `agy`, as a native session answers it: the one task stops, the turn and every other task
- * go on, and Desktop sees the task end as stopped. A subagent is its own `agy` conversation, which `session/cancel`
- * with its id stops alone, with the command it is running, whether it has begun or not (measured with agy 1.5.22,
- * December 2, 2026). One whose conversation is not known yet is stopped, and the stop answered, the moment it is. A
- * command is stopped by signalling the process group `agy` runs it in. The reply says what was done, and an error says why nothing was.
+ * A subagent cancel is a notification addressed to the conversation named by its spawn. A successful flush
+ * answers Desktop's request, but only the agent's lifecycle updates can tell Desktop how the task ended.
+ * A command stop confirmed by its owner updates only the drawer that requested it, never its replacement.
  */
 
 /** Why a command stop signalled nothing, by what it found. */
 const NOT_STOPPED: Readonly<Record<Exclude<CommandStop, "stopped">, string>> = {
   none: "stop_task: the command is no longer running",
-  ambiguous: "stop_task: two running commands match this one, so neither was stopped",
-  unidentified: "stop_task: this command's process could not be identified, so nothing was stopped",
+  ambiguous: "stop_task: more than one command could belong to this task, so nothing was stopped",
+  unidentified: "stop_task: Gemini provides no per-command cancellation handle, so nothing was stopped",
 };
 
 function stoppedReply(
   state: AcpSessionState,
-  requestId: string,
+  stop: { readonly live: LiveSession; readonly requestId: string },
   task: { readonly taskId: string; readonly knownAs?: readonly string[] | undefined },
 ): void {
-  state.live?.drawer.endStoppedTask(task.taskId, task.knownAs);
-  state.deps.writeLine(controlOk(requestId));
+  if (state.live === stop.live) {
+    stop.live.drawer.endStoppedTask(task.taskId, task.knownAs);
+  }
+  state.deps.writeLine(controlOk(stop.requestId));
 }
 
+async function cancelConversation(
+  state: AcpSessionState,
+  live: LiveSession,
+  requestId: string,
+  conversationId: string,
+): Promise<void> {
+  const sent = await live.connection.notifyFlushed?.("session/cancel", { sessionId: conversationId });
+  if (sent === true) {
+    state.deps.writeLine(controlOk(requestId, { message: "Subagent cancellation requested." }));
+  } else {
+    state.deps.writeLine(
+      controlError(requestId, "stop_task: could not send the subagent cancellation request"),
+    );
+  }
+}
+
+/** Stops through the witness of the connection that ran the command, which no other connection's calls reach. */
 async function stopCommandTask(
   state: AcpSessionState,
-  requestId: string,
+  stop: { readonly live: LiveSession; readonly requestId: string },
   target: { readonly taskId: string; readonly command: string | undefined },
+  launches: ConnectionLaunches | undefined,
 ): Promise<void> {
-  if (state.deps.stopCommand === undefined) {
-    state.deps.writeLine(controlError(requestId, "stop_task: this command's process cannot be found"));
+  const { requestId } = stop;
+  if (launches === undefined) {
+    state.deps.writeLine(controlError(requestId, NOT_STOPPED.unidentified));
     return;
   }
-  const { outcome, knownAs } = await state.deps.stopCommand({
+  const { outcome, knownAs } = await launches.stopCommand({
     taskId: target.taskId,
     command: target.command,
   });
@@ -46,10 +66,10 @@ async function stopCommandTask(
     state.deps.writeLine(controlError(requestId, NOT_STOPPED[outcome]));
     return;
   }
-  stoppedReply(state, requestId, { taskId: target.taskId, knownAs });
+  stoppedReply(state, stop, { taskId: target.taskId, knownAs });
 }
 
-/** Stops the task Desktop names, and ends it as stopped (`endStoppedTask`). */
+/** Answers Desktop for the particular task it named. */
 async function handleStopTaskControl(
   state: AcpSessionState,
   requestId: string,
@@ -80,28 +100,25 @@ async function handleStopTaskControl(
     return;
   }
   if (target.kind === "command") {
-    await stopCommandTask(state, requestId, target);
+    await stopCommandTask(state, { live, requestId }, target, live.connection.launches);
     return;
   }
   if (target.conversationId === undefined) {
     live.drawer.stopSubagentWhenKnown(target.taskId, {
-      stop: (conversationId: string): void => {
-        live.connection.notify("session/cancel", { sessionId: conversationId });
-        stoppedReply(state, requestId, { taskId: target.taskId });
-      },
+      stop: (conversationId: string): void =>
+        trackImmediate(state, cancelConversation(state, live, requestId, conversationId), { requestId }),
       abandon: (): void => {
         state.deps.writeLine(
           controlError(
             requestId,
-            "stop_task: the subagent's conversation is not known, so it was not stopped",
+            "stop_task: the subagent's conversation is not known, so it was not stopped; ask Gemini to stop it",
           ),
         );
       },
     });
     return;
   }
-  live.connection.notify("session/cancel", { sessionId: target.conversationId });
-  stoppedReply(state, requestId, { taskId: target.taskId });
+  await cancelConversation(state, live, requestId, target.conversationId);
 }
 
 export { handleStopTaskControl };

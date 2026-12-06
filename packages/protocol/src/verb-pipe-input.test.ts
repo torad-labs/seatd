@@ -41,6 +41,20 @@ describe("pipeInput argument extensions", () => {
     });
   });
 
+  test("round-trips why a line was handed back unwritten, and refuses a reason that is not words", () => {
+    const args: PipeInputArguments = {
+      seat: "eli",
+      token: "tok",
+      written: undefined,
+      unwritten: "1-2",
+      unwrittenReason: "a clear typed in the session runs first",
+    };
+    expect(parsePipeInput(pipeInputArgumentsOf(args))).toEqual({ ok: true, value: args });
+    expect(parsePipeInput({ seat: "eli", token: "tok", unwritten: "1-2", unwrittenReason: 1 }).ok).toBe(
+      false,
+    );
+  });
+
   test("ignores unknown future capabilities while refusing non-string elements", () => {
     expect(
       parsePipeInput({ seat: "eli", token: "tok", capabilities: ["desktop-set-model", "future-cap"] }),

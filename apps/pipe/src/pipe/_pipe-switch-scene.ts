@@ -1,5 +1,5 @@
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
-import type { Host } from "./_pipe-host.ts";
+import type { FakeProcess, Host } from "./_pipe-host.ts";
 import { GROUP, SCOPE, SEAT, SEAT_TOKEN, WRAPPER } from "./_pipe-scene.ts";
 import { isPlainRecord } from "./pipe-child-seats.policy.ts";
 
@@ -12,6 +12,18 @@ const TRANSLATOR = "/home/user/.local/bin/seatd-pipe";
 const TRANSLATOR_ARGS = ["--acp"] as const;
 const REPLAY_ID_PREFIX = "seatd-pipe-replay-";
 const REQUEST_ID_FIELD = "request_id";
+
+/** The Desktop payload delivered to the program. Only translators have a private input identification protocol. */
+function desktopInputOf(program: FakeProcess | undefined): string {
+  const raw = program?.read?.join("") ?? "";
+  if (program?.argv.includes("--acp") !== true && program?.argv.includes("--codex") !== true) {
+    return raw;
+  }
+  return raw
+    .split("\n")
+    .filter((line) => !line.startsWith('{"type":"seatd_identify_input",'))
+    .join("\n");
+}
 
 /** Parses `raw` into non-empty lines, checking that the first line is `originalInit` with a synthetic request_id. */
 function replayedLinesMatch(raw: string, originalInit: string, expectedTail: readonly string[]): boolean {
@@ -93,4 +105,13 @@ function cliArgv(root: string, executable: string, args: readonly string[]): rea
   return ["--root", root, "--name", SEAT, "--group", GROUP, "--", executable, ...args];
 }
 
-export { cliArgv, REPLAY_ID_PREFIX, replayedLinesMatch, switchPlan, TRANSLATOR, TRANSLATOR_ARGS, wireHost };
+export {
+  cliArgv,
+  desktopInputOf,
+  REPLAY_ID_PREFIX,
+  replayedLinesMatch,
+  switchPlan,
+  TRANSLATOR,
+  TRANSLATOR_ARGS,
+  wireHost,
+};

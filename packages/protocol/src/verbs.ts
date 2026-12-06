@@ -6,6 +6,7 @@ import { SIGNAL_CHANNEL_VERB, WAIT_FOR_VERB } from "./verb-channels.ts";
 import { GROUP_SET_VERB, GROUP_STATUS_VERB } from "./verb-group.ts";
 import { HARNESS_PROFILES_CHECK_VERB } from "./verb-harness-profiles-check.ts";
 import { INBOX_STORE_VERBS } from "./verb-inbox-status.ts";
+import { KILL_EPISODE_VERB } from "./verb-kill-episode.ts";
 import { LOG_OUTPUT_VERB } from "./verb-output-log.ts";
 import { PIPE_RUNTIME_VERBS } from "./verb-pipe-control.ts";
 import { PIPE_REPORT_VERB, PIPE_SPAWN_VERB } from "./verb-pipe-seat.ts";
@@ -66,7 +67,8 @@ import { parseAttach, parseSubscribe } from "./verbs-streams.ts";
 import { WORK_LABEL_CAPABILITY } from "./work-label.ts";
 
 /** The table's capabilities, each once: those the verbs are behind that none adds, then the added ones. */
-function inHelloOrder(added: readonly string[]): readonly string[] {
+function inHelloOrder(): readonly string[] {
+  const added = VERB_ADDED_CAPABILITIES.map((entry) => entry.capability);
   const behind = VERB_NAMES.flatMap((verb) => VERB_TABLE[verb].capability ?? []);
   return [...new Set([...behind.filter((capability) => !added.includes(capability)), ...added])];
 }
@@ -287,6 +289,7 @@ export const VERB_TABLE: VerbTable = {
   bypassOnFirstLaunch: BYPASS_FIRST_LAUNCH_VERB,
   harnessProfilesCheck: HARNESS_PROFILES_CHECK_VERB,
   ...INBOX_STORE_VERBS,
+  killEpisode: KILL_EPISODE_VERB,
 };
 
 /** Whether `value` is a verb name: the one test of the table's keys. */
@@ -315,6 +318,4 @@ export const VERB_ADDED_CAPABILITIES: readonly AddedCapability[] = Object.freeze
  * the ones the core's list does not already name after it (`helloCapabilities`), so it grows only at its
  * end.
  */
-export const VERB_CAPABILITIES: readonly string[] = Object.freeze(
-  inHelloOrder(VERB_ADDED_CAPABILITIES.map((added) => added.capability)),
-);
+export const VERB_CAPABILITIES: readonly string[] = Object.freeze(inHelloOrder());

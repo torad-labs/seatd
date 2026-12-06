@@ -8,6 +8,7 @@ import {
   findControlReply,
   ROSTER_RESULT,
   type SessionHarness,
+  taskRowId,
   updateEnvelope,
 } from "./_acp-fake.ts";
 import { createFakeSubagentWatch, type FakeSubagentControl } from "./_acp-fake-stores.ts";
@@ -21,16 +22,6 @@ import type {
 } from "./acp.types.ts";
 import { stringField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
-
-/*
- * Behavioral lifecycle tests for async `agy` subagents (`local_agent`):
- * - N1: `[Message]` completions during a user turn or in the `afterUserTurn` resume drain close the card without
- *   falsely arming a reactive self-turn;
- * - N3/N7: spawns completing without an id or timing out discovery close cleanly, and out-of-turn spawns match in-turn;
- * - N4: authoritative `conversationId` overrides discovery and prevents another watcher from stealing a claimed id;
- * - N6: `stop_task` on a running `local_agent` cancels that subagent's own `agy` conversation alone and ends its task
- *   as stopped (required since November 24, 2026: stopping a subagent through Desktop must work on agy).
- */
 
 const SUB_CONV_A = "11111111-1111-4111-8111-111111111111";
 const SUB_CONV_B = "22222222-2222-4222-8222-222222222222";
@@ -58,6 +49,11 @@ function subagentCall(toolCallId: string, prompt: string): JsonRecord {
   });
 }
 
+/** Singular spawn result envelope from the installed agy producer, with a synthetic conversation ID. */
+function createdSubagent(id: string): string {
+  return `Created the following subagent:\n{"conversationId":"${id}"}\nThe subagent will send you a message when it has completed its task or requires guidance. There is no need to poll for its response.`;
+}
+
 function subagentUpdate(toolCallId: string, text: string): JsonRecord {
   const content: JsonRecord[] = [];
   if (text.length > 0) {
@@ -71,7 +67,7 @@ function taskNotificationsFor(emitted: readonly JsonRecord[], taskId: string): r
     (line) =>
       line.type === "system" &&
       line.subtype === "task_notification" &&
-      stringField(line, "task_id") === taskId,
+      stringField(line, "tool_use_id") === taskId,
   );
 }
 
@@ -125,9 +121,9 @@ function createMidTurnAgy(
     onPrompt(promptCount);
     if (promptCount === 1) {
       self.emit(subagentCall("sub-mid", "Audit A"));
-      self.emit(subagentUpdate("sub-mid", `Created: {"conversationId":"${SUB_CONV_A}"}`));
+      self.emit(subagentUpdate("sub-mid", createdSubagent(SUB_CONV_A)));
       self.emit(subagentCall("sub-gap", "Audit B"));
-      self.emit(subagentUpdate("sub-gap", `Created: {"conversationId":"${SUB_CONV_B}"}`));
+      self.emit(subagentUpdate("sub-gap", createdSubagent(SUB_CONV_B)));
       await drainMicrotasks();
       return { kind: "result", result: { stopReason: "end_turn" } };
     }
@@ -210,7 +206,7 @@ function createGuardScenarioAgy(): FakeAgy {
       self.emit(subagentCall("sub-timeout", "Ghost spawn"));
       self.emit(subagentUpdate("sub-timeout", ""));
       self.emit(subagentCall("sub-1", "Same prompt"));
-      self.emit(subagentUpdate("sub-1", `Created: {"conversationId":"${SUB_CONV_A}"}`));
+      self.emit(subagentUpdate("sub-1", createdSubagent(SUB_CONV_A)));
       self.emit(subagentCall("sub-2", "Same prompt"));
       self.emit(subagentUpdate("sub-2", ""));
       self.emit(subagentCall("sub-out", "Out of turn spawn"));
@@ -226,7 +222,7 @@ async function runGuardScenario(): Promise<{
   readonly subWatch: FakeSubagentControl;
   readonly isFirstConvClaimed: boolean;
   readonly staleSecondCount: number;
-  readonly isSubOneStoppedAfterRefusal: boolean;
+  readonly isWatcherStoppedAfterRequest: boolean;
   readonly agy: FakeAgy;
 }> {
   const agy = createGuardScenarioAgy();
@@ -247,50 +243,37 @@ async function runGuardScenario(): Promise<{
   const isFirstConvClaimed = subWatch.isClaimed("sub-2", SUB_CONV_A);
   subWatch.discover("sub-2", SUB_CONV_A);
   subWatch.discover("sub-2", SUB_CONV_B);
-  agy.emit(subagentUpdate("sub-2", `Created: {"conversationId":"${SUB_CONV_C}"}`));
+  agy.emit(subagentUpdate("sub-2", createdSubagent(SUB_CONV_C)));
   await waitUntil(() => subWatch.boundId("sub-2") === SUB_CONV_C);
-  wakeup.emitNow({
-    kind: "wakeup_message",
-    sender: SUB_CONV_B,
-    taskId: undefined,
-    status: "completed",
-    summary: "Stale B",
-  });
+  wakeup.emitNow(wakeupMsg(SUB_CONV_B, "completed", "Stale B"));
   const staleSecondCount = taskNotificationsFor(harness.emitted, "sub-2").length;
-  wakeup.emitNow({
-    kind: "wakeup_message",
-    sender: SUB_CONV_C,
-    taskId: undefined,
-    status: "completed",
-    summary: "Real C",
-  });
-  agy.emit(subagentUpdate("sub-out", `Created: {"conversationId":"${SUB_CONV_B}"}`));
+  wakeup.emitNow(wakeupMsg(SUB_CONV_C, "completed", "Real C"));
+  // C has already finished. Its transcript and a repeated completion belong to neither remaining row.
+  subWatch.discover("sub-out", SUB_CONV_C);
+  wakeup.emitNow(wakeupMsg(SUB_CONV_C, "completed", "Already finished C"));
+  agy.emit(subagentUpdate("sub-out", createdSubagent(SUB_CONV_B)));
   await waitUntil(() => subWatch.boundId("sub-out") === SUB_CONV_B);
   stdin.push(
-    controlLine(
-      "stop-sub",
-      wireObject([
-        ["subtype", "stop_task"],
-        ["task_id", "sub-1"],
-      ]),
-    ),
+    controlLine("stop-sub", {
+      subtype: "stop_task",
+      ...wireObject([["task_id", taskRowId(harness.emitted, "sub-1")]]),
+    }),
   );
   await waitUntil(() => findControlReply(harness.emitted, "stop-sub") !== undefined);
-  const isSubOneStoppedAfterRefusal = subWatch.isStopped("sub-1");
+  const isWatcherStoppedAfterRequest = subWatch.isStopped("sub-1");
   stdin.end();
   await running;
-  return { harness, subWatch, isFirstConvClaimed, staleSecondCount, isSubOneStoppedAfterRefusal, agy };
+  return { harness, subWatch, isFirstConvClaimed, staleSecondCount, isWatcherStoppedAfterRequest, agy };
 }
 
-test("N3/N4/N6/N7: stops a subagent alone through its own conversation, overrides discovery authoritatively, and closes unbound spawns", async () => {
-  const { harness, isFirstConvClaimed, staleSecondCount, isSubOneStoppedAfterRefusal, agy } =
+test("N3/N4/N6/N7: requests cancellation only for the bound subagent, overrides discovery authoritatively, and closes unbound spawns", async () => {
+  const { harness, isFirstConvClaimed, staleSecondCount, isWatcherStoppedAfterRequest, agy } =
     await runGuardScenario();
   expect(taskNotificationsFor(harness.emitted, "sub-err")).toEqual([
     expect.objectContaining({ status: "completed", summary: "Unknown subagent type: broken" }),
   ]);
-  expect(taskNotificationsFor(harness.emitted, "sub-timeout")).toEqual([
-    expect.objectContaining({ status: "completed", summary: "Subagent finished" }),
-  ]);
+  // The search for its conversation gave up, which says nothing of whether it is still running.
+  expect(taskNotificationsFor(harness.emitted, "sub-timeout")).toEqual([]);
   expect(isFirstConvClaimed).toBe(true);
   expect(staleSecondCount).toBe(0);
   expect(taskNotificationsFor(harness.emitted, "sub-2")).toEqual([
@@ -300,8 +283,6 @@ test("N3/N4/N6/N7: stops a subagent alone through its own conversation, override
   expect(findControlReply(harness.emitted, "stop-sub")).toMatchObject({ response: { subtype: "success" } });
   const cancels = agy.calls.filter((call) => call.method === "session/cancel");
   expect(cancels.map((call) => call.params.sessionId)).toEqual([SUB_CONV_A]);
-  expect(taskNotificationsFor(harness.emitted, "sub-1")).toEqual([
-    expect.objectContaining({ status: "stopped" }),
-  ]);
-  expect(isSubOneStoppedAfterRefusal).toBe(true);
+  expect(taskNotificationsFor(harness.emitted, "sub-1")).toEqual([]);
+  expect(isWatcherStoppedAfterRequest).toBe(false);
 });

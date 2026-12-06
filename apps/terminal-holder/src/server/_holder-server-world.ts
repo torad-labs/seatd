@@ -4,7 +4,11 @@ import type {
   HolderMessage,
   SpawnFields,
 } from "@seatd/holder-protocol/holder-messages.types";
-import { HOLDER_PROTOCOL_VERSION, TERMINAL_WAIT_CAPABILITY } from "@seatd/holder-protocol/holder-protocol";
+import {
+  EXACT_STOP_CAPABILITY,
+  HOLDER_PROTOCOL_VERSION,
+  TERMINAL_WAIT_CAPABILITY,
+} from "@seatd/holder-protocol/holder-protocol";
 import {
   createMemoryTerminalLauncher,
   type MemoryLauncherOptions,
@@ -22,8 +26,8 @@ import { createHolderServer, type HolderServer } from "./holder-server.service.t
 export const TOKEN = "holder-token-for-tests";
 export const STARTED_AT = 1_700_000_000_000;
 export const REPLAY_BYTES = 1024;
-/** What this holder advertises: a holder whose evidence proves input waits, as Linux's does. */
-export const CAPABILITIES: readonly string[] = [TERMINAL_WAIT_CAPABILITY];
+/** What this holder advertises: a holder whose evidence proves input waits, as Linux's does, and that stops exactly. */
+export const CAPABILITIES: readonly string[] = [TERMINAL_WAIT_CAPABILITY, EXACT_STOP_CAPABILITY];
 export const IDENTITY: HolderIdentity = { pid: 4242, instance: "holder-instance", startedAt: STARTED_AT };
 export const SPAWN: SpawnFields = {
   request: 1,
@@ -45,6 +49,8 @@ export interface HolderWorld {
 }
 
 export interface HolderWorldOptions extends MemoryLauncherOptions {
+  /** What the holder advertises. Default `CAPABILITIES`. */
+  readonly capabilities?: readonly string[] | undefined;
   readonly maxTerminalUnsentBytes?: number | undefined;
   readonly roundRobinQuantumBytes?: number | undefined;
 }
@@ -60,7 +66,7 @@ export function holderWorld(options: HolderWorldOptions = {}): HolderWorld {
     logger,
     token: TOKEN,
     protocol: HOLDER_PROTOCOL_VERSION,
-    capabilities: CAPABILITIES,
+    capabilities: options.capabilities ?? CAPABILITIES,
     identity: IDENTITY,
     replayBytes: REPLAY_BYTES,
     maxTerminalUnsentBytes: options.maxTerminalUnsentBytes,
@@ -73,6 +79,13 @@ export function holderWorld(options: HolderWorldOptions = {}): HolderWorld {
 export function controller(world: HolderWorld, room: number = UNLIMITED_ROOM): MemoryPeer {
   const peer = connectPeer(world.server, room);
   peer.say(encodeHello({ protocol: HOLDER_PROTOCOL_VERSION, token: TOKEN, capabilities: [] }));
+  return peer;
+}
+
+/** A controller that has said `hello` with the right token and offered exactly `capabilities`. */
+export function controllerOffering(world: HolderWorld, capabilities: readonly string[]): MemoryPeer {
+  const peer = connectPeer(world.server, UNLIMITED_ROOM);
+  peer.say(encodeHello({ protocol: HOLDER_PROTOCOL_VERSION, token: TOKEN, capabilities }));
   return peer;
 }
 

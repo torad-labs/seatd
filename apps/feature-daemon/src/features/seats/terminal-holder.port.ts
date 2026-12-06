@@ -115,6 +115,8 @@ export interface HolderConnection {
   write(id: number, bytes: Uint8Array): void;
   resize(id: number, size: GridSize): void;
   signal(id: number, signal: SeatSignal): void;
+  /** Never queued across connections. A lost acknowledgement or an older holder answers false. */
+  stopExact?(id: number): Promise<boolean>;
   checkpoint(id: number, checkpoint: ScreenCheckpoint): void;
   /** Closes the terminal if it is open, which hangs its process up, and forgets it. */
   release(id: number): void;

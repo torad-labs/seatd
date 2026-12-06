@@ -7,6 +7,7 @@ import type {
   SeatProcess,
   WriteOrigin,
 } from "#features/seats/seat-launcher.port.ts";
+import type { Clock } from "#kernel/clock.port.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import { ok, type Result } from "#kernel/result.ts";
 
@@ -45,6 +46,7 @@ function faultingProcess(child: SeatProcess, inner: SeatLauncherMemory, faults: 
       }
       child.resize(size);
     },
+    stopExact: (clock: Clock): Promise<boolean> => child.stopExact?.(clock) ?? Promise.resolve(false),
     signal: (signal: SeatSignal) => child.signal(signal),
     onData: (listener: (chunk: Uint8Array) => void) => child.onData(listener),
     [Symbol.dispose]: () => child[Symbol.dispose](),

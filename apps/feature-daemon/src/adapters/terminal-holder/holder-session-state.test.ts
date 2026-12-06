@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { encodeCheckpoint } from "@seatd/holder-protocol/holder-encoders";
 import { createHolderFrameDecoder } from "@seatd/holder-protocol/holder-frames";
+import { EXACT_STOP_CAPABILITY } from "@seatd/holder-protocol/holder-protocol";
 import type {
   HolderConnection,
   HolderDisconnect,
@@ -35,7 +36,7 @@ interface FakeSocket {
   readonly written: Uint8Array[];
   endCount: number;
   flushCount: number;
-  writeBehavior: "full" | "backpressured" | "minus-one" | "throw";
+  writeBehavior: "full" | "prefix" | "backpressured" | "minus-one" | "throw";
 }
 
 function createFakeSocket(): FakeSocket {
@@ -55,6 +56,10 @@ function createFakeSocket(): FakeSocket {
         }
         if (fake.writeBehavior === "backpressured") {
           return 0;
+        }
+        if (fake.writeBehavior === "prefix") {
+          written.push(bytes.slice(0, 1));
+          return 1;
         }
         written.push(Uint8Array.from(bytes));
         return bytes.byteLength;
@@ -108,6 +113,27 @@ describe("holder session socket write failure", () => {
     expect(disconnected).toEqual([
       { kind: "lost", reason: "writing to the terminal holder failed: socket write returned -1" },
     ]);
+  });
+
+  test("a broken socket after one byte of an exact Stop does not confirm delivery", async () => {
+    const fake = createFakeSocket();
+    fake.writeBehavior = "prefix";
+    const { session, disconnected } = liveSession(fake);
+    const connection = connectionOf(session, {
+      welcome: {
+        protocol: 1,
+        holder: { pid: 100, instance: "i1", startedAt: 1 },
+        capabilities: [EXACT_STOP_CAPABILITY],
+        replayBytes: 1024,
+      },
+      held: [],
+    });
+    const stopping = connection.stopExact?.(1);
+    expect(fake.written.map((part) => part.byteLength)).toEqual([1]);
+    fake.writeBehavior = "throw";
+    flush(session);
+    expect(await stopping).toBe(false);
+    expect(disconnected).toMatchObject([{ kind: "lost" }]);
   });
 
   test("synchronous socket.write() throws end the session cleanly", () => {

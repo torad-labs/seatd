@@ -104,6 +104,58 @@ test("a seated bridge that names its peer socket still gets seatd's message over
   });
 });
 
+test("a message the seated bridge's launcher hands back, its session clearing, is refused for a retry that it keeps holding", async () => {
+  await withAsyncHome(async (home) => {
+    await using bridgeProc = await holdRollouts([]);
+    const socketPath = `${home}/bridge.sock`;
+    const socket = inbox(socketPath);
+    const launcherGone = new AbortController();
+    try {
+      const scene = buildBridgeScene({
+        home,
+        seat: seatNamed("acp-seated-clearing"),
+        process: bridgeProc.process,
+        record: seatedBridgeRecord(home, {
+          pid: bridgeProc.process.pid,
+          sessionId: "sess-acp-clearing",
+          socketPath,
+        }),
+      });
+      scene.clock.advance(COLD_START_ADVANCE_MS);
+      const waitingAsk = scene.pipeInputs.take(scene.seat, {
+        token: SEAT_TOKEN,
+        written: undefined,
+        connectionLost: launcherGone.signal,
+      });
+      const prepared = scene.channels.prepare(
+        { recipient: scene.seat, sender: "research", messageId: "msg-clearing-1", text: "research: hello" },
+        0,
+      );
+      if (prepared.kind !== "ready") {
+        throw new Error(`expected ready, got ${prepared.kind}`);
+      }
+      const sending = prepared.send();
+      const taken = await waitingAsk;
+      if (!taken.ok || taken.value === undefined) {
+        throw new Error("expected launcher take to receive the pipeTurn line");
+      }
+      const why = "a /clear typed in the session runs first";
+      await scene.pipeInputs.take(scene.seat, {
+        token: SEAT_TOKEN,
+        written: undefined,
+        unwritten: taken.value.id,
+        unwrittenReason: why,
+        connectionLost: AbortSignal.abort(),
+      });
+      expect(await sending).toEqual({ kind: "refused", reason: why, retryable: true, isHandedBack: true });
+      expect(socket.frames).toEqual([]);
+    } finally {
+      launcherGone.abort();
+      socket.server.stop(true);
+    }
+  });
+});
+
 test("a seated bridge whose launcher is not asking is refused for a retry, and its socket is never the way round", async () => {
   await withAsyncHome(async (home) => {
     await using bridgeProc = await holdRollouts([]);

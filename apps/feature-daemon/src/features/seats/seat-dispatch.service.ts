@@ -78,6 +78,25 @@ function dispatchToSeat(generation: SeatGeneration): (event: SeatLifecycleEvent)
   return (event: SeatLifecycleEvent): void => dispatch(generation, event);
 }
 
+/**
+ * The SIGKILL of a seat's leader. While a scope's stop is retried it backs that stop up only through the process's own
+ * exact handle, which answers false rather than queue a signal for a later link, and which a process known by a pid
+ * alone never has: nothing is sent to a process no handle is bound to, and the stop and its retries are the scope's.
+ */
+function killLeader(generation: SeatGeneration, record: SeatRecord): void {
+  const { core, seat, runtime } = generation;
+  if (record.state.kind !== "killing" || record.state.scope === undefined) {
+    runtime.process?.signal("SIGKILL");
+    return;
+  }
+  runtime.process?.stopExact?.(core.deps.clock).catch((error: unknown) => {
+    core.deps.logger.warn("the kill backing up a scope stop was not confirmed", {
+      seat,
+      error: String(error),
+    });
+  });
+}
+
 /** Runs the effects that leave the record as it was. */
 function runRecordKeepingEffect(
   generation: SeatGeneration,
@@ -114,7 +133,7 @@ function runRecordKeepingEffect(
       scheduleScopeStop(generation, { ...effect, onEvent: dispatchToSeat(generation) });
       return;
     case "killProcess":
-      runtime.process?.signal("SIGKILL");
+      killLeader(generation, record);
       return;
     case "stampEpisode":
       stamp(core, record, effect);

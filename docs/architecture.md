@@ -44,6 +44,15 @@ flowchart LR
   inherits stdout and stderr directly. When Claude Desktop launched the wrapper
   (`CLAUDE_CODE_HOST_SESSION_ID` set), it relays stdout instead so it can add its own
   stream-JSON events. The wrapper can re-register a live child after daemon restart.
+  For a typed clear on a translator, the wrapper sends a private drain request at the clear's
+  position on stdin. The translator acknowledges only after its action queue has finished. A peer's
+  replay, a withdrawal, or a single turn result is not that acknowledgement. Permission answers
+  still pass while the clear waits; a translator that refuses the request is not replaced.
+  The launcher owns the clear until the replacement can start, including while it reads the old
+  session record. If input closes first, it reports the clear and later held messages as unexecuted.
+  A terminal child exit closes input before its remaining stdout is drained: real replies still reach
+  Desktop, the private receipt never does, and neither can start another program. Caller stdin EOF
+  closes only input; the current program can still speak. Plain Claude handles its own clear.
   No holder or screen parser is involved.
 
 [Harness profiles](harness-profiles.md) provide program-specific behavior as data, not code.
@@ -222,6 +231,25 @@ bounded. Socket permissions control access to the endpoint, and a minted
 attach token is limited to its own seat. The holder has a separate protocol, not a public
 client endpoint. See [Wire protocol 1](agent-integration.md#3-wire-protocol-1) for the
 handshake, framing, examples and typed client.
+
+A Desktop child-seat Stop uses the roster episode ID, never a reusable seat name. For a scoped
+seat, `killEpisode` requires a host-managed scope; it refuses PID-scanned session scopes. For a
+scopeless held terminal, the holder must acknowledge the request for that terminal on the same
+connection. An older holder or a lost reply means delivery is unconfirmed: the daemon does not
+queue a signal for reconnect. A later Stop is a new request. Both Bun launchers request SIGKILL
+through the selected subprocess handle and wait up to two seconds for a SIGKILL exit. That
+observation identifies the process and signal, not which sender caused the exit. Losing the
+roster row alone does not establish how the process ended.
+
+`killEpisode` answers `{killed}`. A `true` means the Stop was delivered and nothing more: for a
+scope it is the scope's acknowledgement, and it says nothing of how the leader ended. When the
+daemon also saw that episode's own process end before it answered (within a second of the
+delivery), it adds `observedExit: {exitCode?, signal?}`, with the signal as the roster's
+`list` row gives it. That is what was seen, not why: another signal or the process itself may
+have ended it first, so a reader reports the exit and does not credit it to its Stop. It exists
+because a seat reaped at once leaves no roster row to carry the exit. A peer built before the
+field ignores it, and a daemon built before it never sends it. A reader treats a missing or
+unreadable `observedExit` as no evidence, never as a failed Stop.
 
 ## Bun and the native screen engine
 

@@ -66,12 +66,13 @@ function tellDesktopTurnEnded(state: AcpSessionState, live: LiveSession): void {
 async function endPromptTurn(
   state: AcpSessionState,
   live: LiveSession,
-  options: { readonly answer: AcpAnswer; readonly durationMs: number },
+  options: { readonly answer: AcpAnswer; readonly uuid: string; readonly durationMs: number },
 ): Promise<void> {
   const { answer, durationMs } = options;
   const window = state.contextWindowOverride ?? live.roster.contextWindow;
   if (answer.kind === "result") {
     live.drawer.endTurn({
+      userMessageUuid: options.uuid,
       stopReason: stopReasonOf(answer.result),
       error: undefined,
       durationMs,
@@ -86,6 +87,7 @@ async function endPromptTurn(
     detail = state.unusableReason ?? "";
   }
   live.drawer.endTurn({
+    userMessageUuid: options.uuid,
     stopReason: undefined,
     error: unusableReasonOf(answer, detail),
     durationMs,
@@ -116,7 +118,7 @@ async function finishPromptTurn(
     await settlement;
     dropPendingPermissions(state);
     await state.wakeup?.beforeTurnEnd();
-    await endPromptTurn(state, live, { answer, durationMs: Math.max(0, state.deps.now() - startedAt) });
+    await endPromptTurn(state, live, { answer, uuid, durationMs: Math.max(0, state.deps.now() - startedAt) });
     observeStop(state);
     await keepFirstTurnBaseline(state, live);
     if (!state.isClosed) {
@@ -185,6 +187,7 @@ async function reportUnavailableTurn(
         // The session the seat last ran, once one opened; until then the one it was started as.
         { sessionId, uuid: () => state.deps.uuid() },
         state.unusableReason ?? "agy is unavailable",
+        entry.uuid,
       ),
     );
   }

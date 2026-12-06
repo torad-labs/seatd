@@ -29,6 +29,7 @@ import {
   findControlReply,
   ROSTER_RESULT,
   type SessionHarness,
+  taskRowId,
   updateEnvelope,
 } from "./_acp-fake.ts";
 import { waitUntil } from "./_acp-wait.ts";
@@ -89,15 +90,23 @@ function createSweepHarness(stoppedCommands: string[]): {
   readonly stdin: ReturnType<typeof createLineStream>;
   readonly session: Promise<void>;
 } {
-  const agy = createFakeAgy((method: string): AcpAnswer => {
-    if (method === "initialize") {
-      return { kind: "result", result: { agentCapabilities: {} } };
-    }
-    if (method === "session/new") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    return { kind: "result", result: {} };
-  });
+  const agy = createFakeAgy(
+    (method: string): AcpAnswer => {
+      if (method === "initialize") {
+        return { kind: "result", result: { agentCapabilities: {} } };
+      }
+      if (method === "session/new") {
+        return { kind: "result", result: ROSTER_RESULT };
+      }
+      return { kind: "result", result: {} };
+    },
+    {
+      stopCommand: (target: { readonly command: string | undefined }): Promise<{ outcome: "stopped" }> => {
+        stoppedCommands.push(target.command ?? "");
+        return Promise.resolve({ outcome: "stopped" });
+      },
+    },
+  );
   const harness = createSessionHarness({
     argv: ["--model", "claude-antigravity--gem-4-neon", "--output-format", "stream-json"],
     agy,
@@ -107,10 +116,6 @@ function createSweepHarness(stoppedCommands: string[]): {
     {
       ...harness.deps,
       pid: SYNTHETIC_PID,
-      stopCommand: (target: { readonly command: string | undefined }): Promise<{ outcome: "stopped" }> => {
-        stoppedCommands.push(target.command ?? "");
-        return Promise.resolve({ outcome: "stopped" });
-      },
     },
     stdin.iterable,
   );
@@ -145,7 +150,10 @@ async function runAcpTierSweep(subtypes: readonly string[]): Promise<{
       rawInput: wireObject([["CommandLine", "sleep 30"]]),
     }),
   );
-  await waitUntil(() => JSON.stringify(harness.emitted).includes("task-live-1"));
+  await waitUntil(() =>
+    harness.emitted.some((line) => line.subtype === "task_started" && line.tool_use_id === "task-live-1"),
+  );
+  const taskId = taskRowId(harness.emitted, "task-live-1");
 
   const others = [
     ...subtypes.filter((subtype) => subtype !== "initialize" && subtype !== "interrupt"),
@@ -158,7 +166,7 @@ async function runAcpTierSweep(subtypes: readonly string[]): Promise<{
   for (const [index, subtype] of others.entries()) {
     const id = `conformance-${index + 2}-${subtype}`;
     sent.push({ id, subtype });
-    stdin.push(controlLine(id, requestBodyForSubtype(subtype)));
+    stdin.push(controlLine(id, requestBodyForSubtype(subtype, { taskId })));
   }
   stdin.push(controlLine("invalid-waiting", { subtype: "set_message_waiting" }));
   await waitUntil(

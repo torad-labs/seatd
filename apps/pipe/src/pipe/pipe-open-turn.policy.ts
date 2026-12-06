@@ -1,26 +1,48 @@
+import { topLevelStringOf } from "./pipe-json-field.policy.ts";
+
 /*
  * What one stream-json line says about what a pipe seat's program has open with Desktop (32-pipe-seats.md section
  * 2.1): a line of a turn (a user message it runs, its echo, a stream event or an assistant message), the `result` that
  * ends a turn, or a control request or answer with its id. A program replaced under the seat answers none of what it
- * left open, so the launcher keeps this ledger of it.
+ * left open, so the launcher keeps this ledger of it. A subagent's line (one with a `parent_tool_use_id`) is part of
+ * the turn that started the subagent and opens none: a background subagent goes on writing after that turn's `result`,
+ * and no `result` follows its lines, so reading them as a turn would leave one open with nothing running. A message
+ * withdrawn (`cancel_async_message`) before the program started it is answered `cancelled: true`, and the translators
+ * name it there (`message_uuid`); no `result` follows for it. The program shows Desktop each message it takes, into a
+ * turn of its own or the running one, by echoing it under its uuid (`isReplay`), as Claude Code (`replayMerged`) and
+ * the translators (`presentUserEntry`) do; a user line it writes is read for that uuid.
  */
 
-const TURN_LINE_PREFIXES: readonly string[] = [
-  '{"type":"user"',
-  '{"type":"stream_event"',
-  '{"type":"assistant"',
+const TURN_LINE_PREFIXES: readonly { readonly text: string; readonly type: string }[] = [
+  { text: '{"type":"user"', type: "user" },
+  { text: '{"type":"stream_event"', type: "stream_event" },
+  { text: '{"type":"assistant"', type: "assistant" },
 ];
 const TURN_LINE_TYPES: ReadonlySet<string> = new Set(["user", "stream_event", "assistant"]);
 const RESULT_LINE_PREFIX = '{"type":"result"';
 const TYPE_MARKER = '"type"';
 const CONTROL_MARKER = '"control_';
+const PARENT_MARKER = '"parent_tool_use_id"';
+const NO_PARENT_MARKER = '"parent_tool_use_id":null';
 
 /** One line as the ledger reads it. */
+interface DesktopRequest {
+  readonly kind: "request";
+  readonly requestId: string;
+  readonly subtype: string;
+  readonly withdraws?: string | undefined;
+}
+
 type SeatLine =
-  | { readonly kind: "turn" }
+  | { readonly kind: "turn"; readonly isUser?: true }
   | { readonly kind: "result" }
-  | { readonly kind: "request"; readonly requestId: string; readonly subtype: string }
-  | { readonly kind: "response"; readonly requestId: string }
+  | DesktopRequest
+  | {
+      readonly kind: "response";
+      readonly requestId: string;
+      readonly isCancelled?: true;
+      readonly withdrawn?: string | undefined;
+    }
   | { readonly kind: "cancel"; readonly requestId: string }
   | { readonly kind: "other" };
 
@@ -64,14 +86,30 @@ function parsed(line: string): Readonly<Record<string, unknown>> | undefined {
   return undefined;
 }
 
+/** null is the translator's positive statement that this result belongs to no user, not a missing legacy field. */
+function resultOwnerOf(line: string): string | null | undefined {
+  if (line.includes('"user_message_uuid"')) {
+    const owner = parsed(line)?.user_message_uuid;
+    if (owner === null || typeof owner === "string") {
+      return owner;
+    }
+  }
+  return undefined;
+}
+
 function controlLineOf(record: Readonly<Record<string, unknown>>): SeatLine {
   const type = stringOf(record, "type");
   if (type === "control_response") {
-    const requestId = stringOf(recordOf(record, "response"), "request_id");
-    if (requestId !== undefined) {
-      return { kind: "response", requestId };
+    const response = recordOf(record, "response");
+    const requestId = stringOf(response, "request_id");
+    if (requestId === undefined) {
+      return OTHER;
     }
-    return OTHER;
+    const answer = response && recordOf(response, "response");
+    if (answer?.cancelled === true) {
+      return { kind: "response", requestId, isCancelled: true, withdrawn: stringOf(answer, "message_uuid") };
+    }
+    return { kind: "response", requestId };
   }
   const requestId = stringOf(record, "request_id");
   if (requestId === undefined) {
@@ -81,9 +119,29 @@ function controlLineOf(record: Readonly<Record<string, unknown>>): SeatLine {
     return { kind: "cancel", requestId };
   }
   if (type === "control_request") {
-    return { kind: "request", requestId, subtype: stringOf(recordOf(record, "request"), "subtype") ?? "" };
+    const request = recordOf(record, "request");
+    const subtype = stringOf(request, "subtype") ?? "";
+    if (subtype === "cancel_async_message") {
+      return { kind: "request", requestId, subtype, withdraws: stringOf(request, "message_uuid") };
+    }
+    return { kind: "request", requestId, subtype };
   }
   return OTHER;
+}
+
+/** A line of a turn, unless a subagent wrote it: the fast path reads the main chain's marker without parsing. */
+function turnLineOf(line: string, type: string, record?: Readonly<Record<string, unknown>>): SeatLine {
+  let turn: SeatLine = { kind: "turn" };
+  if (type === "user") {
+    turn = { kind: "turn", isUser: true };
+  }
+  if (!line.includes(PARENT_MARKER) || line.includes(NO_PARENT_MARKER)) {
+    return turn;
+  }
+  if (stringOf(record ?? parsed(line), "parent_tool_use_id") !== undefined) {
+    return OTHER;
+  }
+  return turn;
 }
 
 /** Reads one line, in either direction; handles any JSON key order while keeping a fast path for common lines. */
@@ -91,8 +149,9 @@ function seatLineOf(line: string): SeatLine {
   if (line.startsWith(RESULT_LINE_PREFIX)) {
     return { kind: "result" };
   }
-  if (TURN_LINE_PREFIXES.some((prefix) => line.startsWith(prefix))) {
-    return { kind: "turn" };
+  const prefixed = TURN_LINE_PREFIXES.find((prefix) => line.startsWith(prefix.text));
+  if (prefixed !== undefined) {
+    return turnLineOf(line, prefixed.type);
   }
   if (!(line.includes(TYPE_MARKER) || line.includes(CONTROL_MARKER))) {
     return OTHER;
@@ -106,9 +165,77 @@ function seatLineOf(line: string): SeatLine {
     return { kind: "result" };
   }
   if (type !== undefined && TURN_LINE_TYPES.has(type)) {
-    return { kind: "turn" };
+    return turnLineOf(line, type, record);
   }
   return controlLineOf(record);
 }
 
-export { seatLineOf };
+/** The uuid of a user message, its own top-level field, from its text or as much of it as has come. */
+function uuidOfUserLine(text: string | undefined): string | undefined {
+  if (text === undefined) {
+    return undefined;
+  }
+  return topLevelStringOf(text, "uuid");
+}
+
+/** Each UUID-less admission gets its own place even when two messages have identical content. */
+interface AnonymousInput {
+  readonly signature: bigint | undefined;
+}
+
+type InputKey = string | AnonymousInput | symbol;
+
+function signatureOf(frame: Readonly<Record<string, unknown>> | undefined): bigint | undefined {
+  if (frame?.message === undefined) {
+    return undefined;
+  }
+  // Replays preserve the message and origin but add a UUID and session metadata. Keep no second copy of the body.
+  return Bun.hash(JSON.stringify([frame.message, frame.origin]));
+}
+
+function inputKeyOf(line: string | undefined): InputKey {
+  const uuid = uuidOfUserLine(line);
+  if (uuid !== undefined) {
+    return uuid;
+  }
+  return { signature: signatureOf(parsed(line ?? "")) };
+}
+
+/** Prefer an exact message and origin. Only a streamed head with no visible UUID or full message needs FIFO. */
+function matchingAnonymous(
+  pending: ReadonlySet<InputKey>,
+  signature: bigint | undefined,
+): AnonymousInput | undefined {
+  let partial: AnonymousInput | undefined;
+  for (const key of pending) {
+    if (typeof key === "object") {
+      if (key.signature === signature) {
+        return key;
+      }
+      if (key.signature === undefined) {
+        partial ??= key;
+      }
+    }
+  }
+  return partial;
+}
+
+/** An unfamiliar UUID can belong to a generated echo, a tool result or a replay unrelated to this queue. */
+function anonymousEchoOf(line: string, pending: ReadonlySet<InputKey>): AnonymousInput | undefined {
+  if (!line.includes('"isReplay"')) {
+    return undefined;
+  }
+  for (const key of pending) {
+    if (typeof key === "object") {
+      const frame = parsed(line);
+      if (frame?.isReplay === true) {
+        return matchingAnonymous(pending, signatureOf(frame));
+      }
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+export type { DesktopRequest, InputKey };
+export { anonymousEchoOf, inputKeyOf, resultOwnerOf, seatLineOf, uuidOfUserLine };

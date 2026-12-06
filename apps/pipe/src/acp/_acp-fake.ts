@@ -1,3 +1,4 @@
+import { createAsyncQueue } from "./_acp-fake-queue.ts";
 import {
   BRIDGE_URL_PREFIX,
   connectingRelayed,
@@ -20,6 +21,7 @@ import type {
 } from "./acp.types.ts";
 import { MODEL_PREFIX, parseClaudeArgs } from "./acp-args.policy.ts";
 import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import type { ConnectionLaunches } from "./acp-session-deps.types.ts";
 
 /*
  * In-memory edge harness for `acp-session.service.test.ts`: fakes `agy acp`, Desktop's stdin line stream,
@@ -55,8 +57,9 @@ interface SessionHarness {
   agyListsTools(serverName: string): void;
 }
 
+const ROSTER_SESSION_ID = "agy-sess-1";
 const ROSTER_RESULT: JsonRecord = {
-  sessionId: "agy-sess-1",
+  sessionId: ROSTER_SESSION_ID,
   configOptions: [
     {
       id: "model",
@@ -71,53 +74,9 @@ const ROSTER_RESULT: JsonRecord = {
   models: { availableModels: [{ modelId: "gemini-4-neon-medium" }] },
 };
 
-function createAsyncQueue<T>(): {
-  readonly iterable: AsyncIterable<T>;
-  push(value: T): void;
-  end(): void;
-} {
-  const queue: T[] = [];
-  let waiter: PromiseWithResolvers<IteratorResult<T>> | undefined;
-  let isClosed = false;
-  return {
-    push: (value: T): void => {
-      if (waiter !== undefined) {
-        const target = waiter;
-        waiter = undefined;
-        target.resolve({ value, done: false });
-        return;
-      }
-      queue.push(value);
-    },
-    end: (): void => {
-      isClosed = true;
-      if (waiter !== undefined) {
-        const target = waiter;
-        waiter = undefined;
-        target.resolve({ value: undefined, done: true });
-      }
-    },
-    iterable: {
-      [Symbol.asyncIterator]: (): AsyncIterator<T> => ({
-        next: (): Promise<IteratorResult<T>> => {
-          const buffered = queue.shift();
-          if (buffered !== undefined) {
-            return Promise.resolve({ value: buffered, done: false });
-          }
-          if (isClosed) {
-            return Promise.resolve({ value: undefined, done: true });
-          }
-          const nextWaiter = Promise.withResolvers<IteratorResult<T>>();
-          waiter = nextWaiter;
-          return nextWaiter.promise;
-        },
-      }),
-    },
-  };
-}
-
 function createFakeAgy(
   responder: (method: string, params: JsonRecord, agy: FakeAgy) => Promise<AcpAnswer> | AcpAnswer,
+  launches?: ConnectionLaunches,
 ): FakeAgy {
   const calls: { readonly method: string; readonly params: JsonRecord }[] = [];
   const channel = createAsyncQueue<JsonRecord>();
@@ -141,11 +100,14 @@ function createFakeAgy(
         calls.push({ method, params });
         return true;
       },
+      notifyFlushed: (method: string, params: JsonRecord): Promise<boolean> =>
+        Promise.resolve(fake.connection.notify(method, params)),
       respond: (_id: JsonValue, _result: JsonRecord): boolean => true,
       refuse: (_id: JsonValue, _failure: { readonly code: number; readonly message: string }): boolean =>
         true,
       incoming: () => channel.iterable,
       lastWords: (): string => "",
+      launches,
       close: channel.end,
     },
   };
@@ -244,6 +206,16 @@ function createSessionHarness(options: HarnessOptions): SessionHarness {
   };
 }
 
+/** The action id on the most recent row Desktop received for this tool use. */
+function taskRowId(emitted: readonly JsonRecord[], toolUseId: string): string {
+  const row = emitted.findLast((line) => line.subtype === "task_started" && line.tool_use_id === toolUseId);
+  const id = stringField(row, "task_id");
+  if (id === undefined) {
+    throw new Error(`No Desktop task row for ${toolUseId}`);
+  }
+  return id;
+}
+
 function findControlReply(emitted: readonly JsonRecord[], requestId: string): JsonRecord | undefined {
   return emitted.find(
     (line) =>
@@ -295,5 +267,7 @@ export {
   findMcpRequestId,
   parsedRecord,
   ROSTER_RESULT,
+  ROSTER_SESSION_ID,
+  taskRowId,
   updateEnvelope,
 };

@@ -7,6 +7,7 @@ import {
   type FakeAgy,
   findControlReply,
   ROSTER_RESULT,
+  ROSTER_SESSION_ID,
 } from "./_acp-fake.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord, JsonValue } from "./acp.types.ts";
@@ -34,13 +35,13 @@ interface World {
   readonly running: Promise<void>;
 }
 
-function permissionRequest(id: number, toolCallId: string): JsonRecord {
+function permissionRequest(id: number, toolCallId: string, sessionId = ROSTER_SESSION_ID): JsonRecord {
   return {
     jsonrpc: "2.0",
     id,
     method: "session/request_permission",
     params: {
-      sessionId: "acp-1",
+      sessionId,
       toolCall: { toolCallId, kind: "execute", title: toolCallId, rawInput: {} },
       options: [
         { optionId: "allow", kind: "allow_once", name: "Allow" },
@@ -183,4 +184,13 @@ test("Desktop can deny an explicit session place even when ordinary tool permiss
     world.stdin.end();
     await world.running;
   }
+});
+
+test("a permission request naming another session is cancelled even in bypass mode", async () => {
+  const world = startSession("bypassPermissions", (id, call) => permissionRequest(id, call, "other"));
+  world.stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run it" } });
+  world.stdin.end();
+  await world.running;
+  expect(world.answers).toEqual([{ id: 1, result: { outcome: { outcome: "cancelled" } } }]);
+  expect(asksDesktop(world.emitted)).toEqual([]);
 });

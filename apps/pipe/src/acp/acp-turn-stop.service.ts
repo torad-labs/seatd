@@ -1,7 +1,7 @@
 import { taskProgressFrame } from "./acp-control-frames.policy.ts";
 import { launchNameOfTask } from "./acp-launch-witness.policy.ts";
+import { resolveTrackedTaskId } from "./acp-subagent-bindings.service.ts";
 import { abandonAwaitedStops, awaitSubagentStop } from "./acp-subagent-stop.service.ts";
-import type { TrackedTaskMeta } from "./acp-task.types.ts";
 import type { DrawerState, SubagentStopWaiter } from "./acp-turn-drawer.types.ts";
 import {
   backgroundTrackedTasks,
@@ -10,9 +10,7 @@ import {
   type ExternalTaskCompletion,
   type ExternalTaskRegistration,
   hasBackgroundTasks,
-  hasBoundSubagentConversation,
   registerTrackedTask,
-  resolveTrackedTaskId,
 } from "./acp-turn-tasks.service.ts";
 
 /*
@@ -32,16 +30,16 @@ type StopTarget =
       readonly command: string | undefined;
     };
 
-function stopTargetOf(state: DrawerState, taskId: string): StopTarget {
-  const resolvedId = resolveTrackedTaskId(state, taskId);
-  const tracked = state.trackedTasks.get(resolvedId ?? "");
-  if (resolvedId === undefined || tracked === undefined) {
+function stopTargetOf(state: DrawerState, rowId: string): StopTarget {
+  const entry = [...state.trackedTasks].find(([, task]) => task.rowId === rowId);
+  if (entry === undefined) {
     return { kind: "not_found" };
   }
+  const [resolvedId, tracked] = entry;
   if (tracked.taskType === "local_agent") {
     let conversationId: string | undefined;
     for (const [conversation, mappedTaskId] of state.subagentTaskByConversationId.entries()) {
-      if (mappedTaskId === resolvedId) {
+      if (mappedTaskId === resolvedId && state.authoritativeSubagentTasks.has(resolvedId)) {
         conversationId = conversation;
       }
     }
@@ -57,24 +55,18 @@ function stopTargetOf(state: DrawerState, taskId: string): StopTarget {
  * Ends a task Desktop stopped, as a native session does: at once as stopped, or, when its tool result is still to
  * come from `agy`, as stopped once `agy` reports it, so the tool call keeps its result. The tool call a background
  * command began as, tracked apart from the task `agy` made of it, ends as stopped too. A stop made by a witnessed
- * launch names that call (`knownAs`). Any other stop is made only when one shell alone runs the command
- * (`acp-command-stop.policy.ts`), so the one call still open with that command is the call whose shell was stopped;
- * with more than one open, none is marked, and each ends as `agy` reports it.
+ * launch names that call (`knownAs`). Command text is not evidence that a second drawer row belongs to it.
  */
 function endStoppedTask(state: DrawerState, taskId: string, knownAs?: readonly string[]): void {
   const tracked = state.trackedTasks.get(taskId);
   if (tracked === undefined) {
     return;
   }
-  const isSameLaunch = (otherId: string, other: TrackedTaskMeta): boolean => {
-    if (knownAs !== undefined) {
-      return knownAs.includes(launchNameOfTask(otherId) ?? "");
-    }
-    return tracked.command !== undefined && other.command === tracked.command;
-  };
   const siblings = [...state.trackedTasks.entries()].filter(
-    ([otherId, other]) =>
-      otherId !== taskId && state.unansweredToolUses.has(otherId) && isSameLaunch(otherId, other),
+    ([otherId]) =>
+      otherId !== taskId &&
+      state.unansweredToolUses.has(otherId) &&
+      knownAs?.includes(launchNameOfTask(otherId) ?? ""),
   );
   const [sibling] = siblings;
   if (siblings.length === 1 && sibling !== undefined) {
@@ -97,7 +89,8 @@ function progressTrackedTask(state: DrawerState, taskIdOrConversationId: string,
   if (text.length > 0) {
     state.deps.writeLine(
       taskProgressFrame(state.frameContext, {
-        taskId,
+        taskId: tracked.rowId,
+        toolUseId: taskId,
         taskType: tracked.taskType,
         description: tracked.description,
         isBackgrounded: tracked.isBackgrounded,
@@ -143,15 +136,17 @@ function taskMethodsOf(state: DrawerState): DrawerTaskMethods {
 }
 
 /**
- * Nothing looks for the subagent's conversation any more: a stop waiting for it is given up, and a subagent whose
- * spawn `agy` already answered, never found, is taken as finished.
+ * Nothing looks for the subagent's conversation any more: a stop waiting for it is given up, and one asked later is
+ * answered as not made. The subagent is not ended: that the search found nothing says nothing of whether it still
+ * runs, and its watcher stays so that a name `agy` gives it later is followed and can be stopped. Only what `agy`
+ * says of the task, or Desktop's stop of a named one, ends it.
  */
 function subagentDiscoveryTimedOut(state: DrawerState, taskId: string): void {
-  state.subagentWatchers.delete(taskId);
-  abandonAwaitedStops(state, taskId);
-  if (state.settledToolUses.has(taskId) && !hasBoundSubagentConversation(state, taskId)) {
-    completeTrackedTask(state, taskId, { status: "completed", summary: "Subagent finished" });
+  if (!state.trackedTasks.has(taskId)) {
+    return;
   }
+  state.unfoundSubagents.add(taskId);
+  abandonAwaitedStops(state, taskId);
 }
 
 export type { DrawerTaskMethods, StopTarget };

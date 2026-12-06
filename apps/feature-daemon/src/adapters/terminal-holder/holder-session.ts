@@ -15,6 +15,7 @@ import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { connectionOf } from "./holder-connection.ts";
 import {
+  answerStop,
   createSession,
   end,
   exitOf,
@@ -124,6 +125,9 @@ function readLive(session: Session, message: HolderMessage): void {
     case "exited":
       session.waits?.invalidate(message.id);
       events.exited(message.id, exitOf(message));
+      return;
+    case "stopAnswered":
+      answerStop(session, message);
       return;
     case "spawned":
       answerSpawn(session, message.request, ok({ id: message.id, pid: message.pid }));

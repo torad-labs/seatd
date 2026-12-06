@@ -1,37 +1,24 @@
 import { expect, test } from "bun:test";
 import { fixtureBrainOf } from "../adapters/agy-state/_agy-state-fixture.ts";
-import type { SubagentStepEvent } from "./acp.types.ts";
+import {
+  POLL_MS,
+  spawnForReview,
+  subagentFixture,
+  waitFor,
+  writeReview,
+} from "./_acp-subagent-watch-scene.ts";
+import type { JsonRecord, SubagentStepEvent } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { createSubagentWatchPort } from "./acp-subagent-watch.adapter.ts";
+import { createTurnDrawer } from "./acp-turn.service.ts";
 
 /*
  * Integration test for `acp-subagent-watch.adapter.ts`: verifies real-time discovery and byte-offset tailing
  * of a subagent's `transcript.jsonl` under a temporary brain directory.
  */
 
-const POLL_MS = 20;
 const DISCOVERY_TIMEOUT_MS = 60;
-const WAIT_STEP_MS = 10;
-const MAX_WAIT_ATTEMPTS = 100;
-// bunfig runs these cases concurrently; each one removes only its own home.
-function subagentFixture(): { readonly home: string } & AsyncDisposable {
-  const home = `/tmp/seatd-subagent-watch-${crypto.randomUUID()}`;
-  return {
-    home,
-    [Symbol.asyncDispose]: async (): Promise<void> => {
-      await Bun.$`rm -rf ${home}`.quiet();
-    },
-  };
-}
-
-async function waitFor(predicate: () => boolean, attempt = 0): Promise<void> {
-  if (predicate() || attempt >= MAX_WAIT_ATTEMPTS) {
-    return;
-  }
-  await Bun.sleep(WAIT_STEP_MS);
-  await waitFor(predicate, attempt + 1);
-}
 
 test("discovers a newly spawned subagent transcript by prompt and tails appended PLANNER_RESPONSE lines", async () => {
   await using fixture = subagentFixture();
@@ -178,4 +165,90 @@ test("stops polling and signals timeout when no matching subagent transcript app
   await waitFor(() => hasTimedOut);
   watcher.stop();
   expect(hasTimedOut).toBe(true);
+});
+
+test("a transcript claimed by a sibling no longer draws progress under its tentative row", async () => {
+  await using fixture = subagentFixture();
+  const brain = fixtureBrainOf(fixture.home);
+  const sibling = "22222222-2222-4222-8222-222222222222";
+  const frames: JsonRecord[] = [];
+  const rowsFor = (summary: string): unknown[] =>
+    frames
+      .filter((line) => line.subtype === "task_progress" && line.summary === summary)
+      .map((line) => line.task_id);
+  const drawer = createTurnDrawer({
+    owner: { sessionId: "desk", cwd: "/repo", version: "1", entrypoint: "claude-desktop" },
+    parentSessionId: "parent",
+    now: Date.now,
+    uuid: () => crypto.randomUUID(),
+    writeLine: (line: JsonRecord): void => {
+      frames.push(line);
+    },
+    transcript: { readExisting: () => Promise.resolve(undefined), appendLine: () => Promise.resolve() },
+    subagentWatch: createSubagentWatchPort(createTranslatorAgyState(fixture.home, "session"), {
+      pollMs: POLL_MS,
+    }),
+  });
+  try {
+    await writeReview(brain, sibling, "Tentative");
+    drawer.beginTurn({ model: "test", isSilent: false });
+    drawer.onUpdate(spawnForReview("a"), "acp");
+    await waitFor(() => rowsFor("Tentative").length > 0);
+    const [first] = rowsFor("Tentative");
+    expect(first).toBeString();
+    drawer.onUpdate(spawnForReview("b"), "acp");
+    drawer.onUpdate(
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "b",
+        status: "in_progress",
+        rawOutput: { conversationId: sibling },
+      },
+      "acp",
+    );
+    await waitFor(() => rowsFor("Tentative").length === 2);
+    const [, second] = rowsFor("Tentative");
+    expect(second).toBeString();
+    expect(second).not.toBe(first);
+    await writeReview(brain, sibling, "Tentative", "Sibling only");
+    await writeReview(brain, "own", "Own work");
+    await waitFor(() => rowsFor("Own work").length > 0 && rowsFor("Sibling only").length > 0);
+    expect(rowsFor("Sibling only")).toEqual([second]);
+    expect(rowsFor("Own work")).toEqual([first]);
+  } finally {
+    drawer.close();
+  }
+});
+
+test("a watcher whose search gave up still follows the conversation named afterward, from its start", async () => {
+  await using fixture = subagentFixture();
+  const brain = fixtureBrainOf(fixture.home);
+  const steps: SubagentStepEvent[] = [];
+  let timeouts = 0;
+  const watcher = createSubagentWatchPort(createTranslatorAgyState(fixture.home, "session"), {
+    pollMs: POLL_MS,
+    discoveryTimeoutMs: DISCOVERY_TIMEOUT_MS,
+  }).watch({
+    taskId: "sub-late",
+    prompt: "Never spawned anywhere",
+    parentSessionId: "parent-0",
+    mcpServerNames: () => [],
+    onDiscoveryTimeout: (): void => {
+      timeouts += 1;
+    },
+    onStep: (step: SubagentStepEvent): void => {
+      steps.push(step);
+    },
+  });
+  await waitFor(() => timeouts > 0);
+  await writeReview(brain, "late-name", "Late step");
+  watcher.bindConversationId("late-name");
+  await waitFor(() => steps.length > 0);
+  // Losing the name to a sibling does not start a search again, nor say the search gave up a second time.
+  watcher.bindConversationId(undefined);
+  await Bun.sleep(DISCOVERY_TIMEOUT_MS * 2);
+  watcher.stop();
+
+  expect(steps.map((step) => step.summary)).toEqual(["Late step"]);
+  expect(timeouts).toBe(1);
 });

@@ -148,6 +148,7 @@ function taskStartedFrame(
   context: FrameContext,
   options: {
     readonly taskId: string;
+    readonly toolUseId: string;
     readonly taskType: TrackedTaskKind;
     readonly description: string;
     readonly subagentType: string | undefined;
@@ -158,7 +159,7 @@ function taskStartedFrame(
     ["type", "system"],
     ["subtype", "task_started"],
     ["task_id", options.taskId],
-    ["tool_use_id", options.taskId],
+    ["tool_use_id", options.toolUseId],
     ["task_type", options.taskType],
     ["description", options.description],
     ["subagent_type", options.subagentType],
@@ -172,6 +173,7 @@ function taskProgressFrame(
   context: FrameContext,
   options: {
     readonly taskId: string;
+    readonly toolUseId: string;
     readonly taskType: TrackedTaskKind;
     readonly description: string;
     readonly isBackgrounded: boolean;
@@ -182,7 +184,7 @@ function taskProgressFrame(
     ["type", "system"],
     ["subtype", "task_progress"],
     ["task_id", options.taskId],
-    ["tool_use_id", options.taskId],
+    ["tool_use_id", options.toolUseId],
     ["task_type", options.taskType],
     ["description", options.description],
     ["is_backgrounded", options.isBackgrounded],
@@ -196,6 +198,7 @@ function taskNotificationFrame(
   context: FrameContext,
   options: {
     readonly taskId: string;
+    readonly toolUseId: string;
     readonly taskType: TrackedTaskKind;
     readonly isBackgrounded: boolean;
     readonly status: "completed" | "failed" | "stopped";
@@ -206,7 +209,7 @@ function taskNotificationFrame(
     ["type", "system"],
     ["subtype", "task_notification"],
     ["task_id", options.taskId],
-    ["tool_use_id", options.taskId],
+    ["tool_use_id", options.toolUseId],
     ["task_type", options.taskType],
     ["status", options.status],
     ["is_backgrounded", options.isBackgrounded],

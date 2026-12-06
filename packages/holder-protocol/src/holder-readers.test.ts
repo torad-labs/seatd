@@ -38,6 +38,8 @@ const STABLE_NUMBERS = {
   stopping: 21,
   observeWait: 22,
   waitObserved: 23,
+  stopExact: 24,
+  stopAnswered: 25,
 };
 
 /** Cuts, ids and lengths the tests below use. */
@@ -46,7 +48,7 @@ const INVALID_START_LENGTH = 33;
 const INVALID_INSTANCE_LENGTH = 129;
 const SPELLED_ID = 0x01_02_03_04;
 /** Kind 0, the first number past the table, one far past it, and the last a byte holds. */
-const UNKNOWN_KINDS: readonly number[] = Array.from(Uint8Array.fromHex("001863ff"));
+const UNKNOWN_KINDS: readonly number[] = Array.from(Uint8Array.fromHex("001a63ff"));
 const SHORT_OF_AN_ID = 3;
 const ZERO_ID_AND_TWO_BYTES = 6;
 

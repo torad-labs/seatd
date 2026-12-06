@@ -4,9 +4,9 @@ import type { JsonRecord, JsonValue } from "./acp-json.types.ts";
 import type { AppliedMcpServer } from "./acp-mcp-status.types.ts";
 import type { AcpMcpServer } from "./acp-mcp-transport.types.ts";
 import type { SdkBridgeHandle, SdkBridgeOptions, SdkMcpManifest } from "./acp-sdk-bridge.types.ts";
-import type { AcpSessionEdges } from "./acp-session-deps.types.ts";
+import type { AcpSessionEdges, ConnectionLaunches } from "./acp-session-deps.types.ts";
 import type { AgyCommand, DiscoveredSkills } from "./acp-skills.types.ts";
-import type { TrackedTaskMeta } from "./acp-task.types.ts";
+import type { SubagentWatchPort } from "./acp-subagent.types.ts";
 
 /*
  * Shapes for `seatd-pipe --acp` (Claude Desktop stream-json <-> ACP bridge): protocol records, parsed CLI flags,
@@ -37,13 +37,6 @@ interface ClaudeLaunchArgs {
   readonly mcpConfigs?: readonly string[] | undefined;
 }
 
-interface ToolCard {
-  readonly name: string;
-  readonly input: JsonRecord;
-  readonly title: string;
-  readonly trackedTask: TrackedTaskMeta | undefined;
-}
-
 interface ParsedMcpServers {
   readonly external: readonly AcpMcpServer[];
   readonly sdkNames: readonly string[];
@@ -69,6 +62,8 @@ interface TurnUsage {
 }
 
 interface TurnEnd {
+  /** The input this turn answers; null declares a self-turn, distinct from a program that supplies no attribution. */
+  readonly userMessageUuid?: string | null;
   readonly stopReason: string | undefined;
   readonly error: string | undefined;
   readonly durationMs: number;
@@ -86,10 +81,14 @@ interface AcpConnection {
   request(method: string, params: JsonRecord): Promise<AcpAnswer>;
   post(method: string, params: JsonRecord): number | undefined;
   notify(method: string, params: JsonRecord): boolean;
+  /** Resolves after stdin has written and flushed the notification, not when the agent acts on it. */
+  notifyFlushed?(method: string, params: JsonRecord): Promise<boolean>;
   respond(id: JsonValue, result: JsonRecord): boolean;
   refuse(id: JsonValue, options: { readonly code: number; readonly message: string }): boolean;
   incoming(): AsyncIterable<JsonRecord>;
   lastWords(): string;
+  /** Stops the commands this connection's `agy` ran, through its own launch witness and no other's. */
+  readonly launches?: ConnectionLaunches | undefined;
   close(): void;
 }
 
@@ -147,30 +146,6 @@ interface AcpSessionMapping {
 interface AcpSessionMapStore {
   read(sessionId: string): Promise<AcpSessionMapping | undefined>;
   write(sessionId: string, mapping: AcpSessionMapping): Promise<void>;
-}
-
-interface SubagentStepEvent {
-  readonly summary: string;
-  readonly toolCards: readonly ToolCard[];
-}
-
-interface SubagentWatcher {
-  bindConversationId(conversationId: string): void;
-  stop(): void;
-}
-
-interface SubagentWatchPort {
-  watch(options: {
-    readonly taskId: string;
-    readonly prompt: string;
-    readonly parentSessionId: string;
-    /** The session's MCP servers now, which tell a direct `mcp_<server>_<tool>` call's server from its tool. */
-    mcpServerNames(): readonly string[];
-    isConversationClaimed?(conversationId: string): boolean;
-    onConversationId?(conversationId: string): void;
-    onDiscoveryTimeout?(): void;
-    onStep(event: SubagentStepEvent): void;
-  }): SubagentWatcher;
 }
 
 interface WakeupToolCall {
@@ -271,6 +246,12 @@ export type {
 // The skill shapes live with the catalog; every other bridge file reads them through here.
 export type { AgyCommand, DiscoveredSkills } from "./acp-skills.types.ts";
 export type {
+  SubagentStepEvent,
+  SubagentWatcher,
+  SubagentWatchPort,
+  ToolCard,
+} from "./acp-subagent.types.ts";
+export type {
   AcpAnswer,
   AcpConnection,
   AcpSessionDeps,
@@ -284,10 +265,6 @@ export type {
   SessionRecord,
   SessionRecordStore,
   SessionWork,
-  SubagentStepEvent,
-  SubagentWatcher,
-  SubagentWatchPort,
-  ToolCard,
   TranscriptStore,
   TurnEnd,
   TurnUsage,

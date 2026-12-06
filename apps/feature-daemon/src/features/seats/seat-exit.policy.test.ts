@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { KILLED_EXIT, type SeatExit } from "./seat.types.ts";
+import type { SeatExit } from "./seat.types.ts";
 import { classifySeatExit, type ExitClassification, exitOnThisHost } from "./seat-exit.policy.ts";
 import { NO_CAP_HELD } from "./seat-scopes.memory.ts";
+
+/** A process the host's SIGKILL ended, as a shell reports it. */
+const SIGKILLED_EXIT: SeatExit = { code: 137, signal: "SIGKILL" };
 
 interface Row {
   readonly name: string;
@@ -81,7 +84,7 @@ describe("seat exit classification", () => {
 
 describe("a SIGKILL where the host holds no memory cap", () => {
   test("is still a fault truncation, and its cause says no cap was held rather than suspecting one", () => {
-    expect(classifySeatExit(KILLED_EXIT, { uptimeMs: undefined, isMemoryCapHeld: false })).toEqual({
+    expect(classifySeatExit(SIGKILLED_EXIT, { uptimeMs: undefined, isMemoryCapHeld: false })).toEqual({
       reason: "faultTruncated",
       cause:
         "sigkill: no seat memory cap is held on this host; the host or another process ended it; journal evidence " +
@@ -90,8 +93,8 @@ describe("a SIGKILL where the host holds no memory cap", () => {
   });
 
   test("is told so by the host's capabilities, and only a process exit is", () => {
-    const exited = exitOnThisHost({ kind: "processExited", at: 0, exit: KILLED_EXIT }, NO_CAP_HELD);
-    expect(exited).toEqual({ kind: "processExited", at: 0, exit: KILLED_EXIT, isMemoryCapHeld: false });
+    const exited = exitOnThisHost({ kind: "processExited", at: 0, exit: SIGKILLED_EXIT }, NO_CAP_HELD);
+    expect(exited).toEqual({ kind: "processExited", at: 0, exit: SIGKILLED_EXIT, isMemoryCapHeld: false });
     expect(exitOnThisHost({ kind: "killRequested" }, NO_CAP_HELD)).toEqual({
       kind: "killRequested",
     });

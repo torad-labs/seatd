@@ -105,7 +105,7 @@ function subagentFramesOf(emitted: readonly JsonRecord[]): {
 } {
   const toolUses = toolUsesUnder(emitted, TASK_ID);
   const summaries = emitted
-    .filter((line) => line.subtype === "task_progress" && stringField(line, "task_id") === TASK_ID)
+    .filter((line) => line.subtype === "task_progress" && stringField(line, "tool_use_id") === TASK_ID)
     .map((line) => stringField(line, "summary"));
   return { toolUses, summaries };
 }
@@ -200,6 +200,6 @@ test("a live mcp_ call no server explains keeps agy's name and arguments and sta
     { name: UNLISTED, input: wireObject(DELEGATION_LIKE) },
     { name: UNLISTED, input: {} },
   ]);
-  const started = emitted.filter((line) => line.subtype === "task_started").map((line) => line.task_id);
+  const started = emitted.filter((line) => line.subtype === "task_started").map((line) => line.tool_use_id);
   expect(started).toEqual([TASK_ID]);
 });

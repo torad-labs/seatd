@@ -123,7 +123,7 @@ test("the research-lead sequence: a turn ends at agy's reply while its subagent 
   const operations = transcriptRecords(world).filter((line) => line.type === "queue-operation");
   expect(operations).toEqual([]);
   const verifierEnds = world.harness.emitted.filter(
-    (line) => line.subtype === "task_notification" && line.task_id === "call-verifier",
+    (line) => line.subtype === "task_notification" && line.tool_use_id === "call-verifier",
   );
   expect(verifierEnds).toEqual([expect.objectContaining({ status: "completed" })]);
 });
@@ -221,7 +221,7 @@ test("a command sent to the background is answered before the turn ends, and its
   expect(resultsOf(world)).toHaveLength(1);
   expect(sessionStates(world)).toEqual(["running", "idle", "running", "idle"]);
   const suiteEnds = emitted.filter(
-    (line) => line.subtype === "task_notification" && line.task_id === BACKGROUND_TASK,
+    (line) => line.subtype === "task_notification" && line.tool_use_id === BACKGROUND_TASK,
   );
   expect(suiteEnds).toEqual([expect.objectContaining({ status: "completed" })]);
 });

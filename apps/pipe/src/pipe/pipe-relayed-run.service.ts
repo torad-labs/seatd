@@ -14,7 +14,7 @@ import { createDesktopCalls, type DesktopCalls } from "./pipe-desktop-calls.serv
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
 import { initialProgramOf, modelOfArgs } from "./pipe-model-switch.policy.ts";
 import { createModelSwitchController } from "./pipe-model-switch.service.ts";
-import type { ChildStartedOptions } from "./pipe-model-switch-swap.service.ts";
+import type { ChildStartedOptions } from "./pipe-model-switch-swap.types.ts";
 import { createOpenTurnWatch, type OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import { type AttachedProtocolRecorder, attachProtocolRecorder } from "./pipe-protocol-recorder.service.ts";
 import { createQuestionTracker, type QuestionTracker } from "./pipe-questions.service.ts";
@@ -61,7 +61,6 @@ interface DesktopOutputFacade {
   readonly openTurn: OpenTurnWatch;
   readonly stdout: StdoutRelay;
   bindInput(insert: (line: string, isCurrent?: () => boolean) => Promise<Insertion>): void;
-  drainOutput(): Promise<void>;
   readonly controllerHooks: {
     onChildStarted(child: PipeChild, options?: ChildStartedOptions): void;
     onInterceptControl(line: string): boolean;
@@ -121,7 +120,6 @@ function buildDesktopFacade(input: {
       gate.bindInsert(insert);
       questions.bindInsert(insert);
     },
-    drainOutput: (): Promise<void> => openTurn.drain(),
     controllerHooks: {
       onChildStarted: (child: PipeChild, options?: ChildStartedOptions): void => {
         if (options !== undefined) {
@@ -236,7 +234,9 @@ function attachRelayedProgram(deps: PipeRunDeps, input: RelayedInput): RelayedPr
   const recorder = attachProtocolRecorder(deps, options, registration);
   const activeDeps = recorder?.deps ?? deps;
   const facade = createDesktopOutputFacade(activeDeps, registration, child);
+  let relay: Relay | undefined;
   const program = createModelSwitchController({
+    onTerminal: (): void => relay?.stop(),
     deps: activeDeps,
     plan,
     executable,
@@ -248,7 +248,6 @@ function attachRelayedProgram(deps: PipeRunDeps, input: RelayedInput): RelayedPr
     isStdoutRelayed,
     ...(facade?.controllerHooks ?? recorder?.plainOutputHooks(child)),
   });
-  let relay: Relay | undefined;
   if (child.input !== undefined) {
     const attached = createRelay(child.input, program.relayOptions, activeDeps.err);
     facade?.bindInput((line: string, isCurrent?: () => boolean) => attached.insert(line, isCurrent));
@@ -273,7 +272,8 @@ function attachRelayedProgram(deps: PipeRunDeps, input: RelayedInput): RelayedPr
     pipeControl,
     recorder,
     drainOutput: async (): Promise<void> => {
-      await facade?.drainOutput();
+      relay?.stop();
+      await facade?.openTurn.drain();
     },
   };
 }
