@@ -63,6 +63,27 @@ function notSubmittedOf(seat: string, result: SubmitDraftResult): Omit<CliFailur
   }
 }
 
+/**
+ * Whether the text is the whole draft, in words: a box scrolled past its text's start shows only its last rows, so
+ * seatd read only those, and an older daemon does not say, which is not known, never whole.
+ */
+const WHOLENESS: Readonly<Record<"whole" | "partial" | "unsaid", string>> = {
+  whole: "yes",
+  partial:
+    "no: only the rows shown were read, since the box is scrolled past the draft's start; the id covers only those rows, and seatd cannot see the rest",
+  unsaid: "not known: this daemon does not say whether that is the whole draft",
+};
+
+function wholenessOf(draft: DraftText): string {
+  if (draft.isWhole === undefined) {
+    return WHOLENESS.unsaid;
+  }
+  if (draft.isWhole === true) {
+    return WHOLENESS.whole;
+  }
+  return WHOLENESS.partial;
+}
+
 function draftChangedOf(seat: string, draft: DraftText | undefined): Omit<CliFailure, "exitCode"> {
   if (draft === undefined) {
     return {
@@ -72,7 +93,7 @@ function draftChangedOf(seat: string, draft: DraftText | undefined): Omit<CliFai
   }
   return {
     error: "DRAFT_CHANGED",
-    reason: `the input box's text changed since the look, so nothing was pressed; it now holds draft ${draft.id}: ${JSON.stringify(draft.text)}`,
+    reason: `the input box's text changed since the look, so nothing was pressed; it now holds draft ${draft.id}: ${JSON.stringify(draft.text)}; whole draft: ${wholenessOf(draft)}`,
     hint: `to submit that text: ${pressCommandOf(seat, draft)}`,
   };
 }
@@ -87,10 +108,14 @@ function wireOf(seat: string, result: SubmitDraftResult): JsonObject {
   if (result.draft === undefined) {
     return wire;
   }
-  return { ...wire, draft: { id: result.draft.id, text: result.draft.text } };
+  const { id, text, isWhole } = result.draft;
+  if (isWhole === undefined) {
+    return { ...wire, draft: { id, text } };
+  }
+  return { ...wire, draft: { id, text, whole: isWhole } };
 }
 
-/** A look that found a draft: its text and id, that nothing was pressed, and how to submit it. */
+/** A look that found a draft: its text and id, whether it is the whole draft, that nothing was pressed, and how to submit it. */
 function lookedView(
   context: CommandContext,
   seat: string,
@@ -102,6 +127,7 @@ function lookedView(
     fields: [
       textField("text", result.draft.text),
       textField("id", result.draft.id),
+      textField("whole draft", wholenessOf(result.draft)),
       textField("to submit it", pressCommandOf(seat, result.draft)),
       textField("screen hash", result.screenHash),
     ],

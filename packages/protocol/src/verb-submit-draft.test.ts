@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { accepts, refusal, runRows } from "./_verb-result-rows.ts";
-import type { JsonValue } from "./json-value.types.ts";
+import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { SUBMIT_DRAFT_CAPABILITY, SUBMIT_DRAFT_VERB } from "./verb-submit-draft.ts";
 import { VERB_CAPABILITIES, verbSpecOf } from "./verbs.ts";
 
@@ -15,7 +15,14 @@ const read: (result: JsonValue) => unknown = SUBMIT_DRAFT_VERB.readResult;
 /** A well-formed id: 16 lowercase hex digits. */
 const ID_DIGITS = 16;
 const ID = "a".repeat(ID_DIGITS);
-const SEEN: { readonly id: string; readonly text: string } = { id: ID, text: "fix the tests" };
+/** A draft as the wire carries it, `whole` saying the box showed all of it. */
+const WIRE_SEEN: JsonObject = { id: ID, text: "fix the tests", whole: true };
+/** The same draft as the client reads it. */
+const SEEN: { readonly id: string; readonly text: string; readonly isWhole: boolean } = {
+  id: ID,
+  text: "fix the tests",
+  isWhole: true,
+};
 
 describe("the submitDraft verb", () => {
   test("is in the table, addresses its seat and is offered behind submit-draft in the hello", () => {
@@ -47,18 +54,63 @@ describe("the submitDraft verb", () => {
   });
 });
 
-describe("a reply to submitDraft", () => {
+describe("a reply to submitDraft that reports a draft", () => {
   runRows(read, [
     {
       name: "a look that found a draft reads its text and id, with no Enter",
-      result: { outcome: "draft", enterPresses: 0, screenHash: "1a", draft: SEEN },
+      result: { outcome: "draft", enterPresses: 0, screenHash: "1a", draft: WIRE_SEEN },
       expected: accepts({ outcome: "draft", enterPresses: 0, screenHash: "1a", draft: SEEN }),
     },
     {
       name: "a changed draft reads the text the box holds now, with no Enter",
-      result: { outcome: "draftChanged", enterPresses: 0, screenHash: "1b", draft: SEEN },
+      result: { outcome: "draftChanged", enterPresses: 0, screenHash: "1b", draft: WIRE_SEEN },
       expected: accepts({ outcome: "draftChanged", enterPresses: 0, screenHash: "1b", draft: SEEN }),
     },
+    {
+      name: "a draft read from a box scrolled past its start reads as not whole",
+      result: { outcome: "draft", enterPresses: 0, screenHash: "1d", draft: { ...WIRE_SEEN, whole: false } },
+      expected: accepts({
+        outcome: "draft",
+        enterPresses: 0,
+        screenHash: "1d",
+        draft: { ...SEEN, isWhole: false },
+      }),
+    },
+    {
+      name: "a changed draft from a scrolled box reads as not whole too",
+      result: {
+        outcome: "draftChanged",
+        enterPresses: 0,
+        screenHash: "1e",
+        draft: { ...WIRE_SEEN, whole: false },
+      },
+      expected: accepts({
+        outcome: "draftChanged",
+        enterPresses: 0,
+        screenHash: "1e",
+        draft: { ...SEEN, isWhole: false },
+      }),
+    },
+    {
+      name: "an older daemon's draft without whole reads as not known, never as whole",
+      result: {
+        outcome: "draft",
+        enterPresses: 0,
+        screenHash: "1f",
+        draft: { id: ID, text: "fix the tests" },
+      },
+      expected: accepts({
+        outcome: "draft",
+        enterPresses: 0,
+        screenHash: "1f",
+        draft: { id: ID, text: "fix the tests", isWhole: undefined },
+      }),
+    },
+  ]);
+});
+
+describe("a reply to submitDraft after a press, or with nothing to report", () => {
+  runRows(read, [
     {
       name: "a submitted draft reads its one Enter and the hash",
       result: { outcome: "submitted", enterPresses: 1, screenHash: "1a2b" },

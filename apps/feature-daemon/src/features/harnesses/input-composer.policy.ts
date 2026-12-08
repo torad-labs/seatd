@@ -1,4 +1,4 @@
-import type { InputComposer } from "#kernel/input-box.ts";
+import type { InputComposer, InputKind } from "#kernel/input-box.ts";
 import type { HarnessProfile } from "./harness.types.ts";
 
 /**
@@ -16,4 +16,15 @@ export function inputComposerOf(profile: HarnessProfile | undefined): InputCompo
     typedComposer: rules.typedComposer,
     placeholder: rules.placeholder,
   };
+}
+
+/** What submit reads as the input of a seat running `profile`: its box first, else its composer, else its whole screen. */
+export function inputKindOf(profile: HarnessProfile | undefined): InputKind {
+  if (profile?.inputBox !== undefined) {
+    return "box";
+  }
+  if (profile?.screenState !== undefined) {
+    return "composer";
+  }
+  return "screen";
 }

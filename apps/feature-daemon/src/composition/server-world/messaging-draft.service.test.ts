@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { DRAFT_IN_INPUT, DRAFT_WAIT_WINDOW_MS } from "#features/messaging/delivery.policy.ts";
+import {
+  DRAFT_IN_INPUT,
+  DRAFT_WAIT_WINDOW_MS,
+  MODAL_HOLD_WINDOW_MS,
+} from "#features/messaging/delivery.policy.ts";
 import { builderA, frameHash, pastes } from "./_messaging-outbox.ts";
 import { accepted, createMessagingWorld } from "./_messaging-world.ts";
 
@@ -8,6 +12,8 @@ import { accepted, createMessagingWorld } from "./_messaging-world.ts";
 // typed while the text may still go, and fails with the reason that says why once it has stayed for the window.
 
 const DRAFT = "a draft the operator left";
+/** How long the first dialog shows before it is answered. */
+const FIRST_HOLD_MS = 5000;
 
 describe("a message to a seat whose input holds a draft", () => {
   test("waits queued with no byte sent and the draft as it was, and is pasted once the draft is gone", async () => {
@@ -86,5 +92,39 @@ describe("the messages behind one that waits on a draft", () => {
     await world.pumpThrough();
     expect(world.outbox.get(second.messageId)?.state).toBe("actuated");
     expect(pastes(world)).toEqual(["builder-a: host: first", "builder-a: host: second"]);
+  });
+});
+
+describe("a dialog that shows again after a message waited on a draft", () => {
+  test("is a new hold with its own window, never the end of the first one", async () => {
+    const world = await createMessagingWorld(["builder-a"]);
+    const terminal = world.terminal("builder-a");
+    terminal.showModal();
+    const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world" });
+    await world.pumpThrough();
+    expect(world.outbox.get(sent.messageId)?.state).toBe("actuating");
+
+    // The dialog is answered and the input holds a draft: the row waits on the draft, the frame clear of dialogs.
+    world.clock.advance(FIRST_HOLD_MS);
+    terminal.clearModal();
+    terminal.holdDraft(DRAFT);
+    await world.pumpThrough();
+
+    // The draft goes and another dialog shows, short of the first hold's window.
+    world.clock.advance(MODAL_HOLD_WINDOW_MS - FIRST_HOLD_MS - 1);
+    terminal.holdDraft("");
+    terminal.showModal();
+    await world.pumpThrough();
+
+    // Past the first hold's window, the second dialog has shown for moments only: the row is still held.
+    world.clock.advance(FIRST_HOLD_MS);
+    await world.pumpThrough();
+    expect(world.outbox.get(sent.messageId)?.state).toBe("actuating");
+    expect(world.typed("builder-a")).toBe("");
+
+    terminal.clearModal();
+    await world.pumpThrough();
+    expect(world.outbox.get(sent.messageId)?.state).toBe("actuated");
+    expect(pastes(world)).toEqual(["builder-a: host: hello world"]);
   });
 });

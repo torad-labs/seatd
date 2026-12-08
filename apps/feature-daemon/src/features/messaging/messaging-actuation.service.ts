@@ -1,5 +1,5 @@
 import type { SeatName } from "#kernel/seat-name.ts";
-import { DRAFT_IN_INPUT, INPUT_NOT_SHOWN } from "./delivery.policy.ts";
+import { draftReasonOf, INPUT_NOT_SHOWN } from "./delivery.policy.ts";
 import type { HoldReason, StoredDelivery } from "./delivery.types.ts";
 import type { MessageChannelOutcome } from "./message-channel.port.ts";
 import { deliverOverChannel, holdNative, prepareChannel } from "./messaging-channel.service.ts";
@@ -53,6 +53,13 @@ function holdCauseOf(probe: { readonly kind: "modal" | "failed" }): HoldReason {
   return "modal-probe-failed";
 }
 
+/** Whether the row waited for its input box or for a draft to go, forgetting both waits. */
+function hasWaitedOnInput(state: MessagingState, delivery: StoredDelivery): boolean {
+  const hasWaitedForBox = state.inputWaitSince.delete(delivery.messageId);
+  const hasWaitedForDraft = state.draftWaitSince.delete(delivery.messageId);
+  return hasWaitedForBox || hasWaitedForDraft;
+}
+
 /**
  * Holds the paste while a modal shows (15-fleet-commands.md §4.5): stamp the first hold, give up 20 s after it.
  * A probe that saw the modal decides the reason for the rest of the hold; failed probes alone give up with
@@ -60,16 +67,21 @@ function holdCauseOf(probe: { readonly kind: "modal" | "failed" }): HoldReason {
  */
 function holdOrGiveUp(state: MessagingState, delivery: StoredDelivery, cause: HoldReason): HoldVerdict {
   const now = state.clock.now();
-  const heldAt = delivery.heldAt ?? now;
+  // A row that has waited on its input since its last hold saw a frame clear of modals in between, so this modal
+  // starts a hold of its own, and the wait it interrupts starts again once the frame is clear.
+  const hasWaitedSince = hasWaitedOnInput(state, delivery);
+  let heldAt = delivery.heldAt ?? now;
   let holdReason: HoldReason = cause;
-  if (delivery.holdReason === "modal-held") {
+  if (hasWaitedSince) {
+    heldAt = now;
+  } else if (delivery.holdReason === "modal-held") {
     holdReason = "modal-held";
   }
   if (now - heldAt >= state.modalHoldWindowMs) {
     refuse(state, delivery, { reason: holdReason });
     return { kind: "settled" };
   }
-  if (delivery.state !== "actuating" || delivery.heldAt === undefined || delivery.holdReason !== holdReason) {
+  if (delivery.state !== "actuating" || delivery.heldAt !== heldAt || delivery.holdReason !== holdReason) {
     advance(state, delivery, { to: actuating(delivery), changes: { heldAt, holdReason, updatedAt: now } });
   }
   return { kind: "held" };
@@ -101,7 +113,7 @@ function waitForDraft(state: MessagingState, row: StoredDelivery): Waited {
   return waitOrRefuse(state, row, {
     since: state.draftWaitSince,
     windowMs: state.draftWaitWindowMs,
-    reason: DRAFT_IN_INPUT,
+    reason: draftReasonOf(state.submit.inputKind?.(row.recipient)),
   });
 }
 

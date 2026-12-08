@@ -16,11 +16,12 @@ interface Reading {
   readonly line: InputLine;
   readonly view: EntryView;
   readonly draftId: string;
+  readonly isWhole: boolean;
 }
 
 function readingOf(event: DraftSubmitInput): Reading | undefined {
   if (event.kind === "observed" || event.kind === "deadline") {
-    return { line: event.inputLine, view: event.view, draftId: event.draftId };
+    return { line: event.inputLine, view: event.view, draftId: event.draftId, isWhole: event.isWhole };
   }
   return undefined;
 }
@@ -69,6 +70,7 @@ function start(state: StateOf<"idle">, event: DraftSubmitInput): DraftSubmitTran
 /**
  * The one look. A look reports the box's text and id and presses nothing. A press sends Enter only when the frame
  * showed the box drawn, holding the text whose id it was given, with no dialog; other text is reported as it is now.
+ * Either draft says whether it is whole. A press on the rows of a scrolled box is allowed: the caller chose it knowing.
  */
 function looking(state: StateOf<"looking">, event: DraftSubmitInput): DraftSubmitTransition {
   const reading = readingOf(event);
@@ -84,7 +86,7 @@ function looking(state: StateOf<"looking">, event: DraftSubmitInput): DraftSubmi
   if (isInputEmpty(reading.line)) {
     return finish({ kind: "noDraft", enterPresses: 0 });
   }
-  const draft = { id: reading.draftId, text: reading.line };
+  const draft = { id: reading.draftId, text: reading.line, isWhole: reading.isWhole };
   if (state.expected === undefined) {
     return finish({ kind: "draft", enterPresses: 0, draft });
   }

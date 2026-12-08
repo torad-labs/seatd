@@ -83,6 +83,8 @@ interface DraftWorldOptions {
   readonly view?: EntryView;
   readonly onEnter?: OnEnter;
   readonly hasInputBox?: boolean;
+  /** The box is scrolled past its text's start, so the frame shows only its last rows: `box` is those rows. */
+  readonly isScrolled?: boolean;
   readonly shellSeats?: readonly SeatName[];
   readonly pipeSeats?: readonly SeatName[];
 }
@@ -91,6 +93,7 @@ interface DraftWorldOptions {
 interface Program {
   box: string;
   view: EntryView;
+  isScrolled: boolean;
 }
 
 /** Runs the clock's timers until `pending` settles. */
@@ -218,8 +221,9 @@ function play(
 
 function verbsOf(
   parts: { readonly clock: ManualClock; readonly keyboard: SeatKeyboardMemory; readonly gate: SeatInputGate },
-  options: DraftWorldOptions & { readonly screen: TurnScreen },
+  options: DraftWorldOptions & { readonly screen: TurnScreen; readonly program: Program },
 ): DraftSubmitVerbs {
+  const { program } = options;
   const shells = new Set(options.shellSeats ?? []);
   const pipes = new Set(options.pipeSeats ?? []);
   const hasInputBox = options.hasInputBox ?? true;
@@ -230,6 +234,7 @@ function verbsOf(
     limits,
     seatInput: parts.gate,
     hasInputBox: (): boolean => hasInputBox,
+    isInputBoxScrolled: (): boolean => program.isScrolled,
     sha256,
   });
   return draftSubmitVerbs({
@@ -246,11 +251,18 @@ function draftWorld(options: DraftWorldOptions = {}): DraftWorld {
   const keyboard = createSeatKeyboardMemory();
   const screen = createScreenObserverMemory();
   const gate = createSeatInputGate();
-  const program: Program = { box: options.box ?? "", view: options.view ?? "clear" };
+  const program: Program = {
+    box: options.box ?? "",
+    view: options.view ?? "clear",
+    isScrolled: options.isScrolled ?? false,
+  };
   keyboard.addSeat(seat);
   draw(screen, program);
   play({ clock, keyboard, screen }, { program, onEnter: options.onEnter ?? { kind: "takes" } });
-  const verbs = verbsOf({ clock, keyboard, gate }, { ...options, screen: turnScreenOf(screen, program) });
+  const verbs = verbsOf(
+    { clock, keyboard, gate },
+    { ...options, screen: turnScreenOf(screen, program), program },
+  );
   return {
     clock,
     keyboard,

@@ -59,7 +59,10 @@ function draftIdOf(deps: DraftSubmitServiceDeps, text: InputLine): string {
   return deps.sha256(text).slice(0, DRAFT_ID_DIGITS);
 }
 
-/** The input the machine gets next: what the effects produced, or else what the open wait sees, with its draft's id. */
+/**
+ * The input the machine gets next: what the effects produced, or else what the open wait sees, with its draft's id and
+ * whether the box showed all of it, read in the same turn as the text.
+ */
 async function nextInputOf(
   deps: DraftSubmitServiceDeps,
   options: { readonly seat: SeatName; readonly state: DraftSubmitState },
@@ -75,7 +78,11 @@ async function nextInputOf(
   if (seen.kind === "seatGone") {
     return seen;
   }
-  return { ...seen, draftId: draftIdOf(deps, seen.inputLine) };
+  return {
+    ...seen,
+    draftId: draftIdOf(deps, seen.inputLine),
+    isWhole: !deps.isInputBoxScrolled(options.seat),
+  };
 }
 
 async function runMachine(
@@ -133,6 +140,11 @@ export interface DraftSubmitServiceDeps extends InputWatchDeps {
   readonly seatInput: SeatInputGate;
   /** Whether the seat's harness profile names its input box: without one, seatd cannot read where its input is. */
   hasInputBox(seat: SeatName): boolean;
+  /**
+   * Whether the seat's box is drawn scrolled past its text's start, so the text read is only the rows shown: a draft
+   * read then is reported as not whole.
+   */
+  isInputBoxScrolled(seat: SeatName): boolean;
   /** SHA-256 of the text's UTF-8 bytes, as lowercase hex: the source of a draft's id. */
   sha256(text: string): string;
 }

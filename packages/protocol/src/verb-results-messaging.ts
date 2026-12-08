@@ -171,17 +171,28 @@ export type DeliveryCheck = OrUnknown<(typeof DELIVERY_CHECKS)[number]>;
  */
 export const DELIVERY_ROUTES = ["terminal", "channel", "pipe"] as const;
 
-/** One of the three, or `"unknown"` from a daemon built before the field, which says nothing of the route. */
+/**
+ * One of the three, or `"unknown"`: the daemon sent null because the seat is not running, so it cannot tell a typed
+ * message from a pipe seat's line, or it was built before the field. Either way nothing is known of the route.
+ */
 export type DeliveryRoute = OrUnknown<(typeof DELIVERY_ROUTES)[number]>;
 
 /**
- * The failures after which the daemon knows it sent the seat no key: the seat's input held text for the whole wait
- * and that text was left as it was, the input was not drawn at the message's turn, or the program never drew it.
+ * The failures after which the daemon knows it sent the seat no key. What it reads as the seat's input held text for
+ * the whole wait and that text was left as it was: the input box its profile names (`draft-in-input`), the composer
+ * of a program that draws no box (`draft-in-composer`), or the whole screen of a program with neither
+ * (`screen-holds-text`). Or the input was not drawn at the message's turn, or the program never drew it.
  */
-export const DELIVERY_FAILURE_KINDS = ["draft-in-input", "input-hidden", "input-not-shown"] as const;
+export const DELIVERY_FAILURE_KINDS = [
+  "draft-in-input",
+  "draft-in-composer",
+  "screen-holds-text",
+  "input-hidden",
+  "input-not-shown",
+] as const;
 
 /**
- * One of the three, or `"unknown"`: a row that did not fail, a failure of another kind, which may have typed
+ * One of these, or `"unknown"`: a row that did not fail, a failure of another kind, which may have typed
  * something, or a daemon built before the field. Only a named kind is ground for saying nothing was typed.
  */
 export type DeliveryFailureKind = OrUnknown<(typeof DELIVERY_FAILURE_KINDS)[number]>;

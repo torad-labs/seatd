@@ -255,7 +255,7 @@ describe("--wait on a message no transcript shows", () => {
 
       const words = await seatdDriven(daemon, ["sendMessage", "builder-a", "--wait", "hello", "builder"]);
       expect(words.exitCode).toBe(EXIT_NOT_CONFIRMED);
-      expect(words.stderr).toContain("was typed into the seat but never confirmed in its transcript");
+      expect(words.stderr).toContain("was sent to the seat but never confirmed in its transcript");
       expect(words.stdout).toBe("");
     },
     LONG_TEST_TIMEOUT_MS,

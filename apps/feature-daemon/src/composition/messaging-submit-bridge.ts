@@ -1,10 +1,12 @@
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
+import { inputKindOf } from "#features/harnesses/input-composer.policy.ts";
 import { isDialogShowing } from "#features/harnesses/pane-dialog.policy.ts";
 import type { SubmitPort } from "#features/messaging/submit.port.ts";
 import type { ScreenService } from "#features/screen/screen.service.ts";
 import type { SeatService } from "#features/seats/seat.service.ts";
 import { showsInputBox } from "#features/submit/input-line.policy.ts";
 import type { SubmitService } from "#features/submit/submit.service.ts";
+import type { InputKind } from "#kernel/input-box.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { submitTo, takesPipeTurns } from "./pipe-turn-submit.ts";
 
@@ -51,6 +53,7 @@ export function createMessagingSubmitBridge(deps: MessagingSubmitBridgeDeps): Su
       return !frame.ok || showsInputBox(frame.value.frame, box);
     },
     holdsDraft: (seat: SeatName): boolean => deps.submit.holdsDraft(seat),
+    inputKind: (seat: SeatName): InputKind => inputKindOf(deps.harnessOf(seat)),
     isPaused: (): boolean => !deps.isDaemonReady(),
   };
 }

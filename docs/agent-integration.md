@@ -391,7 +391,7 @@ There are four paths, and they mean different things:
 | Path | CLI | Semantics |
 |---|---|---|
 | Keystrokes | `seatd type`, `sendKey`, `sendKeys`, `interrupt`, `seatd-send` | Bytes into the PTY right now, wherever the cursor is. Acknowledges the write, not that the program accepted a turn. |
-| Draft submit | `seatd submit-draft` (capability `submit-draft`) | Two calls bound to the exact text. `submit-draft SEAT` looks and presses nothing: it returns the box's text and its id (first 16 hex digits of the text's SHA-256), and is how an agent finds out what the draft is. `submit-draft SEAT --draft ID` presses Enter at most once, only if on the frame it looked at the box was drawn, held the text with that id, and no dialog had focus; other text is `draftChanged`, returned with its own id, and nothing is pressed. Types, edits and clears nothing. `submitted` means the box emptied, not that the program started a turn or whose text it was; `seatEnded` means the seat ended after the Enter. Each press with a matching id is one more Enter, so after `notCleared` look again rather than repeat. Limits: bytes another writer sent that the program has not drawn yet are not covered; a box scrolled past its text's start is read only as far as the rows shown; a draft starting with `/` with its completion menu open runs what the menu highlights, which seatd does not treat as a dialog (not verified against live programs). |
+| Draft submit | `seatd submit-draft` (capability `submit-draft`) | Two calls bound to the exact text. `submit-draft SEAT` looks and presses nothing: it returns the box's text, its id (first 16 hex digits of the text's SHA-256) and whether that text is the whole draft, and is how an agent finds out what the draft is. `submit-draft SEAT --draft ID` presses Enter at most once, only if on the frame it looked at the box was drawn, held the text with that id, and no dialog had focus; other text is `draftChanged`, returned with its own id, and nothing is pressed. Types, edits and clears nothing. `submitted` means the box emptied, not that the program started a turn or whose text it was; `seatEnded` means the seat ended after the Enter. Each press with a matching id is one more Enter, so after `notCleared` look again rather than repeat. Limits: bytes another writer sent that the program has not drawn yet are not covered; a box scrolled past its text's start is read only as far as the rows shown, which the reply marks with `draft.whole: false` (absent from an older daemon: not known, never whole); a draft starting with `/` with its completion menu open runs what the menu highlights, which seatd does not treat as a dialog (not verified against live programs). |
 | Fleet outbox | `seatd sendMessage`, `deliveryStatus` | Agent-to-agent message: stored, normally stamped with the sender, delivered by the daemon, state tracked. |
 | Turn inbox | `seatd inbox send/pending/cancel/now/stop`, `seatd-send --inbox` | A whole prompt is queued and entered only when the seat can take it (for a PTY, without clobbering a draft or dialog). |
 
@@ -417,20 +417,30 @@ seatd --json deliveryStatus "$message_id"
   |---|---|
   | `queued` | Accepted and waiting for its turn at the seat. Nothing typed yet; it can still fail. |
   | `actuating` | At the seat: being typed, or held while a dialog shows. |
-  | `actuated` | Typed. `attempts` 1 means Enter was pressed; 0 means the paste was not seen in the box, so Enter was not pressed. The transcript does not show it yet: a busy program keeps a turn in its own queue. |
+  | `actuated` | Sent. On the terminal route `attempts` 1 means Enter was pressed. 0 means seatd did not see the message entered: the paste was not seen in the input, or a daemon restart cut the turn short, so the text may sit unsent in the input or may have been taken; read the seat's screen before resending. The transcript does not show it yet: a busy program keeps a turn in its own queue. |
   | `confirmed` | Delivered: the seat's transcript shows it. The only state that means delivered. |
   | `unverifiable` | Typed, never seen in the transcript within 180 s. It may have been read, wait in the program's queue, or sit unsent in its input box. Read the seat's screen before resending. A native-channel `unverifiable` can later become `confirmed` — query the existing id rather than resending. |
-  | `failed` | Not delivered; `failureReason` says why in words. `failureKind` names the failures that sent the seat no key (`draft-in-input`, `input-hidden`, `input-not-shown`) and is `null` for every other, which may have typed something. Read `failureKind`, never the reason's words. |
-- **A terminal message is typed only into an empty input.** seatd never clears it. While it holds text (a draft
-  someone is writing, a message the program moved back to its input, or one it has not taken yet), no key is sent, the
-  text stays exactly as it was, and the message stays `queued`, with the seat's later messages behind it. Text still
-  there after 20 s fails the message with `failureKind` `draft-in-input`; an input that is not drawn at the message's
-  turn fails it with `input-hidden`. The wait is not kept across a daemon restart, which starts it again.
-  `seatd submit-draft SEAT` shows the text and presses nothing, and submits it only when you then say so; the turn
+  | `failed` | Not delivered; `failureReason` says why in words. `failureKind` names the failures that sent the seat no key (`draft-in-input`, `draft-in-composer`, `screen-holds-text`, `input-hidden`, `input-not-shown`) and is `null` for every other, which may have typed something. Read `failureKind`, never the reason's words. |
+- **A terminal message is typed only into an input seatd read as empty.** seatd never sends a key that clears or
+  edits it. While it holds text (a draft someone is writing, a message the program moved back to its input, or one it
+  has not taken yet), no key is sent, the text stays exactly as it was, and the message waits where it is, with the
+  seat's later messages behind it. Text still there after the wait (`SEATD_DRAFT_WAIT_WINDOW_MS`, 20 s by default)
+  fails the message; text that appears between that wait and the message's own turn fails it sooner. `failureKind`
+  says what held the text:
+  - `draft-in-input`: the input box the program's profile names. `seatd submit-draft SEAT` shows the text and
+    presses nothing, and submits it only when you then say so.
+  - `draft-in-composer`: the composer of a program that draws no box, such as Codex. `submit-draft` does not serve
+    these; `readScreen` shows the text.
+  - `screen-holds-text`: a program whose profile names neither. Its whole screen is read as its input, so any text
+    on it holds a message back and no draft is known to be there. `seatd type` types into such a seat as it is.
+
+  An input that is not drawn at the message's turn fails it with `input-hidden`. The wait is not kept across a daemon
+  restart, which starts it again. What seatd cannot guarantee: it reads the input as the program has drawn it, so a
+  key someone typed that the program has not drawn yet is not seen, and is entered together with the message. The turn
   inbox (`seatd inbox send`) waits for the input instead of failing. The row's `route` says how the message travels:
-  `terminal` (typed), `channel` (the program's own message channel) or `pipe` (a line to a pipe seat's program).
-  These messages are not in `seatd inbox pending`, which lists only the turn inbox. A program whose profile names
-  no input box or composer is read whole, so any text on its screen counts as text in its input.
+  `terminal` (typed), `channel` (the program's own message channel) or `pipe` (a line to a pipe seat's program); it is
+  `null` for a typed-route message whose seat is not running, which seatd cannot then tell from a pipe seat's. These
+  messages are not in `seatd inbox pending`, which lists only the turn inbox.
 - A valid repeat with the same recipient and `--idempotency-key` returns the original id and current state (blank
   text or a blank key is refused before deduplication).
 - Limits count UTF-8 bytes after JSON escaping (excluding quotes): 1,024 for the key, 65,536 for the stored text

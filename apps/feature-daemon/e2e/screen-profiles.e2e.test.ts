@@ -1,4 +1,9 @@
 import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
+import {
+  DRAFT_IN_INPUT,
+  DRAFT_WAIT_WINDOW_MS,
+  SCREEN_HOLDS_TEXT,
+} from "#features/messaging/delivery.policy.ts";
 import { awaitDelivery, awaitSeatGone } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
 import {
@@ -176,7 +181,7 @@ describe("messaging holds a paste for the dialogs of the harness a seat runs", (
   );
 
   test(
-    "a seat whose profile names no dialogs is not held for one: its whole frame is its input, so the dialog's words fail the row as a draft and nothing is typed",
+    "a seat whose profile names no dialogs is not held for one: its whole frame is its input, so the dialog's words fail the row as a screen that holds text, and nothing is typed",
     async () => {
       const home = await homeWithAgents();
       const { daemon, recording } = await bootPlaying(home, {
@@ -192,8 +197,36 @@ describe("messaging holds a paste for the dialogs of the harness a seat runs", (
       const ended = await awaitDelivery(daemon, queued.messageId, { states: TERMINAL_STATES });
 
       expect(ended.state).toBe("failed");
-      expect(ended.failureReason).toBe("draft in the input box: nothing pasted");
+      expect(ended.failureReason).toBe(SCREEN_HOLDS_TEXT);
+      expect(ended.failureKind).toBe("screen-holds-text");
       expect(recording.typedInto("quill-a")).toEqual(beforeMessage);
+    },
+    DELIVERY_TEST_TIMEOUT_MS,
+  );
+});
+
+describe("a message to a claude seat whose input box holds a draft", () => {
+  test(
+    "waits on the draft in the box and fails as a draft in the input, with no key sent to the seat",
+    async () => {
+      const home = await homeWithAgents();
+      const { daemon, recording } = await bootPlaying(home, {
+        screens: [],
+        start: boxedScreen("a draft someone left"),
+      });
+      unwrap(await daemon.host.declare({ seat: "claude-a", provider: "claude", workDir: home.rootDir }));
+      unwrap(await daemon.host.start({ seat: "claude-a" }));
+      const beforeMessage = recording.typedInto("claude-a").slice();
+
+      const queued = unwrap(await daemon.host.sendMessage({ seat: "claude-a", text: "hello" }));
+      const ended = await awaitDelivery(daemon, queued.messageId, { states: TERMINAL_STATES });
+
+      expect(ended.state).toBe("failed");
+      expect(ended.failureReason).toBe(DRAFT_IN_INPUT);
+      expect(ended.failureKind).toBe("draft-in-input");
+      expect(ended.route).toBe("terminal");
+      expect(ended.updatedAt - ended.enqueuedAt).toBeGreaterThanOrEqual(DRAFT_WAIT_WINDOW_MS);
+      expect(recording.typedInto("claude-a")).toEqual(beforeMessage);
     },
     DELIVERY_TEST_TIMEOUT_MS,
   );

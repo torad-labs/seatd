@@ -1,11 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { EXIT_CODE } from "../cli/exit-codes.policy.ts";
 import { helpBlock } from "../cli/help-pages.policy.ts";
-import { runSeatd } from "../cli/seatd-run.service.ts";
 import { PLAIN_LOOK } from "../style/look.policy.ts";
 import { plainText } from "../style/paint.policy.ts";
-import { startDaemon } from "./_inspect-daemon.ts";
+import { answered, ID_DIGITS, runSubmitDraft, SEEN, WIRE_SEEN } from "./_submit-draft-cli.ts";
 
 /*
  * `seatd submit-draft` against a real client over a real unix socket, the daemon a stand-in that answers the
@@ -14,101 +12,28 @@ import { startDaemon } from "./_inspect-daemon.ts";
  * 4, and a daemon without the capability is asked nothing.
  */
 
-const TOKEN_LENGTH = 64;
-const TOKEN = "a".repeat(TOKEN_LENGTH);
 const UNKNOWN_SEAT_CODE = /\b3\b.*unknown seat/u;
 const NOT_SUBMITTED_CODE = /\b5\b.*not submitted/u;
 const WHITESPACE_RUN = /\s+/gu;
 /** send-key, send-keys, type, interrupt and submit-draft. */
 const KEYBOARD_COMMANDS = 5;
-/** A draft id as a look gives it: 16 lowercase hex digits. */
-const ID_DIGITS = 16;
-const SEEN: { readonly id: string; readonly text: string } = {
-  id: "a".repeat(ID_DIGITS),
-  text: "fix the tests",
-};
-
-interface Ran {
-  readonly code: number;
-  readonly out: readonly string[];
-  readonly err: readonly string[];
-  readonly asked: readonly JsonObject[];
-}
-
-function makeRoot(): string {
-  const made = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-submit-draft-cli.XXXXXX"]);
-  if (made.exitCode !== 0) {
-    throw new Error(made.stderr.toString());
-  }
-  return made.stdout.toString().trim();
-}
-
-function removeRoot(root: string): void {
-  const removed = Bun.spawnSync(["rm", "-rf", "--", root]);
-  if (removed.exitCode !== 0) {
-    throw new Error(removed.stderr.toString());
-  }
-}
-
-async function runSubmitDraft(
-  words: readonly string[],
-  daemon: { readonly reply: JsonValue; readonly capabilities?: readonly string[] },
-): Promise<Ran> {
-  const root = makeRoot();
-  const asked: JsonObject[] = [];
-  const served = startDaemon(
-    (request: JsonObject): JsonValue => {
-      asked.push(request);
-      return daemon.reply;
-    },
-    { verb: "submitDraft", root, capabilities: daemon.capabilities ?? ["submit-draft"] },
-  );
-  const out: string[] = [];
-  const err: string[] = [];
-  try {
-    const code = await runSeatd({
-      argv: ["submit-draft", ...words, "--root", root],
-      environment: {
-        env: Object.fromEntries([["SEATD_SEAT_TOKEN", TOKEN]]),
-        cwd: "/",
-        isStdinTty: false,
-        output: {
-          out: (line: string): number => out.push(line),
-          err: (line: string): number => err.push(line),
-        },
-        readStdin: async (): Promise<string> => "",
-      },
-    });
-    return { code, out, err, asked };
-  } finally {
-    served.stop();
-    removeRoot(root);
-  }
-}
-
-function answered(outcome: string, enterPresses: number, draft?: JsonObject): JsonValue {
-  if (draft === undefined) {
-    return { ok: true, result: { outcome, enterPresses, screenHash: "1f" } };
-  }
-  return { ok: true, result: { outcome, enterPresses, screenHash: "1f", draft } };
-}
 
 describe("seatd submit-draft <seat>: a look, which presses nothing", () => {
   test("a draft exits 0, sends the seat alone, and --json writes its text and id", async () => {
-    const ran = await runSubmitDraft(["agent", "--json"], { reply: answered("draft", 0, SEEN) });
+    const ran = await runSubmitDraft(["agent", "--json"], { reply: answered("draft", 0, WIRE_SEEN) });
     expect(ran.code).toBe(EXIT_CODE.ok);
     expect(ran.asked).toEqual([{ verb: "submitDraft", args: { seat: "agent" } }]);
     expect(ran.out.map((line) => JSON.parse(line))).toEqual([
       {
         ok: true,
         command: "submitDraft",
-        result: { seat: "agent", outcome: "draft", enterPresses: 0, screenHash: "1f", draft: SEEN },
+        result: { seat: "agent", outcome: "draft", enterPresses: 0, screenHash: "1f", draft: WIRE_SEEN },
       },
     ]);
   });
 
   test("a person reads the text, its id, that nothing was pressed, and the exact command that submits it", async () => {
-    const ran = await runSubmitDraft(["agent"], { reply: answered("draft", 0, SEEN) });
+    const ran = await runSubmitDraft(["agent"], { reply: answered("draft", 0, WIRE_SEEN) });
     const out = ran.out.join("\n");
     expect(ran.code).toBe(EXIT_CODE.ok);
     expect(out).toContain(SEEN.text);

@@ -19,6 +19,8 @@ function meaningOf(input: Partial<Facts> & Pick<Facts, "state">): {
 
 /** Words that say a key reached the seat's terminal. */
 const TYPED_WORDS = /typed|Enter|pasted|input/u;
+/** A claim that no Enter reached the seat, which seatd cannot make for a row a restart interrupted. */
+const NOT_PRESSED = /not pressed|was not entered/u;
 /** Words that say how a message travelled. */
 const TRAVEL_WORDS = /typed|Enter|pasted|channel|line/u;
 
@@ -44,9 +46,14 @@ describe("what a delivery's state tells the one who sent it", () => {
     }
   });
 
-  test("typed with no Enter pressed is told apart from typed and entered", () => {
-    expect(meaningOf({ state: "actuated", attempts: 0 }).means).toContain("Enter was not pressed");
-    expect(meaningOf({ state: "actuated", attempts: 1 }).means).not.toContain("Enter was not pressed");
+  test("a typed message seatd did not see entered is told apart from one it did, and is not said to be unsent", () => {
+    // No Enter counted covers a paste the loop did not see and a daemon that stopped mid-turn, after which
+    // seatd knows neither whether it pasted nor whether it pressed Enter.
+    const unseen = meaningOf({ state: "actuated", attempts: 0 });
+    expect(unseen.means).toContain("did not see this message entered");
+    expect(unseen.means).not.toMatch(NOT_PRESSED);
+    expect(unseen.next).toContain("seatd read-screen worker-1");
+    expect(meaningOf({ state: "actuated", attempts: 1 }).means).toContain("typed and entered");
   });
 
   test("an unverifiable message is never called safe to send again, and a typed one points at the seat's screen", () => {
@@ -87,13 +94,30 @@ describe("a message that was not typed", () => {
 });
 
 describe("why a message failed", () => {
-  test("a draft in the input says the text was left as it is, how to read it, and that submitting it is the sender's choice", () => {
+  test("a draft in the input box says the text was left as it is, and how to look at it with nothing pressed", () => {
     const { means, next } = meaningOf({ state: "failed", failureKind: "draft-in-input" });
     expect(means).toContain("nothing was typed");
     expect(means).toContain("left as it is");
     expect(next).toContain("seatd submit-draft worker-1");
     expect(next).toContain("presses nothing");
     expect(next).toContain("send again once the input is empty");
+  });
+
+  test("a draft in a composer is read on the screen: submit-draft does not serve a program that draws no box", () => {
+    const { means, next } = meaningOf({ state: "failed", failureKind: "draft-in-composer" });
+    expect(means).toContain("nothing was typed");
+    expect(means).toContain("left as it is");
+    expect(next).toContain("seatd read-screen worker-1");
+    expect(next).not.toContain("submit-draft");
+  });
+
+  test("a program with no known input is not said to hold a draft, and is pointed at typing into it as it is", () => {
+    const { means, next } = meaningOf({ state: "failed", failureKind: "screen-holds-text" });
+    expect(means).toContain("nothing was typed");
+    expect(means).toContain("no input box");
+    expect(means).not.toContain("draft");
+    expect(next).toContain("seatd type worker-1");
+    expect(next).not.toContain("submit-draft");
   });
 
   test("an input that was hidden or never drawn typed nothing, so sending again is safe", () => {

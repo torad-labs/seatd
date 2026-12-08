@@ -17,6 +17,9 @@ export interface SubmitDraftClientVerbs {
    * `draftChanged` with its own text and id, and nothing is pressed. It never types, edits or clears text. `submitted`
    * means the box emptied after that Enter, not that the program started a turn, nor whose text it was; `seatEnded`
    * means the seat ended after it. Each call with a matching id is one more Enter: after `notCleared`, look again.
+   * A draft's `isWhole` is false when the box was scrolled past its text's start: the text is only the rows shown and
+   * the id covers only those, so a press may submit text above them no one read. Undefined means the daemon did not
+   * say, which is not known, never whole.
    */
   submitDraft(request: SubmitDraftRequest): Promise<Result<SubmitDraftResult, ClientFailure>>;
 }

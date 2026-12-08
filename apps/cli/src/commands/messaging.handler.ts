@@ -86,7 +86,7 @@ function verdictFailure(row: DeliveryStatusResult): CliFailure {
   return {
     exitCode: EXIT_CODE.deliveryFailed,
     error: "DELIVERY_UNVERIFIABLE",
-    reason: `message ${row.messageId} was typed into the seat but never confirmed in its transcript${meaningClause(row)}`,
+    reason: `message ${row.messageId} was sent to the seat but never confirmed in its transcript${meaningClause(row)}`,
   };
 }
 

@@ -40,12 +40,18 @@ const pressing: DraftSubmitState = { kind: "looking", limits, expected: idOf(DRA
 const entering: DraftSubmitState = { kind: "entering", limits };
 const awaitingCleared: DraftSubmitState = { kind: "awaitingCleared" };
 
+/** A reading of a box that shows all its text, as most do. */
 function observed(inputLine: string, view: EntryView = "clear"): DraftSubmitInput {
-  return { kind: "observed", inputLine, view, draftId: idOf(inputLine) };
+  return { kind: "observed", inputLine, view, draftId: idOf(inputLine), isWhole: true };
 }
 
 function deadline(inputLine: string, view: EntryView = "clear"): DraftSubmitInput {
-  return { kind: "deadline", inputLine, view, draftId: idOf(inputLine) };
+  return { kind: "deadline", inputLine, view, draftId: idOf(inputLine), isWhole: true };
+}
+
+/** A reading of a box scrolled past its text's start: `inputLine` is only the rows shown. */
+function scrolled(inputLine: string): DraftSubmitInput {
+  return { kind: "deadline", inputLine, view: "clear", draftId: idOf(inputLine), isWhole: false };
 }
 
 function noKey(kind: "dialog" | "inputHidden" | "noDraft" | "seatGone"): DraftSubmitMachineOutcome {
@@ -73,5 +79,6 @@ export {
   POLL_MS,
   pressed,
   pressing,
+  scrolled,
   WAIT_MS,
 };

@@ -102,16 +102,18 @@ const COMMAND_NOTES: Partial<Record<CommandName, string>> = {
   sendMessage:
     "The answer queued means seatd accepted the message, not that the seat got it: it can still fail at the seat. " +
     "--wait or delivery-status gives the verdict, and only confirmed is delivered. " +
-    "It types only into an empty input: text already there (a draft, or a message the program moved back) is " +
-    "left as it is and the message waits; if the text is still there after 20 s the message fails with nothing " +
-    "typed. submit-draft shows such text and submits it only when you say so, and inbox send waits for the input " +
-    "instead of failing. inbox pending does not list these messages. " +
+    "It types only into an input it read as empty: text already there (a draft, or a message the program moved " +
+    "back) is left as it is and the message waits; text still there after the wait (20 s by default) fails the " +
+    "message with nothing typed. Where the program draws an input box, submit-draft shows such text and submits " +
+    "it only when you say so. inbox send waits for the input instead of failing. inbox pending does not list " +
+    "these messages. " +
     "For a plain shell, use type: it types raw input now, with no queue.",
   deliveryStatus:
     "queued: accepted, nothing sent yet. actuating: at the seat. actuated: sent, not yet seen in the seat's " +
     "transcript. confirmed: delivered. unverifiable: sent but never seen in the transcript, so read the seat's " +
     "screen before sending again. failed: not delivered; the means line says so when nothing was typed, and " +
-    "--json names that failure in failureKind (draft-in-input, input-hidden, input-not-shown; null for any other).",
+    "--json names that failure in failureKind (draft-in-input, draft-in-composer, screen-holds-text, " +
+    "input-hidden, input-not-shown; null for any other).",
   type:
     "type sends raw input now, which is what a plain shell understands. " +
     "To queue a turn for an agent seat and follow its delivery, use send-message.",
@@ -131,7 +133,8 @@ const COMMAND_NOTES: Partial<Record<CommandName, string>> = {
     "the box emptied after that Enter, not that the program started a turn (a busy one queues it), and not whose " +
     "text it was; SEAT_ENDED means the seat ended after it, as /exit ends its program. Each press with a matching id " +
     "is one more Enter, so after NOT_CLEARED look again rather than repeat the press. Limits: for a box scrolled " +
-    "past its text's start seatd reads only the rows shown, so the id covers what is visible. A draft beginning " +
+    "past its text's start seatd reads only the rows shown, so the id covers what is visible; the look then says " +
+    "whole draft: no (whole: false under --json), and pressing is still yours to choose. A draft beginning " +
     "with / is the program's own command, and if its completion menu is open Enter runs what the menu highlights; " +
     "seatd does not treat that menu as a dialog (not verified against live programs). Shell and pipe seats, and " +
     "programs whose profile names no input box, are refused with nothing sent.",

@@ -1,3 +1,4 @@
+import type { InputKind } from "#kernel/input-box.ts";
 import type { Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
@@ -55,6 +56,11 @@ export interface SubmitPort {
    * not drawn, or cannot be read, which the closed loop then reports. Absent means no input ever holds a draft.
    */
   holdsDraft?(seat: SeatName): boolean;
+  /**
+   * What is read as the seat's input: its box, its composer, or its whole screen. It names the reason a row fails
+   * with when that input holds text. Absent means the box.
+   */
+  inputKind?(seat: SeatName): InputKind;
   /**
    * True while no paste may start on any seat, as while the daemon stops (15-fleet-commands.md §4.5). A row's
    * turn then writes nothing and ends, so the row stays queued or held as it was for the next daemon, and no

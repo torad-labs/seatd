@@ -30,6 +30,10 @@ const DRAFT_ID_DIGITS = 16;
 const ENTER = "\r";
 const DRAFT = "a draft someone left in the box";
 const SECOND_TURN = "a second Enter reached the program";
+const SCROLLED_RULE_LEAD = 8;
+/** The last rows of a draft longer than Claude's box, as the box shows them once scrolled past its start. */
+const SHOWN_ROWS = "the last rows\nof a long draft";
+const SCROLLED_BOX = `${CLEAR_SCREEN}${"─".repeat(SCROLLED_RULE_LEAD)} ↑ 3 more ${CLAUDE_RULE}\r\n  the last rows\r\n  of a long draft\r\n${CLAUDE_RULE}\r\n`;
 const TRUST_DIALOG = `${CLEAR_SCREEN}Do you trust the files in this folder?\r\n\r\n❯ 1. Yes, proceed\r\n  2. No, exit\r\n`;
 
 function claudeBox(text: string): string {
@@ -112,7 +116,7 @@ describe("submit-draft end-to-end: a look, then a press on what it saw", () => {
     expect(seen).toMatchObject({
       outcome: "draft",
       enterPresses: 0,
-      draft: { id: idOf(DRAFT), text: DRAFT },
+      draft: { id: idOf(DRAFT), text: DRAFT, isWhole: true },
     });
     expect(started.recording.typedInto("draft-a")).toEqual([]);
 
@@ -134,7 +138,7 @@ describe("submit-draft end-to-end: a look, then a press on what it saw", () => {
     expect(reply).toMatchObject({
       outcome: "draftChanged",
       enterPresses: 0,
-      draft: { id: idOf(DRAFT), text: DRAFT },
+      draft: { id: idOf(DRAFT), text: DRAFT, isWhole: true },
     });
     expect(started.recording.typedInto("draft-b")).toEqual([]);
   });
@@ -166,6 +170,20 @@ describe("submit-draft end-to-end: after the one Enter", () => {
 
     expect(reply).toMatchObject({ outcome: "seatEnded", enterPresses: 1 });
     expect(started.recording.typedInto("draft-exit")).toEqual([ENTER]);
+  });
+});
+
+describe("submit-draft end-to-end: a box scrolled past its draft's start", () => {
+  test("a look reports only the rows shown, says the draft is not whole, and presses nothing", async () => {
+    const started = await startOnScreen(SCROLLED_BOX, [claudeBox(SECOND_TURN)]);
+    unwrap(await started.daemon.host.spawn({ seat: "draft-scrolled", provider: "claude" }));
+
+    expect(await look(started, "draft-scrolled")).toMatchObject({
+      outcome: "draft",
+      enterPresses: 0,
+      draft: { id: idOf(SHOWN_ROWS), text: SHOWN_ROWS, isWhole: false },
+    });
+    expect(started.recording.typedInto("draft-scrolled")).toEqual([]);
   });
 });
 

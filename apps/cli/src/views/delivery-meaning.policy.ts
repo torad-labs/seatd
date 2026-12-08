@@ -33,6 +33,18 @@ function failedMeaning(row: DeliveryFacts): DeliveryMeaning {
           "nothing was typed: the seat's input held text for the whole wait, and that text was left as it is",
         next: `seatd submit-draft ${row.recipient} shows that text and presses nothing; send again once the input is empty`,
       };
+    case "draft-in-composer":
+      return {
+        means:
+          "nothing was typed: the seat's input held text for the whole wait, and that text was left as it is",
+        next: `seatd read-screen ${row.recipient} shows that text; send again once the input is empty`,
+      };
+    case "screen-holds-text":
+      return {
+        means:
+          "nothing was typed: seatd knows no input box for this seat's program, so it types a message only into an empty screen",
+        next: `seatd type ${row.recipient} types into the seat as it is, with no delivery verdict`,
+      };
     case "input-hidden":
     case "input-not-shown":
       return only("nothing was typed into the seat, so sending it again is safe");
@@ -48,10 +60,13 @@ function typedMeaning(row: DeliveryFacts): DeliveryMeaning {
     case "actuating":
       return only("at the seat now: being typed, or held while a dialog shows");
     case "actuated":
+      // No Enter counted: the loop pasted and did not see its text, or a restart cut the turn short, after which
+      // seatd knows neither whether it pasted nor whether it pressed Enter.
       if (row.attempts === 0) {
         return {
-          means: "pasted, but the paste was not seen in the seat's input, so Enter was not pressed",
-          next: `seatd read-screen ${row.recipient} shows whether the text sits in the input`,
+          means:
+            "seatd did not see this message entered: its text may sit unsent in the seat's input, or the seat may have taken it",
+          next: `seatd read-screen ${row.recipient} before sending it again`,
         };
       }
       return only(

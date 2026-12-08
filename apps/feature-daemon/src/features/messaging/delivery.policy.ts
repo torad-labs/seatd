@@ -1,3 +1,5 @@
+import type { InputKind } from "#kernel/input-box.ts";
+
 /**
  * The shortest normalized message body a transcript may confirm (15-fleet-commands.md §4.4). A shorter one is
  * part of too many turns: `host: ok` is inside `host: okay, go ahead`.
@@ -41,6 +43,29 @@ export const DRAFT_WAIT_WINDOW_MS = 20_000;
  */
 export const DRAFT_IN_INPUT = "draft in the input box: nothing pasted";
 
+/** The same for a program that draws a composer and no box, where `submit-draft` cannot serve. */
+export const DRAFT_IN_COMPOSER = "draft in the composer: nothing pasted";
+
+/**
+ * The same for a program whose profile names neither: its whole screen is read as its input, so any text on it
+ * holds a message back. No draft is known to be there, and the reason says what seatd could not tell.
+ */
+export const SCREEN_HOLDS_TEXT = "no input box known and the screen holds text: nothing pasted";
+
+/** The reason for text found in what seatd reads as the seat's input; a kind not known is the box, the loop's default. */
+export function draftReasonOf(
+  input: InputKind | undefined,
+): typeof DRAFT_IN_INPUT | typeof DRAFT_IN_COMPOSER | typeof SCREEN_HOLDS_TEXT {
+  switch (input) {
+    case "composer":
+      return DRAFT_IN_COMPOSER;
+    case "screen":
+      return SCREEN_HOLDS_TEXT;
+    default:
+      return DRAFT_IN_INPUT;
+  }
+}
+
 /** The reason a row fails when its seat's input region was not drawn at its turn: nothing was typed into the seat. */
 export const INPUT_HIDDEN = "input box hidden: nothing pasted";
 
@@ -50,10 +75,14 @@ export const INPUT_HIDDEN = "input box hidden: nothing pasted";
  */
 export function failureKindOf(
   reason: string | undefined,
-): "draft-in-input" | "input-hidden" | "input-not-shown" | null {
+): "draft-in-input" | "draft-in-composer" | "screen-holds-text" | "input-hidden" | "input-not-shown" | null {
   switch (reason) {
     case DRAFT_IN_INPUT:
       return "draft-in-input";
+    case DRAFT_IN_COMPOSER:
+      return "draft-in-composer";
+    case SCREEN_HOLDS_TEXT:
+      return "screen-holds-text";
     case INPUT_HIDDEN:
       return "input-hidden";
     case INPUT_NOT_SHOWN:

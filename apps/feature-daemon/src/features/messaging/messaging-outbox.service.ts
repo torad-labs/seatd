@@ -65,6 +65,9 @@ export function refuse(
   options: { readonly reason: string },
 ): void {
   const { reason } = options;
+  // A row that fails waits for nothing more, so neither wait keeps its start.
+  state.inputWaitSince.delete(delivery.messageId);
+  state.draftWaitSince.delete(delivery.messageId);
   advance(state, delivery, {
     to: transitionDelivery(actuating(delivery), { kind: "actuationRefused", reason }).state,
   });

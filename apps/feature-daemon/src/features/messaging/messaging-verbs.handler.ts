@@ -113,10 +113,20 @@ function sendRequestOf(args: SendMessageArguments, sender: string): SendMessageR
   return request;
 }
 
-/** How the row reaches its seat: over the program's channel, as a line to a pipe seat's program, or typed. */
-function routeOf(row: StoredDelivery, seats: MessagingVerbPorts["seats"]): "channel" | "pipe" | "terminal" {
+/**
+ * How the row reaches its seat: over the program's channel, as a line to a pipe seat's program, or typed. The row
+ * records only the channel. Which of the other two it is is read from the seat as it runs now, so a seat that is not
+ * running gets no answer: null, and a caller then says nothing of how the message travelled.
+ */
+function routeOf(
+  row: StoredDelivery,
+  seats: MessagingVerbPorts["seats"],
+): "channel" | "pipe" | "terminal" | null {
   if (row.delivery === "channel") {
     return "channel";
+  }
+  if (!seats.isAlive(row.recipient)) {
+    return null;
   }
   if (seats.isPipeSeat(row.recipient)) {
     return "pipe";
@@ -207,7 +217,11 @@ export function unknownMessageFailure(): WireFailure {
 export interface MessagingVerbPorts {
   readonly messaging: Pick<MessagingService, "sendMessage" | "deliveryStatus">;
   readonly knownSeats: { isKnown(seat: SeatName): boolean };
-  readonly seats: { nameOf(seat: SeatName): SeatName; isPipeSeat(seat: SeatName): boolean };
+  readonly seats: {
+    nameOf(seat: SeatName): SeatName;
+    isPipeSeat(seat: SeatName): boolean;
+    isAlive(seat: SeatName): boolean;
+  };
 }
 
 /** The messaging block's verbs, keyed by the protocol table's names. */

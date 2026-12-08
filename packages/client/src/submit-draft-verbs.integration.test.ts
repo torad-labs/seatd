@@ -23,16 +23,30 @@ const ID_DIGITS = 16;
 const ID = "c".repeat(ID_DIGITS);
 
 describe("submitDraft", () => {
-  test("a look sends the seat alone and reads the draft's text and id, with no Enter", async () => {
-    const draft = { id: ID, text: "fix the tests" };
+  test("a look sends the seat alone and reads the draft's text, its id and that it is not whole", async () => {
     const { daemon, seen } = startRecordingDaemon(
-      [{ ok: true, result: { outcome: "draft", enterPresses: 0, screenHash: "1e", draft } }],
+      [
+        {
+          ok: true,
+          result: {
+            outcome: "draft",
+            enterPresses: 0,
+            screenHash: "1e",
+            draft: { id: ID, text: "fix the tests", whole: false },
+          },
+        },
+      ],
       DRAFT_HELLO,
     );
     const client = await connectTo(daemon);
     expect(await client.submitDraft({ seat: "agent" })).toEqual({
       ok: true,
-      value: { outcome: "draft", enterPresses: 0, screenHash: "1e", draft },
+      value: {
+        outcome: "draft",
+        enterPresses: 0,
+        screenHash: "1e",
+        draft: { id: ID, text: "fix the tests", isWhole: false },
+      },
     });
     expect(seen).toEqual([{ verb: "submitDraft", args: { seat: "agent" } }]);
     client.close();

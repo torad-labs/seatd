@@ -713,11 +713,11 @@ the daemon's `submit-draft` capability; without it the client refuses with `daem
 
 | Outcome | Enter presses | Exit | Meaning |
 |---|---|---|---|
-| `draft` | 0 | 0 | A look found a draft: its text and id are printed. Only a look ends this way. |
+| `draft` | 0 | 0 | A look found a draft: its text, its id and whether it is the whole draft are printed. Only a look ends this way. |
 | `submitted` | 1 | 0 | The box emptied after the Enter. It does not say the program started a turn (a busy one queues it), nor whose text it was. |
 | `notCleared` | 1 | 5 (`NOT_CLEARED`) | Enter was pressed and the box did not empty within the wait, or a dialog took its place. Look again before pressing anything: each press with a matching id is one more Enter, and another Enter could answer a dialog. |
 | `seatEnded` | 1 | 5 (`SEAT_ENDED`) | Enter was pressed and then the seat ended, as a draft such as `/exit` ends its program. |
-| `draftChanged` | 0 | 5 (`DRAFT_CHANGED`) | The box holds other text than the id names; its text and id are returned. |
+| `draftChanged` | 0 | 5 (`DRAFT_CHANGED`) | The box holds other text than the id names; its text, id and wholeness are returned. |
 | `dialog` | 0 | 5 (`DIALOG_OPEN`) | A dialog had focus on the frame seatd looked at. |
 | `inputHidden` | 0 | 5 (`INPUT_HIDDEN`) | No input box was drawn on that frame. |
 | `noDraft` | 0 | 5 (`NO_DRAFT`) | The box was empty. |
@@ -725,15 +725,19 @@ the daemon's `submit-draft` capability; without it the client refuses with `daem
 An unknown seat exits 3 (`UNKNOWN_SEAT`); a seat gone before any key is pressed is unknown too. A shell seat (Enter
 would run its command line), a pipe seat, a program whose harness profile names no `inputBox`, or a `--draft` that is
 not 16 lowercase hex digits is refused, exit 4, and nothing is typed. JSON result:
-`{"seat":"...","outcome":"draft","enterPresses":0,"screenHash":"...","draft":{"id":"...","text":"..."}}`; `draft`
-appears for `draft` and `draftChanged`, and for any outcome that does not exit 0 the same object is the envelope's
-`result`, beside its `error`.
+`{"seat":"...","outcome":"draft","enterPresses":0,"screenHash":"...","draft":{"id":"...","text":"...","whole":true}}`;
+`draft` appears for `draft` and `draftChanged`, and for any outcome that does not exit 0 the same object is the
+envelope's `result`, beside its `error`. `whole` is false when seatd read only part of the draft (below), and is left
+out when an older daemon does not say, which means not known, never whole.
 
 Limits:
 
 - What it checks is the frame it looked at. Bytes another writer already sent that the program has not drawn yet are
   not covered.
-- For a box scrolled past its text's start, seatd reads only the rows shown, so the id covers what is visible.
+- For a box scrolled past its text's start, seatd reads only the rows shown, so the id covers what is visible, and
+  two drafts that differ only above those rows share an id. The reply says so: the look prints `whole draft: no`, that
+  only the rows shown were read, that the id covers only those rows and that seatd cannot see the rest, and `--json`
+  carries `"whole": false`. A press is still allowed; whether to submit text you could not read all of is your call.
 - A draft beginning with `/` is the program's own command. If its completion menu is open, Enter runs what the menu
   highlights, and seatd does not treat that menu as a dialog. This is not verified against live programs.
 
@@ -780,11 +784,14 @@ non-TTY stdin. Blank text is a usage error. Put options first, and option-like t
   instead of queueing another.
 - Limits count UTF-8 bytes after JSON escaping, excluding quotes: 1,024 for the key, 65,536 for the stored text
   including any stamp.
-- A terminal message is typed only into an empty input; seatd never clears it. Text already there (a draft, or a
-  message the program moved back) gets no key and stays as it was, and the message waits `queued`. Text still there
-  after 20 s fails it with `failureKind` `draft-in-input`. [`submit-draft`](#submit-draft) shows such text and submits
-  it only when you say so; `inbox send` waits for the input instead of failing. `inbox pending` does not list these
-  messages.
+- A terminal message is typed only into an input seatd read as empty; seatd never sends a key that clears or edits
+  it. Text already there (a draft, or a message the program moved back) gets no key and stays as it was, and the
+  message waits. Text still there after the wait (20 s by default) fails it, and `failureKind` says what held the
+  text: `draft-in-input` (an input box; [`submit-draft`](#submit-draft) shows such text and submits it only when you
+  say so), `draft-in-composer` (a program with a composer and no box, such as Codex; read the screen) or
+  `screen-holds-text` (a program seatd knows no input for, whose whole screen counts). A key the program has not drawn
+  yet is not seen and goes with the message. `inbox send` waits for the input instead of failing. `inbox pending`
+  does not list these messages.
 - Result: `{"messageId":"...","state":"queued"}`. **Without `--wait`, exit 0 means accepted, not delivered:** the
   message can still fail at the seat, and only `confirmed` is delivered. The text output says so and names the
   `delivery-status` command that reads the verdict.
@@ -803,8 +810,8 @@ non-TTY stdin. Blank text is a usage error. Put options first, and option-like t
 States: `queued` (accepted, nothing typed yet), `actuating` (at the seat), `actuated` (typed, not yet seen in the
 seat's transcript), `confirmed` (delivered), `unverifiable` (typed, never seen in the transcript: read the seat's
 screen before sending again) and `failed` (not delivered; `failureKind` names the failures that sent the seat no key,
-`draft-in-input`, `input-hidden` and `input-not-shown`, and is `null` for any other). `route` is `terminal`,
-`channel` or `pipe`. The text output adds a `means` line for the state and, where one step settles what it
+`draft-in-input`, `draft-in-composer`, `screen-holds-text`, `input-hidden` and `input-not-shown`, and is `null` for any
+other). `route` is `terminal`, `channel` or `pipe`, or `null` when the seat is not running and seatd cannot tell. The text output adds a `means` line for the state and, where one step settles what it
 leaves open, a `next` line. Timestamps are milliseconds since the epoch. An unknown message id is exit 3.
 
 ### inbox

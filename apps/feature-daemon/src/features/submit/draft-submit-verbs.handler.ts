@@ -38,7 +38,10 @@ function draftFailureOf(failure: DraftSubmitFailure, seat: string): WireFailure 
   };
 }
 
-/** The reply: how it ended, its Enter presses and the last frame's hash, with the box's text and id when it has them. */
+/**
+ * The reply: how it ended, its Enter presses and the last frame's hash, with the box's text, its id and whether that
+ * text is the whole draft (`whole`) when it has them.
+ */
 function resultOf(receipt: DraftSubmitReceipt): JsonObject {
   const result: JsonObject = {
     outcome: receipt.kind,
@@ -46,7 +49,8 @@ function resultOf(receipt: DraftSubmitReceipt): JsonObject {
     screenHash: renderScreenHash(receipt.screenHash),
   };
   if ("draft" in receipt) {
-    return { ...result, draft: { id: receipt.draft.id, text: receipt.draft.text } };
+    const { id, text, isWhole } = receipt.draft;
+    return { ...result, draft: { id, text, whole: isWhole } };
   }
   return result;
 }

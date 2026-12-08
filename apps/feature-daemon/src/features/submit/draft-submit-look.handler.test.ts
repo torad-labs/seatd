@@ -50,7 +50,7 @@ describe("a look reports the box and presses nothing", () => {
         outcome: "draft",
         enterPresses: 0,
         screenHash: hashNow(world),
-        draft: { id: idOf(DRAFT), text: DRAFT },
+        draft: { id: idOf(DRAFT), text: DRAFT, whole: true },
       },
     });
     expect(idOf(DRAFT)).toMatch(LOWER_HEX_16);
@@ -65,7 +65,7 @@ describe("a look reports the box and presses nothing", () => {
     world.setBox(OTHER);
     const third = draftOf(await lookAt(world));
     expect(second).toEqual(first);
-    expect(third).toEqual({ id: idOf(OTHER), text: OTHER });
+    expect(third).toEqual({ id: idOf(OTHER), text: OTHER, whole: true });
     expect(idOf(OTHER)).not.toBe(idOf(DRAFT));
     expect(world.received()).toEqual([]);
   });
@@ -119,14 +119,14 @@ describe("a press is bound to the text the look reported", () => {
     const seen = draftOf(await lookAt(world));
     world.setBox(OTHER);
     const reply = await pressOn(world, idOf(DRAFT));
-    expect(seen).toEqual({ id: idOf(DRAFT), text: DRAFT });
+    expect(seen).toEqual({ id: idOf(DRAFT), text: DRAFT, whole: true });
     expect(reply).toEqual({
       kind: "reply",
       result: {
         outcome: "draftChanged",
         enterPresses: 0,
         screenHash: hashNow(world),
-        draft: { id: idOf(OTHER), text: OTHER },
+        draft: { id: idOf(OTHER), text: OTHER, whole: true },
       },
     });
     expect(world.received()).toEqual([]);
@@ -152,5 +152,38 @@ describe("a press is bound to the text the look reported", () => {
     });
     expect(emptied.received()).toEqual([]);
     expect(covered.received()).toEqual([]);
+  });
+});
+
+describe("a box scrolled past its draft's start: seatd reads only the rows shown", () => {
+  test("a look reports those rows as a draft that is not whole, with the id of those rows", async () => {
+    const world = draftWorld({ box: DRAFT, isScrolled: true });
+    expect(await lookAt(world)).toEqual({
+      kind: "reply",
+      result: {
+        outcome: "draft",
+        enterPresses: 0,
+        screenHash: hashNow(world),
+        draft: { id: idOf(DRAFT), text: DRAFT, whole: false },
+      },
+    });
+    expect(world.received()).toEqual([]);
+  });
+
+  test("a changed draft in a scrolled box is reported as not whole too, and nothing is pressed", async () => {
+    const world = draftWorld({ box: OTHER, isScrolled: true });
+    expect(draftOf(await pressOn(world, idOf(DRAFT)))).toEqual({
+      id: idOf(OTHER),
+      text: OTHER,
+      whole: false,
+    });
+    expect(world.received()).toEqual([]);
+  });
+
+  test("a press with the id of the rows shown is still allowed: the caller chose it knowing they were partial", async () => {
+    const world = draftWorld({ box: DRAFT, isScrolled: true });
+    const reply = await pressOn(world, idOf(DRAFT));
+    expect(reply).toMatchObject({ kind: "reply", result: { outcome: "submitted", enterPresses: 1 } });
+    expect(world.received()).toEqual(["\r"]);
   });
 });

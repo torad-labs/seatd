@@ -90,3 +90,9 @@ export interface InputComposer {
   /** The shape of the text an empty composer shows, which the harness draws dim. */
   readonly placeholder: RegExp;
 }
+
+/**
+ * What seatd reads as a seat's input: the box its harness profile names, the composer its screen-state rules mark,
+ * or, for a program with neither, its whole screen.
+ */
+export type InputKind = "box" | "composer" | "screen";
