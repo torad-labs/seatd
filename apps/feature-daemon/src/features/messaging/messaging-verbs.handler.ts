@@ -6,7 +6,7 @@ import { invalidSeatNameFailure, seatUnknownFailure } from "@seatd/protocol/wire
 import { jsonStringBytes } from "#kernel/json-string-bytes.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
-import { stampMessage } from "./delivery.policy.ts";
+import { failureKindOf, stampMessage } from "./delivery.policy.ts";
 import type { SendFailure, StoredDelivery } from "./delivery.types.ts";
 import type { MessagingService, SendMessageRequest } from "./messaging.service.ts";
 
@@ -113,8 +113,22 @@ function sendRequestOf(args: SendMessageArguments, sender: string): SendMessageR
   return request;
 }
 
-/** One outbox row as JSON (§4.1): the columns by their wire names, an unset column as `null`. */
-function deliveryRowOf(row: StoredDelivery): JsonObject {
+/** How the row reaches its seat: over the program's channel, as a line to a pipe seat's program, or typed. */
+function routeOf(row: StoredDelivery, seats: MessagingVerbPorts["seats"]): "channel" | "pipe" | "terminal" {
+  if (row.delivery === "channel") {
+    return "channel";
+  }
+  if (seats.isPipeSeat(row.recipient)) {
+    return "pipe";
+  }
+  return "terminal";
+}
+
+/**
+ * One outbox row as JSON (§4.1): the columns by their wire names, an unset column as `null`, then the two facts a
+ * caller needs to say what the row means without reading the reason's words.
+ */
+function deliveryRowOf(row: StoredDelivery, seats: MessagingVerbPorts["seats"]): JsonObject {
   return {
     messageId: row.messageId,
     sender: row.sender,
@@ -131,6 +145,8 @@ function deliveryRowOf(row: StoredDelivery): JsonObject {
     updatedAt: row.updatedAt,
     // Why the last confirmation poll left the row actuated (§4.4); null when it recorded none.
     lastCheck: row.lastCheck ?? null,
+    route: routeOf(row, seats),
+    failureKind: failureKindOf(row.failureReason),
   };
 }
 
@@ -172,7 +188,7 @@ function runDeliveryStatus(context: MessagingContext, args: DeliveryStatusArgume
   if (row === undefined) {
     return Promise.resolve({ kind: "refused", failure: unknownMessageFailure() });
   }
-  return Promise.resolve({ kind: "reply", result: deliveryRowOf(row) });
+  return Promise.resolve({ kind: "reply", result: deliveryRowOf(row, context.features.seats) });
 }
 
 export function sendFailureOf(failure: SendFailure): WireFailure {
@@ -191,7 +207,7 @@ export function unknownMessageFailure(): WireFailure {
 export interface MessagingVerbPorts {
   readonly messaging: Pick<MessagingService, "sendMessage" | "deliveryStatus">;
   readonly knownSeats: { isKnown(seat: SeatName): boolean };
-  readonly seats: { nameOf(seat: SeatName): SeatName };
+  readonly seats: { nameOf(seat: SeatName): SeatName; isPipeSeat(seat: SeatName): boolean };
 }
 
 /** The messaging block's verbs, keyed by the protocol table's names. */

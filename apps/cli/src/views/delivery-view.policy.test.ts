@@ -32,6 +32,8 @@ const row: DeliveryStatusResult = {
   enqueuedAt: QUEUED_AT,
   updatedAt: CHANGED_AT,
   lastCheck: "no-new-match",
+  route: "terminal",
+  failureKind: "unknown",
 };
 
 function linesOf(delivery: DeliveryStatusResult): string[] {
@@ -93,19 +95,20 @@ describe("deliveryStatus", () => {
 });
 
 describe("deliveryStatus for a message a draft stopped", () => {
-  test("a message that failed on a draft says the draft was left alone and how to read and submit it", () => {
+  test("a message that failed on a draft says the draft was left alone and how to look at it", () => {
     const lines = linesOf({
       ...row,
       state: "failed",
       attempts: 0,
       failureReason: "draft in the input box: nothing pasted",
+      failureKind: "draft-in-input",
       lastCheck: undefined,
     });
     expect(lines.slice(OFF_LADDER_END, OFF_LADDER_END + FAILED_FACTS)).toEqual([
       "  attempts  0",
       "  reason    draft in the input box: nothing pasted",
-      "  means     nothing was typed: the seat's input box already held text, which was left as it is",
-      "  next      seatd read-screen b shows that text; seatd submit-draft b submits it; send again once the box is empty",
+      "  means     nothing was typed: the seat's input held text for the whole wait, and that text was left as it is",
+      "  next      seatd submit-draft b shows that text and presses nothing; send again once the input is empty",
     ]);
   });
 });

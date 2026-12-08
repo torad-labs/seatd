@@ -6,11 +6,16 @@ import { VERB_CAPABILITIES, verbSpecOf } from "./verbs.ts";
 
 /*
  * `submitDraft` names one seat, as `submit` does, behind a capability of its own: a client asks the hello before it
- * sends the verb, so an older daemon is never sent a verb it cannot read. Its reply says how the draft submit ended,
- * how many times Enter was pressed and the frame's hash; an outcome a newer daemon adds reads as unknown.
+ * sends the verb, so an older daemon is never sent a verb it cannot read. Without `draft` it only looks and reports
+ * the box's text with its id; with `draft` it presses Enter only on text whose id is that one. Its reply says how it
+ * ended, how many times Enter was pressed and the frame's hash; an outcome a newer daemon adds reads as unknown.
  */
 
 const read: (result: JsonValue) => unknown = SUBMIT_DRAFT_VERB.readResult;
+/** A well-formed id: 16 lowercase hex digits. */
+const ID_DIGITS = 16;
+const ID = "a".repeat(ID_DIGITS);
+const SEEN: { readonly id: string; readonly text: string } = { id: ID, text: "fix the tests" };
 
 describe("the submitDraft verb", () => {
   test("is in the table, addresses its seat and is offered behind submit-draft in the hello", () => {
@@ -20,28 +25,69 @@ describe("the submitDraft verb", () => {
     expect(VERB_CAPABILITIES).toContain(SUBMIT_DRAFT_CAPABILITY);
   });
 
-  test("takes the seat and nothing else", () => {
-    expect<unknown>(SUBMIT_DRAFT_VERB.parseArguments({ seat: "agent" })).toEqual(accepts({ seat: "agent" }));
+  test("takes a seat alone, to look, or a seat and the draft's id, to press", () => {
+    expect<unknown>(SUBMIT_DRAFT_VERB.parseArguments({ seat: "agent" })).toEqual(
+      accepts({ seat: "agent", draft: undefined }),
+    );
+    expect<unknown>(SUBMIT_DRAFT_VERB.parseArguments({ seat: "agent", draft: ID })).toEqual(
+      accepts({ seat: "agent", draft: ID }),
+    );
     expect<unknown>(SUBMIT_DRAFT_VERB.parseArguments({})).toEqual(refusal("missing seat"));
+  });
+
+  test("refuses a draft that is not an id seatd gave, such as the text itself, so it is never pressed on a guess", () => {
+    const reason = "draft must be the 16 lowercase hex digits a look returned as draft.id";
+    expect<unknown>(SUBMIT_DRAFT_VERB.parseArguments({ seat: "agent", draft: "fix the tests" })).toEqual(
+      refusal(reason),
+    );
+    expect<unknown>(SUBMIT_DRAFT_VERB.parseArguments({ seat: "agent", draft: ID.toUpperCase() })).toEqual(
+      refusal(reason),
+    );
+    expect<unknown>(SUBMIT_DRAFT_VERB.parseArguments({ seat: "agent", draft: 7 })).toEqual(refusal(reason));
   });
 });
 
 describe("a reply to submitDraft", () => {
   runRows(read, [
     {
+      name: "a look that found a draft reads its text and id, with no Enter",
+      result: { outcome: "draft", enterPresses: 0, screenHash: "1a", draft: SEEN },
+      expected: accepts({ outcome: "draft", enterPresses: 0, screenHash: "1a", draft: SEEN }),
+    },
+    {
+      name: "a changed draft reads the text the box holds now, with no Enter",
+      result: { outcome: "draftChanged", enterPresses: 0, screenHash: "1b", draft: SEEN },
+      expected: accepts({ outcome: "draftChanged", enterPresses: 0, screenHash: "1b", draft: SEEN }),
+    },
+    {
       name: "a submitted draft reads its one Enter and the hash",
       result: { outcome: "submitted", enterPresses: 1, screenHash: "1a2b" },
-      expected: accepts({ outcome: "submitted", enterPresses: 1, screenHash: "1a2b" }),
+      expected: accepts({ outcome: "submitted", enterPresses: 1, screenHash: "1a2b", draft: undefined }),
+    },
+    {
+      name: "a seat that ended after the Enter reads its one Enter",
+      result: { outcome: "seatEnded", enterPresses: 1, screenHash: "1c" },
+      expected: accepts({ outcome: "seatEnded", enterPresses: 1, screenHash: "1c", draft: undefined }),
     },
     {
       name: "an empty box reads noDraft with no Enter",
       result: { outcome: "noDraft", enterPresses: 0, screenHash: "0" },
-      expected: accepts({ outcome: "noDraft", enterPresses: 0, screenHash: "0" }),
+      expected: accepts({ outcome: "noDraft", enterPresses: 0, screenHash: "0", draft: undefined }),
     },
     {
       name: "an outcome a newer daemon added reads as unknown, not as a broken reply",
       result: { outcome: "queued", enterPresses: 1, screenHash: "9" },
-      expected: accepts({ outcome: "unknown", enterPresses: 1, screenHash: "9" }),
+      expected: accepts({ outcome: "unknown", enterPresses: 1, screenHash: "9", draft: undefined }),
+    },
+    {
+      name: "a draft outcome without the draft cannot be read",
+      result: { outcome: "draft", enterPresses: 0, screenHash: "9" },
+      expected: refusal("reply has no draft"),
+    },
+    {
+      name: "a draft without its text cannot be read",
+      result: { outcome: "draftChanged", enterPresses: 0, screenHash: "9", draft: { id: ID } },
+      expected: refusal("reply has no valid draft"),
     },
     {
       name: "a reply with no outcome cannot be read",

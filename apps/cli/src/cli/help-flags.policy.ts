@@ -71,6 +71,8 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "--annotations": "JSON object mapping question text to { notes?: string }",
   "--deny": "decline the pending AskUserQuestion instead of answering it",
   "--message": "optional refusal text sent with --deny",
+  "--draft":
+    "press Enter once on the text whose id a look printed; without it, submit-draft only looks and presses nothing",
 };
 
 /** Each value flag's placeholder, as the synopses write it. */
@@ -108,6 +110,7 @@ const FLAG_VALUE_NAMES: Readonly<Record<string, string>> = {
   "--answers": "<json>",
   "--annotations": "<json>",
   "--message": "<text>",
+  "--draft": "<id>",
 };
 
 /** Flags whose shared words would mislead on one command. */

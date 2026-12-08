@@ -11,6 +11,8 @@ import { makeFolders, newScratchFolder, removeFolder } from "./_scratch-folder.t
 const REPOSITORY = Bun.fileURLToPath(new URL("../../..", import.meta.url)).replace(/\/$/u, "");
 const DAEMON_ENTRY = `${REPOSITORY}/apps/feature-daemon/src/main.ts`;
 const RUN_TIMEOUT_MS = 20_000;
+/** Long enough for a wait's spinner to turn, and well inside a run's time. */
+const DRAFT_WAIT_MS = 1500;
 const BOOT_TIMEOUT_MS = 15_000;
 const POLL_MS = 100;
 /** How long a PTY is read after its program ends, for the last bytes to arrive. */
@@ -56,6 +58,8 @@ function daemonEnv(home: string, root: string): Record<string, string> {
       `SEATD_ROOT=${root}`,
       "SEATD_TERMINAL_HOLDER=off",
       `SEATD_MAX_SEATS=${MAX_SEATS}`,
+      // A plain program's whole screen is its input, so a message to one waits out this window on the real clock.
+      `SEATD_DRAFT_WAIT_WINDOW_MS=${DRAFT_WAIT_MS}`,
     ),
   };
 }

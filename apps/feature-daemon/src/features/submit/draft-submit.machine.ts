@@ -15,11 +15,12 @@ type StateOf<Kind extends DraftSubmitState["kind"]> = Extract<DraftSubmitState, 
 interface Reading {
   readonly line: InputLine;
   readonly view: EntryView;
+  readonly draftId: string;
 }
 
 function readingOf(event: DraftSubmitInput): Reading | undefined {
   if (event.kind === "observed" || event.kind === "deadline") {
-    return { line: event.inputLine, view: event.view };
+    return { line: event.inputLine, view: event.view, draftId: event.draftId };
   }
   return undefined;
 }
@@ -32,16 +33,22 @@ function rejected(state: DraftSubmitState, event: DraftSubmitInput): DraftSubmit
   return { state, effects: [{ kind: "rejected", event: event.kind, state: state.kind }] };
 }
 
-/** An event no step waits for: the seat going ends the submit, anything else is refused. */
+/**
+ * An event no step waits for: the seat going ends the submit, anything else is refused. Gone before Enter reached it,
+ * the seat is gone; gone after, it ended on that Enter, which is counted (a draft like `/exit` ends its program).
+ */
 function unexpected(
   state: DraftSubmitState,
   event: DraftSubmitInput,
-  enterPresses: number,
+  options: { readonly isEnterPressed: boolean },
 ): DraftSubmitTransition {
-  if (event.kind === "seatGone") {
-    return finish({ kind: "seatGone", enterPresses });
+  if (event.kind !== "seatGone") {
+    return rejected(state, event);
   }
-  return rejected(state, event);
+  if (options.isEnterPressed) {
+    return finish({ kind: "seatEnded", enterPresses: 1 });
+  }
+  return finish({ kind: "seatGone", enterPresses: 0 });
 }
 
 /** A box the frame draws and whose text seatd read: a box drawn but read as unavailable holds nothing known. */
@@ -54,16 +61,19 @@ function start(state: StateOf<"idle">, event: DraftSubmitInput): DraftSubmitTran
     return rejected(state, event);
   }
   return {
-    state: { kind: "looking", limits: event.limits },
+    state: { kind: "looking", limits: event.limits, expected: event.expected },
     effects: [{ kind: "awaitInput", timeoutMs: 0, pollMs: event.limits.pollMs }],
   };
 }
 
-/** The one look: Enter goes only when the frame showed the box drawn, holding text, with no dialog. */
+/**
+ * The one look. A look reports the box's text and id and presses nothing. A press sends Enter only when the frame
+ * showed the box drawn, holding the text whose id it was given, with no dialog; other text is reported as it is now.
+ */
 function looking(state: StateOf<"looking">, event: DraftSubmitInput): DraftSubmitTransition {
   const reading = readingOf(event);
   if (reading === undefined) {
-    return unexpected(state, event, 0);
+    return unexpected(state, event, { isEnterPressed: false });
   }
   if (reading.view === "dialog") {
     return finish({ kind: "dialog", enterPresses: 0 });
@@ -74,12 +84,19 @@ function looking(state: StateOf<"looking">, event: DraftSubmitInput): DraftSubmi
   if (isInputEmpty(reading.line)) {
     return finish({ kind: "noDraft", enterPresses: 0 });
   }
+  const draft = { id: reading.draftId, text: reading.line };
+  if (state.expected === undefined) {
+    return finish({ kind: "draft", enterPresses: 0, draft });
+  }
+  if (state.expected !== draft.id) {
+    return finish({ kind: "draftChanged", enterPresses: 0, draft });
+  }
   return { state: { kind: "entering", limits: state.limits }, effects: [{ kind: "sendKeys", keys: ENTER }] };
 }
 
 function entering(state: StateOf<"entering">, event: DraftSubmitInput): DraftSubmitTransition {
   if (event.kind !== "bytesSent") {
-    return unexpected(state, event, 0);
+    return unexpected(state, event, { isEnterPressed: false });
   }
   return {
     state: { kind: "awaitingCleared" },
@@ -94,7 +111,7 @@ function entering(state: StateOf<"entering">, event: DraftSubmitInput): DraftSub
 function awaitingCleared(state: StateOf<"awaitingCleared">, event: DraftSubmitInput): DraftSubmitTransition {
   const reading = readingOf(event);
   if (reading === undefined) {
-    return unexpected(state, event, 1);
+    return unexpected(state, event, { isEnterPressed: true });
   }
   if (isBoxRead(reading) && isInputEmpty(reading.line)) {
     return finish({ kind: "submitted", enterPresses: 1 });
@@ -107,9 +124,10 @@ function awaitingCleared(state: StateOf<"awaitingCleared">, event: DraftSubmitIn
 
 /**
  * The draft-submit machine (06-state-machines.md). It submits text already in a seat's input box, which seatd did not
- * type: it looks at the frame once and presses Enter only when that frame showed the box drawn, holding text, with no
- * dialog, then watches the box for the closed loop's wait. It presses Enter at most once and sends no other key, so it
- * never types, edits or clears text, and a dialog that opens after its Enter is never answered by a second one.
+ * type, in two calls: a look reports the box's text and its id and presses nothing; a press given that id looks at the
+ * frame once and presses Enter only when that frame showed the box drawn, holding that same text, with no dialog, then
+ * watches the box for the closed loop's wait. It presses Enter at most once and sends no other key, so it never types,
+ * edits or clears text, and a dialog that opens after its Enter is never answered by a second one.
  */
 export function transitionDraftSubmit(
   state: DraftSubmitState,

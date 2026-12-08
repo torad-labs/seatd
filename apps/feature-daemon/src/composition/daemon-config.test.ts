@@ -202,6 +202,7 @@ const CUSTOM_TIMINGS = {
   pasteConfirmWindowMs: 240_000,
   modalHoldWindowMs: 60_000,
   inputWaitWindowMs: 120_000,
+  draftWaitWindowMs: 5000,
 };
 
 describe("generic PTY server configuration", () => {
@@ -240,12 +241,14 @@ describe("generic PTY server configuration", () => {
       ["SEATD_PASTE_CONFIRM_WINDOW_MS", "240000"],
       ["SEATD_DIALOG_HOLD_WINDOW_MS", "60000"],
       ["SEATD_INPUT_WAIT_WINDOW_MS", "120000"],
+      ["SEATD_DRAFT_WAIT_WINDOW_MS", "5000"],
     );
     expect(config.notificationTimeoutMs).toBe(CUSTOM_TIMINGS.notificationTimeoutMs);
     expect(config.submitLimits.waitMs).toBe(CUSTOM_TIMINGS.waitMs);
     expect(config.pasteConfirmWindowMs).toBe(CUSTOM_TIMINGS.pasteConfirmWindowMs);
     expect(config.modalHoldWindowMs).toBe(CUSTOM_TIMINGS.modalHoldWindowMs);
     expect(config.inputWaitWindowMs).toBe(CUSTOM_TIMINGS.inputWaitWindowMs);
+    expect(config.draftWaitWindowMs).toBe(CUSTOM_TIMINGS.draftWaitWindowMs);
     expect(() => load(["HOME", "/h"], ["SEATD_WATCHDOG_TIMEOUT_MS", "4000"])).toThrow(
       "SEATD_WATCHDOG_TIMEOUT_MS",
     );

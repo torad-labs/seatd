@@ -5,6 +5,7 @@ import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatInputGate } from "#kernel/seat-input-gate.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import {
+  DRAFT_WAIT_WINDOW_MS,
   INPUT_WAIT_WINDOW_MS,
   MODAL_HOLD_WINDOW_MS,
   PASTE_CONFIRM_WINDOW_MS,
@@ -218,6 +219,7 @@ export interface MessagingServiceDeps {
   readonly pasteConfirmWindowMs?: number | undefined;
   readonly modalHoldWindowMs?: number | undefined;
   readonly inputWaitWindowMs?: number | undefined;
+  readonly draftWaitWindowMs?: number | undefined;
   readonly repository: DeliveryRepository;
   readonly ids: IdSource;
   readonly clock: Clock;
@@ -273,6 +275,7 @@ export function createMessagingService(deps: MessagingServiceDeps): MessagingSer
     pasteConfirmWindowMs: deps.pasteConfirmWindowMs ?? PASTE_CONFIRM_WINDOW_MS,
     modalHoldWindowMs: deps.modalHoldWindowMs ?? MODAL_HOLD_WINDOW_MS,
     inputWaitWindowMs: deps.inputWaitWindowMs ?? INPUT_WAIT_WINDOW_MS,
+    draftWaitWindowMs: deps.draftWaitWindowMs ?? DRAFT_WAIT_WINDOW_MS,
     repository,
     clock,
     logger: deps.logger,
@@ -283,6 +286,7 @@ export function createMessagingService(deps: MessagingServiceDeps): MessagingSer
     claims: createClaimStore(repository, maxClaimKeys),
     baselinePaths: new Map<string, string>(),
     inputWaitSince: new Map<string, number>(),
+    draftWaitSince: new Map<string, number>(),
   };
   // The lanes being driven now. Looks may overlap, and a lane never does: two drives of one lane would paste
   // one row twice or two messages into one seat at once, while a slow lane must not hold back another's rows.

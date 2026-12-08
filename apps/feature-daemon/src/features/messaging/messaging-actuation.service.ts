@@ -1,5 +1,5 @@
 import type { SeatName } from "#kernel/seat-name.ts";
-import { INPUT_NOT_SHOWN } from "./delivery.policy.ts";
+import { DRAFT_IN_INPUT, INPUT_NOT_SHOWN } from "./delivery.policy.ts";
 import type { HoldReason, StoredDelivery } from "./delivery.types.ts";
 import type { MessageChannelOutcome } from "./message-channel.port.ts";
 import { deliverOverChannel, holdNative, prepareChannel } from "./messaging-channel.service.ts";
@@ -82,18 +82,46 @@ function holdOrGiveUp(state: MessagingState, delivery: StoredDelivery, cause: Ho
  * written or typed, and looked at again next cycle, until the box shows or this daemon has found it missing for
  * the window; then it fails with nothing pasted, and a resend is safe.
  */
-function waitForInput(
+function waitForInput(state: MessagingState, row: StoredDelivery): Waited {
+  return waitOrRefuse(state, row, {
+    since: state.inputWaitSince,
+    windowMs: state.inputWaitWindowMs,
+    reason: INPUT_NOT_SHOWN,
+  });
+}
+
+/**
+ * Waits for an input that holds text to empty. The text is a draft someone is writing, a message the program moved
+ * back to its input, or the message before this one that a busy program has not taken yet, and no key that would
+ * clear it is ever sent. So the row is left as the store has it, nothing written or typed, and looked at again next
+ * cycle, until the input is empty or this daemon has found text in it for the window; then it fails with nothing
+ * pasted and that text as it was, and a resend is safe once the input is empty.
+ */
+function waitForDraft(state: MessagingState, row: StoredDelivery): Waited {
+  return waitOrRefuse(state, row, {
+    since: state.draftWaitSince,
+    windowMs: state.draftWaitWindowMs,
+    reason: DRAFT_IN_INPUT,
+  });
+}
+
+/** What a wait before the paste came to: the row waits on, or its window ran out and it is settled failed. */
+type Waited = { readonly kind: "settled" } | { readonly kind: "paused" };
+
+/** One look of a wait kept in memory: the row is refused with `reason` once it has waited the window, and waits on until then. */
+function waitOrRefuse(
   state: MessagingState,
   row: StoredDelivery,
-): { readonly kind: "settled" } | { readonly kind: "paused" } {
+  wait: { readonly since: Map<string, number>; readonly windowMs: number; readonly reason: string },
+): Waited {
   const now = state.clock.now();
-  const since = state.inputWaitSince.get(row.messageId) ?? now;
-  if (now - since >= state.inputWaitWindowMs) {
-    state.inputWaitSince.delete(row.messageId);
-    refuse(state, row, { reason: INPUT_NOT_SHOWN });
+  const since = wait.since.get(row.messageId) ?? now;
+  if (now - since >= wait.windowMs) {
+    wait.since.delete(row.messageId);
+    refuse(state, row, { reason: wait.reason });
     return { kind: "settled" };
   }
-  state.inputWaitSince.set(row.messageId, since);
+  wait.since.set(row.messageId, since);
   return { kind: "paused" };
 }
 
@@ -146,7 +174,8 @@ function passNative(state: MessagingState, row: StoredDelivery): Gated {
 /**
  * Everything before the paste, in the seat's turn. A probe that cannot read the frame cannot show it clear of
  * a modal, so the paste waits as it would for one; the probe's error joins the cycle's failures, so it is logged.
- * A frame clear of modals still waits for the program's input box when its harness draws one.
+ * A frame clear of modals still waits for the program's input box when its harness draws one, and for an input that
+ * holds text to empty.
  */
 function passGates(state: MessagingState, row: StoredDelivery, failures: unknown[]): Gated {
   // No paste may start at all, as while the daemon stops: nothing is written, so the next daemon drives the
@@ -184,6 +213,10 @@ function passGates(state: MessagingState, row: StoredDelivery, failures: unknown
     return waitForInput(state, row);
   }
   state.inputWaitSince.delete(row.messageId);
+  if (state.submit.holdsDraft?.(row.recipient) === true) {
+    return waitForDraft(state, row);
+  }
+  state.draftWaitSince.delete(row.messageId);
   return { kind: "ready", row: writeIntent(state, row) };
 }
 

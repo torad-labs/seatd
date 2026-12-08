@@ -1,3 +1,4 @@
+import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { createSeatInputGate, type SeatInputGate } from "#kernel/seat-input-gate.ts";
@@ -24,6 +25,17 @@ const START_MS = 1000;
 const WAIT_MS = 2000;
 const POLL_MS = 5;
 const ENTER = "\r";
+/** The wire's draft id: the first 16 hex digits of the text's SHA-256, written out here so the tests pin it. */
+const DRAFT_ID_DIGITS = 16;
+/** Eight parts of eight hex digits: 64, as SHA-256 writes. Each part starts from its own seed. */
+const DIGEST_PARTS = 8;
+const DIGEST_SEED = 7;
+const DIGEST_BASE = 131;
+/** Below 2^28, so each part is at most 7 hex digits and padded to 8. */
+const DIGEST_MODULUS = 268_435_399;
+const DIGEST_PART_DIGITS = 8;
+const HEX_RADIX = 16;
+const HOST = { kind: "host" } as const;
 
 const limits: SubmitLimits = { maxAttempts: 3, waitMs: WAIT_MS, pollMs: POLL_MS };
 
@@ -110,6 +122,32 @@ async function settle<Settled>(clock: ManualClock, pending: Promise<Settled>): P
   throw new Error("the draft submit never settled");
 }
 
+/**
+ * A stand-in for SHA-256 that, like it, is 64 lowercase hex digits and differs for different text. Runtime APIs live
+ * in adapters, so the feature's tests do not reach Bun's hasher; the e2e test pins the real SHA-256.
+ */
+function sha256(text: string): string {
+  const seeds = Array.from(
+    { length: DIGEST_PARTS },
+    (_unused: unknown, part: number): number => DIGEST_SEED + part,
+  );
+  return seeds
+    .map((seed: number): string => {
+      const digest = [...text].reduce(
+        (hash: number, unit: string): number =>
+          (hash * DIGEST_BASE + (unit.codePointAt(0) ?? 0)) % DIGEST_MODULUS,
+        seed,
+      );
+      return digest.toString(HEX_RADIX).padStart(DIGEST_PART_DIGITS, "0");
+    })
+    .join("");
+}
+
+/** The id the wire gives a draft whose text is `text`: its digest's first 16 hex digits. */
+function idOf(text: string): string {
+  return sha256(text).slice(0, DRAFT_ID_DIGITS);
+}
+
 function turnScreenOf(screen: ScreenObserverMemory, program: Program): TurnScreen {
   return {
     readInputLine: (target: SeatName): Result<InputLine, SeatGone> => screen.readInputLine(target),
@@ -192,6 +230,7 @@ function verbsOf(
     limits,
     seatInput: parts.gate,
     hasInputBox: (): boolean => hasInputBox,
+    sha256,
   });
   return draftSubmitVerbs({
     seats: {
@@ -227,5 +266,18 @@ function draftWorld(options: DraftWorldOptions = {}): DraftWorld {
   };
 }
 
+/** A look at the seat's box, as the host asks it: no `draft`, so no key. */
+function lookAt(world: DraftWorld, target: SeatName = seat): Promise<VerbReply> {
+  return settle(
+    world.clock,
+    world.verbs.submitDraft.run({ principal: HOST, args: { seat: target, draft: undefined } }),
+  );
+}
+
+/** A press on the draft whose id the caller saw. */
+function pressOn(world: DraftWorld, draft: string, target: SeatName = seat): Promise<VerbReply> {
+  return settle(world.clock, world.verbs.submitDraft.run({ principal: HOST, args: { seat: target, draft } }));
+}
+
 export type { DraftWorld, DraftWorldOptions };
-export { draftWorld, ENTER, seat, seatNamed, settle, WAIT_MS };
+export { draftWorld, ENTER, HOST, idOf, lookAt, pressOn, seat, seatNamed, settle, WAIT_MS };

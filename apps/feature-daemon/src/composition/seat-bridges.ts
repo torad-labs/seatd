@@ -214,7 +214,8 @@ export function createSeatSubmit(deps: SeatSubmitDeps): SubmitService {
 /**
  * The draft submit, pressing its one Enter through the seat service's turnless write inside the seat's input turn,
  * which it takes itself. It reads the frame as the turn entry does: the box the seat's harness profile names, and
- * whether a dialog has focus. A seat whose profile names no box is refused before anything is read.
+ * whether a dialog has focus. A seat whose profile names no box is refused before anything is read. A draft's id comes
+ * from the SHA-256 of its text.
  */
 export function createSeatDraftSubmit(deps: SeatSubmitDeps): DraftSubmitService {
   const { seats } = deps;
@@ -228,5 +229,6 @@ export function createSeatDraftSubmit(deps: SeatSubmitDeps): DraftSubmitService 
     limits: deps.limits,
     seatInput: deps.seatInput,
     hasInputBox: (seat: SeatName): boolean => deps.harnessOf(seat)?.inputBox !== undefined,
+    sha256: (text: string): string => new Bun.CryptoHasher("sha256").update(text).digest("hex"),
   });
 }

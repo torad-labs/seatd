@@ -2,6 +2,7 @@ import type { SeatdClient } from "@seatd/client/seatd-client";
 import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
 import type { DeliveryStatusResult } from "@seatd/protocol/verb-results-messaging";
 import type { SubmitResult } from "@seatd/protocol/verb-results-seat-input";
+import { DRAFT_IN_INPUT, DRAFT_WAIT_WINDOW_MS } from "#features/messaging/delivery.policy.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { type BootedDaemon, bootDaemon, drive, makeHome, unwrap } from "./_harness.ts";
 import { ENTER, type LineSeat, lineSeatLauncher, pasteOf } from "./_line-seat.ts";
@@ -119,12 +120,12 @@ async function deliveryState(client: SeatdClient, messageId: string): Promise<De
 /** Drives the clock until the delivery's closed loop has answered and the row has left `actuating`. */
 async function untilPastActuating(
   daemon: BootedDaemon,
-  options: { readonly client: SeatdClient; readonly messageId: string },
+  options: { readonly client: SeatdClient; readonly messageId: string; readonly budgetMs?: number },
 ): Promise<DeliveryStatusResult> {
   const { client, messageId } = options;
   await advanceUntil(
     daemon,
-    { budgetMs: DELIVERY_BUDGET_MS, what: "the delivery past actuating" },
+    { budgetMs: options.budgetMs ?? DELIVERY_BUDGET_MS, what: "the delivery past actuating" },
     async () => {
       const { state } = await deliveryState(client, messageId);
       return PAST_ACTUATING.includes(state);
@@ -255,20 +256,28 @@ async function untilScreenShows(
 
 describe("a draft in a seat's input", () => {
   test(
-    "a queued message and a submit verb find the draft and type nothing, the draft stays, and a resend goes through once it is sent",
+    "a queued message waits on the draft and then fails, a submit verb finds it, neither types anything, the draft stays, and a resend goes through once it is sent",
     async () => {
       const { daemon, seat } = await bootWithSeats(["builder-a"]);
       const builderA = seat("builder-a");
       unwrap(await daemon.host.write({ seat: "builder-a", bytes: DRAFT }));
       await untilScreenShows(daemon, { seat: "builder-a", text: DRAFT });
 
-      // The pump's row fails at its turn with its reason, and the seat was sent no byte of it.
+      // The pump's row waits for the draft to go, then fails with its reason and its kind, and the seat was sent
+      // no byte of it.
       const queued = unwrap(await daemon.host.sendMessage({ seat: "builder-a", text: "pump note" }));
-      const failed = await untilPastActuating(daemon, { client: daemon.host, messageId: queued.messageId });
+      const failed = await untilPastActuating(daemon, {
+        client: daemon.host,
+        messageId: queued.messageId,
+        budgetMs: DRAFT_WAIT_WINDOW_MS + DELIVERY_BUDGET_MS,
+      });
       expect(failed).toMatchObject({
         state: "failed",
-        failureReason: "draft in the input box: nothing pasted",
+        failureReason: DRAFT_IN_INPUT,
+        failureKind: "draft-in-input",
+        route: "terminal",
       });
+      expect(failed.updatedAt - failed.enqueuedAt).toBeGreaterThanOrEqual(DRAFT_WAIT_WINDOW_MS);
 
       // The submit verb ends the same way, with nothing pressed.
       const receipt = unwrap(

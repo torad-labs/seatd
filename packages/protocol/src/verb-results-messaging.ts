@@ -3,6 +3,7 @@ import { ok, type ParseResult } from "./protocol-result.ts";
 import {
   isNumber,
   isString,
+  memberOrUnknown,
   type OrUnknown,
   objectOf,
   requireMember,
@@ -44,6 +45,8 @@ type DeliveryProgress = Pick<
   | "enqueuedAt"
   | "updatedAt"
   | "lastCheck"
+  | "route"
+  | "failureKind"
 >;
 
 function readDeliveryIdentity(result: JsonObject): ParseResult<DeliveryIdentity> {
@@ -123,6 +126,8 @@ function readDeliveryProgress(result: JsonObject): ParseResult<DeliveryProgress>
     enqueuedAt: enqueuedAt.value,
     updatedAt: updatedAt.value,
     lastCheck: lastCheck.value,
+    route: memberOrUnknown(result, "route", { members: DELIVERY_ROUTES }),
+    failureKind: memberOrUnknown(result, "failureKind", { members: DELIVERY_FAILURE_KINDS }),
   });
 }
 
@@ -160,6 +165,27 @@ export const DELIVERY_CHECKS = [
 /** One of the four, or `"unknown"` for a reason a newer daemon added. */
 export type DeliveryCheck = OrUnknown<(typeof DELIVERY_CHECKS)[number]>;
 
+/**
+ * How a message reaches its seat: typed into its terminal's input, sent over its program's own message channel, or
+ * handed to a pipe seat's program as a line. A pipe seat has no screen to read.
+ */
+export const DELIVERY_ROUTES = ["terminal", "channel", "pipe"] as const;
+
+/** One of the three, or `"unknown"` from a daemon built before the field, which says nothing of the route. */
+export type DeliveryRoute = OrUnknown<(typeof DELIVERY_ROUTES)[number]>;
+
+/**
+ * The failures after which the daemon knows it sent the seat no key: the seat's input held text for the whole wait
+ * and that text was left as it was, the input was not drawn at the message's turn, or the program never drew it.
+ */
+export const DELIVERY_FAILURE_KINDS = ["draft-in-input", "input-hidden", "input-not-shown"] as const;
+
+/**
+ * One of the three, or `"unknown"`: a row that did not fail, a failure of another kind, which may have typed
+ * something, or a daemon built before the field. Only a named kind is ground for saying nothing was typed.
+ */
+export type DeliveryFailureKind = OrUnknown<(typeof DELIVERY_FAILURE_KINDS)[number]>;
+
 /** One outbox row (§4.1), in the wire's camelCase. Times are the daemon's wall milliseconds. */
 export interface DeliveryStatusResult {
   readonly messageId: string;
@@ -181,6 +207,8 @@ export interface DeliveryStatusResult {
    * confirmed: the daemon sends it as null then.
    */
   readonly lastCheck: DeliveryCheck | undefined;
+  readonly route: DeliveryRoute;
+  readonly failureKind: DeliveryFailureKind;
 }
 
 export function readSendMessageResult(result: JsonValue): ParseResult<SendMessageResult> {

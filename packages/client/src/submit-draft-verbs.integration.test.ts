@@ -3,7 +3,7 @@ import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { connectTo, HELLO, startRecordingDaemon } from "./_fake-daemon.ts";
 
 /*
- * `submitDraft` against a daemon that speaks protocol 1 by hand: what the call sends, how its reply reads, a refusal
+ * `submitDraft` against a daemon that speaks protocol 1 by hand: what a look and a press send, how their replies read, a refusal
  * passed on as the daemon gave it, and `daemon-too-old` with nothing sent to a daemon that does not list
  * `submit-draft`.
  */
@@ -18,29 +18,51 @@ const DRAFT_HELLO: JsonValue = {
   },
 };
 
+/** A draft id as a look gives it: 16 lowercase hex digits. */
+const ID_DIGITS = 16;
+const ID = "c".repeat(ID_DIGITS);
+
 describe("submitDraft", () => {
-  test("sends the seat alone and reads the outcome, the Enter presses and the hash", async () => {
+  test("a look sends the seat alone and reads the draft's text and id, with no Enter", async () => {
+    const draft = { id: ID, text: "fix the tests" };
     const { daemon, seen } = startRecordingDaemon(
-      [{ ok: true, result: { outcome: "submitted", enterPresses: 1, screenHash: "1f" } }],
+      [{ ok: true, result: { outcome: "draft", enterPresses: 0, screenHash: "1e", draft } }],
       DRAFT_HELLO,
     );
     const client = await connectTo(daemon);
-    expect(await client.submitDraft("agent")).toEqual({
+    expect(await client.submitDraft({ seat: "agent" })).toEqual({
       ok: true,
-      value: { outcome: "submitted", enterPresses: 1, screenHash: "1f" },
+      value: { outcome: "draft", enterPresses: 0, screenHash: "1e", draft },
     });
     expect(seen).toEqual([{ verb: "submitDraft", args: { seat: "agent" } }]);
     client.close();
     daemon.stop();
   });
 
+  test("a press sends the seat and the draft's id and reads the outcome, the Enter presses and the hash", async () => {
+    const { daemon, seen } = startRecordingDaemon(
+      [{ ok: true, result: { outcome: "submitted", enterPresses: 1, screenHash: "1f" } }],
+      DRAFT_HELLO,
+    );
+    const client = await connectTo(daemon);
+    expect(await client.submitDraft({ seat: "agent", draft: ID })).toEqual({
+      ok: true,
+      value: { outcome: "submitted", enterPresses: 1, screenHash: "1f", draft: undefined },
+    });
+    expect(seen).toEqual([{ verb: "submitDraft", args: { seat: "agent", draft: ID } }]);
+    client.close();
+    daemon.stop();
+  });
+});
+
+describe("submitDraft refused", () => {
   test("a refusal reaches the caller with the daemon's code and reason", async () => {
     const { daemon } = startRecordingDaemon(
       [{ ok: false, error: "UNKNOWN_SEAT", reason: "no screen for seat: ghost" }],
       DRAFT_HELLO,
     );
     const client = await connectTo(daemon);
-    expect(await client.submitDraft("ghost")).toEqual({
+    expect(await client.submitDraft({ seat: "ghost" })).toEqual({
       ok: false,
       error: { kind: "refused", error: "UNKNOWN_SEAT", reason: "no screen for seat: ghost" },
     });
@@ -51,7 +73,7 @@ describe("submitDraft", () => {
   test("a daemon without submit-draft is told daemon-too-old and is sent nothing", async () => {
     const { daemon, seen } = startRecordingDaemon([], HELLO);
     const client = await connectTo(daemon);
-    expect(await client.submitDraft("agent")).toEqual({
+    expect(await client.submitDraft({ seat: "agent" })).toEqual({
       ok: false,
       error: {
         kind: "refused",

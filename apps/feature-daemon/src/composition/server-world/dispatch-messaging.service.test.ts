@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { buildOkFrame } from "@seatd/protocol/frame-builders";
 import { encodeFrame } from "@seatd/protocol/frame-codec";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
+import { DRAFT_IN_INPUT, INPUT_HIDDEN, INPUT_NOT_SHOWN } from "#features/messaging/delivery.policy.ts";
 import { jsonStringBytes } from "#kernel/json-string-bytes.ts";
 import {
   builder,
@@ -245,6 +246,8 @@ describe("a delivery row", () => {
       enqueuedAt: 1000,
       updatedAt: 1500,
       lastCheck: null,
+      route: "terminal",
+      failureKind: null,
     });
     world.features.deliveries.insert({ ...queuedRow(), messageId: "message-10" });
     const queued = replyOf(await world.run("deliveryStatus", { messageId: "message-10" }));
@@ -252,5 +255,33 @@ describe("a delivery row", () => {
     expect(queued.failureReason).toBeNull();
     expect(queued.baselineBytes).toBeNull();
     expect(queued.lastCheck).toBeNull();
+  });
+});
+
+describe("a delivery row's route and failure kind", () => {
+  test("a failure that sent the seat no key is named by its kind, and any other failure by none", async () => {
+    const world = harness();
+    const kinds = [
+      [DRAFT_IN_INPUT, "draft-in-input"],
+      [INPUT_HIDDEN, "input-hidden"],
+      [INPUT_NOT_SHOWN, "input-not-shown"],
+      ["modal-held", null],
+    ] as const;
+    for (const [failureReason, failureKind] of kinds) {
+      const messageId = `message-${failureKind}`;
+      world.features.deliveries.insert({ ...queuedRow(), messageId, state: "failed", failureReason });
+      const row = replyOf(await world.run("deliveryStatus", { messageId }));
+      expect(row.failureKind).toBe(failureKind);
+    }
+  });
+
+  test("a message for the program's own channel says so, and one typed into the terminal says that", async () => {
+    const world = harness();
+    world.features.deliveries.insert({ ...queuedRow(), messageId: "message-typed" });
+    world.features.deliveries.insert({ ...queuedRow(), messageId: "message-channel", delivery: "channel" });
+    expect(replyOf(await world.run("deliveryStatus", { messageId: "message-typed" })).route).toBe("terminal");
+    expect(replyOf(await world.run("deliveryStatus", { messageId: "message-channel" })).route).toBe(
+      "channel",
+    );
   });
 });

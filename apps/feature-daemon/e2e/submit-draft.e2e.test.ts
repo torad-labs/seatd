@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
+import type { SubmitDraftResult } from "@seatd/protocol/verb-submit-draft";
 import { createCleanups } from "./_cleanups.ts";
 import {
   type BootedDaemon,
@@ -17,13 +18,15 @@ import { CLEAR_SCREEN } from "./_terminal-codes.ts";
 
 /*
  * `submitDraft` through the whole daemon: a real client, the dispatcher, the seat's input turn and the screen engine
- * reading the frame the sim program drew. Each write to a seat plays its program's next turn, so the recording shows
- * every key the verb pressed and the screen shows how many turns it caused.
+ * reading the frame the sim program drew. A look reports the box's text and its id, the first 16 hex digits of the
+ * text's SHA-256, and presses nothing; a press given that id presses Enter once. Each write to a seat plays its
+ * program's next turn, so the recording shows every key the verb pressed and the screen how many turns it caused.
  */
 
 const NOT_CLEARED_TIMEOUT_MS = 10_000;
 const CLAUDE_RULE_WIDTH = 40;
 const CLAUDE_RULE = "─".repeat(CLAUDE_RULE_WIDTH);
+const DRAFT_ID_DIGITS = 16;
 const ENTER = "\r";
 const DRAFT = "a draft someone left in the box";
 const SECOND_TURN = "a second Enter reached the program";
@@ -33,16 +36,26 @@ function claudeBox(text: string): string {
   return `${CLEAR_SCREEN}${CLAUDE_RULE}\r\n❯ ${text}\r\n${CLAUDE_RULE}\r\n`;
 }
 
+/** The id the wire gives a draft whose text is `text`, computed here from SHA-256 so the test pins the contract. */
+function idOf(text: string): string {
+  return new Bun.CryptoHasher("sha256").update(text).digest("hex").slice(0, DRAFT_ID_DIGITS);
+}
+
 const cleanups = createCleanups();
 
 afterEach(cleanups.runAll);
+
+interface Started {
+  readonly daemon: BootedDaemon;
+  readonly recording: Recording;
+}
 
 /** A daemon whose seats have drawn `screen` already, each write to one playing the next of `turns`. */
 async function startOnScreen(
   screen: string,
   turns: readonly string[],
   options: Pick<BootOptions, "execPolicy"> = {},
-): Promise<{ readonly daemon: BootedDaemon; readonly recording: Recording }> {
+): Promise<Started> {
   const recording = createRecording();
   const daemon = await cleanups.startDaemon({
     ...options,
@@ -52,9 +65,7 @@ async function startOnScreen(
 }
 
 /** As `startOnScreen`, over a home that also has a `codex`, a program whose profile names no input box. */
-async function startWithCodex(
-  screen: string,
-): Promise<{ readonly daemon: BootedDaemon; readonly recording: Recording }> {
+async function startWithCodex(screen: string): Promise<Started> {
   const home = await makeHome();
   cleanups.add(home.remove);
   await Bun.write(`${home.providerBinDir}/codex`, "");
@@ -69,87 +80,134 @@ async function startWithCodex(
   return { daemon, recording };
 }
 
-describe("submit-draft end-to-end: Enter is pressed once", () => {
-  test("a draft in the box is submitted with one Enter, and the program takes one turn", async () => {
-    const { daemon, recording } = await startOnScreen(claudeBox(DRAFT), [
-      claudeBox(""),
-      claudeBox(SECOND_TURN),
-    ]);
-    unwrap(await daemon.host.spawn({ seat: "draft-a", provider: "claude" }));
+/** A seat whose box holds `/exit` and whose program ends on the first write, as Claude does on `/exit`. */
+async function startExiting(): Promise<Started> {
+  const recording = createRecording();
+  const encode = (text: string): Uint8Array => new TextEncoder().encode(text);
+  const daemon = await cleanups.startDaemon({
+    launcher: recordingLauncher(recording, {
+      scriptFor: () => ({
+        start: encode(claudeBox("/exit")),
+        turns: [{ output: encode("bye\r\n"), exitCode: 0 }],
+      }),
+    }),
+  });
+  return { daemon, recording };
+}
 
-    const reply = unwrap(await drive(daemon.root, daemon.host.submitDraft("draft-a")));
+function look(started: Started, seat: string): Promise<SubmitDraftResult> {
+  return drive(started.daemon.root, started.daemon.host.submitDraft({ seat })).then(unwrap);
+}
 
+function press(started: Started, seat: string, draft: string): Promise<SubmitDraftResult> {
+  return drive(started.daemon.root, started.daemon.host.submitDraft({ seat, draft })).then(unwrap);
+}
+
+describe("submit-draft end-to-end: a look, then a press on what it saw", () => {
+  test("a look reports the text and its SHA-256 id and presses nothing; the press with that id is one Enter", async () => {
+    const started = await startOnScreen(claudeBox(DRAFT), [claudeBox(""), claudeBox(SECOND_TURN)]);
+    unwrap(await started.daemon.host.spawn({ seat: "draft-a", provider: "claude" }));
+
+    const seen = await look(started, "draft-a");
+    expect(seen).toMatchObject({
+      outcome: "draft",
+      enterPresses: 0,
+      draft: { id: idOf(DRAFT), text: DRAFT },
+    });
+    expect(started.recording.typedInto("draft-a")).toEqual([]);
+
+    const reply = await press(started, "draft-a", idOf(DRAFT));
     expect(reply).toMatchObject({ outcome: "submitted", enterPresses: 1 });
     expect(reply.screenHash).toBeString();
-    expect(recording.typedInto("draft-a")).toEqual([ENTER]);
-    expect(unwrap(await daemon.host.readScreen("draft-a"))).toMatchObject({
+    expect(started.recording.typedInto("draft-a")).toEqual([ENTER]);
+    expect(unwrap(await started.daemon.host.readScreen("draft-a"))).toMatchObject({
       frame: expect.not.stringContaining(SECOND_TURN),
-    });
-    expect(unwrap(await daemon.host.readScreen("draft-a"))).toMatchObject({
-      frame: expect.not.stringContaining(DRAFT),
     });
   });
 
+  test("a press with the id of text the box no longer holds is draftChanged with the text it holds, and nothing is pressed", async () => {
+    const started = await startOnScreen(claudeBox(DRAFT), [claudeBox(SECOND_TURN)]);
+    unwrap(await started.daemon.host.spawn({ seat: "draft-b", provider: "claude" }));
+
+    const reply = await press(started, "draft-b", idOf("a draft someone left"));
+
+    expect(reply).toMatchObject({
+      outcome: "draftChanged",
+      enterPresses: 0,
+      draft: { id: idOf(DRAFT), text: DRAFT },
+    });
+    expect(started.recording.typedInto("draft-b")).toEqual([]);
+  });
+});
+
+describe("submit-draft end-to-end: after the one Enter", () => {
   test(
     "a box that keeps its text is notCleared after one Enter, and no second Enter follows",
     async () => {
-      const { daemon, recording } = await startOnScreen(claudeBox(DRAFT), [
-        claudeBox(DRAFT),
-        claudeBox(SECOND_TURN),
-      ]);
-      unwrap(await daemon.host.spawn({ seat: "draft-b", provider: "claude" }));
+      const started = await startOnScreen(claudeBox(DRAFT), [claudeBox(DRAFT), claudeBox(SECOND_TURN)]);
+      unwrap(await started.daemon.host.spawn({ seat: "draft-c", provider: "claude" }));
 
-      const reply = unwrap(await drive(daemon.root, daemon.host.submitDraft("draft-b")));
+      const reply = await press(started, "draft-c", idOf(DRAFT));
 
       expect(reply).toMatchObject({ outcome: "notCleared", enterPresses: 1 });
-      expect(recording.typedInto("draft-b")).toEqual([ENTER]);
-      expect(unwrap(await daemon.host.readScreen("draft-b"))).toMatchObject({
+      expect(started.recording.typedInto("draft-c")).toEqual([ENTER]);
+      expect(unwrap(await started.daemon.host.readScreen("draft-c"))).toMatchObject({
         frame: expect.not.stringContaining(SECOND_TURN),
       });
     },
     NOT_CLEARED_TIMEOUT_MS,
   );
+
+  test("a /exit that ends the program is seatEnded with its one Enter, not an unknown seat", async () => {
+    const started = await startExiting();
+    unwrap(await started.daemon.host.spawn({ seat: "draft-exit", provider: "claude" }));
+
+    const reply = await press(started, "draft-exit", idOf("/exit"));
+
+    expect(reply).toMatchObject({ outcome: "seatEnded", enterPresses: 1 });
+    expect(started.recording.typedInto("draft-exit")).toEqual([ENTER]);
+  });
 });
 
 describe("submit-draft end-to-end: no key is pressed", () => {
   test("an empty box is noDraft", async () => {
-    const { daemon, recording } = await startOnScreen(claudeBox(""), [claudeBox(SECOND_TURN)]);
-    unwrap(await daemon.host.spawn({ seat: "draft-c", provider: "claude" }));
+    const started = await startOnScreen(claudeBox(""), [claudeBox(SECOND_TURN)]);
+    unwrap(await started.daemon.host.spawn({ seat: "draft-d", provider: "claude" }));
 
-    const reply = unwrap(await drive(daemon.root, daemon.host.submitDraft("draft-c")));
-
-    expect(reply).toMatchObject({ outcome: "noDraft", enterPresses: 0 });
-    expect(recording.typedInto("draft-c")).toEqual([]);
+    expect(await look(started, "draft-d")).toMatchObject({ outcome: "noDraft", enterPresses: 0 });
+    expect(await press(started, "draft-d", idOf(DRAFT))).toMatchObject({
+      outcome: "noDraft",
+      enterPresses: 0,
+    });
+    expect(started.recording.typedInto("draft-d")).toEqual([]);
   });
 
   test("a box showing only Claude's placeholder is noDraft, never a draft", async () => {
-    const { daemon, recording } = await startOnScreen(claudeBox('Try "edit <filepath> to..."'), []);
-    unwrap(await daemon.host.spawn({ seat: "draft-d", provider: "claude" }));
+    const started = await startOnScreen(claudeBox('Try "edit <filepath> to..."'), []);
+    unwrap(await started.daemon.host.spawn({ seat: "draft-e", provider: "claude" }));
 
-    const reply = unwrap(await drive(daemon.root, daemon.host.submitDraft("draft-d")));
-
-    expect(reply).toMatchObject({ outcome: "noDraft", enterPresses: 0 });
-    expect(recording.typedInto("draft-d")).toEqual([]);
+    expect(await look(started, "draft-e")).toMatchObject({ outcome: "noDraft", enterPresses: 0 });
+    expect(started.recording.typedInto("draft-e")).toEqual([]);
   });
 
   test("a dialog with focus is dialog, and its choice is never answered", async () => {
-    const { daemon, recording } = await startOnScreen(TRUST_DIALOG, [claudeBox(SECOND_TURN)]);
-    unwrap(await daemon.host.spawn({ seat: "draft-e", provider: "claude" }));
+    const started = await startOnScreen(TRUST_DIALOG, [claudeBox(SECOND_TURN)]);
+    unwrap(await started.daemon.host.spawn({ seat: "draft-f", provider: "claude" }));
 
-    const reply = unwrap(await drive(daemon.root, daemon.host.submitDraft("draft-e")));
-
-    expect(reply).toMatchObject({ outcome: "dialog", enterPresses: 0 });
-    expect(recording.typedInto("draft-e")).toEqual([]);
+    expect(await look(started, "draft-f")).toMatchObject({ outcome: "dialog", enterPresses: 0 });
+    expect(await press(started, "draft-f", idOf(DRAFT))).toMatchObject({
+      outcome: "dialog",
+      enterPresses: 0,
+    });
+    expect(started.recording.typedInto("draft-f")).toEqual([]);
   });
 
   test("a screen with no box drawn is inputHidden", async () => {
-    const { daemon, recording } = await startOnScreen(`${CLEAR_SCREEN}Loading…\r\n`, []);
-    unwrap(await daemon.host.spawn({ seat: "draft-f", provider: "claude" }));
+    const started = await startOnScreen(`${CLEAR_SCREEN}Loading…\r\n`, []);
+    unwrap(await started.daemon.host.spawn({ seat: "draft-g", provider: "claude" }));
 
-    const reply = unwrap(await drive(daemon.root, daemon.host.submitDraft("draft-f")));
-
-    expect(reply).toMatchObject({ outcome: "inputHidden", enterPresses: 0 });
-    expect(recording.typedInto("draft-f")).toEqual([]);
+    expect(await look(started, "draft-g")).toMatchObject({ outcome: "inputHidden", enterPresses: 0 });
+    expect(started.recording.typedInto("draft-g")).toEqual([]);
   });
 });
 
@@ -158,7 +216,9 @@ describe("submit-draft end-to-end: refused", () => {
     const { daemon, recording } = await startWithCodex(claudeBox(DRAFT));
     unwrap(await daemon.host.spawn({ seat: "draft-codex", provider: "codex" }));
 
-    const refused = refusalOf(await drive(daemon.root, daemon.host.submitDraft("draft-codex")));
+    const refused = refusalOf(
+      await drive(daemon.root, daemon.host.submitDraft({ seat: "draft-codex", draft: idOf(DRAFT) })),
+    );
 
     expect(refused.error).toBe("BACKEND_DENIED");
     expect(refused.reason).toContain("cannot read this program's input box");
@@ -169,7 +229,7 @@ describe("submit-draft end-to-end: refused", () => {
     const { daemon, recording } = await startOnScreen(claudeBox(DRAFT), [], { execPolicy: "profiles" });
     unwrap(await daemon.host.spawn({ seat: "draft-shell", provider: "/bin/bash" }));
 
-    const refused = refusalOf(await drive(daemon.root, daemon.host.submitDraft("draft-shell")));
+    const refused = refusalOf(await drive(daemon.root, daemon.host.submitDraft({ seat: "draft-shell" })));
 
     expect(refused.error).toBe("BACKEND_DENIED");
     expect(refused.reason).toContain("login shell");
@@ -179,8 +239,20 @@ describe("submit-draft end-to-end: refused", () => {
   test("an unknown seat is UNKNOWN_SEAT", async () => {
     const daemon = await cleanups.startDaemon();
 
-    const refused = refusalOf(await drive(daemon.root, daemon.host.submitDraft("ghost-seat")));
+    const refused = refusalOf(await drive(daemon.root, daemon.host.submitDraft({ seat: "ghost-seat" })));
 
     expect(refused.error).toBe("UNKNOWN_SEAT");
+  });
+
+  test("a draft that is not an id a look gave, such as the text itself, is refused before the seat is read", async () => {
+    const started = await startOnScreen(claudeBox(DRAFT), [claudeBox("")]);
+    unwrap(await started.daemon.host.spawn({ seat: "draft-h", provider: "claude" }));
+
+    const refused = refusalOf(
+      await drive(started.daemon.root, started.daemon.host.submitDraft({ seat: "draft-h", draft: DRAFT })),
+    );
+
+    expect(refused.error).toBe("MALFORMED");
+    expect(started.recording.typedInto("draft-h")).toEqual([]);
   });
 });

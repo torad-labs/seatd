@@ -33,6 +33,8 @@ const deliveryRead = {
   failureReason: undefined,
   baselineBytes: undefined,
   lastCheck: undefined,
+  route: "unknown",
+  failureKind: "unknown",
 };
 
 /** Why a row without `column` is refused: `lastCheck` is one of a closed set, the others are plain fields. */
@@ -98,6 +100,21 @@ const deliveryRows: readonly Row[] = [
       expected: accepts({ ...deliveryRead, lastCheck }),
     }),
   ),
+  {
+    name: "the route and the kind of a failure that sent no key are carried",
+    result: { ...deliveryRow, route: "channel", failureKind: "draft-in-input" },
+    expected: accepts({ ...deliveryRead, route: "channel", failureKind: "draft-in-input" }),
+  },
+  {
+    name: "a row that did not fail this way sends a null kind, which names none",
+    result: { ...deliveryRow, route: "terminal", failureKind: null },
+    expected: accepts({ ...deliveryRead, route: "terminal", failureKind: "unknown" }),
+  },
+  {
+    name: "a route or a kind this build does not know reads as unknown",
+    result: { ...deliveryRow, route: "carrier pigeon", failureKind: "lost in flight" },
+    expected: accepts({ ...deliveryRead, route: "unknown", failureKind: "unknown" }),
+  },
   {
     name: "a last check this build does not know reads as unknown",
     result: { ...deliveryRow, lastCheck: "looked fine" },

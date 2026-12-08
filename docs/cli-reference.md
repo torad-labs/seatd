@@ -656,7 +656,7 @@ There are four different ways to send text to a seat. They are not interchangeab
 | Path | Commands | Use when |
 |---|---|---|
 | Direct keystrokes | `type`, `sendKey`, `sendKeys`, `interrupt`, `seatd-send` | You want bytes typed right now, wherever the cursor is. Acknowledges the write, not that the program accepted a turn. |
-| Draft submit | `submit-draft` | Text is already in the seat's input box and you decide it should go: one Enter, only on a box holding text with no dialog, and the reply says whether the box cleared. |
+| Draft submit | `submit-draft` | Text is already in the seat's input box: a look shows it with its id and presses nothing; once you decide that exact text should go, `--draft ID` presses Enter once, only on that text and only on a frame that showed no dialog, and says whether the box cleared. |
 | Fleet outbox | `sendMessage`, `deliveryStatus` | One agent messages another: queued, normally stamped with the sender, delivery tracked. |
 | Turn inbox | `seatd inbox ...`, `seatd-send --inbox` | You want a whole prompt entered only when the seat can take it (for a PTY, without clobbering a draft or dialog). |
 
@@ -694,32 +694,53 @@ seatd interrupt worker-1
 
 ```
 seatd submit-draft SEAT
+seatd submit-draft SEAT --draft ID
 ```
 
-Presses Enter once on text already in the seat's input box, put there by a person, an agent or the program, and
-reports whether the box cleared. Use it when you find a draft you decide should go. It needs the daemon's
-`submit-draft` capability; without it the client refuses with `daemon-too-old` and sends nothing.
+Submits text already in the seat's input box, put there by a person, an agent or the program. That text may be
+someone's unfinished turn, so it goes in two steps, and the press is bound to the exact text you saw:
 
-It looks at the frame once, in the seat's input turn, so no other writer types between the look and the key. It
-presses Enter at most once, and only on a frame that shows the box drawn, holding text, with no dialog. It never types,
-edits or clears text.
+1. **Look.** `submit-draft SEAT` presses nothing. It prints the box's text, its id and the command that submits that
+   text, and exits 0 when the box holds a draft. This is also how an agent finds out what the draft is.
+2. **Press.** `submit-draft SEAT --draft ID` looks again and presses Enter at most once, and only if, on the frame it
+   looked at, the box was drawn, held text whose id is `ID`, and no dialog had focus. Text that changed in between
+   (someone kept typing, or the program moved a queued message back) is `DRAFT_CHANGED`: nothing is pressed, and the
+   new text and id are printed with the command that submits them.
+
+The id is the first 16 hex digits of the SHA-256 of the box's text as seatd reads it. The verb runs in the seat's
+input turn, so no other writer types between its look and its key. It never types, edits or clears text. It needs
+the daemon's `submit-draft` capability; without it the client refuses with `daemon-too-old` and sends nothing.
 
 | Outcome | Enter presses | Exit | Meaning |
 |---|---|---|---|
+| `draft` | 0 | 0 | A look found a draft: its text and id are printed. Only a look ends this way. |
 | `submitted` | 1 | 0 | The box emptied after the Enter. It does not say the program started a turn (a busy one queues it), nor whose text it was. |
-| `notCleared` | 1 | 5 (`NOT_CLEARED`) | Enter was pressed and the box did not empty within the wait, or a dialog took its place. Read the screen before pressing anything again: another Enter could answer a dialog. |
-| `dialog` | 0 | 5 (`DIALOG_OPEN`) | A dialog had focus. |
-| `inputHidden` | 0 | 5 (`INPUT_HIDDEN`) | No input box was drawn. |
+| `notCleared` | 1 | 5 (`NOT_CLEARED`) | Enter was pressed and the box did not empty within the wait, or a dialog took its place. Look again before pressing anything: each press with a matching id is one more Enter, and another Enter could answer a dialog. |
+| `seatEnded` | 1 | 5 (`SEAT_ENDED`) | Enter was pressed and then the seat ended, as a draft such as `/exit` ends its program. |
+| `draftChanged` | 0 | 5 (`DRAFT_CHANGED`) | The box holds other text than the id names; its text and id are returned. |
+| `dialog` | 0 | 5 (`DIALOG_OPEN`) | A dialog had focus on the frame seatd looked at. |
+| `inputHidden` | 0 | 5 (`INPUT_HIDDEN`) | No input box was drawn on that frame. |
 | `noDraft` | 0 | 5 (`NO_DRAFT`) | The box was empty. |
 
-An unknown seat exits 3 (`UNKNOWN_SEAT`). A shell seat (Enter would run its command line), a pipe seat, or a program
-whose harness profile names no `inputBox` is refused with `BACKEND_DENIED`, exit 4, and nothing is typed. JSON result:
-`{"seat":"...","outcome":"submitted","enterPresses":1,"screenHash":"..."}`; for any other outcome the same object is
-the envelope's `result`, beside its `error`.
+An unknown seat exits 3 (`UNKNOWN_SEAT`); a seat gone before any key is pressed is unknown too. A shell seat (Enter
+would run its command line), a pipe seat, a program whose harness profile names no `inputBox`, or a `--draft` that is
+not 16 lowercase hex digits is refused, exit 4, and nothing is typed. JSON result:
+`{"seat":"...","outcome":"draft","enterPresses":0,"screenHash":"...","draft":{"id":"...","text":"..."}}`; `draft`
+appears for `draft` and `draftChanged`, and for any outcome that does not exit 0 the same object is the envelope's
+`result`, beside its `error`.
+
+Limits:
+
+- What it checks is the frame it looked at. Bytes another writer already sent that the program has not drawn yet are
+  not covered.
+- For a box scrolled past its text's start, seatd reads only the rows shown, so the id covers what is visible.
+- A draft beginning with `/` is the program's own command. If its completion menu is open, Enter runs what the menu
+  highlights, and seatd does not treat that menu as a dialog. This is not verified against live programs.
 
 ```sh
 seatd submit-draft worker-1
-seatd --json submit-draft worker-1 | jq -r .result.outcome
+seatd submit-draft worker-1 --draft 3f9a2c41d07b8e65
+seatd --json submit-draft worker-1 | jq '.result.draft'
 ```
 
 ### seatd-send
@@ -759,10 +780,11 @@ non-TTY stdin. Blank text is a usage error. Put options first, and option-like t
   instead of queueing another.
 - Limits count UTF-8 bytes after JSON escaping, excluding quotes: 1,024 for the key, 65,536 for the stored text
   including any stamp.
-- A terminal message is typed only into an empty input box; seatd never clears the box. Text already there (a draft,
-  or a message the program moved back) gets no key and stays as it was, and the message fails with
-  `draft in the input box: nothing pasted`. [`submit-draft`](#submit-draft) submits such text; `inbox send` waits for
-  the box instead of failing. `inbox pending` does not list these messages.
+- A terminal message is typed only into an empty input; seatd never clears it. Text already there (a draft, or a
+  message the program moved back) gets no key and stays as it was, and the message waits `queued`. Text still there
+  after 20 s fails it with `failureKind` `draft-in-input`. [`submit-draft`](#submit-draft) shows such text and submits
+  it only when you say so; `inbox send` waits for the input instead of failing. `inbox pending` does not list these
+  messages.
 - Result: `{"messageId":"...","state":"queued"}`. **Without `--wait`, exit 0 means accepted, not delivered:** the
   message can still fail at the seat, and only `confirmed` is delivered. The text output says so and names the
   `delivery-status` command that reads the verdict.
@@ -775,13 +797,14 @@ non-TTY stdin. Blank text is a usage error. Put options first, and option-like t
 `deliveryStatus` prints the outbox row:
 
 ```json
-{"ok":true,"command":"deliveryStatus","result":{"messageId":"...","sender":"host","recipient":"worker-1","text":"...","normalizedHash":"...","idempotencyKey":null,"state":"confirmed","attempts":1,"failureReason":null,"baselineBytes":null,"priorMatches":0,"enqueuedAt":1760000000000,"updatedAt":1760000001000,"lastCheck":null}}
+{"ok":true,"command":"deliveryStatus","result":{"messageId":"...","sender":"host","recipient":"worker-1","text":"...","normalizedHash":"...","idempotencyKey":null,"state":"confirmed","attempts":1,"failureReason":null,"baselineBytes":null,"priorMatches":0,"enqueuedAt":1760000000000,"updatedAt":1760000001000,"lastCheck":null,"route":"terminal","failureKind":null}}
 ```
 
 States: `queued` (accepted, nothing typed yet), `actuating` (at the seat), `actuated` (typed, not yet seen in the
 seat's transcript), `confirmed` (delivered), `unverifiable` (typed, never seen in the transcript: read the seat's
-screen before sending again) and `failed` (not delivered; a `failureReason` ending `nothing pasted` sent the seat no
-key, so sending again is safe). The text output adds a `means` line for the state and, where one step settles what it
+screen before sending again) and `failed` (not delivered; `failureKind` names the failures that sent the seat no key,
+`draft-in-input`, `input-hidden` and `input-not-shown`, and is `null` for any other). `route` is `terminal`,
+`channel` or `pipe`. The text output adds a `means` line for the state and, where one step settles what it
 leaves open, a `next` line. Timestamps are milliseconds since the epoch. An unknown message id is exit 3.
 
 ### inbox

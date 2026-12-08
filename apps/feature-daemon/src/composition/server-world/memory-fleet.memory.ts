@@ -2,13 +2,13 @@ import { activityRecorderOf } from "#composition/daemon-activity-history.ts";
 import { type DaemonSlot, isDaemonReady } from "#composition/daemon-base.ts";
 import {
   createDeclarationReader,
-  createMessagingSubmitBridge,
   createStatusDeclarationsBridge,
   createStatusEpisodesBridge,
   createStatusProcessBridge,
   createStatusScreenBridge,
   declaredHarnessesOf,
 } from "#composition/fleet-bridges.ts";
+import { createMessagingSubmitBridge } from "#composition/messaging-submit-bridge.ts";
 import { createSeatControlBridge } from "#composition/seat-control-bridge.ts";
 import type { ActivityRecorder } from "#features/activity-history/activity-recorder.service.ts";
 import {

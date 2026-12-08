@@ -50,6 +50,12 @@ export interface SubmitPort {
    */
   isInputShown?(seat: SeatName): boolean;
   /**
+   * True while the seat's input is drawn and holds text: a draft someone is writing, or a message the program moved
+   * back there, or one it has not taken yet. No key is typed into such an input. False for an input that is empty,
+   * not drawn, or cannot be read, which the closed loop then reports. Absent means no input ever holds a draft.
+   */
+  holdsDraft?(seat: SeatName): boolean;
+  /**
    * True while no paste may start on any seat, as while the daemon stops (15-fleet-commands.md §4.5). A row's
    * turn then writes nothing and ends, so the row stays queued or held as it was for the next daemon, and no
    * modal hold is stamped or timed for it. Absent means pastes may always start.

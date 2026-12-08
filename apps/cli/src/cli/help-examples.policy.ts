@@ -228,7 +228,7 @@ const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
   ],
   submitDraft: [
     ["submit-draft", "agent"],
-    ["submit-draft", "agent", "--root", "/tmp/seatd-root"],
+    ["submit-draft", "agent", "--draft", "1234abcd1234abcd"],
     ["submit-draft", "agent", "--json"],
   ],
   groupSet: [

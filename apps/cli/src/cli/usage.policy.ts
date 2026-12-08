@@ -141,8 +141,8 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
   ],
   interrupt: ["interrupt <seat>", "type C-c into the seat, with no Enter, as a keyboard's Ctrl-C would"],
   submitDraft: [
-    "submit-draft <seat>",
-    "press Enter once on text already in the seat's input box, and report whether the box cleared; nothing is typed, edited or cleared, and no key is sent while a dialog has focus or the box is empty or not drawn",
+    "submit-draft <seat> [--draft <id>]",
+    "with no --draft, print the text in the seat's input box and its id, pressing nothing; with --draft <id>, press Enter once on that same text and report whether the box cleared; nothing is typed, edited or cleared, and no key is sent when the frame it looked at showed a dialog, an empty box, no box, or other text",
   ],
   groupSet: [
     "group-set <group> [--memory-high <size>] [--memory-max <size>] [--cpu-quota <n%>] [--tasks-max <n>] [--cpu-weight <n>] [--io-weight <n>]",
@@ -274,7 +274,7 @@ export const EXIT_CODE_MEANINGS: readonly (readonly [code: string, meaning: stri
   ["4", "refused, daemon unreachable, or a recover where any seat failed"],
   [
     "5",
-    "the outcome waited for did not come: a message failed, was unverifiable or did not settle (send-message --wait, inbox send), a seat did not reach the states before --timeout (wait), or a draft was not submitted (submit-draft)",
+    "the outcome waited for did not come: a message failed, was unverifiable or did not settle (send-message --wait, inbox send), a seat did not reach the states before --timeout (wait), or a draft was not submitted or not found (submit-draft)",
   ],
 ];
 

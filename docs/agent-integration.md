@@ -211,7 +211,7 @@ Never log the token.
 | Connection | `hello` (`protocolVersion`, `capabilities`, `writeEncodings`), `hasCapability(name)`, `isOpen`, `failure`, `close()` |
 | Events | `subscribe(seat, { isExitDetailed? })`, `attach(request)`, then `for await (const e of client.events())`; `pauseReads()` / `resumeReads()` for back-pressure |
 | Launch | `spawn`, `declare`, `undeclare`, `start`, `stop(seat)`, `kill(seat, episodeLabel?)`, `resume(seat, sessionId?)`, `restart(seat, sessionId?)`, `recover()`, `quiesce()`, `bypassOnFirstLaunch(session)` |
-| Terminal | `write({ seat, bytes, encoding? })`, `submit({ seat, text })`, `submitDraft(seat)`, `readScreen(seat, sinceHash?)`, `resize`, `signal(seat, sig)` |
+| Terminal | `write({ seat, bytes, encoding? })`, `submit({ seat, text })`, `submitDraft({ seat, draft? })`, `readScreen(seat, sinceHash?)`, `resize`, `signal(seat, sig)` |
 | Inspection | `list()`, `alive(seat)`, `status(seat)`, `whoami()`, `seatUsage(seats?)`, `activityHistory(request?)`, `sessionInspect`, `sessionBind`, `sessionClear` |
 | Messaging | `sendMessage(request)`, `deliveryStatus(messageId)`, `resolveSession(ref)`, `inboxStatus(seat, id)` |
 | Groups & names | `groupSet(group, caps)`, `groupStatus(group)`, `seatRename(seat, to)` |
@@ -391,7 +391,7 @@ There are four paths, and they mean different things:
 | Path | CLI | Semantics |
 |---|---|---|
 | Keystrokes | `seatd type`, `sendKey`, `sendKeys`, `interrupt`, `seatd-send` | Bytes into the PTY right now, wherever the cursor is. Acknowledges the write, not that the program accepted a turn. |
-| Draft submit | `seatd submit-draft` (capability `submit-draft`) | Enter pressed at most once on text already in the seat's input box, only on a frame showing the box drawn, holding text, with no dialog. Types, edits and clears nothing. `submitted` means the box emptied, not that the program started a turn or whose text it was; after `notCleared` Enter was pressed, so read the screen before pressing anything again. |
+| Draft submit | `seatd submit-draft` (capability `submit-draft`) | Two calls bound to the exact text. `submit-draft SEAT` looks and presses nothing: it returns the box's text and its id (first 16 hex digits of the text's SHA-256), and is how an agent finds out what the draft is. `submit-draft SEAT --draft ID` presses Enter at most once, only if on the frame it looked at the box was drawn, held the text with that id, and no dialog had focus; other text is `draftChanged`, returned with its own id, and nothing is pressed. Types, edits and clears nothing. `submitted` means the box emptied, not that the program started a turn or whose text it was; `seatEnded` means the seat ended after the Enter. Each press with a matching id is one more Enter, so after `notCleared` look again rather than repeat. Limits: bytes another writer sent that the program has not drawn yet are not covered; a box scrolled past its text's start is read only as far as the rows shown; a draft starting with `/` with its completion menu open runs what the menu highlights, which seatd does not treat as a dialog (not verified against live programs). |
 | Fleet outbox | `seatd sendMessage`, `deliveryStatus` | Agent-to-agent message: stored, normally stamped with the sender, delivered by the daemon, state tracked. |
 | Turn inbox | `seatd inbox send/pending/cancel/now/stop`, `seatd-send --inbox` | A whole prompt is queued and entered only when the seat can take it (for a PTY, without clobbering a draft or dialog). |
 
@@ -420,12 +420,15 @@ seatd --json deliveryStatus "$message_id"
   | `actuated` | Typed. `attempts` 1 means Enter was pressed; 0 means the paste was not seen in the box, so Enter was not pressed. The transcript does not show it yet: a busy program keeps a turn in its own queue. |
   | `confirmed` | Delivered: the seat's transcript shows it. The only state that means delivered. |
   | `unverifiable` | Typed, never seen in the transcript within 180 s. It may have been read, wait in the program's queue, or sit unsent in its input box. Read the seat's screen before resending. A native-channel `unverifiable` can later become `confirmed` — query the existing id rather than resending. |
-  | `failed` | Not delivered; `failureReason` says why. A reason ending `nothing pasted` sent the seat no key, so resending is safe. |
-- **A terminal message is typed only into an empty input box.** seatd never clears the box. When it already holds
-  text (a draft someone is writing, or a message the program moved back to its input), no key is sent, the text stays
-  exactly as it was, and the message fails with `draft in the input box: nothing pasted`; a box that is not drawn
-  fails it with `input box hidden: nothing pasted`. `readScreen` shows the text. `seatd submit-draft SEAT` submits
-  it when you have decided it should go; the turn inbox (`seatd inbox send`) waits for the box instead of failing.
+  | `failed` | Not delivered; `failureReason` says why in words. `failureKind` names the failures that sent the seat no key (`draft-in-input`, `input-hidden`, `input-not-shown`) and is `null` for every other, which may have typed something. Read `failureKind`, never the reason's words. |
+- **A terminal message is typed only into an empty input.** seatd never clears it. While it holds text (a draft
+  someone is writing, a message the program moved back to its input, or one it has not taken yet), no key is sent, the
+  text stays exactly as it was, and the message stays `queued`, with the seat's later messages behind it. Text still
+  there after 20 s fails the message with `failureKind` `draft-in-input`; an input that is not drawn at the message's
+  turn fails it with `input-hidden`. The wait is not kept across a daemon restart, which starts it again.
+  `seatd submit-draft SEAT` shows the text and presses nothing, and submits it only when you then say so; the turn
+  inbox (`seatd inbox send`) waits for the input instead of failing. The row's `route` says how the message travels:
+  `terminal` (typed), `channel` (the program's own message channel) or `pipe` (a line to a pipe seat's program).
   These messages are not in `seatd inbox pending`, which lists only the turn inbox. A program whose profile names
   no input box or composer is read whole, so any text on its screen counts as text in its input.
 - A valid repeat with the same recipient and `--idempotency-key` returns the original id and current state (blank
@@ -548,7 +551,8 @@ file, `skill/SKILL.md`, follows the same outline.) Cover:
 - **Naming**: readable `<project>-<worktree>-<purpose>` names, no hashes or timestamps, `--work` labels to group
   related seats in `list`.
 - **Talking to seats**: `sendMessage` for agent-to-agent messages, `type --paste --enter -` for multi-line text,
-  `sendKeys` / `sendKey` / `interrupt`, `submit-draft` to send text already waiting in a seat's input box, and `resize`.
+  `sendKeys` / `sendKey` / `interrupt`, `submit-draft` to read text already waiting in a seat's input box and, once you decide that exact text should go,
+  submit it with `--draft <id>`, and `resize`.
 - **Stopping**: `stop` keeps the declaration; `undeclare` forgets it.
 - **Troubleshooting**: `doctor`, the service log, and the exit codes.
 

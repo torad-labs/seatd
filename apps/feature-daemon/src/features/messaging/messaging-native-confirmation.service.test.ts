@@ -29,6 +29,7 @@ describe("native receipt confirmation", () => {
       pasteConfirmWindowMs: 180_000,
       modalHoldWindowMs: 20_000,
       inputWaitWindowMs: 60_000,
+      draftWaitWindowMs: 20_000,
       repository,
       clock: createManualClock(CONFIRM_AT),
       submit: {
@@ -64,6 +65,7 @@ describe("native receipt confirmation", () => {
       claims: createClaimStore(repository, 10),
       baselinePaths: new Map(),
       inputWaitSince: new Map(),
+      draftWaitSince: new Map(),
     };
 
     expect(pumpConfirmation(state)).toEqual([]);

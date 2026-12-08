@@ -1,12 +1,12 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
-import type { SeatArguments } from "@seatd/protocol/verbs-seat-or-nothing";
+import type { SubmitDraftArguments } from "@seatd/protocol/verb-submit-draft";
 import { invalidSeatNameFailure, renderScreenHash } from "@seatd/protocol/wire-refusals";
 import type { Result } from "#kernel/result.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
-import type { DraftSubmitFailure, DraftSubmitReceipt } from "./draft-submit.service.ts";
+import type { DraftSubmitFailure, DraftSubmitReceipt, DraftSubmitRequest } from "./draft-submit.service.ts";
 
 type DraftSubmitContext = VerbContext<DraftSubmitVerbPorts>;
 
@@ -38,7 +38,20 @@ function draftFailureOf(failure: DraftSubmitFailure, seat: string): WireFailure 
   };
 }
 
-async function runSubmitDraft(context: DraftSubmitContext, args: SeatArguments): Promise<VerbReply> {
+/** The reply: how it ended, its Enter presses and the last frame's hash, with the box's text and id when it has them. */
+function resultOf(receipt: DraftSubmitReceipt): JsonObject {
+  const result: JsonObject = {
+    outcome: receipt.kind,
+    enterPresses: receipt.enterPresses,
+    screenHash: renderScreenHash(receipt.screenHash),
+  };
+  if ("draft" in receipt) {
+    return { ...result, draft: { id: receipt.draft.id, text: receipt.draft.text } };
+  }
+  return result;
+}
+
+async function runSubmitDraft(context: DraftSubmitContext, args: SubmitDraftArguments): Promise<VerbReply> {
   const { features } = context;
   const seat = parseSeatName(args.seat);
   if (!seat.ok) {
@@ -50,32 +63,28 @@ async function runSubmitDraft(context: DraftSubmitContext, args: SeatArguments):
   if (features.seats.isShellSeat(seat.value)) {
     return { kind: "refused", failure: shellSeatFailure() };
   }
-  const receipt = await features.draftSubmit.submitDraft(seat.value);
+  const receipt = await features.draftSubmit.submitDraft({ seat: seat.value, draft: args.draft });
   if (!receipt.ok) {
     return { kind: "refused", failure: draftFailureOf(receipt.error, args.seat) };
   }
-  const result: JsonObject = {
-    outcome: receipt.value.outcome,
-    enterPresses: receipt.value.enterPresses,
-    screenHash: renderScreenHash(receipt.value.screenHash),
-  };
-  return { kind: "reply", result };
+  return { kind: "reply", result: resultOf(receipt.value) };
 }
 
 /**
- * The draft submit's block: Enter pressed at most once on text already in a seat's input box. It needs whether a
- * seat is a shell or a pipe seat, which it refuses before it reads anything, and the draft submit itself.
+ * The draft submit's block: a look at the text already in a seat's input box, and Enter pressed at most once on the
+ * text a look reported. It needs whether a seat is a shell or a pipe seat, which it refuses before it reads anything,
+ * and the draft submit itself.
  */
 interface DraftSubmitVerbPorts {
   readonly seats: { isShellSeat(seat: SeatName): boolean; isPipeSeat(seat: SeatName): boolean };
   readonly draftSubmit: {
-    submitDraft(seat: SeatName): Promise<Result<DraftSubmitReceipt, DraftSubmitFailure>>;
+    submitDraft(request: DraftSubmitRequest): Promise<Result<DraftSubmitReceipt, DraftSubmitFailure>>;
   };
 }
 
 /** The draft submit's verbs, keyed by the protocol table's names. */
 interface DraftSubmitVerbs {
-  readonly submitDraft: VerbHandler<SeatArguments, VerbReply>;
+  readonly submitDraft: VerbHandler<SubmitDraftArguments, VerbReply>;
 }
 
 function draftSubmitVerbs(features: DraftSubmitVerbPorts): DraftSubmitVerbs {

@@ -2,7 +2,8 @@ import type { Result } from "@seatd/protocol/protocol-result";
 import { SUBMIT_DRAFT_CAPABILITY, type SubmitDraftResult } from "@seatd/protocol/verb-submit-draft";
 import { type ClientFailure, refusedFailure } from "./client-failure.ts";
 import type { SeatdConnection } from "./seatd-connection.service.ts";
-import type { SubmitDraftClientVerbs } from "./submit-draft-verbs.types.ts";
+import type { SubmitDraftClientVerbs, SubmitDraftRequest } from "./submit-draft-verbs.types.ts";
+import { argsOf } from "./verb-arguments.policy.ts";
 
 /**
  * `submitDraft` is never sent to a daemon whose hello lacks `submit-draft`: such a daemon does not know the verb, and
@@ -10,7 +11,7 @@ import type { SubmitDraftClientVerbs } from "./submit-draft-verbs.types.ts";
  */
 function submitDraftVerbsOf(connection: SeatdConnection): SubmitDraftClientVerbs {
   return {
-    submitDraft: (seat: string): Promise<Result<SubmitDraftResult, ClientFailure>> => {
+    submitDraft: (request: SubmitDraftRequest): Promise<Result<SubmitDraftResult, ClientFailure>> => {
       if (!connection.hello.capabilities.includes(SUBMIT_DRAFT_CAPABILITY)) {
         return Promise.resolve({
           ok: false,
@@ -20,7 +21,7 @@ function submitDraftVerbsOf(connection: SeatdConnection): SubmitDraftClientVerbs
           ),
         });
       }
-      return connection.sendVerb("submitDraft", { seat });
+      return connection.sendVerb("submitDraft", argsOf({ seat: request.seat, draft: request.draft }));
     },
   };
 }

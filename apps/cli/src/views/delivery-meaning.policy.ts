@@ -1,78 +1,112 @@
-/** The part of a delivery its meaning is read from. */
+/** The part of a delivery its meaning is read from: the daemon's own facts, never the words of its reason. */
 interface DeliveryFacts {
   readonly state: string;
   /** How many times Enter was pressed for it. */
   readonly attempts: number;
-  readonly failureReason: string | undefined;
+  /** `terminal`, `channel` or `pipe`; anything else, as from a daemon that names no route, gives no account of it. */
+  readonly route: string;
+  /** The kind the daemon gave a failure that sent the seat no key; anything else is ground for no claim. */
+  readonly failureKind: string;
   readonly recipient: string;
 }
 
 /**
  * What a state tells the one who sent the message, and the one step that settles what it leaves open. Either is
- * absent when the state or the daemon's reason gives no ground for it.
+ * absent when the daemon's facts give no ground for it.
  */
 interface DeliveryMeaning {
   readonly means: string | undefined;
   readonly next: string | undefined;
 }
 
-/** How the daemon's reason begins when the seat's input already held text at the message's turn. */
-const DRAFT_REASON_START = "draft in the input box";
-/** How the daemon's reason ends when it sent the seat no key for the message. */
-const NOTHING_PASTED = "nothing pasted";
-
 const NO_MEANING: DeliveryMeaning = { means: undefined, next: undefined };
 
-function failedMeaning(row: DeliveryFacts): DeliveryMeaning {
-  const reason = row.failureReason ?? "";
-  if (reason.startsWith(DRAFT_REASON_START)) {
-    return {
-      means: "nothing was typed: the seat's input box already held text, which was left as it is",
-      next: `seatd read-screen ${row.recipient} shows that text; seatd submit-draft ${row.recipient} submits it; send again once the box is empty`,
-    };
-  }
-  if (reason.endsWith(NOTHING_PASTED)) {
-    return { means: "nothing was typed into the seat, so sending it again is safe", next: undefined };
-  }
-  // Any other reason may have left text in the seat, and only the daemon's reason says what happened.
-  return NO_MEANING;
+function only(means: string): DeliveryMeaning {
+  return { means, next: undefined };
 }
 
-function typedMeaning(row: DeliveryFacts): DeliveryMeaning {
-  if (row.attempts === 0) {
-    return {
-      means: "pasted, but the paste was not seen in the input box, so Enter was not pressed",
-      next: `seatd read-screen ${row.recipient} shows whether the text sits in the box`,
-    };
+function failedMeaning(row: DeliveryFacts): DeliveryMeaning {
+  switch (row.failureKind) {
+    case "draft-in-input":
+      return {
+        means:
+          "nothing was typed: the seat's input held text for the whole wait, and that text was left as it is",
+        next: `seatd submit-draft ${row.recipient} shows that text and presses nothing; send again once the input is empty`,
+      };
+    case "input-hidden":
+    case "input-not-shown":
+      return only("nothing was typed into the seat, so sending it again is safe");
+    default:
+      // Any other failure may have left text in the seat, and only the daemon's reason says what happened.
+      return NO_MEANING;
   }
-  return {
-    means:
-      "typed and entered; the seat's transcript does not show it yet (a busy program keeps it in its own queue)",
-    next: undefined,
-  };
+}
+
+/** A message typed into the seat's terminal: what the closed loop saw of it. */
+function typedMeaning(row: DeliveryFacts): DeliveryMeaning {
+  switch (row.state) {
+    case "actuating":
+      return only("at the seat now: being typed, or held while a dialog shows");
+    case "actuated":
+      if (row.attempts === 0) {
+        return {
+          means: "pasted, but the paste was not seen in the seat's input, so Enter was not pressed",
+          next: `seatd read-screen ${row.recipient} shows whether the text sits in the input`,
+        };
+      }
+      return only(
+        "typed and entered; the seat's transcript does not show it yet (a busy program keeps it in its own queue)",
+      );
+    default:
+      return {
+        means:
+          "typed, but never seen in the seat's transcript: it may have been read, wait in the program's queue, or sit unsent in its input",
+        next: `seatd read-screen ${row.recipient} before sending it again`,
+      };
+  }
+}
+
+/** A message that went over the program's channel or as a line to a pipe seat: no key was typed for it. */
+function handedMeaning(row: DeliveryFacts, how: string): DeliveryMeaning {
+  switch (row.state) {
+    case "actuating":
+      return only(`at the seat now: being ${how}`);
+    case "actuated":
+      return only(`${how}; the seat's transcript does not show it yet`);
+    default:
+      return only(`${how}, but never seen in the seat's transcript: it may have been read`);
+  }
+}
+
+/** The states between accepted and settled, whose meaning depends on how the message travels. */
+function inFlightMeaning(row: DeliveryFacts): DeliveryMeaning {
+  switch (row.route) {
+    case "terminal":
+      return typedMeaning(row);
+    case "channel":
+      return handedMeaning(row, "sent over the program's message channel");
+    case "pipe":
+      return handedMeaning(row, "handed to the seat's program as a line");
+    default:
+      return NO_MEANING;
+  }
 }
 
 /**
  * What a `deliveryStatus` row means for its sender. `queued` is an acceptance and promises no delivery; only
- * `confirmed` is one. A failure is called safe to send again only where the daemon's own reason says it typed
- * nothing, and an unverifiable message never is: it may have been read.
+ * `confirmed` is one. A failure is called safe to send again only where the daemon names a kind that sent no key,
+ * and an unverifiable message never is: it may have been read.
  */
 export function deliveryMeaning(row: DeliveryFacts): DeliveryMeaning {
   switch (row.state) {
     case "queued":
-      return { means: "accepted and waiting for its turn at the seat; nothing typed yet", next: undefined };
+      return only("accepted and waiting for its turn at the seat; nothing sent to it yet");
     case "actuating":
-      return { means: "at the seat now: being typed, or held while a dialog shows", next: undefined };
     case "actuated":
-      return typedMeaning(row);
-    case "confirmed":
-      return { means: "delivered: the seat's transcript shows it", next: undefined };
     case "unverifiable":
-      return {
-        means:
-          "typed, but never seen in the seat's transcript: it may have been read, wait in the program's queue, or sit unsent in its input box",
-        next: `seatd read-screen ${row.recipient} before sending it again`,
-      };
+      return inFlightMeaning(row);
+    case "confirmed":
+      return only("delivered: the seat's program took it");
     case "failed":
       return failedMeaning(row);
     default:

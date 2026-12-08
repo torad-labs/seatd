@@ -74,6 +74,8 @@ export const ACTUATED_RESULT: JsonObject = {
   enqueuedAt: 1_760_700_000_000,
   updatedAt: 1_760_700_001_000,
   lastCheck: null,
+  route: "terminal",
+  failureKind: null,
 };
 
 export const ACTUATED_ROW: JsonValue = { ok: true, result: ACTUATED_RESULT };

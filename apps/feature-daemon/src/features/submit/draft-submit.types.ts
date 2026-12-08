@@ -1,22 +1,29 @@
 import type { InputLine, SubmitLimits } from "./submit.types.ts";
 import type { EntryView } from "./turn-entry.types.ts";
 
-/**
- * How a draft submit ended. `submitted`: Enter was pressed once and the box then read empty. `notCleared`: Enter was
- * pressed once and, by the end of the wait, the box still held text or a dialog or an undrawn box took its place.
- * `dialog`, `inputHidden` and `noDraft` send no key: a dialog had focus, no box was drawn, or the box was empty.
- * `seatGone`: the seat went away.
- */
-export interface DraftSubmitMachineOutcome {
-  readonly kind: "submitted" | "notCleared" | "dialog" | "inputHidden" | "noDraft" | "seatGone";
-  /** 0 or 1: the machine never presses Enter twice. */
-  readonly enterPresses: number;
+/** The text in a seat's input box as seatd read it, and its id: a fingerprint of exactly that text. */
+export interface Draft {
+  readonly id: string;
+  readonly text: string;
 }
+
+/**
+ * How a draft submit ended. A look (no id given) ends `draft`, with the box's text and id, and presses nothing. A press
+ * presses nothing when the box holds other text than the id names (`draftChanged`, with that text). `submitted`,
+ * `notCleared` and `seatEnded` follow the one Enter: the box read empty; by the end of the wait it still held text or a
+ * dialog or an undrawn box took its place; or the seat ended. `dialog`, `inputHidden` and `noDraft` press nothing: on
+ * the frame looked at a dialog had focus, no box was drawn, or the box was empty. `seatGone`: the seat went away before
+ * any key reached it. The type holds the guarantee: Enter is pressed once at most, and never with a draft reported.
+ */
+export type DraftSubmitMachineOutcome =
+  | { readonly kind: "draft" | "draftChanged"; readonly enterPresses: 0; readonly draft: Draft }
+  | { readonly kind: "submitted" | "notCleared" | "seatEnded"; readonly enterPresses: 1 }
+  | { readonly kind: "dialog" | "inputHidden" | "noDraft" | "seatGone"; readonly enterPresses: 0 };
 
 export type DraftSubmitState =
   | { readonly kind: "idle" }
-  /** The one look at the frame, before any key. */
-  | { readonly kind: "looking"; readonly limits: SubmitLimits }
+  /** The one look at the frame, before any key; `expected` is the id a press was given, absent for a look. */
+  | { readonly kind: "looking"; readonly limits: SubmitLimits; readonly expected: string | undefined }
   /** Enter went to the keyboard; waiting for it to take the byte. */
   | { readonly kind: "entering"; readonly limits: SubmitLimits }
   /** Enter was taken; watching the box empty. */
@@ -24,12 +31,22 @@ export type DraftSubmitState =
   | { readonly kind: "ended"; readonly outcome: DraftSubmitMachineOutcome };
 
 export type DraftSubmitInput =
-  | { readonly kind: "requested"; readonly limits: SubmitLimits }
+  | { readonly kind: "requested"; readonly limits: SubmitLimits; readonly expected: string | undefined }
   | { readonly kind: "bytesSent" }
-  /** The box's text and what surrounds it, after a screen change or a poll tick. */
-  | { readonly kind: "observed"; readonly inputLine: InputLine; readonly view: EntryView }
+  /** The box's text, its id and what surrounds it, after a screen change or a poll tick. */
+  | {
+      readonly kind: "observed";
+      readonly inputLine: InputLine;
+      readonly view: EntryView;
+      readonly draftId: string;
+    }
   /** The wait ran out, with one last reading taken at the deadline. */
-  | { readonly kind: "deadline"; readonly inputLine: InputLine; readonly view: EntryView }
+  | {
+      readonly kind: "deadline";
+      readonly inputLine: InputLine;
+      readonly view: EntryView;
+      readonly draftId: string;
+    }
   | { readonly kind: "seatGone" };
 
 export type DraftSubmitEffect =

@@ -1,3 +1,4 @@
+import { DRAFT_ID_DIGITS } from "@seatd/protocol/verb-submit-draft";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
@@ -15,7 +16,7 @@ import {
   startWaiting,
   type Waiting,
 } from "./input-watch.service.ts";
-import type { ScreenHash, SeatGone, SubmitLimits } from "./submit.types.ts";
+import type { InputLine, ScreenHash, SeatGone, SubmitLimits } from "./submit.types.ts";
 
 /** What one step's effects came to: the input they produced at once, the wait now open, or the end. */
 interface EffectsRun {
@@ -53,9 +54,14 @@ function runEffects(
   return { next, waiting, concluded: undefined };
 }
 
-/** The input the machine gets next: what the effects produced, or else what the open wait sees. */
+/** The id of the box's text: the first hex digits of its SHA-256, so a press names exactly the text a look saw. */
+function draftIdOf(deps: DraftSubmitServiceDeps, text: InputLine): string {
+  return deps.sha256(text).slice(0, DRAFT_ID_DIGITS);
+}
+
+/** The input the machine gets next: what the effects produced, or else what the open wait sees, with its draft's id. */
 async function nextInputOf(
-  deps: InputWatchDeps,
+  deps: DraftSubmitServiceDeps,
   options: { readonly seat: SeatName; readonly state: DraftSubmitState },
   run: EffectsRun,
 ): Promise<DraftSubmitInput> {
@@ -65,16 +71,20 @@ async function nextInputOf(
   if (run.waiting === undefined) {
     throw new Error(`draft-submit machine stopped in ${options.state.kind} with nothing to wait for`);
   }
-  return await observeInput(deps, { seat: options.seat, waiting: run.waiting });
+  const seen = await observeInput(deps, { seat: options.seat, waiting: run.waiting });
+  if (seen.kind === "seatGone") {
+    return seen;
+  }
+  return { ...seen, draftId: draftIdOf(deps, seen.inputLine) };
 }
 
 async function runMachine(
-  deps: InputWatchDeps,
+  deps: DraftSubmitServiceDeps,
   seat: SeatName,
-  limits: SubmitLimits,
+  expected: string | undefined,
 ): Promise<DraftSubmitMachineOutcome> {
   let state: DraftSubmitState = { kind: "idle" };
-  let input: DraftSubmitInput = { kind: "requested", limits };
+  let input: DraftSubmitInput = { kind: "requested", limits: deps.limits, expected };
   let waiting: Waiting | undefined;
   for (;;) {
     const { state: nextState, effects } = transitionDraftSubmit(state, input);
@@ -88,27 +98,32 @@ async function runMachine(
   }
 }
 
+/**
+ * Once the machine ran, the seat answers with what happened, never as gone: a seat that ended on the Enter is
+ * `seatEnded`, and one gone just after the last look keeps the hash of the frame read before the machine ran.
+ */
 async function submitInTurn(
   deps: DraftSubmitServiceDeps,
-  seat: SeatName,
+  request: DraftSubmitRequest,
 ): Promise<Result<DraftSubmitReceipt, DraftSubmitFailure>> {
-  const present = deps.screen.readHash(seat);
-  if (!present.ok) {
-    return err(present.error);
+  const { seat } = request;
+  const before = deps.screen.readHash(seat);
+  if (!before.ok) {
+    return err(before.error);
   }
   if (!deps.hasInputBox(seat)) {
     return err({ kind: "noInputBox" });
   }
-  const outcome = await runMachine(deps, seat, deps.limits);
-  const { kind } = outcome;
-  if (kind === "seatGone") {
-    return err({ kind, seat });
+  const outcome = await runMachine(deps, seat, request.draft);
+  if (outcome.kind === "seatGone") {
+    return err({ kind: "seatGone", seat });
   }
-  const hash = deps.screen.readHash(seat);
-  if (!hash.ok) {
-    return err(hash.error);
+  const after = deps.screen.readHash(seat);
+  let screenHash = before.value;
+  if (after.ok) {
+    screenHash = after.value;
   }
-  return ok({ outcome: kind, enterPresses: outcome.enterPresses, screenHash: hash.value });
+  return ok({ ...outcome, screenHash });
 }
 
 export interface DraftSubmitServiceDeps extends InputWatchDeps {
@@ -118,25 +133,32 @@ export interface DraftSubmitServiceDeps extends InputWatchDeps {
   readonly seatInput: SeatInputGate;
   /** Whether the seat's harness profile names its input box: without one, seatd cannot read where its input is. */
   hasInputBox(seat: SeatName): boolean;
+  /** SHA-256 of the text's UTF-8 bytes, as lowercase hex: the source of a draft's id. */
+  sha256(text: string): string;
 }
 
-/** How a draft submit ended, its Enter presses (0 or 1) and the frame's hash once it ended. */
-export interface DraftSubmitReceipt {
-  readonly outcome: Exclude<DraftSubmitMachineOutcome["kind"], "seatGone">;
-  readonly enterPresses: number;
+/** The seat, and, to press, the id of the draft the caller saw and decided should go; absent, it only looks. */
+export interface DraftSubmitRequest {
+  readonly seat: SeatName;
+  readonly draft: string | undefined;
+}
+
+/** How a draft submit ended, its Enter presses (0 or 1), the draft it reports, and the last frame read of the seat. */
+export type DraftSubmitReceipt = Exclude<DraftSubmitMachineOutcome, { readonly kind: "seatGone" }> & {
   readonly screenHash: ScreenHash;
-}
+};
 
-/** The ends that are not a reply: the seat is gone, or its profile names no input box, so nothing was sent. */
+/** The ends that are not a reply: the seat is gone before any key, or its profile names no input box. */
 export type DraftSubmitFailure = SeatGone | { readonly kind: "noInputBox" };
 
 export interface DraftSubmitService {
   /**
-   * Submits the text already in the seat's input box, in the seat's input turn: one look at the frame, then at most
-   * one Enter, only when that frame showed the box drawn, holding text, with no dialog. It never types, edits or
-   * clears text. `submitted` means the box read empty after that Enter, not that the program started a turn.
+   * In the seat's input turn, one look at the frame. Without `draft` it reports the box's text and id and presses
+   * nothing. With `draft` it presses Enter once at most, only when that frame showed the box drawn, holding the text
+   * with that id, with no dialog, then watches the box empty. It never types, edits or clears text. `submitted` means
+   * the box read empty after that Enter, not that the program started a turn, nor whose text it was.
    */
-  submitDraft(seat: SeatName): Promise<Result<DraftSubmitReceipt, DraftSubmitFailure>>;
+  submitDraft(request: DraftSubmitRequest): Promise<Result<DraftSubmitReceipt, DraftSubmitFailure>>;
 }
 
 /**
@@ -146,7 +168,7 @@ export interface DraftSubmitService {
  */
 export function createDraftSubmitService(deps: DraftSubmitServiceDeps): DraftSubmitService {
   return {
-    submitDraft: (seat: SeatName): Promise<Result<DraftSubmitReceipt, DraftSubmitFailure>> =>
-      deps.seatInput.exclusive(seat, () => submitInTurn(deps, seat)),
+    submitDraft: (request: DraftSubmitRequest): Promise<Result<DraftSubmitReceipt, DraftSubmitFailure>> =>
+      deps.seatInput.exclusive(request.seat, () => submitInTurn(deps, request)),
   };
 }

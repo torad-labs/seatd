@@ -164,14 +164,17 @@ describe("a pump that waits for the daemon to be ready", () => {
     },
     SLOW_TEST_TIMEOUT_MS,
   );
+});
 
+describe("a quiesce while the pump is typing", () => {
   test(
     "a quiesce waits for the delivery the pump has begun, and the messages behind it are never typed",
     async () => {
-      // The seat answers only its wake, which leaves "ok" on its input line. The first submit waits for
-      // that line to empty and types nothing, so it stays in flight for as long as the manual clock stands still.
+      // The seat answers its wake with an empty line and never draws what is pasted. The first submit pastes into
+      // the empty input and waits to see its text there, so it stays in flight for as long as the manual clock
+      // stands still.
       const { daemon, queuedId } = await startBuilderWithQueuedMessage({
-        script: ["ok\r\n"],
+        script: ["\r\n"],
         firstText: "first-note",
         storage: "memory",
       });
@@ -196,9 +199,13 @@ describe("a pump that waits for the daemon to be ready", () => {
       expect(unwrap(await drive(daemon.root, quiescing)).isQuiesced).toBe(true);
       await advanceSlices(daemon, QUIESCED_SLICES);
 
-      // The first row's loop found "ok" on the input and ended with nothing typed, and the quiesce held the rest
-      // back, so the seat was sent its wake and nothing else.
-      expect(daemon.recording.typedInto("builder-a")).toEqual([WAKE_TURN]);
+      // The first row's loop ended without seeing its paste. The input was empty for the two behind it, so only the
+      // quiesce held them back: the seat was sent its wake, the first message and no word of the others.
+      const typed = daemon.recording.typedInto("builder-a");
+      expect(typed[0]).toBe(WAKE_TURN);
+      expect(typed.join("")).toContain("first-note");
+      expect(typed.join("")).not.toContain("second-note");
+      expect(typed.join("")).not.toContain("third-note");
     },
     SLOW_TEST_TIMEOUT_MS,
   );
