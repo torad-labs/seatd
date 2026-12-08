@@ -57,6 +57,7 @@ import type {
   StatusFailure,
   StatusResult,
 } from "#features/status/status.types.ts";
+import type { DraftSubmitService } from "#features/submit/draft-submit.service.ts";
 import type { SubmitFailure, SubmitReceipt } from "#features/submit/submit.service.ts";
 import type { SeatUsageService } from "#features/usage/seat-usage.service.ts";
 import type { WorkspacesService } from "#features/workspaces/workspaces.service.ts";
@@ -284,6 +285,8 @@ export interface FeatureServices {
   readonly screenStates: ScreenStateClassifier;
   readonly seatChanges: ServerSeatChanges;
   readonly submit: ServerSubmit;
+  /** Enter pressed at most once on text already in a seat's input box, which `submitDraft` answers. */
+  readonly draftSubmit: DraftSubmitService;
   readonly events: ServerEvents;
   readonly daemon: ServerDaemon;
   readonly attribution: ServerAttribution;

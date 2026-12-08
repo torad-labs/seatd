@@ -8,6 +8,7 @@ import { harnessOfSeat } from "#composition/fleet-bridges.ts";
 import {
   createReplySlot,
   createSeatChangeFeed,
+  createSeatDraftSubmit,
   createSeatScreenService,
   createSeatSubmit,
   type SeatChangeFeed,
@@ -27,6 +28,7 @@ import { type EpisodeExtensions, NO_REPLY_FIELDS } from "#features/seats/episode
 import { createSeatRepositoryMemory } from "#features/seats/seat.repository.memory.ts";
 import { createSeatService, type SeatLimits, type SeatService } from "#features/seats/seat.service.ts";
 import type { SeatCredentials } from "#features/seats/seat-credentials.port.ts";
+import type { DraftSubmitService } from "#features/submit/draft-submit.service.ts";
 import type { SubmitService } from "#features/submit/submit.service.ts";
 import type { SubmitLimits } from "#features/submit/submit.types.ts";
 import { createSeatInputGate, type SeatInputGate } from "#kernel/seat-input-gate.ts";
@@ -120,6 +122,7 @@ export interface MemoryCore {
   readonly seatInput: SeatInputGate;
   readonly seats: SeatService;
   readonly submit: SubmitService;
+  readonly draftSubmit: DraftSubmitService;
   /** Every change to a seat's record or screen, which the server's waiting calls watch. */
   readonly seatChanges: SeatChangeFeed;
   /** A seat's screen is read as the harness its executable is, declared or not. */
@@ -141,13 +144,19 @@ export function createMemoryCore(doubles: MemoryDoubles, options: MemoryCoreOpti
   replies.sink = seats;
   const harnessOf = (seat: SeatName): HarnessProfile | undefined =>
     harnessOfSeat(seat, { seats, harnesses: doubles.harnesses });
-  const submit = createSeatSubmit({
-    seats,
+  const submitDeps = { seats, screens, seatInput, harnessOf, clock, limits: MEMORY_SUBMIT_LIMITS };
+  const submit = createSeatSubmit(submitDeps);
+  const draftSubmit = createSeatDraftSubmit(submitDeps);
+  return {
+    access,
+    revocation,
+    events,
     screens,
     seatInput,
+    seats,
+    submit,
+    draftSubmit,
+    seatChanges,
     harnessOf,
-    clock,
-    limits: MEMORY_SUBMIT_LIMITS,
-  });
-  return { access, revocation, events, screens, seatInput, seats, submit, seatChanges, harnessOf };
+  };
 }

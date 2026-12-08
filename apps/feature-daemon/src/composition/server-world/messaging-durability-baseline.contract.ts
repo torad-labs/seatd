@@ -86,15 +86,18 @@ function describeMessagingBaselineEdges(daemons: DurabilityDaemons): void {
 
 function describeMessagingAnsweredLoops(daemons: DurabilityDaemons): void {
   describe("messaging answered loops", () => {
-    test("a loop that never saw the input clear pasted nothing, so the row fails at once and a resend is safe", async () => {
+    test("a loop that found a draft in the input typed nothing, so the row fails at once, the draft stays and a resend is safe", async () => {
       const world = await daemons.boot();
-      world.terminal("builder-a").keepInput("half a sentence the operator typed");
+      world.terminal("builder-a").holdDraft("half a sentence the operator typed");
       const sent = accepted(world.messaging, { recipient: "builder-a", text: "ping" });
 
       await world.pumpThrough();
       expect(world.outbox.get(sent.messageId)?.state).toBe("failed");
-      expect(world.outbox.get(sent.messageId)?.failureReason).toBe("input did not clear: nothing pasted");
+      expect(world.outbox.get(sent.messageId)?.failureReason).toBe("draft in the input box: nothing pasted");
       expect(world.pasted).toEqual([]);
+      expect(world.typed("builder-a")).toBe("");
+      const shown = world.features.screens.readFrame(builderA);
+      expect(shown.ok && shown.value.frame).toContain("half a sentence the operator typed");
 
       world.transcripts.append(builderA, "host: ping");
       await world.pump();

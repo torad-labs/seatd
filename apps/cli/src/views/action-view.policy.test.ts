@@ -28,10 +28,15 @@ const inspection: SessionInspection = {
 };
 
 describe("an action's line", () => {
-  test("a queued message names the seat, then its id and state as aligned fields", () => {
+  test("an accepted message says it is not delivered yet, then its id, its state and where its verdict is read", () => {
     expect(
       textOf(queuedBlock({ seat: "keys", result: { messageId: "m1", state: "queued" }, look: PLAIN })),
-    ).toEqual(["✓ queued a message for keys", "  message  m1", "  state    queued"]);
+    ).toEqual([
+      "✓ accepted a message for keys; not delivered yet",
+      "  message  m1",
+      "  state    queued",
+      "  verdict  seatd delivery-status m1",
+    ]);
   });
 
   test("is drawn in ASCII when asked", () => {

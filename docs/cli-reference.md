@@ -29,6 +29,7 @@ This is the complete reference for seatd's command-line programs. For a guided f
   - [resolve](#resolve) · [whoami](#whoami)
 - [Input and messaging](#input-and-messaging)
   - [Direct keystrokes: type, sendKey, sendKeys, interrupt](#direct-keystrokes)
+  - [submit-draft](#submit-draft)
   - [seatd-send](#seatd-send)
   - [sendMessage and deliveryStatus (outbox)](#sendmessage-and-deliverystatus)
   - [inbox (turn inbox)](#inbox)
@@ -650,11 +651,12 @@ Which identity the current token is: `host`, a role name, or a seat's current na
 
 ## Input and messaging
 
-There are three different ways to send text to a seat. They are not interchangeable:
+There are four different ways to send text to a seat. They are not interchangeable:
 
 | Path | Commands | Use when |
 |---|---|---|
 | Direct keystrokes | `type`, `sendKey`, `sendKeys`, `interrupt`, `seatd-send` | You want bytes typed right now, wherever the cursor is. Acknowledges the write, not that the program accepted a turn. |
+| Draft submit | `submit-draft` | Text is already in the seat's input box and you decide it should go: one Enter, only on a box holding text with no dialog, and the reply says whether the box cleared. |
 | Fleet outbox | `sendMessage`, `deliveryStatus` | One agent messages another: queued, normally stamped with the sender, delivery tracked. |
 | Turn inbox | `seatd inbox ...`, `seatd-send --inbox` | You want a whole prompt entered only when the seat can take it (for a PTY, without clobbering a draft or dialog). |
 
@@ -686,6 +688,38 @@ seatd type worker-1 --paste --enter - < brief.md
 seatd sendKeys worker-1 Down Down Enter
 seatd sendKey worker-1 y
 seatd interrupt worker-1
+```
+
+### submit-draft
+
+```
+seatd submit-draft SEAT
+```
+
+Presses Enter once on text already in the seat's input box, put there by a person, an agent or the program, and
+reports whether the box cleared. Use it when you find a draft you decide should go. It needs the daemon's
+`submit-draft` capability; without it the client refuses with `daemon-too-old` and sends nothing.
+
+It looks at the frame once, in the seat's input turn, so no other writer types between the look and the key. It
+presses Enter at most once, and only on a frame that shows the box drawn, holding text, with no dialog. It never types,
+edits or clears text.
+
+| Outcome | Enter presses | Exit | Meaning |
+|---|---|---|---|
+| `submitted` | 1 | 0 | The box emptied after the Enter. It does not say the program started a turn (a busy one queues it), nor whose text it was. |
+| `notCleared` | 1 | 5 (`NOT_CLEARED`) | Enter was pressed and the box did not empty within the wait, or a dialog took its place. Read the screen before pressing anything again: another Enter could answer a dialog. |
+| `dialog` | 0 | 5 (`DIALOG_OPEN`) | A dialog had focus. |
+| `inputHidden` | 0 | 5 (`INPUT_HIDDEN`) | No input box was drawn. |
+| `noDraft` | 0 | 5 (`NO_DRAFT`) | The box was empty. |
+
+An unknown seat exits 3 (`UNKNOWN_SEAT`). A shell seat (Enter would run its command line), a pipe seat, or a program
+whose harness profile names no `inputBox` is refused with `BACKEND_DENIED`, exit 4, and nothing is typed. JSON result:
+`{"seat":"...","outcome":"submitted","enterPresses":1,"screenHash":"..."}`; for any other outcome the same object is
+the envelope's `result`, beside its `error`.
+
+```sh
+seatd submit-draft worker-1
+seatd --json submit-draft worker-1 | jq -r .result.outcome
 ```
 
 ### seatd-send
@@ -725,7 +759,13 @@ non-TTY stdin. Blank text is a usage error. Put options first, and option-like t
   instead of queueing another.
 - Limits count UTF-8 bytes after JSON escaping, excluding quotes: 1,024 for the key, 65,536 for the stored text
   including any stamp.
-- Result: `{"messageId":"...","state":"queued"}`. **Without `--wait`, exit 0 means accepted, not delivered.**
+- A terminal message is typed only into an empty input box; seatd never clears the box. Text already there (a draft,
+  or a message the program moved back) gets no key and stays as it was, and the message fails with
+  `draft in the input box: nothing pasted`. [`submit-draft`](#submit-draft) submits such text; `inbox send` waits for
+  the box instead of failing. `inbox pending` does not list these messages.
+- Result: `{"messageId":"...","state":"queued"}`. **Without `--wait`, exit 0 means accepted, not delivered:** the
+  message can still fail at the seat, and only `confirmed` is delivered. The text output says so and names the
+  `delivery-status` command that reads the verdict.
 - `--wait` polls every 500 ms with a 210 s deadline and up to 500 ms for the final poll: `confirmed` exits 0 with the
   row; failed, unverifiable or unsettled exits 5 (`DELIVERY_FAILED`, `DELIVERY_UNVERIFIABLE`, `DELIVERY_UNSETTLED`).
   If no status row could be read, the CLI reports that read error with the acceptance receipt. A native-channel
@@ -738,8 +778,11 @@ non-TTY stdin. Blank text is a usage error. Put options first, and option-like t
 {"ok":true,"command":"deliveryStatus","result":{"messageId":"...","sender":"host","recipient":"worker-1","text":"...","normalizedHash":"...","idempotencyKey":null,"state":"confirmed","attempts":1,"failureReason":null,"baselineBytes":null,"priorMatches":0,"enqueuedAt":1760000000000,"updatedAt":1760000001000,"lastCheck":null}}
 ```
 
-States: `queued`, `actuating`, `actuated`, `confirmed`, `unverifiable`, `failed`. Timestamps are milliseconds since
-the epoch. An unknown message id is exit 3.
+States: `queued` (accepted, nothing typed yet), `actuating` (at the seat), `actuated` (typed, not yet seen in the
+seat's transcript), `confirmed` (delivered), `unverifiable` (typed, never seen in the transcript: read the seat's
+screen before sending again) and `failed` (not delivered; a `failureReason` ending `nothing pasted` sent the seat no
+key, so sending again is safe). The text output adds a `means` line for the state and, where one step settles what it
+leaves open, a `next` line. Timestamps are milliseconds since the epoch. An unknown message id is exit 3.
 
 ### inbox
 

@@ -28,12 +28,7 @@ import { CLEAR_SCREEN } from "./_terminal-codes.ts";
 /** sendMessage and deliveryStatus by `seatd` command. See `_cli.ts` for how the CLI is run. */
 
 /** The same, with room for a second delivery of the same text. */
-const TWO_DELIVERIES_SCRIPT: readonly string[] = [
-  ...DELIVERY_SCRIPT,
-  CLEAR_SCREEN,
-  "host: hello builder",
-  CLEAR_SCREEN,
-];
+const TWO_DELIVERIES_SCRIPT: readonly string[] = [...DELIVERY_SCRIPT, "host: hello builder", CLEAR_SCREEN];
 /** A message whose words look like an option, sent under an idempotency key. */
 const OPTION_LIKE_MESSAGE = [
   "--json",

@@ -13,6 +13,8 @@ const CHANGED_AT = 595_000;
 /** The lines of the ladder after the message's own line: four rungs, and a state off it. */
 const LADDER_END = 5;
 const OFF_LADDER_END = 6;
+/** The facts a failed message leads with: its attempts, the reason, what that means and the next step. */
+const FAILED_FACTS = 4;
 const AGO = { seconds: 3000, days: 172_800_000 } as const;
 
 const row: DeliveryStatusResult = {
@@ -47,9 +49,10 @@ describe("deliveryStatus", () => {
     ]);
   });
 
-  test("attempts, the last check, and who sent what to whom", () => {
+  test("attempts, what the state means, the last check, and who sent what to whom", () => {
     expect(linesOf(row).slice(LADDER_END)).toEqual([
       "  attempts    1",
+      "  means       typed and entered; the seat's transcript does not show it yet (a busy program keeps it in its own queue)",
       "  last check  no-new-match",
       "  from        host",
       "  to          b",
@@ -61,7 +64,7 @@ describe("deliveryStatus", () => {
     const lines = linesOf({
       ...row,
       state: "failed",
-      failureReason: "input did not clear",
+      failureReason: "draft in the input box: nothing pasted",
       lastCheck: undefined,
     });
     expect(lines.slice(1, OFF_LADDER_END)).toEqual([
@@ -71,7 +74,7 @@ describe("deliveryStatus", () => {
       "  ○ confirmed",
       "  ▶ failed        changed 5s ago",
     ]);
-    expect(lines).toContain("  reason    input did not clear");
+    expect(lines).toContain("  reason    draft in the input box: nothing pasted");
   });
 
   test("an unverifiable message was actuated, so the ladder shows it passed that far", () => {
@@ -86,6 +89,24 @@ describe("deliveryStatus", () => {
 
   test("a message still queued shows both times on its one rung", () => {
     expect(linesOf({ ...row, state: "queued" })[1]).toBe("  ▶ queued        queued 2m ago, changed 5s ago");
+  });
+});
+
+describe("deliveryStatus for a message a draft stopped", () => {
+  test("a message that failed on a draft says the draft was left alone and how to read and submit it", () => {
+    const lines = linesOf({
+      ...row,
+      state: "failed",
+      attempts: 0,
+      failureReason: "draft in the input box: nothing pasted",
+      lastCheck: undefined,
+    });
+    expect(lines.slice(OFF_LADDER_END, OFF_LADDER_END + FAILED_FACTS)).toEqual([
+      "  attempts  0",
+      "  reason    draft in the input box: nothing pasted",
+      "  means     nothing was typed: the seat's input box already held text, which was left as it is",
+      "  next      seatd read-screen b shows that text; seatd submit-draft b submits it; send again once the box is empty",
+    ]);
   });
 });
 

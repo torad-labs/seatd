@@ -79,7 +79,8 @@ type SeatTargetedName =
   | "readStyledScreen"
   | "readScreen"
   | "subscribe"
-  | "interrupt";
+  | "interrupt"
+  | "submitDraft";
 
 function buildSeatTargeted(name: SeatTargetedName, tokens: CommandTokens): ParsedCommand {
   const seat = operandAt(tokens, 0);
@@ -232,6 +233,7 @@ type ParsedCommand =
   | WaitCommand
   | KeyboardCommand
   | { readonly name: "interrupt"; readonly seat: string }
+  | { readonly name: "submitDraft"; readonly seat: string }
   | { readonly name: "groupSet"; readonly group: string; readonly caps: Readonly<Record<string, string>> }
   | { readonly name: "groupStatus"; readonly group: string }
   | { readonly name: "whoami" }

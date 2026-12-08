@@ -140,6 +140,10 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
     "type the text into the seat now, as it is, with no queue and no verdict; --paste wraps it in a bracketed paste; --enter presses Enter after it; text comes from stdin when none is given",
   ],
   interrupt: ["interrupt <seat>", "type C-c into the seat, with no Enter, as a keyboard's Ctrl-C would"],
+  submitDraft: [
+    "submit-draft <seat>",
+    "press Enter once on text already in the seat's input box, and report whether the box cleared; nothing is typed, edited or cleared, and no key is sent while a dialog has focus or the box is empty or not drawn",
+  ],
   groupSet: [
     "group-set <group> [--memory-high <size>] [--memory-max <size>] [--cpu-quota <n%>] [--tasks-max <n>] [--cpu-weight <n>] [--io-weight <n>]",
     "cap the group's slice: sizes as 512M or 8G, a quota as 400% of one CPU, weights 1 to 10000; none removes a cap; caps last until reboot",
@@ -213,7 +217,7 @@ export const HELP_GROUPS: readonly (readonly [heading: string, commands: readonl
     ],
   ],
   ["Messaging", ["inbox", "resolve", "sendMessage", "deliveryStatus", "waitFor", "signalChannel"]],
-  ["Keyboard", ["sendKey", "sendKeys", "type", "interrupt"]],
+  ["Keyboard", ["sendKey", "sendKeys", "type", "interrupt", "submitDraft"]],
   ["Groups", ["groupSet", "groupStatus"]],
   ["Workspaces", ["workspace"]],
   ["Setup", ["whoami", "doctor", "version", "legacy"]],
@@ -270,7 +274,7 @@ export const EXIT_CODE_MEANINGS: readonly (readonly [code: string, meaning: stri
   ["4", "refused, daemon unreachable, or a recover where any seat failed"],
   [
     "5",
-    "the outcome waited for did not come: a message failed, was unverifiable or did not settle (send-message --wait, inbox send), or a seat did not reach the states before --timeout (wait)",
+    "the outcome waited for did not come: a message failed, was unverifiable or did not settle (send-message --wait, inbox send), a seat did not reach the states before --timeout (wait), or a draft was not submitted (submit-draft)",
   ],
 ];
 

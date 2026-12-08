@@ -10,10 +10,7 @@ import { accepted, createMessagingWorld, type MessagingWorld } from "./_messagin
 
 /** The attempts the submit loop makes, as the memory world limits them, when its Enter never clears the input. */
 const LOOP_MAX_ATTEMPTS = 1;
-/**
- * The sizes an agent may read its terminal in, in bytes at a time. Each cuts the clear keys and the paste's
- * delimiters at other places.
- */
+/** The sizes an agent may read its terminal in, in bytes at a time. Each cuts the paste's delimiters at other places. */
 const READ_PIECE_SIZES: readonly number[] = Object.values({
   singly: 1,
   byPairs: 2,
@@ -21,8 +18,8 @@ const READ_PIECE_SIZES: readonly number[] = Object.values({
   bySevens: 7,
 });
 
-/** What the seat and the outbox showed once one delivery over a draft was settled. */
-interface DraftDelivery {
+/** What the seat and the outbox showed once one delivery was settled. */
+interface SettledDelivery {
   readonly state: DeliveryStateKind | undefined;
   readonly attempts: number | undefined;
   readonly screenHash: number | undefined;
@@ -227,17 +224,6 @@ describe("messaging service actuation by the loop", () => {
     );
   });
 
-  test("a loop that never saw the input clear sent only the clear keys, so the row fails and says nothing was pasted", async () => {
-    const world = await createMessagingWorld(["builder-a"]);
-    world.terminal("builder-a").keepInput("a draft the operator left");
-    const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world" });
-
-    await world.pumpThrough();
-    expect(world.outbox.get(sent.messageId)?.state).toBe("failed");
-    expect(world.outbox.get(sent.messageId)?.failureReason).toBe("input did not clear: nothing pasted");
-    expect(pastes(world)).toEqual([]);
-  });
-
   test("a seat whose transcript is not written yet, as one spawned ad hoc with no declaration to name its provider, is still waited on, not unverifiable", async () => {
     const world = await createMessagingWorld(["builder-a"]);
     world.transcripts.markNotWrittenYet(builderA);
@@ -251,11 +237,10 @@ describe("messaging service actuation by the loop", () => {
 
 describe("messaging service over an agent that reads its terminal in pieces", () => {
   /**
-   * One delivery to a seat whose input line holds a draft the operator typed, which the loop's clear keys must
-   * kill before its paste, as the seat and the outbox saw it. The agent reads its terminal `pieceSize` bytes at
-   * a time, or each write whole.
+   * One delivery to a seat whose input line is empty, as the seat and the outbox saw it. The agent reads its
+   * terminal `pieceSize` bytes at a time, or each write whole.
    */
-  async function deliverOverDraft(pieceSize?: number): Promise<DraftDelivery> {
+  async function deliverToEmptyInput(pieceSize?: number): Promise<SettledDelivery> {
     const world = await createMessagingWorld(["builder-a"]);
     const terminal = world.terminal("builder-a");
     if (pieceSize !== undefined) {
@@ -263,7 +248,6 @@ describe("messaging service over an agent that reads its terminal in pieces", ()
     }
     const turns: string[] = [];
     terminal.onTurn((turn) => turns.push(turn));
-    world.features.seats.write(builderA, new TextEncoder().encode("a half-typed draft"));
     const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world" });
 
     await world.pumpThrough();
@@ -278,13 +262,13 @@ describe("messaging service over an agent that reads its terminal in pieces", ()
     };
   }
 
-  test("clear keys and a paste split across reads, inside a delimiter or between Ctrl-A and Ctrl-K, end as they do read whole", async () => {
-    const whole = await deliverOverDraft();
+  test("a paste split across reads, inside a delimiter, ends as it does read whole", async () => {
+    const whole = await deliverToEmptyInput();
     expect(whole).toMatchObject({ state: "actuated", attempts: 1, turns: ["host: hello world"] });
 
     // Each read size runs in a world of its own, so they run together.
     const split = await Promise.all(
-      READ_PIECE_SIZES.map(async (pieceSize) => ({ pieceSize, ...(await deliverOverDraft(pieceSize)) })),
+      READ_PIECE_SIZES.map(async (pieceSize) => ({ pieceSize, ...(await deliverToEmptyInput(pieceSize)) })),
     );
     expect(split).toEqual(READ_PIECE_SIZES.map((pieceSize) => ({ pieceSize, ...whole })));
   });

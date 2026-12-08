@@ -17,7 +17,7 @@ export interface InputNotTaken {
 export type SubmitFailure = SeatGone | { readonly kind: "pasteMarkerInText" } | InputNotTaken;
 
 export interface SubmitReceipt {
-  /** How the closed loop ended (`SubmitOutcome` in the submit feature): `submitted`, `clearNotObserved` and the rest. */
+  /** How the closed loop ended (`SubmitOutcome` in the submit feature): `submitted`, `inputNotEmpty` and the rest. */
   readonly outcome: { readonly kind: string; readonly attempts: number };
   readonly screenHash: ScreenHash;
 }

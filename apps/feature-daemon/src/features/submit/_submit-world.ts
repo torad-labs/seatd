@@ -44,7 +44,6 @@ export function seatName(raw: string): SeatName {
 }
 
 export const seat: SeatName = seatName("builder-a");
-export const CLEAR = "\u0001\u000b";
 export const PASTE_START = "\u001b[200~";
 export const PASTE_END = "\u001b[201~";
 export const ENTER = "\r";
@@ -52,9 +51,9 @@ export const START_MS = 1000;
 export const MAX_ATTEMPTS = 3;
 export const limits: SubmitLimits = { maxAttempts: MAX_ATTEMPTS, waitMs: WAIT_MS, pollMs: POLL_MS };
 
-/** A TUI that clears on Ctrl-A Ctrl-K, echoes a paste, and empties its input on Enter. */
+/** A TUI that echoes a paste and empties its input on Enter. */
 export const cooperative: Tui = (keys: string, line: string): string | undefined => {
-  if (keys === CLEAR || keys === ENTER) {
+  if (keys === ENTER) {
     return "";
   }
   if (keys.startsWith(PASTE_START)) {
@@ -81,14 +80,6 @@ export function swallowingFirstEnter(): Tui {
 /** A TUI whose input is never cleared by Enter. */
 export const neverClears: Tui = (keys: string, line: string): string | undefined => {
   if (keys === ENTER) {
-    return undefined;
-  }
-  return cooperative(keys, line);
-};
-
-/** A TUI that ignores the clear keys. */
-export const ignoresClear: Tui = (keys: string, line: string): string | undefined => {
-  if (keys === CLEAR) {
     return undefined;
   }
   return cooperative(keys, line);

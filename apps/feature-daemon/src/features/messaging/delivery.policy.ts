@@ -26,6 +26,16 @@ export const INPUT_WAIT_WINDOW_MS = 60_000;
 /** The reason a row fails when its seat's program never drew its input box: nothing was typed into the seat. */
 export const INPUT_NOT_SHOWN = "input box never shown: nothing pasted";
 
+/**
+ * The reason a row fails when its seat's input held text at its turn: a draft someone is writing, or a message the
+ * program moved back to its input. Nothing was typed and that text is as it was found, so a resend is safe once the
+ * input is empty.
+ */
+export const DRAFT_IN_INPUT = "draft in the input box: nothing pasted";
+
+/** The reason a row fails when its seat's input region was not drawn at its turn: nothing was typed into the seat. */
+export const INPUT_HIDDEN = "input box hidden: nothing pasted";
+
 /** Collapses every run of whitespace (including newlines) to one space, then trims. */
 export function normalizeText(text: string): string {
   return text.replaceAll(/\s+/gu, " ").trim();

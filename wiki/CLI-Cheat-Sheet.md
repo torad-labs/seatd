@@ -55,6 +55,7 @@ literal `--`, where it is message text.
 | Type a line + Enter | `seatd-send worker-1 run the tests` |
 | Type text from a file as one paste | `seatd type worker-1 --paste --enter - < brief.md` |
 | Send keys | `seatd sendKeys worker-1 Down Down Enter` |
+| Submit a draft already in the input box | `seatd submit-draft worker-1` |
 | Send one key (+ Enter) | `seatd sendKey worker-1 y` |
 | Message an agent (queued, tracked) | `seatd sendMessage worker-1 "Please rebase on main"` |
 | …and wait for a delivery verdict | `seatd sendMessage worker-1 --wait "Please rebase on main"` |

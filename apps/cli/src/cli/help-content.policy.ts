@@ -74,6 +74,7 @@ const SHORT_SUMMARIES: Readonly<Record<HelpTopic, string>> = {
   sendKeys: "type keys in order",
   type: "type raw text into a seat",
   interrupt: "send Ctrl-C to a seat",
+  submitDraft: "press Enter once on a seat's draft",
   groupSet: "cap a group's resource slice",
   groupStatus: "a group's usage and caps",
   seatUsage: "each seat's memory and CPU",
@@ -99,8 +100,17 @@ const COMMAND_NOTES: Partial<Record<CommandName, string>> = {
     "Detach with Ctrl-A then d; SEATD_ATTACH_PREFIX changes the prefix. " +
     "--json cannot be combined with an attached terminal.",
   sendMessage:
-    "send-message queues a turn and can follow it to a verdict, which suits agent seats. " +
+    "The answer queued means seatd accepted the message, not that the seat got it: it can still fail at the seat. " +
+    "--wait or delivery-status gives the verdict, and only confirmed is delivered. " +
+    "It types only into an empty input box: text already there (a draft, or a message the program moved back) is " +
+    'left as it is, nothing is typed, and the message fails with "draft in the input box"; submit-draft submits ' +
+    "such text, and inbox send waits for the box instead of failing. inbox pending does not list these messages. " +
     "For a plain shell, use type: it types raw input now, with no queue.",
+  deliveryStatus:
+    "queued: accepted, nothing typed yet. actuating: at the seat. actuated: typed, not yet seen in the seat's " +
+    "transcript. confirmed: delivered. unverifiable: typed but never seen in the transcript, so read the seat's " +
+    'screen before sending again. failed: not delivered; a reason ending "nothing pasted" typed nothing, so ' +
+    "sending again is safe.",
   type:
     "type sends raw input now, which is what a plain shell understands. " +
     "To queue a turn for an agent seat and follow its delivery, use send-message.",
@@ -110,6 +120,12 @@ const COMMAND_NOTES: Partial<Record<CommandName, string>> = {
   waitFor: "wait-for waits on a channel another caller signals. To wait for a seat to go idle, use wait.",
   sendKey: "send-key types one key and then Enter. For keys with nothing after them, use send-keys.",
   sendKeys: "send-keys types the keys and nothing after them. For one key followed by Enter, use send-key.",
+  submitDraft:
+    "submit-draft presses Enter at most once, and only on a frame that showed the input box drawn, holding text, " +
+    "with no dialog; it never types, edits or clears text. submitted means the box emptied after that Enter, not " +
+    "that the program started a turn (a busy one queues it), and not whose text it was. After NOT_CLEARED Enter was " +
+    "pressed: read the screen before pressing anything again. Shell and pipe seats, and programs whose profile names " +
+    "no input box, are refused with nothing sent.",
   readScreen:
     "read-screen prints the visible screen only. capture prints scrollback too; read-styled-screen keeps styles.",
   capture:
@@ -171,6 +187,7 @@ const UNKNOWN_EXIT_COMMANDS: ReadonlySet<CommandName> = new Set([
   "sendKeys",
   "type",
   "interrupt",
+  "submitDraft",
   "seatUsage",
   "activityHistory",
 ]);
@@ -179,6 +196,8 @@ const UNKNOWN_EXIT_COMMANDS: ReadonlySet<CommandName> = new Set([
 const AWAITED_FAILURE_LABELS: Partial<Record<CommandName, string>> = {
   sendMessage: "the message failed, was unverifiable or did not settle under --wait",
   wait: "the seat did not reach the states before --timeout (WAIT_TIMEOUT)",
+  submitDraft:
+    "the draft was not submitted: NOT_CLEARED (Enter pressed once, the box did not empty), or no key sent: DIALOG_OPEN, INPUT_HIDDEN, NO_DRAFT",
 };
 
 /** The exit codes relevant to one command, in the words its help page prints. */

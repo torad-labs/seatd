@@ -10,7 +10,6 @@ import {
   type FleetDaemon,
   type FleetScene,
   SLOW_TEST_TIMEOUT_MS,
-  SUBMIT_CLEAR_KEYS,
   UUID_SHAPE,
   WAKE_TURN,
 } from "./_fleet.ts";
@@ -169,9 +168,9 @@ describe("a pump that waits for the daemon to be ready", () => {
   test(
     "a quiesce waits for the delivery the pump has begun, and the messages behind it are never typed",
     async () => {
-      // The seat answers only its wake, which leaves "ok" on its input line. The first submit waits
-      // for that line to clear, so it stays in flight for as long as the manual clock stands still.
-      const { daemon } = await startBuilderWithQueuedMessage({
+      // The seat answers only its wake, which leaves "ok" on its input line. The first submit waits for
+      // that line to empty and types nothing, so it stays in flight for as long as the manual clock stands still.
+      const { daemon, queuedId } = await startBuilderWithQueuedMessage({
         script: ["ok\r\n"],
         firstText: "first-note",
         storage: "memory",
@@ -179,10 +178,8 @@ describe("a pump that waits for the daemon to be ready", () => {
       for (const text of ["second-note", "third-note"]) {
         unwrap(await daemon.host.sendMessage({ seat: "builder-a", text }));
       }
-      const submitsBegun = (): number =>
-        daemon.recording.typedInto("builder-a").filter((chunk) => chunk === SUBMIT_CLEAR_KEYS).length;
-      const firstSubmit = (): true | undefined => {
-        if (submitsBegun() > 0) {
+      const firstSubmit = async (): Promise<true | undefined> => {
+        if (unwrap(await daemon.host.deliveryStatus(queuedId)).state === "actuating") {
           return true;
         }
         return undefined;
@@ -199,10 +196,9 @@ describe("a pump that waits for the daemon to be ready", () => {
       expect(unwrap(await drive(daemon.root, quiescing)).isQuiesced).toBe(true);
       await advanceSlices(daemon, QUIESCED_SLICES);
 
-      expect(submitsBegun()).toBe(1);
-      const typed = daemon.recording.typedInto("builder-a").join("");
-      expect(typed).not.toContain("second-note");
-      expect(typed).not.toContain("third-note");
+      // The first row's loop found "ok" on the input and ended with nothing typed, and the quiesce held the rest
+      // back, so the seat was sent its wake and nothing else.
+      expect(daemon.recording.typedInto("builder-a")).toEqual([WAKE_TURN]);
     },
     SLOW_TEST_TIMEOUT_MS,
   );

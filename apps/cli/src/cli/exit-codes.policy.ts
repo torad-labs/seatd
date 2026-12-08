@@ -24,7 +24,8 @@ export const EXIT_CODE = {
   refused: 4,
   /**
    * The outcome the command waited for did not come: `sendMessage --wait` ended with the message failed,
-   * unverifiable or unsettled, `inbox send` with an uncertain receipt, or `wait` timed out (WAIT_TIMEOUT).
+   * unverifiable or unsettled, `inbox send` with an uncertain receipt, `wait` timed out (WAIT_TIMEOUT), or
+   * `submit-draft` did not see the draft submitted.
    */
   deliveryFailed: 5,
 } as const;

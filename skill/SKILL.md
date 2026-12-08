@@ -69,11 +69,19 @@ full of codes is unreadable.
 
 ## Talk to a seat
 
-- `seatd sendMessage <seat> "text"`: queue a message for an agent seat. It arrives as one message from you, and
-  `--wait` follows it until it is delivered. Use this to talk to another session.
+- `seatd sendMessage <seat> "text"`: hand seatd a message for an agent seat; it arrives as one message from you. Use
+  this to talk to another session. The answer `queued` means seatd accepted it, not that the seat got it, and it can
+  still fail at the seat: send with `--wait` (exit 0 only once the seat's transcript shows it) or read
+  `seatd deliveryStatus <id>` before you count on it.
+- A message is typed only into an empty input box. When the box already holds text, nothing is typed, that text is
+  left as it is, and the message fails with `draft in the input box`. The text may be someone's unfinished turn or
+  an earlier message the program moved back, so read it with `seatd readScreen <seat>` before you act on it.
 - `seatd type <seat> --paste --enter -` with the text on stdin: type text into the terminal as it is, keeping its
   lines (a long brief or a multi-line prompt). No queue and no delivery verdict.
 - `seatd sendKeys <seat> Down Enter`, `seatd sendKey <seat> y`, `seatd interrupt <seat>` (Ctrl-C).
+- `seatd submit-draft <seat>`: when text is already waiting in a seat's input box and you decide it should go, press
+  Enter on it once. It sends nothing unless the box holds text with no dialog; exit 0 means the box emptied. On
+  `NOT_CLEARED` Enter was already pressed, so read the screen before pressing anything again.
 - `seatd resize <seat> 200x60`: set the seat's terminal size, which every viewer sees and the program redraws for (a menu taller than the screen is cropped); put it back to its old size when done.
 - Don't type into a seat another tool is running (a campaign seat, a seat someone is attached to) unless you own it.
 

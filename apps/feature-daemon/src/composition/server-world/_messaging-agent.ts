@@ -1,15 +1,13 @@
 /*
  * The program in one seat's terminal, as the messaging world runs it: it answers the closed loop the way a
  * coding agent's TUI does, and draws as `_agent-screen.ts` says. It reads its terminal as one byte stream, wherever
- * the writes that made it begin and end: Ctrl-A moves to the start of its input line and Ctrl-K kills to its end,
- * a bracketed paste is drawn at the cursor once its closing delimiter arrives, and Enter takes the line as a turn.
+ * the writes that made it begin and end: a bracketed paste is drawn at the cursor once its closing delimiter
+ * arrives, any other key is typed into the line, and Enter takes the line as a turn.
  * The faults a test asks for are this program's.
  */
 
 import { agentFrame } from "./_agent-screen.ts";
 
-const LINE_START = "\u0001";
-const KILL_TO_END = "\u000b";
 const PASTE_START = "\u001b[200~";
 const PASTE_END = "\u001b[201~";
 const ENTER = "\r";
@@ -35,7 +33,6 @@ interface AgentState {
   isInPaste: boolean;
   input: string;
   cursor: number;
-  isKillIgnored: boolean;
   isHidingPastes: boolean;
   heldEcho: HeldEcho | undefined;
   enterToIgnore: number;
@@ -55,7 +52,6 @@ function createState(options: AgentProgramOptions): AgentState {
     isInPaste: false,
     input: "",
     cursor: 0,
-    isKillIgnored: false,
     isHidingPastes: false,
     heldEcho: undefined,
     enterToIgnore: 0,
@@ -108,23 +104,8 @@ function answerEnter(state: AgentState): void {
   }
 }
 
-/** Answers Ctrl-K: the line is cut at the cursor, unless the program was told to leave it. */
-function answerKill(state: AgentState): boolean {
-  if (!state.isKillIgnored) {
-    state.input = state.input.slice(0, state.cursor);
-  }
-  return true;
-}
-
 /** Answers one key; true when the program redraws for it. */
 function answerKey(state: AgentState, key: string): boolean {
-  if (key === LINE_START) {
-    state.cursor = 0;
-    return true;
-  }
-  if (key === KILL_TO_END) {
-    return answerKill(state);
-  }
   if (key === ENTER) {
     answerEnter(state);
     return false;
@@ -207,8 +188,7 @@ function holdEcho(state: AgentState): () => void {
 
 function controlsOf(state: AgentState): AgentControls {
   return {
-    keepInput: (text: string): void => {
-      state.isKillIgnored = true;
+    holdDraft: (text: string): void => {
       state.input = text;
       state.cursor = text.length;
       draw(state);
@@ -250,8 +230,8 @@ function controlsOf(state: AgentState): AgentControls {
 
 /** The ways a test makes the program fail to answer the closed loop. */
 export interface AgentControls {
-  /** Shows `leftover` on the input line and leaves Ctrl-K unanswered, so the loop never sees the line empty. */
-  keepInput(leftover: string): void;
+  /** Shows `draft` on the input line, as text someone was writing: the loop never sees the line empty. */
+  holdDraft(draft: string): void;
   /** Takes every later paste without drawing it, so the loop never sees its text echoed. */
   hidePastes(): void;
   /** Draws a paste only once the returned release runs: until then the loop waits for its echo. */

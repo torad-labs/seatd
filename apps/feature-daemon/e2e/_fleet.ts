@@ -95,10 +95,8 @@ async function newFolders(home: DaemonHome): Promise<FleetFolders> {
 }
 
 const WAKE_TURN = "seat lifecycle wake — reply ok\r";
-/** What a submit types first: Ctrl-A, Ctrl-K, which wipe leftover input. */
-const SUBMIT_CLEAR_KEYS = "\u0001\u000b";
-/** The wake's answer, the clear, the echo of the stamped text, the clear after Enter. */
-const DELIVERY_SCRIPT: readonly string[] = ["ok\r\n", CLEAR_SCREEN, "host: hello builder", CLEAR_SCREEN];
+/** The wake's answer with the screen cleared after it, the echo of the stamped text, the clear after Enter. */
+const DELIVERY_SCRIPT: readonly string[] = [`ok\r\n${CLEAR_SCREEN}`, "host: hello builder", CLEAR_SCREEN];
 /** Terminal states of the delivery outbox. */
 const TERMINAL_STATES = ["confirmed", "unverifiable", "failed"] as const;
 /** What a wait for a delivery to be typed into the seat accepts: actuated, or already past it. */
@@ -253,7 +251,6 @@ export {
   FIRST_SIM_PID,
   NEIGHBOUR_SESSION,
   SLOW_TEST_TIMEOUT_MS,
-  SUBMIT_CLEAR_KEYS,
   TERMINAL_STATES,
   UUID_SHAPE,
   WAKE_TURN,

@@ -23,6 +23,7 @@ import { resizeCommand } from "../commands/resize.handler.ts";
 import { screenStateCommand } from "../commands/screen-state.handler.ts";
 import { sessionIdentityCommand } from "../commands/session-identity.handler.ts";
 import { setModelCommand } from "../commands/set-model.handler.ts";
+import { submitDraftCommand } from "../commands/submit-draft.handler.ts";
 import { subscribeCommand } from "../commands/subscribe.handler.ts";
 import { terminalToolsCommand } from "../commands/terminal-tools.handler.ts";
 import type { CliEnvironment } from "./cli-environment.types.ts";
@@ -56,9 +57,15 @@ function runLaunch(
 }
 
 function runKeyboard(
-  command: Extract<ConnectedCommand, { readonly name: "sendKey" | "sendKeys" | "type" | "interrupt" }>,
+  command: Extract<
+    ConnectedCommand,
+    { readonly name: "sendKey" | "sendKeys" | "type" | "interrupt" | "submitDraft" }
+  >,
   context: CommandContext,
 ): Promise<number> {
+  if (command.name === "submitDraft") {
+    return submitDraftCommand(command, context);
+  }
   if (command.name === "sendKey") {
     return sendKeyCommand(command, context);
   }
@@ -170,6 +177,7 @@ function runConnected(command: ConnectedCommand, context: CommandContext): Promi
     case "sendKeys":
     case "type":
     case "interrupt":
+    case "submitDraft":
       return runKeyboard(command, context);
     case "groupSet":
     case "groupStatus":

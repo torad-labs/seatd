@@ -3,7 +3,6 @@ import { PASTE_CONFIRM_WINDOW_MS } from "#features/messaging/delivery.policy.ts"
 import type { SendReceipt } from "#features/messaging/delivery.types.ts";
 import {
   builderA,
-  CLEAR_KEYS,
   DOWNTIME_PAST_WINDOW_MS,
   type DurabilityDaemons,
   ENTER,
@@ -159,7 +158,7 @@ function describeMessagingAfterStopOverlap(daemons: DurabilityDaemons): void {
       expect(turns).toEqual(["host: first", "host: second"]);
       // Each loop's Enter reached the terminal before the next loop's first key.
       expect(world.typed("builder-a")).toBe(
-        `${CLEAR_KEYS}${pasteOf("host: first")}${ENTER}${CLEAR_KEYS}${pasteOf("host: second")}${ENTER}`,
+        `${pasteOf("host: first")}${ENTER}${pasteOf("host: second")}${ENTER}`,
       );
       expect(world.messaging.deliveryStatus(one.messageId)?.state).toBe("actuated");
       expect(world.messaging.deliveryStatus(two.messageId)?.state).toBe("actuated");

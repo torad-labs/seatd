@@ -17,6 +17,7 @@ import { seatToolsVerbs } from "#features/seats/seat-tools-verbs.handler.ts";
 import { seatVerbs } from "#features/seats/seat-verbs.handler.ts";
 import { sessionIdentityVerbs } from "#features/sessions/session-identity-verbs.handler.ts";
 import { statusVerbs } from "#features/status/status-verbs.handler.ts";
+import { draftSubmitVerbs } from "#features/submit/draft-submit-verbs.handler.ts";
 import { submitVerbs } from "#features/submit/submit-verbs.handler.ts";
 import { usageVerbs } from "#features/usage/seat-usage-verbs.handler.ts";
 import { workspacesVerbs } from "#features/workspaces/workspaces-verbs.handler.ts";
@@ -43,6 +44,7 @@ const CORE_VERB_BLOCKS: readonly VerbBlock[] = [
   screenVerbs,
   screenStateVerbs,
   submitVerbs,
+  draftSubmitVerbs,
   declarationsVerbs,
   messagingVerbs,
   inboxStoreVerbs,

@@ -13,7 +13,7 @@ import { CLEAR_SCREEN } from "./_terminal-codes.ts";
 
 const HIS_WORDS = "hello\nbuilder";
 /** The program echoes the paste on one row, as a TUI draws a short multi-line paste, then clears on Enter. */
-const ECHO_SCRIPT: readonly string[] = ["ok\r\n", CLEAR_SCREEN, "hello builder", CLEAR_SCREEN];
+const ECHO_SCRIPT: readonly string[] = [`ok\r\n${CLEAR_SCREEN}`, "hello builder", CLEAR_SCREEN];
 const PASTE_START = "\u001b[200~";
 const PASTE_END = "\u001b[201~";
 

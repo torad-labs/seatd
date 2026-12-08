@@ -41,6 +41,7 @@ import { SESSION_BIND_VERB, SESSION_CLEAR_VERB, SESSION_INSPECT_VERB } from "./v
 import type { VerbArgumentMap, VerbName, VerbResultMap } from "./verb-set.types.ts";
 import type { AddedCapability, VerbSpec } from "./verb-spec.ts";
 import { READ_STYLED_SCREEN_VERB } from "./verb-styled-screen.ts";
+import { SUBMIT_DRAFT_VERB } from "./verb-submit-draft.ts";
 import { WATCH_RESIZE_VERB, WATCH_VERB } from "./verb-watch.ts";
 import { WHOAMI_VERB } from "./verb-whoami.ts";
 import {
@@ -290,6 +291,7 @@ export const VERB_TABLE: VerbTable = {
   harnessProfilesCheck: HARNESS_PROFILES_CHECK_VERB,
   ...INBOX_STORE_VERBS,
   killEpisode: KILL_EPISODE_VERB,
+  submitDraft: SUBMIT_DRAFT_VERB,
 };
 
 /** Whether `value` is a verb name: the one test of the table's keys. */
@@ -298,9 +300,7 @@ export const isVerbName = (value: string): value is VerbName => Object.hasOwn(VE
 /** Every verb name, in table order. */
 export const VERB_NAMES: readonly VerbName[] = Object.freeze(Object.keys(VERB_TABLE).filter(isVerbName));
 
-export function verbSpecOf<Name extends VerbName>(verb: Name): VerbTable[Name] {
-  return VERB_TABLE[verb];
-}
+export const verbSpecOf = <Name extends VerbName>(verb: Name): VerbTable[Name] => VERB_TABLE[verb];
 
 /**
  * Every capability the table's verbs add to the hello after the port's list, in the places they take.

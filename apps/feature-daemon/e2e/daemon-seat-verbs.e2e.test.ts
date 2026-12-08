@@ -174,7 +174,7 @@ describe("seat verbs: what the screen answers", () => {
     const rule = "─".repeat(ruleWidth);
     const box = (line: string): string => `${CLEAR_SCREEN}${rule}\r\n❯ ${line}\r\n${rule}\r\n`;
     const daemon = await cleanups.startDaemon({
-      scriptFor: scriptOf([box(""), box(text), box("")]),
+      scriptFor: scriptOf([box(text), box("")], box("")),
     });
     unwrap(await daemon.host.spawn({ seat: "typist", provider: "claude" }));
     const receipt = unwrap(await drive(daemon.root, daemon.host.submit({ seat: "typist", text })));

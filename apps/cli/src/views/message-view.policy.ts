@@ -4,7 +4,10 @@ import type { Block } from "../style/rich-line.types.ts";
 import { stateWord } from "../style/state-tone.policy.ts";
 import { actionBlock, named, textField } from "./action-view.policy.ts";
 
-/** A message the daemon queued for the seat: its id, the one handle on it, and the state it is in. */
+/**
+ * A message the daemon accepted for the seat: its id, the one handle on it, the state it is in, and where its
+ * verdict is read. Accepted is not delivered: the message can still fail at the seat, so the line never says sent.
+ */
 export function queuedBlock(input: {
   readonly seat: string;
   readonly result: SendMessageResult;
@@ -13,8 +16,12 @@ export function queuedBlock(input: {
   const { seat, result, look } = input;
   return actionBlock({
     look,
-    text: ["queued a message for ", named(seat)],
-    fields: [textField("message", result.messageId), { label: "state", value: [stateWord(result.state)] }],
+    text: ["accepted a message for ", named(seat), "; not delivered yet"],
+    fields: [
+      textField("message", result.messageId),
+      { label: "state", value: [stateWord(result.state)] },
+      textField("verdict", `seatd delivery-status ${result.messageId}`),
+    ],
   });
 }
 

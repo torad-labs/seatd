@@ -77,7 +77,7 @@ function holdOrGiveUp(state: MessagingState, delivery: StoredDelivery, cause: Ho
 
 /**
  * Waits for the seat's program to draw its input box (15-fleet-commands.md §4.5). A program that has just started
- * draws none for a few seconds, and the closed loop would clear an input that is not there yet, see it never
+ * draws none for a few seconds, and the closed loop would look for an input that is not there yet, see it never
  * empty and fail the row before the program could take it. So the row is left as the store has it, nothing
  * written or typed, and looked at again next cycle, until the box shows or this daemon has found it missing for
  * the window; then it fails with nothing pasted, and a resend is safe.
