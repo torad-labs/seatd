@@ -53,13 +53,6 @@ function holdCauseOf(probe: { readonly kind: "modal" | "failed" }): HoldReason {
   return "modal-probe-failed";
 }
 
-/** Whether the row waited for its input box or for a draft to go, forgetting both waits. */
-function hasWaitedOnInput(state: MessagingState, delivery: StoredDelivery): boolean {
-  const hasWaitedForBox = state.inputWaitSince.delete(delivery.messageId);
-  const hasWaitedForDraft = state.draftWaitSince.delete(delivery.messageId);
-  return hasWaitedForBox || hasWaitedForDraft;
-}
-
 /**
  * Holds the paste while a modal shows (15-fleet-commands.md §4.5): stamp the first hold, give up 20 s after it.
  * A probe that saw the modal decides the reason for the rest of the hold; failed probes alone give up with
@@ -67,12 +60,13 @@ function hasWaitedOnInput(state: MessagingState, delivery: StoredDelivery): bool
  */
 function holdOrGiveUp(state: MessagingState, delivery: StoredDelivery, cause: HoldReason): HoldVerdict {
   const now = state.clock.now();
-  // A row that has waited on its input since its last hold saw a frame clear of modals in between, so this modal
-  // starts a hold of its own, and the wait it interrupts starts again once the frame is clear.
-  const hasWaitedSince = hasWaitedOnInput(state, delivery);
+  // A row whose frame was clear of modals since its last hold is held anew: the first hold's start no longer times
+  // this modal. A wait on the row's input keeps its own start, so a draft that stays still fails the row in its
+  // window however many modals come and go.
+  const isNewHold = state.clearSinceHold.delete(delivery.messageId);
   let heldAt = delivery.heldAt ?? now;
   let holdReason: HoldReason = cause;
-  if (hasWaitedSince) {
+  if (isNewHold) {
     heldAt = now;
   } else if (delivery.holdReason === "modal-held") {
     holdReason = "modal-held";
@@ -221,6 +215,9 @@ function passGates(state: MessagingState, row: StoredDelivery, failures: unknown
   if (probe.kind !== "clear") {
     return holdOrGiveUp(state, row, holdCauseOf(probe));
   }
+  if (row.heldAt !== undefined) {
+    state.clearSinceHold.add(row.messageId);
+  }
   if (!(state.submit.isInputShown?.(row.recipient) ?? true)) {
     return waitForInput(state, row);
   }
@@ -229,6 +226,7 @@ function passGates(state: MessagingState, row: StoredDelivery, failures: unknown
     return waitForDraft(state, row);
   }
   state.draftWaitSince.delete(row.messageId);
+  state.clearSinceHold.delete(row.messageId);
   return { kind: "ready", row: writeIntent(state, row) };
 }
 

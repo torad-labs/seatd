@@ -116,7 +116,7 @@ describe("submit-draft end-to-end: a look, then a press on what it saw", () => {
     expect(seen).toMatchObject({
       outcome: "draft",
       enterPresses: 0,
-      draft: { id: idOf(DRAFT), text: DRAFT, isWhole: true },
+      draft: { id: idOf(DRAFT), text: DRAFT, isScrolledPastStart: false },
     });
     expect(started.recording.typedInto("draft-a")).toEqual([]);
 
@@ -138,7 +138,7 @@ describe("submit-draft end-to-end: a look, then a press on what it saw", () => {
     expect(reply).toMatchObject({
       outcome: "draftChanged",
       enterPresses: 0,
-      draft: { id: idOf(DRAFT), text: DRAFT, isWhole: true },
+      draft: { id: idOf(DRAFT), text: DRAFT, isScrolledPastStart: false },
     });
     expect(started.recording.typedInto("draft-b")).toEqual([]);
   });
@@ -174,14 +174,14 @@ describe("submit-draft end-to-end: after the one Enter", () => {
 });
 
 describe("submit-draft end-to-end: a box scrolled past its draft's start", () => {
-  test("a look reports only the rows shown, says the draft is not whole, and presses nothing", async () => {
+  test("a look reports only the rows shown, says the box is scrolled past the draft's start, and presses nothing", async () => {
     const started = await startOnScreen(SCROLLED_BOX, [claudeBox(SECOND_TURN)]);
     unwrap(await started.daemon.host.spawn({ seat: "draft-scrolled", provider: "claude" }));
 
     expect(await look(started, "draft-scrolled")).toMatchObject({
       outcome: "draft",
       enterPresses: 0,
-      draft: { id: idOf(SHOWN_ROWS), text: SHOWN_ROWS, isWhole: false },
+      draft: { id: idOf(SHOWN_ROWS), text: SHOWN_ROWS, isScrolledPastStart: true },
     });
     expect(started.recording.typedInto("draft-scrolled")).toEqual([]);
   });

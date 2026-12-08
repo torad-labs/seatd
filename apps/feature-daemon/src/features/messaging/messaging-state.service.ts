@@ -50,6 +50,11 @@ export interface MessagingState {
    * input box is: a restart gives the row a new wait, and nothing was typed while it waited.
    */
   readonly draftWaitSince: Map<string, number>;
+  /**
+   * The held rows whose frame this daemon has seen clear of modals since their hold was stamped. A modal that shows
+   * again holds such a row anew, from then. Memory only: after a restart a stamped hold times the next modal.
+   */
+  readonly clearSinceHold: Set<string>;
 }
 
 /**

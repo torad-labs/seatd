@@ -15,13 +15,13 @@ const read: (result: JsonValue) => unknown = SUBMIT_DRAFT_VERB.readResult;
 /** A well-formed id: 16 lowercase hex digits. */
 const ID_DIGITS = 16;
 const ID = "a".repeat(ID_DIGITS);
-/** A draft as the wire carries it, `whole` saying the box showed all of it. */
-const WIRE_SEEN: JsonObject = { id: ID, text: "fix the tests", whole: true };
+/** A draft as the wire carries it, from a box not scrolled past the draft's start. */
+const WIRE_SEEN: JsonObject = { id: ID, text: "fix the tests", scrolledPastStart: false };
 /** The same draft as the client reads it. */
-const SEEN: { readonly id: string; readonly text: string; readonly isWhole: boolean } = {
+const SEEN: { readonly id: string; readonly text: string; readonly isScrolledPastStart: boolean } = {
   id: ID,
   text: "fix the tests",
-  isWhole: true,
+  isScrolledPastStart: false,
 };
 
 describe("the submitDraft verb", () => {
@@ -67,32 +67,37 @@ describe("a reply to submitDraft that reports a draft", () => {
       expected: accepts({ outcome: "draftChanged", enterPresses: 0, screenHash: "1b", draft: SEEN }),
     },
     {
-      name: "a draft read from a box scrolled past its start reads as not whole",
-      result: { outcome: "draft", enterPresses: 0, screenHash: "1d", draft: { ...WIRE_SEEN, whole: false } },
+      name: "a draft read from a box scrolled past its start reads so",
+      result: {
+        outcome: "draft",
+        enterPresses: 0,
+        screenHash: "1d",
+        draft: { ...WIRE_SEEN, scrolledPastStart: true },
+      },
       expected: accepts({
         outcome: "draft",
         enterPresses: 0,
         screenHash: "1d",
-        draft: { ...SEEN, isWhole: false },
+        draft: { ...SEEN, isScrolledPastStart: true },
       }),
     },
     {
-      name: "a changed draft from a scrolled box reads as not whole too",
+      name: "a changed draft from a box scrolled past its start reads so too",
       result: {
         outcome: "draftChanged",
         enterPresses: 0,
         screenHash: "1e",
-        draft: { ...WIRE_SEEN, whole: false },
+        draft: { ...WIRE_SEEN, scrolledPastStart: true },
       },
       expected: accepts({
         outcome: "draftChanged",
         enterPresses: 0,
         screenHash: "1e",
-        draft: { ...SEEN, isWhole: false },
+        draft: { ...SEEN, isScrolledPastStart: true },
       }),
     },
     {
-      name: "an older daemon's draft without whole reads as not known, never as whole",
+      name: "an older daemon's draft without scrolledPastStart reads as not known, never as not scrolled",
       result: {
         outcome: "draft",
         enterPresses: 0,
@@ -103,7 +108,7 @@ describe("a reply to submitDraft that reports a draft", () => {
         outcome: "draft",
         enterPresses: 0,
         screenHash: "1f",
-        draft: { id: ID, text: "fix the tests", isWhole: undefined },
+        draft: { id: ID, text: "fix the tests", isScrolledPastStart: undefined },
       }),
     },
   ]);

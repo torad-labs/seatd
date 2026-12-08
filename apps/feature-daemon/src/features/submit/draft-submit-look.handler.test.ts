@@ -50,7 +50,7 @@ describe("a look reports the box and presses nothing", () => {
         outcome: "draft",
         enterPresses: 0,
         screenHash: hashNow(world),
-        draft: { id: idOf(DRAFT), text: DRAFT, whole: true },
+        draft: { id: idOf(DRAFT), text: DRAFT, scrolledPastStart: false },
       },
     });
     expect(idOf(DRAFT)).toMatch(LOWER_HEX_16);
@@ -65,7 +65,7 @@ describe("a look reports the box and presses nothing", () => {
     world.setBox(OTHER);
     const third = draftOf(await lookAt(world));
     expect(second).toEqual(first);
-    expect(third).toEqual({ id: idOf(OTHER), text: OTHER, whole: true });
+    expect(third).toEqual({ id: idOf(OTHER), text: OTHER, scrolledPastStart: false });
     expect(idOf(OTHER)).not.toBe(idOf(DRAFT));
     expect(world.received()).toEqual([]);
   });
@@ -119,14 +119,14 @@ describe("a press is bound to the text the look reported", () => {
     const seen = draftOf(await lookAt(world));
     world.setBox(OTHER);
     const reply = await pressOn(world, idOf(DRAFT));
-    expect(seen).toEqual({ id: idOf(DRAFT), text: DRAFT, whole: true });
+    expect(seen).toEqual({ id: idOf(DRAFT), text: DRAFT, scrolledPastStart: false });
     expect(reply).toEqual({
       kind: "reply",
       result: {
         outcome: "draftChanged",
         enterPresses: 0,
         screenHash: hashNow(world),
-        draft: { id: idOf(OTHER), text: OTHER, whole: true },
+        draft: { id: idOf(OTHER), text: OTHER, scrolledPastStart: false },
       },
     });
     expect(world.received()).toEqual([]);
@@ -156,7 +156,7 @@ describe("a press is bound to the text the look reported", () => {
 });
 
 describe("a box scrolled past its draft's start: seatd reads only the rows shown", () => {
-  test("a look reports those rows as a draft that is not whole, with the id of those rows", async () => {
+  test("a look reports those rows as a draft from a box scrolled past its start, with the id of those rows", async () => {
     const world = draftWorld({ box: DRAFT, isScrolled: true });
     expect(await lookAt(world)).toEqual({
       kind: "reply",
@@ -164,23 +164,23 @@ describe("a box scrolled past its draft's start: seatd reads only the rows shown
         outcome: "draft",
         enterPresses: 0,
         screenHash: hashNow(world),
-        draft: { id: idOf(DRAFT), text: DRAFT, whole: false },
+        draft: { id: idOf(DRAFT), text: DRAFT, scrolledPastStart: true },
       },
     });
     expect(world.received()).toEqual([]);
   });
 
-  test("a changed draft in a scrolled box is reported as not whole too, and nothing is pressed", async () => {
+  test("a changed draft in a scrolled box is reported as scrolled past its start too, and nothing is pressed", async () => {
     const world = draftWorld({ box: OTHER, isScrolled: true });
     expect(draftOf(await pressOn(world, idOf(DRAFT)))).toEqual({
       id: idOf(OTHER),
       text: OTHER,
-      whole: false,
+      scrolledPastStart: true,
     });
     expect(world.received()).toEqual([]);
   });
 
-  test("a press with the id of the rows shown is still allowed: the caller chose it knowing they were partial", async () => {
+  test("a press with the id of the rows shown is still allowed: the caller chose it knowing the box was scrolled", async () => {
     const world = draftWorld({ box: DRAFT, isScrolled: true });
     const reply = await pressOn(world, idOf(DRAFT));
     expect(reply).toMatchObject({ kind: "reply", result: { outcome: "submitted", enterPresses: 1 } });

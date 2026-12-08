@@ -81,7 +81,7 @@ async function nextInputOf(
   return {
     ...seen,
     draftId: draftIdOf(deps, seen.inputLine),
-    isWhole: !deps.isInputBoxScrolled(options.seat),
+    isScrolledPastStart: deps.isInputBoxScrolled(options.seat),
   };
 }
 
@@ -142,7 +142,7 @@ export interface DraftSubmitServiceDeps extends InputWatchDeps {
   hasInputBox(seat: SeatName): boolean;
   /**
    * Whether the seat's box is drawn scrolled past its text's start, so the text read is only the rows shown: a draft
-   * read then is reported as not whole.
+   * read then is reported as scrolled past its start.
    */
   isInputBoxScrolled(seat: SeatName): boolean;
   /** SHA-256 of the text's UTF-8 bytes, as lowercase hex: the source of a draft's id. */

@@ -713,11 +713,11 @@ the daemon's `submit-draft` capability; without it the client refuses with `daem
 
 | Outcome | Enter presses | Exit | Meaning |
 |---|---|---|---|
-| `draft` | 0 | 0 | A look found a draft: its text, its id and whether it is the whole draft are printed. Only a look ends this way. |
+| `draft` | 0 | 0 | A look found a draft: its text, its id and whether the box is scrolled past its start are printed. Only a look ends this way. |
 | `submitted` | 1 | 0 | The box emptied after the Enter. It does not say the program started a turn (a busy one queues it), nor whose text it was. |
 | `notCleared` | 1 | 5 (`NOT_CLEARED`) | Enter was pressed and the box did not empty within the wait, or a dialog took its place. Look again before pressing anything: each press with a matching id is one more Enter, and another Enter could answer a dialog. |
 | `seatEnded` | 1 | 5 (`SEAT_ENDED`) | Enter was pressed and then the seat ended, as a draft such as `/exit` ends its program. |
-| `draftChanged` | 0 | 5 (`DRAFT_CHANGED`) | The box holds other text than the id names; its text, id and wholeness are returned. |
+| `draftChanged` | 0 | 5 (`DRAFT_CHANGED`) | The box holds other text than the id names; its text, id and whether the box is scrolled past its start are returned. |
 | `dialog` | 0 | 5 (`DIALOG_OPEN`) | A dialog had focus on the frame seatd looked at. |
 | `inputHidden` | 0 | 5 (`INPUT_HIDDEN`) | No input box was drawn on that frame. |
 | `noDraft` | 0 | 5 (`NO_DRAFT`) | The box was empty. |
@@ -725,19 +725,22 @@ the daemon's `submit-draft` capability; without it the client refuses with `daem
 An unknown seat exits 3 (`UNKNOWN_SEAT`); a seat gone before any key is pressed is unknown too. A shell seat (Enter
 would run its command line), a pipe seat, a program whose harness profile names no `inputBox`, or a `--draft` that is
 not 16 lowercase hex digits is refused, exit 4, and nothing is typed. JSON result:
-`{"seat":"...","outcome":"draft","enterPresses":0,"screenHash":"...","draft":{"id":"...","text":"...","whole":true}}`;
+`{"seat":"...","outcome":"draft","enterPresses":0,"screenHash":"...","draft":{"id":"...","text":"...","scrolledPastStart":false}}`;
 `draft` appears for `draft` and `draftChanged`, and for any outcome that does not exit 0 the same object is the
-envelope's `result`, beside its `error`. `whole` is false when seatd read only part of the draft (below), and is left
-out when an older daemon does not say, which means not known, never whole.
+envelope's `result`, beside its `error`. `scrolledPastStart` is true when the box is scrolled past the draft's start (below),
+false when it is not, and left out when an older daemon does not say, which means not known. False does not mean the
+draft was read in full.
 
 Limits:
 
 - What it checks is the frame it looked at. Bytes another writer already sent that the program has not drawn yet are
   not covered.
-- For a box scrolled past its text's start, seatd reads only the rows shown, so the id covers what is visible, and
-  two drafts that differ only above those rows share an id. The reply says so: the look prints `whole draft: no`, that
-  only the rows shown were read, that the id covers only those rows and that seatd cannot see the rest, and `--json`
-  carries `"whole": false`. A press is still allowed; whether to submit text you could not read all of is your call.
+- The id covers the rows shown, and seatd can tell only one way a box hides text: a box scrolled past its text's
+  start. Then seatd reads only the rows shown, and two drafts that differ only above those rows share an id. The
+  reply says so: the look's `rows read` says only the rows shown were read, that the id covers only those rows and
+  that seatd cannot see the rest, and `--json` carries `"scrolledPastStart": true`. A box not scrolled past its start
+  may still hide rows below what it shows, and those are not read either, so `"scrolledPastStart": false` never means
+  the whole draft was read. A press is still allowed; whether to submit text you could not read all of is your call.
 - A draft beginning with `/` is the program's own command. If its completion menu is open, Enter runs what the menu
   highlights, and seatd does not treat that menu as a dialog. This is not verified against live programs.
 
@@ -807,9 +810,9 @@ non-TTY stdin. Blank text is a usage error. Put options first, and option-like t
 {"ok":true,"command":"deliveryStatus","result":{"messageId":"...","sender":"host","recipient":"worker-1","text":"...","normalizedHash":"...","idempotencyKey":null,"state":"confirmed","attempts":1,"failureReason":null,"baselineBytes":null,"priorMatches":0,"enqueuedAt":1760000000000,"updatedAt":1760000001000,"lastCheck":null,"route":"terminal","failureKind":null}}
 ```
 
-States: `queued` (accepted, nothing typed yet), `actuating` (at the seat), `actuated` (typed, not yet seen in the
-seat's transcript), `confirmed` (delivered), `unverifiable` (typed, never seen in the transcript: read the seat's
-screen before sending again) and `failed` (not delivered; `failureKind` names the failures that sent the seat no key,
+States: `queued` (accepted, nothing sent yet), `actuating` (at the seat), `actuated` (its turn at the seat is over
+and the seat's transcript does not show it yet), `confirmed` (delivered), `unverifiable` (never seen in the
+transcript; it may or may not have reached the seat, so read the seat's screen before sending again) and `failed` (not delivered; `failureKind` names the failures that sent the seat no key,
 `draft-in-input`, `draft-in-composer`, `screen-holds-text`, `input-hidden` and `input-not-shown`, and is `null` for any
 other). `route` is `terminal`, `channel` or `pipe`, or `null` when the seat is not running and seatd cannot tell. The text output adds a `means` line for the state and, where one step settles what it
 leaves open, a `next` line. Timestamps are milliseconds since the epoch. An unknown message id is exit 3.

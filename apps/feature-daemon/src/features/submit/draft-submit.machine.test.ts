@@ -70,7 +70,11 @@ const lookOnlyRows: readonly Row[] = [
     name: "a look at a drawn box holding text, with no dialog, reports the text and its id, and presses nothing",
     from: lookOnly,
     event: deadline(DRAFT),
-    ...ended({ kind: "draft", enterPresses: 0, draft: { id: idOf(DRAFT), text: DRAFT, isWhole: true } }),
+    ...ended({
+      kind: "draft",
+      enterPresses: 0,
+      draft: { id: idOf(DRAFT), text: DRAFT, isScrolledPastStart: false },
+    }),
   },
   {
     name: "a look at an empty box is noDraft",
@@ -112,7 +116,7 @@ const pressingRows: readonly Row[] = [
     ...ended({
       kind: "draftChanged",
       enterPresses: 0,
-      draft: { id: idOf(OTHER), text: OTHER, isWhole: true },
+      draft: { id: idOf(OTHER), text: OTHER, isScrolledPastStart: false },
     }),
   },
   {

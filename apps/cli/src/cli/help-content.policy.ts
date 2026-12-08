@@ -109,9 +109,9 @@ const COMMAND_NOTES: Partial<Record<CommandName, string>> = {
     "these messages. " +
     "For a plain shell, use type: it types raw input now, with no queue.",
   deliveryStatus:
-    "queued: accepted, nothing sent yet. actuating: at the seat. actuated: sent, not yet seen in the seat's " +
-    "transcript. confirmed: delivered. unverifiable: sent but never seen in the transcript, so read the seat's " +
-    "screen before sending again. failed: not delivered; the means line says so when nothing was typed, and " +
+    "queued: accepted, nothing sent yet. actuating: at the seat. actuated: its turn at the seat is over, and the " +
+    "seat's transcript does not show it yet. confirmed: delivered. unverifiable: never seen in the transcript; " +
+    "it may or may not have reached the seat, so read the seat's screen before sending again. failed: not delivered; the means line says so when nothing was typed, and " +
     "--json names that failure in failureKind (draft-in-input, draft-in-composer, screen-holds-text, " +
     "input-hidden, input-not-shown; null for any other).",
   type:
@@ -134,7 +134,8 @@ const COMMAND_NOTES: Partial<Record<CommandName, string>> = {
     "text it was; SEAT_ENDED means the seat ended after it, as /exit ends its program. Each press with a matching id " +
     "is one more Enter, so after NOT_CLEARED look again rather than repeat the press. Limits: for a box scrolled " +
     "past its text's start seatd reads only the rows shown, so the id covers what is visible; the look then says " +
-    "whole draft: no (whole: false under --json), and pressing is still yours to choose. A draft beginning " +
+    "so (scrolledPastStart: true under --json), and pressing is still yours to choose. That is the one way seatd " +
+    "can tell a box hides text: rows a box hides below what it shows, if any, are not read either. A draft beginning " +
     "with / is the program's own command, and if its completion menu is open Enter runs what the menu highlights; " +
     "seatd does not treat that menu as a dialog (not verified against live programs). Shell and pipe seats, and " +
     "programs whose profile names no input box, are refused with nothing sent.",

@@ -39,8 +39,8 @@ function draftFailureOf(failure: DraftSubmitFailure, seat: string): WireFailure 
 }
 
 /**
- * The reply: how it ended, its Enter presses and the last frame's hash, with the box's text, its id and whether that
- * text is the whole draft (`whole`) when it has them.
+ * The reply: how it ended, its Enter presses and the last frame's hash, with the box's text, its id and whether the box
+ * was scrolled past the draft's start (`scrolledPastStart`) when it has them.
  */
 function resultOf(receipt: DraftSubmitReceipt): JsonObject {
   const result: JsonObject = {
@@ -49,8 +49,8 @@ function resultOf(receipt: DraftSubmitReceipt): JsonObject {
     screenHash: renderScreenHash(receipt.screenHash),
   };
   if ("draft" in receipt) {
-    const { id, text, isWhole } = receipt.draft;
-    return { ...result, draft: { id, text, whole: isWhole } };
+    const { id, text, isScrolledPastStart } = receipt.draft;
+    return { ...result, draft: { id, text, scrolledPastStart: isScrolledPastStart } };
   }
   return result;
 }

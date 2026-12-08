@@ -58,14 +58,15 @@ interface SubmitDraftArguments {
 }
 
 /**
- * The text in a seat's input box as seatd read it, and its id. `isWhole` (wire `whole`) is false when the box was
- * scrolled past its text's start: seatd read only the rows shown, the id covers only those rows, and seatd cannot see
- * the rest. An older daemon that does not say leaves it undefined, which is not known, never whole.
+ * The text in a seat's input box as seatd read it, and its id. `isScrolledPastStart` (wire `scrolledPastStart`) is
+ * true when the box was scrolled past its text's start: seatd read only the rows shown, the id covers only those rows,
+ * and seatd cannot see the rest. False says only that the box is not scrolled past the start: rows a box hides below
+ * what it shows, if any, are not read either. An older daemon that does not say leaves it undefined: not known.
  */
 interface DraftText {
   readonly id: string;
   readonly text: string;
-  readonly isWhole: boolean | undefined;
+  readonly isScrolledPastStart: boolean | undefined;
 }
 
 /**
@@ -112,7 +113,11 @@ function readDraft(result: JsonObject, outcome: OrUnknown<DraftOutcome>): ParseR
   if (!isJsonObjectValue(draft) || typeof draft.id !== "string" || typeof draft.text !== "string") {
     return malformed("reply has no valid draft");
   }
-  return ok({ id: draft.id, text: draft.text, isWhole: booleanOrUndefined(draft, "whole") });
+  return ok({
+    id: draft.id,
+    text: draft.text,
+    isScrolledPastStart: booleanOrUndefined(draft, "scrolledPastStart"),
+  });
 }
 
 function readSubmitDraftResult(result: JsonValue): ParseResult<SubmitDraftResult> {
@@ -153,7 +158,7 @@ function readSubmitDraftResult(result: JsonValue): ParseResult<SubmitDraftResult
  *
  * Limits: the look covers the frame seatd read, not bytes another writer sent that the program has not drawn yet. For
  * a box scrolled past its text's start seatd reads only the rows shown, so the id covers what is visible; the reply's
- * `draft.whole` is false then, and a press is still allowed, the caller choosing it knowing so. A draft that
+ * `draft.scrolledPastStart` is true then, and a press is still allowed, the caller choosing it knowing so. A draft that
  * begins with `/` is the program's own command: with its completion menu open, Enter runs what the menu highlights,
  * and seatd does not read that menu as a dialog (not verified against live programs). `submitted` says the box
  * emptied, not that the program started a turn (a busy one queues it) nor whose text it was. Each call with a matching

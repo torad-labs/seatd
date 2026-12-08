@@ -12,6 +12,8 @@ import { accepted, createMessagingWorld } from "./_messaging-world.ts";
 // typed while the text may still go, and fails with the reason that says why once it has stayed for the window.
 
 const DRAFT = "a draft the operator left";
+/** How often a dialog shows over a draft that stays. */
+const DIALOG_EVERY_MS = 4000;
 /** How long the first dialog shows before it is answered. */
 const FIRST_HOLD_MS = 5000;
 
@@ -126,5 +128,29 @@ describe("a dialog that shows again after a message waited on a draft", () => {
     await world.pumpThrough();
     expect(world.outbox.get(sent.messageId)?.state).toBe("actuated");
     expect(pastes(world)).toEqual(["builder-a: host: hello world"]);
+  });
+});
+
+describe("a draft that stays while dialogs come and go", () => {
+  test("still fails the message once the draft has stayed for its window: no run of dialogs keeps it waiting", async () => {
+    const world = await createMessagingWorld(["builder-a"]);
+    const terminal = world.terminal("builder-a");
+    terminal.holdDraft(DRAFT);
+    const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world" });
+    await world.pumpThrough();
+
+    // A dialog shows over the draft every few seconds and is answered at once, each well inside a hold's window.
+    for (let elapsed = 0; elapsed < DRAFT_WAIT_WINDOW_MS; elapsed += DIALOG_EVERY_MS) {
+      world.clock.advance(DIALOG_EVERY_MS - 1);
+      terminal.showModal();
+      await world.pumpThrough();
+      world.clock.advance(1);
+      terminal.clearModal();
+      await world.pumpThrough();
+    }
+
+    expect(world.outbox.get(sent.messageId)?.state).toBe("failed");
+    expect(world.outbox.get(sent.messageId)?.failureReason).toBe(DRAFT_IN_INPUT);
+    expect(world.typed("builder-a")).toBe("");
   });
 });

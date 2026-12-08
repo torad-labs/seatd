@@ -2,13 +2,14 @@ import type { InputLine, SubmitLimits } from "./submit.types.ts";
 import type { EntryView } from "./turn-entry.types.ts";
 
 /**
- * The text in a seat's input box as seatd read it, and its id: a fingerprint of exactly that text. `isWhole` is false
- * when the box was scrolled past its text's start: the text is only the rows shown, and the id covers only those.
+ * The text in a seat's input box as seatd read it, and its id: a fingerprint of exactly that text. `isScrolledPastStart`
+ * is true when the box was scrolled past its text's start: the text is only the rows shown, and the id covers only
+ * those. False says only that: rows a box hides below what it shows, if any, are not read either.
  */
 export interface Draft {
   readonly id: string;
   readonly text: string;
-  readonly isWhole: boolean;
+  readonly isScrolledPastStart: boolean;
 }
 
 /**
@@ -46,7 +47,7 @@ export type DraftSubmitInput =
       readonly inputLine: InputLine;
       readonly view: EntryView;
       readonly draftId: string;
-      readonly isWhole: boolean;
+      readonly isScrolledPastStart: boolean;
     }
   /** The wait ran out, with one last reading taken at the deadline. */
   | {
@@ -54,7 +55,7 @@ export type DraftSubmitInput =
       readonly inputLine: InputLine;
       readonly view: EntryView;
       readonly draftId: string;
-      readonly isWhole: boolean;
+      readonly isScrolledPastStart: boolean;
     }
   | { readonly kind: "seatGone" };
 

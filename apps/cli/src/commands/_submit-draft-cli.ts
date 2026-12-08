@@ -16,8 +16,8 @@ const SEEN: { readonly id: string; readonly text: string } = {
   id: "a".repeat(ID_DIGITS),
   text: "fix the tests",
 };
-/** That draft as the daemon's reply carries it, `whole` saying the box showed all of it. */
-const WIRE_SEEN: JsonObject = { ...SEEN, whole: true };
+/** That draft as the daemon's reply carries it, from a box not scrolled past the draft's start. */
+const WIRE_SEEN: JsonObject = { ...SEEN, scrolledPastStart: false };
 
 interface Ran {
   readonly code: number;

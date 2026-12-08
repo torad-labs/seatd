@@ -66,6 +66,7 @@ describe("native receipt confirmation", () => {
       baselinePaths: new Map(),
       inputWaitSince: new Map(),
       draftWaitSince: new Map(),
+      clearSinceHold: new Set(),
     };
 
     expect(pumpConfirmation(state)).toEqual([]);

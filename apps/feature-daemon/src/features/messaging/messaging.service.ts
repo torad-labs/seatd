@@ -287,6 +287,7 @@ export function createMessagingService(deps: MessagingServiceDeps): MessagingSer
     baselinePaths: new Map<string, string>(),
     inputWaitSince: new Map<string, number>(),
     draftWaitSince: new Map<string, number>(),
+    clearSinceHold: new Set<string>(),
   };
   // The lanes being driven now. Looks may overlap, and a lane never does: two drives of one lane would paste
   // one row twice or two messages into one seat at once, while a slow lane must not hold back another's rows.

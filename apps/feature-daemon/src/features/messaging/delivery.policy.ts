@@ -67,7 +67,7 @@ export function draftReasonOf(
 }
 
 /** The reason a row fails when its seat's input region was not drawn at its turn: nothing was typed into the seat. */
-export const INPUT_HIDDEN = "input box hidden: nothing pasted";
+export const INPUT_HIDDEN = "input not drawn: nothing pasted";
 
 /**
  * The name `deliveryStatus` gives a failure after which no key was sent to the seat, or null for every other reason,

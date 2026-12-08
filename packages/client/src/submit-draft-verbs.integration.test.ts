@@ -23,7 +23,7 @@ const ID_DIGITS = 16;
 const ID = "c".repeat(ID_DIGITS);
 
 describe("submitDraft", () => {
-  test("a look sends the seat alone and reads the draft's text, its id and that it is not whole", async () => {
+  test("a look sends the seat alone and reads the draft's text, its id and that the box is scrolled past its start", async () => {
     const { daemon, seen } = startRecordingDaemon(
       [
         {
@@ -32,7 +32,7 @@ describe("submitDraft", () => {
             outcome: "draft",
             enterPresses: 0,
             screenHash: "1e",
-            draft: { id: ID, text: "fix the tests", whole: false },
+            draft: { id: ID, text: "fix the tests", scrolledPastStart: true },
           },
         },
       ],
@@ -45,7 +45,7 @@ describe("submitDraft", () => {
         outcome: "draft",
         enterPresses: 0,
         screenHash: "1e",
-        draft: { id: ID, text: "fix the tests", isWhole: false },
+        draft: { id: ID, text: "fix the tests", isScrolledPastStart: true },
       },
     });
     expect(seen).toEqual([{ verb: "submitDraft", args: { seat: "agent" } }]);

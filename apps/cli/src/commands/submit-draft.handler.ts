@@ -64,24 +64,26 @@ function notSubmittedOf(seat: string, result: SubmitDraftResult): Omit<CliFailur
 }
 
 /**
- * Whether the text is the whole draft, in words: a box scrolled past its text's start shows only its last rows, so
- * seatd read only those, and an older daemon does not say, which is not known, never whole.
+ * Which rows seatd read, in words. A box scrolled past its draft's start shows only its last rows, so seatd read only
+ * those. That is the one way seatd can tell a box hides text: a box not scrolled past its start may still hide rows
+ * below what it shows, so it is never told as the whole draft. An older daemon does not say, which is not known.
  */
-const WHOLENESS: Readonly<Record<"whole" | "partial" | "unsaid", string>> = {
-  whole: "yes",
-  partial:
-    "no: only the rows shown were read, since the box is scrolled past the draft's start; the id covers only those rows, and seatd cannot see the rest",
-  unsaid: "not known: this daemon does not say whether that is the whole draft",
+const ROWS_READ: Readonly<Record<"scrolled" | "notScrolled" | "unsaid", string>> = {
+  scrolled:
+    "only the rows shown were read, since the box is scrolled past the draft's start; the id covers only those rows, and seatd cannot see the rest",
+  notScrolled:
+    "the rows shown; the box is not scrolled past the draft's start, and rows a box hides below what it shows, if any, are not read either",
+  unsaid: "not known: this daemon does not say whether the box is scrolled past the draft's start",
 };
 
-function wholenessOf(draft: DraftText): string {
-  if (draft.isWhole === undefined) {
-    return WHOLENESS.unsaid;
+function rowsReadOf(draft: DraftText): string {
+  if (draft.isScrolledPastStart === undefined) {
+    return ROWS_READ.unsaid;
   }
-  if (draft.isWhole === true) {
-    return WHOLENESS.whole;
+  if (draft.isScrolledPastStart === true) {
+    return ROWS_READ.scrolled;
   }
-  return WHOLENESS.partial;
+  return ROWS_READ.notScrolled;
 }
 
 function draftChangedOf(seat: string, draft: DraftText | undefined): Omit<CliFailure, "exitCode"> {
@@ -93,7 +95,7 @@ function draftChangedOf(seat: string, draft: DraftText | undefined): Omit<CliFai
   }
   return {
     error: "DRAFT_CHANGED",
-    reason: `the input box's text changed since the look, so nothing was pressed; it now holds draft ${draft.id}: ${JSON.stringify(draft.text)}; whole draft: ${wholenessOf(draft)}`,
+    reason: `the input box's text changed since the look, so nothing was pressed; it now holds draft ${draft.id}: ${JSON.stringify(draft.text)}; rows read: ${rowsReadOf(draft)}`,
     hint: `to submit that text: ${pressCommandOf(seat, draft)}`,
   };
 }
@@ -108,14 +110,14 @@ function wireOf(seat: string, result: SubmitDraftResult): JsonObject {
   if (result.draft === undefined) {
     return wire;
   }
-  const { id, text, isWhole } = result.draft;
-  if (isWhole === undefined) {
+  const { id, text, isScrolledPastStart } = result.draft;
+  if (isScrolledPastStart === undefined) {
     return { ...wire, draft: { id, text } };
   }
-  return { ...wire, draft: { id, text, whole: isWhole } };
+  return { ...wire, draft: { id, text, scrolledPastStart: isScrolledPastStart } };
 }
 
-/** A look that found a draft: its text and id, whether it is the whole draft, that nothing was pressed, and how to submit it. */
+/** A look that found a draft: its text and id, which rows were read, that nothing was pressed, and how to submit it. */
 function lookedView(
   context: CommandContext,
   seat: string,
@@ -127,7 +129,7 @@ function lookedView(
     fields: [
       textField("text", result.draft.text),
       textField("id", result.draft.id),
-      textField("whole draft", wholenessOf(result.draft)),
+      textField("rows read", rowsReadOf(result.draft)),
       textField("to submit it", pressCommandOf(seat, result.draft)),
       textField("screen hash", result.screenHash),
     ],

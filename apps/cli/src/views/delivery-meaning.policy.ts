@@ -43,7 +43,7 @@ function failedMeaning(row: DeliveryFacts): DeliveryMeaning {
       return {
         means:
           "nothing was typed: seatd knows no input box for this seat's program, so it types a message only into an empty screen",
-        next: `seatd type ${row.recipient} types into the seat as it is, with no delivery verdict`,
+        next: `seatd read-screen ${row.recipient} shows its screen; seatd type ${row.recipient} types into the seat as it is, with no delivery verdict`,
       };
     case "input-hidden":
     case "input-not-shown":
@@ -58,7 +58,7 @@ function failedMeaning(row: DeliveryFacts): DeliveryMeaning {
 function typedMeaning(row: DeliveryFacts): DeliveryMeaning {
   switch (row.state) {
     case "actuating":
-      return only("at the seat now: being typed, or held while a dialog shows");
+      return only("at the seat now: being typed, or waiting for a dialog or for text in its input to clear");
     case "actuated":
       // No Enter counted: the loop pasted and did not see its text, or a restart cut the turn short, after which
       // seatd knows neither whether it pasted nor whether it pressed Enter.
@@ -73,9 +73,16 @@ function typedMeaning(row: DeliveryFacts): DeliveryMeaning {
         "typed and entered; the seat's transcript does not show it yet (a busy program keeps it in its own queue)",
       );
     default:
+      if (row.attempts === 0) {
+        return {
+          means:
+            "never seen in the seat's transcript, and seatd did not see it entered: its text may sit unsent in the seat's input, or the seat may have taken it",
+          next: `seatd read-screen ${row.recipient} before sending it again`,
+        };
+      }
       return {
         means:
-          "typed, but never seen in the seat's transcript: it may have been read, wait in the program's queue, or sit unsent in its input",
+          "typed and entered, but never seen in the seat's transcript: it may have been read, wait in the program's queue, or sit unsent in its input",
         next: `seatd read-screen ${row.recipient} before sending it again`,
       };
   }
@@ -89,7 +96,9 @@ function handedMeaning(row: DeliveryFacts, how: string): DeliveryMeaning {
     case "actuated":
       return only(`${how}; the seat's transcript does not show it yet`);
     default:
-      return only(`${how}, but never seen in the seat's transcript: it may have been read`);
+      return only(
+        `never seen in the seat's transcript after it was ${how}: it may have been read, or may not have arrived`,
+      );
   }
 }
 

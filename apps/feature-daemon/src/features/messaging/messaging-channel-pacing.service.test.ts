@@ -54,6 +54,7 @@ function channelState(
     baselinePaths: new Map(),
     inputWaitSince: new Map(),
     draftWaitSince: new Map(),
+    clearSinceHold: new Set(),
   };
 }
 

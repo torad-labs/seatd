@@ -85,9 +85,10 @@ full of codes is unreadable.
   have decided that exact text should go. `seatd submit-draft <seat>` presses nothing and prints the text, its id and
   the command that submits it; `seatd submit-draft <seat> --draft <id>` presses Enter once, and only on that same
   text (`DRAFT_CHANGED` if it changed, with the new text to read). Exit 0 means the box emptied. Each press with a
-  matching id is one more Enter, so after `NOT_CLEARED` look again rather than repeat it. If the look says
-  `whole draft: no`, the box is scrolled and you have read only its last rows; the id covers only those, and the
-  screen cannot show you the rest either, so press only if text you have not read may go. A draft starting with `/` is the program's own command, and
+  matching id is one more Enter, so after `NOT_CLEARED` look again rather than repeat it. If the look's
+  `rows read` says only the rows shown were read, the box is scrolled past the draft's start and you have read only
+  its last rows; the id covers only those, and the screen cannot show you the rest either, so press only if text you
+  have not read may go. Even otherwise seatd reads only the rows shown: a box may hide rows below them. A draft starting with `/` is the program's own command, and
   an open completion menu would run whatever it highlights.
 - `seatd resize <seat> 200x60`: set the seat's terminal size, which every viewer sees and the program redraws for (a menu taller than the screen is cropped); put it back to its old size when done.
 - Don't type into a seat another tool is running (a campaign seat, a seat someone is attached to) unless you own it.
