@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { BUILD_HELLO_CAPABILITIES } from "@seatd/protocol/build-capabilities";
 import { CAPABILITY } from "@seatd/protocol/capabilities";
+import { DATABASE_SCHEMA } from "@seatd/protocol/database-schema";
 import type { CliEnvironment } from "../cli/cli-environment.types.ts";
 import { startDaemonHint } from "../cli/doctor-remediation.policy.ts";
 import { runSeatd } from "../cli/seatd-run.service.ts";
@@ -101,6 +102,8 @@ describe("version --json with no daemon", () => {
         bun: Bun.version,
         protocol: 1,
         capabilities: [...BUILD_HELLO_CAPABILITIES],
+        schema: DATABASE_SCHEMA,
+        screenLibrary: { loads: true, path: expect.stringContaining("libseatd_screen.") },
         daemon: { reachable: false, version: null, protocol: null, hint: START_HINT },
       },
     });
