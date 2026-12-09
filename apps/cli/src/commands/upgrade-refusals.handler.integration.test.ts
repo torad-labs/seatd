@@ -1,20 +1,22 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { pictureOf, setFolderMode } from "../adapters/host-files/_install-tree.ts";
+import { pictureOf, removeEntry, setFolderMode } from "../adapters/host-files/_install-tree.ts";
 import { CLI_VERSION } from "../cli/cli-version.ts";
+import { systemctlCalls, systemdStandIn } from "./_systemd-stand-in.ts";
 import {
+  buildPicture,
   cleanUpWorld,
   NEWER,
   newHome,
   releaseServer,
-  systemctlCalls,
-  systemdStandIn,
+  type UpgradeRun,
   upgrade,
 } from "./_upgrade-world.ts";
 
 /*
- * When `seatd upgrade` changes nothing: an archive that does not match its checksum, a folder it cannot write, a
- * release that is already installed, `--check`, and a rollback with nothing kept. Each leaves the installed folder
- * exactly as it was and restarts nothing.
+ * When `seatd upgrade` changes nothing: an archive that does not match its checksum, a build that does not run here or
+ * whose library does not load, a folder it cannot write or that is not an install, a release base that is not https,
+ * a release that is already installed, `--check`, and a rollback with nothing kept. Each leaves the installed folder
+ * as it was and restarts nothing.
  */
 
 const REFUSED_EXIT = 4;
@@ -23,64 +25,82 @@ const WRITABLE_FOLDER = 0o755;
 
 afterAll(cleanUpWorld);
 
-describe("a checksum that does not match", () => {
-  test("is CHECKSUM_MISMATCH, and the folder is as it was", async () => {
-    const { home, installed } = newHome();
-    const before = pictureOf(installed);
-    const { base } = await releaseServer(home, { latest: NEWER, isChecksumWrong: true });
-    const systemd = await systemdStandIn(home);
-
-    const done = await upgrade({
-      mode: { kind: "latest" },
-      home,
-      installed,
-      base,
-      systemctl: systemd.folder,
-    });
-
-    expect(done.exitCode).toBe(REFUSED_EXIT);
-    expect(done.reply).toMatchObject({ ok: false, error: "CHECKSUM_MISMATCH" });
-    expect(String(done.reply.reason)).toContain("nothing was replaced");
-    expect(pictureOf(installed)).toEqual(before);
-    expect(await systemctlCalls(systemd.log)).toEqual([]);
-  });
-});
-
-describe("a build that does not run here", () => {
-  test("is RELEASE_INVALID with what it said, and the folder is as it was", async () => {
-    const { home, installed } = newHome();
-    const before = pictureOf(installed);
-    const { base } = await releaseServer(home, { latest: NEWER, isBroken: true });
-    const systemd = await systemdStandIn(home);
-
-    const done = await upgrade({
-      mode: { kind: "latest" },
-      home,
-      installed,
-      base,
-      systemctl: systemd.folder,
-    });
-
-    expect(done.exitCode).toBe(REFUSED_EXIT);
-    expect(done.reply).toMatchObject({ ok: false, error: "RELEASE_INVALID" });
-    expect(String(done.reply.reason)).toContain(
+describe("a release that is refused", () => {
+  test.each([
+    [
+      "an archive whose checksum does not match",
+      { isChecksumWrong: true },
+      "CHECKSUM_MISMATCH",
+      "nothing was replaced",
+    ],
+    [
+      "a build that does not run here",
+      { isBroken: true },
+      "RELEASE_INVALID",
       "does not run here: it exited 1: version GLIBC_2.99 not found",
-    );
-    expect(pictureOf(installed)).toEqual(before);
+    ],
+    [
+      "a build whose screen library does not load",
+      { says: { schema: 1, loads: false } },
+      "RELEASE_INVALID",
+      "libseatd_screen.so: cannot open shared object file",
+    ],
+    [
+      "a build that cannot say whether its library loads",
+      { says: { schema: 1 } },
+      "RELEASE_INVALID",
+      "predates seatd upgrade",
+    ],
+  ])("%s replaces nothing and restarts nothing", async (_case, shape, code, said) => {
+    const { home, installed } = newHome();
+    const before = pictureOf(installed);
+    const { base } = await releaseServer(home, { latest: NEWER, ...shape });
+    const systemd = await systemdStandIn(home, { runs: installed });
+
+    const done = await upgrade({
+      mode: { kind: "latest" },
+      home,
+      installed,
+      base,
+      systemctl: systemd.folder,
+    });
+
+    expect(done.exitCode).toBe(REFUSED_EXIT);
+    expect(done.reply).toMatchObject({ ok: false, error: code });
+    expect(String(done.reply.reason)).toContain(said);
+    expect(buildPicture(installed)).toEqual(before);
     expect(await systemctlCalls(systemd.log)).toEqual([]);
   });
 });
 
-describe("a folder that cannot be written", () => {
-  test("is NOT_WRITABLE before anything is downloaded, and is as it was", async () => {
+describe("a release base", () => {
+  test("that is plain http to another machine is refused before anything is fetched", async () => {
+    const { home, installed } = newHome();
+    const before = pictureOf(installed);
+
+    const done = await upgrade({
+      mode: { kind: "latest" },
+      home,
+      installed,
+      base: "http://releases.example/seatd",
+      systemctl: `${home}/nowhere`,
+    });
+
+    expect(done.exitCode).toBe(REFUSED_EXIT);
+    expect(done.reply).toMatchObject({ ok: false, error: "RELEASE_URL_REFUSED" });
+    expect(buildPicture(installed)).toEqual(before);
+  });
+});
+
+describe("a folder that cannot be changed", () => {
+  test("one that cannot be written is NOT_WRITABLE before anything is fetched, and is as it was", async () => {
     const { home, installed } = newHome();
     const before = pictureOf(installed);
     const { base, asked } = await releaseServer(home, { latest: NEWER });
-    const systemd = await systemdStandIn(home);
     setFolderMode(installed, READ_ONLY_FOLDER);
-    let done: Awaited<ReturnType<typeof upgrade>>;
+    let done: UpgradeRun;
     try {
-      done = await upgrade({ mode: { kind: "latest" }, home, installed, base, systemctl: systemd.folder });
+      done = await upgrade({ mode: { kind: "latest" }, home, installed, base, systemctl: `${home}/nowhere` });
     } finally {
       setFolderMode(installed, WRITABLE_FOLDER);
     }
@@ -88,8 +108,28 @@ describe("a folder that cannot be written", () => {
     expect(done.exitCode).toBe(REFUSED_EXIT);
     expect(done.reply).toMatchObject({ ok: false, error: "NOT_WRITABLE" });
     expect(pictureOf(installed)).toEqual(before);
-    expect(asked).toEqual(["/releases/latest"]);
-    expect(await systemctlCalls(systemd.log)).toEqual([]);
+    expect(asked).toEqual([]);
+  });
+
+  test("a lone seatd with no library beside it is NOT_INSTALLED, and nothing is made beside it", async () => {
+    const { home, installed } = newHome();
+    removeEntry(`${installed}/libseatd_screen.so`);
+    const before = pictureOf(installed);
+    const { base, asked } = await releaseServer(home, { latest: NEWER });
+
+    const done = await upgrade({
+      mode: { kind: "latest" },
+      home,
+      installed,
+      base,
+      systemctl: `${home}/nowhere`,
+    });
+
+    expect(done.exitCode).toBe(REFUSED_EXIT);
+    expect(done.reply).toMatchObject({ ok: false, error: "NOT_INSTALLED" });
+    expect(String(done.reply.reason)).toContain("holds no libseatd_screen.so beside seatd");
+    expect(pictureOf(installed)).toEqual(before);
+    expect(asked).toEqual([]);
   });
 });
 
@@ -112,13 +152,13 @@ describe("nothing to do", () => {
       ok: true,
       result: { changed: false, current: CLI_VERSION, target: CLI_VERSION },
     });
-    expect(pictureOf(installed)).toEqual(before);
+    expect(buildPicture(installed)).toEqual(before);
     expect(asked).toEqual(["/releases/latest"]);
   });
 });
 
 describe("--check", () => {
-  test("--check says the latest is newer, fetching only that answer and changing nothing", async () => {
+  test("says the latest is newer, fetching only that answer and changing nothing", async () => {
     const { home, installed } = newHome();
     const before = pictureOf(installed);
     const { base, asked } = await releaseServer(home, { latest: NEWER });
@@ -133,15 +173,19 @@ describe("--check", () => {
 
     expect(done).toEqual({
       exitCode: 0,
-      reply: { ok: true, command: "upgrade", result: { current: CLI_VERSION, latest: NEWER, newer: true } },
+      reply: {
+        ok: true,
+        command: "upgrade",
+        result: { current: CLI_VERSION, latest: NEWER, newer: true, recovered: null },
+      },
     });
     expect(asked).toEqual(["/releases/latest"]);
-    expect(pictureOf(installed)).toEqual(before);
+    expect(buildPicture(installed)).toEqual(before);
   });
 });
 
 describe("--rollback with nothing kept", () => {
-  test("--rollback with no build kept is NO_PREVIOUS_BUILD", async () => {
+  test("is NO_PREVIOUS_BUILD", async () => {
     const { home, installed } = newHome();
     const before = pictureOf(installed);
 
@@ -155,6 +199,6 @@ describe("--rollback with nothing kept", () => {
 
     expect(done.exitCode).toBe(REFUSED_EXIT);
     expect(done.reply).toMatchObject({ ok: false, error: "NO_PREVIOUS_BUILD" });
-    expect(pictureOf(installed)).toEqual(before);
+    expect(buildPicture(installed)).toEqual(before);
   });
 });

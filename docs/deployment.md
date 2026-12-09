@@ -14,6 +14,7 @@ If you haven't built and installed the programs yet, start with [getting-started
 - [macOS: launchd agents](#macos-launchd-agents)
 - [Restart, crash and reboot behavior](#restart-crash-and-reboot-behavior)
 - [Upgrading or restarting the daemon without losing seats](#upgrading-or-restarting-the-daemon-without-losing-seats)
+- [Installing seatd on its own](#installing-seatd-on-its-own)
 - [cgroup limits and seat groups](#cgroup-limits-and-seat-groups)
 - [Remote access](#remote-access)
 - [Runtime filesystem layout](#runtime-filesystem-layout)
@@ -300,10 +301,12 @@ there after launchd restarts the job.
 ## Upgrading or restarting the daemon without losing seats
 
 From a published release, `seatd upgrade` does steps 1 to 4 for you: it downloads the release for this platform,
-checks it against the release's `sha256sums.txt`, runs the new build once, replaces the programs and library in the
+checks it against the release's `sha256sums.txt`, runs the new build from its own folder (it must load its screen
+library there), refuses a build whose daemon could not open your `seatd.db`, replaces the programs and library in the
 folder `seatd` runs from (keeping the old build for `seatd upgrade --rollback`), restarts `seatd.service`, and
-`seatd-agy-mirror` and `seatd-web` if they are running, then runs `seatd doctor`'s checks. It never writes units or
-plists and never restarts the holder. Without systemd (macOS), restart the daemon as in step 3. See
+`seatd-agy-mirror` and `seatd-web` if they are running and run that folder's programs, then runs `seatd doctor`'s
+checks. It never writes units or plists and never restarts the holder. A run that is killed part way is undone or
+finished by the next `seatd upgrade`. Without systemd (macOS), restart the daemon as in step 3. See
 [cli-reference.md](cli-reference.md#upgrade). By hand, or for a build from source:
 
 1. Build again, or fetch and unpack the new release.
@@ -343,6 +346,37 @@ default; with `SEATD_RESUME_AFTER_DRAIN=on`, a resumable seat needs a stored or 
 seat starts fresh. Otherwise use `seatd resume NAME` or `seatd start NAME`, as above.
 
 `SEATD_EXTENSIONS` must be unset: no extension ships, and a daemon given any refuses to start.
+
+**A known limit on macOS with pipe seats running.** On macOS a pipe seat's launcher runs its translator again, on a
+model switch, from the path its `seatd` is installed at (on Linux it uses the launcher's own executable, which an
+upgrade does not change). After an upgrade, that path names the new build while the launcher is still the old one, so
+the switch starts the new translator under the old launcher. If the two builds disagree on how they talk, the switch
+fails and the session it was serving can be lost. On macOS, end or let finish the pipe seats whose model you will
+switch before you upgrade, or start them again after it.
+
+## Installing seatd on its own
+
+The steps above, and `seatd upgrade`, are for a seatd you installed yourself, in a folder that is yours: by default
+`~/.local/lib/seatd`, from a release archive or `bun run build`, as [getting-started.md](getting-started.md#install-the-programs)
+shows. A program that bundles seatd and keeps it up to date itself (Splice keeps its own in
+`~/.local/share/splice/seatd/<version>/`) owns its copy; to update seatd yourself, install your own copy this way
+rather than changing the program's.
+
+**The `.managed-by` marker.** A program that installs seatd into a folder of its own and updates it itself writes a
+file named `.managed-by` into that folder, as Python's `EXTERNALLY-MANAGED` marks an interpreter a package manager
+owns. Line 1 is the program's name, line 2 the command that updates this seatd:
+
+```
+Splice
+splice update seatd
+```
+
+In such a folder, every mode of `seatd upgrade` (`--to`, `--rollback`, and `--check`, which still reports the newest
+release) replaces nothing, exits 4 with `MANAGED_INSTALL`, and says who updates this seatd and with what command. The
+reason is the program's own bookkeeping: it installs the version it pinned, so if seatd replaced the build behind its
+back, the program's next update could put an older build back over a database a newer daemon has already migrated.
+The marker's text is printed with control and format characters removed and each line cut to 200 characters; a marker
+that is empty or cannot be read still marks the folder, with a general message. Any packager may use it.
 
 ## cgroup limits and seat groups
 
@@ -583,6 +617,7 @@ both set to different values, the daemon refuses to start (the CLI reports `NAME
 | `SEATD_ASCII` | `1` draws ASCII marks instead of Unicode. |
 | `NO_COLOR`, `TERM=dumb` | Turn off color under the default `--color auto`. |
 | `SEATD_LEGACY_TMUX_BIN` | The `tmux` binary that `seatd legacy` passes through to. Default `tmux`. |
+| `SEATD_RELEASE_URL` | The releases base `seatd upgrade` fetches from: `https://`, or plain `http://` from this machine only. Default `https://github.com/torad-labs/seatd/releases`. |
 | `COLUMNS`, `LINES` | Fallback terminal size. |
 
 `seatd-web` reads no variables of its own beyond the root rule. The service files pass `SEATD_WEB_ORIGIN` to it as

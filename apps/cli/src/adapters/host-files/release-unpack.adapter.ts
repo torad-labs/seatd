@@ -1,0 +1,168 @@
+import { chmodSync, linkSync, mkdirSync, readdirSync, renameSync, symlinkSync } from "node:fs";
+import { err, ok, type Result } from "@seatd/protocol/protocol-result";
+import { causeOf, type Entry, entryAt } from "./folder-entry.adapter.ts";
+import type { InstallRefusal } from "./install-folder.adapter.ts";
+
+/*
+ * A build made ready in a change's private folder, `next/`, before anything installed is touched: unpacked from a
+ * release's archive, or linked from the kept build for a rollback. What a build is made of is read from the build
+ * itself, never from the running seatd, so a release that adds an applet or a library installs whole: `seatd`, every
+ * link to it, and every other program or shared library beside it. The archive's notices and unit files are left out.
+ */
+
+const EXECUTABLE = "seatd";
+const PROGRAM_MODE = 0o755;
+const LIBRARY_MODE = 0o644;
+/** A shared library's name, as cargo and the release name them: `libseatd_screen.so`, `.dylib`, or a versioned `.so.1`. */
+const SHARED_LIBRARY = /\.(?:so(?:\.[0-9.]+)?|dylib)$/u;
+
+/** A build ready to be placed: the folder holding it, and its names in the order they are placed. */
+interface ReadyBuild {
+  readonly folder: string;
+  readonly names: readonly string[];
+}
+
+/** What a build's entry is, for the order it is placed in: a library or program, `seatd` itself, or a link to it. */
+type Part = "file" | "executable" | "link";
+
+/**
+ * The order a build's names are placed in, and undone in reverse: libraries and other programs first, then `seatd`,
+ * then the links. In the moment between the library and `seatd`, a program starting there pairs the old `seatd` with
+ * the new library; a library only gains functions, so that pair works, where a new `seatd` beside an old library could
+ * look for one it lacks. A run that dies in that moment is undone by the next one, its journal saying so
+ * (build-swap.adapter.ts): the old build is put back whole, as the services still run it.
+ */
+function placingOrder(parts: ReadonlyMap<string, Part>): readonly string[] {
+  const rank: Readonly<Record<Part, number>> = { file: 0, executable: 1, link: 2 };
+  return [...parts.keys()].sort(
+    (left, right) =>
+      rank[parts.get(left) ?? "file"] - rank[parts.get(right) ?? "file"] || left.localeCompare(right),
+  );
+}
+
+/** Whether a build folder's entry is part of the build, left out, or a reason the whole build is refused. */
+function partOf(name: string, entry: Entry): Part | "leftOut" | string {
+  if (entry.kind === "link") {
+    if (entry.target === EXECUTABLE) {
+      return "link";
+    }
+    return `${name} links to ${entry.target}, not to ${EXECUTABLE}`;
+  }
+  if (entry.kind !== "file") {
+    return `${name} is not a file or a link`;
+  }
+  if (name === EXECUTABLE) {
+    return "executable";
+  }
+  if (entry.isExecutable || SHARED_LIBRARY.test(name)) {
+    return "file";
+  }
+  return "leftOut";
+}
+
+/** The parts of the build in `folder`, by name; or why it is refused. Names that start with a dot are not read. */
+function partsIn(folder: string): Result<ReadonlyMap<string, Part>, string> {
+  const parts = new Map<string, Part>();
+  for (const name of readdirSync(folder).filter((entry) => !entry.startsWith("."))) {
+    const part = partOf(name, entryAt(`${folder}/${name}`));
+    if (part === "file" || part === "executable" || part === "link") {
+      parts.set(name, part);
+    } else if (part !== "leftOut") {
+      return err(part);
+    }
+  }
+  if (parts.get(EXECUTABLE) !== "executable") {
+    return err(`it holds no ${EXECUTABLE} program`);
+  }
+  return ok(parts);
+}
+
+/** A library is read, never run; every other file of a build is a program. */
+function modeOf(name: string): typeof LIBRARY_MODE | typeof PROGRAM_MODE {
+  if (SHARED_LIBRARY.test(name)) {
+    return LIBRARY_MODE;
+  }
+  return PROGRAM_MODE;
+}
+
+/** Moves the parts from `from` into a new `next/` in `staging`, links made new, and gives each its mode. */
+function readyFrom(
+  staging: string,
+  input: {
+    readonly from: string;
+    readonly parts: ReadonlyMap<string, Part>;
+    move(from: string, to: string): void;
+  },
+): ReadyBuild {
+  const next = `${staging}/next`;
+  mkdirSync(next);
+  for (const [name, part] of input.parts) {
+    if (part === "link") {
+      symlinkSync(EXECUTABLE, `${next}/${name}`);
+    } else {
+      input.move(`${input.from}/${name}`, `${next}/${name}`);
+    }
+  }
+  return { folder: next, names: placingOrder(input.parts) };
+}
+
+/**
+ * Unpacks a release archive into `staging` and readies its build. The archive must hold one folder, named as the
+ * release names it, and in it only files and links to `seatd`; anything else refuses the release.
+ */
+async function unpackRelease(
+  staging: string,
+  input: { readonly archive: Uint8Array; readonly archiveFolder: string },
+): Promise<Result<ReadyBuild, InstallRefusal>> {
+  const unpacked = `${staging}/unpacked`;
+  mkdirSync(unpacked);
+  try {
+    await new Bun.Archive(input.archive).extract(unpacked);
+  } catch (error: unknown) {
+    return err({
+      code: "RELEASE_INVALID",
+      reason: `the archive cannot be unpacked: ${causeOf(error)}; nothing was replaced`,
+    });
+  }
+  const top = readdirSync(unpacked);
+  if (
+    top.length !== 1 ||
+    top[0] !== input.archiveFolder ||
+    entryAt(`${unpacked}/${top[0]}`).kind !== "folder"
+  ) {
+    return err({
+      code: "RELEASE_INVALID",
+      reason: `the archive holds ${top.join(", ") || "nothing"}, not the one folder ${input.archiveFolder}; nothing was replaced`,
+    });
+  }
+  const from = `${unpacked}/${input.archiveFolder}`;
+  const parts = partsIn(from);
+  if (!parts.ok) {
+    return err({
+      code: "RELEASE_INVALID",
+      reason: `the archive's build is refused: ${parts.error}; nothing was replaced`,
+    });
+  }
+  const ready = readyFrom(staging, { from, parts: parts.value, move: renameSync });
+  for (const [name, part] of parts.value) {
+    if (part !== "link") {
+      chmodSync(`${ready.folder}/${name}`, modeOf(name));
+    }
+  }
+  return ok(ready);
+}
+
+/** Readies the kept build for a rollback: each of its files linked into `staging`, so the kept build stays as it is. */
+function readyKept(staging: string, previous: string): Result<ReadyBuild, InstallRefusal> {
+  const parts = partsIn(previous);
+  if (!parts.ok) {
+    return err({
+      code: "INSTALL_FAILED",
+      reason: `the kept build in ${previous} is refused: ${parts.error}; nothing was replaced`,
+    });
+  }
+  return ok(readyFrom(staging, { from: previous, parts: parts.value, move: linkSync }));
+}
+
+export type { ReadyBuild };
+export { readyKept, unpackRelease };

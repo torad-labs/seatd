@@ -36,13 +36,37 @@ describe("the files of a release", () => {
 
   test("files are under the base GitHub serves, or the one SEATD_RELEASE_URL names", () => {
     const github = releaseBaseOf({});
-    expect(releaseFileUrl(github, { version: "0.2.0", file: "sha256sums.txt" })).toBe(
-      "https://github.com/torad-labs/seatd/releases/download/v0.2.0/sha256sums.txt",
-    );
-    expect(releaseBaseOf(Object.fromEntries([["SEATD_RELEASE_URL", "http://127.0.0.1:9/mirror/"]]))).toBe(
-      "http://127.0.0.1:9/mirror",
-    );
-    expect(releaseBaseOf(Object.fromEntries([["SEATD_RELEASE_URL", ""]]))).toBe(github);
+    expect(github).toEqual({ ok: true, value: "https://github.com/torad-labs/seatd/releases" });
+    expect(
+      releaseFileUrl("https://github.com/torad-labs/seatd/releases", {
+        version: "0.2.0",
+        file: "sha256sums.txt",
+      }),
+    ).toBe("https://github.com/torad-labs/seatd/releases/download/v0.2.0/sha256sums.txt");
+    expect(
+      releaseBaseOf(Object.fromEntries([["SEATD_RELEASE_URL", "https://mirror.example/seatd/"]])),
+    ).toEqual({
+      ok: true,
+      value: "https://mirror.example/seatd",
+    });
+    expect(releaseBaseOf(Object.fromEntries([["SEATD_RELEASE_URL", ""]]))).toEqual(github);
+  });
+});
+
+describe("where releases are fetched from", () => {
+  test("plain http is refused, except from this machine, where a test serves its own release", () => {
+    const named = (url: string): ReturnType<typeof releaseBaseOf> =>
+      releaseBaseOf(Object.fromEntries([["SEATD_RELEASE_URL", url]]));
+    expect(named("http://mirror.example/seatd")).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("not https"),
+    });
+    expect(named("ftp://mirror.example/seatd")).toMatchObject({ ok: false });
+    expect(named("not a url")).toMatchObject({ ok: false, error: expect.stringContaining("not a URL") });
+    expect(named("http://127.0.0.1:9/mirror/")).toEqual({ ok: true, value: "http://127.0.0.1:9/mirror" });
+    expect(named("http://localhost:9/mirror")).toEqual({ ok: true, value: "http://localhost:9/mirror" });
+    expect(named("http://[::1]:9/mirror")).toEqual({ ok: true, value: "http://[::1]:9/mirror" });
+    expect(named("http://127.0.0.1.example/mirror")).toMatchObject({ ok: false });
   });
 
   test("a checksum is the one listed for that exact file, in either of sha256sum's modes", () => {

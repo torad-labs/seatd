@@ -1,4 +1,13 @@
-import { APPLETS, buildScript, makeInstalled } from "../adapters/host-files/_install-tree.ts";
+import { DATABASE_SCHEMA } from "@seatd/protocol/database-schema";
+import {
+  APPLETS,
+  type BuildSays,
+  buildScript,
+  makeInstalled,
+  pictureOf,
+} from "../adapters/host-files/_install-tree.ts";
+import { placeName, prepareSwap, writeJournal } from "../adapters/host-files/build-swap.adapter.ts";
+import { openStaging } from "../adapters/host-files/install-folder.adapter.ts";
 import type { Output } from "../cli/cli-environment.types.ts";
 import type { UpgradeMode } from "../cli/upgrade-command.policy.ts";
 import { PLAIN_LOOKS } from "../style/look.policy.ts";
@@ -6,17 +15,17 @@ import { upgradeCommand } from "./upgrade.handler.ts";
 
 /*
  * The world `seatd upgrade`'s tests run it in: a release served over HTTP from the test, built as a real tar.gz laid
- * out as the release workflow lays one out; an installed folder of an older build; and a stand-in `systemctl`, the one
- * fake, which says which units are running and writes down every call.
+ * out as pack-release.sh lays one out; an installed folder of an older build; and a root whose seatd.db a test may set.
+ * The stand-in systemctl is _systemd-stand-in.ts.
  */
 
 const PLATFORM = "linux-x86_64";
 const NEWER = "99.1.0";
 const OLD_BUILD = "0.0.1";
+/** What a release built now says of itself: its schema, and that its library loads. */
+const RELEASE_SAYS: BuildSays = { schema: DATABASE_SCHEMA, loads: true };
 const REDIRECT = 302;
 const NOT_FOUND = 404;
-/** The units the stand-in reports running: the daemon, the gateway and the holder; the mirror is not. */
-const RUNNING_UNITS: readonly string[] = ["seatd.service", "seatd-web.service", "seatd-holder.service"];
 
 const folders: string[] = [];
 const servers: { stop(isForced: boolean): unknown }[] = [];
@@ -43,16 +52,19 @@ const UNIT_FILE = ["[Unit]", "Description=seatd", ""].join("\n");
 /** A build that cannot run on this host, as one built for a newer C library than it has. */
 const BROKEN_BUILD = "#!/bin/sh\necho 'version GLIBC_2.99 not found' >&2\nexit 1\n";
 
+/** How a test's release is made: what its build says, whether it runs at all, and any applets beyond today's. */
+interface ReleaseShape {
+  readonly says?: BuildSays | undefined;
+  readonly isBroken?: boolean | undefined;
+  readonly extraApplets?: readonly string[] | undefined;
+}
+
 /** A release's archive, as pack-release.sh makes one: one folder holding the build, its links, a unit and a notice. */
-async function releaseArchive(
-  home: string,
-  input: { readonly version: string; readonly isBroken: boolean },
-): Promise<Uint8Array> {
-  const { version } = input;
+async function releaseArchive(home: string, version: string, shape: ReleaseShape): Promise<Uint8Array> {
   const name = `seatd-${version}-${PLATFORM}`;
-  const tree = `${home}/pack-${version}`;
-  let executable = buildScript(version);
-  if (input.isBroken) {
+  const tree = `${home}/pack-${version}-${crypto.randomUUID()}`;
+  let executable = buildScript(version, shape.says ?? RELEASE_SAYS);
+  if (shape.isBroken === true) {
     executable = BROKEN_BUILD;
   }
   await Bun.write(`${tree}/${name}/seatd`, executable);
@@ -60,31 +72,46 @@ async function releaseArchive(
   await Bun.write(`${tree}/${name}/seatd.service`, UNIT_FILE);
   await Bun.write(`${tree}/${name}/LICENSE`, "MIT\n");
   await run(["chmod", "755", `${tree}/${name}/seatd`]);
-  await Promise.all(APPLETS.map((applet) => run(["ln", "-s", "seatd", `${tree}/${name}/${applet}`])));
+  const applets = [...APPLETS, ...(shape.extraApplets ?? [])];
+  await Promise.all(applets.map((applet) => run(["ln", "-s", "seatd", `${tree}/${name}/${applet}`])));
   await run(["tar", "-czf", `${tree}/${name}.tar.gz`, name], tree);
   return await Bun.file(`${tree}/${name}.tar.gz`).bytes();
 }
 
-/** A releases page whose latest is `latest`, its checksums true or not, and every path it was asked for. */
+/** A releases page and what a test saw of it: its base, every path asked for, and when the archive was first asked. */
+interface ReleaseServer {
+  readonly base: string;
+  readonly asked: string[];
+  readonly archiveAsked: Promise<void>;
+}
+
+/**
+ * A releases page whose latest is `latest`, serving the archive of `serves` (the latest unless named), its checksums
+ * true or not. With `gate`, the archive's answer waits for it, so a test can hold a run part way.
+ */
 async function releaseServer(
   home: string,
-  options: { readonly latest: string; readonly isChecksumWrong?: boolean; readonly isBroken?: boolean },
-): Promise<{ readonly base: string; readonly asked: string[] }> {
-  const archive = await releaseArchive(home, {
-    version: options.latest,
-    isBroken: options.isBroken === true,
-  });
-  const file = `seatd-${options.latest}-${PLATFORM}.tar.gz`;
+  options: ReleaseShape & {
+    readonly latest: string;
+    readonly serves?: string | undefined;
+    readonly isChecksumWrong?: boolean | undefined;
+    readonly gate?: Promise<void> | undefined;
+  },
+): Promise<ReleaseServer> {
+  const version = options.serves ?? options.latest;
+  const archive = await releaseArchive(home, version, options);
+  const file = `seatd-${version}-${PLATFORM}.tar.gz`;
   let digest = new Bun.CryptoHasher("sha256").update(archive).digest("hex");
   if (options.isChecksumWrong === true) {
     digest = new Bun.CryptoHasher("sha256").update("other bytes").digest("hex");
   }
   const asked: string[] = [];
-  const download = `/releases/download/v${options.latest}`;
+  const archiveAsked = Promise.withResolvers<void>();
+  const download = `/releases/download/v${version}`;
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
-    fetch(request: Request): Response {
+    async fetch(request: Request): Promise<Response> {
       const { pathname } = new URL(request.url);
       asked.push(pathname);
       if (pathname === "/releases/latest") {
@@ -97,52 +124,32 @@ async function releaseServer(
         return new Response(`${digest}  ${file}\n`);
       }
       if (pathname === `${download}/${file}`) {
+        archiveAsked.resolve();
+        await options.gate;
         return new Response(archive.slice());
       }
       return new Response("not found", { status: NOT_FOUND });
     },
   });
   servers.push(server);
-  return { base: `http://127.0.0.1:${server.port}/releases`, asked };
-}
-
-/** A `systemctl` that says the running units are active, fails a restart of `failing`, and writes down every call. */
-async function systemdStandIn(
-  home: string,
-  failing = "",
-): Promise<{ readonly folder: string; readonly log: string }> {
-  const folder = `${home}/systemd`;
-  const log = `${home}/systemctl.log`;
-  await Bun.write(
-    `${folder}/systemctl`,
-    [
-      "#!/bin/sh",
-      `printf '%s\\n' "$*" >> '${log}'`,
-      "shift",
-      'case "$1" in',
-      `  is-active) for unit in ${RUNNING_UNITS.join(" ")}; do [ "$unit" = "$3" ] && exit 0; done; exit 3 ;;`,
-      `  restart) [ "$2" = '${failing}' ] && { echo "Job for $2 failed." >&2; exit 1; }; exit 0 ;;`,
-      "esac",
-      "exit 1",
-      "",
-    ].join("\n"),
-  );
-  await run(["chmod", "755", `${folder}/systemctl`]);
-  await Bun.write(log, "");
-  return { folder, log };
+  return { base: `http://127.0.0.1:${server.port}/releases`, asked, archiveAsked: archiveAsked.promise };
 }
 
 /** A fresh home: an installed folder of an older build, whose seatd-holder is a copy, as an older hand install made. */
-function newHome(): { readonly home: string; readonly installed: string } {
+function newHome(says: BuildSays = {}): {
+  readonly home: string;
+  readonly installed: string;
+  readonly root: string;
+} {
   const home = `${Bun.env.TMPDIR ?? "/tmp"}/seatd-upgrade-${crypto.randomUUID()}`;
   folders.push(home);
   const installed = `${home}/lib/seatd`;
   makeInstalled(installed, {
-    executable: buildScript(OLD_BUILD),
+    executable: buildScript(OLD_BUILD, says),
     library: `library ${OLD_BUILD}`,
     copies: ["seatd-holder"],
   });
-  return { home, installed };
+  return { home, installed, root: `${home}/root` };
 }
 
 /** How a run ended, and the one JSON line it printed. */
@@ -151,7 +158,11 @@ interface UpgradeRun {
   readonly reply: Record<string, unknown>;
 }
 
-/** `seatd --json upgrade` in the world: the installed folder, this platform's archives and the stand-in systemctl. */
+/**
+ * `seatd --json upgrade` in the world: the installed folder, this platform's archives and the stand-in systemctl. The
+ * environment names a runtime folder of the test's own, so doctor's checks that follow read nothing of this machine's
+ * user manager.
+ */
 async function upgrade(input: {
   readonly mode: UpgradeMode;
   readonly home: string;
@@ -168,7 +179,10 @@ async function upgrade(input: {
       out.push(line);
     },
   };
-  const env = Object.fromEntries([["SEATD_RELEASE_URL", input.base]]);
+  const env = Object.fromEntries([
+    ["SEATD_RELEASE_URL", input.base],
+    ["XDG_RUNTIME_DIR", `${input.home}/run`],
+  ]);
   const exitCode = await upgradeCommand(
     { name: "upgrade", mode: input.mode },
     {
@@ -189,36 +203,82 @@ async function upgrade(input: {
 }
 
 /** What a folder holds with the build of `version` installed in it, every applet a link. */
-function installedBuild(version: string): Readonly<Record<string, string>> {
+function installedBuild(
+  version: string,
+  says: BuildSays = RELEASE_SAYS,
+  applets: readonly string[] = APPLETS,
+): Readonly<Record<string, string>> {
   return {
     "/libseatd_screen.so": `file 644: library ${version}`,
-    "/seatd": `file 755: ${buildScript(version)}`,
-    ...Object.fromEntries(APPLETS.map((applet) => [`/${applet}`, "link -> seatd"])),
+    "/seatd": `file 755: ${buildScript(version, says)}`,
+    ...Object.fromEntries(applets.map((applet) => [`/${applet}`, "link -> seatd"])),
   };
 }
 
-/** `picture` with every path moved under the kept build's folder, as it is once kept. */
-function keptAs(picture: Readonly<Record<string, string>>): Readonly<Record<string, string>> {
+/** `picture` moved under the kept build's folder, with the database schema written beside it when it was kept. */
+function keptAs(picture: Readonly<Record<string, string>>, schema = 0): Readonly<Record<string, string>> {
   return {
     "/.seatd-previous": "folder",
+    "/.seatd-previous/.database-schema": `file 644: ${schema}\n`,
     ...Object.fromEntries(Object.entries(picture).map(([path, entry]) => [`/.seatd-previous${path}`, entry])),
   };
 }
 
-/** Every call the stand-in systemctl took, in order. */
-async function systemctlCalls(log: string): Promise<readonly string[]> {
-  return (await Bun.file(log).text()).split("\n").filter((line) => line !== "");
+/**
+ * What a run killed part way through its swap leaves in `installed`: the newer build ready in a private folder, the
+ * journal written, and the first `placed` names of it in place.
+ */
+function cutOffSwap(installed: string, input: { readonly placed: number }): void {
+  const staging = openStaging(installed);
+  if (!staging.ok) {
+    throw new Error(staging.error.reason);
+  }
+  makeInstalled(`${staging.value}/next`, {
+    executable: buildScript(NEWER, RELEASE_SAYS),
+    library: `library ${NEWER}`,
+  });
+  const swap = prepareSwap({
+    folder: installed,
+    staging: staging.value,
+    ready: { folder: `${staging.value}/next`, names: ["libseatd_screen.so", "seatd", ...APPLETS] },
+    action: "upgraded",
+    from: OLD_BUILD,
+    to: NEWER,
+    databaseSchema: 0,
+  });
+  if (!swap.ok) {
+    throw new Error(swap.error.reason);
+  }
+  writeJournal(swap.value, "placing");
+  for (const entry of swap.value.journal.names.slice(0, input.placed)) {
+    placeName(swap.value, entry.name);
+  }
 }
 
+/** The upgrade lock's file, which a run that took the lock leaves empty beside the build for the next run. */
+const LOCK_FILE = "/.seatd-upgrade.lock";
+
+/** Every entry of an installed folder but the lock's file: the build, the kept build, and anything a run left. */
+function buildPicture(folder: string): Readonly<Record<string, string>> {
+  const { [LOCK_FILE]: lock, ...rest } = pictureOf(folder);
+  if (lock !== undefined && !lock.endsWith(": ")) {
+    throw new Error(`the lock's file holds something: ${lock}`);
+  }
+  return rest;
+}
+
+export type { UpgradeRun };
 export {
+  buildPicture,
   cleanUpWorld,
+  cutOffSwap,
   installedBuild,
   keptAs,
   NEWER,
   newHome,
   OLD_BUILD,
+  PLATFORM,
+  RELEASE_SAYS,
   releaseServer,
-  systemctlCalls,
-  systemdStandIn,
   upgrade,
 };

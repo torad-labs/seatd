@@ -234,7 +234,8 @@ function exitCodesOf(command: CommandName): readonly HelpExitCode[] {
   if (command === "upgrade") {
     codes.push({
       code: EXIT_CODE.refused,
-      label: "refused with nothing replaced, or the build was replaced and a daemon restart failed",
+      label:
+        "refused with nothing replaced, or the build was replaced but a running daemon unit does not run it",
     });
     return codes;
   }

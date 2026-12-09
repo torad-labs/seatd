@@ -1187,12 +1187,15 @@ seatd version
 
 Human output prints the CLI version and the daemon's protocol version and capability count, or why the daemon was
 unreachable. JSON adds this build's `commit`, `platform`, `arch`, `bun` and the `protocol` it speaks, the
-`capabilities` this build's daemon advertises, and the running daemon's capability names; an unreachable daemon is
+`capabilities` this build's daemon advertises, the database `schema` its daemon opens (the `seatd.db` schema it
+migrates to; it refuses a database at a higher one), whether the `screenLibrary` beside this build loads here
+(`{"loads":true,"path":"..."}` or `{"loads":false,"reason":"..."}`), and the running daemon's capability names; an
+unreachable daemon is
 `{"reachable":false,"reason":"...","hint":"...",...}`. `daemon.version` is `null`, because the daemon's hello carries
 no version. Always exit 0.
 
 ```json
-{"ok":true,"command":"version","result":{"version":"...","commit":"...","platform":"linux","arch":"x64","bun":"...","protocol":1,"capabilities":["attach-event-diverged","attach-stream","..."],"daemon":{"reachable":true,"protocolVersion":1,"capabilities":["attach-event-diverged","attach-stream","..."],"version":null,"protocol":1}}}
+{"ok":true,"command":"version","result":{"version":"...","commit":"...","platform":"linux","arch":"x64","bun":"...","protocol":1,"capabilities":["attach-event-diverged","attach-stream","..."],"schema":21,"screenLibrary":{"loads":true,"path":"/home/me/.local/lib/seatd/libseatd_screen.so"},"daemon":{"reachable":true,"protocolVersion":1,"capabilities":["attach-event-diverged","attach-stream","..."],"version":null,"protocol":1}}}
 ```
 
 **Checking compatibility from another program.** A program that runs seatd (Splice, a script, a service manager)
@@ -1211,51 +1214,91 @@ seatd upgrade [--check | --to <version> | --rollback]
 
 Moves the installed seatd to a newer published release while seats keep running. With no flag it installs the latest
 release; `--to v0.2.0` installs that version, older or newer; `--rollback` puts back the build the last upgrade or
-rollback replaced. `--check` only says whether a newer release exists, and always exits 0:
+rollback replaced. `--check` only says whether a newer release exists, exit 0:
 
 ```json
-{"ok":true,"command":"upgrade","result":{"current":"0.1.0","latest":"0.2.0","newer":true}}
+{"ok":true,"command":"upgrade","result":{"current":"0.1.0","latest":"0.2.0","newer":true,"recovered":null}}
 ```
 
-Releases come from `https://github.com/torad-labs/seatd/releases`, a public download that needs no login.
+**Where releases come from.** `https://github.com/torad-labs/seatd/releases`, a public download that needs no login.
 `SEATD_RELEASE_URL` names another base serving the same paths: `<base>/latest` redirecting to `<base>/tag/v<version>`,
-and each file at `<base>/download/v<version>/<file>`.
+and each file at `<base>/download/v<version>/<file>`. The base must be `https://`; plain `http://` is accepted only
+from this machine (`localhost`, `127.0.0.0/8`, `[::1]`), and anything else is `RELEASE_URL_REFUSED`. What the check
+protects against: the archive's sha256 must match the one the release's `sha256sums.txt` gives it, which catches a
+truncated or corrupted download and a mirror serving a different file than the release lists. What it does not:
+`sha256sums.txt` comes from the same place as the archive, so whoever controls that place (the GitHub repository, or
+the base you named) controls both. The release workflow also publishes a GitHub build provenance attestation for each
+archive; `seatd upgrade` does not verify it, as that would need a verifier seatd does not ship. To verify it yourself
+before upgrading: `gh attestation verify seatd-<version>-<platform>.tar.gz --repo torad-labs/seatd`.
 
-What it replaces is the folder the running `seatd` really lives in, every link followed: `~/.local/lib/seatd` for an
-install made as the README shows, or whatever folder a program that ships seatd keeps it in. Only a `seatd` beside its
-applets is replaced; a run from source is refused (`NOT_INSTALLED`). In order:
+**Which folder.** The folder the running `seatd` really lives in, every link followed: `~/.local/lib/seatd` for an
+install made as the README shows. It must be an installed release, `seatd` with `libseatd_screen.so` (`.dylib` on
+macOS) beside it; a lone copy of `seatd` elsewhere, or a run from source, is `NOT_INSTALLED` and nothing is made
+beside it. A folder another program installed and updates, marked with `.managed-by` (see
+[deployment.md](deployment.md#installing-seatd-on-its-own)), is `MANAGED_INSTALL` in every mode, `--check` included
+(which still reports the newest release in `result`): the message names that program and the command that updates it.
+
+**One run at a time.** A run takes the folder's lock (`.seatd-upgrade.lock`, an empty SQLite file whose lock the
+system drops when the process ends, however it ends) before it fetches anything; a second run while one holds it is
+`UPGRADE_RUNNING` and changes nothing. Every run, `--check` included, first settles a change an earlier run left half
+done (killed, out of memory or disk space, the power gone): one cut off while replacing files is undone, the old build
+put back whole; one cut off after its build was placed is finished. It says so under `recovered`
+(`{"action":"undone"|"finished","from":"...","to":"..."}`). Leftover download folders (`.seatd-upgrade-*`) are removed.
+
+In order:
 
 1. The folder must be writable, or nothing is fetched (`NOT_WRITABLE`).
-2. The archive `seatd-<version>-<platform>.tar.gz` must have the sha256 that the release's `sha256sums.txt` gives it
-   (`CHECKSUM_MISMATCH`), and its `seatd` must run here and report that version (`RELEASE_INVALID`, for example a
-   build that needs a newer C library). Either failure replaces nothing.
-3. `seatd`, `libseatd_screen.so` (`.dylib` on macOS) and the applet links (`seat`, `seatd-daemon`, `seatd-holder`,
-   `seatd-pipe`, `seatd-attach`, `seatd-send`, `seatd-web`, each `-> seatd`) are made beside the old ones on the same
-   filesystem and renamed over them, so every path names a whole old file or a whole new one at every moment and a
+2. The archive `seatd-<version>-<platform>.tar.gz` must match its sha256 (`CHECKSUM_MISMATCH`). What is installed is
+   read from the archive itself: its one folder may hold only regular files and links to `seatd` (`RELEASE_INVALID`
+   otherwise), and `seatd`, every link to it, and every other program or shared library in it are installed. Notices,
+   unit files and plists are never installed, because yours carry your own settings and drop-ins.
+3. The new build is run from its own folder before anything is replaced (`seatd --json version`, bounded to 30
+   seconds): it must report the version asked for and that its screen library loads beside it (`RELEASE_INVALID`, for
+   example a build that needs a newer C library than this host has). A release from before `version` reported the
+   library cannot prove it and is refused; install such a release by hand.
+4. The database must be one the new build's daemon can open. A daemon migrates `seatd.db` forward when it starts and
+   refuses one at a higher schema than its own, so a build whose `schema` is lower than the database's is
+   `DATABASE_NEWER` and nothing is replaced; this is what stops a `--to` an older release or a `--rollback` from
+   leaving the daemon unable to start. The database is the root's `seatd.db` as this shell finds it (`--root`,
+   `SEATD_ROOT`, or the default). A kept build that predates reporting its schema is judged by the schema written
+   beside it when it was kept (`.seatd-previous/.database-schema`); with neither, it is `DATABASE_UNKNOWN` over an
+   existing database. A database that cannot be read is `DATABASE_UNKNOWN` too.
+5. The build in place is kept first, by hard link into the run's private folder, and a journal
+   (`.seatd-upgrade.journal`) is written and flushed. Then each new file is renamed over the old one, libraries
+   first, then `seatd`, then the links, so every path names a whole old file or a whole new one at every moment and a
    running program keeps the file it has open. An applet that was a regular file, as some older hand installs made,
-   becomes the link the release has; the file is kept. Unit files and plists in the archive are never installed,
-   because yours carry your own settings and drop-ins.
-4. The build replaced is kept in `<folder>/.seatd-previous`, which `--rollback` puts back the same way (and a second
-   `--rollback` undoes the first).
-5. Under `systemctl --user`, `seatd.service` is restarted if it is active, then `seatd-agy-mirror.service` and
-   `seatd-web.service` if they are. **`seatd-holder.service` is never restarted**: it holds every seat's terminal, so
-   restarting it ends every seat. It keeps running the build it started with until you choose to restart it (see
-   [deployment.md](deployment.md#upgrading-or-restarting-the-daemon-without-losing-seats)). With no systemd user manager
-   or no such unit, as on macOS, the files are replaced and the daemon runs the new build from its next start.
-6. `doctor`'s checks run and are printed, under `"doctor"` in JSON.
+   becomes the link the release has; the file is kept. If a rename fails, what was placed is put back with renames
+   alone, which need no free space. The kept build then becomes `<folder>/.seatd-previous`, which `--rollback` puts
+   back the same way (a second `--rollback` undoes the first), and the journal is removed.
+6. Under `systemctl --user`, `seatd.service` is restarted if it is active and its `ExecStart` runs a program from this
+   folder, then `seatd-agy-mirror.service` and `seatd-web.service` likewise. **`seatd-holder.service` is never
+   restarted**: it holds every seat's terminal, so restarting it ends every seat. It keeps running the build it started
+   with until you choose to restart it (see
+   [deployment.md](deployment.md#upgrading-or-restarting-the-daemon-without-losing-seats)). Once a unit's restart fails,
+   or the user manager cannot be asked, the units after it are not restarted. With no systemctl, as on macOS, the files
+   are replaced and the daemon runs the new build from its next start.
+7. `doctor`'s checks run and are printed, under `"doctor"` in JSON.
 
 Already on the latest release, or newer than it, prints so and changes nothing, exit 0; a downgrade happens only with
-`--to` or `--rollback`. Exit 4 means it refused and replaced nothing (`RELEASE_UNREACHABLE`, `CHECKSUM_MISMATCH`,
-`RELEASE_INVALID`, `NOT_WRITABLE`, `NOT_INSTALLED`, `UNSUPPORTED_PLATFORM`, `NO_PREVIOUS_BUILD`, `INSTALL_FAILED`,
-which puts back whatever it had replaced), or that the build was replaced but an active unit did not restart
-(`RESTART_FAILED`, with the full result).
+`--to` or `--rollback`. Exit 4 means one of two things, told apart by `result`:
+
+- It refused and replaced nothing: `RELEASE_UNREACHABLE`, `RELEASE_URL_REFUSED`, `CHECKSUM_MISMATCH`,
+  `RELEASE_INVALID`, `DATABASE_NEWER`, `DATABASE_UNKNOWN`, `NOT_WRITABLE`, `NOT_INSTALLED`, `MANAGED_INSTALL`,
+  `UNSUPPORTED_PLATFORM`, `NO_PREVIOUS_BUILD`, `UPGRADE_RUNNING`, or `INSTALL_FAILED` (a rename failed and what was
+  placed was put back). `INSTALL_INTERRUPTED` means putting it back failed too: the old build is kept whole in the
+  run's folder with its journal, and the next `seatd upgrade` puts it back.
+- The build was replaced, but a running daemon unit does not run it: `RESTART_FAILED` (a restart failed; the hint
+  offers `--rollback` only when the database still allows it), or `DAEMON_NOT_RESTARTED` (the user's systemd could not
+  be asked, as under `sudo` or `ssh` without `XDG_RUNTIME_DIR`, and the daemon still runs the old build; or a unit runs
+  a program from another folder, which is named, and was not restarted). The full result rides along.
 
 ```json
-{"ok":true,"command":"upgrade","result":{"changed":true,"action":"upgraded","from":"0.1.0","to":"0.2.0","folder":"/home/me/.local/lib/seatd","previous":"/home/me/.local/lib/seatd/.seatd-previous","replaced":[{"name":"seatd","was":"file","target":null},"..."],"units":[{"unit":"seatd.service","outcome":"restarted","reason":null},{"unit":"seatd-agy-mirror.service","outcome":"notActive","reason":null},{"unit":"seatd-web.service","outcome":"notActive","reason":null}],"holder":"not restarted","doctor":{"checks":["..."],"startOrder":["seatd-holder","seatd-daemon"]}}}
+{"ok":true,"command":"upgrade","result":{"changed":true,"action":"upgraded","from":"0.1.0","to":"0.2.0","folder":"/home/me/.local/lib/seatd","previous":"/home/me/.local/lib/seatd/.seatd-previous","replaced":[{"name":"seatd","was":"file","target":null},"..."],"units":[{"unit":"seatd.service","outcome":"restarted","reason":null,"program":null},{"unit":"seatd-agy-mirror.service","outcome":"notActive","reason":null,"program":null},{"unit":"seatd-web.service","outcome":"notActive","reason":null,"program":null}],"holder":"not restarted","recovered":null,"doctor":{"checks":["..."],"startOrder":["seatd-holder","seatd-daemon"]}}}
 ```
 
-`units` is `null` where there is no systemctl. With nothing to do, the result is
-`{"changed":false,"current":"0.2.0","target":"0.2.0","reason":"..."}`.
+A unit's `outcome` is `restarted`, `notActive`, `failed`, `unreachable`, `elsewhere` (with the `program` it runs) or
+`notAsked` (after one that failed). `units` is `null` where there is no systemctl. With nothing to do, the result is
+`{"changed":false,"current":"0.2.0","target":"0.2.0","reason":"...","recovered":null}`.
 
 ### logOutput
 
@@ -1306,7 +1349,7 @@ Both are services configured entirely through environment variables; see [deploy
 | `LC_ALL`, `LC_CTYPE`, `LANG`, `SEATD_ASCII` | Unicode glyphs only with a UTF-8 locale; a non-empty `SEATD_ASCII` other than `0` forces ASCII. |
 | `SEATD_HARNESS_PROFILES` | Extra profiles for `doctor`'s offline profile check. |
 | `SEATD_LEGACY_TMUX_BIN` | Executable for `seatd legacy` (default `tmux`). |
-| `SEATD_RELEASE_URL` | Releases base `seatd upgrade` downloads from (default `https://github.com/torad-labs/seatd/releases`). |
+| `SEATD_RELEASE_URL` | Releases base `seatd upgrade` downloads from: `https://`, or plain `http://` from this machine only (default `https://github.com/torad-labs/seatd/releases`). |
 | `PATH` | Program lookup for `seat`, `seatd-pipe`, SSH and tmux; forwarded to declared seats unless `--env` is used. |
 
 Legacy compatibility aliases are read for some of these: `TORAD_FLEET_ROOT`, `TORAD_SEAT_TOKEN`,

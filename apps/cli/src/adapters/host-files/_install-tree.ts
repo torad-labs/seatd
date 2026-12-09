@@ -5,6 +5,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -29,9 +30,26 @@ const APPLETS: readonly string[] = [
   "seatd-web",
 ];
 
+/** What a build says of itself beyond its version: absent from a build that predates saying it, as 0.1.0. */
+interface BuildSays {
+  readonly schema?: number | undefined;
+  /** Whether its screen library loads: true, false, or unsaid. */
+  readonly loads?: boolean | undefined;
+}
+
 /** A shell script that answers `seatd --json version` as a build of `version` does. */
-function buildScript(version: string): string {
-  const reply = JSON.stringify({ ok: true, command: "version", result: { version } });
+function buildScript(version: string, says: BuildSays = {}): string {
+  const result: Record<string, unknown> = { version };
+  if (says.schema !== undefined) {
+    result.schema = says.schema;
+  }
+  if (says.loads === true) {
+    result.screenLibrary = { loads: true, path: "libseatd_screen.so" };
+  }
+  if (says.loads === false) {
+    result.screenLibrary = { loads: false, reason: "libseatd_screen.so: cannot open shared object file" };
+  }
+  const reply = JSON.stringify({ ok: true, command: "version", result });
   return `#!/bin/sh\nprintf '%s\\n' '${reply}'\n`;
 }
 
@@ -80,4 +98,10 @@ function setFolderMode(folder: string, mode: number): void {
   chmodSync(folder, mode);
 }
 
-export { APPLETS, buildScript, makeInstalled, pictureOf, setFolderMode };
+/** Removes what is at `path`, a folder with all it holds, as a test takes a part of a build away. */
+function removeEntry(path: string): void {
+  rmSync(path, { recursive: true, force: true });
+}
+
+export type { BuildSays };
+export { APPLETS, buildScript, makeInstalled, pictureOf, removeEntry, setFolderMode };

@@ -28,11 +28,20 @@ interface ReplacedName {
   readonly target?: string | undefined;
 }
 
-/** One unit's outcome: restarted, not running so left alone, or a restart that failed and why. */
+/** One unit's outcome: restarted, left alone and why, or a restart that failed or could not be asked for. */
 interface UnitResult {
   readonly unit: string;
-  readonly outcome: "restarted" | "notActive" | "failed";
+  readonly outcome: "restarted" | "notActive" | "failed" | "unreachable" | "elsewhere" | "notAsked";
   readonly reason?: string | undefined;
+  /** The program a unit that runs another install starts. */
+  readonly program?: string | undefined;
+}
+
+/** A change an earlier run left half done, which this run settled first: undone, or finished. */
+interface RecoveredSwap {
+  readonly kind: "undone" | "finished";
+  readonly from: string;
+  readonly to: string;
 }
 
 /** A build that was replaced: from which version to which, where, what was kept, and what was restarted. */
@@ -47,6 +56,30 @@ interface UpgradeDone {
   readonly executableName: string;
   /** Each daemon unit's outcome, or undefined where there is no systemd to ask. */
   readonly units: readonly UnitResult[] | undefined;
+  readonly recovered?: RecoveredSwap | undefined;
+}
+
+/** What a person reads of a change an earlier run left half done. */
+function recoveredText(recovered: RecoveredSwap): string {
+  if (recovered.kind === "undone") {
+    return `an earlier change from ${recovered.from} to ${recovered.to} was cut off; ${recovered.from} was put back whole`;
+  }
+  return `an earlier change from ${recovered.from} to ${recovered.to} was cut off after its build was placed; it was finished`;
+}
+
+function recoveredWire(recovered: RecoveredSwap | undefined): JsonObject | null {
+  if (recovered === undefined) {
+    return null;
+  }
+  return { action: recovered.kind, from: recovered.from, to: recovered.to };
+}
+
+/** The line about a settled earlier change, when there was one. */
+function recoveredBlock(recovered: RecoveredSwap | undefined, look: Look): Block {
+  if (recovered === undefined) {
+    return [];
+  }
+  return [markLine({ look, isDone: true, text: [recoveredText(recovered)] })];
 }
 
 function checkWire(check: UpgradeCheck): JsonObject {
@@ -100,6 +133,15 @@ function unitLine(unit: UnitResult): Line {
       return [toned("good", "restarted")];
     case "notActive":
       return [toned("dim", "not running, left alone; it runs the new build from its next start")];
+    case "elsewhere":
+      return [
+        toned("bad", "not restarted"),
+        `: it runs ${unit.program ?? "another program"}, not this folder's build`,
+      ];
+    case "unreachable":
+      return [toned("bad", "not restarted"), `: the user's systemd could not be asked: ${unit.reason ?? ""}`];
+    case "notAsked":
+      return [toned("dim", "not restarted"), `: ${unit.reason ?? ""}`];
     default:
       return [toned("bad", "restart failed"), `: ${unit.reason ?? ""}`];
   }
@@ -144,7 +186,7 @@ function doneBlock(done: UpgradeDone, look: Look): Block {
       ],
     });
   }
-  return [...lines, ...fieldLines(fields, "  ")];
+  return [...recoveredBlock(done.recovered, look), ...lines, ...fieldLines(fields, "  ")];
 }
 
 function doneWire(done: UpgradeDone): JsonObject {
@@ -154,6 +196,7 @@ function doneWire(done: UpgradeDone): JsonObject {
       unit: unit.unit,
       outcome: unit.outcome,
       reason: unit.reason ?? null,
+      program: unit.program ?? null,
     }));
   }
   return {
@@ -170,8 +213,9 @@ function doneWire(done: UpgradeDone): JsonObject {
     })),
     units,
     holder: "not restarted",
+    recovered: recoveredWire(done.recovered),
   };
 }
 
-export type { ReplacedName, UnitResult, UpgradeCheck, UpgradeDone };
-export { checkBlock, checkWire, doneBlock, doneWire, unchangedBlock };
+export type { RecoveredSwap, ReplacedName, UnitResult, UpgradeCheck, UpgradeDone };
+export { checkBlock, checkWire, doneBlock, doneWire, recoveredBlock, recoveredWire, unchangedBlock };

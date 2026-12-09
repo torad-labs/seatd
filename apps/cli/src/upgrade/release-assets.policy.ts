@@ -1,7 +1,8 @@
+import { err, ok, type Result } from "@seatd/protocol/protocol-result";
+
 /*
  * What a published release holds and how `seatd upgrade` finds it: the release's place, its archive for this host and
- * the checksums that vouch for it, laid out as .github/workflows/release.yml publishes them, and what of an archive is
- * installed. The base is GitHub's releases page of torad-labs/seatd; SEATD_RELEASE_URL names another that serves the
+ * the checksums that vouch for it, laid out as .github/workflows/release.yml publishes them. The base is GitHub's releases page of torad-labs/seatd; SEATD_RELEASE_URL names another that serves the
  * same paths, as a mirror or a test does.
  */
 
@@ -24,25 +25,32 @@ const RELEASE_PLATFORMS: Readonly<Record<string, string>> = {
 /** The multi-call executable every applet links to, as the archive and every install lay it out. */
 const MULTICALL_NAME = "seatd";
 
-/** The applets: each a relative link to `seatd` in the archive, so one Bun runtime serves them all. */
-const APPLET_NAMES: readonly string[] = [
-  "seat",
-  "seatd-daemon",
-  "seatd-holder",
-  "seatd-pipe",
-  "seatd-attach",
-  "seatd-send",
-  "seatd-web",
-];
+/** A loopback host, the one place a release may be fetched from over plain http: a test's own server. */
+const LOOPBACK_HOST = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$/u;
 
-/** The release's base, without a trailing slash. */
-function releaseBaseOf(env: Readonly<Record<string, string | undefined>>): string {
+/**
+ * The release's base, without a trailing slash, or why it is refused. Releases are fetched over https: the checksums
+ * come from the same place as the archive, so a connection anyone between could rewrite would vouch for anything.
+ * Plain http is let through only to this machine.
+ */
+function releaseBaseOf(env: Readonly<Record<string, string | undefined>>): Result<string, string> {
   const named = env[RELEASE_URL_VARIABLE];
   let base = DEFAULT_RELEASE_URL;
   if (named !== undefined && named !== "") {
     base = named;
   }
-  return base.replace(TRAILING_SLASHES, "");
+  let url: URL;
+  try {
+    url = new URL(base);
+  } catch (error: unknown) {
+    return err(`${RELEASE_URL_VARIABLE}=${base} is not a URL: ${String(error)}`);
+  }
+  if (url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK_HOST.test(url.hostname))) {
+    return ok(base.replace(TRAILING_SLASHES, ""));
+  }
+  return err(
+    `${RELEASE_URL_VARIABLE}=${base} is not https; releases are fetched over https, or over plain http from this machine only`,
+  );
 }
 
 /** The archive platform of a host, or undefined for one no release is built for. */
@@ -86,7 +94,6 @@ function tagOfUrl(url: string): string | undefined {
 }
 
 export {
-  APPLET_NAMES,
   archiveOf,
   CHECKSUMS_FILE,
   checksumOf,

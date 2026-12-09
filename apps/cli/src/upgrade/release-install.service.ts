@@ -1,26 +1,21 @@
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
-import { versionOfBuild } from "../adapters/host-files/build-version.adapter.ts";
+import { completeSwap, prepareSwap } from "../adapters/host-files/build-swap.adapter.ts";
+import { type BuildFacts, buildFacts } from "../adapters/host-files/build-version.adapter.ts";
 import {
-  type BuildLayout,
-  buildNames,
   type InstallRefusal,
-  keepAsPrevious,
-  namesIn,
   type OwnInstall,
-  placeBuild,
   previousBuild,
-  type Replaced,
-  unpackBuild,
+  recordedSchema,
 } from "../adapters/host-files/install-folder.adapter.ts";
+import { type ReadyBuild, readyKept, unpackRelease } from "../adapters/host-files/release-unpack.adapter.ts";
 import { latestReleaseUrl, releaseFile } from "../adapters/release-feed/release-feed.adapter.ts";
 import type { Environment } from "../cli/cli-environment.types.ts";
 import { type CliFailure, EXIT_CODE } from "../cli/exit-codes.policy.ts";
+import { type DatabaseState, databaseRefusal, schemaToRecord } from "./database-guard.policy.ts";
 import {
-  APPLET_NAMES,
   archiveOf,
   CHECKSUMS_FILE,
   checksumOf,
-  libraryNameOf,
   MULTICALL_NAME,
   RELEASE_URL_VARIABLE,
   releaseBaseOf,
@@ -28,18 +23,19 @@ import {
   tagOfUrl,
 } from "./release-assets.policy.ts";
 import { parseReleaseVersion } from "./release-version.policy.ts";
+import type { SwapName } from "./swap-journal.policy.ts";
 
 /*
  * Bringing a release's build into an installed folder, or the kept one back, for `seatd upgrade`. Before anything is
- * replaced the archive must match the digest the release's sha256sums.txt gives it, and its build must run here and
- * name the version asked for; a build that fails either replaces nothing. The replacing itself is
- * install-folder.adapter.ts's.
+ * replaced, the archive must match the digest the release's sha256sums.txt gives it; the build, in its own folder,
+ * must run here, name the version asked for and load the screen library beside it; and the database must be one its
+ * daemon can open. A build that fails any of these replaces nothing. The replacing is build-swap.adapter.ts's.
  */
 
 /** A refusal of `seatd upgrade`: exit 4, with its code, its reason and what to do next when there is something. */
 function upgradeRefusal(
   code: string,
-  input: { readonly reason: string; readonly hint?: string },
+  input: { readonly reason: string; readonly hint?: string | undefined },
 ): CliFailure {
   return { exitCode: EXIT_CODE.refused, error: code, reason: input.reason, hint: input.hint };
 }
@@ -48,9 +44,22 @@ function fromInstall(refused: InstallRefusal): CliFailure {
   return upgradeRefusal(refused.code, { reason: refused.reason });
 }
 
+/** The releases' base, or the refusal of a base that is not https. */
+function baseOf(env: Environment): Result<string, CliFailure> {
+  const base = releaseBaseOf(env);
+  if (!base.ok) {
+    return err(upgradeRefusal("RELEASE_URL_REFUSED", { reason: base.error }));
+  }
+  return base;
+}
+
 /** The latest published version, from where `<base>/latest` redirects. */
 async function latestVersion(env: Environment): Promise<Result<string, CliFailure>> {
-  const page = await latestReleaseUrl(releaseBaseOf(env));
+  const base = baseOf(env);
+  if (!base.ok) {
+    return base;
+  }
+  const page = await latestReleaseUrl(base.value);
   if (!page.ok) {
     return err(
       upgradeRefusal("RELEASE_UNREACHABLE", {
@@ -90,7 +99,7 @@ async function verifiedArchive(
   }
   const archive = await releaseFile(releaseFileUrl(base, input), { isSmall: false });
   if (!archive.ok) {
-    return err(upgradeRefusal("RELEASE_UNREACHABLE", { reason: archive.error }));
+    return err(upgradeRefusal("RELEASE_UNREACHABLE", { reason: `${archive.error}; nothing was replaced` }));
   }
   const actual = new Bun.CryptoHasher("sha256").update(archive.value).digest("hex");
   if (actual !== expected) {
@@ -103,85 +112,138 @@ async function verifiedArchive(
   return ok(archive.value);
 }
 
-/** The build's layout for `platform`'s archive of `version`. */
-function layoutOf(platform: string, version: string): BuildLayout {
-  return {
-    archiveFolder: archiveOf(version, platform).folder,
-    executableName: MULTICALL_NAME,
-    libraryName: libraryNameOf(platform),
-    appletNames: APPLET_NAMES,
-  };
-}
-
-/** Where a change works: the platform's archives, its private folder in the installed one, and the environment. */
+/** Where a change works: the platform's archives, its private folder, the environment, and the database it guards. */
 interface ChangeSite {
   readonly platform: string;
   readonly staging: string;
   readonly env: Environment;
+  readonly database: DatabaseState;
+  readonly databasePath: string;
 }
 
-/** The version the build at `executable` names when run here, which must be `expected` when one is; else why not. */
-async function provenBuild(
-  executable: string,
+/**
+ * What the ready build says of itself, run from its own folder, which must name `expected` when one is asked for and
+ * load the library beside it. A kept build that predates saying so ran here before, so its silence is let through.
+ */
+async function trialOf(
+  ready: ReadyBuild,
   input: { readonly expected: string | undefined; readonly site: ChangeSite },
-): Promise<Result<string, CliFailure>> {
-  const named = await versionOfBuild(executable, { root: input.site.staging, env: input.site.env });
-  if (!named.ok) {
-    return err(upgradeRefusal("RELEASE_INVALID", { reason: `${named.error}; nothing was replaced` }));
+): Promise<Result<BuildFacts, CliFailure>> {
+  const facts = await buildFacts(`${ready.folder}/${MULTICALL_NAME}`, {
+    root: input.site.staging,
+    env: input.site.env,
+  });
+  if (!facts.ok) {
+    return err(upgradeRefusal("RELEASE_INVALID", { reason: `${facts.error}; nothing was replaced` }));
   }
-  if (input.expected !== undefined && named.value !== input.expected) {
+  const { version, screenLibrary } = facts.value;
+  if (input.expected !== undefined && version !== input.expected) {
     return err(
       upgradeRefusal("RELEASE_INVALID", {
-        reason: `the archive of ${input.expected} holds seatd ${named.value}; nothing was replaced`,
+        reason: `the archive of ${input.expected} holds seatd ${version}; nothing was replaced`,
       }),
     );
   }
-  return ok(named.value);
+  if (screenLibrary?.isLoaded === false) {
+    return err(
+      upgradeRefusal("RELEASE_INVALID", {
+        reason: `${screenLibrary.reason ?? "its screen library does not load"}; nothing was replaced`,
+      }),
+    );
+  }
+  if (screenLibrary === undefined && input.expected !== undefined) {
+    return err(
+      upgradeRefusal("RELEASE_INVALID", {
+        reason: `seatd ${version} cannot say whether its screen library loads here, as it predates seatd upgrade; nothing was replaced`,
+        hint: "install that release by hand, as docs/deployment.md describes",
+      }),
+    );
+  }
+  return ok(facts.value);
+}
+
+/** Puts `ready` in place once the database allows it; what each name was, or why nothing was replaced. */
+function placeReady(
+  install: OwnInstall,
+  input: {
+    readonly ready: ReadyBuild;
+    readonly facts: BuildFacts;
+    readonly recorded: number | undefined;
+    readonly action: "upgraded" | "rolledBack";
+    readonly from: string;
+    readonly site: ChangeSite;
+  },
+): Result<readonly SwapName[], CliFailure> {
+  const { site, facts } = input;
+  const refused = databaseRefusal({
+    version: facts.version,
+    schema: facts.schema,
+    recorded: input.recorded,
+    database: site.database,
+    path: site.databasePath,
+  });
+  if (refused !== undefined) {
+    return err(upgradeRefusal(refused.code, refused));
+  }
+  const swap = prepareSwap({
+    folder: install.folder,
+    staging: site.staging,
+    ready: input.ready,
+    action: input.action,
+    from: input.from,
+    to: facts.version,
+    databaseSchema: schemaToRecord(site.database),
+  });
+  if (!swap.ok) {
+    return err(fromInstall(swap.error));
+  }
+  const placed = completeSwap(swap.value);
+  if (!placed.ok) {
+    return err(fromInstall(placed.error));
+  }
+  return placed;
 }
 
 /** Fetches, checks and installs `version` in the folder; what was replaced, or why nothing was. */
 async function installRelease(
   install: OwnInstall,
-  input: { readonly version: string; readonly site: ChangeSite },
-): Promise<Result<readonly Replaced[], CliFailure>> {
+  input: { readonly version: string; readonly from: string; readonly site: ChangeSite },
+): Promise<Result<readonly SwapName[], CliFailure>> {
   const { version, site } = input;
-  const archive = await verifiedArchive(releaseBaseOf(site.env), {
-    version,
-    file: archiveOf(version, site.platform).file,
+  const base = baseOf(site.env);
+  if (!base.ok) {
+    return base;
+  }
+  const archive = archiveOf(version, site.platform);
+  const bytes = await verifiedArchive(base.value, { version, file: archive.file });
+  if (!bytes.ok) {
+    return bytes;
+  }
+  const ready = await unpackRelease(site.staging, { archive: bytes.value, archiveFolder: archive.folder });
+  if (!ready.ok) {
+    return err(fromInstall(ready.error));
+  }
+  const facts = await trialOf(ready.value, { expected: version, site });
+  if (!facts.ok) {
+    return facts;
+  }
+  return placeReady(install, {
+    ready: ready.value,
+    facts: facts.value,
+    recorded: undefined,
+    action: "upgraded",
+    from: input.from,
+    site,
   });
-  if (!archive.ok) {
-    return archive;
-  }
-  const layout = layoutOf(site.platform, version);
-  const next = await unpackBuild(site.staging, { archive: archive.value, layout });
-  if (!next.ok) {
-    return err(fromInstall(next.error));
-  }
-  const proven = await provenBuild(`${next.value}/${MULTICALL_NAME}`, { expected: version, site });
-  if (!proven.ok) {
-    return proven;
-  }
-  const kept = `${site.staging}/kept`;
-  const placed = placeBuild({
-    folder: install.folder,
-    from: next.value,
-    keep: kept,
-    scratch: `${site.staging}/scratch`,
-    names: buildNames(layout),
-  });
-  if (!placed.ok) {
-    return err(fromInstall(placed.error));
-  }
-  keepAsPrevious({ folder: install.folder, kept, staging: site.staging });
-  return placed;
 }
 
 /** Puts back the build the last change kept; the version restored and what was replaced, or why nothing was. */
 async function restorePrevious(
   install: OwnInstall,
-  site: ChangeSite,
-): Promise<Result<{ readonly to: string; readonly replaced: readonly Replaced[] }, CliFailure>> {
-  const previous = previousBuild(install.folder, MULTICALL_NAME);
+  input: { readonly from: string; readonly site: ChangeSite },
+): Promise<Result<{ readonly to: string; readonly replaced: readonly SwapName[] }, CliFailure>> {
+  const { site } = input;
+  const previous = previousBuild(install.folder);
   if (previous === undefined) {
     return err(
       upgradeRefusal("NO_PREVIOUS_BUILD", {
@@ -189,24 +251,40 @@ async function restorePrevious(
       }),
     );
   }
-  const proven = await provenBuild(`${previous}/${MULTICALL_NAME}`, { expected: undefined, site });
-  if (!proven.ok) {
-    return proven;
+  const ready = readyKept(site.staging, previous);
+  if (!ready.ok) {
+    return err(fromInstall(ready.error));
   }
-  const kept = `${site.staging}/kept`;
-  const placed = placeBuild({
-    folder: install.folder,
-    from: previous,
-    keep: kept,
-    scratch: `${site.staging}/scratch`,
-    names: namesIn(previous, buildNames(layoutOf(site.platform, proven.value))),
+  const facts = await trialOf(ready.value, { expected: undefined, site });
+  if (!facts.ok) {
+    return facts;
+  }
+  const placed = placeReady(install, {
+    ready: ready.value,
+    facts: facts.value,
+    recorded: await recordedSchema(previous),
+    action: "rolledBack",
+    from: input.from,
+    site,
   });
   if (!placed.ok) {
-    return err(fromInstall(placed.error));
+    return placed;
   }
-  keepAsPrevious({ folder: install.folder, kept, staging: site.staging });
-  return ok({ to: proven.value, replaced: placed.value });
+  return ok({ to: facts.value.version, replaced: placed.value });
+}
+
+/** Whether `--rollback` would be let through now: a kept build whose recorded schema the database has not passed. */
+async function canRollBack(folder: string, database: DatabaseState): Promise<boolean> {
+  const previous = previousBuild(folder);
+  if (previous === undefined) {
+    return false;
+  }
+  const recorded = await recordedSchema(previous);
+  if (database.kind === "absent") {
+    return true;
+  }
+  return database.kind === "at" && recorded !== undefined && database.schema <= recorded;
 }
 
 export type { ChangeSite };
-export { fromInstall, installRelease, latestVersion, restorePrevious, upgradeRefusal };
+export { canRollBack, fromInstall, installRelease, latestVersion, restorePrevious, upgradeRefusal };
