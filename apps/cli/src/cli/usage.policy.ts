@@ -166,6 +166,10 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
     "check the root, the token, the socket, the handshake, the capabilities and the harness profiles, read as the daemon reads them",
   ],
   version: ["version", "this build's version, and the daemon's protocol when it answers"],
+  upgrade: [
+    "upgrade [--check | --to <version> | --rollback]",
+    "replace this installed seatd with the latest published release, or the version named, keeping the replaced build for --rollback; restarts seatd.service if it runs, never seatd-holder; --check only says whether a newer one exists",
+  ],
   resolve: [
     "resolve [--seat <name>] [--desktop <local_id>] [--session <id>]",
     "the live seat that runs a session reference, its run and its inbox socket; a session seatd does not run is refused session-not-held (exit 3), a seat with no inbox no-inbox (exit 4), and nothing is typed anywhere",
@@ -220,7 +224,7 @@ export const HELP_GROUPS: readonly (readonly [heading: string, commands: readonl
   ["Keyboard", ["sendKey", "sendKeys", "type", "interrupt", "submitDraft"]],
   ["Groups", ["groupSet", "groupStatus"]],
   ["Workspaces", ["workspace"]],
-  ["Setup", ["whoami", "doctor", "version", "legacy"]],
+  ["Setup", ["whoami", "doctor", "version", "upgrade", "legacy"]],
 ];
 
 /** A command `seatd help` lists: one of the commands, or the workspace or inbox family. */

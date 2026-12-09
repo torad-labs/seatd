@@ -392,6 +392,32 @@ and [`sgconfig.yml`](sgconfig.yml) for the exact rules.
   new runtime dependencies, no rule suppressions, no program-specific
   knowledge outside profile data, and no weakening of a security invariant.
 
+### Versions and releases
+
+Programs that depend on seatd, and `seatd upgrade` itself, tell builds apart
+by their version alone. So a version names exactly one build:
+
+- A published version is never cut again. Once `v0.2.0` is released, its
+  archives are what `0.2.0` means to every program that has seen it; deleting
+  the release and tagging the same version on a new commit leaves those
+  programs holding a different build under the same name. The release
+  workflow refuses to publish over an existing release for this reason.
+- A fix to a published build is a new version, however small the fix.
+- The version is written in several places (the three apps' `package.json`
+  files and their `bun.lock` entries, the screen library's `Cargo.toml` and
+  `Cargo.lock`, `README.md` and `SECURITY.md`). `apps/cli/package.json` is
+  the source; never edit the others by hand. Move them all at once:
+
+  ```sh
+  bun scripts/bump-version.ts 0.2.0   # writes every place; refuses a version not newer
+  bun scripts/bump-version.ts --check # exits 1 naming any place that disagrees
+  ```
+
+  The tests run the same agreement check, so a missed place fails CI rather
+  than the release workflow's tag check.
+- To release, land the bump on `main` through a pull request, then push the
+  tag `v<version>` on that commit. The tag starts the release workflow.
+
 ## What is in scope, and what is not
 
 Welcome changes include:

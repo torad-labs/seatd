@@ -5,7 +5,9 @@ import { err, ok, type Result } from "../result.ts";
  * macOS's libSystem, the one table every darwin adapter in @seatd/host calls through (.dev/plans/macos-support,
  * milestones 09 and 12): the kernel alarm, sysctl by name, and errno. libproc's functions live in libSystem too, so
  * they join this table rather than a second one. Every symbol has a fixed argument list: Bun's FFI cannot call a
- * variadic C function portably on arm64, where variadic arguments go on the stack. The library is opened at the first
+ * variadic C function portably on arm64, where variadic arguments go on the stack. `fcntl` is variadic, and is called
+ * only with F_FULLFSYNC, which takes no third argument: with no variadic argument passed, its two fixed ones are in
+ * registers as the table declares them. The library is opened at the first
  * call that needs it, never at load, so a Linux process that imports a darwin adapter never names a .dylib. The raw
  * symbols stay in this file; each is reached through a function below that takes and answers plain values.
  */
@@ -20,6 +22,8 @@ const PROC_PIDFDINFO = "proc_pidfdinfo";
 const PROC_LISTPIDS = "proc_listpids";
 const MACH_TIMEBASE_INFO = "mach_timebase_info";
 const PROC_PID_RUSAGE = "proc_pid_rusage";
+/** `<sys/fcntl.h>`: flush the drive's cache to its media, which fsync(2) on macOS does not ask for. */
+const F_FULLFSYNC = 51;
 
 const LIBSYSTEM_SYMBOLS = {
   /** `unsigned alarm(unsigned seconds)`: one pending alarm per process; 0 cancels it. */
@@ -52,6 +56,8 @@ const LIBSYSTEM_SYMBOLS = {
   [MACH_TIMEBASE_INFO]: { args: [FFIType.ptr], returns: FFIType.i32 },
   /** `int proc_pid_rusage(int pid, int flavor, rusage_info_t *buffer)`: 0, or -1 with errno set. */
   [PROC_PID_RUSAGE]: { args: [FFIType.i32, FFIType.i32, FFIType.ptr], returns: FFIType.i32 },
+  /** `int fcntl(int fd, int cmd, ...)`, called only as `fcntl(fd, F_FULLFSYNC)`: 0, or -1 with errno set. */
+  fcntl: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
 } as const;
 
 /** The table, opened on the first call in this process. */
@@ -200,3 +206,15 @@ export function machTimebase(): Timebase {
 }
 
 export type { ListPidsRequest, PidFdInfoRequest, PidInfoRequest, Timebase };
+
+/**
+ * `fcntl(descriptor, F_FULLFSYNC)`: asks the drive to write what it holds of the file, and everything before it, to its
+ * media, which a plain fsync on macOS leaves in the drive's cache. A filesystem that does not support it answers its
+ * errno (ENOTSUP, EINVAL).
+ */
+export function fullFsync(descriptor: number): Result<void, number> {
+  if (symbols().fcntl(descriptor, F_FULLFSYNC) !== 0) {
+    return err(errno());
+  }
+  return ok();
+}

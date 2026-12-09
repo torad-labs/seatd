@@ -1,9 +1,12 @@
+import { closeSync, mkdtempSync, openSync, rmSync, writeSync } from "node:fs";
 import { describe, expect, test } from "../_darwin-tests.ts";
-import { sysctlByName } from "./libsystem.ts";
+import { fullFsync, sysctlByName } from "./libsystem.ts";
 
 /* What the table's signatures must get right on a real Mac: a value read through a pointer, and errno after a failure. */
 
 const ENOENT = 2;
+const EBADF = 9;
+const NO_DESCRIPTOR = -1;
 const U32_BYTES = 4;
 
 describe("libSystem, as the darwin adapters call it", () => {
@@ -20,5 +23,21 @@ describe("libSystem, as the darwin adapters call it", () => {
 
   test("a name the kernel does not have fails, and errno says ENOENT", () => {
     expect(sysctlByName("kern.seatd-no-such-name")).toEqual({ ok: false, error: ENOENT });
+  });
+
+  test("F_FULLFSYNC flushes a file written on the disk, and a descriptor that is not open fails with EBADF", () => {
+    const folder = mkdtempSync(`${Bun.env.TMPDIR ?? "/tmp"}/seatd-fullfsync-`);
+    try {
+      const descriptor = openSync(`${folder}/written`, "w");
+      try {
+        writeSync(descriptor, "flushed");
+        expect(fullFsync(descriptor)).toEqual({ ok: true, value: undefined });
+      } finally {
+        closeSync(descriptor);
+      }
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+    expect(fullFsync(NO_DESCRIPTOR)).toEqual({ ok: false, error: EBADF });
   });
 });

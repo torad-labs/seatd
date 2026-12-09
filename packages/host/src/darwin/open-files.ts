@@ -13,7 +13,8 @@ import {
 /*
  * A macOS process's open regular files, from libproc (.dev/plans/macos-support, milestone 09): its one descriptor
  * table listed with `PROC_PIDLISTFDS`, each vnode read with `PROC_PIDFDVNODEPATHINFO`, and the table listed again. A
- * table that moved, or a descriptor that closed in between, is `unreadable`, never a partial list.
+ * table that moved, or a descriptor that closed in between, is `unreadable`, never a partial list. The paths alone
+ * (`openPathsOf`) are read from one listing, as only the descriptors held throughout matter to them.
  */
 
 const ESRCH = 3;
@@ -134,6 +135,66 @@ function openFilesOf(
   return { kind: "known", value: { files: files.value, descriptors: count } };
 }
 
+/** The path `descriptor` names when it is a regular file; undefined for anything else, or one closed meanwhile. */
+function pathAt(
+  request: { readonly pid: number; readonly descriptor: number },
+  into: Uint8Array,
+): Read<string | undefined> {
+  const read = procPidFdInfo({ ...request, flavor: PROC_PIDFDVNODEPATHINFO }, into);
+  if (!read.ok) {
+    if (read.error === ESRCH) {
+      return { kind: "absent" };
+    }
+    if (read.error === EBADF) {
+      return { kind: "known", value: undefined };
+    }
+    return unreadable(`proc_pidfdinfo failed with errno ${read.error}`);
+  }
+  if (read.value !== VNODE_PATH_INFO_BYTES) {
+    return unreadable(`vnode_fdinfowithpath is ${read.value} bytes, not ${VNODE_PATH_INFO_BYTES}`);
+  }
+  const file = vnodeFileOf(into);
+  if (!file.isRegular) {
+    return { kind: "known", value: undefined };
+  }
+  return { kind: "known", value: file.path };
+}
+
+/**
+ * The paths `pid`'s regular files name, its table listed once: a descriptor closed while it is read is left out and
+ * one opened after the listing is not seen, so every descriptor held throughout is named. libproc reads each vnode,
+ * which a mount that no longer answers can hold up; macOS offers no read of the path alone.
+ */
+function openPathsOf(
+  request: { readonly pid: number; readonly limit: number },
+  buffers: DescriptorBuffers,
+): Read<readonly string[]> {
+  const [listing] = listingsFor(buffers, request.limit);
+  const read = listed(request.pid, listing);
+  if (read.kind !== "known") {
+    return read;
+  }
+  const count = read.value / FDINFO_BYTES;
+  if (count > request.limit) {
+    return unreadable(`${request.pid} holds more than ${request.limit} descriptors`);
+  }
+  const view = viewOf(listing);
+  const paths: string[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const { descriptor, isVnode } = descriptorAt(view, index);
+    if (isVnode) {
+      const path = pathAt({ pid: request.pid, descriptor }, buffers.vnode);
+      if (path.kind !== "known") {
+        return path;
+      }
+      if (path.value !== undefined) {
+        paths.push(path.value);
+      }
+    }
+  }
+  return { kind: "known", value: paths };
+}
+
 /** Buffers for one adapter: a vnode's record, and listings that grow with the largest limit asked. */
 function descriptorBuffers(): DescriptorBuffers {
   return {
@@ -143,4 +204,4 @@ function descriptorBuffers(): DescriptorBuffers {
 }
 
 export type { DescriptorBuffers };
-export { descriptorBuffers, openFilesOf };
+export { descriptorBuffers, openFilesOf, openPathsOf };

@@ -8,7 +8,7 @@ import type {
   Read,
 } from "../process-facts.port.ts";
 import { MAX_ENVIRONMENT_BYTES, variablesAt } from "./environment.ts";
-import { openFilesOf } from "./open-files.ts";
+import { openFilesOf, openPathsOf } from "./open-files.ts";
 import { boundedRead, codeOf, failedRead, identityOf, type ProcRoot, unreadable } from "./proc-root.ts";
 import { linuxStartsAs } from "./start-forms.ts";
 import { factOf, ticksOf, USEC_PER_TICK } from "./stat-line.ts";
@@ -107,17 +107,19 @@ function isReadingTerminal(proc: ProcRoot, fact: ProcessFact): boolean {
   }
 }
 
-function openFilesAt(
+/** A read of `pid`'s descriptors by `read`, which answers undefined past `limit`. */
+function descriptorsAt<Value>(
   proc: ProcRoot,
   request: { readonly pid: number; readonly limit: number },
-): Read<OpenFiles> {
-  const path = `${proc.root}/${request.pid}/task`;
+  read: (root: string, request: { readonly pid: number; readonly limit: number }) => Value | undefined,
+): Read<Value> {
+  const path = `${proc.root}/${request.pid}`;
   try {
-    const files = openFilesOf(proc.root, request);
-    if (files === undefined) {
+    const value = read(proc.root, request);
+    if (value === undefined) {
       return unreadable(`${request.pid} holds more than ${request.limit} descriptors`);
     }
-    return { kind: "known", value: files };
+    return { kind: "known", value };
   } catch (error) {
     if (codeOf(error) !== undefined) {
       return failedRead(error, { proc, path });
@@ -264,7 +266,10 @@ export function createLinuxProcessFacts(options: { readonly procRoot?: string } 
     },
     children: (pid: number): Read<readonly number[]> => childrenOf(proc, pid),
     hasTerminalInputWait: (fact: ProcessFact): boolean => isReadingTerminal(proc, fact),
-    openFiles: (pid: number, limit: number): Read<OpenFiles> => openFilesAt(proc, { pid, limit }),
+    openFiles: (pid: number, limit: number): Read<OpenFiles> =>
+      descriptorsAt(proc, { pid, limit }, openFilesOf),
+    openPaths: (pid: number, limit: number): Read<readonly string[]> =>
+      descriptorsAt(proc, { pid, limit }, openPathsOf),
     environment: (pid: number, names: readonly string[]): Read<ReadonlyMap<string, string | undefined>> =>
       environmentAt(proc, { pid, names }),
     use: (pid: number): Read<ProcessUse> => useOf(proc, pid),

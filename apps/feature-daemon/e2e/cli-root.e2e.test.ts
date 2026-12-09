@@ -24,6 +24,15 @@ const DOCTOR_FAILED_VERDICT = /^✗ [3-4] of 7 checks failed$/mu;
 const world = createFleetWorld();
 afterEach(world.runAll);
 
+/** The capabilities `version --json` reports the daemon advertised in its hello. */
+function daemonCapabilitiesOf(result: Readonly<Record<string, unknown>> | undefined): unknown {
+  const daemon = result?.daemon;
+  if (typeof daemon !== "object" || daemon === null || !("capabilities" in daemon)) {
+    throw new Error(`version --json named no daemon capabilities: ${JSON.stringify(result)}`);
+  }
+  return daemon.capabilities;
+}
+
 describe("naming the root", () => {
   test(
     "--root names the daemon when the environment points somewhere else",
@@ -163,6 +172,8 @@ describe("a root with a daemon", () => {
           ]),
         },
       });
+      // The build's own list, read with no daemon, is the list a daemon of this build says hello with.
+      expect(versionJson.result?.capabilities).toEqual(daemonCapabilitiesOf(versionJson.result));
     },
     SLOW_TEST_TIMEOUT_MS,
   );

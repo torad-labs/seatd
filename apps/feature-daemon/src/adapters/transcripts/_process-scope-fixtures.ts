@@ -97,6 +97,7 @@ function alteredFacts(facts: ProcessFacts): AlteredFacts {
       }
       return facts.openFiles(pid, limit);
     },
+    openPaths: (pid: number, limit: number): Read<readonly string[]> => facts.openPaths(pid, limit),
     environment: (pid: number, names: readonly string[]): Read<ReadonlyMap<string, string | undefined>> => {
       if (isRefused(pid, "environment")) {
         return refusal;

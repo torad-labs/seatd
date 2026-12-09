@@ -55,10 +55,12 @@ After a holder *crash*, nothing restarts on its own.
 
 ### How do I upgrade?
 
-Rebuild (or unpack a new release), reinstall the programs into `~/.local/lib/seatd`, then restart only the daemon:
-`systemctl --user restart seatd` or `launchctl kickstart -k gui/$(id -u)/ai.torad.seatd`. With the holder running,
-no seat ends. A new holder
-takes effect the next time you choose to restart the holder.
+`seatd upgrade` installs the latest published release into the folder `seatd` runs from, checking its checksum and
+that it runs before anything is replaced, keeps the old build for `seatd upgrade --rollback`, and restarts the daemon
+if systemd runs it. `seatd upgrade --check` only says whether a newer release exists. On a build from source, rebuild,
+reinstall the programs into `~/.local/lib/seatd`, then restart only the daemon: `systemctl --user restart seatd` or
+`launchctl kickstart -k gui/$(id -u)/ai.torad.seatd`. Either way, with the holder running, no seat ends. A new holder
+takes effect the next time you choose to restart the holder; `seatd upgrade` never restarts it.
 
 ### Why didn't my Claude seat come back after a reboot?
 

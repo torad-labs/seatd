@@ -250,6 +250,7 @@ const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
   whoami: [["whoami"], ["whoami", "--root", "/tmp/seatd-root"], ["whoami", "--json"]],
   doctor: [["doctor"], ["doctor", "--root", "/tmp/seatd-root"], ["doctor", "--json"]],
   version: [["version"], ["version", "--root", "/tmp/seatd-root"], ["version", "--json"]],
+  upgrade: [["upgrade", "--check", "--json"], ["upgrade"], ["upgrade", "--rollback"]],
   workspace: [
     ["workspace", "create", "main", "demo"],
     ["workspace", "attach", "main", "--read-only"],

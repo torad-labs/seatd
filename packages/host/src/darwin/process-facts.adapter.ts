@@ -18,7 +18,7 @@ import {
   sysctlMib,
   type Timebase,
 } from "./libsystem.ts";
-import { descriptorBuffers, openFilesOf } from "./open-files.ts";
+import { descriptorBuffers, openFilesOf, openPathsOf } from "./open-files.ts";
 import {
   factOf,
   PROC_PIDLISTTHREADS,
@@ -273,6 +273,7 @@ export function createDarwinProcessFacts(): ProcessFacts {
     // macOS shows no unprivileged process the call or the file another waits on, so nothing is ever proven.
     hasTerminalInputWait: (): boolean => false,
     openFiles: (pid: number, limit: number): Read<OpenFiles> => openFilesOf({ pid, limit }, files),
+    openPaths: (pid: number, limit: number): Read<readonly string[]> => openPathsOf({ pid, limit }, files),
     environment: (pid: number, names: readonly string[]): Read<ReadonlyMap<string, string | undefined>> =>
       environmentOf({ pid, names }, buffers),
     use: (pid: number): Read<ProcessUse> => processUseAt(pid, buffers, timebase),

@@ -105,6 +105,7 @@ const SPEC_TABLE = {
   whoami: spec({}),
   doctor: spec({}),
   version: spec({}),
+  upgrade: spec({ valueFlags: ["--to"], switchFlags: ["--check", "--rollback"] }),
 };
 
 type CommandName = keyof typeof SPEC_TABLE;

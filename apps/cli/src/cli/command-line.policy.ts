@@ -27,6 +27,7 @@ import {
   buildWaitFor,
   type TerminalToolInvocation,
 } from "./terminal-tools-command.policy.ts";
+import { buildUpgrade, type UpgradeCommand } from "./upgrade-command.policy.ts";
 import { buildWaitCommand, type WaitCommand } from "./wait-command.policy.ts";
 
 const BARE_COMMANDS = ["recover", "spawn", "respawn", "legacy", "whoami", "doctor", "version"] as const;
@@ -145,6 +146,8 @@ function buildCommand(
     case "sendKeys":
     case "type":
       return buildKeyboardCommand(name, tokens);
+    case "upgrade":
+      return buildUpgrade(tokens);
     default:
       return ok(buildSeatTargeted(name, tokens));
   }
@@ -242,7 +245,8 @@ type ParsedCommand =
   | { readonly name: "groupStatus"; readonly group: string }
   | { readonly name: "whoami" }
   | { readonly name: "doctor" }
-  | { readonly name: "version" };
+  | { readonly name: "version" }
+  | UpgradeCommand;
 
 type CommandOf<Name extends ParsedCommand["name"]> = Extract<ParsedCommand, { readonly name: Name }>;
 

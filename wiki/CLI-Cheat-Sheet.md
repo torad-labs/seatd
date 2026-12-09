@@ -123,6 +123,7 @@ focus, `c` new window, `n/p` windows, `z` zoom, `s/r` save/restore layout, `x` c
 |---|---|
 | Health check (lists every failing check) | `seatd doctor` |
 | Versions and capabilities | `seatd version` |
+| Install the latest release (the holder keeps running) | `seatd upgrade` · `seatd upgrade --check` · `seatd upgrade --rollback` |
 | Who am I | `seatd whoami` |
 | Help | `seatd help` · `seatd help status` |
 

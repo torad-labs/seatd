@@ -5,7 +5,8 @@ import type { OpenFile, OpenFiles } from "../process-facts.port.ts";
  * A Linux process's open regular files, from every thread's descriptor table under /proc/<pid>/task (proc(5)):
  * threads can hold tables of their own, so each is read and the answer is their union. A table is listed, each
  * descriptor read, and the table listed again, and a descriptor whose file changed while it was read, or a table that
- * moved, throws: the caller answers `unreadable`, never a partial list.
+ * moved, throws: the caller answers `unreadable`, never a partial list. The paths alone (`openPathsOf`) are read from
+ * one listing and the links only, as only the descriptors held throughout matter to them.
  */
 
 const OCTAL_BASE = 8;
@@ -75,6 +76,18 @@ function filesOfTable(table: string, descriptors: readonly string[]): OpenFile[]
   return files;
 }
 
+/** What one descriptor's link names, or undefined for one closed while the table was read. Never touches that file. */
+function linkTargetOf(table: string, descriptor: string): string | undefined {
+  try {
+    return readlinkSync(`${table}/fd/${descriptor}`);
+  } catch (error) {
+    if (isClosed(error)) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
 /**
  * The open regular files of process `pid` under `root`, or undefined when its tables hold more than `limit`
  * descriptors. A process that ended throws ENOENT from its task folder, for the caller to read as absent.
@@ -98,4 +111,25 @@ export function openFilesOf(
     }
   }
   return { files: [...files.values()], descriptors };
+}
+
+/**
+ * The paths process `pid`'s descriptors name under `root`, read from their links alone: unlike `openFilesOf`, nothing
+ * here stats the file a descriptor holds, so a file on a mount that no longer answers (a hung NFS or FUSE server)
+ * cannot hang the read. Sockets, pipes and the like name no path and are left out. Only the process's own table is
+ * read, once: a descriptor closed while it is read is left out and one opened after the listing is not seen, and
+ * every descriptor held throughout is named. More than `limit` descriptors is undefined. A process that ended throws
+ * ENOENT from its table, for the caller to read as absent.
+ */
+export function openPathsOf(
+  root: string,
+  request: { readonly pid: number; readonly limit: number },
+): readonly string[] | undefined {
+  const table = `${root}/${request.pid}`;
+  const listed = readdirSync(`${table}/fd`);
+  if (listed.length > request.limit) {
+    return undefined;
+  }
+  const paths = listed.flatMap((descriptor) => linkTargetOf(table, descriptor) ?? []);
+  return paths.filter((path) => path.startsWith("/"));
 }

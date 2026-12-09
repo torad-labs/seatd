@@ -1,0 +1,174 @@
+import type { ProcessFacts } from "@seatd/host/process-facts.port";
+import { ok, type Result } from "@seatd/protocol/protocol-result";
+import type { DiskFlush } from "../adapters/host-files/durable-files.adapter.ts";
+import {
+  managedMarker,
+  notAnInstall,
+  notWritable,
+  type OwnInstall,
+  ownInstall,
+  sweepStaging,
+} from "../adapters/host-files/install-folder.adapter.ts";
+import { type Recovered, recoverSwap } from "../adapters/host-files/swap-recovery.adapter.ts";
+import { takeUpgradeLock, type UpgradeLock } from "../adapters/sqlite/upgrade-lock.sqlite.ts";
+import type { Environment } from "../cli/cli-environment.types.ts";
+import type { CliFailure } from "../cli/exit-codes.policy.ts";
+import { diskFlush, processFacts, releasePlatform } from "../composition/platform.ts";
+import { type DatabaseNow, databaseNow } from "./daemon-database.service.ts";
+import { managedByOf, managedRefusal } from "./managed-install.policy.ts";
+import { libraryNameOf } from "./release-assets.policy.ts";
+import { fromInstall, upgradeRefusal } from "./release-install.service.ts";
+import { daemonUnitRoot } from "./unit-restarts.service.ts";
+
+/*
+ * The folder `seatd upgrade` would change and what it must hold first: an installed release no other program manages,
+ * its lock, so one run changes it at a time, and a settled journal from any run before.
+ */
+
+/** What a test points elsewhere: the installed folder, the archive platform, and the host's processes and disk. */
+interface InstallHost {
+  readonly install?: OwnInstall | undefined;
+  readonly platform?: string | undefined;
+  readonly processes?: ProcessFacts | undefined;
+  readonly disk?: DiskFlush | undefined;
+  readonly systemctlFolders?: readonly string[] | undefined;
+}
+
+/**
+ * An installed release this run may change: its folder and executable, its archives' platform, the host's processes,
+ * where the daemons' databases are read, and how a write is made to reach its disk.
+ */
+interface Installed {
+  readonly install: OwnInstall;
+  readonly platform: string;
+  readonly processes: ProcessFacts | undefined;
+  readonly disk: DiskFlush | undefined;
+  /** Where systemctl is looked for, to read the root the daemon's unit names; undefined for the PATH's folders. */
+  readonly systemctlFolders: readonly string[] | undefined;
+}
+
+/**
+ * The installed release this run may change, or why there is none: not an installed release (a lone `seatd`, a run
+ * from source), no release for this platform, or a folder another program manages.
+ */
+function installedOf(host: InstallHost): Result<Installed, CliFailure> {
+  let install = ownInstall();
+  if (host.install !== undefined) {
+    install = ok(host.install);
+  }
+  if (!install.ok) {
+    return { ok: false, error: upgradeRefusal("NOT_INSTALLED", { reason: install.error }) };
+  }
+  const platform = host.platform ?? releasePlatform();
+  if (platform === undefined) {
+    return {
+      ok: false,
+      error: upgradeRefusal("UNSUPPORTED_PLATFORM", {
+        reason: "no seatd release is built for this platform",
+      }),
+    };
+  }
+  const notInstall = notAnInstall(install.value, libraryNameOf(platform));
+  if (notInstall !== undefined) {
+    return { ok: false, error: fromInstall(notInstall) };
+  }
+  const marker = managedMarker(install.value.folder);
+  if (marker !== undefined) {
+    let said: string | undefined;
+    if (marker.kind === "text") {
+      ({ text: said } = marker);
+    }
+    return { ok: false, error: upgradeRefusal("MANAGED_INSTALL", managedRefusal(managedByOf(said))) };
+  }
+  return ok({
+    install: install.value,
+    platform,
+    processes: host.processes ?? processFacts(),
+    disk: host.disk ?? diskFlush(),
+    systemctlFolders: host.systemctlFolders,
+  });
+}
+
+/** The database a change to `installed` must not strand, as read now (daemon-database.service.ts). */
+async function databaseOf(
+  installed: Installed,
+  where: { readonly rootFlag: string | undefined; readonly env: Environment },
+): Promise<DatabaseNow> {
+  return await databaseNow({
+    rootFlag: where.rootFlag,
+    env: where.env,
+    processes: installed.processes,
+    unitRoot: async () =>
+      await daemonUnitRoot({ env: where.env, systemctlFolders: installed.systemctlFolders }),
+  });
+}
+
+/** The folder's upgrade lock, or why this run may not change it now: it cannot be written, or another run holds it. */
+function lockOf(folder: string): Result<UpgradeLock, CliFailure> {
+  const cannot = notWritable(folder);
+  if (cannot !== undefined) {
+    return { ok: false, error: fromInstall(cannot) };
+  }
+  const lock = takeUpgradeLock(folder);
+  if (lock.ok) {
+    return lock;
+  }
+  if (lock.error.kind === "held") {
+    return {
+      ok: false,
+      error: upgradeRefusal("UPGRADE_RUNNING", {
+        reason: `another seatd upgrade is changing ${folder}; nothing was changed`,
+        hint: "run it again once that one has finished",
+      }),
+    };
+  }
+  return {
+    ok: false,
+    error: upgradeRefusal("INSTALL_FAILED", { reason: `${folder} cannot be locked: ${lock.error.reason}` }),
+  };
+}
+
+/**
+ * Under the lock: a change an earlier run left half done is settled, back or forward as the database read now allows,
+ * and the private folders it left are removed.
+ */
+async function settleEarlier(
+  installed: Installed,
+  where: { readonly rootFlag: string | undefined; readonly env: Environment },
+): Promise<Result<Recovered | undefined, CliFailure>> {
+  const { folder } = installed.install;
+  const recovered = await recoverSwap(folder, {
+    database: async () => (await databaseOf(installed, where)).state,
+    disk: installed.disk,
+  });
+  if (!recovered.ok) {
+    return { ok: false, error: fromInstall(recovered.error) };
+  }
+  sweepStaging(folder);
+  return recovered;
+}
+
+/**
+ * What an earlier run left, settled for `--check` where it may be: an installed folder it can write, with no other run
+ * in it. Anywhere else nothing is settled, and `--check` still answers.
+ */
+async function settleForCheck(
+  installed: Result<Installed, CliFailure>,
+  where: { readonly rootFlag: string | undefined; readonly env: Environment },
+): Promise<Result<Recovered | undefined, CliFailure>> {
+  if (!installed.ok || notWritable(installed.value.install.folder) !== undefined) {
+    return ok(undefined);
+  }
+  const lock = takeUpgradeLock(installed.value.install.folder);
+  if (!lock.ok) {
+    return ok(undefined);
+  }
+  try {
+    return await settleEarlier(installed.value, where);
+  } finally {
+    lock.value.release();
+  }
+}
+
+export type { Installed, InstallHost };
+export { databaseOf, installedOf, lockOf, settleEarlier, settleForCheck };
