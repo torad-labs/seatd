@@ -247,6 +247,8 @@ export interface DaemonConfig {
   readonly pasteConfirmWindowMs?: number | undefined;
   readonly modalHoldWindowMs?: number;
   readonly inputWaitWindowMs?: number;
+  /** How long a message waits for text in its seat's input to go, `SEATD_DRAFT_WAIT_WINDOW_MS`. Absent, 20 s. */
+  readonly draftWaitWindowMs?: number;
   /**
    * The environment `systemctl --user` runs with when it stops a seat's scope or lists the survivors.
    * Absent, it inherits the daemon's. When the daemon's names neither `XDG_RUNTIME_DIR` nor

@@ -25,6 +25,7 @@ export interface MessagingState {
   readonly pasteConfirmWindowMs: number;
   readonly modalHoldWindowMs: number;
   readonly inputWaitWindowMs: number;
+  readonly draftWaitWindowMs: number;
   readonly repository: DeliveryRepository;
   readonly clock: Clock;
   readonly logger?: Logger | undefined;
@@ -44,6 +45,16 @@ export interface MessagingState {
    * row a new wait, and nothing was typed while it waited.
    */
   readonly inputWaitSince: Map<string, number>;
+  /**
+   * When this daemon first found each waiting row's seat with text in its input. Memory only, as the wait for the
+   * input box is: a restart gives the row a new wait, and nothing was typed while it waited.
+   */
+  readonly draftWaitSince: Map<string, number>;
+  /**
+   * The held rows whose frame this daemon has seen clear of modals since their hold was stamped. A modal that shows
+   * again holds such a row anew, from then. Memory only: after a restart a stamped hold times the next modal.
+   */
+  readonly clearSinceHold: Set<string>;
 }
 
 /**

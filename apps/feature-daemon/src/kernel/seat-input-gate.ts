@@ -1,8 +1,8 @@
 import type { SeatName } from "./seat-name.ts";
 
 /**
- * A seat's input line has one writer at a time. A closed-loop submit clears the line, pastes, and presses Enter
- * until it sees the line clear, reading each keystroke's echo as its own; a second writer in the middle makes
+ * A seat's input line has one writer at a time. A closed-loop submit waits for the line to be empty, pastes, and
+ * presses Enter once, reading each keystroke's echo as its own; a second writer in the middle makes
  * every loop read the other's echo (15-fleet-commands.md §6 lets many host connections write to one seat).
  * Whatever types for a long stretch runs inside `exclusive`, and the next writer to that seat starts when it ends.
  *

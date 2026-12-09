@@ -1,10 +1,8 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
-import type { SimScript } from "#adapters/sim-backend/sim-backend.adapter.ts";
 import { PASTE_CONFIRM_WINDOW_MS } from "#features/messaging/delivery.policy.ts";
-import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
 import { awaitDelivery } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
-import { drive, scriptOf, unwrap } from "./_harness.ts";
+import { createRecording, drive, recordingLauncher, scriptOf, unwrap } from "./_harness.ts";
 import { CLEAR_SCREEN } from "./_terminal-codes.ts";
 
 const cleanups = createCleanups();
@@ -19,7 +17,7 @@ function frame(text: string): string {
 test("a dim next-prompt suggestion permits repeated submissions through the public socket", async () => {
   const suggestion = frame("\u001b[2mSay hello again.\u001b[0m");
   const daemon = await cleanups.startDaemon({
-    scriptFor: scriptOf([suggestion, frame(MESSAGE), suggestion, suggestion, frame(MESSAGE), suggestion]),
+    scriptFor: scriptOf([frame(MESSAGE), suggestion, frame(MESSAGE), suggestion], suggestion),
   });
   unwrap(await daemon.host.spawn({ seat: "suggestion", provider: "claude" }));
   for (let index = 0; index < 2; index += 1) {
@@ -32,20 +30,12 @@ test("a dim next-prompt suggestion permits repeated submissions through the publ
 
 test("queued composer messages are actuated through a dim suggestion on every turn", async () => {
   const suggestion = frame("\u001b[2mSay hello again.\u001b[0m");
-  const turns = scriptOf([
-    suggestion,
-    frame(`host: ${MESSAGE}`),
-    suggestion,
-    suggestion,
-    frame(`host: ${MESSAGE}`),
-    suggestion,
-  ]);
   // Claude Code draws its empty input box as it starts, and a queued message waits for that box.
   const daemon = await cleanups.startDaemon({
-    scriptFor: (spec: ProcessSpec): SimScript => ({
-      ...turns(spec),
-      start: new TextEncoder().encode(frame("")),
-    }),
+    scriptFor: scriptOf(
+      [frame(`host: ${MESSAGE}`), suggestion, frame(`host: ${MESSAGE}`), suggestion],
+      frame(""),
+    ),
   });
   unwrap(await daemon.host.spawn({ seat: "queued", provider: "claude" }));
   for (let index = 0; index < 2; index += 1) {
@@ -67,7 +57,7 @@ test("queued composer messages are actuated through a dim suggestion on every tu
 test("SIGHUP can disable next-prompt recognition without changing a running seat", async () => {
   const suggestion = frame("\u001b[2mSay hello again.\u001b[0m");
   const daemon = await cleanups.startDaemon({
-    scriptFor: scriptOf([suggestion, frame(MESSAGE), suggestion, suggestion]),
+    scriptFor: scriptOf([frame(MESSAGE), suggestion], suggestion),
   });
   unwrap(await daemon.host.spawn({ seat: "reload", provider: "claude" }));
   expect(
@@ -83,11 +73,15 @@ test("SIGHUP can disable next-prompt recognition without changing a running seat
   ).toMatchObject({ isSubmitted: false, attempts: 0 });
 });
 
-test("real typed text, including a partly dim completion, still prevents a paste when clear fails", async () => {
+test("real typed text, including a partly dim completion, is a draft: nothing is pasted over it or typed", async () => {
   for (const text of ["Say hello again.", "Say \u001b[2mhello again.\u001b[0m"]) {
-    const daemon = await cleanups.startDaemon({ scriptFor: scriptOf([frame(text)]) });
+    const recording = createRecording();
+    const daemon = await cleanups.startDaemon({
+      launcher: recordingLauncher(recording, { scriptFor: scriptOf([], frame(text)) }),
+    });
     unwrap(await daemon.host.spawn({ seat: "typed", provider: "claude" }));
     const receipt = unwrap(await drive(daemon.root, daemon.host.submit({ seat: "typed", text: MESSAGE })));
     expect(receipt).toMatchObject({ isSubmitted: false, attempts: 0 });
+    expect(recording.typedInto("typed")).toEqual([]);
   }
 });

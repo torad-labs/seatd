@@ -65,7 +65,7 @@ describe("a page's exit codes are the ones its handler ends with", () => {
   });
 
   test("only the commands that wait for an outcome list 5, and only seat-addressed ones list 3", () => {
-    const waiters = new Set(["sendMessage", "wait"]);
+    const waiters = new Set(["sendMessage", "wait", "submitDraft"]);
     for (const command of Object.keys(COMMAND_SPECS).filter(isCommandName)) {
       const isFive = codesOnPage(command).includes(EXIT_CODE.deliveryFailed);
       expect({ command, isFive }).toEqual({ command, isFive: waiters.has(command) });

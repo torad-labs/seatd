@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { MessageChannelOutcome } from "#features/messaging/message-channel.port.ts";
-import { enqueue, world } from "./_messaging-channel-world.ts";
+import { enqueue, OPERATOR_DRAFT, world } from "./_messaging-channel-world.ts";
 
 const LONG_MESSAGE_COPIES = 20;
 
@@ -185,7 +185,7 @@ test("an expired native send releases capacity and a queried late receipt never 
 
 describe("messages over a program's own channel", () => {
   test("a long message reaches the inbox without changing the operator's input, even behind a terminal modal", async () => {
-    const rig = world({ isModal: true });
+    const rig = world({ isModal: true, draft: OPERATOR_DRAFT });
     const text = "message with enough words to scroll outside seven terminal rows ".repeat(
       LONG_MESSAGE_COPIES,
     );
@@ -195,7 +195,7 @@ describe("messages over a program's own channel", () => {
     expect(rig.terminal.turns).toEqual([]);
     expect(rig.terminal.screen.readInputLine(rig.seat)).toEqual({
       ok: true,
-      value: "the operator's unfinished draft",
+      value: OPERATOR_DRAFT,
     });
     expect(rig.messaging.deliveryStatus(id)?.state).toBe("confirmed");
     expect(rig.messaging.deliveryStatus(id)?.attempts).toBe(0);
@@ -263,7 +263,7 @@ describe("native channel receipts and terminal compatibility", () => {
     { kind: "refused", reason: "recipient declined messages" } as const,
     { kind: "uncertain", reason: "socket closed before acknowledgment" } as const,
   ])("a $kind socket send never falls back to typing or gets replayed", async (outcome) => {
-    const rig = world({ outcome });
+    const rig = world({ outcome, draft: OPERATOR_DRAFT });
     const id = rig.send("deliver once", "stable-key");
     await rig.messaging.pump();
     let expected: "failed" | "unverifiable" = "unverifiable";
@@ -277,7 +277,7 @@ describe("native channel receipts and terminal compatibility", () => {
     expect(rig.terminal.turns).toEqual([]);
     expect(rig.terminal.screen.readInputLine(rig.seat)).toEqual({
       ok: true,
-      value: "the operator's unfinished draft",
+      value: OPERATOR_DRAFT,
     });
   });
 

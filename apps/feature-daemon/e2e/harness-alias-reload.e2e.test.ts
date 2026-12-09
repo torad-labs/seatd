@@ -18,7 +18,7 @@ test("SIGHUP adds and removes a wrapper's input-region profile on its already-ru
   expect(await Bun.spawn(["chmod", "755", executable]).exited).toBe(0);
   const typed = "Benign synthetic transport check";
   const daemon = await bootDaemon(home, {
-    scriptFor: scriptOf([composer(), composer(), composer(typed), composer(), composer()]),
+    scriptFor: scriptOf([composer(typed), composer()], composer()),
   });
   cleanups.add(() => daemon.stop().then(() => undefined));
   unwrap(await daemon.host.spawn({ seat: "wrapped", provider: executable }));

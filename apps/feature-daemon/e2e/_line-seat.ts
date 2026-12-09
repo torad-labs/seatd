@@ -6,6 +6,7 @@ import { CLEAR_SCREEN } from "./_terminal-codes.ts";
 
 const PASTE_START = "\u001b[200~";
 const PASTE_END = "\u001b[201~";
+const DELETE = "\u007f";
 const FIRST_PID = 920_000;
 /** Claude Code's input box, as its harness profile describes it: a rule above and below the prompt's row. */
 const BOX_WIDTH = 20;
@@ -13,10 +14,10 @@ const BOX_RULE = "─".repeat(BOX_WIDTH);
 const BOX_PROMPT = "❯ ";
 
 /**
- * A seat process that keeps one input line: Ctrl-K wipes it, a bracketed paste or typed keys add to it, and
- * Enter sends it and leaves it empty. It draws the line in Claude Code's input box as it starts, as a claude seat
- * does, and redraws the screen as that box alone after each write, unless its echo is held. Only SIGKILL ends it,
- * as with the sim backend.
+ * A seat process that keeps one input line: a bracketed paste or typed characters add to it, a control key
+ * adds nothing, and Enter sends it and leaves it empty. It draws the line in Claude Code's input box as it
+ * starts, as a claude seat does, and redraws the screen as that box alone after each write, unless its echo is
+ * held. Only SIGKILL ends it, as with the sim backend.
  */
 function createLineSeat(pid: number): { readonly controls: LineSeat; readonly seatProcess: SeatProcess } {
   const typed: string[] = [];
@@ -41,9 +42,9 @@ function createLineSeat(pid: number): { readonly controls: LineSeat; readonly se
       return;
     }
     for (const key of keys) {
-      if (key === "\u000b" || key === ENTER) {
+      if (key === ENTER) {
         line = "";
-      } else if (key !== "\u0001") {
+      } else if (key >= " " && key !== DELETE) {
         line += key;
       }
     }
@@ -117,5 +118,4 @@ export function pasteOf(text: string): string {
   return `${PASTE_START}${text}${PASTE_END}`;
 }
 
-export const CLEAR_KEYS = "\u0001\u000b";
 export const ENTER = "\r";

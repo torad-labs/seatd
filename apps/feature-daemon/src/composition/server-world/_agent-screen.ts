@@ -1,7 +1,8 @@
 /*
  * What the messaging world's agent program draws on its terminal, the way Claude Code draws it: its input line
  * in the input box the claude profile names, between two rules and after its prompt, with a numbered selector
- * under it while a modal shows, or a banner and no box while the program is still starting.
+ * under it while a modal shows, or a banner and no box while the program is still starting, with the selector
+ * under the banner when it asks something before it draws its box.
  */
 
 const HOME = "\u001b[H";
@@ -37,10 +38,10 @@ function selectorLine(view: AgentView, line: string): string {
  * lines under it, each erased to its end, and the screen under them, so a line it no longer shows is left blank.
  */
 export function agentFrame(view: AgentView): Uint8Array {
+  const below = SELECTOR.map((line) => `\r\n${selectorLine(view, line)}${ERASE_TO_LINE_END}`);
   if (view.isStarting) {
-    return encoder.encode(`${HOME}${STARTING_BANNER}${ERASE_TO_LINE_END}${ERASE_BELOW}`);
+    return encoder.encode(`${HOME}${STARTING_BANNER}${ERASE_TO_LINE_END}${below.join("")}${ERASE_BELOW}`);
   }
   const box = [BOX_RULE, `${BOX_PROMPT}${view.input}`, BOX_RULE].map((line) => `${line}${ERASE_TO_LINE_END}`);
-  const below = SELECTOR.map((line) => `\r\n${selectorLine(view, line)}${ERASE_TO_LINE_END}`);
   return encoder.encode(`${HOME}${box.join("\r\n")}${below.join("")}${ERASE_BELOW}`);
 }

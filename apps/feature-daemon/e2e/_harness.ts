@@ -204,14 +204,20 @@ export function recordingLauncher(
     );
 }
 
-/** A sim script from plain output lines: each write a caller makes plays the next line, and a terminal reply plays none. */
-export function scriptOf(outputs: readonly string[]): (spec: ProcessSpec) => SimScript {
+/**
+ * A sim script from plain output lines: each write a caller makes plays the next line, and a terminal reply plays
+ * none. With `start`, the seat has drawn that screen before anything is written to it, as a program does once it is up.
+ */
+export function scriptOf(outputs: readonly string[], start?: string): (spec: ProcessSpec) => SimScript {
   return () => {
     const turns: SimTurn[] = outputs.map((output) => ({
       output: new TextEncoder().encode(output),
       exitCode: undefined,
     }));
-    return { turns };
+    if (start === undefined) {
+      return { turns };
+    }
+    return { start: new TextEncoder().encode(start), turns };
   };
 }
 

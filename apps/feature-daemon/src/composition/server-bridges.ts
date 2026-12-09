@@ -142,7 +142,7 @@ export interface FeaturePortsParts {
   readonly journal: JournalRepository;
   readonly seatsGraph: Pick<
     SeatsGraph,
-    "seats" | "screens" | "submit" | "events" | "seatChanges" | "harnessOf"
+    "seats" | "screens" | "submit" | "draftSubmit" | "events" | "seatChanges" | "harnessOf"
   >;
   readonly harnesses: HarnessCatalog;
   readonly fleet: FleetGraph;
@@ -186,6 +186,7 @@ export function featurePortsOf(parts: FeaturePortsParts): FeaturePorts {
     }),
     seatChanges: { watch: seatsGraph.seatChanges.watch },
     submit: seatsGraph.submit,
+    draftSubmit: seatsGraph.draftSubmit,
     events: seatsGraph.events,
     daemon: createServerDaemon(parts.daemon),
     attribution: createServerAttribution({ journal: parts.journal }),

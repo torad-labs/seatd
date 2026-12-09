@@ -3,7 +3,6 @@ import { createRioScreenEngineFactory } from "#adapters/rio-screen/rio-screen.ad
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
 import { inputComposerOf } from "#features/harnesses/input-composer.policy.ts";
 import {
-  CLEAR,
   ENTER,
   limits,
   PASTE_END,
@@ -186,15 +185,15 @@ describe("an idle composer under ordinary history, on live seats' screens", () =
 });
 
 /**
- * A seat showing a captured screen. Its composer starts holding leftover text; Ctrl-K empties it and the
- * captured idle row comes back, a paste is drawn as typed text, and Enter sends it, unless the seat ignores
- * Ctrl-K. Every frame is drawn on the real screen engine and read through the shipped profile.
+ * A seat showing a captured screen. Its composer starts on the captured idle row, or holding a draft when it is
+ * given one; a paste is drawn as typed text, and Enter sends it and brings the idle row back. Every frame is
+ * drawn on the real screen engine and read through the shipped profile.
  */
-function capturedRig(frame: Frame, options: { readonly isClearIgnored?: boolean } = {}): Rig {
+function capturedRig(frame: Frame, options: { readonly draft?: string } = {}): Rig {
   const clock = createManualClock({ startMs: START_MS });
   const keyboard = createSeatKeyboardMemory();
   const screen = createScreenObserverMemory();
-  let buffer = "leftover text from before";
+  let buffer = options.draft ?? "";
   const draw = (): void => {
     let row: string | undefined;
     if (buffer.length > 0) {
@@ -205,7 +204,7 @@ function capturedRig(frame: Frame, options: { readonly isClearIgnored?: boolean 
   keyboard.addSeat(seat);
   draw();
   keyboard.onKeys((_target: SeatName, keys: string): void => {
-    if ((keys === CLEAR && options.isClearIgnored !== true) || keys === ENTER) {
+    if (keys === ENTER) {
       buffer = "";
     } else if (keys.startsWith(PASTE_START)) {
       buffer += keys.slice(PASTE_START.length, -PASTE_END.length);
@@ -218,7 +217,7 @@ function capturedRig(frame: Frame, options: { readonly isClearIgnored?: boolean 
 }
 
 describe("the closed loop over live seats' idle screens", () => {
-  test("each clears, sees the composer empty, pastes, sees the echo and submits", async () => {
+  test("each sees the composer empty without a key, pastes, sees the echo and submits", async () => {
     for (const file of IDLE) {
       const { clock, keyboard, service } = capturedRig(await frameOf(file));
 
@@ -228,21 +227,25 @@ describe("the closed loop over live seats' idle screens", () => {
         file,
         { kind: "submitted", attempts: 1 },
       ]);
-      expect(keyboard.sent(seat)).toEqual([CLEAR, `${PASTE_START}host: carry on${PASTE_END}`, ENTER]);
+      expect(keyboard.sent(seat)).toEqual([`${PASTE_START}host: carry on${PASTE_END}`, ENTER]);
     }
   });
 
-  test("a composer still holding text after the clear gets no paste", async () => {
+  test("a composer holding a draft gets no key and no paste, and still shows the draft", async () => {
     for (const file of IDLE) {
-      const { clock, keyboard, service } = capturedRig(await frameOf(file), { isClearIgnored: true });
+      const { clock, keyboard, screen, service } = capturedRig(await frameOf(file), {
+        draft: "half a thought",
+      });
+      const before = screen.readInputLine(seat);
 
       const result = await settle(clock, service.submit(seat, "host: carry on"));
 
       expect<unknown>([file, result.ok && result.value.outcome]).toEqual([
         file,
-        { kind: "clearNotObserved", attempts: 0 },
+        { kind: "inputNotEmpty", attempts: 0 },
       ]);
-      expect(keyboard.sent(seat)).toEqual([CLEAR]);
+      expect(keyboard.sent(seat)).toEqual([]);
+      expect(screen.readInputLine(seat)).toEqual(before);
     }
   });
 });

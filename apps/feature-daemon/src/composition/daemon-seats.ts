@@ -20,6 +20,7 @@ import {
 } from "#features/seats/seat.service.ts";
 import type { SeatCredentials } from "#features/seats/seat-credentials.port.ts";
 import type { SeatScopes } from "#features/seats/seat-scopes.port.ts";
+import type { DraftSubmitService } from "#features/submit/draft-submit.service.ts";
 import type { SubmitService } from "#features/submit/submit.service.ts";
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
@@ -36,9 +37,11 @@ import { cleanCancelledRecoveryScopes } from "./recovery-scopes.ts";
 import {
   createReplySlot,
   createSeatChangeFeed,
+  createSeatDraftSubmit,
   createSeatScreenService,
   createSeatSubmit,
   type SeatChangeFeed,
+  type SeatSubmitDeps,
   seatNoticesOf,
   seatScreensOf,
 } from "./seat-bridges.ts";
@@ -145,6 +148,11 @@ function createSeats(parts: SeatServiceParts): SeatService {
   });
 }
 
+/** The two ways the seats' input is submitted: the closed loop, and Enter on a draft already in the box. */
+function seatSubmitsOf(deps: SeatSubmitDeps): Pick<SeatsGraph, "submit" | "draftSubmit"> {
+  return { submit: createSeatSubmit(deps), draftSubmit: createSeatDraftSubmit(deps) };
+}
+
 export interface SeatsDeps {
   readonly config: DaemonConfig;
   readonly base: RootBase;
@@ -168,6 +176,8 @@ export interface SeatsGraph {
   /** One input gate for every writer to a seat (kernel/seat-input-gate.ts). */
   readonly seatInput: SeatInputGate;
   readonly submit: SubmitService;
+  /** Enter pressed at most once on text already in a seat's input box, for the submitDraft verb. */
+  readonly draftSubmit: DraftSubmitService;
   /** Every change to a seat's record or screen, which the server's waiting calls watch. */
   readonly seatChanges: SeatChangeFeed;
   /** A seat's screen is read as the harness its executable is, declared or not (16-provider-profiles.md section 4). */
@@ -218,7 +228,7 @@ export function buildSeats(deps: SeatsDeps): SeatsGraph {
   replies.sink = seats;
   const harnessOf = (seat: SeatName): HarnessProfile | undefined =>
     harnessOfSeat(seat, { seats, harnesses: config.harnesses });
-  const submit = createSeatSubmit({
+  const submits = seatSubmitsOf({
     seats,
     screens,
     seatInput,
@@ -227,5 +237,5 @@ export function buildSeats(deps: SeatsDeps): SeatsGraph {
     limits: config.submitLimits,
     logger: base.logger,
   });
-  return { events, screens, seats, seatInput, submit, seatChanges, harnessOf, cleanupRecoveryScopes };
+  return { events, screens, seats, seatInput, ...submits, seatChanges, harnessOf, cleanupRecoveryScopes };
 }

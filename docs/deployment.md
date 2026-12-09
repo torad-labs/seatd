@@ -553,6 +553,7 @@ both set to different values, the daemon refuses to start (the CLI reports `NAME
 | `SEATD_PASTE_CONFIRM_WINDOW_MS` | `180000` | Time to confirm a message in the program's transcript. |
 | `SEATD_DIALOG_HOLD_WINDOW_MS` | `20000` | Time to wait for a dialog to clear. |
 | `SEATD_INPUT_WAIT_WINDOW_MS` | `60000` | Time a message waits for an input box. |
+| `SEATD_DRAFT_WAIT_WINDOW_MS` | `20000` | Time a message waits for text already in the input to go before it fails with nothing typed. |
 | `SEATD_WATCHDOG_TIMEOUT_MS` | `15000` | Retry budget for readiness and watchdog notifications (minimum 15000). |
 
 ### Holder

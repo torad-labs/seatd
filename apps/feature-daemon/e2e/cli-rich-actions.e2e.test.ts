@@ -175,10 +175,10 @@ describe("terminal tools say what they did", () => {
 });
 
 describe("keys and messages say what they did", () => {
-  test("sendMessage names the seat, then the message id and its state as aligned fields", async () => {
+  test("sendMessage says the message is accepted and not delivered yet, then its id and state as aligned fields", async () => {
     const run = await world.pipe(["sendMessage", "keys", "hello there"]);
     expect(run.code).toBe(EXIT.ok);
-    expect(headOf(run)).toBe("✓ queued a message for keys");
+    expect(headOf(run)).toBe("✓ accepted a message for keys; not delivered yet");
     const fields = fieldsOf(run);
     expect(fields.get("message")?.value).toMatch(UUID);
     expect(fields.get("state")?.value).toBe("queued");

@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ManualClock } from "#kernel/manual-clock.memory.ts";
 import {
-  CLEAR,
   cooperative,
   ENTER,
   PASTE_END,
@@ -42,10 +41,8 @@ describe("one writer at a time per seat: submits to one seat", () => {
     expect<unknown>(first.ok && first.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
     expect<unknown>(second.ok && second.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
     expect(keyboard.sent(seat)).toEqual([
-      CLEAR,
       `${PASTE_START}first${PASTE_END}`,
       ENTER,
-      CLEAR,
       `${PASTE_START}second${PASTE_END}`,
       ENTER,
     ]);
@@ -65,10 +62,8 @@ describe("one writer at a time per seat: submits to one seat", () => {
     expect<unknown>(heldResult.ok && heldResult.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
     expect<unknown>(askedResult.ok && askedResult.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
     expect(keyboard.sent(seat)).toEqual([
-      CLEAR,
       `${PASTE_START}held${PASTE_END}`,
       ENTER,
-      CLEAR,
       `${PASTE_START}asked${PASTE_END}`,
       ENTER,
     ]);
@@ -91,7 +86,7 @@ describe("one writer at a time per seat: another seat", () => {
     const result = await settle(clock, service.submit(otherSeat, "elsewhere"));
 
     expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
-    expect(keyboard.sent(otherSeat)).toEqual([CLEAR, `${PASTE_START}elsewhere${PASTE_END}`, ENTER]);
+    expect(keyboard.sent(otherSeat)).toEqual([`${PASTE_START}elsewhere${PASTE_END}`, ENTER]);
     expect(keyboard.sent(seat)).toEqual([]);
     release();
     await holding;

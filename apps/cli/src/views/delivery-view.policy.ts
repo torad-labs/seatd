@@ -7,6 +7,7 @@ import { toned } from "../style/paint.policy.ts";
 import type { Block, Line, Piece } from "../style/rich-line.types.ts";
 import { stateWord } from "../style/state-tone.policy.ts";
 import { agoText } from "./age-text.policy.ts";
+import { deliveryMeaning } from "./delivery-meaning.policy.ts";
 
 /** The ladder a message climbs, in order, from the outbox to the seat's transcript. */
 const LADDER: readonly string[] = ["queued", "actuating", "actuated", "confirmed"];
@@ -90,12 +91,29 @@ function ladderLines(row: DeliveryStatusResult, input: { readonly look: Look; re
   );
 }
 
-/** The facts beside the ladder: attempts, why it failed, the last check, and who sent what to whom. */
+/** What the state means for the sender and the step that settles what it leaves open, where there is ground for either. */
+function meaningFields(row: DeliveryStatusResult): Field[] {
+  const { means, next } = deliveryMeaning(row);
+  const fields: Field[] = [];
+  if (means !== undefined) {
+    fields.push({ label: "means", value: [means] });
+  }
+  if (next !== undefined) {
+    fields.push({ label: "next", value: [next] });
+  }
+  return fields;
+}
+
+/**
+ * The facts beside the ladder: attempts, why it failed, what the state means for the sender, the last check, and
+ * who sent what to whom.
+ */
 function factFields(row: DeliveryStatusResult): Field[] {
   const fields: Field[] = [{ label: "attempts", value: [String(row.attempts)] }];
   if (row.failureReason !== undefined) {
     fields.push({ label: "reason", value: [toned("bad", row.failureReason)] });
   }
+  fields.push(...meaningFields(row));
   if (row.lastCheck !== undefined) {
     fields.push({ label: "last check", value: [row.lastCheck] });
   }
@@ -109,7 +127,7 @@ function factFields(row: DeliveryStatusResult): Field[] {
 
 /**
  * `deliveryStatus` as a timeline: the message, the ladder of states in order with the one it is in marked and
- * how long ago it was queued and last changed, then its attempts, failure reason and last check.
+ * how long ago it was queued and last changed, then its attempts, failure reason, what the state means and last check.
  */
 export function deliveryBlock(
   row: DeliveryStatusResult,

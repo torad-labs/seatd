@@ -3,17 +3,7 @@ import type { InputBox } from "#kernel/input-box.ts";
 import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { createSeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import {
-  CLEAR,
-  ENTER,
-  limits,
-  PASTE_END,
-  PASTE_START,
-  type Rig,
-  START_MS,
-  seat,
-  settle,
-} from "./_submit-world.ts";
+import { ENTER, limits, PASTE_END, PASTE_START, type Rig, START_MS, seat, settle } from "./_submit-world.ts";
 import { readInputLine } from "./input-line.policy.ts";
 import { createScreenObserverMemory } from "./screen-observer.memory.ts";
 import { createSeatKeyboardMemory } from "./seat-keyboard.memory.ts";
@@ -119,12 +109,13 @@ function cellsOf(rows: readonly string[], isBoxEmpty: boolean): InputCells {
 
 /**
  * A seat drawing Claude Code's screen: its banner, the turns sent so far, the input box between its rules,
- * and the status rows under it. Ctrl-K empties the box, a paste lands in it, and Enter sends it up into the
- * turns above, unless the seat is made to ignore Enter. A seat made to cut its pastes takes only that many
- * characters of each.
+ * and the status rows under it. The box starts empty unless the seat is given a draft; a paste lands in it, and
+ * Enter sends it up into the turns above, unless the seat is made to ignore Enter. A seat made to cut its pastes
+ * takes only that many characters of each.
  */
 function claudeRig(
   options: {
+    readonly draft?: string;
     readonly isEnterIgnored?: boolean;
     readonly pasteCutAt?: number;
     readonly isScrollCounted?: boolean;
@@ -133,7 +124,7 @@ function claudeRig(
   const clock = createManualClock({ startMs: START_MS });
   const keyboard = createSeatKeyboardMemory();
   const screen = createScreenObserverMemory();
-  let buffer = "leftover text from before";
+  let buffer = options.draft ?? "";
   const turns: string[] = [];
   const draw = (): void => {
     const frame = [
@@ -154,9 +145,7 @@ function claudeRig(
   keyboard.addSeat(seat);
   draw();
   keyboard.onKeys((_target: SeatName, keys: string): void => {
-    if (keys === CLEAR) {
-      buffer = "";
-    } else if (keys === ENTER) {
+    if (keys === ENTER) {
       if (options.isEnterIgnored === true) {
         return;
       }
@@ -173,13 +162,13 @@ function claudeRig(
 }
 
 describe("submit into a Claude Code screen", () => {
-  test("a cleared box reads empty through the banner and status rows, so the paste goes in and is submitted", async () => {
+  test("an empty box reads empty through the banner and status rows, so the paste goes in and is submitted", async () => {
     const { clock, keyboard, service } = claudeRig();
 
     const result = await settle(clock, service.submit(seat, "host: hello"));
 
     expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
-    expect(keyboard.sent(seat)).toEqual([CLEAR, `${PASTE_START}host: hello${PASTE_END}`, ENTER]);
+    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}host: hello${PASTE_END}`, ENTER]);
   });
 
   test("a message longer than one row is seen echoed across the rows it wraps onto", async () => {
@@ -190,7 +179,7 @@ describe("submit into a Claude Code screen", () => {
     const result = await settle(clock, service.submit(seat, text));
 
     expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
-    expect(keyboard.sent(seat)).toEqual([CLEAR, `${PASTE_START}${text}${PASTE_END}`, ENTER]);
+    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}${text}${PASTE_END}`, ENTER]);
   });
 
   test("text typed in the placeholder's shape is seen echoed and gets its Enter", async () => {
@@ -200,7 +189,7 @@ describe("submit into a Claude Code screen", () => {
     const result = await settle(clock, service.submit(seat, text));
 
     expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
-    expect(keyboard.sent(seat)).toEqual([CLEAR, `${PASTE_START}${text}${PASTE_END}`, ENTER]);
+    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}${text}${PASTE_END}`, ENTER]);
   });
 
   test("text typed in the placeholder's shape that Enter never sent is not taken for an emptied box and gets only one Enter", async () => {
@@ -213,7 +202,31 @@ describe("submit into a Claude Code screen", () => {
       kind: "inputNeverCleared",
       attempts: 1,
     });
-    expect(keyboard.sent(seat)).toEqual([CLEAR, `${PASTE_START}${text}${PASTE_END}`, ENTER]);
+    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}${text}${PASTE_END}`, ENTER]);
+  });
+});
+
+describe("a draft in a Claude Code box", () => {
+  test("a draft of several lines is left whole: nothing is typed and the box still shows it", async () => {
+    const draft = "half a thought about the parity corpus\nand a second line I was still writing";
+    const { clock, keyboard, screen, service } = claudeRig({ draft });
+    const before = screen.readInputLine(seat);
+
+    const result = await settle(clock, service.submit(seat, "host: hello"));
+
+    expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "inputNotEmpty", attempts: 0 });
+    expect(keyboard.sent(seat)).toEqual([]);
+    expect(screen.readInputLine(seat)).toEqual(before);
+    expect(before.ok && before.value).toContain("and a second line I was still writing");
+  });
+
+  test("a one-word draft is a draft too, and is left alone", async () => {
+    const { clock, keyboard, service } = claudeRig({ draft: "Yes" });
+
+    const result = await settle(clock, service.submit(seat, "host: hello"));
+
+    expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "inputNotEmpty", attempts: 0 });
+    expect(keyboard.sent(seat)).toEqual([]);
   });
 });
 
@@ -238,14 +251,14 @@ describe("permission dialog safety in a Claude Code screen", () => {
     const oneResult = await settle(clock, service.submit(seat, "1"));
 
     expect<unknown>(yesResult.ok && yesResult.value.outcome).toEqual({
-      kind: "clearNotObserved",
+      kind: "inputUnavailable",
       attempts: 0,
     });
     expect<unknown>(oneResult.ok && oneResult.value.outcome).toEqual({
-      kind: "clearNotObserved",
+      kind: "inputUnavailable",
       attempts: 0,
     });
-    expect(keyboard.sent(seat)).toEqual([CLEAR, CLEAR]);
+    expect(keyboard.sent(seat)).toEqual([]);
   });
 });
 
@@ -256,7 +269,7 @@ describe("submit of a message longer than a Claude Code box shows", () => {
     const result = await settle(clock, service.submit(seat, LONG_TEXT));
 
     expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
-    expect(keyboard.sent(seat)).toEqual([CLEAR, `${PASTE_START}${LONG_TEXT}${PASTE_END}`, ENTER]);
+    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}${LONG_TEXT}${PASTE_END}`, ENTER]);
   });
 
   test("a long message of lines alike that the seat cut short gets no Enter, though its rows end the message too", async () => {
@@ -266,7 +279,7 @@ describe("submit of a message longer than a Claude Code box shows", () => {
     const result = await settle(clock, service.submit(seat, LINES_ALIKE));
 
     expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "pasteNotEchoed", attempts: 0 });
-    expect(keyboard.sent(seat)).toEqual([CLEAR, `${PASTE_START}${LINES_ALIKE}${PASTE_END}`]);
+    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}${LINES_ALIKE}${PASTE_END}`]);
   });
 
   test("a long message the seat took only the start of is not seen echoed, so it gets no Enter", async () => {
@@ -275,7 +288,7 @@ describe("submit of a message longer than a Claude Code box shows", () => {
     const result = await settle(clock, service.submit(seat, LONG_TEXT));
 
     expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "pasteNotEchoed", attempts: 0 });
-    expect(keyboard.sent(seat)).toEqual([CLEAR, `${PASTE_START}${LONG_TEXT}${PASTE_END}`]);
+    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}${LONG_TEXT}${PASTE_END}`]);
   });
 
   test("a long message Claude Code 2.1.326 draws scrolled under a counted rule is seen echoed by its last rows, and gets its Enter", async () => {
@@ -284,7 +297,7 @@ describe("submit of a message longer than a Claude Code box shows", () => {
     const result = await settle(clock, service.submit(seat, LONG_TEXT));
 
     expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
-    expect(keyboard.sent(seat)).toEqual([CLEAR, `${PASTE_START}${LONG_TEXT}${PASTE_END}`, ENTER]);
+    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}${LONG_TEXT}${PASTE_END}`, ENTER]);
   });
 
   test("a long message the seat took only the start of gets no Enter when drawn scrolled under a counted rule", async () => {
@@ -293,6 +306,6 @@ describe("submit of a message longer than a Claude Code box shows", () => {
     const result = await settle(clock, service.submit(seat, LONG_TEXT));
 
     expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "pasteNotEchoed", attempts: 0 });
-    expect(keyboard.sent(seat)).toEqual([CLEAR, `${PASTE_START}${LONG_TEXT}${PASTE_END}`]);
+    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}${LONG_TEXT}${PASTE_END}`]);
   });
 });

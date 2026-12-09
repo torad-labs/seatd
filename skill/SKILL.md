@@ -69,11 +69,27 @@ full of codes is unreadable.
 
 ## Talk to a seat
 
-- `seatd sendMessage <seat> "text"`: queue a message for an agent seat. It arrives as one message from you, and
-  `--wait` follows it until it is delivered. Use this to talk to another session.
+- `seatd sendMessage <seat> "text"`: hand seatd a message for an agent seat; it arrives as one message from you. Use
+  this to talk to another session. The answer `queued` means seatd accepted it, not that the seat got it, and it can
+  still fail at the seat: send with `--wait` (exit 0 only once the seat's transcript shows it) or read
+  `seatd deliveryStatus <id>` before you count on it.
+- A message is typed only into an input seatd read as empty. While the input holds text, nothing is typed, that text
+  is left as it is and the message waits; after 20 s it fails, and `deliveryStatus` says nothing was typed and what to
+  do next. The text may be someone's unfinished turn or an earlier message the program moved back, so read it before
+  you decide whether it should go: `seatd submit-draft <seat>` shows it and presses nothing where the program draws an
+  input box (Claude Code), and `seatd readScreen <seat>` shows it elsewhere (Codex).
 - `seatd type <seat> --paste --enter -` with the text on stdin: type text into the terminal as it is, keeping its
   lines (a long brief or a multi-line prompt). No queue and no delivery verdict.
 - `seatd sendKeys <seat> Down Enter`, `seatd sendKey <seat> y`, `seatd interrupt <seat>` (Ctrl-C).
+- Text already waiting in a seat's input box may be someone's unfinished turn, so look first and submit only once you
+  have decided that exact text should go. `seatd submit-draft <seat>` presses nothing and prints the text, its id and
+  the command that submits it; `seatd submit-draft <seat> --draft <id>` presses Enter once, and only on that same
+  text (`DRAFT_CHANGED` if it changed, with the new text to read). Exit 0 means the box emptied. Each press with a
+  matching id is one more Enter, so after `NOT_CLEARED` look again rather than repeat it. If the look's
+  `rows read` says only the rows shown were read, the box is scrolled past the draft's start and you have read only
+  its last rows; the id covers only those, and the screen cannot show you the rest either, so press only if text you
+  have not read may go. Even otherwise seatd reads only the rows shown: a box may hide rows below them. A draft starting with `/` is the program's own command, and
+  an open completion menu would run whatever it highlights.
 - `seatd resize <seat> 200x60`: set the seat's terminal size, which every viewer sees and the program redraws for (a menu taller than the screen is cropped); put it back to its old size when done.
 - Don't type into a seat another tool is running (a campaign seat, a seat someone is attached to) unless you own it.
 

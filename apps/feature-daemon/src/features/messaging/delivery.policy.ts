@@ -1,3 +1,5 @@
+import type { InputKind } from "#kernel/input-box.ts";
+
 /**
  * The shortest normalized message body a transcript may confirm (15-fleet-commands.md §4.4). A shorter one is
  * part of too many turns: `host: ok` is inside `host: okay, go ahead`.
@@ -25,6 +27,70 @@ export const INPUT_WAIT_WINDOW_MS = 60_000;
 
 /** The reason a row fails when its seat's program never drew its input box: nothing was typed into the seat. */
 export const INPUT_NOT_SHOWN = "input box never shown: nothing pasted";
+
+/**
+ * How long a row waits while its seat's input holds text before it fails with nothing pasted. Long enough for a
+ * program that is slow to take the message before it, whose words are still in its input after their Enter, and for
+ * someone to finish and send what they were typing; short enough that a sender learns of text that will not go by
+ * itself while it still waits for a verdict.
+ */
+export const DRAFT_WAIT_WINDOW_MS = 20_000;
+
+/**
+ * The reason a row fails when its seat's input held text for the whole of that wait: a draft someone is writing, or
+ * a message the program moved back to its input. Nothing was typed and that text is as it was found, so a resend is
+ * safe once the input is empty.
+ */
+export const DRAFT_IN_INPUT = "draft in the input box: nothing pasted";
+
+/** The same for a program that draws a composer and no box, where `submit-draft` cannot serve. */
+export const DRAFT_IN_COMPOSER = "draft in the composer: nothing pasted";
+
+/**
+ * The same for a program whose profile names neither: its whole screen is read as its input, so any text on it
+ * holds a message back. No draft is known to be there, and the reason says what seatd could not tell.
+ */
+export const SCREEN_HOLDS_TEXT = "no input box known and the screen holds text: nothing pasted";
+
+/** The reason for text found in what seatd reads as the seat's input; a kind not known is the box, the loop's default. */
+export function draftReasonOf(
+  input: InputKind | undefined,
+): typeof DRAFT_IN_INPUT | typeof DRAFT_IN_COMPOSER | typeof SCREEN_HOLDS_TEXT {
+  switch (input) {
+    case "composer":
+      return DRAFT_IN_COMPOSER;
+    case "screen":
+      return SCREEN_HOLDS_TEXT;
+    default:
+      return DRAFT_IN_INPUT;
+  }
+}
+
+/** The reason a row fails when its seat's input region was not drawn at its turn: nothing was typed into the seat. */
+export const INPUT_HIDDEN = "input not drawn: nothing pasted";
+
+/**
+ * The name `deliveryStatus` gives a failure after which no key was sent to the seat, or null for every other reason,
+ * which may have typed something. A caller reads the name, never the reason's words.
+ */
+export function failureKindOf(
+  reason: string | undefined,
+): "draft-in-input" | "draft-in-composer" | "screen-holds-text" | "input-hidden" | "input-not-shown" | null {
+  switch (reason) {
+    case DRAFT_IN_INPUT:
+      return "draft-in-input";
+    case DRAFT_IN_COMPOSER:
+      return "draft-in-composer";
+    case SCREEN_HOLDS_TEXT:
+      return "screen-holds-text";
+    case INPUT_HIDDEN:
+      return "input-hidden";
+    case INPUT_NOT_SHOWN:
+      return "input-not-shown";
+    default:
+      return null;
+  }
+}
 
 /** Collapses every run of whitespace (including newlines) to one space, then trims. */
 export function normalizeText(text: string): string {

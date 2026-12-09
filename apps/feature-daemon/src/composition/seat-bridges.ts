@@ -9,6 +9,8 @@ import type { SeatRecord } from "#features/seats/seat.types.ts";
 import type { SeatNotices } from "#features/seats/seat-notices.port.ts";
 import type { ScreenDrawing, SeatScreens } from "#features/seats/seat-screens.port.ts";
 import type { TerminalReplay } from "#features/seats/terminal-holder.port.ts";
+import { createDraftSubmitService, type DraftSubmitService } from "#features/submit/draft-submit.service.ts";
+import { isInputBoxScrolled } from "#features/submit/input-line.policy.ts";
 import type { SeatKeyboard } from "#features/submit/seat-keyboard.port.ts";
 import { createSubmitService, type SubmitService } from "#features/submit/submit.service.ts";
 import type { SubmitLimits } from "#features/submit/submit.types.ts";
@@ -20,6 +22,8 @@ import type { SeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { ServerSeatChanges } from "#server/feature-ports.port.ts";
 import { createScreenObserverBridge } from "./screen-observer-bridge.ts";
+import { frameOf } from "./turn-frame.ts";
+import { createTurnScreenBridge } from "./turn-screen-bridge.ts";
 
 /*
  * The bridges the root writes between the seat service and the features beside it: events, screens
@@ -206,5 +210,32 @@ export function createSeatSubmit(deps: SeatSubmitDeps): SubmitService {
     limits: deps.limits,
     echoPatternOf: (seat: SeatName): RegExp | undefined => deps.harnessOf(seat)?.inputBox?.echoPattern,
     seatInput: deps.seatInput,
+  });
+}
+
+/**
+ * The draft submit, pressing its one Enter through the seat service's turnless write inside the seat's input turn,
+ * which it takes itself. It reads the frame as the turn entry does: the box the seat's harness profile names, and
+ * whether a dialog has focus, and whether the box is scrolled past its text's start, as the turn entry's `boxOf`
+ * judges a partial box. A seat whose profile names no box is refused before anything is read. A draft's id comes from
+ * the SHA-256 of its text.
+ */
+export function createSeatDraftSubmit(deps: SeatSubmitDeps): DraftSubmitService {
+  const { seats } = deps;
+  return createDraftSubmitService({
+    keyboard: {
+      sendBytes: (seat: SeatName, bytes: Uint8Array): ReturnType<SeatKeyboard["sendBytes"]> =>
+        seats.writeNow(seat, bytes),
+    },
+    screen: createTurnScreenBridge({ screens: deps.screens, harnessOf: deps.harnessOf }),
+    clock: deps.clock,
+    limits: deps.limits,
+    seatInput: deps.seatInput,
+    hasInputBox: (seat: SeatName): boolean => deps.harnessOf(seat)?.inputBox !== undefined,
+    isInputBoxScrolled: (seat: SeatName): boolean => {
+      const turn = frameOf(deps.screens, seat, deps.harnessOf(seat));
+      return turn !== undefined && isInputBoxScrolled(turn.frame, turn.box);
+    },
+    sha256: (text: string): string => new Bun.CryptoHasher("sha256").update(text).digest("hex"),
   });
 }

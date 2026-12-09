@@ -21,7 +21,6 @@ const request: SubmitRequest = { text: "hello", limits };
 const markerRequest: SubmitRequest = { ...request, text: `a${PASTE_END}b` };
 
 const idle: SubmitState = { kind: "idle" };
-const clearing: SubmitState = { kind: "clearing", request };
 const awaitingEmpty: SubmitState = { kind: "awaitingEmpty", request };
 const pasting: SubmitState = { kind: "pasting", request };
 const awaitingEcho: SubmitState = { kind: "awaitingEcho", request };
@@ -44,7 +43,7 @@ const seatGone: SubmitInput = { kind: "seatGone" };
 describe("profile-defined paste acknowledgments", () => {
   const configured = { ...request, echoPattern: COLLAPSED_PASTE };
 
-  test("a summary can acknowledge a paste only after the input was cleared and text sent", () => {
+  test("a summary can acknowledge a paste only after the input was seen empty and text sent", () => {
     const beforePaste: SubmitState = { kind: "awaitingEmpty", request: configured };
     expect(transitionSubmit(beforePaste, observed("paste receipt 1")).effects).toEqual([]);
     const afterPaste: SubmitState = { kind: "awaitingEcho", request: configured };
@@ -78,11 +77,11 @@ interface Row {
 
 const rows: readonly Row[] = [
   {
-    name: "a request without the paste end marker starts by sending Ctrl-A, Ctrl-K",
+    name: "a request without the paste end marker starts by looking at the input line, and types nothing",
     from: idle,
     event: { kind: "submitRequested", request },
-    to: clearing,
-    effects: [{ kind: "sendKeys", keys: "\u0001\u000b" }],
+    to: awaitingEmpty,
+    effects: [awaitEmpty],
   },
   {
     name: "a request containing ESC[201~ fails with nothing written",
@@ -92,13 +91,6 @@ const rows: readonly Row[] = [
     effects: finishOf(failed("pasteMarkerInText", 0)),
   },
   {
-    name: "once the clear keys are sent, it waits for an empty input line",
-    from: clearing,
-    event: bytesSent,
-    to: awaitingEmpty,
-    effects: [awaitEmpty],
-  },
-  {
     name: "an empty input line starts the bracketed paste",
     from: awaitingEmpty,
     event: observed(""),
@@ -106,18 +98,18 @@ const rows: readonly Row[] = [
     effects: [{ kind: "sendKeys", keys: PASTE_KEYS }],
   },
   {
-    name: "leftover input keeps it waiting for empty",
+    name: "a draft on the input line keeps it waiting, with no key sent",
     from: awaitingEmpty,
     event: observed("> stale"),
     to: awaitingEmpty,
     effects: [],
   },
   {
-    name: "a deadline with leftover input fails clearNotObserved, attempts 0",
+    name: "a deadline with a draft still on the input line fails inputNotEmpty, with nothing typed",
     from: awaitingEmpty,
     event: deadline("> stale"),
-    to: failed("clearNotObserved", 0),
-    effects: finishOf(failed("clearNotObserved", 0)),
+    to: failed("inputNotEmpty", 0),
+    effects: finishOf(failed("inputNotEmpty", 0)),
   },
   {
     name: "a deadline whose last reading is empty still pastes, as the legacy's last look does",
@@ -197,11 +189,11 @@ const rows: readonly Row[] = [
     effects: finishOf(submitted(1)),
   },
   {
-    name: "an unavailable input region never clears, never echoes, and never counts submitted",
+    name: "an input region that is not drawn is not a draft: it fails inputUnavailable, with nothing typed",
     from: awaitingEmpty,
     event: deadline(INPUT_UNAVAILABLE),
-    to: failed("clearNotObserved", 0),
-    effects: finishOf(failed("clearNotObserved", 0)),
+    to: failed("inputUnavailable", 0),
+    effects: finishOf(failed("inputUnavailable", 0)),
   },
   {
     name: "an unavailable input region while awaiting echo never presses Enter",
@@ -239,13 +231,6 @@ const rows: readonly Row[] = [
     effects: finishOf(failed("seatGone", 1)),
   },
   {
-    name: "the seat going away while the clear keys are sent fails seatGone",
-    from: clearing,
-    event: seatGone,
-    to: failed("seatGone", 0),
-    effects: finishOf(failed("seatGone", 0)),
-  },
-  {
     name: "the seat going away while the paste is sent fails seatGone",
     from: pasting,
     event: seatGone,
@@ -264,7 +249,6 @@ const rows: readonly Row[] = [
 const rejections: readonly { readonly from: SubmitState; readonly event: SubmitInput }[] = [
   { from: idle, event: bytesSent },
   { from: idle, event: observed("") },
-  { from: clearing, event: observed("") },
   { from: pasting, event: deadline("") },
   { from: entering(1), event: observed("") },
   { from: awaitingEmpty, event: bytesSent },
@@ -272,7 +256,7 @@ const rejections: readonly { readonly from: SubmitState; readonly event: SubmitI
   { from: awaitingCleared(1), event: bytesSent },
   { from: submitted(1), event: { kind: "submitRequested", request } },
   { from: submitted(1), event: seatGone },
-  { from: failed("clearNotObserved", 0), event: observed("") },
+  { from: failed("inputNotEmpty", 0), event: observed("") },
 ];
 
 describe("closed-loop submit machine", () => {

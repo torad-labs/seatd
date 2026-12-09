@@ -1,4 +1,10 @@
-import { hasEchoed, hasPasteEndMarker, isInputEmpty, PASTE_END_MARKER } from "./input-line.policy.ts";
+import {
+  hasEchoed,
+  hasPasteEndMarker,
+  INPUT_UNAVAILABLE,
+  isInputEmpty,
+  PASTE_END_MARKER,
+} from "./input-line.policy.ts";
 import type {
   InputLine,
   SubmitEffect,
@@ -9,8 +15,6 @@ import type {
   SubmitTransition,
 } from "./submit.types.ts";
 
-/** Ctrl-A then Ctrl-K, which wipe leftover input (`submit/ClosedLoop.kt:26-32`). */
-const CLEAR_KEYS = "\u0001\u000b";
 const PASTE_START_MARKER = "\u001b[200~";
 const ENTER = "\r";
 
@@ -18,9 +22,12 @@ function start(request: SubmitRequest): SubmitTransition {
   if (hasPasteEndMarker(request.text)) {
     return finish({ kind: "pasteMarkerInText", attempts: 0 });
   }
+  // Nothing is typed before the input is seen empty. Text already there is someone's draft, or a message the
+  // program moved back to its input, and a key that clears it destroys words this submit does not own.
+  const { limits } = request;
   return {
-    state: { kind: "clearing", request },
-    effects: [{ kind: "sendKeys", keys: CLEAR_KEYS }],
+    state: { kind: "awaitingEmpty", request },
+    effects: [{ kind: "awaitInput", until: "empty", timeoutMs: limits.waitMs, pollMs: limits.pollMs }],
   };
 }
 
@@ -28,7 +35,7 @@ type WaitingState = Extract<SubmitState, { kind: "awaitingEmpty" | "awaitingEcho
 
 /** A sending state waits for the keyboard to confirm the bytes left, then starts the next wait. */
 function sent(
-  state: Extract<SubmitState, { kind: "clearing" | "pasting" | "entering" }>,
+  state: Extract<SubmitState, { kind: "pasting" | "entering" }>,
   event: SubmitInput,
   next: WaitingState,
   until: "empty" | "echo",
@@ -81,7 +88,11 @@ function awaitingEmpty(
     const keys = `${PASTE_START_MARKER}${state.request.text}${PASTE_END_MARKER}`;
     return { state: { kind: "pasting", request: state.request }, effects: [{ kind: "sendKeys", keys }] };
   }
-  return unmetBy(state, event, { kind: "clearNotObserved", attempts: 0 });
+  // Still not empty at the deadline: no key was sent, so what the input holds is exactly as it was found.
+  if (reading === INPUT_UNAVAILABLE) {
+    return unmetBy(state, event, { kind: "inputUnavailable", attempts: 0 });
+  }
+  return unmetBy(state, event, { kind: "inputNotEmpty", attempts: 0 });
 }
 
 function awaitingEcho(
@@ -153,15 +164,14 @@ function rejected(state: SubmitState, event: SubmitInput): SubmitTransition {
 }
 
 /**
- * The closed-loop submit machine (06-state-machines.md section 3): clear the input and see it empty,
- * paste and see it echoed, press Enter once and see it cleared.
+ * The closed-loop submit machine (06-state-machines.md section 3): see the input empty, paste and see it
+ * echoed, press Enter once and see it cleared. It never sends a key that clears the input: an input that holds
+ * text ends the submit with nothing typed, so a draft is never touched.
  */
 export function transitionSubmit(state: SubmitState, event: SubmitInput): SubmitTransition {
   switch (state.kind) {
     case "idle":
       return idle(state, event);
-    case "clearing":
-      return sent(state, event, { kind: "awaitingEmpty", request: state.request }, "empty");
     case "pasting":
       return sent(state, event, { kind: "awaitingEcho", request: state.request }, "echo");
     case "entering":

@@ -74,6 +74,7 @@ const SHORT_SUMMARIES: Readonly<Record<HelpTopic, string>> = {
   sendKeys: "type keys in order",
   type: "type raw text into a seat",
   interrupt: "send Ctrl-C to a seat",
+  submitDraft: "find, then submit, a seat's draft",
   groupSet: "cap a group's resource slice",
   groupStatus: "a group's usage and caps",
   seatUsage: "each seat's memory and CPU",
@@ -99,8 +100,20 @@ const COMMAND_NOTES: Partial<Record<CommandName, string>> = {
     "Detach with Ctrl-A then d; SEATD_ATTACH_PREFIX changes the prefix. " +
     "--json cannot be combined with an attached terminal.",
   sendMessage:
-    "send-message queues a turn and can follow it to a verdict, which suits agent seats. " +
+    "The answer queued means seatd accepted the message, not that the seat got it: it can still fail at the seat. " +
+    "--wait or delivery-status gives the verdict, and only confirmed is delivered. " +
+    "It types only into an input it read as empty: text already there (a draft, or a message the program moved " +
+    "back) is left as it is and the message waits; text still there after the wait (20 s by default) fails the " +
+    "message with nothing typed. Where the program draws an input box, submit-draft shows such text and submits " +
+    "it only when you say so. inbox send waits for the input instead of failing. inbox pending does not list " +
+    "these messages. " +
     "For a plain shell, use type: it types raw input now, with no queue.",
+  deliveryStatus:
+    "queued: accepted, nothing sent yet. actuating: at the seat. actuated: its turn at the seat is over, and the " +
+    "seat's transcript does not show it yet. confirmed: delivered. unverifiable: never seen in the transcript; " +
+    "it may or may not have reached the seat, so read the seat's screen before sending again. failed: not delivered; the means line says so when nothing was typed, and " +
+    "--json names that failure in failureKind (draft-in-input, draft-in-composer, screen-holds-text, " +
+    "input-hidden, input-not-shown; null for any other).",
   type:
     "type sends raw input now, which is what a plain shell understands. " +
     "To queue a turn for an agent seat and follow its delivery, use send-message.",
@@ -110,6 +123,22 @@ const COMMAND_NOTES: Partial<Record<CommandName, string>> = {
   waitFor: "wait-for waits on a channel another caller signals. To wait for a seat to go idle, use wait.",
   sendKey: "send-key types one key and then Enter. For keys with nothing after them, use send-keys.",
   sendKeys: "send-keys types the keys and nothing after them. For one key followed by Enter, use send-key.",
+  submitDraft:
+    "The text in the box may be someone's unfinished turn, so it goes in two steps. submit-draft <seat> only looks: " +
+    "it prints the box's text, its id and the command that submits that text, and presses nothing; this is how an " +
+    "agent finds out what the draft is. submit-draft <seat> --draft <id> then presses Enter at most once, and only " +
+    "if, on the frame it looked at, the box was drawn, held text with that id, and no dialog had focus; other text " +
+    "is DRAFT_CHANGED, printed with its own id, and nothing is pressed. The frame it looked at does not cover bytes " +
+    "another writer sent that the program has not drawn yet. It never types, edits or clears text. submitted means " +
+    "the box emptied after that Enter, not that the program started a turn (a busy one queues it), and not whose " +
+    "text it was; SEAT_ENDED means the seat ended after it, as /exit ends its program. Each press with a matching id " +
+    "is one more Enter, so after NOT_CLEARED look again rather than repeat the press. Limits: for a box scrolled " +
+    "past its text's start seatd reads only the rows shown, so the id covers what is visible; the look then says " +
+    "so (scrolledPastStart: true under --json), and pressing is still yours to choose. That is the one way seatd " +
+    "can tell a box hides text: rows a box hides below what it shows, if any, are not read either. A draft beginning " +
+    "with / is the program's own command, and if its completion menu is open Enter runs what the menu highlights; " +
+    "seatd does not treat that menu as a dialog (not verified against live programs). Shell and pipe seats, and " +
+    "programs whose profile names no input box, are refused with nothing sent.",
   readScreen:
     "read-screen prints the visible screen only. capture prints scrollback too; read-styled-screen keeps styles.",
   capture:
@@ -171,6 +200,7 @@ const UNKNOWN_EXIT_COMMANDS: ReadonlySet<CommandName> = new Set([
   "sendKeys",
   "type",
   "interrupt",
+  "submitDraft",
   "seatUsage",
   "activityHistory",
 ]);
@@ -179,6 +209,8 @@ const UNKNOWN_EXIT_COMMANDS: ReadonlySet<CommandName> = new Set([
 const AWAITED_FAILURE_LABELS: Partial<Record<CommandName, string>> = {
   sendMessage: "the message failed, was unverifiable or did not settle under --wait",
   wait: "the seat did not reach the states before --timeout (WAIT_TIMEOUT)",
+  submitDraft:
+    "the draft was not submitted, or a look found none: NOT_CLEARED or SEAT_ENDED (Enter pressed once), or no key sent: DRAFT_CHANGED, DIALOG_OPEN, INPUT_HIDDEN, NO_DRAFT",
 };
 
 /** The exit codes relevant to one command, in the words its help page prints. */

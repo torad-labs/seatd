@@ -74,6 +74,8 @@ describe("--json speaks the wire's names for an outbox row", () => {
       enqueuedAt: 10,
       updatedAt: 20,
       lastCheck: undefined,
+      route: "terminal",
+      failureKind: "unknown",
     };
     expect(deliveryRowWire(row)).toEqual({
       messageId: "m1",
@@ -90,6 +92,36 @@ describe("--json speaks the wire's names for an outbox row", () => {
       enqueuedAt: 10,
       updatedAt: 20,
       lastCheck: null,
+      route: "terminal",
+      failureKind: null,
+    });
+  });
+});
+
+describe("--json speaks the wire's names for a row's route and failure kind", () => {
+  test("the route and the failure's kind are the daemon's, and null where it named none", () => {
+    const row: DeliveryStatusResult = {
+      messageId: "m3",
+      sender: "host",
+      recipient: "b",
+      text: "host: hi",
+      normalizedHash: "abc",
+      idempotencyKey: undefined,
+      state: "failed",
+      attempts: 0,
+      failureReason: "draft in the input box: nothing pasted",
+      baselineBytes: undefined,
+      priorMatches: 0,
+      enqueuedAt: 10,
+      updatedAt: 20,
+      lastCheck: undefined,
+      route: "terminal",
+      failureKind: "draft-in-input",
+    };
+    expect(deliveryRowWire(row)).toMatchObject({ route: "terminal", failureKind: "draft-in-input" });
+    expect(deliveryRowWire({ ...row, route: "unknown", failureKind: "unknown" })).toMatchObject({
+      route: null,
+      failureKind: null,
     });
   });
 });
@@ -111,6 +143,8 @@ describe("--json speaks the wire's names for an unconfirmed outbox row", () => {
       enqueuedAt: 10,
       updatedAt: 20,
       lastCheck: "transcript-unreadable",
+      route: "terminal",
+      failureKind: "unknown",
     };
     const wire = deliveryRowWire(row);
     expect(wire.lastCheck).toBe("transcript-unreadable");

@@ -42,12 +42,17 @@ export interface SubmitRequest {
   readonly echoPattern?: RegExp | undefined;
 }
 
-/** What a finished submit reports. `attempts` counts the Enter presses, as `ClosedLoop.kt:157-171` does. */
+/**
+ * What a finished submit reports. `attempts` counts the Enter presses, as `ClosedLoop.kt:157-171` does.
+ * `inputNotEmpty` and `inputUnavailable` end a submit that sent the seat no key at all: the input held text that
+ * is not this submit's to remove, or the input region was not drawn.
+ */
 export interface SubmitOutcome {
   readonly kind:
     | "submitted"
     | "pasteMarkerInText"
-    | "clearNotObserved"
+    | "inputNotEmpty"
+    | "inputUnavailable"
     | "pasteNotEchoed"
     | "inputNeverCleared"
     | "seatGone";
@@ -56,7 +61,6 @@ export interface SubmitOutcome {
 
 export type SubmitState =
   | { readonly kind: "idle" }
-  | { readonly kind: "clearing"; readonly request: SubmitRequest }
   | { readonly kind: "awaitingEmpty"; readonly request: SubmitRequest }
   | { readonly kind: "pasting"; readonly request: SubmitRequest }
   | { readonly kind: "awaitingEcho"; readonly request: SubmitRequest }

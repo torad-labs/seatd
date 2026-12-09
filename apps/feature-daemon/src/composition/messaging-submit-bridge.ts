@@ -1,0 +1,59 @@
+import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
+import { inputKindOf } from "#features/harnesses/input-composer.policy.ts";
+import { isDialogShowing } from "#features/harnesses/pane-dialog.policy.ts";
+import type { SubmitPort } from "#features/messaging/submit.port.ts";
+import type { ScreenService } from "#features/screen/screen.service.ts";
+import type { SeatService } from "#features/seats/seat.service.ts";
+import { showsInputBox } from "#features/submit/input-line.policy.ts";
+import type { SubmitService } from "#features/submit/submit.service.ts";
+import type { InputKind } from "#kernel/input-box.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
+import { submitTo, takesPipeTurns } from "./pipe-turn-submit.ts";
+
+/** What messaging's view of submit is built from. */
+export interface MessagingSubmitBridgeDeps {
+  readonly seats: SeatService;
+  readonly screens: ScreenService;
+  readonly submit: SubmitService;
+  /** The harness a seat runs, whose profile names the dialogs a paste is held behind and the input box it waits for. */
+  harnessOf(seat: SeatName): HarnessProfile | undefined;
+  isDaemonReady(): boolean;
+}
+
+/**
+ * Messaging's view of submit and the screen: the closed-loop submit as it is, the shell wall as seats keeps it, the
+ * dialogs the seat's harness profile holds a paste behind, the input box it waits for and whether that input holds
+ * text, read from its current frame. Every paste is paused once the daemon is no longer ready: a row's turn then
+ * writes nothing, so the restart that follows a quiesce drives the row as this daemon found it, and a cycle already
+ * running when the quiesce lands pastes nothing more. A daemon that is stopping is not a modal, so the pause neither
+ * stamps a modal hold nor runs down its 20 s (15-fleet-commands.md section 4.5).
+ */
+export function createMessagingSubmitBridge(deps: MessagingSubmitBridgeDeps): SubmitPort {
+  const { seats, screens } = deps;
+  return {
+    // Messaging holds the seat's input turn around the whole actuation, so the loop runs inside it.
+    submit: (
+      seat: SeatName,
+      text: string,
+      sent?: { readonly at: number },
+    ): ReturnType<SubmitPort["submit"]> => submitTo(deps, seat, { text, sent }),
+    isShellSeat: (seat: SeatName): boolean => seats.isShellSeat(seat),
+    isPipeSeat: (seat: SeatName): boolean => seats.isPipeSeat(seat),
+    takesPipeTurns: (seat: SeatName): boolean => takesPipeTurns(deps, seat),
+    isModalHeld: (seat: SeatName): boolean => {
+      const frame = screens.readFrame(seat);
+      return frame.ok && isDialogShowing(frame.value.frame, deps.harnessOf(seat)?.heldPasteDialogs ?? []);
+    },
+    isInputShown: (seat: SeatName): boolean => {
+      const box = deps.harnessOf(seat)?.inputBox;
+      if (box === undefined) {
+        return true;
+      }
+      const frame = screens.readFrame(seat);
+      return !frame.ok || showsInputBox(frame.value.frame, box);
+    },
+    holdsDraft: (seat: SeatName): boolean => deps.submit.holdsDraft(seat),
+    inputKind: (seat: SeatName): InputKind => inputKindOf(deps.harnessOf(seat)),
+    isPaused: (): boolean => !deps.isDaemonReady(),
+  };
+}

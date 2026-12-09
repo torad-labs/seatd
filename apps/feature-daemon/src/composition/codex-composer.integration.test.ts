@@ -4,7 +4,6 @@ import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
 import { inputComposerOf } from "#features/harnesses/input-composer.policy.ts";
 import { classifyScreen } from "#features/harnesses/screen-state.policy.ts";
 import {
-  CLEAR,
   ENTER,
   limits,
   PASTE_END,
@@ -156,17 +155,21 @@ describe("a Codex frame that lacks the shortcuts row", () => {
 
 /**
  * A seat drawing Codex's screen: the turns sent so far, the composer under them, and the status rows.
- * Ctrl-K empties the composer, a paste lands in it, and Enter sends it up into the turns, unless the
- * seat is made to ignore Enter or drop pastes. Every frame is drawn on the real screen engine and read
+ * The composer starts empty unless the seat is given a draft; a paste lands in it, and Enter sends it up
+ * into the turns, unless the seat is made to ignore Enter or drop pastes. Every frame is drawn on the real screen engine and read
  * through the shipped profile.
  */
 function codexRig(
-  options: { readonly isEnterIgnored?: boolean; readonly isPasteDropped?: boolean } = {},
+  options: {
+    readonly draft?: string;
+    readonly isEnterIgnored?: boolean;
+    readonly isPasteDropped?: boolean;
+  } = {},
 ): Rig {
   const clock = createManualClock({ startMs: START_MS });
   const keyboard = createSeatKeyboardMemory();
   const screen = createScreenObserverMemory();
-  let buffer = "leftover text from before";
+  let buffer = options.draft ?? "";
   const turns: string[] = ["host: hello"];
   const draw = (): void => {
     const history = turns.flatMap((turn) => [`› ${turn}`, "", "• Done.", ""]);
@@ -175,9 +178,7 @@ function codexRig(
   keyboard.addSeat(seat);
   draw();
   keyboard.onKeys((_target: SeatName, keys: string): void => {
-    if (keys === CLEAR) {
-      buffer = "";
-    } else if (keys === ENTER && options.isEnterIgnored !== true) {
+    if (keys === ENTER && options.isEnterIgnored !== true) {
       turns.push(buffer);
       buffer = "";
     } else if (keys.startsWith(PASTE_START) && options.isPasteDropped !== true) {
@@ -191,13 +192,26 @@ function codexRig(
 }
 
 describe("submit into a Codex screen", () => {
+  test("a draft in the composer is left whole: nothing is typed and the composer still shows it", async () => {
+    const draft = "half a thought about the campaign";
+    const { clock, keyboard, screen, service } = codexRig({ draft });
+    const before = screen.readInputLine(seat);
+
+    const result = await settle(clock, service.submit(seat, "host: run the campaign"));
+
+    expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "inputNotEmpty", attempts: 0 });
+    expect(keyboard.sent(seat)).toEqual([]);
+    expect(screen.readInputLine(seat)).toEqual(before);
+    expect(before.ok && before.value).toContain(draft);
+  });
+
   test("an idle composer reads cleared, so the paste goes in, is seen and is submitted", async () => {
     const { clock, keyboard, service } = codexRig();
 
     const result = await settle(clock, service.submit(seat, "host: run the campaign"));
 
     expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
-    expect(keyboard.sent(seat)).toEqual([CLEAR, `${PASTE_START}host: run the campaign${PASTE_END}`, ENTER]);
+    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}host: run the campaign${PASTE_END}`, ENTER]);
   });
 
   test("a paste the composer never shows gets no Enter, though the same text stands in the transcript", async () => {
@@ -206,7 +220,7 @@ describe("submit into a Codex screen", () => {
     const result = await settle(clock, service.submit(seat, "host: hello"));
 
     expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "pasteNotEchoed", attempts: 0 });
-    expect(keyboard.sent(seat)).toEqual([CLEAR, `${PASTE_START}host: hello${PASTE_END}`]);
+    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}host: hello${PASTE_END}`]);
   });
 
   test("a composer that keeps the text after Enter is never counted submitted", async () => {

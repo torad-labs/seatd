@@ -20,8 +20,6 @@ export interface DurabilityDaemons {
 
 export const builderA = seatName("builder-a");
 
-/** The keys the closed loop sends first, to clear the input line: Ctrl-A and Ctrl-K. */
-export const CLEAR_KEYS = "\u0001\u000b";
 export const ENTER = "\r";
 
 /** The one failure a frame read reports while the screen library cannot render it. */

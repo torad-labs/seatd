@@ -12,6 +12,7 @@ import { type CliFailure, EXIT_CODE, failureOf, usageFailure } from "../cli/exit
 import { reportFailure, reportOutcome, reportSuccess, viewOf } from "../cli/report.service.ts";
 import { type Spinner, startSpinner } from "../cli/spinner.service.ts";
 import { deliveryRowWire, sendMessageWire } from "../cli/wire-json.policy.ts";
+import { deliveryMeaning } from "../views/delivery-meaning.policy.ts";
 import { deliveryBlock } from "../views/delivery-view.policy.ts";
 import { deliveredBlock, queuedBlock } from "../views/message-view.policy.ts";
 
@@ -59,19 +60,33 @@ function sendRequestOf(command: CommandOf<"sendMessage">, text: string): SendMes
   return request;
 }
 
-/** Why a message that reached a terminal state other than `confirmed` is a failure of the command. */
+/** What the state means for the sender and its next step, as one clause after a failure's reason; "" for none. */
+function meaningClause(row: DeliveryStatusResult): string {
+  const { means, next } = deliveryMeaning(row);
+  const parts = [means, next].filter((part) => part !== undefined);
+  if (parts.length === 0) {
+    return "";
+  }
+  return ` (${parts.join("; ")})`;
+}
+
+/**
+ * Why a message that reached a terminal state other than `confirmed` is a failure of the command. The reason ends
+ * with what the state means for the sender, since a caller that reads only "failed" cannot tell a message that typed
+ * nothing from one that may have been read.
+ */
 function verdictFailure(row: DeliveryStatusResult): CliFailure {
   if (row.state === "failed") {
     return {
       exitCode: EXIT_CODE.deliveryFailed,
       error: "DELIVERY_FAILED",
-      reason: `message ${row.messageId} failed: ${row.failureReason ?? "no reason was recorded"}`,
+      reason: `message ${row.messageId} failed: ${row.failureReason ?? "no reason was recorded"}${meaningClause(row)}`,
     };
   }
   return {
     exitCode: EXIT_CODE.deliveryFailed,
     error: "DELIVERY_UNVERIFIABLE",
-    reason: `message ${row.messageId} was typed into the seat but never confirmed in its transcript`,
+    reason: `message ${row.messageId} was never confirmed in the seat's transcript${meaningClause(row)}`,
   };
 }
 
@@ -197,7 +212,7 @@ export async function sendMessageCommand(
   // The id is the only handle on a message the daemon now owns. It goes out before the wait starts, so a
   // caller that is killed, times out or loses the connection mid-wait still knows what was queued.
   context.report.output.err(
-    `seatd sendMessage: message ${outcome.value.messageId} ${outcome.value.state} for ${command.seat}; waiting for its verdict`,
+    `seatd sendMessage: message ${outcome.value.messageId} accepted (${outcome.value.state}) for ${command.seat}; waiting for its verdict`,
   );
   return awaitVerdict(outcome.value, context);
 }

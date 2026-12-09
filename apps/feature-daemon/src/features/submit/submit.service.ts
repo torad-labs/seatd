@@ -2,6 +2,7 @@ import type { Clock } from "#kernel/clock.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
+import { INPUT_UNAVAILABLE, isInputEmpty } from "./input-line.policy.ts";
 import type { ScreenObserver } from "./screen-observer.port.ts";
 import type { SeatKeyboard } from "./seat-keyboard.port.ts";
 import { transitionSubmit } from "./submit.machine.ts";
@@ -210,6 +211,11 @@ export interface SubmitService {
    * whole actuation. Taking the turn again from inside it would wait on itself forever.
    */
   submitInHeldTurn(seat: SeatName, text: string): Promise<Result<SubmitReceipt, SubmitFailure>>;
+  /**
+   * True while the seat's input is drawn and holds text, read as the loop would read it, with nothing typed. False
+   * for an input that is empty, not drawn, or cannot be read, which the loop itself then reports.
+   */
+  holdsDraft(seat: SeatName): boolean;
 }
 
 /**
@@ -224,5 +230,9 @@ export function createSubmitService(deps: SubmitServiceDeps): SubmitService {
       deps.seatInput.exclusive(seat, () => runLoop(deps, seat, text)),
     submitInHeldTurn: (seat: SeatName, text: string): Promise<Result<SubmitReceipt, SubmitFailure>> =>
       runLoop(deps, seat, text),
+    holdsDraft: (seat: SeatName): boolean => {
+      const input = deps.screen.readInputLine(seat);
+      return input.ok && input.value !== INPUT_UNAVAILABLE && !isInputEmpty(input.value);
+    },
   };
 }

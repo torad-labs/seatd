@@ -79,7 +79,8 @@ type SeatTargetedName =
   | "readStyledScreen"
   | "readScreen"
   | "subscribe"
-  | "interrupt";
+  | "interrupt"
+  | "submitDraft";
 
 function buildSeatTargeted(name: SeatTargetedName, tokens: CommandTokens): ParsedCommand {
   const seat = operandAt(tokens, 0);
@@ -94,6 +95,9 @@ function buildSeatTargeted(name: SeatTargetedName, tokens: CommandTokens): Parse
   }
   if (name === "readScreen") {
     return { name, seat, sinceHash: tokens.values.get("--since") };
+  }
+  if (name === "submitDraft") {
+    return { name, seat, draft: tokens.values.get("--draft") };
   }
   return { name, seat };
 }
@@ -232,6 +236,8 @@ type ParsedCommand =
   | WaitCommand
   | KeyboardCommand
   | { readonly name: "interrupt"; readonly seat: string }
+  /** Without `draft`, a look that presses nothing; with it, a press on the text whose id a look returned. */
+  | { readonly name: "submitDraft"; readonly seat: string; readonly draft: string | undefined }
   | { readonly name: "groupSet"; readonly group: string; readonly caps: Readonly<Record<string, string>> }
   | { readonly name: "groupStatus"; readonly group: string }
   | { readonly name: "whoami" }

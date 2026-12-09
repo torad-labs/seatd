@@ -56,6 +56,14 @@ function declarationWire(declaration: StatusDeclaration | undefined): JsonObject
   };
 }
 
+/** Null where the daemon named none: a row that did not fail this way, or a daemon built before the field. */
+function namedOrNull(value: string): string | null {
+  if (value === "unknown") {
+    return null;
+  }
+  return value;
+}
+
 export function declareWire(result: DeclareResult): JsonObject {
   return { seat: result.seat, updated: result.isUpdated };
 }
@@ -131,6 +139,8 @@ export function deliveryRowWire(row: DeliveryStatusResult): JsonObject {
     enqueuedAt: row.enqueuedAt,
     updatedAt: row.updatedAt,
     lastCheck: orNull(row.lastCheck),
+    route: namedOrNull(row.route),
+    failureKind: namedOrNull(row.failureKind),
   };
 }
 

@@ -245,6 +245,9 @@ describe("a delivery row", () => {
       enqueuedAt: 1000,
       updatedAt: 1500,
       lastCheck: null,
+      // The seat is not running, so whether the message was typed or handed to a pipe seat is not known.
+      route: null,
+      failureKind: null,
     });
     world.features.deliveries.insert({ ...queuedRow(), messageId: "message-10" });
     const queued = replyOf(await world.run("deliveryStatus", { messageId: "message-10" }));

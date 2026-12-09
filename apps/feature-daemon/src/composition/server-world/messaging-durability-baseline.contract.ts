@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { PASTE_CONFIRM_WINDOW_MS } from "#features/messaging/delivery.policy.ts";
+import {
+  DRAFT_IN_INPUT,
+  DRAFT_WAIT_WINDOW_MS,
+  PASTE_CONFIRM_WINDOW_MS,
+} from "#features/messaging/delivery.policy.ts";
 import { builderA, type DurabilityDaemons, LOOP_MAX_ATTEMPTS } from "./_durability-world.ts";
 import { accepted } from "./_messaging-world.ts";
 
@@ -86,15 +90,21 @@ function describeMessagingBaselineEdges(daemons: DurabilityDaemons): void {
 
 function describeMessagingAnsweredLoops(daemons: DurabilityDaemons): void {
   describe("messaging answered loops", () => {
-    test("a loop that never saw the input clear pasted nothing, so the row fails at once and a resend is safe", async () => {
+    test("a draft that stays in the input for the whole wait fails the row with nothing typed, the draft stays and a resend is safe", async () => {
       const world = await daemons.boot();
-      world.terminal("builder-a").keepInput("half a sentence the operator typed");
+      world.terminal("builder-a").holdDraft("half a sentence the operator typed");
       const sent = accepted(world.messaging, { recipient: "builder-a", text: "ping" });
 
       await world.pumpThrough();
+      expect(world.outbox.get(sent.messageId)?.state).toBe("queued");
+      world.clock.advance(DRAFT_WAIT_WINDOW_MS);
+      await world.pumpThrough();
       expect(world.outbox.get(sent.messageId)?.state).toBe("failed");
-      expect(world.outbox.get(sent.messageId)?.failureReason).toBe("input did not clear: nothing pasted");
+      expect(world.outbox.get(sent.messageId)?.failureReason).toBe(DRAFT_IN_INPUT);
       expect(world.pasted).toEqual([]);
+      expect(world.typed("builder-a")).toBe("");
+      const shown = world.features.screens.readFrame(builderA);
+      expect(shown.ok && shown.value.frame).toContain("half a sentence the operator typed");
 
       world.transcripts.append(builderA, "host: ping");
       await world.pump();

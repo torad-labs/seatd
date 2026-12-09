@@ -196,8 +196,8 @@ const QUILL_AGENT: QuillProfile = {
   wakeText: QUILL_WAKE,
   transcripts: { format: "processRecords", recordsDir: ".quill/sessions", projectsDir: ".quill/projects" },
 };
-/** The wake's answer, the clear, the echo of the stamped text, the clear after Enter. */
-const DELIVERY_SCRIPT: readonly string[] = ["ok\r\n", CLEAR_SCREEN, "host: hello quill", CLEAR_SCREEN];
+/** The wake's answer with the screen cleared after it, the echo of the stamped text, the clear after Enter. */
+const DELIVERY_SCRIPT: readonly string[] = [`ok\r\n${CLEAR_SCREEN}`, "host: hello quill", CLEAR_SCREEN];
 const TERMINAL_STATES: readonly string[] = ["confirmed", "unverifiable", "failed"];
 
 function userTurn(text: string): string {

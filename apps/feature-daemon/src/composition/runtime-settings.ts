@@ -10,6 +10,7 @@ const DEFAULTS = {
   pasteConfirmWindowMs: 180_000,
   modalHoldWindowMs: 20_000,
   inputWaitWindowMs: 60_000,
+  draftWaitWindowMs: 20_000,
   scrollbackLines: 10_000,
 };
 
@@ -94,6 +95,7 @@ export function deliverySettingsOf(env: Env): {
   readonly pasteConfirmWindowMs: number;
   readonly modalHoldWindowMs: number;
   readonly inputWaitWindowMs: number;
+  readonly draftWaitWindowMs: number;
   readonly scrollbackLines: number;
 } {
   return {
@@ -126,6 +128,10 @@ export function deliverySettingsOf(env: Env): {
     inputWaitWindowMs: numberSettingOf(env, {
       name: "SEATD_INPUT_WAIT_WINDOW_MS",
       fallback: DEFAULTS.inputWaitWindowMs,
+    }),
+    draftWaitWindowMs: numberSettingOf(env, {
+      name: "SEATD_DRAFT_WAIT_WINDOW_MS",
+      fallback: DEFAULTS.draftWaitWindowMs,
     }),
   };
 }

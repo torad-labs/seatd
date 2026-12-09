@@ -52,11 +52,14 @@ interface BuilderWorld {
   readonly scene: FleetScene;
 }
 
-/** A daemon over a real database file and the folders its transcripts live in, with nothing declared yet. */
-async function bootBuilderWorld(): Promise<BuilderWorld> {
+/**
+ * A daemon over a real database file and the folders its transcripts live in, with nothing declared yet. Its
+ * seats play `script`, which delivers a message by default.
+ */
+async function bootBuilderWorld(script: readonly string[] = DELIVERY_SCRIPT): Promise<BuilderWorld> {
   const scene = await world.newScene();
   const daemon = await world.boot(scene.home, {
-    scriptFor: scriptOf(DELIVERY_SCRIPT),
+    scriptFor: scriptOf(script),
     transcriptHomeDir: scene.transcriptHome,
     storage: "sqlite-file",
   });
@@ -97,7 +100,8 @@ describe("a declaration becomes the seat that starts", () => {
   test(
     "the declaration reaches the PTY edge as the spec of the process, and the wake is typed once",
     async () => {
-      const { daemon, scene } = await bootBuilderWorld();
+      // The seat answers its wake and keeps the answer on its screen, which no message could be pasted over.
+      const { daemon, scene } = await bootBuilderWorld(["ok\r\n"]);
       unwrap(await daemon.host.declare(builderIn(scene.workDir)));
 
       const started = unwrap(await daemon.host.start({ seat: "builder-a" }));

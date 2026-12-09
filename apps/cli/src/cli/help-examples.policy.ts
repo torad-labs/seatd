@@ -226,6 +226,11 @@ const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
     ["interrupt", "demo", "--root", "/tmp/seatd-root"],
     ["interrupt", "demo", "--json"],
   ],
+  submitDraft: [
+    ["submit-draft", "agent"],
+    ["submit-draft", "agent", "--draft", "1234abcd1234abcd"],
+    ["submit-draft", "agent", "--json"],
+  ],
   groupSet: [
     ["group-set", "team", "--memory-high", "8G"],
     ["group-set", "team", "--cpu-quota", "400%", "--tasks-max", "512"],

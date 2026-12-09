@@ -1,4 +1,5 @@
 import { transitionDelivery } from "./delivery.machine.ts";
+import { draftReasonOf, INPUT_HIDDEN } from "./delivery.policy.ts";
 import type { StoredDelivery } from "./delivery.types.ts";
 import { advance, commit, refuse, settleActuated } from "./messaging-outbox.service.ts";
 import type { MessagingState } from "./messaging-state.service.ts";
@@ -7,10 +8,11 @@ import type { SubmitFailure, SubmitPort } from "./submit.port.ts";
 type SubmitAnswer = Awaited<ReturnType<SubmitPort["submit"]>>;
 
 /**
- * How a closed loop ends when it never saw the input clear (06-state-machines.md §3). It sent only Ctrl-A and
- * Ctrl-K, never the paste.
+ * How a closed loop ends when the input held text for its whole first look, or was not drawn
+ * (06-state-machines.md §3). Either way it sent the seat no key.
  */
-const CLEAR_NOT_OBSERVED = "clearNotObserved";
+const INPUT_NOT_EMPTY = "inputNotEmpty";
+const INPUT_UNAVAILABLE = "inputUnavailable";
 /** How a closed loop ends when it saw the input clear after its Enter. */
 const SUBMITTED = "submitted";
 
@@ -41,11 +43,15 @@ function writeAnswer(state: MessagingState, ready: StoredDelivery, receipt: Subm
     return;
   }
   const answered = receipt.value;
-  // A loop that never saw the input clear typed only Ctrl-A and Ctrl-K, never the paste, so the seat cannot
-  // have read the message: the row fails at once and the caller knows a resend is safe
-  // (15-fleet-commands.md §4.2).
-  if (answered.outcome.kind === CLEAR_NOT_OBSERVED) {
-    refuse(state, ready, { reason: "input did not clear: nothing pasted" });
+  // A loop that never saw the input empty typed nothing, so the seat cannot have read the message and whatever
+  // its input held is untouched: the row fails at once, with the reason that says which it was, and the caller
+  // knows a resend is safe (15-fleet-commands.md §4.2).
+  if (answered.outcome.kind === INPUT_NOT_EMPTY) {
+    refuse(state, ready, { reason: draftReasonOf(state.submit.inputKind?.(ready.recipient)) });
+    return;
+  }
+  if (answered.outcome.kind === INPUT_UNAVAILABLE) {
+    refuse(state, ready, { reason: INPUT_HIDDEN });
     return;
   }
   // Every other answered loop sent the paste, so it is `actuationOk` whatever it saw after: an echo the loop

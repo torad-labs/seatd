@@ -1,11 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
-  CLEAR,
   cooperative,
   dropsPaste,
   ENTER,
   hashOf,
-  ignoresClear,
   limits,
   neverClears,
   PASTE_END,
@@ -17,6 +15,7 @@ import {
   settle,
   swallowingFirstEnter,
 } from "./_submit-world.ts";
+import { INPUT_UNAVAILABLE } from "./input-line.policy.ts";
 import type { SubmitLimits } from "./submit.types.ts";
 
 const SEAT_EXIT_MS = 500;
@@ -26,8 +25,8 @@ const QUIET_CHANGE_MS = 32;
 const QUIET_CHANGE_SEEN_AT_MS = 35;
 
 describe("submit service: the closed loop", () => {
-  test("clears, pastes, sees the echo, presses Enter once and sees the input cleared", async () => {
-    const { clock, keyboard, screen, service } = rig({ tui: cooperative, line: "leftover" });
+  test("pastes into an empty input first, sees the echo, presses Enter once and sees the input cleared", async () => {
+    const { clock, keyboard, screen, service } = rig({ tui: cooperative });
 
     const result = await settle(clock, service.submit(seat, "hello"));
 
@@ -35,7 +34,7 @@ describe("submit service: the closed loop", () => {
       ok: true,
       value: { outcome: { kind: "submitted", attempts: 1 }, screenHash: hashOf(screen) },
     });
-    expect(keyboard.sent(seat)).toEqual([CLEAR, `${PASTE_START}hello${PASTE_END}`, ENTER]);
+    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}hello${PASTE_END}`, ENTER]);
     expect(clock.monotonicMs()).toBe(START_MS);
   });
 
@@ -45,7 +44,7 @@ describe("submit service: the closed loop", () => {
     const result = await settle(clock, service.submit(seat, "hello"));
 
     expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "inputNeverCleared", attempts: 1 });
-    expect(keyboard.sent(seat).slice(2)).toEqual([ENTER]);
+    expect(keyboard.sent(seat).slice(1)).toEqual([ENTER]);
     expect(clock.monotonicMs() - START_MS).toBe(limits.waitMs);
   });
 
@@ -58,25 +57,53 @@ describe("submit service: the closed loop", () => {
       ok: true,
       value: { outcome: { kind: "inputNeverCleared", attempts: 1 }, screenHash: hashOf(screen) },
     });
-    expect(keyboard.sent(seat).slice(2)).toEqual([ENTER]);
+    expect(keyboard.sent(seat).slice(1)).toEqual([ENTER]);
     expect(clock.monotonicMs() - START_MS).toBe(limits.waitMs);
   });
 });
 
-describe("submit service: a loop that stops short", () => {
-  test("pastes nothing when the cleared input is never seen empty", async () => {
-    const { clock, keyboard, screen, service } = rig({ tui: ignoresClear, line: "leftover" });
+describe("submit service: an input that is not empty", () => {
+  test("types nothing and leaves a draft as it was when the input is never seen empty", async () => {
+    const draft = "half a thought\nand a second line";
+    const { clock, keyboard, screen, service } = rig({ tui: cooperative, line: draft });
 
     const result = await settle(clock, service.submit(seat, "hello"));
 
     expect(result).toEqual({
       ok: true,
-      value: { outcome: { kind: "clearNotObserved", attempts: 0 }, screenHash: hashOf(screen) },
+      value: { outcome: { kind: "inputNotEmpty", attempts: 0 }, screenHash: hashOf(screen) },
     });
-    expect(keyboard.sent(seat)).toEqual([CLEAR]);
+    expect(keyboard.sent(seat)).toEqual([]);
+    expect(screen.readInputLine(seat)).toEqual({ ok: true, value: draft });
     expect(clock.monotonicMs() - START_MS).toBe(limits.waitMs);
   });
 
+  test("pastes once the writer of a draft has sent it and the input is empty within the wait", async () => {
+    const { clock, keyboard, screen, service } = rig({ tui: cooperative, line: "a draft being sent" });
+    clock.setTimer(SCREEN_CHANGE_MS, () => screen.show(seat, ""));
+
+    const result = await settle(clock, service.submit(seat, "hello"));
+
+    expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
+    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}hello${PASTE_END}`, ENTER]);
+    expect(clock.monotonicMs() - START_MS).toBe(SCREEN_CHANGE_MS);
+  });
+
+  test("types nothing when the input region is not drawn, which is no draft", async () => {
+    const { clock, keyboard, screen, service } = rig({ tui: cooperative, line: INPUT_UNAVAILABLE });
+
+    const result = await settle(clock, service.submit(seat, "hello"));
+
+    expect(result).toEqual({
+      ok: true,
+      value: { outcome: { kind: "inputUnavailable", attempts: 0 }, screenHash: hashOf(screen) },
+    });
+    expect(keyboard.sent(seat)).toEqual([]);
+    expect(clock.monotonicMs() - START_MS).toBe(limits.waitMs);
+  });
+});
+
+describe("submit service: a loop that stops short", () => {
   test("never presses Enter when the paste is not echoed", async () => {
     const { clock, keyboard, screen, service } = rig({ tui: dropsPaste });
 
@@ -86,7 +113,7 @@ describe("submit service: a loop that stops short", () => {
       ok: true,
       value: { outcome: { kind: "pasteNotEchoed", attempts: 0 }, screenHash: hashOf(screen) },
     });
-    expect(keyboard.sent(seat)).toEqual([CLEAR, `${PASTE_START}hello${PASTE_END}`]);
+    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}hello${PASTE_END}`]);
     expect(clock.monotonicMs() - START_MS).toBe(limits.waitMs);
   });
 
@@ -134,7 +161,7 @@ describe("submit service: waiting on the screen", () => {
     keyboard.onKeys((target, keys) => {
       if (keys.startsWith(PASTE_START)) {
         clock.setTimer(SCREEN_CHANGE_MS, () => screen.show(target, "hello"));
-      } else if (keys === CLEAR || keys === ENTER) {
+      } else if (keys === ENTER) {
         screen.show(target, "");
       }
     });
@@ -150,7 +177,7 @@ describe("submit service: waiting on the screen", () => {
     keyboard.onKeys((target, keys) => {
       if (keys.startsWith(PASTE_START)) {
         clock.setTimer(QUIET_CHANGE_MS, () => screen.showQuietly(target, "hello"));
-      } else if (keys === CLEAR || keys === ENTER) {
+      } else if (keys === ENTER) {
         screen.show(target, "");
       }
     });

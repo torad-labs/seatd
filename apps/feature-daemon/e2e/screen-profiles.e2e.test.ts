@@ -1,4 +1,9 @@
 import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
+import {
+  DRAFT_IN_INPUT,
+  DRAFT_WAIT_WINDOW_MS,
+  SCREEN_HOLDS_TEXT,
+} from "#features/messaging/delivery.policy.ts";
 import { awaitDelivery, awaitSeatGone } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
 import {
@@ -10,6 +15,7 @@ import {
   makeHome,
   type Recording,
   recordingLauncher,
+  scriptOf,
   unwrap,
 } from "./_harness.ts";
 import { CLEAR_SCREEN } from "./_terminal-codes.ts";
@@ -68,19 +74,22 @@ function harnessProfilesOption(harnessProfiles: string | undefined): { readonly 
   return { harnessProfiles };
 }
 
-/** Boots a daemon whose seats each play `screens`, one for each write, from their first. */
+/**
+ * Boots a daemon whose seats each play `screens`, one for each write, from their first. With `start`, each has
+ * drawn that screen already when it comes up.
+ */
 async function bootPlaying(
   home: DaemonHome,
-  options: { readonly screens: readonly string[]; readonly harnessProfiles?: string },
+  options: {
+    readonly screens: readonly string[];
+    readonly start?: string;
+    readonly harnessProfiles?: string;
+  },
 ): Promise<{ readonly daemon: BootedDaemon; readonly recording: Recording }> {
   const recording = createRecording();
-  const turns = options.screens.map((screen) => ({
-    output: new TextEncoder().encode(screen),
-    exitCode: undefined,
-  }));
   const daemon = await bootDaemon(home, {
     launcher: recordingLauncher(recording, {
-      scriptFor: () => ({ turns }),
+      scriptFor: scriptOf(options.screens, options.start),
       firstPid: FIRST_SIM_PID,
     }),
     ...harnessProfilesOption(options.harnessProfiles),
@@ -104,12 +113,12 @@ async function submitThrough(
 }
 
 describe("submit reads the input box of the harness a seat runs", () => {
-  /** The clear empties the box, the paste shows in it, and Enter empties it again. */
-  const BoxedSubmit = [EMPTY_BOX, boxedScreen("hello seat"), EMPTY_BOX];
+  /** The seat is up with its box empty, the paste shows in it, and Enter empties it again. */
+  const BoxedSubmit = [boxedScreen("hello seat"), EMPTY_BOX];
 
   test("a claude seat submits through its box: the dim placeholder reads empty, the banner and status are not input", async () => {
     const home = await homeWithAgents();
-    const { daemon, recording } = await bootPlaying(home, { screens: BoxedSubmit });
+    const { daemon, recording } = await bootPlaying(home, { screens: BoxedSubmit, start: EMPTY_BOX });
 
     const submitted = await submitThrough(daemon, {
       name: "claude-a",
@@ -123,7 +132,7 @@ describe("submit reads the input box of the harness a seat runs", () => {
 
   test("a codex seat reads its whole frame, so the same screens never read empty and nothing is pasted", async () => {
     const home = await homeWithAgents();
-    const { daemon, recording } = await bootPlaying(home, { screens: BoxedSubmit });
+    const { daemon, recording } = await bootPlaying(home, { screens: BoxedSubmit, start: EMPTY_BOX });
 
     const submitted = await submitThrough(daemon, { name: "codex-a", provider: "codex", text: "hello seat" });
 
@@ -133,7 +142,7 @@ describe("submit reads the input box of the harness a seat runs", () => {
 
   test("each generation of a seat is read as the harness it runs, never as the one before it", async () => {
     const home = await homeWithAgents();
-    const { daemon } = await bootPlaying(home, { screens: BoxedSubmit });
+    const { daemon } = await bootPlaying(home, { screens: BoxedSubmit, start: EMPTY_BOX });
     const generations = ["claude", "codex", "claude"];
 
     const outcomes: SubmitOutcome[] = [];
@@ -172,24 +181,52 @@ describe("messaging holds a paste for the dialogs of the harness a seat runs", (
   );
 
   test(
-    "a seat whose profile names no dialogs is pasted into over the same screen",
+    "a seat whose profile names no dialogs is not held for one: its whole frame is its input, so the dialog's words fail the row as a screen that holds text, and nothing is typed",
     async () => {
       const home = await homeWithAgents();
       const { daemon, recording } = await bootPlaying(home, {
-        screens: [TRUST_DIALOG, CLEAR_SCREEN, "host: hello", CLEAR_SCREEN],
+        screens: [TRUST_DIALOG],
         harnessProfiles: JSON.stringify([{ provider: "quill", executable: "quill" }]),
       });
       unwrap(await daemon.host.declare({ seat: "quill-a", provider: "quill", workDir: home.rootDir }));
       unwrap(await daemon.host.start({ seat: "quill-a" }));
       unwrap(await daemon.host.write({ seat: "quill-a", bytes: "render fixture" }));
+      const beforeMessage = recording.typedInto("quill-a").slice();
 
       const queued = unwrap(await daemon.host.sendMessage({ seat: "quill-a", text: "hello" }));
       const ended = await awaitDelivery(daemon, queued.messageId, { states: TERMINAL_STATES });
 
-      // Pasted and entered once. A profile that names no transcripts leaves nothing to confirm it in.
-      expect(ended.state).toBe("unverifiable");
-      expect(ended.attempts).toBe(1);
-      expect(recording.typedInto("quill-a").join("")).toContain("host: hello");
+      expect(ended.state).toBe("failed");
+      expect(ended.failureReason).toBe(SCREEN_HOLDS_TEXT);
+      expect(ended.failureKind).toBe("screen-holds-text");
+      expect(recording.typedInto("quill-a")).toEqual(beforeMessage);
+    },
+    DELIVERY_TEST_TIMEOUT_MS,
+  );
+});
+
+describe("a message to a claude seat whose input box holds a draft", () => {
+  test(
+    "waits on the draft in the box and fails as a draft in the input, with no key sent to the seat",
+    async () => {
+      const home = await homeWithAgents();
+      const { daemon, recording } = await bootPlaying(home, {
+        screens: [],
+        start: boxedScreen("a draft someone left"),
+      });
+      unwrap(await daemon.host.declare({ seat: "claude-a", provider: "claude", workDir: home.rootDir }));
+      unwrap(await daemon.host.start({ seat: "claude-a" }));
+      const beforeMessage = recording.typedInto("claude-a").slice();
+
+      const queued = unwrap(await daemon.host.sendMessage({ seat: "claude-a", text: "hello" }));
+      const ended = await awaitDelivery(daemon, queued.messageId, { states: TERMINAL_STATES });
+
+      expect(ended.state).toBe("failed");
+      expect(ended.failureReason).toBe(DRAFT_IN_INPUT);
+      expect(ended.failureKind).toBe("draft-in-input");
+      expect(ended.route).toBe("terminal");
+      expect(ended.updatedAt - ended.enqueuedAt).toBeGreaterThanOrEqual(DRAFT_WAIT_WINDOW_MS);
+      expect(recording.typedInto("claude-a")).toEqual(beforeMessage);
     },
     DELIVERY_TEST_TIMEOUT_MS,
   );

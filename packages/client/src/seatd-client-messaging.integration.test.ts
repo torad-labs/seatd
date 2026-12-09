@@ -20,7 +20,7 @@ describe("a message queued", () => {
       enqueuedAt: 1_760_700_000_000,
       updatedAt: 1_760_700_001_000,
       lastCheck: null,
-    };
+    } as const;
     const { daemon, seen } = startFleetDaemon([
       { ok: true, result: { messageId: "m-1", state: "queued" } },
       { ok: true, result: row },
@@ -32,21 +32,13 @@ describe("a message queued", () => {
     ).toEqual({ ok: true, value: { messageId: "m-1", state: "queued" } });
     expect(await client.deliveryStatus("m-1")).toEqual({
       ok: true,
+      // The row as the daemon sent it, its nulls unset, and no route or failure kind, which this daemon never named.
       value: {
-        messageId: "m-1",
-        sender: "host",
-        recipient: "builder-a",
-        text: "host: hello there",
-        normalizedHash: "abc123",
-        idempotencyKey: "k-1",
-        state: "confirmed",
-        attempts: 1,
+        ...row,
         failureReason: undefined,
-        baselineBytes: 2048,
-        priorMatches: 0,
-        enqueuedAt: 1_760_700_000_000,
-        updatedAt: 1_760_700_001_000,
         lastCheck: undefined,
+        route: "unknown",
+        failureKind: "unknown",
       },
     });
 

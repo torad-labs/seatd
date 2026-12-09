@@ -26,7 +26,6 @@ import type { DaemonConfig } from "./daemon-config.ts";
 import type { SeatsGraph } from "./daemon-seats.ts";
 import {
   createDeclarationReader,
-  createMessagingSubmitBridge,
   createSeatProcessReader,
   createStatusActivityBridge,
   createStatusDeclarationsBridge,
@@ -39,6 +38,7 @@ import {
 } from "./fleet-bridges.ts";
 import { fleetTranscriptsOf, recorderOf } from "./fleet-transcripts.ts";
 import { createMessageChannels } from "./message-channels.ts";
+import { createMessagingSubmitBridge } from "./messaging-submit-bridge.ts";
 import { createSeatControlBridge } from "./seat-control-bridge.ts";
 import { processReadsOf } from "./seat-reading.ts";
 import { createSeatSessionNames } from "./session-names.ts";
@@ -160,6 +160,7 @@ function messagingOf(deps: FleetDeps, transcripts: TranscriptLookup): MessagingS
     pasteConfirmWindowMs: config.pasteConfirmWindowMs,
     modalHoldWindowMs: config.modalHoldWindowMs,
     inputWaitWindowMs: config.inputWaitWindowMs,
+    draftWaitWindowMs: config.draftWaitWindowMs,
   });
 }
 

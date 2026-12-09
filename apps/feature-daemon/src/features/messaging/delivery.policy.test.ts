@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
   collapseWhitespace,
+  DRAFT_IN_INPUT,
+  draftReasonOf,
+  failureKindOf,
   MIN_MATCH_LENGTH,
   MODAL_HOLD_WINDOW_MS,
   messageBody,
@@ -44,5 +47,31 @@ describe("delivery policy stamping and normalization", () => {
   test("constants match doc 15", () => {
     expect(MIN_MATCH_LENGTH).toBe(DOC_MIN_MATCH_LENGTH);
     expect(MODAL_HOLD_WINDOW_MS).toBe(DOC_MODAL_HOLD_WINDOW_MS);
+  });
+});
+
+describe("the reason a message that found text in its seat's input fails with, and the kind it is named by", () => {
+  test("each place the text was read from has its own reason and kind, and every kind says nothing was pasted", () => {
+    const cases = [
+      ["box", "draft-in-input"],
+      ["composer", "draft-in-composer"],
+      ["screen", "screen-holds-text"],
+    ] as const;
+    for (const [input, kind] of cases) {
+      const reason = draftReasonOf(input);
+      expect(reason).toEndWith("nothing pasted");
+      expect(failureKindOf(reason)).toBe(kind);
+    }
+    expect(new Set(cases.map(([input]) => draftReasonOf(input))).size).toBe(cases.length);
+  });
+
+  test("a seat whose input kind is not known is read as the box, which is what the loop reads by default", () => {
+    expect(draftReasonOf(undefined)).toBe(DRAFT_IN_INPUT);
+  });
+
+  test("a failure that may have typed something has no kind", () => {
+    for (const reason of ["modal-held", "submit threw", "paste marker in text", undefined]) {
+      expect(failureKindOf(reason)).toBeNull();
+    }
   });
 });

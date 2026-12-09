@@ -32,19 +32,20 @@ interface Terminal {
   readonly turns: string[];
 }
 
-function terminal(seat: SeatName): Terminal {
+/** What an operator was typing into a seat's input box, for a world made to start with it there. */
+const OPERATOR_DRAFT = "the operator's unfinished draft";
+
+function terminal(seat: SeatName, draft: string): Terminal {
   const keyboard = createSeatKeyboardMemory();
   const screen = createScreenObserverMemory();
   const transcript = createTranscriptEdgeMemory();
   const turns: string[] = [];
-  let buffer = "the operator's unfinished draft";
+  let buffer = draft;
   keyboard.addSeat(seat);
   screen.show(seat, buffer);
   keyboard.onKeys((_seat, keys) => {
-    if (keys === "\u0001\u000b") {
-      buffer = "";
-    } else if (keys.startsWith(PASTE_START)) {
-      buffer = keys.slice(PASTE_START.length, -PASTE_END.length);
+    if (keys.startsWith(PASTE_START)) {
+      buffer += keys.slice(PASTE_START.length, -PASTE_END.length);
     } else if (keys === "\r") {
       turns.push(buffer);
       transcript.append(seat, buffer);
@@ -75,6 +76,8 @@ function enqueue(messaging: MessagingService, request: SendMessageRequest): stri
 }
 
 interface ChannelOptions {
+  /** What the seat's input box holds before anything is sent: nothing, by default. */
+  readonly draft?: string;
   readonly outcome?: MessageChannelOutcome | undefined;
   readonly prepareRefusal?: { readonly reason: string; readonly retryable: true };
   readonly hasChannel?: boolean;
@@ -134,7 +137,7 @@ function world(options: ChannelOptions = {}): ChannelWorld {
   const seat = seatName("recipient");
   const clock = createManualClock({ startMs: options.startMs ?? DEFAULT_START_MS });
   const seatInput = createSeatInputGate();
-  const ui = terminal(seat);
+  const ui = terminal(seat, options.draft ?? "");
   const channelMessages: string[] = [];
   const submit = createSubmitService({
     clock,
@@ -178,4 +181,4 @@ function world(options: ChannelOptions = {}): ChannelWorld {
   };
 }
 
-export { enqueue, world };
+export { enqueue, OPERATOR_DRAFT, world };

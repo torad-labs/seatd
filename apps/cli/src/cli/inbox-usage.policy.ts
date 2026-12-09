@@ -13,7 +13,10 @@ const INBOX_ACTIONS: readonly (readonly [synopsis: string, summary: string])[] =
     "send <seat> [--id <key>] [--from <label>] [--now] [--wait] [<text...>|-]",
     "enter a whole turn into the seat's box without clobbering drafts or dialogs; --now jumps ahead of the running turn; --wait blocks until the box takes the turn",
   ],
-  ["pending <seat>", "list queued, held, entering and returned messages on the seat's turn inbox"],
+  [
+    "pending <seat>",
+    "list queued, held, entering and returned messages on the seat's turn inbox; not send-message's messages, and not text sitting in the box",
+  ],
   [
     "cancel <seat> <id>",
     "take a waiting message back and report whether its words left none, box or dropped",
