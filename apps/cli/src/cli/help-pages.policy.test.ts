@@ -13,9 +13,9 @@ import { HELP_GROUPS } from "./usage.policy.ts";
  * command's page carries its own flags and examples rather than the shared options repeated.
  */
 
-const MOST_SUMMARY_LINES = 69;
+const MOST_SUMMARY_LINES = 70;
 const MOST_SUMMARY_BYTES = 3400;
-const TOPIC_COUNT = 50;
+const TOPIC_COUNT = 51;
 /** The lines of the first-seat quick start, after its heading. */
 const QUICK_START_LINE_COUNT = 4;
 
@@ -35,7 +35,7 @@ describe("the top-level summary's size and topics", () => {
   const summary = pageText(undefined);
   const lines = summary.split("\n");
 
-  test("is one screen: at most 69 lines and 3,400 bytes", () => {
+  test("is one screen: at most 70 lines and 3,400 bytes", () => {
     expect(lines.length).toBeLessThanOrEqual(MOST_SUMMARY_LINES);
     expect(new TextEncoder().encode(`${summary}\n`).length).toBeLessThanOrEqual(MOST_SUMMARY_BYTES);
   });

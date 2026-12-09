@@ -34,8 +34,8 @@ import { connectToDaemon } from "./fleet-connection.adapter.ts";
 import { isInspectionCommand, runInspection } from "./inspection-run.service.ts";
 import { type ReportContext, reportFailure } from "./report.service.ts";
 
-/** Commands that talk to the daemon over a connection the dispatcher opens for them. */
-type OwnConnection = "attach" | "doctor" | "version" | "legacy" | "top" | "stop";
+/** Commands that run themselves, opening a connection of their own when they need one. */
+type OwnConnection = "attach" | "doctor" | "version" | "upgrade" | "legacy" | "top" | "stop";
 type ConnectedCommand = Exclude<ParsedCommand, { readonly name: OwnConnection }>;
 
 /** Preserve the caller's environment; the daemon strips its own authority and denied keys. */

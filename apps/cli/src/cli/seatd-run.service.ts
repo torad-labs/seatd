@@ -2,6 +2,7 @@ import { runAttach } from "../commands/attach.handler.ts";
 import { doctorCommand, versionCommand } from "../commands/diagnostics.handler.ts";
 import { stopCommand } from "../commands/lifecycle.handler.ts";
 import { topCommand } from "../commands/top.handler.ts";
+import { upgradeCommand } from "../commands/upgrade.handler.ts";
 import { runInboxCli } from "../inbox/inbox-cli.service.ts";
 import type { Looks } from "../style/look.policy.ts";
 import { looksFor, styledOutput } from "../style/styled-output.policy.ts";
@@ -58,6 +59,8 @@ async function runParsed(input: {
       return await doctorCommand({ env: environment.env, rootFlag: options.root, report });
     case "version":
       return await versionCommand({ environment, rootFlag: options.root, report });
+    case "upgrade":
+      return await upgradeCommand(command, { environment, rootFlag: options.root, report });
     case "attach":
       return await runAttach({
         seat: command.seat,

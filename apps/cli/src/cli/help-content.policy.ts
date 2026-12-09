@@ -82,6 +82,7 @@ const SHORT_SUMMARIES: Readonly<Record<HelpTopic, string>> = {
   whoami: "who your token says you are",
   doctor: "check root, token and daemon",
   version: "print version and daemon protocol",
+  upgrade: "install a newer published release",
   workspace: "saved windows and panes",
   inbox: "turn-safe seat messaging",
 };
@@ -228,6 +229,13 @@ function exitCodesOf(command: CommandName): readonly HelpExitCode[] {
   ];
   // version answers 0 even when the daemon does not.
   if (command === "version") {
+    return codes;
+  }
+  if (command === "upgrade") {
+    codes.push({
+      code: EXIT_CODE.refused,
+      label: "refused with nothing replaced, or the build was replaced and a daemon restart failed",
+    });
     return codes;
   }
   if (UNKNOWN_EXIT_COMMANDS.has(command)) {

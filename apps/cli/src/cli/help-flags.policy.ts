@@ -73,6 +73,9 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "--message": "optional refusal text sent with --deny",
   "--draft":
     "press Enter once on the text whose id a look printed; without it, submit-draft only looks and presses nothing",
+  "--to": "install this published version, older or newer, rather than the latest",
+  "--check": "only say whether a newer release exists; nothing is downloaded or replaced",
+  "--rollback": "put back the build the last upgrade or rollback replaced",
 };
 
 /** Each value flag's placeholder, as the synopses write it. */
@@ -111,6 +114,7 @@ const FLAG_VALUE_NAMES: Readonly<Record<string, string>> = {
   "--annotations": "<json>",
   "--message": "<text>",
   "--draft": "<id>",
+  "--to": "<version>",
 };
 
 /** Flags whose shared words would mislead on one command. */

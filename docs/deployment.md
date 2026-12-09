@@ -299,6 +299,13 @@ there after launchd restarts the job.
 
 ## Upgrading or restarting the daemon without losing seats
 
+From a published release, `seatd upgrade` does steps 1 to 4 for you: it downloads the release for this platform,
+checks it against the release's `sha256sums.txt`, runs the new build once, replaces the programs and library in the
+folder `seatd` runs from (keeping the old build for `seatd upgrade --rollback`), restarts `seatd.service`, and
+`seatd-agy-mirror` and `seatd-web` if they are running, then runs `seatd doctor`'s checks. It never writes units or
+plists and never restarts the holder. Without systemd (macOS), restart the daemon as in step 3. See
+[cli-reference.md](cli-reference.md#upgrade). By hand, or for a build from source:
+
 1. Build again, or fetch and unpack the new release.
 2. From its folder, reinstall the programs:
 
