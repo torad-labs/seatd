@@ -107,7 +107,7 @@ describe("deliveryStatus for a message a draft stopped", () => {
     expect(lines.slice(OFF_LADDER_END, OFF_LADDER_END + FAILED_FACTS)).toEqual([
       "  attempts  0",
       "  reason    draft in the input box: nothing pasted",
-      "  means     nothing was typed: the seat's input held text for the whole wait, and that text was left as it is",
+      "  means     nothing was typed: the seat's input held text when the wait for it began and still held text when it ended, and that text was left as it is",
       "  next      seatd submit-draft b shows that text and presses nothing; send again once the input is empty",
     ]);
   });

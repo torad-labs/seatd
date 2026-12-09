@@ -4,8 +4,8 @@ import {
   DRAFT_WAIT_WINDOW_MS,
   MODAL_HOLD_WINDOW_MS,
 } from "#features/messaging/delivery.policy.ts";
-import { builderA, frameHash, pastes } from "./_messaging-outbox.ts";
-import { accepted, createMessagingWorld } from "./_messaging-world.ts";
+import { builderA, frameHash, outboxOnDisk, pastes } from "./_messaging-outbox.ts";
+import { accepted, createMessagingWorld, cycleFailures } from "./_messaging-world.ts";
 
 // What the messaging service does over the real seat, screen and submit services when a seat's input holds text
 // at a row's turn: a draft someone is writing, or a message the program moved back. The row waits with nothing
@@ -16,6 +16,8 @@ const DRAFT = "a draft the operator left";
 const DIALOG_EVERY_MS = 4000;
 /** How long the first dialog shows before it is answered. */
 const FIRST_HOLD_MS = 5000;
+/** How long a draft is seen before a dialog covers it. */
+const DRAFT_SEEN_MS = 1000;
 
 describe("a message to a seat whose input holds a draft", () => {
   test("waits queued with no byte sent and the draft as it was, and is pasted once the draft is gone", async () => {
@@ -152,5 +154,54 @@ describe("a draft that stays while dialogs come and go", () => {
     expect(world.outbox.get(sent.messageId)?.state).toBe("failed");
     expect(world.outbox.get(sent.messageId)?.failureReason).toBe(DRAFT_IN_INPUT);
     expect(world.typed("builder-a")).toBe("");
+  });
+
+  test("counts the time a dialog covers the input: text there on the first look after the window fails the message", async () => {
+    const world = await createMessagingWorld(["builder-a"]);
+    const terminal = world.terminal("builder-a");
+    terminal.holdDraft(DRAFT);
+    const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world" });
+    await world.pumpThrough();
+
+    // A dialog covers the draft a second later and is answered inside its own window, as the draft's window ends.
+    world.clock.advance(DRAFT_SEEN_MS);
+    terminal.showModal();
+    await world.pumpThrough();
+    world.clock.advance(DRAFT_WAIT_WINDOW_MS - DRAFT_SEEN_MS);
+    terminal.clearModal();
+    await world.pumpThrough();
+
+    expect(world.outbox.get(sent.messageId)?.state).toBe("failed");
+    expect(world.outbox.get(sent.messageId)?.failureReason).toBe(DRAFT_IN_INPUT);
+    expect(world.typed("builder-a")).toBe("");
+  });
+});
+
+describe("an intent write that fails once a dialog was answered", () => {
+  test("leaves the message held with nothing typed, and a dialog that shows next is still a new hold", async () => {
+    const { outbox, faults } = outboxOnDisk();
+    const world = await createMessagingWorld(["builder-a"], { openOutbox: () => outbox });
+    const terminal = world.terminal("builder-a");
+    terminal.showModal();
+    const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world" });
+    await world.pumpThrough();
+
+    world.clock.advance(FIRST_HOLD_MS);
+    terminal.clearModal();
+    faults.isRefusingWrites = true;
+    expect(await cycleFailures(world.pump())).toEqual(["the outbox cannot be written"]);
+    faults.isRefusingWrites = false;
+    expect(world.typed("builder-a")).toBe("");
+
+    // Past the first hold's window another dialog shows: it has shown for moments only, so the row is held on.
+    world.clock.advance(MODAL_HOLD_WINDOW_MS);
+    terminal.showModal();
+    await world.pumpThrough();
+    expect(world.outbox.get(sent.messageId)?.state).toBe("actuating");
+
+    terminal.clearModal();
+    await world.pumpThrough();
+    expect(world.outbox.get(sent.messageId)?.state).toBe("actuated");
+    expect(pastes(world)).toEqual(["builder-a: host: hello world"]);
   });
 });

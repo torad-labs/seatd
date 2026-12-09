@@ -100,8 +100,10 @@ function waitForInput(state: MessagingState, row: StoredDelivery): Waited {
  * Waits for an input that holds text to empty. The text is a draft someone is writing, a message the program moved
  * back to its input, or the message before this one that a busy program has not taken yet, and no key that would
  * clear it is ever sent. So the row is left as the store has it, nothing written or typed, and looked at again next
- * cycle, until the input is empty or this daemon has found text in it for the window; then it fails with nothing
- * pasted and that text as it was, and a resend is safe once the input is empty.
+ * cycle, until the input is empty, or holds text on a look made once the window has passed since this daemon first
+ * found text in it; then it fails with nothing pasted and that text as it was, and a resend is safe once the input
+ * is empty. The window is one stretch of the clock from that first look: the time a modal covers the input counts,
+ * so the wait has one end whatever shows over the input, and the row fails only on a look that sees text there.
  */
 function waitForDraft(state: MessagingState, row: StoredDelivery): Waited {
   return waitOrRefuse(state, row, {
@@ -226,8 +228,11 @@ function passGates(state: MessagingState, row: StoredDelivery, failures: unknown
     return waitForDraft(state, row);
   }
   state.draftWaitSince.delete(row.messageId);
+  const ready = writeIntent(state, row);
+  // Dropped only once the intent is written: a write that throws leaves the row held, and a modal that shows next
+  // must still find that its frame was clear.
   state.clearSinceHold.delete(row.messageId);
-  return { kind: "ready", row: writeIntent(state, row) };
+  return { kind: "ready", row: ready };
 }
 
 /**

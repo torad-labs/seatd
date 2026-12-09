@@ -416,8 +416,8 @@ seatd --json deliveryStatus "$message_id"
   | State | Means |
   |---|---|
   | `queued` | Accepted and waiting for its turn at the seat. Nothing typed yet; it can still fail. |
-  | `actuating` | At the seat: being typed, or waiting for a dialog or for text in its input to clear. |
-  | `actuated` | Sent. On the terminal route `attempts` 1 means Enter was pressed. 0 means seatd did not see the message entered: the paste was not seen in the input, or a daemon restart cut the turn short, so the text may sit unsent in the input or may have been taken; read the seat's screen before resending. The transcript does not show it yet: a busy program keeps a turn in its own queue. |
+  | `actuating` | At the seat: being typed, or waiting for a dialog to close, for its input box to be drawn, or for text in its input to clear. |
+  | `actuated` | Its turn at the seat is over. On the terminal route `attempts` 1 means Enter was pressed. 0 means seatd did not see the message entered: the paste was not seen in the input, or a daemon restart cut the turn short, so the text may sit unsent in the input, may have been taken, or may never have been typed; read the seat's screen before resending. The transcript does not show it yet: a busy program keeps a turn in its own queue. |
   | `confirmed` | Delivered: the seat's transcript shows it. The only state that means delivered. |
   | `unverifiable` | Never seen in the transcript within 180 s. It may have been read, wait in the program's queue, sit unsent in the seat's input, or, when a daemon restart cut its turn short, never have been typed. Read the seat's screen before resending. A native-channel `unverifiable` can later become `confirmed` — query the existing id rather than resending. |
   | `failed` | Not delivered; `failureReason` says why in words. `failureKind` names the failures that sent the seat no key (`draft-in-input`, `draft-in-composer`, `screen-holds-text`, `input-hidden`, `input-not-shown`) and is `null` for every other, which may have typed something. Read `failureKind`, never the reason's words. |
@@ -425,7 +425,9 @@ seatd --json deliveryStatus "$message_id"
   edits it. While it holds text (a draft someone is writing, a message the program moved back to its input, or one it
   has not taken yet), no key is sent, the text stays exactly as it was, and the message waits where it is, with the
   seat's later messages behind it. Text still there after the wait (`SEATD_DRAFT_WAIT_WINDOW_MS`, 20 s by default)
-  fails the message; text that appears between that wait and the message's own turn fails it sooner. `failureKind`
+  fails the message; text that appears between that wait and the message's own turn fails it sooner. The wait is one
+  stretch of the clock from the first look that found text, and the time a dialog covers the input counts: a message
+  fails on a draft only on a look that sees text there, at least that long after the first one that did. `failureKind`
   says what held the text:
   - `draft-in-input`: the input box the program's profile names. `seatd submit-draft SEAT` shows the text and
     presses nothing, and submits it only when you then say so.

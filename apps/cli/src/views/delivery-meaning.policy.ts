@@ -25,18 +25,20 @@ function only(means: string): DeliveryMeaning {
   return { means, next: undefined };
 }
 
+/** What seatd saw of a draft that failed a message: text at the look that began the wait and at the one that ended it. */
+const DRAFT_STAYED =
+  "nothing was typed: the seat's input held text when the wait for it began and still held text when it ended, and that text was left as it is";
+
 function failedMeaning(row: DeliveryFacts): DeliveryMeaning {
   switch (row.failureKind) {
     case "draft-in-input":
       return {
-        means:
-          "nothing was typed: the seat's input held text for the whole wait, and that text was left as it is",
+        means: DRAFT_STAYED,
         next: `seatd submit-draft ${row.recipient} shows that text and presses nothing; send again once the input is empty`,
       };
     case "draft-in-composer":
       return {
-        means:
-          "nothing was typed: the seat's input held text for the whole wait, and that text was left as it is",
+        means: DRAFT_STAYED,
         next: `seatd read-screen ${row.recipient} shows that text; send again once the input is empty`,
       };
     case "screen-holds-text":
@@ -58,14 +60,16 @@ function failedMeaning(row: DeliveryFacts): DeliveryMeaning {
 function typedMeaning(row: DeliveryFacts): DeliveryMeaning {
   switch (row.state) {
     case "actuating":
-      return only("at the seat now: being typed, or waiting for a dialog or for text in its input to clear");
+      return only(
+        "at the seat now: being typed, or waiting for a dialog to close, for its input box to be drawn, or for text in its input to clear",
+      );
     case "actuated":
       // No Enter counted: the loop pasted and did not see its text, or a restart cut the turn short, after which
       // seatd knows neither whether it pasted nor whether it pressed Enter.
       if (row.attempts === 0) {
         return {
           means:
-            "seatd did not see this message entered: its text may sit unsent in the seat's input, or the seat may have taken it",
+            "seatd did not see this message entered: its text may sit unsent in the seat's input, the seat may have taken it, or it may never have been typed",
           next: `seatd read-screen ${row.recipient} before sending it again`,
         };
       }
@@ -76,7 +80,7 @@ function typedMeaning(row: DeliveryFacts): DeliveryMeaning {
       if (row.attempts === 0) {
         return {
           means:
-            "never seen in the seat's transcript, and seatd did not see it entered: its text may sit unsent in the seat's input, or the seat may have taken it",
+            "never seen in the seat's transcript, and seatd did not see it entered: its text may sit unsent in the seat's input, the seat may have taken it, or it may never have been typed",
           next: `seatd read-screen ${row.recipient} before sending it again`,
         };
       }
@@ -88,16 +92,20 @@ function typedMeaning(row: DeliveryFacts): DeliveryMeaning {
   }
 }
 
-/** A message that went over the program's channel or as a line to a pipe seat: no key was typed for it. */
+/**
+ * A message that goes over the program's channel or as a line to a pipe seat: no key is typed for it. A send that
+ * threw, or a daemon restart in the middle of its turn, leaves seatd not knowing whether it went, so no state here
+ * says that it did.
+ */
 function handedMeaning(row: DeliveryFacts, how: string): DeliveryMeaning {
   switch (row.state) {
     case "actuating":
       return only(`at the seat now: being ${how}`);
     case "actuated":
-      return only(`${how}; the seat's transcript does not show it yet`);
+      return only(`its turn to be ${how} is over; the seat's transcript does not show it yet`);
     default:
       return only(
-        `never seen in the seat's transcript after it was ${how}: it may have been read, or may not have arrived`,
+        "never seen in the seat's transcript: it may have been read, or may never have reached the seat's program",
       );
   }
 }

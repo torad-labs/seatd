@@ -21,6 +21,8 @@ function meaningOf(input: Partial<Facts> & Pick<Facts, "state">): {
 const TYPED_WORDS = /typed|Enter|pasted|input/u;
 /** A claim that no Enter reached the seat, which seatd cannot make for a row a restart interrupted. */
 const NOT_PRESSED = /not pressed|was not entered/u;
+/** A claim that a message went to the seat's program, which seatd cannot make once a send threw or a restart cut it short. */
+const WENT = /after it was|^sent|^handed/u;
 /** Words that say how a message travelled. */
 const TRAVEL_WORDS = /typed|Enter|pasted|channel|line/u;
 
@@ -56,6 +58,19 @@ describe("what a delivery's state tells the one who sent it", () => {
     expect(meaningOf({ state: "actuated", attempts: 1 }).means).toContain("typed and entered");
   });
 
+  test("a typed message seatd did not see entered may never have been typed, whether or not its transcript window has run out", () => {
+    for (const state of ["actuated", "unverifiable"] as const) {
+      const unseen = meaningOf({ state, attempts: 0 });
+      expect(unseen.means).toContain("never have been typed");
+      expect(unseen.means).not.toMatch(NOT_PRESSED);
+      expect(unseen.next).toContain("seatd read-screen worker-1");
+    }
+  });
+
+  test("a message at the seat may be waiting for its input box to be drawn", () => {
+    expect(meaningOf({ state: "actuating" }).means).toContain("input box to be drawn");
+  });
+
   test("an unverifiable message is never called safe to send again, and a typed one points at the seat's screen", () => {
     for (const route of ROUTES) {
       expect(meaningOf({ state: "unverifiable", attempts: 1, route }).means).not.toContain("safe");
@@ -72,6 +87,14 @@ describe("a message that was not typed", () => {
           const { means } = meaningOf({ state, attempts, route });
           expect(means).not.toMatch(TYPED_WORDS);
         }
+      }
+    }
+  });
+
+  test("one whose turn is over is never said to have gone: a send that threw or a restart leaves that unknown", () => {
+    for (const route of ["channel", "pipe"] as const) {
+      for (const state of ["actuated", "unverifiable"] as const) {
+        expect(meaningOf({ state, attempts: 0, route }).means).not.toMatch(WENT);
       }
     }
   });
