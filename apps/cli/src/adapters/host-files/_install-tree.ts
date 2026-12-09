@@ -16,6 +16,8 @@ import {
  */
 
 const EXECUTABLE_MODE = 0o755;
+/** A library's mode, as a release lays it out, named so it holds whatever the umask of the machine running the tests. */
+const LIBRARY_MODE = 0o644;
 const OCTAL = 8;
 const PERMISSION_DIGITS = -3;
 
@@ -60,7 +62,7 @@ function makeInstalled(
 ): void {
   mkdirSync(folder, { recursive: true });
   writeFileSync(`${folder}/seatd`, input.executable, { mode: EXECUTABLE_MODE });
-  writeFileSync(`${folder}/libseatd_screen.so`, input.library);
+  writeFileSync(`${folder}/libseatd_screen.so`, input.library, { mode: LIBRARY_MODE });
   for (const applet of APPLETS) {
     if (input.copies?.includes(applet) === true) {
       writeFileSync(`${folder}/${applet}`, input.executable, { mode: EXECUTABLE_MODE });
