@@ -1,3 +1,4 @@
+import { BUILD_HELLO_CAPABILITIES } from "@seatd/protocol/build-capabilities";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { PROTOCOL_VERSION_1 } from "@seatd/protocol/protocol-version";
 import type { CliEnvironment, Environment } from "../cli/cli-environment.types.ts";
@@ -99,8 +100,9 @@ export async function doctorCommand(input: {
 
 /**
  * `version`: this build's version, always, and the daemon's protocol and capabilities when it answers. `--json` adds
- * the commit, the platform, Bun's version and the protocol this CLI speaks. A daemon that does not answer is reported
- * as unreachable with the reason; the exit is 0 either way.
+ * the commit, the platform, Bun's version, the protocol this CLI speaks and the capabilities this build's daemon
+ * advertises, which a dependent reads to judge the build without starting a daemon. A daemon that does not answer is
+ * reported as unreachable with the reason; the exit is 0 either way.
  */
 export async function versionCommand(input: {
   readonly environment: CliEnvironment;
@@ -117,6 +119,7 @@ export async function versionCommand(input: {
     commit: buildCommit() ?? sourceCommit() ?? null,
     ...hostFacts(),
     protocol: PROTOCOL_VERSION_1,
+    capabilities: [...BUILD_HELLO_CAPABILITIES],
     daemon: daemonWire(daemon),
   };
   return reportSuccess(input.report, { wire, out, err: [] });

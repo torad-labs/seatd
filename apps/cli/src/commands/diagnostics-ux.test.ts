@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { BUILD_HELLO_CAPABILITIES } from "@seatd/protocol/build-capabilities";
+import { CAPABILITY } from "@seatd/protocol/capabilities";
 import type { CliEnvironment } from "../cli/cli-environment.types.ts";
 import { startDaemonHint } from "../cli/doctor-remediation.policy.ts";
 import { runSeatd } from "../cli/seatd-run.service.ts";
@@ -83,7 +85,7 @@ function checkNamed(reply: Reply, name: string): WireCheck | undefined {
 }
 
 describe("version --json with no daemon", () => {
-  test("names the build, its host and its protocol, says the daemon is unreachable and why, and exits 0", async () => {
+  test("names the build, its host, its protocol and what its daemon serves, says the daemon is unreachable and why, and exits 0", async () => {
     const result = await run(["version", "--json", "--root", nowhere()]);
 
     expect(result.code).toBe(0);
@@ -98,9 +100,13 @@ describe("version --json with no daemon", () => {
         arch: expect.any(String),
         bun: Bun.version,
         protocol: 1,
+        capabilities: [...BUILD_HELLO_CAPABILITIES],
         daemon: { reachable: false, version: null, protocol: null, hint: START_HINT },
       },
     });
+    // The build's list is the hello's whole list, from the four protocol 1 names on, with no daemon to ask.
+    expect(BUILD_HELLO_CAPABILITIES.slice(0, 1)).toEqual([CAPABILITY.attachEventDiverged]);
+    expect(BUILD_HELLO_CAPABILITIES).toContain(CAPABILITY.seatLifecycle);
     const commit = reply.result.commit ?? null;
     expect(commit === null || SHORT_COMMIT.test(commit)).toBe(true);
     expect(reply.result.daemon?.reason).toContain("no host token");
