@@ -44,7 +44,11 @@ describe("the services an upgrade restarts", () => {
       ],
       holder: "not restarted",
     });
-    expect(await systemctlCalls(systemd.log)).toEqual([
+    // The daemon unit's Environment= is read with the database, as often as that is; the units are asked in order.
+    const asked = (await systemctlCalls(systemd.log)).filter(
+      (call) => !call.endsWith("--property=Environment --value"),
+    );
+    expect(asked).toEqual([
       "--user is-active seatd.service",
       "--user show seatd.service --property=ExecStart --value",
       "--user restart seatd.service",

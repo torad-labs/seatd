@@ -57,8 +57,25 @@ function openFilesIn(entry: Entry, limit: number): Read<OpenFiles> {
   return known({ files, descriptors: files.length });
 }
 
+/** The paths its open files name, or unreadable past the limit. */
+function pathsIn(entry: Entry, limit: number): Read<readonly string[]> {
+  const files = openFilesIn(entry, limit);
+  if (files.kind !== "known") {
+    return files;
+  }
+  return known(files.value.files.map((file) => file.path));
+}
+
 /** The reads a scripted process can be made to refuse, as a hidden or racing entry on a real host would. */
-export type MemoryRead = "fact" | "identity" | "threads" | "children" | "openFiles" | "environment" | "use";
+export type MemoryRead =
+  | "fact"
+  | "identity"
+  | "threads"
+  | "children"
+  | "openFiles"
+  | "openPaths"
+  | "environment"
+  | "use";
 
 /** What a scripted process holds beyond its fact. Its children are the processes whose parent it is. */
 export interface MemoryProcess {
@@ -109,6 +126,8 @@ export function createProcessFactsMemory(
       table.get(fact.pid)?.holds.isReadingTerminal === true,
     openFiles: (pid: number, limit: number): Read<OpenFiles> =>
       readOf(table, { pid, read: "openFiles" }, (entry) => openFilesIn(entry, limit)),
+    openPaths: (pid: number, limit: number): Read<readonly string[]> =>
+      readOf(table, { pid, read: "openPaths" }, (entry) => pathsIn(entry, limit)),
     environment: (pid: number, names: readonly string[]): Read<ReadonlyMap<string, string | undefined>> =>
       readOf(table, { pid, read: "environment" }, (entry) => {
         const variables = new Map(Object.entries(entry.holds.environment ?? {}));

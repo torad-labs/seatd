@@ -23,6 +23,27 @@ import {
 
 afterAll(cleanUpWorld);
 
+describe("a disk that refuses a full flush", () => {
+  test("is named once, as a notice, and the upgrade goes on", async () => {
+    const { home, installed } = newHome();
+    const { base } = await releaseServer(home, { latest: NEWER });
+    const said = "this filesystem refused F_FULLFSYNC (errno 45)";
+
+    const done = await upgrade({
+      mode: { kind: "latest" },
+      home,
+      installed,
+      base,
+      systemctl: `${home}/nowhere`,
+      disk: { flush: (): void => undefined, notice: (): string => said },
+    });
+
+    expect(done.exitCode).toBe(0);
+    expect(done.reply).toMatchObject({ ok: true, result: { changed: true, notice: said } });
+    expect(buildPicture(installed)).toMatchObject(installedBuild(NEWER));
+  });
+});
+
 describe("upgrading to the latest release", () => {
   test("swaps the build in, keeps the old one whole, turns a copied applet into a link, and leaves units in the archive", async () => {
     const { home, installed } = newHome();

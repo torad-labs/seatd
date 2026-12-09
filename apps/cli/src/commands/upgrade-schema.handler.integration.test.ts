@@ -1,12 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import {
-  createProcessFactsMemory,
-  type MemoryRead,
-  type ProcessFactsMemory,
-} from "@seatd/host/process-facts.memory";
-import { parseProcessStart } from "@seatd/host/process-start";
 import { buildScript, makeInstalled, pictureOf } from "../adapters/host-files/_install-tree.ts";
 import { migrateCommand, writeDatabaseAt } from "../adapters/sqlite/_database-file.ts";
+import { seatdProgram } from "./_seatd-processes.ts";
 import { systemdStandIn } from "./_systemd-stand-in.ts";
 import {
   buildPicture,
@@ -36,39 +31,6 @@ afterAll(cleanUpWorld);
 
 function databaseIn(home: string): string {
   return `${home}/root/seatd.db`;
-}
-
-const DAEMON_PID = 4242;
-
-/** A process table holding one running seatd daemon, which holds `database` open, or whose open files cannot be read. */
-function daemonHolding(database: string, input: { readonly isHidden?: boolean } = {}): ProcessFactsMemory {
-  const processes = createProcessFactsMemory();
-  const unreadable: MemoryRead[] = [];
-  if (input.isHidden === true) {
-    unreadable.push("openFiles");
-  }
-  const start = parseProcessStart("1000");
-  if (start === undefined) {
-    throw new Error("no start");
-  }
-  processes.put(
-    {
-      pid: DAEMON_PID,
-      start,
-      parent: 1,
-      group: DAEMON_PID,
-      terminal: 0,
-      foregroundGroup: 0,
-      cpuTicks: 0,
-      run: "sleeping",
-      command: "seatd-daemon",
-    },
-    {
-      openFiles: [{ descriptor: 7, isWritable: true, device: 1n, inode: 2n, path: database }],
-      unreadable,
-    },
-  );
-  return processes;
 }
 
 describe("--to a release", () => {
@@ -235,7 +197,7 @@ describe("a running daemon whose database is not at this shell's root", () => {
       installed,
       base,
       systemctl: `${home}/nowhere`,
-      processes: daemonHolding(elsewhere),
+      processes: seatdProgram({ holds: elsewhere }),
     });
 
     expect(done.exitCode).toBe(REFUSED_EXIT);
@@ -264,7 +226,7 @@ describe("a running seatd daemon whose open files cannot be read", () => {
       installed,
       base,
       systemctl: `${home}/nowhere`,
-      processes: daemonHolding(`${home}/other-root/seatd.db`, { isHidden: true }),
+      processes: seatdProgram({ holds: `${home}/other-root/seatd.db`, isHidden: true }),
     });
 
     expect(done.reply).toMatchObject({ ok: false, error: "DATABASE_UNKNOWN" });
@@ -281,7 +243,7 @@ describe("a running seatd daemon whose open files cannot be read", () => {
       installed,
       base,
       systemctl: `${home}/nowhere`,
-      processes: daemonHolding(`${home}/other-root/seatd.db`, { isHidden: true }),
+      processes: seatdProgram({ holds: `${home}/other-root/seatd.db`, isHidden: true }),
     });
 
     expect(done.exitCode).toBe(0);

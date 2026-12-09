@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { describe, expect, test } from "../_darwin-tests.ts";
 import { createRealProcessWorld } from "../_process-world.ts";
 import { processFactsContract } from "../process-facts.contract.ts";
@@ -215,6 +216,10 @@ describe("macOS's reads of open files and commands", () => {
           const { files, descriptors } = known(darwinFacts().openFiles(child.pid, ROOMY));
           expect(files.filter((open) => open.inode === BigInt(ino)).length).toBe(HELD_FILES);
           expect(descriptors).toBeGreaterThanOrEqual(HELD_FILES);
+          expect(darwinFacts().openPaths(child.pid, HELD_FILES - 1).kind).toBe("unreadable");
+          const paths = known(darwinFacts().openPaths(child.pid, ROOMY));
+          const held = realpathSync(file);
+          expect(paths.filter((path) => path === held).length).toBe(HELD_FILES);
         },
       );
     }));

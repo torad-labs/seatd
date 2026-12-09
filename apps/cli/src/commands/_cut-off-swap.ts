@@ -1,7 +1,8 @@
 import { DATABASE_SCHEMA } from "@seatd/protocol/database-schema";
 import { APPLETS, type BuildSays, buildScript, makeInstalled } from "../adapters/host-files/_install-tree.ts";
-import { moveJournal, placeName, prepareSwap } from "../adapters/host-files/build-swap.adapter.ts";
+import { prepareSwap } from "../adapters/host-files/build-swap.adapter.ts";
 import { openStaging } from "../adapters/host-files/install-folder.adapter.ts";
+import { moveJournal, placeName } from "../adapters/host-files/swap-steps.adapter.ts";
 import { NEWER, OLD_BUILD, RELEASE_SAYS } from "./_upgrade-world.ts";
 
 /* A swap cut off part way, as a kill or a power cut leaves one in an installed folder, for the next run to settle. */

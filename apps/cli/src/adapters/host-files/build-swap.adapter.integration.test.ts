@@ -1,17 +1,12 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import type { DatabaseState } from "../../upgrade/database-guard.policy.ts";
-import { APPLETS, buildScript, makeInstalled, pictureOf } from "./_install-tree.ts";
-import {
-  completeSwap,
-  JOURNAL_FILE,
-  moveJournal,
-  placeName,
-  prepareSwap,
-  type Swap,
-} from "./build-swap.adapter.ts";
-import { openStaging, sweepStaging } from "./install-folder.adapter.ts";
+import { buildScript, makeInstalled, pictureOf } from "./_install-tree.ts";
+import { A_OPENS, at, B_OPENS, cleanUpSwaps, cutOff, NAMES, preparedSwap } from "./_prepared-swap.ts";
+import { completeSwap } from "./build-swap.adapter.ts";
+import { sweepStaging } from "./install-folder.adapter.ts";
 import { recoverSwap } from "./swap-recovery.adapter.ts";
+import { JOURNAL_FILE, moveJournal, placeName } from "./swap-steps.adapter.ts";
 
 /*
  * A swap cut off at each of its steps, as a kill, a crash or a power cut leaves it: the folder must hold the old build
@@ -21,71 +16,16 @@ import { recoverSwap } from "./swap-recovery.adapter.ts";
  * placing fails part way, and whose undoing fails too, keeps the old build whole until a later run can put it back.
  */
 
-const NAMES: readonly string[] = ["libseatd_screen.so", "seatd", ...APPLETS];
-/** The schema build A opens; B opens one more, as a release that adds a migration. */
-const A_OPENS = 7;
-const B_OPENS = 8;
 const PAST_BOTH = 9;
+/** What a recovery says of a swap whose private folder, or the build it kept, is gone. */
+const GONE_UNCHANGED = /is gone, .*; nothing was changed$/u;
 const NO_DATABASE: DatabaseState = { kind: "absent" };
-const folders: string[] = [];
 
-afterAll(() => {
-  for (const folder of folders.splice(0)) {
-    rmSync(folder, { recursive: true, force: true });
-  }
-});
-
-/** An installed folder of build A, with build B ready in a swap's private folder, and the swap prepared. */
-function preparedSwap(): {
-  readonly folder: string;
-  readonly staging: string;
-  readonly swap: Swap;
-  readonly before: Readonly<Record<string, string>>;
-} {
-  const home = `${Bun.env.TMPDIR ?? "/tmp"}/seatd-swap-${crypto.randomUUID()}`;
-  folders.push(home);
-  const folder = `${home}/seatd`;
-  makeInstalled(folder, { executable: buildScript("1.0.0"), library: "library A", copies: ["seatd-holder"] });
-  const before = pictureOf(folder);
-  const staging = openStaging(folder);
-  if (!staging.ok) {
-    throw new Error(staging.error.reason);
-  }
-  makeInstalled(`${staging.value}/next`, { executable: buildScript("2.0.0"), library: "library B" });
-  const swap = prepareSwap({
-    folder,
-    staging: staging.value,
-    ready: { folder: `${staging.value}/next`, names: NAMES },
-    action: "upgraded",
-    from: "1.0.0",
-    to: "2.0.0",
-    fromOpens: A_OPENS,
-    toOpens: B_OPENS,
-    keptOpens: A_OPENS,
-  });
-  if (!swap.ok) {
-    throw new Error(swap.error.reason);
-  }
-  return { folder, staging: staging.value, swap: swap.value, before };
-}
-
-/** A swap cut off with its "placing" journal in place and its first `placed` names placed. */
-function cutOff(placed: number): ReturnType<typeof preparedSwap> {
-  const prepared = preparedSwap();
-  moveJournal(prepared.swap, "placing");
-  for (const entry of prepared.swap.journal.names.slice(0, placed)) {
-    placeName(prepared.swap, entry.name);
-  }
-  return prepared;
-}
+afterAll(cleanUpSwaps);
 
 /** What a folder holds of the swap's own files, which must all be gone once it is settled. */
 function leftovers(folder: string): readonly string[] {
   return readdirSync(folder).filter((name) => name.startsWith(".seatd-upgrade"));
-}
-
-function at(schema: number): () => Promise<DatabaseState> {
-  return () => Promise.resolve({ kind: "at", schema });
 }
 
 describe("a swap cut off while placing names, over a database the old build opens", () => {
@@ -285,5 +225,27 @@ describe("a swap whose placing fails", () => {
     });
     expect(pictureOf(folder)).toEqual(before);
     expect(leftovers(folder)).toEqual([]);
+  });
+});
+
+describe("a swap whose private folder is gone", () => {
+  test.each([
+    ["its whole folder", ""],
+    ["the old build it kept", "/kept"],
+  ])("missing %s is left as it is, and says so", async (_case, part) => {
+    const { folder, staging } = cutOff(2);
+    rmSync(`${staging}${part}`, { recursive: true });
+    const left = pictureOf(folder);
+
+    const settled = await recoverSwap(folder, { database: at(A_OPENS) });
+
+    expect(settled).toMatchObject({
+      ok: false,
+      error: {
+        code: "INSTALL_INTERRUPTED",
+        reason: expect.stringMatching(GONE_UNCHANGED),
+      },
+    });
+    expect(pictureOf(folder)).toEqual(left);
   });
 });

@@ -1,6 +1,6 @@
 /*
  * The one fake in `seatd upgrade`'s tests: a stand-in `systemctl` that answers as a user manager would, saying which
- * units run and which program each starts, and writes down every call it took.
+ * units run, which program each starts and the environment it gives it, and writes down every call it took.
  */
 
 /** The units the stand-in reports running: the daemon, the gateway and the holder; the mirror is not. */
@@ -22,6 +22,8 @@ interface SystemdShape {
   readonly runs: string;
   /** A shell command a restart of seatd.service runs first, as a new daemon migrating the database before it fails. */
   readonly onRestart?: string | undefined;
+  /** What the units' Environment= shows, as `systemctl show` prints it; none unless given. */
+  readonly environment?: string | undefined;
 }
 
 /** A `systemctl` that answers as a user manager would for `shape`, and writes down every call. */
@@ -39,7 +41,7 @@ async function systemdStandIn(
     "shift",
     'case "$1" in',
     `  is-active) for unit in ${RUNNING_UNITS.join(" ")}; do [ "$unit" = "$2" ] && { echo active; exit 0; }; done; echo inactive; exit 3 ;;`,
-    `  show) echo "{ path=${shape.runs}/seatd-daemon ; argv[]=${shape.runs}/seatd-daemon ; ignore_errors=no }"; exit 0 ;;`,
+    `  show) [ "$3" = --property=Environment ] && { echo '${shape.environment ?? ""}'; exit 0; }; echo "{ path=${shape.runs}/seatd-daemon ; argv[]=${shape.runs}/seatd-daemon ; ignore_errors=no }"; exit 0 ;;`,
     `  restart) [ "$2" = seatd.service ] && { ${shape.onRestart ?? "true"}; }; [ "$2" = '${shape.failing ?? ""}' ] && { echo "Job for $2 failed." >&2; exit 1; }; exit 0 ;;`,
     "esac",
     "exit 1",

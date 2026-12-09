@@ -1251,7 +1251,12 @@ back to the old build while the old build can open the database, and forward to 
 build has moved the database past the old one (the services start the daemon from the folder after a reboot or a
 crash, so a daemon may start from a half-placed folder before the next `seatd upgrade`). When neither build is known
 to open the database, or it cannot be read, nothing is touched: `INSTALL_INTERRUPTED` says where each build is (the
-old one whole in the run's folder under `kept/`, the new one's remaining files under `next/`) and what to do.
+old one whole in the run's folder under `kept/`, the new one's remaining files under `next/`) and what to do. Going
+either way destroys nothing of the other build: each entry about to be replaced is kept first (a hard link, or a link
+made anew), so a settling that is itself cut off can still be settled the other way if the database moved in between,
+and whichever way the last one goes, the folder holds that build whole and `.seatd-previous` the other. A journal whose
+run folder, or (while files were being placed) whose `kept/`, is gone changes nothing and is `INSTALL_INTERRUPTED`:
+neither build can be put back whole from it, so install one by hand and remove the journal.
 Leftover download folders (`.seatd-upgrade-*`) are removed. `--check` reports what it settled under `recovered`
 (`{"action":"undone"|"finished","from":"...","to":"..."}`), and `current` is then the version the folder holds. Any
 other mode that settled one stops there, exit 4 `EARLIER_UPGRADE_SETTLED`, naming the version the folder now holds,
@@ -1262,7 +1267,8 @@ again. After a change was finished this way no service was restarted onto it, an
 folders holding them are flushed to the disk, so a power cut finds the journal only beside files that are there whole.
 On Linux that is `fsync`. On macOS, `fsync` stops at the drive's cache, so `F_FULLFSYNC` is asked for as well, which
 reaches the media; a filesystem that does not support it (some network filesystems) gets the `fsync` alone, and a power
-cut there may lose the most recent writes.
+cut there may lose the most recent writes. A run that met such a filesystem says so once, under `notice` in JSON (and
+as a `disk` line otherwise), and goes on.
 
 In order:
 
@@ -1279,14 +1285,22 @@ In order:
    refuses one at a higher schema than its own, so a build whose `schema` is lower than the database's is
    `DATABASE_NEWER` and nothing is replaced; this is what stops a `--to` an older release or a `--rollback` from
    leaving the daemon unable to start. The database is read just before the swap, after the download and the trial,
-   and it is every `seatd.db` a running seatd process of this user holds open (wherever its root is: a drop-in's
-   `SEATD_ROOT`, a second daemon on another root) together with the one this shell's root names (`--root`,
-   `SEATD_ROOT`, or the default), the newest deciding. A kept build is also judged by the schema written beside it when
+   and it is every `seatd.db` a running daemon of this user holds open (wherever its root is: a drop-in's
+   `SEATD_ROOT`, a second daemon on another root), the one in the root `seatd.service`'s `Environment=` names (drop-ins
+   included, as `systemctl --user show` merges them), for a daemon not running now, and the one this shell's root
+   names (`--root`, `SEATD_ROOT`, or the default), the newest deciding. Only processes named `seatd-daemon` or
+   `seatd` (the multi-call binary, whose daemon runs as `seatd daemon`) are read, as no other program opens
+   `seatd.db`. On Linux each one's descriptors are read from their links in `/proc/<pid>/fd` alone, so a file on a
+   mount that no longer answers cannot hang the run; macOS's libproc reads each descriptor's vnode, and has no read of
+   the path alone. A descriptor opened or closed while the table is read is not a reason to refuse: the database a
+   daemon holds is open throughout. A kept build is also judged by the schema written beside it when
    it was kept (`.seatd-previous/.database-schema`); with neither, it is `DATABASE_UNKNOWN` over an existing database.
    A database that cannot be read, or a running seatd process whose open files cannot be read, is `DATABASE_UNKNOWN`
    for a move to a build that opens a lower schema than the one in place; a build that opens at least as much is let
-   through, since it opens anything the build in place does. With no daemon running and no database at this shell's
-   root, as on a fresh install, any build is let through.
+   through, since it opens anything the build in place does. With no daemon running, no root named by the unit, and no
+   database at this shell's root, as on a fresh install, any build is let through. A root set only through the unit's
+   `EnvironmentFile=` is not seen while the daemon is stopped: run `seatd upgrade` with that `SEATD_ROOT` (or
+   `--root`), or with the daemon running.
 5. The build in place is kept first, by hard link into the run's private folder, and both journals the swap needs are
    written there and flushed with everything else, then the first is renamed beside the build. Then each new file is
    renamed over the old one, libraries first, then `seatd`, then the links, so every path names a whole old file or a whole new one at every moment and a
@@ -1323,7 +1337,7 @@ Already on the latest release, or newer than it, prints so and changes nothing, 
   a program from another folder, which is named, and was not restarted). The full result rides along.
 
 ```json
-{"ok":true,"command":"upgrade","result":{"changed":true,"action":"upgraded","from":"0.1.0","to":"0.2.0","folder":"/home/me/.local/lib/seatd","previous":"/home/me/.local/lib/seatd/.seatd-previous","replaced":[{"name":"seatd","was":"file","target":null},"..."],"units":[{"unit":"seatd.service","outcome":"restarted","reason":null,"program":null},{"unit":"seatd-agy-mirror.service","outcome":"notActive","reason":null,"program":null},{"unit":"seatd-web.service","outcome":"notActive","reason":null,"program":null}],"holder":"not restarted","doctor":{"checks":["..."],"startOrder":["seatd-holder","seatd-daemon"]}}}
+{"ok":true,"command":"upgrade","result":{"changed":true,"action":"upgraded","from":"0.1.0","to":"0.2.0","folder":"/home/me/.local/lib/seatd","previous":"/home/me/.local/lib/seatd/.seatd-previous","replaced":[{"name":"seatd","was":"file","target":null},"..."],"units":[{"unit":"seatd.service","outcome":"restarted","reason":null,"program":null},{"unit":"seatd-agy-mirror.service","outcome":"notActive","reason":null,"program":null},{"unit":"seatd-web.service","outcome":"notActive","reason":null,"program":null}],"holder":"not restarted","notice":null,"doctor":{"checks":["..."],"startOrder":["seatd-holder","seatd-daemon"]}}}
 ```
 
 A unit's `outcome` is `restarted`, `notActive`, `failed`, `unreachable`, `elsewhere` (with the `program` it runs) or

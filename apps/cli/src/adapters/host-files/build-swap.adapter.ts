@@ -1,4 +1,4 @@
-import { chmodSync, linkSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import type { DatabaseState } from "../../upgrade/database-guard.policy.ts";
 import {
@@ -8,17 +8,23 @@ import {
   type SwapDirection,
   type SwapJournal,
   type SwapName,
-  type SwapPhase,
 } from "../../upgrade/swap-journal.policy.ts";
 import { type DiskFlush, flushFolder, flushPath } from "./durable-files.adapter.ts";
 import { causeOf, entryAt } from "./folder-entry.adapter.ts";
-import {
-  closeStaging,
-  type InstallRefusal,
-  PREVIOUS_FOLDER,
-  SCHEMA_RECORD,
-} from "./install-folder.adapter.ts";
+import { type InstallRefusal, SCHEMA_RECORD } from "./install-folder.adapter.ts";
 import type { ReadyBuild } from "./release-unpack.adapter.ts";
+import {
+  draftOf,
+  duplicateEntry,
+  endSwap,
+  JOURNAL_FILE,
+  keepReplaced,
+  moveJournal,
+  placeName,
+  type Swap,
+  stagingOf,
+  undoSwap,
+} from "./swap-steps.adapter.ts";
 
 /*
  * Replacing the installed build with a ready one while the programs it runs keep running, so that at every moment the
@@ -30,41 +36,15 @@ import type { ReadyBuild } from "./release-unpack.adapter.ts";
  *   2. The "placing" journal is renamed beside the build, before the first rename of a name.
  *   3. Each name of the new build is renamed over the old one: a path always names a whole file, and a running daemon
  *      keeps the library it mapped. A death here is settled by the next run, back or forward as the database allows
- *      (swap-journal.policy.ts); going back renames each kept name back, which needs no new room either.
+ *      (swap-journal.policy.ts); going back renames each kept name back, keeping the new entry in `next/`, which needs no
+ *      new room for either build's bytes (swap-steps.adapter.ts).
  *   4. The "keeping" journal is renamed over the first, which needs no new room, and the kept build becomes
  *      `.seatd-previous`. A death here is finished by the next run.
  *   5. The journal is removed, then the swap's folder. A death between the two leaves a folder the next run sweeps.
  */
 
-const JOURNAL_FILE = ".seatd-upgrade.journal";
 const JOURNAL_MODE = 0o600;
 const RECORD_MODE = 0o644;
-
-/** A swap about to run or being recovered: the installed folder, its journal, and how its writes reach the disk. */
-interface Swap {
-  readonly folder: string;
-  readonly journal: Omit<SwapJournal, "phase">;
-  readonly disk?: DiskFlush | undefined;
-}
-
-function stagingOf(swap: Swap): string {
-  return `${swap.folder}/${swap.journal.staging}`;
-}
-
-/** Where the journal of `phase` waits in the swap's folder until it is renamed beside the build. */
-function draftOf(swap: Swap, phase: SwapPhase): string {
-  return `${stagingOf(swap)}/journal-${phase}`;
-}
-
-/** Puts a copy of the entry at `from` at `to`: a hard link to the same file, or a new link naming the same target. */
-function duplicateEntry(from: string, to: string): void {
-  const entry = entryAt(from);
-  if (entry.kind === "link") {
-    symlinkSync(entry.target, to);
-  } else {
-    linkSync(from, to);
-  }
-}
 
 /** What each of the build's names is in the folder now, or the name that is neither a file nor a link. */
 function namesNow(folder: string, ready: ReadyBuild): Result<readonly SwapName[], string> {
@@ -150,74 +130,6 @@ function prepareSwap(input: {
   return ok(swap);
 }
 
-/** Puts the journal of `phase`, written when the swap was prepared, beside the build: one rename, no new room. */
-function moveJournal(swap: Swap, phase: SwapPhase): void {
-  renameSync(draftOf(swap, phase), `${swap.folder}/${JOURNAL_FILE}`);
-  flushPath(swap.folder, swap.disk);
-}
-
-/** Moves the kept build to `.seatd-previous`, the one kept before into the swap's folder. Runs again safely. */
-function keepReplaced(swap: Swap): void {
-  const kept = `${stagingOf(swap)}/kept`;
-  const previous = `${swap.folder}/${PREVIOUS_FOLDER}`;
-  if (entryAt(kept).kind === "absent") {
-    return;
-  }
-  if (entryAt(previous).kind !== "absent") {
-    renameSync(previous, `${stagingOf(swap)}/discarded-${crypto.randomUUID()}`);
-  }
-  renameSync(kept, previous);
-  flushPath(swap.folder, swap.disk);
-}
-
-/** Ends a swap: the journal first, then the swap's folder, which only a journal could still have needed. */
-function endSwap(swap: Swap): void {
-  rmSync(`${swap.folder}/${JOURNAL_FILE}`, { force: true });
-  flushPath(swap.folder, swap.disk);
-  closeStaging(stagingOf(swap));
-}
-
-/**
- * Puts the build that was in place back, last placed first: each kept name renamed over what replaced it, and a name
- * that was not there before removed once it was placed. Only renames and removals, so it needs no new room.
- */
-function undoSwap(swap: Swap): void {
-  const staging = stagingOf(swap);
-  for (const entry of [...swap.journal.names].reverse()) {
-    const kept = `${staging}/kept/${entry.name}`;
-    if (entryAt(kept).kind !== "absent") {
-      renameSync(kept, `${swap.folder}/${entry.name}`);
-    } else if (entry.was === "absent" && entryAt(`${staging}/next/${entry.name}`).kind === "absent") {
-      rmSync(`${swap.folder}/${entry.name}`, { force: true });
-    }
-  }
-  flushPath(swap.folder, swap.disk);
-  endSwap(swap);
-}
-
-/** Places one name of the ready build: its entry renamed over the folder's. */
-function placeName(swap: Swap, name: string): void {
-  renameSync(`${stagingOf(swap)}/next/${name}`, `${swap.folder}/${name}`);
-}
-
-/**
- * Places every name not placed yet, moves the journal on to "keeping" if it is not there, keeps the replaced build and
- * ends the swap: how a swap is finished, by the run that began it or by a later one.
- */
-function finishSwap(swap: Swap): void {
-  for (const entry of swap.journal.names) {
-    if (entryAt(`${stagingOf(swap)}/next/${entry.name}`).kind !== "absent") {
-      placeName(swap, entry.name);
-    }
-  }
-  flushPath(swap.folder, swap.disk);
-  if (entryAt(draftOf(swap, "keeping")).kind !== "absent") {
-    moveJournal(swap, "keeping");
-  }
-  keepReplaced(swap);
-  endSwap(swap);
-}
-
 /** Why a swap that failed part way does not go back to the old build. */
 function whyNotBack(direction: SwapDirection): string {
   if (direction.kind === "stay") {
@@ -292,5 +204,4 @@ function completeSwap(swap: Swap, database: DatabaseState): Result<readonly Swap
   return ok(swap.journal.names);
 }
 
-export type { Swap };
-export { completeSwap, finishSwap, JOURNAL_FILE, moveJournal, placeName, prepareSwap, stagingOf, undoSwap };
+export { completeSwap, prepareSwap };

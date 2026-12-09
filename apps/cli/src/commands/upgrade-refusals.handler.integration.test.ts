@@ -69,7 +69,7 @@ describe("a release that is refused", () => {
     expect(done.reply).toMatchObject({ ok: false, error: code });
     expect(String(done.reply.reason)).toContain(said);
     expect(buildPicture(installed)).toEqual(before);
-    expect(await systemctlCalls(systemd.log)).toEqual([]);
+    expect((await systemctlCalls(systemd.log)).filter((call) => call.includes("restart"))).toEqual([]);
   });
 });
 

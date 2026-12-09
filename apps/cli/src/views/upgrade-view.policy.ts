@@ -56,6 +56,8 @@ interface UpgradeDone {
   readonly executableName: string;
   /** Each daemon unit's outcome, or undefined where there is no systemd to ask. */
   readonly units: readonly UnitResult[] | undefined;
+  /** What the run's writes could not be made to do on this disk, said once. */
+  readonly notice?: string | undefined;
 }
 
 /** What a person reads of a change an earlier run left half done. */
@@ -71,6 +73,14 @@ function recoveredWire(recovered: RecoveredSwap | undefined): JsonObject | null 
     return null;
   }
   return { action: recovered.kind, from: recovered.from, to: recovered.to };
+}
+
+/** The line about what the disk would not do, when it would not. */
+function noticeBlock(notice: string | undefined, look: Look): Block {
+  if (notice === undefined) {
+    return [];
+  }
+  return [markLine({ look, isDone: true, text: [toned("dim", notice)] })];
 }
 
 /** The line about a settled earlier change, when there was one. */
@@ -185,6 +195,9 @@ function doneBlock(done: UpgradeDone, look: Look): Block {
       ],
     });
   }
+  if (done.notice !== undefined) {
+    fields.push({ label: "disk", value: [toned("dim", done.notice)] });
+  }
   return [...lines, ...fieldLines(fields, "  ")];
 }
 
@@ -212,8 +225,18 @@ function doneWire(done: UpgradeDone): JsonObject {
     })),
     units,
     holder: "not restarted",
+    notice: done.notice ?? null,
   };
 }
 
 export type { RecoveredSwap, ReplacedName, UnitResult, UpgradeCheck, UpgradeDone };
-export { checkBlock, checkWire, doneBlock, doneWire, recoveredBlock, recoveredWire, unchangedBlock };
+export {
+  checkBlock,
+  checkWire,
+  doneBlock,
+  doneWire,
+  noticeBlock,
+  recoveredBlock,
+  recoveredWire,
+  unchangedBlock,
+};

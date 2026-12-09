@@ -1,3 +1,4 @@
+import { chooseNamedRoot } from "@seatd/protocol/root-folder";
 import { entryAt } from "../adapters/host-files/folder-entry.adapter.ts";
 import { folderOfProgram } from "../adapters/host-files/install-folder.adapter.ts";
 import {
@@ -5,6 +6,7 @@ import {
   SYSTEMD_BOOTED,
   systemctlFolders,
   systemctlIn,
+  unitEnvironment,
   unitProgram,
   unitState,
 } from "../adapters/systemd/user-units.adapter.ts";
@@ -95,5 +97,29 @@ async function restartDaemonUnits(input: {
   }, Promise.resolve([]));
 }
 
+/**
+ * The root the daemon's unit names in its environment (SEATD_ROOT, or the name it had before), for a daemon that is not
+ * running now; undefined where there is no systemctl, the unit cannot be read, or it names none.
+ */
+async function daemonUnitRoot(input: {
+  readonly env: Env;
+  readonly systemctlFolders?: readonly string[] | undefined;
+}): Promise<string | undefined> {
+  const program = systemctlIn(systemctlFolders({ named: input.systemctlFolders, env: input.env }));
+  if (program === undefined) {
+    return undefined;
+  }
+  const [daemon = "seatd.service"] = RESTARTED_UNITS;
+  const variables = await unitEnvironment(program, { unit: daemon, env: input.env });
+  if (variables === undefined) {
+    return undefined;
+  }
+  const root = chooseNamedRoot(variables);
+  if (!root.ok) {
+    return undefined;
+  }
+  return root.value;
+}
+
 export type { UnitResult };
-export { restartDaemonUnits };
+export { daemonUnitRoot, restartDaemonUnits };

@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import type { DatabaseState } from "../../upgrade/database-guard.policy.ts";
-import { directionOf, parseJournal } from "../../upgrade/swap-journal.policy.ts";
-import { finishSwap, JOURNAL_FILE, type Swap, stagingOf, undoSwap } from "./build-swap.adapter.ts";
+import { directionOf, parseJournal, type SwapPhase } from "../../upgrade/swap-journal.policy.ts";
 import type { DiskFlush } from "./durable-files.adapter.ts";
 import { causeOf, entryAt } from "./folder-entry.adapter.ts";
 import type { InstallRefusal } from "./install-folder.adapter.ts";
+import { finishSwap, JOURNAL_FILE, type Swap, stagingOf, undoSwap } from "./swap-steps.adapter.ts";
 
 /*
  * Settling a swap an earlier run left (build-swap.adapter.ts), at the start of every `seatd upgrade`, under the lock.
@@ -39,6 +39,18 @@ function stayRefusal(swap: Swap, reason: string): InstallRefusal {
   };
 }
 
+/** What a swap needs to be settled and no longer has: its folder, or, while placing, the kept build in it. */
+function missingPart(swap: Swap, phase: SwapPhase): string | undefined {
+  const staging = stagingOf(swap);
+  if (entryAt(staging).kind !== "folder") {
+    return `its folder ${staging}`;
+  }
+  if (phase === "placing" && entryAt(`${staging}/kept`).kind !== "folder") {
+    return `the old build it kept in ${staging}/kept`;
+  }
+  return undefined;
+}
+
 /**
  * Settles a swap an earlier run left, as its journal and the database allow: cut off while keeping the old build, it is
  * finished; cut off while placing names, it is undone while the old build opens the database, finished once only the
@@ -61,6 +73,14 @@ async function recoverSwap(
   }
   const { phase, ...rest } = journal.value;
   const swap: Swap = { folder, journal: rest, disk: input.disk };
+  const missing = missingPart(swap, phase);
+  if (missing !== undefined) {
+    return err({
+      code: "INSTALL_INTERRUPTED",
+      reason: `an earlier upgrade from ${rest.from} to ${rest.to} was cut off, and ${missing} is gone, so neither build can be put back whole from it; nothing was changed`,
+      hint: `install a build in ${folder} by hand (docs/deployment.md), then remove ${path}; seatd upgrade works again after that`,
+    });
+  }
   const direction = directionOf(journal.value, await input.database());
   if (direction.kind === "stay") {
     return err(stayRefusal(swap, direction.reason));

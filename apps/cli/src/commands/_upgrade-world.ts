@@ -8,6 +8,7 @@ import {
   makeInstalled,
   pictureOf,
 } from "../adapters/host-files/_install-tree.ts";
+import type { DiskFlush } from "../adapters/host-files/durable-files.adapter.ts";
 import type { Output } from "../cli/cli-environment.types.ts";
 import type { UpgradeMode } from "../cli/upgrade-command.policy.ts";
 import { PLAIN_LOOKS } from "../style/look.policy.ts";
@@ -185,6 +186,8 @@ async function upgrade(input: {
   readonly systemctl: string;
   readonly processes?: ProcessFacts | undefined;
   readonly isSystemdHere?: boolean | undefined;
+  /** How writes reach the disk: this host's own unless a test gives one. */
+  readonly disk?: DiskFlush | undefined;
 }): Promise<UpgradeRun> {
   const out: string[] = [];
   const output: Output = {
@@ -211,6 +214,7 @@ async function upgrade(input: {
         systemctlFolders: [input.systemctl],
         systemdBooted: await systemdMarker(input.home, input.isSystemdHere === true),
         processes: input.processes ?? createProcessFactsMemory(),
+        disk: input.disk,
       },
     },
   );

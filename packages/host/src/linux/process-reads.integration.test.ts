@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { testsOn } from "../_platform-tests.ts";
 import type { ProcessFact, Read } from "../process-facts.port.ts";
+import { openPathsOf } from "./open-files.ts";
 import { createLinuxProcessFacts } from "./process-facts.adapter.ts";
 
 /*
@@ -137,6 +138,22 @@ function openFilesTests(): void {
   });
 }
 
+function openPathsTests(): void {
+  test("open paths are read from the links alone: a file that is not there is still named, a socket is not", async () => {
+    const write = async (root: string): Promise<unknown> => {
+      await run(["mkdir", "-p", `${root}/${PID}/fd`]);
+      // Nothing is at this path: a read that touched the file, as a stat does, could not name it.
+      await run(["ln", "-s", "/nowhere/hung-mount/seatd.db", `${root}/${PID}/fd/${LOG}`]);
+      await run(["ln", "-s", "socket:[4242]", `${root}/${PID}/fd/${NOTES}`]);
+      return undefined;
+    };
+    expect(await withProc(write, (root) => openPathsOf(root, { pid: PID, limit: ROOMY }))).toEqual([
+      "/nowhere/hung-mount/seatd.db",
+    ]);
+    expect(await withProc(write, (root) => openPathsOf(root, { pid: PID, limit: 1 }))).toBeUndefined();
+  });
+}
+
 function environmentTests(): void {
   test("an environment past its bound is unreadable, and a name written twice answers its first value", async () => {
     const long = (root: string): Promise<number> =>
@@ -167,6 +184,7 @@ describe("Linux's /proc reader, for the observation core", () => {
   replacedRootTests();
   childrenTests();
   openFilesTests();
+  openPathsTests();
   environmentTests();
 });
 

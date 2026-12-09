@@ -1,5 +1,6 @@
 /*
- * The user's systemd, as `seatd upgrade` asks it: whether a unit is running, which program it runs, and a restart.
+ * The user's systemd, as `seatd upgrade` asks it: whether a unit is running, which program it runs, the environment
+ * it gives that program, and a restart.
  * `systemctl` is looked for on the PATH and then where distributions put it, so a host that keeps it elsewhere (NixOS)
  * still finds it; a test gives a folder holding a stand-in. No unit file is ever read or written here: they carry the
  * person's own drop-ins.
@@ -24,6 +25,11 @@ const UNIT_STATES: ReadonlySet<string> = new Set([
 ]);
 /** The program an ExecStart runs, as `systemctl show` prints it: `{ path=/…/seatd-daemon ; argv[]=… }`. */
 const EXEC_PATH = /(?:^|[{;]\s*)path=(?<path>[^ ;]+)/u;
+
+/** One assignment of `systemctl show --property=Environment`: bare, or in double quotes when it holds a space. */
+const ASSIGNMENT = /"(?<quoted>(?:[^"\\]|\\.)*)"|(?<bare>[^\s"]+)/gu;
+/** A backslash escape inside a quoted assignment. */
+const ESCAPED = /\\(?<character>.)/gu;
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -113,6 +119,33 @@ async function unitProgram(
   return EXEC_PATH.exec(run.stdout)?.groups?.path;
 }
 
+/**
+ * The variables `unit` sets for its program with Environment= lines, its drop-ins' included, as the manager merged
+ * them; undefined when that cannot be read. EnvironmentFile= is not read: the manager reads those files only as it
+ * starts the unit.
+ */
+async function unitEnvironment(
+  program: string,
+  input: { readonly unit: string; readonly env: Env },
+): Promise<Readonly<Record<string, string>> | undefined> {
+  const run = await systemctl(program, {
+    words: ["show", input.unit, "--property=Environment", "--value"],
+    env: input.env,
+  });
+  if (run.exitCode !== 0) {
+    return undefined;
+  }
+  const variables: Record<string, string> = {};
+  for (const match of run.stdout.matchAll(ASSIGNMENT)) {
+    const assignment = match.groups?.bare ?? match.groups?.quoted?.replaceAll(ESCAPED, "$<character>") ?? "";
+    const equals = assignment.indexOf("=");
+    if (equals > 0) {
+      variables[assignment.slice(0, equals)] = assignment.slice(equals + 1);
+    }
+  }
+  return variables;
+}
+
 /** Restarts `unit`; undefined when it restarted, else what systemctl said. */
 async function restartUnit(
   program: string,
@@ -126,4 +159,12 @@ async function restartUnit(
 }
 
 export type { UnitState };
-export { restartUnit, SYSTEMD_BOOTED, systemctlFolders, systemctlIn, unitProgram, unitState };
+export {
+  restartUnit,
+  SYSTEMD_BOOTED,
+  systemctlFolders,
+  systemctlIn,
+  unitEnvironment,
+  unitProgram,
+  unitState,
+};

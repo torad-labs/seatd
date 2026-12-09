@@ -9,17 +9,21 @@ import { entryAt } from "./folder-entry.adapter.ts";
  */
 
 /**
- * Asks the drive to write out its cache, as macOS's F_FULLFSYNC does: true when the host did, false where it could not
- * (a filesystem that does not support it), where the fsync already asked was all there was.
+ * What reaches the drive's media after an fsync, where the host has more than fsync: macOS's F_FULLFSYNC. A filesystem
+ * that does not support it (some network filesystems) had the fsync alone; `notice` then says so, once, for the run's
+ * output.
  */
-type DiskFlush = (descriptor: number) => boolean;
+interface DiskFlush {
+  flush(descriptor: number): void;
+  notice(): string | undefined;
+}
 
 /** Flushes the file or folder at `path` to the disk: its data and, for a folder, its entries. */
 function flushPath(path: string, disk: DiskFlush | undefined): void {
   const descriptor = openSync(path, "r");
   try {
     fsyncSync(descriptor);
-    disk?.(descriptor);
+    disk?.flush(descriptor);
   } finally {
     closeSync(descriptor);
   }

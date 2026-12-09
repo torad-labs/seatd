@@ -1,23 +1,28 @@
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
+import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { ok, type Result } from "@seatd/protocol/protocol-result";
-import { JOURNAL_FILE } from "../adapters/host-files/build-swap.adapter.ts";
 import type { DiskFlush } from "../adapters/host-files/durable-files.adapter.ts";
 import {
   closeStaging,
-  notWritable,
   type OwnInstall,
   openStaging,
   PREVIOUS_FOLDER,
 } from "../adapters/host-files/install-folder.adapter.ts";
 import { type Recovered, versionAfter } from "../adapters/host-files/swap-recovery.adapter.ts";
-import { takeUpgradeLock } from "../adapters/sqlite/upgrade-lock.sqlite.ts";
+import { JOURNAL_FILE } from "../adapters/host-files/swap-steps.adapter.ts";
 import type { CliEnvironment } from "../cli/cli-environment.types.ts";
 import { CLI_VERSION } from "../cli/cli-version.ts";
 import type { CliFailure } from "../cli/exit-codes.policy.ts";
 import { type ReportContext, reportFailure, reportSuccess } from "../cli/report.service.ts";
 import type { UpgradeCommand, UpgradeMode } from "../cli/upgrade-command.policy.ts";
-import { databaseNow } from "../upgrade/daemon-database.service.ts";
-import { type Installed, installedOf, lockOf, settleEarlier } from "../upgrade/installed-folder.service.ts";
+import {
+  databaseOf,
+  type Installed,
+  installedOf,
+  lockOf,
+  settleEarlier,
+  settleForCheck,
+} from "../upgrade/installed-folder.service.ts";
 import { MULTICALL_NAME } from "../upgrade/release-assets.policy.ts";
 import {
   type ChangeSite,
@@ -33,6 +38,7 @@ import { finishChange } from "../upgrade/upgrade-finish.service.ts";
 import {
   checkBlock,
   checkWire,
+  noticeBlock,
   recoveredBlock,
   recoveredWire,
   unchangedBlock,
@@ -90,24 +96,14 @@ async function checkCommand(context: UpgradeContext): Promise<number> {
   if (!latest.ok) {
     return reportFailure(context.report, { failure: latest.error });
   }
-  let recovered: Recovered | undefined;
-  if (installed.ok && notWritable(installed.value.install.folder) === undefined) {
-    const lock = takeUpgradeLock(installed.value.install.folder);
-    if (lock.ok) {
-      try {
-        const settled = await settleEarlier(installed.value, {
-          rootFlag: context.rootFlag,
-          env: context.environment.env,
-        });
-        if (!settled.ok) {
-          return reportFailure(context.report, { failure: settled.error });
-        }
-        recovered = settled.value;
-      } finally {
-        lock.value.release();
-      }
-    }
+  const settled = await settleForCheck(installed, {
+    rootFlag: context.rootFlag,
+    env: context.environment.env,
+  });
+  if (!settled.ok) {
+    return reportFailure(context.report, { failure: settled.error });
   }
+  const recovered = settled.value;
   let currentText = CLI_VERSION;
   if (recovered !== undefined) {
     currentText = versionAfter(recovered);
@@ -121,9 +117,17 @@ async function checkCommand(context: UpgradeContext): Promise<number> {
     return reportFailure(context.report, { failure: installed.error, result: checkWire(check) });
   }
   const look = context.report.looks.out;
+  let notice: string | undefined;
+  if (installed.ok) {
+    notice = installed.value.disk?.notice();
+  }
+  let wire: JsonObject = { ...checkWire(check), recovered: recoveredWire(recovered) };
+  if (notice !== undefined) {
+    wire = { ...wire, notice };
+  }
   return reportSuccess(context.report, {
-    wire: { ...checkWire(check), recovered: recoveredWire(recovered) },
-    out: [...recoveredBlock(recovered, look), ...checkBlock(check, look)],
+    wire,
+    out: [...recoveredBlock(recovered, look), ...noticeBlock(notice, look), ...checkBlock(check, look)],
     err: [],
   });
 }
@@ -135,7 +139,7 @@ async function checkCommand(context: UpgradeContext): Promise<number> {
  */
 function settledInstead(
   recovered: Recovered,
-  input: { readonly folder: string; readonly report: ReportContext },
+  input: { readonly folder: string; readonly report: ReportContext; readonly notice: string | undefined },
 ): number {
   const now = versionAfter(recovered);
   let did = "undid";
@@ -150,7 +154,13 @@ function settledInstead(
       reason: `an earlier seatd upgrade from ${recovered.from} to ${recovered.to} was cut off, and this run ${did} it; ${input.folder} holds seatd ${now}, and nothing else was changed`,
       hint,
     }),
-    result: { changed: false, current: now, folder: input.folder, recovered: recoveredWire(recovered) },
+    result: {
+      changed: false,
+      current: now,
+      folder: input.folder,
+      recovered: recoveredWire(recovered),
+      notice: input.notice ?? null,
+    },
   });
 }
 
@@ -174,7 +184,7 @@ async function replaceBuild(input: {
   readonly target: string | undefined;
   readonly context: UpgradeContext;
 }): Promise<Result<{ readonly to: string; readonly replaced: readonly SwapName[] }, CliFailure>> {
-  const { install, platform, processes, disk } = input.installed;
+  const { install, platform, disk } = input.installed;
   const staging = openStaging(install.folder);
   if (!staging.ok) {
     return { ok: false, error: fromInstall(staging.error) };
@@ -186,7 +196,7 @@ async function replaceBuild(input: {
     staging: staging.value,
     env,
     disk,
-    database: async () => await databaseNow({ rootFlag, env, processes }),
+    database: async () => await databaseOf(input.installed, { rootFlag, env }),
   };
   try {
     if (input.target === undefined) {
@@ -219,7 +229,7 @@ async function changeLocked(
     return reportFailure(report, { failure: settled.error });
   }
   if (settled.value !== undefined) {
-    return settledInstead(settled.value, { folder, report });
+    return settledInstead(settled.value, { folder, report, notice: installed.disk?.notice() });
   }
   const target = await targetOf(mode, context);
   if (!target.ok) {
@@ -250,6 +260,7 @@ async function changeLocked(
       previous: `${folder}/${PREVIOUS_FOLDER}`,
       replaced: changed.value.replaced,
       executableName: MULTICALL_NAME,
+      notice: installed.disk?.notice(),
     },
     {
       env,
@@ -257,7 +268,7 @@ async function changeLocked(
       report,
       systemctlFolders: context.host?.systemctlFolders,
       systemdBooted: context.host?.systemdBooted,
-      database: async () => (await databaseNow({ rootFlag, env, processes: installed.processes })).state,
+      database: async () => (await databaseOf(installed, { rootFlag, env })).state,
     },
   );
 }

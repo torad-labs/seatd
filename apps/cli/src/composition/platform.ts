@@ -23,13 +23,27 @@ function releasePlatform(): string | undefined {
 
 /**
  * What reaches the disk itself after an fsync here: macOS's F_FULLFSYNC, as fsync there stops at the drive's cache; on
- * Linux, where fsync reaches the disk, nothing more.
+ * Linux, where fsync reaches the disk, nothing more. The first F_FULLFSYNC a filesystem refuses is kept for the notice.
  */
 function diskFlush(): DiskFlush | undefined {
   if (hostPlatform() !== "darwin") {
     return undefined;
   }
-  return (descriptor: number): boolean => fullFsync(descriptor).ok;
+  let refused: number | undefined;
+  return {
+    flush: (descriptor: number): void => {
+      const done = fullFsync(descriptor);
+      if (!done.ok) {
+        refused ??= done.error;
+      }
+    },
+    notice: (): string | undefined => {
+      if (refused === undefined) {
+        return undefined;
+      }
+      return `this filesystem refused F_FULLFSYNC (errno ${refused}), so the upgrade's files were flushed with fsync alone and a power cut now could still lose the latest of them`;
+    },
+  };
 }
 
 /** What this host says about its processes, which `seatd upgrade` reads for the databases seatd's daemons hold open. */
