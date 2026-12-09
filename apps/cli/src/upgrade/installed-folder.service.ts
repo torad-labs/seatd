@@ -1,7 +1,6 @@
-import { placeRoot } from "@seatd/client/root-finder";
+import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { ok, type Result } from "@seatd/protocol/protocol-result";
-import { pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
-import { type Recovered, recoverSwap } from "../adapters/host-files/build-swap.adapter.ts";
+import type { DiskFlush } from "../adapters/host-files/durable-files.adapter.ts";
 import {
   managedMarker,
   notAnInstall,
@@ -10,31 +9,38 @@ import {
   ownInstall,
   sweepStaging,
 } from "../adapters/host-files/install-folder.adapter.ts";
-import { databaseSchemaAt } from "../adapters/sqlite/database-schema.sqlite.ts";
+import { type Recovered, recoverSwap } from "../adapters/host-files/swap-recovery.adapter.ts";
 import { takeUpgradeLock, type UpgradeLock } from "../adapters/sqlite/upgrade-lock.sqlite.ts";
 import type { Environment } from "../cli/cli-environment.types.ts";
-import { type CliFailure, rootFailureOf } from "../cli/exit-codes.policy.ts";
-import { releasePlatform } from "../composition/platform.ts";
-import type { DatabaseState } from "./database-guard.policy.ts";
+import type { CliFailure } from "../cli/exit-codes.policy.ts";
+import { diskFlush, processFacts, releasePlatform } from "../composition/platform.ts";
+import { databaseNow } from "./daemon-database.service.ts";
 import { managedByOf, managedRefusal } from "./managed-install.policy.ts";
 import { libraryNameOf } from "./release-assets.policy.ts";
 import { fromInstall, upgradeRefusal } from "./release-install.service.ts";
 
 /*
  * The folder `seatd upgrade` would change and what it must hold first: an installed release no other program manages,
- * its lock, so one run changes it at a time, a settled journal from any run before, and the database its daemon opens.
+ * its lock, so one run changes it at a time, and a settled journal from any run before.
  */
 
-/** What a test points elsewhere: the installed folder and the archive platform. */
+/** What a test points elsewhere: the installed folder, the archive platform, and the host's processes and disk. */
 interface InstallHost {
   readonly install?: OwnInstall | undefined;
   readonly platform?: string | undefined;
+  readonly processes?: ProcessFacts | undefined;
+  readonly disk?: DiskFlush | undefined;
 }
 
-/** An installed release this run may change: its folder and executable, and its archives' platform. */
+/**
+ * An installed release this run may change: its folder and executable, its archives' platform, the host's processes,
+ * where the daemons' databases are read, and how a write is made to reach its disk.
+ */
 interface Installed {
   readonly install: OwnInstall;
   readonly platform: string;
+  readonly processes: ProcessFacts | undefined;
+  readonly disk: DiskFlush | undefined;
 }
 
 /**
@@ -70,23 +76,12 @@ function installedOf(host: InstallHost): Result<Installed, CliFailure> {
     }
     return { ok: false, error: upgradeRefusal("MANAGED_INSTALL", managedRefusal(managedByOf(said))) };
   }
-  return ok({ install: install.value, platform });
-}
-
-/** The database the daemon of this root opens, as read now, and its path. */
-async function databaseOf(where: {
-  readonly rootFlag: string | undefined;
-  readonly env: Environment;
-}): Promise<{ readonly state: DatabaseState; readonly path: string }> {
-  const root = await placeRoot({ rootFlag: where.rootFlag, env: where.env });
-  if (!root.ok) {
-    return {
-      state: { kind: "unreadable", reason: rootFailureOf(root.error).reason },
-      path: ROOT_FILE.database,
-    };
-  }
-  const path = pathInRoot(root.value, ROOT_FILE.database);
-  return { state: await databaseSchemaAt(path), path };
+  return ok({
+    install: install.value,
+    platform,
+    processes: host.processes ?? processFacts(),
+    disk: host.disk ?? diskFlush(),
+  });
 }
 
 /** The folder's upgrade lock, or why this run may not change it now: it cannot be written, or another run holds it. */
@@ -114,9 +109,20 @@ function lockOf(folder: string): Result<UpgradeLock, CliFailure> {
   };
 }
 
-/** Under the lock: a change an earlier run left half done is settled, and the private folders it left are removed. */
-function settleEarlier(folder: string): Result<Recovered | undefined, CliFailure> {
-  const recovered = recoverSwap(folder);
+/**
+ * Under the lock: a change an earlier run left half done is settled, back or forward as the database read now allows,
+ * and the private folders it left are removed.
+ */
+async function settleEarlier(
+  installed: Installed,
+  where: { readonly rootFlag: string | undefined; readonly env: Environment },
+): Promise<Result<Recovered | undefined, CliFailure>> {
+  const { folder } = installed.install;
+  const recovered = await recoverSwap(folder, {
+    database: async () =>
+      (await databaseNow({ rootFlag: where.rootFlag, env: where.env, processes: installed.processes })).state,
+    disk: installed.disk,
+  });
   if (!recovered.ok) {
     return { ok: false, error: fromInstall(recovered.error) };
   }
@@ -125,4 +131,4 @@ function settleEarlier(folder: string): Result<Recovered | undefined, CliFailure
 }
 
 export type { Installed, InstallHost };
-export { databaseOf, installedOf, lockOf, settleEarlier };
+export { installedOf, lockOf, settleEarlier };

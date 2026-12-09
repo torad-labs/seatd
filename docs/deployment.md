@@ -305,8 +305,12 @@ checks it against the release's `sha256sums.txt`, runs the new build from its ow
 library there), refuses a build whose daemon could not open your `seatd.db`, replaces the programs and library in the
 folder `seatd` runs from (keeping the old build for `seatd upgrade --rollback`), restarts `seatd.service`, and
 `seatd-agy-mirror` and `seatd-web` if they are running and run that folder's programs, then runs `seatd doctor`'s
-checks. It never writes units or plists and never restarts the holder. A run that is killed part way is undone or
-finished by the next `seatd upgrade`. Without systemd (macOS), restart the daemon as in step 3. See
+checks. It never writes units or plists and never restarts the holder. A run that is killed part way, or cut off by
+a power loss, is settled by the next `seatd upgrade`: back to the old build while that build can open the database,
+forward to the new one once a daemon of the new build (started by a reboot or a service restart from the half-replaced
+folder) has migrated it, and left untouched, saying where each build is, when neither can. That run stops after
+settling; run `seatd upgrade` again for the change you wanted. Without systemd (macOS), restart the daemon as in
+step 3. See
 [cli-reference.md](cli-reference.md#upgrade). By hand, or for a build from source:
 
 1. Build again, or fetch and unpack the new release.

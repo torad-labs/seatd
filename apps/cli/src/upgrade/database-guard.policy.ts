@@ -2,8 +2,13 @@
  * Whether a build may be put in place over the database it would open. A daemon migrates seatd.db forward when it
  * starts and refuses one at a higher schema than its own, so a build whose schema is lower than the database's would
  * leave the daemon unable to start, and the services restarting it in a loop. The schema a build opens is what it
- * names in `version --json`; a build that predates that is judged by the schema written beside it when it was kept,
- * which it was running over; with neither, it is not put in place over a database at all.
+ * names in `version --json`; a kept build is also judged by the schema written beside it when it was kept, the one it
+ * opened while it ran; with neither, it is not put in place over a database at all.
+ *
+ * The database is the one each running seatd daemon of this user holds open, and the one this shell's root names
+ * (daemon-database.service.ts), the newest of them deciding. When one of them cannot be read, a build that opens at
+ * least the schema of the build in place is still let through: any database the daemon in place could open, it opens
+ * too, so it is never worse than what runs now. Only a move to a build that opens less is refused.
  */
 
 /** The database as read: none yet, the schema it is at, or why it could not be read. */
@@ -24,27 +29,32 @@ const STAY_HINT =
 
 /**
  * Why the build `version` may not be put in place over the database at `path`, or undefined when it may. `schema` is
- * what the build names; `recorded` is what was written beside it when it was kept.
+ * what the build names; `recorded` is what was written beside it when it was kept; `inPlace` is the schema the build
+ * in place opens.
  */
 function databaseRefusal(input: {
   readonly version: string;
   readonly schema: number | undefined;
   readonly recorded: number | undefined;
+  readonly inPlace: number;
   readonly database: DatabaseState;
   readonly path: string;
 }): DatabaseRefusal | undefined {
   const { database, version, path } = input;
+  const opens = input.schema ?? input.recorded;
   if (database.kind === "absent") {
     return undefined;
   }
   if (database.kind === "unreadable") {
+    if (opens !== undefined && opens >= input.inPlace) {
+      return undefined;
+    }
     return {
       code: "DATABASE_UNKNOWN",
       reason: `${path} cannot be read (${database.reason}), so whether seatd ${version} can open it is not known; nothing was replaced`,
       hint: "seatd doctor says whether this shell reaches the daemon's root; SEATD_ROOT or --root names it",
     };
   }
-  const opens = input.schema ?? input.recorded;
   if (opens === undefined) {
     return {
       code: "DATABASE_UNKNOWN",
@@ -62,13 +72,5 @@ function databaseRefusal(input: {
   return undefined;
 }
 
-/** The schema to write beside the build being replaced: the one the database is at, which that build runs over. */
-function schemaToRecord(database: DatabaseState): number {
-  if (database.kind === "at") {
-    return database.schema;
-  }
-  return 0;
-}
-
 export type { DatabaseRefusal, DatabaseState };
-export { databaseRefusal, schemaToRecord };
+export { databaseRefusal };

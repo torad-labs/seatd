@@ -1,12 +1,21 @@
+import { entryAt } from "../adapters/host-files/folder-entry.adapter.ts";
 import { folderOfProgram } from "../adapters/host-files/install-folder.adapter.ts";
-import { restartUnit, systemctlIn, unitProgram, unitState } from "../adapters/systemd/user-units.adapter.ts";
+import {
+  restartUnit,
+  SYSTEMD_BOOTED,
+  systemctlFolders,
+  systemctlIn,
+  unitProgram,
+  unitState,
+} from "../adapters/systemd/user-units.adapter.ts";
 
 /*
  * After a build is replaced, the daemon's units that run it are restarted so they run the new one, the daemon first,
  * then the programs that talk to it. A unit is restarted only when it is running and runs a program from the folder
  * that was changed: one that runs another install is named, not restarted as if it had been upgraded. Once a unit's
  * restart fails, or the manager cannot be asked, the units after it are not asked: they would start against a daemon
- * that did not. The holder's unit is never among them; it holds every seat's terminal.
+ * that did not. The holder's unit is never among them; it holds every seat's terminal. A host systemd booted whose
+ * systemctl cannot be found is said as a manager that could not be asked, never as a host with no systemd.
  */
 
 /** The units an upgrade restarts when they run this folder's build, the daemon first. `seatd-holder.service` is never one. */
@@ -52,15 +61,28 @@ async function settleUnit(
   return { unit, outcome: "restarted" };
 }
 
-/** Each daemon unit's outcome, in order; or undefined where there is no systemctl, as on macOS. */
+/** Each daemon unit's outcome, in order; or undefined where there is no systemd, as on macOS. */
 async function restartDaemonUnits(input: {
   readonly folder: string;
   readonly env: Env;
   readonly systemctlFolders?: readonly string[] | undefined;
+  /** What exists only where systemd booted; a test names one of its own. */
+  readonly systemdBooted?: string | undefined;
 }): Promise<readonly UnitResult[] | undefined> {
-  const program = systemctlIn(input.systemctlFolders);
+  const folders = systemctlFolders({ named: input.systemctlFolders, env: input.env });
+  const program = systemctlIn(folders);
   if (program === undefined) {
-    return undefined;
+    if (entryAt(input.systemdBooted ?? SYSTEMD_BOOTED).kind === "absent") {
+      return undefined;
+    }
+    const reason = `systemd runs here, but no systemctl was found in ${folders.join(", ")}`;
+    const [daemon = "seatd.service", ...rest] = RESTARTED_UNITS;
+    return [
+      { unit: daemon, outcome: "unreachable", reason },
+      ...rest.map(
+        (unit): UnitResult => ({ unit, outcome: "notAsked", reason: `${daemon} could not be asked about` }),
+      ),
+    ];
   }
   // One at a time, in order: the daemon restarts before the programs that talk to it.
   return await RESTARTED_UNITS.reduce<Promise<readonly UnitResult[]>>(async (before, unit) => {

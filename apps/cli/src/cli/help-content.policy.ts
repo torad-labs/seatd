@@ -235,7 +235,7 @@ function exitCodesOf(command: CommandName): readonly HelpExitCode[] {
     codes.push({
       code: EXIT_CODE.refused,
       label:
-        "refused with nothing replaced, or the build was replaced but a running daemon unit does not run it",
+        "refused with nothing replaced; settled a change an earlier run left cut off, and stopped there; or the build was replaced but a running daemon unit does not run it",
     });
     return codes;
   }

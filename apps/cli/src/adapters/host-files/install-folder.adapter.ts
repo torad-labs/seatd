@@ -31,7 +31,7 @@ const MARKER_BYTES = 4096;
 const NOT_WRITABLE_CODES: ReadonlySet<string> = new Set(["EACCES", "EPERM", "EROFS"]);
 const DIGITS = /^\d+$/u;
 
-/** A refusal with its code and its reason, which says whether anything was replaced. */
+/** A refusal with its code and its reason, which says whether anything was replaced, and what to do when that is not plain. */
 interface InstallRefusal {
   readonly code:
     | "NOT_INSTALLED"
@@ -40,6 +40,7 @@ interface InstallRefusal {
     | "INSTALL_INTERRUPTED"
     | "RELEASE_INVALID";
   readonly reason: string;
+  readonly hint?: string | undefined;
 }
 
 /** The folder this seatd runs from, the real one behind every link, and the executable in it. */
@@ -48,9 +49,12 @@ interface OwnInstall {
   readonly executable: string;
 }
 
-/** Where the running executable really is: the folder `seatd upgrade` would change, once it is shown to be an install. */
-function ownInstall(): Result<OwnInstall, string> {
-  const executable = realpathSync(process.execPath);
+/**
+ * Where the running executable (or the one at `program`) really is, every link followed: the folder `seatd upgrade`
+ * would change, once it is shown to be an install.
+ */
+function ownInstall(program: string = process.execPath): Result<OwnInstall, string> {
+  const executable = realpathSync(program);
   const slash = executable.lastIndexOf("/");
   const name = executable.slice(slash + 1);
   if (name !== "seatd") {

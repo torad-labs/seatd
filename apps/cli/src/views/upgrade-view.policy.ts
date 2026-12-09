@@ -56,7 +56,6 @@ interface UpgradeDone {
   readonly executableName: string;
   /** Each daemon unit's outcome, or undefined where there is no systemd to ask. */
   readonly units: readonly UnitResult[] | undefined;
-  readonly recovered?: RecoveredSwap | undefined;
 }
 
 /** What a person reads of a change an earlier run left half done. */
@@ -64,7 +63,7 @@ function recoveredText(recovered: RecoveredSwap): string {
   if (recovered.kind === "undone") {
     return `an earlier change from ${recovered.from} to ${recovered.to} was cut off; ${recovered.from} was put back whole`;
   }
-  return `an earlier change from ${recovered.from} to ${recovered.to} was cut off after its build was placed; it was finished`;
+  return `an earlier change from ${recovered.from} to ${recovered.to} was cut off; it was finished, and ${recovered.to} is in place with no service restarted onto it`;
 }
 
 function recoveredWire(recovered: RecoveredSwap | undefined): JsonObject | null {
@@ -186,7 +185,7 @@ function doneBlock(done: UpgradeDone, look: Look): Block {
       ],
     });
   }
-  return [...recoveredBlock(done.recovered, look), ...lines, ...fieldLines(fields, "  ")];
+  return [...lines, ...fieldLines(fields, "  ")];
 }
 
 function doneWire(done: UpgradeDone): JsonObject {
@@ -213,7 +212,6 @@ function doneWire(done: UpgradeDone): JsonObject {
     })),
     units,
     holder: "not restarted",
-    recovered: recoveredWire(done.recovered),
   };
 }
 

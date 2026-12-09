@@ -1,5 +1,7 @@
+import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { ok, type Result } from "@seatd/protocol/protocol-result";
-import { JOURNAL_FILE, type Recovered } from "../adapters/host-files/build-swap.adapter.ts";
+import { JOURNAL_FILE } from "../adapters/host-files/build-swap.adapter.ts";
+import type { DiskFlush } from "../adapters/host-files/durable-files.adapter.ts";
 import {
   closeStaging,
   notWritable,
@@ -7,19 +9,15 @@ import {
   openStaging,
   PREVIOUS_FOLDER,
 } from "../adapters/host-files/install-folder.adapter.ts";
+import { type Recovered, versionAfter } from "../adapters/host-files/swap-recovery.adapter.ts";
 import { takeUpgradeLock } from "../adapters/sqlite/upgrade-lock.sqlite.ts";
 import type { CliEnvironment } from "../cli/cli-environment.types.ts";
 import { CLI_VERSION } from "../cli/cli-version.ts";
 import type { CliFailure } from "../cli/exit-codes.policy.ts";
 import { type ReportContext, reportFailure, reportSuccess } from "../cli/report.service.ts";
 import type { UpgradeCommand, UpgradeMode } from "../cli/upgrade-command.policy.ts";
-import {
-  databaseOf,
-  type Installed,
-  installedOf,
-  lockOf,
-  settleEarlier,
-} from "../upgrade/installed-folder.service.ts";
+import { databaseNow } from "../upgrade/daemon-database.service.ts";
+import { type Installed, installedOf, lockOf, settleEarlier } from "../upgrade/installed-folder.service.ts";
 import { MULTICALL_NAME } from "../upgrade/release-assets.policy.ts";
 import {
   type ChangeSite,
@@ -27,6 +25,7 @@ import {
   installRelease,
   latestVersion,
   restorePrevious,
+  upgradeRefusal,
 } from "../upgrade/release-install.service.ts";
 import { compareReleaseVersions, parseReleaseVersion } from "../upgrade/release-version.policy.ts";
 import type { SwapName } from "../upgrade/swap-journal.policy.ts";
@@ -42,15 +41,22 @@ import {
 /*
  * `seatd upgrade`: moves the installed seatd to a published release, or back to the build it replaced, while seats
  * keep running. Only an installed release is changed, never one another program manages, and one run at a time per
- * folder; each run first settles a change an earlier run left half done. The holder is never restarted: it holds every
- * seat's terminal, so it keeps the build it started with until its owner chooses to restart it.
+ * folder; each run first settles a change an earlier run left half done, and a run that settled one stops there, as
+ * the seatd running it may no longer be the folder's build. The holder is never restarted: it holds every seat's
+ * terminal, so it keeps the build it started with until its owner chooses to restart it.
  */
 
-/** What a test points elsewhere: the installed folder, the archive platform and where systemctl is. */
+/**
+ * What a test points elsewhere: the installed folder, the archive platform, where systemctl is and what says systemd
+ * booted, and the host's processes and disk.
+ */
 interface UpgradeHost {
   readonly install?: OwnInstall | undefined;
   readonly platform?: string | undefined;
   readonly systemctlFolders?: readonly string[] | undefined;
+  readonly systemdBooted?: string | undefined;
+  readonly processes?: ProcessFacts | undefined;
+  readonly disk?: DiskFlush | undefined;
 }
 
 interface UpgradeContext {
@@ -84,20 +90,15 @@ async function checkCommand(context: UpgradeContext): Promise<number> {
   if (!latest.ok) {
     return reportFailure(context.report, { failure: latest.error });
   }
-  const current = parseReleaseVersion(CLI_VERSION);
-  const target = parseReleaseVersion(latest.value);
-  const isNewer =
-    current !== undefined && target !== undefined && compareReleaseVersions(target, current) > 0;
-  const check = { current: CLI_VERSION, latest: latest.value, isNewer };
-  if (!installed.ok && installed.error.error === "MANAGED_INSTALL") {
-    return reportFailure(context.report, { failure: installed.error, result: checkWire(check) });
-  }
   let recovered: Recovered | undefined;
   if (installed.ok && notWritable(installed.value.install.folder) === undefined) {
     const lock = takeUpgradeLock(installed.value.install.folder);
     if (lock.ok) {
       try {
-        const settled = settleEarlier(installed.value.install.folder);
+        const settled = await settleEarlier(installed.value, {
+          rootFlag: context.rootFlag,
+          env: context.environment.env,
+        });
         if (!settled.ok) {
           return reportFailure(context.report, { failure: settled.error });
         }
@@ -107,11 +108,49 @@ async function checkCommand(context: UpgradeContext): Promise<number> {
       }
     }
   }
+  let currentText = CLI_VERSION;
+  if (recovered !== undefined) {
+    currentText = versionAfter(recovered);
+  }
+  const current = parseReleaseVersion(currentText);
+  const target = parseReleaseVersion(latest.value);
+  const isNewer =
+    current !== undefined && target !== undefined && compareReleaseVersions(target, current) > 0;
+  const check = { current: currentText, latest: latest.value, isNewer };
+  if (!installed.ok && installed.error.error === "MANAGED_INSTALL") {
+    return reportFailure(context.report, { failure: installed.error, result: checkWire(check) });
+  }
   const look = context.report.looks.out;
   return reportSuccess(context.report, {
     wire: { ...checkWire(check), recovered: recoveredWire(recovered) },
     out: [...recoveredBlock(recovered, look), ...checkBlock(check, look)],
     err: [],
+  });
+}
+
+/**
+ * A run that settled an earlier cut-off change stops there: exit 4, saying what it settled and the version the folder
+ * now holds, and what is left to do. It does not go on to the change asked for, as the seatd running it may no longer
+ * be the folder's build.
+ */
+function settledInstead(
+  recovered: Recovered,
+  input: { readonly folder: string; readonly report: ReportContext },
+): number {
+  const now = versionAfter(recovered);
+  let did = "undid";
+  let hint =
+    "a daemon started while the change was cut off may run the other build, and systemctl --user restart seatd puts it on this one; run seatd upgrade again for the change asked";
+  if (recovered.kind === "finished") {
+    did = "finished";
+    hint = `seatd ${recovered.to} is in place, and no service was restarted onto it: systemctl --user restart seatd (then seatd-agy-mirror and seatd-web where they run); run seatd upgrade again if this is not the change asked`;
+  }
+  return reportFailure(input.report, {
+    failure: upgradeRefusal("EARLIER_UPGRADE_SETTLED", {
+      reason: `an earlier seatd upgrade from ${recovered.from} to ${recovered.to} was cut off, and this run ${did} it; ${input.folder} holds seatd ${now}, and nothing else was changed`,
+      hint,
+    }),
+    result: { changed: false, current: now, folder: input.folder, recovered: recoveredWire(recovered) },
   });
 }
 
@@ -135,18 +174,19 @@ async function replaceBuild(input: {
   readonly target: string | undefined;
   readonly context: UpgradeContext;
 }): Promise<Result<{ readonly to: string; readonly replaced: readonly SwapName[] }, CliFailure>> {
-  const { install, platform } = input.installed;
+  const { install, platform, processes, disk } = input.installed;
   const staging = openStaging(install.folder);
   if (!staging.ok) {
     return { ok: false, error: fromInstall(staging.error) };
   }
-  const database = await databaseOf({ rootFlag: input.context.rootFlag, env: input.context.environment.env });
+  const { rootFlag } = input.context;
+  const { env } = input.context.environment;
   const site: ChangeSite = {
     platform,
     staging: staging.value,
-    env: input.context.environment.env,
-    database: database.state,
-    databasePath: database.path,
+    env,
+    disk,
+    database: async () => await databaseNow({ rootFlag, env, processes }),
   };
   try {
     if (input.target === undefined) {
@@ -165,18 +205,22 @@ async function replaceBuild(input: {
   }
 }
 
-/** Under the lock: settle what an earlier run left, then move the install and report it. */
+/** Under the lock: settle what an earlier run left, or else move the install and report it. */
 async function changeLocked(
   mode: UpgradeMode,
   installed: Installed,
   context: UpgradeContext,
 ): Promise<number> {
-  const { report } = context;
-  const settled = settleEarlier(installed.install.folder);
+  const { report, rootFlag } = context;
+  const { env } = context.environment;
+  const { folder } = installed.install;
+  const settled = await settleEarlier(installed, { rootFlag, env });
   if (!settled.ok) {
     return reportFailure(report, { failure: settled.error });
   }
-  const recovered = settled.value;
+  if (settled.value !== undefined) {
+    return settledInstead(settled.value, { folder, report });
+  }
   const target = await targetOf(mode, context);
   if (!target.ok) {
     return reportFailure(report, { failure: target.error });
@@ -184,17 +228,8 @@ async function changeLocked(
   const stay = reasonToStay(mode, target.value);
   if (stay !== undefined) {
     return reportSuccess(report, {
-      wire: {
-        changed: false,
-        current: CLI_VERSION,
-        target: target.value ?? null,
-        reason: stay,
-        recovered: recoveredWire(recovered),
-      },
-      out: [
-        ...recoveredBlock(recovered, report.looks.out),
-        ...unchangedBlock({ reason: stay, look: report.looks.out }),
-      ],
+      wire: { changed: false, current: CLI_VERSION, target: target.value ?? null, reason: stay },
+      out: unchangedBlock({ reason: stay, look: report.looks.out }),
       err: [],
     });
   }
@@ -202,7 +237,6 @@ async function changeLocked(
   if (!changed.ok) {
     return reportFailure(report, { failure: changed.error });
   }
-  const { folder } = installed.install;
   let kind: "upgraded" | "rolledBack" = "upgraded";
   if (mode.kind === "rollback") {
     kind = "rolledBack";
@@ -216,15 +250,14 @@ async function changeLocked(
       previous: `${folder}/${PREVIOUS_FOLDER}`,
       replaced: changed.value.replaced,
       executableName: MULTICALL_NAME,
-      recovered,
     },
     {
-      env: context.environment.env,
-      rootFlag: context.rootFlag,
+      env,
+      rootFlag,
       report,
       systemctlFolders: context.host?.systemctlFolders,
-      database: async () =>
-        (await databaseOf({ rootFlag: context.rootFlag, env: context.environment.env })).state,
+      systemdBooted: context.host?.systemdBooted,
+      database: async () => (await databaseNow({ rootFlag, env, processes: installed.processes })).state,
     },
   );
 }

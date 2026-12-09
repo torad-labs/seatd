@@ -1,6 +1,8 @@
+import { DATABASE_SCHEMA } from "@seatd/protocol/database-schema";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { completeSwap, prepareSwap } from "../adapters/host-files/build-swap.adapter.ts";
 import { type BuildFacts, buildFacts } from "../adapters/host-files/build-version.adapter.ts";
+import type { DiskFlush } from "../adapters/host-files/durable-files.adapter.ts";
 import {
   type InstallRefusal,
   type OwnInstall,
@@ -11,7 +13,8 @@ import { type ReadyBuild, readyKept, unpackRelease } from "../adapters/host-file
 import { latestReleaseUrl, releaseFile } from "../adapters/release-feed/release-feed.adapter.ts";
 import type { Environment } from "../cli/cli-environment.types.ts";
 import { type CliFailure, EXIT_CODE } from "../cli/exit-codes.policy.ts";
-import { type DatabaseState, databaseRefusal, schemaToRecord } from "./database-guard.policy.ts";
+import type { DatabaseNow } from "./daemon-database.service.ts";
+import { type DatabaseState, databaseRefusal } from "./database-guard.policy.ts";
 import {
   archiveOf,
   CHECKSUMS_FILE,
@@ -28,8 +31,9 @@ import type { SwapName } from "./swap-journal.policy.ts";
 /*
  * Bringing a release's build into an installed folder, or the kept one back, for `seatd upgrade`. Before anything is
  * replaced, the archive must match the digest the release's sha256sums.txt gives it; the build, in its own folder,
- * must run here, name the version asked for and load the screen library beside it; and the database must be one its
- * daemon can open. A build that fails any of these replaces nothing. The replacing is build-swap.adapter.ts's.
+ * must run here, name the version asked for and load the screen library beside it; and the database, read again just
+ * before the swap, must be one its daemon can open. A build that fails any of these replaces nothing. The replacing is
+ * build-swap.adapter.ts's. The build in place is the one running this command, so the schema it opens is this one's.
  */
 
 /** A refusal of `seatd upgrade`: exit 4, with its code, its reason and what to do next when there is something. */
@@ -41,7 +45,7 @@ function upgradeRefusal(
 }
 
 function fromInstall(refused: InstallRefusal): CliFailure {
-  return upgradeRefusal(refused.code, { reason: refused.reason });
+  return upgradeRefusal(refused.code, { reason: refused.reason, hint: refused.hint });
 }
 
 /** The releases' base, or the refusal of a base that is not https. */
@@ -112,13 +116,16 @@ async function verifiedArchive(
   return ok(archive.value);
 }
 
-/** Where a change works: the platform's archives, its private folder, the environment, and the database it guards. */
+/**
+ * Where a change works: the platform's archives, its private folder, the environment, how its writes reach the disk,
+ * and the database it guards, read when asked.
+ */
 interface ChangeSite {
   readonly platform: string;
   readonly staging: string;
   readonly env: Environment;
-  readonly database: DatabaseState;
-  readonly databasePath: string;
+  readonly disk: DiskFlush | undefined;
+  database(): Promise<DatabaseNow>;
 }
 
 /**
@@ -162,8 +169,8 @@ async function trialOf(
   return ok(facts.value);
 }
 
-/** Puts `ready` in place once the database allows it; what each name was, or why nothing was replaced. */
-function placeReady(
+/** Puts `ready` in place once the database, read now, allows it; what each name was, or why nothing was replaced. */
+async function placeReady(
   install: OwnInstall,
   input: {
     readonly ready: ReadyBuild;
@@ -173,14 +180,17 @@ function placeReady(
     readonly from: string;
     readonly site: ChangeSite;
   },
-): Result<readonly SwapName[], CliFailure> {
+): Promise<Result<readonly SwapName[], CliFailure>> {
   const { site, facts } = input;
+  const database = await site.database();
+  const toOpens = facts.schema ?? input.recorded;
   const refused = databaseRefusal({
     version: facts.version,
     schema: facts.schema,
     recorded: input.recorded,
-    database: site.database,
-    path: site.databasePath,
+    inPlace: DATABASE_SCHEMA,
+    database: database.state,
+    path: database.path,
   });
   if (refused !== undefined) {
     return err(upgradeRefusal(refused.code, refused));
@@ -192,12 +202,15 @@ function placeReady(
     action: input.action,
     from: input.from,
     to: facts.version,
-    databaseSchema: schemaToRecord(site.database),
+    fromOpens: DATABASE_SCHEMA,
+    toOpens,
+    keptOpens: DATABASE_SCHEMA,
+    disk: site.disk,
   });
   if (!swap.ok) {
     return err(fromInstall(swap.error));
   }
-  const placed = completeSwap(swap.value);
+  const placed = completeSwap(swap.value, database.state);
   if (!placed.ok) {
     return err(fromInstall(placed.error));
   }
@@ -227,7 +240,7 @@ async function installRelease(
   if (!facts.ok) {
     return facts;
   }
-  return placeReady(install, {
+  return await placeReady(install, {
     ready: ready.value,
     facts: facts.value,
     recorded: undefined,
@@ -259,7 +272,7 @@ async function restorePrevious(
   if (!facts.ok) {
     return facts;
   }
-  const placed = placeReady(install, {
+  const placed = await placeReady(install, {
     ready: ready.value,
     facts: facts.value,
     recorded: await recordedSchema(previous),

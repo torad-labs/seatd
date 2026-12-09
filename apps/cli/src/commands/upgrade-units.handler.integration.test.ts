@@ -13,8 +13,8 @@ import {
 /*
  * Which of seatd's services `seatd upgrade` restarts once the build is replaced, asked of a stand-in systemctl, the
  * one fake: only the running daemon units that run this folder's build, the daemon first; never the holder; none
- * after one that failed; and a manager that cannot be asked, or a unit that runs another install, is said, never
- * passed off as done.
+ * after one that failed; and a manager that cannot be asked, a systemctl that cannot be found where systemd booted, or
+ * a unit that runs another install, is said, never passed off as done.
  */
 
 const REFUSED_EXIT = 4;
@@ -69,6 +69,38 @@ describe("the services an upgrade restarts", () => {
 
     expect(done.exitCode).toBe(0);
     expect(done.reply).toMatchObject({ ok: true, result: { changed: true, to: NEWER, units: null } });
+    expect(buildPicture(installed)).toMatchObject(installedBuild(NEWER));
+  });
+});
+
+describe("a host systemd booted whose systemctl is not found", () => {
+  test("is exit 4 DAEMON_NOT_RESTARTED, never passed off as a host with no systemd", async () => {
+    const { home, installed } = newHome();
+    const { base } = await releaseServer(home, { latest: NEWER });
+
+    const done = await upgrade({
+      mode: { kind: "latest" },
+      home,
+      installed,
+      base,
+      systemctl: `${home}/nowhere`,
+      isSystemdHere: true,
+    });
+
+    expect(done.exitCode).toBe(REFUSED_EXIT);
+    expect(done.reply).toMatchObject({
+      ok: false,
+      error: "DAEMON_NOT_RESTARTED",
+      reason: expect.stringContaining(`systemd runs here, but no systemctl was found in ${home}/nowhere`),
+      result: {
+        changed: true,
+        units: [
+          { unit: "seatd.service", outcome: "unreachable" },
+          { unit: "seatd-agy-mirror.service", outcome: "notAsked" },
+          { unit: "seatd-web.service", outcome: "notAsked" },
+        ],
+      },
+    });
     expect(buildPicture(installed)).toMatchObject(installedBuild(NEWER));
   });
 });

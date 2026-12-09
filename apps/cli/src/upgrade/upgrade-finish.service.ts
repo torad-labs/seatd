@@ -22,6 +22,7 @@ interface FinishContext {
   readonly rootFlag: string | undefined;
   readonly report: ReportContext;
   readonly systemctlFolders?: readonly string[] | undefined;
+  readonly systemdBooted?: string | undefined;
   /** The database as it is read now, after the restarts, to say whether a rollback would be let through. */
   database(): Promise<DatabaseState>;
 }
@@ -78,6 +79,7 @@ async function finishChange(done: Omit<UpgradeDone, "units">, context: FinishCon
     folder: done.folder,
     env: context.env,
     systemctlFolders: context.systemctlFolders,
+    systemdBooted: context.systemdBooted,
   });
   const result: UpgradeDone = { ...done, units: units?.map(resultOf) };
   const checks = await runChecks({ env: context.env, rootFlag: context.rootFlag });

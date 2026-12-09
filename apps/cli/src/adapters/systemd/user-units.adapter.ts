@@ -1,12 +1,14 @@
 /*
  * The user's systemd, as `seatd upgrade` asks it: whether a unit is running, which program it runs, and a restart.
- * `systemctl` is looked for only in the folders it is given, by default the ones only root can write, as the daemon
- * looks for systemd-run; a test gives a folder holding a stand-in. No unit file is ever read or written here: they
- * carry the person's own drop-ins.
+ * `systemctl` is looked for on the PATH and then where distributions put it, so a host that keeps it elsewhere (NixOS)
+ * still finds it; a test gives a folder holding a stand-in. No unit file is ever read or written here: they carry the
+ * person's own drop-ins.
  */
 
-/** The folders only root can write, where systemctl is looked for unless others are named. */
+/** Where distributions put systemctl, looked in after the PATH. */
 const SYSTEMCTL_FOLDERS: readonly string[] = ["/usr/bin", "/bin", "/usr/local/bin"];
+/** What exists only on a host systemd booted, as sd_booted(3) asks. */
+const SYSTEMD_BOOTED = "/run/systemd/system";
 /** How long one systemctl call may take; a restart waits for the unit to start, which systemd bounds itself. */
 const SYSTEMCTL_TIMEOUT_MS = 120_000;
 /** `systemctl is-active` prints one of these when it could ask the manager; anything else means it could not. */
@@ -59,13 +61,22 @@ function saidOf(run: { readonly exitCode: number; readonly stderr: string }): st
   return `systemctl exited ${run.exitCode}`;
 }
 
-/** The systemctl to ask, or undefined where there is none, as on macOS. */
-function systemctlIn(folders: readonly string[] | undefined): string | undefined {
+/** The folders systemctl is looked for in: those named, else the PATH's and then where distributions put it. */
+function systemctlFolders(input: {
+  readonly named?: readonly string[] | undefined;
+  readonly env: Env;
+}): readonly string[] {
+  if (input.named !== undefined) {
+    return input.named;
+  }
+  const path = (input.env.PATH ?? "").split(":").filter((folder) => folder.startsWith("/"));
+  return [...path, ...SYSTEMCTL_FOLDERS];
+}
+
+/** The systemctl to ask in `folders`, or undefined where there is none. */
+function systemctlIn(folders: readonly string[]): string | undefined {
   // The option is spelled PATH, which the naming rule reads as a property name.
-  return (
-    Bun.which("systemctl", Object.fromEntries([["PATH", (folders ?? SYSTEMCTL_FOLDERS).join(":")]])) ??
-    undefined
-  );
+  return Bun.which("systemctl", Object.fromEntries([["PATH", folders.join(":")]])) ?? undefined;
 }
 
 /**
@@ -115,4 +126,4 @@ async function restartUnit(
 }
 
 export type { UnitState };
-export { restartUnit, systemctlIn, unitProgram, unitState };
+export { restartUnit, SYSTEMD_BOOTED, systemctlFolders, systemctlIn, unitProgram, unitState };

@@ -1223,7 +1223,9 @@ rollback replaced. `--check` only says whether a newer release exists, exit 0:
 **Where releases come from.** `https://github.com/torad-labs/seatd/releases`, a public download that needs no login.
 `SEATD_RELEASE_URL` names another base serving the same paths: `<base>/latest` redirecting to `<base>/tag/v<version>`,
 and each file at `<base>/download/v<version>/<file>`. The base must be `https://`; plain `http://` is accepted only
-from this machine (`localhost`, `127.0.0.0/8`, `[::1]`), and anything else is `RELEASE_URL_REFUSED`. What the check
+from this machine (`localhost`, `127.0.0.0/8`, `[::1]`), and anything else is `RELEASE_URL_REFUSED`. Each redirect a
+download follows is held to the same rule: one to plain `http://` elsewhere is `RELEASE_UNREACHABLE`, and nothing is
+fetched from there. What the check
 protects against: the archive's sha256 must match the one the release's `sha256sums.txt` gives it, which catches a
 truncated or corrupted download and a mirror serving a different file than the release lists. What it does not:
 `sha256sums.txt` comes from the same place as the archive, so whoever controls that place (the GitHub repository, or
@@ -1240,10 +1242,27 @@ beside it. A folder another program installed and updates, marked with `.managed
 
 **One run at a time.** A run takes the folder's lock (`.seatd-upgrade.lock`, an empty SQLite file whose lock the
 system drops when the process ends, however it ends) before it fetches anything; a second run while one holds it is
-`UPGRADE_RUNNING` and changes nothing. Every run, `--check` included, first settles a change an earlier run left half
-done (killed, out of memory or disk space, the power gone): one cut off while replacing files is undone, the old build
-put back whole; one cut off after its build was placed is finished. It says so under `recovered`
-(`{"action":"undone"|"finished","from":"...","to":"..."}`). Leftover download folders (`.seatd-upgrade-*`) are removed.
+`UPGRADE_RUNNING` and changes nothing.
+
+**A run that was cut off.** Every run, `--check` included, first settles a change an earlier run left half done
+(killed, out of memory or disk space, the power gone, Ctrl-C), as its journal (`.seatd-upgrade.journal`) says and the
+database allows. One cut off after every file was placed is finished. One cut off while files were being placed goes
+back to the old build while the old build can open the database, and forward to the new build once a daemon of the new
+build has moved the database past the old one (the services start the daemon from the folder after a reboot or a
+crash, so a daemon may start from a half-placed folder before the next `seatd upgrade`). When neither build is known
+to open the database, or it cannot be read, nothing is touched: `INSTALL_INTERRUPTED` says where each build is (the
+old one whole in the run's folder under `kept/`, the new one's remaining files under `next/`) and what to do.
+Leftover download folders (`.seatd-upgrade-*`) are removed. `--check` reports what it settled under `recovered`
+(`{"action":"undone"|"finished","from":"...","to":"..."}`), and `current` is then the version the folder holds. Any
+other mode that settled one stops there, exit 4 `EARLIER_UPGRADE_SETTLED`, naming the version the folder now holds,
+and does not go on to the change asked for, as the `seatd` running it may no longer be the folder's build; run it
+again. After a change was finished this way no service was restarted onto it, and the hint says how.
+
+**On the disk.** Before the first file is replaced, every file of the new build, the kept build, both journals and the
+folders holding them are flushed to the disk, so a power cut finds the journal only beside files that are there whole.
+On Linux that is `fsync`. On macOS, `fsync` stops at the drive's cache, so `F_FULLFSYNC` is asked for as well, which
+reaches the media; a filesystem that does not support it (some network filesystems) gets the `fsync` alone, and a power
+cut there may lose the most recent writes.
 
 In order:
 
@@ -1259,46 +1278,57 @@ In order:
 4. The database must be one the new build's daemon can open. A daemon migrates `seatd.db` forward when it starts and
    refuses one at a higher schema than its own, so a build whose `schema` is lower than the database's is
    `DATABASE_NEWER` and nothing is replaced; this is what stops a `--to` an older release or a `--rollback` from
-   leaving the daemon unable to start. The database is the root's `seatd.db` as this shell finds it (`--root`,
-   `SEATD_ROOT`, or the default). A kept build that predates reporting its schema is judged by the schema written
-   beside it when it was kept (`.seatd-previous/.database-schema`); with neither, it is `DATABASE_UNKNOWN` over an
-   existing database. A database that cannot be read is `DATABASE_UNKNOWN` too.
-5. The build in place is kept first, by hard link into the run's private folder, and a journal
-   (`.seatd-upgrade.journal`) is written and flushed. Then each new file is renamed over the old one, libraries
-   first, then `seatd`, then the links, so every path names a whole old file or a whole new one at every moment and a
+   leaving the daemon unable to start. The database is read just before the swap, after the download and the trial,
+   and it is every `seatd.db` a running seatd process of this user holds open (wherever its root is: a drop-in's
+   `SEATD_ROOT`, a second daemon on another root) together with the one this shell's root names (`--root`,
+   `SEATD_ROOT`, or the default), the newest deciding. A kept build is also judged by the schema written beside it when
+   it was kept (`.seatd-previous/.database-schema`); with neither, it is `DATABASE_UNKNOWN` over an existing database.
+   A database that cannot be read, or a running seatd process whose open files cannot be read, is `DATABASE_UNKNOWN`
+   for a move to a build that opens a lower schema than the one in place; a build that opens at least as much is let
+   through, since it opens anything the build in place does. With no daemon running and no database at this shell's
+   root, as on a fresh install, any build is let through.
+5. The build in place is kept first, by hard link into the run's private folder, and both journals the swap needs are
+   written there and flushed with everything else, then the first is renamed beside the build. Then each new file is
+   renamed over the old one, libraries first, then `seatd`, then the links, so every path names a whole old file or a whole new one at every moment and a
    running program keeps the file it has open. An applet that was a regular file, as some older hand installs made,
    becomes the link the release has; the file is kept. If a rename fails, what was placed is put back with renames
-   alone, which need no free space. The kept build then becomes `<folder>/.seatd-previous`, which `--rollback` puts
-   back the same way (a second `--rollback` undoes the first), and the journal is removed.
+   alone, which need no free space. The second journal is then renamed over the first (no new space either), the kept
+   build becomes `<folder>/.seatd-previous`, which `--rollback` puts back the same way (a second `--rollback` undoes
+   the first), and the journal is removed.
 6. Under `systemctl --user`, `seatd.service` is restarted if it is active and its `ExecStart` runs a program from this
    folder, then `seatd-agy-mirror.service` and `seatd-web.service` likewise. **`seatd-holder.service` is never
    restarted**: it holds every seat's terminal, so restarting it ends every seat. It keeps running the build it started
    with until you choose to restart it (see
    [deployment.md](deployment.md#upgrading-or-restarting-the-daemon-without-losing-seats)). Once a unit's restart fails,
-   or the user manager cannot be asked, the units after it are not restarted. With no systemctl, as on macOS, the files
-   are replaced and the daemon runs the new build from its next start.
+   or the user manager cannot be asked, the units after it are not restarted. `systemctl` is looked for on `PATH`, then
+   in `/usr/bin`, `/bin` and `/usr/local/bin`. Where systemd booted (`/run/systemd/system` exists) and no `systemctl`
+   is found, that is `DAEMON_NOT_RESTARTED`, never "no systemd". With no systemd, as on macOS, the files are replaced
+   and the daemon runs the new build from its next start.
 7. `doctor`'s checks run and are printed, under `"doctor"` in JSON.
 
 Already on the latest release, or newer than it, prints so and changes nothing, exit 0; a downgrade happens only with
-`--to` or `--rollback`. Exit 4 means one of two things, told apart by `result`:
+`--to` or `--rollback`. Exit 4 means one of three things, told apart by `error` and `result`:
 
 - It refused and replaced nothing: `RELEASE_UNREACHABLE`, `RELEASE_URL_REFUSED`, `CHECKSUM_MISMATCH`,
   `RELEASE_INVALID`, `DATABASE_NEWER`, `DATABASE_UNKNOWN`, `NOT_WRITABLE`, `NOT_INSTALLED`, `MANAGED_INSTALL`,
   `UNSUPPORTED_PLATFORM`, `NO_PREVIOUS_BUILD`, `UPGRADE_RUNNING`, or `INSTALL_FAILED` (a rename failed and what was
-  placed was put back). `INSTALL_INTERRUPTED` means putting it back failed too: the old build is kept whole in the
-  run's folder with its journal, and the next `seatd upgrade` puts it back.
+  placed was put back). `INSTALL_INTERRUPTED` means the folder was left for the next run: putting the old build back
+  failed too, or the database no longer allows it; the old build is kept whole in the run's folder with the journal,
+  the reason says what the next `seatd upgrade` will do, and a journal that can go neither way is left as it is.
+- It settled a change an earlier run left cut off and stopped there: `EARLIER_UPGRADE_SETTLED`, with `result.current`
+  the version the folder now holds and `result.recovered` what was done.
 - The build was replaced, but a running daemon unit does not run it: `RESTART_FAILED` (a restart failed; the hint
   offers `--rollback` only when the database still allows it), or `DAEMON_NOT_RESTARTED` (the user's systemd could not
   be asked, as under `sudo` or `ssh` without `XDG_RUNTIME_DIR`, and the daemon still runs the old build; or a unit runs
   a program from another folder, which is named, and was not restarted). The full result rides along.
 
 ```json
-{"ok":true,"command":"upgrade","result":{"changed":true,"action":"upgraded","from":"0.1.0","to":"0.2.0","folder":"/home/me/.local/lib/seatd","previous":"/home/me/.local/lib/seatd/.seatd-previous","replaced":[{"name":"seatd","was":"file","target":null},"..."],"units":[{"unit":"seatd.service","outcome":"restarted","reason":null,"program":null},{"unit":"seatd-agy-mirror.service","outcome":"notActive","reason":null,"program":null},{"unit":"seatd-web.service","outcome":"notActive","reason":null,"program":null}],"holder":"not restarted","recovered":null,"doctor":{"checks":["..."],"startOrder":["seatd-holder","seatd-daemon"]}}}
+{"ok":true,"command":"upgrade","result":{"changed":true,"action":"upgraded","from":"0.1.0","to":"0.2.0","folder":"/home/me/.local/lib/seatd","previous":"/home/me/.local/lib/seatd/.seatd-previous","replaced":[{"name":"seatd","was":"file","target":null},"..."],"units":[{"unit":"seatd.service","outcome":"restarted","reason":null,"program":null},{"unit":"seatd-agy-mirror.service","outcome":"notActive","reason":null,"program":null},{"unit":"seatd-web.service","outcome":"notActive","reason":null,"program":null}],"holder":"not restarted","doctor":{"checks":["..."],"startOrder":["seatd-holder","seatd-daemon"]}}}
 ```
 
 A unit's `outcome` is `restarted`, `notActive`, `failed`, `unreachable`, `elsewhere` (with the `program` it runs) or
 `notAsked` (after one that failed). `units` is `null` where there is no systemctl. With nothing to do, the result is
-`{"changed":false,"current":"0.2.0","target":"0.2.0","reason":"...","recovered":null}`.
+`{"changed":false,"current":"0.2.0","target":"0.2.0","reason":"..."}`.
 
 ### logOutput
 

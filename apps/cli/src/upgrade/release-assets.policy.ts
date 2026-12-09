@@ -28,6 +28,11 @@ const MULTICALL_NAME = "seatd";
 /** A loopback host, the one place a release may be fetched from over plain http: a test's own server. */
 const LOOPBACK_HOST = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$/u;
 
+/** Whether `url` may be fetched from: https anywhere, plain http only to this machine. */
+function isTrustedUrl(url: URL): boolean {
+  return url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK_HOST.test(url.hostname));
+}
+
 /**
  * The release's base, without a trailing slash, or why it is refused. Releases are fetched over https: the checksums
  * come from the same place as the archive, so a connection anyone between could rewrite would vouch for anything.
@@ -45,7 +50,7 @@ function releaseBaseOf(env: Readonly<Record<string, string | undefined>>): Resul
   } catch (error: unknown) {
     return err(`${RELEASE_URL_VARIABLE}=${base} is not a URL: ${String(error)}`);
   }
-  if (url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK_HOST.test(url.hostname))) {
+  if (isTrustedUrl(url)) {
     return ok(base.replace(TRAILING_SLASHES, ""));
   }
   return err(
@@ -97,6 +102,7 @@ export {
   archiveOf,
   CHECKSUMS_FILE,
   checksumOf,
+  isTrustedUrl,
   libraryNameOf,
   MULTICALL_NAME,
   RELEASE_URL_VARIABLE,

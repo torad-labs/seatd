@@ -1,4 +1,9 @@
+import { fullFsync } from "@seatd/host/darwin/libsystem";
+import { createDarwinProcessFacts } from "@seatd/host/darwin/process-facts.adapter";
 import { type HostPlatform, hostPlatformOf } from "@seatd/host/host-platform";
+import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
+import type { ProcessFacts } from "@seatd/host/process-facts.port";
+import type { DiskFlush } from "../adapters/host-files/durable-files.adapter.ts";
 import { releasePlatformOf } from "../upgrade/release-assets.policy.ts";
 
 /** The runtime's name for the platform, as `seatd version --json` reports it, whether or not seatd runs on it. */
@@ -16,4 +21,27 @@ function releasePlatform(): string | undefined {
   return releasePlatformOf(process.platform, process.arch);
 }
 
-export { hostPlatform, hostPlatformName, releasePlatform };
+/**
+ * What reaches the disk itself after an fsync here: macOS's F_FULLFSYNC, as fsync there stops at the drive's cache; on
+ * Linux, where fsync reaches the disk, nothing more.
+ */
+function diskFlush(): DiskFlush | undefined {
+  if (hostPlatform() !== "darwin") {
+    return undefined;
+  }
+  return (descriptor: number): boolean => fullFsync(descriptor).ok;
+}
+
+/** What this host says about its processes, which `seatd upgrade` reads for the databases seatd's daemons hold open. */
+function processFacts(): ProcessFacts | undefined {
+  const platform = hostPlatform();
+  if (platform === "linux") {
+    return createLinuxProcessFacts();
+  }
+  if (platform === "darwin") {
+    return createDarwinProcessFacts();
+  }
+  return undefined;
+}
+
+export { diskFlush, hostPlatform, hostPlatformName, processFacts, releasePlatform };

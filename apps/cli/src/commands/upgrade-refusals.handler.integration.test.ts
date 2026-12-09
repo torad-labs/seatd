@@ -92,15 +92,49 @@ describe("a release base", () => {
   });
 });
 
-describe("a folder that cannot be changed", () => {
-  test("one that cannot be written is NOT_WRITABLE before anything is fetched, and is as it was", async () => {
+describe("a release whose download redirects away from https", () => {
+  test("is RELEASE_UNREACHABLE, nothing is fetched from there, and nothing is replaced", async () => {
+    const { home, installed } = newHome();
+    const before = pictureOf(installed);
+    const { base } = await releaseServer(home, {
+      latest: NEWER,
+      archiveRedirect: "http://objects.example/seatd.tar.gz",
+    });
+
+    const done = await upgrade({
+      mode: { kind: "latest" },
+      home,
+      installed,
+      base,
+      systemctl: `${home}/nowhere`,
+    });
+
+    expect(done.exitCode).toBe(REFUSED_EXIT);
+    expect(done.reply).toMatchObject({
+      ok: false,
+      error: "RELEASE_UNREACHABLE",
+      reason: expect.stringContaining("redirects to http://objects.example/seatd.tar.gz, which is not https"),
+    });
+    expect(buildPicture(installed)).toEqual(before);
+  });
+});
+
+// Root may write a folder whatever its mode says, so only another user's run can show this refusal.
+describe.skipIf(process.getuid?.() === 0)("a folder that cannot be written", () => {
+  test("is NOT_WRITABLE before anything is fetched, and is as it was", async () => {
     const { home, installed } = newHome();
     const before = pictureOf(installed);
     const { base, asked } = await releaseServer(home, { latest: NEWER });
     setFolderMode(installed, READ_ONLY_FOLDER);
     let done: UpgradeRun;
     try {
-      done = await upgrade({ mode: { kind: "latest" }, home, installed, base, systemctl: `${home}/nowhere` });
+      done = await upgrade({
+        mode: { kind: "latest" },
+        home,
+        installed,
+        base,
+        systemctl: `${home}/nowhere`,
+      });
     } finally {
       setFolderMode(installed, WRITABLE_FOLDER);
     }
@@ -110,7 +144,9 @@ describe("a folder that cannot be changed", () => {
     expect(pictureOf(installed)).toEqual(before);
     expect(asked).toEqual([]);
   });
+});
 
+describe("a folder that is not an install", () => {
   test("a lone seatd with no library beside it is NOT_INSTALLED, and nothing is made beside it", async () => {
     const { home, installed } = newHome();
     removeEntry(`${installed}/libseatd_screen.so`);

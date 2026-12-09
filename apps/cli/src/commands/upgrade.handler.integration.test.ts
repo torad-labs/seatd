@@ -1,11 +1,10 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { makeInstalled, pictureOf } from "../adapters/host-files/_install-tree.ts";
+import { pictureOf } from "../adapters/host-files/_install-tree.ts";
 import { CLI_VERSION } from "../cli/cli-version.ts";
 import { systemdStandIn } from "./_systemd-stand-in.ts";
 import {
   buildPicture,
   cleanUpWorld,
-  cutOffSwap,
   installedBuild,
   keptAs,
   NEWER,
@@ -48,7 +47,6 @@ describe("upgrading to the latest release", () => {
         from: CLI_VERSION,
         to: NEWER,
         folder: installed,
-        recovered: null,
       },
     });
     expect(done.reply.result).toMatchObject({
@@ -119,29 +117,5 @@ describe("--rollback after an upgrade", () => {
 
     expect(done.reply).toMatchObject({ ok: true, result: { action: "rolledBack", to: NEWER } });
     expect(buildPicture(installed)).toEqual(upgraded);
-  });
-});
-
-describe("a change an earlier run left half done", () => {
-  test("is settled by the next run of any mode, even --check: the old build back whole and its leftovers removed", async () => {
-    const { home, installed } = newHome();
-    const before = pictureOf(installed);
-    cutOffSwap(installed, { placed: 3 });
-    makeInstalled(`${installed}/.seatd-upgrade-stale`, { executable: "left by a killed run", library: "" });
-    const { base } = await releaseServer(home, { latest: NEWER });
-
-    const done = await upgrade({
-      mode: { kind: "check" },
-      home,
-      installed,
-      base,
-      systemctl: `${home}/nowhere`,
-    });
-
-    expect(done.reply).toMatchObject({
-      ok: true,
-      result: { latest: NEWER, recovered: { action: "undone", from: OLD_BUILD, to: NEWER } },
-    });
-    expect(buildPicture(installed)).toEqual(before);
   });
 });

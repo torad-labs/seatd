@@ -1,4 +1,10 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import {
+  createProcessFactsMemory,
+  type MemoryRead,
+  type ProcessFactsMemory,
+} from "@seatd/host/process-facts.memory";
+import { parseProcessStart } from "@seatd/host/process-start";
 import { buildScript, makeInstalled, pictureOf } from "../adapters/host-files/_install-tree.ts";
 import { migrateCommand, writeDatabaseAt } from "../adapters/sqlite/_database-file.ts";
 import { systemdStandIn } from "./_systemd-stand-in.ts";
@@ -16,7 +22,8 @@ import {
 /*
  * A build is put in place only over a database its daemon can open: a daemon migrates seatd.db forward at start and
  * refuses one newer than its own schema, so `--to` and `--rollback` never move to a build that would leave the daemon
- * unable to start, and a failed restart never sends a person to a rollback that would be refused.
+ * unable to start, and a failed restart never sends a person to a rollback that would be refused. The database is the
+ * one each running seatd daemon holds open, wherever its root is, as well as this shell's root's.
  */
 
 const REFUSED_EXIT = 4;
@@ -29,6 +36,39 @@ afterAll(cleanUpWorld);
 
 function databaseIn(home: string): string {
   return `${home}/root/seatd.db`;
+}
+
+const DAEMON_PID = 4242;
+
+/** A process table holding one running seatd daemon, which holds `database` open, or whose open files cannot be read. */
+function daemonHolding(database: string, input: { readonly isHidden?: boolean } = {}): ProcessFactsMemory {
+  const processes = createProcessFactsMemory();
+  const unreadable: MemoryRead[] = [];
+  if (input.isHidden === true) {
+    unreadable.push("openFiles");
+  }
+  const start = parseProcessStart("1000");
+  if (start === undefined) {
+    throw new Error("no start");
+  }
+  processes.put(
+    {
+      pid: DAEMON_PID,
+      start,
+      parent: 1,
+      group: DAEMON_PID,
+      terminal: 0,
+      foregroundGroup: 0,
+      cpuTicks: 0,
+      run: "sleeping",
+      command: "seatd-daemon",
+    },
+    {
+      openFiles: [{ descriptor: 7, isWritable: true, device: 1n, inode: 2n, path: database }],
+      unreadable,
+    },
+  );
+  return processes;
 }
 
 describe("--to a release", () => {
@@ -174,5 +214,77 @@ describe("a restart that fails after the new daemon migrated the database", () =
     });
     expect(String(done.reply.hint)).not.toContain("--rollback puts");
     expect(back.reply).toMatchObject({ ok: false, error: "DATABASE_NEWER" });
+  });
+});
+
+describe("a running daemon whose database is not at this shell's root", () => {
+  test("decides: --to a release older than the database it holds open is DATABASE_NEWER, naming that database", async () => {
+    const { home, installed } = newHome();
+    const elsewhere = `${home}/other-root/seatd.db`;
+    writeDatabaseAt(elsewhere, DATABASE_AT);
+    const before = pictureOf(installed);
+    const { base } = await releaseServer(home, {
+      latest: NEWER,
+      serves: RELEASED,
+      says: { schema: OLDER_SCHEMA, loads: true },
+    });
+
+    const done = await upgrade({
+      mode: { kind: "to", version: RELEASED },
+      home,
+      installed,
+      base,
+      systemctl: `${home}/nowhere`,
+      processes: daemonHolding(elsewhere),
+    });
+
+    expect(done.exitCode).toBe(REFUSED_EXIT);
+    expect(done.reply).toMatchObject({
+      ok: false,
+      error: "DATABASE_NEWER",
+      reason: expect.stringContaining(`${elsewhere} is at schema ${DATABASE_AT}`),
+    });
+    expect(buildPicture(installed)).toEqual(before);
+  });
+});
+
+describe("a running seatd daemon whose open files cannot be read", () => {
+  test("refuses a move to a build that opens an older schema as DATABASE_UNKNOWN", async () => {
+    const { home, installed } = newHome();
+    const before = pictureOf(installed);
+    const { base } = await releaseServer(home, {
+      latest: NEWER,
+      serves: RELEASED,
+      says: { schema: OLDER_SCHEMA, loads: true },
+    });
+
+    const done = await upgrade({
+      mode: { kind: "to", version: RELEASED },
+      home,
+      installed,
+      base,
+      systemctl: `${home}/nowhere`,
+      processes: daemonHolding(`${home}/other-root/seatd.db`, { isHidden: true }),
+    });
+
+    expect(done.reply).toMatchObject({ ok: false, error: "DATABASE_UNKNOWN" });
+    expect(buildPicture(installed)).toEqual(before);
+  });
+
+  test("lets a build through that opens at least the schema of the one in place", async () => {
+    const { home, installed } = newHome();
+    const { base } = await releaseServer(home, { latest: NEWER });
+
+    const done = await upgrade({
+      mode: { kind: "latest" },
+      home,
+      installed,
+      base,
+      systemctl: `${home}/nowhere`,
+      processes: daemonHolding(`${home}/other-root/seatd.db`, { isHidden: true }),
+    });
+
+    expect(done.exitCode).toBe(0);
+    expect(buildPicture(installed)).toMatchObject(installedBuild(NEWER));
   });
 });

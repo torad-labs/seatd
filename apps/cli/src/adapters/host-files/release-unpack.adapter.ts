@@ -106,6 +106,35 @@ function readyFrom(
   return { folder: next, names: placingOrder(input.parts) };
 }
 
+/** Gives each of the ready build's files its mode: a library is read, every other file run. */
+function setModes(ready: ReadyBuild, parts: ReadonlyMap<string, Part>): void {
+  for (const [name, part] of parts) {
+    if (part !== "link") {
+      chmodSync(`${ready.folder}/${name}`, modeOf(name));
+    }
+  }
+}
+
+/** The refusal of a build that could not be made ready on this filesystem: out of room, or a move it does not allow. */
+function notReady(error: unknown): InstallRefusal {
+  return {
+    code: "INSTALL_FAILED",
+    reason: `the build cannot be made ready beside the installed one: ${causeOf(error)}; nothing was replaced`,
+  };
+}
+
+/** The archive's one folder, named as the release names it, or why the archive is refused. */
+function archiveFolderIn(unpacked: string, archiveFolder: string): Result<string, InstallRefusal> {
+  const top = readdirSync(unpacked);
+  if (top.length !== 1 || top[0] !== archiveFolder || entryAt(`${unpacked}/${top[0]}`).kind !== "folder") {
+    return err({
+      code: "RELEASE_INVALID",
+      reason: `the archive holds ${top.join(", ") || "nothing"}, not the one folder ${archiveFolder}; nothing was replaced`,
+    });
+  }
+  return ok(`${unpacked}/${archiveFolder}`);
+}
+
 /**
  * Unpacks a release archive into `staging` and readies its build. The archive must hold one folder, named as the
  * release names it, and in it only files and links to `seatd`; anything else refuses the release.
@@ -115,8 +144,8 @@ async function unpackRelease(
   input: { readonly archive: Uint8Array; readonly archiveFolder: string },
 ): Promise<Result<ReadyBuild, InstallRefusal>> {
   const unpacked = `${staging}/unpacked`;
-  mkdirSync(unpacked);
   try {
+    mkdirSync(unpacked);
     await new Bun.Archive(input.archive).extract(unpacked);
   } catch (error: unknown) {
     return err({
@@ -124,32 +153,24 @@ async function unpackRelease(
       reason: `the archive cannot be unpacked: ${causeOf(error)}; nothing was replaced`,
     });
   }
-  const top = readdirSync(unpacked);
-  if (
-    top.length !== 1 ||
-    top[0] !== input.archiveFolder ||
-    entryAt(`${unpacked}/${top[0]}`).kind !== "folder"
-  ) {
-    return err({
-      code: "RELEASE_INVALID",
-      reason: `the archive holds ${top.join(", ") || "nothing"}, not the one folder ${input.archiveFolder}; nothing was replaced`,
-    });
+  const from = archiveFolderIn(unpacked, input.archiveFolder);
+  if (!from.ok) {
+    return from;
   }
-  const from = `${unpacked}/${input.archiveFolder}`;
-  const parts = partsIn(from);
+  const parts = partsIn(from.value);
   if (!parts.ok) {
     return err({
       code: "RELEASE_INVALID",
       reason: `the archive's build is refused: ${parts.error}; nothing was replaced`,
     });
   }
-  const ready = readyFrom(staging, { from, parts: parts.value, move: renameSync });
-  for (const [name, part] of parts.value) {
-    if (part !== "link") {
-      chmodSync(`${ready.folder}/${name}`, modeOf(name));
-    }
+  try {
+    const ready = readyFrom(staging, { from: from.value, parts: parts.value, move: renameSync });
+    setModes(ready, parts.value);
+    return ok(ready);
+  } catch (error: unknown) {
+    return err(notReady(error));
   }
-  return ok(ready);
 }
 
 /** Readies the kept build for a rollback: each of its files linked into `staging`, so the kept build stays as it is. */
@@ -161,7 +182,11 @@ function readyKept(staging: string, previous: string): Result<ReadyBuild, Instal
       reason: `the kept build in ${previous} is refused: ${parts.error}; nothing was replaced`,
     });
   }
-  return ok(readyFrom(staging, { from: previous, parts: parts.value, move: linkSync }));
+  try {
+    return ok(readyFrom(staging, { from: previous, parts: parts.value, move: linkSync }));
+  } catch (error: unknown) {
+    return err(notReady(error));
+  }
 }
 
 export type { ReadyBuild };

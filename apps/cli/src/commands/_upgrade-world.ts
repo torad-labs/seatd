@@ -1,3 +1,5 @@
+import { createProcessFactsMemory } from "@seatd/host/process-facts.memory";
+import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { DATABASE_SCHEMA } from "@seatd/protocol/database-schema";
 import {
   APPLETS,
@@ -6,8 +8,6 @@ import {
   makeInstalled,
   pictureOf,
 } from "../adapters/host-files/_install-tree.ts";
-import { placeName, prepareSwap, writeJournal } from "../adapters/host-files/build-swap.adapter.ts";
-import { openStaging } from "../adapters/host-files/install-folder.adapter.ts";
 import type { Output } from "../cli/cli-environment.types.ts";
 import type { UpgradeMode } from "../cli/upgrade-command.policy.ts";
 import { PLAIN_LOOKS } from "../style/look.policy.ts";
@@ -96,6 +96,8 @@ async function releaseServer(
     readonly serves?: string | undefined;
     readonly isChecksumWrong?: boolean | undefined;
     readonly gate?: Promise<void> | undefined;
+    /** Where the archive's download redirects instead of answering, as a release host hands it to its storage. */
+    readonly archiveRedirect?: string | undefined;
   },
 ): Promise<ReleaseServer> {
   const version = options.serves ?? options.latest;
@@ -122,6 +124,9 @@ async function releaseServer(
       }
       if (pathname === `${download}/sha256sums.txt`) {
         return new Response(`${digest}  ${file}\n`);
+      }
+      if (pathname === `${download}/${file}` && options.archiveRedirect !== undefined) {
+        return new Response(null, { status: REDIRECT, headers: { location: options.archiveRedirect } });
       }
       if (pathname === `${download}/${file}`) {
         archiveAsked.resolve();
@@ -152,6 +157,15 @@ function newHome(says: BuildSays = {}): {
   return { home, installed, root: `${home}/root` };
 }
 
+/** What says systemd booted in a test's world: a folder made when it did, one never made when it did not. */
+async function systemdMarker(home: string, isSystemdHere: boolean): Promise<string> {
+  const marker = `${home}/run-systemd-system`;
+  if (isSystemdHere) {
+    await run(["mkdir", "-p", marker]);
+  }
+  return marker;
+}
+
 /** How a run ended, and the one JSON line it printed. */
 interface UpgradeRun {
   readonly exitCode: number;
@@ -159,9 +173,9 @@ interface UpgradeRun {
 }
 
 /**
- * `seatd --json upgrade` in the world: the installed folder, this platform's archives and the stand-in systemctl. The
- * environment names a runtime folder of the test's own, so doctor's checks that follow read nothing of this machine's
- * user manager.
+ * `seatd --json upgrade` in the world: the installed folder, this platform's archives, the stand-in systemctl, and a
+ * process table of the test's own (none running unless it gives one), so nothing of this machine's processes, user
+ * manager or seatd is read. Systemd booted only where `isSystemdHere` says so.
  */
 async function upgrade(input: {
   readonly mode: UpgradeMode;
@@ -169,6 +183,8 @@ async function upgrade(input: {
   readonly installed: string;
   readonly base: string;
   readonly systemctl: string;
+  readonly processes?: ProcessFacts | undefined;
+  readonly isSystemdHere?: boolean | undefined;
 }): Promise<UpgradeRun> {
   const out: string[] = [];
   const output: Output = {
@@ -193,6 +209,8 @@ async function upgrade(input: {
         install: { folder: input.installed, executable: `${input.installed}/seatd` },
         platform: PLATFORM,
         systemctlFolders: [input.systemctl],
+        systemdBooted: await systemdMarker(input.home, input.isSystemdHere === true),
+        processes: input.processes ?? createProcessFactsMemory(),
       },
     },
   );
@@ -215,44 +233,16 @@ function installedBuild(
   };
 }
 
-/** `picture` moved under the kept build's folder, with the database schema written beside it when it was kept. */
-function keptAs(picture: Readonly<Record<string, string>>, schema = 0): Readonly<Record<string, string>> {
+/** `picture` moved under the kept build's folder, with the schema it opens written beside it when it was kept. */
+function keptAs(
+  picture: Readonly<Record<string, string>>,
+  schema: number = DATABASE_SCHEMA,
+): Readonly<Record<string, string>> {
   return {
     "/.seatd-previous": "folder",
     "/.seatd-previous/.database-schema": `file 644: ${schema}\n`,
     ...Object.fromEntries(Object.entries(picture).map(([path, entry]) => [`/.seatd-previous${path}`, entry])),
   };
-}
-
-/**
- * What a run killed part way through its swap leaves in `installed`: the newer build ready in a private folder, the
- * journal written, and the first `placed` names of it in place.
- */
-function cutOffSwap(installed: string, input: { readonly placed: number }): void {
-  const staging = openStaging(installed);
-  if (!staging.ok) {
-    throw new Error(staging.error.reason);
-  }
-  makeInstalled(`${staging.value}/next`, {
-    executable: buildScript(NEWER, RELEASE_SAYS),
-    library: `library ${NEWER}`,
-  });
-  const swap = prepareSwap({
-    folder: installed,
-    staging: staging.value,
-    ready: { folder: `${staging.value}/next`, names: ["libseatd_screen.so", "seatd", ...APPLETS] },
-    action: "upgraded",
-    from: OLD_BUILD,
-    to: NEWER,
-    databaseSchema: 0,
-  });
-  if (!swap.ok) {
-    throw new Error(swap.error.reason);
-  }
-  writeJournal(swap.value, "placing");
-  for (const entry of swap.value.journal.names.slice(0, input.placed)) {
-    placeName(swap.value, entry.name);
-  }
 }
 
 /** The upgrade lock's file, which a run that took the lock leaves empty beside the build for the next run. */
@@ -271,7 +261,6 @@ export type { UpgradeRun };
 export {
   buildPicture,
   cleanUpWorld,
-  cutOffSwap,
   installedBuild,
   keptAs,
   NEWER,
