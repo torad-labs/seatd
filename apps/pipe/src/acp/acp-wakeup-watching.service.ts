@@ -1,6 +1,9 @@
 import type { WakeupTranscriptStep } from "./acp.types.ts";
+import { observePromptRead } from "./acp-inbox-cancel.service.ts";
+import { withdrawReadSteer } from "./acp-inbox-steer.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { createPromptReads } from "./acp-prompt-reads.policy.ts";
+import { chatQuestionReadOf } from "./acp-wakeup.policy.ts";
 import {
   clearAcpIdleTimer,
   clearReplySettleTimer,
@@ -64,4 +67,24 @@ function detachLiveWakeup(state: WakeupState): void {
   state.watcher = undefined;
 }
 
-export { detachLiveWakeup, isStaleStepIndex, resumeWatcher, watchConversation };
+/** Records prompt reads and parent-transcript subagent spawn ids observed on any transcript step. */
+function observeStepRead(state: WakeupState, step: WakeupTranscriptStep): string | undefined {
+  let readPrompt: string | undefined;
+  if (step.kind === "user_input") {
+    readPrompt = observePromptRead(state.session, step);
+  } else if (step.kind === "tool_result") {
+    if (step.subagentConversationId !== undefined) {
+      state.session.live?.drawer.bindTranscriptSubagent(step.subagentConversationId);
+    }
+    const chatRead = chatQuestionReadOf(step);
+    if (chatRead !== undefined) {
+      readPrompt = observePromptRead(state.session, chatRead);
+    }
+  }
+  if (readPrompt !== undefined) {
+    withdrawReadSteer(state.session, readPrompt);
+  }
+  return readPrompt;
+}
+
+export { detachLiveWakeup, isStaleStepIndex, observeStepRead, resumeWatcher, watchConversation };

@@ -77,6 +77,9 @@ function startSubagentWatch(state: DrawerState, toolCallId: string, card: ToolCa
 }
 
 function startTrackedToolTask(state: DrawerState, toolCallId: string, card: ToolCard): void {
+  if (card.subagentKillTarget !== undefined) {
+    state.pendingSubagentKills.set(toolCallId, card.subagentKillTarget);
+  }
   if (card.trackedTask === undefined) {
     return;
   }
@@ -159,6 +162,7 @@ function registerTrackedTask(state: DrawerState, task: ExternalTaskRegistration)
 interface ExternalTaskCompletion {
   readonly status: TaskOutcome;
   readonly summary: string;
+  readonly shouldRetire?: boolean | undefined;
 }
 
 function completeTrackedTask(
@@ -181,7 +185,7 @@ function completeTrackedTask(
   if (tracked.isStopped === true) {
     status = "stopped";
   }
-  clearSubagentBindings(state, taskId);
+  clearSubagentBindings(state, taskId, { shouldRetire: completion.shouldRetire ?? true });
   state.completedTools.add(taskId);
   let text = completion.summary.trim();
   if (text.length === 0) {
@@ -201,6 +205,29 @@ function completeTrackedTask(
     emitBackgroundTasksSnapshot(state);
   }
   return true;
+}
+
+/** Completes tracked `local_agent` tasks killed via `manage_subagents` (`agy` emits no `[Message]` for kills). */
+function completeKilledSubagents(state: DrawerState, toolCallId: string, status: string): void {
+  const target = state.pendingSubagentKills.get(toolCallId);
+  state.pendingSubagentKills.delete(toolCallId);
+  if (target === undefined || status !== "completed") {
+    return;
+  }
+  if (target === "all") {
+    for (const [taskId, tracked] of [...state.trackedTasks.entries()]) {
+      if (tracked.taskType === "local_agent") {
+        completeTrackedTask(state, taskId, { status: "stopped", summary: "Stopped" });
+      }
+    }
+    return;
+  }
+  for (const conversationId of target) {
+    const taskId = resolveTrackedTaskId(state, conversationId);
+    if (taskId !== undefined && state.trackedTasks.get(taskId)?.taskType === "local_agent") {
+      completeTrackedTask(state, taskId, { status: "stopped", summary: "Stopped" });
+    }
+  }
 }
 
 function hasBackgroundTasks(state: DrawerState): boolean {
@@ -241,6 +268,7 @@ function closeSubagentWatchers(state: DrawerState): void {
   state.subagentTaskByConversationId.clear();
   state.authoritativeSubagentTasks.clear();
   state.unfoundSubagents.clear();
+  state.pendingSubagentKills.clear();
 }
 
 /** The task outcome an ACP tool status ends a task with. */
@@ -262,6 +290,7 @@ export type { ExternalTaskCompletion, ExternalTaskRegistration, TaskOutcome };
 export {
   backgroundTrackedTasks,
   closeSubagentWatchers,
+  completeKilledSubagents,
   completeTrackedTask,
   emitTaskProgress,
   hasBackgroundTasks,

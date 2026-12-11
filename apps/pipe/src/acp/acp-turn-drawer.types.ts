@@ -49,6 +49,8 @@ interface DrawerState {
   readonly unfoundSubagents: Set<string>;
   /** Stops Desktop asked of subagents whose conversation is not known yet (`acp-subagent-stop.service.ts`). */
   readonly pendingSubagentStops: Map<string, readonly SubagentStopWaiter[]>;
+  /** Pending `manage_subagents` `kill`/`kill_all` calls whose targets close as stopped once the call completes. */
+  readonly pendingSubagentKills: Map<string, readonly string[] | "all">;
   readonly settledToolUses: Set<string>;
   readonly completedTools: Set<string>;
   readonly seenTools: Set<string>;

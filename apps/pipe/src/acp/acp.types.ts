@@ -180,6 +180,7 @@ type WakeupTranscriptStep =
       readonly isTruncated?: boolean | undefined;
       readonly backgroundTaskId: string | undefined;
       readonly backgroundDescription: string | undefined;
+      readonly subagentConversationId?: string | undefined;
     }
   | {
       readonly kind: "user_input";

@@ -1,6 +1,4 @@
 import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
-import { observePromptRead } from "./acp-inbox-cancel.service.ts";
-import { withdrawReadSteer } from "./acp-inbox-steer.service.ts";
 import { stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { backgroundedToolOf } from "./acp-open-tools.policy.ts";
@@ -18,12 +16,7 @@ import {
   readSelfTurnPlannerStep,
 } from "./acp-turn-reply.service.ts";
 import { observeInputRead, observeToolBackgrounded } from "./acp-turn-steer.service.ts";
-import {
-  chatQuestionReadOf,
-  isChatQuestionStep,
-  plannerUpdatesOf,
-  toolResultUpdateOf,
-} from "./acp-wakeup.policy.ts";
+import { isChatQuestionStep, plannerUpdatesOf, toolResultUpdateOf } from "./acp-wakeup.policy.ts";
 import {
   armAcpIdleTimer,
   clearAcpIdleTimer,
@@ -41,6 +34,7 @@ import {
 import {
   detachLiveWakeup,
   isStaleStepIndex,
+  observeStepRead,
   resumeWatcher,
   watchConversation,
 } from "./acp-wakeup-watching.service.ts";
@@ -195,19 +189,7 @@ function handleTranscriptStep(state: WakeupState, step: WakeupTranscriptStep): v
   if (state.session.isClosed || isStaleStepIndex(state, step.stepIndex)) {
     return;
   }
-  let readPrompt: string | undefined;
-  if (step.kind === "user_input") {
-    // Whatever the bridge is doing when it sees it, the step says `agy` now holds one of the prompts it was given.
-    readPrompt = observePromptRead(state.session, step);
-  } else if (step.kind === "tool_result") {
-    const chatRead = chatQuestionReadOf(step);
-    if (chatRead !== undefined) {
-      readPrompt = observePromptRead(state.session, chatRead);
-    }
-  }
-  if (readPrompt !== undefined) {
-    withdrawReadSteer(state.session, readPrompt);
-  }
+  const readPrompt = observeStepRead(state, step);
   if (step.kind === "wakeup_message" || step.kind === "checkpoint" || step.kind === "retry_note") {
     readNoteStep(state, step);
     return;

@@ -19,6 +19,7 @@ import { toolCardOf } from "./acp-tool-cards.policy.ts";
  */
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const TIMESTAMP_HEADER_PATTERN = /^(?:Created At:[^\r\n]*\r?\n\s*)?(?:Completed At:[^\r\n]*\r?\n\s*)?/u;
 const NUMERIC_PATTERN = /^-?\d+(?:\.\d+)?$/u;
 const SUMMARY_LIMIT = 120;
 const PROMPT_MATCH_PREFIX_LEN = 80;
@@ -33,7 +34,7 @@ function clipSummary(text: string): string {
 
 /** Extracts a subagent UUID from tool result text such as `Created the following subagent: { "conversationId": "..." }`. */
 function subagentConversationIdFromText(text: string): string | undefined {
-  const reply = text.trim();
+  const reply = text.trim().replace(TIMESTAMP_HEADER_PATTERN, "").trim();
   const label = "Launched conversationId: ";
   if (reply.startsWith(label)) {
     const id = reply.slice(label.length);
@@ -44,10 +45,10 @@ function subagentConversationIdFromText(text: string): string | undefined {
   const created = "Created the following subagent:";
   if (reply.startsWith(created)) {
     const trailer =
-      "\nThe subagent will send you a message when it has completed its task or requires guidance. There is no need to poll for its response.";
-    let body = reply.slice(created.length);
+      "The subagent will send you a message when it has completed its task or requires guidance. There is no need to poll for its response.";
+    let body = reply.slice(created.length).trim();
     if (body.endsWith(trailer)) {
-      body = body.slice(0, -trailer.length);
+      body = body.slice(0, -trailer.length).trim();
     }
     return spawnIdOf(parseJsonRecordLine(body));
   }

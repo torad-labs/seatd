@@ -263,6 +263,7 @@ function createDrawerState(
     authoritativeSubagentTasks: new Set(),
     unfoundSubagents: new Set(),
     pendingSubagentStops: new Map(),
+    pendingSubagentKills: new Map(),
     settledToolUses: new Set(),
     completedTools: new Set(),
     seenTools: new Set(),

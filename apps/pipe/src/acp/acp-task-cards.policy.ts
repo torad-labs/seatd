@@ -101,4 +101,25 @@ function taskCardOf(call: JsonRecord, raw: JsonRecord, title: string): ToolCard 
   return undefined;
 }
 
-export { isTaskToolName, taskCardOf };
+/** Subagent conversation id(s), or `"all"`, targeted by a `manage_subagents` `kill` / `kill_all` call. */
+function subagentKillTargetOf(call: JsonRecord, raw: JsonRecord): readonly string[] | "all" | undefined {
+  if (stringField(call, "name") !== "manage_subagents") {
+    return undefined;
+  }
+  const action = stringField(raw, "Action");
+  if (action === "kill_all") {
+    return "all";
+  }
+  if (action !== "kill") {
+    return undefined;
+  }
+  const ids = arrayField(raw, "ConversationIds").filter(
+    (id): id is string => typeof id === "string" && id.length > 0,
+  );
+  if (ids.length === 0) {
+    return undefined;
+  }
+  return ids;
+}
+
+export { isTaskToolName, subagentKillTargetOf, taskCardOf };

@@ -1,11 +1,17 @@
+import { abandonAwaitedStops } from "./acp-subagent-stop.service.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 
-function clearSubagentBindings(state: DrawerState, taskId: string): void {
+function clearSubagentBindings(
+  state: DrawerState,
+  taskId: string,
+  options?: { readonly shouldRetire?: boolean },
+): void {
   const wasConfirmed = state.authoritativeSubagentTasks.delete(taskId);
   state.unfoundSubagents.delete(taskId);
+  const shouldRetire = wasConfirmed || options?.shouldRetire === true;
   for (const [conversationId, mappedTaskId] of state.subagentTaskByConversationId.entries()) {
     if (mappedTaskId === taskId) {
-      if (wasConfirmed) {
+      if (shouldRetire) {
         state.subagentTaskByConversationId.set(conversationId, null);
       } else {
         state.subagentTaskByConversationId.delete(conversationId);
@@ -44,6 +50,42 @@ function bindSubagentConversationId(state: DrawerState, taskId: string, conversa
   state.subagentWatchers.get(taskId)?.bindConversationId(conversationId);
 }
 
+function nextUnboundLocalAgent(state: DrawerState): string | undefined {
+  let fallback: string | undefined;
+  for (const [taskId, tracked] of state.trackedTasks.entries()) {
+    if (tracked.taskType === "local_agent" && !hasBoundSubagentConversation(state, taskId)) {
+      if (state.settledToolUses.has(taskId)) {
+        return taskId;
+      }
+      fallback ??= taskId;
+    }
+  }
+  return fallback;
+}
+
+/**
+ * Tentatively binds a subagent conversation written to the parent `agy` transcript to the oldest unbound live
+ * `local_agent` task (preferring one whose spawn call already succeeded) so progress tails and completion
+ * `[Message]` frames close the task even on resumed sessions where brain-dir discovery is disabled. Never marks
+ * the binding authoritative for `stop_task`.
+ */
+function bindTranscriptSubagentConversationId(state: DrawerState, conversationId: string): void {
+  if (
+    conversationId.length === 0 ||
+    conversationId === state.deps.parentSessionId ||
+    state.subagentTaskByConversationId.has(conversationId)
+  ) {
+    return;
+  }
+  const taskId = nextUnboundLocalAgent(state);
+  if (taskId === undefined) {
+    return;
+  }
+  state.subagentTaskByConversationId.set(conversationId, taskId);
+  abandonAwaitedStops(state, taskId);
+  state.subagentWatchers.get(taskId)?.bindConversationId(conversationId);
+}
+
 function resolveTrackedTaskId(state: DrawerState, taskIdOrConversationId: string): string | undefined {
   if (state.trackedTasks.has(taskIdOrConversationId)) {
     return taskIdOrConversationId;
@@ -53,6 +95,7 @@ function resolveTrackedTaskId(state: DrawerState, taskIdOrConversationId: string
 
 export {
   bindSubagentConversationId,
+  bindTranscriptSubagentConversationId,
   clearSubagentBindings,
   hasBoundSubagentConversation,
   resolveTrackedTaskId,

@@ -2,7 +2,7 @@ import type { JsonRecord, ToolCard } from "./acp.types.ts";
 import { askQuestionToolCardOf } from "./acp-elicitation.policy.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { directMcpCardOf, mcpToolCardOf, unmatchedMcpCardOf } from "./acp-mcp-cards.policy.ts";
-import { isTaskToolName, taskCardOf } from "./acp-task-cards.policy.ts";
+import { isTaskToolName, subagentKillTargetOf, taskCardOf } from "./acp-task-cards.policy.ts";
 
 /*
  * Translates ACP `tool_call` / `tool_call_update` payloads into native Claude Desktop tool cards and results:
@@ -248,7 +248,12 @@ function toolCardOf(call: JsonRecord, mcpServerNames: readonly string[] = [], so
   // MCP, delegation, name or kind heuristic that stray argument fields (a `Role`, a `ServerName`, an
   // "execute" kind) might otherwise trip.
   if (isTaskToolName(stringField(call, "name"))) {
-    return taskCardOf(call, raw, title) ?? genericCardOf(call, raw, title);
+    const card = taskCardOf(call, raw, title) ?? genericCardOf(call, raw, title);
+    const subagentKillTarget = subagentKillTargetOf(call, raw);
+    if (subagentKillTarget !== undefined) {
+      return { ...card, subagentKillTarget };
+    }
+    return card;
   }
   const special =
     directMcpCardOf(call, raw, mcpServerNames) ??
