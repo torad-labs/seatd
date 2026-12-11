@@ -71,6 +71,17 @@ export function holderMissingOf(platform: HostPlatform, uid: number): string {
  * file beside the socket, the machine's facts sysctl's (12), and who is in a seat's containment is session
  * membership's evidence over those facts (10), since macOS keeps no grouping of a seat's processes.
  */
+export function seatReaderHost(containment?: "cgroup" | "session"): {
+  readonly facts: ProcessFacts;
+  readonly membership: ContainmentMembership;
+} {
+  const host = platformHost();
+  if (containment === "session" && host.platform === "linux") {
+    return { facts: host.facts, membership: createSessionMembership({ facts: host.facts }) };
+  }
+  return host;
+}
+
 export function platformHost(): PlatformHost {
   const platform = hostPlatformOf(process.platform);
   if (platform === "linux") {

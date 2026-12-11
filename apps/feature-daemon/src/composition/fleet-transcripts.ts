@@ -1,4 +1,4 @@
-import type { SeatReader } from "#adapters/transcripts/seat-reader.types.ts";
+import type { SeatReader, SeatReaderContainment } from "#adapters/transcripts/seat-reader.types.ts";
 import { createTranscriptAdapter } from "#adapters/transcripts/transcript.adapter.ts";
 import type { SeatProcess } from "#adapters/transcripts/transcript-locator.adapter.ts";
 import type {
@@ -186,6 +186,13 @@ function transcriptDepsOf(
   };
 }
 
+function readerContainmentOf(canLeave: boolean): SeatReaderContainment {
+  if (canLeave) {
+    return "session";
+  }
+  return "cgroup";
+}
+
 /** The deps, the daemon's own lookup over them, and the seat reader, whose seat table is read from them. */
 function fleetTranscriptsOf(
   sources: TranscriptSources,
@@ -202,6 +209,7 @@ function fleetTranscriptsOf(
         ...base.seatProcesses.list().map((known) => known.seat),
       ],
       managerVariables: sources.config.managerVariables,
+      containment: readerContainmentOf(base.host.membership.canLeave),
     },
     sources.stack,
   );

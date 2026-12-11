@@ -260,4 +260,4 @@ export function createSystemdScopeAdapter(deps: SystemdScopesDeps): SeatScopes {
   };
 }
 
-export { SYSTEMD_SCOPE_VARIABLES };
+export { DEFAULT_BINARY_DIRECTORIES, findBinaries, SYSTEMD_SCOPE_VARIABLES, USER_BUS_UNNAMED };
