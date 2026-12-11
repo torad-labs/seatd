@@ -6,8 +6,10 @@ import {
   USER_BUS_UNNAMED,
 } from "./seat-scopes.adapter.ts";
 
-/** How long the startup probe waits for `systemctl --user show-environment` before treating the bus as unreachable. */
-const PROBE_TIMEOUT_MS = 2000;
+/** How long the startup probe waits for `systemctl --user` before treating the user manager as unreachable. */
+const PROBE_TIMEOUT_MS = 5000;
+/** Minimal read-only user-manager query (~15 B stdout, so it can never trip runControlCommand's output cap). */
+const PROBE_USER_MANAGER_ARGS: readonly string[] = ["--user", "show", "--no-pager", "--property=Version"];
 
 type SystemdScopesProbe =
   | { readonly kind: "available" }
@@ -33,11 +35,15 @@ function probeFailureReasonOf(outcome: ControlOutcome): string {
   return `systemctl --user did not answer: ${outcome.reason}`;
 }
 
+function isNonEmpty(value: string | undefined): boolean {
+  return value !== undefined && value.trim().length > 0;
+}
+
 /**
  * Checks whether this host can start and scan systemd user scopes: `systemd-run` and `systemctl` exist, a user bus
- * is named, and `systemctl --user show-environment` answers. Used at daemon startup when `SEATD_ALLOW_UNCAPPED=1`
- * lets Linux fall back to session containment on systemd-less hosts (containers, WSL) without downgrading hosts
- * whose systemd user manager works.
+ * is named, and `systemctl --user show --no-pager --property=Version` answers. Used at daemon startup when
+ * `SEATD_ALLOW_UNCAPPED=1` lets Linux fall back to session containment on systemd-less hosts (containers, WSL)
+ * without downgrading hosts whose systemd user manager works.
  */
 async function probeSystemdScopes(options: {
   readonly userBus: SystemdScopesDeps["userBus"];
@@ -54,12 +60,12 @@ async function probeSystemdScopes(options: {
     return unavailable("systemctl is not installed beside systemd-run");
   }
   const isUserBusNamed =
-    options.userBus.xdgRuntimeDir !== undefined || options.userBus.dbusSessionBusAddress !== undefined;
+    isNonEmpty(options.userBus.xdgRuntimeDir) || isNonEmpty(options.userBus.dbusSessionBusAddress);
   if (!isUserBusNamed) {
     return unavailable(USER_BUS_UNNAMED);
   }
   const outcome = await runControlCommand({
-    argv: [binaries.systemctl, "--user", "show-environment"],
+    argv: [binaries.systemctl, ...PROBE_USER_MANAGER_ARGS],
     env: options.controlEnv,
     timeoutMs: options.timeoutMs ?? PROBE_TIMEOUT_MS,
   });

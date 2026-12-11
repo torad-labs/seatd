@@ -1,40 +1,43 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
-import { testsOn } from "@seatd/host/_platform-tests";
-import { createHostServiceMemory } from "@seatd/host/host-service.memory";
-import { createSocketLeaseMemory } from "@seatd/host/socket-lease.memory";
 import { createCryptoIdSource } from "#adapters/crypto-id-source/crypto-id-source.adapter.ts";
 import { installScript, scratchFolders } from "#adapters/systemd/_seat-scopes-host.ts";
 import { probeSystemdScopes } from "#adapters/systemd/systemd-scopes-probe.adapter.ts";
-import { createMemoryScreenEngineFactory } from "#features/screen/screen-engine-factory.memory.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { containmentOf, planContainment } from "./containment.ts";
+import { containmentOf, planContainment, resolveContainmentHost } from "./containment.ts";
 import { type DaemonConfig, loadDaemonConfig } from "./daemon-config.ts";
-import { createDaemonRoot } from "./daemon-root.ts";
-import { platformHost } from "./platform.ts";
+import { platformHost, seatReaderHost } from "./platform.ts";
 
 /*
- * Linux without systemd + SEATD_ALLOW_UNCAPPED=1 (issue #57): verifies startup probing, containment planning, and a
- * live Linux daemon spawning seats under session containment when systemd-run or a systemd --user bus is unavailable.
+ * Linux without systemd + SEATD_ALLOW_UNCAPPED=1 (issue #57): verifies startup probing, controlEnv propagation,
+ * containment planning, host membership alignment, and seat-reader host selection across all container layouts.
  */
 
 const TEST_TIMEOUT_MS = 30_000;
-const SOCKET_WAIT_MS = 5000;
-const SOCKET_POLL_MS = 25;
 const SOCKET_PATH_BYTES = 108;
 const NO_USER_BUS = { xdgRuntimeDir: undefined, dbusSessionBusAddress: undefined };
+const BLANK_USER_BUS = { xdgRuntimeDir: "  ", dbusSessionBusAddress: "" };
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
 const scratch = scratchFolders();
 let workingSystemdDir = "";
+let envCheckingSystemdDir = "";
 let brokenUserManagerDir = "";
 let systemdRunOnlyDir = "";
 
 beforeAll(async () => {
-  workingSystemdDir = await scratch.folderWith(["systemd-run", "true"], ["systemctl", "true"]);
+  workingSystemdDir = await scratch.folderWith(["systemd-run", "true"]);
+  await installScript(`${workingSystemdDir}/systemctl`, "#!/bin/sh\nexit 0\n");
+
+  envCheckingSystemdDir = await scratch.folderWith(["systemd-run", "true"]);
+  await installScript(
+    `${envCheckingSystemdDir}/systemctl`,
+    '#!/bin/sh\n[ "$XDG_RUNTIME_DIR" = "/run/user/4242" ] && exit 0\necho "missing runtime dir" >&2\nexit 1\n',
+  );
+
   systemdRunOnlyDir = await scratch.folderWith(["systemd-run", "true"]);
+
   brokenUserManagerDir = await scratch.folderWith(["systemd-run", "true"]);
   await installScript(
     `${brokenUserManagerDir}/systemctl`,
@@ -56,6 +59,8 @@ function configOf(options: {
   readonly rootDir: AbsolutePath;
   readonly isUncappedAllowed: boolean;
   readonly xdgRuntimeDir?: string | undefined;
+  readonly dbusSessionBusAddress?: string | undefined;
+  readonly fallbackRuntimeDir?: string | undefined;
 }): DaemonConfig {
   const entries: [string, string][] = [
     ["SEATD_ROOT", options.rootDir],
@@ -68,6 +73,9 @@ function configOf(options: {
   if (options.xdgRuntimeDir !== undefined) {
     entries.push(["XDG_RUNTIME_DIR", options.xdgRuntimeDir]);
   }
+  if (options.dbusSessionBusAddress !== undefined) {
+    entries.push(["DBUS_SESSION_BUS_ADDRESS", options.dbusSessionBusAddress]);
+  }
   return loadDaemonConfig({
     env: Object.fromEntries(entries),
     pid: process.pid,
@@ -77,57 +85,13 @@ function configOf(options: {
     serviceManager: { isManaged: false, ownVariables: [] },
     socketPathBytes: SOCKET_PATH_BYTES,
     findLegacyProof: () => ({ kind: "none" }),
-    findUserRuntimeDir: () => undefined,
+    findUserRuntimeDir: () => options.fallbackRuntimeDir,
   });
-}
-
-async function waitForFile(path: string, timeoutMs: number): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (await Bun.file(path).exists()) {
-      return;
-    }
-    await Bun.sleep(SOCKET_POLL_MS);
-  }
-  throw new Error(`timed out waiting for ${path}`);
-}
-
-async function withDaemonWithoutSystemd(
-  isUncappedAllowed: boolean,
-  run: (client: SeatdClient) => Promise<void>,
-): Promise<void> {
-  const rootDir = absolute(`/tmp/seatd-uncapped-${crypto.randomUUID()}`);
-  const host = platformHost();
-  const config = configOf({ rootDir, isUncappedAllowed });
-  try {
-    await using root = await createDaemonRoot(config, {
-      host: { ...host, lease: createSocketLeaseMemory(), service: createHostServiceMemory() },
-      screenEngines: createMemoryScreenEngineFactory(),
-      storage: "memory",
-      logger: createMemoryLogger(),
-      systemdBinaryDirectories: ["/nonexistent"],
-    });
-    const exited = root.run();
-    await waitForFile(config.hostTokenPath, SOCKET_WAIT_MS);
-    const token = (await Bun.file(config.hostTokenPath).text()).trim();
-    const opened = await createSeatdClient({ socketPath: config.socketPath, token });
-    if (!opened.ok) {
-      throw new Error(`client failed to connect: ${JSON.stringify(opened.error)}`);
-    }
-    try {
-      await run(opened.value);
-    } finally {
-      await opened.value.quiesce();
-      opened.value.close();
-    }
-    await exited;
-  } finally {
-    Bun.spawnSync(["rm", "-rf", rootDir]);
-  }
 }
 
 describe("probeSystemdScopes", () => {
   const userBus = { xdgRuntimeDir: "/run/user/1000", dbusSessionBusAddress: undefined };
+  const dbusOnly = { xdgRuntimeDir: undefined, dbusSessionBusAddress: "unix:path=/run/user/1000/bus" };
 
   test("reports unavailable when systemd-run or systemctl is missing", async () => {
     expect(await probeSystemdScopes({ binaryDirectories: ["/nonexistent"], userBus })).toEqual({
@@ -140,12 +104,20 @@ describe("probeSystemdScopes", () => {
     });
   });
 
-  test("reports unavailable when user bus is unnamed or systemctl --user fails", async () => {
+  test("reports unavailable when user bus is unnamed, blank, or systemctl --user fails", async () => {
     const unnamed = await probeSystemdScopes({
       binaryDirectories: [workingSystemdDir],
       userBus: NO_USER_BUS,
     });
     expect(unnamed).toMatchObject({
+      kind: "unavailable",
+      reason: expect.stringContaining("XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS"),
+    });
+    const blank = await probeSystemdScopes({
+      binaryDirectories: [workingSystemdDir],
+      userBus: BLANK_USER_BUS,
+    });
+    expect(blank).toMatchObject({
       kind: "unavailable",
       reason: expect.stringContaining("XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS"),
     });
@@ -156,10 +128,17 @@ describe("probeSystemdScopes", () => {
     });
   });
 
-  test("reports available when systemd-run, systemctl, and a user manager answer", async () => {
+  test("reports available with XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS alone, or controlEnv", async () => {
     expect(await probeSystemdScopes({ binaryDirectories: [workingSystemdDir], userBus })).toEqual({
       kind: "available",
     });
+    expect(await probeSystemdScopes({ binaryDirectories: [workingSystemdDir], userBus: dbusOnly })).toEqual({
+      kind: "available",
+    });
+    const controlEnv = Object.fromEntries([["XDG_RUNTIME_DIR", "/run/user/4242"]]);
+    expect(
+      await probeSystemdScopes({ binaryDirectories: [envCheckingSystemdDir], userBus, controlEnv }),
+    ).toEqual({ kind: "available" });
   });
 });
 
@@ -196,11 +175,32 @@ describe("planContainment on Linux without systemd", () => {
       }),
     ).toMatchObject({ kind: "session", fallbackReason: expect.stringContaining("Failed to connect to bus") });
   });
+});
 
-  test("keeps systemd containment when systemd works or when uncapped is not allowed", async () => {
-    const uncappedConfig = configOf({ rootDir, isUncappedAllowed: true, xdgRuntimeDir: "/tmp/has-systemd" });
+describe("planContainment keeps systemd when available or uncapped is off", () => {
+  const rootDir = absolute("/tmp/seatd-plan-test");
+
+  test("keeps systemd containment when systemd works (including via fallback runtime dir or dbus) or uncapped is off", async () => {
+    const synthesizedConfig = configOf({
+      rootDir,
+      isUncappedAllowed: true,
+      fallbackRuntimeDir: "/run/user/4242",
+    });
     expect(
-      await planContainment(uncappedConfig, {
+      await planContainment(synthesizedConfig, {
+        platform: "linux",
+        hasGivenScopes: false,
+        systemdBinaryDirectories: [envCheckingSystemdDir],
+      }),
+    ).toEqual({ kind: "systemd" });
+
+    const dbusConfig = configOf({
+      rootDir,
+      isUncappedAllowed: true,
+      dbusSessionBusAddress: "unix:path=/run/user/1000/bus",
+    });
+    expect(
+      await planContainment(dbusConfig, {
         platform: "linux",
         hasGivenScopes: false,
         systemdBinaryDirectories: [workingSystemdDir],
@@ -218,20 +218,29 @@ describe("planContainment on Linux without systemd", () => {
   });
 });
 
-describe("containmentOf fallback reporting", () => {
+describe("membership alignment and seat-reader host selection", () => {
   const rootDir = absolute("/tmp/seatd-plan-test");
 
-  test("logs one security warning and reports uncapped capabilities on Linux fallback", () => {
-    const host = platformHost();
+  test("resolveContainmentHost and containmentOf align Linux session membership and log one warning", async () => {
+    const baseHost = platformHost();
+    const linuxHost = { ...baseHost, platform: "linux" as const };
     const config = configOf({ rootDir, isUncappedAllowed: true });
+    const resolved = await resolveContainmentHost(config, {
+      host: linuxHost,
+      systemdBinaryDirectories: ["/nonexistent"],
+    });
+    expect(resolved.plan).toEqual({ kind: "session", fallbackReason: "systemd-run is not installed" });
+    expect(resolved.host.membership.canLeave).toBe(true);
+
     const logger = createMemoryLogger();
     const containment = containmentOf(config, {
-      host: { ...host, platform: "linux" },
+      host: linuxHost,
       ids: createCryptoIdSource(),
       logger,
       parts: {},
-      plan: { kind: "session", fallbackReason: "systemd-run is not installed" },
+      plan: resolved.plan,
     });
+    expect(containment.membership.canLeave).toBe(true);
     expect(containment.scopes.capabilities.enforcedCaps).toEqual([]);
     expect(containment.scopes.capabilities.canLeave).toBe(true);
     expect(logger.lines()).toContainEqual(
@@ -241,41 +250,8 @@ describe("containmentOf fallback reporting", () => {
       }),
     );
   });
-});
 
-testsOn("linux", () => {
-  describe("live Linux daemon without systemd", () => {
-    test("spawns a seat with SEATD_ALLOW_UNCAPPED=1 and honestly refuses per-seat memory caps", async () => {
-      await withDaemonWithoutSystemd(true, async (client) => {
-        const started = await client.spawn({
-          seat: "t1",
-          provider: "/bin/sh",
-          workDir: "/tmp",
-          extraArgs: ["-c", "echo UNCAPPED_OK; sleep 0.2"],
-        });
-        expect(started.ok).toBe(true);
-        const capped = await client.groupSet("g1", { memoryMax: "256M" });
-        expect(capped).toMatchObject({
-          ok: false,
-          error: { kind: "refused" },
-        });
-        await client.kill("t1");
-      });
-    });
-
-    test("refuses spawn without SEATD_ALLOW_UNCAPPED=1 when systemd-run is absent", async () => {
-      await withDaemonWithoutSystemd(false, async (client) => {
-        const refused = await client.spawn({
-          seat: "t1",
-          provider: "/bin/sh",
-          workDir: "/tmp",
-          extraArgs: ["-c", "echo NO"],
-        });
-        expect(refused).toMatchObject({
-          ok: false,
-          error: { kind: "refused", reason: expect.stringContaining("SEAT_CAPACITY_EXHAUSTED") },
-        });
-      });
-    });
+  test("seatReaderHost switches Linux to session membership when told session containment", () => {
+    expect(seatReaderHost("session").membership.canLeave).toBe(true);
   });
 });

@@ -64,12 +64,8 @@ export function holderMissingOf(platform: HostPlatform, uid: number): string {
 }
 
 /**
- * The host for the platform the daemon runs on, read once at its start and nowhere else (.dev/plans/macos-support,
- * milestones 01 to 05). The daemon and its seat reader each build theirs here. On macOS the process reads are
- * libproc's (milestone 09), built first so that a macOS whose structures moved stops the daemon with the layout
- * canary's own line; the service is launchd's job `ai.torad.seatd` with its kernel-alarm watchdog, the lease a lock
- * file beside the socket, the machine's facts sysctl's (12), and who is in a seat's containment is session
- * membership's evidence over those facts (10), since macOS keeps no grouping of a seat's processes.
+ * The host the `--seat-reader` child reads processes through: matches the daemon's containment mode so a Linux daemon
+ * running in session-containment fallback reads `SEATD_SCOPE` placement variables instead of absent cgroups.
  */
 export function seatReaderHost(containment?: "cgroup" | "session"): {
   readonly facts: ProcessFacts;
@@ -82,6 +78,14 @@ export function seatReaderHost(containment?: "cgroup" | "session"): {
   return host;
 }
 
+/**
+ * The host for the platform the daemon runs on, read once at its start and nowhere else (.dev/plans/macos-support,
+ * milestones 01 to 05). The daemon and its seat reader each build theirs here. On macOS the process reads are
+ * libproc's (milestone 09), built first so that a macOS whose structures moved stops the daemon with the layout
+ * canary's own line; the service is launchd's job `ai.torad.seatd` with its kernel-alarm watchdog, the lease a lock
+ * file beside the socket, the machine's facts sysctl's (12), and who is in a seat's containment is session
+ * membership's evidence over those facts (10), since macOS keeps no grouping of a seat's processes.
+ */
 export function platformHost(): PlatformHost {
   const platform = hostPlatformOf(process.platform);
   if (platform === "linux") {

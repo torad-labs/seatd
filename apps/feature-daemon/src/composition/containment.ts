@@ -165,6 +165,16 @@ function sessionUserManagerOf(config: DaemonConfig, deps: ContainmentDeps): User
   return createUserManagerLaunchd();
 }
 
+function sessionMembershipOf(deps: ContainmentDeps): ContainmentMembership {
+  if (deps.parts.scopes !== undefined) {
+    return membershipOf(deps);
+  }
+  if (deps.host.platform === "linux" && !deps.host.membership.canLeave) {
+    return createSessionMembership({ facts: deps.host.facts });
+  }
+  return deps.host.membership;
+}
+
 /**
  * Session containment: places a seat's processes by a variable only the daemon sets and finds them by it, by the
  * seat's terminal and by descent (milestone 10). Used on macOS, and on Linux when `SEATD_ALLOW_UNCAPPED=1` is set on
@@ -174,6 +184,7 @@ function sessionUserManagerOf(config: DaemonConfig, deps: ContainmentDeps): User
 function sessionContainment(config: DaemonConfig, deps: ContainmentDeps): Containment {
   const { parts, host } = deps;
   const stopSeconds = config.seatLimits.scopeLimits.stopTimeoutSeconds ?? DEFAULT_SCOPE_STOP_SECONDS;
+  const membership = sessionMembershipOf(deps);
   return {
     scopes:
       parts.scopes ??
@@ -185,8 +196,8 @@ function sessionContainment(config: DaemonConfig, deps: ContainmentDeps): Contai
         root: scopeRootOf(config),
         stopTimeoutMs: stopSeconds * MILLIS_PER_SECOND,
       }),
-    membership: membershipOf(deps),
-    usage: parts.scopeUsage ?? createSessionScopeUsage({ facts: host.facts, membership: host.membership }),
+    membership,
+    usage: parts.scopeUsage ?? createSessionScopeUsage({ facts: host.facts, membership }),
     groups: parts.groupContainment ?? createSessionGroups({ facts: host.facts }),
     userManager: sessionUserManagerOf(config, deps),
   };
