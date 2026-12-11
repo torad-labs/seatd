@@ -7,6 +7,7 @@ import {
   subagentStepFramesOf,
   subagentStepsFromChunk,
 } from "./acp-subagent-transcript.policy.ts";
+import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
 
 /*
  * Behavior tests for live `agy` subagent transcript parsing: conversationId extraction, prompt-head matching,
@@ -24,6 +25,19 @@ test("extracts conversationId from updates/text and matches USER_INPUT or SYSTEM
   expect(subagentConversationIdFromText(`Created the following subagent:\n{"conversationId":"${id}"}`)).toBe(
     id,
   );
+  const realAgyEnvelope = [
+    "Created At: 2026-12-11T14:47:56-06:00",
+    "Completed At: 2026-12-11T14:47:59-06:00",
+    "Created the following subagent:",
+    "{",
+    `  "conversationId":  "${id}",`,
+    `  "logAbsoluteUri":  "file:///tmp/brain/${id}/transcript.jsonl"`,
+    "}",
+    "The subagent will send you a message when it has completed its task or requires guidance. There is no need to poll for its response.",
+  ].join("\n");
+  expect(subagentConversationIdFromText(realAgyEnvelope)).toBe(id);
+  expect(subagentConversationIdFromText(`Command exited with code 0.\n${id}`)).toBeUndefined();
+  expect(subagentConversationIdFromText(`{"conversationId":"${id}"}`)).toBeUndefined();
   const head = JSON.stringify({ type: "USER_INPUT", content: "Inspect pipe-run.service.ts for bugs" });
   expect(isTranscriptForPrompt(head, "Inspect pipe-run.service.ts for bugs")).toBe(true);
   expect(isTranscriptForPrompt(head, "Different task entirely")).toBe(false);
@@ -98,4 +112,23 @@ test("parses PLANNER_RESPONSE tool_calls and thinking into task_progress and par
       ["parent_tool_use_id", "sub-call-1"],
     ]),
   );
+});
+
+test("extracts subagentConversationId from agy timestamped GENERIC DONE spawn steps", () => {
+  const id = "78f13b4c-28da-4c74-94c4-483b1a7c501c";
+  const line = JSON.stringify({
+    type: "GENERIC",
+    source: "MODEL",
+    status: "DONE",
+    content: [
+      "Created At: 2026-12-11T14:47:56-06:00",
+      "Completed At: 2026-12-11T14:47:59-06:00",
+      "Created the following subagent:",
+      `{\n  "conversationId":  "${id}"\n}`,
+      "The subagent will send you a message when it has completed its task or requires guidance. There is no need to poll for its response.",
+    ].join("\n"),
+  });
+  expect(parseWakeupStepsFromChunk(line)).toMatchObject([
+    { kind: "tool_result", status: "DONE", subagentConversationId: id },
+  ]);
 });

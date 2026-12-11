@@ -19,6 +19,7 @@ import {
   recordTranscript,
 } from "./acp-turn-stream.service.ts";
 import {
+  completeKilledSubagents,
   completeTrackedTask,
   emitTaskProgress,
   isTerminalToolStatus,
@@ -81,11 +82,11 @@ function emitToolResultFrame(
 }
 
 function canTrackAsyncSubagent(state: DrawerState, toolCallId: string, text: string): boolean {
-  return (
-    hasBoundSubagentConversation(state, toolCallId) ||
-    (state.subagentWatchers.has(toolCallId) &&
-      (text.trim().length === 0 || conversationIdFromUpdate({ rawOutput: text }) !== undefined))
-  );
+  const isErrorText = text.trim().length > 0 && conversationIdFromUpdate({ rawOutput: text }) === undefined;
+  if (isErrorText && !state.authoritativeSubagentTasks.has(toolCallId)) {
+    return false;
+  }
+  return hasBoundSubagentConversation(state, toolCallId) || state.subagentWatchers.has(toolCallId);
 }
 
 function keepLocalAgentAlive(
@@ -170,7 +171,9 @@ function handleToolUpdate(state: DrawerState, update: JsonRecord, source?: "acp"
     emitToolResultFrame(state, toolCallId, { text: resolvedText, isError: status !== "completed" });
     registerBackgroundedCommand(state, resolvedText);
   }
-  if (!completeTrackedTask(state, toolCallId, { status: taskStatusOf(status), summary: resolvedText })) {
+  completeKilledSubagents(state, toolCallId, status);
+  const end = { status: taskStatusOf(status), summary: resolvedText, shouldRetire: false };
+  if (!completeTrackedTask(state, toolCallId, end)) {
     state.completedTools.add(toolCallId);
   }
 }

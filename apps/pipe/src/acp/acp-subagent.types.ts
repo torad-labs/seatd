@@ -10,6 +10,8 @@ interface ToolCard {
   readonly input: JsonRecord;
   readonly title: string;
   readonly trackedTask: TrackedTaskMeta | undefined;
+  /** Subagent conversation(s) targeted by `manage_subagents` `kill` / `kill_all`, completed when the call finishes. */
+  readonly subagentKillTarget?: readonly string[] | "all" | undefined;
 }
 
 interface SubagentStepEvent {

@@ -213,7 +213,11 @@ function watchStateOf(
 
 /** Follow the named conversation, or rediscover when ACP assigned the tentative transcript to a sibling. */
 function bindConversation(state: WatchState, conversationId: string | undefined): void {
-  if (state.isStopped || conversationId === "") {
+  if (
+    state.isStopped ||
+    conversationId === "" ||
+    (conversationId !== undefined && state.retired.has(conversationId))
+  ) {
     return;
   }
   state.isAuthoritative = conversationId !== undefined;

@@ -262,3 +262,43 @@ test("a read agy cut short is delivered whole from the full transcript, and as c
     await removeTempDir(root);
   }
 });
+
+test("delivers timestamped GENERIC DONE spawn and [Message] in one paused chunk while skipping plain DONE", async () => {
+  const root = `/tmp/seatd-wakeup-subagent-${crypto.randomUUID()}`;
+  const transcriptPath = `${fixtureBrainOf(root)}/conv-sub/.system_generated/logs/transcript.jsonl`;
+  const base = `${JSON.stringify({ type: "PLANNER_RESPONSE", content: "Initial" })}\n`;
+  await Bun.write(transcriptPath, base);
+  const steps: WakeupTranscriptStep[] = [];
+  const watcher = createWakeupWatchPort(createTranslatorAgyState(root, "session"), {
+    pollMs: LONG_POLL_MS,
+  }).watch({
+    agySessionId: "conv-sub",
+    onStep: (step: WakeupTranscriptStep): void => {
+      steps.push(step);
+    },
+  });
+  try {
+    await watcher.resumeFromEnd();
+    watcher.pause();
+    const id = "78f13b4c-28da-4c74-94c4-483b1a7c501c";
+    const lines = [
+      JSON.stringify({ type: "GENERIC", source: "MODEL", status: "DONE", content: "ok" }),
+      JSON.stringify({
+        type: "GENERIC",
+        source: "MODEL",
+        status: "DONE",
+        content: `Created At: 2026-12-11T14:47:56-06:00\nCompleted At: 2026-12-11T14:47:59-06:00\nCreated the following subagent:\n{"conversationId":"${id}"}`,
+      }),
+      JSON.stringify({ type: "SYSTEM_MESSAGE", content: `[Message] sender=${id} content=Subagent finished` }),
+    ].join("\n");
+    await Bun.write(transcriptPath, `${base}${lines}\n`);
+    await watcher.resumeFromEnd();
+    expect(steps).toMatchObject([
+      { kind: "tool_result", status: "DONE", subagentConversationId: id },
+      { kind: "wakeup_message", sender: id, status: "completed", summary: "Subagent finished" },
+    ]);
+  } finally {
+    watcher.stop();
+    await removeTempDir(root);
+  }
+});

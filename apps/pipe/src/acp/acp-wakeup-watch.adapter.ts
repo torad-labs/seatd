@@ -57,13 +57,11 @@ function enqueueRead(state: WakeupWatchState, task: () => Promise<void>): Promis
 }
 
 function isAllowedWhilePaused(step: WakeupTranscriptStep): boolean {
-  return (
-    step.kind === "wakeup_message" ||
-    step.kind === "checkpoint" ||
-    step.kind === "user_input" ||
-    isChatQuestionStep(step) ||
-    (step.kind === "tool_result" && step.status === "RUNNING" && step.backgroundTaskId !== undefined)
-  );
+  if (step.kind !== "tool_result") {
+    return step.kind === "wakeup_message" || step.kind === "checkpoint" || step.kind === "user_input";
+  }
+  const isBg = step.status === "RUNNING" && step.backgroundTaskId !== undefined;
+  return isBg || step.subagentConversationId !== undefined || isChatQuestionStep(step);
 }
 
 function wholeOf(step: WakeupTranscriptStep, fullTail: string): WakeupTranscriptStep {

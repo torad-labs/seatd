@@ -1,6 +1,9 @@
 import { taskProgressFrame } from "./acp-control-frames.policy.ts";
 import { launchNameOfTask } from "./acp-launch-witness.policy.ts";
-import { resolveTrackedTaskId } from "./acp-subagent-bindings.service.ts";
+import {
+  bindTranscriptSubagentConversationId,
+  resolveTrackedTaskId,
+} from "./acp-subagent-bindings.service.ts";
 import { abandonAwaitedStops, awaitSubagentStop } from "./acp-subagent-stop.service.ts";
 import type { DrawerState, SubagentStopWaiter } from "./acp-turn-drawer.types.ts";
 import {
@@ -110,6 +113,8 @@ interface DrawerTaskMethods {
   stopSubagentWhenKnown(taskId: string, waiter: SubagentStopWaiter): void;
   backgroundTasks(toolUseId: string | undefined): boolean;
   registerExternalTask(task: ExternalTaskRegistration): void;
+  /** Tentatively binds a subagent conversation written to the parent transcript to an unbound `local_agent`. */
+  bindTranscriptSubagent(conversationId: string): void;
   /** True while a subagent or a backgrounded command the agent started is still running. */
   hasBackgroundWork(): boolean;
   progressExternalTask(taskId: string, summary: string): boolean;
@@ -126,6 +131,8 @@ function taskMethodsOf(state: DrawerState): DrawerTaskMethods {
       awaitSubagentStop(state, taskId, waiter),
     backgroundTasks: (toolUseId: string | undefined): boolean => backgroundTrackedTasks(state, toolUseId),
     registerExternalTask: (task: ExternalTaskRegistration): void => registerTrackedTask(state, task),
+    bindTranscriptSubagent: (conversationId: string): void =>
+      bindTranscriptSubagentConversationId(state, conversationId),
     hasBackgroundWork: (): boolean => hasBackgroundTasks(state),
     progressExternalTask: (taskId: string, summary: string): boolean =>
       progressTrackedTask(state, taskId, summary),

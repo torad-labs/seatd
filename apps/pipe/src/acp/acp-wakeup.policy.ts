@@ -1,6 +1,6 @@
 import type { JsonRecord, TurnUsage, WakeupToolCall, WakeupTranscriptStep } from "./acp.types.ts";
 import { arrayField, isJsonRecord, numberField, recordField, stringField } from "./acp-json.policy.ts";
-import { normalizeTranscriptArgs } from "./acp-subagent-transcript.policy.ts";
+import { normalizeTranscriptArgs, subagentConversationIdFromText } from "./acp-subagent-transcript.policy.ts";
 import { fullStepContentOf } from "./acp-transcript-full.policy.ts";
 import { parseSystemMessage } from "./acp-wakeup-message.policy.ts";
 
@@ -79,8 +79,11 @@ function parseGenericResult(record: JsonRecord): WakeupTranscriptStep | undefine
   const content = stringField(record, "content") ?? "";
   const isTruncated = arrayField(record, "truncated_fields").includes("content");
   let task: ReturnType<typeof backgroundTaskFromText>;
+  let subagentConversationId: string | undefined;
   if (status === "RUNNING") {
     task = backgroundTaskFromText(content);
+  } else if (status === "DONE") {
+    subagentConversationId = subagentConversationIdFromText(content);
   }
   return {
     kind: "tool_result",
@@ -89,6 +92,7 @@ function parseGenericResult(record: JsonRecord): WakeupTranscriptStep | undefine
     ...(isTruncated && { isTruncated: true }),
     backgroundTaskId: task?.taskId,
     backgroundDescription: task?.description,
+    ...(subagentConversationId !== undefined && { subagentConversationId }),
   };
 }
 
