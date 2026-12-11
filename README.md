@@ -29,7 +29,7 @@ SSH (`--remote user@host`), and a loopback browser gateway (`seatd-web`) for wat
 
 ## Status and platforms
 
-seatd is **pre-1.0** (version 0.1.1). Wire protocol 1 is kept backward-compatible. The CLI and configuration may still change between
+seatd is **pre-1.0** (version 0.1.2). Wire protocol 1 is kept backward-compatible. The CLI and configuration may still change between
 releases.
 
 The runtime floors below are for the release archives. A build from source depends on its own toolchain and the
