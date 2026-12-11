@@ -2,7 +2,7 @@
   "name": "@seatd/cli",
   "private": true,
   "type": "module",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "bin": {
     "seat": "./src/launch/main.ts",
     "seatd": "./src/cli/seatd-entry.ts",
