@@ -163,7 +163,11 @@ function startReader(state: ReaderState): void {
   reader = { child, sent: [], isReady: false, startedAt: now, headSince: now, idle: undefined };
   state.readers.push(reader);
   try {
-    child.send({ kind: "start", homeDir: state.deps.homeDir });
+    child.send({
+      kind: "start",
+      homeDir: state.deps.homeDir,
+      ...(state.deps.containment !== undefined && { containment: state.deps.containment }),
+    });
   } catch (error) {
     state.deps.logger.error("sending start message to a seat reader failed; retiring reader", { error });
     recordStartupFailure(state);

@@ -5,7 +5,12 @@ import type {
   ProcessOwner,
 } from "#adapters/transcripts/process-observation.types.ts";
 import { createSeatReader } from "#adapters/transcripts/seat-reader.adapter.ts";
-import type { SeatReader, SeatTable, SeatTableRow } from "#adapters/transcripts/seat-reader.types.ts";
+import type {
+  SeatReader,
+  SeatReaderContainment,
+  SeatTable,
+  SeatTableRow,
+} from "#adapters/transcripts/seat-reader.types.ts";
 import type { TranscriptAdapterDeps } from "#adapters/transcripts/transcript-seats.types.ts";
 import type { TranscriptLayout } from "#features/harnesses/harness.types.ts";
 import type { Logger } from "#kernel/logger.port.ts";
@@ -74,6 +79,8 @@ function buildSeatReader(
     readonly seats: SeatsOfTable;
     /** The service manager's variables, which the reader does not inherit. */
     readonly managerVariables: readonly string[];
+    /** Containment membership mode matching the daemon's own membership. */
+    readonly containment?: SeatReaderContainment | undefined;
   },
   stack: AsyncDisposableStack,
 ): SeatReader {
@@ -81,6 +88,7 @@ function buildSeatReader(
   const reader = createSeatReader({
     launch: seatReaderLaunch(deps.managerVariables),
     homeDir: transcripts.homeDir,
+    containment: deps.containment,
     logger: deps.logger,
     tableOf: () => seatTableOf(transcripts, deps.seats),
     recordRunningSession: (

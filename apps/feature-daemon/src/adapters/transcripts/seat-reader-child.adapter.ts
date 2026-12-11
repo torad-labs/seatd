@@ -1,6 +1,6 @@
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { ProcessObserver } from "./process-observation.types.ts";
-import type { ReaderAnswer, ReaderRequest, SeatOrder } from "./seat-reader.types.ts";
+import type { ReaderAnswer, ReaderRequest, SeatOrder, SeatReaderContainment } from "./seat-reader.types.ts";
 import { createSeatReadingWork, type SeatReadingWork } from "./seat-reading.adapter.ts";
 
 /*
@@ -41,15 +41,17 @@ function answerOf(work: SeatReadingWork, order: SeatOrder): ReaderAnswer {
 
 /**
  * Serves the daemon that started this process until its channel closes, which it does when the daemon ends. Its
- * processes are read through `observer`, which main.ts builds for the platform as the daemon's root does.
+ * processes are read through `observerOf`, which main.ts builds for the containment mode the daemon names at start.
  */
-function runSeatReader(observer: ProcessObserver): void {
+function runSeatReader(
+  observerOf: (containment: SeatReaderContainment | undefined) => ProcessObserver,
+): void {
   let work: SeatReadingWork | undefined;
   process.on("message", (message: ReaderRequest): void => {
     if (message.kind === "start") {
       work = createSeatReadingWork({
         homeDir: message.homeDir,
-        observer,
+        observer: observerOf(message.containment),
         recordRunningSession: (
           seat: SeatName,
           sessionId: string,

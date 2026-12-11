@@ -76,7 +76,8 @@ function failRemediation(name: DoctorCheck["name"], start: StartCommands): strin
 const USER_BUS_REMEDIATION =
   "the daemon starts seats in systemd user scopes from its own environment, so this matters only if `seatd start` " +
   "fails: run seatd from a login session or its user unit; on a host nobody logs in to, run " +
-  "`loginctl enable-linger $USER` and set XDG_RUNTIME_DIR=/run/user/$(id -u)";
+  "`loginctl enable-linger $USER` and set XDG_RUNTIME_DIR=/run/user/$(id -u), or run the daemon with " +
+  "SEATD_ALLOW_UNCAPPED=1 for seats without caps";
 
 /** What to do about a check that passed with a warning. Only the holder and systemd warn. */
 function warnRemediation(check: DoctorCheck, start: StartCommands): string {

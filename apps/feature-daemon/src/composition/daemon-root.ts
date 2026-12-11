@@ -18,7 +18,12 @@ import type { Clock } from "#kernel/clock.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { VerbExtensionFactory } from "#server/feature-ports.port.ts";
-import { type Containment, type ContainmentParts, containmentOf } from "./containment.ts";
+import {
+  type Containment,
+  type ContainmentParts,
+  containmentOf,
+  resolveContainmentHost,
+} from "./containment.ts";
 import {
   buildBase,
   createDaemonSlot,
@@ -182,7 +187,8 @@ async function buildRoot(
 ): Promise<DaemonRoot> {
   const { parts, stack } = options;
   const config = withLiveHarnesses(loaded, harnesses);
-  const built = await buildBase(config, { edges: parts, stack });
+  const { host, plan } = await resolveContainmentHost(config, parts);
+  const built = await buildBase(config, { edges: { ...parts, host }, stack });
   if (!built.ok) {
     return refusedRoot(stack);
   }
@@ -190,7 +196,7 @@ async function buildRoot(
   const switches = switchSourceFor(loaded, harnesses, base.logger);
   const signals = signalsWithReload({ config, harnesses, switches, base, parts, stack });
   const extensions = parts.extensions ?? compiledExtensions();
-  const containment = containmentOf(config, { host: base.host, ids: base.ids, logger: base.logger, parts });
+  const containment = containmentOf(config, { ...base, parts, plan });
   const seatsGraph = seatsForRoot({ config, base, containment, parts, extensions, switches });
   const daemon: DaemonSlot = createDaemonSlot();
   const fleet = buildFleet({

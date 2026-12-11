@@ -62,10 +62,13 @@ type SeatOrder =
     }
   | { readonly kind: "transcript"; readonly seat: SeatName; readonly ask: TranscriptAsk };
 
+/** Which containment membership the seat reader uses on Linux: systemd cgroups or session placement variables. */
+type SeatReaderContainment = "cgroup" | "session";
+
 /** The daemon to the reader. */
 type ReaderRequest =
-  /** Sent once, first: where transcripts are kept. */
-  | { readonly kind: "start"; readonly homeDir: string }
+  /** Sent once, first: where transcripts are kept and how containment membership is read. */
+  | { readonly kind: "start"; readonly homeDir: string; readonly containment?: SeatReaderContainment }
   /** Orders the reader answers one by one, in order; the table comes with any batch that has a transcript order. */
   | { readonly kind: "read"; readonly table: SeatTable | undefined; readonly orders: readonly SeatOrder[] };
 
@@ -90,6 +93,8 @@ interface SeatReaderDeps {
   /** How to start a reader: the daemon's own build with the reader's flag. */
   readonly launch: ChildLaunch;
   readonly homeDir: string;
+  /** Containment membership mode the reader should match; absent uses the host platform's default. */
+  readonly containment?: SeatReaderContainment | undefined;
   readonly logger: Logger;
   /** The daemon's seats as its transcript lookup sees them now, taken for each batch that reads a transcript. */
   tableOf(): SeatTable;
@@ -118,6 +123,7 @@ export type {
   ReaderRequest,
   SeatOrder,
   SeatReader,
+  SeatReaderContainment,
   SeatReaderDeps,
   SeatTable,
   SeatTableRow,

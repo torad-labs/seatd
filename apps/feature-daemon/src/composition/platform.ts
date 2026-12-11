@@ -64,6 +64,21 @@ export function holderMissingOf(platform: HostPlatform, uid: number): string {
 }
 
 /**
+ * The host the `--seat-reader` child reads processes through: matches the daemon's containment mode so a Linux daemon
+ * running in session-containment fallback reads `SEATD_SCOPE` placement variables instead of absent cgroups.
+ */
+export function seatReaderHost(containment?: "cgroup" | "session"): {
+  readonly facts: ProcessFacts;
+  readonly membership: ContainmentMembership;
+} {
+  const host = platformHost();
+  if (containment === "session" && host.platform === "linux") {
+    return { facts: host.facts, membership: createSessionMembership({ facts: host.facts }) };
+  }
+  return host;
+}
+
+/**
  * The host for the platform the daemon runs on, read once at its start and nowhere else (.dev/plans/macos-support,
  * milestones 01 to 05). The daemon and its seat reader each build theirs here. On macOS the process reads are
  * libproc's (milestone 09), built first so that a macOS whose structures moved stops the daemon with the layout

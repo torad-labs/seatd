@@ -5,7 +5,7 @@ import { createProcessObserver } from "#adapters/transcripts/process-observation
 import { runSeatReader, SEAT_READER_FLAG } from "#adapters/transcripts/seat-reader-child.adapter.ts";
 import { loadDaemonConfig } from "#composition/daemon-config.ts";
 import { createDaemonRoot } from "#composition/daemon-root.ts";
-import { platformHost } from "#composition/platform.ts";
+import { platformHost, seatReaderHost } from "#composition/platform.ts";
 
 function messageOf(error: unknown): string {
   if (error instanceof Error) {
@@ -86,7 +86,7 @@ function usageExitOf(words: readonly string[]): typeof HELP_EXIT | typeof USAGE_
 
 async function runDaemonEntry(words: readonly string[]): Promise<void> {
   if (words[0] === SEAT_READER_FLAG) {
-    runSeatReader(createProcessObserver(platformHost()));
+    runSeatReader((containment) => createProcessObserver(seatReaderHost(containment)));
     return;
   }
   if (words.length === 0) {
