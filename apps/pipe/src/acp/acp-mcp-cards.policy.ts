@@ -1,6 +1,7 @@
 import type { JsonRecord, ToolCard } from "./acp.types.ts";
 import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
-import { agyCatalogNameOf } from "./acp-mcp-status.policy.ts";
+import { agyCatalogNameOf, ownRowsOf } from "./acp-mcp-status.policy.ts";
+import type { AppliedMcpServer, OwnMcpServer } from "./acp-mcp-status.types.ts";
 
 /*
  * MCP calls as Claude Desktop's `mcp__<server>__<tool>` tool cards (`acp-tool-cards.policy.ts`), the name Desktop's
@@ -95,6 +96,8 @@ function directMcpCardOf(
     input: Object.fromEntries(Object.entries(raw).filter(([key]) => key !== AGY_TOOL_SUMMARY)),
     title: stringField(raw, AGY_TOOL_SUMMARY) ?? `${direct.server}/${direct.tool}`,
     trackedTask: undefined,
+    // The title's best match is not proof of ownership. Resolve the actual wire name against all registrations.
+    mcpServerName: direct.serverInName,
   };
 }
 
@@ -118,7 +121,68 @@ function mcpToolCardOf(call: JsonRecord, raw: JsonRecord, title: string): ToolCa
     input: mcpArgumentsOf(raw),
     title: label,
     trackedTask: undefined,
+    mcpServerName: serverName,
   };
 }
 
-export { directMcpCardOf, mcpToolCardOf, unmatchedMcpCardOf };
+interface CanUseToolMcpMetadata {
+  readonly mcpServer?: { readonly name: string; readonly source: "sdk" | "dynamic" | "user" };
+  readonly isServerPolicyAskOnly?: boolean;
+  readonly askOnlyFalseCause?: "other";
+}
+
+interface PermissionContext {
+  readonly appliedMcp: readonly AppliedMcpServer[];
+  readonly ownMcpServers: readonly OwnMcpServer[];
+  readonly permissionMode: string;
+}
+
+/** Use the original name where possible. A rewritten name shared by two servers proves no ownership. */
+function permissionServerOf(name: string, context: PermissionContext): CanUseToolMcpMetadata["mcpServer"] {
+  const servers = [...context.appliedMcp, ...ownRowsOf(context.appliedMcp, context.ownMcpServers)];
+  let found = servers.find((server) => server.name === name);
+  if (found === undefined) {
+    const matches = servers.filter((server) => agyCatalogNameOf(server.name) === name);
+    if (matches.length === 1) {
+      [found] = matches;
+    }
+  }
+  if (found === undefined || found.status === "disabled") {
+    return undefined;
+  }
+  if (found.scope === "user") {
+    return { name: found.name, source: "user" };
+  }
+  if (found.scope !== "dynamic") {
+    return undefined;
+  }
+  if (found.transport === "sdk") {
+    return { name: found.name, source: "sdk" };
+  }
+  return { name: found.name, source: "dynamic" };
+}
+
+/** Only a question the bridge raises solely for Desktop can be policy-only. ACP does not say why it asked. */
+function canUseToolMcpMetadataOf(
+  serverName: string | undefined,
+  context: PermissionContext,
+  origin: "acp" | "desktop" = "acp",
+): CanUseToolMcpMetadata {
+  if (serverName === undefined) {
+    return {};
+  }
+  const mcpServer = permissionServerOf(serverName, context);
+  if (mcpServer === undefined) {
+    return {};
+  }
+  if (mcpServer.source !== "sdk") {
+    return { mcpServer };
+  }
+  if (origin === "desktop" && context.permissionMode !== "plan") {
+    return { mcpServer, isServerPolicyAskOnly: true };
+  }
+  return { mcpServer, isServerPolicyAskOnly: false, askOnlyFalseCause: "other" };
+}
+
+export type { CanUseToolMcpMetadata };
+export { canUseToolMcpMetadataOf, directMcpCardOf, mcpToolCardOf, unmatchedMcpCardOf };

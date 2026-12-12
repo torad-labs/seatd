@@ -50,6 +50,7 @@ test("maps call_mcp_tool to Desktop's mcp__<server>__<tool> action card", () => 
     input: { title: "Audit", prompt: "Inspect logs" },
     title: "Start linked session",
     trackedTask: undefined,
+    mcpServerName: "ccd_session",
   });
 });
 

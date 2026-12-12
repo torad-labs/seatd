@@ -2,6 +2,7 @@ import type { JsonRecord, ToolCard } from "./acp.types.ts";
 import { canUseToolRequest, controlCancelRequest } from "./acp-control-frames.policy.ts";
 import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
 import { isJsonRecord, recordField } from "./acp-json.policy.ts";
+import { canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 
 const START_SESSION = "mcp__ccd_session__start_session";
@@ -51,6 +52,7 @@ function requestPlaceApproval(
     title: "Start a Desktop session",
     input,
     trackedTask: undefined,
+    mcpServerName: "ccd_session",
   };
   const resolved = (isInputAllowed: boolean): void => {
     const isAllowed = isInputAllowed && !signal.aborted && !state.isClosed && state.live === live;
@@ -83,7 +85,13 @@ function requestPlaceApproval(
   state.deps.writeLine(
     sessionStateChangedFrame({ sessionId: live.sessionId, uuid: state.deps.uuid }, "requires_action"),
   );
-  state.deps.writeLine(canUseToolRequest(requestId, { toolUseId, card }));
+  state.deps.writeLine(
+    canUseToolRequest(requestId, {
+      toolUseId,
+      card,
+      ...canUseToolMcpMetadataOf(card.mcpServerName, state, "desktop"),
+    }),
+  );
   return deferred.promise.finally((): void => {
     clearTimeout(timer);
     signal.removeEventListener("abort", cancel);

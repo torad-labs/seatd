@@ -2,6 +2,7 @@ import type { AgyCommand, AgyRoster, JsonRecord, ToolCard } from "./acp.types.ts
 import { desktopModelOf } from "./acp-args.policy.ts";
 import type { FrameContext } from "./acp-frames.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
+import type { CanUseToolMcpMetadata } from "./acp-mcp-cards.policy.ts";
 import { mcpStatusRecordOf } from "./acp-mcp-status.policy.ts";
 import type { AppliedMcpServer } from "./acp-mcp-status.types.ts";
 import type { TrackedTaskKind } from "./acp-task.types.ts";
@@ -100,7 +101,7 @@ function mcpStatusResponse(requestId: string, servers: readonly AppliedMcpServer
 
 function canUseToolRequest(
   requestId: string,
-  options: { readonly toolUseId: string; readonly card: ToolCard },
+  options: { readonly toolUseId: string; readonly card: ToolCard } & CanUseToolMcpMetadata,
 ): JsonRecord {
   return wireObject([
     ["type", "control_request"],
@@ -114,6 +115,9 @@ function canUseToolRequest(
         ["tool_use_id", options.toolUseId],
         ["title", options.card.title],
         ["display_name", options.card.name],
+        ["mcp_server", options.mcpServer],
+        ["server_policy_ask_only", options.isServerPolicyAskOnly],
+        ["ask_only_false_cause", options.askOnlyFalseCause],
       ]),
     ],
   ]);

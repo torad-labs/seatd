@@ -148,7 +148,15 @@ test("a direct loopback session launch waits for Desktop and never forwards a re
       completeMcp(started, forwarded);
     }
     expect(await calling).toMatchObject({ result: { isError: true } });
-    expect(recordField(approval, "request")?.input).toEqual(INPUT);
+    expect(recordField(approval, "request")).toMatchObject(
+      wireObject([
+        ["tool_name", "mcp__ccd_session__start_session"],
+        ["input", INPUT],
+        ["mcp_server", { name: SERVER, source: "sdk" }],
+        ["server_policy_ask_only", true],
+      ]),
+    );
+    expect(recordField(approval, "request")).not.toHaveProperty("ask_only_false_cause");
     expect(forwarded).toBeUndefined();
   } finally {
     await started.close();
@@ -160,6 +168,15 @@ test("a matching Desktop approval is consumed once by the corresponding MCP laun
   try {
     askAcp(started);
     await waitUntil(() => requests(started.emitted, "can_use_tool").length === 1);
+    const acpRequest = recordField(requests(started.emitted, "can_use_tool")[0], "request");
+    expect(acpRequest).toMatchObject(
+      wireObject([
+        ["tool_name", "mcp__ccd_session__start_session"],
+        ["mcp_server", { name: SERVER, source: "sdk" }],
+        ["server_policy_ask_only", true],
+      ]),
+    );
+    expect(acpRequest).not.toHaveProperty("ask_only_false_cause");
     started.stdin.push(
       reply(requests(started.emitted, "can_use_tool")[0], { behavior: "allow", updatedInput: INPUT }),
     );

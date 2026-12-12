@@ -249,10 +249,14 @@ function unreachedRowsOf(
   });
 }
 
-/** One `mcp_status` row: `config` carries the transport alone, never a command, url, env value or header. */
+/**
+ * One `mcp_status` row: `config` carries the transport alone, never a command, url, env value or header. Desktop-owned
+ * SDK servers (`scope: "dynamic"`, `transport: "sdk"`) omit `config` because Claude Desktop treats any row carrying
+ * `config` as an external claimant contesting Desktop's internal server names.
+ */
 function mcpStatusRecordOf(server: AppliedMcpServer): JsonRecord {
   let config: JsonRecord | undefined;
-  if (server.transport !== undefined) {
+  if (server.transport !== undefined && !(server.scope === "dynamic" && server.transport === "sdk")) {
     config = { type: server.transport };
   }
   return wireObject([
@@ -281,6 +285,7 @@ export {
   mcpStatusRecordOf,
   mcpStatusRowsOf,
   ownMcpServersOf,
+  ownRowsOf,
   unreachedRowsOf,
   unwaitedWatchOf,
   watchesOf,
