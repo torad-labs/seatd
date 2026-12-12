@@ -116,8 +116,8 @@ test("an external server agy catalogued after the open is connected; one it did 
   expect(rowOf(rows, "qdesk")).toMatchObject({
     status: "connected",
     scope: "dynamic",
-    config: { type: "sdk" },
   });
+  expect(rowOf(rows, "qdesk")).not.toHaveProperty("config");
   expect(rowOf(rows, "qstdio")).toMatchObject({
     status: "failed",
     error: "agy did not connect this server",

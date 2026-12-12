@@ -28,6 +28,7 @@ test("a direct call of a declared MCP tool is drawn as that server's tool, witho
     input: wireObject([["session_id", "self"]]),
     title: "Inspect this session",
     trackedTask: undefined,
+    mcpServerName: "ccd_session_mgmt",
   });
   expect(toolCardOf({ name: "mcp_ccd_session_start_session", rawInput: {} }, SERVERS).name).toBe(
     "mcp__ccd_session__start_session",
@@ -71,6 +72,7 @@ test("a server whose name holds a space or a hyphen is matched as agy writes it 
     input: wireObject([["url", "https://example.test/"]]),
     title: "Open the preview",
     trackedTask: undefined,
+    mcpServerName: "Claude_Browser",
   });
   expect(toolCardOf({ name: "mcp_team-memory_recall", rawInput: {} }, servers).name).toBe(
     "mcp__team-memory__recall",

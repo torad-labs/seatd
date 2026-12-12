@@ -11,6 +11,7 @@ import { describeError } from "./acp-error.policy.ts";
 import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
 import { observeToolUpdate, observeTurnText } from "./acp-hook-tools.service.ts";
 import { arrayField, recordField, stringField } from "./acp-json.policy.ts";
+import { canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
 import { unpromptedAnswerOf } from "./acp-permission-mode.policy.ts";
 import { noteContextSize } from "./acp-session-context.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
@@ -70,7 +71,13 @@ function handlePermissionRequest(
   state.deps.writeLine(
     sessionStateChangedFrame({ sessionId: live.sessionId, uuid: () => state.deps.uuid() }, "requires_action"),
   );
-  state.deps.writeLine(canUseToolRequest(questionId, { toolUseId, card }));
+  // In bypass ACP would allow this call, but the place still needs Desktop's decision.
+  let origin: "desktop" | "acp" = "acp";
+  if (unprompted === "allow" && placeKey !== undefined) {
+    origin = "desktop";
+  }
+  const metadata = canUseToolMcpMetadataOf(card.mcpServerName, state, origin);
+  state.deps.writeLine(canUseToolRequest(questionId, { toolUseId, card, ...metadata }));
 }
 
 function isDrawnTurnUpdate(update: JsonRecord): boolean {

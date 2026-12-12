@@ -10,6 +10,8 @@ interface ToolCard {
   readonly input: JsonRecord;
   readonly title: string;
   readonly trackedTask: TrackedTaskMeta | undefined;
+  /** Canonical or wire MCP server name when this tool card represents an MCP tool call. */
+  readonly mcpServerName?: string | undefined;
   /** Subagent conversation(s) targeted by `manage_subagents` `kill` / `kill_all`, completed when the call finishes. */
   readonly subagentKillTarget?: readonly string[] | "all" | undefined;
 }
