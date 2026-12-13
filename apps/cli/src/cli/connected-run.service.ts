@@ -1,3 +1,5 @@
+import { CLI_VARIABLE } from "@seatd/client/fleet-root";
+import { readVariable } from "@seatd/protocol/variable-names";
 import { answerCommand } from "../commands/answer.handler.ts";
 import { runAttach } from "../commands/attach.handler.ts";
 import { captureCommand } from "../commands/capture.handler.ts";
@@ -25,6 +27,7 @@ import { sessionIdentityCommand } from "../commands/session-identity.handler.ts"
 import { setModelCommand } from "../commands/set-model.handler.ts";
 import { submitDraftCommand } from "../commands/submit-draft.handler.ts";
 import { subscribeCommand } from "../commands/subscribe.handler.ts";
+import { taskSignalsCommand } from "../commands/task-signals.handler.ts";
 import { terminalToolsCommand } from "../commands/terminal-tools.handler.ts";
 import type { CliEnvironment } from "./cli-environment.types.ts";
 import type { CommandContext } from "./command-context.types.ts";
@@ -105,6 +108,8 @@ function runTerminalTools(
         | "logOutput"
         | "waitFor"
         | "signalChannel"
+        | "subscribe"
+        | "taskSignals"
         | "screenState"
         | "sessionInspect"
         | "sessionBind"
@@ -114,6 +119,10 @@ function runTerminalTools(
   context: CommandContext,
 ): Promise<number> {
   switch (command.name) {
+    case "subscribe":
+      return subscribeCommand(command, context);
+    case "taskSignals":
+      return taskSignalsCommand(command, context);
     case "screenState":
       return screenStateCommand(command, context);
     case "sessionInspect":
@@ -160,6 +169,8 @@ function runConnected(command: ConnectedCommand, context: CommandContext): Promi
     case "logOutput":
     case "waitFor":
     case "signalChannel":
+    case "subscribe":
+    case "taskSignals":
     case "screenState":
     case "sessionInspect":
     case "sessionBind":
@@ -171,8 +182,6 @@ function runConnected(command: ConnectedCommand, context: CommandContext): Promi
       return deliveryStatusCommand(command, context);
     case "capture":
       return captureCommand(command, context);
-    case "subscribe":
-      return subscribeCommand(command, context);
     case "sendKey":
     case "sendKeys":
     case "type":
@@ -203,6 +212,20 @@ async function runOnConnection(input: {
   readonly report: ReportContext;
 }): Promise<number> {
   const { command, options, environment, report } = input;
+  if (command.name === "taskSignals") {
+    // Ordinary commands ignore attach credentials and may then read host.token. Neither spend a
+    // one-shot attach credential on this operation nor mistake its holder for the owner.
+    const attach = readVariable(environment.env, CLI_VARIABLE.attachToken);
+    if (!attach.ok || attach.value !== undefined) {
+      return reportFailure(report, {
+        failure: {
+          error: "PRINCIPAL_DENIED",
+          reason: "task signals require the local host",
+          exitCode: EXIT_CODE.refused,
+        },
+      });
+    }
+  }
   const connected = await connectToDaemon({ env: environment.env, rootFlag: options.root });
   if (!connected.ok) {
     return reportFailure(report, { failure: connected.error });

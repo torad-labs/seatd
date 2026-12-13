@@ -15,7 +15,6 @@ import { HELP_GROUPS } from "./usage.policy.ts";
 
 const MOST_SUMMARY_LINES = 70;
 const MOST_SUMMARY_BYTES = 3400;
-const TOPIC_COUNT = 51;
 /** The lines of the first-seat quick start, after its heading. */
 const QUICK_START_LINE_COUNT = 4;
 
@@ -45,14 +44,9 @@ describe("the top-level summary's size and topics", () => {
     const headingAt = headings.map((heading) => lines.indexOf(heading));
     expect(headingAt.every((index) => index >= 0)).toBe(true);
     expect([...headingAt].sort((a, b) => a - b)).toEqual(headingAt);
-    let topics = 0;
-    for (const [, groupTopics] of HELP_GROUPS) {
-      for (const topic of groupTopics) {
-        topics += 1;
-        expect(topicLineCount(summary, canonicalNameOf(topic))).toBe(1);
-      }
+    for (const topic of [...commandNames(), "workspace", "inbox"]) {
+      expect(topicLineCount(summary, canonicalNameOf(topic))).toBe(1);
     }
-    expect(topics).toBe(TOPIC_COUNT);
   });
 });
 

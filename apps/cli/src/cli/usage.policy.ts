@@ -152,6 +152,10 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
     "group-status <group>",
     "the group's memory, CPU time, tasks and caps, and the seats in it and in the groups inside it",
   ],
+  taskSignals: [
+    "task-signals <seat> <action> [arguments...]",
+    "opt one live run in to local task events, report a structured outcome, read events or disable (host only)",
+  ],
   seatUsage: [
     "seat-usage [<seat>...]",
     "each seat's memory against its memoryHigh, CPU time and tasks, read from its own scope; every seat when none is named",
@@ -189,6 +193,7 @@ export const HELP_GROUPS: readonly (readonly [heading: string, commands: readonl
       "restart",
       "bypassOnFirstLaunch",
       "rename",
+      "taskSignals",
       "setModel",
       "answer",
       "resize",

@@ -5,6 +5,9 @@
   "dependencies": {
     "@seatd/pipe-plan": "workspace:*"
   },
+  "devDependencies": {
+    "fast-check": "4.10.3"
+  },
   "exports": {
     "./*": "./src/*.ts"
   }

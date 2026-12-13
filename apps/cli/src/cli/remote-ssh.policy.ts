@@ -231,6 +231,9 @@ function remoteInvocationOf(input: {
   if (scan.destination === undefined) {
     return { kind: "local" };
   }
+  if (scan.command === "taskSignals") {
+    return { kind: "usage", reason: "task signals are local only", isJson: scan.isJson };
+  }
   const args = [...input.argv];
   if (scan.replacement !== undefined) {
     args[scan.replacement.index] = scan.replacement.word;

@@ -144,6 +144,7 @@ export interface ServerSeats {
    * seats have no episode to journal against (`server/Dispatch.kt:755-771` skips these).
    */
   liveEpisode(seat: SeatName): { readonly episode: EpisodeId; readonly label: string } | undefined;
+  liveRun(seat: SeatName): EpisodeId | undefined;
   /** One seat's facts for `seatInfo`, or undefined for a name with no seat. */
   info(seat: SeatName): Promise<SeatInfo | undefined>;
   /** Bounded current membership evidence for an external wrapper PID, or undefined for a name with no seat. */
@@ -339,6 +340,6 @@ export type ServerVerbContext = VerbContext<FeatureServices>;
 /** What the server takes: the feature services, the record of core verbs, and the extensions it runs. */
 export interface FeaturePorts extends FeatureServices {
   readonly verbs: CoreVerbHandlers;
-  /** The extensions the daemon was configured to run, each serving its own verbs; none by default. */
+  /** The extensions the daemon was configured to run, each serving its own verbs. */
   readonly extensions: readonly VerbExtension[];
 }

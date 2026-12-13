@@ -40,6 +40,7 @@ import {
   isSeatNameHeld,
   listSeats,
   liveEpisodeOf,
+  liveRunOf,
   seatOfScope,
   seatSummary,
 } from "./seat-queries.service.ts";
@@ -242,6 +243,8 @@ export interface SeatService {
    * from it. Undefined for a seat the service does not know.
    */
   executableOf(seat: SeatName): AbsolutePath | undefined;
+  /** The live generation, without reading its launch data or requiring a caller-supplied label. */
+  liveRun(seat: SeatName): EpisodeId | undefined;
   /** A running seat's labeled episode, which an attach client's writes into the seat are attributed to. */
   liveEpisode(seat: SeatName): { readonly episode: EpisodeId; readonly label: string } | undefined;
   /** The seat whose current generation runs in a scope, or undefined for a scope no seat of this daemon runs in. */
@@ -350,6 +353,7 @@ export function createSeatService(deps: SeatServiceDeps): SeatService {
     respawn: (seat: SeatName, change: RespawnChange) => respawnSeat(core, { seat, change }),
     executableOf: (seat: SeatName) => deps.registry.get(seat)?.executable,
     stampOwnershipLost: (episode: EpisodeId) => stampOwnershipLost(core, episode),
+    liveRun: (seat: SeatName) => liveRunOf(core, seat),
     liveEpisode: (seat: SeatName) => liveEpisodeOf(core, seat),
     seatOfScope: (scope: string) => seatOfScope(core, scope),
     takeOver: parts.takeOver,

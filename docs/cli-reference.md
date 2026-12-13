@@ -25,6 +25,7 @@ This is the complete reference for seatd's command-line programs. For a guided f
   - [readScreen and readStyledScreen](#readscreen-and-readstyledscreen) · [capture](#capture)
   - [screenState](#screenstate) · [subscribe](#subscribe) · [wait](#wait)
   - [seatProcessCheck](#seatprocesscheck) · [seatUsage and activityHistory](#seatusage-and-activityhistory)
+  - [task-signals](#task-signals)
   - [sessionInspect, sessionBind, sessionClear](#sessioninspect-sessionbind-sessionclear)
   - [resolve](#resolve) · [whoami](#whoami)
 - [Input and messaging](#input-and-messaging)
@@ -612,6 +613,55 @@ No seats means all. `seatUsage` reports current memory, configured memory thresh
 counts. `activityHistory` reports activity changes; its human one-cell-per-minute strip defaults to 60 minutes, while
 JSON without `--since` returns all retained changes.
 
+### task-signals
+
+Local, off by default. From an owner shell, explicitly enable **one already running** terminal or pipe seat. Use
+a new random lowercase UUIDv4 for the episode, not a name, existing session ID, personal identifier or secret.
+Use a seat name or its current `seat_<episode>` ID. This local seat identifier is not the shared episode ID.
+
+```
+seatd task-signals SEAT enable EPISODE_ID ROLE [PARENT_TASK_ID] --json
+seatd task-signals SEAT report TASK_ID intervention|correction|completion --json
+seatd task-signals SEAT report TASK_ID verifier pass|fail --json
+seatd task-signals SEAT events TASK_ID [AFTER_EVENT_ID] --json
+seatd task-signals SEAT disable
+```
+
+The command (also `taskSignals`) requires the host token and the daemon's `task-signals-v1` capability.
+Neither SSH forwarding nor browser control is supported. No label, setting, request tag, credential from a
+seat or other service enables signals. There is no retroactive capture.
+
+1. Choose `lead`, `worker`, `reviewer` or `verifier` as the task role. Enable returns a `seat_live` observation
+   in `result` with a fresh random `task_id`. It records that the seat is live **now**, not when it started.
+   To link a delegated task, enable its seat separately with the same episode and its active parent's
+   `task_id`. Only the child's opening event carries `parent_task_id`. The link is the owner's annotation,
+   not an inferred process relationship.
+2. Pass the returned `task_id` on each report and read. Only the four report kinds above are accepted;
+   `result` on a verifier event is exactly `pass` or `fail`. A report is an assertion by the host, not
+   seatd's judgment. An exit or idle seat is never a completion or a grade.
+3. Read `result.events` in order. Without a cursor this returns the current in-memory window (last 64 events).
+   With the last `event_id`, it returns later events or waits up to 300 seconds for one (empty array on timeout).
+   An unknown or evicted cursor is refused; omit it to start from the current window. A reader already waiting
+   at exit receives `seat_exited`; there is no post-exit history. Deduplicate receipts and reads by `event_id`.
+4. **Disable with one command**: `seatd task-signals SEAT disable`. It ends pending reads and drops consent and
+   history. Disabling a parent removes its link event from an active child's window, not that child's separate
+   consent. Seat exit or daemon restart also ends consent, even if a holder restores the seat. New runs, children
+   and re-enablement never inherit the old task. A new enable returns a new task ID; stale reports are refused.
+   Disabling cannot recall output already received by another program.
+
+Signals do not enter `subscribe`, the terminal, seat metadata, logs or SQLite. There is no remote sink, grader,
+prompt, transcript, tool body, seat name, path or free-text field. Timestamps are Unix milliseconds. A synthetic
+`result` from a completion report:
+
+```json
+{"source":"seatd","event_id":"a6f46a48-1129-45ff-93be-607534e9a159","episode_id":"487d29fc-3979-4022-926b-ba35cc9ca1c4","task_id":"5f7bb235-ea49-4dcf-b21d-cacf412e6bb5","timestamp_ms":1797000000000,"kind":"completion","provenance":"reported","role":"worker"}
+```
+
+To correlate with Splice, separately opt the desired Splice run into its request-tags Mod and explicitly supply
+the **same** `episode_id` to that opt-in and the `enable` command. For the synthetic example, that value is
+`487d29fc-3979-4022-926b-ba35cc9ca1c4`. Neither service starts, configures or disables the other. Only join locally on
+an exact episode ID match from two opted-in sources. Shape, not seatd, decides eligibility and rewards.
+
 ### sessionInspect, sessionBind, sessionClear
 
 ```
@@ -1048,7 +1098,7 @@ An optional browser gateway. The verb comes first; flags take a separate value. 
   path, query or fragment (default `http://127.0.0.1:PORT`). HTTP is allowed on loopback only; for remote access use
   the HTTPS origin of your private reverse proxy.
 - **link** prints a one-use invitation URL valid for 60 seconds. By default it watches as the `host` role;
-  `--control` allows the actions the selected daemon role permits, not just typing; `--role` selects a configured
+  `--control` allows the selected role's core actions, not the local task-signal extension; `--role` selects a configured
   daemon role. Browser sessions last at most 8 hours and end when the
   gateway restarts. Treat invitations as credentials.
 - **revoke** disconnects all browser invitations and sessions; seats keep running. Prints the count.

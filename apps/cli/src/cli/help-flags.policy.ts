@@ -163,6 +163,7 @@ function helpFlagsOf(command: CommandName): readonly HelpFlag[] {
 /** What a required operand names, wherever a command takes it. */
 const OPERAND_DESCRIPTIONS: Readonly<Record<string, string>> = {
   seat: "the seat's name",
+  action: "enable, report, events or disable; host token only",
   to: "the new name",
   model: "the model identifier to switch to",
   size: "the terminal size, such as 120x40",
@@ -196,6 +197,21 @@ const EXTRA_OPERANDS: Partial<Record<CommandName, readonly HelpOperand[]>> = {
   ],
   signalChannel: [
     { label: "[<channel>]", description: "the channel to signal; omit it for a JSON request on stdin" },
+  ],
+  taskSignals: [
+    {
+      label: "enable <episode-id> <role> [parent-task-id]",
+      description: "random UUIDv4; lead, worker, reviewer or verifier",
+    },
+    {
+      label: "report <task-id> <kind> [result]",
+      description: "intervention, correction, completion or verifier pass|fail",
+    },
+    {
+      label: "events <task-id> [after-event-id]",
+      description: "read this run's window; wait for events after a cursor",
+    },
+    { label: "disable", description: "forget this run's events immediately" },
   ],
   seatUsage: [{ label: "[<seat>...]", description: "the seats to read; every seat when none is named" }],
   activityHistory: [

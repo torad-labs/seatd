@@ -18,6 +18,7 @@ import type { Clock } from "#kernel/clock.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { VerbExtensionFactory } from "#server/feature-ports.port.ts";
+import { taskSignals } from "../extensions/task-signals/task-signals.service.ts";
 import {
   type Containment,
   type ContainmentParts,
@@ -53,11 +54,9 @@ import { buildRecovery } from "./recovery-wiring.ts";
 type LauncherFactory = () => SeatLauncher;
 type HolderFactory = () => TerminalHolder;
 
-const COMPILED_VERB_EXTENSIONS: readonly VerbExtensionFactory[] = [];
-
-function compiledExtensions(): DaemonExtensions {
+function compiledExtensions(base: RootBase): DaemonExtensions {
   return {
-    verbs: COMPILED_VERB_EXTENSIONS,
+    verbs: [taskSignals(base.clock, base.ids)],
     episodes: NO_EPISODE_EXTENSIONS,
   };
 }
@@ -195,7 +194,7 @@ async function buildRoot(
   const base = built.value;
   const switches = switchSourceFor(loaded, harnesses, base.logger);
   const signals = signalsWithReload({ config, harnesses, switches, base, parts, stack });
-  const extensions = parts.extensions ?? compiledExtensions();
+  const extensions = parts.extensions ?? compiledExtensions(base);
   const containment = containmentOf(config, { ...base, parts, plan });
   const seatsGraph = seatsForRoot({ config, base, containment, parts, extensions, switches });
   const daemon: DaemonSlot = createDaemonSlot();
