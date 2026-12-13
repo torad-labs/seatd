@@ -34,6 +34,7 @@
     },
     "wakeText": null,
     "messageChannel": "claudePeer",
+    "pipeUsage": "turn",
     "pipeTurn": {
       "type": "user",
       "message": { "role": "user", "content": "{text}" },

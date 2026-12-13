@@ -11,7 +11,7 @@ import {
   PASTE_CONFIRM_WINDOW_MS,
   stampMessage,
 } from "./delivery.policy.ts";
-import type { DeliveryRepository } from "./delivery.repository.ts";
+import type { DeliveryRepository, DeliveryTargetOptions } from "./delivery.repository.ts";
 import type { SendFailure, SendReceipt, StoredDelivery } from "./delivery.types.ts";
 import type { MessageChannel } from "./message-channel.port.ts";
 import { channelRoute } from "./messaging-channel.service.ts";
@@ -31,24 +31,24 @@ function parseRecipient(raw: string): Result<SeatName, SendFailure> {
 }
 
 function resolveSender(sender: string | undefined): string {
-  if (sender === undefined) {
-    return "host";
-  }
-  const candidate = sender.trim();
+  const candidate = sender?.trim() ?? "";
   if (candidate.length === 0) {
     return "host";
   }
   return candidate;
 }
 
-interface Enqueued {
+interface Placed {
   readonly kind: "created" | "existing";
   readonly delivery: StoredDelivery;
   /** The transcript file the baseline was read from; only a created row whose seat had a transcript has one. */
   readonly baselinePath?: string | undefined;
 }
 
-interface EnqueueInput {
+/** A pinned send whose key an old row holds for a worker the outbox cannot place: nothing is enqueued. */
+type Enqueued = Placed | { readonly kind: "uncertain"; readonly messageId: string };
+
+interface EnqueueInput extends DeliveryTargetOptions {
   readonly recipient: SeatName;
   readonly sender: string;
   readonly stamped: string;
@@ -69,7 +69,7 @@ function existingOf(state: MessagingState, input: EnqueueInput): StoredDelivery 
   if (input.idempotencyKey === undefined) {
     return undefined;
   }
-  return state.repository.findByIdempotency(input.recipient, input.idempotencyKey);
+  return state.repository.findByIdempotency(input.recipient, input.idempotencyKey, input);
 }
 
 /**
@@ -92,6 +92,8 @@ function queuedRow(input: EnqueueInput, seed: RowSeed): StoredDelivery {
     messageId: seed.messageId,
     sender: input.sender,
     recipient: input.recipient,
+    recipientEpisode: input.recipientEpisode,
+    ...(input.isManaged === true && { isManaged: true }),
     text: input.stamped,
     delivery: input.delivery,
     normalizedHash: seed.normalized,
@@ -116,6 +118,16 @@ function enqueue(state: MessagingState, ids: IdSource, input: EnqueueInput): Enq
   const existing = existingOf(state, input);
   if (existing !== undefined) {
     return { kind: "existing", delivery: existing };
+  }
+  if (
+    input.recipientEpisode !== undefined &&
+    input.idempotencyKey !== undefined &&
+    input.isManaged !== true
+  ) {
+    const old = state.repository.legacyMessageId(input.recipient, input.idempotencyKey);
+    if (old !== undefined) {
+      return { kind: "uncertain", messageId: old };
+    }
   }
 
   const messageId = ids.uuid();
@@ -158,6 +170,15 @@ function routeOf(
   return channelRoute(state, request);
 }
 
+/** The refusal of a pinned send whose key an old row holds for a worker the outbox cannot place. */
+function uncertainKeyFailure(messageId: string): SendFailure {
+  return {
+    kind: "keyUncertain",
+    messageId,
+    reason: `message ${messageId} has this key but no recorded recipient episode; not sent again. Inspect it with delivery-status`,
+  };
+}
+
 function sendMessage(
   state: MessagingState,
   ids: IdSource,
@@ -179,6 +200,8 @@ function sendMessage(
   const enqueued = state.repository.transaction(() =>
     enqueue(state, ids, {
       recipient: recipientResult.value,
+      recipientEpisode: request.recipientEpisode,
+      isManaged: request.isManaged,
       sender,
       stamped: storedTextOf(sender, request),
       delivery: routeOf(state, { ...request, recipient: recipientResult.value }),
@@ -186,6 +209,9 @@ function sendMessage(
     }),
   );
 
+  if (enqueued.kind === "uncertain") {
+    return err(uncertainKeyFailure(enqueued.messageId));
+  }
   if (enqueued.kind === "existing") {
     const view = currentView(state, enqueued.delivery);
     return ok({ messageId: view.messageId, state: view.state });
@@ -204,10 +230,6 @@ function deliveryStatus(state: MessagingState, messageId: string): StoredDeliver
   return currentView(state, stored);
 }
 
-/**
- * One look at the outbox. A row that cannot advance does not stop the others; the look then rejects with every
- * failure.
- */
 async function runCycle(state: MessagingState, running: RunningLanes): Promise<void> {
   const failures = [...(await pumpActuation(state, running)), ...pumpConfirmation(state)];
   if (failures.length > 0) {
@@ -240,7 +262,7 @@ export interface MessagingServiceDeps {
   readonly maxClaimKeys: number;
 }
 
-export interface SendMessageRequest {
+export interface SendMessageRequest extends DeliveryTargetOptions {
   readonly recipient: string;
   readonly text: string;
   readonly delivery?: "terminal";
@@ -256,7 +278,8 @@ export interface SendMessageRequest {
 export interface MessagingService {
   /**
    * Validates, stamps, de-duplicates by idempotency key, and durably enqueues. Never claims delivered. A key
-   * already taken answers the existing row's state as `deliveryStatus` would.
+   * already taken answers the existing row's state as `deliveryStatus` would. A pinned retry of a pre-upgrade key is refused
+   * with the old message id because the original episode was not recorded.
    */
   sendMessage(request: SendMessageRequest): Result<SendReceipt, SendFailure>;
   /** Drives one pump cycle: queued -> actuating -> actuated/confirmed/unverifiable/failed, then actuated -> confirmed/unverifiable. */
@@ -289,18 +312,13 @@ export function createMessagingService(deps: MessagingServiceDeps): MessagingSer
     draftWaitSince: new Map<string, number>(),
     clearSinceHold: new Set<string>(),
   };
-  // The lanes being driven now. Looks may overlap, and a lane never does: two drives of one lane would paste
-  // one row twice or two messages into one seat at once, while a slow lane must not hold back another's rows.
+  // Concurrent pumps may drive different lanes, never the same one.
   const running: RunningLanes = new Map();
-
-  function pump(): Promise<void> {
-    return runCycle(state, running);
-  }
 
   return {
     sendMessage: (request: SendMessageRequest): Result<SendReceipt, SendFailure> =>
       sendMessage(state, ids, request),
-    pump,
+    pump: (): Promise<void> => runCycle(state, running),
     deliveryStatus: (messageId: string): StoredDelivery | undefined => deliveryStatus(state, messageId),
   };
 }

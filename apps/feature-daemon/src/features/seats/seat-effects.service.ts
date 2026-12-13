@@ -13,13 +13,26 @@ import { pidOf, scopeOf } from "./seat-state-view.policy.ts";
  * lookups and status date the process's evidence by its episode's start, and one dated now would take everything the
  * process wrote before the restart for an earlier process's.
  */
-function openedAt(generation: SeatGeneration, process: Pick<NewEpisode, "pid" | "scope">): number {
+function episodeStart(
+  generation: SeatGeneration,
+  process: Pick<NewEpisode, "pid" | "scope">,
+): Pick<NewEpisode, "startedAt" | "pipeOrigin"> {
   const { core, seat, runtime } = generation;
-  let began: number | undefined;
-  if (runtime.external?.token !== undefined) {
-    began = core.deps.episodes.processStartOf(seat, process);
+  const { episodes, clock } = core.deps;
+  if (runtime.external?.token === undefined) {
+    return { startedAt: clock.now() };
   }
-  return began ?? core.deps.clock.now();
+  // Only a re-registration of the last pid and scope can continue a truncated episode.
+  // Record that identity now: a later model switch changes the leader, not the session.
+  const began = episodes.processStartOf(seat, process);
+  if (began === undefined) {
+    return { startedAt: clock.now() };
+  }
+  const previous = episodes.latestOf(seat);
+  if (previous?.terminal?.reason === "faultTruncated" && previous.terminal.exit === undefined) {
+    return { startedAt: began, pipeOrigin: previous.pipeOrigin ?? previous.id };
+  }
+  return { startedAt: began };
 }
 
 export function openEpisode(generation: SeatGeneration, record: SeatRecord): SeatRecord {
@@ -28,7 +41,7 @@ export function openEpisode(generation: SeatGeneration, record: SeatRecord): Sea
   const pid = pidOf(record.state) ?? 0;
   const scope = scopeOf(record.state);
   const { labels } = runtime;
-  const run = openedAt(generation, { pid, scope });
+  const start = episodeStart(generation, { pid, scope });
   // The row carries the labels, and a non-empty map is journaled in the same transaction, so
   // the stamp and its line land together or not at all (17-evaluation-layer.md section 1.4).
   const episode = deps.storage.transaction(() => {
@@ -38,7 +51,7 @@ export function openEpisode(generation: SeatGeneration, record: SeatRecord): Sea
       provider: record.executable,
       pid,
       scope,
-      startedAt: run,
+      ...start,
       labels,
     });
     if (!isLabelMapEmpty(labels)) {
@@ -46,7 +59,7 @@ export function openEpisode(generation: SeatGeneration, record: SeatRecord): Sea
     }
     return opened;
   });
-  return { ...record, pid, episode, run };
+  return { ...record, pid, episode, run: start.startedAt };
 }
 
 export function extendEpisode(generation: SeatGeneration, record: SeatRecord): void {

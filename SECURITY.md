@@ -94,6 +94,21 @@ per verb and per target seat:
   Mint an attach token when something needs to look at one seat and nothing
   more.
 
+[Fleet management](docs/cli-reference.md#fleet) is local to the daemon. Host and configured role principals
+can supervise work. A seat principal can update its own live assignment but cannot verify it or read the
+fleet ledger through this extension. Meter reports must match the registered pipe credential and current
+process. Browser grants and attach tokens confer no fleet access. This is attribution within the same trusted
+user, not isolation from code running as that user. Use short, non-sensitive references: task labels and
+outcomes persist locally, including archived attempts. Do not put prompts or credentials in them.
+Dispatch stores the brief and receipt in the normal durable outbox. Neither is copied to the fleet ledger.
+The fleet history records observed prompt counts, seat identity and time, not questions, answers or tool
+arguments. Up to 64 changes during managed turns persist with the ledger. Desktop IDs are live routing
+information, not part of that history. Check evidence identifies a commit and output digest supplied
+by a trusted manager, not a cryptographic proof against a malicious manager.
+Repository inspection does not execute a check unless you explicitly select one. That executable has
+your local privileges: review its code and the checkout before running it. No worker selects a check
+through a report, and no permission prompt is approved by fleet supervision.
+
 The optional [task signal extension](docs/cli-reference.md#task-signals) accepts only the
 host principal. Seat, role and attach tokens are not the owner's consent, even on
 their own seat. Neither the browser gateway nor CLI SSH forwarding carries these

@@ -37,6 +37,7 @@ type CoreProfile = Pick<
   | "messageChannel"
   | "messagePacing"
   | "pipeTurn"
+  | "pipeUsage"
   | "pipeInbox"
   | "pipeModelSwitch"
   | "pipeModelSwitches"

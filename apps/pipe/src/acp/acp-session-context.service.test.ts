@@ -1,14 +1,19 @@
 import { expect, test } from "bun:test";
 import {
+  CONTEXT_USED,
+  SUMMED_CACHE_READ,
+  SUMMED_INPUT,
+  SUMMED_OUTPUT,
+  turnAgy,
+  WINDOW,
+} from "./_acp-context-turn.ts";
+import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
   type FakeAgy,
   findControlReply,
-  ROSTER_RESULT,
   type SessionHarness,
-  updateEnvelope,
 } from "./_acp-fake.ts";
 import type { FakeContextOptions } from "./_acp-fake-stores.ts";
 import { waitUntil } from "./_acp-wait.ts";
@@ -29,13 +34,7 @@ import { runAcpSession } from "./acp-session.service.ts";
  * to that total and, with the buffer and free space, to the window.
  */
 
-const WINDOW = 1_048_576;
 const COMPACT_AT = 512_000;
-/** agy 1.5.15's own numbers for one two-call turn: `usage_update.used` and the prompt result's summed usage. */
-const CONTEXT_USED = 19_617;
-const SUMMED_INPUT = 21_662;
-const SUMMED_OUTPUT = 826;
-const SUMMED_CACHE_READ = 16_583;
 const FIRST_CALL_TOKENS = 18_640;
 const TRUNCATED_INPUT_CHARS = 4118;
 const PROMPT = "Reply with exactly: OK";
@@ -51,35 +50,6 @@ const KEPT_BASELINE = 17_000;
 const SMALL_FIRST_CALL = 900;
 /** The fake clock starts at 1,700,000,000,000 ms and steps 100 ms a read: a catalog folder written after the open. */
 const AFTER_OPEN_MS = 1_700_000_100_000;
-
-function turnAgy(): FakeAgy {
-  return createFakeAgy((method, _params, self) => {
-    if (method === "initialize") {
-      const meta = { antigravity: { systemPrompt: { append: true } } };
-      return { kind: "result", result: { agentCapabilities: { _meta: meta } } };
-    }
-    if (method === "session/new") {
-      self.emit(
-        updateEnvelope({
-          sessionUpdate: "available_commands_update",
-          availableCommands: [{ name: "review", description: "Review the change in front of you" }],
-        }),
-      );
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method === "session/prompt") {
-      self.emit(updateEnvelope({ sessionUpdate: "usage_update", used: CONTEXT_USED, size: WINDOW }));
-      const usage = {
-        inputTokens: SUMMED_INPUT,
-        outputTokens: SUMMED_OUTPUT,
-        cachedReadTokens: SUMMED_CACHE_READ,
-        cachedWriteTokens: 0,
-      };
-      return { kind: "result", result: { stopReason: "end_turn", usage } };
-    }
-    return { kind: "result", result: {} };
-  });
-}
 
 const FULL_CONTEXT: FakeContextOptions = {
   compactAt: COMPACT_AT,
@@ -101,12 +71,12 @@ const FULL_CONTEXT: FakeContextOptions = {
 async function contextAfterOneTurn(
   context: FakeContextOptions,
   request: JsonRecord = { subtype: "get_context_usage" },
+  agy = turnAgy(),
 ): Promise<{
   readonly harness: SessionHarness;
   readonly agy: FakeAgy;
   readonly answer: JsonRecord | undefined;
 }> {
-  const agy = turnAgy();
   const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy, ...context });
   const stdin = createLineStream();
   const running = runAcpSession(harness.deps, stdin.iterable);
@@ -150,6 +120,11 @@ function rowTokens(answer: JsonRecord | undefined, id: string): number | undefin
 
 test("after a turn whose prompt result sums several calls, the total is agy's own context size", async () => {
   const { harness, answer } = await contextAfterOneTurn({});
+  const result = harness.emitted.find((line) => line.type === "result");
+  expect(stringField(result, "seatd_usage_source")).toBe("acp-prompt");
+  expect(numberField(result, "seatd_usage_tokens")).toBe(SUMMED_INPUT + SUMMED_OUTPUT + SUMMED_CACHE_READ);
+  expect(numberField(result, "seatd_context_tokens")).toBe(CONTEXT_USED);
+  expect(numberField(recordField(result, "usage"), "input_tokens")).toBe(SUMMED_INPUT);
   expect(answer?.totalTokens).toBe(CONTEXT_USED);
   expect(answer?.rawMaxTokens).toBe(WINDOW);
   const usage = recordField(
@@ -161,6 +136,34 @@ test("after a turn whose prompt result sums several calls, the total is agy's ow
   );
   expect(numberField(spent, "inputTokens")).toBe(SUMMED_INPUT);
   expect(numberField(spent, "cacheReadInputTokens")).toBe(SUMMED_CACHE_READ);
+});
+
+const SPLIT: JsonRecord = { inputTokens: SUMMED_INPUT, outputTokens: SUMMED_OUTPUT };
+const TOTAL: number = SUMMED_INPUT + SUMMED_OUTPUT;
+
+test.each([
+  ["no breakdown", { totalTokens: TOTAL }],
+  ["overlapping counters", { ...SPLIT, totalTokens: TOTAL, cachedReadTokens: SUMMED_CACHE_READ }],
+] as const)("the provider's prompt total is preserved with %s", async (_what, usage) => {
+  const { harness } = await contextAfterOneTurn({}, undefined, turnAgy(usage));
+  const result = harness.emitted.find((line) => line.type === "result");
+  expect(stringField(result, "seatd_usage_source")).toBe("acp-prompt");
+  expect(numberField(result, "seatd_usage_tokens")).toBe(TOTAL);
+  expect(numberField(result, "seatd_context_tokens")).toBe(CONTEXT_USED);
+});
+
+test.each([
+  ["missing output", { inputTokens: SUMMED_INPUT }],
+  ["malformed cache writes", { ...SPLIT, cachedWriteTokens: "missing" }],
+  ["negative cache reads", { ...SPLIT, cachedReadTokens: -1 }],
+  ["a zero total", { ...SPLIT, totalTokens: 0 }],
+  ["an unsafe total", { ...SPLIT, totalTokens: Number.MAX_SAFE_INTEGER + 1 }],
+] as const)("a prompt with %s does not prove spend", async (_what, usage) => {
+  const { harness } = await contextAfterOneTurn({}, undefined, turnAgy(usage));
+  const result = harness.emitted.find((line) => line.type === "result");
+  expect(result).not.toHaveProperty("seatd_usage_source");
+  expect(result).not.toHaveProperty("seatd_usage_tokens");
+  expect(numberField(result, "seatd_context_tokens")).toBe(CONTEXT_USED);
 });
 
 test("the rows split the measured baseline by estimate and add up to the total and the window", async () => {

@@ -159,7 +159,7 @@ describe("claims left seatd (17-evaluation-layer.md section 6.1)", () => {
   // end.
   const claimsOffHello =
     '{"ok":true,"result":{"authenticated":true,"protocolVersion":1,' +
-    `"capabilities":${JSON.stringify([...CORE_HELLO, "task-signals-v1"])},` +
+    `"capabilities":${JSON.stringify([...CORE_HELLO, "task-signals-v1", "fleet-v1"])},` +
     '"writeEnc":["latin1","base64"]}}';
 
   test("the default hello offers task signals after the core, but no claim-window-close", async () => {

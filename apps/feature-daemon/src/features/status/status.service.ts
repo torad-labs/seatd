@@ -2,26 +2,32 @@ import type { Clock } from "#kernel/clock.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import { createReadingCache, type ReadingCache } from "./reading-cache.service.ts";
+import { createReadingCache } from "./reading-cache.service.ts";
 import type {
   ListedActivity,
-  StatusActivity,
   StatusActivityState,
   StatusAssistantSnapshot,
   StatusEpisodeSnapshot,
   StatusFailure,
-  StatusProcessSnapshot,
   StatusResult,
   StatusScreenSnapshot,
   StoredDeclaration,
 } from "./status.types.ts";
-import { activityOf, reportedStateOf } from "./status-activity.policy.ts";
 import type { StatusActivityPort } from "./status-activity.port.ts";
 import type { StatusDeclarationsPort } from "./status-declarations.port.ts";
 import type { StatusEpisodesPort } from "./status-episodes.port.ts";
 import type { StatusProcessPort } from "./status-process.port.ts";
 import type { StatusReadingsPort } from "./status-readings.port.ts";
 import type { StatusScreenPort } from "./status-screen.port.ts";
+import {
+  asNow,
+  executionOf,
+  readActivity,
+  readAssistant,
+  readListActivity,
+  reportedOf,
+  type StatusReadings,
+} from "./status-seat-readings.service.ts";
 import type { StatusTranscriptPort } from "./status-transcript.port.ts";
 
 interface Reading<Value, Source> {
@@ -90,145 +96,6 @@ function lastAssistantOf(
   return { text: `No status available for ${seat}.`, source: "none" };
 }
 
-/** The seat's process as it stood after its activity was read, and that activity when one was observed. */
-interface ActivityReading {
-  readonly process: StatusProcessSnapshot;
-  readonly activity: StatusActivity | undefined;
-}
-
-/**
- * Reads the seat's activity between two looks at its process. A process that changed while it was read
- * keeps none of the evidence the old one left, so a new generation is never judged by its predecessor.
- */
-async function readActivityNow(
-  deps: Pick<StatusServiceDeps, "process" | "activity" | "readings">,
-  seat: SeatName,
-): Promise<ActivityReading | undefined> {
-  const before = deps.process.describe(seat);
-  if (before === undefined) {
-    return undefined;
-  }
-  let observation = await deps.activity?.read(seat);
-  const processSnapshot = deps.process.describe(seat);
-  if (processSnapshot === undefined) {
-    return undefined;
-  }
-  if (observation !== undefined && before.pid !== processSnapshot.pid) {
-    observation = {
-      ...observation,
-      processes: undefined,
-      lastOutputAt: undefined,
-      patterns: undefined,
-      turn: undefined,
-      program: undefined,
-    };
-  }
-  if (observation === undefined) {
-    return { process: processSnapshot, activity: undefined };
-  }
-  const activity = activityOf(processSnapshot.hasExited, observation);
-  deps.readings?.noted(seat, { state: activity.state, at: activity.observedAt });
-  return { process: processSnapshot, activity };
-}
-
-/** A reading belongs to one process of the seat, as it stood: running, or exited. */
-function versionOf(process: StatusProcessSnapshot): string {
-  return `${process.pid ?? ""}:${process.hasExited}`;
-}
-
-/** The readings status keeps for each seat's current process. */
-interface StatusReadings {
-  readonly activity: ReadingCache<ActivityReading | undefined>;
-  readonly assistant: ReadingCache<string | undefined>;
-}
-
-/** The reading as it stands for the seat's process now: none of a process that has since changed. */
-function asNow(reading: ActivityReading | undefined, after: StatusProcessSnapshot): ActivityReading {
-  if (reading === undefined || versionOf(reading.process) !== versionOf(after)) {
-    return { process: after, activity: undefined };
-  }
-  return { process: after, activity: reading.activity };
-}
-
-/**
- * The seat's activity as status and list report it, from the readings kept for the seat's current process
- * (reading-cache.service.ts): status takes a new one now, and list answers the one kept while it is fresh, so a list
- * asked right after a status answers the reading that status did.
- */
-async function readActivity(
-  deps: Pick<StatusServiceDeps, "process" | "activity" | "readings">,
-  options: { readonly seat: SeatName; readonly kept: StatusReadings; readonly isNow: boolean },
-): Promise<ActivityReading | undefined> {
-  const { seat, kept, isNow } = options;
-  const current = deps.process.describe(seat);
-  if (current === undefined) {
-    return undefined;
-  }
-  const version = versionOf(current);
-  const reading = await kept.activity.read(seat, { version, isNow, read: () => readActivityNow(deps, seat) });
-  const after = deps.process.describe(seat);
-  if (after === undefined) {
-    return undefined;
-  }
-  return asNow(reading, after);
-}
-
-/** The newest reading kept for the seat's current process, when there is one, taken or waited for by no one. */
-function newestActivity(
-  deps: Pick<StatusServiceDeps, "process">,
-  options: { readonly seat: SeatName; readonly kept: StatusReadings },
-): ActivityReading | undefined {
-  const current = deps.process.describe(options.seat);
-  if (current === undefined) {
-    return undefined;
-  }
-  const newest = options.kept.activity.newest(options.seat, versionOf(current));
-  if (newest === undefined) {
-    return undefined;
-  }
-  return asNow(newest.value, current);
-}
-
-/** The state status reports for the activity of a reading: unknown when it has none. */
-function reportedOf(reading: ActivityReading | undefined): StatusActivityState {
-  if (reading?.activity === undefined) {
-    return "unknown";
-  }
-  return reportedStateOf(reading.activity.state);
-}
-
-function listedOf(reading: ActivityReading | undefined): ListedActivity {
-  return { reported: reportedOf(reading), assessed: reading?.activity?.state };
-}
-
-/**
- * Each seat's activity for one list. The seats are read together, and each row then answers the newest reading of
- * its own seat, so a seat whose reading the list waited for holds back no other seat's row: one read again while it
- * waited answers that new reading (10-hot-path-and-performance.md, Readings).
- */
-async function readListActivity(
-  deps: Pick<StatusServiceDeps, "process" | "activity" | "readings">,
-  options: { readonly seats: readonly SeatName[]; readonly kept: StatusReadings },
-): Promise<ListedActivity[]> {
-  const { seats, kept } = options;
-  const waited = await Promise.all(seats.map((seat) => readActivity(deps, { seat, kept, isNow: false })));
-  return seats.map((seat, index) => listedOf(newestActivity(deps, { seat, kept }) ?? waited[index]));
-}
-
-/** The newest assistant text of the seat's transcript, read now, or the last one read when the read is late. */
-async function readAssistant(
-  deps: Pick<StatusServiceDeps, "process" | "transcript">,
-  options: { readonly seat: SeatName; readonly kept: StatusReadings },
-): Promise<string | undefined> {
-  const { seat, kept } = options;
-  const read = async (): Promise<string | undefined> => await deps.transcript.latestAssistant(seat);
-  const current = deps.process.describe(seat);
-  if (current === undefined) {
-    return await read();
-  }
-  return await kept.assistant.read(seat, { version: versionOf(current), isNow: true, read });
-}
-
 export interface StatusServiceDeps {
   readonly process: StatusProcessPort;
   readonly screen: StatusScreenPort;
@@ -268,14 +135,24 @@ export function createStatusService(deps: StatusServiceDeps): StatusService {
   };
 
   async function readStatus(seat: SeatName): Promise<Result<StatusResult, StatusFailure>> {
-    const [reading, transcriptText] = await Promise.all([
-      readActivity(deps, { seat, kept, isNow: true }),
-      readAssistant(deps, { seat, kept }),
-    ]);
-    if (reading === undefined) {
+    const current = deps.process.describe(seat);
+    if (current === undefined) {
       return err({ kind: "unknownSeat", seat });
     }
-    const { process: proc, activity } = reading;
+    const [reading, assistant] = await Promise.all([
+      readActivity(deps, { seat, kept, isNow: true, current }),
+      readAssistant(deps, { seat, kept, current }),
+    ]);
+    // No await between the final identity check and sampling the rest of the row.
+    const proc = deps.process.describe(seat);
+    if (proc === undefined) {
+      return err({ kind: "unknownSeat", seat });
+    }
+    const { activity } = asNow(reading, proc);
+    let transcriptText: string | undefined;
+    if (assistant?.execution === executionOf(proc)) {
+      transcriptText = assistant.text;
+    }
     const episodeResult = readEpisode(episodes, seat);
     const declarationResult = readDeclaration(declarations, seat);
     const screenResult = readScreen(screen, seat);
@@ -299,7 +176,9 @@ export function createStatusService(deps: StatusServiceDeps): StatusService {
   return {
     status: readStatus,
     activityStateOf: async (seat: SeatName): Promise<StatusActivityState> =>
-      reportedOf(await readActivity(deps, { seat, kept, isNow: false })),
+      reportedOf(
+        await readActivity(deps, { seat, kept, isNow: false, current: deps.process.describe(seat) }),
+      ),
     activityStatesOf: async (seats: readonly SeatName[]): Promise<StatusActivityState[]> =>
       (await readListActivity(deps, { seats, kept })).map((listed) => listed.reported),
     listedActivitiesOf: (seats: readonly SeatName[]): Promise<ListedActivity[]> =>

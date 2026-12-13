@@ -70,6 +70,7 @@ function bootIdOf(base: RootBase): string | undefined {
 function seatRenamesOf(deps: ServerWiringDeps, stack: AsyncDisposableStack): SeatRenaming {
   const { base, seatsGraph, fleet } = deps;
   const names = createSeatRenames({
+    renamed: fleet.renamed,
     seats: seatsGraph.seats,
     declarations: base.storage.declarations,
     workspaces: base.storage.workspaces,

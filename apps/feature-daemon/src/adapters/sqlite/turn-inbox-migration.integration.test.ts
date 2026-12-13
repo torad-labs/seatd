@@ -158,22 +158,42 @@ function indexesOfTurnInbox(database: Database): readonly string[] {
 }
 
 describe("migration 21, the turn inbox", () => {
-  test("is the last migration this build knows, at index 20", () => {
+  test("remains at index 20", () => {
     expect(SEATD_MIGRATIONS.indexOf(TURN_INBOX_MIGRATION_SQL)).toBe(BEFORE_TURN_INBOX);
-    expect(SEATD_MIGRATIONS).toHaveLength(TURN_INBOX_VERSION);
   });
 
   test("opens a store at schema 20 at 21 with an empty turn inbox, and every other row and object as it was", () => {
     withDatabaseFile((path) => {
       writeSchema20Database(path);
       const before = untouchedIn(path);
-      expect(before.rows.message_outbox).toHaveLength(OUTBOX_ROWS);
+      const outbox = before.rows.message_outbox ?? [];
+      expect(outbox).toHaveLength(OUTBOX_ROWS);
       expect(before.schema.some((object) => object.name === "turn_inbox")).toBe(false);
 
+      const previous = new Database(path, { strict: true });
+      try {
+        previous.run(TURN_INBOX_MIGRATION_SQL);
+        previous.run(`PRAGMA user_version = ${TURN_INBOX_VERSION}`);
+        expect(everythingButTheTurnInbox(previous)).toEqual(before);
+        expect(previous.query<Cells, []>("SELECT * FROM turn_inbox").all()).toEqual([]);
+      } finally {
+        previous.close();
+      }
       using migrated = openSeatdDatabase({ path });
-      expect(versionOf(migrated.database)).toBe(TURN_INBOX_VERSION);
-      expect(everythingButTheTurnInbox(migrated.database)).toEqual(before);
-      expect(migrated.database.query<Cells, []>("SELECT * FROM turn_inbox").all()).toEqual([]);
+      expect(versionOf(migrated.database)).toBe(SEATD_MIGRATIONS.length);
+      const defaults = Object.fromEntries([
+        ["recipient_episode", null],
+        ["episode_key", null],
+        ["managed", 0],
+      ]);
+      // Migration 22 marks each caller key schema 21 wrote as old, since it may be a pinned send's (out-1, out-3).
+      expect(migrated.database.query<Cells, []>("SELECT * FROM message_outbox ORDER BY rowid").all()).toEqual(
+        outbox.map((row) => ({
+          ...row,
+          ...defaults,
+          ...Object.fromEntries([["legacy_key", Number(row.idempotency_key !== null)]]),
+        })),
+      );
     });
   });
 });
@@ -182,7 +202,7 @@ describe("migration 21's table", () => {
   test("an empty file opens with the turn inbox section 3.1 writes: its columns, its keys and its indexes", () => {
     withDatabaseFile((path) => {
       using seatd = openSeatdDatabase({ path });
-      expect(versionOf(seatd.database)).toBe(TURN_INBOX_VERSION);
+      expect(versionOf(seatd.database)).toBe(SEATD_MIGRATIONS.length);
       expect(columnsOfTurnInbox(seatd.database)).toEqual([
         "seq INTEGER PK",
         "seat TEXT NOT NULL",
@@ -210,7 +230,7 @@ describe("migration 21's table", () => {
     });
   });
 
-  test("a store at 21 is not migrated again: a second open applies nothing and its turn inbox rows stay", () => {
+  test("a current store is not migrated again: a second open applies nothing and its turn inbox rows stay", () => {
     withDatabaseFile((path) => {
       {
         using first = openSeatdDatabase({ path });
@@ -219,7 +239,7 @@ describe("migration 21's table", () => {
         );
       }
       using reopened = openSeatdDatabase({ path });
-      expect(versionOf(reopened.database)).toBe(TURN_INBOX_VERSION);
+      expect(versionOf(reopened.database)).toBe(SEATD_MIGRATIONS.length);
       expect(
         reopened.database
           .query<Cells, []>("SELECT seq, seat, id, message_id AS messageId FROM turn_inbox")

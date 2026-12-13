@@ -25,11 +25,22 @@ function answerTo(
   return response;
 }
 
+function reply(socket: Bun.Socket<undefined>, payload: JsonValue, shouldClose = false): void {
+  const encoded = encodeFrame(payload);
+  if (encoded.ok) {
+    socket.write(encoded.value);
+  }
+  if (shouldClose) {
+    socket.end();
+  }
+}
+
 /** A socket-edge fixture answering the handshake and one inspection verb. */
 export function startDaemon(
   response: JsonValue | ((request: JsonObject) => JsonValue),
   options: {
     readonly verb?: string;
+    readonly shouldCloseAfterReply?: boolean;
     readonly root?: string;
     readonly capabilities?: readonly string[] | undefined;
   } = {},
@@ -45,19 +56,13 @@ export function startDaemon(
     socket: {
       binaryType: "uint8array",
       data(socket: Bun.Socket<undefined>, chunk: Uint8Array): void {
-        const reply = (payload: JsonValue): void => {
-          const encoded = encodeFrame(payload);
-          if (encoded.ok) {
-            socket.write(encoded.value);
-          }
-        };
         for (const frame of decoder.push(chunk).frames) {
           if (frame.kind === "payload" && isJsonObjectValue(frame.payload)) {
             const request = frame.payload;
             if (typeof request.token === "string") {
-              reply(hello(options.capabilities ?? ["fleet-status", "seat-info", "styled-screen"]));
+              reply(socket, hello(options.capabilities ?? ["fleet-status", "seat-info", "styled-screen"]));
             } else if (request.verb === verb) {
-              reply(answerTo(response, request));
+              reply(socket, answerTo(response, request), options.shouldCloseAfterReply);
             }
           }
         }

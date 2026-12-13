@@ -1,0 +1,274 @@
+import {
+  FLEET_CAPABILITY,
+  type FleetRequest,
+  type FleetTask,
+  parseFleetRequest,
+} from "@seatd/protocol/fleet";
+import type { JsonObject } from "@seatd/protocol/json-value.types";
+import { err, ok, type ParseResult } from "@seatd/protocol/protocol-result";
+import type { ClientPrincipal, Principal } from "#kernel/principal.ts";
+import type { Result } from "#kernel/result.ts";
+import { formatSeatId } from "#kernel/seat-id.ts";
+import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import type { FeatureServices } from "#server/feature-ports.port.ts";
+import type {
+  ExtensionCall,
+  ExtensionVerb,
+  ExtensionWaits,
+  VerbExtension,
+} from "#server/verb-extension.port.ts";
+import { dispatch, type Outbox, withReceipt } from "./fleet-dispatch.service.ts";
+import { meterVerb } from "./fleet-meter.service.ts";
+import type { Attempt, createFleetObserver, Usage } from "./fleet-observer.service.ts";
+import { currentOwner, type Evidence, ownerOf } from "./fleet-recovery.service.ts";
+import { isClaimed } from "./task.machine.ts";
+import { createTaskManager } from "./task.service.ts";
+import { elapsed } from "./task-accounting.policy.ts";
+import type { TaskStore } from "./task-store.port.ts";
+
+type Mutation = Exclude<FleetRequest, { action: "snapshot" | "watch" | "show" | "dispatch" }>;
+type Reply = ParseResult<JsonObject>;
+type Observer = ReturnType<typeof createFleetObserver>;
+type Seats = FeatureServices["seats"];
+
+interface Deps extends Evidence {
+  readonly observer: Observer;
+  readonly features: Pick<FeatureServices, "seats" | "access" | "messaging">;
+  readonly outbox: Outbox;
+  now(): number;
+  store(shouldCreate: boolean): TaskStore | undefined;
+}
+
+const DENIED = err({
+  code: "PRINCIPAL_DENIED",
+  reason: "fleet management requires a host, role or this task's worker",
+} as const);
+
+function refusal(reason: string): Reply {
+  return err({ code: "BACKEND_DENIED", reason });
+}
+
+function live(seats: Seats, ref: string): { seat: SeatName; id: string } | undefined {
+  const name = parseSeatName(ref);
+  if (!name.ok) {
+    return undefined;
+  }
+  const seat = seats.seatOf(name.value);
+  const run = seats.liveRun(seat);
+  if (run === undefined) {
+    return undefined;
+  }
+  return { seat, id: formatSeatId(run) };
+}
+
+function snapshot(deps: Deps, after?: string): Reply {
+  const {
+    observer,
+    features: { seats },
+  } = deps;
+  const store = deps.store(false);
+  let tasks: readonly FleetTask[] = [];
+  if (store !== undefined) {
+    tasks = createTaskManager(store).list(deps.now());
+  }
+  const rows = seats.list().map((row) => observer.describe(row));
+  return ok({
+    ...observer.feed.since(after),
+    interventions: observer.interventions.recent(),
+    seats: rows,
+    tasks: tasks.map((task) => withReceipt(deps, currentOwner(deps, task))),
+  });
+}
+
+function isManager(caller: Principal): caller is ClientPrincipal {
+  return caller.kind === "host" || caller.kind === "role";
+}
+
+function workerAction(request: Mutation): boolean {
+  return (
+    request.action === "work" ||
+    request.action === "block" ||
+    request.action === "report" ||
+    request.action === "fail"
+  );
+}
+
+function targetOf(
+  deps: Deps,
+  store: TaskStore,
+  options: { request: Mutation; owner: ReturnType<typeof live>; task: FleetTask | undefined },
+): Result<string | undefined, string> {
+  const { request, owner, task } = options;
+  if (request.action !== "assign" && request.action !== "retry") {
+    if (owner === undefined) {
+      return ok(undefined);
+    }
+    return ok(task?.seatId);
+  }
+  if (request.action === "retry" && owner !== undefined && task !== undefined && isClaimed(task.state)) {
+    return err("cancel the live attempt before retrying");
+  }
+  const target = live(deps.features.seats, request.seat);
+  if (target === undefined) {
+    return err("assignment needs a running seat");
+  }
+  const claimed = store
+    .list()
+    .find((active) => isClaimed(active.state) && ownerOf(deps, active)?.seat === target.seat);
+  return ok(claimed?.seatId ?? target.id);
+}
+
+function hasChanged(task: FleetTask | undefined, next: FleetTask): boolean {
+  return (
+    task?.state !== next.state ||
+    task.attempt !== next.attempt ||
+    task.budgetTokens !== next.budgetTokens ||
+    task.check?.digest !== next.check?.digest
+  );
+}
+
+function mayChange(caller: Principal, request: Mutation): boolean {
+  return isManager(caller) || (caller.kind === "seat" && workerAction(request));
+}
+
+function change(deps: Deps, request: Mutation, caller: Principal): Reply {
+  const { observer } = deps;
+  if (!mayChange(caller, request)) {
+    return DENIED;
+  }
+  const store = deps.store(request.action === "assign");
+  const saved = store?.get(request.id);
+  const task = saved?.task;
+  const owner = task && ownerOf(deps, task);
+  if (
+    caller.kind === "seat" &&
+    (owner?.seat !== caller.seat || (request.action === "fail" && task?.state === "reported"))
+  ) {
+    return DENIED;
+  }
+  if (store === undefined) {
+    return refusal("unknown task");
+  }
+  const resolved = targetOf(deps, store, { request, owner, task });
+  if (!resolved.ok) {
+    return refusal(resolved.error);
+  }
+  const seatId = resolved.value;
+  const now = deps.now();
+  const changed = createTaskManager(store).change({ request, seatId, now });
+  if (!changed.ok) {
+    return refusal(changed.error);
+  }
+  const next = changed.value;
+  if (hasChanged(task, next) || (request.action === "archive" && saved?.isArchived === false)) {
+    observer.feed.note({ kind: request.action, id: next.id, at: now });
+  }
+  return ok({ task: withReceipt(deps, currentOwner(deps, next)) });
+}
+
+function manage(
+  deps: Deps,
+  request: Extract<FleetRequest, { action: "show" | "snapshot" | "dispatch" }>,
+  caller: ClientPrincipal,
+): Reply {
+  if (request.action === "snapshot") {
+    return snapshot(deps);
+  }
+  const record = deps.store(false)?.get(request.id, request.attempt);
+  if (record === undefined) {
+    return refusal("unknown task attempt");
+  }
+  if (request.action === "dispatch") {
+    const sent = dispatch(deps, {
+      caller,
+      task: record.task,
+      owner: ownerOf(deps, record.task)?.seat,
+      text: request.text,
+    });
+    if (!sent.ok) {
+      return refusal(sent.error);
+    }
+    return ok({ task: currentOwner(deps, sent.value) });
+  }
+  if (record.isArchived) {
+    return ok({ task: withReceipt(deps, record.task) });
+  }
+  return ok({ task: withReceipt(deps, currentOwner(deps, elapsed(record.task, deps.now()))) });
+}
+
+function tasksVerb(deps: Deps): ExtensionVerb {
+  return {
+    verbClass: "ordinary",
+    targetOf: () => undefined,
+    parse(args: JsonObject | undefined): Result<ExtensionCall, string> {
+      const parsed = parseFleetRequest(args);
+      if (!parsed.ok) {
+        return err(parsed.error.reason);
+      }
+      const request = parsed.value;
+      if (request.action === "watch") {
+        return ok({
+          async wait(caller: Principal, waits: ExtensionWaits): Promise<Reply> {
+            if (!isManager(caller)) {
+              return DENIED;
+            }
+            await deps.observer.feed.wait(request.after, waits.ended());
+            return snapshot(deps, request.after);
+          },
+        });
+      }
+      if (request.action === "snapshot" || request.action === "show" || request.action === "dispatch") {
+        return ok({
+          run(caller: Principal): Reply {
+            if (!isManager(caller)) {
+              return DENIED;
+            }
+            return manage(deps, request, caller);
+          },
+        });
+      }
+      return ok({ run: (caller: Principal) => change(deps, request, caller) });
+    },
+  };
+}
+
+export function fleetExtension(deps: Deps): VerbExtension {
+  const meter = meterVerb({
+    features: deps.features,
+    observer: deps.observer,
+    owner(seat: SeatName, isRegistration: boolean): Attempt | undefined {
+      const store = deps.store(false);
+      const run = deps.features.seats.liveRun(seat);
+      if (store === undefined || run === undefined) {
+        return undefined;
+      }
+      // An adopted launcher's first snapshot can replay a turn from before a
+      // handoff. The episode proves continuity of the pipe, not of the claim.
+      if (isRegistration && deps.episodes.get(run)?.pipeOrigin !== undefined) {
+        return undefined;
+      }
+      const task =
+        store.active(formatSeatId(run)) ??
+        store
+          .list()
+          .find((candidate) => isClaimed(candidate.state) && ownerOf(deps, candidate)?.seat === seat);
+      if (task === undefined || task.state === "pending") {
+        return undefined;
+      }
+      return { id: task.id, attempt: task.attempt };
+    },
+    account(attempt: Attempt, usage: Usage): void {
+      const store = deps.store(false);
+      if (store !== undefined) {
+        createTaskManager(store).accountAttempt(attempt, usage);
+      }
+    },
+  });
+  return {
+    capabilities: [FLEET_CAPABILITY],
+    verbs: new Map([
+      ["fleet", tasksVerb(deps)],
+      ["fleetMeter", meter],
+    ]),
+  };
+}

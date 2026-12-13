@@ -124,6 +124,15 @@ program as argv. Most non-interactive commands take `--json` and print one succe
 `{"ok":true,"command":…,"result":…}`, with stable exit codes. `subscribe --json` prints the acknowledgement and then
 one JSON line per event. Interactive attach doesn't accept `--json`.
 
+With a matching CLI and a daemon advertising `fleet-v1`, use `seatd fleet attention` to find open
+questions, permission requests, blocked work and results awaiting review. Use `seatd version --json`
+to check the connected daemon's capabilities first.
+[Manage assignments](docs/cli-reference.md#fleet) separately from starting seats and sending prompts. A worker can
+report a result without marking its own work verified. Use `seatd fleet changes --repo PATH` to inspect
+reported commits together, and `fleet review` to check a specific result.
+[Measure a private fleet](docs/fleet-reliability.md)
+without involving real agents.
+
 [Task signals](docs/cli-reference.md#task-signals) are separate, local and off by default. The host can opt a
 running seat into an episode and report structured outcomes without streaming terminal content. Disable with
 `seatd task-signals SEAT disable`; nothing is inherited by a child, restart or later run.

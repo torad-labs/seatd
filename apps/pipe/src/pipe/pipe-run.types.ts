@@ -127,6 +127,9 @@ export interface Registration {
   /** The Claude Desktop session that started the launcher, which a registration again names too. */
   readonly hostSession: string | undefined;
   client: SeatdClient | undefined;
+  /** A live child was accepted on this connection, initially or after adoption. */
+  onRegistered?(): void;
+  onDrained?(): void;
   /**
    * The pid of the program running now. A model switch replaces the program under the seat, and the daemon finds the
    * session's transcript and signals the process by this pid, so a registration again names the current one.

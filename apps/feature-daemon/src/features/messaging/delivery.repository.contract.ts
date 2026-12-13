@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { parseSeatId } from "#kernel/seat-id.ts";
 import { type CreateRepository, confirmedOn, deliveryFor, seatName } from "./_delivery-contract-fixtures.ts";
 import type { StoredDelivery } from "./delivery.types.ts";
+import { defineChannelPacingTests, defineManagedTests } from "./delivery-episode.repository.contract.ts";
 import {
   defineNestedTransactionTests,
   defineTransactionTests,
@@ -55,6 +57,26 @@ function defineInsertTests(create: CreateRepository): void {
     const repository = create();
     repository.insert(deliveryFor("msg-1", "builder-a", { idempotencyKey: "k1" }));
     expect(() => repository.insert(deliveryFor("msg-1", "builder-b", { idempotencyKey: "k2" }))).toThrow();
+  });
+}
+
+function defineKeyTests(create: CreateRepository): void {
+  test("a key written through the outbox, by name or pinned, is never an old key a pinned send may retry", () => {
+    const repository = create();
+    const recipientEpisode = parseSeatId("seat_17");
+    if (recipientEpisode === undefined) {
+      throw new Error("expected a valid episode id");
+    }
+    repository.insert(deliveryFor("named", "builder-a", { idempotencyKey: "k-named" }));
+    repository.insert({
+      ...deliveryFor("pinned", "builder-a", { idempotencyKey: "k-pinned" }),
+      recipientEpisode,
+    });
+    const recipient = seatName("builder-a");
+    const answers = ["k-named", "k-pinned"].map((idempotencyKey) =>
+      repository.legacyMessageId(recipient, idempotencyKey),
+    );
+    expect(answers).toEqual([undefined, undefined]);
   });
 
   test("a missing message and idempotency lookup is undefined", () => {
@@ -222,54 +244,17 @@ function defineNativeTargetTests(create: CreateRepository): void {
   });
 }
 
-function defineChannelPacingTests(create: CreateRepository): void {
-  test("native pacing uses the last receipt time rather than delivery enqueue order", () => {
-    const repository = create();
-    repository.insert({
-      ...deliveryFor("msg-enqueued-last", "builder-a", { state: "confirmed", enqueuedAt: 3000 }),
-      delivery: "channel",
-      text: "host: earlier receipt",
-      updatedAt: 4000,
-    });
-    repository.insert({
-      ...deliveryFor("msg-late-receipt", "builder-a", { state: "confirmed", enqueuedAt: 1000 }),
-      delivery: "channel",
-      text: "host: late receipt",
-      updatedAt: 5000,
-    });
-    repository.insert({
-      ...deliveryFor("msg-receipt-tie", "builder-a", { state: "confirmed", enqueuedAt: 2000 }),
-      delivery: "channel",
-      text: "host: latest same-time receipt",
-      updatedAt: 5000,
-    });
-    repository.insert({
-      ...deliveryFor("msg-waiting", "builder-a", { state: "actuated", enqueuedAt: 4000 }),
-      delivery: "channel",
-    });
-    repository.insert({
-      ...deliveryFor("msg-terminal", "builder-a", { state: "confirmed", enqueuedAt: 5000 }),
-      delivery: "terminal",
-      text: "host: terminal receipt",
-      updatedAt: 9000,
-    });
-
-    expect(repository.channelPacingOf(seatName("builder-a"))).toEqual({
-      outstanding: 1,
-      receipt: { text: "host: latest same-time receipt", at: 5000 },
-    });
-  });
-}
-
 /** The behavior every DeliveryRepository adapter must show, SQLite included. */
 export function runDeliveryRepositoryContract(name: string, create: CreateRepository): void {
   describe(`${name} keeps the delivery repository contract`, () => {
     defineInsertTests(create);
+    defineKeyTests(create);
     defineUpdateAndListTests(create);
     defineHoldTests(create);
     defineLastCheckTests(create);
     defineClaimTests(create);
     defineNativeTargetTests(create);
+    defineManagedTests(create);
     defineChannelPacingTests(create);
     defineTransactionTests(create);
     defineNestedTransactionTests(create);

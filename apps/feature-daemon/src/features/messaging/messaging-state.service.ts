@@ -1,10 +1,33 @@
 import type { Clock } from "#kernel/clock.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
+import { formatSeatId } from "#kernel/seat-id.ts";
 import type { SeatInputGate } from "#kernel/seat-input-gate.ts";
+import { parseSeatName } from "#kernel/seat-name.ts";
 import type { DeliveryRepository } from "./delivery.repository.ts";
+import type { StoredDelivery } from "./delivery.types.ts";
 import type { MessageChannel } from "./message-channel.port.ts";
 import type { SubmitPort } from "./submit.port.ts";
 import type { TranscriptPort } from "./transcript.port.ts";
+
+/** A re-registered pipe can have a new episode. Only seats can prove its continuity with the original id. */
+function isCurrentRecipient(
+  seats: Pick<SubmitPort, "liveRun" | "isPipeSeat" | "seatOf">,
+  row: StoredDelivery,
+): boolean {
+  const { recipient, recipientEpisode } = row;
+  if (recipientEpisode === undefined) {
+    return true;
+  }
+  const current = seats.liveRun?.(recipient);
+  if (current === recipientEpisode) {
+    return true;
+  }
+  if (current === undefined || seats.isPipeSeat?.(recipient) !== true) {
+    return false;
+  }
+  const address = parseSeatName(formatSeatId(recipientEpisode));
+  return address.ok && address.value !== recipient && seats.seatOf?.(address.value) === recipient;
+}
 
 /** The text of one transcript the claim cache answers for: the file and the normalized message in it. */
 interface ClaimKey {
@@ -89,3 +112,5 @@ export function createClaimStore(repository: DeliveryRepository, maxClaimKeys: n
 
   return { takenOrdinals };
 }
+
+export { isCurrentRecipient };

@@ -81,6 +81,9 @@ function holdOnceTaken(
         return;
       }
       answer = "taken";
+      if (start.kind === "taken") {
+        registration.onRegistered?.();
+      }
       if (registration.isDone) {
         return;
       }
@@ -132,6 +135,7 @@ async function runStarted(client: SeatdClient, started: RelayedProgram): Promise
   if (seat.answer() === "refused") {
     client.close();
   } else {
+    registration.onDrained?.();
     await reportExit(deps, registration, exit);
   }
   await recorder?.finish();

@@ -1,4 +1,5 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
+import { assessedActivityState } from "@seatd/protocol/status-activity";
 import type { Workspace } from "@seatd/protocol/workspace.types";
 import type { WorkspaceGeometry } from "@seatd/protocol/workspace-geometry";
 import type { TerminalDimensions } from "../adapters/tty/tty.adapter.ts";
@@ -55,10 +56,9 @@ class WorkspaceViews implements Disposable {
     await Promise.all(
       [...this.items.values()].map(async (view): Promise<void> => {
         const result = await client.status(view.rect.seat);
-        if (result.ok) {
-          view.activity = result.value.activity?.evidence?.state ?? result.value.activity?.state ?? "unknown";
-        } else {
-          view.activity = "unknown";
+        view.activity = "unknown";
+        if (result.ok && result.value.activity !== undefined) {
+          view.activity = assessedActivityState(result.value.activity);
         }
       }),
     );

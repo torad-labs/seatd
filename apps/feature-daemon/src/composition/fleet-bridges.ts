@@ -107,14 +107,8 @@ export function createStatusProcessBridge(seats: Pick<SeatService, "summary">): 
       if (row === undefined) {
         return undefined;
       }
-      return {
-        pid: row.pid,
-        hasExited: row.hasExited,
-        exitCode: row.exit?.code,
-        signal: row.exit?.signal,
-        work: row.work,
-        launch: row.launch,
-      };
+      const { pid, id, hasExited, exit, work, launch } = row;
+      return { pid, id, hasExited, exitCode: exit?.code, signal: exit?.signal, work, launch };
     },
   };
 }

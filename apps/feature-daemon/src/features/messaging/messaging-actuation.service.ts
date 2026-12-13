@@ -3,9 +3,9 @@ import { draftReasonOf, INPUT_NOT_SHOWN } from "./delivery.policy.ts";
 import type { HoldReason, StoredDelivery } from "./delivery.types.ts";
 import type { MessageChannelOutcome } from "./message-channel.port.ts";
 import { deliverOverChannel, holdNative, prepareChannel } from "./messaging-channel.service.ts";
-import { actuating, advance, refuse, settleInterrupted } from "./messaging-outbox.service.ts";
+import { actuating, advance, refuse } from "./messaging-outbox.service.ts";
 import { paste } from "./messaging-paste.service.ts";
-import type { MessagingState } from "./messaging-state.service.ts";
+import { isCurrentRecipient, type MessagingState } from "./messaging-state.service.ts";
 import { baselineBeforePaste, baselineChanges } from "./messaging-transcript.service.ts";
 
 /** Where a row's turn at its seat left it: still before its paste (held, or as the store had it), or past it. */
@@ -88,11 +88,11 @@ function holdOrGiveUp(state: MessagingState, delivery: StoredDelivery, cause: Ho
  * written or typed, and looked at again next cycle, until the box shows or this daemon has found it missing for
  * the window; then it fails with nothing pasted, and a resend is safe.
  */
-function waitForInput(state: MessagingState, row: StoredDelivery): Waited {
+function waitForInput(state: MessagingState, row: StoredDelivery, reason = INPUT_NOT_SHOWN): Waited {
   return waitOrRefuse(state, row, {
     since: state.inputWaitSince,
     windowMs: state.inputWaitWindowMs,
-    reason: INPUT_NOT_SHOWN,
+    reason,
   });
 }
 
@@ -145,6 +145,7 @@ function waitOrRefuse(
  * keeps the baseline the row has. A message too short to match reads no file here either.
  */
 function writeIntent(state: MessagingState, delivery: StoredDelivery): StoredDelivery {
+  state.inputWaitSince.delete(delivery.messageId);
   const current = baselineBeforePaste(state, delivery);
   const ready = advance(state, delivery, {
     to: actuating(delivery),
@@ -186,19 +187,23 @@ function passNative(state: MessagingState, row: StoredDelivery): Gated {
  * holds text to empty.
  */
 function passGates(state: MessagingState, row: StoredDelivery, failures: unknown[]): Gated {
-  // No paste may start at all, as while the daemon stops: nothing is written, so the next daemon drives the
-  // row as this one found it. It is not a modal, so it neither starts nor runs down a modal hold's 20 s.
   if (state.submit.isPaused?.() === true) {
     return { kind: "paused" };
   }
-  // A native inbox is independent of the terminal, its editor and its modals, and nothing is typed into it, so
-  // neither wall below applies. Its own refusal is authoritative. A pipe seat's messages take this route.
+  // The new daemon can drive a queued row before the surviving launcher registers its input.
+  if (
+    row.recipientEpisode !== undefined &&
+    state.submit.isReconnecting?.(row.recipient, row.recipientEpisode) === true
+  ) {
+    return waitForInput(state, row, "seat gone");
+  }
+  if (!isCurrentRecipient(state.submit, row)) {
+    refuse(state, row, { reason: "seat gone" });
+    return { kind: "settled" };
+  }
   if (row.delivery === "channel") {
     return passNative(state, row);
   }
-  // The walls first: a seat behind one is never typed into, so holding it for a modal would only delay the refusal.
-  // A pipe seat's input is its caller's, whatever its program is, so it is refused before the shell wall, unless its
-  // program reads a person's own turn as a line its launcher writes. It has no screen, so no modal or input box holds it.
   if (state.submit.isPipeSeat?.(row.recipient) === true) {
     if (state.submit.takesPipeTurns?.(row.recipient) === true) {
       return { kind: "ready", row: writeIntent(state, row) };
@@ -262,68 +267,6 @@ function takeTurn(state: MessagingState, row: StoredDelivery, failures: unknown[
     return deliverOverChannel(state, gated.row, { failures, send: gated.send, heldSince: row.heldAt });
   }
   return paste(state, gated.row, { failures });
-}
-
-/** A lane is one seat's rows on one route: the unit that goes strictly in order. */
-function laneKey(row: StoredDelivery): string {
-  return JSON.stringify([row.recipient, row.delivery ?? "terminal"]);
-}
-
-function joinLane(lanes: Map<string, StoredDelivery[]>, row: StoredDelivery): void {
-  const key = laneKey(row);
-  const lane = lanes.get(key);
-  if (lane === undefined) {
-    lanes.set(key, [row]);
-  } else {
-    lane.push(row);
-  }
-}
-
-/** What a look at the lanes is given: where a failure goes, and whether a lane is being driven already. */
-interface LaneLook {
-  readonly failures: unknown[];
-  isBusy(key: string): boolean;
-}
-
-/** A held row joins its lane; any other row `actuating` is settled where it is, and a failure to settle joins `failures`. */
-function joinOrSettle(
-  state: MessagingState,
-  into: { readonly lanes: Map<string, StoredDelivery[]>; readonly failures: unknown[] },
-  row: StoredDelivery,
-): void {
-  if (row.heldAt !== undefined) {
-    joinLane(into.lanes, row);
-    return;
-  }
-  try {
-    settleInterrupted(state, row);
-  } catch (error) {
-    into.failures.push(error);
-  }
-}
-
-/**
- * The rows to drive now, by lane. `isBusy` says whether a lane is being driven already, and notes that it has
- * more to look at; a busy lane's rows are left alone, since one of them may be in its paste. Any other row still
- * `actuating` was left there by an earlier daemon or cycle: a held row was never submitted and waits for its
- * modal. Any other was left between its intent write and the write of its outcome, so it may have been
- * submitted; settling it types nothing, so it is settled here rather than in its seat's lane, and a failure to
- * settle it joins `failures`.
- */
-export function collectLanes(state: MessagingState, options: LaneLook): Map<string, StoredDelivery[]> {
-  const { failures, isBusy } = options;
-  const lanes = new Map<string, StoredDelivery[]>();
-  for (const row of state.repository.listByState("actuating")) {
-    if (!isBusy(laneKey(row))) {
-      joinOrSettle(state, { lanes, failures }, row);
-    }
-  }
-  for (const row of state.repository.listByState("queued")) {
-    if (!isBusy(laneKey(row))) {
-      joinLane(lanes, row);
-    }
-  }
-  return lanes;
 }
 
 /**

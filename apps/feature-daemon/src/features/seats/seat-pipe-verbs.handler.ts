@@ -44,6 +44,9 @@ function planResult(
   bypass: { readonly isBypassed: boolean; readonly bypassArgs?: readonly string[] | undefined },
 ): JsonObject {
   let result: JsonObject = { seat: plan.seat, token: plan.token, argv: [...plan.argv], env: { ...plan.env } };
+  if (plan.pipeUsage !== undefined) {
+    result = { ...result, pipeUsage: plan.pipeUsage };
+  }
   if (plan.scope !== undefined) {
     result = { ...result, scope: plan.scope };
   }

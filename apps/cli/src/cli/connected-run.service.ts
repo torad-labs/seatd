@@ -1,9 +1,10 @@
 import { CLI_VARIABLE } from "@seatd/client/fleet-root";
+import { placeRoot } from "@seatd/client/root-finder";
 import { readVariable } from "@seatd/protocol/variable-names";
 import { answerCommand } from "../commands/answer.handler.ts";
 import { runAttach } from "../commands/attach.handler.ts";
-import { captureCommand } from "../commands/capture.handler.ts";
 import { bypassOnFirstLaunchCommand } from "../commands/first-launch-bypass.handler.ts";
+import { fleetCommand } from "../commands/fleet.handler.ts";
 import { groupSetCommand, groupStatusCommand } from "../commands/groups.handler.ts";
 import {
   interruptCommand,
@@ -32,13 +33,14 @@ import { terminalToolsCommand } from "../commands/terminal-tools.handler.ts";
 import type { CliEnvironment } from "./cli-environment.types.ts";
 import type { CommandContext } from "./command-context.types.ts";
 import type { GlobalOptions, ParsedCommand } from "./command-line.policy.ts";
-import { EXIT_CODE } from "./exit-codes.policy.ts";
+import { EXIT_CODE, rootFailureOf } from "./exit-codes.policy.ts";
 import { connectToDaemon } from "./fleet-connection.adapter.ts";
 import { isInspectionCommand, runInspection } from "./inspection-run.service.ts";
 import { type ReportContext, reportFailure } from "./report.service.ts";
 
 /** Commands that run themselves, opening a connection of their own when they need one. */
 type OwnConnection = "attach" | "doctor" | "version" | "upgrade" | "legacy" | "top" | "stop";
+type ConnectedContext = CommandContext & { readonly root: string };
 type ConnectedCommand = Exclude<ParsedCommand, { readonly name: OwnConnection }>;
 
 /** Preserve the caller's environment; the daemon strips its own authority and denied keys. */
@@ -149,7 +151,7 @@ function unknownConnected(command: never): never {
 }
 
 /** Runs one connected command. The switch is exhaustive, so a new command cannot be forgotten. */
-function runConnected(command: ConnectedCommand, context: CommandContext): Promise<number> {
+function runConnected(command: ConnectedCommand, context: ConnectedContext): Promise<number> {
   if (isInspectionCommand(command)) {
     return runInspection(command, context);
   }
@@ -180,8 +182,8 @@ function runConnected(command: ConnectedCommand, context: CommandContext): Promi
       return sendMessageCommand(command, context);
     case "deliveryStatus":
       return deliveryStatusCommand(command, context);
-    case "capture":
-      return captureCommand(command, context);
+    case "fleet":
+      return fleetCommand(command, context);
     case "sendKey":
     case "sendKeys":
     case "type":
@@ -204,6 +206,12 @@ function runConnected(command: ConnectedCommand, context: CommandContext): Promi
   }
 }
 
+// A blank seat token normally counts as unset. Fleet must not turn it into a host assignment.
+function hasBlankSeatToken(env: CliEnvironment["env"]): boolean {
+  const { current, former } = CLI_VARIABLE.seatToken;
+  return [current, ...former].some((name) => env[name]?.trim() === "");
+}
+
 /** Opens the connection, runs the command on it, and closes it whatever happens. */
 async function runOnConnection(input: {
   readonly command: ConnectedCommand;
@@ -212,27 +220,33 @@ async function runOnConnection(input: {
   readonly report: ReportContext;
 }): Promise<number> {
   const { command, options, environment, report } = input;
-  if (command.name === "taskSignals") {
+  if (command.name === "taskSignals" || command.name === "fleet") {
     // Ordinary commands ignore attach credentials and may then read host.token. Neither spend a
     // one-shot attach credential on this operation nor mistake its holder for the owner.
     const attach = readVariable(environment.env, CLI_VARIABLE.attachToken);
-    if (!attach.ok || attach.value !== undefined) {
+    const isFleet = command.name === "fleet";
+    if (!attach.ok || attach.value !== undefined || (isFleet && hasBlankSeatToken(environment.env))) {
+      let reason = "task signals require the local host";
+      if (isFleet) {
+        reason = "fleet requires local host or seat credentials";
+      }
       return reportFailure(report, {
-        failure: {
-          error: "PRINCIPAL_DENIED",
-          reason: "task signals require the local host",
-          exitCode: EXIT_CODE.refused,
-        },
+        failure: { error: "PRINCIPAL_DENIED", reason, exitCode: EXIT_CODE.refused },
       });
     }
   }
-  const connected = await connectToDaemon({ env: environment.env, rootFlag: options.root });
+  // Pin the initial root so a following watch reconnects to the same fleet.
+  const root = await placeRoot({ env: environment.env, rootFlag: options.root });
+  if (!root.ok) {
+    return reportFailure(report, { failure: rootFailureOf(root.error) });
+  }
+  const connected = await connectToDaemon({ env: environment.env, rootFlag: root.value });
   if (!connected.ok) {
     return reportFailure(report, { failure: connected.error });
   }
   const client = connected.value;
   try {
-    const code = await runConnected(command, { client, report, environment });
+    const code = await runConnected(command, { client, report, environment, root: root.value });
     if (command.name !== "start" || command.attach === undefined || code !== EXIT_CODE.ok) {
       return code;
     }

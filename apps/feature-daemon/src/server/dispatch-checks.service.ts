@@ -171,6 +171,10 @@ export function parseCoreVerb<Name extends VerbName>(request: {
   if (refusal !== undefined) {
     return err(refusal);
   }
+  // Messaging needs the original address as well as the authorized seat: only an explicit id pins delivery.
+  if (verb === "sendMessage") {
+    return ok(parsed.value);
+  }
   const spelling = targetSpellingOf({ features, verb, args: parsed.value });
   const { targetArgument } = verbSpecOf(verb);
   if (spelling === undefined || targetArgument === undefined) {

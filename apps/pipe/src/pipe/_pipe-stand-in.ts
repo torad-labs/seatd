@@ -1,5 +1,6 @@
 import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
+import { FLEET_CAPABILITY } from "@seatd/protocol/fleet";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
@@ -32,6 +33,9 @@ function helloOf(script: Script): JsonValue {
   if (script.hasPeerSocket !== false) {
     capabilities.push(PIPE_PEER_SOCKET_CAPABILITY);
   }
+  if (script.fleetMeter !== undefined) {
+    capabilities.push(FLEET_CAPABILITY);
+  }
   if (script.hasPipeControl === true) {
     capabilities.push(PIPE_CONTROL_CAPABILITY);
   }
@@ -62,7 +66,10 @@ interface Script {
   /** The plan, or `never` to leave the request unanswered, as a daemon stuck under load does. */
   readonly pipeSpawn: JsonValue | "never";
   readonly identify?: JsonValue;
+  /** Advertise fleet and answer its meter, or hold it like a stalled daemon. */
+  readonly fleetMeter?: JsonValue | "never";
   readonly hasSwapReports?: boolean;
+  readonly shouldHoldReports?: boolean;
   /** False for a daemon from before the peer-socket route rule, which a current launcher must not tell a bridge of. */
   readonly hasPeerSocket?: boolean;
   /** True for a daemon that hands control commands over on `pipeInput`. */
@@ -83,7 +90,7 @@ interface StandIn {
   requests(verb: string): readonly Request[];
   /** What each `pipeReport` said became of the program, as the daemon reads it. */
   reports(): readonly PipeReportEvent[];
-  /** A line for the program comes to the daemon: it answers the ask it holds, or the next ask. */
+  /** Answer the oldest held request, or queue a line for the next pipeInput. */
   offer(answer: JsonValue): void;
   /** The daemon goes away, closing every connection, and a new one with `script` answers in its place. */
   restart(script: Script): void;
@@ -101,6 +108,13 @@ interface StandInState {
 
 function answerTo(request: Request, script: Script): JsonValue | "never" {
   switch (request.verb) {
+    case "pipeReport":
+      if (script.shouldHoldReports === true) {
+        return "never";
+      }
+      return ACCEPTED;
+    case "fleetMeter":
+      return script.fleetMeter ?? UNKNOWN_TOKEN;
     case "list":
       return NO_SEATS;
     case "pipeSpawn":
@@ -137,7 +151,7 @@ function answerOf(
   const request = { verb: payload.verb, args, connection: state.connections.get(socket) ?? 0 };
   state.requests.push(request);
   const answer = answerTo(request, state.script);
-  if (answer === "never" && request.verb === "pipeInput") {
+  if (answer === "never" && (request.verb === "pipeInput" || request.verb === "fleetMeter")) {
     state.heldAsks.push(socket);
   }
   return answer;

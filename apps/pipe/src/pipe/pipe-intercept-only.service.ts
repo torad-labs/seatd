@@ -1,5 +1,5 @@
 import { CONTROL_PREFIXES } from "./pipe-model-switch.policy.ts";
-import { type OpenTurnWatch, USER_LINE_PREFIX } from "./pipe-open-turn.service.ts";
+import type { OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import type { RelayOptions } from "./pipe-relay.service.ts";
 import type { ModelSwitchController, PipeChild, PipeRunDeps } from "./pipe-run.types.ts";
 
@@ -31,7 +31,8 @@ function interceptOnlyOptions(
     },
     ...(options?.onError !== undefined && { onError: options.onError }),
     ...(options?.openTurn !== undefined && {
-      userPrefix: USER_LINE_PREFIX,
+      // Use the bounded JSON sniffer: marking the prefix alone discards the UUID
+      // required to settle named results and withdrawals.
       onUserLine: (text?: string): Uint8Array | undefined => options.openTurn?.onUserLine(text),
     }),
   };

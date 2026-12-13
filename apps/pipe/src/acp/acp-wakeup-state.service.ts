@@ -4,7 +4,7 @@ import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { openToolOf } from "./acp-open-tools.policy.ts";
-import { noteStepUsage } from "./acp-session-context.service.ts";
+import { contextUsedOf, noteStepUsage } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { OpenTool } from "./acp-turn-steer.types.ts";
 import { toolResultUpdateOf } from "./acp-wakeup.policy.ts";
@@ -169,6 +169,7 @@ function closeSelfTurn(
       error: undefined,
       durationMs: Math.max(0, state.session.deps.now() - state.selfTurnStartedAt),
       usage: state.session.lastUsage,
+      contextTokens: contextUsedOf(state.session),
       model: state.session.currentModel,
       window: state.session.contextWindowOverride ?? live.roster.contextWindow,
     });

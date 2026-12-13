@@ -72,9 +72,53 @@ test("after a compaction Desktop is told the size Codex reports for the thread, 
   expect(usedOf("ctx-before")).toBe(PRE_TOKENS);
   expect(usedOf("ctx-after")).toBe(POST_TOKENS);
   const result = world.emitted.find((line) => line.type === "result");
+  expect(result?.seatd_context_tokens).toBe(POST_TOKENS);
+  expect(result).not.toHaveProperty("seatd_usage_source");
   const usage = recordField(result, "usage");
   expect(usage?.input_tokens).toBe(POST_TOKENS);
   expect(usage?.cache_read_input_tokens).toBe(0);
+});
+
+test("the last Codex call measures context, never turn spend, even across several calls", async () => {
+  const world = await startTurn(() => undefined);
+  modelCall(world, PRE_TOKENS);
+  modelCall(world, SECOND_PRE_TOKENS);
+  notify(world, "thread/tokenUsage/updated", {
+    threadId: "another-thread",
+    tokenUsage: { last: { totalTokens: POST_TOKENS } },
+  });
+  await endTurn(world);
+  const result = world.emitted.find((line) => line.type === "result");
+  expect(result?.seatd_context_tokens).toBe(SECOND_PRE_TOKENS);
+  expect(result).not.toHaveProperty("seatd_usage_source");
+  expect(result).not.toHaveProperty("seatd_usage_tokens");
+});
+
+test("a cumulative-only update leaves the last measured window intact for Desktop and the result", async () => {
+  const world = await startTurn(() => undefined);
+  const used = 8000;
+  modelCall(world, used);
+  notify(world, "thread/tokenUsage/updated", { tokenUsage: { total: { totalTokens: PRE_TOKENS } } });
+  await say(world, "After the cumulative update.");
+  world.stdin.push(controlLine("ctx", { subtype: "get_context_usage" }));
+  await waitUntil(() => findControlReply(world.emitted, "ctx") !== undefined);
+  await endTurn(world);
+  const reply = recordField(findControlReply(world.emitted, "ctx"), "response");
+  expect(recordField(reply, "response")?.totalTokens).toBe(used);
+  const result = world.emitted.find((line) => line.type === "result");
+  expect(result?.seatd_context_tokens).toBe(used);
+  expect(result).not.toHaveProperty("seatd_usage_tokens");
+});
+
+test("a cumulative thread total without a last call measures neither context nor turn spend", async () => {
+  const world = await startTurn(() => undefined);
+  notify(world, "thread/tokenUsage/updated", {
+    tokenUsage: { total: { inputTokens: PRE_TOKENS, outputTokens: POST_TOKENS } },
+  });
+  await endTurn(world);
+  const result = world.emitted.find((line) => line.type === "result");
+  expect(result).not.toHaveProperty("seatd_context_tokens");
+  expect(result).not.toHaveProperty("seatd_usage_source");
 });
 
 test("when the rollout has no line for the compaction yet, it continues from what the bridge itself wrote", async () => {

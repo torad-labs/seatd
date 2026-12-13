@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
+import type { FleetTask } from "@seatd/protocol/fleet";
+import { stampMessage } from "#features/messaging/delivery.policy.ts";
 import type { MessageChannelOutcome } from "#features/messaging/message-channel.port.ts";
-import { world } from "./_messaging-channel-world.ts";
+import { sizeRefusalOf } from "#features/messaging/messaging-verbs.handler.ts";
+import { formatSeatId } from "#kernel/seat-id.ts";
+import { dispatch, withReceipt } from "../extensions/fleet/fleet-dispatch.service.ts";
+import { createFleetObserver } from "../extensions/fleet/fleet-observer.service.ts";
+import { enqueue, world } from "./_messaging-channel-world.ts";
+import { createMessagingWorld } from "./server-world/_messaging-world.ts";
 
 /*
  * A pipe seat whose launcher hands a message back (`seat-pipe-input.service.ts`) runs on and takes it once what it
@@ -12,6 +19,33 @@ import { world } from "./_messaging-channel-world.ts";
 /** Longer than the hold window a plain refusal gets, so each round would have given the message up. */
 const PAST_THE_WINDOW_MS = 20_001;
 const ROUNDS = 3;
+const LATE_NATIVE_RECEIPT_MS = 180_001;
+
+test("a handed-back native brief is not offered again to a replacement under the same name", async () => {
+  const registry = await createMessagingWorld(["recipient"]);
+  const { liveRun, seatOf } = registry.features.seats;
+  const rig = world({
+    identity: { liveRun, seatOf },
+    isPipe: true,
+    outcome: { kind: "refused", reason: "clearing", retryable: true, isHandedBack: true },
+  });
+  const sent = enqueue(rig.messaging, {
+    recipient: rig.seat,
+    recipientEpisode: liveRun(rig.seat),
+    text: "private brief",
+  });
+  await rig.messaging.pump();
+  expect(rig.messaging.deliveryStatus(sent)?.heldAt).toBeDefined();
+  await registry.features.seats.kill(rig.seat);
+  await registry.seat(rig.seat);
+  const replacement = world({ repository: rig.repository, identity: { liveRun, seatOf }, isPipe: true });
+  await replacement.messaging.pump();
+  expect(replacement.messaging.deliveryStatus(sent)).toMatchObject({
+    state: "failed",
+    failureReason: "seat gone",
+  });
+  expect(replacement.channelMessages).toEqual([]);
+});
 
 test("a message its recipient keeps handing back, its session clearing, is held in order past the retry window and goes once taken", async () => {
   const options: { outcome?: MessageChannelOutcome | undefined; maxOutstanding: number } = {
@@ -40,3 +74,62 @@ test("a message its recipient keeps handing back, its session clearing, is held 
   expect(rig.messaging.deliveryStatus(second)?.state).toBe("confirmed");
   expect(rig.terminal.turns).toEqual([]);
 });
+
+test.each(["show", "dispatch"])(
+  "fleet %s reconciles a late native receipt without resending",
+  async (action) => {
+    const registry = await createMessagingWorld(["recipient"]);
+    const { liveRun, seatOf } = registry.features.seats;
+    const rig = world({ identity: { liveRun, seatOf }, outcome: { kind: "sent" } });
+    const episode = liveRun(rig.seat);
+    if (episode === undefined) {
+      throw new Error("missing recipient");
+    }
+    const now = (): number => registry.clock.now();
+    const deps = {
+      features: { messaging: rig.messaging },
+      observer: createFleetObserver("epoch", { now, ledger: () => undefined }),
+      outbox: { stampMessage, sizeRefusalOf, find: rig.repository.findManaged },
+      now,
+    };
+    const task = {
+      id: "build",
+      seat: rig.seat,
+      seatId: formatSeatId(episode),
+      attempt: 1,
+      state: "assigned",
+      goal: "build",
+      criteria: "test",
+      dependsOn: [],
+      createdAt: now(),
+      updatedAt: now(),
+      workingMs: 0,
+      blockedMs: 0,
+      corrections: 0,
+    } as const;
+    const request = { task, caller: { kind: "host" }, owner: rig.seat, text: "check the build" } as const;
+    const sent = dispatch(deps, request);
+    if (!sent.ok || sent.value.messageId === undefined) {
+      throw new Error("missing dispatch");
+    }
+    const { messageId } = sent.value;
+    await rig.messaging.pump();
+    rig.advance(LATE_NATIVE_RECEIPT_MS);
+    await rig.messaging.pump();
+    expect(rig.repository.get(messageId)?.state).toBe("unverifiable");
+    rig.terminal.transcript.recordReceipt(rig.seat, messageId);
+    const receipt = { messageId, deliveryState: "confirmed" };
+    let projected: FleetTask;
+    if (action === "show") {
+      projected = withReceipt(deps, task);
+    } else {
+      const replay = dispatch(deps, request);
+      if (!replay.ok) {
+        throw new Error(replay.error);
+      }
+      projected = replay.value;
+    }
+    expect(projected).toMatchObject(receipt);
+    expect(rig.channelMessages).toEqual(["host: [fleet build#1] check the build"]);
+  },
+);

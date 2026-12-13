@@ -1,5 +1,12 @@
+import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { DeliveryStateKind, StoredDelivery } from "./delivery.types.ts";
+
+export interface DeliveryTargetOptions {
+  readonly recipientEpisode?: EpisodeId | undefined;
+  /** Daemon-managed and caller-selected keys cannot claim one another's receipts. */
+  readonly isManaged?: boolean | undefined;
+}
 
 /** The native lane state that a channel preparation needs from this recipient alone. */
 export interface ChannelPacing {
@@ -16,8 +23,16 @@ export interface DeliveryRepository {
   insert(delivery: StoredDelivery): void;
   /** The delivery with this id, if any. */
   get(messageId: string): StoredDelivery | undefined;
-  /** The delivery with this recipient + idempotency key, if any (for dedup). */
-  findByIdempotency(recipient: SeatName, idempotencyKey: string): StoredDelivery | undefined;
+  /** The key belongs to the address: a reusable name or a specific episode, never both. */
+  findByIdempotency(
+    recipient: SeatName,
+    idempotencyKey: string,
+    options?: DeliveryTargetOptions,
+  ): StoredDelivery | undefined;
+  /** A managed key is unique within its episode, independent of the name used to route the send. */
+  findManaged(episode: EpisodeId, idempotencyKey: string): StoredDelivery | undefined;
+  /** Schema 21 kept the name but not the episode. Such a key cannot prove or rule out a prior send. */
+  legacyMessageId(recipient: SeatName, key: string): string | undefined;
   /** Replaces the row with the same message_id. Throws when missing. */
   update(delivery: StoredDelivery): void;
   /** Every delivery in this state, oldest enqueued first. */

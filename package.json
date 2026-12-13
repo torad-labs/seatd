@@ -9,6 +9,7 @@
     "build-native": "bun scripts/build-native.ts",
     "parity": "bun scripts/parity.ts",
     "bench-screen": "bun scripts/bench-screen.ts",
+    "bench-fleet": "bun scripts/bench-fleet.ts",
     "freeze-corpus": "bun scripts/freeze-corpus.ts"
   },
   "devDependencies": {

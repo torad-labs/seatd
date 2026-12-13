@@ -7,6 +7,8 @@ interface ProcessRecord {
   readonly hasExited: boolean;
   readonly exitCode: number | undefined;
   readonly signal: string | undefined;
+  /** The seat's episode id; a record set without one has none. */
+  readonly id?: string | undefined;
   /** The seat's work label; a record set without one has none. */
   readonly work?: string | undefined;
   /** The seat's launch; a record set without one has none. */

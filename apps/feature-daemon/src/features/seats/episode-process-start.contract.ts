@@ -40,7 +40,12 @@ const OTHER_SCOPE = scopeNamed("seatd-spawn-desk-1-0def.scope");
 /** Opens an episode of `desk-1`'s process, or another seat's, and ends it as a planned stop of the daemon ends it. */
 function ran(
   repository: EpisodeRepository,
-  episode: { readonly pid: number; readonly scope: ScopeName | undefined; readonly startedAt: number },
+  episode: {
+    readonly pid: number;
+    readonly scope: ScopeName | undefined;
+    readonly startedAt: number;
+    readonly pipeOrigin?: EpisodeId;
+  },
   options: { readonly seat?: SeatName; readonly isOpen?: boolean } = {},
 ): EpisodeId {
   const id = repository.open({
@@ -88,6 +93,29 @@ export function processStartTests(create: () => EpisodeRepository): void {
     expect(repository.processStartOf(SEAT, { pid: PID, scope: SCOPE })).toBeUndefined();
     expect(repository.processStartOf(SEAT, { pid: OTHER_PID, scope: SCOPE })).toBeUndefined();
     expect(repository.processStartOf(seatNamed("desk-3"), { pid: PID, scope: SCOPE })).toBeUndefined();
+  });
+
+  test("the latest adoption follows a pipe through a model switch, not a subsequent namesake", () => {
+    const repository = create();
+    const launch = { pid: PID, scope: undefined, startedAt: LAUNCHED_AT };
+    const pipeOrigin = ran(repository, launch);
+    const adoption = ran(repository, { ...launch, pipeOrigin }, { isOpen: true });
+    repository.replacePid(adoption, OTHER_PID);
+    repository.stampTerminal(adoption, {
+      at: TAKEN_AGAIN_AT,
+      reason: "natural",
+      exit: { code: 0, signal: undefined },
+      cause: undefined,
+    });
+    const namesake = ran(repository, launch);
+    expect(repository.latestOf(SEAT)?.id).toBe(namesake);
+    expect(repository.latestAdoptionOf(pipeOrigin)).toMatchObject({
+      id: adoption,
+      pipeOrigin,
+      pid: OTHER_PID,
+      terminal: { exit: { code: 0 } },
+    });
+    expect(repository.latestAdoptionOf(namesake)).toBeUndefined();
   });
 
   test("the scope is part of the process, and a seat without one is matched by its pid alone", () => {

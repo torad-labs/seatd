@@ -217,6 +217,24 @@ paths testable without spinning up an operating system service.
 | Closed-loop submit and turn entry | Decide when the terminal is ready to take input and how to observe, submit or refuse a typed turn. |
 | Message delivery | Tracks the progress and outcome of a queued message. |
 
+## Fleet supervision
+
+The compiled `fleet-v1` extension observes the seat registry, renames, existing activity readings and
+content-free Desktop pipe counters. It does not run a separate sampler per viewer. A watch returns a
+complete snapshot and bounded changes from this daemon lifetime; a cursor from another lifetime resets.
+The [task ledger](cli-reference.md#fleet) is a separate, lazily opened SQLite file. Its task machine
+decides claims and transitions, not process signals. A turn records its owner at entry, so a final usage
+delta can follow a report without charging the worker's next assignment. The supervisor never starts or
+interrupts a process or resubmits a brief. The opt-in task-signals extension shares no state with it.
+
+Dispatch checks ownership, state and budget synchronously with enqueue. The durable outbox row is the
+receipt, keyed by the original episode and task attempt in a namespace separate from caller-supplied
+keys. Looking up that row does not require a live worker or a second write to the task ledger.
+Recovery is projected from original and live episode records; the task never changes owners on a
+name match. A manual verification and structured check evidence can coexist. Only the latter counts
+towards checked-result metrics. The CLI reads explicitly selected Git object stores for the repository
+overview; the daemon does not open repositories or run verification programs.
+
 ## Wire protocol 1 at a glance
 
 The client socket carries UTF-8 JSON, prefixed with a 4-byte big-endian body length. Frame

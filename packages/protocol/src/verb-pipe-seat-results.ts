@@ -17,6 +17,7 @@ import { objectOf, requireString, requireStringArray, stringOrUndefined } from "
  * with the caller.
  */
 interface PipeSpawnResult {
+  readonly pipeUsage?: "turn";
   readonly seat: string;
   readonly token: string;
   readonly argv: readonly string[];
@@ -137,6 +138,7 @@ function readPipeSpawnResult(result: JsonValue): ParseResult<PipeSpawnResult> {
     argv: argv.value,
     env: env.value,
     scope: stringOrUndefined(fields.value, "scope"),
+    ...(fields.value.pipeUsage === "turn" && { pipeUsage: "turn" }),
     ...(modelSwitch !== undefined && { modelSwitch }),
     ...(modelSwitches !== undefined && { modelSwitches }),
   };

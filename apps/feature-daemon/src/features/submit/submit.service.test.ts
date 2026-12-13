@@ -141,6 +141,59 @@ describe("submit service: a loop that stops short", () => {
   });
 });
 
+describe("submit service: losing a recipient during a held turn", () => {
+  test("losing the episode before the paste is a refusal with no keys sent", async () => {
+    const { clock, keyboard, screen, seatInput, service } = rig({ tui: cooperative, line: "draft" });
+    let isCurrent = true;
+    clock.setTimer(SCREEN_CHANGE_MS, () => {
+      isCurrent = false;
+      screen.show(seat, "");
+    });
+
+    const result = await settle(
+      clock,
+      seatInput.exclusive(seat, () =>
+        service.submitInHeldTurn(seat, "hello", { isCurrent: () => isCurrent }),
+      ),
+    );
+
+    expect(result).toEqual({ ok: false, error: { kind: "seatGone", seat } });
+    expect(keyboard.sent(seat)).toEqual([]);
+  });
+
+  test("an echo from the replacement cannot trigger Enter or erase the fact that the paste landed", async () => {
+    const { clock, keyboard, screen, seatInput, service } = rig({ tui: dropsPaste });
+    let isCurrent = true;
+    clock.setTimer(SCREEN_CHANGE_MS, () => {
+      isCurrent = false;
+      screen.show(seat, "hello");
+    });
+
+    const result = await settle(
+      clock,
+      seatInput.exclusive(seat, () =>
+        service.submitInHeldTurn(seat, "hello", { isCurrent: () => isCurrent }),
+      ),
+    );
+
+    expect(result).toEqual({ ok: false, error: { kind: "actuationUncertain", attempts: 0 } });
+    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}hello${PASTE_END}`]);
+  });
+
+  test("a screen lost while waiting for the input to clear preserves the one Enter", async () => {
+    const { clock, keyboard, screen, seatInput, service } = rig({ tui: neverClears });
+    clock.setTimer(SCREEN_CHANGE_MS, () => screen.removeSeat(seat));
+
+    const result = await settle(
+      clock,
+      seatInput.exclusive(seat, () => service.submitInHeldTurn(seat, "hello")),
+    );
+
+    expect(result).toEqual({ ok: false, error: { kind: "actuationUncertain", attempts: 1 } });
+    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}hello${PASTE_END}`, ENTER]);
+  });
+});
+
 describe("submit service: waiting on the screen", () => {
   test("stops waiting the moment the seat exits", async () => {
     const { clock, keyboard, screen, service } = rig({ tui: dropsPaste });

@@ -23,6 +23,7 @@ import { newSeatNameRefusal, newSeatNameRefusalReason, type SeatName } from "#ke
  */
 
 interface SeatRenamesParts {
+  readonly renamed?: ((seat: SeatName) => void) | undefined;
   readonly seats: SeatService;
   readonly declarations: DeclarationRepository;
   readonly workspaces: WorkspaceRepository;
@@ -129,6 +130,7 @@ function renameRunning(
   if (from === to) {
     return ok({ seat, from, to, isSessionNamed: false });
   }
+  parts.renamed?.(seat);
   renamePanes(parts, { from, to });
   // A rename the session asked for keeps the person's own wording in the session (section 4).
   let isSessionNamed = false;

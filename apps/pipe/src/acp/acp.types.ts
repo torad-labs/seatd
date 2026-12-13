@@ -68,6 +68,9 @@ interface TurnEnd {
   readonly error: string | undefined;
   readonly durationMs: number;
   readonly usage: TurnUsage;
+  /** Only the provider's prompt total is spend. Desktop's usage can repeat a context or transcript sample. */
+  readonly promptTokens?: number | undefined;
+  readonly contextTokens?: number | undefined;
   readonly model: string;
   readonly window: number;
 }

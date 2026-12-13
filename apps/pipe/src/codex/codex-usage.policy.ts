@@ -1,5 +1,6 @@
 import type { JsonRecord, TurnUsage } from "../acp/acp.types.ts";
 import type { ContextUsageInput } from "../acp/acp-context.types.ts";
+import { EMPTY_USAGE } from "../acp/acp-control.policy.ts";
 import { numberField, recordField } from "../acp/acp-json.policy.ts";
 
 /*
@@ -13,29 +14,38 @@ import { numberField, recordField } from "../acp/acp-json.policy.ts";
  * in `totalTokens`: that size is the usage then, and `isCompactedSize` says it shrank there.
  */
 function codexUsageOf(params: JsonRecord): {
-  readonly usage: TurnUsage;
+  readonly usage: TurnUsage | undefined;
   readonly contextWindow: number | undefined;
   readonly isCompactedSize: boolean;
 } {
   const tokenUsage = recordField(params, "tokenUsage");
-  const last = recordField(tokenUsage, "last") ?? recordField(tokenUsage, "total");
+  // "total" spans calls across the whole thread; it is neither the current window nor a turn.
+  const last = recordField(tokenUsage, "last");
   const contextWindow = numberField(tokenUsage, "modelContextWindow");
-  const input = numberField(last, "inputTokens") ?? 0;
+  const input = numberField(last, "inputTokens");
   const cached = numberField(last, "cachedInputTokens") ?? 0;
   const cacheWrite = numberField(last, "cacheWriteInputTokens") ?? 0;
-  const output = numberField(last, "outputTokens") ?? 0;
-  const total = numberField(last, "totalTokens") ?? 0;
-  if (input + cached + cacheWrite + output === 0 && total > 0) {
-    const usage: TurnUsage = {
-      inputTokens: total,
-      outputTokens: 0,
-      cacheCreationInputTokens: 0,
-      cacheReadInputTokens: 0,
-    };
-    return { usage, contextWindow, isCompactedSize: true };
+  const output = numberField(last, "outputTokens");
+  const total = numberField(last, "totalTokens");
+  if (
+    total !== undefined &&
+    Number.isSafeInteger(total) &&
+    total > 0 &&
+    [input, cached, cacheWrite, output].every((value) => value === undefined || value === 0)
+  ) {
+    return { usage: { ...EMPTY_USAGE, inputTokens: total }, contextWindow, isCompactedSize: true };
+  }
+  if (
+    input === undefined ||
+    output === undefined ||
+    ![input, output, cached, cacheWrite].every((count) => Number.isSafeInteger(count) && count >= 0) ||
+    cached + cacheWrite > input ||
+    (total !== undefined && total !== input + output)
+  ) {
+    return { usage: undefined, contextWindow, isCompactedSize: false };
   }
   const usage: TurnUsage = {
-    inputTokens: Math.max(0, input - cached - cacheWrite),
+    inputTokens: input - cached - cacheWrite,
     outputTokens: output,
     cacheCreationInputTokens: cacheWrite,
     cacheReadInputTokens: cached,

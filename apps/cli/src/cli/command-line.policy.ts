@@ -6,6 +6,7 @@ import { resolveCommandName } from "./command-alias.policy.ts";
 import { buildDeclare, groupCapsOf } from "./command-requests.policy.ts";
 import { COMMAND_SPECS, type CommandName, type CommandSpec, isCommandName } from "./command-spec.policy.ts";
 import { type CommandTokens, operandAt, splitAtTerminator, tokenize } from "./command-tokens.policy.ts";
+import { buildFleet, type FleetCommand } from "./fleet-command.policy.ts";
 import { takeGlobalOptions } from "./global-options.policy.ts";
 import { commandHelpRefusal, type HelpPage, helpPageOf } from "./help-topic.policy.ts";
 import { buildKeyboardCommand, type KeyboardCommand } from "./keyboard-command.policy.ts";
@@ -38,17 +39,9 @@ function isBareCommand(name: CommandName): name is (typeof BARE_COMMANDS)[number
   return names.includes(name);
 }
 
-function legacyNameOf(word: string): CommandName | undefined {
-  const legacy = resolveCommandName(word);
-  if (isCommandName(legacy)) {
-    return legacy;
-  }
-  return undefined;
-}
-
 function messageSpecOf(word: string): CommandSpec | undefined {
-  const name = legacyNameOf(word);
-  if (name !== undefined && COMMAND_SPECS[name].isVariadic) {
+  const name = resolveCommandName(word);
+  if (isCommandName(name) && COMMAND_SPECS[name].isVariadic) {
     return COMMAND_SPECS[name];
   }
   return undefined;
@@ -104,11 +97,12 @@ function buildSeatTargeted(name: SeatTargetedName, tokens: CommandTokens): Parse
   return { name, seat };
 }
 
-function buildCommand(
-  name: Exclude<CommandName, (typeof BARE_COMMANDS)[number] | ReadingCommand["name"] | "rename" | "resize">,
-  tokens: CommandTokens,
-  cwd: string,
-): Result<ParsedCommand, string> {
+type BuiltName = Exclude<
+  CommandName,
+  (typeof BARE_COMMANDS)[number] | ReadingCommand["name"] | "rename" | "resize" | "fleet"
+>;
+
+function buildCommand(name: BuiltName, tokens: CommandTokens, cwd: string): Result<ParsedCommand, string> {
   if (name === "logOutput" || name === "waitFor" || name === "signalChannel" || name === "wait") {
     return buildToolOrWait(name, tokens, cwd);
   }
@@ -185,6 +179,8 @@ function commandLineOf(input: {
     built = buildReading(name, tokens.value);
   } else if (isBareCommand(name)) {
     built = ok({ name });
+  } else if (name === "fleet") {
+    built = buildFleet(tokens.value);
   } else if (name === "rename") {
     built = ok({ name, seat: operandAt(tokens.value, 0), to: operandAt(tokens.value, 1) });
   } else if (name === "resize") {
@@ -216,6 +212,7 @@ type ParsedCommand =
   | { readonly name: "declare"; readonly request: DeclareRequest }
   | { readonly name: "undeclare"; readonly seat: string }
   | { readonly name: "rename"; readonly seat: string; readonly to: string }
+  | FleetCommand
   | TaskSignalsCommand
   | PipeControlCommand
   | ResizeCommand
@@ -281,8 +278,8 @@ function parseCommandLine(input: { readonly argv: readonly string[]; readonly cw
   if (word === "help") {
     return helpTopicLine(options, words);
   }
-  const name = legacyNameOf(word);
-  if (name === undefined) {
+  const name = resolveCommandName(word);
+  if (!isCommandName(name)) {
     return usageOf(options, undefined, `unknown command ${word}`);
   }
   if (taken.isHelp) {

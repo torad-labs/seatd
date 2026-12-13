@@ -1,4 +1,5 @@
 import type { JsonRecord, JsonValue, SessionLook, TurnEnd, TurnUsage } from "./acp.types.ts";
+import { hasNonZeroUsage } from "./acp-control.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
 
 /*
@@ -128,6 +129,17 @@ function resultFrame(context: FrameContext, end: TurnEnd): JsonRecord {
       ["contextWindow", end.window],
     ]),
   };
+  let { contextTokens } = end;
+  if (contextTokens !== undefined && (!Number.isSafeInteger(contextTokens) || contextTokens <= 0)) {
+    contextTokens = undefined;
+  }
+  let promptSource: string | undefined;
+  if (end.promptTokens !== undefined) {
+    promptSource = "acp-prompt";
+  } else if (contextTokens === undefined && hasNonZeroUsage(end.usage)) {
+    // A directly launched bridge can carry a previous call's Desktop counters without a context sample.
+    promptSource = "unmetered";
+  }
   let errors: readonly string[] | undefined;
   if (end.error !== undefined) {
     errors = [end.error];
@@ -144,6 +156,9 @@ function resultFrame(context: FrameContext, end: TurnEnd): JsonRecord {
     ["stop_reason", end.stopReason ?? null],
     ["total_cost_usd", 0],
     ["usage", usage],
+    ["seatd_usage_source", promptSource],
+    ["seatd_usage_tokens", end.promptTokens],
+    ["seatd_context_tokens", contextTokens],
     ["modelUsage", modelUsage],
     ["permission_denials", []],
     ["uuid", context.uuid()],

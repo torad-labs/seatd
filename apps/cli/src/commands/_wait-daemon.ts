@@ -37,10 +37,35 @@ function sendFrame(socket: Bun.Socket<undefined>, payload: JsonValue): void {
   }
 }
 
-function statusFrame(state: SeatState, replyText: string): JsonObject {
+/** What a daemon that assesses activity adds: its own state, `unknown` included, beside the legacy word. */
+type SeatEvidence = SeatState | "unknown";
+
+function evidenceFrame(state: SeatEvidence): JsonObject {
+  return {
+    state,
+    reason: "test evidence",
+    coverage: "tree",
+    sampledAt: 2000,
+    processCount: 1,
+    cpuDeltaTicks: null,
+    terminalInputCount: 0,
+    uncertainties: [],
+  };
+}
+
+function statusFrame(options: {
+  readonly state: SeatState;
+  readonly evidence: SeatEvidence | undefined;
+  readonly replyText: string;
+}): JsonObject {
+  const { state, evidence, replyText } = options;
   let process: JsonObject = { pid: 1010, hasExited: false, exitCode: null, signal: null };
   if (state === "dead") {
     process = { pid: 1010, hasExited: true, exitCode: 0, signal: null };
+  }
+  let activity: JsonObject = { state, source: "profile", observedAt: 2000, lastOutputAt: 1900 };
+  if (evidence !== undefined) {
+    activity = { ...activity, evidence: evidenceFrame(evidence) };
   }
   return {
     seat: "worker",
@@ -53,7 +78,7 @@ function statusFrame(state: SeatState, replyText: string): JsonObject {
     declaration: { provider: "claude", workDir: "/work", model: "sonnet", effort: "high" },
     declarationSource: "declaration",
     lastAssistant: { text: replyText, source: "transcript" },
-    activity: { state, source: "profile", observedAt: 2000, lastOutputAt: 1900 },
+    activity,
   };
 }
 
@@ -63,6 +88,8 @@ interface WaitRig {
   statusReads(): number;
   pushEvent(event: string): void;
   setState(next: SeatState, reply?: string): void;
+  /** The assessed state beside the legacy one, as a daemon with activity evidence sends it; undefined as an older one sends none. */
+  setEvidence(next: SeatEvidence | undefined): void;
   stop(): void;
 }
 
@@ -70,6 +97,7 @@ function startWaitDaemon(): WaitRig {
   const socketPath = `${Bun.env.TMPDIR ?? "/tmp"}/seatd-wait-${crypto.randomUUID().slice(0, SHORT_ID_LEN)}.sock`;
   const decoder = new FrameDecoder();
   let state: SeatState = "working";
+  let evidence: SeatEvidence | undefined;
   let reply = "";
   let statusCount = 0;
   let subscriber: Bun.Socket<undefined> | undefined;
@@ -81,7 +109,7 @@ function startWaitDaemon(): WaitRig {
       sendFrame(socket, { ok: true, result: { subscribed: true, seat: "worker" } });
     } else if (request.verb === "status") {
       statusCount += 1;
-      sendFrame(socket, { ok: true, result: statusFrame(state, reply) });
+      sendFrame(socket, { ok: true, result: statusFrame({ state, evidence, replyText: reply }) });
     }
   };
   const listener = Bun.listen({
@@ -108,6 +136,9 @@ function startWaitDaemon(): WaitRig {
     setState: (next: SeatState, nextReply = ""): void => {
       state = next;
       reply = nextReply;
+    },
+    setEvidence: (next: SeatEvidence | undefined): void => {
+      evidence = next;
     },
     stop: (): void => {
       listener.stop(true);
@@ -196,5 +227,5 @@ function manualClock(): ManualClock {
   return { clock, fireNextSleep, sleeping: (): number => sleepers.size };
 }
 
-export type { ManualClock, SeatState, WaitRig };
+export type { ManualClock, SeatEvidence, SeatState, WaitRig };
 export { manualClock, runWaitAgainst, startWaitDaemon };

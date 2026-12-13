@@ -106,7 +106,7 @@ function controlLineOf(record: Readonly<Record<string, unknown>>): SeatLine {
       return OTHER;
     }
     const answer = response && recordOf(response, "response");
-    if (answer?.cancelled === true) {
+    if (response?.subtype === "success" && answer?.cancelled === true) {
       return { kind: "response", requestId, isCancelled: true, withdrawn: stringOf(answer, "message_uuid") };
     }
     return { kind: "response", requestId };
@@ -237,5 +237,13 @@ function anonymousEchoOf(line: string, pending: ReadonlySet<InputKey>): Anonymou
   return undefined;
 }
 
-export type { DesktopRequest, InputKey };
-export { anonymousEchoOf, inputKeyOf, resultOwnerOf, seatLineOf, uuidOfUserLine };
+export type { DesktopRequest, InputKey, SeatLine };
+export {
+  anonymousEchoOf,
+  inputKeyOf,
+  parsed as parsedSeatLine,
+  recordOf,
+  resultOwnerOf,
+  seatLineOf,
+  uuidOfUserLine,
+};

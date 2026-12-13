@@ -121,6 +121,8 @@ export function createEpisodeRepositoryMemory(): EpisodeRepository & MemoryCheck
     get: (id: EpisodeId): StoredEpisode | undefined => episodes.get(id),
     latestOf: (seat: SeatName): StoredEpisode | undefined =>
       newestPerSeat(episodes).find((episode) => episode.seat === seat),
+    latestAdoptionOf: (origin: EpisodeId): StoredEpisode | undefined =>
+      [...episodes.values()].findLast((episode) => episode.pipeOrigin === origin),
     latestEndOf: (seat: SeatName): EpisodeEnd | undefined =>
       newestPerSeat(episodes).find((episode) => episode.seat === seat)?.terminal?.reason,
     processStartOf: (seat: SeatName, process: Pick<NewEpisode, "pid" | "scope">): number | undefined =>

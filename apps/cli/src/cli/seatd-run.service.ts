@@ -26,7 +26,7 @@ function subjectOf(command: ParsedCommand): string | undefined {
   if ("seat" in command) {
     return command.seat;
   }
-  if ("request" in command) {
+  if ("request" in command && "seat" in command.request) {
     return command.request.seat;
   }
   if ("group" in command) {

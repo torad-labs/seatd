@@ -39,6 +39,7 @@ const SHORT_SUMMARIES: Readonly<Record<HelpTopic, string>> = {
   start: "start a seat from its declaration",
   stop: "kill a seat",
   rename: "rename a seat",
+  fleet: "track local work and decisions",
   taskSignals: "opt in to local task events",
   setModel: "switch a pipe seat's model",
   answer: "answer a pending question prompt",
@@ -90,6 +91,15 @@ const SHORT_SUMMARIES: Readonly<Record<HelpTopic, string>> = {
 
 /** The guidance on a command's page where it is easily confused with another, or easily misread. */
 const COMMAND_NOTES: Partial<Record<CommandName, string>> = {
+  fleet:
+    "The host or a configured role assigns and verifies. Use short labels or references in the task record, " +
+    "never prompts or credentials. Only dispatch sends TEXT to the assigned seat. " +
+    "Use the attempt number after #. A seat can work, block, report or fail its own current attempt. " +
+    "At budget, work, retry and dispatch need a higher budget. Usage can be partial. " +
+    "Changes groups visible results by local commit. It totals changes against each first parent, " +
+    "not a net diff. --diff shows up to 32 KiB per commit. Review alone only inspects. " +
+    "With review --check, a passing trusted program verifies the report if the working tree " +
+    "stays clean at the reported commit. Attention filters the display, not the JSON result.",
   declare:
     "--provider names what runs: a program on PATH, a path, or a harness profile such as claude. " +
     "declare only stores the declaration; start runs it.",
@@ -176,6 +186,7 @@ const UNKNOWN_EXIT_COMMANDS: ReadonlySet<CommandName> = new Set([
   "undeclare",
   "stop",
   "rename",
+  "fleet",
   "taskSignals",
   "setModel",
   "answer",

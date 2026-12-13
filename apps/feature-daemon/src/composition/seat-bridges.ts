@@ -31,6 +31,32 @@ import { createTurnScreenBridge } from "./turn-screen-bridge.ts";
  * world builds its own from the same ones, over its doubles (`server-world/memory-core.memory.ts`).
  */
 
+function notifyingScreens(inner: SeatScreens, changed: (seat: SeatName) => void): SeatScreens {
+  return {
+    open: (seat: SeatName, size: GridSize): void => {
+      inner.open(seat, size);
+      changed(seat);
+    },
+    feed: (seat: SeatName, chunk: Uint8Array): Uint8Array => inner.feed(seat, chunk),
+    resize: (seat: SeatName, size: GridSize): void => {
+      inner.resize(seat, size);
+    },
+    reset: (seat: SeatName): void => {
+      inner.reset(seat);
+      changed(seat);
+    },
+    close: (seat: SeatName): void => {
+      inner.close(seat);
+      changed(seat);
+    },
+    checkpoint: (seat: SeatName): ScreenDrawing | undefined => inner.checkpoint(seat),
+    restore: (seat: SeatName, replay: TerminalReplay): void => {
+      inner.restore(seat, replay);
+      changed(seat);
+    },
+  };
+}
+
 /**
  * The slot the seat service fills as soon as it exists. The screen service hands terminal replies
  * back to the seat's PTY through the seat service's reply, which does not exist yet; replies only
@@ -93,10 +119,14 @@ export function seatScreensOf(screens: ScreenService): SeatScreens {
 /**
  * The seat changes a waiting extension call watches (`ServerSeatChanges`). The seat service writes its
  * registry and drives its screens through the feed's two wrappers, and each tells the watchers of that
- * seat after the change, in the same turn, so every state a seat passes through is seen. A watcher that
- * throws is logged and never reaches the seat service, whose transition goes on.
+ * seat after the change, in the same turn, so every state a seat passes through is seen. A watcher or
+ * record listener that throws is logged and never reaches the seat service, whose transition goes on:
+ * they observe a change already committed, so none of them can stop a kill, a token's revocation or the
+ * watchers after it.
  */
 export interface SeatChangeFeed extends ServerSeatChanges {
+  /** The one listener told each record the registry commits, or `undefined` once the seat is removed. */
+  onRecord(listener: (seat: SeatName, record: SeatRecord | undefined) => void): void;
   /** The registry the seat service writes, telling the feed after each put and remove. */
   registryOf(inner: SeatRepository): SeatRepository;
   /** The screens the seat service drives, telling the feed after each open, restore and close. */
@@ -104,19 +134,26 @@ export interface SeatChangeFeed extends ServerSeatChanges {
 }
 
 export function createSeatChangeFeed(logger: Logger): SeatChangeFeed {
+  let notify: (seat: SeatName, record: SeatRecord | undefined) => void = (): void => undefined;
   const watchers = new Map<SeatName, Set<() => void>>();
+  function tell(seat: SeatName, onChange: () => void): void {
+    try {
+      onChange();
+    } catch (error) {
+      logger.error("a seat change watcher threw", { seat, error });
+    }
+  }
   function changed(seat: SeatName): void {
     const watching = watchers.get(seat);
     if (watching === undefined) {
       return;
     }
     for (const onChange of [...watching]) {
-      try {
-        onChange();
-      } catch (error) {
-        logger.error("a seat change watcher threw", { seat, error });
-      }
+      tell(seat, onChange);
     }
+  }
+  function recorded(seat: SeatName, record: SeatRecord | undefined): void {
+    tell(seat, () => notify(seat, record));
   }
   function watch(seat: SeatName, onChange: () => void): () => void {
     const watching = watchers.get(seat) ?? new Set<() => void>();
@@ -131,42 +168,25 @@ export function createSeatChangeFeed(logger: Logger): SeatChangeFeed {
   }
   return {
     watch,
+    onRecord: (listener: (seat: SeatName, record: SeatRecord | undefined) => void): void => {
+      notify = listener;
+    },
     registryOf: (inner: SeatRepository): SeatRepository => ({
       get: (seat: SeatName): SeatRecord | undefined => inner.get(seat),
       put: (record: SeatRecord): void => {
         inner.put(record);
+        recorded(record.seat, record);
         changed(record.seat);
       },
       remove: (seat: SeatName): void => {
         inner.remove(seat);
+        recorded(seat, undefined);
         changed(seat);
       },
       live: (): readonly SeatRecord[] => inner.live(),
       count: (): number => inner.count(),
     }),
-    screensOf: (inner: SeatScreens): SeatScreens => ({
-      open: (seat: SeatName, size: GridSize): void => {
-        inner.open(seat, size);
-        changed(seat);
-      },
-      feed: (seat: SeatName, chunk: Uint8Array): Uint8Array => inner.feed(seat, chunk),
-      resize: (seat: SeatName, size: GridSize): void => {
-        inner.resize(seat, size);
-      },
-      reset: (seat: SeatName): void => {
-        inner.reset(seat);
-        changed(seat);
-      },
-      close: (seat: SeatName): void => {
-        inner.close(seat);
-        changed(seat);
-      },
-      checkpoint: (seat: SeatName): ScreenDrawing | undefined => inner.checkpoint(seat),
-      restore: (seat: SeatName, replay: TerminalReplay): void => {
-        inner.restore(seat, replay);
-        changed(seat);
-      },
-    }),
+    screensOf: (inner: SeatScreens): SeatScreens => notifyingScreens(inner, changed),
   };
 }
 
