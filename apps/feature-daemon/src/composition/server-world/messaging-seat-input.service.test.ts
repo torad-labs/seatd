@@ -216,7 +216,7 @@ describe("messaging service seat input over a failing outbox", () => {
   });
 });
 
-describe("messaging service seat input over a modal and a broken terminal", () => {
+describe("messaging service seat input while a modal is held", () => {
   test("a held row holds back the newer rows to its seat even when the modal clears between their probes", async () => {
     let world: MessagingWorld | undefined;
     // The modal goes away the moment the older row's hold is written, before a newer row's probe could look.
@@ -239,8 +239,35 @@ describe("messaging service seat input over a modal and a broken terminal", () =
     await world.pump();
     expect(pastes(world)).toEqual(["builder-a: host: older", "builder-a: host: newer"]);
   });
+});
 
-  test("a submit that throws fails its row as submit threw, never pastes it again, and the cycle reports the error", async () => {
+describe("receipts when terminal input stops mid-turn", () => {
+  test("a named recipient's retained screen cannot confirm a short turn after it exits on Enter", async () => {
+    const world = await createMessagingWorld(["builder-a"]);
+    const worker = world.features.processOf(builderA);
+    world.terminal(builderA).onTurn(() => worker.exit({ code: 0, signal: undefined }));
+    const sent = accepted(world.messaging, { recipient: builderA, text: "hi" });
+
+    await world.pump();
+    expect(world.outbox.get(sent.messageId)).toMatchObject({ state: "unverifiable", attempts: 1 });
+    expect(pastes(world)).toEqual(["builder-a: host: hi"]);
+  });
+
+  test("a refused first write fails the row with no paste", async () => {
+    const world = await createMessagingWorld(["builder-a"]);
+    world.features.launcher.breakWrites(world.terminal("builder-a").pid);
+    const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world" });
+
+    expect(await cycleFailures(world.pump())).toEqual(["memory: the terminal refused the write"]);
+    expect(world.outbox.get(sent.messageId)).toMatchObject({
+      state: "failed",
+      failureReason: "submit threw",
+      attempts: 0,
+    });
+    expect(pastes(world)).toEqual([]);
+  });
+
+  test("a refused Enter after the paste leaves the row unverifiable, reports the error and never replays", async () => {
     const world = await createMessagingWorld(["builder-a"]);
     const terminal = world.terminal("builder-a");
     // The terminal closes under the loop once the paste has landed, so its Enter cannot be written.
@@ -248,8 +275,8 @@ describe("messaging service seat input over a modal and a broken terminal", () =
     const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world" });
 
     expect(await cycleFailures(world.pump())).toEqual(["memory: the terminal refused the write"]);
-    expect(world.outbox.get(sent.messageId)?.state).toBe("failed");
-    expect(world.outbox.get(sent.messageId)?.failureReason).toBe("submit threw");
+    expect(world.outbox.get(sent.messageId)).toMatchObject({ state: "unverifiable", attempts: 0 });
+    expect(world.outbox.get(sent.messageId)?.failureReason).toBeUndefined();
 
     world.features.launcher.repairWrites(terminal.pid);
     const typedBefore = world.typed("builder-a");

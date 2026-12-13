@@ -4,6 +4,7 @@ import { plainText } from "../style/paint.policy.ts";
 import { canonicalNameOf } from "./command-alias.policy.ts";
 import { COMMAND_SPECS, type CommandName, isCommandName } from "./command-spec.policy.ts";
 import { examplesOf } from "./help-examples.policy.ts";
+import { helpCommandJson } from "./help-json.policy.ts";
 import { helpBlock } from "./help-pages.policy.ts";
 import type { HelpPage } from "./help-topic.policy.ts";
 import { HELP_GROUPS } from "./usage.policy.ts";
@@ -117,7 +118,43 @@ describe("a command's page", () => {
     expect(declare).toContain("what runs in the seat");
     expect(declare).toContain("<seat>");
   });
+});
 
+describe("fleet help", () => {
+  test("distinguishes recording work from sending it and shows how to review an attempt", () => {
+    const page = pageText("fleet");
+    expect(page).toContain("without sending it");
+    expect(page).toContain("dispatch ID ATTEMPT TEXT");
+    expect(page).toContain("watch [CURSOR] --follow");
+    expect(page).toContain("approve-budget ID ATTEMPT TOKENS");
+    expect(page).toContain("review ID ATTEMPT --repo PATH [--check PROGRAM]");
+    expect(page).toContain("changes --repo PATH [--repo PATH ...] [--diff]");
+    expect(page).toContain("recent decision history");
+    expect(page).toContain("seat inspection and recovery");
+    expect(page).toContain("manual verification");
+    expect(page).toContain("without arguments or shell code");
+    expect(page).not.toContain("newer release");
+  });
+
+  test("scripts can distinguish fleet's executable from upgrade's switch and task-signals' timeout", () => {
+    expect(helpCommandJson("fleet").flags).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "--check", value: true }),
+        expect.objectContaining({ name: "--repo", value: true }),
+        expect.objectContaining({ name: "--diff", value: false }),
+        expect.objectContaining({ name: "--follow", value: false }),
+      ]),
+    );
+    expect(helpCommandJson("upgrade").flags).toContainEqual(
+      expect.objectContaining({ name: "--check", value: false }),
+    );
+    expect(helpCommandJson("taskSignals").flags).toContainEqual(
+      expect.objectContaining({ name: "--timeout", value: true }),
+    );
+  });
+});
+
+describe("terminal and messaging help", () => {
   test("spells the detach chord out on attach's page", () => {
     expect(pageText("attach")).toContain("Ctrl-A then d");
   });

@@ -3,12 +3,15 @@ import type { WireFailure } from "@seatd/protocol/protocol-result";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import type { DeliveryStatusArguments, SendMessageArguments } from "@seatd/protocol/verbs-messaging";
 import { invalidSeatNameFailure, seatUnknownFailure } from "@seatd/protocol/wire-refusals";
+import type { EpisodeId } from "#kernel/episode-id.ts";
 import { jsonStringBytes } from "#kernel/json-string-bytes.ts";
+import { parseSeatId } from "#kernel/seat-id.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
 import { failureKindOf, stampMessage } from "./delivery.policy.ts";
 import type { SendFailure, StoredDelivery } from "./delivery.types.ts";
 import type { MessagingService, SendMessageRequest } from "./messaging.service.ts";
+import { isCurrentRecipient } from "./messaging-state.service.ts";
 
 type MessagingContext = VerbContext<MessagingVerbPorts>;
 
@@ -99,8 +102,13 @@ function sizeRefusalOf(
   return undefined;
 }
 
-function sendRequestOf(args: SendMessageArguments, sender: string): SendMessageRequest {
-  let request: SendMessageRequest = { recipient: args.seat, text: args.text, sender };
+function sendRequestOf(args: SendMessageArguments, sender: string, recipient: SeatName): SendMessageRequest {
+  let request: SendMessageRequest = {
+    recipient,
+    recipientEpisode: parseSeatId(args.seat),
+    text: args.text,
+    sender,
+  };
   if (args.idempotencyKey !== undefined) {
     request = { ...request, idempotencyKey: args.idempotencyKey };
   }
@@ -125,7 +133,7 @@ function routeOf(
   if (row.delivery === "channel") {
     return "channel";
   }
-  if (!seats.isAlive(row.recipient)) {
+  if (!(seats.isAlive(row.recipient) && isCurrentRecipient(seats, row))) {
     return null;
   }
   if (seats.isPipeSeat(row.recipient)) {
@@ -176,14 +184,15 @@ function runSendMessage(context: MessagingContext, args: SendMessageArguments): 
       },
     });
   }
-  if (!features.knownSeats.isKnown(seat.value)) {
+  const recipient = features.seats.seatOf(seat.value);
+  if (!features.knownSeats.isKnown(recipient)) {
     return Promise.resolve({ kind: "refused", failure: seatUnknownFailure(args.seat) });
   }
   const tooLarge = sizeRefusalOf(sender, args);
   if (tooLarge !== undefined) {
     return Promise.resolve({ kind: "refused", failure: tooLarge });
   }
-  const sent = features.messaging.sendMessage(sendRequestOf(args, sender));
+  const sent = features.messaging.sendMessage(sendRequestOf(args, sender, recipient));
   if (!sent.ok) {
     return Promise.resolve({ kind: "refused", failure: sendFailureOf(sent.error) });
   }
@@ -201,7 +210,12 @@ function runDeliveryStatus(context: MessagingContext, args: DeliveryStatusArgume
   return Promise.resolve({ kind: "reply", result: deliveryRowOf(row, context.features.seats) });
 }
 
+export { sizeRefusalOf };
+
 export function sendFailureOf(failure: SendFailure): WireFailure {
+  if (failure.kind === "keyUncertain") {
+    return { code: "BACKEND_DENIED", reason: failure.reason };
+  }
   return { code: "MALFORMED", reason: failure.reason };
 }
 
@@ -218,6 +232,8 @@ export interface MessagingVerbPorts {
   readonly messaging: Pick<MessagingService, "sendMessage" | "deliveryStatus">;
   readonly knownSeats: { isKnown(seat: SeatName): boolean };
   readonly seats: {
+    seatOf(name: SeatName): SeatName;
+    liveRun(seat: SeatName): EpisodeId | undefined;
     nameOf(seat: SeatName): SeatName;
     isPipeSeat(seat: SeatName): boolean;
     isAlive(seat: SeatName): boolean;

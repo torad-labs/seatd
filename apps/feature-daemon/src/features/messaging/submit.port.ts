@@ -1,3 +1,4 @@
+import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { InputKind } from "#kernel/input-box.ts";
 import type { Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
@@ -15,7 +16,12 @@ export interface InputNotTaken {
   readonly reason: string;
 }
 
-export type SubmitFailure = SeatGone | { readonly kind: "pasteMarkerInText" } | InputNotTaken;
+export type SubmitFailure =
+  | SeatGone
+  | { readonly kind: "pasteMarkerInText" }
+  | InputNotTaken
+  /** A terminal accepted the paste but the loop lost its receipt. Only acknowledged Enters count. */
+  | { readonly kind: "actuationUncertain"; readonly attempts: number; readonly cause?: unknown };
 
 export interface SubmitReceipt {
   /** How the closed loop ended (`SubmitOutcome` in the submit feature): `submitted`, `inputNotEmpty` and the rest. */
@@ -32,8 +38,12 @@ export interface SubmitPort {
   submit(
     seat: SeatName,
     text: string,
-    sent?: { readonly at: number },
+    sent?: { readonly at: number; isCurrent?(): boolean },
   ): Promise<Result<SubmitReceipt, SubmitFailure>>;
+  /** A pinned delivery needs positive evidence that its episode still owns this input. */
+  isReconnecting?(seat: SeatName, episode: EpisodeId): boolean;
+  liveRun?(seat: SeatName): EpisodeId | undefined;
+  seatOf?(address: SeatName): SeatName;
   isShellSeat(seat: SeatName): boolean;
   /** True for a pipe seat, whose input belongs to the program that started it (32-pipe-seats.md). Absent means none is. */
   isPipeSeat?(seat: SeatName): boolean;

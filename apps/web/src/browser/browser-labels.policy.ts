@@ -1,3 +1,4 @@
+import { assessedActivityState } from "@seatd/protocol/status-activity";
 import type { StatusResult } from "@seatd/protocol/verb-results-status";
 import type { WebAccessMode } from "../control/web-access.types.ts";
 
@@ -17,11 +18,7 @@ export function failureText(error: unknown): string {
 
 export function activityLabel(status: StatusResult): string {
   if (status.activity !== undefined) {
-    const { evidence } = status.activity;
-    if (evidence !== undefined) {
-      return evidence.state;
-    }
-    return status.activity.state;
+    return assessedActivityState(status.activity);
   }
   if (status.process.hasExited) {
     return "dead";

@@ -12,6 +12,7 @@ import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { LabelMap } from "#kernel/label-map.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
+import { type RecoveryQueries, recoveryQueries } from "./episode-recovery.sqlite.ts";
 import { mintEpisodeId, readScopeName, readSeatName } from "./row-values.policy.ts";
 
 /**
@@ -40,7 +41,11 @@ const END_REASON_ENDS: ReadonlyMap<string, EpisodeEnd> = new Map([
   ["daemon_shutdown", "daemonShutdown"],
 ]);
 
+const EPISODE_COLUMNS =
+  "id, seat, label, provider, pid, scope, started_at AS startedAt, ended_at AS endedAt, end_reason AS endReason, exit_code AS exitCode, exit_signal AS exitSignal, truncation_cause AS truncationCause, labels, pipe_origin AS pipeOrigin";
+
 interface EpisodeRow {
+  readonly pipeOrigin: number | null;
   readonly id: number;
   readonly seat: string;
   readonly label: string | null;
@@ -56,10 +61,10 @@ interface EpisodeRow {
   readonly labels: string;
 }
 
-interface EpisodeStatements {
+interface EpisodeStatements extends RecoveryQueries {
   readonly insertEpisode: Statement<
     Record<string, never>,
-    [number, string, string | null, string, number, string | null, number, string]
+    [number, string, string | null, string, number, string | null, number, string, number | null]
   >;
   readonly stampEpisode: Statement<
     Record<string, never>,
@@ -68,9 +73,7 @@ interface EpisodeStatements {
   readonly selectOpen: Statement<EpisodeRow, []>;
   readonly selectLabel: Statement<{ id: number }, [string]>;
   readonly selectEpisode: Statement<EpisodeRow, [number]>;
-  readonly selectShutDownSince: Statement<{ seat: string }, [number]>;
-  readonly selectEndedSince: Statement<{ seat: string }, [number]>;
-  readonly selectRebootableSince: Statement<{ seat: string }, [number]>;
+  readonly selectAdoption: Statement<EpisodeRow, [number]>;
   readonly selectLatest: Statement<EpisodeRow & { readonly bootId: string | null }, [string]>;
   readonly selectProcessStart: Statement<{ startedAt: number | null }, [string, number, string | null]>;
   readonly renameSeat: Statement<Record<string, never>, [string, number]>;
@@ -81,9 +84,9 @@ function prepareStatements(database: Database): EpisodeStatements {
   return {
     insertEpisode: database.query<
       Record<string, never>,
-      [number, string, string | null, string, number, string | null, number, string]
+      [number, string, string | null, string, number, string | null, number, string, number | null]
     >(
-      "INSERT INTO episodes (daemon_run_id, seat, label, provider, pid, scope, started_at, labels) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO episodes (daemon_run_id, seat, label, provider, pid, scope, started_at, labels, pipe_origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ),
     stampEpisode: database.query<
       Record<string, never>,
@@ -92,29 +95,21 @@ function prepareStatements(database: Database): EpisodeStatements {
       "UPDATE episodes SET ended_at = ?, end_reason = ?, exit_code = ?, exit_signal = ?, truncation_cause = ? WHERE id = ? AND end_reason IS NULL",
     ),
     selectOpen: database.query<EpisodeRow, []>(
-      "SELECT id, seat, label, provider, pid, scope, started_at AS startedAt, ended_at AS endedAt, end_reason AS endReason, exit_code AS exitCode, exit_signal AS exitSignal, truncation_cause AS truncationCause, labels FROM episodes WHERE end_reason IS NULL ORDER BY id ASC",
+      `SELECT ${EPISODE_COLUMNS} FROM episodes WHERE end_reason IS NULL ORDER BY id ASC`,
     ),
     // Match migration 5’s partial index: a label is unique only among open episodes.
     selectLabel: database.query<{ id: number }, [string]>(
       "SELECT id FROM episodes WHERE label = ? AND end_reason IS NULL LIMIT 1",
     ),
     selectEpisode: database.query<EpisodeRow, [number]>(
-      "SELECT id, seat, label, provider, pid, scope, started_at AS startedAt, ended_at AS endedAt, end_reason AS endReason, exit_code AS exitCode, exit_signal AS exitSignal, truncation_cause AS truncationCause, labels FROM episodes WHERE id = ?",
+      `SELECT ${EPISODE_COLUMNS} FROM episodes WHERE id = ?`,
     ),
-    // The few episodes a drain stamped, each kept only when no later episode of its seat opened. The
-    // later one is looked for by rowid from the drained one on, so no index on the seat is needed.
-    selectShutDownSince: database.query<{ seat: string }, [number]>(
-      "SELECT drained.seat AS seat FROM episodes AS drained WHERE drained.end_reason = 'daemon_shutdown' AND drained.ended_at >= ? AND NOT EXISTS (SELECT 1 FROM episodes AS later WHERE later.id > drained.id AND later.seat = drained.seat) ORDER BY drained.id ASC",
+    selectAdoption: database.query<EpisodeRow, [number]>(
+      `SELECT ${EPISODE_COLUMNS} FROM episodes WHERE pipe_origin = ? ORDER BY id DESC LIMIT 1`,
     ),
-    // The same look for any end a stop can cause: every one but a kill the fleet asked for and a failed spawn.
-    selectEndedSince: database.query<{ seat: string }, [number]>(
-      "SELECT ended.seat AS seat FROM episodes AS ended WHERE ended.end_reason NOT IN ('killed', 'spawn_failed') AND ended.ended_at >= ? AND NOT EXISTS (SELECT 1 FROM episodes AS later WHERE later.id > ended.id AND later.seat = ended.seat) ORDER BY ended.id ASC",
-    ),
-    selectRebootableSince: database.query<{ seat: string }, [number]>(
-      "SELECT interrupted.seat AS seat FROM episodes AS interrupted WHERE (interrupted.end_reason IS NULL OR (interrupted.ended_at >= ? AND (interrupted.end_reason IN ('daemon_shutdown', 'fault_truncated') OR (interrupted.end_reason = 'signaled' AND interrupted.exit_signal IN ('SIGHUP', 'SIGTERM'))))) AND NOT EXISTS (SELECT 1 FROM episodes AS later WHERE later.id > interrupted.id AND later.seat = interrupted.seat) ORDER BY interrupted.id ASC",
-    ),
+    ...recoveryQueries(database),
     selectLatest: database.query<EpisodeRow & { readonly bootId: string | null }, [string]>(
-      "SELECT id, seat, label, provider, pid, scope, started_at AS startedAt, ended_at AS endedAt, end_reason AS endReason, exit_code AS exitCode, exit_signal AS exitSignal, truncation_cause AS truncationCause, labels, (SELECT boot_id FROM daemon_runs WHERE id = episodes.daemon_run_id) AS bootId FROM episodes WHERE seat = ? ORDER BY id DESC LIMIT 1",
+      `SELECT ${EPISODE_COLUMNS}, (SELECT boot_id FROM daemon_runs WHERE id = episodes.daemon_run_id) AS bootId FROM episodes WHERE seat = ? ORDER BY id DESC LIMIT 1`,
     ),
     // The seat's episodes since its newest one of another process, all of them this process's: the earliest start.
     selectProcessStart: database.query<{ startedAt: number | null }, [string, number, string | null]>(
@@ -224,6 +219,7 @@ function toStoredEpisode(row: EpisodeRow): StoredEpisode {
     seat: readSeatName(row.seat),
     label: row.label ?? undefined,
     provider: row.provider,
+    ...(row.pipeOrigin !== null && { pipeOrigin: mintEpisodeId(row.pipeOrigin) }),
     pid: readPid(row),
     scope: readScope(row),
     startedAt: row.startedAt,
@@ -243,15 +239,11 @@ export function createEpisodeRepositorySqlite(options: {
   readonly database: Database;
   daemonRun(): DaemonRunId;
 }): EpisodeRepository {
-  const { database, daemonRun } = options;
-  const statements = prepareStatements(database);
-  const { insertEpisode, stampEpisode, selectOpen, selectLabel, selectEpisode, selectShutDownSince } =
-    statements;
-
+  const sql = prepareStatements(options.database);
   return {
     open: (episode: NewEpisode): EpisodeId => {
-      const written = insertEpisode.run(
-        daemonRun(),
+      const written = sql.insertEpisode.run(
+        options.daemonRun(),
         episode.seat,
         episode.label ?? null,
         episode.provider,
@@ -259,11 +251,12 @@ export function createEpisodeRepositorySqlite(options: {
         episode.scope ?? null,
         episode.startedAt,
         JSON.stringify(episode.labels),
+        episode.pipeOrigin ?? null,
       );
       return mintEpisodeId(written.lastInsertRowid);
     },
     stampTerminal: (id: EpisodeId, stamp: TerminalStamp): boolean => {
-      const written = stampEpisode.run(
+      const written = sql.stampEpisode.run(
         stamp.at,
         END_REASON_NAMES[stamp.reason],
         stamp.exit?.code ?? null,
@@ -273,28 +266,30 @@ export function createEpisodeRepositorySqlite(options: {
       );
       return written.changes === 1;
     },
-    listOpen: (): readonly OpenEpisode[] => selectOpen.all().map(toOpenEpisode),
-    hasLabel: (label: string): boolean => selectLabel.get(label) !== null,
-    get: (id: EpisodeId): StoredEpisode | undefined => toOptionalEpisode(selectEpisode.get(id)),
+    listOpen: (): readonly OpenEpisode[] => sql.selectOpen.all().map(toOpenEpisode),
+    hasLabel: (label: string): boolean => sql.selectLabel.get(label) !== null,
+    get: (id: EpisodeId): StoredEpisode | undefined => toOptionalEpisode(sql.selectEpisode.get(id)),
     latestOf: (seat: SeatName): ReturnType<EpisodeRepository["latestOf"]> =>
-      toLatestEpisode(statements.selectLatest.get(seat)),
+      toLatestEpisode(sql.selectLatest.get(seat)),
+    latestAdoptionOf: (origin: EpisodeId): StoredEpisode | undefined =>
+      toOptionalEpisode(sql.selectAdoption.get(origin)),
     latestEndOf: (seat: SeatName): EpisodeEnd | undefined => {
-      const endReason = statements.selectLatest.get(seat)?.endReason;
+      const endReason = sql.selectLatest.get(seat)?.endReason;
       return END_REASON_ENDS.get(endReason ?? "");
     },
     processStartOf: (seat: SeatName, process: Pick<NewEpisode, "pid" | "scope">): number | undefined =>
-      statements.selectProcessStart.get(seat, process.pid, process.scope ?? null)?.startedAt ?? undefined,
+      sql.selectProcessStart.get(seat, process.pid, process.scope ?? null)?.startedAt ?? undefined,
     listShutDownSince: (at: number): readonly SeatName[] =>
-      selectShutDownSince.all(at).map((row) => readSeatName(row.seat)),
+      sql.selectShutDownSince.all(at).map((row) => readSeatName(row.seat)),
     listEndedSince: (at: number): readonly SeatName[] =>
-      statements.selectEndedSince.all(at).map((row) => readSeatName(row.seat)),
+      sql.selectEndedSince.all(at).map((row) => readSeatName(row.seat)),
     listRebootableSince: (at: number): readonly SeatName[] =>
-      statements.selectRebootableSince.all(at).map((row) => readSeatName(row.seat)),
+      sql.selectRebootableSince.all(at).map((row) => readSeatName(row.seat)),
     renameSeat: (id: EpisodeId, seat: SeatName): void => {
-      statements.renameSeat.run(seat, id);
+      sql.renameSeat.run(seat, id);
     },
     replacePid: (id: EpisodeId, pid: number): void => {
-      statements.replacePid.run(pid, id);
+      sql.replacePid.run(pid, id);
     },
   };
 }

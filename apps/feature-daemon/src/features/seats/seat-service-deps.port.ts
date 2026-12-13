@@ -99,6 +99,7 @@ export interface SeatServiceDeps {
    * The model switch a program's profile names, handed in its pipe seat's plan so the launcher can swap the program
    * under the seat (32-pipe-seats.md section 2.1). Absent, every line reaches the program the launcher started.
    */
+  readonly pipeUsageOf?: ((executable: AbsolutePath) => "turn" | undefined) | undefined;
   readonly pipeModelSwitchOf?: ((executable: AbsolutePath) => PipeModelSwitch | undefined) | undefined;
   /** All configured model switches for a pipe seat's program, for multi-provider live model switching. */
   readonly pipeModelSwitchesOf?:

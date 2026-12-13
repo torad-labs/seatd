@@ -11,22 +11,22 @@ const OTHER_EXTENSION_REFUSALS: readonly RefusalRow[] = [
   {
     raw: "rewards",
     message:
-      "TORAD_SEATD_EXTENSIONS names 'rewards', which is not an extension: this build runs none (got 'rewards')",
+      "TORAD_SEATD_EXTENSIONS names 'rewards', but extensions are built in, not configured by name (got 'rewards')",
   },
   {
     raw: "rewards,claims",
     message:
-      "TORAD_SEATD_EXTENSIONS names 'rewards', which is not an extension: this build runs none (got 'rewards,claims')",
+      "TORAD_SEATD_EXTENSIONS names 'rewards', but extensions are built in, not configured by name (got 'rewards,claims')",
   },
   {
     raw: ",claims",
     message:
-      "TORAD_SEATD_EXTENSIONS names '', which is not an extension: this build runs none (got ',claims')",
+      "TORAD_SEATD_EXTENSIONS names '', but extensions are built in, not configured by name (got ',claims')",
   },
   {
     raw: "Claims",
     message:
-      "TORAD_SEATD_EXTENSIONS names 'Claims', which is not an extension: this build runs none (got 'Claims')",
+      "TORAD_SEATD_EXTENSIONS names 'Claims', but extensions are built in, not configured by name (got 'Claims')",
   },
 ];
 
@@ -68,7 +68,7 @@ describe("configured extensions", () => {
     }
   });
 
-  test("any other name stops the daemon, naming the entry, since this build runs no extension", () => {
+  test("extensions are compiled in, not selected by environment", () => {
     for (const row of OTHER_EXTENSION_REFUSALS) {
       expect(refusalOf(["HOME", "/h"], ["TORAD_SEATD_EXTENSIONS", row.raw])).toBe(row.message);
     }

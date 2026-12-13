@@ -1,4 +1,5 @@
 import { activityHistoryCommand } from "../commands/activity-history.handler.ts";
+import { captureCommand } from "../commands/capture.handler.ts";
 import {
   readScreenCommand,
   readStyledScreenCommand,
@@ -16,6 +17,7 @@ import type { ParsedCommand } from "./command-line.policy.ts";
 
 /** The commands that read what a seat or the daemon shows, and change nothing. */
 const INSPECTION_NAMES = [
+  "capture",
   "list",
   "seatUsage",
   "activityHistory",
@@ -38,6 +40,8 @@ export function isInspectionCommand(command: ParsedCommand): command is Inspecti
 
 export function runInspection(command: InspectionCommand, context: CommandContext): Promise<number> {
   switch (command.name) {
+    case "capture":
+      return captureCommand(command, context);
     case "list":
       return listCommand(command, context);
     case "seatUsage":

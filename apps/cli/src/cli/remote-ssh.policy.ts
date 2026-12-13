@@ -231,6 +231,9 @@ function remoteInvocationOf(input: {
   if (scan.destination === undefined) {
     return { kind: "local" };
   }
+  if (scan.command === "fleet") {
+    return { kind: "usage", reason: "fleet is local only", isJson: scan.isJson };
+  }
   if (scan.command === "taskSignals") {
     return { kind: "usage", reason: "task signals are local only", isJson: scan.isJson };
   }
@@ -281,11 +284,7 @@ function sshCommandOf(invocation: RemoteInvocation): readonly string[] {
 /** The prefixes of seatd's own credentials and settings, under their current and legacy names. */
 const SEATD_AUTHORITY_PREFIXES: readonly string[] = ["SEATD_", "TORAD_FLEET_", "TORAD_SEAT", "TORAD_ATTACH_"];
 
-/**
- * The environment a program the CLI starts on the caller's behalf gets: everything but seatd's own credentials and
- * settings. A seat token "refuses it nothing", so it must not enter SSH's SendEnv selection, nor a tmux server that
- * copies its starter's environment into every pane it will ever run.
- */
+/** Keep seatd credentials and settings out of SSH's SendEnv and every pane a tmux server creates. */
 function withoutSeatdAuthority(environment: Environment): Environment {
   return Object.fromEntries(
     Object.entries(environment).filter(

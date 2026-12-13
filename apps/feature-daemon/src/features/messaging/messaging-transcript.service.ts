@@ -1,7 +1,7 @@
 import type { SeatName } from "#kernel/seat-name.ts";
 import { MIN_MATCH_LENGTH, messageBody } from "./delivery.policy.ts";
 import type { StoredDelivery } from "./delivery.types.ts";
-import type { MessagingState } from "./messaging-state.service.ts";
+import { isCurrentRecipient, type MessagingState } from "./messaging-state.service.ts";
 
 /** The seat's transcript as it is now: its file, its size (undefined while nothing is written) and the matches in it. */
 interface TranscriptRead {
@@ -253,6 +253,10 @@ export function lookAtTranscript(state: MessagingState, delivery: StoredDelivery
   try {
     if (delivery.delivery === "channel") {
       return lookAtNativeReceipt(state, delivery);
+    }
+    // A replacement's matching words are not evidence that the addressed terminal received this message.
+    if (!isCurrentRecipient(state.submit, delivery)) {
+      return { kind: "unanswered", check: "transcript-missing", adopted: undefined };
     }
     const read = readTranscript(state, delivery.recipient, delivery.normalizedHash);
     if (read === undefined) {

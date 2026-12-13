@@ -25,9 +25,14 @@ function writeOutcome(write: () => void, failures: unknown[]): void {
   }
 }
 
-/** A submit the daemon refused: the seat is gone, the text carried the paste marker, or no launcher took its line. */
-function writeRefusedSubmit(state: MessagingState, ready: StoredDelivery, failure: SubmitFailure): void {
-  if (failure.kind === "seatGone") {
+/** With bytes already accepted, losing the recipient is neither a refusal nor proof of submission. */
+function writeSubmitFailure(state: MessagingState, ready: StoredDelivery, failure: SubmitFailure): void {
+  if (failure.kind === "actuationUncertain") {
+    advance(state, ready, {
+      to: transitionDelivery({ kind: "actuating" }, { kind: failure.kind }).state,
+      changes: { attempts: failure.attempts, screenHash: undefined, actuatedAt: state.clock.now() },
+    });
+  } else if (failure.kind === "seatGone") {
     advance(state, ready, { to: transitionDelivery({ kind: "actuating" }, { kind: "seatGone" }).state });
   } else if (failure.kind === "inputNotTaken") {
     refuse(state, ready, { reason: failure.reason });
@@ -39,7 +44,7 @@ function writeRefusedSubmit(state: MessagingState, ready: StoredDelivery, failur
 /** The write of what the closed loop answered (15-fleet-commands.md §4.2). */
 function writeAnswer(state: MessagingState, ready: StoredDelivery, receipt: SubmitAnswer): void {
   if (!receipt.ok) {
-    writeRefusedSubmit(state, ready, receipt.error);
+    writeSubmitFailure(state, ready, receipt.error);
     return;
   }
   const answered = receipt.value;
@@ -71,8 +76,8 @@ function writeAnswer(state: MessagingState, ready: StoredDelivery, receipt: Subm
 
 /**
  * The paste and the write of its outcome. From the intent write on the paste may have landed, so the row is
- * never typed again: a submit that throws fails it with `submit threw`, and an outcome that cannot be written
- * leaves it `actuating` for the next cycle to settle as possibly pasted. Each cause joins the cycle's failures.
+ * never typed again. A terminal error before the paste fails it; after the paste it is unverifiable. An outcome
+ * that cannot be written leaves it `actuating` for the next cycle to settle. Each cause joins the cycle's failures.
  */
 export async function paste(
   state: MessagingState,
@@ -82,11 +87,19 @@ export async function paste(
   const { failures } = options;
   let answer: SubmitAnswer;
   try {
-    answer = await state.submit.submit(ready.recipient, ready.text, { at: ready.enqueuedAt });
+    // A name can follow a replacement while queued, but a single terminal loop belongs to one episode.
+    const episode = ready.recipientEpisode ?? state.submit.liveRun?.(ready.recipient);
+    answer = await state.submit.submit(ready.recipient, ready.text, {
+      at: ready.enqueuedAt,
+      isCurrent: (): boolean => state.submit.liveRun?.(ready.recipient) === episode,
+    });
   } catch (error) {
     failures.push(error);
     writeOutcome(() => refuse(state, ready, { reason: "submit threw" }), failures);
     return "passed";
+  }
+  if (!answer.ok && answer.error.kind === "actuationUncertain" && "cause" in answer.error) {
+    failures.push(answer.error.cause);
   }
   writeOutcome(() => writeAnswer(state, ready, answer), failures);
   return "passed";

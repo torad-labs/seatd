@@ -157,6 +157,7 @@ function readBypassArgs(raw: unknown): Result<readonly string[], string> {
 function readPipeSections(profile: Fields): Result<
   {
     readonly pipeTurn: PipeTurn | undefined;
+    readonly pipeUsage: "turn" | undefined;
     readonly pipeInbox: PipeInbox | undefined;
     readonly pipeModelSwitch: PipeModelSwitch | undefined;
     readonly pipeModelSwitches: readonly PipeModelSwitch[] | undefined;
@@ -165,6 +166,10 @@ function readPipeSections(profile: Fields): Result<
   },
   string
 > {
+  const pipeUsage = profile.pipeUsage ?? undefined;
+  if (pipeUsage !== undefined && pipeUsage !== "turn") {
+    return err("pipeUsage must be 'turn' or null");
+  }
   const pipeTurn = optional(profile.pipeTurn, readPipeTurn);
   if (!pipeTurn.ok) {
     return pipeTurn;
@@ -190,6 +195,7 @@ function readPipeSections(profile: Fields): Result<
     return bypassArgs;
   }
   return ok({
+    pipeUsage,
     pipeTurn: pipeTurn.value,
     pipeInbox: pipeInbox.value,
     pipeModelSwitch: pipeModelSwitch.value,

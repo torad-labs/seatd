@@ -23,6 +23,12 @@ interface HelpOperand {
 
 /** Every flag any command takes, and what it does, unless a command below says otherwise. */
 const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
+  "--parent": "assign only: parent task ID",
+  "--depends-on": "assign only: comma-separated task IDs",
+  "--budget-tokens": "assign only: positive token budget for the task",
+  "--follow": "watch only: keep reading changes until stopped; --json prints one result per line",
+  "--repo": "local repository root; repeat for changes, give one for review",
+  "--diff": "changes only: include a bounded unified diff for each commit",
   "--provider": "what runs in the seat: a program on PATH, a path, or a harness profile such as claude",
   "--work-dir": "the folder the seat runs in (default: your current folder)",
   "--model": "the model to run, when the profile takes one",
@@ -80,6 +86,10 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
 
 /** Each value flag's placeholder, as the synopses write it. */
 const FLAG_VALUE_NAMES: Readonly<Record<string, string>> = {
+  "--parent": "<id>",
+  "--depends-on": "<ids>",
+  "--budget-tokens": "<count>",
+  "--repo": "<path>",
   "--provider": "<program>",
   "--work-dir": "<dir>",
   "--model": "<model>",
@@ -128,12 +138,17 @@ const FLAG_OVERRIDES: Partial<Record<CommandName, Readonly<Record<string, string
       "the folder the seat runs in, made absolute from your current folder; no default: a seat not " +
       "declared yet needs it and --provider, a declared one keeps its own when left out",
   },
+  fleet: {
+    "--check":
+      "review only: run in the repo without arguments or shell code; relative paths start in your directory",
+  },
   resolve: { "--session": "a harness session id whose seat to find" },
   screenState: { "--provider": "judge a frame read from stdin by this profile's rules" },
   activityHistory: { "--since": "how many minutes back to read (default: the last hour)" },
 };
 
 const FLAG_VALUE_OVERRIDES: Partial<Record<CommandName, Readonly<Record<string, string>>>> = {
+  fleet: { "--check": "<command>" },
   activityHistory: { "--since": "<minutes>" },
 };
 
@@ -197,6 +212,38 @@ const EXTRA_OPERANDS: Partial<Record<CommandName, readonly HelpOperand[]>> = {
   ],
   signalChannel: [
     { label: "[<channel>]", description: "the channel to signal; omit it for a JSON request on stdin" },
+  ],
+  fleet: [
+    { label: "list", description: "show seats, tasks and recent decision history (default)" },
+    { label: "show ID ATTEMPT", description: "inspect a current or archived attempt" },
+    { label: "attention", description: "show decisions with direct seat inspection and recovery commands" },
+    { label: "watch [CURSOR]", description: "one snapshot; with a cursor, wait up to 25s for changes" },
+    { label: "watch [CURSOR] --follow", description: "stream changes from now or from a saved cursor" },
+    { label: "assign ID SEAT GOAL CRITERIA", description: "record work without sending it; see flags below" },
+    { label: "dispatch ID ATTEMPT TEXT", description: "send the brief to the assigned seat" },
+    {
+      label: "approve-budget ID ATTEMPT TOKENS",
+      description: "raise the total above the old budget and usage",
+    },
+    { label: "work ID ATTEMPT", description: "start or resume work" },
+    { label: "block ID ATTEMPT REASON", description: "record what prevents progress" },
+    { label: "report ID ATTEMPT ARTIFACT", description: "submit a result for review" },
+    {
+      label: "changes --repo PATH [--repo PATH ...] [--diff]",
+      description: "group visible reported and verified work by commit; show files and line totals",
+    },
+    {
+      label: "review ID ATTEMPT --repo PATH [--check PROGRAM]",
+      description: "inspect the reported Git commit; --check can verify it",
+    },
+    {
+      label: "verify ID ATTEMPT VERIFIER",
+      description: "record manual verification without running a check",
+    },
+    { label: "fail ID ATTEMPT REASON", description: "record a failed attempt" },
+    { label: "retry ID ATTEMPT SEAT", description: "assign a new attempt" },
+    { label: "cancel ID ATTEMPT", description: "cancel this attempt" },
+    { label: "archive ID ATTEMPT", description: "remove a finished task from the list" },
   ],
   taskSignals: [
     {

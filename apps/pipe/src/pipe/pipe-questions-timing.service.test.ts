@@ -140,7 +140,29 @@ describe("QuestionTracker answer deadline", () => {
 });
 
 describe("QuestionTracker answer at the moment of writing", () => {
+  test("replaying an identical prompt keeps its queued answer", async () => {
+    const { scene, input } = await midLineScene();
+    const answering = scene.tracker.answer({ id: "c1", kind: "answerQuestion", deny: true });
+    scene.tracker.onChildLine(
+      askUserQuestionLine({ requestId: "req-1", toolUseId: "toolu_1", questions: [{ question: "Q" }] }),
+    );
+    input.say("\n");
+    expect(await answering).toMatchObject({ ok: true, requestId: "req-1" });
+    expect(input.written.filter((line) => line.includes("req-1"))).toHaveLength(1);
+  });
+
   test.each([
+    [
+      "the program changes the question under the same ids",
+      (scene: ReturnType<typeof createScene>): void =>
+        scene.tracker.onChildLine(
+          askUserQuestionLine({
+            requestId: "req-1",
+            toolUseId: "toolu_1",
+            questions: [{ question: "changed" }],
+          }),
+        ),
+    ],
     [
       "the program withdraws it",
       (scene: ReturnType<typeof createScene>): void =>

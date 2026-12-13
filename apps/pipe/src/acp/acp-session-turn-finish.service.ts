@@ -1,23 +1,25 @@
-import type { AcpAnswer, JsonRecord, TurnUsage } from "./acp.types.ts";
-import { EMPTY_USAGE, stopReasonOf, unusableReasonOf, usageOfPromptResult } from "./acp-control.policy.ts";
+import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import {
+  EMPTY_USAGE,
+  hasNonZeroUsage,
+  type PromptUsage,
+  stopReasonOf,
+  unusableReasonOf,
+  usageOfPromptResult,
+} from "./acp-control.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { errorResultFrame, sessionStateChangedFrame } from "./acp-frames.policy.ts";
 import { observeStop } from "./acp-hook-tools.service.ts";
 import { persistInboxDrop, recordInboxOutcome } from "./acp-inbox-cancel.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { settlePeerHandoff } from "./acp-peer-marks.service.ts";
-import { keepFirstTurnBaseline, noteStepUsage } from "./acp-session-context.service.ts";
+import { contextUsedOf, keepFirstTurnBaseline, noteStepUsage } from "./acp-session-context.service.ts";
 import { detachDeadAcpSession, dropPendingPermissions } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { turnAnswer } from "./acp-turn-end.service.ts";
 import { sendUserPrompt, waitForRosterSettle } from "./acp-turn-prompt.service.ts";
 import { endSteerableTurn } from "./acp-turn-steer.service.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
-
-/*
- * Turn completion, usage resolution, and single-retry dead-`agy` revival for `acp-session-turn.service.ts`.
- * Guarantees busy/turn/permission cleanup on every exit path and preserves unconsumed prompt context across revival.
- */
 
 interface SavedPromptContext {
   readonly guidance: string | undefined;
@@ -26,18 +28,14 @@ interface SavedPromptContext {
   readonly hookPendingContext: string | undefined;
 }
 
-function hasNonZeroUsage(u: TurnUsage): boolean {
-  return u.inputTokens + u.outputTokens + u.cacheReadInputTokens + u.cacheCreationInputTokens > 0;
-}
-
 async function resolveTurnUsage(
   state: AcpSessionState,
   live: LiveSession,
   result: JsonRecord,
-): Promise<TurnUsage> {
+): Promise<PromptUsage> {
   const fromAcp = usageOfPromptResult(result);
-  if (hasNonZeroUsage(fromAcp)) {
-    state.lastUsage = fromAcp;
+  if (fromAcp.promptTokens !== undefined || hasNonZeroUsage(fromAcp.usage)) {
+    state.lastUsage = fromAcp.usage;
     return fromAcp;
   }
   const fromTranscript = await state.deps.readAgyUsage?.(live.acpSessionId).catch((error: unknown) => {
@@ -45,7 +43,7 @@ async function resolveTurnUsage(
   });
   if (fromTranscript !== undefined && hasNonZeroUsage(fromTranscript)) {
     noteStepUsage(state, fromTranscript);
-    return fromTranscript;
+    return { usage: fromTranscript };
   }
   return fromAcp;
 }
@@ -76,7 +74,8 @@ async function endPromptTurn(
       stopReason: stopReasonOf(answer.result),
       error: undefined,
       durationMs,
-      usage: await resolveTurnUsage(state, live, answer.result),
+      ...(await resolveTurnUsage(state, live, answer.result)),
+      contextTokens: contextUsedOf(state),
       model: state.currentModel,
       window,
     });

@@ -88,7 +88,7 @@ function directSeatKeyOf(core: SeatCore, name: SeatName): SeatName | undefined {
 
 /**
  * The seat tracked for `episodeId`: directly in the registry while its generation is live or retained, or by matching
- * a continuous pipe seat's original `startedAt` across a daemon restart (32-pipe-seats.md section 4).
+ * a continuous pipe seat's recorded adoption across a daemon restart (32-pipe-seats.md section 4).
  */
 export function seatOfEpisodeId(core: SeatCore, episodeId: EpisodeId): SeatName | undefined {
   const direct = core.deps.registry.live().find((record) => record.episode === episodeId);
@@ -101,11 +101,11 @@ export function seatOfEpisodeId(core: SeatCore, episodeId: EpisodeId): SeatName 
   }
   const current = core.deps.registry.get(stored.seat);
   const isContinuousPipe =
-    current !== undefined &&
+    current?.episode !== undefined &&
     core.runtimes.get(current.seat)?.external !== undefined &&
     isSeatAlive(core, current.seat) &&
     stored.terminal?.reason === "faultTruncated" &&
-    current.run === stored.startedAt;
+    core.deps.episodes.get(current.episode)?.pipeOrigin === (stored.pipeOrigin ?? stored.id);
   if (isContinuousPipe) {
     return current.seat;
   }

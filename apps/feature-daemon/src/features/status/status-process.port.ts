@@ -9,6 +9,7 @@ export interface StatusProcessPort {
         readonly hasExited: boolean;
         readonly exitCode: number | undefined;
         readonly signal: string | undefined;
+        readonly id?: string | undefined;
         readonly work: string | undefined;
         readonly launch?: StatusLaunchSnapshot | undefined;
       }

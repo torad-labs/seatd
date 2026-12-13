@@ -6,8 +6,10 @@ import type { ScreenService } from "#features/screen/screen.service.ts";
 import type { SeatService } from "#features/seats/seat.service.ts";
 import { showsInputBox } from "#features/submit/input-line.policy.ts";
 import type { SubmitService } from "#features/submit/submit.service.ts";
+import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { InputKind } from "#kernel/input-box.ts";
-import type { SeatName } from "#kernel/seat-name.ts";
+import { formatSeatId } from "#kernel/seat-id.ts";
+import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { submitTo, takesPipeTurns } from "./pipe-turn-submit.ts";
 
 /** What messaging's view of submit is built from. */
@@ -35,8 +37,21 @@ export function createMessagingSubmitBridge(deps: MessagingSubmitBridgeDeps): Su
     submit: (
       seat: SeatName,
       text: string,
-      sent?: { readonly at: number },
+      sent?: Parameters<SubmitPort["submit"]>[2],
     ): ReturnType<SubmitPort["submit"]> => submitTo(deps, seat, { text, sent }),
+    isReconnecting: (seat: SeatName, episode: EpisodeId): boolean => {
+      const run = seats.liveRun(seat);
+      if (run === undefined) {
+        return seats.exitedFacts(formatSeatId(episode))?.endReason === "faultTruncated";
+      }
+      if (run === episode || !seats.isPipeSeat(seat) || seats.pipes.inputs.isReady(seat)) {
+        return false;
+      }
+      const address = parseSeatName(formatSeatId(episode));
+      return address.ok && address.value !== seat && seats.seatOf(address.value) === seat;
+    },
+    liveRun: seats.liveRun,
+    seatOf: seats.seatOf,
     isShellSeat: (seat: SeatName): boolean => seats.isShellSeat(seat),
     isPipeSeat: (seat: SeatName): boolean => seats.isPipeSeat(seat),
     takesPipeTurns: (seat: SeatName): boolean => takesPipeTurns(deps, seat),

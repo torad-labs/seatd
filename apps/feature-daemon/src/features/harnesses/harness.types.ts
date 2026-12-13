@@ -56,6 +56,8 @@ export interface HarnessProfile {
    * undefined: a pipe seat of this program takes no turn of its user's from seatd.
    */
   readonly pipeTurn?: PipeTurn | undefined;
+  /** Desktop result.usage counts a completed turn, not a cumulative session or the last model call. */
+  readonly pipeUsage?: "turn" | undefined;
   /**
    * What a pipe seat's inbox writes into the program's input and reads from its transcript (pipe-inbox.policy.ts,
    * 34-seat-inbox.md section 14); undefined: a pipe seat of this program has no inbox.

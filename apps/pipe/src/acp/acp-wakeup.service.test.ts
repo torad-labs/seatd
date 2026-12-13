@@ -279,6 +279,9 @@ test("Path B: promotes unsolicited between-turn ACP updates into Desktop turns a
     recordField(findControlReply(harness.emitted, "ctx-1"), "response"),
     "response",
   );
+  const result = harness.emitted.find((line) => line.type === "result");
+  expect(result?.seatd_context_tokens).toBe(LIVE_USED);
+  expect(result).not.toHaveProperty("seatd_usage_source");
   expect(ctxBody?.totalTokens).toBe(LIVE_USED);
   expect(ctxBody?.maxTokens).toBe(LIVE_WINDOW);
 });

@@ -199,6 +199,15 @@ test("flags non-zero task exit codes as failed and decodes JSON-encoded transcri
   });
 });
 
+test("a window capacity or incomplete step breakdown alone gives no context measurement", () => {
+  const sample = { sessionUpdate: "usage_update", size: USAGE_WINDOW, inputTokens: SAMPLE_INPUT_TOKENS };
+  expect(usageOfSessionUpdate(sample)).toEqual({ usage: undefined, contextWindow: USAGE_WINDOW });
+  expect(usageOfSessionUpdate({ ...sample, outputTokens: SAMPLE_OUTPUT_TOKENS }).usage).toMatchObject({
+    inputTokens: SAMPLE_INPUT_TOKENS,
+    outputTokens: SAMPLE_OUTPUT_TOKENS,
+  });
+});
+
 const STEP_INDEX_BG = 4276;
 const STEP_INDEX_FINAL = 4277;
 const CUT_READ_STEP = 12;

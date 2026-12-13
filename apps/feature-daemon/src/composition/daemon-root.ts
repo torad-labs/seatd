@@ -11,14 +11,11 @@ import type { InboxListener } from "#features/messaging/inbox-listener.port.ts";
 import type { InboxRuntime } from "#features/messaging/inbox-runtime.service.ts";
 import { createMessagingPump, type MessagingPump } from "#features/messaging/messaging-pump.service.ts";
 import type { ScreenEngineFactory } from "#features/screen/screen-engine-factory.port.ts";
-import { type EpisodeExtensions, NO_EPISODE_EXTENSIONS } from "#features/seats/episode-extensions.port.ts";
 import type { SeatLauncher } from "#features/seats/seat-launcher.port.ts";
 import type { TerminalHolder } from "#features/seats/terminal-holder.port.ts";
 import type { Clock } from "#kernel/clock.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { VerbExtensionFactory } from "#server/feature-ports.port.ts";
-import { taskSignals } from "../extensions/task-signals/task-signals.service.ts";
 import {
   type Containment,
   type ContainmentParts,
@@ -38,6 +35,7 @@ import { buildFleet, type FleetGraph } from "./daemon-fleet.ts";
 import { buildGroups } from "./daemon-groups.ts";
 import { buildInbox } from "./daemon-inbox.ts";
 import { buildSeats, type SeatsGraph } from "./daemon-seats.ts";
+import { type DaemonExtensions, supervisionOf } from "./daemon-supervision.ts";
 import { buildUsage } from "./daemon-usage.ts";
 import { buildDaemon, buildServer, signalsOf } from "./daemon-wiring.ts";
 import type { ResumeDrained } from "./drained-seats.ts";
@@ -53,13 +51,6 @@ import { buildRecovery } from "./recovery-wiring.ts";
 
 type LauncherFactory = () => SeatLauncher;
 type HolderFactory = () => TerminalHolder;
-
-function compiledExtensions(base: RootBase): DaemonExtensions {
-  return {
-    verbs: [taskSignals(base.clock, base.ids)],
-    episodes: NO_EPISODE_EXTENSIONS,
-  };
-}
 
 function runOf(daemon: DaemonService, lifecycle: DaemonLifecycle): () => Promise<DaemonExitCode> {
   return (): Promise<DaemonExitCode> => {
@@ -194,18 +185,12 @@ async function buildRoot(
   const base = built.value;
   const switches = switchSourceFor(loaded, harnesses, base.logger);
   const signals = signalsWithReload({ config, harnesses, switches, base, parts, stack });
-  const extensions = parts.extensions ?? compiledExtensions(base);
+  const { observer, extensions } = supervisionOf(base, { config, parts, stack });
   const containment = containmentOf(config, { ...base, parts, plan });
   const seatsGraph = seatsForRoot({ config, base, containment, parts, extensions, switches });
   const daemon: DaemonSlot = createDaemonSlot();
-  const fleet = buildFleet({
-    config,
-    base,
-    seatsGraph,
-    daemon,
-    transcriptHomeDir: parts.transcriptHomeDir,
-    stack,
-  });
+  const { transcriptHomeDir } = parts;
+  const fleet = buildFleet({ observer, config, base, seatsGraph, daemon, transcriptHomeDir, stack });
   const inbox = inboxForRoot({ config, base, seatsGraph, daemon, fleet, parts });
   const serverParts = buildServer(
     {
@@ -246,11 +231,6 @@ interface DaemonRoot extends AsyncDisposable {
   run(): Promise<DaemonExitCode>;
 }
 
-interface DaemonExtensions {
-  readonly verbs: readonly VerbExtensionFactory[];
-  readonly episodes: EpisodeExtensions;
-}
-
 interface DaemonRootParts extends ContainmentParts {
   readonly host: RootHost;
   readonly processObserver?: ProcessObserver | undefined;
@@ -287,5 +267,6 @@ async function createDaemonRoot(config: DaemonConfig, parts: DaemonRootParts): P
   }
 }
 
-export type { DaemonExtensions, DaemonRoot, DaemonRootParts };
+export type { DaemonExtensions } from "./daemon-supervision.ts";
+export type { DaemonRoot, DaemonRootParts };
 export { createDaemonRoot };

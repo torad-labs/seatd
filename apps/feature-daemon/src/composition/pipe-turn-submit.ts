@@ -51,7 +51,7 @@ async function submitPipeTurn(
 function submitTo(
   choice: SubmitChoice,
   seat: SeatName,
-  turn: { readonly text: string; readonly sent: { readonly at: number } | undefined },
+  turn: { readonly text: string; readonly sent: Parameters<SubmitPort["submit"]>[2] },
 ): ReturnType<SubmitPort["submit"]> {
   if (choice.seats.isPipeSeat(seat)) {
     // A turn with no time it was sent cannot be shown to be this session's, so it is never handed over.
@@ -61,7 +61,7 @@ function submitTo(
       sentAt,
     });
   }
-  return choice.submit.submitInHeldTurn(seat, turn.text);
+  return choice.submit.submitInHeldTurn(seat, turn.text, turn.sent);
 }
 
 /** Whether the seat is a pipe seat whose program's profile names the line it reads as a person's own turn. */

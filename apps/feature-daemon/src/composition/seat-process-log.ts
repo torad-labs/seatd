@@ -204,6 +204,7 @@ function createLoggingEpisodes(deps: {
     hasLabel: (label: string): boolean => stored.hasLabel(label),
     get: (id: EpisodeId): StoredEpisode | undefined => stored.get(id),
     latestOf: (seat: SeatName): ReturnType<EpisodeRepository["latestOf"]> => stored.latestOf(seat),
+    latestAdoptionOf: (origin: EpisodeId): StoredEpisode | undefined => stored.latestAdoptionOf(origin),
     latestEndOf: (seat: SeatName): EpisodeEnd | undefined => stored.latestEndOf(seat),
     processStartOf: (seat: SeatName, process: Pick<NewEpisode, "pid" | "scope">): number | undefined =>
       stored.processStartOf(seat, process),

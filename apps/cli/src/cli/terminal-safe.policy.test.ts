@@ -53,6 +53,15 @@ describe("text a terminal would act on", () => {
     expect(escapeControls(`before ${OSC_52_CLIPBOARD} after`)).toBe(`before ${ESCAPED_CLIPBOARD} after`);
   });
 
+  test("direction changes and Unicode line breaks stay visible and lossless in JSON", () => {
+    for (const control of ["‮", " ", "⁩"]) {
+      const name = `left${control}right`;
+      const escaped = escapeControls(JSON.stringify({ name }));
+      expect(escaped).not.toContain(control);
+      expect(JSON.parse(escaped)).toEqual({ name });
+    }
+  });
+
   test("a C1 control is escaped as well, since a UTF-8 terminal may honor it", () => {
     expect(escapeControls(`${C1_OSC}52;c;AAAA${C1_CSI}2J`)).toBe(
       `${ESCAPED_C1_OSC}52;c;AAAA${ESCAPED_C1_CSI}2J`,

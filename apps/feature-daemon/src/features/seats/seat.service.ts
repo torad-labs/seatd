@@ -129,11 +129,14 @@ function holdingParts(core: SeatCore): HoldingParts {
 function pipeLaunchesOf(core: SeatCore): PipeLaunches {
   const { deps } = core;
   return createPipeLaunches({
+    // Input belongs to the continuous episode, not the daemon that most recently adopted it.
+    startedAtOf: (seat: SeatName): number | undefined => deps.registry.get(seat)?.run,
     clock: deps.clock,
     logger: deps.logger,
     membership: deps.membership,
     pids: deps.pids,
     credentials: deps.credentials,
+    usageOf: deps.pipeUsageOf,
     modelSwitchOf: deps.pipeModelSwitchOf,
     modelSwitchesOf: deps.pipeModelSwitchesOf,
     onProcessReplaced: (seat: SeatName, pid: number): void => {
@@ -356,15 +359,11 @@ export function createSeatService(deps: SeatServiceDeps): SeatService {
     liveRun: (seat: SeatName) => liveRunOf(core, seat),
     liveEpisode: (seat: SeatName) => liveEpisodeOf(core, seat),
     seatOfScope: (scope: string) => seatOfScope(core, scope),
-    takeOver: parts.takeOver,
+    ...parts,
     recoverOpenEpisodes: (options: { readonly isPreviousRunGraceful: boolean }) =>
       recoverOpenEpisodes(core, options),
     liveCount: () => capacityCount(core).occupied.length,
-    drain: parts.drain,
     scanForeignScopes: () => scanSurvivors(core),
-    stampLiveSeats: parts.stampLiveSeats,
-    killAllSeats: parts.killAllSeats,
-    onHolderReturned: parts.onHolderReturned,
     rename: (seat: SeatName, to: SeatName) => renameLiveSeat(core, { seat, to }),
     seatOf: (name: SeatName) => seatKeyOf(core, name),
     nameOf: (seat: SeatName) => seatNameOf(core, seat),

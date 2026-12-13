@@ -41,6 +41,8 @@ export interface StatusProcessSnapshot {
   readonly hasExited: boolean;
   readonly exitCode: number | undefined;
   readonly signal: string | undefined;
+  /** The seat's episode id, when the seats service names one: with the pid, it tells one execution from the next. */
+  readonly id?: string | undefined;
   /** The seat's work label, read with its process; status answers it beside the process section, not in it. */
   readonly work?: string | undefined;
   /** The seat's launch, read with its process and answered after `work`. */

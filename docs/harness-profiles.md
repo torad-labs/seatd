@@ -96,6 +96,7 @@ each. Escape backslashes for JSON, for example `"\\d+"`.
 | `messageChannel` | `"claudePeer"` enables native inbox delivery of agent messages (`sendMessage`) to **pipe seats** only. With no peer socket, a verified `seatd-pipe` bridge can receive a configured `pipeTurn` line instead. Omit or set to `null` to refuse agent messages to pipe seats on the default route. `sendMessage --delivery terminal` or `--verbatim` can still deliver a `pipeTurn` line to a pipe seat whose profile defines it. The separate `pipeInbox` for user turns is unaffected. Terminal seats are typed into regardless of this field. Native inbox delivery never falls back to typing. |
 | `messagePacing` | Native-channel limits: `minIntervalMs` between sends, `duplicateWindowMs` for suppressing repeats, and `maxOutstanding` for the number of outstanding messages. All three are required: a positive interval, a nonnegative duplicate window, and a positive integer count. A `claudePeer` channel refuses messages without `messagePacing`. |
 | `pipeTurn` | JSON object template for a pipe turn, with exactly one string value equal to `"{text}"`. |
+| `pipeUsage` | Use `"turn"` for per-turn Desktop usage. Only native results can supply cumulative dollar totals; translated counts require explicit per-prompt provenance. Absent or null leaves usage unmeasured. Applied at launch. |
 | `pipeInbox` | JSON line templates and transcript evidence for a pipe-seat inbox. |
 | `pipeModelSwitch` | Single pipe model route, for compatibility. |
 | `pipeModelSwitches` | Nonempty array of pipe model routes. |

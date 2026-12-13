@@ -336,6 +336,7 @@ Treat unknown codes as a generic refusal and always keep the `reason`.
 | Messaging | `sendMessage`, `deliveryStatus`, `waitFor`, `signalChannel`, `resolveSession`, `inboxStatus` |
 | Workspaces & groups | `workspaceList`, `workspaceGet`, `workspaceCreate`, `workspaceEdit`, `workspaceDelete`, `groupSet`, `groupStatus` |
 | Pipe seats | `pipeSpawn`, `pipeReport`, `pipeInput` |
+| Fleet management | [`fleet`](cli-reference.md#fleet), `fleetMeter` (registered launchers only; requires `fleet-v1`) |
 | Local host extension | [`taskSignals`](cli-reference.md#task-signals) (requires `task-signals-v1`) |
 
 For `taskSignals`, use `client.call("taskSignals", { args, read: readTaskSignalReply })` with
@@ -351,6 +352,19 @@ Supply `seat` and `action` and exactly the fields for that action:
 | `disable` | none | `{"enabled":false}` |
 
 The capability advertises support, not consent. There is no subscription or history on the general event stream.
+
+**Fleet management** (`fleet-v1`) is a separate extension. Use the [fleet commands](cli-reference.md#fleet)
+or `client.call("fleet", { args, read: readFleetReply })` with the reader from `@seatd/protocol/fleet`.
+Read `{action:"snapshot"}` first. On a dedicated connection send
+`{action:"watch", after: cursor, timeoutMs: 25000}`. Each response includes the full current
+`seats` and visible `tasks`, the next `cursor`, `isReset`, and ordered `events`. Replace the snapshot even
+when there are no events. A restart or an unavailable cursor sets `isReset:true`; do not infer missed
+transitions. Reconnect with the previous cursor after a disconnect. Events are hints, not an audit log.
+Use live seat counts for current decisions; `interventions` is bounded history, oldest first. Task
+`recovery` describes continuity, not completion. Filter verified tasks by structured `check` evidence
+when counting independently checked commits. Never infer a check by matching `verifier` text.
+Use the typed `FleetRequest` mutations with the id and attempt returned by the daemon. The companion
+`fleetMeter` verb is for a registered pipe launcher, not a source of assignment or verification authority.
 
 `doctor`, `wait`, `inbox` and `legacy` are CLI compositions, not verbs. For exact wire shapes, use the
 `parseArguments` and `readResult` functions in `packages/protocol/src/verbs.ts`. Names can differ from CLI flags and
@@ -585,7 +599,13 @@ file, `skill/SKILL.md`, follows the same outline.) Cover:
 
 ## Patterns
 
-**Supervisor of a worker fleet.** Declare each worker with `--if-absent` and a shared `--work` label. Send one task
+**Supervisor of a worker fleet.** When `fleet-v1` is advertised, claim a running worker with `fleet assign`,
+then use `fleet dispatch ID ATTEMPT TEXT` on released assignments. Its stable outbox key and message
+reference let you reconcile the same delivery across disconnects. Never re-send because a worker went
+quiet. Watch with `fleet watch --follow --json` and use the new snapshot even when the cursor resets. The worker reports an artifact reference. Check it against the
+criteria before recording verification. A pending review is not a completed dependency.
+
+**Without the management extension.** Declare each worker with `--if-absent` and a shared `--work` label. Send one task
 per worker with an idempotency key and keep its message ID. Use `wait` or `subscribe` to decide when to inspect the
 seat. Assign the next task only after a completion signal tied to the current task, such as a dedicated channel the
 worker signals: run `seatd --json waitFor task-42-done` and release the worker only when `.ok` and `.result.signaled`

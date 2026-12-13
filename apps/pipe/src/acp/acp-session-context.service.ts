@@ -240,6 +240,7 @@ async function writeContextUsage(
 
 export {
   compactsBeforeAnswering,
+  contextUsedOf,
   contextWindowOf,
   forgetContextSize,
   keepFirstTurnBaseline,

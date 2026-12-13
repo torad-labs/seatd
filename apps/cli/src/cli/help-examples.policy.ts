@@ -1,13 +1,5 @@
 import type { HelpTopic } from "./usage.policy.ts";
 
-/*
- * Three examples per help topic, as data: the common path, a modifier or wait path, and the --json
- * path a script takes (attach and top have none; their notes say so), and the first-seat quick
- * start. Each one is an argv the real parser accepts as a run of its command, the workspace and
- * inbox families' by their own parsers; help-examples.policy.test.ts holds that, and that the
- * starts can make a seat the daemon has no declaration for.
- */
-
 /** An example as a page shows it (`text`) and as a script runs it (`argv`, after `seatd`). */
 interface HelpExample {
   readonly argv: readonly string[];
@@ -49,6 +41,7 @@ const EXAMPLE_TEXT: Partial<Record<HelpTopic, Readonly<Record<number, string>>>>
   screenState: { 1: "seatd screen-state --provider claude < frame.txt" },
 };
 
+/** Each topic has three examples, tested as argv against the same parser used at the terminal. */
 const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
   declare: [
     ["declare", "demo", "--provider", "bash"],
@@ -74,6 +67,11 @@ const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
     ["rename", "demo", "builder"],
     ["rename", "demo", "builder", "--root", "/tmp/seatd-root"],
     ["rename", "demo", "builder", "--json"],
+  ],
+  fleet: [
+    ["fleet", "attention"],
+    ["fleet", "assign", "build", "worker", "release", "ci", "--budget-tokens", "5000"],
+    ["fleet", "watch", "--follow", "--json"],
   ],
   taskSignals: [
     ["task-signals", "demo", "enable", "487d29fc-3979-4022-926b-ba35cc9ca1c4", "worker", "--json"],
@@ -295,4 +293,4 @@ function quickStartExamples(): readonly HelpExample[] {
 }
 
 export type { HelpExample };
-export { examplesOf, quickStartExamples };
+export { displayArgument, examplesOf, quickStartExamples };

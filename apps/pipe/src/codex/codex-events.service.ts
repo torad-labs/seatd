@@ -1,4 +1,5 @@
 import type { AcpConnection, JsonRecord, JsonValue } from "../acp/acp.types.ts";
+import { EMPTY_USAGE } from "../acp/acp-control.policy.ts";
 import {
   canUseToolRequest,
   controlCancelRequest,
@@ -134,27 +135,34 @@ function handleItemNotification(live: LiveCodex, method: string, params: JsonRec
   return false;
 }
 
+function updateUsage(state: CodexState, params: JsonRecord): void {
+  const { usage, contextWindow, isCompactedSize } = codexUsageOf(params);
+  if (contextWindow !== undefined && contextWindow > 0) {
+    state.contextWindow = contextWindow;
+  }
+  if (usage === undefined) {
+    return;
+  }
+  // A shrink can arrive after the compaction item. Only a new call ends the pre-compaction baseline.
+  if (isCompactedSize) {
+    state.preCompactionTokens ??= contextTokensOf(state.lastUsage);
+  } else {
+    state.preCompactionTokens = undefined;
+  }
+  state.lastUsage = usage;
+}
+
 function handleCodexNotification(state: CodexState, method: string, params: JsonRecord): void {
   const { live } = state;
   if (live === undefined || handleItemNotification(live, method, params)) {
     return;
   }
-  if (method === "thread/tokenUsage/updated") {
-    const parsed = codexUsageOf(params);
-    // The size before a compaction holds only until the next model call: Codex may report the shrink after the
-    // compaction item, once the compaction is already written.
-    if (parsed.isCompactedSize) {
-      state.preCompactionTokens ??= contextTokensOf(state.lastUsage);
-    } else {
-      state.preCompactionTokens = undefined;
-    }
-    state.lastUsage = parsed.usage;
-    if (parsed.contextWindow !== undefined && parsed.contextWindow > 0) {
-      state.contextWindow = parsed.contextWindow;
-    }
-    return;
-  }
-  if (method === "turn/completed") {
+  if (
+    method === "thread/tokenUsage/updated" &&
+    (params.threadId === undefined || params.threadId === live.threadId)
+  ) {
+    updateUsage(state, params);
+  } else if (method === "turn/completed") {
     const turn = recordField(params, "turn");
     const completedTurnId = stringField(turn, "id") ?? stringField(params, "turnId");
     if (
@@ -251,6 +259,8 @@ function detachDeadCodexSession(state: CodexState, connection: AcpConnection): v
     settlePendingMcp(state);
     state.live.drawer.close();
     state.live = undefined;
+    state.lastUsage = EMPTY_USAGE;
+    state.preCompactionTokens = undefined;
   } finally {
     connection.close();
   }

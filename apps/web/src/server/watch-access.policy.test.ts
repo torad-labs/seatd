@@ -63,6 +63,12 @@ describe("watch access to attach", () => {
 });
 
 describe("control access", () => {
+  test("a browser grant never gives access to local supervision", () => {
+    for (const verb of ["fleet", "fleetMeter"]) {
+      expect(canForwardWebFrame({ verb }, "control")).toBe(false);
+      expect(canForwardWebFrame({ verb }, "watch")).toBe(false);
+    }
+  });
   test("leaves control verbs to daemon roles and refuses browser-supplied daemon tokens", () => {
     expect(canForwardWebFrame({ verb: "write", args: { seat: "alpha", data: "hi" } }, "control")).toBe(true);
     expect(canForwardWebFrame({ token: "not-a-daemon-credential" }, "control")).toBe(false);

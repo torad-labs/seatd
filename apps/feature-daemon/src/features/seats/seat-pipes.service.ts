@@ -26,6 +26,7 @@ const PIPE_SCOPE_GRACE_MS = 30_000;
 
 /** The launch a caller is answered with: the argv it runs, scope wrapper first, and the variables it sets. */
 interface PipePlan {
+  readonly pipeUsage?: "turn" | undefined;
   readonly seat: SeatName;
   readonly token: string;
   readonly argv: readonly string[];
@@ -68,11 +69,13 @@ type PipeEvent =
   | { readonly kind: "replaced"; readonly pid: number };
 
 interface PipeLaunchesDeps {
+  startedAtOf(seat: SeatName): number | undefined;
   readonly clock: Clock;
   readonly logger: Logger;
   readonly membership: ContainmentMembership;
   readonly pids: PidControl | undefined;
   readonly credentials: Pick<SeatCredentials, "isFree">;
+  readonly usageOf?: ((executable: AbsolutePath) => "turn" | undefined) | undefined;
   readonly modelSwitchOf?: ((executable: AbsolutePath) => PipeModelSwitch | undefined) | undefined;
   readonly modelSwitchesOf?:
     | ((executable: AbsolutePath) => readonly PipeModelSwitch[] | undefined)
@@ -100,8 +103,6 @@ interface Running {
   readonly token: string;
   /** The containment the seat's program runs in, which a replacement keeps. */
   readonly scope: ScopeName | undefined;
-  /** When its caller reported it started, on the wall clock records use. */
-  readonly startedAt: number;
   readonly key: object;
   /** The watcher a replacement moves from the old leader to the new one. */
   readonly started: RunningPipe;
@@ -130,7 +131,6 @@ function run(pipes: Pipes, leader: PipeLeader & { readonly token: string }): Sea
   pipes.running.set(leader.seat, {
     token: leader.token,
     scope: leader.scope,
-    startedAt: pipes.deps.clock.now(),
     key,
     started,
     finish: started.finish,
@@ -146,18 +146,10 @@ function planOf(pipes: Pipes, spec: ProcessSpec): PipePlan {
     argv: [...(spec.scope?.argvPrefix ?? []), spec.executable, ...spec.args],
     env: pipeSeatEnvOf(spec.env, Object.keys(spec.scope?.env ?? {})),
     scope: spec.scope?.scope,
+    pipeUsage: pipes.deps.usageOf?.(spec.executable),
     modelSwitch: pipes.deps.modelSwitchOf?.(spec.executable) ?? modelSwitches?.[0],
     ...(modelSwitches !== undefined && modelSwitches.length > 0 && { modelSwitches }),
   };
-}
-
-/** A promise and the function that settles it, for a plan the spawn hands over in a later turn. */
-function planSlot(): { readonly planned: Promise<PipePlan>; resolve(plan: PipePlan): void } {
-  let resolve: (plan: PipePlan) => void = () => undefined;
-  const planned = new Promise<PipePlan>((settle) => {
-    resolve = settle;
-  });
-  return { planned, resolve };
 }
 
 /** Waits for the caller's report of the process the plan starts, up to the start timeout. */
@@ -184,7 +176,7 @@ function awaitReport(pipes: Pipes, spec: ProcessSpec): Promise<Result<SeatProces
 
 /** The launch of a new process: the plan goes to the caller, and the spawn waits for the caller's report. */
 function launchNew(pipes: Pipes): PipeLaunch {
-  const slot = planSlot();
+  const slot = Promise.withResolvers<PipePlan>();
   const launcher: SeatLauncher = {
     spawn: (spec: ProcessSpec): Promise<Result<SeatProcess, ProcessSpawnFailure>> => {
       const { seat } = spec.owner;
@@ -198,7 +190,7 @@ function launchNew(pipes: Pipes): PipeLaunch {
       return reported;
     },
   };
-  return { external: { launcher }, planned: slot.planned };
+  return { external: { launcher }, planned: slot.promise };
 }
 
 /** The launch of a process its caller already runs: the spawn takes it at once, in the scope it runs in. */
@@ -210,7 +202,7 @@ async function adopt(pipes: Pipes, adoption: PipeAdoption): Promise<Result<PipeL
   if (!(await isLeaderThere(pipes.deps, adoption))) {
     return err(`process ${adoption.pid} does not run in ${adoption.scope ?? "this host"}`);
   }
-  const slot = planSlot();
+  const slot = Promise.withResolvers<PipePlan>();
   const launcher: SeatLauncher = {
     spawn: (spec: ProcessSpec): Promise<Result<SeatProcess, ProcessSpawnFailure>> => {
       slot.resolve(planOf(pipes, spec));
@@ -220,11 +212,11 @@ async function adopt(pipes: Pipes, adoption: PipeAdoption): Promise<Result<PipeL
     },
   };
   if (adoption.scope === undefined) {
-    return ok({ external: { launcher, token: adoption.token }, planned: slot.planned });
+    return ok({ external: { launcher, token: adoption.token }, planned: slot.promise });
   }
   // It runs already, so nothing wraps it and its scope's variables are the ones it started with.
   const scope = { scope: adoption.scope, argvPrefix: [], env: {} };
-  return ok({ external: { launcher, scope, token: adoption.token }, planned: slot.planned });
+  return ok({ external: { launcher, scope, token: adoption.token }, planned: slot.promise });
 }
 
 function reportStart(
@@ -286,7 +278,13 @@ function createPipeLaunches(deps: PipeLaunchesDeps): PipeLaunches {
   const pipes: Pipes = { deps, waiting: new Map(), running: new Map() };
   const inputs = createPipeInputs({
     clock: deps.clock,
-    runningOf: (seat: SeatName) => pipes.running.get(seat),
+    runningOf: (seat: SeatName) => {
+      const running = pipes.running.get(seat);
+      const startedAt = deps.startedAtOf(seat);
+      if (running !== undefined && startedAt !== undefined) {
+        return { token: running.token, startedAt };
+      }
+    },
   });
   pipes.onEnded = inputs.onSeatEnded;
   return {

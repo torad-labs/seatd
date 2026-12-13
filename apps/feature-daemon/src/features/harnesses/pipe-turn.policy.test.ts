@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { builtInProfileOf } from "./configured-profile.policy.ts";
+import { builtInProfileOf, parseConfiguredProfiles } from "./configured-profile.policy.ts";
 import { pipeTurnLine, readPipeTurn } from "./pipe-turn.policy.ts";
 
 test("Claude's turn line is Desktop's message line, one line whatever newlines the words hold", () => {
@@ -20,4 +20,21 @@ test.each([
   ["not an object", ["{text}"]],
 ])("a pipeTurn with %s is refused", (_what, raw) => {
   expect(readPipeTurn(raw).ok).toBe(false);
+});
+
+test("the Desktop launch profile controls translated usage; bare Codex has no Desktop turn contract", () => {
+  expect(builtInProfileOf("claude").pipeUsage).toBe("turn");
+  expect(builtInProfileOf("codex").pipeUsage).toBeUndefined();
+  const configured = parseConfiguredProfiles(JSON.stringify([{ provider: "claude", wakeText: null }]));
+  expect(configured).toMatchObject({ ok: true, value: [{ pipeUsage: "turn" }] });
+});
+
+test("a launcher only meters native results with a declared usage contract", () => {
+  const profile = { provider: "quill", executable: "quill", pipeUsage: "turn" };
+  const parsed = parseConfiguredProfiles(JSON.stringify([profile]));
+  expect(parsed).toMatchObject({ ok: true, value: [{ pipeUsage: "turn" }] });
+  const disabled = parseConfiguredProfiles(JSON.stringify([{ provider: "claude", pipeUsage: null }]));
+  expect(disabled).toMatchObject({ ok: true, value: [{ pipeUsage: undefined }] });
+  const invalid = parseConfiguredProfiles(JSON.stringify([{ ...profile, pipeUsage: "guess" }]));
+  expect(invalid).toMatchObject({ ok: false, error: expect.stringContaining("pipeUsage") });
 });

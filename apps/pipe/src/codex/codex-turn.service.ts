@@ -12,6 +12,7 @@ import {
 } from "./codex-permission.policy.ts";
 import { upstreamCodexModelOf } from "./codex-protocol.policy.ts";
 import { interruptCodexTurn } from "./codex-session-controls.service.ts";
+import { contextTokensOf } from "./codex-usage.policy.ts";
 
 /*
  * One turn on `codex app-server` for `seatd-pipe --codex`: `turn/start` and its `turn/completed` outcome, the silent
@@ -180,6 +181,7 @@ async function executeUserTurn(state: CodexState, live: LiveCodex, message: Json
       error: outcome.error,
       durationMs,
       usage: state.lastUsage,
+      contextTokens: contextTokensOf(state.lastUsage),
       model: turnModel,
       window: state.contextWindow,
     });

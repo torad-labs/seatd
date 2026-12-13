@@ -7,6 +7,8 @@ import type { EpisodeEnd, SeatExit } from "./seat.types.ts";
 /** An episode opened when its seat's process started (`episodes` in 08-repositories-and-storage.md). */
 export interface NewEpisode {
   readonly seat: SeatName;
+  /** On a pipe adoption, the first episode of this continuous session. Not affected by leader changes. */
+  readonly pipeOrigin?: EpisodeId;
   /** Unique among open episodes; undefined for an operational seat. */
   readonly label: string | undefined;
   /** The resolved executable. */
@@ -55,6 +57,8 @@ export interface EpisodeRepository {
   get(id: EpisodeId): StoredEpisode | undefined;
   /** The latest episode, even if stamped during daemon recovery. */
   latestOf(seat: SeatName): (StoredEpisode & { readonly bootId?: string | undefined }) | undefined;
+  /** The last episode opened by re-registering this pipe, even after another launch took its name. */
+  latestAdoptionOf(origin: EpisodeId): StoredEpisode | undefined;
   /** The newest generation's end, or undefined when it is open or no generation exists. */
   latestEndOf(seat: SeatName): EpisodeEnd | undefined;
   /**

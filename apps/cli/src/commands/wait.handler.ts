@@ -1,3 +1,4 @@
+import { assessedActivityState } from "@seatd/protocol/status-activity";
 import type { StatusResult } from "@seatd/protocol/verb-results-status";
 import type { CommandContext } from "../cli/command-context.types.ts";
 import type { CommandOf } from "../cli/command-line.policy.ts";
@@ -36,7 +37,10 @@ function observedStateOf(status: StatusResult): WaitTargetState | undefined {
   if (status.process.hasExited) {
     return "dead";
   }
-  const state = status.activity?.state;
+  if (status.activity === undefined) {
+    return undefined;
+  }
+  const state = assessedActivityState(status.activity);
   if (state === "idle" || state === "waiting" || state === "working" || state === "dead") {
     return state;
   }
@@ -116,9 +120,8 @@ function reportClosed(
 }
 
 /**
- * Whether the status is read again on a quiet stream. Only an exit is sure to arrive as an event: `idle` is
- * inferred from output silence, and a pipe seat has no screen, so its `working`, `waiting` and `idle` change in
- * its records with no event at all (32-pipe-seats.md).
+ * Whether the status is read again on a quiet stream. Only an exit is sure to arrive as an event:
+ * a process sample or a pipe transcript can change the assessment without any new terminal output.
  */
 function recheckMsFor(until: readonly WaitTargetState[]): typeof STATUS_RECHECK_MS | undefined {
   if (until.some((state) => state !== "dead")) {

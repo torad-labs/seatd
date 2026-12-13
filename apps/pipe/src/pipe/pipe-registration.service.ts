@@ -224,7 +224,14 @@ async function keepRegistered(deps: PipeRunDeps, registration: Registration): Pr
       registration.isRefused = true;
       return { kind: "done" };
     }
+    if (registration.isDone) {
+      client?.close();
+      return { kind: "done" };
+    }
     registration.client = client;
+    if (client !== undefined) {
+      registration.onRegistered?.();
+    }
     return { kind: "continue", next: undefined };
   });
 }

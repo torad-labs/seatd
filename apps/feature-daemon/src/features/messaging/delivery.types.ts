@@ -1,3 +1,4 @@
+import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
 /** Wall ms from the daemon's Clock. */
@@ -46,6 +47,10 @@ export interface StoredDelivery {
   readonly messageId: string;
   readonly sender: string;
   readonly recipient: SeatName;
+  /** Only an explicit seat_<episode> address pins the row. The name still keys its lane and input turn. */
+  readonly recipientEpisode?: EpisodeId | undefined;
+  /** Daemon-managed and caller-selected keys cannot claim one another's receipts. */
+  readonly isManaged?: boolean | undefined;
   /** The stamped text `${sender}: ${collapsed}` (15-fleet-commands.md §4.3). */
   readonly text: string;
   /** Terminal: normalized stamped text or hash. Native: daemon-generated frame id, matched against peer origin metadata. */
@@ -135,10 +140,11 @@ export interface SendReceipt {
 }
 
 /**
- * Why `sendMessage` refused a message: only a malformed one. A recipient the daemon does not know is refused
- * by dispatch before messaging is asked (15-fleet-commands.md §3.4), since only dispatch knows the live seats.
+ * Why `sendMessage` refused a message: a malformed one, or a send pinned to an episode whose key a row from before
+ * schema 22 holds for a worker the store cannot place, which could be this send's own earlier attempt (`messageId`).
+ * Refusing it keeps a retry from being delivered twice. A recipient the daemon does not know is refused by dispatch
+ * before messaging is asked (15-fleet-commands.md §3.4), since only dispatch knows the live seats.
  */
-export interface SendFailure {
-  readonly kind: "malformed";
-  readonly reason: string;
-}
+export type SendFailure =
+  | { readonly kind: "malformed"; readonly reason: string }
+  | { readonly kind: "keyUncertain"; readonly reason: string; readonly messageId: string };

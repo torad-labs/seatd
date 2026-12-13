@@ -1,6 +1,6 @@
 import type { PipeAnswerQuestionCommand, PipeControlOutcome } from "@seatd/protocol/pipe-control-wire";
-import type { DesktopRecord, DesktopStartSession, DesktopTurnFrames } from "./pipe-desktop.port.ts";
-import { seatLineOf } from "./pipe-open-turn.policy.ts";
+import type { DesktopStartSession, DesktopTurnFrames } from "./pipe-desktop.port.ts";
+import { parsedSeatLine, seatLineOf } from "./pipe-open-turn.policy.ts";
 import type { OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import { type PendingQuestion, responseLineOf, selectPending } from "./pipe-questions.policy.ts";
 import type { Insertion } from "./pipe-relay.types.ts";
@@ -8,6 +8,7 @@ import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
 import { type PipeTimer, SYSTEM_TIMER, within } from "./pipe-timer.service.ts";
 
 /*
+ * Permission requests other than AskUserQuestion are observed by id only, never answerable here.
  * Tracks open `AskUserQuestion` `can_use_tool` prompts emitted by a Desktop pipe seat's child so
  * `seatd answer` (via `pipeControl`) can answer or deny them out-of-band, close Desktop's open prompt via
  * `control_cancel_request`, and drop any late racing Desktop `control_response` before it reaches the child.
@@ -36,6 +37,8 @@ interface TrackerState {
   readonly stdout: Pick<StdoutRelay, "insertLine">;
   readonly openTurn: Pick<OpenTurnWatch, "clearProgramRequest">;
   readonly pending: Map<string, PendingQuestion>;
+  readonly approvals: Set<string>;
+  readonly onCount: QuestionTrackerOptions["onCount"];
   /** Prompts of the running program answered here, whose racing Desktop reply is dropped. */
   readonly answered: Set<string>;
   insertToChild: ((line: string, isCurrent: () => boolean) => Promise<Insertion>) | undefined;
@@ -46,84 +49,78 @@ interface TrackerState {
   isStopped: boolean;
 }
 
-function parseJsonRecord(
-  bridge: Pick<DesktopStartSession, "isJsonRecord">,
-  line: string,
-): DesktopRecord | undefined {
-  try {
-    const parsed: unknown = JSON.parse(line);
-    if (bridge.isJsonRecord(parsed)) {
-      return parsed;
-    }
-  } catch (error: unknown) {
-    if (error instanceof SyntaxError) {
-      return undefined;
-    }
-    throw error;
+function notifyCounts(state: TrackerState): void {
+  state.onCount?.(state.pending.size, state.approvals.size);
+}
+
+function closePrompt(state: TrackerState, requestId: string): void {
+  if (state.pending.delete(requestId) || state.approvals.delete(requestId)) {
+    notifyCounts(state);
   }
-  return undefined;
+}
+
+function clearPrompts(state: TrackerState): void {
+  state.answered.clear();
+  state.pending.clear();
+  state.approvals.clear();
+  notifyCounts(state);
+}
+
+function observePermission(state: TrackerState, line: string, requestId: string): void {
+  const parsed = parsedSeatLine(line);
+  const { bridge } = state;
+  if (!bridge.isJsonRecord(parsed)) {
+    return;
+  }
+  const request = bridge.recordField(parsed, "request");
+  const tool = bridge.stringField(request, "tool_name");
+  if (tool === undefined || tool.trim().length === 0) {
+    return;
+  }
+  state.answered.delete(requestId);
+  if (tool === ASK_USER_QUESTION_TOOL) {
+    state.approvals.delete(requestId);
+    const toolUseId = bridge.stringField(request, "tool_use_id") ?? "";
+    const input = bridge.recordField(request, "input") ?? {};
+    // The queued answer belongs to this prompt object. A replay is not a replacement.
+    const current = state.pending.get(requestId);
+    if (current?.toolUseId === toolUseId && Bun.deepEquals(current.input, input, true)) {
+      return;
+    }
+    state.pending.set(requestId, { requestId, toolUseId, input });
+  } else {
+    state.pending.delete(requestId);
+    state.approvals.add(requestId);
+  }
+  notifyCounts(state);
 }
 
 function observeChildLine(state: TrackerState, line: string): void {
-  if (state.isStopped) {
+  if (state.isStopped || !(line.includes("control_") || line.includes('"result"'))) {
     return;
   }
-  if ((state.pending.size > 0 || state.answered.size > 0) && seatLineOf(line).kind === "result") {
-    // The turn ended: the program waits on none of its questions any more, and a Desktop reply that raced an
-    // answer given here came while the turn that asked was still running.
-    state.pending.clear();
-    state.answered.clear();
-    return;
+  const read = seatLineOf(line);
+  if (read.kind === "result") {
+    clearPrompts(state);
+  } else if (read.kind === "cancel") {
+    closePrompt(state, read.requestId);
+  } else if (read.kind === "request" && read.subtype === "can_use_tool") {
+    observePermission(state, line, read.requestId);
   }
-  if (!(line.includes("control_request") || line.includes("control_cancel_request"))) {
-    return;
-  }
-  const parsed = parseJsonRecord(state.bridge, line);
-  const frameType = state.bridge.stringField(parsed, "type");
-  if (frameType === "control_cancel_request") {
-    const requestId = state.bridge.stringField(parsed, "request_id");
-    if (requestId !== undefined) {
-      state.pending.delete(requestId);
-    }
-    return;
-  }
-  if (frameType !== "control_request") {
-    return;
-  }
-  const requestId = state.bridge.stringField(parsed, "request_id");
-  const request = state.bridge.recordField(parsed, "request");
-  if (
-    requestId === undefined ||
-    state.bridge.stringField(request, "subtype") !== "can_use_tool" ||
-    state.bridge.stringField(request, "tool_name") !== ASK_USER_QUESTION_TOOL
-  ) {
-    return;
-  }
-  const toolUseId = state.bridge.stringField(request, "tool_use_id") ?? "";
-  const input = state.bridge.recordField(request, "input") ?? {};
-  state.pending.set(requestId, { requestId, toolUseId, input });
 }
 
 function interceptStdinLine(state: TrackerState, line: string): boolean {
-  if (state.isStopped || (state.pending.size === 0 && state.answered.size === 0)) {
+  if (state.isStopped || !line.includes("control_response")) {
     return false;
   }
-  if (!line.includes("control_response")) {
+  const read = seatLineOf(line);
+  if (read.kind !== "response") {
     return false;
   }
-  const parsed = parseJsonRecord(state.bridge, line);
-  if (state.bridge.stringField(parsed, "type") !== "control_response") {
-    return false;
-  }
-  const response = state.bridge.recordField(parsed, "response");
-  const requestId = state.bridge.stringField(response, "request_id");
-  if (requestId === undefined) {
-    return false;
-  }
-  if (state.answered.delete(requestId)) {
+  if (state.answered.delete(read.requestId)) {
     return true;
   }
-  state.pending.delete(requestId);
+  closePrompt(state, read.requestId);
   return false;
 }
 
@@ -159,11 +156,11 @@ function answerGate(
         isGivenUp ||
         state.isStopped ||
         state.generation !== askedIn ||
-        !state.pending.has(match.requestId)
+        state.pending.get(match.requestId) !== match
       ) {
         return false;
       }
-      state.pending.delete(match.requestId);
+      closePrompt(state, match.requestId);
       state.answered.add(match.requestId);
       gate.isWriting = true;
       return true;
@@ -238,6 +235,7 @@ async function answerPending(
 }
 
 interface QuestionTrackerOptions {
+  readonly onCount?: ((questions: number, approvals: number) => void) | undefined;
   readonly bridge: Pick<DesktopStartSession, "isJsonRecord" | "recordField" | "stringField" | "wireObject">;
   readonly frames: Pick<DesktopTurnFrames, "controlCancelRequest">;
   readonly stdout: Pick<StdoutRelay, "insertLine">;
@@ -253,6 +251,8 @@ function createQuestionTracker(options: QuestionTrackerOptions): QuestionTracker
     stdout: options.stdout,
     openTurn: options.openTurn,
     pending: new Map(),
+    approvals: new Set(),
+    onCount: options.onCount,
     answered: new Set(),
     insertToChild: undefined,
     generation: 0,
@@ -265,8 +265,7 @@ function createQuestionTracker(options: QuestionTrackerOptions): QuestionTracker
     tryInterceptStdin: (line: string): boolean => interceptStdinLine(state, line),
     onChildReplaced: (): void => {
       state.generation += 1;
-      state.pending.clear();
-      state.answered.clear();
+      clearPrompts(state);
     },
     bindInsert: (insert: (line: string, isCurrent: () => boolean) => Promise<Insertion>): void => {
       state.insertToChild = insert;
@@ -275,8 +274,7 @@ function createQuestionTracker(options: QuestionTrackerOptions): QuestionTracker
       answerPending(state, command),
     stop: (): void => {
       state.isStopped = true;
-      state.pending.clear();
-      state.answered.clear();
+      clearPrompts(state);
     },
   };
 }

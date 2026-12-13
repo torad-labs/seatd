@@ -1,4 +1,4 @@
-import type { AcpAnswer, AgyCommand, JsonRecord, JsonValue, TurnUsage } from "./acp.types.ts";
+import type { AcpAnswer, AgyCommand, JsonRecord, JsonValue, TurnEnd, TurnUsage } from "./acp.types.ts";
 import { arrayField, isJsonRecord, numberField, recordField, stringField } from "./acp-json.policy.ts";
 
 /*
@@ -55,28 +55,62 @@ function commandsOfUpdate(update: JsonRecord): readonly AgyCommand[] {
   return commands;
 }
 
-/**
- * Reads token usage counters from an ACP `session/prompt` answer when present: the turn's spend, summed over every
- * model call (`agy` names its cached counts `cachedReadTokens` and `cachedWriteTokens`), never a context size.
- */
-function usageOfPromptResult(result: JsonRecord): TurnUsage {
-  const usage = recordField(result, "usage");
-  if (usage === undefined) {
-    return EMPTY_USAGE;
+type PromptUsage = Pick<TurnEnd, "usage" | "promptTokens">;
+
+/** Omitted optional cache buckets contribute nothing; malformed counters cannot prove a total. */
+function countOf(record: JsonRecord, keys: readonly string[], absent?: number): number | undefined {
+  for (const key of keys) {
+    const value = record[key];
+    if (value !== undefined) {
+      if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
+        return value;
+      }
+      return undefined;
+    }
+  }
+  return absent;
+}
+
+function hasNonZeroUsage(u: TurnUsage): boolean {
+  return u.inputTokens + u.outputTokens + u.cacheReadInputTokens + u.cacheCreationInputTokens > 0;
+}
+
+/** Preserve partial counters for Desktop, but only a complete split can stand in for a missing total. */
+function splitUsageOf(usage: JsonRecord): { readonly usage: TurnUsage; readonly total: number | undefined } {
+  const input = countOf(usage, ["inputTokens", "input_tokens"]);
+  const output = countOf(usage, ["outputTokens", "output_tokens"]);
+  const written = countOf(
+    usage,
+    ["cacheCreationInputTokens", "cachedWriteTokens", "cache_creation_input_tokens"],
+    0,
+  );
+  const read = countOf(usage, ["cacheReadInputTokens", "cachedReadTokens", "cache_read_input_tokens"], 0);
+  let total: number | undefined;
+  if (input !== undefined && output !== undefined && written !== undefined && read !== undefined) {
+    total = input + output + written + read;
   }
   return {
-    inputTokens: numberField(usage, "inputTokens") ?? numberField(usage, "input_tokens") ?? 0,
-    outputTokens: numberField(usage, "outputTokens") ?? numberField(usage, "output_tokens") ?? 0,
-    cacheCreationInputTokens:
-      numberField(usage, "cacheCreationInputTokens") ??
-      numberField(usage, "cachedWriteTokens") ??
-      numberField(usage, "cache_creation_input_tokens") ??
-      0,
-    cacheReadInputTokens:
-      numberField(usage, "cacheReadInputTokens") ??
-      numberField(usage, "cachedReadTokens") ??
-      numberField(usage, "cache_read_input_tokens") ??
-      0,
+    total,
+    usage: {
+      inputTokens: input ?? 0,
+      outputTokens: output ?? 0,
+      cacheCreationInputTokens: written ?? 0,
+      cacheReadInputTokens: read ?? 0,
+    },
+  };
+}
+
+/** A session/prompt answer covers every call in that prompt. Its own total includes any cache or thought tokens. */
+function usageOfPromptResult(result: JsonRecord): PromptUsage {
+  const counters = recordField(result, "usage");
+  if (counters === undefined) {
+    return { usage: EMPTY_USAGE };
+  }
+  const split = splitUsageOf(counters);
+  const total = countOf(counters, ["totalTokens", "total_tokens"], split.total);
+  return {
+    usage: split.usage,
+    ...(total !== undefined && total > 0 && Number.isSafeInteger(total) && { promptTokens: total }),
   };
 }
 
@@ -90,34 +124,13 @@ function usageOfSessionUpdate(update: JsonRecord): {
   if (size !== undefined && size > 0) {
     contextWindow = size;
   }
-  const input = numberField(update, "inputTokens") ?? numberField(update, "input_tokens");
-  const output = numberField(update, "outputTokens") ?? numberField(update, "output_tokens");
-  const cacheRead =
-    numberField(update, "cacheReadInputTokens") ?? numberField(update, "cache_read_input_tokens");
-  const cacheCreate =
-    numberField(update, "cacheCreationInputTokens") ?? numberField(update, "cache_creation_input_tokens");
-  if (input !== undefined || output !== undefined || cacheRead !== undefined || cacheCreate !== undefined) {
-    return {
-      usage: {
-        inputTokens: input ?? 0,
-        outputTokens: output ?? 0,
-        cacheCreationInputTokens: cacheCreate ?? 0,
-        cacheReadInputTokens: cacheRead ?? 0,
-      },
-      contextWindow,
-    };
+  const used = countOf(update, ["used"]);
+  if (used !== undefined) {
+    return { usage: { ...EMPTY_USAGE, inputTokens: used }, contextWindow };
   }
-  const used = numberField(update, "used");
-  if (used !== undefined && used >= 0) {
-    return {
-      usage: {
-        inputTokens: used,
-        outputTokens: 0,
-        cacheCreationInputTokens: 0,
-        cacheReadInputTokens: 0,
-      },
-      contextWindow,
-    };
+  const split = splitUsageOf(update);
+  if (split.total !== undefined && Number.isSafeInteger(split.total)) {
+    return { usage: split.usage, contextWindow };
   }
   return { usage: undefined, contextWindow };
 }
@@ -179,11 +192,13 @@ function toolResultTextOf(call: JsonRecord): string {
   return "";
 }
 
+export type { PromptUsage };
 export {
   AGY_SIGN_IN_HINT,
   AUTH_REQUIRED_CODE,
   commandsOfUpdate,
   EMPTY_USAGE,
+  hasNonZeroUsage,
   isAuthRequired,
   permissionOutcomeOf,
   pickPermissionOption,

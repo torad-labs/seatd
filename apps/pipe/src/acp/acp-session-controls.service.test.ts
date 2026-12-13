@@ -179,6 +179,9 @@ test("answers get_context_usage from fallback agy transcript usage and handles b
     recordField(findControlReply(harness.emitted, "ctx-1"), "response"),
     "response",
   );
+  const result = harness.emitted.find((line) => line.type === "result");
+  expect(result).not.toHaveProperty("seatd_usage_source");
+  expect(result?.seatd_context_tokens).toBe(EXPECTED_TOTAL_TOKENS);
   expect(ctxBody?.totalTokens).toBe(EXPECTED_TOTAL_TOKENS);
   expect(ctxBody?.percentage).toBe(EXPECTED_PERCENT);
   const sampleTail = JSON.stringify(

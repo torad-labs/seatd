@@ -1,10 +1,11 @@
+import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { ChannelPacing, DeliveryRepository } from "./delivery.repository.ts";
+import type { ChannelPacing, DeliveryRepository, DeliveryTargetOptions } from "./delivery.repository.ts";
 import type { DeliveryStateKind, StoredDelivery } from "./delivery.types.ts";
 
 interface Outbox {
   readonly byId: Map<string, StoredDelivery>;
-  /** `recipient::key` to the id of the message that holds that idempotency key. */
+  /** Address and key to the id of the message that holds that idempotency key. */
   readonly idempotencyIndex: Map<string, string>;
   readonly channelPacing: Map<SeatName, RecipientPacing>;
   readonly insertionOrder: Map<string, number>;
@@ -24,8 +25,15 @@ interface RecipientPacing {
   latest: CachedReceipt | undefined;
 }
 
-function idempotencyKeyFor(recipient: SeatName, key: string): string {
-  return `${recipient}::${key}`;
+function managedKey(episode: EpisodeId, key: string): string {
+  return JSON.stringify([episode, key]);
+}
+
+function idempotencyKeyFor(recipient: SeatName, key: string, target?: DeliveryTargetOptions): string {
+  if (target?.isManaged === true && target.recipientEpisode !== undefined) {
+    return managedKey(target.recipientEpisode, key);
+  }
+  return JSON.stringify([recipient, target?.recipientEpisode, key]);
 }
 
 function restore<Key, Value>(target: Map<Key, Value>, saved: ReadonlyMap<Key, Value>): void {
@@ -109,7 +117,7 @@ function insertDelivery(outbox: Outbox, delivery: StoredDelivery): void {
     throw new Error(`delivery ${delivery.messageId} is already stored`);
   }
   if (delivery.idempotencyKey !== undefined) {
-    const indexKey = idempotencyKeyFor(delivery.recipient, delivery.idempotencyKey);
+    const indexKey = idempotencyKeyFor(delivery.recipient, delivery.idempotencyKey, delivery);
     if (outbox.idempotencyIndex.has(indexKey)) {
       throw new Error(`idempotency ${indexKey} is already stored`);
     }
@@ -121,8 +129,7 @@ function insertDelivery(outbox: Outbox, delivery: StoredDelivery): void {
   addPacing(outbox, delivery);
 }
 
-function findByIdempotencyIn(outbox: Outbox, recipient: SeatName, key: string): StoredDelivery | undefined {
-  const indexKey = idempotencyKeyFor(recipient, key);
+function findByIdempotencyIn(outbox: Outbox, indexKey: string): StoredDelivery | undefined {
   const messageId = outbox.idempotencyIndex.get(indexKey);
   if (messageId === undefined) {
     return undefined;
@@ -197,7 +204,7 @@ function runInTransaction<Outcome>(outbox: Outbox, run: () => Outcome): Outcome 
   }
 }
 
-/** The outbox in memory. Idempotency is enforced by the UNIQUE(recipient, idempotency_key) rule. */
+/** The outbox in memory, with separate named, pinned and managed idempotency keys. */
 export function createDeliveryRepositoryMemory(): DeliveryRepository {
   const outbox: Outbox = {
     byId: new Map(),
@@ -212,8 +219,15 @@ export function createDeliveryRepositoryMemory(): DeliveryRepository {
       insertDelivery(outbox, delivery);
     },
     get: (messageId: string): StoredDelivery | undefined => outbox.byId.get(messageId),
-    findByIdempotency: (recipient: SeatName, key: string): StoredDelivery | undefined =>
-      findByIdempotencyIn(outbox, recipient, key),
+    findByIdempotency: (
+      recipient: SeatName,
+      key: string,
+      options?: DeliveryTargetOptions,
+    ): StoredDelivery | undefined => findByIdempotencyIn(outbox, idempotencyKeyFor(recipient, key, options)),
+    findManaged: (episode: EpisodeId, key: string): StoredDelivery | undefined =>
+      findByIdempotencyIn(outbox, managedKey(episode, key)),
+    // This outbox was never a store at schema 21, so no key in it is an old one.
+    legacyMessageId: (): undefined => undefined,
     update: (delivery: StoredDelivery): void => {
       updateDelivery(outbox, delivery);
     },

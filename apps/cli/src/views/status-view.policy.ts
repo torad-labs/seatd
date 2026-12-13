@@ -1,3 +1,4 @@
+import { assessedActivityState } from "@seatd/protocol/status-activity";
 import type { StatusActivity, StatusEpisode, StatusResult } from "@seatd/protocol/verb-results-status";
 import { type Field, fieldLines, panel } from "../style/blocks.policy.ts";
 import { glyphsOf } from "../style/glyphs.policy.ts";
@@ -65,15 +66,10 @@ function episodeText(episode: StatusEpisode | undefined): string {
   return `${episode.label ?? "unlabeled"}, started ${isoTime(episode.startedAt)}`;
 }
 
-/** The state the activity reads as: the evidence's own when it carries one. */
-function activityState(activity: StatusActivity): string {
-  return activity.evidence?.state ?? activity.state;
-}
-
 /** The activity rows: its state and source, and the evidence behind it. */
 function activityFields(activity: StatusActivity): Field[] {
   const fields: Field[] = [
-    { label: "activity", value: [stateWord(activityState(activity)), ...sourceTag(activity.source)] },
+    { label: "activity", value: [stateWord(assessedActivityState(activity)), ...sourceTag(activity.source)] },
   ];
   const { evidence } = activity;
   if (evidence === undefined) {
@@ -138,7 +134,7 @@ export function statusBlock(
 ): Block {
   const title: Piece[] = [toned("name", result.seat)];
   if (result.activity !== undefined) {
-    title.push(` ${glyphsOf(look).dot} `, stateWord(activityState(result.activity)));
+    title.push(` ${glyphsOf(look).dot} `, stateWord(assessedActivityState(result.activity)));
   }
   const body = [
     ...fieldLines(statusFields(result, options.now)),

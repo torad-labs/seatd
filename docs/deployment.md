@@ -300,6 +300,18 @@ there after launchd restarts the job.
 
 ## Upgrading or restarting the daemon without losing seats
 
+**Before the first upgrade to schema 22**, keep a consistent backup of the existing database and any
+matching fleet ledger. The migration pins managed deliveries to episodes and links reconnected pipes
+to their original episode. Do not reuse disposable databases from earlier development builds of 22;
+their layout predates the pipe identity link. A schema-21 daemon cannot reopen schema 22. Rolling
+back requires a compatible build or a coordinated restore of the pre-upgrade databases, losing
+changes since that backup. Do not restart the independent holder as part of this upgrade.
+
+A pipe that reconnected **before** the upgrade may have several historical `seat_N` IDs. Schema 21
+did not record which of those episodes were the same continuous session. After upgrading, use the
+current ID from `seatd list` and confirm the worker's identity before directing more input to it.
+The daemon does not guess continuity from a reusable name or a matching timestamp.
+
 From a published release, `seatd upgrade` does steps 1 to 4 for you: it downloads the release for this platform,
 checks it against the release's `sha256sums.txt`, runs the new build from its own folder (it must load its screen
 library there), refuses a build whose daemon could not open your `seatd.db`, replaces the programs and library in the
@@ -351,7 +363,10 @@ Eligible plain programs restart fresh. Automatic recovery of resumable or wake-e
 default; with `SEATD_RESUME_AFTER_DRAIN=on`, a resumable seat needs a stored or declared session ID, and a wake-only
 seat starts fresh. Otherwise use `seatd resume NAME` or `seatd start NAME`, as above.
 
-`SEATD_EXTENSIONS` must be unset: no extension ships, and a daemon given any refuses to start.
+Leave `SEATD_EXTENSIONS` unset. Fleet supervision and task signals are compiled in, not selected by
+environment. Verify that the CLI and daemon both offer `fleet-v1` before using `seatd fleet attention`.
+A daemon restart does not upgrade a running pipe launcher. Existing seats can keep running, but only
+launchers started with the new build can supply the new usage and prompt counters.
 
 **A known limit on macOS with pipe seats running.** On macOS a pipe seat's launcher runs its translator again, on a
 model switch, from the path its `seatd` is installed at (on Linux it uses the launcher's own executable, which an
@@ -477,6 +492,7 @@ your shell.
 | `<role>.token` | `0600` | One per role named in `SEATD_ROLES`. |
 | `holder.sock`, `holder.token` | `0600` token | The holder's socket and the token the daemon uses on it. |
 | `seatd.db`, `seatd.db-wal`, `seatd.db-shm` | | SQLite (WAL): declarations, queued messages, history. The schema is not a public interface. |
+| `seatd.db.fleet` | `0600` | Optional [fleet](cli-reference.md#fleet) task ledger: assignments, outcomes, archived attempts and measured usage. Move or restore it together with the matching seat database, not over another installation. |
 | `inbox/`, `inbox/<seat>.sock` | `0700`, `0600` | Each seat's turn-inbox socket. |
 | `harness-profiles.json` | yours | Your profile overrides. The daemon only reads it. See [harness-profiles.md](harness-profiles.md). |
 | `daemon.log`, `holder.log`, `web.log` and their `.1` | | macOS only, and only when the job's explicit `SEATD_ROOT` (or the default `~/.local/state/seatd`) is this root. |
@@ -498,15 +514,15 @@ automatically. To move to the standard root:
    - Linux: `systemctl --user stop seatd seatd-holder`
    - macOS: `launchctl bootout gui/$(id -u)/ai.torad.seatd` and
      `launchctl bootout gui/$(id -u)/ai.torad.seatd-holder`
-2. Back up `~/.torad/seatd.db` and its `-wal` and `-shm` files.
+2. Back up `~/.torad/seatd.db` and its `-wal` and `-shm` files. If present, include `seatd.db.fleet` and its `-journal` file.
 3. Find the new root: `$XDG_STATE_HOME/seatd` when both the daemon and holder jobs see an absolute
    `XDG_STATE_HOME`, else `~/.local/state/seatd`. This holds on both platforms. Check what the jobs see on Linux with
    `systemctl --user show-environment` and `systemctl --user cat seatd seatd-holder` (each unit and its drop-ins:
    look at `Environment=` and `EnvironmentFile=`), or the plists' `EnvironmentVariables` and
    `launchctl getenv XDG_STATE_HOME` on macOS. Confirm that the daemon, the holder and your client (shell
    environment and any `client.json`) will all resolve this same folder. Make sure it holds no `seatd.db`,
-   `seatd.db-wal` or `seatd.db-shm`, so nothing is overwritten.
-4. Create it with mode `0700` and move `seatd.db`, `seatd.db-wal` and `seatd.db-shm` (those present) into it.
+   `seatd.db-wal`, `seatd.db-shm`, `seatd.db.fleet` or `seatd.db.fleet-journal`, so nothing is overwritten.
+4. Create it with mode `0700` and move the backed-up database files as a set into it.
 5. Remove `~/.torad/host.token`, and only that file: other files in `~/.torad` may belong to other programs. Old
    `<role>.token` files there stop working; remove each by name once nothing reads it.
 6. Bring both services back, holder first, with the same root: `systemctl --user start seatd-holder seatd` on
@@ -545,7 +561,7 @@ both set to different values, the daemon refuses to start (the CLI reports `NAME
 | `SEATD_TERMINAL_HOLDER` | `on` | `on` keeps PTYs in `seatd-holder`. `off` keeps them in the daemon, so a daemon stop ends every terminal seat. |
 | `SEATD_RESUME_AFTER_DRAIN` | `off` | `on` turns on automatic recovery of resumable (with a stored or declared session ID) and wake-enabled declarations that a graceful stop or reboot ended. See [Restart, crash and reboot behavior](#restart-crash-and-reboot-behavior). |
 | `SEATD_SCREEN_ENGINE_LIBRARY` | beside `seatd-daemon` | Path to `libseatd_screen.so` / `.dylib`. When set, it is the only place looked. |
-| `SEATD_EXTENSIONS` | unset | Must stay unset: no extension ships, and any value refuses the start. |
+| `SEATD_EXTENSIONS` | unset | Leave unset. Nonblank values are refused; built-in extensions need no setting. |
 
 ### Daemon: launching programs
 
@@ -599,7 +615,7 @@ both set to different values, the daemon refuses to start (the CLI reports `NAME
 | `SEATD_SUBMIT_POLL_MS` | `5` | How often the input box is checked. |
 | `SEATD_PASTE_CONFIRM_WINDOW_MS` | `180000` | Time to confirm a message in the program's transcript. |
 | `SEATD_DIALOG_HOLD_WINDOW_MS` | `20000` | Time to wait for a dialog to clear. |
-| `SEATD_INPUT_WAIT_WINDOW_MS` | `60000` | Time a message waits for an input box. |
+| `SEATD_INPUT_WAIT_WINDOW_MS` | `60000` | Time a message waits for an input box or an episode-addressed message waits for a surviving launcher to reconnect. |
 | `SEATD_DRAFT_WAIT_WINDOW_MS` | `20000` | Time a message waits for text already in the input to go before it fails with nothing typed. |
 | `SEATD_WATCHDOG_TIMEOUT_MS` | `15000` | Retry budget for readiness and watchdog notifications (minimum 15000). |
 

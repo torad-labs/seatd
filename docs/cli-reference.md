@@ -25,7 +25,7 @@ This is the complete reference for seatd's command-line programs. For a guided f
   - [readScreen and readStyledScreen](#readscreen-and-readstyledscreen) · [capture](#capture)
   - [screenState](#screenstate) · [subscribe](#subscribe) · [wait](#wait)
   - [seatProcessCheck](#seatprocesscheck) · [seatUsage and activityHistory](#seatusage-and-activityhistory)
-  - [task-signals](#task-signals)
+  - [fleet](#fleet) · [task-signals](#task-signals)
   - [sessionInspect, sessionBind, sessionClear](#sessioninspect-sessionbind-sessionclear)
   - [resolve](#resolve) · [whoami](#whoami)
 - [Input and messaging](#input-and-messaging)
@@ -584,6 +584,8 @@ Blocks until the seat's activity matches one of `STATES` (default `idle,waiting,
   at the match (human output previews `lastAssistant`). A match reports the activity state only; it does not prove
   that a task is finished, and `lastAssistant` is not correlated to any message you sent. `waiting` can simply mean
   the program is reading terminal input.
+- The CLI matches assessed evidence when supplied. An unknown reading never satisfies `working`, even if
+  the compatibility field says `working`. An older daemon without evidence retains its original behavior.
 - Timeout: `WAIT_TIMEOUT`, exit 5. Lost connection: exit 4.
 
 ```sh
@@ -612,6 +614,119 @@ seatd activityHistory [SEAT...] [--since MINUTES]
 No seats means all. `seatUsage` reports current memory, configured memory thresholds or caps, CPU time and task
 counts. `activityHistory` reports activity changes; its human one-cell-per-minute strip defaults to 60 minutes, while
 JSON without `--since` returns all retained changes.
+
+### fleet
+
+```
+seatd fleet [list|attention]
+seatd fleet watch [CURSOR] [--follow]
+seatd fleet assign ID SEAT GOAL CRITERIA [--parent ID] [--depends-on ID,ID] [--budget-tokens N]
+seatd fleet dispatch ID ATTEMPT TEXT
+seatd fleet approve-budget ID ATTEMPT TOKENS
+seatd fleet work ID ATTEMPT
+seatd fleet block ID ATTEMPT REASON
+seatd fleet report ID ATTEMPT ARTIFACT
+seatd fleet changes --repo PATH [--repo PATH ...] [--diff]
+seatd fleet review ID ATTEMPT --repo PATH [--check PROGRAM]
+seatd fleet verify ID ATTEMPT VERIFIER
+seatd fleet fail ID ATTEMPT REASON
+seatd fleet retry ID ATTEMPT SEAT
+seatd fleet cancel ID ATTEMPT
+seatd fleet archive ID ATTEMPT
+seatd fleet show ID ATTEMPT
+```
+
+Requires `fleet-v1` and a local connection. The host or a configured role manages the fleet. An assigned
+seat can call `work`, `block`, `report` or `fail` for its own attempt. No browser or CLI SSH forwarding.
+`attention` puts pending questions, permissions and tasks needing a decision ahead of routine activity.
+Use the suggested episode-specific `status` and `answer` commands for questions. When several are open,
+select the prompt with `--tool-use`. Permissions always belong to the requesting Desktop session; its
+session ID is shown when available. A quiet terminal is not a question. No task update for 15 minutes
+is a reason to inspect, not proof of failure. Replayed, duplicate and nested results do not settle
+a live question or permission request, even when per-turn metering is disabled.
+`list` shows up to 64 recent changes to observed question and permission counts. They are observations,
+not a decision log: a closed prompt may have been withdrawn, and an ended observation says nothing
+about the answer. Only current requests appear as decisions in `attention`.
+`--json` returns the complete response even for `attention`. A bare `watch` returns a snapshot immediately.
+Give its cursor to the next watch to wait once for up to 25 seconds. The last 128 changes are replayable;
+`isReset` means replace your view from the snapshot. Activity uses the daemon's existing samples and can be
+unknown until the first reading. Fleet events carry no transcript or screen contents.
+With `--follow`, keep watching until interrupted. The CLI reconnects to the original root using the last
+printed cursor, replaces stale snapshots on reset, and emits one response per line with `--json`.
+
+For a running seat named `worker`, here is an example handoff. **Assigning does not send a prompt.**
+Use `dispatch` for a tracked delivery. The worker can run `work` and `report` itself. Verification is
+separate from delivery and from the worker's claim of success.
+
+```sh
+seatd fleet assign parser worker "parser changes" "parser tests" --budget-tokens 50000
+seatd fleet dispatch parser 1 "Implement the parser change and report the commit"
+seatd fleet work parser 1
+seatd fleet report parser 1 commit-ref
+seatd fleet attention
+seatd fleet verify parser 1 ci-result-ref
+seatd fleet assign integration worker "integration" "build" --depends-on parser
+```
+
+- IDs are 1–64 ASCII letters, digits, dots, dashes or underscores, beginning with a letter or digit. Use
+  single-line labels or references of at most 192 UTF-8 bytes, never credentials or private content.
+- An assignment claims one live seat generation. It starts at attempt 1; repeating the same initial
+  assignment is safe. The parent and up to eight dependencies must exist. A task with outstanding
+  dependencies reserves its seat as `pending`. Verifying the last one automatically changes it to
+  `assigned`; it does not send input. Failed prerequisites need a decision, not an automatic retry.
+- `dispatch` checks the assignment, running episode and budget in the daemon before enqueuing.
+  It stamps the brief with the task ID and attempt. The outbox stores the brief and its receipt;
+  the task ledger stores neither. An ordinary message with the same key is a separate delivery.
+  After an interruption, repeat the **same** dispatch to read the existing receipt, even after the
+  worker exits. A different brief is refused. Cancellation stops new dispatches, not a delivery already
+  accepted. An unconfirmed message may have reached the worker; never resend it as a new message.
+- Recovery describes the owner, not the result. A surviving worker kept its original episode through
+  daemon restart. A reconnected pipe has proved continuity under a new episode. An interrupted or
+  unavailable worker has not proved continuity; an observed exit differs from a replacement. Inspect
+  the receipt and any external side effects before starting a new attempt.
+- Reporting releases the seat, not the dependency. Reject a report with `fail`; resume a block with `work`.
+  `verify` records a manager's attestation. For a Git result, report a commit hash and use `review` with
+  an explicit repository root to see the commit, changed paths and worktree state. Inspection alone
+  cannot verify. With `--check` the manager chooses a **trusted executable**, not a shell command or
+  anything from the report. Relative program paths start in the caller’s directory, not `--repo`.
+  The program runs in `--repo`. The CLI requires a clean checkout of the commit before and after a successful
+  run and records a verification reference with the commit and a digest. The check runs locally as you,
+  not in a sandbox. Do not run untrusted code. A later check can supplement a manual attestation.
+  Repeating a completed check with the same executable recovers the stored evidence rather than
+  rerunning it. A different program or unknown program identity cannot claim the earlier success.
+  The identity includes the invoked path, resolved target and file content, not the entire environment.
+- Use `changes --repo PATH` to inspect visible reports and verified results together. Repeat `--repo`
+  for each local worktree root. Commits shared across tasks or repositories count once. File and line
+  counts are summed per commit against its first parent, not a net diff. `--diff` adds a patch of up
+  to 32 KiB per commit. Review omissions (including ambiguous IDs, non-Git results and listings over
+  128 KiB) and repository errors before relying on totals. Results identify physical worktree roots.
+  If a patch cannot be decoded, `diffError` explains why it is absent; statistics remain available.
+  No automatic fetch or verification.
+- A replacement cannot advance the old attempt. Retry a failed, cancelled or ownerless active task
+  explicitly. Retry increments the attempt and preserves cumulative usage and time. Cancel releases a claim;
+  it does not interrupt the program. Neither a restart nor a retry sends input, starts a seat or repeats work.
+  Each attempt shows totals through that attempt. Do not add these totals across retries.
+- Archive a verified, cancelled or failed task to remove it from the 64 visible slots. The local
+  `seatd.db.fleet` ledger retains attempts, including archived IDs and references. Use `show` to inspect one.
+  It is separate from [task signals](#task-signals), which are never copied into it. Removing a seat is not archival.
+- Token limits gate managed dispatch, entering work and retry when measured usage reaches the limit.
+  Raise an exhausted limit with `approve-budget`. This does not stop a running process, police direct
+  terminal input, estimate missing spend or impose a provider billing limit.
+- Work and blocked times measure reported state durations, not CPU time. Human wait measures elapsed
+  open question or permission time, not the sum of overlapping prompts. Only supported Desktop pipe
+  frames supply usage. Question counts, tokens, context size and observed
+  dollar deltas are unknown when not measured. A registration baseline, missing turn boundaries,
+  translator changes, helper work and time offline can leave totals partial. When several results arrive
+  together without separate turn boundaries, usage stays on the seat and is not split between tasks.
+  An already-open turn first observed on reconnection is not billed to a new assignment just because
+  it currently owns the worker.
+  ACP prompt totals count only when explicitly reported for that prompt. Codex thread usage describes
+  context, not per-turn spend. The final meter update is best effort on the original or adopted
+  connection and does not reconnect a finished launcher. Dollar amounts are not bills.
+  Observed dollars per checked result divides spend across **all visible tasks**, including failed
+  work, by the number carrying structured check evidence. A manual or legacy attestation alone does
+  not count. The ratio is unknown if any cost is missing or nothing has been checked. Failed and
+  cancelled work is also shown separately with its own coverage; its cost is already in the total.
 
 ### task-signals
 
@@ -839,7 +954,10 @@ non-TTY stdin. Blank text is a usage error. Put options first, and option-like t
 - `--verbatim` (needs the `verbatim-turn` capability) preserves the body without a stamp: a bracketed paste on a PTY,
   or a turn line on a pipe seat that supports it.
 - `--idempotency-key KEY`: a valid repeat with the same recipient and key returns the original id and current state
-  instead of queueing another.
+  instead of queueing another. Repeat the original address: a name and an explicit `seat_N` now have
+  separate keys. Schema 21 stored both under the name. A name still returns its old receipt. An explicit
+  `seat_N` retry matching a pre-upgrade key is refused with the old message ID: the original episode
+  is unknown. Inspect that message with `delivery-status` before deciding whether to send new work.
 - Limits count UTF-8 bytes after JSON escaping, excluding quotes: 1,024 for the key, 65,536 for the stored text
   including any stamp.
 - A terminal message is typed only into an input seatd read as empty; seatd never sends a key that clears or edits
@@ -857,7 +975,9 @@ non-TTY stdin. Blank text is a usage error. Put options first, and option-like t
   row; failed, unverifiable or unsettled exits 5 (`DELIVERY_FAILED`, `DELIVERY_UNVERIFIABLE`, `DELIVERY_UNSETTLED`).
   If no status row could be read, the CLI reports that read error with the acceptance receipt. A native-channel
   `unverifiable` can later become `confirmed`, and an unsettled message may still land — query the existing id with
-  `deliveryStatus` rather than sending again.
+  `deliveryStatus` rather than sending again. If a terminal disappears after accepting the paste
+  or Enter, the message may already have taken effect. Treat that outcome as unverifiable, not as
+  permission to repeat the work.
 
 `deliveryStatus` prints the outbox row:
 
@@ -1137,7 +1257,10 @@ plan can wrap the command or add arguments.
 - The seated child's environment is yours minus `SEATD_*`, `TORAD_FLEET_*` and old seat-identity variables, plus the
   daemon's plan.
 - SIGTERM, SIGINT, SIGHUP and SIGQUIT are forwarded. After a daemon restart, the launcher tries to re-register a
-  still-running child; a permanent refusal ends those attempts.
+  still-running child; a permanent refusal ends those attempts. A queued message addressed to that
+  episode waits up to the input wait window for re-registration. Only a matching continuous session
+  can receive it. A replacement with the same name cannot. Check the original receipt before deciding
+  whether to send again; a message already in flight may have reached the program.
 
 | Exit | Meaning |
 |---|---|

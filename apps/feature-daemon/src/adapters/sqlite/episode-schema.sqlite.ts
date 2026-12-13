@@ -39,3 +39,9 @@ export const OPEN_LABELS_MIGRATION_SQL = `
 export const LABEL_MAP_MIGRATION_SQL = `
   ALTER TABLE episodes ADD COLUMN labels TEXT NOT NULL DEFAULT '{}';
   `;
+
+/** Migration 22: a pipe's adoption history belongs to its first episode, not its reusable name or PID. */
+export const PIPE_ORIGIN_MIGRATION_SQL = `
+  ALTER TABLE episodes ADD COLUMN pipe_origin INTEGER REFERENCES episodes(id);
+  CREATE INDEX episodes_pipe_origin ON episodes(pipe_origin) WHERE pipe_origin IS NOT NULL;
+`;

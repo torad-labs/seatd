@@ -18,6 +18,14 @@ export interface StatusActivity {
   readonly evidence?: StatusActivityEvidence;
 }
 
+/**
+ * The state the daemon assessed: the evidence's own when it carries one, `unknown` included. Protocol 1's `state`
+ * reports an unknown assessment as working, so only a reading from a daemon that sends no evidence falls back to it.
+ */
+export function assessedActivityState(activity: StatusActivity): StatusActivity["state"] {
+  return activity.evidence?.state ?? activity.state;
+}
+
 export function readStatusActivity(
   result: JsonObject,
   options: {

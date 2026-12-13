@@ -5,7 +5,7 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import { INPUT_UNAVAILABLE, isInputEmpty } from "./input-line.policy.ts";
 import type { ScreenObserver } from "./screen-observer.port.ts";
 import type { SeatKeyboard } from "./seat-keyboard.port.ts";
-import { transitionSubmit } from "./submit.machine.ts";
+import { attemptOf, transitionSubmit } from "./submit.machine.ts";
 import type {
   ScreenHash,
   SeatGone,
@@ -154,10 +154,21 @@ async function nextInputOf(
   return await observe(deps, seat, run.waiting);
 }
 
+interface SubmitTargetOptions {
+  isCurrent?(): boolean;
+}
+
+/** No acknowledged write yet, a paste (zero Enters), or a paste followed by Enter. */
+interface HeldTurn {
+  readonly target: SubmitTargetOptions | undefined;
+  attempts?: number;
+}
+
 async function runLoop(
   deps: SubmitServiceDeps,
   seat: SeatName,
   text: string,
+  turn?: HeldTurn,
 ): Promise<Result<SubmitReceipt, SubmitFailure>> {
   let state: SubmitState = { kind: "idle" };
   let input: SubmitInput = {
@@ -168,7 +179,15 @@ async function runLoop(
   for (;;) {
     const { state: nextState, effects } = transitionSubmit(state, input);
     state = nextState;
+    // The messaging turn serializes writers, not seat lifetimes. A screen wait can outlive its episode.
+    if (turn?.target?.isCurrent?.() === false) {
+      return err({ kind: "seatGone", seat });
+    }
     const run = runEffects(deps, seat, effects, waiting);
+    // Record accepted bytes before yielding. The next observation, even the final hash, may lose the seat.
+    if (turn !== undefined && run.next?.kind === "bytesSent") {
+      turn.attempts = attemptOf(state);
+    }
     if (run.concluded !== undefined) {
       return run.concluded;
     }
@@ -176,6 +195,12 @@ async function runLoop(
     input = await nextInputOf(deps, seat, state, run);
   }
 }
+
+/** A held turn can lose its screen or throw after writing. Neither proves the program missed the input. */
+type HeldTurnResult = Result<
+  SubmitReceipt,
+  SubmitFailure | { readonly kind: "actuationUncertain"; readonly attempts: number; readonly cause?: unknown }
+>;
 
 export interface SubmitServiceDeps {
   /** Types without taking the seat's input turn: the loop holds that turn already, or its caller does. */
@@ -210,7 +235,7 @@ export interface SubmitService {
    * The same loop for a caller that already holds the seat's input turn, as the messaging pump does around its
    * whole actuation. Taking the turn again from inside it would wait on itself forever.
    */
-  submitInHeldTurn(seat: SeatName, text: string): Promise<Result<SubmitReceipt, SubmitFailure>>;
+  submitInHeldTurn(seat: SeatName, text: string, target?: SubmitTargetOptions): Promise<HeldTurnResult>;
   /**
    * True while the seat's input is drawn and holds text, read as the loop would read it, with nothing typed. False
    * for an input that is empty, not drawn, or cannot be read, which the loop itself then reports.
@@ -228,8 +253,25 @@ export function createSubmitService(deps: SubmitServiceDeps): SubmitService {
   return {
     submit: (seat: SeatName, text: string): Promise<Result<SubmitReceipt, SubmitFailure>> =>
       deps.seatInput.exclusive(seat, () => runLoop(deps, seat, text)),
-    submitInHeldTurn: (seat: SeatName, text: string): Promise<Result<SubmitReceipt, SubmitFailure>> =>
-      runLoop(deps, seat, text),
+    submitInHeldTurn: async (
+      seat: SeatName,
+      text: string,
+      target?: SubmitTargetOptions,
+    ): Promise<HeldTurnResult> => {
+      const turn: HeldTurn = { target };
+      try {
+        const result = await runLoop(deps, seat, text, turn);
+        if (result.ok || turn.attempts === undefined) {
+          return result;
+        }
+        return err({ kind: "actuationUncertain", attempts: turn.attempts });
+      } catch (cause) {
+        if (turn.attempts === undefined) {
+          throw cause;
+        }
+        return err({ kind: "actuationUncertain", attempts: turn.attempts, cause });
+      }
+    },
     holdsDraft: (seat: SeatName): boolean => {
       const input = deps.screen.readInputLine(seat);
       return input.ok && input.value !== INPUT_UNAVAILABLE && !isInputEmpty(input.value);

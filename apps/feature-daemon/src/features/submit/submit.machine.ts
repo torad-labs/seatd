@@ -168,7 +168,7 @@ function rejected(state: SubmitState, event: SubmitInput): SubmitTransition {
  * echoed, press Enter once and see it cleared. It never sends a key that clears the input: an input that holds
  * text ends the submit with nothing typed, so a draft is never touched.
  */
-export function transitionSubmit(state: SubmitState, event: SubmitInput): SubmitTransition {
+function transitionSubmit(state: SubmitState, event: SubmitInput): SubmitTransition {
   switch (state.kind) {
     case "idle":
       return idle(state, event);
@@ -196,3 +196,5 @@ export function transitionSubmit(state: SubmitState, event: SubmitInput): Submit
     }
   }
 }
+
+export { attemptOf, transitionSubmit };

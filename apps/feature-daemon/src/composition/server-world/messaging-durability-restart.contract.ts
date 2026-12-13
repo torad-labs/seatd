@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { PASTE_CONFIRM_WINDOW_MS } from "#features/messaging/delivery.policy.ts";
 import type { SendReceipt } from "#features/messaging/delivery.types.ts";
+import { formatSeatId } from "#kernel/seat-id.ts";
+import { createDispatcher } from "#server/dispatch.service.ts";
+import { host, replyOf, stringAt } from "./_dispatch-world.ts";
 import {
   builderA,
   DOWNTIME_PAST_WINDOW_MS,
@@ -9,8 +12,115 @@ import {
   pastedUnder,
   pasteOf,
 } from "./_durability-world.ts";
-import { accepted, settle } from "./_messaging-world.ts";
+import { accepted, type MessagingWorld, seatName, settle } from "./_messaging-world.ts";
 import { startUnawaited } from "./_unawaited.ts";
+
+async function sendTo(
+  world: MessagingWorld,
+  seat: string,
+  text: string,
+  idempotencyKey = "fleet:brief:1",
+): Promise<string> {
+  const { features, clock } = world;
+  const dispatcher = createDispatcher({ features: features.ports, clock, logger: features.logger });
+  const args = { seat, text, idempotencyKey };
+  const reply = replyOf(await dispatcher.execute({ principal: host, verb: "sendMessage", args }));
+  return stringAt(reply, "messageId");
+}
+
+function addressOf(world: MessagingWorld): string {
+  const episode = world.features.seats.liveRun(builderA);
+  if (episode === undefined) {
+    throw new Error("builder-a is not live");
+  }
+  return formatSeatId(episode);
+}
+
+async function replaceWorker(world: MessagingWorld): Promise<void> {
+  await world.features.seats.kill(builderA);
+  await world.seat(builderA);
+}
+
+function describeEpisodeTargets(daemons: DurabilityDaemons): void {
+  describe("sendMessage addressed to an episode", () => {
+    test("an id survives rename and retries, but not replacement in the same millisecond", async () => {
+      const world = await daemons.boot();
+      const address = addressOf(world);
+      const first = await sendTo(world, address, "first");
+      expect(world.features.seats.rename(builderA, seatName("renamed")).ok).toBe(true);
+      expect(await sendTo(world, address, "retry")).toBe(first);
+      await world.pump();
+      expect(world.pasted).toEqual([{ seat: builderA, text: "host: first" }]);
+
+      const queued = await sendTo(world, address, "old brief", "fleet:another:1");
+      await replaceWorker(world);
+      world.transcripts.append(builderA, "host: first");
+      const next = await sendTo(world, addressOf(world), "new brief");
+      expect(next).not.toBe(first);
+      await world.pump();
+      expect(world.messaging.deliveryStatus(first)?.state).toBe("actuated");
+      expect(world.messaging.deliveryStatus(queued)).toMatchObject({
+        state: "failed",
+        failureReason: "seat gone",
+      });
+      expect(world.pasted.map((paste) => paste.text)).toEqual(["host: first", "host: new brief"]);
+    });
+  });
+}
+
+function describeEpisodeRestart(daemons: DurabilityDaemons): void {
+  describe("episode delivery across restart", () => {
+    test("an episode that exits on Enter leaves an unverifiable receipt, never a replay on restart", async () => {
+      const first = await daemons.boot();
+      const id = await sendTo(first, addressOf(first), "one brief");
+      const worker = first.features.processOf(builderA);
+      const turns: string[] = [];
+      first.terminal(builderA).onTurn((turn) => {
+        turns.push(turn);
+        worker.exit({ code: 0, signal: undefined });
+      });
+
+      await first.pump();
+      expect(turns).toEqual(["host: one brief"]);
+      expect(first.messaging.deliveryStatus(id)).toMatchObject({
+        state: "unverifiable",
+        attempts: 1,
+        actuatedAt: first.clock.now(),
+      });
+      expect(first.outbox.get(id)?.failureReason).toBeUndefined();
+      expect(first.outbox.get(id)?.screenHash).toBeUndefined();
+
+      const restarted = await first.restart();
+      restarted.transcripts.append(builderA, "host: one brief");
+      await restarted.pump();
+      expect(restarted.messaging.deliveryStatus(id)).toMatchObject({ state: "unverifiable", attempts: 1 });
+      expect(pastedUnder(first, restarted)).toEqual([{ seat: builderA, text: "host: one brief" }]);
+    });
+
+    test("after restart a modal-held id cannot reach a replacement; the name behind it still does", async () => {
+      const first = await daemons.boot();
+      first.terminal(builderA).showModal();
+      const pinned = await sendTo(first, addressOf(first), "only this episode");
+      const named = await sendTo(first, builderA, "any episode");
+      expect(named).not.toBe(pinned);
+      await first.pump();
+      expect(first.outbox.get(pinned)?.heldAt).toBeDefined();
+      expect(first.outbox.get(named)?.state).toBe("queued");
+
+      const restarted = await first.restart();
+      await replaceWorker(restarted);
+      await restarted.pump();
+      expect(restarted.messaging.deliveryStatus(pinned)).toMatchObject({
+        state: "failed",
+        failureReason: "seat gone",
+        recipient: builderA,
+        idempotencyKey: "fleet:brief:1",
+      });
+      expect(restarted.messaging.deliveryStatus(named)?.state).toBe("actuated");
+      expect(pastedUnder(first, restarted)).toEqual([{ seat: builderA, text: "host: any episode" }]);
+    });
+  });
+}
 
 function describeMessagingDuplicateSends(daemons: DurabilityDaemons): void {
   describe("messaging duplicate sends", () => {
@@ -168,6 +278,8 @@ function describeMessagingAfterStopOverlap(daemons: DurabilityDaemons): void {
 
 /** What duplicate sends and a daemon that stops mid-actuation must show over any outbox. */
 export function defineRestartContract(daemons: DurabilityDaemons): void {
+  describeEpisodeTargets(daemons);
+  describeEpisodeRestart(daemons);
   describeMessagingDuplicateSends(daemons);
   describeMessagingAfterStopWhileWaiting(daemons);
   describeMessagingAfterStopOnLastLook(daemons);

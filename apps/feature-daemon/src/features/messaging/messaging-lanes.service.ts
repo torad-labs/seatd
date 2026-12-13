@@ -1,6 +1,69 @@
 import type { StoredDelivery } from "./delivery.types.ts";
-import { collectLanes, driveLane } from "./messaging-actuation.service.ts";
+import { driveLane } from "./messaging-actuation.service.ts";
+import { settleInterrupted } from "./messaging-outbox.service.ts";
 import type { MessagingState } from "./messaging-state.service.ts";
+
+/** A lane is one seat's rows on one route: the unit that goes strictly in order. */
+function laneKey(row: StoredDelivery): string {
+  return JSON.stringify([row.recipient, row.delivery ?? "terminal"]);
+}
+
+function joinLane(lanes: Map<string, StoredDelivery[]>, row: StoredDelivery): void {
+  const key = laneKey(row);
+  const lane = lanes.get(key);
+  if (lane === undefined) {
+    lanes.set(key, [row]);
+  } else {
+    lane.push(row);
+  }
+}
+
+/** What a look at the lanes is given: where a failure goes, and whether a lane is being driven already. */
+interface LaneLook {
+  readonly failures: unknown[];
+  isBusy(key: string): boolean;
+}
+
+/** A held row joins its lane; any other row `actuating` is settled where it is, and a failure to settle joins `failures`. */
+function joinOrSettle(
+  state: MessagingState,
+  into: { readonly lanes: Map<string, StoredDelivery[]>; readonly failures: unknown[] },
+  row: StoredDelivery,
+): void {
+  if (row.heldAt !== undefined) {
+    joinLane(into.lanes, row);
+    return;
+  }
+  try {
+    settleInterrupted(state, row);
+  } catch (error) {
+    into.failures.push(error);
+  }
+}
+
+/**
+ * The rows to drive now, by lane. `isBusy` says whether a lane is being driven already, and notes that it has
+ * more to look at; a busy lane's rows are left alone, since one of them may be in its paste. Any other row still
+ * `actuating` was left there by an earlier daemon or cycle: a held row was never submitted and waits for its
+ * modal. Any other was left between its intent write and the write of its outcome, so it may have been
+ * submitted; settling it types nothing, so it is settled here rather than in its seat's lane, and a failure to
+ * settle it joins `failures`.
+ */
+function collectLanes(state: MessagingState, options: LaneLook): Map<string, StoredDelivery[]> {
+  const { failures, isBusy } = options;
+  const lanes = new Map<string, StoredDelivery[]>();
+  for (const row of state.repository.listByState("actuating")) {
+    if (!isBusy(laneKey(row))) {
+      joinOrSettle(state, { lanes, failures }, row);
+    }
+  }
+  for (const row of state.repository.listByState("queued")) {
+    if (!isBusy(laneKey(row))) {
+      joinLane(lanes, row);
+    }
+  }
+  return lanes;
+}
 
 /** A lane being driven now; `isDirty` says a look found more rows for it while it ran. */
 interface RunningLane {

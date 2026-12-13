@@ -67,7 +67,6 @@ function summaryBlock(look: Look): Block {
     headingLine("First seat"),
     ...quickStartExamples().map((example): Line => [INDENT, example.text]),
     ...groups,
-    [""],
     ...hangingLines({ text: SIBLINGS_LINE, column: 0, look, isDim: false }),
     ...HELP_FOOTER_LINES.map((line): Line => [line]),
   ];

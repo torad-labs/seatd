@@ -166,6 +166,12 @@ function messagingOf(deps: FleetDeps, transcripts: TranscriptLookup): MessagingS
 
 /** What the fleet is built from: the base and the seats beneath it, and where the daemon will be. */
 export interface FleetDeps {
+  readonly observer?:
+    | (StatusReadingsPort & {
+        readonly record: Parameters<SeatsGraph["seatChanges"]["onRecord"]>[0];
+        renamed(seat: SeatName): void;
+      })
+    | undefined;
   readonly config: DaemonConfig;
   readonly base: RootBase;
   readonly seatsGraph: SeatsGraph;
@@ -181,6 +187,7 @@ export interface FleetDeps {
 
 /** The features that read and write the fleet's declarations, messages and status. */
 export interface FleetGraph {
+  readonly renamed?: ((seat: SeatName) => void) | undefined;
   readonly sessions?: SessionIdentity;
   /** Where each seat's transcript is, which a pipe seat's inbox reads (34-seat-inbox.md section 14). */
   readonly transcripts: Pick<TranscriptPort, "locate">;
@@ -231,7 +238,18 @@ export function buildFleet(deps: FleetDeps): FleetGraph {
   });
   const messaging = messagingOf(deps, transcripts);
   const activityRecorder = activityRecorderOf(config);
-  const status = statusOf(deps, reader, { readDeclaration, readings: activityRecorder });
+  if (deps.observer !== undefined) {
+    seatsGraph.seatChanges.onRecord(deps.observer.record);
+  }
+  const status = statusOf(deps, reader, {
+    readDeclaration,
+    readings: {
+      noted(seat: SeatName, reading: Parameters<StatusReadingsPort["noted"]>[1]): void {
+        activityRecorder.noted(seat, reading);
+        deps.observer?.noted(seat, reading);
+      },
+    },
+  });
   const seatSessions = seatSessionsOf(deps, transcripts);
   return {
     declarations,
@@ -240,6 +258,7 @@ export function buildFleet(deps: FleetDeps): FleetGraph {
     sessions: transcripts,
     transcripts,
     seatSessions,
+    renamed: deps.observer?.renamed,
     activityRecorder,
   };
 }

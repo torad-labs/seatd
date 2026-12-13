@@ -13,6 +13,7 @@ import {
   type SendMessageRequest,
 } from "#features/messaging/messaging.service.ts";
 import { createTranscriptEdgeMemory } from "#features/messaging/messaging-edges.memory.ts";
+import type { SubmitPort } from "#features/messaging/submit.port.ts";
 import { createScreenObserverMemory } from "#features/submit/screen-observer.memory.ts";
 import { createSeatKeyboardMemory } from "#features/submit/seat-keyboard.memory.ts";
 import { createSubmitService } from "#features/submit/submit.service.ts";
@@ -76,6 +77,7 @@ function enqueue(messaging: MessagingService, request: SendMessageRequest): stri
 }
 
 interface ChannelOptions {
+  readonly identity?: Pick<SubmitPort, "liveRun" | "seatOf">;
   /** What the seat's input box holds before anything is sent: nothing, by default. */
   readonly draft?: string;
   readonly outcome?: MessageChannelOutcome | undefined;
@@ -157,6 +159,7 @@ function world(options: ChannelOptions = {}): ChannelWorld {
     transcripts: ui.transcript,
     maxClaimKeys: 10,
     submit: {
+      ...options.identity,
       submit: submit.submitInHeldTurn,
       isShellSeat: () => false,
       isPipeSeat: () => options.isPipe === true,

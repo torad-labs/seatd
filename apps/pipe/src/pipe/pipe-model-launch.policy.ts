@@ -7,6 +7,7 @@ import {
 } from "@seatd/protocol/verb-pipe-seat-results";
 import {
   type InitialProgram,
+  initialActiveSwitchOf,
   initialProgramOf,
   modelOfArgs,
   returnArgs,
@@ -85,6 +86,25 @@ function initialLaunchArgvOf(
     plainExecutable: options.executable,
     args: [...options.args, ...options.extraSuffix],
   });
+}
+
+/** The native target stays the same across replacements, even if a translator starts first. */
+function isNativeDesktopProgram(input: {
+  readonly executable: string;
+  readonly args: readonly string[];
+  readonly plan: PipeSpawnResult;
+}): boolean {
+  const switches = modelSwitchesOf(input.plan);
+  const [first] = switches;
+  if (first === undefined) {
+    return true;
+  }
+  const initial = initialProgramOf({
+    executable: input.executable,
+    args: input.args,
+    standInFlag: first.standInFlag,
+  });
+  return initialActiveSwitchOf(switches, initial) === undefined;
 }
 
 /** `args` without `ending` when they end with it. */
@@ -182,6 +202,7 @@ export {
   ACP_LAUNCH_HOOK_FLAG,
   ACP_MODE_FLAG,
   initialLaunchArgvOf,
+  isNativeDesktopProgram,
   replacementArgvOf,
   rollbackArgvOf,
   usesAcpMode,

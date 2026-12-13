@@ -4,6 +4,7 @@ import {
   type DesktopRequest,
   type InputKey,
   resultOwnerOf,
+  type SeatLine,
   seatLineOf,
   uuidOfUserLine,
 } from "./pipe-open-turn.policy.ts";
@@ -155,24 +156,42 @@ function readResult(ledger: Ledger, line: string): void {
   }
 }
 
-function readOutput(ledger: Ledger, line: string): void {
-  const read = seatLineOf(line);
+interface TurnUsage {
+  readonly kind: "result" | "context" | "turn" | "withdrawn";
+  readonly isOpen: boolean;
+}
+
+function readOutput(ledger: Ledger, line: string, read: SeatLine): TurnUsage["kind"] | undefined {
   if (read.kind === "turn") {
     readTurnLine(ledger, line, read.isUser === true);
-  } else if (read.kind === "result") {
+    return "turn";
+  }
+  if (read.kind === "result") {
     readResult(ledger, line);
-  } else if (read.kind === "request") {
+    return "result";
+  }
+  if (read.kind === "request") {
     ledger.programAsked.add(read.requestId);
   } else if (read.kind === "response") {
     const asked = ledger.desktopAsked.get(read.requestId);
     ledger.desktopAsked.delete(read.requestId);
-    const target = read.withdrawn ?? asked?.withdraws;
-    if (read.isCancelled === true && target !== undefined) {
+    const target = asked?.withdraws;
+    if (
+      read.isCancelled === true &&
+      target !== undefined &&
+      (read.withdrawn ?? target) === target &&
+      ledger.pending.has(target)
+    ) {
       takeInput(ledger, target);
+      return "withdrawn";
+    }
+    if (asked?.subtype === "get_context_usage") {
+      return "context";
     }
   } else if (read.kind === "cancel") {
     ledger.programAsked.delete(read.requestId);
   }
+  return undefined;
 }
 
 /** The answer Desktop gets for a request the stopped program left: an interrupt did stop the turn; the rest failed. */
@@ -234,7 +253,7 @@ function emitFailedSwitchError(
   }
 }
 
-export type { Ledger };
+export type { Ledger, TurnUsage };
 export {
   closeOut,
   emitFailedSwitchError,

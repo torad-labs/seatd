@@ -179,9 +179,8 @@ export function isCanonicalAbsolute(raw: string): boolean {
 }
 
 /**
- * `SEATD_EXTENSIONS`: extension names separated by commas (17-evaluation-layer.md section 6.1). No
- * extension ships, so a daemon told to run one refuses to start rather than run without it, naming
- * the first entry. Claims ran here until the gym took them (section 6.2), and its refusal says so.
+ * Built-in extensions are not selected by `SEATD_EXTENSIONS`. Name the first unsupported
+ * entry and explain where claims moved for installations that still request them.
  */
 export function refuseExtensions(env: Env): void {
   const read = setting(env, DAEMON_SETTINGS.extensions);
@@ -196,7 +195,7 @@ export function refuseExtensions(env: Env): void {
     );
   }
   throw new Error(
-    `${variable} names '${name}', which is not an extension: this build runs none (got '${raw}')`,
+    `${variable} names '${name}', but extensions are built in, not configured by name (got '${raw}')`,
   );
 }
 

@@ -14,6 +14,7 @@ import type { Output } from "./cli-environment.types.ts";
  * same value after it: JSON itself escapes the C0 controls but leaves DEL and C1 as they are.
  */
 
+const DIRECTION_OR_BREAK = /[\p{Bidi_Control}\p{Zl}\p{Zp}]/gu;
 const TAB = 0x09;
 const LINE_FEED = 0x0a;
 const LAST_C0 = 0x1f;
@@ -46,7 +47,7 @@ export function escapeControls(text: string): string {
       escaped += unixText[index] ?? "";
     }
   }
-  return escaped;
+  return escaped.replace(DIRECTION_OR_BREAK, (character) => escapeOf(character.charCodeAt(0)));
 }
 
 /**

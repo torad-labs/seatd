@@ -152,6 +152,7 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
     "group-status <group>",
     "the group's memory, CPU time, tasks and caps, and the seats in it and in the groups inside it",
   ],
+  fleet: ["fleet [<action> [arguments...]]", "inspect local seats, assign tasks and review results"],
   taskSignals: [
     "task-signals <seat> <action> [arguments...]",
     "opt one live run in to local task events, report a structured outcome, read events or disable (host only)",
@@ -193,6 +194,7 @@ export const HELP_GROUPS: readonly (readonly [heading: string, commands: readonl
       "restart",
       "bypassOnFirstLaunch",
       "rename",
+      "fleet",
       "taskSignals",
       "setModel",
       "answer",

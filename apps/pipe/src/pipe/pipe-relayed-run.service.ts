@@ -1,4 +1,5 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
+import { FLEET_CAPABILITY } from "@seatd/protocol/fleet";
 import { modelSwitchesOf, type PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import type { AdmitInput } from "./pipe-admit.service.ts";
 import {
@@ -11,6 +12,7 @@ import {
 import { createPipeControl, type DesktopMcpChannel, type PipeControlRunner } from "./pipe-control.service.ts";
 import type { DesktopOutput, DesktopRecord } from "./pipe-desktop.port.ts";
 import { createDesktopCalls, type DesktopCalls } from "./pipe-desktop-calls.service.ts";
+import { createFleetMeter, type FleetMeter } from "./pipe-fleet-meter.service.ts";
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
 import { initialProgramOf, modelOfArgs } from "./pipe-model-switch.policy.ts";
 import { createModelSwitchController } from "./pipe-model-switch.service.ts";
@@ -93,6 +95,7 @@ function buildDesktopFacade(input: {
   readonly gate: StartGate;
   readonly questions: QuestionTracker;
   readonly baseChildSeats: ChildSeatWatcher;
+  readonly meter: FleetMeter | undefined;
 }): DesktopOutputFacade {
   const { desktop, stdout, openTurn, calls, gate, questions, baseChildSeats } = input;
   return {
@@ -125,6 +128,7 @@ function buildDesktopFacade(input: {
         if (options !== undefined) {
           gate.onChildReplaced();
           questions.onChildReplaced();
+          input.meter?.onChildReplaced(options.isNative);
         }
         openTurn.attach(child, options);
       },
@@ -159,26 +163,29 @@ function createDesktopOutputFacade(
   if (hostSession === undefined || desktop === undefined) {
     return undefined;
   }
-  let gate: StartGate | undefined;
-  let openTurn: OpenTurnWatch | undefined;
-  let questions: QuestionTracker | undefined;
+  let meter: FleetMeter | undefined;
+  if (registration.client?.hasCapability(FLEET_CAPABILITY) === true) {
+    meter = createFleetMeter(registration, deps);
+  }
   const stdout = createStdoutRelay(desktop.write, {
-    onLine: (line: string): void => {
-      openTurn?.onChildLine(line);
-      questions?.onChildLine(line);
-    },
-    takeLine: (line: string): boolean => gate?.takeChildLine(line) === true,
+    onLine: (line: string): void => openTurn.onChildLine(line),
+    takeLine: (line: string): boolean => gate.takeChildLine(line),
     onError: deps.err,
   });
-  const watch = createOpenTurnWatch(stdout, { frames: desktop.frames });
-  openTurn = watch;
+  const openTurn = createOpenTurnWatch(stdout, {
+    frames: desktop.frames,
+    onTurn: meter?.onTurn,
+    acceptResult: meter?.acceptResult,
+    onCurrentLine: (line: string): void => questions.onChildLine(line),
+    onUsage: meter?.onUsage,
+  });
   const calls = createDesktopCalls({
     writeToDesktop: (line: string): void => stdout.insertLine(line),
     onError: deps.err,
   });
   const args = programArgsOf(registration);
   const store = deps.startRecords;
-  gate = createStartGate(
+  const gate = createStartGate(
     {
       hostSession,
       args,
@@ -191,13 +198,14 @@ function createDesktopOutputFacade(
         onError: deps.err,
         sleep: deps.sleep,
       }),
-      onAnsweredHere: (requestId: string): void => watch.clearProgramRequest(requestId),
+      onAnsweredHere: (requestId: string): void => openTurn.clearProgramRequest(requestId),
       onError: deps.err,
       ...(deps.now !== undefined && { now: deps.now }),
     },
     { model: modelOfArgs(args), effort: effortOfArgs(args), mode: permissionModeOfArgs(args) },
   );
-  questions = createQuestionTracker({
+  const questions = createQuestionTracker({
+    onCount: meter?.onCount,
     bridge: desktop.startSession,
     frames: desktop.frames,
     stdout,
@@ -209,7 +217,7 @@ function createDesktopOutputFacade(
     stdout,
     onError: deps.err,
   });
-  return buildDesktopFacade({ desktop, stdout, openTurn, calls, gate, questions, baseChildSeats });
+  return buildDesktopFacade({ desktop, stdout, openTurn, calls, gate, questions, baseChildSeats, meter });
 }
 
 function registrationOf(deps: PipeRunDeps, input: RelayedInput): Registration {
