@@ -115,6 +115,18 @@ test("missing, option-shaped and duplicate destinations are rejected before SSH 
   }
 });
 
+test("task signal operations never leave the local machine", () => {
+  for (const command of ["task-signals", "taskSignals"]) {
+    expect(
+      remoteInvocationOf({
+        program: "seatd",
+        argv: ["--remote", HOST, command, "demo", "disable", "--json"],
+        isStdinTty: false,
+      }),
+    ).toMatchObject({ kind: "usage", isJson: true });
+  }
+});
+
 test("NUL cannot enter an SSH argument", () => {
   expect(
     remoteInvocationOf({

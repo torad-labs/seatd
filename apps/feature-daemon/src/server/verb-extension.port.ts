@@ -10,7 +10,7 @@ import type { SeatName } from "#kernel/seat-name.ts";
 /**
  * What the server needs from an extension that serves verbs (17-evaluation-layer.md section 6.3).
  * The core names no extension: the root hands the server the ones it runs, and a daemon with none
- * answers each of their verbs as an unknown one. No extension ships today.
+ * answers each of their verbs as an unknown one.
  */
 export interface VerbExtension {
   /** Capability strings it adds to the hello. */
@@ -54,6 +54,8 @@ export type ExtensionCall = ImmediateExtensionCall | WaitingExtensionCall;
  * the daemon's own turn, so it only reads the view it is given, and a throw from it fails the call.
  */
 export interface ExtensionWaits {
+  /** Ends an extension's own event wait without sampling any seat or screen. */
+  ended(): Promise<WaitEnding>;
   /** Waits until `until` accepts the seat's view, looked at again on every change to the seat's record. */
   seat(seat: SeatName, until: (view: SeatView) => boolean): Promise<WaitOutcome<SeatView>>;
   /** Waits until `until` accepts the screen's view, looked at again on every turn the screen is written, opened or closed. */

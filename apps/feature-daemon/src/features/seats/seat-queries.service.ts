@@ -116,6 +116,15 @@ export function isSeatNameHeld(core: SeatCore, seat: SeatName): boolean {
   return renamed !== undefined && renamed !== seat && isSeatAlive(core, renamed);
 }
 
+/** The generation that is live now, regardless of labels. */
+export function liveRunOf(core: SeatCore, seat: SeatName): EpisodeId | undefined {
+  const record = core.deps.registry.get(seat);
+  if (record?.state.kind === "live") {
+    return record.episode;
+  }
+  return undefined;
+}
+
 /** A running seat's labeled episode, which an attach client's writes into the seat are attributed to. */
 export function liveEpisodeOf(
   core: SeatCore,

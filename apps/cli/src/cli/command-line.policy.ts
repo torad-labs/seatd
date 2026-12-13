@@ -21,6 +21,7 @@ import {
 } from "./session-identity-command.policy.ts";
 import { type AttachChoice, attachChoiceOf, buildStart, type StartCommand } from "./start-command.policy.ts";
 import { buildStop, type StopCommand } from "./stop-command.policy.ts";
+import { buildTaskSignals, type TaskSignalsCommand } from "./task-signals-command.policy.ts";
 import {
   buildLogOutput,
   buildSignalChannel,
@@ -113,6 +114,8 @@ function buildCommand(
   }
   const first = operandAt(tokens, 0);
   switch (name) {
+    case "taskSignals":
+      return buildTaskSignals(tokens.operands);
     case "setModel":
     case "answer":
       return buildPipeControlCommand(name, tokens);
@@ -213,6 +216,7 @@ type ParsedCommand =
   | { readonly name: "declare"; readonly request: DeclareRequest }
   | { readonly name: "undeclare"; readonly seat: string }
   | { readonly name: "rename"; readonly seat: string; readonly to: string }
+  | TaskSignalsCommand
   | PipeControlCommand
   | ResizeCommand
   | StartCommand

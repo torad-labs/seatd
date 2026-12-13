@@ -153,6 +153,26 @@ test.serial(
 );
 
 test.serial(
+  "a browser control grant cannot use the gateway's host token for local task signals",
+  async () => {
+    const world = await createGatewayWorld();
+    try {
+      const { session } = await world.pair("host", true);
+      const control = world.connect(session);
+      expect(await control.next()).toMatchObject({ ok: true });
+      control.send({ verb: "taskSignals", args: { seat: "test-seat", action: "disable" } });
+      expect((await control.closed()).code).toBe(CLOSE_POLICY);
+      expect(
+        world.daemon.seen.some((payload) => isJsonObjectValue(payload) && payload.verb === "taskSignals"),
+      ).toBe(false);
+    } finally {
+      await world.stop();
+    }
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test.serial(
   "closes malformed framed input and every watch attach, raw or viewport, without forwarding them",
   async () => {
     const world = await createGatewayWorld();

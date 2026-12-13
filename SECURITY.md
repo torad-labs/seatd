@@ -80,9 +80,9 @@ A token resolves to one of four principals, and authorization is decided
 per verb and per target seat:
 
 - The **host** (the token in `host.token`) and each configured **role** may
-  call every verb on any seat.
+  call every core verb on any seat.
 - A **seat token** names the seat whose process holds it. A seat token also
-  refuses nothing: it may call every verb on any seat, so that one agent
+  may call every core verb on any seat, so that one agent
   session can drive another, the way tmux allows. A program running in a
   seat is therefore fully trusted with the daemon, as it already runs
   arbitrary code as the same user.
@@ -93,6 +93,12 @@ per verb and per target seat:
   stop or inspect other seats, and it cannot mint further attach tokens.
   Mint an attach token when something needs to look at one seat and nothing
   more.
+
+The optional [task signal extension](docs/cli-reference.md#task-signals) accepts only the
+host principal. Seat, role and attach tokens are not the owner's consent, even on
+their own seat. Neither the browser gateway nor CLI SSH forwarding carries these
+requests. This is a credential boundary, not a sandbox against processes running
+as the owner: anyone who can read `host.token` can act as the host.
 
 Host and role tokens are newly issued at each daemon start, and the previous
 run's tokens no longer resolve. A seat recovered across a restart keeps the

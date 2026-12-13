@@ -72,7 +72,7 @@ export interface BootOptions
   readonly transcriptHomeDir?: AbsolutePath;
   /** The client roles configured, as `SEATD_ROLES` names them. */
   readonly roles?: readonly string[];
-  /** The extensions the daemon runs: a test extension, since none ships. Default: none. */
+  /** When supplied, these test extensions replace the compiled-in extensions. */
   readonly extensions?: TestRootOptions["extensions"];
   /** The terminal holder the seats run in, shared by the daemons a test boots over one home. Default: none. */
   readonly holder?: TestRootOptions["holder"];

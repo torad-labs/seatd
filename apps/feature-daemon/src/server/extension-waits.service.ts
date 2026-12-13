@@ -138,6 +138,14 @@ export function createWaitSession(
   const state: SessionState = { ending: undefined, pending: new Set() };
   return {
     waits: {
+      ended: (): Promise<WaitEnding> =>
+        new Promise<WaitEnding>((resolve) => {
+          if (state.ending === undefined) {
+            state.pending.add({ end: resolve });
+          } else {
+            resolve(state.ending);
+          }
+        }),
       seat: (seat: SeatName, until: (view: SeatView) => boolean): Promise<WaitOutcome<SeatView>> =>
         startWait(state, {
           read: (): SeatView => seatViewOf(features, seat),

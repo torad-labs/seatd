@@ -251,8 +251,8 @@ in a consulted pair are refused.
 | Token | Where | Scope |
 |---|---|---|
 | Host | `<root>/host.token` (0600) | Every verb on every seat. Regenerated at each daemon start. |
-| Role | `<root>/<role>.token` for each configured role | Every verb on every seat. Regenerated at each start. |
-| Seat | `SEATD_SEAT_TOKEN` inside the seat | Names the seat as the caller; every verb on every seat. Survives daemon restarts for holder-backed seats. |
+| Role | `<root>/<role>.token` for each configured role | Every core verb on every seat. Regenerated at each start. |
+| Seat | `SEATD_SEAT_TOKEN` inside the seat | Names the seat as the caller; every core verb on every seat. Survives daemon restarts for holder-backed seats. |
 | Attach | Minted with `attach_token_mint` | One authenticated connection to one seat. Present it within 60 s of minting by default; that deadline does not end an established connection. Allowed verbs: `attach`, `readScreen`, `write`, `resize`, `watch`, `watchResize`, `activityHistory`. Give it only to someone allowed to type into and resize that seat. |
 
 Tokens are 64 hex characters. Reaching the socket is the access boundary; keep token files private and never print
@@ -336,6 +336,20 @@ Treat unknown codes as a generic refusal and always keep the `reason`.
 | Messaging | `sendMessage`, `deliveryStatus`, `waitFor`, `signalChannel`, `resolveSession`, `inboxStatus` |
 | Workspaces & groups | `workspaceList`, `workspaceGet`, `workspaceCreate`, `workspaceEdit`, `workspaceDelete`, `groupSet`, `groupStatus` |
 | Pipe seats | `pipeSpawn`, `pipeReport`, `pipeInput` |
+| Local host extension | [`taskSignals`](cli-reference.md#task-signals) (requires `task-signals-v1`) |
+
+For `taskSignals`, use `client.call("taskSignals", { args, read: readTaskSignalReply })` with
+`readTaskSignalReply` from `@seatd/protocol/task-signals`. Only the authenticated host may issue it.
+Supply `seat` and `action` and exactly the fields for that action:
+
+| Action | Additional fields | Result |
+|---|---|---|
+| `enable` | `episode_id`, `role`, optional `parent_task_id` | observed live event with new `task_id` |
+| `report` | `task_id`, `kind`, `result` only for `verifier` | reported event |
+| `events` | `task_id`, optional `after` (event ID), optional `timeoutMs` (0–300,000) | `{events: [...]}`; use a dedicated connection for a waiting read |
+| `disable` | none | `{"enabled":false}` |
+
+The capability advertises support, not consent. There is no subscription or history on the general event stream.
 
 `doctor`, `wait`, `inbox` and `legacy` are CLI compositions, not verbs. For exact wire shapes, use the
 `parseArguments` and `readResult` functions in `packages/protocol/src/verbs.ts`. Names can differ from CLI flags and

@@ -28,7 +28,8 @@ export function canForwardWebFrame(payload: JsonValue, mode: WebAccessMode): boo
     return false;
   }
   if (mode === "control") {
-    return true;
+    // A gateway may be presenting host.token. The browser grant isn't the local owner's consent.
+    return payload.verb !== "taskSignals";
   }
   return WATCH_VERBS.has(payload.verb);
 }

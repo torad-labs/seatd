@@ -86,7 +86,7 @@ function noteCall(text: string, notes: string[]): ExtensionCall {
 }
 
 /**
- * A test extension. None ships, so this holds the seam a future one plugs into, over the real wire:
+ * A test extension replacing the compiled-in ones, over the real wire:
  * its `note` verb records who called it, and a labeled episode answers a `probeId` field.
  */
 function probeExtensions(notes: string[], verbName = "note"): DaemonExtensions {
@@ -159,10 +159,10 @@ describe("claims left seatd (17-evaluation-layer.md section 6.1)", () => {
   // end.
   const claimsOffHello =
     '{"ok":true,"result":{"authenticated":true,"protocolVersion":1,' +
-    `"capabilities":${JSON.stringify(CORE_HELLO)},` +
+    `"capabilities":${JSON.stringify([...CORE_HELLO, "task-signals-v1"])},` +
     '"writeEnc":["latin1","base64"]}}';
 
-  test("the hello offers no claim-window-close, and is otherwise the core's list", async () => {
+  test("the default hello offers task signals after the core, but no claim-window-close", async () => {
     const daemon = await cleanups.startDaemon();
     const raw = await connectRaw(daemon.root.config.socketPath, daemon.hostToken);
     cleanups.add(() => {

@@ -124,6 +124,10 @@ program as argv. Most non-interactive commands take `--json` and print one succe
 `{"ok":true,"command":…,"result":…}`, with stable exit codes. `subscribe --json` prints the acknowledgement and then
 one JSON line per event. Interactive attach doesn't accept `--json`.
 
+[Task signals](docs/cli-reference.md#task-signals) are separate, local and off by default. The host can opt a
+running seat into an episode and report structured outcomes without streaming terminal content. Disable with
+`seatd task-signals SEAT disable`; nothing is inherited by a child, restart or later run.
+
 In an interactive attach, `Ctrl-A` `[` enters copy mode (select with your terminal) and `Ctrl-A` `]` returns to live.
 Copy mode isn't available in `--read-only` attaches or when Escape is the prefix. `Ctrl-A` `Ctrl-A` sends a literal
 Ctrl-A only outside copy mode.
