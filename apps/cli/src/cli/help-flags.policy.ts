@@ -209,7 +209,7 @@ const EXTRA_OPERANDS: Partial<Record<CommandName, readonly HelpOperand[]>> = {
     },
     {
       label: "events <task-id> [after-event-id]",
-      description: "read this run's window; wait for events after a cursor",
+      description: "read this run's window; wait for events after a cursor, up to --timeout",
     },
     { label: "disable", description: "forget this run's events immediately" },
   ],

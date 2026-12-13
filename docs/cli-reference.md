@@ -623,11 +623,12 @@ Use a seat name or its current `seat_<episode>` ID. This local seat identifier i
 seatd task-signals SEAT enable EPISODE_ID ROLE [PARENT_TASK_ID] --json
 seatd task-signals SEAT report TASK_ID intervention|correction|completion --json
 seatd task-signals SEAT report TASK_ID verifier pass|fail --json
-seatd task-signals SEAT events TASK_ID [AFTER_EVENT_ID] --json
+seatd task-signals SEAT events TASK_ID [AFTER_EVENT_ID] [--timeout DURATION] --json
 seatd task-signals SEAT disable
 ```
 
-The command (also `taskSignals`) requires the host token and the daemon's `task-signals-v1` capability.
+The command (also `taskSignals`) requires the host token and the daemon's `task-signals-v1` capability. Any other
+caller hears `PRINCIPAL_DENIED` before its arguments are read.
 Neither SSH forwarding nor browser control is supported. No label, setting, request tag, credential from a
 seat or other service enables signals. There is no retroactive capture.
 
@@ -638,14 +639,18 @@ seat or other service enables signals. There is no retroactive capture.
    not an inferred process relationship.
 2. Pass the returned `task_id` on each report and read. Only the four report kinds above are accepted;
    `result` on a verifier event is exactly `pass` or `fail`. A report is an assertion by the host, not
-   seatd's judgment. An exit or idle seat is never a completion or a grade.
+   seatd's judgment. An exit or idle seat is never a completion or a grade. A task completes once: a second
+   `completion` for the same `task_id` is refused `BACKEND_DENIED` and adds no event.
 3. Read `result.events` in order. Without a cursor this returns the current in-memory window (last 64 events).
-   With the last `event_id`, it returns later events or waits up to 300 seconds for one (empty array on timeout).
+   With the last `event_id`, it returns later events or waits for one (empty array on timeout): up to
+   `--timeout` (such as `500ms` or `30s`), by default and at most 294 seconds, which leaves the reply time to
+   arrive within the connection's 300 seconds. On the wire, `timeoutMs` may be 0 to 300,000.
    An unknown or evicted cursor is refused; omit it to start from the current window. A reader already waiting
    at exit receives `seat_exited`; there is no post-exit history. Deduplicate receipts and reads by `event_id`.
 4. **Disable with one command**: `seatd task-signals SEAT disable`. It ends pending reads and drops consent and
-   history. Disabling a parent removes its link event from an active child's window, not that child's separate
-   consent. Seat exit or daemon restart also ends consent, even if a holder restores the seat. New runs, children
+   history. Disabling a parent removes only `parent_task_id` from an active child's opening event: the event, its
+   `event_id` and the child's separate consent stay, so the child's readers keep their cursors. A parent that ends
+   any other way, by seat exit or a new run, stays linked in its children's windows as an observed fact. Seat exit or daemon restart also ends consent, even if a holder restores the seat. New runs, children
    and re-enablement never inherit the old task. A new enable returns a new task ID; stale reports are refused.
    Disabling cannot recall output already received by another program.
 
