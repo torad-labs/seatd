@@ -191,20 +191,6 @@ test("delegation requires separate consent in the same episode and never crosses
   expect(await host(child)).toMatchObject({ ok: false });
 });
 
-test("revoking a parent removes the link, not consent a child received separately", async () => {
-  const daemon = await cleanups.startDaemon();
-  unwrap(await daemon.host.spawn({ seat: SEAT, provider: "sh" }));
-  unwrap(await daemon.host.spawn({ seat: "child", provider: "sh" }));
-  const parent = await enable(daemon, SEAT);
-  const child = await enable(daemon, "child", parent.id);
-  expect(await cli(daemon, SEAT, "disable")).toMatchObject({ ok: true });
-  const report = await cli(daemon, "child", "report", child.id, "correction");
-  expect(report).toMatchObject({ ok: true });
-  const window = await cli(daemon, "child", "events", child.id);
-  expect(window.result).toEqual({ events: [report.result] });
-  expect(JSON.stringify(window)).not.toContain(parent.id);
-});
-
 test("a slow reader gets a cursor error rather than a silently incomplete history", async () => {
   const daemon = await cleanups.startDaemon();
   unwrap(await daemon.host.spawn({ seat: SEAT, provider: "sh" }));

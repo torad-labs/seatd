@@ -115,7 +115,7 @@ function buildCommand(
   const first = operandAt(tokens, 0);
   switch (name) {
     case "taskSignals":
-      return buildTaskSignals(tokens.operands);
+      return buildTaskSignals(tokens);
     case "setModel":
     case "answer":
       return buildPipeControlCommand(name, tokens);

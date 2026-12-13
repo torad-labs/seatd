@@ -22,6 +22,8 @@ export interface VerbExtension {
 export interface ExtensionVerb {
   /** The class it carries, as a core verb does. No verdict depends on it: every principal but an attach one may call it. */
   readonly verbClass: VerbClass;
+  /** Open to the local host alone: any other principal hears PRINCIPAL_DENIED before its arguments are parsed. */
+  readonly isHostOnly?: boolean;
   /** The seat the call addresses; undefined when it names none. */
   targetOf(caller: Principal, args: JsonObject | undefined): SeatName | undefined;
   /** Parses the arguments. The reason is answered MALFORMED. */

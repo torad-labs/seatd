@@ -44,15 +44,12 @@ interface Task {
   readonly role: Enable["role"];
   readonly events: JsonObject[];
   readonly listeners: Set<Listener>;
+  isCompleted: boolean;
   unwatch(): void;
 }
 
 // A small replay window for a local reader between calls, never the seat's output ring or durable journal.
 const WINDOW_SIZE = 64;
-const HOST_ONLY = err({
-  code: "PRINCIPAL_DENIED",
-  reason: "task signals require the local host token",
-} as const);
 const DISABLED = err({
   code: "BACKEND_DENIED",
   reason: "task signals are not enabled for this run",
@@ -74,7 +71,10 @@ function publish(task: Task, event: JsonObject): Reply {
   if (task.events.length > WINDOW_SIZE) {
     task.events.shift();
   }
-  for (const notify of task.listeners) {
+  // A waiting reader hears one reply, so it leaves the set as it is answered.
+  const waiting = [...task.listeners];
+  task.listeners.clear();
+  for (const notify of waiting) {
     notify(ok({ events: [event] }));
   }
   return ok(event);
@@ -117,14 +117,25 @@ function forget(tasks: Map<SeatName, Task>, seat: SeatName, task: Task): void {
   tasks.delete(seat);
   task.unwatch();
   task.events.length = 0;
-  for (const notify of task.listeners) {
+  const waiting = [...task.listeners];
+  task.listeners.clear();
+  for (const notify of waiting) {
     notify(DISABLED);
   }
-  task.listeners.clear();
-  // The optional link lives only on the child's opening event. Don't keep a revoked parent in another window.
+}
+
+/**
+ * A parent that ends normally stays an observed fact in its children's windows. Only the host's explicit
+ * revocation withdraws the link, and then from the child's opening event alone: the event and its id stay,
+ * so a child's reader keeps its cursor and still sees its run open.
+ */
+function unlink(tasks: Map<SeatName, Task>, parent: Task): void {
   for (const child of tasks.values()) {
-    if (child.events[0]?.parent_task_id === task.id) {
-      child.events.shift();
+    const index = child.events.findIndex((event) => event[TASK_KEYS.parent] === parent.id);
+    const opening = child.events[index];
+    if (opening !== undefined) {
+      const { [TASK_KEYS.parent]: _revoked, ...rest } = opening;
+      child.events[index] = rest;
     }
   }
 }
@@ -153,6 +164,7 @@ function enable(state: State, seat: SeatName, request: Enable): Reply {
     role: request.role,
     events: [],
     listeners: new Set(),
+    isCompleted: false,
     unwatch: runs.watch(seat, () => {
       if (tasks.get(seat) !== task) {
         return;
@@ -191,11 +203,19 @@ function change(
   if (request.action === "disable") {
     if (task !== undefined) {
       forget(tasks, seat, task);
+      unlink(tasks, task);
     }
     return ok({ enabled: false });
   }
   if (task?.id !== request.task_id) {
     return DISABLED;
+  }
+  if (request.kind === "completion") {
+    // A task completes once; a consumer counting completions must never see a second.
+    if (task.isCompleted) {
+      return err({ code: "BACKEND_DENIED", reason: "this task already reported its completion" });
+    }
+    task.isCompleted = true;
   }
   const detail: Record<string, string> = {};
   if (request.kind === "verifier") {
@@ -220,10 +240,7 @@ function extensionOf(runs: Runs): VerbExtension {
     const request = parsed.value;
     if (request.action === "events") {
       return ok({
-        wait: async (caller: Principal, waits: ExtensionWaits): Promise<Reply> => {
-          if (caller.kind !== "host") {
-            return HOST_ONLY;
-          }
+        wait: async (_caller: Principal, waits: ExtensionWaits): Promise<Reply> => {
           const seat = runs.seatOf(name);
           const task = state.tasks.get(seat);
           if (task?.id !== request.task_id) {
@@ -234,17 +251,13 @@ function extensionOf(runs: Runs): VerbExtension {
       });
     }
     return ok({
-      run: (caller: Principal): Reply => {
-        if (caller.kind !== "host") {
-          return HOST_ONLY;
-        }
-        return change(state, runs.seatOf(name), request);
-      },
+      run: (): Reply => change(state, runs.seatOf(name), request),
     });
   }
 
   const verb: ExtensionVerb = {
     verbClass: "ordinary",
+    isHostOnly: true,
     targetOf: (_caller: Principal, args: JsonObject | undefined) => target(args),
     parse,
   };

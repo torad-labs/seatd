@@ -1,6 +1,7 @@
 import { isJsonObjectValue } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
+import { parseWaitTimeout, WAIT_TIMEOUT_ARGUMENT } from "./waits.ts";
 
 const TASK_SIGNALS_CAPABILITY = "task-signals-v1";
 
@@ -27,7 +28,12 @@ type TaskSignalRequest = { readonly seat: string } & (
     }
   | { readonly action: "disable" }
   | ({ readonly action: "report"; readonly [TASK_KEYS.task]: string } & Report)
-  | { readonly action: "events"; readonly [TASK_KEYS.task]: string; readonly after?: string }
+  | {
+      readonly action: "events";
+      readonly [TASK_KEYS.task]: string;
+      readonly after?: string;
+      readonly [WAIT_TIMEOUT_ARGUMENT]?: number;
+    }
 );
 
 // Never accept an arbitrary identifier as a label: episode IDs are random join keys, not names or tokens.
@@ -75,9 +81,10 @@ function isRequest(args: JsonObject): args is JsonObject & TaskSignalRequest {
       );
     case "events":
       return (
-        only(args, ["action", "seat", "task_id", "after", "timeoutMs"]) &&
+        only(args, ["action", "seat", "task_id", "after", WAIT_TIMEOUT_ARGUMENT]) &&
         isId(args.task_id) &&
-        (args.after === undefined || isId(args.after))
+        (args.after === undefined || isId(args.after)) &&
+        args[WAIT_TIMEOUT_ARGUMENT] !== null
       );
     default:
       return false;
@@ -86,6 +93,11 @@ function isRequest(args: JsonObject): args is JsonObject & TaskSignalRequest {
 
 function parseTaskSignal(args: JsonObject | undefined): ParseResult<TaskSignalRequest> {
   if (args !== undefined && isRequest(args)) {
+    // Only events may carry a deadline, and it is held to the daemon's own bounds for a waiting verb.
+    const timeout = parseWaitTimeout(args);
+    if (!timeout.ok) {
+      return timeout;
+    }
     return ok(args);
   }
   return malformed("invalid task signal: use UUIDv4 ids, a task role and only the fields for this action");
@@ -104,6 +116,12 @@ const EVENT_FIELDS = [
   "result",
 ];
 
+// Only a child's opening fact names its parent, and a task is never its own parent.
+function isLink(event: JsonObject): boolean {
+  const parent = event.parent_task_id;
+  return parent === undefined || (event.kind === "seat_live" && isId(parent) && parent !== event.task_id);
+}
+
 function isEvent(value: JsonValue): boolean {
   if (
     !(isJsonObjectValue(value) && only(value, EVENT_FIELDS)) ||
@@ -112,8 +130,8 @@ function isEvent(value: JsonValue): boolean {
     !isId(value.task_id) ||
     !isId(value.episode_id) ||
     !isRole(value.role) ||
-    !Number.isSafeInteger(value.timestamp_ms) ||
-    (value.parent_task_id !== undefined && !isId(value.parent_task_id))
+    !(Number.isSafeInteger(value.timestamp_ms) && Number(value.timestamp_ms) >= 0) ||
+    !isLink(value)
   ) {
     return false;
   }

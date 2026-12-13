@@ -52,7 +52,7 @@ const SPEC_TABLE = {
   }),
   stop: spec({ operands: ["seat"], valueFlags: ["--episode-label"] }),
   rename: spec({ operands: ["seat", "to"] }),
-  taskSignals: spec({ operands: ["seat", "action"], isOperandList: true }),
+  taskSignals: spec({ operands: ["seat", "action"], isOperandList: true, valueFlags: ["--timeout"] }),
   setModel: spec({ operands: ["seat", "model"] }),
   answer: spec({
     operands: ["seat"],

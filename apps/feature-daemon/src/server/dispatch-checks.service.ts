@@ -103,8 +103,8 @@ export type CheckedExtensionCall =
 
 /**
  * An extension verb's authorization, on the target its extension reads from the raw arguments, then
- * its parse. An attach caller, which every extension verb is closed to, hears PRINCIPAL_DENIED before
- * any MALFORMED, as for a core verb, and the target does not depend on the parse, so one check covers both. A waiting call's
+ * its parse. An attach caller, which every extension verb is closed to, and any caller but the host on a
+ * host-only verb hear PRINCIPAL_DENIED before any MALFORMED, as for a core verb, and the target does not depend on the parse, so one check covers both. A waiting call's
  * deadline is read from its `timeoutMs` after the extension's own parse, and a bad one is MALFORMED
  * too (09-wire-protocol.md, Waiting verbs).
  */
@@ -124,6 +124,9 @@ export function checkExtensionVerb(request: {
   });
   if (authorization.kind === "denied") {
     return err(denialFailure(authorization.denial, authorization.reason));
+  }
+  if (extensionVerb.isHostOnly === true && principal.kind !== "host") {
+    return err({ code: "PRINCIPAL_DENIED", reason: `${verb} is open to the local host only` });
   }
   const parsed = extensionVerb.parse(args);
   if (!parsed.ok) {

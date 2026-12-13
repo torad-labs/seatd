@@ -339,7 +339,8 @@ Treat unknown codes as a generic refusal and always keep the `reason`.
 | Local host extension | [`taskSignals`](cli-reference.md#task-signals) (requires `task-signals-v1`) |
 
 For `taskSignals`, use `client.call("taskSignals", { args, read: readTaskSignalReply })` with
-`readTaskSignalReply` from `@seatd/protocol/task-signals`. Only the authenticated host may issue it.
+`readTaskSignalReply` from `@seatd/protocol/task-signals`. Only the authenticated host may issue it; any other
+principal hears `PRINCIPAL_DENIED` whatever its arguments.
 Supply `seat` and `action` and exactly the fields for that action:
 
 | Action | Additional fields | Result |
