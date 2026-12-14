@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "@seatd/host/_seated-tests";
+import { beforeAll, expect, test } from "@seatd/host/_seated-tests";
 import type {
   Response as BrowserResponse,
   WebSocket as BrowserSocket,
@@ -6,7 +6,7 @@ import type {
   WebSocketRoute,
 } from "playwright";
 import { chromium } from "playwright";
-import { newBrowserContext } from "./_browser-lifetime.adapter.ts";
+import { journeyContexts } from "./_browser-lifetime.adapter.ts";
 import { startBrowserWorld } from "./_browser-world.adapter.ts";
 import {
   endSeat,
@@ -81,7 +81,7 @@ async function openViewers(): Promise<{
   controlSockets: BrowserSocket[];
   close(): Promise<void>;
 }> {
-  const phone = await newBrowserContext(chromium, {
+  const phone = await newBrowserContext({
     viewport: { width: PHONE_WIDTH, height: PHONE_HEIGHT },
     isMobile: true,
     hasTouch: true,
@@ -89,7 +89,7 @@ async function openViewers(): Promise<{
   });
   let desktop: Awaited<ReturnType<typeof newBrowserContext>> | undefined;
   try {
-    const desktopContext = await newBrowserContext(chromium, {
+    const desktopContext = await newBrowserContext({
       viewport: { width: DESKTOP_WIDTH, height: DESKTOP_HEIGHT },
     });
     desktop = desktopContext;
@@ -188,9 +188,13 @@ beforeAll(async () => {
   }
 }, FIXTURE_TIMEOUT_MS);
 
-afterAll(async () => {
-  await stopWorld?.();
-}, CLEANUP_TIMEOUT_MS);
+const newBrowserContext = journeyContexts(
+  chromium,
+  async () => {
+    await stopWorld?.();
+  },
+  CLEANUP_TIMEOUT_MS,
+);
 
 test(
   "phone control, live watch, history, transport recovery and revocation",

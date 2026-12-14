@@ -1,8 +1,8 @@
-import { afterAll, beforeAll, expect, test } from "@seatd/host/_seated-tests";
+import { beforeAll, expect, test } from "@seatd/host/_seated-tests";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { Page } from "playwright";
 import { chromium } from "playwright";
-import { newBrowserContext } from "./_browser-lifetime.adapter.ts";
+import { journeyContexts } from "./_browser-lifetime.adapter.ts";
 import { startBrowserWorld } from "./_browser-world.adapter.ts";
 import { typeMarker, waitForTerminal } from "./_terminal-journey.adapter.ts";
 import {
@@ -26,9 +26,13 @@ let world: Awaited<ReturnType<typeof startBrowserWorld>> | undefined;
 beforeAll(async () => {
   world = await startBrowserWorld();
 }, FIXTURE_TIMEOUT_MS);
-afterAll(async () => {
-  await world?.stop();
-}, JOURNEY_TIMEOUT_MS);
+const newBrowserContext = journeyContexts(
+  chromium,
+  async () => {
+    await world?.stop();
+  },
+  JOURNEY_TIMEOUT_MS,
+);
 
 function fixture(): NonNullable<typeof world> & { controlInvitation(): Promise<string> } {
   if (world?.controlInvitation === undefined) {
@@ -62,7 +66,7 @@ test(
       cols: CANONICAL_COLUMNS,
       rows: 24,
     });
-    const context = await newBrowserContext(chromium, { viewport: { width: 390, height: 844 } });
+    const context = await newBrowserContext({ viewport: { width: 390, height: 844 } });
     try {
       const phone = await context.newPage();
       const receipts = observeTerminalSizes(phone);
@@ -117,7 +121,7 @@ test(
   "a viewer's first resize on attach is the grid it draws",
   async () => {
     const current = fixture();
-    const context = await newBrowserContext(chromium, { viewport: { width: 1600, height: 1000 } });
+    const context = await newBrowserContext({ viewport: { width: 1600, height: 1000 } });
     try {
       const page = await context.newPage();
       const receipts = observeTerminalSizes(page);
@@ -157,7 +161,7 @@ test(
   async () => {
     const current = fixture();
     const invitation = await current.controlInvitation();
-    const context = await newBrowserContext(chromium, { viewport: OVERSIZED_WINDOW });
+    const context = await newBrowserContext({ viewport: OVERSIZED_WINDOW });
     try {
       const page = await context.newPage();
       const receipts = observeTerminalSizes(page);

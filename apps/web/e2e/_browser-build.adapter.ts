@@ -1,3 +1,4 @@
+import { afterAll } from "bun:test";
 import { forgetBrowserFolder, ownedBrowserFolder } from "./_browser-folders.adapter.ts";
 
 const REPOSITORY = Bun.fileURLToPath(new URL("../../../", import.meta.url));
@@ -76,4 +77,7 @@ async function removeBuiltPrograms(): Promise<void> {
   }
 }
 
-export { builtPrograms, removeBuiltPrograms };
+// Bun skips process exit handlers in tests. Only this shared build needs invocation-wide cleanup.
+afterAll(removeBuiltPrograms);
+
+export { builtPrograms };

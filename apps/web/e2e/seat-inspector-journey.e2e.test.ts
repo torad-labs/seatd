@@ -1,10 +1,10 @@
-import { afterAll, beforeAll, expect, test } from "@seatd/host/_seated-tests";
+import { beforeAll, expect, test } from "@seatd/host/_seated-tests";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { objectOf } from "@seatd/protocol/result-field-readers";
 import { readListResult } from "@seatd/protocol/verb-results-roster";
 import type { Page } from "playwright";
 import { chromium } from "playwright";
-import { newBrowserContext } from "./_browser-lifetime.adapter.ts";
+import { journeyContexts } from "./_browser-lifetime.adapter.ts";
 import { startBrowserWorld } from "./_browser-world.adapter.ts";
 import { callGateway, createInspectorWriter } from "./_inspector-world.adapter.ts";
 import { waitForTerminal } from "./_terminal-journey.adapter.ts";
@@ -66,9 +66,13 @@ async function exerciseSessionChoice(
 beforeAll(async () => {
   world = await startBrowserWorld();
 }, FIXTURE_TIMEOUT_MS);
-afterAll(async () => {
-  await world?.stop();
-}, JOURNEY_TIMEOUT_MS);
+const newBrowserContext = journeyContexts(
+  chromium,
+  async () => {
+    await world?.stop();
+  },
+  JOURNEY_TIMEOUT_MS,
+);
 
 test(
   "live session selection recovers an invalidated saved choice and refuses stale candidates without restarting",
@@ -80,7 +84,7 @@ test(
     }
     const seat = `inspect-${Date.now()}`;
     const writer = await createInspectorWriter(seat);
-    const context = await newBrowserContext(chromium);
+    const context = await newBrowserContext();
     let hasDeclaration = false;
     try {
       const page = await context.newPage();
@@ -142,7 +146,7 @@ test(
       { invitation: world.invitations.control, notice: "Select a live candidate" },
       { invitation: world.invitations.watch, notice: "Watch access" },
     ]) {
-      const context = await newBrowserContext(chromium);
+      const context = await newBrowserContext();
       try {
         const page = await context.newPage();
         const response = await page.goto(invitation);

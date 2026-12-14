@@ -1,7 +1,7 @@
-import { afterAll, beforeAll, expect, test } from "@seatd/host/_seated-tests";
+import { beforeAll, expect, test } from "@seatd/host/_seated-tests";
 import type { Page, Response } from "playwright";
 import { chromium } from "playwright";
-import { newBrowserContext } from "./_browser-lifetime.adapter.ts";
+import { journeyContexts } from "./_browser-lifetime.adapter.ts";
 import { delayAuthentication, observeConnections, remainsSignedOut } from "./_browser-reconnect.adapter.ts";
 import { startBrowserWorld } from "./_browser-world.adapter.ts";
 import { typeMarker, waitForTerminal } from "./_terminal-journey.adapter.ts";
@@ -16,9 +16,13 @@ let world: Awaited<ReturnType<typeof startBrowserWorld>> | undefined;
 beforeAll(async () => {
   world = await startBrowserWorld();
 }, FIXTURE_TIMEOUT_MS);
-afterAll(async () => {
-  await world?.stop();
-}, JOURNEY_TIMEOUT_MS);
+const newBrowserContext = journeyContexts(
+  chromium,
+  async () => {
+    await world?.stop();
+  },
+  JOURNEY_TIMEOUT_MS,
+);
 
 async function openViewer(page: Page, invitation: string): Promise<Response> {
   const response = await page.goto(invitation);
@@ -55,7 +59,7 @@ test(
     if (world === undefined) {
       throw new Error("The isolated browser fixture did not start.");
     }
-    const context = await newBrowserContext(chromium);
+    const context = await newBrowserContext();
     try {
       const page = await context.newPage();
       const errors: string[] = [];
@@ -93,8 +97,8 @@ test(
     if (world === undefined || world.invitations.controlPeer === undefined) {
       throw new Error("The isolated browser fixture needs a second control invitation.");
     }
-    const restoredContext = await newBrowserContext(chromium);
-    const handshakingContext = await newBrowserContext(chromium);
+    const restoredContext = await newBrowserContext();
+    const handshakingContext = await newBrowserContext();
     try {
       const restored = await restoredContext.newPage();
       const first = await observeConnections(restored);

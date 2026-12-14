@@ -1,8 +1,8 @@
-import { afterAll, beforeAll, expect, test } from "@seatd/host/_seated-tests";
+import { beforeAll, expect, test } from "@seatd/host/_seated-tests";
 import type { Page } from "playwright";
 import { chromium } from "playwright";
 import { delayPairing, terminalReceipts } from "./_browser-lifecycle.adapter.ts";
-import { newBrowserContext } from "./_browser-lifetime.adapter.ts";
+import { journeyContexts } from "./_browser-lifetime.adapter.ts";
 import { startBrowserWorld } from "./_browser-world.adapter.ts";
 import { typeMarker, waitForTerminal } from "./_terminal-journey.adapter.ts";
 
@@ -18,17 +18,21 @@ beforeAll(async () => {
   world = await startBrowserWorld();
   createdSeats.add(world.invitations.seat);
 }, FIXTURE_TIMEOUT_MS);
-afterAll(async () => {
-  try {
-    for (const seat of createdSeats) {
-      if (seat !== world?.invitations.seat) {
-        await removeSeat(seat);
+const newBrowserContext = journeyContexts(
+  chromium,
+  async () => {
+    try {
+      for (const seat of createdSeats) {
+        if (seat !== world?.invitations.seat) {
+          await removeSeat(seat);
+        }
       }
+    } finally {
+      await world?.stop();
     }
-  } finally {
-    await world?.stop();
-  }
-}, JOURNEY_TIMEOUT_MS);
+  },
+  JOURNEY_TIMEOUT_MS,
+);
 
 function fixture(): Required<Pick<NonNullable<typeof world>, "command" | "controlInvitation">> & {
   origin: string;
@@ -81,7 +85,7 @@ async function openViewer(page: Page): Promise<number> {
 test(
   "missing selection falls back to a survivor and later roster polling survives a real UNKNOWN_SEAT race",
   async () => {
-    const context = await newBrowserContext(chromium);
+    const context = await newBrowserContext();
     const missing = `missing-${Date.now()}`;
     const added = `added-${Date.now()}`;
     try {
@@ -128,7 +132,7 @@ test.each([
 ])(
   "$name pairing survives a duplicate after the one-use invitation was consumed, including reload",
   async ({ isInvitation }) => {
-    const context = await newBrowserContext(chromium);
+    const context = await newBrowserContext();
     try {
       const page = await context.newPage();
       const invitation = await fixture().controlInvitation();
@@ -172,7 +176,7 @@ test.each([
 test(
   "an obsolete attach rejection stays quiet while a current real failure remains visible",
   async () => {
-    const context = await newBrowserContext(chromium);
+    const context = await newBrowserContext();
     const obsolete = `obsolete-${Date.now()}`;
     const failed = `failed-${Date.now()}`;
     try {
@@ -210,7 +214,7 @@ test(
 test.each([{ verb: "resize" }, { verb: "watchResize" }])(
   "a delayed $verb reply stays quiet after switching seats",
   async ({ verb }) => {
-    const context = await newBrowserContext(chromium);
+    const context = await newBrowserContext();
     const replacement = `replacement-${Date.now()}`;
     try {
       await startSeat(replacement);

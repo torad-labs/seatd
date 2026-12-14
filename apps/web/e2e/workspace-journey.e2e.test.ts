@@ -1,10 +1,10 @@
-import { afterAll, beforeAll, expect, test } from "@seatd/host/_seated-tests";
+import { beforeAll, expect, test } from "@seatd/host/_seated-tests";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { readCaptureResult } from "@seatd/protocol/verb-capture";
 import { WORKSPACE_LIMITS } from "@seatd/protocol/workspace.types";
 import { chromium } from "playwright";
 import { terminalReceipts } from "./_browser-lifecycle.adapter.ts";
-import { newBrowserContext } from "./_browser-lifetime.adapter.ts";
+import { journeyContexts } from "./_browser-lifetime.adapter.ts";
 import { startBrowserWorld } from "./_browser-world.adapter.ts";
 import { callGateway } from "./_inspector-world.adapter.ts";
 import { visibleText } from "./_terminal-journey.adapter.ts";
@@ -58,9 +58,13 @@ async function programHistory(request: Gateway, seat: string): Promise<string> {
 beforeAll(async () => {
   world = await startBrowserWorld();
 }, FIXTURE_TIMEOUT_MS);
-afterAll(async () => {
-  await world?.stop();
-}, JOURNEY_TIMEOUT_MS);
+const newBrowserContext = journeyContexts(
+  chromium,
+  async () => {
+    await world?.stop();
+  },
+  JOURNEY_TIMEOUT_MS,
+);
 
 test(
   "maximum pane layouts and all visited windows retain healthy public browser streams",
@@ -69,7 +73,7 @@ test(
     if (fixture?.controlInvitation === undefined) {
       throw new Error("Capacity tests require the isolated public fixture.");
     }
-    const context = await newBrowserContext(chromium, { viewport: DESKTOP });
+    const context = await newBrowserContext({ viewport: DESKTOP });
     try {
       const page = await context.newPage();
       const receipts = await terminalReceipts(page);
@@ -101,8 +105,8 @@ test(
     }
     const catSeat = "workspace-cat";
     await fixture.command(["start", catSeat, "--provider", "/bin/cat", "--work-dir", "/tmp"]);
-    const controlContext = await newBrowserContext(chromium, { viewport: DESKTOP });
-    const phoneContext = await newBrowserContext(chromium, {
+    const controlContext = await newBrowserContext({ viewport: DESKTOP });
+    const phoneContext = await newBrowserContext({
       viewport: PHONE,
       isMobile: true,
       hasTouch: true,
@@ -156,7 +160,7 @@ test(
     if (fixture?.controlInvitation === undefined || fixture.command === undefined) {
       throw new Error("The isolated fixture is required.");
     }
-    const context = await newBrowserContext(chromium, { viewport: DESKTOP });
+    const context = await newBrowserContext({ viewport: DESKTOP });
     const seat = "literal-workspace-program";
     let hasLaunch = false;
     try {
@@ -202,7 +206,7 @@ test(
     if (fixture?.controlInvitation === undefined || fixture.command === undefined) {
       throw new Error("The isolated fixture is required.");
     }
-    const context = await newBrowserContext(chromium, {
+    const context = await newBrowserContext({
       viewport: DESKTOP,
       permissions: ["clipboard-read", "clipboard-write"],
     });
@@ -253,7 +257,7 @@ test(
       "-c",
       CAT_PROGRAM,
     ]);
-    const context = await newBrowserContext(chromium, {
+    const context = await newBrowserContext({
       viewport: DESKTOP,
       permissions: ["clipboard-read", "clipboard-write"],
     });
