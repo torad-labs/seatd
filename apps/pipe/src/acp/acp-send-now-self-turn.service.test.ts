@@ -229,3 +229,30 @@ test("a standalone interrupt during a selfTurn clears cancellingPrompt once sett
 
   expect(JSON.stringify(world.harness.emitted)).toContain("Later background update.");
 });
+
+test("a queued mode during a self-turn cannot pass an earlier hook-held prompt", async () => {
+  const first = Promise.withResolvers<AcpAnswer>();
+  const hook = Promise.withResolvers<void>();
+  const scene = await openHookedSelfTurn(first, hook);
+  try {
+    scene.stdin.push(userLine("held", "Allow me now"));
+    await waitUntil(() => scene.runs.some((run) => run.payload.prompt === "Allow me now"));
+    scene.stdin.push(controlLine("mode", { subtype: "set_permission_mode", mode: "plan" }));
+    scene.stdin.push(controlLine("ping", { subtype: "get_binary_version" }));
+    await waitUntil(() => findControlReply(scene.harness.emitted, "ping") !== undefined);
+    const overtook = scene.agy.calls.some((call) => call.params.modeId === "plan");
+    hook.resolve();
+    await waitUntil(() => promptCalls(scene.agy).length === SECOND);
+    await waitUntil(() => findControlReply(scene.harness.emitted, "mode") !== undefined);
+    expect(overtook).toBe(false);
+    const sent = scene.agy.calls.filter(
+      (call) => call.method === "session/prompt" || call.params.modeId === "plan",
+    );
+    expect(sent.map((call) => call.method)).toEqual(["session/prompt", "session/prompt", "session/set_mode"]);
+  } finally {
+    hook.resolve();
+    first.resolve(END);
+    scene.stdin.end();
+    await scene.running;
+  }
+});

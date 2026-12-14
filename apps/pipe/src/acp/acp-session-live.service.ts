@@ -63,8 +63,9 @@ async function resyncModeAndModel(
         sessionId: live.acpSessionId,
         modeId: agyMode,
       });
-      if (answer.kind === "ended") {
+      if (answer.kind !== "result") {
         detachDeadAcpSession(state, live.connection);
+        state.unusableReason = `agy did not take permission mode ${agyMode}`;
         return false;
       }
     }

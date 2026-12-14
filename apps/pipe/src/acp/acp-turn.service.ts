@@ -46,7 +46,7 @@ interface TurnDrawer extends DrawerTaskMethods, DrawerRecordMethods {
   cardForCall(call: JsonRecord, source?: "acp"): ToolCard;
   presentToolCard(toolCallId: string, card: ToolCard): void;
   setToolResultOverride(toolCallId: string, text: string): void;
-  completeSyntheticToolUse(toolCallId: string, text: string): void;
+  completeSyntheticToolUse(toolCallId: string, text: string, options?: { isError: boolean }): void;
   flushOpenMessage(stopReason: string): void;
   /** `agy` compacted its context: the transcript ends there too, between two steps. */
   compact(compaction: Compaction): void;
@@ -280,9 +280,9 @@ function createTurnDrawer(deps: TurnDrawerDeps): TurnDrawer {
     setToolResultOverride: (toolCallId: string, text: string): void => {
       state.toolResultOverrides.set(toolCallId, text);
     },
-    completeSyntheticToolUse: (toolCallId: string, text: string): void => {
+    completeSyntheticToolUse: (id: string, text: string, options?: { isError: boolean }): void => {
       if (state.isTurnActive && !state.isSilent) {
-        emitToolResultFrame(state, toolCallId, { text, isError: false });
+        emitToolResultFrame(state, id, { text, isError: options?.isError === true });
       }
     },
     ...taskMethodsOf(state),

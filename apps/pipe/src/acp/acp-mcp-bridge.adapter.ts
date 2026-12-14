@@ -101,14 +101,17 @@ async function forwardPost(
     return jsonResponse(prepared.reply);
   }
   if (method === "tools/call" && state.bridge.approveCall !== undefined) {
-    const allowed = await state.bridge.approveCall(serverName, prepared.message, { signal });
-    if (allowed !== true || signal.aborted) {
+    let decision = await state.bridge.approveCall(serverName, prepared.message, { signal });
+    if (signal.aborted) {
+      decision = "Session approval cancelled: the caller disconnected.";
+    }
+    if (decision !== true) {
       return jsonResponse({
         jsonrpc: "2.0",
         id: parsed.id ?? null,
         result: {
           isError: true,
-          content: [{ type: "text", text: "Desktop did not approve this session place." }],
+          content: [{ type: "text", text: decision }],
         },
       });
     }

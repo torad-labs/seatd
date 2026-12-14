@@ -1,3 +1,4 @@
+import { launchRuleChange } from "../acp/acp-launch-rules.policy.ts";
 import { topLevelStringOf } from "./pipe-json-field.policy.ts";
 import { joined, lineTextOf } from "./pipe-relay-framing.policy.ts";
 
@@ -57,7 +58,7 @@ function parseJsonRecord(line: string): Readonly<Record<string, unknown>> | unde
 }
 
 /** Returns the replay key for stateful post-init control requests that must be replayed after a model swap. */
-function replayedControlSubtypeOf(line: string): string | undefined {
+function replayedControlSubtypeOf(line: string, onTranslator = false): string | undefined {
   if (topLevelStringOf(line, "type") !== "control_request") {
     return undefined;
   }
@@ -68,6 +69,25 @@ function replayedControlSubtypeOf(line: string): string | undefined {
   const { request } = parsed;
   if (!isRecord(request) || typeof request.subtype !== "string") {
     return undefined;
+  }
+  // An effort change cannot replace the session's permission scope on a model switch.
+  if (
+    request.subtype === "apply_flag_settings" &&
+    isRecord(request.settings) &&
+    request.settings.permissions !== undefined
+  ) {
+    // Keep each independent patch in wire order. These keys are bounded to ask, deny and their combination.
+    const change = launchRuleChange(request.settings);
+    if (change !== undefined) {
+      return `apply_flag_settings.launch.${Object.keys(change)
+        .sort((a, b) => a.localeCompare(b))
+        .join(".")}`;
+    }
+    // The translator refuses these writes. A later native child must not inherit a rejected grant.
+    if (onTranslator) {
+      return undefined;
+    }
+    return "apply_flag_settings.permissions";
   }
   if (REPLAYED_CONTROL_SUBTYPES.has(request.subtype)) {
     return request.subtype;
@@ -140,8 +160,12 @@ function prepareReplayBytes(hooks: ReplayHooks, raw: Uint8Array): Uint8Array {
 /** Builds the ordered list of encoded control lines to replay into a newly swapped child. */
 function collectReplayLines(store: ReplayStore, hooks: ReplayHooks): Uint8Array[] {
   const replay: Uint8Array[] = [];
-  const init = store.initLine ?? joined(store.firstLine ?? []);
-  if (init.length > 0) {
+  // Desktop identifies its own setup frames. Its first line can be a rejected control or a user prompt.
+  let init = store.initLine;
+  if (init === undefined && hooks.replayStateKeyOf === undefined) {
+    init = joined(store.firstLine ?? []);
+  }
+  if (init !== undefined && init.length > 0) {
     replay.push(prepareReplayBytes(hooks, init));
   }
   for (const stored of store.postInitLines.values()) {

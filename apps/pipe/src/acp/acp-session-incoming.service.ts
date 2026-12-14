@@ -11,13 +11,14 @@ import { describeError } from "./acp-error.policy.ts";
 import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
 import { observeToolUpdate, observeTurnText } from "./acp-hook-tools.service.ts";
 import { arrayField, recordField, stringField } from "./acp-json.policy.ts";
+import { START_SESSION } from "./acp-launch-rules.policy.ts";
 import { canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
 import { unpromptedAnswerOf } from "./acp-permission-mode.policy.ts";
 import { noteContextSize } from "./acp-session-context.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
-import { placeKeyOfCard } from "./acp-start-session-approval.service.ts";
+import { permissionInputKey, placeKeyOfCard } from "./acp-start-session-approval.service.ts";
 import { observeTurnUpdate } from "./acp-turn-steer.service.ts";
 
 /*
@@ -47,7 +48,15 @@ function handlePermissionRequest(
   }
   const card = live.drawer.cardForCall(call, "acp");
   // A shell permission mode cannot approve a place on Desktop's behalf.
-  const placeKey = placeKeyOfCard(card);
+  let rules: AcpSessionState["launchRules"];
+  if (card.name === START_SESSION) {
+    rules = state.launchRules;
+  }
+  if (rules?.isDenied === true) {
+    connection.respond(request.id, permissionOutcomeOf(pickPermissionOption(options, "reject")));
+    return;
+  }
+  const placeKey = placeKeyOfCard(card, rules?.shouldAsk);
   if (unprompted !== undefined && !(unprompted === "allow" && placeKey !== undefined)) {
     live.connection.respond(request.id, permissionOutcomeOf(pickPermissionOption(options, unprompted)));
     return;
@@ -66,6 +75,8 @@ function handlePermissionRequest(
     kind: "permission",
     agyRequestId: request.id,
     options,
+    inputKey: placeKey ?? permissionInputKey(card.input),
+    toolUseId,
     placeKey,
   });
   state.deps.writeLine(
@@ -77,7 +88,9 @@ function handlePermissionRequest(
     origin = "desktop";
   }
   const metadata = canUseToolMcpMetadataOf(card.mcpServerName, state, origin);
-  state.deps.writeLine(canUseToolRequest(questionId, { toolUseId, card, ...metadata }));
+  state.deps.writeLine(
+    canUseToolRequest(questionId, { toolUseId, card, ...metadata, isRuleAsk: rules?.shouldAsk }),
+  );
 }
 
 function isDrawnTurnUpdate(update: JsonRecord): boolean {

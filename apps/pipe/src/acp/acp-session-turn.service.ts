@@ -75,7 +75,6 @@ function beginPromptTurn(
 
 async function resolveLiveAfterCancel(
   state: AcpSessionState,
-  live: LiveSession,
   options: { readonly entry: QueuedUserAction; readonly pending: InboxPrompt | undefined },
 ): Promise<LiveSession | undefined> {
   await waitForCancellingPrompt(state);
@@ -87,7 +86,7 @@ async function resolveLiveAfterCancel(
     return undefined;
   }
   if (state.live !== undefined) {
-    return live;
+    return state.live;
   }
   const revived = await state.ensureLive(state.lastParsedMcp);
   if (state.isClosed || !stillAdmitted(state, options.pending)) {
@@ -165,7 +164,7 @@ async function executePromptTurn(
   let hasFinishedTurn = false;
   let inboxAnswered: PromiseWithResolvers<AcpAnswer> | undefined;
   try {
-    const readyLive = await resolveLiveAfterCancel(state, live, { entry, pending });
+    const readyLive = await resolveLiveAfterCancel(state, { entry, pending });
     if (readyLive === undefined) {
       return;
     }
@@ -221,7 +220,12 @@ async function runUserTurn(state: AcpSessionState, entry: QueuedUserAction): Pro
     return;
   }
   const pending = watchInboxPrompt(state, entry);
-  const live = await state.ensureLive({ external: [], sdkNames: [], allNames: [], manifests: new Map() });
+  const verdict = await admittedVerdictOf(state, entry);
+  if (entry.peerDelivery?.isDropped() === true || !stillAdmitted(state, pending)) {
+    return;
+  }
+  // A mode change may have replaced the connection while the prompt waited.
+  const live = await state.ensureLive(state.lastParsedMcp);
   if (state.isClosed || !stillAdmitted(state, pending)) {
     return;
   }
@@ -229,33 +233,30 @@ async function runUserTurn(state: AcpSessionState, entry: QueuedUserAction): Pro
     await reportUnavailableTurn(state, entry, { pending });
     return;
   }
-  const verdict = await admittedVerdictOf(state, entry);
-  if (!stillAdmitted(state, pending)) {
-    return;
-  }
   if (verdict.kind === "block") {
     state.steer.inboxPrompts.delete(entry.uuid);
     state.wakeup?.beforeUserTurn();
-    await answerBlockedPrompt(state, live, { entry, reason: verdict.reason });
+    await answerBlockedPrompt(state, live, { entry, ...verdict });
     return;
   }
   await executePromptTurn(state, live, entry, pending);
 }
 
 function enqueuePriorityNow(state: AcpSessionState, entry: QueuedUserAction, isBusy: boolean): void {
-  if (isBusy) {
-    state.queuedActions.unshift(entry);
-    // A prompt its hooks still read, or blocked, interrupts nothing; it cancels once they let it through.
-    if (!isHeldByHooks(state.hookState, entry.line)) {
-      interruptAcpTurn(state);
+  // A Send Now can jump other messages, never the mode change it waits for.
+  const barrier = state.queuedActions.findLastIndex(
+    (action) => action.kind === "control" && action.beginMode !== undefined,
+  );
+  let at = barrier + 1;
+  if (!isBusy && barrier < 0) {
+    at = state.queuedActions.findIndex((action) => action.kind === "user");
+    if (at < 0) {
+      at = state.queuedActions.length;
     }
-    return;
   }
-  const insertAt = state.queuedActions.findIndex((action) => action.kind === "user");
-  if (insertAt < 0) {
-    state.queuedActions.push(entry);
-  } else {
-    state.queuedActions.splice(insertAt, 0, entry);
+  state.queuedActions.splice(at, 0, entry);
+  if (isBusy && !isHeldByHooks(state.hookState, entry.line)) {
+    interruptAcpTurn(state);
   }
 }
 
@@ -274,9 +275,11 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
   }
   const isQueued = state.isTurnRunning;
   const isPeer = peerDelivery !== undefined;
+  let queuedLive: LiveSession | undefined;
   let enqueued: Promise<void> | undefined;
   if (isQueued && state.live !== undefined) {
-    enqueued = recordEnqueued(state.live, { parsed, uuid, isPeer, log: state.deps.log });
+    queuedLive = state.live;
+    enqueued = recordEnqueued(queuedLive, { parsed, uuid, isPeer, log: state.deps.log });
   }
   const entry: QueuedUserAction = {
     kind: "user",
@@ -288,9 +291,7 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
     enqueued,
   };
   state.queuedActions.push(entry);
-  if (isQueued && state.live !== undefined) {
-    observeQueuedPeerDrop(state, { entry, live: state.live });
-  }
+  observeQueuedPeerDrop(state, { entry, live: queuedLive });
   steerQueuedUser(state, { isFreshOnly: true });
   state.kickActions();
 }

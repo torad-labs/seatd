@@ -46,21 +46,22 @@ function requeueInSendOrder(state: AcpSessionState, entry: QueuedUserAction): vo
   }
 }
 
-/**
- * Picks the next action `runNextAction` may start now: when idle every action starts immediately (and awaits its own
- * hooks inside `runUserTurn`), while during an active `selfTurn` only hook-held or hook-blocked prompts wait.
- */
+/** During a self-turn, skip held prompts for other controls, never for a later mode change. */
 function nextRunnableActionIndex(state: AcpSessionState): number {
-  if (state.wakeup?.isSelfTurnActive() !== true) {
-    return state.queuedActions.findIndex(
-      (action) => action.kind === "control" || !state.cancellingMessageUuids.has(action.uuid),
-    );
+  const selfTurn = state.wakeup?.isSelfTurnActive() === true;
+  for (const [index, action] of state.queuedActions.entries()) {
+    if (action.kind === "control") {
+      if (action.beginMode !== undefined && index > 0) {
+        return -1;
+      }
+      return index;
+    }
+    const held = selfTurn && isHeldByHooks(state.hookState, action.line);
+    if (!(held || state.cancellingMessageUuids.has(action.uuid))) {
+      return index;
+    }
   }
-  return state.queuedActions.findIndex(
-    (action) =>
-      action.kind === "control" ||
-      !(state.cancellingMessageUuids.has(action.uuid) || isHeldByHooks(state.hookState, action.line)),
-  );
+  return -1;
 }
 
 /**
@@ -117,7 +118,7 @@ function markWaitingEnqueued(state: AcpSessionState, live: LiveSession): void {
 /** Removes a queued peer entry and records `peer_delivery_dropped` if its delivery is dropped before submission. */
 function observeQueuedPeerDrop(
   state: AcpSessionState,
-  options: { readonly entry: QueuedUserAction; readonly live: LiveSession },
+  options: { readonly entry: QueuedUserAction; readonly live: LiveSession | undefined },
 ): void {
   const { entry, live } = options;
   entry.peerDelivery?.onDrop((): void => {
@@ -127,7 +128,7 @@ function observeQueuedPeerDrop(
     if (position >= 0) {
       state.queuedActions.splice(position, 1);
     }
-    live.drawer.recordQueueOperation({
+    live?.drawer.recordQueueOperation({
       operation: "remove",
       commandUuid: entry.uuid,
       content: undefined,

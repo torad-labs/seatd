@@ -199,7 +199,13 @@ function settleElicitationResponse(
 
 /** A message the person typed in Desktop, not one an agent sent through the `seatd` inbox or a peer socket. */
 function isTypedByHuman(line: JsonRecord): boolean {
-  return line.seatdInbox !== true && isTypedTurn({ origin: queuedOriginOf(line) });
+  return (
+    line.seatdInbox !== true &&
+    line.text_not_typed !== true &&
+    line.isSynthetic !== true &&
+    line.initiator !== "other" &&
+    isTypedTurn({ origin: queuedOriginOf(line) })
+  );
 }
 
 function canHumanAnswerOpenCard(state: AcpSessionState, line: JsonRecord): boolean {
@@ -227,7 +233,7 @@ function closeOpenCardsForHuman(state: AcpSessionState, line: JsonRecord, isBusy
       settleElicitationCard(state.live, pending, "Answered in chat.");
       state.live?.connection.respond(pending.agyRequestId, { action: "cancel" });
     } else if (pending.kind === "place") {
-      pending.resolve(false);
+      pending.resolve("Session approval cancelled by a new chat message.");
     } else {
       const denied = pickPermissionOption(pending.options, "reject");
       state.live?.connection.respond(pending.agyRequestId, permissionOutcomeOf(denied));

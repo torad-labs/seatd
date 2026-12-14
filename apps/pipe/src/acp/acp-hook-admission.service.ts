@@ -9,62 +9,130 @@ import { commandsFor } from "./acp-hook-settings.policy.ts";
 import { hookEnvOf, payloadBaseOf, runSessionStart } from "./acp-hooks.service.ts";
 import type { PromptAdmission, PromptVerdict } from "./acp-hooks.types.ts";
 import { isInboxEntry } from "./acp-inbox-cancel.service.ts";
-import { recordField } from "./acp-json.policy.ts";
+import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
-import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { interruptAcpTurn } from "./acp-session-detach.service.ts";
+import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
 import { messageTextOf } from "./acp-transcript.policy.ts";
 import { presentUserEntry } from "./acp-turn-prompt.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 import { isTypedTurn, queuedOriginOf } from "./acp-typed-turn.policy.ts";
 
 /*
- * UserPromptSubmit for an `agy` session: a prompt the user typed (never a peer message, which enters the queue
- * elsewhere) is read by its hooks the moment it arrives, after SessionStart's and in the order Desktop sent prompts,
- * while it waits in the queue as Desktop sees it. It neither interrupts a running turn nor is sent until its hooks
- * finish. One they block (Splice's `/login` hook among them) never reaches `agy`: when its turn comes, Desktop is
+ * Only typed messages run UserPromptSubmit, after SessionStart and in the order their modes allow.
+ * A message neither interrupts a running turn nor is sent until its hooks finish.
+ * One they block (Splice's `/login` hook among them) never reaches `agy`: when its turn comes, Desktop is
  * shown it and then the reason, as a turn of its own, so a block never mixes into a running turn's answer. What an
  * allowed prompt's hooks add (`additionalContext`) goes to `agy` with it.
  */
 
 const ALLOWED: PromptVerdict = { kind: "allow", context: undefined };
 
-/** Starts UserPromptSubmit for a typed stdin `line`; `onSettled` runs once its hooks finish. */
+async function waitForMode(pending: Promise<void>): Promise<PromptVerdict | undefined> {
+  try {
+    await pending;
+    return undefined;
+  } catch (error: unknown) {
+    const reason = describeError(error);
+    return { kind: "block", reason, error: reason };
+  }
+}
+
+/** Run Send Now's hooks before stopping a turn that must end for its queued mode to start. */
+function queuedStopMode(
+  state: AcpSessionState,
+  line: JsonRecord,
+): { mode: string; barrier: QueuedAction; canInterrupt(): boolean } | undefined {
+  if (!state.isTurnRunning || line.priority !== "now" || queuedOriginOf(line)?.kind === "peer") {
+    return undefined;
+  }
+  const barrier = state.queuedActions.findLast(
+    (action) => action.kind === "control" && action.beginMode !== undefined,
+  );
+  if (barrier?.kind === "control") {
+    const mode = stringField(barrier.request, "mode");
+    if (mode !== undefined && mode.length > 0) {
+      // The reply belongs to one turn across steers. Interrupting or ending that turn retires it.
+      const target = state.steer.replied;
+      return { mode, barrier, canInterrupt: () => target !== undefined && state.steer.replied === target };
+    }
+  }
+  return undefined;
+}
+
+function isStillQueued(state: AcpSessionState, line: JsonRecord): boolean {
+  return state.queuedActions.some((action) => action.kind === "user" && action.line === line);
+}
+
+/** Every input waits for its mode, but only typed messages run UserPromptSubmit. */
 function admitTypedLine(
   state: AcpSessionState,
   line: JsonRecord,
   onSettled: (verdict: PromptVerdict) => void,
 ): void {
   const found = hooksOf(state);
-  if (found === undefined || !isTypedTurn({ origin: queuedOriginOf(line) })) {
+  let commands: ReturnType<typeof commandsFor> = [];
+  if (found !== undefined && isTypedTurn({ origin: queuedOriginOf(line) })) {
+    commands = commandsFor(found.hooks.table, { event: "UserPromptSubmit" });
+  }
+  const { pendingMode, hookState: session } = state;
+  if (commands.length === 0 && pendingMode === undefined) {
     return;
   }
-  const commands = commandsFor(found.hooks.table, { event: "UserPromptSubmit" });
-  if (commands.length === 0) {
-    return;
-  }
-  const { session } = found;
-  const settled = session.admitting
-    .then(async (): Promise<PromptVerdict> => {
-      await runSessionStart(state);
-      const prompt = messageTextOf(recordField(line, "message")) ?? "";
-      const stdin = userPromptPayload(payloadBaseOf(state, found.hooks), prompt);
-      const env = hookEnvOf(state);
-      return promptVerdictOf(await runCommands(state, { commands, stdin, env, isContextEvent: true }));
-    })
-    .catch((error: unknown): PromptVerdict => {
+  const stopMode = queuedStopMode(state, line);
+  const submit = async (): Promise<PromptVerdict> => {
+    if (found === undefined || commands.length === 0) {
+      return ALLOWED;
+    }
+    await runSessionStart(state);
+    const prompt = messageTextOf(recordField(line, "message")) ?? "";
+    const base = payloadBaseOf(state, found.hooks);
+    const stdin = userPromptPayload(
+      { ...base, permissionMode: stopMode?.mode ?? base.permissionMode },
+      prompt,
+    );
+    const env = hookEnvOf(state);
+    return promptVerdictOf(await runCommands(state, { commands, stdin, env, isContextEvent: true }));
+  };
+  // Only ready prompts join the hook chain. Send Now can stop the turn that keeps the mode queued.
+  const settled = (async (): Promise<PromptVerdict> => {
+    if (pendingMode !== undefined && stopMode === undefined) {
+      const failure = await waitForMode(pendingMode);
+      if (failure !== undefined) {
+        return failure;
+      }
+    }
+    const checked = session.submitting.then(submit).catch((error: unknown): PromptVerdict => {
       state.deps.log(`seatd-pipe: UserPromptSubmit hook failed; allowing prompt: ${describeError(error)}`);
       return ALLOWED;
     });
+    session.submitting = checked.then(() => undefined);
+    const verdict = await checked;
+    if (stopMode === undefined || pendingMode === undefined || verdict.kind === "block") {
+      return verdict;
+    }
+    const waiting = state.isTurnRunning && state.queuedActions.includes(stopMode.barrier);
+    if (waiting && stopMode.canInterrupt() && isStillQueued(state, line)) {
+      interruptAcpTurn(state);
+    }
+    return (await waitForMode(pendingMode)) ?? verdict;
+  })();
   const admission: PromptAdmission = { verdict: undefined, settled };
   session.admissions.set(line, admission);
-  session.admitting = settled.then((verdict: PromptVerdict): void => {
+  const notified = settled.then((verdict: PromptVerdict): void => {
     admission.verdict = verdict;
+    // Mode acceptance can arrive during an earlier queued message. Do not interrupt that turn too.
+    if (stopMode !== undefined && verdict.kind === "allow" && !stopMode.canInterrupt()) {
+      state.kickActions();
+      return;
+    }
     try {
       onSettled(verdict);
     } catch (error: unknown) {
       state.deps.log(`seatd-pipe: UserPromptSubmit settle handler failed: ${describeError(error)}`);
     }
   });
+  session.admitting = session.admitting.then(() => notified);
 }
 
 /** What the queued prompt's hooks decided, once they finished; a prompt no hook reads is allowed. */
@@ -76,7 +144,7 @@ async function admittedVerdictOf(state: AcpSessionState, entry: QueuedUserAction
 async function answerBlockedPrompt(
   state: AcpSessionState,
   live: LiveSession,
-  blocked: { readonly entry: QueuedUserAction; readonly reason: string },
+  blocked: { readonly entry: QueuedUserAction; readonly reason: string; readonly error?: string },
 ): Promise<void> {
   const context = { sessionId: live.sessionId, uuid: (): string => state.deps.uuid() };
   if (isInboxEntry(blocked.entry)) {
@@ -98,7 +166,7 @@ async function answerBlockedPrompt(
   live.drawer.endTurn({
     userMessageUuid: blocked.entry.uuid,
     stopReason: "end_turn",
-    error: undefined,
+    error: blocked.error,
     durationMs: 0,
     usage: EMPTY_USAGE,
     model: state.currentModel,

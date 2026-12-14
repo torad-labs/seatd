@@ -86,7 +86,10 @@ async function openOrResumeAcp(
   return { acpSessionId, isResumed: false, isBriefed: briefed.kind === "result", answer: created };
 }
 
-type InitialConfigResult = { readonly kind: "ok" } | { readonly kind: "ended" };
+type InitialConfigResult =
+  | { readonly kind: "ok" }
+  | { readonly kind: "ended" }
+  | { readonly kind: "refused"; readonly reason: string };
 
 async function sendInitialConfig(
   connection: AcpConnection,
@@ -99,6 +102,9 @@ async function sendInitialConfig(
   }
   if (answer.kind === "refused") {
     deps.log(`${options.refusalPrefix}: ${answer.message}`);
+    if (options.method === "session/set_mode") {
+      return { kind: "refused", reason: options.refusalPrefix };
+    }
   }
   return { kind: "ok" };
 }

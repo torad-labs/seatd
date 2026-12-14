@@ -1,108 +1,17 @@
 import { expect, test } from "bun:test";
+import { controlLine, findControlReply } from "./_acp-fake.ts";
 import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  type FakeAgy,
-  findControlReply,
-  ROSTER_RESULT,
-} from "./_acp-fake.ts";
+  type ApprovalWorld,
+  completeMcp,
+  INPUT,
+  OK_RESULT,
+  openWorld,
+  reply,
+  requests,
+  SERVER,
+} from "./_acp-start-approval.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { JsonRecord, SdkBridgeHandle, SdkBridgeOptions } from "./acp.types.ts";
-import { isJsonRecord, recordField, wireObject } from "./acp-json.policy.ts";
-import { startSdkMcpBridge } from "./acp-mcp-bridge.adapter.ts";
-import { runAcpSession } from "./acp-session.service.ts";
-
-const SERVER = "ccd_session";
-const INPUT = { cwd: "/elsewhere", initiation: "user_asked", prompt: "Prepare the isolated checkout." };
-const OK_RESULT = { content: [{ type: "text", text: "Started." }] };
-
-function requests(emitted: readonly JsonRecord[], subtype: string): readonly JsonRecord[] {
-  return emitted.filter((line) => recordField(line, "request")?.subtype === subtype);
-}
-
-function reply(request: JsonRecord | undefined, body: JsonRecord): JsonRecord {
-  return {
-    type: "control_response",
-    response: wireObject([
-      ["subtype", "success"],
-      ["request_id", request?.request_id],
-      ["response", body],
-    ]),
-  };
-}
-
-interface ApprovalWorld {
-  readonly agy: FakeAgy;
-  readonly emitted: readonly JsonRecord[];
-  readonly stdin: ReturnType<typeof createLineStream>;
-  acpAnswer(): JsonRecord | undefined;
-  call(input?: typeof INPUT): Promise<JsonRecord>;
-  close(): Promise<void>;
-}
-
-async function openWorld(): Promise<ApprovalWorld> {
-  let bridge: SdkBridgeHandle | undefined;
-  let acpAnswer: JsonRecord | undefined;
-  const fake = createFakeAgy(() => ({ kind: "result", result: ROSTER_RESULT }));
-  const agy = {
-    ...fake,
-    connection: {
-      ...fake.connection,
-      respond(_id: unknown, answer: JsonRecord): boolean {
-        acpAnswer = answer;
-        return true;
-      },
-    },
-  };
-  const harness = createSessionHarness({ agy, argv: ["--permission-mode=bypassPermissions"] });
-  const { emitted } = harness;
-  const stdin = createLineStream();
-  const running = runAcpSession(
-    {
-      ...harness.deps,
-      async startSdkBridge(options: SdkBridgeOptions): Promise<SdkBridgeHandle> {
-        bridge = await startSdkMcpBridge(options);
-        return bridge;
-      },
-    },
-    stdin.iterable,
-  );
-  stdin.push(controlLine("init", { subtype: "initialize", sdkMcpServers: [SERVER] }));
-  await waitUntil(() => findControlReply(emitted, "init") !== undefined && bridge !== undefined);
-  if (bridge === undefined) {
-    throw new Error("fixture did not start the bridge");
-  }
-  const { urlPrefix, token } = bridge;
-  return {
-    agy,
-    emitted,
-    stdin,
-    acpAnswer: (): JsonRecord | undefined => acpAnswer,
-    async close(): Promise<void> {
-      stdin.end();
-      await running;
-    },
-    async call(input = INPUT): Promise<JsonRecord> {
-      const response = await fetch(`${urlPrefix}/${SERVER}`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: { name: "start_session", arguments: input },
-        }),
-      });
-      const body: unknown = await response.json();
-      if (!isJsonRecord(body)) {
-        throw new Error("expected a JSON-RPC response object");
-      }
-      return body;
-    },
-  };
-}
+import { arrayField, isJsonRecord, recordField, wireObject } from "./acp-json.policy.ts";
 
 function askAcp(world: ApprovalWorld): void {
   world.agy.emit({
@@ -122,12 +31,6 @@ function askAcp(world: ApprovalWorld): void {
       options: [{ optionId: "allow", kind: "allow_once", name: "Allow" }],
     },
   });
-}
-
-function completeMcp(world: ApprovalWorld, request: JsonRecord | undefined): void {
-  const message = recordField(recordField(request, "request"), "message");
-  const answer = { jsonrpc: "2.0", id: message?.id ?? 1, result: OK_RESULT };
-  world.stdin.push(reply(request, wireObject([["mcp_response", answer]])));
 }
 
 test("a direct loopback session launch waits for Desktop and never forwards a refused place", async () => {
@@ -160,6 +63,20 @@ test("a direct loopback session launch waits for Desktop and never forwards a re
     expect(forwarded).toBeUndefined();
   } finally {
     await started.close();
+  }
+});
+
+test("a malformed replacement input cannot grant a one-time ACP launch", async () => {
+  const world = await openWorld();
+  try {
+    askAcp(world);
+    await waitUntil(() => requests(world.emitted, "can_use_tool").length === 1);
+    const [approval] = requests(world.emitted, "can_use_tool");
+    world.stdin.push(reply(approval, { behavior: "allow", updatedInput: null }));
+    await waitUntil(() => world.acpAnswer() !== undefined);
+    expect(world.acpAnswer()).toEqual({ outcome: { outcome: "cancelled" } });
+  } finally {
+    await world.close();
   }
 });
 
@@ -207,15 +124,37 @@ test("a matching Desktop approval is consumed once by the corresponding MCP laun
   }
 });
 
-test("a new approval can authorize a loopback launch that produced no ACP permission question", async () => {
+test("Desktop still owns the folder approval after listing connectors and receives the approved launch intact", async () => {
   const started = await openWorld();
   try {
-    const calling = started.call();
+    started.stdin.push(controlLine("status", { subtype: "mcp_status" }));
+    await waitUntil(() => findControlReply(started.emitted, "status") !== undefined);
+    const response = recordField(findControlReply(started.emitted, "status"), "response");
+    const server = arrayField(recordField(response, "response"), "mcpServers")
+      .filter(isJsonRecord)
+      .find((row) => row.name === SERVER);
+    // A config here makes Desktop see a second, external server claiming its internal name.
+    expect(server).toMatchObject({ scope: "dynamic" });
+    expect(server).not.toHaveProperty("config");
+
+    const input = { ...INPUT, cwd: "/other folder", prompt: "First line\nSecond line ✓" };
+    const calling = started.call(input);
     await waitUntil(() => requests(started.emitted, "can_use_tool").length === 1);
-    started.stdin.push(reply(requests(started.emitted, "can_use_tool")[0], { behavior: "allow" }));
+    const [approval] = requests(started.emitted, "can_use_tool");
+    started.stdin.push(reply(approval, { behavior: "allow" }));
     await waitUntil(() => requests(started.emitted, "mcp_message").length === 1);
-    completeMcp(started, requests(started.emitted, "mcp_message")[0]);
+    const [forwarded] = requests(started.emitted, "mcp_message");
+    completeMcp(started, forwarded);
     expect(await calling).toMatchObject({ result: OK_RESULT });
+    expect(recordField(approval, "request")).toMatchObject(
+      wireObject([
+        ["mcp_server", { name: SERVER, source: "sdk" }],
+        ["server_policy_ask_only", true],
+        ["input", input],
+      ]),
+    );
+    const message = recordField(recordField(forwarded, "request"), "message");
+    expect(recordField(message, "params")?.arguments).toEqual(input);
   } finally {
     await started.close();
   }

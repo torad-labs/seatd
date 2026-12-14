@@ -16,6 +16,9 @@ const TASK_CANCELED_PATTERN = /^Task id "(?<taskId>[^"]+)" was cancell?ed(?: wit
 const TASK_STILL_RUNNING_PATTERN = /^Background (?:command|workflow) is still running after \d+s:/u;
 const CRON_ITERATION_PATTERN = /\(iteration \d+\)\s*(?:<\/SYSTEM_MESSAGE>\s*)?$/u;
 const EXIT_CODE_PATTERN = /Command exited with code (?<exitCode>\d+)/u;
+// agy can truncate the nested status before its closing brace. The CLI writes the match first.
+const WAIT_RESULT =
+  /Command output:\s*[^\n{]*\{"ok":true,"command":"wait","result":\{"seat":"(?<seat>[\w.:-]+)","matched":"(?<state>idle|working|waiting|dead)"/u;
 const MESSAGE_ERROR_STATUS_PATTERN = /\[Message\][^\n]*?\bstatus=(?:FAILED|ERROR)\b/iu;
 const SUBAGENT_ERROR_PATTERN =
   /^(?:error:|failed:|encountered error in step execution\b|subagent\b[^\n]*?\b(?:failed|errored|crashed|terminated with error)\b)/iu;
@@ -93,12 +96,19 @@ function parseSystemMessage(record: JsonRecord): WakeupTranscriptStep | undefine
     failedTaskId,
     canceledTaskId,
   });
+  let summary = summarySource;
+  if (finishedTaskId !== undefined && status === "completed") {
+    const match = WAIT_RESULT.exec(trimmedSummary)?.groups;
+    if (match !== undefined) {
+      summary = `${match.seat} reached ${match.state}`;
+    }
+  }
   return {
     kind: "wakeup_message",
     sender,
     taskId: finishedTaskId ?? failedTaskId ?? canceledTaskId,
     status,
-    summary: clipText(summarySource),
+    summary: clipText(summary),
   };
 }
 

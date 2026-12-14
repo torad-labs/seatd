@@ -18,7 +18,7 @@ async function configureAndSettle(
   deps: AcpSessionDeps,
   options: Handshaken,
   chosen: { readonly roster: AgyRoster; readonly model: string | undefined },
-): Promise<McpFolderSettled | undefined> {
+): Promise<McpFolderSettled | { readonly reason: string } | undefined> {
   const { sessionOptions } = options;
   const configured = await applyInitialConfig(options.connection, {
     acpSessionId: options.acpSessionId,
@@ -28,6 +28,9 @@ async function configureAndSettle(
     effort: sessionOptions.currentEffort ?? deps.launch.effort,
     permissionMode: sessionOptions.permissionMode,
   });
+  if (configured.kind === "refused") {
+    return configured;
+  }
   if (configured.kind === "ended") {
     return undefined;
   }

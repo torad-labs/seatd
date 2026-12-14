@@ -101,8 +101,25 @@ function mcpStatusResponse(requestId: string, servers: readonly AppliedMcpServer
 
 function canUseToolRequest(
   requestId: string,
-  options: { readonly toolUseId: string; readonly card: ToolCard } & CanUseToolMcpMetadata,
+  options: {
+    readonly toolUseId: string;
+    readonly card: ToolCard;
+    readonly isRuleAsk?: boolean | undefined;
+  } & CanUseToolMcpMetadata,
 ): JsonRecord {
+  let reasonType: string | undefined;
+  let policyOnly = options.isServerPolicyAskOnly;
+  let cause = options.askOnlyFalseCause;
+  let rule: JsonRecord | undefined;
+  if (options.isRuleAsk === true) {
+    reasonType = "rule";
+    policyOnly = false;
+    cause = "other";
+    rule = wireObject([
+      ["source", "flagSettings"],
+      ["tool_name", options.card.name],
+    ]);
+  }
   return wireObject([
     ["type", "control_request"],
     ["request_id", requestId],
@@ -116,8 +133,10 @@ function canUseToolRequest(
         ["title", options.card.title],
         ["display_name", options.card.name],
         ["mcp_server", options.mcpServer],
-        ["server_policy_ask_only", options.isServerPolicyAskOnly],
-        ["ask_only_false_cause", options.askOnlyFalseCause],
+        ["server_policy_ask_only", policyOnly],
+        ["ask_only_false_cause", cause],
+        ["decision_reason_type", reasonType],
+        ["matched_ask_rule", rule],
       ]),
     ],
   ]);

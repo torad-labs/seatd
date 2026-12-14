@@ -1,11 +1,11 @@
 import type { JsonRecord, ToolCard } from "./acp.types.ts";
 import { canUseToolRequest, controlCancelRequest } from "./acp-control-frames.policy.ts";
 import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
-import { isJsonRecord, recordField } from "./acp-json.policy.ts";
+import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
+import { START_SESSION } from "./acp-launch-rules.policy.ts";
 import { canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 
-const START_SESSION = "mcp__ccd_session__start_session";
 const PLACE_FIELDS = ["cwd", "host", "target", "preset", "environment", "repository"] as const;
 const PLACE_APPROVAL_TIMEOUT_MS = 120_000;
 
@@ -25,28 +25,74 @@ function startPlaceKey(input: JsonRecord): string | undefined {
   if (!PLACE_FIELDS.some((field) => typeof input[field] === "string")) {
     return undefined;
   }
+  return permissionInputKey(input);
+}
+
+function permissionInputKey(input: JsonRecord): string {
   return JSON.stringify(input, sortedJsonValue);
 }
 
-function placeKeyOfCard(card: ToolCard): string | undefined {
+function placeKeyOfCard(card: ToolCard, ask = false): string | undefined {
   if (card.name !== START_SESSION) {
     return undefined;
+  }
+  if (ask) {
+    return permissionInputKey(card.input);
   }
   return startPlaceKey(card.input);
 }
 
+function approvedArgumentsMatch(body: JsonRecord, inputKey: string): boolean {
+  if (body.updatedInput === undefined) {
+    return true;
+  }
+  const updated = recordField(body, "updatedInput");
+  return updated !== undefined && permissionInputKey(updated) === inputKey;
+}
+
+/** Desktop can deny, fail to answer, or approve a different input. Only the exact request may run. */
+function permissionDecision(
+  response: JsonRecord,
+  expected: { readonly inputKey: string; readonly toolUseId: string },
+): true | string {
+  if (response.subtype === "error") {
+    const reason = stringField(response, "error");
+    if (reason !== undefined && reason.length > 0) {
+      return `Desktop session approval failed: ${reason}`;
+    }
+    return "Desktop session approval failed.";
+  }
+  const body = recordField(response, "response");
+  if (response.subtype === "success" && body?.behavior === "deny") {
+    const reason = stringField(body, "message");
+    if (reason !== undefined && reason.length > 0) {
+      return `Desktop declined the session location: ${reason}`;
+    }
+    return "Desktop declined the session location.";
+  }
+  if (response.subtype !== "success" || body?.behavior !== "allow") {
+    return "Desktop returned an invalid session approval.";
+  }
+  if (body.toolUseID !== undefined && body.toolUseID !== expected.toolUseId) {
+    return "Desktop answered a different tool call.";
+  }
+  if (!approvedArgumentsMatch(body, expected.inputKey)) {
+    return "Desktop approved different session arguments.";
+  }
+  return true;
+}
+
 function requestPlaceApproval(
   state: AcpSessionState,
-  input: JsonRecord,
-  signal: AbortSignal,
-): Promise<boolean> {
+  { input, inputKey, signal }: { input: JsonRecord; inputKey: string; signal: AbortSignal },
+): Promise<true | string> {
   const { live } = state;
   if (live === undefined || state.isClosed || signal.aborted) {
-    return Promise.resolve(false);
+    return Promise.resolve("Session approval cancelled: the requesting session is no longer active.");
   }
   const requestId = state.deps.uuid();
   const toolUseId = `place_${requestId}`;
-  const deferred = Promise.withResolvers<boolean>();
+  const deferred = Promise.withResolvers<true | string>();
   const card: ToolCard = {
     name: START_SESSION,
     title: "Start a Desktop session",
@@ -54,16 +100,22 @@ function requestPlaceApproval(
     trackedTask: undefined,
     mcpServerName: "ccd_session",
   };
-  const resolved = (isInputAllowed: boolean): void => {
-    const isAllowed = isInputAllowed && !signal.aborted && !state.isClosed && state.live === live;
-    let summary = "Not approved.";
-    if (isAllowed) {
-      summary = "Approved.";
+  const resolved = (decision: true | string): void => {
+    let outcome = decision;
+    if (signal.aborted || state.isClosed || state.live !== live) {
+      outcome = "Session approval cancelled: the requesting session is no longer active.";
     }
-    live.drawer.completeSyntheticToolUse(toolUseId, summary);
-    deferred.resolve(isAllowed);
+    if (outcome === true && state.launchRules?.isDenied === true) {
+      outcome = "Desktop permissions prohibit starting a session.";
+    }
+    if (outcome === true) {
+      live.drawer.completeSyntheticToolUse(toolUseId, "Approved.");
+    } else {
+      live.drawer.completeSyntheticToolUse(toolUseId, outcome, { isError: true });
+    }
+    deferred.resolve(outcome);
   };
-  state.pendingPermissions.set(requestId, { kind: "place", input, resolve: resolved });
+  state.pendingPermissions.set(requestId, { kind: "place", inputKey, toolUseId, resolve: resolved });
   const cancel = (): void => {
     if (state.pendingPermissions.delete(requestId)) {
       state.deps.writeLine(controlCancelRequest(requestId));
@@ -73,7 +125,7 @@ function requestPlaceApproval(
         );
         state.wakeup?.onTurnReadyToEnd();
       }
-      resolved(false);
+      resolved("Desktop session approval timed out.");
     }
   };
   const timer = setTimeout(cancel, state.deps.mcpCallTimeoutMs ?? PLACE_APPROVAL_TIMEOUT_MS);
@@ -90,6 +142,7 @@ function requestPlaceApproval(
       toolUseId,
       card,
       ...canUseToolMcpMetadataOf(card.mcpServerName, state, "desktop"),
+      isRuleAsk: state.launchRules?.shouldAsk,
     }),
   );
   return deferred.promise.finally((): void => {
@@ -102,24 +155,36 @@ function requestPlaceApproval(
 function approveStartPlace(
   state: AcpSessionState,
   request: { readonly serverName: string; readonly message: JsonRecord; readonly signal: AbortSignal },
-): Promise<boolean> {
+): Promise<true | string> {
   const { serverName, message, signal } = request;
   const params = recordField(message, "params");
-  const input = recordField(params, "arguments");
-  if (serverName !== "ccd_session" || params?.name !== "start_session" || input === undefined) {
+  if (serverName !== "ccd_session" || params?.name !== "start_session") {
     return Promise.resolve(true);
   }
-  const key = startPlaceKey(input);
+  if (state.launchRules?.isDenied === true) {
+    return Promise.resolve("Desktop permissions prohibit starting a session.");
+  }
+  const input = recordField(params, "arguments");
+  if (input === undefined) {
+    return Promise.resolve("Desktop session arguments must be an object.");
+  }
+  let key = startPlaceKey(input);
+  if (state.launchRules?.shouldAsk === true && key === undefined) {
+    key = permissionInputKey(input);
+  }
   if (key === undefined) {
     return Promise.resolve(true);
   }
-  if (state.isClosed || signal.aborted || state.permissionMode === "dontAsk") {
-    return Promise.resolve(false);
+  if (state.isClosed || signal.aborted) {
+    return Promise.resolve("Session approval cancelled: the requesting session is no longer active.");
+  }
+  if (state.permissionMode === "dontAsk") {
+    return Promise.resolve("Session location requires Desktop approval, but dontAsk prevents a request.");
   }
   if (state.approvedSessionPlaces.delete(key)) {
     return Promise.resolve(true);
   }
-  return requestPlaceApproval(state, input, signal);
+  return requestPlaceApproval(state, { input, inputKey: key, signal });
 }
 
-export { approveStartPlace, placeKeyOfCard, startPlaceKey };
+export { approveStartPlace, permissionDecision, permissionInputKey, placeKeyOfCard };

@@ -4,7 +4,6 @@ import { EMPTY_USAGE } from "./acp-control.policy.ts";
 import { closeOpenCardsForHuman } from "./acp-elicitation.service.ts";
 import { admitTypedLine } from "./acp-hook-admission.service.ts";
 import { createHookSessionState } from "./acp-hook-runs.service.ts";
-import type { PromptVerdict } from "./acp-hooks.types.ts";
 import { nextRunnableActionIndex } from "./acp-inbox-steer.service.ts";
 import { translatorInput } from "./acp-input-admission.service.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
@@ -16,22 +15,14 @@ import { handleControlResponse, handleQueuedControl } from "./acp-session-contro
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import { finishImmediateControls, handleImmediateControl } from "./acp-session-immediate.service.ts";
 import { ensureLiveSession } from "./acp-session-live.service.ts";
-import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
+import { type AcpSessionState, releaseReadyModes, trackImmediate } from "./acp-session-mcp.service.ts";
 import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts";
 import { enqueueUserLine, runUserTurn } from "./acp-session-turn.service.ts";
 import { isPromptHeld } from "./acp-turn-end.service.ts";
 import { createTurnSteerState, steerQueuedUser } from "./acp-turn-steer.service.ts";
 import { createWakeupCoordinator } from "./acp-wakeup.service.ts";
 
-/*
- * Orchestrates one Claude Desktop stream-json session over `agy acp`:
- * - waits for Desktop's `initialize` control_request so `mcpServers` (external + bridged `sdk` in-app servers) are
- *   handed to `agy` on `session/new` / `session/resume`, and answers `mcp_servers_applied: true`;
- * - keeps stdin non-blocking for `control_response` (`can_use_tool`, `mcp_message`), `interrupt`, `priority: "now"`,
- *   `cancel_async_message`, `stop_task`, `background_tasks`, and `get_context_usage` during turns;
- * - drains incoming ACP updates continuously so post-turn `invoke_subagent` completions still emit `task_notification`;
- * - keeps `<config>/sessions/<pid>.json` from startup to EOF, whether or not `agy` is live.
- */
+/* One Desktop stream-json session. Keep stdin responsive to control replies and interrupts during turns. */
 
 /**
  * Controls a native session applies at once, mid-turn included, from its next model call: `agy` takes model, effort,
@@ -45,22 +36,25 @@ const MID_TURN_CONTROLS: ReadonlySet<string> = new Set([
   "mcp_reconnect",
 ]);
 
-/** A typed prompt its hooks finished reading: `allow` with `now` interrupts a busy session, and either kicks drain. */
-function onTypedLineSettled(state: AcpSessionState, line: JsonRecord, verdict: PromptVerdict): void {
-  if (verdict.kind === "allow") {
-    const isStillQueued = state.queuedActions.some(
-      (action) => action.kind === "user" && action.line === line,
-    );
-    const isBusy = state.isTurnRunning || state.wakeup?.isSelfTurnActive() === true || isPromptHeld(state);
-    if (isStillQueued) {
-      closeOpenCardsForHuman(state, line, isBusy);
-      if (stringField(line, "priority") === "now" && isBusy) {
-        interruptAcpTurn(state);
+/** All inputs wait for the same mode. Only a typed message can close a card or interrupt. */
+function admitUser(state: AcpSessionState, line: JsonRecord, delivery?: PeerDelivery): void {
+  admitTypedLine(state, line, (verdict): void => {
+    if (verdict.kind === "block") {
+      delivery?.drop(verdict.reason);
+    } else {
+      const queued = state.queuedActions.some((action) => action.kind === "user" && action.line === line);
+      if (queued && delivery === undefined) {
+        const busy = state.isTurnRunning || state.wakeup?.isSelfTurnActive() === true || isPromptHeld(state);
+        closeOpenCardsForHuman(state, line, busy);
+        if (stringField(line, "priority") === "now" && busy) {
+          interruptAcpTurn(state);
+        }
       }
+      steerQueuedUser(state);
     }
-    steerQueuedUser(state);
-  }
-  state.kickActions();
+    state.kickActions();
+  });
+  enqueueUserLine(state, line, delivery);
 }
 
 function dispatchInputLine(state: AcpSessionState, rawLine: string, sealInbox: () => void): void {
@@ -99,10 +93,7 @@ function dispatchInputLine(state: AcpSessionState, rawLine: string, sealInbox: (
     }
     state.kickActions();
   } else if (kind === "user") {
-    admitTypedLine(state, parsed, (verdict: PromptVerdict): void =>
-      onTypedLineSettled(state, parsed, verdict),
-    );
-    enqueueUserLine(state, parsed);
+    admitUser(state, parsed);
   }
 }
 
@@ -119,13 +110,18 @@ async function runNextAction(state: AcpSessionState): Promise<void> {
     return;
   }
   try {
-    if (next.kind === "control") {
+    if (next.kind === "user") {
+      state.isDispatchingUser = true;
+      await runUserTurn(state, next);
+    } else if (next.beginMode === undefined) {
       await handleQueuedControl(state, next.requestId, next.request);
     } else {
-      await runUserTurn(state, next);
+      next.beginMode();
     }
   } catch (error: unknown) {
     await recoverFailedAction(state, next, error);
+  } finally {
+    state.isDispatchingUser = false;
   }
   await runNextAction(state);
 }
@@ -198,6 +194,7 @@ function createActionDrain(
   let draining: Promise<void> | undefined;
   const failed = Promise.withResolvers<never>();
   const kick = (): void => {
+    releaseReadyModes(state);
     if (draining !== undefined || state.isClosed) {
       return;
     }
@@ -266,7 +263,7 @@ async function runAcpSession(
   });
   const inbox = await deps.openPeerInbox?.(deps.peerEnv ?? {}, {
     enqueue: (message: PeerWireMessage, peerDelivery: PeerDelivery): void =>
-      enqueueUserLine(state, peerUserLine(message, deps.uuid()), peerDelivery),
+      admitUser(state, peerUserLine(message, deps.uuid()), peerDelivery),
     log: deps.log,
   });
   if (inbox?.closeSync !== undefined) {

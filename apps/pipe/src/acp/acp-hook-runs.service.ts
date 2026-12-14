@@ -22,6 +22,7 @@ function createHookSessionState(): HookSessionState {
   return {
     hasStarted: false,
     started: Promise.withResolvers<void>(),
+    submitting: Promise.resolve(),
     admitting: Promise.resolve(),
     observed: Promise.resolve(),
     pendingContext: undefined,

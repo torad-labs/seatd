@@ -212,7 +212,7 @@ function relayOptionsOf(state: SwitchState): RelayOptions {
     onControlLine: (line: string): ControlDecision => decideControl(state, line),
     onError: state.deps.err,
     isInitLine: isInitializeControlLine,
-    replayStateKeyOf: replayedControlSubtypeOf,
+    replayStateKeyOf: (line: string) => replayedControlSubtypeOf(line, state.activeSwitch !== undefined),
     prepareReplayLine: (line: string): string => prepareReplayLine(state, line),
     userPrefix: USER_LINE_PREFIX,
     onUserLine: (text?: string) => state.openTurn?.onUserLine(text, state.activeSwitch !== undefined),

@@ -11,11 +11,11 @@ import {
 } from "./acp-inbox-cancel.service.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { writeMcpStatus } from "./acp-mcp-status.service.ts";
-import { agyModeOf } from "./acp-permission-mode.policy.ts";
 import { reloadSkills } from "./acp-session-commands.service.ts";
 import { contextWindowOf, writeContextUsage } from "./acp-session-context.service.ts";
-import { detachDeadAcpSession, interruptAcpTurn } from "./acp-session-detach.service.ts";
+import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
+import { scheduleMode } from "./acp-session-mode.service.ts";
 import { handleStopTaskControl } from "./acp-session-stop.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 
@@ -103,6 +103,7 @@ async function cancelQueuedMessage(
   }
   if (!state.isClosed) {
     replyWithdrawn(state, requestId, messageUuid);
+    state.kickActions();
   }
 }
 
@@ -181,57 +182,6 @@ function handleStatusImmediateControl(
   return false;
 }
 
-async function reviveAfterEndedMode(state: AcpSessionState, requestId: string, mode: string): Promise<void> {
-  state.permissionMode = mode;
-  const revived = await state.ensureLive(state.lastParsedMcp);
-  if (state.isClosed) {
-    return;
-  }
-  if (revived === undefined) {
-    state.deps.writeLine(controlError(requestId, state.unusableReason ?? "agy is unavailable"));
-    return;
-  }
-  state.deps.writeLine(controlOk(requestId));
-}
-
-/** Sets the mode, and the `agy` mode that goes with it (`agyModeOf`); a mode `agy` refuses is not set. */
-async function handleSetPermissionMode(
-  state: AcpSessionState,
-  requestId: string,
-  request: JsonRecord,
-): Promise<void> {
-  const mode = stringField(request, "mode");
-  if (mode === undefined || mode.length === 0) {
-    state.deps.writeLine(controlError(requestId, "set_permission_mode: mode must be a string"));
-    return;
-  }
-  const agyMode = agyModeOf(mode);
-  const { live } = state;
-  if (live !== undefined && agyMode !== undefined) {
-    const answer = await live.connection.request("session/set_mode", {
-      sessionId: live.acpSessionId,
-      modeId: agyMode,
-    });
-    if (answer.kind === "ended") {
-      detachDeadAcpSession(state, live.connection);
-      await reviveAfterEndedMode(state, requestId, mode);
-      return;
-    }
-    if (answer.kind !== "result") {
-      if (!state.isClosed) {
-        state.deps.writeLine(
-          controlError(requestId, `set_permission_mode: agy did not take mode ${agyMode}`),
-        );
-      }
-      return;
-    }
-  }
-  state.permissionMode = mode;
-  if (!state.isClosed) {
-    state.deps.writeLine(controlOk(requestId));
-  }
-}
-
 /**
  * Settles once every immediate reply already under way has landed, or the grace runs out: a read that never
  * finishes (a skill folder on a stuck mount, say) never holds shutdown.
@@ -264,7 +214,7 @@ function handleImmediateControl(state: AcpSessionState, requestId: string, reque
     return true;
   }
   if (subtype === "set_permission_mode") {
-    trackImmediate(state, handleSetPermissionMode(state, requestId, request), { requestId });
+    scheduleMode(state, requestId, request);
     return true;
   }
   if (subtype === "reload_skills") {
