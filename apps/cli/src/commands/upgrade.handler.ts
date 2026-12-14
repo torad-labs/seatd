@@ -16,7 +16,7 @@ import type { CliFailure } from "../cli/exit-codes.policy.ts";
 import { type ReportContext, reportFailure, reportSuccess } from "../cli/report.service.ts";
 import type { UpgradeCommand, UpgradeMode } from "../cli/upgrade-command.policy.ts";
 import {
-  databaseOf,
+  databasesOf,
   type Installed,
   installedOf,
   lockOf,
@@ -191,12 +191,13 @@ async function replaceBuild(input: {
   }
   const { rootFlag } = input.context;
   const { env } = input.context.environment;
+  using databases = databasesOf(input.installed, { rootFlag, env });
   const site: ChangeSite = {
     platform,
     staging: staging.value,
     env,
     disk,
-    database: async () => await databaseOf(input.installed, { rootFlag, env }),
+    database: (stage?: "final") => databases.read(stage),
   };
   try {
     if (input.target === undefined) {
@@ -251,6 +252,7 @@ async function changeLocked(
   if (mode.kind === "rollback") {
     kind = "rolledBack";
   }
+  using databases = databasesOf(installed, { rootFlag, env });
   return await finishChange(
     {
       kind,
@@ -268,7 +270,7 @@ async function changeLocked(
       report,
       systemctlFolders: context.host?.systemctlFolders,
       systemdBooted: context.host?.systemdBooted,
-      database: async () => (await databaseOf(installed, { rootFlag, env })).state,
+      database: async () => (await databases.read()).state,
     },
   );
 }

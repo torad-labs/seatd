@@ -2,5 +2,5 @@
 root = "."
 pathIgnorePatterns = ["**/native/target/**", "fixtures/**"]
 concurrentTestGlob = "**/*.integration.test.ts"
-# One browser per test invocation; each web journey owns an isolated context.
-preload = ["./apps/web/e2e/_browser-lifetime.adapter.ts"]
+# Only the compiled programs outlive a web journey, not the browser process.
+preload = ["./apps/web/e2e/_browser-build.adapter.ts"]

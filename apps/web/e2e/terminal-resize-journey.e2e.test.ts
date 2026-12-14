@@ -1,6 +1,6 @@
-import { afterAll, beforeAll, expect, test } from "@seatd/host/_seated-tests";
+import { beforeAll, expect, test } from "@seatd/host/_seated-tests";
 import { chromium } from "playwright";
-import { newBrowserContext } from "./_browser-lifetime.adapter.ts";
+import { journeyContexts } from "./_browser-lifetime.adapter.ts";
 import { startBrowserWorld } from "./_browser-world.adapter.ts";
 import { clickCropTarget } from "./_terminal-crop.adapter.ts";
 import { waitForTerminal } from "./_terminal-journey.adapter.ts";
@@ -17,9 +17,13 @@ let world: Awaited<ReturnType<typeof startBrowserWorld>> | undefined;
 beforeAll(async () => {
   world = await startBrowserWorld();
 }, FIXTURE_TIMEOUT_MS);
-afterAll(async () => {
-  await world?.stop();
-}, JOURNEY_TIMEOUT_MS);
+const newBrowserContext = journeyContexts(
+  chromium,
+  async () => {
+    await world?.stop();
+  },
+  JOURNEY_TIMEOUT_MS,
+);
 
 test(
   "local reflow and a delayed older paint cannot send a wrong target, while typed keys and fresh clicks survive",
@@ -27,7 +31,7 @@ test(
     if (world === undefined) {
       throw new Error("The isolated compiled browser fixture did not start.");
     }
-    const context = await newBrowserContext(chromium, { viewport: { width: 1200, height: 800 } });
+    const context = await newBrowserContext({ viewport: { width: 1200, height: 800 } });
     const page = await context.newPage();
     const delayed = await delayResizeAndPaint(page);
     try {

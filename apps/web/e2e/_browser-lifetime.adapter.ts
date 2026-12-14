@@ -1,11 +1,12 @@
-import { afterAll } from "bun:test";
 import { ofThisPlatform } from "@seatd/host/_platform-tests";
-import { removeBuiltPrograms } from "./_browser-build.adapter.ts";
+import { afterAll } from "@seatd/host/_seated-tests";
 import type { typeMarker } from "./_terminal-journey.adapter.ts";
 
 type Page = Parameters<typeof typeMarker>[0];
 interface BrowserLaunchOptions {
   readonly executablePath: string;
+  readonly headless: true;
+  readonly chromiumSandbox: true;
 }
 
 interface BrowserContextOptions {
@@ -29,43 +30,48 @@ interface BrowserType {
   launch(options: BrowserLaunchOptions): Promise<Browser>;
 }
 
-/** Where each platform keeps the Chrome the journeys drive, unless `SEATD_WEB_TEST_CHROMIUM` names another. */
+/** Where each platform keeps the Chrome the journeys drive, unless SEATD_WEB_TEST_CHROMIUM names another. */
 const CHROME_PATH = ofThisPlatform({
   linux: "/usr/bin/google-chrome",
   darwin: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 });
 
-let browser: Promise<Browser> | undefined;
-let stopping: Promise<void> | undefined;
-
-function browserForSuite(browserType: BrowserType): Promise<Browser> {
-  const options = {
-    executablePath: Bun.env.SEATD_WEB_TEST_CHROMIUM ?? CHROME_PATH,
-    headless: true,
-    chromiumSandbox: true,
-  };
-  browser ??= browserType.launch(options);
-  return browser;
-}
-
-async function newBrowserContext(
+/** One lazy browser per journey file, one isolated context per viewer. Close it within the journey's own
+ * teardown budget: Playwright's graceful close alone can consume the entire default Bun hook deadline. */
+function journeyContexts(
   browserType: BrowserType,
-  options?: BrowserContextOptions,
-): Promise<BrowserContext> {
-  return (await browserForSuite(browserType)).newContext(options);
+  stopWorld: () => Promise<void>,
+  cleanupMs: number,
+): (options?: BrowserContextOptions) => Promise<BrowserContext> {
+  let browser: Promise<Browser> | undefined;
+  afterAll(async () => {
+    // Bun stops running subsequent hooks when one fails. Neither owner may strand the other.
+    const results = await Promise.allSettled([stopWorld(), closeBrowser(browser)]);
+    const failures = results.filter((result) => result.status === "rejected");
+    if (failures.length > 0) {
+      throw new AggregateError(
+        failures.map((failure) => failure.reason),
+        "Browser journey cleanup failed",
+      );
+    }
+  }, cleanupMs);
+
+  return async (options?: BrowserContextOptions): Promise<BrowserContext> => {
+    browser ??= browserType.launch({
+      executablePath: Bun.env.SEATD_WEB_TEST_CHROMIUM ?? CHROME_PATH,
+      headless: true,
+      chromiumSandbox: true,
+    });
+    return await (await browser).newContext(options);
+  };
 }
 
-function stopBrowser(): Promise<void> {
-  if (browser === undefined) {
-    return Promise.resolve();
+async function closeBrowser(browser: Promise<Browser> | undefined): Promise<void> {
+  // A rejected launch already failed its caller; there is no browser to close in that case.
+  const [launch] = await Promise.allSettled([browser]);
+  if (launch.status === "fulfilled") {
+    await launch.value?.close();
   }
-  stopping ??= browser.then((current) => current.close());
-  return stopping;
 }
 
-// This module is preloaded once, so its root afterAll runs after the complete Bun test invocation. bun test runs no
-// exit handler, so this is where the programs every browser world shared are removed.
-afterAll(stopBrowser);
-afterAll(removeBuiltPrograms);
-
-export { newBrowserContext };
+export { journeyContexts };

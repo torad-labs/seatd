@@ -1464,8 +1464,9 @@ In order:
    `DATABASE_NEWER` and nothing is replaced; this is what stops a `--to` an older release or a `--rollback` from
    leaving the daemon unable to start. The database is read just before the swap, after the download and the trial,
    and it is every `seatd.db` a running daemon of this user holds open (wherever its root is: a drop-in's
-   `SEATD_ROOT`, a second daemon on another root), the one in the root `seatd.service`'s `Environment=` names (drop-ins
-   included, as `systemctl --user show` merges them), for a daemon not running now, and the one this shell's root
+   `SEATD_ROOT`, a second daemon on another root), those in roots named by the systemd user manager and
+   `seatd.service`'s `Environment=` and `EnvironmentFile=` (including drop-ins and the daemon's default root
+   under its own `HOME` or `XDG_STATE_HOME`), and the one this shell's root
    names (`--root`, `SEATD_ROOT`, or the default), the newest deciding. Only processes named `seatd-daemon` or
    `seatd` (the multi-call binary, whose daemon runs as `seatd daemon`) are read, as no other program opens
    `seatd.db`. On Linux each one's descriptors are read from their links in `/proc/<pid>/fd` alone, so a file on a
@@ -1475,16 +1476,22 @@ In order:
    it was kept (`.seatd-previous/.database-schema`); with neither, it is `DATABASE_UNKNOWN` over an existing database.
    A database that cannot be read, or a running seatd process whose open files cannot be read, is `DATABASE_UNKNOWN`
    for a move to a build that opens a lower schema than the one in place; a build that opens at least as much is let
-   through, since it opens anything the build in place does. With no daemon running, no root named by the unit, and no
-   database at this shell's root, as on a fresh install, any build is let through. A root set only through the unit's
-   `EnvironmentFile=` is not seen while the daemon is stopped: run `seatd upgrade` with that `SEATD_ROOT` (or
-   `--root`), or with the daemon running.
+   through only if it also opens every database that could be read. A missing optional environment file is skipped.
+   An unreadable required file, a wildcard file path, or a user manager that cannot answer leaves the schema
+   unknown. If no source has a database, any build is let through.
 5. The build in place is kept first, by hard link into the run's private folder, and both journals the swap needs are
    written there and flushed with everything else, then the first is renamed beside the build. Then each new file is
    renamed over the old one, libraries first, then `seatd`, then the links, so every path names a whole old file or a whole new one at every moment and a
    running program keeps the file it has open. An applet that was a regular file, as some older hand installs made,
    becomes the link the release has; the file is kept. If a rename fails, what was placed is put back with renames
-   alone, which need no free space. The second journal is then renamed over the first (no new space either), the kept
+   alone, which need no free space. Before committing a move to a lower or unknown schema, the database is read
+   again, including paths held by daemons that have since exited. The final read reserves the SQLite writer
+   without writing data, so it cannot miss a pending migration in the write-ahead log. If the database is busy,
+   has migrated past the target, or systemd reports that `seatd.service` is still starting, the original files are
+   restored without rotating the backup. The service may have loaded the outgoing build before it opened SQLite.
+   The reservation ends with the swap; let any manually launched daemon finish starting before downgrading.
+   Recovery refuses a placing journal missing its second draft, leaving both builds and the journal untouched.
+   The second journal is then renamed over the first (no new space either), the kept
    build becomes `<folder>/.seatd-previous`, which `--rollback` puts back the same way (a second `--rollback` undoes
    the first), and the journal is removed.
 6. Under `systemctl --user`, `seatd.service` is restarted if it is active and its `ExecStart` runs a program from this

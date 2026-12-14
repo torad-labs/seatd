@@ -44,19 +44,9 @@ describe("the services an upgrade restarts", () => {
       ],
       holder: "not restarted",
     });
-    // The daemon unit's Environment= is read with the database, as often as that is; the units are asked in order.
-    const asked = (await systemctlCalls(systemd.log)).filter(
-      (call) => !call.endsWith("--property=Environment --value"),
-    );
-    expect(asked).toEqual([
-      "--user is-active seatd.service",
-      "--user show seatd.service --property=ExecStart --value",
-      "--user restart seatd.service",
-      "--user is-active seatd-agy-mirror.service",
-      "--user is-active seatd-web.service",
-      "--user show seatd-web.service --property=ExecStart --value",
-      "--user restart seatd-web.service",
-    ]);
+    // Database discovery also queries the manager. Only restarts change a unit.
+    const asked = (await systemctlCalls(systemd.log)).filter((call) => call.startsWith("--user restart "));
+    expect(asked).toEqual(["--user restart seatd.service", "--user restart seatd-web.service"]);
   });
 
   test("with no systemctl, the files are replaced and no unit is named", async () => {

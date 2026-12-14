@@ -322,9 +322,10 @@ a power loss, is settled by the next `seatd upgrade`: back to the old build whil
 forward to the new one once a daemon of the new build (started by a reboot or a service restart from the half-replaced
 folder) has migrated it, and left untouched, saying where each build is, when neither can. That run stops after
 settling; run `seatd upgrade` again for the change you wanted. The database it judges by is the one each running
-daemon holds open, the one in the root `seatd.service`'s `Environment=` names, and your shell's; if your unit sets
-its root only through an `EnvironmentFile=`, run `seatd upgrade` with the daemon running or with that `SEATD_ROOT`,
-so the right database is read. Without systemd (macOS), restart the daemon as in step 3. See
+daemon holds open, your shell's database, and those named by the systemd user manager, `Environment=` and
+`EnvironmentFile=` for `seatd.service`, even between daemon restarts. A downgrade checks again after replacing
+the files, before rotating the backup. If a migration made the target incompatible, the original build is restored.
+Without systemd (macOS), restart the daemon as in step 3. See
 [cli-reference.md](cli-reference.md#upgrade). By hand, or for a build from source:
 
 1. Build again, or fetch and unpack the new release.

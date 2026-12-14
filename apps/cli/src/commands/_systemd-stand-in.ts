@@ -18,12 +18,16 @@ async function run(command: readonly string[]): Promise<void> {
 interface SystemdShape {
   readonly failing?: string | undefined;
   readonly isUnreachable?: boolean | undefined;
+  readonly isStarting?: boolean;
   /** The folder whose seatd-daemon the units' ExecStart names. */
   readonly runs: string;
   /** A shell command a restart of seatd.service runs first, as a new daemon migrating the database before it fails. */
   readonly onRestart?: string | undefined;
   /** What the units' Environment= shows, as `systemctl show` prints it; none unless given. */
   readonly environment?: string | undefined;
+  readonly managerEnvironment?: string;
+  readonly unsetEnvironment?: string;
+  readonly environmentFiles?: string;
 }
 
 /** A `systemctl` that answers as a user manager would for `shape`, and writes down every call. */
@@ -37,18 +41,31 @@ async function systemdStandIn(
   if (shape.isUnreachable === true) {
     lines.push("echo 'Failed to connect to bus: No medium found' >&2", "exit 1");
   }
+  if (shape.isStarting === true) {
+    lines.push('if [ "$2" = is-active ] && [ "$3" = seatd.service ]; then echo activating; exit 3; fi');
+  }
   lines.push(
     "shift",
     'case "$1" in',
     `  is-active) for unit in ${RUNNING_UNITS.join(" ")}; do [ "$unit" = "$2" ] && { echo active; exit 0; }; done; echo inactive; exit 3 ;;`,
-    `  show) [ "$3" = --property=Environment ] && { echo '${shape.environment ?? ""}'; exit 0; }; echo "{ path=${shape.runs}/seatd-daemon ; argv[]=${shape.runs}/seatd-daemon ; ignore_errors=no }"; exit 0 ;;`,
+
+    `  show) [ "$2" = --property=Environment ] && { cat '${folder}/manager'; exit 0; }; case "$3" in`,
+    `    --property=Environment) cat '${folder}/environment' ;;`,
+    `    --property=UnsetEnvironment) cat '${folder}/unset' ;;`,
+    `    --property=EnvironmentFiles) cat '${folder}/files' ;;`,
+    `    *) echo "{ path=${shape.runs}/seatd-daemon ; argv[]=${shape.runs}/seatd-daemon ; ignore_errors=no }" ;;`,
+    "    esac ;;",
     `  restart) [ "$2" = seatd.service ] && { ${shape.onRestart ?? "true"}; }; [ "$2" = '${shape.failing ?? ""}' ] && { echo "Job for $2 failed." >&2; exit 1; }; exit 0 ;;`,
+    "  *) exit 1 ;;",
     "esac",
-    "exit 1",
     "",
   );
   await Bun.write(`${folder}/systemctl`, lines.join("\n"));
   await run(["chmod", "755", `${folder}/systemctl`]);
+  await Bun.write(`${folder}/manager`, shape.managerEnvironment ?? "");
+  await Bun.write(`${folder}/environment`, shape.environment ?? "");
+  await Bun.write(`${folder}/unset`, shape.unsetEnvironment ?? "");
+  await Bun.write(`${folder}/files`, shape.environmentFiles ?? "");
   await Bun.write(log, "");
   return { folder, log };
 }

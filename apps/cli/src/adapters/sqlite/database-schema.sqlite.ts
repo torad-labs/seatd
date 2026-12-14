@@ -11,30 +11,65 @@ type DatabaseSchema =
   | { readonly kind: "at"; readonly schema: number }
   | { readonly kind: "unreadable"; readonly reason: string };
 
-/** The schema of the database at `path`, read-only. */
-async function databaseSchemaAt(path: string): Promise<DatabaseSchema> {
-  if (!(await Bun.file(path).exists())) {
-    return { kind: "absent" };
+/** Held only for finalizing a downgrade. A read-only WAL snapshot can predate an outstanding migration.
+ * Reserve the writer without writing, through the journal decision. Close rolls back the empty transaction. */
+class SchemaReservations implements Disposable {
+  private readonly held = new Map<string, Database>();
+
+  reserve(path: string, identity: string): Database {
+    const current = this.held.get(identity);
+    if (current !== undefined) {
+      return current;
+    }
+    const connection = new Database(path, { readwrite: true, create: false });
+    try {
+      connection.run("PRAGMA busy_timeout = 0");
+      connection.run("BEGIN IMMEDIATE");
+    } catch (error: unknown) {
+      connection.close();
+      throw error;
+    }
+    this.held.set(identity, connection);
+    return connection;
   }
-  let database: Database | undefined;
+
+  [Symbol.dispose](): void {
+    for (const connection of this.held.values()) {
+      connection.close();
+    }
+  }
+}
+
+/** Never create a database. A missing file and a file we cannot inspect are different answers. */
+async function databaseSchemaAt(path: string, reservations?: SchemaReservations): Promise<DatabaseSchema> {
+  let reader: Database | undefined;
   try {
-    database = new Database(path, { readonly: true });
-    // A running daemon may be writing; a read waits for it a moment rather than failing at once.
-    database.run("PRAGMA busy_timeout = 5000");
+    const file = await Bun.file(path).stat();
+    let database: Database;
+    if (reservations === undefined) {
+      reader = new Database(path, { readonly: true });
+      reader.run("PRAGMA busy_timeout = 5000");
+      database = reader;
+    } else {
+      database = reservations.reserve(path, `${file.dev}:${file.ino}`);
+    }
     const row = database
       .query<{ version: number }, []>("SELECT user_version AS version FROM pragma_user_version")
       .get();
     return { kind: "at", schema: row?.version ?? 0 };
   } catch (error: unknown) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return { kind: "absent" };
+    }
     let reason = String(error);
     if (error instanceof Error) {
       reason = error.message;
     }
     return { kind: "unreadable", reason };
   } finally {
-    database?.close();
+    reader?.close();
   }
 }
 
 export type { DatabaseSchema };
-export { databaseSchemaAt };
+export { databaseSchemaAt, SchemaReservations };

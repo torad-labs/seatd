@@ -1,6 +1,6 @@
-import { afterAll, beforeAll, expect, test } from "@seatd/host/_seated-tests";
+import { beforeAll, expect, test } from "@seatd/host/_seated-tests";
 import { chromium } from "playwright";
-import { newBrowserContext } from "./_browser-lifetime.adapter.ts";
+import { journeyContexts } from "./_browser-lifetime.adapter.ts";
 import { startBrowserWorld } from "./_browser-world.adapter.ts";
 import { visibleText } from "./_terminal-journey.adapter.ts";
 import {
@@ -28,9 +28,13 @@ beforeAll(async () => {
   world = await startBrowserWorld();
 }, FIXTURE_TIMEOUT_MS);
 
-afterAll(async () => {
-  await world?.stop();
-}, CLEANUP_TIMEOUT_MS);
+const newBrowserContext = journeyContexts(
+  chromium,
+  async () => {
+    await world?.stop();
+  },
+  CLEANUP_TIMEOUT_MS,
+);
 
 test(
   "terminal applications receive mode-aware physical keys, touch arrows and mouse reports",
@@ -38,7 +42,7 @@ test(
     if (world === undefined) {
       throw new Error("The isolated browser fixture did not start.");
     }
-    const context = await newBrowserContext(chromium, { viewport: { width: 1600, height: 900 } });
+    const context = await newBrowserContext({ viewport: { width: 1600, height: 900 } });
     try {
       const page = await context.newPage();
       const receipts = observeTerminalSizes(page);

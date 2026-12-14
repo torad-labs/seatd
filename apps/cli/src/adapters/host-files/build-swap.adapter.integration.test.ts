@@ -155,48 +155,52 @@ describe("moving the journal on to keeping", () => {
     });
   });
 
-  test("failing puts the old build back while it opens the database, and says so", () => {
-    const { folder, staging, swap, before } = preparedSwap();
-    rmSync(`${staging}/journal-keeping`);
-
-    expect(completeSwap(swap, { kind: "at", schema: A_OPENS })).toMatchObject({
-      ok: false,
-      error: { code: "INSTALL_FAILED", reason: expect.stringContaining("the build that was there is back") },
-    });
-    expect(pictureOf(folder)).toEqual(before);
-    expect(leftovers(folder)).toEqual([]);
-  });
-
-  test("failing once the database is past the old build leaves the new one in place and says what the next run does, which it then does", async () => {
+  test("a missing draft interrupts even a swap the database would let us undo", async () => {
     const { folder, staging, swap } = preparedSwap();
     rmSync(`${staging}/journal-keeping`);
 
-    const done = completeSwap(swap, { kind: "at", schema: B_OPENS });
+    expect(
+      await completeSwap(swap, () =>
+        Promise.resolve({ state: { kind: "at", schema: A_OPENS }, path: "seatd.db" }),
+      ),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "INSTALL_INTERRUPTED", reason: expect.stringContaining("journal-keeping") },
+    });
+    expect(readdirSync(folder)).toContain(JOURNAL_FILE);
+  });
+
+  test("a missing keeping draft leaves a migrated install interrupted, without rotating the backup", async () => {
+    const { folder, staging, swap } = preparedSwap();
+    rmSync(`${staging}/journal-keeping`);
+
+    const done = await completeSwap(swap, () =>
+      Promise.resolve({ state: { kind: "at", schema: B_OPENS }, path: "seatd.db" }),
+    );
 
     expect(done).toMatchObject({
       ok: false,
       error: {
         code: "INSTALL_INTERRUPTED",
-        reason: expect.stringContaining(
-          "the next seatd upgrade puts seatd 1.0.0 back while the database is at a schema it opens, and otherwise finishes placing seatd 2.0.0",
-        ),
+        reason: expect.stringContaining("journal-keeping"),
+        hint: expect.stringContaining("by hand"),
       },
     });
+    const left = pictureOf(folder);
     expect(await recoverSwap(folder, { database: at(B_OPENS) })).toMatchObject({
-      ok: true,
-      value: { kind: "finished" },
+      ok: false,
+      error: { code: "INSTALL_INTERRUPTED", reason: expect.stringContaining("journal-keeping") },
     });
-    expect(pictureOf(folder)["/seatd"]).toBe(`file 755: ${buildScript("2.0.0")}`);
-    expect(leftovers(folder)).toEqual([]);
+    expect(pictureOf(folder)).toEqual(left);
   });
 });
 
 describe("a swap whose placing fails", () => {
-  test("puts back what it placed with renames alone, and the folder holds the old build", () => {
+  test("puts back what it placed with renames alone, and the folder holds the old build", async () => {
     const { folder, staging, swap, before } = preparedSwap();
     rmSync(`${staging}/next/seatd`);
 
-    const done = completeSwap(swap, NO_DATABASE);
+    const done = await completeSwap(swap, () => Promise.resolve({ state: NO_DATABASE, path: "seatd.db" }));
 
     expect(done).toMatchObject({ ok: false, error: { code: "INSTALL_FAILED" } });
     expect(pictureOf(folder)).toEqual(before);
@@ -209,7 +213,7 @@ describe("a swap whose placing fails", () => {
     rmSync(`${folder}/seatd`);
     mkdirSync(`${folder}/seatd/blocked`, { recursive: true });
 
-    const done = completeSwap(swap, NO_DATABASE);
+    const done = await completeSwap(swap, () => Promise.resolve({ state: NO_DATABASE, path: "seatd.db" }));
 
     expect(done).toMatchObject({ ok: false, error: { code: "INSTALL_INTERRUPTED" } });
     expect(readdirSync(folder)).toContain(JOURNAL_FILE);
@@ -232,6 +236,8 @@ describe("a swap whose private folder is gone", () => {
   test.each([
     ["its whole folder", ""],
     ["the old build it kept", "/kept"],
+    ["the next build", "/next"],
+    ["the draft for keeping", "/journal-keeping"],
   ])("missing %s is left as it is, and says so", async (_case, part) => {
     const { folder, staging } = cutOff(2);
     rmSync(`${staging}${part}`, { recursive: true });

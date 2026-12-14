@@ -1,9 +1,9 @@
-import { afterAll, beforeAll, expect, test } from "@seatd/host/_seated-tests";
+import { beforeAll, expect, test } from "@seatd/host/_seated-tests";
 import { readCaptureResult } from "@seatd/protocol/verb-capture";
 import { readWorkspaceResult } from "@seatd/protocol/verb-workspace";
 import { chromium } from "playwright";
 import { terminalReceipts } from "./_browser-lifecycle.adapter.ts";
-import { newBrowserContext } from "./_browser-lifetime.adapter.ts";
+import { journeyContexts } from "./_browser-lifetime.adapter.ts";
 import {
   initialTargetUrl,
   navigationRequests,
@@ -39,11 +39,18 @@ beforeAll(async () => {
     "--norc",
   ]);
 }, FIXTURE_TIMEOUT_MS);
-afterAll(async () => {
-  await world?.command?.(["stop", TARGET]);
-  await world?.command?.(["undeclare", TARGET]);
-  await world?.stop();
-}, JOURNEY_TIMEOUT_MS);
+const newBrowserContext = journeyContexts(
+  chromium,
+  async () => {
+    try {
+      await world?.command?.(["stop", TARGET]);
+      await world?.command?.(["undeclare", TARGET]);
+    } finally {
+      await world?.stop();
+    }
+  },
+  JOURNEY_TIMEOUT_MS,
+);
 
 function fixtureOf(): NonNullable<typeof world> & { controlInvitation(): Promise<string> } {
   if (world?.controlInvitation === undefined) {
@@ -56,7 +63,7 @@ test(
   "fresh Control bootstrap attaches and resizes only the explicit seat before any user selection",
   async () => {
     const fixture = fixtureOf();
-    const context = await newBrowserContext(chromium, { viewport: DESKTOP });
+    const context = await newBrowserContext({ viewport: DESKTOP });
     try {
       const page = await context.newPage();
       const requests = navigationRequests(page);
@@ -112,7 +119,7 @@ test(
       throw new Error("Cannot create layout metadata through the public gateway.");
     }
     const { workspace } = created.value;
-    const context = await newBrowserContext(chromium, { viewport: DESKTOP });
+    const context = await newBrowserContext({ viewport: DESKTOP });
     try {
       const page = await context.newPage();
       const requests = navigationRequests(page);
@@ -158,7 +165,7 @@ test(
   "missing explicit seat stays refused across polling and reconnect until a user chooses a seat",
   async () => {
     const fixture = fixtureOf();
-    const context = await newBrowserContext(chromium, { viewport: DESKTOP });
+    const context = await newBrowserContext({ viewport: DESKTOP });
     try {
       const page = await context.newPage();
       const receipts = await terminalReceipts(page);
@@ -199,7 +206,7 @@ test(
   "missing or invalid workspace targets never fall back to another program",
   async () => {
     const fixture = fixtureOf();
-    const context = await newBrowserContext(chromium, { viewport: DESKTOP });
+    const context = await newBrowserContext({ viewport: DESKTOP });
     try {
       const page = await context.newPage();
       const requests = navigationRequests(page);

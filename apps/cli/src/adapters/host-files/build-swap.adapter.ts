@@ -1,6 +1,11 @@
 import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
-import type { DatabaseState } from "../../upgrade/database-guard.policy.ts";
+import {
+  type DatabaseNow,
+  type DatabaseRefusal,
+  databaseRefusal,
+  mayOpenLess,
+} from "../../upgrade/database-guard.policy.ts";
 import {
   directionOf,
   journalText,
@@ -21,9 +26,10 @@ import {
   keepReplaced,
   moveJournal,
   placeName,
+  placeRemaining,
+  restoreBuild,
   type Swap,
   stagingOf,
-  undoSwap,
 } from "./swap-steps.adapter.ts";
 
 /*
@@ -142,11 +148,19 @@ function whyNotBack(direction: SwapDirection): string {
  * After placing failed with the journal at "placing": the old build put back when the database still allows it, and
  * otherwise the folder left for the next run, saying what that run will do.
  */
-function putBack(
+async function putBack(
   swap: Swap,
-  input: { readonly cause: string; readonly database: DatabaseState },
-): InstallRefusal {
-  const direction = directionOf({ ...swap.journal, phase: "placing" }, input.database);
+  input: { readonly cause: string; database(stage?: "final"): Promise<DatabaseNow> },
+): Promise<InstallRefusal> {
+  const journal = { ...swap.journal, phase: "placing" } as const;
+  if (entryAt(draftOf(swap, "keeping")).kind !== "file") {
+    return {
+      code: "INSTALL_INTERRUPTED",
+      reason: `replacing the build failed and ${draftOf(swap, "keeping")} is missing; the journal and both builds are retained`,
+      hint: "inspect the folder and install a compatible build by hand (docs/deployment.md)",
+    };
+  }
+  const direction = directionOf(journal, (await input.database("final")).state);
   if (direction.kind !== "undo") {
     return {
       code: "INSTALL_INTERRUPTED",
@@ -154,7 +168,15 @@ function putBack(
     };
   }
   try {
-    undoSwap(swap);
+    restoreBuild(swap);
+    if (mayOpenLess(journal.fromOpens, journal.toOpens)) {
+      const after = directionOf(journal, (await input.database("final")).state);
+      if (after.kind !== "undo") {
+        placeRemaining(swap);
+        return { code: "INSTALL_INTERRUPTED", reason: `${whyNotBack(after)}; ${nextRunText(journal)}` };
+      }
+    }
+    endSwap(swap);
   } catch (undoError: unknown) {
     return {
       code: "INSTALL_INTERRUPTED",
@@ -167,11 +189,28 @@ function putBack(
   };
 }
 
+/** A downgrade refused after placement leaves the earlier rollback slot as well as the original build intact. */
+function restoreAfterRefusal(swap: Swap, refused: DatabaseRefusal): InstallRefusal | DatabaseRefusal {
+  try {
+    restoreBuild(swap);
+    endSwap(swap);
+    return { ...refused, reason: `${refused.reason}; the original build was restored` };
+  } catch (error: unknown) {
+    return {
+      code: "INSTALL_INTERRUPTED",
+      reason: `${refused.reason}; restoring the original build failed (${causeOf(error)}); ${nextRunText(swap.journal)}`,
+    };
+  }
+}
+
 /**
  * Every name placed after the journal, then the kept build moved and the journal ended: the whole swap after prepare.
- * `database` is the database as read just before, which decides whether a failure part way puts the old build back.
+ * Keep the placing journal and both builds until a downgrade has seen any migration during placement.
  */
-function completeSwap(swap: Swap, database: DatabaseState): Result<readonly SwapName[], InstallRefusal> {
+async function completeSwap(
+  swap: Swap,
+  database: (stage?: "final") => Promise<DatabaseNow>,
+): Promise<Result<readonly SwapName[], InstallRefusal | DatabaseRefusal>> {
   try {
     moveJournal(swap, "placing");
   } catch (error: unknown) {
@@ -186,10 +225,24 @@ function completeSwap(swap: Swap, database: DatabaseState): Result<readonly Swap
       placeName(swap, entry.name);
     }
     flushPath(swap.folder, swap.disk);
+    const { fromOpens, toOpens, to } = swap.journal;
+    if (mayOpenLess(toOpens, fromOpens)) {
+      const current = await database("final");
+      const refusal = databaseRefusal({
+        version: to,
+        schema: toOpens,
+        inPlace: fromOpens,
+        database: current.state,
+        path: current.path,
+      });
+      if (refusal !== undefined) {
+        return err(restoreAfterRefusal(swap, refusal));
+      }
+    }
     // The rename alone: once it is done the journal says "keeping", and nothing after it may put the old build back.
     renameSync(draftOf(swap, "keeping"), `${swap.folder}/${JOURNAL_FILE}`);
   } catch (error: unknown) {
-    return err(putBack(swap, { cause: causeOf(error), database }));
+    return err(await putBack(swap, { cause: causeOf(error), database }));
   }
   try {
     flushPath(swap.folder, swap.disk);

@@ -1,3 +1,6 @@
+import { err, ok, type Result } from "@seatd/protocol/protocol-result";
+import { environmentFiles, ROOTS } from "./root-environment.adapter.ts";
+
 /*
  * The user's systemd, as `seatd upgrade` asks it: whether a unit is running, which program it runs, the environment
  * it gives that program, and a restart.
@@ -119,28 +122,69 @@ async function unitProgram(
   return EXEC_PATH.exec(run.stdout)?.groups?.path;
 }
 
-/**
- * The variables `unit` sets for its program with Environment= lines, its drop-ins' included, as the manager merged
- * them; undefined when that cannot be read. EnvironmentFile= is not read: the manager reads those files only as it
- * starts the unit.
- */
-async function unitEnvironment(
+/** Keep each source separate: the newest database at any named root decides, not just the last assignment. */
+async function unitEnvironments(
   program: string,
   input: { readonly unit: string; readonly env: Env },
-): Promise<Readonly<Record<string, string>> | undefined> {
-  const run = await systemctl(program, {
-    words: ["show", input.unit, "--property=Environment", "--value"],
-    env: input.env,
-  });
-  if (run.exitCode !== 0) {
-    return undefined;
+): Promise<readonly Result<Env, string>[]> {
+  const { env, unit } = input;
+  const [run, userEnvironment, list, unset] = await Promise.all([
+    systemctl(program, { words: ["show", unit, "--property=Environment", "--value"], env }),
+    systemctl(program, { words: ["show", "--property=Environment", "--value"], env }),
+    systemctl(program, { words: ["show", unit, "--property=EnvironmentFiles", "--value"], env }),
+    systemctl(program, { words: ["show", unit, "--property=UnsetEnvironment", "--value"], env }),
+  ]);
+  const unknown = err("the user manager could not report the daemon environment");
+  const sources: Result<Env, string>[] = [];
+  for (const property of [userEnvironment, run]) {
+    if (property.exitCode === 0) {
+      sources.push(ok(assignments(property.stdout)));
+    } else {
+      sources.push(unknown);
+    }
   }
+  if (list.exitCode === 0) {
+    sources.push(...(await environmentFiles(list.stdout)));
+  } else {
+    sources.push(unknown);
+  }
+  if (unset.exitCode === 0) {
+    const known = sources.filter((source) => source.ok).map((source) => source.value);
+    sources.push(ok(removals(known, unset.stdout)));
+  } else {
+    sources.push(unknown);
+  }
+  return sources;
+}
+
+/** UnsetEnvironment is applied last, by name or by an exact NAME=value match. */
+function removals(sources: readonly Env[], text: string): Env {
+  const unset = new Set(wordsOf(text));
+  const removed: Record<string, undefined> = {};
+  for (const name of ROOTS) {
+    const source = sources.findLast((entry) => entry[name] !== undefined);
+    if (unset.has(name) || (source !== undefined && unset.has(`${name}=${source[name]}`))) {
+      removed[name] = undefined;
+    }
+  }
+  return removed;
+}
+
+function wordsOf(text: string): readonly string[] {
+  return Array.from(
+    text.matchAll(ASSIGNMENT),
+    (match) => match.groups?.bare ?? match.groups?.quoted?.replaceAll(ESCAPED, "$<character>") ?? "",
+  );
+}
+
+/** The manager exposes the same Environment property as a unit, without show-environment's shell quoting. */
+function assignments(text: string): Env {
   const variables: Record<string, string> = {};
-  for (const match of run.stdout.matchAll(ASSIGNMENT)) {
-    const assignment = match.groups?.bare ?? match.groups?.quoted?.replaceAll(ESCAPED, "$<character>") ?? "";
+  for (const assignment of wordsOf(text)) {
     const equals = assignment.indexOf("=");
-    if (equals > 0) {
-      variables[assignment.slice(0, equals)] = assignment.slice(equals + 1);
+    const name = assignment.slice(0, equals);
+    if (equals > 0 && ROOTS.has(name)) {
+      variables[name] = assignment.slice(equals + 1);
     }
   }
   return variables;
@@ -164,7 +208,7 @@ export {
   SYSTEMD_BOOTED,
   systemctlFolders,
   systemctlIn,
-  unitEnvironment,
+  unitEnvironments,
   unitProgram,
   unitState,
 };

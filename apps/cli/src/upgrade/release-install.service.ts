@@ -13,8 +13,12 @@ import { type ReadyBuild, readyKept, unpackRelease } from "../adapters/host-file
 import { latestReleaseUrl, releaseFile } from "../adapters/release-feed/release-feed.adapter.ts";
 import type { Environment } from "../cli/cli-environment.types.ts";
 import { type CliFailure, EXIT_CODE } from "../cli/exit-codes.policy.ts";
-import type { DatabaseNow } from "./daemon-database.service.ts";
-import { type DatabaseState, databaseRefusal } from "./database-guard.policy.ts";
+import {
+  type DatabaseNow,
+  type DatabaseRefusal,
+  type DatabaseState,
+  databaseRefusal,
+} from "./database-guard.policy.ts";
 import {
   archiveOf,
   CHECKSUMS_FILE,
@@ -44,7 +48,7 @@ function upgradeRefusal(
   return { exitCode: EXIT_CODE.refused, error: code, reason: input.reason, hint: input.hint };
 }
 
-function fromInstall(refused: InstallRefusal): CliFailure {
+function fromInstall(refused: InstallRefusal | DatabaseRefusal): CliFailure {
   return upgradeRefusal(refused.code, { reason: refused.reason, hint: refused.hint });
 }
 
@@ -125,7 +129,7 @@ interface ChangeSite {
   readonly staging: string;
   readonly env: Environment;
   readonly disk: DiskFlush | undefined;
-  database(): Promise<DatabaseNow>;
+  database(stage?: "final"): Promise<DatabaseNow>;
 }
 
 /**
@@ -186,14 +190,15 @@ async function placeReady(
   const toOpens = facts.schema ?? input.recorded;
   const refused = databaseRefusal({
     version: facts.version,
-    schema: facts.schema,
-    recorded: input.recorded,
+    schema: toOpens,
     inPlace: DATABASE_SCHEMA,
     database: database.state,
     path: database.path,
   });
   if (refused !== undefined) {
-    return err(upgradeRefusal(refused.code, refused));
+    return err(
+      upgradeRefusal(refused.code, { ...refused, reason: `${refused.reason}; nothing was replaced` }),
+    );
   }
   const swap = prepareSwap({
     folder: install.folder,
@@ -210,7 +215,7 @@ async function placeReady(
   if (!swap.ok) {
     return err(fromInstall(swap.error));
   }
-  const placed = completeSwap(swap.value, database.state);
+  const placed = await completeSwap(swap.value, site.database);
   if (!placed.ok) {
     return err(fromInstall(placed.error));
   }

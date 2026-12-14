@@ -1,6 +1,6 @@
-import { afterAll, beforeAll, expect, test } from "@seatd/host/_seated-tests";
+import { beforeAll, expect, test } from "@seatd/host/_seated-tests";
 import { chromium } from "playwright";
-import { newBrowserContext } from "./_browser-lifetime.adapter.ts";
+import { journeyContexts } from "./_browser-lifetime.adapter.ts";
 import { startBrowserWorld } from "./_browser-world.adapter.ts";
 import { ctrlLetter, focusAway, pasteFocusProbe, startFocusProbe } from "./_terminal-focus.adapter.ts";
 import { waitForTerminal } from "./_terminal-journey.adapter.ts";
@@ -14,9 +14,13 @@ let world: Awaited<ReturnType<typeof startBrowserWorld>> | undefined;
 beforeAll(async () => {
   world = await startBrowserWorld();
 }, FIXTURE_TIMEOUT_MS);
-afterAll(async () => {
-  await world?.stop();
-}, JOURNEY_TIMEOUT_MS);
+const newBrowserContext = journeyContexts(
+  chromium,
+  async () => {
+    await world?.stop();
+  },
+  JOURNEY_TIMEOUT_MS,
+);
 
 test(
   "touch Ctrl survives generated focus reports and applies to exactly the next user key",
@@ -24,7 +28,7 @@ test(
     if (world === undefined) {
       throw new Error("The isolated browser fixture did not start.");
     }
-    const context = await newBrowserContext(chromium, {
+    const context = await newBrowserContext({
       viewport: { width: 1200, height: 900 },
       permissions: ["clipboard-read", "clipboard-write"],
     });

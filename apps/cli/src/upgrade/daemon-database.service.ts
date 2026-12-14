@@ -2,18 +2,15 @@ import { placeRoot } from "@seatd/client/root-finder";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
-import { databaseSchemaAt } from "../adapters/sqlite/database-schema.sqlite.ts";
+import { databaseSchemaAt, SchemaReservations } from "../adapters/sqlite/database-schema.sqlite.ts";
 import type { Environment } from "../cli/cli-environment.types.ts";
 import { rootFailureOf } from "../cli/exit-codes.policy.ts";
-import type { DatabaseState } from "./database-guard.policy.ts";
+import type { DatabaseNow } from "./database-guard.policy.ts";
 
 /*
  * The database a change to the installed build must not strand: the one each running seatd daemon of this user holds
- * open, wherever its root is (a drop-in's SEATD_ROOT, a second daemon on another root); the one the daemon's unit
- * would open, in the root its Environment= names (drop-ins included), for a daemon not running now; and the one this
- * shell's root names. The newest decides; one that cannot be read, or a daemon whose open files cannot be read, makes
- * it unknown. With no daemon running, no unit naming a root, and no database at this shell's root, there is none. A
- * root set only in a unit's EnvironmentFile= is not seen.
+ * open, the roots named by the service, manager or environment files even between restarts, and this shell's root.
+ * Unknown sources are not evidence that there is no database.
  */
 
 /** How many descriptors of one daemon are read for its database: a daemon holds far fewer. */
@@ -24,19 +21,12 @@ const DESCRIPTOR_LIMIT = 65_536;
  */
 const DAEMON_COMMANDS: ReadonlySet<string> = new Set(["seatd", "seatd-daemon"]);
 
-/** The database as read now, and its path, which the words about it name. */
-interface DatabaseNow {
-  readonly state: DatabaseState;
-  readonly path: string;
-}
-
 /** Where the databases are looked for. */
 interface DatabaseSources {
   readonly rootFlag: string | undefined;
   readonly env: Environment;
   readonly processes: ProcessFacts | undefined;
-  /** The root the daemon's unit names, read only when asked. */
-  unitRoot?(): Promise<string | undefined>;
+  unitRoots(isFinal: boolean): Promise<readonly Result<string, string>[]>;
 }
 
 /** Where a path's last name starts. */
@@ -62,80 +52,107 @@ function heldBy(processes: ProcessFacts, pid: number): Result<readonly string[],
   return ok(paths.value.filter((path) => nameOf(path) === ROOT_FILE.database));
 }
 
-/** The databases this user's daemons hold open, or why one of them could not be read. */
-function heldDatabases(sources: DatabaseSources): Result<readonly string[], string> {
+/** Collect every held path, even when another daemon's descriptors cannot be read. */
+function heldDatabases(sources: DatabaseSources, paths: Set<string>): string | undefined {
   const { processes } = sources;
-  if (processes === undefined) {
-    return ok([]);
+  const pids = processes?.ofUser();
+  if (pids?.kind === "unreadable") {
+    return `this user's processes cannot be listed: ${pids.reason}`;
   }
-  const pids = processes.ofUser();
-  if (pids.kind === "unreadable") {
-    return err(`this user's processes cannot be listed: ${pids.reason}`);
-  }
-  if (pids.kind === "absent") {
-    return ok([]);
-  }
-  const paths: string[] = [];
-  for (const pid of pids.value) {
-    const held = heldBy(processes, pid);
-    if (!held.ok) {
-      return held;
-    }
-    paths.push(...held.value);
-  }
-  return ok(paths);
-}
-
-/** The database the daemon's unit would open, when its unit names a root. */
-async function unitDatabase(sources: DatabaseSources): Promise<string | undefined> {
-  const root = await sources.unitRoot?.();
-  if (root === undefined) {
+  if (processes === undefined || pids?.kind !== "known") {
     return undefined;
   }
-  return pathInRoot(root, ROOT_FILE.database);
-}
-
-/** Of several databases read, the one that decides: any that cannot be read, else the newest, else none. */
-function decidingOf(read: readonly DatabaseNow[], fallback: string): DatabaseNow {
-  const unreadable = read.find((one) => one.state.kind === "unreadable");
-  if (unreadable !== undefined) {
-    return unreadable;
-  }
-  let newest: DatabaseNow = { state: { kind: "absent" }, path: fallback };
-  let newestSchema = -1;
-  for (const one of read) {
-    if (one.state.kind === "at" && one.state.schema > newestSchema) {
-      newest = one;
-      newestSchema = one.state.schema;
+  let reason: string | undefined;
+  for (const pid of pids.value) {
+    const held = heldBy(processes, pid);
+    if (held.ok) {
+      for (const path of held.value) {
+        paths.add(path);
+      }
+    } else {
+      reason ??= held.error;
     }
   }
-  return newest;
+  return reason;
+}
+
+/** Recovery needs a complete reading. A forward upgrade still has to open every known database. */
+function decidingOf(read: readonly DatabaseNow[]): DatabaseNow {
+  const unreadable = read.find((one) => one.state.kind === "unreadable");
+  let newest: DatabaseNow = { state: { kind: "absent" }, path: ROOT_FILE.database };
+  for (const one of read) {
+    if (one.state.kind === "at" && (newest.state.kind !== "at" || one.state.schema > newest.state.schema)) {
+      newest = one;
+    }
+  }
+  if (unreadable?.state.kind === "unreadable" && newest.state.kind === "at") {
+    return {
+      path: unreadable.path,
+      state: { ...unreadable.state, newest: { path: newest.path, schema: newest.state.schema } },
+    };
+  }
+  return unreadable ?? newest;
 }
 
 /** The database a change must not strand, as read now: see above. */
-async function databaseNow(sources: DatabaseSources): Promise<DatabaseNow> {
+async function databaseNow(
+  sources: DatabaseSources,
+  paths: Set<string>,
+  reservations?: SchemaReservations,
+): Promise<DatabaseNow> {
+  const unknown: DatabaseNow[] = [];
   const root = await placeRoot({ rootFlag: sources.rootFlag, env: sources.env });
-  if (!root.ok) {
-    return {
+  if (root.ok) {
+    paths.add(pathInRoot(root.value, ROOT_FILE.database));
+  } else {
+    unknown.push({
       state: { kind: "unreadable", reason: rootFailureOf(root.error).reason },
       path: ROOT_FILE.database,
-    };
+    });
   }
-  const shellDatabase = pathInRoot(root.value, ROOT_FILE.database);
-  const held = heldDatabases(sources);
-  if (!held.ok) {
-    return { state: { kind: "unreadable", reason: held.error }, path: "a running seatd daemon's database" };
+  // A daemon can exit while systemd answers, or open its inherited root before reporting ready.
+  let reason = heldDatabases(sources, paths);
+  const isFinal = reservations !== undefined;
+  const roots = await sources.unitRoots(isFinal);
+  if (isFinal) {
+    reason = heldDatabases(sources, paths) ?? reason;
   }
-  const paths = new Set([shellDatabase, ...held.value]);
-  const unit = await unitDatabase(sources);
-  if (unit !== undefined) {
-    paths.add(unit);
+  if (reason !== undefined) {
+    unknown.push({ state: { kind: "unreadable", reason }, path: "a running seatd daemon's database" });
+  }
+  for (const candidate of roots) {
+    if (candidate.ok) {
+      paths.add(pathInRoot(candidate.value, ROOT_FILE.database));
+    } else {
+      unknown.push({ state: { kind: "unreadable", reason: candidate.error }, path: "the daemon's database" });
+    }
   }
   const read = await Promise.all(
-    [...paths].map(async (path) => ({ state: await databaseSchemaAt(path), path })),
+    [...paths].map(async (path) => ({ state: await databaseSchemaAt(path, reservations), path })),
   );
-  return decidingOf(read, shellDatabase);
+  return decidingOf([...unknown, ...read]);
 }
 
-export type { DatabaseNow, DatabaseSources };
-export { databaseNow };
+/** A daemon may exit between reads. Keep every path it revealed until this swap is settled. */
+class UpgradeDatabases implements Disposable {
+  private readonly paths = new Set<string>();
+  private readonly reservations = new SchemaReservations();
+  private readonly sources: DatabaseSources;
+
+  constructor(sources: DatabaseSources) {
+    this.sources = sources;
+  }
+
+  read(stage?: "final"): Promise<DatabaseNow> {
+    if (stage === "final") {
+      return databaseNow(this.sources, this.paths, this.reservations);
+    }
+    return databaseNow(this.sources, this.paths);
+  }
+
+  [Symbol.dispose](): void {
+    this.reservations[Symbol.dispose]();
+  }
+}
+
+export { UpgradeDatabases };

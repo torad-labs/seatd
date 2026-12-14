@@ -109,12 +109,11 @@ function restoreName(swap: Swap, entry: SwapName): void {
  * Puts the build that was in place back, last placed first, with renames and links alone, so it needs no new room for
  * any build's bytes, and every name of the new build stays in `next/` until the swap ends.
  */
-function undoSwap(swap: Swap): void {
+function restoreBuild(swap: Swap): void {
   for (const entry of [...swap.journal.names].reverse()) {
     restoreName(swap, entry);
   }
   flushPath(swap.folder, swap.disk);
-  endSwap(swap);
 }
 
 /**
@@ -130,18 +129,19 @@ function placeName(swap: Swap, name: string): void {
   renameSync(`${staging}/next/${name}`, `${swap.folder}/${name}`);
 }
 
-/**
- * Places every name not placed yet, moves the journal on to "keeping" if it is not there, keeps the replaced build and
- * ends the swap: how a swap is finished, by the run that began it or by a later one.
- */
-function finishSwap(swap: Swap): void {
+/** Restore the target without committing the swap: a pending migration may still need either direction. */
+function placeRemaining(swap: Swap): void {
   for (const entry of swap.journal.names) {
     if (entryAt(`${stagingOf(swap)}/next/${entry.name}`).kind !== "absent") {
       placeName(swap, entry.name);
     }
   }
   flushPath(swap.folder, swap.disk);
-  if (entryAt(draftOf(swap, "keeping")).kind !== "absent") {
+}
+
+function finishSwap(swap: Swap, phase: SwapPhase): void {
+  placeRemaining(swap);
+  if (phase === "placing") {
     moveJournal(swap, "keeping");
   }
   keepReplaced(swap);
@@ -158,7 +158,8 @@ export {
   keepReplaced,
   moveJournal,
   placeName,
+  placeRemaining,
+  restoreBuild,
   restoreName,
   stagingOf,
-  undoSwap,
 };

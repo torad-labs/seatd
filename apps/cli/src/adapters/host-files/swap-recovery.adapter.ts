@@ -1,11 +1,25 @@
 import { readFileSync } from "node:fs";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
-import type { DatabaseState } from "../../upgrade/database-guard.policy.ts";
-import { directionOf, parseJournal, type SwapPhase } from "../../upgrade/swap-journal.policy.ts";
+import { type DatabaseState, mayOpenLess } from "../../upgrade/database-guard.policy.ts";
+import {
+  directionOf,
+  parseJournal,
+  type SwapDirection,
+  type SwapPhase,
+} from "../../upgrade/swap-journal.policy.ts";
 import type { DiskFlush } from "./durable-files.adapter.ts";
 import { causeOf, entryAt } from "./folder-entry.adapter.ts";
 import type { InstallRefusal } from "./install-folder.adapter.ts";
-import { finishSwap, JOURNAL_FILE, type Swap, stagingOf, undoSwap } from "./swap-steps.adapter.ts";
+import {
+  draftOf,
+  endSwap,
+  finishSwap,
+  JOURNAL_FILE,
+  placeRemaining,
+  restoreBuild,
+  type Swap,
+  stagingOf,
+} from "./swap-steps.adapter.ts";
 
 /*
  * Settling a swap an earlier run left (build-swap.adapter.ts), at the start of every `seatd upgrade`, under the lock.
@@ -34,7 +48,7 @@ function stayRefusal(swap: Swap, reason: string): InstallRefusal {
   const { from, to } = swap.journal;
   return {
     code: "INSTALL_INTERRUPTED",
-    reason: `an earlier upgrade from ${from} to ${to} was cut off while placing its files, and it is left as it is: ${reason}. The folder holds files of both builds; seatd ${from} is kept whole in ${staging}/kept, and the files of seatd ${to} not yet placed are in ${staging}/next`,
+    reason: `an earlier upgrade from ${from} to ${to} was cut off while placing its files, and its journal is retained: ${reason}. Files of seatd ${from} and ${to} are in the installed folder and ${staging}/kept and ${staging}/next`,
     hint: `seatd upgrade settles this once the database can be read and one of the two builds opens it. A build that opens it can also be installed by hand (docs/deployment.md), after which ${JOURNAL_FILE} and ${staging} are removed`,
   };
 }
@@ -48,6 +62,12 @@ function missingPart(swap: Swap, phase: SwapPhase): string | undefined {
   if (phase === "placing" && entryAt(`${staging}/kept`).kind !== "folder") {
     return `the old build it kept in ${staging}/kept`;
   }
+  if (phase === "placing" && entryAt(`${staging}/next`).kind !== "folder") {
+    return `the next build in ${staging}/next`;
+  }
+  if (phase === "placing" && entryAt(draftOf(swap, "keeping")).kind !== "file") {
+    return `the draft ${draftOf(swap, "keeping")}`;
+  }
   return undefined;
 }
 
@@ -58,7 +78,7 @@ function missingPart(swap: Swap, phase: SwapPhase): string | undefined {
  */
 async function recoverSwap(
   folder: string,
-  input: { database(): Promise<DatabaseState>; readonly disk?: DiskFlush | undefined },
+  input: { database(stage?: "final"): Promise<DatabaseState>; readonly disk?: DiskFlush | undefined },
 ): Promise<Result<Recovered | undefined, InstallRefusal>> {
   const path = `${folder}/${JOURNAL_FILE}`;
   if (entryAt(path).kind === "absent") {
@@ -77,20 +97,38 @@ async function recoverSwap(
   if (missing !== undefined) {
     return err({
       code: "INSTALL_INTERRUPTED",
-      reason: `an earlier upgrade from ${rest.from} to ${rest.to} was cut off, and ${missing} is gone, so neither build can be put back whole from it; nothing was changed`,
+      reason: `an earlier upgrade from ${rest.from} to ${rest.to} was cut off, and ${missing} is gone, so the swap cannot be safely settled; nothing was changed`,
       hint: `install a build in ${folder} by hand (docs/deployment.md), then remove ${path}; seatd upgrade works again after that`,
     });
   }
-  const direction = directionOf(journal.value, await input.database());
+  // A WAL writer can have a migration in flight while readers still see the old schema.
+  const canDowngrade = phase === "placing" && mayOpenLess(rest.fromOpens, rest.toOpens);
+  let stage: "final" | undefined;
+  if (canDowngrade) {
+    stage = "final";
+  }
+  const direction = directionOf(journal.value, await input.database(stage));
   if (direction.kind === "stay") {
     return err(stayRefusal(swap, direction.reason));
   }
   try {
     if (direction.kind === "undo") {
-      undoSwap(swap);
-      return ok({ kind: "undone", from: rest.from, to: rest.to });
+      restoreBuild(swap);
+      // A database that did not exist at the first read could not be reserved.
+      let after: SwapDirection = direction;
+      if (canDowngrade) {
+        after = directionOf(journal.value, await input.database("final"));
+      }
+      if (after.kind === "stay") {
+        placeRemaining(swap);
+        return err(stayRefusal(swap, after.reason));
+      }
+      if (after.kind === "undo") {
+        endSwap(swap);
+        return ok({ kind: "undone", from: rest.from, to: rest.to });
+      }
     }
-    finishSwap(swap);
+    finishSwap(swap, phase);
     return ok({ kind: "finished", from: rest.from, to: rest.to });
   } catch (error: unknown) {
     return err({
