@@ -1,3 +1,5 @@
+import { findRoot } from "@seatd/client/root-finder";
+import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { chooseNamedRoot } from "@seatd/protocol/root-folder";
 import { entryAt } from "../adapters/host-files/folder-entry.adapter.ts";
 import { folderOfProgram } from "../adapters/host-files/install-folder.adapter.ts";
@@ -6,7 +8,7 @@ import {
   SYSTEMD_BOOTED,
   systemctlFolders,
   systemctlIn,
-  unitEnvironment,
+  unitEnvironments,
   unitProgram,
   unitState,
 } from "../adapters/systemd/user-units.adapter.ts";
@@ -97,29 +99,45 @@ async function restartDaemonUnits(input: {
   }, Promise.resolve([]));
 }
 
-/**
- * The root the daemon's unit names in its environment (SEATD_ROOT, or the name it had before), for a daemon that is not
- * running now; undefined where there is no systemctl, the unit cannot be read, or it names none.
- */
-async function daemonUnitRoot(input: {
+/** All the daemon roots named by the user manager, the service and its environment files. */
+async function daemonUnitRoots(input: {
+  readonly systemdBooted?: string | undefined;
   readonly env: Env;
   readonly systemctlFolders?: readonly string[] | undefined;
-}): Promise<string | undefined> {
+}): Promise<Result<readonly string[], string>> {
   const program = systemctlIn(systemctlFolders({ named: input.systemctlFolders, env: input.env }));
   if (program === undefined) {
-    return undefined;
+    if (entryAt(input.systemdBooted ?? SYSTEMD_BOOTED).kind !== "absent") {
+      return err("systemd is running but systemctl is unavailable");
+    }
+    return ok([]);
   }
   const [daemon = "seatd.service"] = RESTARTED_UNITS;
-  const variables = await unitEnvironment(program, { unit: daemon, env: input.env });
-  if (variables === undefined) {
-    return undefined;
+  const sources = await unitEnvironments(program, { unit: daemon, env: input.env });
+  if (!sources.ok) {
+    return sources;
   }
-  const root = chooseNamedRoot(variables);
-  if (!root.ok) {
-    return undefined;
+  const roots: string[] = [];
+  const effective = Object.fromEntries([["HOME", input.env.HOME]]);
+  for (const variables of sources.value) {
+    Object.assign(effective, variables);
+    const root = chooseNamedRoot(variables);
+    if (!root.ok) {
+      return err("the daemon environment does not name an unambiguous absolute root");
+    }
+    if (root.value !== undefined) {
+      roots.push(root.value);
+    }
   }
-  return root.value;
+  if (effective.HOME !== undefined || effective.XDG_STATE_HOME !== undefined) {
+    const resolved = await findRoot(effective);
+    if (!resolved.ok) {
+      return err("the daemon's default root could not be determined");
+    }
+    roots.push(resolved.value);
+  }
+  return ok(roots);
 }
 
 export type { UnitResult };
-export { daemonUnitRoot, restartDaemonUnits };
+export { daemonUnitRoots, restartDaemonUnits };

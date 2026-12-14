@@ -41,4 +41,18 @@ async function holdLockInAnotherProcess(path: string): Promise<{ kill(): Promise
   };
 }
 
-export { holdLockInAnotherProcess, migrateCommand, writeDatabaseAt };
+/** A writer whose new schema is not visible to a read-only WAL snapshot yet. */
+function pendingMigration(path: string, schema: number): Disposable & { commit(): void } {
+  const writer = new Database(path);
+  writer.run("PRAGMA journal_mode = WAL");
+  writer.run("BEGIN IMMEDIATE");
+  writer.run(`PRAGMA user_version = ${schema}`);
+  return {
+    commit: (): void => {
+      writer.run("COMMIT");
+    },
+    [Symbol.dispose]: (): void => writer.close(),
+  };
+}
+
+export { holdLockInAnotherProcess, migrateCommand, pendingMigration, writeDatabaseAt };

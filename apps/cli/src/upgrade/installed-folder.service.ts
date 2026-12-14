@@ -14,11 +14,11 @@ import { takeUpgradeLock, type UpgradeLock } from "../adapters/sqlite/upgrade-lo
 import type { Environment } from "../cli/cli-environment.types.ts";
 import type { CliFailure } from "../cli/exit-codes.policy.ts";
 import { diskFlush, processFacts, releasePlatform } from "../composition/platform.ts";
-import { type DatabaseNow, databaseNow } from "./daemon-database.service.ts";
+import { UpgradeDatabases } from "./daemon-database.service.ts";
 import { managedByOf, managedRefusal } from "./managed-install.policy.ts";
 import { libraryNameOf } from "./release-assets.policy.ts";
 import { fromInstall, upgradeRefusal } from "./release-install.service.ts";
-import { daemonUnitRoot } from "./unit-restarts.service.ts";
+import { daemonUnitRoots } from "./unit-restarts.service.ts";
 
 /*
  * The folder `seatd upgrade` would change and what it must hold first: an installed release no other program manages,
@@ -31,6 +31,7 @@ interface InstallHost {
   readonly platform?: string | undefined;
   readonly processes?: ProcessFacts | undefined;
   readonly disk?: DiskFlush | undefined;
+  readonly systemdBooted?: string | undefined;
   readonly systemctlFolders?: readonly string[] | undefined;
 }
 
@@ -44,6 +45,7 @@ interface Installed {
   readonly processes: ProcessFacts | undefined;
   readonly disk: DiskFlush | undefined;
   /** Where systemctl is looked for, to read the root the daemon's unit names; undefined for the PATH's folders. */
+  readonly systemdBooted: string | undefined;
   readonly systemctlFolders: readonly string[] | undefined;
 }
 
@@ -85,21 +87,26 @@ function installedOf(host: InstallHost): Result<Installed, CliFailure> {
     platform,
     processes: host.processes ?? processFacts(),
     disk: host.disk ?? diskFlush(),
+    systemdBooted: host.systemdBooted,
     systemctlFolders: host.systemctlFolders,
   });
 }
 
 /** The database a change to `installed` must not strand, as read now (daemon-database.service.ts). */
-async function databaseOf(
+function databasesOf(
   installed: Installed,
   where: { readonly rootFlag: string | undefined; readonly env: Environment },
-): Promise<DatabaseNow> {
-  return await databaseNow({
+): UpgradeDatabases {
+  return new UpgradeDatabases({
     rootFlag: where.rootFlag,
     env: where.env,
     processes: installed.processes,
-    unitRoot: async () =>
-      await daemonUnitRoot({ env: where.env, systemctlFolders: installed.systemctlFolders }),
+    unitRoots: async () =>
+      await daemonUnitRoots({
+        env: where.env,
+        systemctlFolders: installed.systemctlFolders,
+        systemdBooted: installed.systemdBooted,
+      }),
   });
 }
 
@@ -137,8 +144,9 @@ async function settleEarlier(
   where: { readonly rootFlag: string | undefined; readonly env: Environment },
 ): Promise<Result<Recovered | undefined, CliFailure>> {
   const { folder } = installed.install;
+  using databases = databasesOf(installed, where);
   const recovered = await recoverSwap(folder, {
-    database: async () => (await databaseOf(installed, where)).state,
+    database: async (stage?: "final") => (await databases.read(stage)).state,
     disk: installed.disk,
   });
   if (!recovered.ok) {
@@ -171,4 +179,4 @@ async function settleForCheck(
 }
 
 export type { Installed, InstallHost };
-export { databaseOf, installedOf, lockOf, settleEarlier, settleForCheck };
+export { databasesOf, installedOf, lockOf, settleEarlier, settleForCheck };

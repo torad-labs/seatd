@@ -17,6 +17,17 @@ type DatabaseState =
   | { readonly kind: "at"; readonly schema: number }
   | { readonly kind: "unreadable"; readonly reason: string };
 
+/** The database as read now, and its path, which the words about it name. */
+interface DatabaseNow {
+  readonly state: DatabaseState;
+  readonly path: string;
+}
+
+/** Unknown compatibility cannot rule out a downgrade. */
+function mayOpenLess(target: number | undefined, current: number | undefined): boolean {
+  return target === undefined || current === undefined || target < current;
+}
+
 /** Why a build may not be put in place over the database, as its code and the words that say what to do. */
 interface DatabaseRefusal {
   readonly code: "DATABASE_NEWER" | "DATABASE_UNKNOWN";
@@ -29,48 +40,47 @@ const STAY_HINT =
 
 /**
  * Why the build `version` may not be put in place over the database at `path`, or undefined when it may. `schema` is
- * what the build names; `recorded` is what was written beside it when it was kept; `inPlace` is the schema the build
+ * what the build names, or the record kept beside it; `inPlace` is the schema the build
  * in place opens.
  */
 function databaseRefusal(input: {
   readonly version: string;
   readonly schema: number | undefined;
-  readonly recorded: number | undefined;
-  readonly inPlace: number;
+  readonly inPlace: number | undefined;
   readonly database: DatabaseState;
   readonly path: string;
 }): DatabaseRefusal | undefined {
   const { database, version, path } = input;
-  const opens = input.schema ?? input.recorded;
+  const opens = input.schema;
   if (database.kind === "absent") {
     return undefined;
   }
   if (database.kind === "unreadable") {
-    if (opens !== undefined && opens >= input.inPlace) {
+    if (!mayOpenLess(opens, input.inPlace)) {
       return undefined;
     }
     return {
       code: "DATABASE_UNKNOWN",
-      reason: `${path} cannot be read (${database.reason}), so whether seatd ${version} can open it is not known; nothing was replaced`,
+      reason: `${path} cannot be read (${database.reason}), so whether seatd ${version} can open it is not known`,
       hint: "seatd doctor says whether this shell reaches the daemon's root; SEATD_ROOT or --root names it",
     };
   }
   if (opens === undefined) {
     return {
       code: "DATABASE_UNKNOWN",
-      reason: `seatd ${version} does not say which database schema it opens, and ${path} is at schema ${database.schema}, so its daemon may not start; nothing was replaced`,
+      reason: `seatd ${version} does not say which database schema it opens, and ${path} is at schema ${database.schema}, so its daemon may not start`,
       hint: STAY_HINT,
     };
   }
   if (database.schema > opens) {
     return {
       code: "DATABASE_NEWER",
-      reason: `${path} is at schema ${database.schema}, newer than the ${opens} seatd ${version} opens, so its daemon would not start; nothing was replaced`,
+      reason: `${path} is at schema ${database.schema}, newer than the ${opens} seatd ${version} opens, so its daemon would not start`,
       hint: STAY_HINT,
     };
   }
   return undefined;
 }
 
-export type { DatabaseRefusal, DatabaseState };
-export { databaseRefusal };
+export type { DatabaseNow, DatabaseRefusal, DatabaseState };
+export { databaseRefusal, mayOpenLess };
