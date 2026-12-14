@@ -12,19 +12,25 @@ import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.
  * roster, bridge sessions, and transcript flush) when detaching a dead or hung `agy`.
  */
 
-function dropPendingPermissions(state: AcpSessionState): void {
+function dropPendingPermissions(state: AcpSessionState, modeChange = false): void {
   for (const [questionId, pending] of state.pendingPermissions.entries()) {
-    if (pending.kind === "elicitation") {
-      settleElicitationCard(state.live, pending, "Cancelled.");
-      state.live?.connection.respond(pending.agyRequestId, { action: "cancel" });
-    } else if (pending.kind === "place") {
-      pending.resolve(false);
-    } else {
-      state.live?.connection.respond(pending.agyRequestId, permissionOutcomeOf(undefined));
+    if (!modeChange || pending.kind !== "elicitation") {
+      if (pending.kind === "elicitation") {
+        settleElicitationCard(state.live, pending, "Cancelled.");
+        state.live?.connection.respond(pending.agyRequestId, { action: "cancel" });
+      } else if (pending.kind === "place") {
+        let reason = "Session approval cancelled: the turn ended or was interrupted.";
+        if (modeChange) {
+          reason = "Session approval cancelled: Desktop switched to dontAsk.";
+        }
+        pending.resolve(reason);
+      } else {
+        state.live?.connection.respond(pending.agyRequestId, permissionOutcomeOf(undefined));
+      }
+      state.pendingPermissions.delete(questionId);
+      state.deps.writeLine(controlCancelRequest(questionId));
     }
-    state.deps.writeLine(controlCancelRequest(questionId));
   }
-  state.pendingPermissions.clear();
   state.approvedSessionPlaces.clear();
 }
 

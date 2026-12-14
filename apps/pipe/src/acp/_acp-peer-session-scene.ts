@@ -23,6 +23,7 @@ import { discoverClaudeSkills } from "./acp-skills.adapter.ts";
 interface SceneOptions {
   readonly open?: Promise<AcpAnswer>;
   readonly firstPrompt?: Promise<AcpAnswer>;
+  readonly planMode?: Promise<AcpAnswer>;
   readonly canSteer?: boolean;
   readonly hasLocalSkills?: boolean;
   discovery?(): Promise<DiscoveredSkills>;
@@ -61,7 +62,10 @@ function brokenTranscript(root: string): ReturnType<typeof createTranscriptStore
 
 function sceneAgent(options: SceneOptions): FakeAgy {
   let isFirstPrompt = true;
-  return createFakeAgy((method, _params, agy) => {
+  return createFakeAgy((method, params, agy) => {
+    if (method === "session/set_mode" && params.modeId === "plan") {
+      return options.planMode ?? TURN_END;
+    }
     if (method === "session/new") {
       if (options.hasLocalSkills === true) {
         agy.emit(updateEnvelope({ sessionUpdate: "available_commands_update", availableCommands: [] }));

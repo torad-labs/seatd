@@ -9,7 +9,7 @@ import type { JsonRecord, ToolCard } from "./acp.types.ts";
 /** What UserPromptSubmit's hooks decided about one prompt. */
 type PromptVerdict =
   | { readonly kind: "allow"; readonly context: string | undefined }
-  | { readonly kind: "block"; readonly reason: string };
+  | { readonly kind: "block"; readonly reason: string; readonly error?: string };
 
 /** A typed prompt's UserPromptSubmit run: its verdict once the hooks finished, and the promise of it. */
 interface PromptAdmission {
@@ -22,7 +22,9 @@ interface HookSessionState {
   hasStarted: boolean;
   /** Resolved once SessionStart's hooks finished: no UserPromptSubmit hook runs before them, as in Claude Code. */
   readonly started: PromiseWithResolvers<void>;
-  /** The last typed prompt's UserPromptSubmit run, so prompts are admitted in the order Desktop sent them. */
+  /** Serialize hooks once eligible; a mode wait must not hold up the hook that can interrupt its turn. */
+  submitting: Promise<void>;
+  /** EOF waits for all verdicts, including prompts still waiting for a mode. */
   admitting: Promise<void>;
   /** Each tool call's hooks and each Stop run one after another on this chain, which SessionEnd waits for. */
   observed: Promise<void>;

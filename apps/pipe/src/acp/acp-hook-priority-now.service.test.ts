@@ -117,3 +117,100 @@ test("a priority now prompt Desktop withdraws while its hook reads it never canc
   expect(scene.agy.calls.filter((call) => call.method === "session/cancel")).toEqual([]);
   expect(promptTexts(scene.agy.calls).join()).not.toContain(NOW_PROMPT);
 });
+
+test("Send Now after a held steer and mode interrupts without waiting for the long turn", async () => {
+  const turn = Promise.withResolvers<void>();
+  const hold = Promise.withResolvers<void>();
+  const scene = startHooksScene({
+    settings: LOGIN_SETTINGS,
+    canSteer: true,
+    answers: {
+      [LOGIN_HOOK]: (payload: JsonRecord) => {
+        if (payload.prompt === "held") {
+          return { until: hold.promise };
+        }
+        return { stdout: "" };
+      },
+    },
+    prompt: async (index: number) => {
+      if (index === 0) {
+        await turn.promise;
+      }
+      return { kind: "result", result: { stopReason: "end_turn" } };
+    },
+  });
+  try {
+    scene.stdin.push(INITIALIZE);
+    scene.stdin.push(userLine("long", "long"));
+    await waitUntil(() => promptTexts(scene.agy.calls).length === 1);
+    scene.stdin.push(userLine("held", "held"));
+    await waitUntil(() => scene.runs.some((run) => run.payload.prompt === "held"));
+    scene.stdin.push(controlLine("restrict", { subtype: "set_permission_mode", mode: "plan" }));
+    scene.stdin.push(userLine("urgent", NOW_PROMPT, { priority: "now" }));
+    scene.stdin.push(controlLine("ping", { subtype: "get_binary_version" }));
+    await waitUntil(() => findControlReply(scene.harness.emitted, "ping") !== undefined);
+    hold.resolve();
+    await waitUntil(() => promptTexts(scene.agy.calls).length === 2);
+    await waitUntil(() => scene.agy.calls.some((call) => call.method === "session/cancel"));
+    expect(findControlReply(scene.harness.emitted, "restrict")).toMatchObject({
+      response: { subtype: "success" },
+    });
+  } finally {
+    turn.resolve();
+    hold.resolve();
+    scene.stdin.end();
+    await scene.running;
+  }
+  expect(promptTexts(scene.agy.calls).at(-1)).toContain(NOW_PROMPT);
+});
+
+test("Send Now interrupts only the active turn and preserves unsteerable work before its mode", async () => {
+  const turn = Promise.withResolvers<void>();
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  const scene = startHooksScene({
+    settings: LOGIN_SETTINGS,
+    canSteer: false,
+    answers: { [LOGIN_HOOK]: spliceLoginHook },
+    prompt: async (index: number) => {
+      await [turn, first, second][index]?.promise;
+      return { kind: "result", result: { stopReason: "end_turn" } };
+    },
+  });
+  try {
+    scene.stdin.push(INITIALIZE);
+    scene.stdin.push(userLine("long", "long"));
+    await waitUntil(() => promptTexts(scene.agy.calls).length === 1);
+    scene.stdin.push(userLine("first", "first waiting"));
+    scene.stdin.push(userLine("second", "second waiting"));
+    scene.stdin.push(controlLine("plan", { subtype: "set_permission_mode", mode: "plan" }));
+    scene.stdin.push(userLine("ordinary", "also waiting"));
+    scene.stdin.push(userLine("peer", "peer note", { origin: { kind: "peer" } }));
+    scene.stdin.push(userLine("urgent", NOW_PROMPT, { priority: "now" }));
+    scene.stdin.push(controlLine("ping", { subtype: "get_binary_version" }));
+    await waitUntil(() => findControlReply(scene.harness.emitted, "ping") !== undefined);
+    await waitUntil(() => scene.agy.calls.some((call) => call.method === "session/cancel"));
+    expect(promptTexts(scene.agy.calls)).toHaveLength(1);
+    expect(scene.runs.find((run) => run.payload.prompt === NOW_PROMPT)?.payload.permission_mode).toBe("plan");
+    turn.resolve();
+    await waitUntil(() => promptTexts(scene.agy.calls).length === 2);
+    expect(findControlReply(scene.harness.emitted, "plan")).toBeUndefined();
+    first.resolve();
+    await waitUntil(() => findControlReply(scene.harness.emitted, "plan") !== undefined);
+    expect(scene.agy.calls.filter((call) => call.method === "session/cancel")).toHaveLength(1);
+  } finally {
+    turn.resolve();
+    first.resolve();
+    second.resolve();
+    scene.stdin.end();
+    await scene.running;
+  }
+  expect(promptTexts(scene.agy.calls)).toEqual([
+    expect.stringContaining("long"),
+    expect.stringContaining("first waiting"),
+    expect.stringContaining("second waiting"),
+    expect.stringContaining(NOW_PROMPT),
+    expect.stringContaining("also waiting"),
+    expect.stringContaining("peer note"),
+  ]);
+});

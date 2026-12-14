@@ -29,7 +29,11 @@ type SdkMessageForwarder = (serverName: string, message: JsonRecord) => Promise<
 
 interface SdkBridgeOptions {
   readonly hostSessionId?: string | undefined;
-  approveCall?(serverName: string, message: JsonRecord, options: { signal: AbortSignal }): Promise<boolean>;
+  approveCall?(
+    serverName: string,
+    message: JsonRecord,
+    options: { signal: AbortSignal },
+  ): Promise<true | string>;
   forward(serverName: string, message: JsonRecord): Promise<JsonRecord | undefined>;
   externalHttpOf?(serverName: string, routeId: string): RemoteMcpServer | undefined;
   manifestOf?(serverName: string): SdkMcpManifest | undefined;

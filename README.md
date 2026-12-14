@@ -29,7 +29,7 @@ SSH (`--remote user@host`), and a loopback browser gateway (`seatd-web`) for wat
 
 ## Status and platforms
 
-seatd is **pre-1.0** (version 0.1.2). Wire protocol 1 is kept backward-compatible. The CLI and configuration may still change between
+seatd is **pre-1.0** (version 0.2.0). Wire protocol 1 is kept backward-compatible. The CLI and configuration may still change between
 releases.
 
 The runtime floors below are for the release archives. A build from source depends on its own toolchain and the
@@ -176,6 +176,8 @@ or crash ends none of the PTYs it owns: the next daemon adopts them. Restarting 
 Pipe seats (`seatd-pipe`) keep their caller's stdin and stdout, with no PTY or screen. Their wrapper owns the program,
 keeps it running through a daemon restart and can re-register it, if admitted, when the daemon returns. They are listed and stoppable like any other seat,
 which is how Claude Desktop's Code sessions become seats.
+For sessions using `agy`, see [Desktop permissions](docs/architecture.md#desktop-permissions)
+for the difference between a permission mode, a launch rule and a one-time approval.
 
 ## Documentation
 

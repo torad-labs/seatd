@@ -59,10 +59,10 @@ async function buildLiveSession(deps: AcpSessionDeps, options: Handshaken): Prom
   const roster = rosterOfSession(options.openResult, DEFAULT_CONTEXT_WINDOW);
   const { nextModel, chosenModel } = resolveInitialModel(deps, sessionOptions.currentModel, roster);
   const settled = await configureAndSettle(deps, options, { roster, model: chosenModel });
-  if (settled === undefined) {
+  if (settled === undefined || "reason" in settled) {
     return failedOpen(options.connection, {
       currentModel: sessionOptions.currentModel,
-      reason: unusableReasonOf({ kind: "ended" }, options.connection.lastWords()),
+      reason: settled?.reason ?? unusableReasonOf({ kind: "ended" }, options.connection.lastWords()),
     });
   }
   const sessionId = options.resumeId ?? sessionOptions.sessionId;

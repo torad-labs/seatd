@@ -3,9 +3,11 @@ import { upstreamModelOf } from "./acp-args.policy.ts";
 import { desktopPromptOf } from "./acp-brief.policy.ts";
 import { permissionOutcomeOf, pickPermissionOption, unusableReasonOf } from "./acp-control.policy.ts";
 import { controlError, controlOk, initializedResponse } from "./acp-control-frames.policy.ts";
+import { unsupportedReplyOf } from "./acp-desktop-commands.policy.ts";
 import { settleElicitationResponse } from "./acp-elicitation.service.ts";
 import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
+import { launchRuleChange } from "./acp-launch-rules.policy.ts";
 import {
   parseInitializeMcpRequest,
   sessionCardServerNamesOf,
@@ -28,15 +30,8 @@ import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import { slashCommandsOf } from "./acp-session-live.service.ts";
 import { type AcpSessionState, storeManifests } from "./acp-session-mcp.service.ts";
 import type { PendingPermission } from "./acp-session-state.types.ts";
-import { startPlaceKey } from "./acp-start-session-approval.service.ts";
+import { permissionDecision } from "./acp-start-session-approval.service.ts";
 import { steerQueuedUser } from "./acp-turn-steer.service.ts";
-
-/*
- * Queued control-plane dispatch for `seatd-pipe --acp`: `initialize` (whose system prompt the session's brief gives
- * the agent whole, `acp-brief.policy.ts`), `set_model`, `mcp_status`, `mcp_set_servers`, `mcp_reconnect`, `get_context_usage`,
- * `apply_flag_settings`, and incoming `control_response`. Immediate controls live in
- * `acp-session-immediate.service.ts`.
- */
 
 function persistParsedMcp(state: AcpSessionState, parsed: ParsedMcpServers): void {
   pruneRemovedManifests(state, parsed.sdkNames);
@@ -182,7 +177,20 @@ async function handleApplyFlagSettings(
   requestId: string,
   request: JsonRecord,
 ): Promise<void> {
-  const effort = stringField(recordField(request, "settings"), "effortLevel");
+  const settings = recordField(request, "settings");
+  // A single reply covers the whole write. Don't apply effort while rejecting its permissions.
+  if (settings?.permissions !== undefined) {
+    const change = launchRuleChange(settings);
+    if (change !== undefined) {
+      state.launchRules = { shouldAsk: false, isDenied: false, ...state.launchRules, ...change };
+      state.approvedSessionPlaces.clear();
+      state.deps.writeLine(controlOk(requestId));
+      return;
+    }
+    state.deps.writeLine(unsupportedReplyOf(requestId, "Unsupported permissions; no settings changed."));
+    return;
+  }
+  const effort = stringField(settings, "effortLevel");
   const { live } = state;
   if (effort === undefined) {
     state.deps.writeLine(controlOk(requestId));
@@ -221,24 +229,17 @@ function settleToolPermission(
   pending: Exclude<PendingPermission, { readonly kind: "elicitation" }>,
   response: JsonRecord,
 ): void {
-  const body = recordField(response, "response");
-  const isAllowed = response.subtype === "success" && body?.behavior === "allow";
-  const updated = recordField(body, "updatedInput");
+  const decision = permissionDecision(response, pending);
   if (pending.kind === "place") {
-    pending.resolve(
-      isAllowed && (updated === undefined || startPlaceKey(updated) === startPlaceKey(pending.input)),
-    );
+    pending.resolve(decision);
     return;
   }
   let choice: "allow" | "reject" = "reject";
-  if (
-    isAllowed &&
-    (pending.placeKey === undefined || updated === undefined || startPlaceKey(updated) === pending.placeKey)
-  ) {
+  if (decision === true && !(pending.placeKey !== undefined && state.launchRules?.isDenied === true)) {
     choice = "allow";
   }
   const picked = pickPermissionOption(pending.options, choice);
-  if (choice === "allow" && picked !== undefined && pending.placeKey !== undefined) {
+  if (state.isTurnRunning && choice === "allow" && picked !== undefined && pending.placeKey !== undefined) {
     state.approvedSessionPlaces.add(pending.placeKey);
   }
   state.live?.connection.respond(pending.agyRequestId, permissionOutcomeOf(picked));

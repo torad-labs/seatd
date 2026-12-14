@@ -146,6 +146,25 @@ link. The pipe reads it once per launch, preserving the existing inline form; cr
 belong on argv. Desktop and native registrations retain precedence. A rotated credential takes
 effect on relaunch.
 
+### Desktop permissions
+
+`seatd-pipe --acp` applies Desktop mode changes in order. A message, including a peer message,
+waits for its preceding change. If `agy` refuses the mode, the bridge reports the failure instead
+of running that message under the previous mode. A later accepted mode admits new messages.
+Approval replies and interrupts are still read while a change is pending.
+
+Desktop owns its SDK servers. An explicit session location requires Desktop's approval even in
+bypass mode. Approval is for the exact arguments shown, once. An edited or mismatched reply
+does not run the original call. A cancellation, timeout or failed approval is not a user denial.
+
+For `apply_flag_settings`, the bridge accepts rule-only updates to `permissions.ask` and
+`permissions.deny` containing the exact name `mcp__ccd_session__start_session`. Deny wins;
+ask also covers suggestions that have no location. An empty list clears the corresponding
+restriction. A model switch keeps these updates separate from effort changes. Other permission
+writes, including mixed writes, return `unsupported_request` without a partial update.
+The bridge does not implement Claude's general file, shell or managed rules. It does not turn
+a suggestion into a saved rule or choose a standing ACP grant for a single approval.
+
 ## Workspace layout
 
 | Path | Role |

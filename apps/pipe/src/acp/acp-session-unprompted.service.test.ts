@@ -9,6 +9,7 @@ import {
   ROSTER_RESULT,
   ROSTER_SESSION_ID,
 } from "./_acp-fake.ts";
+import { reply } from "./_acp-start-approval.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord, JsonValue } from "./acp.types.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
@@ -193,4 +194,62 @@ test("a permission request naming another session is cancelled even in bypass mo
   await world.running;
   expect(world.answers).toEqual([{ id: 1, result: { outcome: { outcome: "cancelled" } } }]);
   expect(asksDesktop(world.emitted)).toEqual([]);
+});
+
+test.each(["changed", "malformed", "unchanged", "wrong ID"])("ordinary approval: %s", async (edit) => {
+  const world = startSession("default");
+  try {
+    world.stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run it" } });
+    await waitUntil(() => asksDesktop(world.emitted).length > 0);
+    const ask = world.emitted.find((line) => recordField(line, "request")?.subtype === "can_use_tool");
+    const original = recordField(recordField(ask, "request"), "input");
+    let updatedInput: JsonValue = null;
+    let expected = "reject";
+    if (edit === "changed") {
+      updatedInput = { ...original, command: "different" };
+    } else if (edit === "unchanged") {
+      updatedInput = { ...original };
+      expected = "allow";
+    }
+    let toolUseId = "run-1";
+    if (edit === "wrong ID") {
+      updatedInput = { ...original };
+      toolUseId = "different";
+    }
+    const decision = wireObject([
+      ["behavior", "allow"],
+      ["updatedInput", updatedInput],
+      ["toolUseID", toolUseId],
+    ]);
+    world.stdin.push(reply(ask, decision));
+    await waitUntil(() => world.answers.length > 0);
+    expect(world.answers).toEqual([{ id: 1, result: selected(expected) }]);
+  } finally {
+    world.stdin.end();
+    await world.running;
+  }
+});
+
+test("a one-time decision cannot select a standing ACP grant", async () => {
+  const world = startSession("default", (id, toolCallId) => {
+    const request = permissionRequest(id, toolCallId);
+    return {
+      ...request,
+      params: {
+        ...recordField(request, "params"),
+        options: [{ optionId: "always", kind: "allow_always", name: "Always allow" }],
+      },
+    };
+  });
+  try {
+    world.stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run it" } });
+    await waitUntil(() => asksDesktop(world.emitted).length > 0);
+    const ask = world.emitted.find((line) => recordField(line, "request")?.subtype === "can_use_tool");
+    world.stdin.push(reply(ask, { behavior: "allow" }));
+    await waitUntil(() => world.answers.length > 0);
+    expect(world.answers).toEqual([{ id: 1, result: { outcome: { outcome: "cancelled" } } }]);
+  } finally {
+    world.stdin.end();
+    await world.running;
+  }
 });

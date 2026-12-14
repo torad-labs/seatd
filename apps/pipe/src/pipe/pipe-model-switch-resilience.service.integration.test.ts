@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { inScene, PROGRAM, SCOPE, until } from "./_pipe-scene.ts";
-import { cliArgv, REPLAY_ID_PREFIX, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
+import { cliArgv, REPLAY_ID_PREFIX, switchPlan, TRANSLATOR, wireHost } from "./_pipe-switch-scene.ts";
 import {
   BRIEF,
   DESKTOP_SESSION,
@@ -10,6 +10,7 @@ import {
   NEW_INIT,
   OLD_INIT,
   PLAIN_ARGS,
+  SESSION_ID,
   SET_TRANSLATOR,
   summaryOf,
   TRANSLATOR_MODEL,
@@ -30,10 +31,13 @@ const SIGTERM_EXIT = 143;
 const REPLACEMENT_FAIL_EXIT = 4;
 const SECOND_LAUNCH = 2;
 const THIRD_LAUNCH = 3;
-const REPLAYED_CONTROL_COUNT = 5;
-const TOTAL_REPLAYED_AND_SET_MODEL = 6;
+const REPLAYED_CONTROL_COUNT = 8;
+const TOTAL_REPLAYED_AND_SET_MODEL = 9;
 const REQUEST_ID_KEY = "request_id";
 const POST_INIT_CONTROLS = [
+  '{"type":"control_request","request_id":"rules","request":{"subtype":"apply_flag_settings","settings":{"permissions":{"deny":["mcp__ccd_session__start_session"]}}}}',
+  '{"type":"control_request","request_id":"ask","request":{"subtype":"apply_flag_settings","settings":{"permissions":{"ask":["mcp__ccd_session__start_session"]}}}}',
+  '{"type":"control_request","request_id":"other","request":{"subtype":"apply_flag_settings","settings":{"permissions":{"allow":["Read"]}}}}',
   '{"type":"control_request","request_id":"flag-1","request":{"subtype":"apply_flag_settings","settings":{"effortLevel":"high"}}}',
   '{"type":"control_request","request_id":"mcp-1","request":{"subtype":"mcp_set_servers","sdkMcpServers":["ccd_turn"]}}',
   '{"type":"control_request","request_id":"think-1","request":{"subtype":"set_max_thinking_tokens","max_thinking_tokens":8192}}',
@@ -211,10 +215,22 @@ test("replays initialize and post-init control state with synthetic request_ids 
     const [, translator] = host.started;
     await until(
       () => parseSentFrames(translator?.read?.join("") ?? "").length === TOTAL_REPLAYED_AND_SET_MODEL,
-      "replayed init + 4 post-init controls + set_model reached translator",
+      "replayed init + 7 post-init controls + set_model reached translator",
     );
 
     const sentLines = parseSentFrames(translator?.read?.join("") ?? "");
+    expect(sentLines[1]?.request).toEqual({
+      subtype: "apply_flag_settings",
+      settings: { permissions: { deny: ["mcp__ccd_session__start_session"] } },
+    });
+    expect(sentLines[2]?.request).toEqual({
+      subtype: "apply_flag_settings",
+      settings: { permissions: { ask: ["mcp__ccd_session__start_session"] } },
+    });
+    expect(sentLines[4]?.request).toEqual({
+      subtype: "apply_flag_settings",
+      settings: { effortLevel: "high" },
+    });
     const replayedIds = sentLines
       .slice(0, REPLAYED_CONTROL_COUNT)
       .map((frame) => stringProperty(frame, REQUEST_ID_KEY) ?? "");
@@ -241,3 +257,46 @@ test("replays initialize and post-init control state with synthetic request_ids 
     expect(await running).toBe(0);
   });
 });
+
+test.each([false, true])(
+  "a rejected grant never reaches native Claude (initialized: %s)",
+  async (initialized) => {
+    const setPlain =
+      '{"type":"control_request","request_id":"r2","request":{"subtype":"set_model","model":"claude-sonnet-4-6"}}';
+    const args = [
+      `--stands-in-for=${PROGRAM}`,
+      "--input-format",
+      "stream-json",
+      `--model=${TRANSLATOR_MODEL}`,
+    ];
+    await inScene({ pipeSpawn: switchPlan(TRANSLATOR, args) }, async ({ daemon, host, deps }) => {
+      wireHost(host);
+      if (initialized) {
+        host.send(`${INITIALIZE}\n`);
+      }
+      const running = runPipe(cliArgv(daemon.root, TRANSLATOR, args), deps);
+      await until(() => daemon.reports().length === 1, "translator started");
+      const [first] = host.started;
+      if (first !== undefined) {
+        host.setSessionId(first.pid, SESSION_ID);
+      }
+      const refused =
+        '{"type":"control_request","request_id":"rejected","request":{"subtype":"apply_flag_settings","settings":{"permissions":{"allow":["Read"]}}}}';
+      host.send(`${refused}\n`);
+      await until(
+        () => first?.read?.join("").includes(refused) === true,
+        "permission write reached translator",
+      );
+      first?.say(
+        '{"type":"control_response","response":{"request_id":"rejected","subtype":"error","error":"unsupported_request"}}',
+      );
+      host.send(`${setPlain}\n`);
+      await until(() => host.started.length === SECOND_LAUNCH, "swapped back to plain program");
+      const [, plain] = host.started;
+      await until(() => plain?.read?.join("").includes(setPlain) === true, "native switch received");
+      expect(plain?.read?.join("")).not.toContain('"allow":["Read"]');
+      plain?.end({ code: 0, signal: undefined });
+      expect(await running).toBe(0);
+    });
+  },
+);

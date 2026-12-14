@@ -164,7 +164,7 @@ test("fails open cleanly without emitting system init when agy dies during model
   }
 });
 
-test("logs clear refusal messages for refused initial model, effort, and permission mode while staying live", async () => {
+test("refused initial model and effort are logged but a refused permission mode prevents startup", async () => {
   const attempt = await openWithFake({
     argv: [],
     currentModel: "claude-antigravity--gem-4-neon",
@@ -184,7 +184,9 @@ test("logs clear refusal messages for refused initial model, effort, and permiss
     },
   });
 
-  expect(attempt.result.live).toBeDefined();
+  expect(attempt.result.live).toBeUndefined();
+  expect(attempt.result.unusableReason).toContain("permission mode plan");
+  expect(attempt.isClosed()).toBe(true);
   expect(attempt.logs.some((line) => line.includes("unknown model id"))).toBe(true);
   expect(attempt.logs.some((line) => line.includes("effort max unsupported"))).toBe(true);
   expect(attempt.logs.some((line) => line.includes("plan mode unavailable"))).toBe(true);

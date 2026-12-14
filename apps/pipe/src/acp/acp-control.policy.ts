@@ -17,15 +17,11 @@ const EMPTY_USAGE: TurnUsage = {
   cacheReadInputTokens: 0,
 };
 
-/** Picks the offered ACP permission option matching `kind` (`allow` or `reject`), preferring `*_once` first. */
+/** Desktop decided this request only. A standing ACP decision would also govern future calls. */
 function pickPermissionOption(options: readonly JsonValue[], kind: "allow" | "reject"): string | undefined {
   const records = options.filter(isJsonRecord);
   const once = records.find((entry) => stringField(entry, "kind") === `${kind}_once`);
-  if (once !== undefined) {
-    return stringField(once, "optionId");
-  }
-  const prefixed = records.find((entry) => stringField(entry, "kind")?.startsWith(kind) === true);
-  return stringField(prefixed, "optionId");
+  return stringField(once, "optionId");
 }
 
 /** Formats an ACP `session/request_permission` response body for a chosen option id or cancellation. */

@@ -13,6 +13,7 @@ import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, WakeupTranscriptStep, WakeupWatcher, WakeupWatchPort } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
+import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
 
 /*
  * Behavior test for mid-turn transcript flushing when `agy acp` holds `session/prompt` open while a
@@ -166,6 +167,42 @@ test("flushes intermediate PLANNER_RESPONSE and background task mid-turn while s
     .filter((line) => line.type === "system" && line.subtype === "session_state_changed")
     .map((line) => stringField(line, "state"));
   expect(states).toEqual(["running", "idle"]);
+});
+
+test("Desktop gets the wait match even when the task banner fills the preview and agy clips the status", async () => {
+  const promptGate = Promise.withResolvers<AcpAnswer>();
+  const wakeup = createMidTurnWakeupPort();
+  const harness = createSessionHarness({
+    argv: [],
+    agy: createLongPromptAgy(promptGate),
+    wakeupWatch: wakeup.port,
+  });
+  const stdin = createLineStream();
+  const running = runAcpSession(harness.deps, stdin.iterable);
+  stdin.push(controlLine("init", { subtype: "initialize" }));
+  await waitUntil(() => findControlReply(harness.emitted, "init") !== undefined);
+  stdin.push({ type: "user", uuid: "wait", message: { role: "user", content: "Wait for worker" } });
+  await waitUntil(() => harness.emitted.some((line) => line.type === "stream_event"));
+  const bannerLength = 180;
+  const record = JSON.stringify({
+    type: "SYSTEM_MESSAGE",
+    content:
+      '[Message] sender=agy-sess-1/task-160 content=Task id "agy-sess-1/task-160" finished with result:\n' +
+      `${"x".repeat(bannerLength)}\nCommand exited with code 0.\n\nCommand output:\n` +
+      '{"ok":true,"command":"wait","result":{"seat":"worker","matched":"waiting","status":{"lastAssistant":{"text":"private',
+  });
+  emitMidTurnWaitSteps(wakeup);
+  for (const step of parseWakeupStepsFromChunk(record)) {
+    wakeup.emit(step);
+  }
+  promptGate.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+  stdin.end();
+  await running;
+  const start = harness.emitted.find((line) => line.subtype === "task_started");
+  const notices = harness.emitted.filter((line) => line.subtype === "task_notification");
+  expect(notices).toHaveLength(1);
+  expect(notices[0]?.task_id).toBe(start?.task_id);
+  expect(notices[0]?.summary).toBe("worker reached waiting");
 });
 
 test("a late repeat of the final reply after a flushed mid-turn step is not a second reply", async () => {

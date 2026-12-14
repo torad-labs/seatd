@@ -16,6 +16,7 @@ import type { AcpContextState } from "./acp-context.types.ts";
 import { controlError } from "./acp-control-frames.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type { HookSessionState } from "./acp-hooks.types.ts";
+import type { LaunchRules } from "./acp-launch-rules.policy.ts";
 import type { ExternalHttpRoutes } from "./acp-mcp-external.policy.ts";
 import type { McpEvidence } from "./acp-mcp-readback.service.ts";
 import type { ExternalHttpReadback } from "./acp-mcp-status.policy.ts";
@@ -38,7 +39,12 @@ import type { QueuedUserAction, TurnSteerState } from "./acp-turn-steer.types.ts
  */
 
 type QueuedAction =
-  | { readonly kind: "control"; readonly requestId: string; readonly request: JsonRecord }
+  | {
+      readonly kind: "control";
+      readonly requestId: string;
+      readonly request: JsonRecord;
+      beginMode?(): void;
+    }
   | QueuedUserAction;
 
 interface AcpSessionState {
@@ -46,6 +52,7 @@ interface AcpSessionState {
   ownedSchedules?: OwnedSchedules | undefined;
   readonly pendingPermissions: Map<string, PendingPermission>;
   readonly approvedSessionPlaces: Set<string>;
+  launchRules?: LaunchRules;
   readonly pendingMcpCalls: Map<string, PendingMcpCall>;
   readonly sdkManifests: Map<string, SdkMcpManifest>;
   externalHttpTargets?: ExternalHttpRoutes | undefined;
@@ -94,6 +101,9 @@ interface AcpSessionState {
   currentModel: string;
   currentEffort: string | undefined;
   permissionMode: string;
+  /** Ordered Desktop mode changes that must settle before admitting the next Desktop or peer prompt. */
+  pendingMode?: Promise<void> | undefined;
+  isDispatchingUser?: boolean;
   resumeSessionId: string | undefined;
   hasEmittedSystemInit: boolean;
   /**
@@ -124,6 +134,18 @@ interface AcpSessionState {
   hookEnv: Readonly<Record<string, string>>;
   readonly hookState: HookSessionState;
   ensureLive(parsedMcp: ParsedMcpServers): Promise<LiveSession | undefined>;
+}
+
+/** An active turn owns the drain, but a mode at the head no longer has any earlier prompt to wait for. */
+function releaseReadyModes(state: AcpSessionState): void {
+  while (state.isTurnRunning && !state.isClosed) {
+    const [head] = state.queuedActions;
+    if (head?.kind !== "control" || head.beginMode === undefined) {
+      return;
+    }
+    state.queuedActions.shift();
+    head.beginMode();
+  }
 }
 
 /** Keeps an immediate control reply under way on the session, reporting uncaught errors if a request waits. */
@@ -177,4 +199,4 @@ function mcpViewOf(state: AcpSessionState): McpEvidence {
 }
 
 export type { AcpSessionState, QueuedAction };
-export { mcpViewOf, storeManifests, trackImmediate };
+export { mcpViewOf, releaseReadyModes, storeManifests, trackImmediate };
