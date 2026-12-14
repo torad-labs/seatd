@@ -100,43 +100,62 @@ async function restartDaemonUnits(input: {
 }
 
 /** All the daemon roots named by the user manager, the service and its environment files. */
-async function daemonUnitRoots(input: {
-  readonly systemdBooted?: string | undefined;
-  readonly env: Env;
-  readonly systemctlFolders?: readonly string[] | undefined;
-}): Promise<Result<readonly string[], string>> {
-  const program = systemctlIn(systemctlFolders({ named: input.systemctlFolders, env: input.env }));
-  if (program === undefined) {
-    if (entryAt(input.systemdBooted ?? SYSTEMD_BOOTED).kind !== "absent") {
-      return err("systemd is running but systemctl is unavailable");
-    }
-    return ok([]);
-  }
-  const [daemon = "seatd.service"] = RESTARTED_UNITS;
-  const sources = await unitEnvironments(program, { unit: daemon, env: input.env });
-  if (!sources.ok) {
-    return sources;
-  }
-  const roots: string[] = [];
-  const effective = Object.fromEntries([["HOME", input.env.HOME]]);
-  for (const variables of sources.value) {
-    Object.assign(effective, variables);
-    const root = chooseNamedRoot(variables);
-    if (!root.ok) {
-      return err("the daemon environment does not name an unambiguous absolute root");
-    }
-    if (root.value !== undefined) {
-      roots.push(root.value);
+async function environmentRoots(
+  sources: readonly Result<Env, string>[],
+  home: string | undefined,
+): Promise<Result<string, string>[]> {
+  const roots: Result<string, string>[] = [];
+  const effective = Object.fromEntries([["HOME", home]]);
+  for (const source of sources) {
+    if (source.ok) {
+      Object.assign(effective, source.value);
+      const root = chooseNamedRoot(source.value);
+      if (!root.ok) {
+        roots.push(err("the daemon environment does not name an unambiguous absolute root"));
+      } else if (root.value !== undefined) {
+        roots.push(ok(root.value));
+      }
+    } else {
+      roots.push(source);
     }
   }
   if (effective.HOME !== undefined || effective.XDG_STATE_HOME !== undefined) {
     const resolved = await findRoot(effective);
-    if (!resolved.ok) {
-      return err("the daemon's default root could not be determined");
+    if (resolved.ok) {
+      roots.push(resolved);
+    } else {
+      roots.push(err("the daemon's default root could not be determined"));
     }
-    roots.push(resolved.value);
   }
-  return ok(roots);
+  return roots;
+}
+
+/** The notify service can have loaded the outgoing build without having opened SQLite yet. */
+async function daemonUnitRoots(input: {
+  readonly systemdBooted?: string | undefined;
+  readonly env: Env;
+  readonly systemctlFolders?: readonly string[] | undefined;
+  readonly isFinal: boolean;
+}): Promise<readonly Result<string, string>[]> {
+  const program = systemctlIn(systemctlFolders({ named: input.systemctlFolders, env: input.env }));
+  if (program === undefined) {
+    if (entryAt(input.systemdBooted ?? SYSTEMD_BOOTED).kind !== "absent") {
+      return [err("systemd is running but systemctl is unavailable")];
+    }
+    return [];
+  }
+  const [unit = "seatd.service"] = RESTARTED_UNITS;
+  const service = { unit, env: input.env };
+  const roots = await environmentRoots(await unitEnvironments(program, service), input.env.HOME);
+  if (input.isFinal) {
+    const state = await unitState(program, service);
+    if (state.kind === "unreachable") {
+      roots.push(err(state.reason));
+    } else if (state.kind === "inactive" && state.state === "activating") {
+      roots.push(err(`${unit} is still starting and may migrate the database`));
+    }
+  }
+  return roots;
 }
 
 export type { UnitResult };

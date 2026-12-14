@@ -60,19 +60,11 @@ async function readEntry(line: string): Promise<Result<Variables, string>> {
   }
 }
 
-async function environmentFiles(list: string): Promise<Result<readonly Variables[], string>> {
+async function environmentFiles(list: string): Promise<readonly Result<Variables, string>[]> {
   if (list === "") {
-    return ok([]);
+    return [];
   }
-  const files = await Promise.all(list.split("\n").map(readEntry));
-  const variables: Variables[] = [];
-  for (const file of files) {
-    if (!file.ok) {
-      return file;
-    }
-    variables.push(file.value);
-  }
-  return ok(variables);
+  return await Promise.all(list.split("\n").map(readEntry));
 }
 
 export { environmentFiles, ROOTS };

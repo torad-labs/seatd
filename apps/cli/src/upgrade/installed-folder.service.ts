@@ -101,8 +101,9 @@ function databasesOf(
     rootFlag: where.rootFlag,
     env: where.env,
     processes: installed.processes,
-    unitRoots: async () =>
-      await daemonUnitRoots({
+    unitRoots: (isFinal: boolean) =>
+      daemonUnitRoots({
+        isFinal,
         env: where.env,
         systemctlFolders: installed.systemctlFolders,
         systemdBooted: installed.systemdBooted,

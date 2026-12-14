@@ -1476,7 +1476,7 @@ In order:
    it was kept (`.seatd-previous/.database-schema`); with neither, it is `DATABASE_UNKNOWN` over an existing database.
    A database that cannot be read, or a running seatd process whose open files cannot be read, is `DATABASE_UNKNOWN`
    for a move to a build that opens a lower schema than the one in place; a build that opens at least as much is let
-   through, since it opens anything the build in place does. A missing optional environment file is skipped.
+   through only if it also opens every database that could be read. A missing optional environment file is skipped.
    An unreadable required file, a wildcard file path, or a user manager that cannot answer leaves the schema
    unknown. If no source has a database, any build is let through.
 5. The build in place is kept first, by hard link into the run's private folder, and both journals the swap needs are
@@ -1486,8 +1486,10 @@ In order:
    becomes the link the release has; the file is kept. If a rename fails, what was placed is put back with renames
    alone, which need no free space. Before committing a move to a lower or unknown schema, the database is read
    again, including paths held by daemons that have since exited. The final read reserves the SQLite writer
-   without writing data, so it cannot miss a pending migration in the write-ahead log. If the database is busy
-   or has migrated past the target, the original files are restored without rotating the backup.
+   without writing data, so it cannot miss a pending migration in the write-ahead log. If the database is busy,
+   has migrated past the target, or systemd reports that `seatd.service` is still starting, the original files are
+   restored without rotating the backup. The service may have loaded the outgoing build before it opened SQLite.
+   The reservation ends with the swap; let any manually launched daemon finish starting before downgrading.
    Recovery refuses a placing journal missing its second draft, leaving both builds and the journal untouched.
    The second journal is then renamed over the first (no new space either), the kept
    build becomes `<folder>/.seatd-previous`, which `--rollback` puts back the same way (a second `--rollback` undoes

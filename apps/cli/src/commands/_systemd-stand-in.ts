@@ -18,6 +18,7 @@ async function run(command: readonly string[]): Promise<void> {
 interface SystemdShape {
   readonly failing?: string | undefined;
   readonly isUnreachable?: boolean | undefined;
+  readonly isStarting?: boolean;
   /** The folder whose seatd-daemon the units' ExecStart names. */
   readonly runs: string;
   /** A shell command a restart of seatd.service runs first, as a new daemon migrating the database before it fails. */
@@ -39,6 +40,9 @@ async function systemdStandIn(
   const lines = ["#!/bin/sh", `printf '%s\\n' "$*" >> '${log}'`];
   if (shape.isUnreachable === true) {
     lines.push("echo 'Failed to connect to bus: No medium found' >&2", "exit 1");
+  }
+  if (shape.isStarting === true) {
+    lines.push('if [ "$2" = is-active ] && [ "$3" = seatd.service ]; then echo activating; exit 3; fi');
   }
   lines.push(
     "shift",

@@ -126,7 +126,7 @@ async function unitProgram(
 async function unitEnvironments(
   program: string,
   input: { readonly unit: string; readonly env: Env },
-): Promise<Result<readonly Env[], string>> {
+): Promise<readonly Result<Env, string>[]> {
   const { env, unit } = input;
   const [run, userEnvironment, list, unset] = await Promise.all([
     systemctl(program, { words: ["show", unit, "--property=Environment", "--value"], env }),
@@ -134,15 +134,27 @@ async function unitEnvironments(
     systemctl(program, { words: ["show", unit, "--property=EnvironmentFiles", "--value"], env }),
     systemctl(program, { words: ["show", unit, "--property=UnsetEnvironment", "--value"], env }),
   ]);
-  if (run.exitCode !== 0 || userEnvironment.exitCode !== 0 || list.exitCode !== 0 || unset.exitCode !== 0) {
-    return err("the user manager could not report the daemon environment");
+  const unknown = err("the user manager could not report the daemon environment");
+  const sources: Result<Env, string>[] = [];
+  for (const property of [userEnvironment, run]) {
+    if (property.exitCode === 0) {
+      sources.push(ok(assignments(property.stdout)));
+    } else {
+      sources.push(unknown);
+    }
   }
-  const files = await environmentFiles(list.stdout);
-  if (!files.ok) {
-    return files;
+  if (list.exitCode === 0) {
+    sources.push(...(await environmentFiles(list.stdout)));
+  } else {
+    sources.push(unknown);
   }
-  const sources = [assignments(userEnvironment.stdout), assignments(run.stdout), ...files.value];
-  return ok([...sources, removals(sources, unset.stdout)]);
+  if (unset.exitCode === 0) {
+    const known = sources.filter((source) => source.ok).map((source) => source.value);
+    sources.push(ok(removals(known, unset.stdout)));
+  } else {
+    sources.push(unknown);
+  }
+  return sources;
 }
 
 /** UnsetEnvironment is applied last, by name or by an exact NAME=value match. */
