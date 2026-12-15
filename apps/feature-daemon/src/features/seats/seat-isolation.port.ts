@@ -35,19 +35,21 @@ export interface OpenShell {
   program(spec: Sandbox, argv: readonly string[]): LaunchProgram;
   inspect(spec: Sandbox): Promise<ProviderObservation | undefined>;
   remove(spec: Sandbox, beforeDelete: () => void): Promise<void>;
+  verifyDeletion(spec: Sandbox): Promise<void>;
 }
 
 export interface ResourceBinding {
   readonly resourceId: string;
   readonly launchSeat: string;
   readonly episodeId: number;
+  readonly holderInstance?: string | undefined;
   readonly holderTerminalId?: number | undefined;
   readonly scopeName?: ScopeName | undefined;
 }
 
 export interface SeatIsolation {
   reload(): void;
-  reserve(
+  plan(
     seat: SeatName,
     args: IsolatedLaunch,
   ): {
@@ -55,6 +57,7 @@ export interface SeatIsolation {
     readonly cwd: AbsolutePath;
     readonly env: Readonly<Record<string, string>>;
   };
+  reserve(seat: SeatName, identity: IsolationIdentity): void;
   provision(identity: IsolationIdentity): Promise<void>;
   program(identity: IsolationIdentity, scope: ScopeName | undefined): LaunchProgram | undefined;
   activate(binding: ResourceBinding): void;
@@ -63,11 +66,12 @@ export interface SeatIsolation {
     readonly seat: SeatName;
     readonly episodeId: number | undefined;
     readonly terminal: number;
+    readonly holderInstance: string | undefined;
     readonly cwd: AbsolutePath;
     readonly isDuplicate: boolean;
     readonly scope: ScopeName | undefined;
   }): boolean;
-  unrecognized(terminal: number): void;
+  unrecognized(instance: string | undefined, terminal: number): void;
   recover(): Promise<void>;
   awaitExit(id: string): void;
   fail(id: string): Promise<void>;

@@ -11,7 +11,7 @@ import { buildIsolatedEphemeralEnv } from "./seat-isolation-env.policy.ts";
 
 import type { IsolationDeps, ResourceState } from "./seat-resource-state.service.ts";
 
-interface Reservation {
+interface Plan {
   readonly identity: IsolationIdentity;
   readonly cwd: AbsolutePath;
   readonly env: Readonly<Record<string, string>>;
@@ -36,7 +36,8 @@ function backend(
     ownershipMarker: options.id,
   };
 }
-function reserve(state: ResourceState, seat: SeatName, args: IsolatedLaunch): Reservation {
+function plan(state: ResourceState, input: { seat: SeatName; args: IsolatedLaunch }): Plan {
+  const { seat, args } = input;
   if (!state.canLaunch() || state.deps.declared(seat) || state.starting.has(seat)) {
     throw new Error("seat_unavailable");
   }
@@ -73,7 +74,8 @@ function reserve(state: ResourceState, seat: SeatName, args: IsolatedLaunch): Re
   if (spec.mode === "openshell") {
     ({ configRevision } = spec);
   }
-  state.deps.ledger.reserve({
+  // Planning fixes the environment and backend but owns neither the seat name nor a ledger row.
+  state.plans.set(identity, {
     resourceId,
     launchSeat: seat,
     currentSeat: seat,
@@ -87,9 +89,18 @@ function reserve(state: ResourceState, seat: SeatName, args: IsolatedLaunch): Re
     updatedAtMs: now,
     hasConfirmedProviderReadiness: false,
   });
-  state.controllers.set(resourceId, new AbortController());
-  state.starting.set(seat, resourceId);
   return { identity, cwd: cwd.value, env };
+}
+function reserve(state: ResourceState, input: { seat: SeatName; identity: IsolationIdentity }): void {
+  const { seat, identity } = input;
+  const record = state.plans.get(identity);
+  if (record === undefined || record.launchSeat !== seat || state.starting.has(seat) || !state.canLaunch()) {
+    throw new Error("stale reservation");
+  }
+  state.plans.delete(identity);
+  state.deps.ledger.reserve(record);
+  state.controllers.set(identity.resourceId, new AbortController());
+  state.starting.set(seat, identity.resourceId);
 }
 async function provision(state: ResourceState, identity: IsolationIdentity): Promise<void> {
   const id = identity.resourceId;
@@ -133,6 +144,7 @@ function program(
     ...record,
     hasStartedLaunch: true,
     isHeldLaunch: state.deps.isHolderEnabled,
+    holderInstance: state.deps.holderInstance(),
     containment: state.deps.scopes.containment,
     scopeName: scope,
   });
@@ -141,4 +153,4 @@ function program(
 
 const RESOURCE_BYTES = 16;
 
-export { program, provision, reserve };
+export { plan, program, provision, reserve };

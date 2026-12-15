@@ -39,11 +39,15 @@ async function teardown(state: ResourceState, record: Resource): Promise<void> {
   if (pinned.mode !== "openshell") {
     throw new Error("ownership_mismatch");
   }
-  if (found.isPending) {
-    throw new Error("driver_operation_pending");
-  }
   if (found.hasCleanupError) {
     throw new Error("cleanup_error");
+  }
+  // A deletion already in progress can finish before the very next authenticated lookup.
+  if (found.phase === "Deleting") {
+    return state.deps.provider.verifyDeletion(pinned);
+  }
+  if (found.isPending) {
+    throw new Error("driver_operation_pending");
   }
   await state.deps.provider.remove(pinned, () => {
     state.save({ ...state.get(record.resourceId), hasRequestedDeletion: true });
@@ -86,6 +90,7 @@ function ended(state: ResourceState, id: string, outcome: RetirementEvidence): v
   if (!(state.live.delete(id) || state.controllers.has(id))) {
     return;
   }
+  state.stopWatching(id);
   state.release(id);
   if (outcome !== "confirmed") {
     state.move(record, "quarantined", { reason: outcome });
@@ -114,13 +119,19 @@ function cannotAccountForHolder(state: ResourceState, record: Resource): boolean
   if (record.isHeldLaunch !== true || record.hasVerifiedLocalStop === true) {
     return false;
   }
-  if (!state.deps.isHolderEnabled) {
+  const instance = state.deps.holderInstance();
+  if (instance === undefined || state.unverified.has(record.resourceId)) {
     return true;
   }
-  if (record.holderTerminalId === undefined) {
-    return state.ambiguous.size > 0;
+  // An old snapshot has no instance. An unreadable tag at its terminal could still be its own.
+  if (record.holderInstance !== undefined && record.holderInstance !== instance) {
+    return false;
   }
-  return state.ambiguous.has(record.holderTerminalId);
+  const terminals = state.ambiguous.get(instance);
+  if (record.holderTerminalId === undefined) {
+    return terminals !== undefined;
+  }
+  return terminals?.has(record.holderTerminalId) === true;
 }
 function retry(state: ResourceState, record: Resource): Promise<void> {
   const id = record.resourceId;

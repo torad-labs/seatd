@@ -27,5 +27,31 @@ export function resourceContract(open: () => ResourceRepository): void {
     expect(() => ledger.update({ ...record, launchSeat: "other" })).toThrow();
     expect(() => ledger.update({ ...record, resourceId: "unknown" })).toThrow();
     expect(ledger.list()).toEqual([renamed]);
+
+    const bound: Resource = {
+      ...renamed,
+      lifecycleState: "active",
+      cleanupStatus: "active",
+      holderTerminalId: 1,
+      holderInstance: "first",
+    };
+    ledger.update(bound);
+    expect(ledger.get(bound.resourceId)).toEqual(bound);
+    expect(ledger.holds("first", 1)).toBe(true);
+    expect(ledger.holds("first", 2)).toBe(false);
+    expect(ledger.holds("next", 1)).toBe(false);
+    expect(() => ledger.update({ ...bound, holderInstance: "next" })).toThrow();
+    expect(() => ledger.update({ ...bound, holderTerminalId: 2 })).toThrow();
+    expect(() => ledger.update(renamed)).toThrow();
+    ledger.update({
+      ...bound,
+      lifecycleState: "quarantined",
+      cleanupStatus: "quarantined",
+      reason: "holder_mismatch",
+    });
+    expect(ledger.holds("first", 1)).toBe(true);
+    expect(ledger.holds("next", 1)).toBe(false);
+    ledger.reserve({ ...bound, resourceId: `res_${"b".repeat(ID_LENGTH)}`, holderInstance: undefined });
+    expect(ledger.holds("next", 1)).toBe(false);
   });
 }

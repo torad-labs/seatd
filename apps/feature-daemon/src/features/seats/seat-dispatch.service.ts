@@ -198,9 +198,10 @@ function reapStaleTombstone(core: SeatCore, seat: SeatName): void {
 
 /** Reaps a settled seat when nothing more will be asked of it, or keeps it as a bounded tombstone. */
 function afterSettled(generation: SeatGeneration, record: SeatRecord): void {
-  const { core } = generation;
-  // Killed seats and pipe seats are reaped at once (32-pipe-seats.md s4); natural terminal exits stay as tombstones.
-  if (record.isKillRequested || generation.runtime.external !== undefined) {
+  const { core, runtime } = generation;
+  // Disposable history belongs to the ledger. Only an explicitly kept screen still holds the name.
+  const isDisposable = runtime.request?.isolation !== undefined && !runtime.isRetainedOnExit;
+  if (record.isKillRequested || runtime.external !== undefined || isDisposable) {
     dispatch(generation, { kind: "reaped" });
     return;
   }

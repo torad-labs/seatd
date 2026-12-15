@@ -676,7 +676,8 @@ Capture `resourceId` from the reply. Use ordinary terminal verbs for I/O, and `i
 Wait for confirmed provider readiness if your work depends on admission. Save needed results outside
 the disposable tree before exit; it may disappear immediately. Require `cleanupStatus: "reclaimed"`
 for verified disposal. Ask the operator about quarantined resources. Launch the next episode explicitly
-with a fresh ID. Do not declare, resume, restart, recover or respawn a disposable seat.
+with a fresh ID. Never use `respawn` for an isolated seat. Once its exit settles, the name can be
+declared again and no longer blocks `recover`. If you kept the screen, release it with `stop` first.
 
 This is resource ownership, not episode consent, Splice authorization, grading, fencing or reset.
 If a trial uses `attempt-leases-v1`, keep its lifecycle and all required evidence separate.

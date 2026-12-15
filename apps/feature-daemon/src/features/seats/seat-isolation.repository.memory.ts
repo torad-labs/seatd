@@ -15,13 +15,22 @@ export function memoryResources(): ResourceRepository {
       if (
         previous === undefined ||
         previous.launchSeat !== record.launchSeat ||
-        previous.mode !== record.mode
+        previous.mode !== record.mode ||
+        (previous.holderInstance !== undefined && previous.holderInstance !== record.holderInstance) ||
+        (previous.holderTerminalId !== undefined && previous.holderTerminalId !== record.holderTerminalId)
       ) {
         throw new Error("resource mismatch");
       }
       records.set(record.resourceId, record);
     },
     get: (id: string): Resource | undefined => records.get(id),
+    holds: (instance: string, terminal: number): boolean =>
+      [...records.values()].some(
+        (row) =>
+          row.holderInstance === instance &&
+          row.holderTerminalId === terminal &&
+          (row.lifecycleState === "active" || row.reason === "holder_mismatch"),
+      ),
     list: (): readonly Resource[] => [...records.values()].reverse(),
   };
 }

@@ -46,7 +46,7 @@ export interface ContainmentCapabilities {
 /** How a seat's program starts inside its scope. */
 export interface ScopeLaunch {
   /** Split the manager's control environment from an isolated workload's. */
-  readonly isolatedPrefix?: readonly string[];
+  isolatedPrefix?(executable: string): readonly string[];
   readonly isolatedEnv?: Readonly<Record<string, string>>;
   readonly scope: ScopeName;
   /** The argv that goes before the executable. Empty where no wrapper is needed. */

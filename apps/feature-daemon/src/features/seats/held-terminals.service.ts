@@ -218,6 +218,7 @@ export const DEFAULT_HOLDING_LIMITS: HoldingLimits = Object.freeze({
 });
 
 export interface HeldTerminals extends SeatHolding {
+  readonly instance: string | undefined;
   observeInput(
     pid: number,
     startIdentity: string,
@@ -250,6 +251,9 @@ export function createHeldTerminals(deps: HeldTerminalsDeps): HeldTerminals {
     },
   };
   return {
+    get instance(): string | undefined {
+      return holding.state.instance;
+    },
     observeInput: (pid: number, identity: string, options: { readonly cpuTicks: number }) =>
       observeInput(holding, pid, identity, options.cpuTicks),
     launcher: { spawn: (spec: ProcessSpec) => spawn(holding, spec) },

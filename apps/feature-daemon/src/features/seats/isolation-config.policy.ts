@@ -5,7 +5,7 @@ const MAX_PATHS = 256;
 const MAX_SECONDS = 3600;
 const SELECTOR = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/u;
 const IMAGE =
-  /^(?:[a-z0-9]+(?:[.-][a-z0-9]+)*(?::[0-9]+)?\/)?[a-z0-9]+(?:[._/-][a-z0-9]+)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[a-f0-9]{64})?$/u;
+  /^(?:[a-z0-9]+(?:[.-][a-z0-9]+)*(?::[0-9]+)?\/)?[a-z0-9]+(?:[._/-][a-z0-9]+)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}(?:@sha256:[a-f0-9]{64})?|@sha256:[a-f0-9]{64})$/u;
 type Fields = Readonly<Record<string, unknown>>;
 
 function exact(value: unknown, keys: readonly string[]): Fields {

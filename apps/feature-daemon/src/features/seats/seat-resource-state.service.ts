@@ -1,6 +1,6 @@
 import type { IsolationState } from "@seatd/protocol/isolation.types";
 
-import type { Clock } from "#kernel/clock.port.ts";
+import type { Clock, TimerId } from "#kernel/clock.port.ts";
 import type { IdSource } from "#kernel/id-source.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 
@@ -9,13 +9,14 @@ import { transitionResource } from "./seat-isolation.machine.ts";
 
 import type { OpenShell, ProfileSource, WorkspaceFiles } from "./seat-isolation.port.ts";
 import type { ResourceRepository } from "./seat-isolation.repository.ts";
-import type { Resource } from "./seat-isolation.types.ts";
+import type { IsolationIdentity, Resource } from "./seat-isolation.types.ts";
 
 import type { SeatScopes } from "./seat-scopes.port.ts";
 
 export interface IsolationDeps {
   readonly files: WorkspaceFiles;
   readonly isHolderEnabled: boolean;
+  holderInstance(): string | undefined;
   readonly profiles: ProfileSource;
   readonly provider: OpenShell;
   readonly ledger: ResourceRepository;
@@ -30,10 +31,13 @@ export interface IsolationDeps {
 
 export class ResourceState {
   readonly deps: IsolationDeps;
+  readonly plans = new WeakMap<IsolationIdentity, Resource>();
+  readonly timers = new Map<string, TimerId>();
   readonly starting = new Map<SeatName, string>();
   readonly controllers = new Map<string, AbortController>();
   readonly live = new Set<string>();
-  readonly ambiguous = new Set<number>();
+  readonly ambiguous = new Map<string, Set<number>>();
+  readonly unverified = new Set<string>();
   readonly cleanups = new Map<string, Promise<void>>();
   readonly inspections = new Map<string, Promise<void>>();
   isDraining = false;
@@ -68,6 +72,20 @@ export class ResourceState {
       cleanupStatus: transitionResource(record.lifecycleState, to),
       ...stamp,
     });
+  }
+  noteAmbiguous(instance: string | undefined, terminal: number): void {
+    if (instance !== undefined) {
+      const terminals = this.ambiguous.get(instance) ?? new Set<number>();
+      terminals.add(terminal);
+      this.ambiguous.set(instance, terminals);
+    }
+  }
+  stopWatching(id: string): void {
+    const timer = this.timers.get(id);
+    if (timer !== undefined) {
+      this.deps.clock.clearTimer(timer);
+      this.timers.delete(id);
+    }
   }
   release(id: string): void {
     this.controllers.delete(id);

@@ -59,8 +59,15 @@ function isAbsent(reply: Reply): boolean {
   if (!diagnostic.startsWith("{")) {
     return false;
   }
-  const failure: unknown = JSON.parse(diagnostic);
-  return isJsonRecord(failure) && failure.code === "NOT_FOUND" && failure.message === "sandbox not found";
+  try {
+    const failure: unknown = JSON.parse(diagnostic);
+    return isJsonRecord(failure) && failure.code === "NOT_FOUND" && failure.message === "sandbox not found";
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return false;
+    }
+    throw error;
+  }
 }
 function observation(spec: Sandbox, reply: Reply): ProviderObservation {
   const value = json(reply);
@@ -165,8 +172,9 @@ async function preflight(spec: Sandbox, signal: AbortSignal): Promise<void> {
     throw new Error("absence_unconfirmed");
   }
 }
-function requireIdle(found: ProviderObservation): void {
-  if (found.isPending) {
+function requireSafeDeletion(found: ProviderObservation): void {
+  // The driver's in-flight operation may itself be the deletion we need to observe.
+  if (found.phase !== "Deleting" && found.isPending) {
     throw new Error("driver_operation_pending");
   }
   if (found.hasCleanupError) {
@@ -183,7 +191,7 @@ async function remove(spec: Sandbox, beforeDelete: () => void): Promise<void> {
   if (found === undefined) {
     throw new Error("absence_unconfirmed");
   }
-  requireIdle(found);
+  requireSafeDeletion(found);
   if (spec.remoteObjectId !== found.id) {
     throw new Error("ownership_mismatch");
   }
@@ -203,11 +211,11 @@ async function verifyDeletion(control: Control): Promise<void> {
     if (after === undefined) {
       return;
     }
-    requireIdle(after);
+    requireSafeDeletion(after);
     if (after.phase !== "Deleting") {
       throw new Error("sandbox_remains");
     }
-    await Bun.sleep(POLL_MS);
+    await Bun.sleep(Math.max(0, Math.min(POLL_MS, control.deadline - performance.now())));
     return verifyDeletion(control);
   }
   throw new Error("deletion_unconfirmed");
@@ -238,6 +246,10 @@ export function openShell(files: IsolationFiles): OpenShell {
     remove(spec: Sandbox, beforeDelete: () => void): Promise<void> {
       files.executable(spec.executable);
       return remove(spec, beforeDelete);
+    },
+    verifyDeletion(spec: Sandbox): Promise<void> {
+      files.executable(spec.executable);
+      return verifyDeletion(teardown(spec));
     },
   };
 }

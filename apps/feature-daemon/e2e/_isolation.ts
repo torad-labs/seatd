@@ -30,7 +30,10 @@ function settings(): Record<string, string> {
 
   return Object.fromEntries(env);
 }
-async function configure(place: PlainPlace): Promise<void> {
+async function configure(
+  place: PlainPlace,
+  teardownTimeoutSeconds = limits.teardownTimeoutSeconds,
+): Promise<void> {
   const { dir, root } = place;
   const executable = `${dir}/control.ts`;
   const source = await Bun.file(`${import.meta.dir}/_fake-openshell-cli.ts`).text();
@@ -45,6 +48,7 @@ async function configure(place: PlainPlace): Promise<void> {
       image: "example/image:fixed",
       policy: `${dir}/policy.yaml`,
       ...limits,
+      teardownTimeoutSeconds,
     },
   };
   const openshell = {
@@ -58,10 +62,10 @@ async function configure(place: PlainPlace): Promise<void> {
   expect(await Bun.spawn(["chmod", "600", `${root}/isolation.json`, `${dir}/policy.yaml`]).exited).toBe(0);
 }
 
-async function fixture(): Promise<PlainDaemon> {
+async function fixture(teardownTimeoutSeconds?: number): Promise<PlainDaemon> {
   const place = await plainPlace("private");
   try {
-    await configure(place);
+    await configure(place, teardownTimeoutSeconds);
     return await bootPlainDaemon(place, settings());
   } catch (error) {
     await removePlace(place);

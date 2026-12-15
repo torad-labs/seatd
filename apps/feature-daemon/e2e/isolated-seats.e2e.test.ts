@@ -1,6 +1,6 @@
 import { expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
 import { EXIT_FAILED, LONG_TEST_TIMEOUT_MS, seatdAt } from "./_cli.ts";
-import { unwrap } from "./_harness.ts";
+import { refusalOf, unwrap } from "./_harness.ts";
 import { cleaned, cli, dispose, fixture, resource } from "./_isolation.ts";
 import { waitUntil } from "./_real-holder.ts";
 
@@ -184,6 +184,60 @@ for (const mode of [
     }
   });
 }
+test("malformed JSON diagnostics do not establish provider absence", async () => {
+  const daemon = await fixture();
+  try {
+    const { dir, root } = daemon.place;
+    await Bun.write(`${dir}/mode`, "malformed");
+    expect((await seatdAt(root, sandbox)).exitCode).toBe(EXIT_FAILED);
+    expect((await resource(daemon, seat)).reason).toBe("absence_unconfirmed");
+    expect(await Bun.file(`${dir}/create.json`).exists()).toBe(false);
+  } finally {
+    await dispose(daemon);
+  }
+});
+const TEARDOWN_SECONDS = 2;
+for (const [mode, status] of [
+  ["deleting", "reclaimed"],
+  ["stalled", "quarantined"],
+] as const) {
+  test(`pending deletion: ${mode} is polled to authenticated absence or timeout`, async () => {
+    const daemon = await fixture(TEARDOWN_SECONDS);
+    try {
+      const { dir } = daemon.place;
+      await cli(daemon, sandbox);
+      await waitUntil(async () => (await resource(daemon, seat)).hasConfirmedProviderReadiness, "ready");
+      await Bun.write(`${dir}/mode`, mode);
+      unwrap(await daemon.host.write({ seat, bytes: "done\r" }));
+      await cleaned(daemon, seat, status);
+      expect(await Bun.file(`${dir}/polled`).exists()).toBe(true);
+      expect(await Bun.file(`${dir}/object.json`).exists()).toBe(mode === "stalled");
+    } finally {
+      await dispose(daemon);
+    }
+  });
+}
+test("reconcile confirms deletion between lookups without a second delete", async () => {
+  const daemon = await fixture();
+  try {
+    const { dir } = daemon.place;
+    await cli(daemon, sandbox);
+    await waitUntil(async () => (await resource(daemon, seat)).hasConfirmedProviderReadiness, "ready");
+    await Bun.write(`${dir}/mode`, "pending");
+    unwrap(await daemon.host.write({ seat, bytes: "done\r" }));
+    await cleaned(daemon, seat, "quarantined");
+
+    await Bun.write(`${dir}/deleted`, "already requested");
+    await Bun.write(`${dir}/mode`, "deleting");
+    await cli(daemon, ["isolate", "reconcile"]);
+    expect((await resource(daemon, seat)).cleanupStatus).toBe("reclaimed");
+    expect(await Bun.file(`${dir}/deleted`).text()).toBe("already requested");
+    expect(await Bun.file(`${dir}/object.json`).exists()).toBe(false);
+  } finally {
+    await dispose(daemon);
+  }
+});
+
 test("a late provider deletion cannot reach a replacement with the same name", async () => {
   const daemon = await fixture();
   const { dir, root } = daemon.place;
@@ -216,8 +270,14 @@ test("stop aborts pending preflight before any provider object can be launched",
     const { dir, root } = daemon.place;
     await Bun.write(`${dir}/mode`, "slow");
     const pending = seatdAt(root, sandbox);
-    await waitUntil(() => Bun.file(`${dir}/waiting`).exists(), "blocked preflight");
-    await cli(daemon, ["stop", seat]);
+    try {
+      await waitUntil(() => Bun.file(`${dir}/waiting`).exists(), "blocked preflight");
+      expect(refusalOf(await daemon.host.recover()).error).toBe("BACKEND_DENIED");
+      const declaration = { seat, provider: "/bin/cat", workDir: daemon.place.home };
+      expect(refusalOf(await daemon.host.declare(declaration)).error).toBe("BACKEND_DENIED");
+    } finally {
+      await Promise.all([cli(daemon, ["stop", seat]), pending]);
+    }
     expect((await pending).exitCode).toBe(EXIT_FAILED);
     expect(await Bun.file(`${dir}/create.json`).exists()).toBe(false);
   } finally {

@@ -156,7 +156,7 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
   fleet: ["fleet [<action> [arguments...]]", "inspect local seats, assign tasks and review results"],
   isolate: [
     "isolate <subcommand> [name] [flags] [-- program args...]",
-    "launch NAME --mode ephemeral|openshell [--profile NAME] -- PROGRAM [args...]; status [NAME | --resource ID]; reconcile [--resource ID]. Local host only. Ephemeral is for trusted commands, not a sandbox: same-UID files and network remain accessible. OpenShell requires an operator profile. Exit does not prove cleanup.",
+    "launch NAME --mode ephemeral|openshell [--profile NAME] -- PROGRAM [args...]; status [NAME | --resource ID]; reconcile [--resource ID]. Local host only. Ephemeral is for trusted commands, not a sandbox: same-UID files and network remain accessible. OpenShell requires an operator profile. Launch once per episode; no respawn. Stop a retained screen to release the name. Exit does not prove cleanup.",
   ],
   attemptLeases: ATTEMPT_USAGE,
   taskSignals: [

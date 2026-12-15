@@ -17,8 +17,13 @@ export function isolationControls(core: SeatCore): Controls {
       deps.isolation?.pending(seat) === true,
     stopIsolated(name: SeatName): Promise<boolean> | undefined {
       const seat = seatKeyOf(core, name);
+      const owner = core.runtimes.get(seat);
       const id = deps.isolation?.cancel(seat);
       if (id !== undefined) {
+        // An incumbent is the caller's target, not a conflicting launch and never a later replacement.
+        if (owner !== undefined && owner.request?.isolation?.resourceId !== id) {
+          return killSeat(core, { seat, episodeLabel: undefined }).then((outcome) => outcome.ok);
+        }
         return awaitSpawns(core, seat).then(async () => {
           if (core.runtimes.get(seat)?.request?.isolation?.resourceId === id) {
             await killSeat(core, { seat, episodeLabel: undefined });
@@ -26,7 +31,7 @@ export function isolationControls(core: SeatCore): Controls {
           return true;
         });
       }
-      if (core.runtimes.get(seat)?.request?.isolation === undefined) {
+      if (owner?.request?.isolation === undefined) {
         return;
       }
       return killSeat(core, { seat, episodeLabel: undefined }).then((outcome) => outcome.ok);

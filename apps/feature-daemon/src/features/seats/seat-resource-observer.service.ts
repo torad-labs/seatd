@@ -46,8 +46,17 @@ function watch(state: ResourceState, id: string, remaining: number): void {
   }
   void refresh(state, id)
     .then(() => {
-      if (state.canLaunch() && state.live.has(id) && !state.get(id).hasConfirmedProviderReadiness) {
-        state.deps.clock.setTimer(OBSERVATION_MS, () => watch(state, id, remaining - 1));
+      if (
+        remaining > 1 &&
+        state.canLaunch() &&
+        state.live.has(id) &&
+        !state.get(id).hasConfirmedProviderReadiness
+      ) {
+        const timer = state.deps.clock.setTimer(OBSERVATION_MS, () => {
+          state.timers.delete(id);
+          watch(state, id, remaining - 1);
+        });
+        state.timers.set(id, timer);
       }
     })
     .catch((error: unknown) =>
@@ -63,7 +72,12 @@ function bind(state: ResourceState, id: string): void {
 function activate(state: ResourceState, binding: ResourceBinding): void {
   const { resourceId, episodeId, holderTerminalId } = binding;
   const record = state.get(resourceId);
-  if (record.launchSeat !== binding.launchSeat || record.scopeName !== binding.scopeName) {
+  if (
+    record.launchSeat !== binding.launchSeat ||
+    record.scopeName !== binding.scopeName ||
+    record.holderInstance !== binding.holderInstance ||
+    (record.isHeldLaunch === true && (binding.holderInstance === undefined || holderTerminalId === undefined))
+  ) {
     throw new Error("stale generation");
   }
   const held: { holderTerminalId?: number } = {};
@@ -75,18 +89,12 @@ function activate(state: ResourceState, binding: ResourceBinding): void {
   bind(state, resourceId);
 }
 function adopt(state: ResourceState, input: Parameters<SeatIsolation["adopt"]>[0]): boolean {
-  const { identity, seat, terminal, episodeId, scope } = input;
-  const record = identity && state.deps.ledger.get(identity.resourceId);
-  const held = state.deps.ledger
-    .list()
-    .find(
-      (row) =>
-        row.holderTerminalId === terminal &&
-        (row.lifecycleState === "active" || row.reason === "holder_mismatch"),
-    );
-  if (identity === undefined && held === undefined) {
+  const { identity, seat, terminal, holderInstance, episodeId, scope } = input;
+  const { ledger } = state.deps;
+  if (identity === undefined && (holderInstance === undefined || !ledger.holds(holderInstance, terminal))) {
     return true;
   }
+  const record = identity && ledger.get(identity.resourceId);
   if (
     input.isDuplicate ||
     record === undefined ||
@@ -94,6 +102,8 @@ function adopt(state: ResourceState, input: Parameters<SeatIsolation["adopt"]>[0
     episodeId === undefined ||
     identity === undefined ||
     record.launchSeat !== seat ||
+    holderInstance === undefined ||
+    record.holderInstance !== holderInstance ||
     record.holderTerminalId !== terminal ||
     record.lifecycleState !== "active" ||
     record.mode !== identity.isolationMode ||
@@ -103,9 +113,10 @@ function adopt(state: ResourceState, input: Parameters<SeatIsolation["adopt"]>[0
     record.containment !== state.deps.scopes.containment ||
     state.live.has(record.resourceId)
   ) {
-    state.ambiguous.add(terminal);
-    if (record?.holderTerminalId !== undefined) {
-      state.ambiguous.add(record.holderTerminalId);
+    state.noteAmbiguous(holderInstance, terminal);
+    // Even an old or unscoped row needs quarantine if a live tag explicitly names that resource.
+    if (record !== undefined) {
+      state.unverified.add(record.resourceId);
     }
     return false;
   }

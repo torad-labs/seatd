@@ -239,10 +239,12 @@ paths testable without spinning up an operating system service.
 ## Disposable resource generations
 
 Wire 1 advertises `isolated-seats-v1`. Its three verbs are host-only before parsing. A separate launch verb
-avoids sending options an older native spawn would silently ignore. Each launch reserves a random resource
-ID in `seat_resources` before provisioning. A snapshot records the original and current names, configuration
-revision, pinned backend, scope, holder terminal and eventual episode. Neither a name nor a PID identifies a
-resource. Rename changes the display name only. Process callbacks use the current runtime; provider replies,
+avoids sending options an older native spawn would silently ignore. A launch reserves a random resource
+ID in `seat_resources` only after admission succeeds, before provisioning. A rejected name collision
+neither writes a row nor intercepts a stop for the incumbent. The snapshot records original and current
+names, configuration revision, pinned backend, scope and eventual episode. Held launches bind
+`holderInstance` and `holderTerminalId` together: a new holder can reuse a terminal number without
+inheriting an earlier holder's quarantine. Process callbacks use the current runtime; provider replies,
 cleanup and reconciliation use the resource ID, so reuse of a name cannot redirect them.
 
 Ephemeral creates a private tree with empty workspace, home, temporary and XDG directories. It runs as
@@ -266,7 +268,7 @@ starts work or modifies an attempt lease.
 The compiled, optional `attempt-leases-v1` verb extension is independent of fleet and task signals.
 It watches the launch key across renames and compares live episode IDs, not PIDs or timestamps.
 A host reservation opens a bounded in-memory evidence stream. The lazy owner-only
-`attempt-leases.sqlite` sidecar stores current authority, not evidence; schema 22 is unchanged.
+`attempt-leases.sqlite` sidecar stores current authority, not evidence; leases add no tables to `seatd.db`.
 Each operation sweeps expiry under an immediate transaction before deciding, even on refusal.
 The clock also schedules the earliest expiry. Only committed changes publish events.
 

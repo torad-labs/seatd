@@ -30,13 +30,14 @@ async function isolatedProcess(
     throw new Error("missing sandbox");
   }
   const placement = scope.isolatedEnv ?? scope.env;
+  const executable = program?.executable ?? record.executable;
   return {
-    executable: program?.executable ?? record.executable,
+    executable,
     args: program?.args ?? request.extraArgs,
     cwd: runtime.workDir,
     env: { ...(program?.env ?? request.env), ...placement },
     size: request.size ?? CANONICAL_GRID_SIZE,
-    scope: { ...scope, argvPrefix: scope.isolatedPrefix ?? scope.argvPrefix },
+    scope: { ...scope, argvPrefix: scope.isolatedPrefix?.(executable) ?? scope.argvPrefix },
     owner: {
       seat,
       token: "",
@@ -72,6 +73,7 @@ function bindIsolatedProcess(
     episodeId,
     scopeName: scope,
     launchSeat: seat,
+    holderInstance: child.holderInstance,
     holderTerminalId: child.holderTerminalId,
   });
   if (wasCancelled) {

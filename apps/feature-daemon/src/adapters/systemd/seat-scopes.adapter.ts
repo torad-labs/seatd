@@ -24,7 +24,7 @@ const DEFAULT_STOP_TIMEOUT_MS = 10_000;
 /** `systemctl stop` of a unit that is not loaded. A scope is collected the moment its cgroup empties (`pty/Lifecycle.kt:466-487`). */
 const NO_SUCH_UNIT_EXIT_CODE = 5;
 /**
- * Where this adapter looks for all three binaries unless told otherwise: the folders only root can
+ * Where this adapter looks for its binaries unless told otherwise: the folders only root can
  * write on Linux. The legacy also looked in `/opt/homebrew/bin`, macOS's Homebrew folder, which its
  * user owns. The daemon runs what it finds here, and systemd does not exist on macOS.
  */
@@ -56,6 +56,7 @@ const SYSTEMD_CAPABILITIES: ContainmentCapabilities = {
 
 interface Binaries {
   readonly systemdRun: string;
+  readonly envBinary: string;
   readonly systemctl: string | undefined;
   readonly choom: string | undefined;
 }
@@ -75,6 +76,7 @@ function findBinaries(directories: readonly string[]): Binaries | undefined {
   const folder = systemdRun.slice(0, systemdRun.lastIndexOf("/"));
   return {
     systemdRun,
+    envBinary: Bun.which("env", searchPathOf(directories)) ?? "/usr/bin/env",
     systemctl: Bun.which("systemctl", searchPathOf([folder])) ?? undefined,
     choom: Bun.which("choom", searchPathOf(directories)) ?? undefined,
   };
@@ -187,19 +189,28 @@ function prepareScope(
     throw new Error(USER_BUS_UNNAMED);
   }
   const unit = scopeNameOf(seat, { suffix: deps.ids.token(SCOPE_SUFFIX_BYTES), rootTag: deps.root.tag });
-  const { systemdRun, choom } = binaries;
+  const { systemdRun, choom, envBinary } = binaries;
   const argvPrefix = argvPrefixOf({ systemdRun, choom, unit, limits, group });
   return {
     scope: unit,
     argvPrefix,
-    isolatedPrefix: [
-      ...argvPrefix,
-      "/usr/bin/env",
-      "-u",
-      "XDG_RUNTIME_DIR",
-      "-u",
-      "DBUS_SESSION_BUS_ADDRESS",
-    ],
+    isolatedPrefix(executable: string): readonly string[] {
+      const prefix = [
+        ...argvPrefix,
+        envBinary,
+        "-u",
+        "XDG_RUNTIME_DIR",
+        "-u",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "--",
+      ];
+      // GNU env still consumes assignments after --. For an '=' path, give env an unambiguous
+      // program that execs the literal argv in place without changing the process priority.
+      if (executable.includes("=")) {
+        return [...prefix, "/usr/bin/nice", "-n", "0", "--"];
+      }
+      return prefix;
+    },
     env: userBusEnvOf(deps.userBus),
   };
 }
@@ -224,7 +235,7 @@ export interface SystemdScopesDeps {
   readonly root: ScopeRoot;
   /** Whether a seat may run with no scope when `systemd-run` is missing. Config decides, never a spawn frame. */
   readonly isUncappedAllowed: boolean;
-  /** Where `systemd-run` and `choom` are searched, in order. `systemctl` is taken from `systemd-run`'s own folder. */
+  /** Where `systemd-run`, `env` and `choom` are searched, in order. `systemctl` is taken from `systemd-run`'s own folder. */
   readonly binaryDirectories?: readonly string[];
   /** How long `systemctl stop` runs before it is killed. */
   readonly stopTimeoutMs?: number;

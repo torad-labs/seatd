@@ -450,6 +450,13 @@ immutable resource ID. Status shows up to 64 recent generations, including old u
 query by ID for an exact answer. Reconcile retries verified cleanup of non-live resources. Check the
 returned states: pending, failed or quarantined does **not** mean deleted.
 
+Use a fresh launch for each episode. An isolated seat blocks `declare`, `start`, `resume` and `restart`
+on its name and blocks daemon-wide `recover` while starting, running, stopping, awaiting scope
+confirmation, stuck or retaining its screen. After a natural exit settles, the name is immediately
+reusable unless you requested `--remain-on-exit`. Use `stop NAME` to release a retained screen.
+`respawn` refuses isolated seats, including retained screens. Name reuse does not prove cleanup:
+check the original resource ID. Disposal never resets or satisfies an `attempt-leases-v1` lease.
+
 Ephemeral is for trusted programs only. Home and work directories start empty under
 `<root>/isolated/ephemeral/<resourceId>`. PATH is the configured seat path or
 `/usr/local/bin:/usr/bin:/bin`. No inherited login exports, agent sockets, project copy or seat token.
@@ -459,7 +466,9 @@ Do not use it as a sandbox: same-UID filesystem and network access remain.
 
 Disabled by default. Provision the NVIDIA OpenShell v0.1.12 CLI, authenticated gateway, dedicated
 workspace and image separately. Protect `<root>/isolation.json` (or absolute `SEATD_ISOLATION_CONFIG`)
-and all files it names. Example (replace paths and selectors):
+and all files it names. For `image`, use an OCI reference with an explicit `:tag` or `@sha256:`
+followed by 64 lowercase hexadecimal digits. Untagged names, local paths and rootfs archives
+are not accepted. Example (replace paths and selectors):
 
 ```json
 {
@@ -493,7 +502,12 @@ caller environment, control flags or shell hooks are accepted. Use SIGHUP to rel
 an invalid snapshot is rejected, not substituted for the previous one. Preserve old gateway contexts
 for teardown. See [the ownership assumptions](../SECURITY.md#disposable-seats-and-trust).
 
-#### Opt-in real OpenShell smoke test
+A successful delete request is not proof of removal. During `Deleting`, seatd polls even if
+`driver_operation_pending` is true, up to `teardownTimeoutSeconds`. Only authenticated confirmation
+that the sandbox is absent completes deletion. A timeout, cleanup error or pending operation in
+another phase leaves the resource quarantined.
+
+#### Opt-in real OpenShell v0.1.12 smoke test
 
 Only with explicit operator approval, use a disposable daemon root and a dedicated test gateway and
 workspace, never production. Check the exact binary version, authenticated `status -o json`, healthy

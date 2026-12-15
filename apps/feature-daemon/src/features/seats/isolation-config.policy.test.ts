@@ -13,6 +13,15 @@ test("profiles accept operator image references, never archives, hooks, endpoint
   expect(fieldsOf(profile)).toEqual(profile);
   for (const invalid of [
     { image: "file:rootfs" },
+    { image: "rootfs.tar.gz" },
+    { image: "local/rootfs.tar" },
+    { image: "rootfs.tgz" },
+    { image: "rootfs.tar.zst" },
+    { image: "image.squashfs" },
+    { image: "image.img" },
+    { image: "registry:5000/project/guest" },
+    { image: "guest" },
+    { image: "registry.example/test@sha256:abc" },
     { image: "/tmp/rootfs" },
     { image: "../local" },
     { policy: "../policy" },
@@ -25,6 +34,13 @@ test("profiles accept operator image references, never archives, hooks, endpoint
     { provisionTimeoutSeconds: 0 },
   ]) {
     expect(() => fieldsOf({ ...profile, ...invalid })).toThrow();
+  }
+});
+test("an OCI registry port is distinct from the required tag or sha256 digest", () => {
+  const digestLength = 64;
+  const digest = `@sha256:${"a".repeat(digestLength)}`;
+  for (const image of ["guest:1", `registry:5000/project/guest${digest}`, `guest:fixed${digest}`]) {
+    expect(fieldsOf({ ...profile, image }).image).toBe(image);
   }
 });
 test("policy requires explicit hard enforcement, no workdir, no network and no writable root", () => {

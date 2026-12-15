@@ -181,6 +181,12 @@ async function launch(
   return finishLaunch(generation, launched.value, context);
 }
 
+function hasOwner(core: SeatCore, seat: SeatName): boolean {
+  const key = core.keysByName.get(seat) ?? seat;
+  const owner = core.deps.registry.get(key);
+  return core.spawnsInFlight.has(seat) || (owner !== undefined && owner.state.kind !== "settled");
+}
+
 async function spawnOnce(
   core: SeatCore,
   request: SpawnRequest,
@@ -188,6 +194,10 @@ async function spawnOnce(
 ): Promise<Result<SpawnedSeat, SpawnFailure>> {
   if (core.isDraining) {
     return err({ kind: "shuttingDown" });
+  }
+  // A losing isolated launch must not make stop wait on a survivor scan for the incumbent.
+  if (request.isolation !== undefined && hasOwner(core, request.seat)) {
+    return err({ kind: "alreadyLive", seat: request.seat });
   }
   // Every launch passes here, a declared start's too, so no live seat has a name a new seat may not.
   const refusal = newSeatNameRefusal(request.seat, core.deps.limits.nameMaxBytes);

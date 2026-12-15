@@ -53,6 +53,10 @@ if (argv.includes("lint")) {
   process.exit(0);
 }
 async function inspect(): Promise<never> {
+  if (mode === "malformed") {
+    process.stderr.write("{not valid JSON}");
+    process.exit(1);
+  }
   if (mode === "collision") {
     answer({ name: "preexisting" });
   }
@@ -64,6 +68,9 @@ async function inspect(): Promise<never> {
     missing();
   }
   const value: Record<string, unknown> = await object.json();
+  if (await Bun.file(`${dir}/deleted`).exists()) {
+    await observeDeletion(value);
+  }
   if (mode === "wrongWorkspace") {
     value.workspace = "other";
   }
@@ -86,6 +93,22 @@ async function inspect(): Promise<never> {
     value.provisioning = Object.fromEntries([["cleanup_error", "not cleaned"]]);
   }
   answer(value);
+}
+async function observeDeletion(value: Record<string, unknown>): Promise<void> {
+  if (mode !== "deleting" && mode !== "stalled") {
+    return;
+  }
+  const marker = Bun.file(`${dir}/deleting`);
+  if (await marker.exists()) {
+    await Bun.write(`${dir}/polled`, "1");
+    if (mode === "deleting") {
+      await object.delete();
+      missing();
+    }
+  }
+  await Bun.write(marker, "1");
+  value.phase = "Deleting";
+  value.provisioning = Object.fromEntries([["driver_operation_pending", true]]);
 }
 async function waitForRelease(): Promise<void> {
   if (!(await Bun.file(`${dir}/release`).exists())) {
@@ -128,7 +151,7 @@ if (argv.includes("delete")) {
   if (mode === "pauseDelete") {
     await waitForRelease();
   }
-  if (mode !== "remains") {
+  if (!["remains", "deleting", "stalled"].includes(mode)) {
     await object.delete();
   }
   process.exit(0);

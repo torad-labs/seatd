@@ -286,5 +286,9 @@ export function admit(
   if (!approval.ok) {
     return approval;
   }
+  // No await between winning admission, reserving this precise generation and registering the name.
+  if (request.isolation !== undefined) {
+    isolation?.reserve(request.seat, request.isolation);
+  }
   return registerAdmitted(core, request, { approval: approval.value, external: options.external });
 }

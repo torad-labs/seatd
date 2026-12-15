@@ -35,6 +35,7 @@ export interface Sandbox extends OpenShellProfile {
 export type Resource = IsolationStatus & {
   readonly configRevision: string;
   readonly pinnedBackendSpec: Workspace | Sandbox;
+  readonly holderInstance?: string | undefined;
   readonly holderTerminalId?: number;
   readonly isHeldLaunch?: boolean;
   readonly containment?: "systemd" | "session" | undefined;

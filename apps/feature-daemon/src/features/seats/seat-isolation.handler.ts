@@ -38,16 +38,16 @@ async function spawn(context: VerbContext<Ports>, args: IsolatedLaunch): Promise
   if (log !== undefined && !log.ok) {
     return denied("invalid output log");
   }
-  let reserved: ReturnType<SeatIsolation["reserve"]>;
+  let planned: ReturnType<SeatIsolation["plan"]>;
   try {
-    reserved = isolation.reserve(seat.value, args);
+    planned = isolation.plan(seat.value, args);
   } catch (error) {
     if (error instanceof Error && error.message === "forbidden_environment") {
       return denied("forbidden isolated environment key");
     }
     return denied("isolated seat unavailable: check declarations, mode and operator profile");
   }
-  const { identity, cwd, env } = reserved;
+  const { identity, cwd, env } = planned;
   const labels: { episodeLabel?: string } = {};
   if (args.label !== undefined) {
     labels.episodeLabel = args.label;

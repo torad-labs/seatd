@@ -218,6 +218,7 @@ export function createEntry(
     exit,
     hasExited: false,
     process: {
+      holderInstance: holding.state.instance,
       holderTerminalId: terminal.id,
       pid: terminal.pid,
       exited: exit.promise,

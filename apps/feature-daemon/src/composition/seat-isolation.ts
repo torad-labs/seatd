@@ -19,6 +19,7 @@ export function isolationFor(parts: {
   return createIsolation({
     files: workspaceFiles(config.rootDir),
     isHolderEnabled: base.holding !== undefined,
+    holderInstance: (): string | undefined => base.holding?.instance,
     ledger: base.storage.resources,
     profiles: profileSource(files, {
       logger: base.logger,

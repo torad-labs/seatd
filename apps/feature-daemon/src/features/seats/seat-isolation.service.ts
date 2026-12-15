@@ -19,7 +19,7 @@ import type {
 } from "./seat-isolation.types.ts";
 import { ended, fail, retry } from "./seat-resource-cleanup.service.ts";
 
-import { program, provision, reserve } from "./seat-resource-launch.service.ts";
+import { plan, program, provision, reserve } from "./seat-resource-launch.service.ts";
 import { activate, adopt, refresh } from "./seat-resource-observer.service.ts";
 import { type IsolationDeps, ResourceState } from "./seat-resource-state.service.ts";
 
@@ -39,10 +39,11 @@ function retryAll(state: ResourceState, rows: readonly Resource[]): Promise<void
 }
 function createIsolation(deps: IsolationDeps): SeatIsolation {
   const state = new ResourceState(deps);
-  const { controllers, starting, ambiguous } = state;
+  const { controllers, starting } = state;
   return {
-    reserve: (seat: SeatName, args: IsolatedLaunch): ReturnType<SeatIsolation["reserve"]> =>
-      reserve(state, seat, args),
+    plan: (seat: SeatName, args: IsolatedLaunch): ReturnType<SeatIsolation["plan"]> =>
+      plan(state, { seat, args }),
+    reserve: (seat: SeatName, identity: IsolationIdentity): void => reserve(state, { seat, identity }),
     provision: (identity: IsolationIdentity): Promise<void> => provision(state, identity),
     program: (identity: IsolationIdentity, scope: ScopeName | undefined): LaunchProgram | undefined =>
       program(state, identity, scope),
@@ -56,8 +57,8 @@ function createIsolation(deps: IsolationDeps): SeatIsolation {
     ended: (id: string, outcome: RetirementEvidence): void => ended(state, id, outcome),
     declared: deps.declared,
     reload: deps.profiles.reload,
-    unrecognized(terminal: number): void {
-      ambiguous.add(terminal);
+    unrecognized(instance: string | undefined, terminal: number): void {
+      state.noteAmbiguous(instance, terminal);
     },
     pending: (seat: SeatName): boolean => starting.has(seat),
     cancel(seat: SeatName): string | undefined {
@@ -111,6 +112,9 @@ function queries(
     },
     beginDrain(): void {
       state.isDraining = true;
+      for (const id of state.timers.keys()) {
+        state.stopWatching(id);
+      }
       for (const controller of controllers.values()) {
         controller.abort();
       }

@@ -155,7 +155,7 @@ function adoptTerminal(core: SeatCore, holding: SeatHolding, taken: TakenTermina
   const { logger, registry } = core.deps;
   const tag = readSeatTag(taken.terminal.tag);
   if (!tag.ok) {
-    core.deps.isolation?.unrecognized(taken.terminal.id);
+    core.deps.isolation?.unrecognized(taken.process.holderInstance, taken.terminal.id);
     // A record no reader understands is kept as written and reported (19-contracts.md section 3.3).
     logger.warn("a held terminal's tag cannot be read; it is left held, untouched", {
       terminal: taken.terminal.id,
@@ -169,6 +169,7 @@ function adoptTerminal(core: SeatCore, holding: SeatHolding, taken: TakenTermina
   const episode = openEpisodeOf(core, seat, taken.terminal.pid);
   const accepted = core.deps.isolation?.adopt({
     identity: tag.value.isolation,
+    holderInstance: taken.process.holderInstance,
     seat,
     terminal: taken.terminal.id,
     episodeId: episode?.id,
