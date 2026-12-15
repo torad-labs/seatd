@@ -337,6 +337,7 @@ Treat unknown codes as a generic refusal and always keep the `reason`.
 | Workspaces & groups | `workspaceList`, `workspaceGet`, `workspaceCreate`, `workspaceEdit`, `workspaceDelete`, `groupSet`, `groupStatus` |
 | Pipe seats | `pipeSpawn`, `pipeReport`, `pipeInput` |
 | Fleet management | [`fleet`](cli-reference.md#fleet), `fleetMeter` (registered launchers only; requires `fleet-v1`) |
+| Isolated environments | [`attemptLeases`](cli-reference.md#attempt-leases) (local host only; requires `attempt-leases-v1`) |
 | Local host extension | [`taskSignals`](cli-reference.md#task-signals) (requires `task-signals-v1`) |
 
 For `taskSignals`, use `client.call("taskSignals", { args, read: readTaskSignalReply })` with
@@ -352,6 +353,73 @@ Supply `seat` and `action` and exactly the fields for that action:
 | `disable` | none | `{"enabled":false}` |
 
 The capability advertises support, not consent. There is no subscription or history on the general event stream.
+
+### Attempt leases
+
+Check `attempt-leases-v1` before calling `client.call("attemptLeases", { args, read: readAttemptLeaseReply })`.
+The RPC reader lives in `@seatd/protocol/attempt-leases` and the record and stream validators in
+`@seatd/protocol/attempt-evidence`. Capability is not consent.
+Only the local host can opt in. No fleet assignment, task signal or general event subscription does so.
+
+Arguments are exactly `action` plus the fields below. UUID means lowercase UUIDv4, N an integer
+0–9007199254740991 and P a positive N. IDs are UUIDs except the server-issued `generation`
+(`seat_` followed by a positive safe decimal integer without leading zeros).
+Binding means `environmentId, leaseId, generation, fence` (fence: P).
+
+| Action | Fields | Effect |
+|---|---|---|
+| reserve | seat (string), runId, episodeId, environmentId, ttlMs (1–300000) | Bind one fresh external episode to one live seat generation. Many environments may overlap on one seat; each environment has one owner. |
+| renew | binding, ttlMs (1–300000), optional requestId | Before expiry only. A repeated request ID returns that renewal, not a new deadline. |
+| release / revoke | binding | End authority and quarantine; observation stays authorized. |
+| reset | binding | Trusted confirmation of cleanup of the exact quarantined binding, even after owner death. |
+| close | episodeId | Seal an ended stream, leaving quarantine intact. |
+| withdraw | episodeId | Purge retained evidence and receipts, wake readers as revoked, end any live lease without further evidence. |
+| inspect | optional environmentId, episodeId | Current environments only (first 256, hasMore; query specific IDs for recovery). |
+| events | optional episodeId, afterSeq (N, requires episodeId) **or** cursor (N), limit (1–256), timeoutMs (0–300000) | Read one page after the given position; use a dedicated connection for a wait. |
+
+Lease mutations return `lease, idempotentReplay, producerEpoch`. Repeating the same live
+reservation (run, episode, environment and resolved generation) never extends its expiry.
+Exact release or revoke replays require the same quarantined end; reset receipts last in memory
+until reuse, withdrawal or restart. Allocate a new episode for every attempt, including after restart.
+A consumer must not mix producer epochs, use a receipt as current authority, or reuse a cursor across epochs.
+
+Event pages return `events, producerEpoch, status, nextSeq, nextCursor, hasMore`. Continue with the
+last delivered sequence within one episode or the feed cursor. Status is `ok`, `closed`, `lost`
+(missing stream or discontinuity) or `revoked`. Loss is not zero work. Keep evidence local and
+bounded; no automatic export. [Synthetic JSONL](examples/attempt-leases.synthetic.jsonl) uses
+a synthetic clock (last expiry 60000 ms).
+
+**Operational records.** Exact keys only, ≤16384 UTF-8 bytes per JSONL line including newline.
+All rows have `schema: "seatd.attempts.v1"`, `run_id, episode_id, producer_epoch, event_id` (UUID),
+`seq` (P, allocated before enqueue from 1 per epoch and episode) and `kind`. One run per stream;
+deduplicate identical replays; reject conflicting IDs or sequences. Order by sequence, not arrival.
+
+- In order: 0–1 `reserved`, 0–4096 `renewed`, 0–1 `ended`, 0–1 `reset`. Each adds exactly
+  `lease_id, environment_id` (UUID), `generation`, `fence` (P), `expires_at_ms` (N, future Unix ms
+  at admission/renewal, unchanged on end/reset), `reset_ready` (boolean, true only on reserved/reset)
+  and `end_reason` (required null except on ended: released, expired, interrupted, replaced, revoked or restart).
+- At most one final `terminal` adds only `last_seq` (P equal to its own seq), `lease_count, ended_count`
+  (each 0 or 1, producer totals) and `coverage` (complete, interrupted, lost, revoked or unsupported).
+  At most 4100 distinct records. A complete join needs a contiguous stream through terminal, matching
+  totals, one reservation and one end. Expiry or interruption can have complete evidence. Any dropped
+  prefix takes precedence as lost. A graceful shutdown ends active leases with `restart` and interrupted coverage; a crash grants no
+  observation on restart and invents no end or terminal. Missing terminal means incomplete.
+  Reset before seal emits reset then terminal. Reset after close changes only authority. Withdrawal
+  fabricates no terminal. Neither coverage, seat exit nor lease state grades work or verifies saved state.
+
+#### Consumer Environment Fence-Enforcement Contract
+
+seatd cannot fence external browser or application writes. At the environment's write boundary,
+atomically compare the whole live binding and expiry on **every** write, including queued work;
+reject expired, revoked, uncertain or stale operations. Persist a per-environment fence high-water
+mark and never accept a lower or recycled grant. Invalidate the old writer immediately on end,
+not just on the next grant. Before cleanup and again before confirming reset, independently verify
+the exact quarantined binding, block and drain old writers, and verify the initial state. Only then
+may a trusted host controller send reset. A generation is not a credential. Controllers sharing
+the host token are indistinguishable to seatd; serialize their cleanup decisions. Only the application's
+own verifier establishes saved state.
+
+### Fleet management
 
 **Fleet management** (`fleet-v1`) is a separate extension. Use the [fleet commands](cli-reference.md#fleet)
 or `client.call("fleet", { args, read: readFleetReply })` with the reader from `@seatd/protocol/fleet`.

@@ -73,6 +73,11 @@ const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
     ["fleet", "assign", "build", "worker", "release", "ci", "--budget-tokens", "5000"],
     ["fleet", "watch", "--follow", "--json"],
   ],
+  attemptLeases: [
+    ["attempt-leases", "inspect"],
+    ["attempt-leases", "events", "--limit", "16", "--jsonl"],
+    ["attempt-leases", "inspect", "--environment-id", "00000000-0000-4000-8000-000000000003", "--json"],
+  ],
   taskSignals: [
     ["task-signals", "demo", "enable", "487d29fc-3979-4022-926b-ba35cc9ca1c4", "worker", "--json"],
     ["task-signals", "demo", "report", "5f7bb235-ea49-4dcf-b21d-cacf412e6bb5", "verifier", "pass", "--json"],

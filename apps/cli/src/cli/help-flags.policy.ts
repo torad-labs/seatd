@@ -1,3 +1,4 @@
+import { ATTEMPT_FLAGS, ATTEMPT_VALUES } from "./attempt-leases-help.policy.ts";
 import { COMMAND_SPECS, type CommandName } from "./command-spec.policy.ts";
 
 /*
@@ -138,6 +139,7 @@ const FLAG_OVERRIDES: Partial<Record<CommandName, Readonly<Record<string, string
       "the folder the seat runs in, made absolute from your current folder; no default: a seat not " +
       "declared yet needs it and --provider, a declared one keeps its own when left out",
   },
+  attemptLeases: ATTEMPT_FLAGS,
   fleet: {
     "--check":
       "review only: run in the repo without arguments or shell code; relative paths start in your directory",
@@ -148,6 +150,7 @@ const FLAG_OVERRIDES: Partial<Record<CommandName, Readonly<Record<string, string
 };
 
 const FLAG_VALUE_OVERRIDES: Partial<Record<CommandName, Readonly<Record<string, string>>>> = {
+  attemptLeases: ATTEMPT_VALUES,
   fleet: { "--check": "<command>" },
   activityHistory: { "--since": "<minutes>" },
 };
@@ -178,6 +181,7 @@ function helpFlagsOf(command: CommandName): readonly HelpFlag[] {
 /** What a required operand names, wherever a command takes it. */
 const OPERAND_DESCRIPTIONS: Readonly<Record<string, string>> = {
   seat: "the seat's name",
+  operation: "reserve, renew, release, revoke, reset, close, withdraw, inspect or events",
   action: "enable, report, events or disable; host token only",
   to: "the new name",
   model: "the model identifier to switch to",

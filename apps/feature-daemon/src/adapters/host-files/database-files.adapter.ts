@@ -1,5 +1,6 @@
-import { chmodSync, closeSync, openSync } from "node:fs";
+import { chmodSync, closeSync, lstatSync, openSync } from "node:fs";
 
+const PERMISSIONS = 0o1000;
 const OWNER_ONLY_FILE_MODE = 0o600;
 /** The files SQLite keeps beside a database in WAL mode. */
 const WAL_COMPANION_SUFFIXES: readonly string[] = ["-wal", "-shm"];
@@ -43,4 +44,44 @@ export function sealDatabaseCompanions(path: string): void {
   for (const suffix of WAL_COMPANION_SUFFIXES) {
     sealIfPresent(`${path}${suffix}`);
   }
+}
+
+/** Never create over a lost open authority file or follow a replacement link. */
+export function prepareAttemptFile(path: string): { readonly isNew: boolean; verify(): void } {
+  const existing = lstatSync(path, { throwIfNoEntry: false });
+  if (existing !== undefined && (!existing.isFile() || existing.nlink !== 1 || existing.size === 0)) {
+    throw new Error("invalid attempt lease file");
+  }
+  // A journal without its database is not a new environment lineage. Never chmod through a link.
+  for (const suffix of [...WAL_COMPANION_SUFFIXES, "-journal"]) {
+    const name = `${path}${suffix}`;
+    const companion = lstatSync(name, { throwIfNoEntry: false });
+    if (companion !== undefined) {
+      if (existing === undefined || !companion.isFile() || companion.nlink !== 1) {
+        throw new Error("invalid attempt lease companion");
+      }
+      chmodSync(name, OWNER_ONLY_FILE_MODE);
+    }
+  }
+  if (existing === undefined) {
+    closeSync(openSync(path, "wx", OWNER_ONLY_FILE_MODE));
+  }
+  chmodSync(path, OWNER_ONLY_FILE_MODE);
+  const opened = lstatSync(path);
+  return {
+    isNew: existing === undefined,
+    verify(): void {
+      const current = lstatSync(path);
+      if (
+        current.dev !== opened.dev ||
+        current.ino !== opened.ino ||
+        current.size === 0 ||
+        current.nlink !== 1 ||
+        current.mode % PERMISSIONS !== OWNER_ONLY_FILE_MODE ||
+        !current.isFile()
+      ) {
+        throw new Error("attempt lease file changed");
+      }
+    },
+  };
 }

@@ -35,7 +35,7 @@ import { buildFleet, type FleetGraph } from "./daemon-fleet.ts";
 import { buildGroups } from "./daemon-groups.ts";
 import { buildInbox } from "./daemon-inbox.ts";
 import { buildSeats, type SeatsGraph } from "./daemon-seats.ts";
-import { type DaemonExtensions, supervisionOf } from "./daemon-supervision.ts";
+import { type AttemptLimits, type DaemonExtensions, supervisionOf } from "./daemon-supervision.ts";
 import { buildUsage } from "./daemon-usage.ts";
 import { buildDaemon, buildServer, signalsOf } from "./daemon-wiring.ts";
 import type { ResumeDrained } from "./drained-seats.ts";
@@ -244,6 +244,7 @@ interface DaemonRootParts extends ContainmentParts {
   readonly logger?: Logger;
   readonly transcriptHomeDir?: string;
   readonly extensions?: DaemonExtensions;
+  readonly attemptLimits?: AttemptLimits | undefined;
   readonly inboxListener?: InboxListener | undefined;
   readonly inboxFolder?: InboxFolder | undefined;
 }

@@ -25,7 +25,7 @@ This is the complete reference for seatd's command-line programs. For a guided f
   - [readScreen and readStyledScreen](#readscreen-and-readstyledscreen) · [capture](#capture)
   - [screenState](#screenstate) · [subscribe](#subscribe) · [wait](#wait)
   - [seatProcessCheck](#seatprocesscheck) · [seatUsage and activityHistory](#seatusage-and-activityhistory)
-  - [fleet](#fleet) · [task-signals](#task-signals)
+  - [fleet](#fleet) · [task-signals](#task-signals) · [attempt-leases](#attempt-leases)
   - [sessionInspect, sessionBind, sessionClear](#sessioninspect-sessionbind-sessionclear)
   - [resolve](#resolve) · [whoami](#whoami)
 - [Input and messaging](#input-and-messaging)
@@ -727,6 +727,34 @@ seatd fleet assign integration worker "integration" "build" --depends-on parser
   work, by the number carrying structured check evidence. A manual or legacy attestation alone does
   not count. The ratio is unknown if any cost is missing or nothing has been checked. Failed and
   cancelled work is also shown separately with its own coverage; its cost is already in the total.
+
+### attempt-leases
+
+`attempt-leases` (alias `attemptLeases`) requires a local owner shell and `attempt-leases-v1`.
+It does not use SSH or fall back to the host file if a seat or attach variable is set, even empty.
+
+```text
+seatd attempt-leases reserve --seat SEAT --run-id UUID --episode-id UUID --environment-id UUID --ttl-ms N
+seatd attempt-leases renew BINDING --ttl-ms N [--request-id UUID]
+seatd attempt-leases release|revoke|reset BINDING
+seatd attempt-leases close|withdraw --episode-id UUID
+seatd attempt-leases inspect [--environment-id UUID] [--episode-id UUID]
+seatd attempt-leases events [--episode-id UUID] [--after-seq N | --cursor N] [--limit N] [--timeout-ms N] [--jsonl]
+```
+
+Replace `BINDING` with `--environment-id UUID --lease-id UUID --generation seat_N --fence N`
+from the grant. Use fresh lowercase UUIDv4s; TTL is 1–300000 ms. Renew before expiry.
+`release` and `revoke` both quarantine. Only the trusted environment controller may confirm
+`reset` after invalidating old writes and verifying cleanup. `close` seals ended evidence;
+`withdraw` stops observation, removes the window and revokes any current lease.
+
+All commands accept `--json` for the usual result/error envelope. Without it the result is
+a JSON object. `events --jsonl` instead prints only the current page's validated event lines;
+use `--json` for status, continuation and diagnostics. Page with `--cursor` (global) or
+`--after-seq` (one episode), 1–256 rows, optionally waiting 0–294000 ms (default 0).
+Exit 0 on success, 2 on usage, 3 on absent live seat, 4 on refusal, missing capability,
+protocol or connection failure, including a lost or revoked JSONL read.
+See [attempt evidence and fence enforcement](agent-integration.md#attempt-leases).
 
 ### task-signals
 

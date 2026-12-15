@@ -364,7 +364,7 @@ Eligible plain programs restart fresh. Automatic recovery of resumable or wake-e
 default; with `SEATD_RESUME_AFTER_DRAIN=on`, a resumable seat needs a stored or declared session ID, and a wake-only
 seat starts fresh. Otherwise use `seatd resume NAME` or `seatd start NAME`, as above.
 
-Leave `SEATD_EXTENSIONS` unset. Fleet supervision and task signals are compiled in, not selected by
+Leave `SEATD_EXTENSIONS` unset. Fleet supervision, attempt leases and task signals are compiled in, not selected by
 environment. Verify that the CLI and daemon both offer `fleet-v1` before using `seatd fleet attention`.
 A daemon restart does not upgrade a running pipe launcher. Existing seats can keep running, but only
 launchers started with the new build can supply the new usage and prompt counters.
@@ -493,6 +493,7 @@ your shell.
 | `<role>.token` | `0600` | One per role named in `SEATD_ROLES`. |
 | `holder.sock`, `holder.token` | `0600` token | The holder's socket and the token the daemon uses on it. |
 | `seatd.db`, `seatd.db-wal`, `seatd.db-shm` | | SQLite (WAL): declarations, queued messages, history. The schema is not a public interface. |
+| `attempt-leases.sqlite` | `0600` | Lazy [attempt authority](agent-integration.md#attempt-leases), opened only on first use. No core migration. Restart quarantines outstanding leases even for adopted terminals. Never discard or restore an old fence database: stop admitting work if lost and reconcile against the environment's independent high-water marks. |
 | `seatd.db.fleet` | `0600` | Optional [fleet](cli-reference.md#fleet) task ledger: assignments, outcomes, archived attempts and measured usage. Move or restore it together with the matching seat database, not over another installation. |
 | `inbox/`, `inbox/<seat>.sock` | `0700`, `0600` | Each seat's turn-inbox socket. |
 | `harness-profiles.json` | yours | Your profile overrides. The daemon only reads it. See [harness-profiles.md](harness-profiles.md). |

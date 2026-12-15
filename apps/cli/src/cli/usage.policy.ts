@@ -1,3 +1,4 @@
+import { ATTEMPT_USAGE } from "./attempt-leases-help.policy.ts";
 import { canonicalNameOf } from "./command-alias.policy.ts";
 import type { CommandName } from "./command-line.policy.ts";
 import { INBOX_USAGE_LINE } from "./inbox-usage.policy.ts";
@@ -153,6 +154,7 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
     "the group's memory, CPU time, tasks and caps, and the seats in it and in the groups inside it",
   ],
   fleet: ["fleet [<action> [arguments...]]", "inspect local seats, assign tasks and review results"],
+  attemptLeases: ATTEMPT_USAGE,
   taskSignals: [
     "task-signals <seat> <action> [arguments...]",
     "opt one live run in to local task events, report a structured outcome, read events or disable (host only)",
@@ -181,7 +183,6 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
   ],
 };
 
-/** The commands `seatd help` lists, under a heading for what they do, in the order it lists them. */
 export const HELP_GROUPS: readonly (readonly [heading: string, commands: readonly HelpTopic[]])[] = [
   [
     "Seats",
@@ -195,6 +196,7 @@ export const HELP_GROUPS: readonly (readonly [heading: string, commands: readonl
       "bypassOnFirstLaunch",
       "rename",
       "fleet",
+      "attemptLeases",
       "taskSignals",
       "setModel",
       "answer",
@@ -277,7 +279,6 @@ export const HELP_NOTES: readonly string[] = [
   "With --remote, roots, tokens and the launch environment come from the remote host. SSH handles authentication and host keys. Example: seatd --remote user@host attach build --read-only",
 ];
 
-/** The exit codes, and what each one means. */
 export const EXIT_CODE_MEANINGS: readonly (readonly [code: string, meaning: string])[] = [
   ["0", "ok"],
   ["2", "bad invocation"],
