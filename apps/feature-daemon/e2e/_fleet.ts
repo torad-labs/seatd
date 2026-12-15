@@ -70,6 +70,7 @@ async function bootFleet(home: DaemonHome, options: FleetBootOptions): Promise<F
     }),
     storage: options.storage ?? "memory",
     resumeAfterDrain: options.resumeAfterDrain,
+    maxSeats: options.maxSeats,
     ...fleetSettingsOf(options),
   });
   const exited = root.run();
@@ -138,6 +139,8 @@ export interface FleetBootOptions {
   readonly firstPid?: number;
   /** How long a typed message has to show in its transcript. Default: the product's 180 s. */
   readonly pasteConfirmWindowMs?: number;
+  /** How many seats may run at once, as `SEATD_MAX_SEATS` sets it. Default: the test root's. */
+  readonly maxSeats?: number;
 }
 
 export interface FleetFolders {

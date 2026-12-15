@@ -28,3 +28,14 @@ export function parseSeatId(raw: string): EpisodeId | undefined {
   }
   return parsed;
 }
+
+/**
+ * The `episode` field a launch reply carries for the run it started, as its `seat_<episode>` id, or no field when the
+ * launch recorded no run. It follows the core's other keys, before any extension's.
+ */
+export function launchedEpisodeField(episode: EpisodeId | undefined): { readonly episode?: string } {
+  if (episode === undefined) {
+    return {};
+  }
+  return { episode: formatSeatId(episode) };
+}

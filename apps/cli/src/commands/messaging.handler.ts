@@ -57,6 +57,9 @@ function sendRequestOf(command: CommandOf<"sendMessage">, text: string): SendMes
   if (command.verbatim === true) {
     request = { ...request, verbatim: true };
   }
+  if (command.workId !== undefined) {
+    request = { ...request, workId: command.workId };
+  }
   return request;
 }
 

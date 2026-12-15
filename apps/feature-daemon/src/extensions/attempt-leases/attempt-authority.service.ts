@@ -2,7 +2,7 @@ import { ATTEMPT_LEASE_MAX_RENEWALS } from "@seatd/protocol/attempt-evidence";
 import type { AttemptLeaseRequest } from "@seatd/protocol/attempt-leases";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { err, ok, type ParseResult } from "@seatd/protocol/protocol-result";
-import { isSeatEpisodeId } from "@seatd/protocol/verb-kill-episode";
+import { isSeatEpisodeId } from "@seatd/protocol/seat-episode-id";
 import type { Clock } from "#kernel/clock.port.ts";
 import type { IdSource } from "#kernel/id-source.port.ts";
 import { formatSeatId } from "#kernel/seat-id.ts";

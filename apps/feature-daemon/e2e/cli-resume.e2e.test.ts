@@ -18,7 +18,7 @@ import { createRecording, lastSpecOf, pinnedSessionOf, scriptOf } from "./_harne
 
 /** Start, resume, restart and recover by `seatd` command. See `_cli.ts` for how the CLI is run. */
 
-const RESTARTED_LINE = /^✓ restarted builder-a\n {2}pid {3}\d+\n/u;
+const RESTARTED_LINE = /^✓ restarted builder-a\n {2}pid {6}\d+\n {2}episode {2}seat_\d+\n/u;
 const RECOVERED_A_LINE = /^ +✓ +builder-a +recovered +pid \d+ · wake sent$/mu;
 const RECOVERED_B_LINE = /^ +✓ +builder-b +recovered +pid \d+ · wake sent$/mu;
 /** A warning the daemon gave, which the CLI prints as a field under what it did. */

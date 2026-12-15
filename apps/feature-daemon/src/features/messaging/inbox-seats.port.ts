@@ -30,6 +30,10 @@ interface InboxSeat {
 interface InboxSeats {
   list(): readonly InboxSeat[];
   runOf?(seat: SeatName): number | undefined;
+  /** Whether the seat's live run recorded its Done and is ending (`seat-done`). */
+  isClosing?(seat: SeatName): boolean;
+  /** The seat's inbox accepted a new message: the latest input to its live run, which then has no current work. */
+  inputAccepted?(seat: SeatName): void;
   /** Whether a pipe run absent from the live table still has its process. */
   isPipeRunAlive?(run: InboxRun): Promise<boolean>;
 }

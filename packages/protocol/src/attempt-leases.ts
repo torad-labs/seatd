@@ -8,7 +8,7 @@ import {
 import { isJsonObjectValue } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
-import { isSeatEpisodeId } from "./verb-kill-episode.ts";
+import { isSeatEpisodeId } from "./seat-episode-id.ts";
 
 const ATTEMPT_LEASES_CAPABILITY = "attempt-leases-v1";
 const ATTEMPT_LEASES_VERB = "attemptLeases";

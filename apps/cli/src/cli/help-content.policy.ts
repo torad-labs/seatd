@@ -1,4 +1,5 @@
 import type { CommandName } from "./command-spec.policy.ts";
+import { DONE_SUMMARIES } from "./done-help.policy.ts";
 import { EXIT_CODE } from "./exit-codes.policy.ts";
 import { HELP_GROUPS, type HelpTopic } from "./usage.policy.ts";
 
@@ -83,6 +84,7 @@ const SHORT_SUMMARIES: Readonly<Record<HelpTopic, string>> = {
   groupStatus: "a group's usage and caps",
   seatUsage: "each seat's memory and CPU",
   activityHistory: "each seat's recent activity",
+  ...DONE_SUMMARIES,
   whoami: "who your token says you are",
   doctor: "check root, token and daemon",
   version: "print version and daemon protocol",

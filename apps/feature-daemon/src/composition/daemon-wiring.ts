@@ -14,6 +14,7 @@ import {
   createFirstLaunchBypass,
   type FirstLaunchBypass,
 } from "#features/seats/first-launch-bypass.service.ts";
+import type { AdoptedSeat } from "#features/seats/seat-adoption.service.ts";
 import type { SeatUsageService } from "#features/usage/seat-usage.service.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { Result } from "#kernel/result.ts";
@@ -27,6 +28,7 @@ import type { DaemonConfig } from "./daemon-config.ts";
 import type { FleetGraph } from "./daemon-fleet.ts";
 import type { SeatsGraph } from "./daemon-seats.ts";
 import type { ResumeDrained } from "./drained-seats.ts";
+import { finishRecordedDone } from "./seat-done.ts";
 import { createSeatRenames } from "./seat-renames.ts";
 import { serverAwaitingBlocks } from "./server-awaiting-blocks.ts";
 import { daemonSeatsOf, featurePortsOf, hostTokenOf } from "./server-bridges.ts";
@@ -158,6 +160,14 @@ function serverFeaturesOf(
     cancelRecovery: (seat: SeatName): void => base.storage.recovery.cancel(seat),
     inboxOf: (name: SeatName): string | undefined => deps.inboxOf(name),
     turnInbox: base.storage.turnInbox,
+    done: {
+      results: base.storage.results,
+      deliveries: base.storage.deliveries,
+      turnInbox: base.storage.turnInbox,
+      episodes: base.storage.episodes,
+      journal: base.storage.journal,
+      logger: base.logger,
+    },
   });
 }
 
@@ -267,6 +277,11 @@ export function buildDaemon(deps: DaemonWiringDeps): DaemonService {
       seats: seatsGraph.seats,
       seatProcesses: base.seatProcesses,
       resumeDrained: deps.resumeDrained,
+      finishDone: (adopted: readonly AdoptedSeat[]): void =>
+        finishRecordedDone(
+          { results: base.storage.results, logger: base.logger },
+          { seats: seatsGraph.seats, adopted },
+        ),
     }),
     userManager: deps.userManager,
     hostToken: hostTokenOf(base.access),

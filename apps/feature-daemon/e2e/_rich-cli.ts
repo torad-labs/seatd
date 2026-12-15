@@ -229,15 +229,20 @@ export function cliOn(input: {
   };
 }
 
-/** Boots a private daemon in a fresh folder under /tmp and waits until it answers. */
-export async function richWorld(): Promise<RichWorld> {
+/**
+ * Boots a private daemon in a fresh folder under /tmp and waits until it answers. `daemonEnv` sets more of the
+ * daemon's own environment, such as a seat cap of one.
+ */
+export async function richWorld(
+  boot: { readonly daemonEnv?: Readonly<Record<string, string>> } = {},
+): Promise<RichWorld> {
   const dir = await newScratchFolder("rich-cli-e2e-");
   const root = `${dir}/root`;
   const home = `${dir}/home`;
   const work = `${dir}/work`;
   await Promise.all([makeFolders([root], "700"), makeFolders([home, work])]);
   const daemon = Bun.spawn([process.execPath, DAEMON_ENTRY], {
-    env: daemonEnv(home, root),
+    env: { ...daemonEnv(home, root), ...boot.daemonEnv },
     stdin: "ignore",
     stdout: "ignore",
     stderr: Bun.file(`${dir}/daemon.log`),

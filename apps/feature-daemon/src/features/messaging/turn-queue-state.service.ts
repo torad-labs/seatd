@@ -63,6 +63,13 @@ export interface StoringDeps {
   readonly run: WallMs;
   readonly waiting?: readonly StoredTurnMessage[] | undefined;
   isCurrent?(): boolean;
+  /** Whether the run recorded its Done and is stopping, so a new message is refused rather than queued. */
+  isClosing?(): boolean;
+  /**
+   * The queue stored and accepted a new message: the run's latest input, which ends any work an earlier message's
+   * work id named (`seat-done`). A replay of a message the queue already took is not new input.
+   */
+  onAccepted?(): void;
   /** A new uuid: each message's `messageId`, and a pipe seat's lines and requests. */
   newId(): string;
   /** SHA-256 of a text, as lowercase hex. The edge computes it, since runtime APIs live in adapters. */

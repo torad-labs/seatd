@@ -23,12 +23,16 @@ import { enable, cli as signals } from "./_task-signals.ts";
  * (section 6.1).
  */
 
-/** The reply of a spawn, which names the seat, its pid and its token, as the daemon frames it. */
+/**
+ * The reply of a spawn, which names the seat, its pid, its token and the run it began, as the daemon frames it; an
+ * extension's field follows the core's keys.
+ */
 const PROBED_SPAWN_REPLY =
-  /^\{"ok":true,"result":\{"seat":"probed","pid":900000,"token":"[0-9a-f]{64}","probeId":"p-[0-9]+"\}\}$/u;
-const PLAIN_SPAWN_REPLY = /^\{"ok":true,"result":\{"seat":"plain","pid":900001,"token":"[0-9a-f]{64}"\}\}$/u;
+  /^\{"ok":true,"result":\{"seat":"probed","pid":900000,"token":"[0-9a-f]{64}","episode":"seat_\d+","probeId":"p-[0-9]+"\}\}$/u;
+const PLAIN_SPAWN_REPLY =
+  /^\{"ok":true,"result":\{"seat":"plain","pid":900001,"token":"[0-9a-f]{64}","episode":"seat_\d+"\}\}$/u;
 const CLAIM_OFF_SPAWN_REPLY =
-  /^\{"ok":true,"result":\{"seat":"claim-off","pid":900000,"token":"[0-9a-f]{64}"\}\}$/u;
+  /^\{"ok":true,"result":\{"seat":"claim-off","pid":900000,"token":"[0-9a-f]{64}","episode":"seat_\d+"\}\}$/u;
 /** A claim window id is 16 random bytes as hex. */
 const WINDOW_ID_LENGTH = 32;
 

@@ -77,6 +77,19 @@ function inboxSeatsOf(deps: InboxWiringDeps): InboxSeats {
       }
       return summary?.run;
     },
+    // The rule the Done gate holds for `sendMessage`: a live run with a recorded Done takes no new message.
+    isClosing: (seat: SeatName): boolean => {
+      const episode = seats.liveRun(seat);
+      return episode !== undefined && base.storage.results.get(episode) !== undefined;
+    },
+    // The rule the Done gate holds for `sendMessage`: the latest accepted input defines the run's current work, and
+    // an inbox turn carries no work id.
+    inputAccepted: (seat: SeatName): void => {
+      const episode = seats.liveRun(seat);
+      if (episode !== undefined) {
+        base.storage.results.clearWork(episode);
+      }
+    },
     isPipeRunAlive: (run: InboxRun): Promise<boolean> => {
       const episode = base.storage.episodes.latestOf(run.seat);
       if (

@@ -5,7 +5,8 @@ import type { AuthorizationDecision, AuthorizationRequest, Denial } from "./auth
 /**
  * What an attach principal may do, on its own seat only. `submit` is left out on purpose, and so is
  * `attach_token_mint`, so a minted capability cannot mint more (`server/auth/PrincipalGuard.kt:28-39`).
- * `activityHistory` reads its own seat's record of activity, named as its one target seat.
+ * `activityHistory` reads its own seat's record of activity, named as its one target seat, and `result` its own seat's
+ * runs' results, as every inspection verb is read.
  */
 const ATTACH_VERBS: ReadonlySet<string> = new Set<string>([
   "attach",
@@ -15,6 +16,7 @@ const ATTACH_VERBS: ReadonlySet<string> = new Set<string>([
   "watch",
   "watchResize",
   "activityHistory",
+  "result",
 ]);
 
 function authorizeKind(request: AuthorizationRequest, isAttachVerb: boolean): AuthorizationDecision {

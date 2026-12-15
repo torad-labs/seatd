@@ -1,3 +1,4 @@
+import { DONE_EXAMPLES } from "./done-help.policy.ts";
 import type { HelpTopic } from "./usage.policy.ts";
 
 /** An example as a page shows it (`text`) and as a script runs it (`argv`, after `seatd`). */
@@ -255,6 +256,7 @@ const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
     ["activity-history", "demo", "--since", "30"],
     ["activity-history", "demo", "--json"],
   ],
+  ...DONE_EXAMPLES,
   whoami: [["whoami"], ["whoami", "--root", "/tmp/seatd-root"], ["whoami", "--json"]],
   doctor: [["doctor"], ["doctor", "--root", "/tmp/seatd-root"], ["doctor", "--json"]],
   version: [["version"], ["version", "--root", "/tmp/seatd-root"], ["version", "--json"]],

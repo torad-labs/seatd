@@ -8,7 +8,7 @@ import type { SpawnArguments } from "@seatd/protocol/verbs-spawn-labels";
 import { invalidSeatNameFailure, seatUnknownFailure } from "@seatd/protocol/wire-refusals";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
-import { parseSeatId } from "#kernel/seat-id.ts";
+import { launchedEpisodeField, parseSeatId } from "#kernel/seat-id.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
 import { connectionOwned } from "./connection-owned.policy.ts";
@@ -169,7 +169,12 @@ async function runSpawn(context: SeatContext, args: SpawnArguments): Promise<Spa
     return { kind: "refused", failure: spawnFailureOf(spawned.error) };
   }
   const result = withExtensionFields(
-    { seat: spawned.value.seat, pid: spawned.value.pid, token: spawned.value.token },
+    {
+      seat: spawned.value.seat,
+      pid: spawned.value.pid,
+      token: spawned.value.token,
+      ...launchedEpisodeField(spawned.value.episode),
+    },
     spawned.value.extensionFields,
   );
   return { kind: "spawned", result, episode: connectionOwned(args, spawned.value.episode) };

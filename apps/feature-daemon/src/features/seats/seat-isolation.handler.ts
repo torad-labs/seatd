@@ -3,6 +3,7 @@ import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import { parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
+import { launchedEpisodeField } from "#kernel/seat-id.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
 import { connectionOwned } from "./connection-owned.policy.ts";
@@ -92,6 +93,7 @@ async function runLaunch(
       result: {
         seat: request.seat,
         pid: result.value.pid,
+        ...launchedEpisodeField(result.value.episode),
         resourceId,
         isolation: { ...isolation.summary(resourceId) },
       },

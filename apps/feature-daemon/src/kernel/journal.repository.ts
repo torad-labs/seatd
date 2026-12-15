@@ -21,7 +21,14 @@ export type JournalKind =
   | "attach_write"
   | "submit_refused_shell_seat"
   /** A running seat was renamed (33-session-names.md section 5): `{ from, to }`, keyed by its launched name. */
-  | "seat_renamed";
+  | "seat_renamed"
+  /**
+   * A seat recorded its own Done (docs/architecture.md, "A seat's own Done"): `{ workId, resultBytes }`, the result's
+   * length in UTF-8 bytes.
+   */
+  | "seat_done"
+  /** A seat's Done was refused, which changed nothing: `{ reason }`, the slugged reason the caller was told. */
+  | "seat_done_refused";
 
 /** A JSON value, as the `body` column stores it. */
 export type JsonValue =

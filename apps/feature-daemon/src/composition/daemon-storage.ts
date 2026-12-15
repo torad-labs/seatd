@@ -2,6 +2,7 @@ import { sealDatabaseCompanions, sealDatabaseFile } from "#adapters/host-files/d
 import { createDaemonRunRepositorySqlite } from "#adapters/sqlite/daemon-run.sqlite.ts";
 import { createDeclarationRepositorySqlite } from "#adapters/sqlite/declaration.sqlite.ts";
 import { createDeliveryRepositorySqlite } from "#adapters/sqlite/delivery.sqlite.ts";
+import { createDoneRepositorySqlite } from "#adapters/sqlite/done.sqlite.ts";
 import { createEpisodeRepositorySqlite } from "#adapters/sqlite/episode.sqlite.ts";
 import { createJournalRepositorySqlite } from "#adapters/sqlite/journal.sqlite.ts";
 import { sqliteResources } from "#adapters/sqlite/seat-isolation.sqlite.ts";
@@ -18,6 +19,8 @@ import { createSeatRecoveryRepositoryMemory } from "#features/daemon/seat-recove
 import type { SeatRecoveryRepository } from "#features/daemon/seat-recovery.repository.ts";
 import { createDeclarationRepositoryMemory } from "#features/declarations/declaration.repository.memory.ts";
 import type { DeclarationRepository } from "#features/declarations/declaration.repository.ts";
+import { createDoneRepositoryMemory } from "#features/done/done.repository.memory.ts";
+import type { DoneRepository } from "#features/done/done.repository.ts";
 import { createDeliveryRepositoryMemory } from "#features/messaging/delivery.repository.memory.ts";
 import type { DeliveryRepository } from "#features/messaging/delivery.repository.ts";
 import { createTurnInboxRepositoryMemory } from "#features/messaging/turn-inbox.repository.memory.ts";
@@ -88,6 +91,7 @@ function memoryStorage(now: () => number): Storage {
     turnInbox: createTurnInboxRepositoryMemory(),
     workspaces: createWorkspaceRepositoryMemory(),
     seatNames: createSeatNameRepositoryMemory(),
+    results: createDoneRepositoryMemory(),
     // Covers the episodes and the journal, so a failed run undoes their writes together, as the
     // SQLite transaction over their one connection does.
     seatStorage: createSeatStorageMemory({ covers: [episodes, journal] }),
@@ -112,6 +116,7 @@ function sqliteStorage(seatd: SeatdDatabase, options: Pick<StorageOptions, "now"
     turnInbox: createTurnInboxRepositorySqlite({ database: seatd.database, logger }),
     workspaces: createWorkspaceRepositorySqlite(seatd.database),
     seatNames: createSeatNameRepositorySqlite(seatd.database),
+    results: createDoneRepositorySqlite(seatd.database),
     // Over the same connection as the episodes and the journal, so their writes
     // share its transaction.
     seatStorage: createSeatStorageSqlite({ database: seatd.database }),
@@ -133,6 +138,8 @@ export interface Storage {
   readonly turnInbox: TurnInboxRepository;
   /** The renames of running seats, which a later daemon takes up with the seats (33-session-names.md section 5). */
   readonly seatNames: SeatNameRepository;
+  /** Each run's final result and current work, which a seat's own Done records and `result` reads. */
+  readonly results: DoneRepository;
   /** The one transaction the seat service's episode and journal writes share. */
   readonly seatStorage: SeatStorage;
 }

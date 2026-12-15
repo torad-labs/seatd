@@ -6,6 +6,7 @@ import {
 } from "./field-readers.ts";
 import type { JsonObject } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
+import { parseWorkId } from "./verb-done.ts";
 
 export interface SendMessageArguments {
   readonly seat: string;
@@ -19,6 +20,11 @@ export interface SendMessageArguments {
    * sender stamp before it, through the terminal (15-fleet-commands.md section 4.3).
    */
   readonly verbatim: boolean | undefined;
+  /**
+   * Behind `seat-done`: the opaque id of the work this message asks for. Accepted only for a running seat, and it
+   * becomes that run's current work, which the seat's `done` must name to be accepted.
+   */
+  readonly workId?: string | undefined;
 }
 
 /** The hello lists it when `sendMessage` takes `verbatim`; a daemon without it would stamp the text. */
@@ -53,12 +59,17 @@ export function parseSendMessage(args: JsonObject | undefined): ParseResult<Send
   if (!verbatim.ok) {
     return verbatim;
   }
+  const workId = parseWorkId(present);
+  if (!workId.ok) {
+    return workId;
+  }
   return ok({
     seat: seat.value,
     text: text.value,
     idempotencyKey: idempotencyKey.value,
     delivery: delivery.value,
     verbatim: verbatim.value,
+    workId: workId.value,
   });
 }
 

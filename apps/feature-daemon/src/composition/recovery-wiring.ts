@@ -5,6 +5,7 @@ import type { DaemonConfig } from "./daemon-config.ts";
 import type { FleetGraph } from "./daemon-fleet.ts";
 import type { SeatsGraph } from "./daemon-seats.ts";
 import { createDrainedSeatsResume, type ResumeDrained } from "./drained-seats.ts";
+import { hasRecordedDone } from "./seat-done.ts";
 
 interface RecoveryWiringDeps {
   readonly base: RootBase;
@@ -44,6 +45,8 @@ export function buildRecovery(deps: RecoveryWiringDeps, stack: AsyncDisposableSt
     recovery: base.storage.recovery,
     clock: base.clock,
     isReady: (): boolean => isDaemonReady(deps.daemon),
+    hasRecordedDone: (seat: SeatName): boolean =>
+      hasRecordedDone({ results: base.storage.results, episodes: base.storage.episodes }, seat),
     newAttempt: (): string => base.ids.uuid(),
     cleanupRecoveryScopes: seatsGraph.cleanupRecoveryScopes,
     cancelLaunched: async (seat: SeatName, pid: number): Promise<void> => {

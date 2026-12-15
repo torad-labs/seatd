@@ -14,12 +14,18 @@ import type {
   StartInput,
 } from "#features/declarations/declarations.service.ts";
 import type { SeatStartOutcome } from "#features/declarations/seat-control.port.ts";
+import type { DoneService } from "#features/done/done.service.ts";
 import type { ObserverCapReached } from "#features/events/event.types.ts";
 import type { EventSubscription, SubscribeRequest } from "#features/events/events.service.ts";
 import type { SeatObserver } from "#features/events/seat-observer.port.ts";
 import type { GroupsService } from "#features/groups/groups.service.ts";
 import type { HarnessProfilesCheck } from "#features/harnesses/harness-profiles-check.port.ts";
-import type { SendFailure, SendReceipt, StoredDelivery } from "#features/messaging/delivery.types.ts";
+import type {
+  SendFailure,
+  SendReceipt,
+  StoredDelivery,
+  WorkBoundSend,
+} from "#features/messaging/delivery.types.ts";
 import type { SendMessageRequest } from "#features/messaging/messaging.service.ts";
 import type { TurnInboxRepository } from "#features/messaging/turn-inbox.repository.ts";
 import type { SeatRenaming } from "#features/names/seat-renaming.port.ts";
@@ -256,7 +262,8 @@ export interface ServerDeclarations {
  * composition root's timer, not to a verb.
  */
 export interface ServerMessaging {
-  sendMessage(request: SendMessageRequest): Result<SendReceipt, SendFailure>;
+  /** With a work id, the message also makes it the running seat's current work (`seat-done`). */
+  sendMessage(request: SendMessageRequest & WorkBoundSend): Result<SendReceipt, SendFailure>;
   deliveryStatus(messageId: string): StoredDelivery | undefined;
 }
 
@@ -283,6 +290,8 @@ export interface FeatureServices {
   readonly sessions?: SessionIdentity | undefined;
   /** Seat renames and everything that follows a seat's name (33-session-names.md); absent, `seatRename` refuses. */
   readonly names?: SeatRenaming | undefined;
+  /** A seat's own Done and the reading of a run's end (`done`, `result`); absent, both refuse. */
+  readonly done?: DoneService | undefined;
   readonly workspaces: WorkspacesService;
   readonly access: ServerAccess;
   readonly seats: ServerSeats;

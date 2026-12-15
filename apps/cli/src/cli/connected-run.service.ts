@@ -2,6 +2,7 @@ import { placeRoot } from "@seatd/client/root-finder";
 import { answerCommand } from "../commands/answer.handler.ts";
 import { runAttach } from "../commands/attach.handler.ts";
 import { attemptLeasesCommand } from "../commands/attempt-leases.handler.ts";
+import { doneCommand, resultCommand } from "../commands/done.handler.ts";
 import { bypassOnFirstLaunchCommand } from "../commands/first-launch-bypass.handler.ts";
 import { fleetCommand } from "../commands/fleet.handler.ts";
 import { groupSetCommand, groupStatusCommand } from "../commands/groups.handler.ts";
@@ -159,6 +160,30 @@ function runGroups(
   return groupStatusCommand(command, context);
 }
 
+/** A message and its delivery, a seat's own Done and a run's result, and a seat's name and model. */
+function runMessaging(
+  command: Extract<
+    ConnectedCommand,
+    { readonly name: "sendMessage" | "deliveryStatus" | "done" | "result" | "rename" | "setModel" }
+  >,
+  context: CommandContext,
+): Promise<number> {
+  switch (command.name) {
+    case "sendMessage":
+      return sendMessageCommand(command, context);
+    case "deliveryStatus":
+      return deliveryStatusCommand(command, context);
+    case "done":
+      return doneCommand(command, context);
+    case "result":
+      return resultCommand(command, context);
+    case "rename":
+      return renameCommand(command, context);
+    default:
+      return setModelCommand(command, context);
+  }
+}
+
 function unknownConnected(command: never): never {
   throw new Error(`a command this build does not know reached the dispatcher: ${JSON.stringify(command)}`);
 }
@@ -196,9 +221,12 @@ function runConnected(command: ConnectedCommand, context: ConnectedContext): Pro
     case "sessionClear":
       return runTerminalTools(command, context);
     case "sendMessage":
-      return sendMessageCommand(command, context);
     case "deliveryStatus":
-      return deliveryStatusCommand(command, context);
+    case "done":
+    case "result":
+    case "rename":
+    case "setModel":
+      return runMessaging(command, context);
     case "answer":
     case "resize":
     case "sendKey":
@@ -210,10 +238,6 @@ function runConnected(command: ConnectedCommand, context: ConnectedContext): Pro
     case "groupSet":
     case "groupStatus":
       return runGroups(command, context);
-    case "rename":
-      return renameCommand(command, context);
-    case "setModel":
-      return setModelCommand(command, context);
     default:
       return unknownConnected(command);
   }

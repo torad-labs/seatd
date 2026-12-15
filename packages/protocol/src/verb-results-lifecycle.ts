@@ -8,7 +8,12 @@ import {
   requireStringArray,
 } from "./result-field-readers.ts";
 import type { KillResult } from "./verb-results-seat-input.ts";
-import { extensionFieldsOf, SPAWN_RESULT_KEYS, type SpawnResult } from "./verb-results-spawn.ts";
+import {
+  extensionFieldsOf,
+  launchedEpisodeOf,
+  SPAWN_RESULT_KEYS,
+  type SpawnResult,
+} from "./verb-results-spawn.ts";
 
 /** The keys `start`, `resume` and `restart` carry for the core. */
 const START_RESULT_KEYS: readonly string[] = Object.freeze([...SPAWN_RESULT_KEYS, "wakeSent", "warnings"]);
@@ -155,6 +160,7 @@ export function readStartResult(result: JsonValue): ParseResult<StartResult> {
     seat: seat.value,
     pid: pid.value,
     token: token.value,
+    episode: launchedEpisodeOf(shape.value),
     extensionFields: extensionFieldsOf(shape.value, START_RESULT_KEYS),
     isWakeSent: isWakeSent.value,
     warnings: warnings.value,

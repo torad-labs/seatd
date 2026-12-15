@@ -6,6 +6,7 @@ import type { Look } from "../style/look.policy.ts";
 import { toned } from "../style/paint.policy.ts";
 import type { Block } from "../style/rich-line.types.ts";
 import { actionBlock, named, textField } from "./action-view.policy.ts";
+import { episodeFields } from "./terminal-tools-view.policy.ts";
 
 /** A running extension's field value as a person reads it: text as it is, anything else as the JSON sent. */
 function extensionText(value: ExtensionField[1]): string {
@@ -50,6 +51,7 @@ export function startedBlock(input: {
   const { verb, result, look } = input;
   const fields: Field[] = [
     textField("pid", String(result.pid)),
+    ...episodeFields(result),
     ...result.extensionFields.map(([key, value]) => textField(key, extensionText(value))),
     wakeField(result.isWakeSent),
     ...result.warnings.map((warning): Field => ({ label: "warning", value: [toned("warn", warning)] })),

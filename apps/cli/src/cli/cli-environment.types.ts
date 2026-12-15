@@ -55,4 +55,6 @@ export interface CliEnvironment {
   readonly streams?: { readonly out: StreamFacts; readonly err: StreamFacts };
   /** Standard input read to its end. */
   readStdin(): Promise<string>;
+  /** A text file read whole, as `seatd done --result-file` reads one. Absent, no file can be read. */
+  readTextFile?(path: string): Promise<string>;
 }

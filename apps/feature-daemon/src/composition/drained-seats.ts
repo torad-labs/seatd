@@ -23,6 +23,9 @@ import type { DaemonConfig } from "./daemon-config.ts";
  * inside the run before it (a holder's graceful stop under a running daemon), which the next daemon lists again. An
  * explicit start or resume clears the tombstone, and from then on the seat is restored like any other. A program or
  * a shell, which the daemon types nothing to, restarts from its declaration as with the setting on.
+ *
+ * Whatever the setting, a seat whose newest run recorded its Done is cancelled like a killed one: that run ended its
+ * work and was stopping when the drain or the reboot caught it, and a restart would hold a slot it never frees.
  */
 
 const LEFT_OFF = "SEATD_RESUME_AFTER_DRAIN is off; the seats with a conversation stay stopped";
@@ -101,7 +104,9 @@ function needsRestoration(deps: DrainedSeatsDeps, seat: SeatName): boolean {
     deps.recovery.remove(seat);
     return false;
   }
-  if (latestEnd === "killed") {
+  // A run that recorded its Done was stopping, and its seat will not say Done again: like a kill, it stays stopped
+  // until it is started explicitly.
+  if (latestEnd === "killed" || deps.hasRecordedDone(seat)) {
     deps.recovery.cancel(seat);
     return false;
   }
@@ -153,6 +158,8 @@ export interface DrainedSeatsDeps {
   readonly recovery: SeatRecoveryRepository;
   readonly clock: Clock;
   isReady(): boolean;
+  /** Whether the seat's newest run recorded its Done (docs/architecture.md, "A seat's own Done"). */
+  hasRecordedDone(seat: SeatName): boolean;
   newAttempt(): string;
   cleanupRecoveryScopes(): Promise<boolean>;
   cancelLaunched(seat: SeatName, pid: number): Promise<void>;

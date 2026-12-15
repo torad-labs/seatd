@@ -9,7 +9,7 @@ import { parseSeatId } from "#kernel/seat-id.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
 import { failureKindOf, stampMessage } from "./delivery.policy.ts";
-import type { SendFailure, StoredDelivery } from "./delivery.types.ts";
+import type { SendFailure, StoredDelivery, WorkBoundSend } from "./delivery.types.ts";
 import type { MessagingService, SendMessageRequest } from "./messaging.service.ts";
 import { isCurrentRecipient } from "./messaging-state.service.ts";
 
@@ -102,8 +102,12 @@ function sizeRefusalOf(
   return undefined;
 }
 
-function sendRequestOf(args: SendMessageArguments, sender: string, recipient: SeatName): SendMessageRequest {
-  let request: SendMessageRequest = {
+function sendRequestOf(
+  args: SendMessageArguments,
+  sender: string,
+  recipient: SeatName,
+): SendMessageRequest & WorkBoundSend {
+  let request: SendMessageRequest & WorkBoundSend = {
     recipient,
     recipientEpisode: parseSeatId(args.seat),
     text: args.text,
@@ -117,6 +121,9 @@ function sendRequestOf(args: SendMessageArguments, sender: string, recipient: Se
   }
   if (args.verbatim === true) {
     request = { ...request, verbatim: true };
+  }
+  if (args.workId !== undefined) {
+    request = { ...request, workId: args.workId };
   }
   return request;
 }
@@ -213,7 +220,7 @@ function runDeliveryStatus(context: MessagingContext, args: DeliveryStatusArgume
 export { sizeRefusalOf };
 
 export function sendFailureOf(failure: SendFailure): WireFailure {
-  if (failure.kind === "keyUncertain") {
+  if (failure.kind === "keyUncertain" || failure.kind === "refused") {
     return { code: "BACKEND_DENIED", reason: failure.reason };
   }
   return { code: "MALFORMED", reason: failure.reason };

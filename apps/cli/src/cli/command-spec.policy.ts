@@ -114,7 +114,7 @@ const SPEC_TABLE = {
   sendMessage: spec({
     operands: ["seat"],
     isVariadic: true,
-    valueFlags: ["--delivery", "--idempotency-key"],
+    valueFlags: ["--delivery", "--idempotency-key", "--work-id"],
     switchFlags: ["--wait", "--verbatim"],
     tail: "words",
   }),
@@ -141,6 +141,8 @@ const SPEC_TABLE = {
   groupStatus: spec({ operands: ["group"] }),
   seatUsage: spec({ isOperandList: true }),
   activityHistory: spec({ isOperandList: true, valueFlags: ["--since"] }),
+  done: spec({ isVariadic: true, valueFlags: ["--result-file", "--work-id"], tail: "words" }),
+  result: spec({ operands: ["seat"], valueFlags: ["--episode"] }),
   whoami: spec({}),
   doctor: spec({}),
   version: spec({}),

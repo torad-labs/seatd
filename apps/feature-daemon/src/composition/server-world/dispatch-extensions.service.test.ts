@@ -268,7 +268,7 @@ describe("an extension's fields on a spawn's reply", () => {
     const reply = spawnedResultOf(
       await world.run("spawn", { seat: "builder-a", provider: "claude", episodeLabel: "ep-1" }),
     );
-    expect(Object.keys(reply)).toEqual(["seat", "pid", "token", "probeId", "__proto__"]);
+    expect(Object.keys(reply)).toEqual(["seat", "pid", "token", "episode", "probeId", "__proto__"]);
     expect(reply.seat).toBe("builder-a");
     expect(reply.probeId).toBe("p-1");
     expect(Object.getPrototypeOf(reply)).toBe(Object.prototype);
@@ -277,6 +277,6 @@ describe("an extension's fields on a spawn's reply", () => {
   test("an unlabeled spawn's reply has the core's keys only", async () => {
     const world = fieldsWorld();
     const reply = spawnedResultOf(await world.run("spawn", { seat: "builder-a", provider: "claude" }));
-    expect(Object.keys(reply)).toEqual(["seat", "pid", "token"]);
+    expect(Object.keys(reply)).toEqual(["seat", "pid", "token", "episode"]);
   });
 });

@@ -15,7 +15,7 @@ This is the complete reference for seatd's command-line programs. For a guided f
   - [JSON output](#json-output)
 - [Lifecycle](#lifecycle)
   - [seat: launch any command](#seat-launch-any-command)
-  - [declare](#declare) · [undeclare](#undeclare) · [start](#start) · [stop](#stop)
+  - [declare](#declare) · [undeclare](#undeclare) · [start](#start) · [stop](#stop) · [done](#done)
   - [resume and restart](#resume-and-restart) · [recover](#recover)
   - [rename](#rename) · [resize](#resize)
   - [spawn and respawn (JSON)](#spawn-and-respawn-json)
@@ -27,7 +27,7 @@ This is the complete reference for seatd's command-line programs. For a guided f
   - [seatProcessCheck](#seatprocesscheck) · [seatUsage and activityHistory](#seatusage-and-activityhistory)
   - [fleet](#fleet) · [task-signals](#task-signals) · [attempt-leases](#attempt-leases)
   - [sessionInspect, sessionBind, sessionClear](#sessioninspect-sessionbind-sessionclear)
-  - [resolve](#resolve) · [whoami](#whoami)
+  - [resolve](#resolve) · [whoami](#whoami) · [result](#result)
 - [Input and messaging](#input-and-messaging)
   - [Direct keystrokes: type, sendKey, sendKeys, interrupt](#direct-keystrokes)
   - [submit-draft](#submit-draft)
@@ -306,10 +306,11 @@ arguments.
 JSON result (also for `resume` and `restart`):
 
 ```json
-{"ok":true,"command":"start","result":{"seat":"worker-1","pid":48213,"wakeSent":false,"warnings":[]}}
+{"ok":true,"command":"start","result":{"seat":"worker-1","pid":48213,"wakeSent":false,"warnings":[],"episode":"seat_12"}}
 ```
 
-The seat's own token is never included.
+The seat's own token is never included. `episode` names the run this start began, the id
+[`result --episode`](#result) reads; a daemon without the `seat-done` capability sends none.
 
 ### stop
 
@@ -326,6 +327,63 @@ before the process has exited.
   its reply and the retry finds the seat unknown, the result is `{"killed":true,"confirmed":false}`.
 
 JSON result: `{"killed":true}`.
+
+### done
+
+```
+seatd done (TEXT... | - | --result-file PATH) [--work-id ID]
+```
+
+Run inside a seat: records the seat's final result and ends its own run. It names no seat; the seat's own
+`SEATD_SEAT_TOKEN` does, so it acts only on the run that token was minted for. Whoever holds that token may say it:
+the launcher that received the token from `start` or `spawn` can end the run as the seat can. The declaration stays, so
+`seatd start` and `seatd resume` still work, and the run's capacity slot (`SEATD_MAX_SEATS`) is free once it has
+stopped, with no owner cleanup.
+
+- The result is the words joined with spaces, standard input with a lone `-`, or the file `--result-file` names.
+  Standard input is read only for `-`, so a bare `done` run from a tool call whose input is an open pipe does not
+  wait on it: no words, no `-` and no `--result-file` is a usage error. Words and `--result-file` together are a usage
+  error. Blank text is a usage error, as is a result over 65,536 UTF-8 bytes after JSON escaping, excluding quotes
+  (exit 2, nothing sent).
+- Order: seatd records the result durably first, replies, then stops the run as `stop` does, once the caller hangs up
+  or two seconds after the reply, whichever comes first. The seat's children end with it. Printing the receipt is the
+  command's last act. If the daemon ends after the record and before the stop, the daemon that takes the run over
+  from the terminal holder stops it at its start, and no recovery after a drain or a reboot restarts a seat whose
+  latest run recorded its Done. If the stop fails while the run is still live, the seat stays closing: it refuses
+  messages until it says `done` again, which schedules the stop again, or its owner stops it.
+- A second `done` from the same run returns the first receipt with `"repeated":true` and records nothing new.
+- `--work-id ID` names the work this result answers. When the run's current work was set by
+  [`sendMessage --work-id`](#sendmessage-and-deliverystatus), `done` must name the same id; the id is stored with the
+  result. The latest input accepted for the run, from any path, defines its current work: a `sendMessage` without a
+  work id, an inbox turn, a `submit`, or a `submit-draft` that presses Enter clears it, and `done` must then name
+  none. A `done` that still names the cleared work is refused `work-superseded`; once that later input is delivered,
+  a plain `done` is accepted. Up to 256 bytes, counted like the result.
+- seatd never ends a seat for being idle; only the seat's own `done`, `stop` or its program's exit does.
+
+Refusals change nothing, the run keeps running, and the reason is the start of the message:
+
+| Reason | Exit | When |
+|---|---|---|
+| no seat identity | 4 | The environment has no `SEATD_SEAT_TOKEN` (an isolated seat has none). The CLI says so without connecting. |
+| `not-a-seat` | 4 | The connection is the host, a role or an attach token. |
+| `not-running` | 4 | The token's run is no longer the seat's live run (a token from before a restart is refused earlier, at the handshake). |
+| `pipe-seat` | 4 | A [pipe seat](#pipe-seats-seatd-pipe): its input passes through its caller, which seatd cannot see. |
+| `isolated-seat` | 4 | An isolated seat. |
+| `work-mismatch` | 4 | The run's current work id differs from `--work-id`, or one is set and `--work-id` is missing. |
+| `work-superseded` | 4 | `--work-id` names the work the run had until a later input without a work id (a message, an inbox turn or a turn submitted at the terminal) was accepted and cleared it. Say `done` without `--work-id` once that input is delivered. |
+| `undelivered-work` | 4 | Messages to the run are queued, typed but not yet confirmed, or inbox turns are not yet taken; the reason counts each. A typed message that carried the same work id as this `done --work-id` is the work being finished and does not count; one still queued always does. |
+
+The latest refusal shows on [`result`](#result) as `lastRefusal`, and the daemon's journal records each `done` as
+`seat_done` and each refusal as `seat_done_refused`.
+
+JSON result: `{"seat":"worker-1","episode":"seat_12","doneAt":1760000000000,"workId":"task-42","repeated":false}`
+(`workId` only when one was given). `seat` is the name the seat is called by now, which reads the run with
+[`result`](#result) once it has ended, also when the seat was renamed while it ran.
+
+```sh
+seatd done "all tests pass; the fix is on branch fix-login"
+seatd done --result-file report.md --work-id task-42
+```
 
 ### resume and restart
 
@@ -420,7 +478,8 @@ printf '%s\n' '{"seat":"job-1","argv":["/usr/bin/printf","replacement\\n"]}' | s
 printf '%s\n' '{"seat":"batch-1","argv":["sleep","600"],"group":"batch-nightly","limits":{"memoryMax":"2G"}}' | seatd --json spawn
 ```
 
-JSON result: `{"seat":"job-1","pid":51234}` — never the seat's token. The `;` in the first example is plain data:
+JSON result: `{"seat":"job-1","pid":51234,"episode":"seat_12"}` — never the seat's token. `episode` names the run
+the launch began (absent from a daemon without `seat-done`). The `;` in the first example is plain data:
 there is no shell.
 
 ### bypassOnFirstLaunch
@@ -970,6 +1029,31 @@ seatd whoami
 Which identity the current token is: `host`, a role name, or a seat's current name, in `seat`
 (`{"seat":"host"}`). When present, `kind` distinguishes `host`, `role` and `seat`. Attach tokens cannot call it.
 
+### result
+
+```
+seatd result SEAT [--episode seat_N]
+```
+
+How one run of a seat ended. Reading never consumes anything. Without `--episode` it reads the seat's live run, or
+its latest run when none is live; `--episode` reads that exact run, even after the name was reused by a later run.
+The host, a role and any seat may read any seat; an attach token only its own seat.
+
+| `state` | Fields | Meaning |
+|---|---|---|
+| `running` | `seat`, `episode`, `workId`, `lastRefusal` | The run is live and has no Done. `workId` is its current work and `lastRefusal` the latest refused `done`, when there are. |
+| `done` | `seat`, `episode`, `doneAt`, `result`, `workId` | The run recorded its Done. This holds while it is still stopping. |
+| `exited` | `seat`, `episode`, `end` | The run ended without a Done; `end` is `{"reason","at","exitCode","signal"}` as seatd recorded it, with `null` where nothing was recorded. |
+| `unknown` | `seat`, `episode`, `reason` | seatd has no record that answers: no run, an unknown episode, or an episode of another seat. Nothing is inferred. |
+
+Every answer names the seat as the call named it. A seat renamed while its run is live answers to both names; once
+the run has ended, it is recorded under the new name, and the old name with `--episode` answers `unknown` with the
+name the run is recorded under.
+
+```sh
+seatd --json result worker-1 --episode seat_12
+```
+
 ## Input and messaging
 
 There are four different ways to send text to a seat. They are not interchangeable:
@@ -1092,7 +1176,7 @@ word after `SEAT` is text, including ones starting with `-`; options go before t
 ### sendMessage and deliveryStatus
 
 ```
-seatd sendMessage SEAT [--verbatim] [--delivery terminal] [--wait] [--idempotency-key KEY] [TEXT... | -]
+seatd sendMessage SEAT [--verbatim] [--delivery terminal] [--wait] [--idempotency-key KEY] [--work-id ID] [TEXT... | -]
 seatd deliveryStatus MESSAGE_ID
 ```
 
@@ -1111,6 +1195,20 @@ non-TTY stdin. Blank text is a usage error. Put options first, and option-like t
   is unknown. Inspect that message with `delivery-status` before deciding whether to send new work.
 - Limits count UTF-8 bytes after JSON escaping, excluding quotes: 1,024 for the key, 65,536 for the stored text
   including any stamp.
+- `--work-id ID` (needs the `seat-done` capability) makes `ID` the running seat's current work, so its
+  [`done`](#done) must name the same id. The latest input accepted for the run, from any path, defines its current
+  work: a message with a work id makes that id current, and a message without one or an inbox turn clears it. The
+  seat must be running; the message is pinned to that run, as a `seat_N` address is, so it never reaches a later run
+  under the name: if the run ends first, the message fails `seat gone`. Reusing a work id for several messages means the same work, so
+  `done --work-id ID` is accepted while a later message under `ID` is typed but not yet confirmed.
+- A retry of an accepted message (the same seat and `--idempotency-key`) answers with the first message, also while
+  the seat is closing. A key a message with `--work-id` was accepted under answers that message across the seat's
+  runs, also after a restart or once the seat stopped: nothing is sent to a later run, and whether to send the work
+  again, under a new key, is the sender's decision.
+- A message to a seat whose run has recorded its [`done`](#done) is refused `seat-closing` (exit 4) rather than
+  queued for a run that is stopping. Inbox messages are refused the same way (see [inbox](#inbox)). Direct keystrokes
+  (`write`, `type`, `sendKey`, `sendKeys`) and attach input are terminal writes, not queued messages, and are not
+  refused.
 - A terminal message is typed only into an input seatd read as empty; seatd never sends a key that clears or edits
   it. Text already there (a draft, or a message the program moved back) gets no key and stays as it was, and the
   message waits. Text still there after the wait (20 s by default) fails it, and `failureKind` says what held the
@@ -1175,6 +1273,9 @@ when the input box or turn state allows. It uses filesystem permissions, not a t
 Item receipts include `accepted`, `held`, `entering`, `entered`, `returned`, and finals `settled`, `unconfirmed`,
 `uncertain`, `handled-at-desk`, `cancelled` and `refused`; not every item produces every receipt. An `uncertain`
 outcome is exit 5.
+
+A seat whose run has recorded its [`done`](#done) is ending: a new message is refused with `reason` `seat-closing`
+and nothing is typed or stored, while an id the inbox already took answers as before.
 
 ### waitFor and signalChannel
 

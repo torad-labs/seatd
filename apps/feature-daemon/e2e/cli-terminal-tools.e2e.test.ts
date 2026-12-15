@@ -4,6 +4,8 @@ import { runSeatd } from "../../cli/src/cli/seatd-run.service.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { createRecording, lastSpecOf, recordingLauncher, scriptOf } from "./_harness.ts";
 
+/** A run's id as a launch reply names it. */
+const SEAT_EPISODE = /^seat_[1-9]\d*$/u;
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
 
@@ -55,7 +57,11 @@ test("spawn and respawn accept literal JSON arguments and options while keeping 
   });
   expect(spawn.code).toBe(EXIT_CODE.ok);
   expect(spawn.replies).toEqual([
-    { ok: true, command: "spawn", result: { seat: "terminal-cli", pid: expect.any(Number) } },
+    {
+      ok: true,
+      command: "spawn",
+      result: { seat: "terminal-cli", pid: expect.any(Number), episode: expect.stringMatching(SEAT_EPISODE) },
+    },
   ]);
   const launched = lastSpecOf(recording, "terminal-cli");
   expect(launched.args).toEqual(["a; b", "$(literal)", "--name", "terminal-cli"]);
@@ -67,7 +73,11 @@ test("spawn and respawn accept literal JSON arguments and options while keeping 
   });
   expect(respawn.code).toBe(EXIT_CODE.ok);
   expect(respawn.replies).toEqual([
-    { ok: true, command: "respawn", result: { seat: "terminal-cli", pid: expect.any(Number) } },
+    {
+      ok: true,
+      command: "respawn",
+      result: { seat: "terminal-cli", pid: expect.any(Number), episode: expect.stringMatching(SEAT_EPISODE) },
+    },
   ]);
   expect(lastSpecOf(recording, "terminal-cli").args).toEqual([
     "replacement; literal",

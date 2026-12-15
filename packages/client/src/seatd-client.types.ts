@@ -36,6 +36,7 @@ import type { InboxStoreClientVerbs } from "./inbox-store-verbs.types.ts";
 import type { NameClientVerbs } from "./name-verbs.types.ts";
 import type { ObservationClientVerbs } from "./observation-verbs.types.ts";
 import type { PipeControlClientVerbs } from "./pipe-control-verbs.types.ts";
+import type { SeatDoneClientVerbs } from "./seat-done-verbs.types.ts";
 import type { SessionIdentityClientVerbs } from "./session-identity.types.ts";
 import type { SubmitDraftClientVerbs } from "./submit-draft-verbs.types.ts";
 
@@ -200,6 +201,11 @@ export interface SendMessageRequest {
    * no sender stamp, through the terminal. Refused before sending to a daemon whose hello lacks `verbatim-turn`.
    */
   readonly verbatim?: true;
+  /**
+   * The work this message asks for, which becomes the running seat's current work: its `done` must name it. Refused
+   * before sending to a daemon whose hello lacks `seat-done`.
+   */
+  readonly workId?: string;
 }
 
 /**
@@ -221,7 +227,8 @@ export interface SeatdClient
     InboxStoreClientVerbs,
     ObservationClientVerbs,
     PipeControlClientVerbs,
-    SubmitDraftClientVerbs {
+    SubmitDraftClientVerbs,
+    SeatDoneClientVerbs {
   /** Durable shared structure, behind `workspaces`; selection and focus stay local to this viewer. */
   workspaceList(): Promise<Result<WorkspaceListResult, ClientFailure>>;
   workspaceGet(workspaceId: string): Promise<Result<WorkspaceResult, ClientFailure>>;
