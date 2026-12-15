@@ -1,6 +1,7 @@
 import type { DeclareRequest } from "@seatd/client/seatd-client";
 import { ok, type Result } from "@seatd/protocol/protocol-result";
 import type { ColorChoice } from "../style/look.policy.ts";
+import { type AttemptLeasesCommand, buildAttemptLeases } from "./attempt-leases-command.policy.ts";
 import { buildCapture, type CaptureCommand } from "./capture-command.policy.ts";
 import { resolveCommandName } from "./command-alias.policy.ts";
 import { buildDeclare, groupCapsOf } from "./command-requests.policy.ts";
@@ -34,7 +35,8 @@ import { buildWaitCommand, type WaitCommand } from "./wait-command.policy.ts";
 
 const BARE_COMMANDS = ["recover", "spawn", "respawn", "legacy", "whoami", "doctor", "version"] as const;
 
-function isBareCommand(name: CommandName): name is (typeof BARE_COMMANDS)[number] {
+type BareName = (typeof BARE_COMMANDS)[number];
+function isBareCommand(name: CommandName): name is BareName {
   const names: readonly string[] = BARE_COMMANDS;
   return names.includes(name);
 }
@@ -97,10 +99,7 @@ function buildSeatTargeted(name: SeatTargetedName, tokens: CommandTokens): Parse
   return { name, seat };
 }
 
-type BuiltName = Exclude<
-  CommandName,
-  (typeof BARE_COMMANDS)[number] | ReadingCommand["name"] | "rename" | "resize" | "fleet"
->;
+type BuiltName = Exclude<CommandName, BareName | ReadingCommand["name"] | "rename" | "resize" | "fleet">;
 
 function buildCommand(name: BuiltName, tokens: CommandTokens, cwd: string): Result<ParsedCommand, string> {
   if (name === "logOutput" || name === "waitFor" || name === "signalChannel" || name === "wait") {
@@ -108,6 +107,8 @@ function buildCommand(name: BuiltName, tokens: CommandTokens, cwd: string): Resu
   }
   const first = operandAt(tokens, 0);
   switch (name) {
+    case "attemptLeases":
+      return buildAttemptLeases(tokens);
     case "taskSignals":
       return buildTaskSignals(tokens);
     case "setModel":
@@ -154,14 +155,6 @@ function usageOf(options: GlobalOptions, command: CommandName | undefined, reaso
   return { kind: "usage", options, command, reason };
 }
 
-function helpTopicLine(options: GlobalOptions, words: readonly string[]): CommandLine {
-  const page = helpPageOf(words);
-  if (!page.ok) {
-    return usageOf(options, undefined, page.error);
-  }
-  return { kind: "help", options, command: page.value };
-}
-
 function commandLineOf(input: {
   readonly options: GlobalOptions;
   readonly name: CommandName;
@@ -192,6 +185,9 @@ function commandLineOf(input: {
     return usageOf(options, name, built.error);
   }
   const command = built.value;
+  if (command.name === "attemptLeases" && command.isJsonl && options.isJson) {
+    return usageOf(options, name, "--jsonl cannot be combined with --json");
+  }
   const isInteractive =
     command.name === "attach" || (command.name === "start" && command.attach !== undefined);
   if (isInteractive && options.isJson) {
@@ -213,6 +209,7 @@ type ParsedCommand =
   | { readonly name: "undeclare"; readonly seat: string }
   | { readonly name: "rename"; readonly seat: string; readonly to: string }
   | FleetCommand
+  | AttemptLeasesCommand
   | TaskSignalsCommand
   | PipeControlCommand
   | ResizeCommand
@@ -276,7 +273,11 @@ function parseCommandLine(input: { readonly argv: readonly string[]; readonly cw
     return usageOf(options, undefined, "missing command");
   }
   if (word === "help") {
-    return helpTopicLine(options, words);
+    const page = helpPageOf(words);
+    if (!page.ok) {
+      return usageOf(options, undefined, page.error);
+    }
+    return { kind: "help", options, command: page.value };
   }
   const name = resolveCommandName(word);
   if (!isCommandName(name)) {

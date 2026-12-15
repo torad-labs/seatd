@@ -3,6 +3,7 @@ import { placeRoot } from "@seatd/client/root-finder";
 import { readVariable } from "@seatd/protocol/variable-names";
 import { answerCommand } from "../commands/answer.handler.ts";
 import { runAttach } from "../commands/attach.handler.ts";
+import { attemptLeasesCommand } from "../commands/attempt-leases.handler.ts";
 import { bypassOnFirstLaunchCommand } from "../commands/first-launch-bypass.handler.ts";
 import { fleetCommand } from "../commands/fleet.handler.ts";
 import { groupSetCommand, groupStatusCommand } from "../commands/groups.handler.ts";
@@ -99,7 +100,7 @@ function runLifecycle(
   }
 }
 
-/** The commands that act on a seat's terminal or its session: its output log, channels, a screen judged, sessions. */
+/** The terminal, session identity and optional extension commands. */
 function runTerminalTools(
   command: Extract<
     ConnectedCommand,
@@ -112,17 +113,23 @@ function runTerminalTools(
         | "signalChannel"
         | "subscribe"
         | "taskSignals"
+        | "attemptLeases"
+        | "fleet"
         | "screenState"
         | "sessionInspect"
         | "sessionBind"
         | "sessionClear";
     }
   >,
-  context: CommandContext,
+  context: ConnectedContext,
 ): Promise<number> {
   switch (command.name) {
     case "subscribe":
       return subscribeCommand(command, context);
+    case "attemptLeases":
+      return attemptLeasesCommand(command, context);
+    case "fleet":
+      return fleetCommand(command, context);
     case "taskSignals":
       return taskSignalsCommand(command, context);
     case "screenState":
@@ -173,6 +180,8 @@ function runConnected(command: ConnectedCommand, context: ConnectedContext): Pro
     case "signalChannel":
     case "subscribe":
     case "taskSignals":
+    case "attemptLeases":
+    case "fleet":
     case "screenState":
     case "sessionInspect":
     case "sessionBind":
@@ -182,8 +191,6 @@ function runConnected(command: ConnectedCommand, context: ConnectedContext): Pro
       return sendMessageCommand(command, context);
     case "deliveryStatus":
       return deliveryStatusCommand(command, context);
-    case "fleet":
-      return fleetCommand(command, context);
     case "sendKey":
     case "sendKeys":
     case "type":
@@ -212,6 +219,38 @@ function hasBlankSeatToken(env: CliEnvironment["env"]): boolean {
   return [current, ...former].some((name) => env[name]?.trim() === "");
 }
 
+// Even an empty or conflicting credential alias must prevent fallback to the host token.
+function hasNonHostCredential(env: CliEnvironment["env"]): boolean {
+  return [CLI_VARIABLE.attachToken, CLI_VARIABLE.seatToken].some(({ current, former }) =>
+    [current, ...former].some((key) => env[key] !== undefined),
+  );
+}
+
+const REFUSAL = {
+  attemptLeases: "attempt leases require the local host",
+  taskSignals: "task signals require the local host",
+  fleet: "fleet requires local host or seat credentials",
+} as const;
+type CredentialRefusal = (typeof REFUSAL)[keyof typeof REFUSAL];
+
+function credentialRefusal(
+  command: ConnectedCommand,
+  env: CliEnvironment["env"],
+): CredentialRefusal | undefined {
+  if (command.name === "attemptLeases" && hasNonHostCredential(env)) {
+    return REFUSAL.attemptLeases;
+  }
+  if (command.name === "taskSignals" || command.name === "fleet") {
+    // Neither spend a one-shot attach token nor mistake its holder for the owner.
+    const attach = readVariable(env, CLI_VARIABLE.attachToken);
+    const isFleet = command.name === "fleet";
+    if (!attach.ok || attach.value !== undefined || (isFleet && hasBlankSeatToken(env))) {
+      return REFUSAL[command.name];
+    }
+  }
+  return undefined;
+}
+
 /** Opens the connection, runs the command on it, and closes it whatever happens. */
 async function runOnConnection(input: {
   readonly command: ConnectedCommand;
@@ -220,20 +259,11 @@ async function runOnConnection(input: {
   readonly report: ReportContext;
 }): Promise<number> {
   const { command, options, environment, report } = input;
-  if (command.name === "taskSignals" || command.name === "fleet") {
-    // Ordinary commands ignore attach credentials and may then read host.token. Neither spend a
-    // one-shot attach credential on this operation nor mistake its holder for the owner.
-    const attach = readVariable(environment.env, CLI_VARIABLE.attachToken);
-    const isFleet = command.name === "fleet";
-    if (!attach.ok || attach.value !== undefined || (isFleet && hasBlankSeatToken(environment.env))) {
-      let reason = "task signals require the local host";
-      if (isFleet) {
-        reason = "fleet requires local host or seat credentials";
-      }
-      return reportFailure(report, {
-        failure: { error: "PRINCIPAL_DENIED", reason, exitCode: EXIT_CODE.refused },
-      });
-    }
+  const refusal = credentialRefusal(command, environment.env);
+  if (refusal !== undefined) {
+    return reportFailure(report, {
+      failure: { error: "PRINCIPAL_DENIED", reason: refusal, exitCode: EXIT_CODE.refused },
+    });
   }
   // Pin the initial root so a following watch reconnects to the same fleet.
   const root = await placeRoot({ env: environment.env, rootFlag: options.root });

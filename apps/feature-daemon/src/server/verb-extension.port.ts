@@ -13,6 +13,8 @@ import type { SeatName } from "#kernel/seat-name.ts";
  * answers each of their verbs as an unknown one.
  */
 export interface VerbExtension {
+  /** Graceful admission close, before seats drain. Never called to reconstruct a crash. */
+  shutdown?(): void;
   /** Capability strings it adds to the hello. */
   readonly capabilities: readonly string[];
   /** Its verbs by wire name. No core verb is among them, and the root refuses one that is. */

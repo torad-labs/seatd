@@ -115,6 +115,18 @@ test("missing, option-shaped and duplicate destinations are rejected before SSH 
   }
 });
 
+test("neither spelling of attempt leases can launch SSH", () => {
+  for (const command of ["attempt-leases", "attemptLeases"]) {
+    expect(
+      remoteInvocationOf({
+        program: "seatd",
+        argv: ["--remote", HOST, command, "inspect"],
+        isStdinTty: false,
+      }),
+    ).toMatchObject({ kind: "usage" });
+  }
+});
+
 test("task signal operations never leave the local machine", () => {
   for (const command of ["task-signals", "taskSignals"]) {
     expect(

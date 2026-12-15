@@ -133,6 +133,9 @@ reported commits together, and `fleet review` to check a specific result.
 [Measure a private fleet](docs/fleet-reliability.md)
 without involving real agents.
 
+[Attempt leases](docs/cli-reference.md#attempt-leases) (`attempt-leases-v1`) let a local host
+reserve isolated environments for live seat generations. The environment enforces the write fence.
+
 [Task signals](docs/cli-reference.md#task-signals) are separate, local and off by default. The host can opt a
 running seat into an episode and report structured outcomes without streaming terminal content. Disable with
 `seatd task-signals SEAT disable`; nothing is inherited by a child, restart or later run.

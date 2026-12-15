@@ -1,0 +1,35 @@
+export const ATTEMPT_FLAGS: Readonly<Record<string, string>> = {
+  "--seat": "live seat name or roster ID",
+  "--run-id": "run UUIDv4",
+  "--episode-id": "external attempt UUIDv4",
+  "--environment-id": "isolated environment UUIDv4",
+  "--lease-id": "lease UUIDv4 from reserve",
+  "--generation": "server-issued generation from reserve",
+  "--fence": "current environment fence",
+  "--ttl-ms": "lease duration, 1..300000 ms",
+  "--request-id": "optional renewal replay key",
+  "--after-seq": "read after this episode sequence",
+  "--cursor": "read after this feed position",
+  "--limit": "events per page (1..256)",
+  "--timeout-ms": "events wait in milliseconds (default 0)",
+  "--jsonl": "events only: print one operational record per line",
+};
+export const ATTEMPT_VALUES: Readonly<Record<string, string>> = {
+  "--seat": "<seat>",
+  "--run-id": "<uuid>",
+  "--episode-id": "<uuid>",
+  "--environment-id": "<uuid>",
+  "--lease-id": "<uuid>",
+  "--generation": "<seat_id>",
+  "--fence": "<n>",
+  "--ttl-ms": "<ms>",
+  "--request-id": "<uuid>",
+  "--after-seq": "<n>",
+  "--cursor": "<n>",
+  "--limit": "<n>",
+  "--timeout-ms": "<ms>",
+};
+export const ATTEMPT_USAGE = [
+  "attempt-leases <operation> [flags]",
+  "reserve, renew, release, revoke, reset, close, withdraw, inspect or read events (host only)",
+] as const;

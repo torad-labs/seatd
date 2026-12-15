@@ -153,18 +153,23 @@ test.serial(
 );
 
 test.serial(
-  "a browser control grant cannot use the gateway's host token for local task signals",
+  "a browser control grant cannot use the gateway's host token for task signals or attempt leases",
   async () => {
     const world = await createGatewayWorld();
     try {
       const { session } = await world.pair("host", true);
-      const control = world.connect(session);
-      expect(await control.next()).toMatchObject({ ok: true });
-      control.send({ verb: "taskSignals", args: { seat: "test-seat", action: "disable" } });
-      expect((await control.closed()).code).toBe(CLOSE_POLICY);
-      expect(
-        world.daemon.seen.some((payload) => isJsonObjectValue(payload) && payload.verb === "taskSignals"),
-      ).toBe(false);
+      for (const request of [
+        { verb: "taskSignals", args: { seat: "test-seat", action: "disable" } },
+        { verb: "attemptLeases", args: { action: "inspect" } },
+      ] as const) {
+        const control = world.connect(session);
+        expect(await control.next()).toMatchObject({ ok: true });
+        control.send(request);
+        expect((await control.closed()).code).toBe(CLOSE_POLICY);
+        expect(
+          world.daemon.seen.some((payload) => isJsonObjectValue(payload) && payload.verb === request.verb),
+        ).toBe(false);
+      }
     } finally {
       await world.stop();
     }

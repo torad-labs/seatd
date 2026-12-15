@@ -236,6 +236,29 @@ paths testable without spinning up an operating system service.
 | Closed-loop submit and turn entry | Decide when the terminal is ready to take input and how to observe, submit or refuse a typed turn. |
 | Message delivery | Tracks the progress and outcome of a queued message. |
 
+## Attempt leases
+
+The compiled, optional `attempt-leases-v1` verb extension is independent of fleet and task signals.
+It watches the launch key across renames and compares live episode IDs, not PIDs or timestamps.
+A host reservation opens a bounded in-memory evidence stream. The lazy owner-only
+`attempt-leases.sqlite` sidecar stores current authority, not evidence; schema 22 is unchanged.
+Each operation sweeps expiry under an immediate transaction before deciding, even on refusal.
+The clock also schedules the earliest expiry. Only committed changes publish events.
+
+| State | Event | Next state |
+|---|---|---|
+| new / available | reserve a fresh episode | leased at next fence |
+| leased | same reservation or matching renewal | leased; only a fresh renewal updates expiry |
+| leased | release, revoke, withdrawal, expiry, interruption, replacement or restart | quarantined |
+| quarantined | matching release or revoke replay | unchanged |
+| quarantined | trusted reset | available; retain environment and fence only |
+| available | matching in-memory reset replay | unchanged |
+
+Other transitions fail closed. A crash quarantines outstanding grants on first open without
+reconstructing evidence. The store never evicts fences (1024 environments). Memory holds up to
+8192 records, 2048 stream summaries and 65536 one-way admission marks per epoch; exhausted
+admission capacity refuses new work. See [consumer obligations](agent-integration.md#attempt-leases).
+
 ## Fleet supervision
 
 The compiled `fleet-v1` extension observes the seat registry, renames, existing activity readings and

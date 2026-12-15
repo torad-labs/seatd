@@ -61,6 +61,7 @@ export interface BootOptions
     | "clockStartMs"
     | "activityHistoryEntries"
     | "maxSeats"
+    | "attemptLimits"
     | "processObserver"
   > {
   readonly launcher?: TestRootOptions["launcher"];

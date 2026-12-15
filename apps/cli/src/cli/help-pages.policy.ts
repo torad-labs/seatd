@@ -62,8 +62,7 @@ function summaryBlock(look: Look): Block {
     return [headingLine(heading), ...topics.flatMap((topic) => topicLines({ topic, nameCells, look }))];
   });
   return [
-    ...usageLines({ name: "", args: "<command> [arguments]", look }),
-    ...hangingLines({ text: PROGRAM_TAGLINE, column: 0, look, isDim: false }),
+    ...usageLines({ name: "", args: `<command> [arguments]  -  ${PROGRAM_TAGLINE}`, look }),
     headingLine("First seat"),
     ...quickStartExamples().map((example): Line => [INDENT, example.text]),
     ...groups,

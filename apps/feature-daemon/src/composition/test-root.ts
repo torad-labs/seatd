@@ -167,7 +167,7 @@ function loggerPart(logger: Logger | undefined): Pick<DaemonRootParts, "logger">
   return { logger };
 }
 
-/** Present only when the test handed in extensions: an absent part runs none. */
+/** Present only when the test handed in extensions: an absent part uses the compiled defaults. */
 function extensionsPart(extensions: DaemonRootParts["extensions"]): Pick<DaemonRootParts, "extensions"> {
   if (extensions === undefined) {
     return {};
@@ -213,6 +213,7 @@ function partsFor(
     bootId: options.bootId ?? "test-boot",
     ...transcriptHomePart(options.transcriptHomeDir),
     ...extensionsPart(options.extensions),
+    attemptLimits: options.attemptLimits,
     ...loggerPart(options.logger),
   };
 }
@@ -318,10 +319,11 @@ export interface TestRootOptions extends Pick<DaemonConfig, "pasteConfirmWindowM
   /** The client roles configured, as `SEATD_ROLES` names them. Absent, there are none. */
   readonly roles?: readonly string[];
   /**
-   * The extensions the daemon runs. Default: none, as every shipped daemon runs. A test hands in a test
+   * The extensions the daemon runs. Default: the compiled extensions. A test hands in a test
    * extension to hold the seam a future extension plugs into (17-evaluation-layer.md section 6).
    */
   readonly extensions?: DaemonRootParts["extensions"];
+  readonly attemptLimits?: DaemonRootParts["attemptLimits"];
 }
 
 /**

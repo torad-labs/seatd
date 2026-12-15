@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
+import { readFleetReply } from "@seatd/protocol/fleet";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
 import { VERB_ADDED_CAPABILITIES } from "@seatd/protocol/verbs";
@@ -11,8 +12,10 @@ import type { Principal } from "#kernel/principal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { ExtensionCall, ExtensionVerb, VerbExtension } from "#server/verb-extension.port.ts";
+import { call as attempt, EPISODE, EVENTS, RESERVE, SEAT } from "./_attempt-leases.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { connectRaw, makeHome, unwrap } from "./_harness.ts";
+import { enable, cli as signals } from "./_task-signals.ts";
 
 /**
  * What a daemon adds and what it no longer has, over a real socket with sim seats: an extension's verb
@@ -151,6 +154,27 @@ describe("an extension through the root (17-evaluation-layer.md section 6)", () 
   });
 });
 
+test("attempt leases, fleet work and task signals stay independent on one live seat", async () => {
+  const daemon = await cleanups.startDaemon();
+  unwrap(await daemon.host.spawn({ seat: SEAT, provider: "sh" }));
+  const id = "build";
+  const assignment = { action: "assign", id, seat: SEAT, goal: "package", criteria: "ci" };
+  unwrap(await daemon.host.call("fleet", { args: assignment, read: readFleetReply }));
+  const task = await enable(daemon, SEAT);
+  expect(await attempt(daemon, EVENTS)).toMatchObject({ status: "lost", events: [] });
+  await attempt(daemon, RESERVE);
+  expect(await attempt(daemon, EVENTS)).toMatchObject({ events: [{ kind: "reserved" }] });
+  expect((await signals(daemon, SEAT, "events", task.id)).result).toEqual({ events: [task.event] });
+
+  await attempt(daemon, { action: "withdraw", episodeId: EPISODE });
+  expect(await signals(daemon, SEAT, "report", task.id, "completion")).toMatchObject({ ok: true });
+  const report = { action: "report", id, attempt: 1, artifact: "sha-1" };
+  expect(unwrap(await daemon.host.call("fleet", { args: report, read: readFleetReply }))).toMatchObject({
+    task: { state: "reported" },
+  });
+  expect(await attempt(daemon, EVENTS)).toMatchObject({ status: "revoked", events: [] });
+});
+
 describe("claims left seatd (17-evaluation-layer.md section 6.1)", () => {
   // Each payload is the one a daemon with claims off sent at f87e8f6, the last commit to carry claims,
   // byte for byte: the gym keeps its claims now, and a client of this daemon sees no trace of them. The
@@ -159,7 +183,7 @@ describe("claims left seatd (17-evaluation-layer.md section 6.1)", () => {
   // end.
   const claimsOffHello =
     '{"ok":true,"result":{"authenticated":true,"protocolVersion":1,' +
-    `"capabilities":${JSON.stringify([...CORE_HELLO, "task-signals-v1", "fleet-v1"])},` +
+    `"capabilities":${JSON.stringify([...CORE_HELLO, "task-signals-v1", "fleet-v1", "attempt-leases-v1"])},` +
     '"writeEnc":["latin1","base64"]}}';
 
   test("the default hello offers task signals after the core, but no claim-window-close", async () => {

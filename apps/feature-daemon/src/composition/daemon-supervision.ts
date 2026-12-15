@@ -1,4 +1,5 @@
-import { sealDatabaseFile } from "#adapters/host-files/database-files.adapter.ts";
+import { prepareAttemptFile, sealDatabaseFile } from "#adapters/host-files/database-files.adapter.ts";
+import { openAttemptStore } from "#adapters/sqlite/attempt-leases.sqlite.ts";
 import { openFleetStore } from "#adapters/sqlite/fleet.sqlite.ts";
 import { stampMessage } from "#features/messaging/delivery.policy.ts";
 import { sizeRefusalOf } from "#features/messaging/messaging-verbs.handler.ts";
@@ -6,6 +7,9 @@ import { type EpisodeExtensions, NO_EPISODE_EXTENSIONS } from "#features/seats/e
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { FeatureServices, VerbExtensionFactory } from "#server/feature-ports.port.ts";
 import type { VerbExtension } from "#server/verb-extension.port.ts";
+import { memoryAttemptStore } from "../extensions/attempt-leases/attempt-lease-store.memory.ts";
+import type { AttemptLeaseStore } from "../extensions/attempt-leases/attempt-lease-store.port.ts";
+import { createAttemptLeases } from "../extensions/attempt-leases/attempt-leases.service.ts";
 import { fleetExtension } from "../extensions/fleet/fleet.service.ts";
 import { createFleetObserver } from "../extensions/fleet/fleet-observer.service.ts";
 import type { TaskStore } from "../extensions/fleet/task-store.port.ts";
@@ -18,16 +22,49 @@ interface DaemonExtensions {
   readonly episodes: EpisodeExtensions;
 }
 
-function compiledExtensions(base: RootBase, management: VerbExtensionFactory): DaemonExtensions {
+interface AttemptLimits {
+  readonly maxEvents?: number;
+  readonly maxEnvironments?: number;
+  readonly maxStreams?: number;
+}
+
+function compiledExtensions(
+  base: RootBase,
+  management: VerbExtensionFactory,
+  options: SupervisionOptions,
+): DaemonExtensions {
+  const { config, parts, stack } = options;
+  const attempts = ({ seats, seatChanges }: FeatureServices): VerbExtension =>
+    stack.use(
+      createAttemptLeases({
+        clock: base.clock,
+        ids: base.ids,
+        seats,
+        seatChanges,
+        ...parts.attemptLimits,
+        fingerprint: (id: string) => Bun.SHA256.hash(id, "hex"),
+        store(): AttemptLeaseStore {
+          if (config.databasePath === ":memory:" || parts.storage === "memory") {
+            return memoryAttemptStore();
+          }
+          const path = `${config.rootDir}/attempt-leases.sqlite`;
+          return openAttemptStore(path, prepareAttemptFile(path));
+        },
+      }),
+    );
   return {
-    verbs: [taskSignals(base.clock, base.ids), management],
+    verbs: [taskSignals(base.clock, base.ids), management, attempts],
     episodes: NO_EPISODE_EXTENSIONS,
   };
 }
 
 interface SupervisionOptions {
   readonly config: DaemonConfig;
-  readonly parts: { readonly storage?: "memory" | "sqlite"; readonly extensions?: DaemonExtensions };
+  readonly parts: {
+    readonly storage?: "memory" | "sqlite";
+    readonly extensions?: DaemonExtensions;
+    readonly attemptLimits?: AttemptLimits | undefined;
+  };
   readonly stack: AsyncDisposableStack;
 }
 
@@ -63,7 +100,7 @@ function ledgerOf(options: SupervisionOptions): {
   return { hasLedger, store };
 }
 
-export type { DaemonExtensions };
+export type { AttemptLimits, DaemonExtensions };
 export function supervisionOf(
   base: RootBase,
   options: SupervisionOptions,
@@ -99,6 +136,7 @@ export function supervisionOf(
             now,
             outbox: { stampMessage, sizeRefusalOf, find: base.storage.deliveries.findManaged },
           }),
+        options,
       ),
   };
 }

@@ -109,6 +109,13 @@ Repository inspection does not execute a check unless you explicitly select one.
 your local privileges: review its code and the checkout before running it. No worker selects a check
 through a report, and no permission prompt is approved by fleet supervision.
 
+[Attempt leases](docs/agent-integration.md#attempt-leases) require the local host, not a seat,
+role, attach token, browser control grant or SSH forwarding. They change no existing grants.
+The owner-only sidecar holds necessary authority during quarantine; trusted reset removes binding
+IDs and keeps only the environment and fence. No permanent evidence history or observation grant
+survives restart. Withdrawal purges buffered evidence. The environment must independently fence
+every external write and verify cleanup before reset; seatd does not control browser writes.
+
 The optional [task signal extension](docs/cli-reference.md#task-signals) accepts only the
 host principal. Seat, role and attach tokens are not the owner's consent, even on
 their own seat. Neither the browser gateway nor CLI SSH forwarding carries these

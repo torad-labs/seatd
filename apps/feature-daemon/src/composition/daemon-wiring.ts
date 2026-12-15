@@ -238,7 +238,18 @@ export function buildServer(deps: ServerWiringDeps, stack: AsyncDisposableStack)
   stack.defer(async (): Promise<void> => {
     await server.close();
   });
-  return { server, lease };
+  return {
+    lease,
+    server: {
+      ...server,
+      closeAdmission(): void {
+        for (const extension of features.extensions) {
+          extension.shutdown?.();
+        }
+        server.closeAdmission();
+      },
+    },
+  };
 }
 
 /** The daemon service, over the server and the lease, and the signals that stop it. */

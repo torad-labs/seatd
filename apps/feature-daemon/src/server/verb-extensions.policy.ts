@@ -1,6 +1,5 @@
-import { BUILD_HELLO_CAPABILITIES } from "@seatd/protocol/build-capabilities";
 import { helloCapabilities } from "@seatd/protocol/capabilities";
-import { isVerbName } from "@seatd/protocol/verbs";
+import { isVerbName, VERB_CAPABILITIES } from "@seatd/protocol/verbs";
 import type { ExtensionVerb, VerbExtension } from "./verb-extension.port.ts";
 
 /**
@@ -32,12 +31,11 @@ export function isRegisteredVerb(extensions: readonly VerbExtension[], verb: str
 
 /**
  * The hello's capabilities: this build's own (the core's in the port's order, then each one the protocol's table
- * adds, in the place its verb's file gives it), then each one a running extension adds, once. With no extension
- * running it is exactly the list `seatd version --json` reports for the build.
+ * adds, in the place its verb's file gives it), then each one a running extension adds, once.
  */
 export function helloCapabilitiesOf(extensions: readonly VerbExtension[]): readonly string[] {
   return helloCapabilities([
-    ...BUILD_HELLO_CAPABILITIES,
+    ...VERB_CAPABILITIES,
     ...extensions.flatMap((extension) => extension.capabilities),
   ]);
 }
