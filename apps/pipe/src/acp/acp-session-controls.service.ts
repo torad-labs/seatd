@@ -1,13 +1,9 @@
 import type { AcpAnswer, JsonRecord, ParsedMcpServers } from "./acp.types.ts";
-import { upstreamModelOf } from "./acp-args.policy.ts";
 import { desktopPromptOf } from "./acp-brief.policy.ts";
-import { unusableReasonOf } from "./acp-control.policy.ts";
-import { controlError, controlOk, initializedResponse } from "./acp-control-frames.policy.ts";
-import { unsupportedReplyOf } from "./acp-desktop-commands.policy.ts";
+import { initializedResponse } from "./acp-control-frames.policy.ts";
 import { settleElicitationResponse } from "./acp-elicitation.service.ts";
 import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
-import { launchRuleChange } from "./acp-launch-rules.policy.ts";
 import {
   parseInitializeMcpRequest,
   sessionCardServerNamesOf,
@@ -25,6 +21,7 @@ import { writeMcpStatus } from "./acp-mcp-status.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { settleMcpResponse } from "./acp-session-bridge.service.ts";
 import { handleDesktopCommand } from "./acp-session-commands.service.ts";
+import { configureSession } from "./acp-session-configuration.service.ts";
 import { writeContextUsage } from "./acp-session-context.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import { slashCommandsOf } from "./acp-session-live.service.ts";
@@ -106,123 +103,6 @@ async function handleInitializeControl(
   );
 }
 
-async function reviveAfterEndedControl(
-  state: AcpSessionState,
-  requestId: string,
-  onRevived?: (live: LiveSession) => void,
-): Promise<void> {
-  const revived = await state.ensureLive(state.lastParsedMcp);
-  if (state.isClosed) {
-    return;
-  }
-  if (revived === undefined) {
-    state.deps.writeLine(controlError(requestId, state.unusableReason ?? "agy is unavailable"));
-    return;
-  }
-  onRevived?.(revived);
-  state.deps.writeLine(controlOk(requestId));
-}
-
-async function handleSetModelControl(
-  state: AcpSessionState,
-  requestId: string,
-  request: JsonRecord,
-): Promise<void> {
-  const model = stringField(request, "model");
-  if (model === undefined || model.length === 0) {
-    state.deps.writeLine(controlOk(requestId));
-    return;
-  }
-  if (!model.startsWith(state.deps.prefix)) {
-    state.deps.writeLine(controlError(requestId, `model ${model} is not served by this ACP session`));
-    return;
-  }
-  const { live } = state;
-  if (live === undefined) {
-    state.currentModel = model;
-    state.deps.writeLine(controlOk(requestId));
-    return;
-  }
-  const upstream = upstreamModelOf(model, live.roster, state.deps.prefix);
-  const answer = await live.connection.request("session/set_config_option", {
-    sessionId: live.acpSessionId,
-    configId: "model",
-    value: upstream,
-  });
-  if (answer.kind === "result") {
-    state.currentModel = model;
-    live.drawer.setModel(model);
-    if (!state.isClosed) {
-      state.deps.writeLine(controlOk(requestId));
-    }
-    return;
-  }
-  if (answer.kind === "ended") {
-    detachDeadAcpSession(state, live.connection);
-    state.currentModel = model;
-    await reviveAfterEndedControl(state, requestId, (revived): void => {
-      state.currentModel = model;
-      revived.drawer.setModel(model);
-    });
-    return;
-  }
-  if (!state.isClosed) {
-    state.deps.writeLine(controlError(requestId, unusableReasonOf(answer, live.connection.lastWords())));
-  }
-}
-
-async function handleApplyFlagSettings(
-  state: AcpSessionState,
-  requestId: string,
-  request: JsonRecord,
-): Promise<void> {
-  const settings = recordField(request, "settings");
-  // A single reply covers the whole write. Don't apply effort while rejecting its permissions.
-  if (settings?.permissions !== undefined) {
-    const change = launchRuleChange(settings);
-    if (change !== undefined) {
-      state.launchRules = { shouldAsk: false, isDenied: false, ...state.launchRules, ...change };
-      state.approvedSessionPlaces.clear();
-      state.deps.writeLine(controlOk(requestId));
-      return;
-    }
-    state.deps.writeLine(unsupportedReplyOf(requestId, "Unsupported permissions; no settings changed."));
-    return;
-  }
-  const effort = stringField(settings, "effortLevel");
-  const { live } = state;
-  if (effort === undefined) {
-    state.deps.writeLine(controlOk(requestId));
-    return;
-  }
-  if (live === undefined) {
-    state.currentEffort = effort;
-    state.deps.writeLine(controlOk(requestId));
-    return;
-  }
-  const answer = await live.connection.request("session/set_config_option", {
-    sessionId: live.acpSessionId,
-    configId: "thought_level",
-    value: effort,
-  });
-  if (answer.kind === "ended") {
-    detachDeadAcpSession(state, live.connection);
-    state.currentEffort = effort;
-    await reviveAfterEndedControl(state, requestId);
-    return;
-  }
-  if (answer.kind !== "result") {
-    if (!state.isClosed) {
-      state.deps.writeLine(controlError(requestId, unusableReasonOf(answer, live.connection.lastWords())));
-    }
-    return;
-  }
-  state.currentEffort = effort;
-  if (!state.isClosed) {
-    state.deps.writeLine(controlOk(requestId));
-  }
-}
-
 function handleControlResponse(state: AcpSessionState, line: JsonRecord): void {
   const response = recordField(line, "response");
   const requestId = stringField(response, "request_id");
@@ -257,8 +137,8 @@ async function handleQueuedControl(
   const subtype = stringField(request, "subtype");
   if (subtype === "initialize") {
     await handleInitializeControl(state, requestId, request);
-  } else if (subtype === "set_model") {
-    await handleSetModelControl(state, requestId, request);
+  } else if (subtype === "get_settings" || subtype === "set_model" || subtype === "apply_flag_settings") {
+    await configureSession(state, requestId, request);
   } else if (subtype === "mcp_set_servers" || subtype === "set_mcp_servers") {
     await handleSetMcpServersControl(state, requestId, request);
   } else if (subtype === "mcp_reconnect") {
@@ -267,8 +147,6 @@ async function handleQueuedControl(
     await writeMcpStatus(state, requestId);
   } else if (subtype === "get_context_usage") {
     await writeContextUsage(state, requestId, request);
-  } else if (subtype === "apply_flag_settings") {
-    await handleApplyFlagSettings(state, requestId, request);
   } else {
     await handleDesktopCommand(state, requestId, request);
   }

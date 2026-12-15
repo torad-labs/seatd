@@ -8,6 +8,7 @@ import type { AttachOptions, SessionIdSaid, StdoutRelay } from "./pipe-relay.typ
 import { describeError, joined } from "./pipe-relay-framing.policy.ts";
 import { createStdoutQueue, type StdoutQueue } from "./pipe-stdout-queue.service.ts";
 import { readStreamWithDrain } from "./pipe-stream-drain.service.ts";
+import { createTaskRoster, type TaskRoster } from "./pipe-task-roster.service.ts";
 
 /*
  * Newline-safe stdout serializer with async write backpressure, session learning, synthetic response absorption,
@@ -25,7 +26,8 @@ interface RelayBuffer {
   readonly onLine: ((line: string) => void) | undefined;
   readonly takeLine: ((line: string) => boolean) | undefined;
   readonly onError: ((line: string) => void) | undefined;
-  readonly queued: Uint8Array[];
+  readonly queued: string[];
+  readonly roster: TaskRoster;
   readonly absorbedResponses: Map<string, ((line: string) => void) | undefined>;
   pendingBytes: Uint8Array[];
   pendingByteCount: number;
@@ -59,25 +61,26 @@ function processLine(buffer: RelayBuffer, rawLine: string): void {
   buffer.onLine?.(trimmed);
 }
 
+function writeInserted(buffer: RelayBuffer, line: string): void {
+  const text = buffer.roster.mergedLine("seats", line) ?? line;
+  buffer.out.write(encoder.encode(`${text}\n`));
+}
+
 function flushQueued(buffer: RelayBuffer): void {
   if (!buffer.isAtBoundary || buffer.pendingBytes.length > 0) {
     return;
   }
   for (const next of buffer.queued.splice(0)) {
-    buffer.out.write(next);
+    writeInserted(buffer, next);
   }
 }
 
 function tryAbsorbLine(buffer: RelayBuffer, text: string): boolean {
-  if (buffer.absorbedResponses.size === 0) {
-    return false;
-  }
-  const trimmed = text.trim();
-  const requestId = controlResponseRequestIdOf(trimmed);
-  if (requestId !== undefined && buffer.absorbedResponses.has(requestId)) {
+  const requestId = buffer.absorbedResponses.size > 0 && controlResponseRequestIdOf(text.trim());
+  if (typeof requestId === "string" && buffer.absorbedResponses.has(requestId)) {
     const callback = buffer.absorbedResponses.get(requestId);
     buffer.absorbedResponses.delete(requestId);
-    callback?.(trimmed);
+    callback?.(text.trim());
     return true;
   }
   return false;
@@ -85,16 +88,16 @@ function tryAbsorbLine(buffer: RelayBuffer, text: string): boolean {
 
 function emitBufferedLine(buffer: RelayBuffer, bytes: Uint8Array, isAtEof: boolean): void {
   const text = new TextDecoder().decode(bytes);
-  if (tryAbsorbLine(buffer, text) || buffer.takeLine?.(text.trim()) === true) {
-    // Kept from Desktop, but the program did say it: whoever tracks what the program has open still reads it.
-    buffer.isAtBoundary = true;
-    processLine(buffer, text);
-    flushQueued(buffer);
-    return;
-  }
-  buffer.out.write(bytes);
-  if (isAtEof && bytes.at(-1) !== NEWLINE) {
-    buffer.out.write(LINE_END);
+  if (!(tryAbsorbLine(buffer, text) || buffer.takeLine?.(text.trim()) === true)) {
+    const merged = buffer.roster.mergedLine("program", text);
+    if (merged === undefined) {
+      buffer.out.write(bytes);
+      if (isAtEof && bytes.at(-1) !== NEWLINE) {
+        buffer.out.write(LINE_END);
+      }
+    } else {
+      buffer.out.write(encoder.encode(`${merged}\n`));
+    }
   }
   buffer.isAtBoundary = true;
   processLine(buffer, text);
@@ -207,6 +210,7 @@ async function attachStream(
   source: AsyncIterable<Uint8Array>,
   attachOptions?: AttachOptions,
 ): Promise<void> {
+  buffer.roster.replaceProgram();
   buffer.sessionIdSaid = undefined;
   buffer.priorSessionIds.clear();
   try {
@@ -239,6 +243,7 @@ function createStdoutRelay(
     takeLine: options?.takeLine,
     onError: options?.onError,
     queued: [],
+    roster: createTaskRoster(),
     absorbedResponses: new Map(),
     pendingBytes: [],
     pendingByteCount: 0,
@@ -258,11 +263,10 @@ function createStdoutRelay(
       if (tryAbsorbLine(buffer, line)) {
         return;
       }
-      const encoded = encoder.encode(`${line}\n`);
       if (buffer.isAtBoundary && buffer.pendingBytes.length === 0) {
-        buffer.out.write(encoded);
+        writeInserted(buffer, line);
       } else {
-        buffer.queued.push(encoded);
+        buffer.queued.push(line);
       }
     },
     absorbResponse: (requestId: string, onAbsorbed?: (line: string) => void): (() => void) => {

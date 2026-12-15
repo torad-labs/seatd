@@ -51,11 +51,23 @@ function callLineOf(requestId: string, serverName: string, message: JsonObject):
 
 /** The answer a line of Desktop's carries to one of the launcher's calls. */
 function replyIn(line: string): JsonObject | undefined {
-  return recordIn(recordIn(recordIn(parsedObject(line), "response"), "response"), "mcp_response");
+  const envelope = recordIn(parsedObject(line), "response");
+  if (envelope?.subtype === "error") {
+    const message = envelope.error;
+    if (typeof message === "string" && message.length > 0) {
+      return { error: { message } };
+    }
+    return { error: { message: "Desktop refused the MCP request" } };
+  }
+  if (envelope?.subtype !== "success") {
+    return undefined;
+  }
+  return recordIn(recordIn(envelope, "response"), "mcp_response");
 }
 
 function createDesktopCalls(options: DesktopCallsOptions): DesktopCalls {
   const waiting = new Map<string, PromiseWithResolvers<JsonObject | undefined>>();
+  const unanswered = new Set<string>();
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const uuid = options.uuid ?? ((): string => crypto.randomUUID());
   let isStopped = false;
@@ -76,6 +88,7 @@ function createDesktopCalls(options: DesktopCallsOptions): DesktopCalls {
       const outcome = await raceWithTimeout(answered.promise, timeoutMs, timers);
       if (outcome.kind === "timeout") {
         waiting.delete(requestId);
+        unanswered.add(requestId);
         options.onError?.(`seatd-pipe: Desktop did not answer call ${requestId} within ${timeoutMs}ms`);
         return undefined;
       }
@@ -86,8 +99,11 @@ function createDesktopCalls(options: DesktopCallsOptions): DesktopCalls {
       if (requestId?.startsWith(OWN_REQUEST_PREFIX) !== true) {
         return false;
       }
-      // The answer to a call that gave up is dropped all the same: the program never asked it.
-      waiting.get(requestId)?.resolve(replyIn(line));
+      const owned = waiting.get(requestId);
+      if (owned === undefined) {
+        return unanswered.delete(requestId);
+      }
+      owned.resolve(replyIn(line));
       waiting.delete(requestId);
       return true;
     },
@@ -101,6 +117,7 @@ function createDesktopCalls(options: DesktopCallsOptions): DesktopCalls {
         answered.resolve(undefined);
       }
       waiting.clear();
+      unanswered.clear();
     },
   };
 }

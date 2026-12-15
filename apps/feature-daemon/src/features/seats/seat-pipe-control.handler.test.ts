@@ -9,7 +9,7 @@ import {
   reportOutcome,
 } from "./_pipe-control-world.ts";
 
-test("pipeControl setModel Path A routes through a sibling Desktop pipe seat (never self)", async () => {
+test("a model switch goes to the target's own Desktop connection, never another seat", async () => {
   const target = makeSeat("target", "local_t");
   const sibling = makeSeat("sibling", "local_s");
   const world = createWorld([target, sibling]);
@@ -19,14 +19,14 @@ test("pipeControl setModel Path A routes through a sibling Desktop pipe seat (ne
     seat: target.seat,
     action: { kind: "setModel", model: "claude-antigravity--gem-4-carbon" },
   });
-  const command = await expectCommand(siblingPoll);
+  const command = await expectCommand(targetPoll);
   expect(command).toEqual({
     id: command.id,
     kind: "desktopSetModel",
-    hostSession: "local_t",
+    hostSession: "self",
     model: "claude-antigravity--gem-4-carbon",
   });
-  await reportOutcome(world.inputs, sibling, { id: command.id, ok: true, via: "desktop", note: "Updated" });
+  await reportOutcome(world.inputs, target, { id: command.id, ok: true, via: "desktop", note: "Updated" });
   expect(decodedValueOf(await pending)).toMatchObject({
     seat: target.seat,
     kind: "setModel",
@@ -34,84 +34,14 @@ test("pipeControl setModel Path A routes through a sibling Desktop pipe seat (ne
     isPersistedInDesktop: true,
     note: "Updated",
   });
-  world.inputs.onSeatEnded(target.seat, target.token);
-  expect(await targetPoll).toEqual({ ok: true, value: { next: undefined } });
+  world.inputs.onSeatEnded(sibling.seat, sibling.token);
+  expect(await siblingPoll).toEqual({ ok: true, value: { next: undefined } });
 });
 
-test("pipeControl setModel Path A fails over on transport failure but never retries Desktop refusal", async () => {
-  const target = makeSeat("target", "local_t");
-  const sibA = makeSeat("sib-a", "local_a");
-  const sibB = makeSeat("sib-b", "local_b");
-  const world = createWorld([target, sibA, sibB]);
-  const pollA = pollLauncher(world.inputs, sibA, ["desktop-set-model"]);
-  const pollB = pollLauncher(world.inputs, sibB, ["desktop-set-model"]);
-  const switched = world.callControl({
-    seat: target.seat,
-    action: { kind: "setModel", model: "claude-opus-4-6" },
-  });
-  expect((await expectCommand(pollA)).kind).toBe("desktopSetModel");
-  sibA.hasExited = true;
-  world.inputs.onSeatEnded(sibA.seat, sibA.token);
-  const second = await expectCommand(pollB);
-  await reportOutcome(world.inputs, sibB, { id: second.id, ok: true, via: "desktop" });
-  expect((await switched).kind).toBe("reply");
-
-  const sibC = makeSeat("sib-c", "local_c");
-  world.bySeat.set(sibC.seat, sibC);
-  const pollB2 = pollLauncher(world.inputs, sibB, ["desktop-set-model"]);
-  const pollC = pollLauncher(world.inputs, sibC, ["desktop-set-model"]);
-  const refusedCall = world.callControl({
-    seat: target.seat,
-    action: { kind: "setModel", model: "bad-model" },
-  });
-  const cmdB2 = await expectCommand(pollB2);
-  await reportOutcome(world.inputs, sibB, {
-    id: cmdB2.id,
-    ok: false,
-    reason: 'Unknown model "bad-model"',
-    errorKind: "refused",
-  });
-  expect(await refusedCall).toEqual({
-    kind: "refused",
-    failure: { code: "BACKEND_DENIED", reason: 'Unknown model "bad-model"' },
-  });
-  world.inputs.onSeatEnded(sibC.seat, sibC.token);
-  expect(await pollC).toEqual({ ok: true, value: { next: undefined } });
-});
-
-test("pipeControl setModel starts no further attempt once its caller has disconnected", async () => {
-  const target = makeSeat("target", "local_t");
-  const sibA = makeSeat("sib-a", "local_a");
-  const sibB = makeSeat("sib-b", "local_b");
-  const world = createWorld([target, sibA, sibB]);
-  const targetPoll = pollLauncher(world.inputs, target, ["pipe-set-model"]);
-  const pollA = pollLauncher(world.inputs, sibA, ["desktop-set-model"]);
-  const pollB = pollLauncher(world.inputs, sibB, ["desktop-set-model"]);
-  const caller = new AbortController();
-  const switched = world.callControl(
-    {
-      seat: target.seat,
-      action: { kind: "setModel", model: "claude-opus-4-6" },
-      shouldReportUncertain: true,
-    },
-    caller.signal,
-  );
-  expect((await expectCommand(pollA)).kind).toBe("desktopSetModel");
-  caller.abort();
-  sibA.hasExited = true;
-  world.inputs.onSeatEnded(sibA.seat, sibA.token);
-  // sib-a took the Desktop call and ended before answering: Desktop may still switch, so the answer is uncertain.
-  expect(decodedValueOf(await switched)).toMatchObject({ kind: "setModel", status: "uncertain" });
-  world.inputs.onSeatEnded(sibB.seat, sibB.token);
-  world.inputs.onSeatEnded(target.seat, target.token);
-  expect(await pollB).toEqual({ ok: true, value: { next: undefined } });
-  expect(await targetPoll).toEqual({ ok: true, value: { next: undefined } });
-});
-
-test("pipeControl setModel Path B falls back to target pipeSetModel when no sibling exists", async () => {
+test("a launcher with only local model control switches locally", async () => {
   const sole = makeSeat("sole", "local_sole");
   const world = createWorld([sole]);
-  const poll = pollLauncher(world.inputs, sole, ["desktop-set-model", "pipe-set-model"]);
+  const poll = pollLauncher(world.inputs, sole, ["pipe-set-model"]);
   const pending = world.callControl({
     seat: sole.seat,
     action: { kind: "setModel", model: "claude-sonnet-4-6" },

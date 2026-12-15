@@ -98,3 +98,74 @@ test("a rule-only flag write before initialize is unsupported without changing t
   ).toEqual(["plan"]);
   expect(harness.emitted.find((line) => line.type === "result")?.user_message_uuid).toBe("first");
 });
+
+test("a rejected initial configuration cannot be acknowledged by a later switch or settings read", async () => {
+  const agy = createFakeAgy((method) => {
+    if (method === "session/new") {
+      return { kind: "result", result: ROSTER_RESULT };
+    }
+    if (method === "session/set_config_option") {
+      return { kind: "refused", code: -32_602, message: "unavailable model" };
+    }
+    return { kind: "result", result: {} };
+  });
+  const model = "claude-antigravity--unknown";
+  const harness = createSessionHarness({ argv: [`--model=${model}`], agy });
+  const stdin = createLineStream();
+  const running = runAcpSession(harness.deps, stdin.iterable);
+  stdin.push(controlLine("start", { subtype: "initialize" }));
+  stdin.push(controlLine("model", { subtype: "set_model", model }));
+  stdin.push(controlLine("settings", { subtype: "get_settings" }));
+  stdin.end();
+  await running;
+  expect(findControlReply(harness.emitted, "model")).toMatchObject({ response: { subtype: "error" } });
+  expect(findControlReply(harness.emitted, "settings")).toMatchObject({ response: { subtype: "error" } });
+});
+
+test("two switches interrupted by agent loss get separate decisions; settings reflect only the accepted one", async () => {
+  const prompt = Promise.withResolvers<AcpAnswer>();
+  const original = createFakeAgy((method, params) => {
+    if (method === "session/new") {
+      return { kind: "result", result: ROSTER_RESULT };
+    }
+    if (method === "session/prompt") {
+      return prompt.promise;
+    }
+    if (method === "session/set_config_option" && params.value === "first") {
+      return { kind: "ended" };
+    }
+    return { kind: "result", result: {} };
+  });
+  const replacement = createFakeAgy((method, params) => {
+    if (method === "session/new" || method === "session/resume") {
+      return { kind: "result", result: ROSTER_RESULT };
+    }
+    if (method === "session/set_config_option" && params.value === "second") {
+      return { kind: "refused", code: -32_602, message: "second unavailable" };
+    }
+    return { kind: "result", result: {} };
+  });
+  const agents = [original, replacement];
+  const harness = createSessionHarness({ argv: [], agy: original });
+  const deps = {
+    ...harness.deps,
+    startAgy: () => Promise.resolve({ connection: agents.shift()?.connection, reason: "unavailable" }),
+  };
+  const stdin = createLineStream();
+  const running = runAcpSession(deps, stdin.iterable);
+  stdin.push(controlLine("init", { subtype: "initialize" }));
+  stdin.push({ type: "user", message: { role: "user", content: "Begin" } });
+  await waitUntil(() => original.calls.some((call) => call.method === "session/prompt"));
+  stdin.push(controlLine("first", { subtype: "set_model", model: "claude-antigravity--first" }));
+  stdin.push(controlLine("second", { subtype: "set_model", model: "claude-antigravity--second" }));
+  await waitUntil(() => findControlReply(harness.emitted, "second") !== undefined);
+  stdin.push(controlLine("settings", { subtype: "get_settings" }));
+  prompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+  stdin.end();
+  await running;
+  expect(findControlReply(harness.emitted, "first")).toMatchObject({ response: { subtype: "success" } });
+  expect(findControlReply(harness.emitted, "second")).toMatchObject({ response: { subtype: "error" } });
+  expect(findControlReply(harness.emitted, "settings")).toMatchObject({
+    response: { response: { applied: { model: "claude-antigravity--first" } } },
+  });
+});

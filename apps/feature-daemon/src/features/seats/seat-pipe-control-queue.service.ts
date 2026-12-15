@@ -96,11 +96,6 @@ function uncertainFailure(id: string, reason: string): PipeControlOutcomeIn {
   return { id, ok: false, reason: `${reason}; it may still take effect`, errorKind: "uncertain" };
 }
 
-/** The longest a command of `kind` can wait to be taken and then for its outcome. */
-function worstCaseMs(kind: PipeControlCommandDraft["kind"], takeWindowMs: number): number {
-  return takeWindowMs + controlSpecOf(kind).resultWindowMs;
-}
-
 function removeQueued(state: QueueState, seat: SeatName, id: string): QueuedControl | undefined {
   const list = state.queued.get(seat);
   if (list === undefined) {
@@ -294,4 +289,4 @@ function createPipeControlQueue(
 }
 
 export type { PipeControlQueue };
-export { createPipeControlQueue, worstCaseMs };
+export { createPipeControlQueue };

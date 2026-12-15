@@ -63,6 +63,9 @@ async function passHeldLine(
     await host.sendCaller(line, host.options?.onUserLine?.(held.text));
     return;
   }
+  if (host.options !== undefined) {
+    recordReplayableLine(host, host.options, held.text, line);
+  }
   await host.sendCaller(line);
 }
 
@@ -131,7 +134,6 @@ async function completeControlLine(host: RelayControlHost, line: Uint8Array, tex
   const { options } = host;
   const lineText = text ?? lineTextOf(line);
   const held = { text: lineText, isUser: options.decideUserLine !== undefined && isUserFrameLine(lineText) };
-  recordReplayableLine(host, options, lineText, line);
   if (!host.isFirstLineDone) {
     await passHeldLine(host, line, held);
     return;

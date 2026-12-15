@@ -25,6 +25,7 @@ interface AskWaiters {
   tokenOf(seat: SeatName): string | undefined;
   recordAsk(seat: SeatName, ask: PipeAsk): void;
   targetOf(seat: SeatName, token: string | undefined): PipeTarget | undefined;
+  hasAsked(seat: SeatName, token: string): boolean;
   isReady(seat: SeatName, options: { readonly token: string; readonly goneAfterMs: number }): boolean;
   livenessRefusal(
     seat: SeatName,
@@ -112,6 +113,7 @@ function createAskWaiters(clock: Pick<Clock, "monotonicMs" | "setTimer" | "clear
       }
       return undefined;
     },
+    hasAsked: (seat: SeatName, token: string): boolean => askedAt.get(seat)?.token === token,
     isReady: (seat: SeatName, options: { readonly token: string; readonly goneAfterMs: number }): boolean => {
       const asked = askedAt.get(seat);
       if (asked?.token !== options.token) {

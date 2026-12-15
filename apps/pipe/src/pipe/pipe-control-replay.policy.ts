@@ -34,6 +34,7 @@ interface ReplayStore {
 interface ReplayHooks {
   isInitLine?(line: string): boolean;
   replayStateKeyOf?(line: string): string | undefined;
+  afterAcceptance?(): ((line: string, accept: () => void) => void) | undefined;
   prepareReplayLine?(line: string): string;
 }
 
@@ -145,8 +146,16 @@ function recordReplayableLine(store: ReplayStore, hooks: ReplayHooks, text: stri
   }
   const stateKey = hooks.replayStateKeyOf?.(text);
   if (stateKey !== undefined) {
-    store.postInitLines.delete(stateKey);
-    store.postInitLines.set(stateKey, line);
+    const remember = (): void => {
+      store.postInitLines.delete(stateKey);
+      store.postInitLines.set(stateKey, line);
+    };
+    const afterAcceptance = hooks.afterAcceptance?.();
+    if (afterAcceptance === undefined) {
+      remember();
+      return;
+    }
+    afterAcceptance(text, remember);
   }
 }
 

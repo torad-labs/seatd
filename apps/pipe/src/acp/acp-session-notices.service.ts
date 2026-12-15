@@ -1,0 +1,119 @@
+import type { JsonRecord } from "./acp.types.ts";
+import { commandsOfUpdate, usageOfSessionUpdate } from "./acp-control.policy.ts";
+import { commandListOf } from "./acp-control-frames.policy.ts";
+import { observeToolUpdate, observeTurnText } from "./acp-hook-tools.service.ts";
+import { recordField, stringField } from "./acp-json.policy.ts";
+import { notificationFrame, processNoticeOf, sessionNoticeOf } from "./acp-notifications.policy.ts";
+import { noteContextSize } from "./acp-session-context.service.ts";
+import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import type { WakeupCoordinator } from "./acp-session-state.types.ts";
+import { mergeSlashCommands } from "./acp-skills.policy.ts";
+import { observeTurnUpdate } from "./acp-turn-steer.service.ts";
+
+function isDrawnTurnUpdate(update: JsonRecord): boolean {
+  const kind = stringField(update, "sessionUpdate");
+  if (kind === "tool_call" || kind === "tool_call_update") {
+    return true;
+  }
+  if (kind === "agent_message_chunk" || kind === "agent_thought_chunk") {
+    return (stringField(recordField(update, "content"), "text")?.length ?? 0) > 0;
+  }
+  return false;
+}
+
+function report(state: AcpSessionState, event: JsonRecord | undefined): void {
+  if (event !== undefined && state.live !== undefined && !state.isClosed) {
+    state.deps.writeLine(notificationFrame(state.live.sessionId, state.deps.uuid(), event));
+  }
+}
+
+function handleSessionUpdate(state: AcpSessionState, wakeup: WakeupCoordinator, update: JsonRecord): void {
+  const kind = stringField(update, "sessionUpdate");
+  if (kind === "available_commands_update") {
+    // Only an announced list is a roster; one that is not a list leaves the roster (and its gate) as it was.
+    if (Array.isArray(update.availableCommands)) {
+      state.commands = commandsOfUpdate(update);
+      state.isRosterSettled = true;
+      state.rosterSettled.resolve();
+      const commands = mergeSlashCommands(state.commands, state.discovered?.commands ?? []);
+      report(state, { subtype: "commands_changed", commands: commandListOf(commands) });
+    }
+    return;
+  }
+  if (kind === "usage_update") {
+    const parsed = usageOfSessionUpdate(update);
+    if (parsed.usage !== undefined) {
+      // The context size after agy's latest model call; a turn's spend comes from its prompt result.
+      noteContextSize(state, parsed.usage);
+    }
+    if (parsed.contextWindow !== undefined) {
+      state.contextWindowOverride = parsed.contextWindow;
+    }
+    return;
+  }
+  if (state.live === undefined) {
+    return;
+  }
+  if (!isTurnUpdate(kind)) {
+    report(state, sessionNoticeOf(update));
+    return;
+  }
+  observeToolUpdate(state, update);
+  if (state.isTurnRunning) {
+    if (isDrawnTurnUpdate(update)) {
+      state.hasTurnDrawnOutput = true;
+    }
+    wakeup.onTurnAcpUpdate(update);
+    state.live.drawer.onUpdate(update, "acp");
+    observeTurnUpdate(state, update);
+    observeTurnText(state, update);
+    return;
+  }
+  wakeup.onUnsolicitedAcpUpdate(update);
+}
+
+function isTurnUpdate(kind: string | undefined): boolean {
+  return (
+    kind === "tool_call" ||
+    kind === "tool_call_update" ||
+    kind === "agent_message_chunk" ||
+    kind === "agent_thought_chunk" ||
+    kind === "user_message_chunk"
+  );
+}
+
+/** The initial roster belongs in system/init itself. Only consume it once the opening agent named its session. */
+function takeOpeningCommands(
+  state: AcpSessionState,
+  wakeup: WakeupCoordinator,
+  opening: JsonRecord[],
+  sessionId: string,
+): void {
+  for (const message of opening.splice(0)) {
+    const params = recordField(message, "params");
+    const update = recordField(params, "update");
+    if (message.method !== "session/update" || update?.sessionUpdate !== "available_commands_update") {
+      opening.push(message);
+    } else if (params?.sessionId === undefined || params.sessionId === sessionId) {
+      handleSessionUpdate(state, wakeup, update);
+    }
+  }
+}
+
+function handleNotification(
+  state: AcpSessionState,
+  wakeup: WakeupCoordinator,
+  method: string,
+  params: JsonRecord,
+): void {
+  if (method !== "session/update") {
+    report(state, processNoticeOf(method, params));
+    return;
+  }
+  const update = recordField(params, "update");
+  if (update !== undefined) {
+    handleSessionUpdate(state, wakeup, update);
+  }
+}
+
+export { handleNotification, isTurnUpdate, takeOpeningCommands };

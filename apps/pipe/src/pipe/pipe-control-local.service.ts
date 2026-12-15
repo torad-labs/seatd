@@ -17,7 +17,7 @@ import { type PipeTimer, within } from "./pipe-timer.service.ts";
 /** The whole pipe-local switch, inside the daemon's window for its result. */
 const PIPE_SET_MODEL_TIMEOUT_MS = 30_000;
 const PIPE_FALLBACK_NOTE =
-  "Switched in seatd-pipe only (no sibling Desktop session was available to call Desktop's set_session_model); Desktop's chip and a Desktop process restart will revert to Desktop's stored model.";
+  "Switched in seatd-pipe only (this launcher did not offer Desktop model control); Desktop's chip and a Desktop process restart will revert to Desktop's stored model.";
 
 interface LocalSwitchPorts {
   readonly relay?: Pick<Relay, "insertControl" | "isOpen" | "hasFirstLine"> | undefined;

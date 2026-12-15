@@ -23,7 +23,7 @@ const RESULT_LINE_PREFIX = '{"type":"result"';
 const TYPE_MARKER = '"type"';
 const CONTROL_MARKER = '"control_';
 const PARENT_MARKER = '"parent_tool_use_id"';
-const NO_PARENT_MARKER = '"parent_tool_use_id":null';
+const SIDECHAIN_MARKER = '"isSidechain"';
 
 /** One line as the ledger reads it. */
 interface DesktopRequest {
@@ -31,6 +31,7 @@ interface DesktopRequest {
   readonly requestId: string;
   readonly subtype: string;
   readonly withdraws?: string | undefined;
+  onAccepted?(): void;
 }
 
 type SeatLine =
@@ -39,6 +40,7 @@ type SeatLine =
   | DesktopRequest
   | {
       readonly kind: "response";
+      readonly isSuccess?: boolean;
       readonly requestId: string;
       readonly isCancelled?: true;
       readonly withdrawn?: string | undefined;
@@ -109,7 +111,7 @@ function controlLineOf(record: Readonly<Record<string, unknown>>): SeatLine {
     if (response?.subtype === "success" && answer?.cancelled === true) {
       return { kind: "response", requestId, isCancelled: true, withdrawn: stringOf(answer, "message_uuid") };
     }
-    return { kind: "response", requestId };
+    return { kind: "response", requestId, isSuccess: response?.subtype === "success" };
   }
   const requestId = stringOf(record, "request_id");
   if (requestId === undefined) {
@@ -129,25 +131,27 @@ function controlLineOf(record: Readonly<Record<string, unknown>>): SeatLine {
   return OTHER;
 }
 
-/** A line of a turn, unless a subagent wrote it: the fast path reads the main chain's marker without parsing. */
+/** A child reports progress and results to Desktop, but cannot open or close the parent turn. */
 function turnLineOf(line: string, type: string, record?: Readonly<Record<string, unknown>>): SeatLine {
-  let turn: SeatLine = { kind: "turn" };
+  if (record !== undefined || line.includes(PARENT_MARKER) || line.includes(SIDECHAIN_MARKER)) {
+    const frame = record ?? parsed(line);
+    if (frame?.isSidechain === true || stringOf(frame, "parent_tool_use_id") !== undefined) {
+      return OTHER;
+    }
+  }
+  if (type === "result") {
+    return { kind: "result" };
+  }
   if (type === "user") {
-    turn = { kind: "turn", isUser: true };
+    return { kind: "turn", isUser: true };
   }
-  if (!line.includes(PARENT_MARKER) || line.includes(NO_PARENT_MARKER)) {
-    return turn;
-  }
-  if (stringOf(record ?? parsed(line), "parent_tool_use_id") !== undefined) {
-    return OTHER;
-  }
-  return turn;
+  return { kind: "turn" };
 }
 
 /** Reads one line, in either direction; handles any JSON key order while keeping a fast path for common lines. */
 function seatLineOf(line: string): SeatLine {
   if (line.startsWith(RESULT_LINE_PREFIX)) {
-    return { kind: "result" };
+    return turnLineOf(line, "result");
   }
   const prefixed = TURN_LINE_PREFIXES.find((prefix) => line.startsWith(prefix.text));
   if (prefixed !== undefined) {
@@ -161,10 +165,7 @@ function seatLineOf(line: string): SeatLine {
     return OTHER;
   }
   const type = stringOf(record, "type");
-  if (type === "result") {
-    return { kind: "result" };
-  }
-  if (type !== undefined && TURN_LINE_TYPES.has(type)) {
+  if (type !== undefined && (type === "result" || TURN_LINE_TYPES.has(type))) {
     return turnLineOf(line, type, record);
   }
   return controlLineOf(record);

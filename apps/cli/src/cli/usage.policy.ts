@@ -17,7 +17,7 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
   ],
   setModel: [
     "set-model <seat> <model>",
-    "switch a live Desktop pipe seat's model via Desktop's set_session_model when a sibling Desktop seat is live, or in seatd-pipe when it is the sole live Desktop seat",
+    "switch a live pipe seat's model through its own Desktop session or, without Desktop control, its launcher",
   ],
   answer: [
     "answer <seat> [--tool-use <id>] [--answers <json>] [--annotations <json>] [--deny] [--message <text>]",
