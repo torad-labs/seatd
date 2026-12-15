@@ -25,8 +25,11 @@ const WHOLE_TOKENS = /^\d+$/u;
 const AGY_READS = "--agy-reads";
 const EXTRA_SETTINGS = "--extra-settings";
 const PEER_SOCKET = "--peer-socket";
-/** Flags whose value is a word: written bare they take none, so the value reader refuses them by name. */
-const WORD_FLAGS = new Set([AGY_READS, PEER_SOCKET]);
+/**
+ * Flags whose value is a word: written bare they take none, so the value reader refuses them by name. A launcher's
+ * flags are among them: one written bare was still given, and is read as said in no usable way, never as not said.
+ */
+const WORD_FLAGS = new Set([AGY_READS, PEER_SOCKET, ...LAUNCHER_FLAGS]);
 
 const ACP_FLAGS = new Set([
   AGY_READS,

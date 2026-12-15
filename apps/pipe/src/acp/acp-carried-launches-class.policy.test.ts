@@ -216,6 +216,23 @@ const CLASSES: readonly ClassRow[] = [
     isGroupEmpty: undefined,
     found: unknown("ambiguous"),
   },
+  // Nor of a start that is not in the form the proven machine writes: no process of this machine is known by it.
+  {
+    label: "the machine rebooted and its start was recorded to the second",
+    scope: "rebooted",
+    launch: { kind: "one", pid: PID, start: "Tue Dec 15 00:00:00 2026", form: "ctime" },
+    group: undefined,
+    isGroupEmpty: undefined,
+    found: unknown("unverified"),
+  },
+  {
+    label: "the machine rebooted and its start is in the form a Mac writes",
+    scope: "rebooted",
+    launch: { kind: "one", pid: PID, start: START, form: "micros" },
+    group: undefined,
+    isGroupEmpty: undefined,
+    found: unknown("unverified"),
+  },
   // Where it was recorded is asked first: an older build's record from somewhere unknown is no more than unverified.
   {
     label: "it was recorded somewhere unknown by an older build",

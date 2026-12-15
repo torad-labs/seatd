@@ -45,11 +45,34 @@ interface FolderSession {
 /**
  * Where the folder's launches were recorded: the pid space and the boot their pids and starts are of. It is written
  * once, with the folder, and never changes: a later holder is another process, perhaps of another boot, and the
- * launches are not its own.
+ * launches are not its own. Both are kept as they were read: whether a boot's identity is one a platform writes is
+ * asked where two are compared (`bootIdOf`), so a record is never rewritten into something it did not say.
  */
 interface FolderOrigin {
   readonly pidDomain: string | undefined;
   readonly bootId: string | undefined;
+}
+
+/** A boot's identity as a platform writes one: a UUID, from Linux's `boot_id` or macOS's `kern.bootsessionuuid`. */
+const BOOT_ID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/iu;
+/** Linux writes its own in lower case. */
+const LINUX_BOOT_ID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u;
+
+/**
+ * The boot a record or a host names; nothing for text that is no boot's identity: given empty, blank, cut short, or
+ * in any other words. Such text is not a boot that differs from another. It says nothing of which boot it was, on a
+ * record's side and on the host's own alike, so nothing is concluded from it.
+ */
+function bootIdOf(text: string | undefined): string | undefined {
+  if (text === undefined || !BOOT_ID.test(text)) {
+    return undefined;
+  }
+  return text;
+}
+
+/** Whether a boot's identity is as Linux writes one, the only platform a reboot is proven on (`originScopeOf`). */
+function isLinuxBootId(bootId: string): boolean {
+  return LINUX_BOOT_ID.test(bootId);
 }
 
 /**
@@ -243,4 +266,14 @@ function rowOf(text: string | undefined): CarriedRowRecord | undefined {
 }
 
 export type { CarriedRowRecord, FolderOrigin, FolderOwner, FolderSession };
-export { generationOf, isRecordableRow, isRowId, ownerOf, ownerTextOf, rowOf, rowTextOf };
+export {
+  bootIdOf,
+  generationOf,
+  isLinuxBootId,
+  isRecordableRow,
+  isRowId,
+  ownerOf,
+  ownerTextOf,
+  rowOf,
+  rowTextOf,
+};

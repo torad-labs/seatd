@@ -90,6 +90,18 @@ test.each([
     },
     may: false,
   },
+  {
+    // Two sessions to succeed are not none: a resume beside the contradiction is not believed on its own.
+    label: "resumes its session and was given two different sessions to succeed",
+    started: { ...RESUMES_IT, said: { launcher: LAUNCHER, unsettled: ["--acp-succeeds"] }, life: "alive" },
+    may: false,
+  },
+  {
+    // The control: the same start with nothing unsettled is the one a clear hands the session on by.
+    label: "is told by its own launcher, once, that it succeeds its session",
+    started: { ...BEGINS, said: { launcher: LAUNCHER, succeeds: "session-a", unsettled: [] }, life: "alive" },
+    may: true,
+  },
 ] as const)("a translator that $label may take the folder: $may", ({ started, may }) => {
   const { asked } = provenanceOf(started);
   expect(mayAdopt(owner(), { ...asked, pidDomain: HERE.pidDomain })).toBe(may);
@@ -159,6 +171,50 @@ test.each([
     },
     says: "it was told to resume more than one session",
   },
+  {
+    // The last of the two is blank, and names no session: two were given all the same.
+    label: "resumes a session and then none",
+    started: {
+      resume: undefined,
+      sessionId: undefined,
+      argv: ["--resume=session-a", "--resume="],
+      said: { launcher: LAUNCHER },
+      life: "alive",
+    },
+    says: "it was told to resume more than one session",
+  },
+  {
+    // Told two things of the sessions before it, it goes on with neither (`isSuccessor`), and says so.
+    label: "resumes a session and is told it succeeds one",
+    started: { ...RESUMES_IT, said: SAID_AT_CLEAR, life: "alive" },
+    says: "it was told both to resume a session and that it succeeds one",
+  },
+  {
+    label: "resumes a session and was given two different sessions to succeed",
+    started: { ...RESUMES_IT, said: { launcher: LAUNCHER, unsettled: ["--acp-succeeds"] }, life: "alive" },
+    says: "its launcher gave --acp-succeeds empty, more than one way, or in no words that can be read",
+  },
+  {
+    // Said before anything else: nothing the launcher meant by it is known, a fork's own reason included.
+    label: "forks a session and was given both of its launcher's flags unusably",
+    started: {
+      resume: "session-a",
+      sessionId: "session-f",
+      argv: ["--resume", "session-a", "--fork-session"],
+      said: { unsettled: ["--acp-launcher", "--acp-succeeds"] },
+      life: undefined,
+    },
+    says: "its launcher gave --acp-launcher and --acp-succeeds empty, more than one way, or in no words that can be read",
+  },
+  {
+    label: "begins a session and was given the session it succeeds unusably",
+    started: { ...BEGINS, said: { launcher: LAUNCHER, unsettled: ["--acp-succeeds"] }, life: "alive" },
+    says: "its launcher gave --acp-succeeds empty, more than one way, or in no words that can be read",
+  },
 ] as const)("a translator that $label says why it takes nothing over: $says", ({ started, says }) => {
-  expect(refusedSuccessionOf(started)).toBe(says);
+  const reason = refusedSuccessionOf(started);
+  expect(reason).toBe(says);
+  // The line names what was wrong and nothing that was given: no session's id, no launcher's pid or start.
+  const given = ["session-", "s-old", "s-new", String(LAUNCHER.pid), LAUNCHER.start];
+  expect(given.filter((value) => reason?.includes(value) === true)).toEqual([]);
 });

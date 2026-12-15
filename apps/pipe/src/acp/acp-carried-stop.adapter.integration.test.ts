@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { ofThisPlatform } from "@seatd/host/_platform-tests";
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import { hostBootId, hostProcesses } from "../composition/platform.ts";
 import { LAUNCHER, NO_ONE } from "./_acp-carried-fixtures.ts";
@@ -142,18 +143,27 @@ const UNVERIFIED = {
   kind: "unresolved",
   words: "State unknown: it could not be verified whether this command still runs.",
 } as const;
+/** Another boot, named as a platform names one: text that is no boot's identity is not another boot. */
+const ANOTHER_BOOT = "22222222-2222-4222-8222-222222222222";
+/**
+ * What another boot of that machine makes of the command. Its launch is recorded by the shim of the system the test
+ * runs on, and a reboot retires only a launch recorded as a Linux machine records one: a Mac's is kept as unknown.
+ */
+const AFTER_REBOOT = ofThisPlatform({
+  linux: { state: { kind: "gone" }, outcome: "none" },
+  darwin: { state: UNVERIFIED, outcome: "unverified" },
+} as const);
 
 test.each([
   {
     label: "on another boot of the machine",
-    origin: { pidDomain: MACHINE, bootId: "another-boot" },
-    state: { kind: "gone" },
-    outcome: "none",
+    origin: { pidDomain: MACHINE, bootId: ANOTHER_BOOT },
+    ...AFTER_REBOOT,
   },
   // Every Mac's pid space has one name: another boot of it may be another Mac's, so nothing is said to have ended.
   {
     label: "on another boot of a Mac",
-    origin: { pidDomain: "darwin", bootId: "another-boot" },
+    origin: { pidDomain: "darwin", bootId: ANOTHER_BOOT },
     state: UNVERIFIED,
     outcome: "unverified",
   },

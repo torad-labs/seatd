@@ -20,7 +20,9 @@ import type { ProcessIdentity, Read } from "@seatd/host/process-facts.port";
 
 const ACP_LAUNCHER_FLAG = "--acp-launcher";
 const ACP_SUCCEEDS_FLAG = "--acp-succeeds";
-const LAUNCHER_FLAGS: readonly string[] = [ACP_LAUNCHER_FLAG, ACP_SUCCEEDS_FLAG];
+/** The flags a launcher speaks to its translator by. */
+type LauncherFlag = typeof ACP_LAUNCHER_FLAG | typeof ACP_SUCCEEDS_FLAG;
+const LAUNCHER_FLAGS: readonly LauncherFlag[] = [ACP_LAUNCHER_FLAG, ACP_SUCCEEDS_FLAG];
 
 /** A pid and a host's own start: positive decimals, the start as `@seatd/host/process-start` writes one. */
 const LAUNCHER_WORD = /^(?<pid>[1-9]\d{0,9})\.(?<start>[1-9]\d{0,31})$/u;
@@ -46,28 +48,58 @@ function launcherOfWord(word: string | undefined): LauncherIdentity | undefined 
   return { pid, start };
 }
 
-/** What a launcher said to the translator it started; each is none when it was not said, or said two ways. */
+/**
+ * What a launcher said to the translator it started. `launcher` and `succeeds` are what it said in one usable way,
+ * and none otherwise. `unsettled` names the flags it gave that say no one thing: given empty, given two different
+ * ways, or, of the launcher, in a word that is no pid and start. Those are kept apart from a flag never given. A
+ * translator told something it cannot read was still told something: what was meant is not known, and it is neither
+ * guessed nor taken for nothing said (`provenanceOf`, `acp-carried-launches.policy.ts`).
+ */
 interface LauncherSaid {
   readonly launcher: LauncherIdentity | undefined;
   /** The conversation this one was begun in place of at a clear. */
   readonly succeeds: string | undefined;
+  readonly unsettled: readonly LauncherFlag[];
 }
 
-/** The one thing a flag said: none when it was not given, was given empty, or was given two different values. */
-function soleValueOf(list: readonly string[] | undefined): string | undefined {
+/** What one flag said: never given, one thing, or given and saying no one thing. The three are never folded. */
+type Told =
+  | { readonly kind: "unsaid" }
+  | { readonly kind: "one"; readonly value: string }
+  | { readonly kind: "unsettled" };
+
+function toldBy(list: readonly string[] | undefined): Told {
   const [first] = list ?? [];
-  if (first === undefined || first.trim().length === 0 || list?.some((value) => value !== first) === true) {
-    return undefined;
+  if (first === undefined) {
+    return { kind: "unsaid" };
   }
-  return first;
+  if (first.trim().length === 0 || list?.some((value) => value !== first) === true) {
+    return { kind: "unsettled" };
+  }
+  return { kind: "one", value: first };
 }
 
 /** What the launcher said, from the values of the translator's own flags. */
 function launcherSaidOf(values: ReadonlyMap<string, readonly string[]>): LauncherSaid {
-  return {
-    launcher: launcherOfWord(soleValueOf(values.get(ACP_LAUNCHER_FLAG))),
-    succeeds: soleValueOf(values.get(ACP_SUCCEEDS_FLAG)),
+  const told = {
+    launcher: toldBy(values.get(ACP_LAUNCHER_FLAG)),
+    succeeds: toldBy(values.get(ACP_SUCCEEDS_FLAG)),
   };
+  const unsettled: LauncherFlag[] = [];
+  let launcher: LauncherIdentity | undefined;
+  if (told.launcher.kind === "one") {
+    launcher = launcherOfWord(told.launcher.value);
+  }
+  if (told.launcher.kind !== "unsaid" && launcher === undefined) {
+    unsettled.push(ACP_LAUNCHER_FLAG);
+  }
+  let succeeds: string | undefined;
+  if (told.succeeds.kind === "one") {
+    succeeds = told.succeeds.value;
+  } else if (told.succeeds.kind === "unsettled") {
+    unsettled.push(ACP_SUCCEEDS_FLAG);
+  }
+  return { launcher, succeeds, unsettled };
 }
 
 /**
@@ -103,5 +135,5 @@ function launcherFlagsOf(told: {
   return flags;
 }
 
-export type { LauncherIdentity, LauncherLife, LauncherSaid };
+export type { LauncherFlag, LauncherIdentity, LauncherLife, LauncherSaid };
 export { LAUNCHER_FLAGS, launcherFlagsOf, launcherLifeOf, launcherOfWord, launcherSaidOf, launcherWordOf };

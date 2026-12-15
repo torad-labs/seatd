@@ -45,7 +45,10 @@ test.each([
     label: "another machine",
     host: { pidDomain: "linux:fedcba9876543210fedcba9876543210:pid:[4026531836]", bootId: hostBootId() },
   },
-  { label: "a Mac on another boot", host: { pidDomain: "darwin", bootId: "another-boot" } },
+  {
+    label: "a Mac on another boot",
+    host: { pidDomain: "darwin", bootId: "22222222-2222-4222-8222-222222222222" },
+  },
   { label: "a host whose boot nothing names", host: { pidDomain: hostPidDomain(), bootId: undefined } },
   { label: "a host whose pid space nothing names", host: { pidDomain: undefined, bootId: hostBootId() } },
 ])(

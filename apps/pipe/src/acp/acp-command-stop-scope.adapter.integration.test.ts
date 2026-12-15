@@ -54,7 +54,8 @@ const UNANSWERABLE: readonly {
   },
   {
     label: "the launch was recorded on another boot",
-    origin: { ...HERE, bootId: "another-boot" },
+    // Named as a platform names a boot: text that is no boot's identity would be refused for that alone.
+    origin: { ...HERE, bootId: "22222222-2222-4222-8222-222222222222" },
     host: HERE,
   },
   {

@@ -1,8 +1,19 @@
-import type { FolderOrigin, FolderOwner, FolderSession } from "./acp-carried-records.policy.ts";
+import {
+  bootIdOf,
+  type FolderOrigin,
+  type FolderOwner,
+  type FolderSession,
+  isLinuxBootId,
+} from "./acp-carried-records.policy.ts";
 import { sessionSelectorsOf } from "./acp-claude-flags.policy.ts";
 import type { WitnessedGroup } from "./acp-command-stop.policy.ts";
-import type { LaunchIdentity } from "./acp-launch-identity.policy.ts";
-import type { LauncherIdentity, LauncherLife, LauncherSaid } from "./acp-launcher-identity.policy.ts";
+import { type LaunchIdentity, ownFormOf } from "./acp-launch-identity.policy.ts";
+import type {
+  LauncherFlag,
+  LauncherIdentity,
+  LauncherLife,
+  LauncherSaid,
+} from "./acp-launcher-identity.policy.ts";
 
 /*
  * A command that outlives the `agy` connection it was started on (`acp-connection-witnesses.adapter.ts`). Its launch
@@ -23,6 +34,10 @@ import type { LauncherIdentity, LauncherLife, LauncherSaid } from "./acp-launche
  * gone only when its launch is proven to be this machine's (`originScopeOf`) and was recorded by this build as one
  * process, and a folder nobody holds is this machine's to remove only on that same proof (`isRecordedHere`).
  * Everything short of it is kept, shown as of a state not known, and sent no signal.
+ *
+ * What is read has three states, and they are never folded: known to be so, known not to be so, and not known. A
+ * boot's identity that is none, a start written in a form that names no one life, and a flag given in no one usable
+ * way are each not known. None is taken for a value, and none is taken for nothing having been said.
  */
 
 /** What Desktop is shown of a command restored in a translator that never knew its description. */
@@ -125,6 +140,8 @@ type CarriedClass =
  * `darwin`, the same on every Mac, and says none.
  */
 const MACHINE_PID_DOMAIN = /^linux:[a-f0-9]{32}:pid:\[\d+\]$/u;
+/** The form a launch on such a machine is recorded in: Linux's own, which names one life of a pid on one boot. */
+const MACHINE_START_FORM = ownFormOf("linux");
 
 /**
  * How the host a translator runs on stands to the one a folder's launches were recorded on. `same` is the same pid
@@ -133,23 +150,29 @@ const MACHINE_PID_DOMAIN = /^linux:[a-f0-9]{32}:pid:\[\d+\]$/u;
  * pid space, and one whose name says which machine it is of. `unknown` is everything else: two unknowns that happen
  * to be equal, and another boot in a pid space that names no machine, where the folder may as well be another
  * machine's (a root that is shared, or was moved) with its commands running there.
+ *
+ * A boot is known only by an identity a platform writes (`bootIdOf`), on the record's side and the host's alike:
+ * text that is none, empty or cut short among it, is not another boot, and proves no reboot. A reboot is proven
+ * between two boots written as Linux writes them, since Linux's is the pid space that names its machine.
  */
 type OriginScope = "same" | "rebooted" | "unknown";
 
 function originScopeOf(origin: FolderOrigin, host: FolderOrigin): OriginScope {
+  const recorded = bootIdOf(origin.bootId);
+  const here = bootIdOf(host.bootId);
   if (
     origin.pidDomain === undefined ||
-    origin.bootId === undefined ||
     host.pidDomain === undefined ||
-    host.bootId === undefined ||
-    origin.pidDomain !== host.pidDomain
+    origin.pidDomain !== host.pidDomain ||
+    recorded === undefined ||
+    here === undefined
   ) {
     return "unknown";
   }
-  if (origin.bootId === host.bootId) {
+  if (recorded === here) {
     return "same";
   }
-  if (MACHINE_PID_DOMAIN.test(host.pidDomain)) {
+  if (MACHINE_PID_DOMAIN.test(host.pidDomain) && isLinuxBootId(recorded) && isLinuxBootId(here)) {
     return "rebooted";
   }
   return "unknown";
@@ -179,7 +202,9 @@ function unresolved(reason: UnresolvedReason): CarriedClass {
  * has rebooted since, or the recorded shell does not lead its group and the process table says no process of that
  * group is left. A recorded shell that is merely not the one running under its pid now proves nothing of what it
  * left behind. A record that names no one process, or is an older build's, says nothing of which command it was, so
- * it is not called gone after a reboot either: what it is evidence of stays unknown.
+ * it is not called gone after a reboot either: what it is evidence of stays unknown. Nor is one whose start is not
+ * in the form the proven machine writes: a start to the second names no one life, and another platform's form was
+ * not written on this machine, so neither is evidence of a process this machine's reboot ended.
  */
 function carriedClassOf(read: CarriedRead): CarriedClass {
   const { launch, group } = read;
@@ -196,6 +221,9 @@ function carriedClassOf(read: CarriedRead): CarriedClass {
     return unresolved("ambiguous");
   }
   if (read.scope === "rebooted") {
+    if (launch.kind !== "one" || launch.form !== MACHINE_START_FORM) {
+      return unresolved("unverified");
+    }
     return { kind: "gone" };
   }
   if (group === undefined || group.kind === "unverified") {
@@ -260,6 +288,11 @@ interface StartedWith {
   readonly life: LauncherLife | undefined;
 }
 
+/** The flags its launcher gave in no one usable way; none for a translator whose launcher gave none so. */
+function unsettledOf(started: StartedWith): readonly LauncherFlag[] {
+  return started.said.unsettled ?? [];
+}
+
 /** The session a translator runs, as its folders record it, and how it stands to the sessions before it. */
 interface Provenance {
   readonly session: FolderSession;
@@ -273,6 +306,11 @@ interface Provenance {
  * A fork begins another session from the one it names: that session's commands stay that session's, so a fork goes
  * on with nothing, neither by the resume it qualifies nor by anything its launcher said of a clear. A resume given
  * two sessions names no one session, so it goes on with nothing either: which of the two was meant is not guessed.
+ *
+ * So does a translator whose launcher said anything in no one usable way (`LauncherSaid.unsettled`). Two sessions to
+ * succeed are not no session to succeed: the launcher contradicted itself, and a resume that happens to stand beside
+ * the contradiction is not believed on its own. The whole start hands nothing on, decided here from its arguments
+ * alone, before any folder is looked at.
  */
 function provenanceOf(started: StartedWith): Provenance {
   const selectors = sessionSelectorsOf(started.argv);
@@ -285,7 +323,7 @@ function provenanceOf(started: StartedWith): Provenance {
     return { session: { id: started.sessionId, launcher }, asked: nothing };
   }
   const session: FolderSession = { id: started.resume ?? started.sessionId, launcher };
-  if (selectors.isResumeContested) {
+  if (selectors.isResumeContested || unsettledOf(started).length > 0) {
     return { session, asked: nothing };
   }
   return { session, asked: { resumeId: started.resume, succeeds: started.said.succeeds, launcher } };
@@ -299,11 +337,20 @@ const UNCHECKED_LAUNCHER: Readonly<Record<Exclude<LauncherLife, "alive"> | "unsa
 };
 
 /**
- * Why a translator that was told of a session before it goes on with none, as its log says it; nothing for one that
- * was told of none, or that may ask for the one it was told of (`provenanceOf`). A fork alone is told of none: it
- * begins a session of its own, which is what was asked.
+ * Why a translator that was told of a session before it goes on with none, as its log says it in one line; nothing
+ * for one that was told of none, or that may ask for the one it was told of (`provenanceOf`). Every start that is
+ * refused what it was told of has a reason here. A fork alone is told of none: it begins a session of its own, which
+ * is what was asked, and nothing is said of it. A launcher's flag given in no one usable way is said first, and
+ * whatever else was given: it is why nothing is handed on, and what the launcher meant by it is not known.
+ *
+ * A reason names what was wrong and never what was given: no session's id, no launcher's pid or start, and nothing
+ * of a command or a prompt is in it, only the names of the flags.
  */
 function refusedSuccessionOf(started: StartedWith): string | undefined {
+  const unsettled = unsettledOf(started);
+  if (unsettled.length > 0) {
+    return `its launcher gave ${unsettled.join(" and ")} empty, more than one way, or in no words that can be read`;
+  }
   const selectors = sessionSelectorsOf(started.argv);
   const { succeeds } = started.said;
   if (selectors.isFork) {
@@ -312,11 +359,14 @@ function refusedSuccessionOf(started: StartedWith): string | undefined {
     }
     return "it forks a session and was told it succeeds one";
   }
+  if (selectors.isResumeContested) {
+    return "it was told to resume more than one session";
+  }
   if (started.resume === undefined && succeeds === undefined) {
     return undefined;
   }
-  if (selectors.isResumeContested) {
-    return "it was told to resume more than one session";
+  if (started.resume !== undefined && succeeds !== undefined) {
+    return "it was told both to resume a session and that it succeeds one";
   }
   const { life } = started;
   if (started.said.launcher === undefined || life === undefined) {
