@@ -1,4 +1,5 @@
 import { err, ok, type Result } from "#kernel/result.ts";
+import { SEAT_TERMINAL_NAME, seatTerminalEnv } from "#kernel/seat-terminal-env.ts";
 import { claim, dropUnclaimed } from "./held-terminal-claims.service.ts";
 import {
   clearRetry,
@@ -25,13 +26,6 @@ import type { TerminalWaitObservation } from "./terminal-wait.port.ts";
  * lived through it (section 6.4).
  */
 
-/** The terminfo name a seat's terminal advertises, and the defaults a caller's own `TERM` and `COLORTERM` override. */
-const TERMINAL_NAME = "xterm-256color";
-const DEFAULT_TERMINAL_ENV: readonly (readonly [string, string])[] = [
-  ["TERM", TERMINAL_NAME],
-  ["COLORTERM", "truecolor"],
-];
-
 const UNREACHABLE = "the terminal holder is unreachable";
 const HANDED_OVER = "this daemon has handed its seats to the terminal holder for the next one";
 
@@ -39,9 +33,9 @@ function terminalSpawnOf(spec: ProcessSpec): TerminalSpawn {
   return {
     argv: [...(spec.scope?.argvPrefix ?? []), spec.executable, ...spec.args],
     cwd: spec.cwd,
-    env: Object.fromEntries([...DEFAULT_TERMINAL_ENV, ...Object.entries(spec.env)]),
+    env: seatTerminalEnv(spec.env),
     size: spec.size,
-    terminalName: TERMINAL_NAME,
+    terminalName: SEAT_TERMINAL_NAME,
     tag: writeSeatTag({
       ...spec.owner,
       executable: spec.executable,
