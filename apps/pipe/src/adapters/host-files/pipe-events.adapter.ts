@@ -37,7 +37,7 @@ function checkDirectory(directory: string): void {
     UNSAFE_PATH.test(directory) ||
     parts.some((part) => part === "" || part === "." || part === "..")
   ) {
-    throw new Error("--events requires a fresh absolute directory without empty, . or .. components");
+    throw new Error("the events directory must be an absolute path without empty, . or .. components");
   }
   let parent = "";
   for (const part of parts.slice(0, -1)) {
@@ -50,7 +50,7 @@ function checkDirectory(directory: string): void {
       (stat.uid !== 0 && stat.uid !== process.getuid?.()) ||
       (canOthersWrite && !isSticky)
     ) {
-      throw new Error("--events requires real directories protected against replacement");
+      throw new Error("the events directory must sit under real directories no other user can replace");
     }
   }
 }
@@ -121,6 +121,23 @@ function bind(directory: string, socket: Bun.SocketHandler<undefined>): () => vo
     throw error;
   }
   return stop;
+}
+
+/** What a subscriber may connect to: this user's own private directory and socket, reached through
+ * no link another user could redirect. Anything else may be someone imitating a launcher. */
+function trustedPipeEventSocket(directory: string): string {
+  checkDirectory(directory);
+  const folder = lstatSync(directory, { throwIfNoEntry: false });
+  if (folder === undefined) {
+    throw new Error("there is no events directory at that path");
+  }
+  const path = `${directory}/${SOCKET_NAME}`;
+  const isPrivate =
+    folder.isDirectory() && folder.uid === process.getuid?.() && folder.mode % GROUP_AND_OTHER === 0;
+  if (!isPrivate || ownedIdentity(path, "socket") === undefined) {
+    throw new Error("the events directory and its socket must belong to this user alone");
+  }
+  return path;
 }
 
 /** Keep exactly the unaccepted suffix at the head until Bun signals writable again. */
@@ -202,7 +219,7 @@ function enqueue(queue: Queue, bytes: Uint8Array): boolean {
   return true;
 }
 
-export function openPipeEventServer(directory: string): PipeEventServer {
+function openPipeEventServer(directory: string): PipeEventServer {
   const observers = new Map<Bun.Socket, Queue>();
   const replay: Queue = { chunks: [], bytes: 0 };
   let isClosed = false;
@@ -272,3 +289,5 @@ export function openPipeEventServer(directory: string): PipeEventServer {
     },
   };
 }
+
+export { openPipeEventServer, trustedPipeEventSocket };

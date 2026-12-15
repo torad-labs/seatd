@@ -129,8 +129,68 @@ test("a broken output consumer closes the source instead of stranding a writer",
     });
     await expect(pump).rejects.toThrow("destination closed");
     const exit = await child.exited;
-    expect(exit.code).not.toBe(0);
+    expect(exit.signal === "SIGPIPE" || exit.code === 1).toBe(true);
   } finally {
+    child.signal("SIGTERM");
+    await observation.close(undefined);
+  }
+});
+
+test("a write after the child exits is refused, because it could reach nobody", async () => {
+  const path = `${await realPathOf("/tmp")}/pipe-heir-${crypto.randomUUID()}`;
+  const observation = openPipeObservation(path, new Map([["SIGTERM", SIGTERM]]));
+  // Bun closes a child's stdin when the child exits, so even this descendant, which kept the pipe,
+  // reads end-of-file. A write that resolved would be reported as data nobody received.
+  const child = observation.start(["/bin/sh", "-c", "exec 3<&0; cat <&3 & exit 0"], {
+    cwd: "/tmp",
+    env: {},
+    isRelayed: true,
+    isStdoutRelayed: true,
+  });
+  try {
+    expect((await child.exited).code).toBe(0);
+    const late = child.input?.write(new TextEncoder().encode("late"));
+    await expect(late).rejects.toThrow("the pipe child exited");
+    expect(await Array.fromAsync(child.output ?? [])).toEqual([]);
+  } finally {
+    await observation.close(undefined);
+  }
+});
+
+test("a write the child cannot take is reported as incomplete stdin and never as data", async () => {
+  const path = `${await realPathOf("/tmp")}/pipe-shut-${crypto.randomUUID()}`;
+  const observation = openPipeObservation(path, new Map([["SIGTERM", SIGTERM]]));
+  const child = observation.start(["/bin/sh", "-c", "exec <&-; printf shut; sleep 0.3"], {
+    cwd: "/tmp",
+    env: {},
+    isRelayed: true,
+    isStdoutRelayed: true,
+  });
+  const reader = Bun.spawn([process.execPath, ENTRY, "--subscribe", path], {
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  try {
+    if (!child.output) {
+      throw new Error("expected relayed stdout");
+    }
+    const output = child.output[Symbol.asyncIterator]();
+    expect((await output.next()).value).toEqual(new TextEncoder().encode("shut"));
+    await expect(child.input?.write(new TextEncoder().encode("lost"))).rejects.toThrow();
+    expect((await output.next()).done).toBe(true);
+    expect((await child.exited).code).toBe(0);
+    await observation.close(0);
+    expect(await reader.exited).toBe(2);
+    const events: PipeEvent[] = (await new Response(reader.stdout).text())
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(events.filter((event) => "stream" in event && event.stream === "stdin")).toMatchObject([
+      { kind: "incomplete", child: 1 },
+    ]);
+  } finally {
+    reader.kill();
     child.signal("SIGTERM");
     await observation.close(undefined);
   }

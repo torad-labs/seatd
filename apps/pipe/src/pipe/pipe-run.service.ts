@@ -17,6 +17,7 @@ import {
   type StartReport,
 } from "./pipe-registration.service.ts";
 import type { Relay } from "./pipe-relay.service.ts";
+import { describeError } from "./pipe-relay-framing.policy.ts";
 import { attachRelayedProgram, exitCodeOf, type RelayedProgram } from "./pipe-relayed-run.service.ts";
 import type {
   ChildExit,
@@ -253,11 +254,7 @@ async function runPipe(argv: readonly string[], deps: PipeRunDeps): Promise<numb
   try {
     observer = openPipeObservation(asked.events, deps.signals);
   } catch (error) {
-    let failure = "unknown error";
-    if (error instanceof Error) {
-      failure = error.name;
-    }
-    deps.err(`seatd-pipe: --events needs a new private absolute directory (${failure})`);
+    deps.err(`seatd-pipe: --events needs a new private absolute directory: ${describeError(error)}`);
     return USAGE_EXIT;
   }
   let code: number | undefined;

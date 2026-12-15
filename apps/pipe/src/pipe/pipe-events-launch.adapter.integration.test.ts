@@ -72,3 +72,68 @@ test("a plain child retains its bytes, stderr and exit status without a daemon",
     launcher.kill();
   }
 });
+
+const CHUNK_BYTES = 512;
+// Bun drains a child's stdout as it arrives, so the caller that reads late has to be another
+// process. It reads nothing for long enough that the child has filled the pipes and exited, and
+// the launcher's wait on an idle stream has passed.
+const LATE_READER = '"$0" "$@" | (sleep 5; cat)';
+/** Fills every pipe between the child and a caller that is not reading, counting whole chunks in
+ * `count`, then exits while the last of them still wait in the child's own pipe. One chunk is at
+ * most PIPE_BUF, so a write is whole or absent. */
+function fillProgram(count: string): string {
+  return `
+(
+  trap 'stop=1' USR1
+  n=0
+  while [ -z "$stop" ] && printf '%0${CHUNK_BYTES}d' 0; do n=$((n + 1)); echo "$n" > "${count}"; done
+) 2>/dev/null &
+w=$!
+prev=
+while :; do
+  sleep 0.3
+  cur=$(cat "${count}" 2>/dev/null)
+  if [ -n "$cur" ] && [ "$cur" = "$prev" ]; then break; fi
+  prev=$cur
+done
+kill -USR1 "$w"; sleep 0.2; kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
+exit 0
+`;
+}
+
+test("a caller that reads late receives every byte the child wrote before it exited", async () => {
+  const path = `${await realPathOf("/tmp")}/pipe-late-${crypto.randomUUID()}`;
+  const count = Bun.file(`${path}-count`);
+  const env: Record<string, string> = {};
+  env.PATH = "/usr/bin:/bin";
+  const launcher = Bun.spawn(
+    [
+      "/bin/sh",
+      "-c",
+      LATE_READER,
+      process.execPath,
+      ENTRY,
+      "--root",
+      `${path}-absent`,
+      "--events",
+      path,
+      "--",
+      "/bin/sh",
+      "-c",
+      fillProgram(`${path}-count`),
+    ],
+    { env, stdin: "ignore", stdout: "pipe", stderr: "ignore" },
+  );
+  try {
+    const stdout = await new Response(launcher.stdout).bytes();
+    expect(await launcher.exited).toBe(0);
+    const chunks = Number(await count.text());
+    expect(chunks).toBePositive();
+    expect(stdout.byteLength).toBe(chunks * CHUNK_BYTES);
+  } finally {
+    launcher.kill();
+    if (await count.exists()) {
+      await count.delete();
+    }
+  }
+});

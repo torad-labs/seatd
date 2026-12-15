@@ -53,11 +53,27 @@ A new process gets a fresh one-based `child` within the run, even on replacement
 | `closed` | `code` | Final launcher exit status, not a success receipt for any particular request. |
 
 Each new reader gets up to the last 1,024 whole events or 128 KiB, whichever is smaller,
-then live events. The server accepts up to 16 readers. A reader that sends bytes or falls behind
-its own 256 KiB / 1,024-line pending queue is disconnected. It cannot hold up another observer or the
-child. The launcher allows a final 500 ms for queued delivery after the program has finished.
+then live events. The server accepts up to 16 readers. A reader that sends bytes, closes its
+write side or falls behind its own 256 KiB / 1,024-line pending queue is disconnected. It cannot
+hold up another observer or the child.
+
+After the program exits, the launcher keeps forwarding each of its output streams until that
+stream ends or has been silent for 2 s. A caller that is slow to read therefore loses nothing,
+and the launcher's own exit waits for it. A stream cut after 2 s of silence, because a descendant
+still held it open, is marked `incomplete`. The launcher then allows a final 500 ms for queued
+delivery to readers. Once the program has exited, nothing more is written to its stdin: a
+descendant that kept that pipe reads end-of-file.
+
+A caller that stops reading the launcher's output stalls the launcher, and with it the event
+stream, until it reads again.
+
+Start a subscriber while the program is still running. One that connects in the instant the
+launcher finishes can fail to connect and exit 1.
+
 The fresh directory is mode 0700 and its socket is 0600. Use a short path (at most 103 UTF-8 bytes
 including `/events.sock`); pre-existing directories and symlink components are refused.
+`seatd-pipe --subscribe` reads only a directory and socket that belong to the current user alone,
+reached through no symlink, so another user cannot pass off a stream as a launcher's.
 
 Deduplicate reconnects by
 `(run,seq)`. A first sequence greater than one means the start was evicted. Reject gaps,

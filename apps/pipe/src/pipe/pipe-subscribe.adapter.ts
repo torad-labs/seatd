@@ -4,13 +4,15 @@ import {
   PipeEventDecoder,
   type PipeEventEnd,
 } from "@seatd/protocol/pipe-events";
+import { trustedPipeEventSocket } from "../adapters/host-files/pipe-events.adapter.ts";
 
 /*
  * `seatd-pipe --subscribe DIR`: reads the Pipe Events v1 stream of a launcher started with `--events DIR` and
  * writes it to standard output as NDJSON, one validated event a line, until the launcher closes it. The
  * observer only reads: it sends the launcher nothing. A line is written only after the shared decoder has
  * accepted it, and is written again from the decoded fields, so nothing the format does not name passes
- * through. Notes about the stream go to standard error and never quote what the stream carried.
+ * through. Notes about the stream go to standard error and never quote what the stream carried. It reads
+ * only this user's own private directory and socket, so another user cannot pass a stream off as a launcher's.
  *
  * Exit status: 0 for a stream seen whole, from `seq` 1 to the launcher's `closed`. 1 for an invalid stream,
  * a connection that failed or a standard output that could not be written. 2 for a stream that ended before
@@ -18,7 +20,6 @@ import {
  * events before the first were never seen.
  */
 
-const EVENTS_SOCKET = "events.sock";
 const EXIT_WHOLE = 0;
 const EXIT_FAILED = 1;
 const EXIT_INCOMPLETE = 2;
@@ -145,7 +146,13 @@ export async function subscribeToPipe(directory: string): Promise<number> {
     isStopped: false,
   };
   const ended = Promise.withResolvers<void>();
-  const path = `${directory}/${EVENTS_SOCKET}`;
+  let path: string;
+  try {
+    path = trustedPipeEventSocket(directory);
+  } catch (error) {
+    await say([`will not read ${directory}: ${reasonOf(error)}`]);
+    return EXIT_FAILED;
+  }
   try {
     await Bun.connect({
       unix: path,

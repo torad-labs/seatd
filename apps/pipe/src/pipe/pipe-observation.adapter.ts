@@ -9,7 +9,7 @@ import { DEFAULT_DRAIN_GRACE_MS } from "./pipe-open-turn.service.ts";
 import { childOf, sinkOf, writeStdoutWithBackpressure } from "./pipe-process.adapter.ts";
 import type { RelaySink } from "./pipe-relay.types.ts";
 import type { ChildExit, PipeChild, PipeRunDeps } from "./pipe-run.types.ts";
-import { readStreamWithDrain } from "./pipe-stream-drain.service.ts";
+import { createDrainTrigger, type DrainTrigger, readStreamWithDrain } from "./pipe-stream-drain.service.ts";
 
 interface PipeObservation {
   readonly start: PipeRunDeps["start"];
@@ -28,9 +28,12 @@ interface ObservationRun {
 }
 
 /** Process death is immediate for the supervisor. Observers get a terminal event only after all
- * streams settle. One absolute grace period also bounds a writer blocked on downstream output or
- * a grandchild still holding a descriptor, even if that grandchild never stops producing bytes. */
+ * streams settle. After death each output the launcher pumps is followed until it ends or stays
+ * silent for the grace period, so a caller that is slow to read loses nothing and a descendant that
+ * only holds a descriptor open cannot hold the launcher. Only a stdin write that never completes is
+ * given up on by the clock. */
 class ChildCapture {
+  readonly drain: DrainTrigger = createDrainTrigger();
   readonly #run: ObservationRun;
   readonly #child: number;
   readonly #incomplete = new Set<PipeEventStream>();
@@ -39,6 +42,7 @@ class ChildCapture {
   readonly #isStdoutRelayed: boolean;
   #exit: ChildExit | undefined;
   #writes = 0;
+  #hasInputExpired = false;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(run: ObservationRun, proc: PipedProcess, isStdoutRelayed: boolean) {
@@ -70,7 +74,8 @@ class ChildCapture {
   }
 
   #settle(): void {
-    if (this.#exit === undefined || this.#readers.size > 0 || this.#writes > 0) {
+    const isWriting = this.#writes > 0 && !this.#hasInputExpired;
+    if (this.#exit === undefined || this.#readers.size > 0 || isWriting) {
       return;
     }
     if (this.#run.pending.delete(this)) {
@@ -97,16 +102,13 @@ class ChildCapture {
 
   died(exit: ChildExit): void {
     this.#exit = exit;
+    // A read that stays idle is given up on. A write to the caller that is still going is never cut.
+    this.drain.trigger(DEFAULT_DRAIN_GRACE_MS);
     this.#timer = setTimeout(() => {
       if (this.#writes > 0) {
         this.incomplete("stdin");
-        this.#writes = 0;
       }
-      // Desktop/recording has its own drain policy. Never truncate its bytes to end an observation.
-      if (!this.#isStdoutRelayed) {
-        this.#cancel("stdout");
-      }
-      this.#cancel("stderr");
+      this.#hasInputExpired = true;
       this.#settle();
     }, DEFAULT_DRAIN_GRACE_MS);
     this.#settle();
@@ -126,7 +128,9 @@ class ChildCapture {
     }
   }
 
-  /** Observe actual writes, including injections and replay. Late completions cannot cross an exit. */
+  /** Observe actual writes, including injections and replay. Bun closes a child's stdin when the
+   * child exits, and a later write then resolves without reaching anyone, not even a descendant that
+   * kept the pipe. Such a write is refused, so it is never reported as data. */
   input(sink: RelaySink): RelaySink {
     return {
       write: async (bytes: Uint8Array): Promise<void> => {
@@ -141,7 +145,7 @@ class ChildCapture {
           this.incomplete("stdin");
           throw error;
         } finally {
-          this.#writes = Math.max(0, this.#writes - 1);
+          this.#writes -= 1;
           this.#settle();
         }
       },
@@ -213,6 +217,7 @@ function observeChild(
     forward(capture, "stdin", copyInput(input));
   }
   const stderr = readStreamWithDrain(capture.output("stderr"), {
+    drain: capture.drain,
     onChunk: async (chunk: Uint8Array): Promise<void> => {
       await Bun.write(Bun.stderr, chunk);
     },
@@ -220,7 +225,11 @@ function observeChild(
   forward(capture, "stderr", stderr);
   let output: AsyncIterable<Uint8Array> | undefined = capture.output("stdout");
   if (options.isStdoutRelayed !== true) {
-    forward(capture, "stdout", readStreamWithDrain(output, { onChunk: writeStdoutWithBackpressure }));
+    const copying = readStreamWithDrain(output, {
+      drain: capture.drain,
+      onChunk: writeStdoutWithBackpressure,
+    });
+    forward(capture, "stdout", copying);
     output = undefined;
   }
   const wrapped = childOf(proc, { input, output, signals: run.signals });
