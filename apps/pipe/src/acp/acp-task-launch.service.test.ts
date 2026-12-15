@@ -226,3 +226,22 @@ test("a call left open when its turn ends holds the launch witnessed under its i
   expect(rowsOf(scene, taskName(STEP_A))).toEqual([]);
   expect(scene.drawer.taskToStop(firstRow)).toMatchObject({ launch: launchToken(scene, STEP_A) });
 });
+
+test("a launch recorded under a task's name for another call of the connection is not taken by the call agy named as that task: it stays bound to none, and the other call is bound to its own", () => {
+  const scene = sceneOf();
+  // The call is answered as left running as the task of its step, while no launch is recorded for it.
+  beginCommand(scene, { id: "call-waiting", step: STEP_A, command: SLEEP, isAnnounced: false });
+  answerCall(scene, { id: "call-waiting", text: leftRunningText(STEP_A, SLEEP) });
+  const waitingRow = rowOf(scene, taskName(STEP_A));
+  expect(scene.drawer.taskToStop(waitingRow)).toMatchObject({ launch: undefined });
+
+  // Another call is drawn, and its hook then records its launch at that very step: under the task's name too.
+  beginCommand(scene, { id: "call-other", step: STEP_B, command: SLEEP, isAnnounced: false });
+  announce(scene, { names: ["call-other", taskName(STEP_A)], step: STEP_A });
+
+  // The waiting call is asked first: the launch its task's name finds was announced with the other call's id.
+  expect(scene.drawer.taskToStop(waitingRow)).toMatchObject({ launch: undefined });
+  expect(scene.drawer.taskToStop(rowOf(scene, "call-other"))).toMatchObject({
+    launch: launchToken(scene, STEP_A),
+  });
+});

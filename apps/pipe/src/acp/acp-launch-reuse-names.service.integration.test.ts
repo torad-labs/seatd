@@ -4,31 +4,30 @@ import {
   CARRIED_TEST_MS,
   endsOf,
   listedNow,
-  lose,
   rowsShownFor,
-  shownTimes,
   TASK,
 } from "./_acp-carried-rows-scene.ts";
 import { taskRowId } from "./_acp-fake.ts";
 import {
+  broughtTo,
   errorOf,
   type FirstLaunch,
   firstUseLaunched,
+  ROW_STATES,
   recordedLaunchOf,
   reusedWithEarlierShellAlive,
   SECOND_USE,
   SETTLE_MS,
+  STOPPED,
+  stopOf,
   turnCancelled,
   usedAgainAndLeftRunning,
   witnessOf,
 } from "./_acp-launch-reuse-scene.ts";
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
-import { inReconnectScene, OPEN_CALL, type ReconnectScene } from "./_acp-reconnect-scene.ts";
-import type { Launched } from "./_acp-reconnect-shells.ts";
+import { inReconnectScene, OPEN_CALL } from "./_acp-reconnect-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import { recordField } from "./acp-json.policy.ts";
-import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 /*
  * A launch is its invocation's, and no name's. `agy` records a launch under its call's id and under the task of the
@@ -47,62 +46,6 @@ const DISPUTED = {
   subtype: "error",
   error: "stop_task: more than one command could belong to this task, so nothing was stopped",
 };
-
-/** Where the rows are when Desktop asks: on their connection, after its `agy` is lost, or in the session resumed. */
-type RowState = "live" | "detached" | "resumed";
-const ROW_STATES: readonly RowState[] = ["live", "detached", "resumed"];
-
-/** Brings the rows to `state`, and answers the session Desktop then asks. */
-async function broughtTo(
-  state: RowState,
-  scene: ReconnectScene,
-  at: { readonly witness: LaunchWitness; readonly rows: readonly string[] },
-): Promise<ReconnectScene> {
-  if (state === "live") {
-    return scene;
-  }
-  await lose(scene, at.witness);
-  if (state === "detached") {
-    return scene;
-  }
-  const resumed = await scene.resumed();
-  resumed.say("go on");
-  await waitUntil(
-    () => at.rows.every((row) => shownTimes(resumed, row) === 1),
-    "the resumed session to show the rows",
-  );
-  return resumed;
-}
-
-/** What became of a Stop of Desktop's: its answer, what ended `shell`, the ends the row was told, and the list. */
-interface StopOutcome {
-  readonly answer: unknown;
-  readonly signal: Launched["signalCode"];
-  readonly ends: readonly unknown[];
-  readonly isListed: boolean;
-}
-
-/** A Stop that took effect: the row's own shell was ended by the stop's signal, and the row is told so and gone. */
-const STOPPED: StopOutcome = { answer: "success", signal: "SIGTERM", ends: ["stopped"], isListed: false };
-
-/** Desktop stops a row whose own launch is `shell`. A Stop that is answered as done is waited on until it shows. */
-async function stopOf(
-  desktop: ReconnectScene,
-  stop: { readonly row: string; readonly shell: Launched; readonly requestId: string },
-): Promise<StopOutcome> {
-  const answer = recordField(await desktop.stop(stop.row, stop.requestId), "response")?.subtype;
-  if (answer === "success") {
-    await stop.shell.exited;
-    await waitUntil(() => endsOf(desktop, stop.row).length === 1, "the stopped row's end");
-    await waitUntil(() => !listedNow(desktop).includes(stop.row), "the stopped row leave the list");
-  }
-  return {
-    answer,
-    signal: stop.shell.signalCode,
-    ends: endsOf(desktop, stop.row).map((end) => end.status),
-    isListed: listedNow(desktop).includes(stop.row),
-  };
-}
 
 const FIRST_LAUNCHES: readonly { readonly order: FirstLaunch; readonly asked: string }[] = [
   { order: "witnessed_first", asked: "the first use asked for it first" },

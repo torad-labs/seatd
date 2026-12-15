@@ -1,4 +1,12 @@
-import { endsOf, rowsShownFor } from "./_acp-carried-rows-scene.ts";
+import {
+  backgroundedCall,
+  endsOf,
+  listedNow,
+  lose,
+  rowsShownFor,
+  shownTimes,
+  TASK,
+} from "./_acp-carried-rows-scene.ts";
 import { taskRowId } from "./_acp-fake.ts";
 import { commandEnd, commandRun } from "./_acp-launch-session-scene.ts";
 import { announcedCommand, commandCall, recorded, waitReady } from "./_acp-launch-witness-scene.ts";
@@ -14,7 +22,10 @@ import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
  * What the tests of a call id `agy` uses again share (`acp-launch-reuse-carried.service.integration.test.ts`,
  * `acp-launch-reuse-names.service.integration.test.ts`), over the connection-replacement scene: the first use of the
  * id run by a real shell under the connection's own witness, the id used again, and a later use announced by the hook
- * at a step of its own. Each shell is a real process, started as `agy` starts one and owned by the test.
+ * at a step of its own. And what the test of a call named by another call's task shares with them
+ * (`acp-launch-waiting-names.service.integration.test.ts`): a call left waiting for its launch, another call whose
+ * launch is recorded under the same task's name, the rows brought to where Desktop asks about them, and its Stop.
+ * Each shell is a real process, started as `agy` starts one and owned by the test.
  */
 
 /** The face the second use of the call id is shown under. */
@@ -24,6 +35,8 @@ const SETTLE_MS = 400;
 /** The step a later use is announced at, and the task `agy` makes of it there: a name that is its alone. */
 const LATER_STEP = 8;
 const LATER_TASK = `${CONVERSATION}/task-${LATER_STEP}`;
+/** Another call of the connection's, whose id `agy` uses for nothing else. */
+const OTHER_CALL = "call-other";
 
 /** Whether the first use's launch is witnessed before `agy` reports the first use's end, or only after it. */
 type FirstLaunch = "witnessed_first" | "ended_first";
@@ -119,10 +132,103 @@ async function usedAgainAndLeftRunning(
   return await laterUseLeftRunning(scene, started);
 }
 
+/**
+ * The connection's open call is answered as left running as the task of the scene's own step, while no launch is
+ * recorded for it under any name: its task's row waits for its launch. Answers that row.
+ */
+async function namedWithNoLaunch(scene: ReconnectScene): Promise<string> {
+  await scene.agentSays(backgroundedCall());
+  await waitUntil(() => rowsShownFor(scene, TASK).length === 1, "the waiting call's task");
+  return taskRowId(scene.emitted, TASK);
+}
+
+/**
+ * Another call is announced by the hook at the scene's own step, so under the very name of that step's task, and is
+ * run by a real shell that outlives the end `agy` reports of it. Answers that shell.
+ */
+async function otherCallRunAndEnded(scene: ReconnectScene, started: End[]): Promise<Launched> {
+  const witness = witnessOf(scene);
+  const line = await announcedCommand(witness, commandCall(OTHER_CALL, COMMAND, CONVERSATION));
+  const shell = startedUnder(witness, started, { command: line });
+  await waitReady(shell);
+  await recorded(witness, OTHER_CALL);
+  await scene.agentSays(commandRun(OTHER_CALL, COMMAND));
+  await waitUntil(() => rowsShownFor(scene, OTHER_CALL).length === 1, "the other call's row");
+  const row = taskRowId(scene.emitted, OTHER_CALL);
+  await scene.agentSays(commandEnd(OTHER_CALL, "done"));
+  await waitUntil(() => endsOf(scene, row).length === 1, "the other call's reported end");
+  return shell;
+}
+
+/** What the folder's record of a row says: the name its launch may be looked up by, and its launch. */
+async function recordedOf(
+  witness: LaunchWitness,
+  row: string,
+): Promise<{ readonly launchName: string | undefined; readonly launch: string | undefined }> {
+  const text = await Bun.file(`${witness.dir}/rows/${row}.json`).text();
+  const record = parseJsonRecordLine(text.trim());
+  return { launchName: stringField(record, "launchName"), launch: stringField(record, "launch") };
+}
+
 /** What the folder's record of a row says of its launch. */
 async function recordedLaunchOf(witness: LaunchWitness, row: string): Promise<string | undefined> {
-  const text = await Bun.file(`${witness.dir}/rows/${row}.json`).text();
-  return stringField(parseJsonRecordLine(text.trim()), "launch");
+  return (await recordedOf(witness, row)).launch;
+}
+
+/** Where the rows are when Desktop asks: on their connection, after its `agy` is lost, or in the session resumed. */
+type RowState = "live" | "detached" | "resumed";
+const ROW_STATES: readonly RowState[] = ["live", "detached", "resumed"];
+
+/** Brings the rows to `state`, and answers the session Desktop then asks. */
+async function broughtTo(
+  state: RowState,
+  scene: ReconnectScene,
+  at: { readonly witness: LaunchWitness; readonly rows: readonly string[] },
+): Promise<ReconnectScene> {
+  if (state === "live") {
+    return scene;
+  }
+  await lose(scene, at.witness);
+  if (state === "detached") {
+    return scene;
+  }
+  const resumed = await scene.resumed();
+  resumed.say("go on");
+  await waitUntil(
+    () => at.rows.every((row) => shownTimes(resumed, row) === 1),
+    "the resumed session to show the rows",
+  );
+  return resumed;
+}
+
+/** What became of a Stop of Desktop's: its answer, what ended `shell`, the ends the row was told, and the list. */
+interface StopOutcome {
+  readonly answer: unknown;
+  readonly signal: Launched["signalCode"];
+  readonly ends: readonly unknown[];
+  readonly isListed: boolean;
+}
+
+/** A Stop that took effect: the row's own shell was ended by the stop's signal, and the row is told so and gone. */
+const STOPPED: StopOutcome = { answer: "success", signal: "SIGTERM", ends: ["stopped"], isListed: false };
+
+/** Desktop stops a row whose own launch is `shell`. A Stop that is answered as done is waited on until it shows. */
+async function stopOf(
+  desktop: ReconnectScene,
+  stop: { readonly row: string; readonly shell: Launched; readonly requestId: string },
+): Promise<StopOutcome> {
+  const answer = recordField(await desktop.stop(stop.row, stop.requestId), "response")?.subtype;
+  if (answer === "success") {
+    await stop.shell.exited;
+    await waitUntil(() => endsOf(desktop, stop.row).length === 1, "the stopped row's end");
+    await waitUntil(() => !listedNow(desktop).includes(stop.row), "the stopped row leave the list");
+  }
+  return {
+    answer,
+    signal: stop.shell.signalCode,
+    ends: endsOf(desktop, stop.row).map((end) => end.status),
+    isListed: listedNow(desktop).includes(stop.row),
+  };
 }
 
 /** What Desktop was answered a Stop with, when it was refused. */
@@ -131,15 +237,22 @@ function errorOf(reply: JsonRecord | undefined): unknown {
   return { subtype: response?.subtype, error: response?.error };
 }
 
-export type { FirstLaunch };
+export type { FirstLaunch, RowState };
 export {
+  broughtTo,
   errorOf,
   firstUseLaunched,
   laterUseLeftRunning,
+  namedWithNoLaunch,
+  otherCallRunAndEnded,
+  ROW_STATES,
   recordedLaunchOf,
+  recordedOf,
   reusedWithEarlierShellAlive,
   SECOND_USE,
   SETTLE_MS,
+  STOPPED,
+  stopOf,
   turnCancelled,
   usedAgainAndLeftRunning,
   witnessOf,

@@ -19,6 +19,10 @@ import type { DrawerState } from "./acp-turn-drawer.types.ts";
  * (`acp-turn.service.ts`), and once more when the call's id is used again (`openInvocation`), so that a launch
  * recorded under an id belongs to the use the id meant then. A later use of the id is never given it, by the id or
  * by a task's name, on its connection or after it: its rows are recorded as bound to none.
+ *
+ * An invocation still bound to none when its connection is lost is one a later translator may bind by one name only:
+ * the name a launch can only have been announced under for it (`waitingNameOf`). For a call that is its own id, never
+ * its task's name, which another call's launch may be recorded under.
  */
 
 /** What is known of an invocation's launch: its token, that none can be told, or nothing yet. */
@@ -117,12 +121,52 @@ function demoteEarlierUses(state: DrawerState, record: TaskLifecycle): void {
 }
 
 /**
+ * Whether the launch recorded under the invocation's task name was announced with the id of another call this
+ * connection drew. The hook records a launch with the id of the call it was asked about, so that launch is the other
+ * call's, whatever this invocation's own result named its task: `agy` may name two calls' tasks alike.
+ */
+function isAnotherCallsTask(state: DrawerState, record: TaskLifecycle): boolean {
+  if (!record.hasCall || record.alias === undefined) {
+    return false;
+  }
+  const announcedWith = state.deps.launchBindings?.callOf(record.alias);
+  return (
+    announcedWith !== undefined &&
+    announcedWith !== "ambiguous" &&
+    announcedWith !== record.callId &&
+    state.lifecycle.byCall.has(announcedWith)
+  );
+}
+
+/**
+ * What the witness holds under each name `agy` gave the invocation: under its task's name, and under its call's own id
+ * while that id names this invocation alone and it is bound to none. An invocation already bound is its own answer.
+ */
+function witnessedFor(
+  state: DrawerState,
+  record: TaskLifecycle,
+  tokenOf: (name: string) => string | undefined,
+): { readonly byAlias: string | undefined; readonly byCall: string | undefined } {
+  let byAlias: string | undefined;
+  if (record.alias !== undefined) {
+    byAlias = tokenOf(record.alias);
+  }
+  let byCall = record.launch;
+  if (byCall === undefined && isSoleUse(state, record)) {
+    byCall = tokenOf(record.callId);
+  }
+  return { byAlias, byCall };
+}
+
+/**
  * The launch the invocation is bound to, bound now when the witness names exactly one. `ambiguous` while the call's
  * own id is claimed by more than one launch and no task name tells which; nothing while the witness has recorded
  * none, or for an invocation that is no command.
  *
  * The task's name is asked each time, and can only take a binding away: a name more than one launch claims, or one
  * recorded for another launch than the one bound by the call's id, leaves the invocation with no launch for good.
+ * A launch found by the task's name alone is not taken while it was announced for another call of this connection
+ * (`isAnotherCallsTask`): the invocation stays bound to none, and may still be bound to a launch of its own.
  */
 function launchOf(state: DrawerState, record: TaskLifecycle | undefined): LaunchBinding {
   const tokenOf = state.deps.launchBindings?.tokenOf;
@@ -132,14 +176,7 @@ function launchOf(state: DrawerState, record: TaskLifecycle | undefined): Launch
   if (tokenOf === undefined) {
     return record.launch;
   }
-  let byAlias: string | undefined;
-  if (record.alias !== undefined) {
-    byAlias = tokenOf(record.alias);
-  }
-  let byCall = record.launch;
-  if (byCall === undefined && isSoleUse(state, record)) {
-    byCall = tokenOf(record.callId);
-  }
+  const { byAlias, byCall } = witnessedFor(state, record, tokenOf);
   const isContradicted = isToken(byAlias) && isToken(byCall) && byAlias !== byCall;
   if (byAlias === "ambiguous" || isContradicted) {
     return refuse(state, record);
@@ -151,6 +188,10 @@ function launchOf(state: DrawerState, record: TaskLifecycle | undefined): Launch
   const holder = state.lifecycle.byLaunch.get(token);
   if (holder !== undefined && holder !== record) {
     return refuse(state, record, holder);
+  }
+  if (token !== byCall && isAnotherCallsTask(state, record)) {
+    // Found by the task's name alone, and announced for another call: not known to be this invocation's.
+    return undefined;
   }
   record.launch = token;
   state.lifecycle.byLaunch.set(token, record);
@@ -183,25 +224,50 @@ function launchHolderOf(state: DrawerState, name: string): TaskLifecycle | undef
 }
 
 /**
- * What a row's record says of its invocation's launch: the one it is bound to, or that it is bound to none. Bound to
- * none, a later translator may take the launch recorded under the invocation's name for it only while that name is
- * this invocation's alone: its task's name, or its call's own id while no other invocation bears it. A call id used
- * again names none of its invocations, then or later, whichever of their rows are still shown.
+ * The one name a later translator may take a launch by for an invocation still bound to none: a name under which a
+ * launch can only have been recorded for this invocation.
+ *
+ * For an invocation with a call that is its call's own id, while no other invocation of the connection bears it. The
+ * hook records a launch with the id of the call it was asked about, in the folder of the connection the call was made
+ * on: a launch recorded under the id of a call that is its id's only use, in that folder, was announced for this
+ * invocation. Its task's name is no such name. `agy` may name two calls' tasks alike, and the one launch then found
+ * under the name is the other call's, whose own row may be gone by the time the name is read.
+ *
+ * A task no call was tied to has its own name and no other; it is its name's first use or the name is not its alone.
+ * Nothing for any other invocation: a call id used again names none of its uses, then or later, and a later use's
+ * task's name says only that some use of the id was announced at that step.
  */
-function recordedLaunchOf(state: DrawerState, record: TaskLifecycle): WitnessedRow["launch"] {
-  if (record.launch !== undefined) {
-    return record.launch;
-  }
-  let isNamedAlone = isSoleUse(state, record);
-  if (record.alias !== undefined) {
-    // A task known by its own name alone is its name's first use or it is not the only one that name has meant.
-    isNamedAlone =
-      state.lifecycle.byAlias.get(record.alias) === record && (record.hasCall || record.sequence === 1);
-  }
-  if (isNamedAlone) {
+function waitingNameOf(state: DrawerState, record: TaskLifecycle): string | undefined {
+  if (record.hasCall) {
+    if (isSoleUse(state, record)) {
+      return record.callId;
+    }
     return undefined;
   }
-  return "unnamed";
+  if (record.sequence === 1 && state.lifecycle.byAlias.get(record.alias ?? "") === record) {
+    return record.alias;
+  }
+  return undefined;
+}
+
+/**
+ * What a row's record says of its invocation's launch: the one it is bound to, or that it is bound to none. Bound to
+ * none, the row is recorded under the name its launch may be taken by (`waitingNameOf`), and as one no launch may be
+ * looked up for when it has no such name.
+ */
+function recordedLaunchOf(
+  state: DrawerState,
+  record: TaskLifecycle,
+): Pick<WitnessedRow, "launchName" | "launch"> {
+  const launchName = record.alias ?? record.callId;
+  if (record.launch !== undefined) {
+    return { launchName, launch: record.launch };
+  }
+  const waitingName = waitingNameOf(state, record);
+  if (waitingName === undefined) {
+    return { launchName, launch: "unnamed" };
+  }
+  return { launchName: waitingName, launch: undefined };
 }
 
 /** What the connection's witness is told of a row Desktop is shown for the invocation. */
@@ -213,8 +279,7 @@ function witnessedRowOf(
   return {
     rowId: row.rowId,
     toolUseId: row.toolUseId,
-    launchName: record.alias ?? record.callId,
-    launch: recordedLaunchOf(state, record),
+    ...recordedLaunchOf(state, record),
     taskType: row.taskType,
     isBackgrounded: row.isBackgrounded,
     description: row.description,
