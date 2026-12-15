@@ -1,10 +1,9 @@
 import { expect, test } from "bun:test";
 import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
+import { answer, card, drawn, frame, result, withdrawal } from "./_acp-model-trace-lines.ts";
 import { INVARIANTS, type Invariant } from "./_acp-session-invariants.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
 import { EXCEPTIONS, isExcepted } from "./_acp-session-model-exceptions.ts";
-import type { JsonRecord } from "./acp.types.ts";
-import { wireObject } from "./acp-json.policy.ts";
 
 /*
  * The session model's checker, tested on its own: for each invariant a hand-built trace that breaks it and nothing
@@ -12,59 +11,6 @@ import { wireObject } from "./acp-json.policy.ts";
  * clean session that breaks none; and the exceptions, shown to excuse nothing outside the state that produces them,
  * nor any request or message but the one they concern.
  */
-
-function frame(line: JsonRecord): TraceEvent {
-  return { kind: "frame", line };
-}
-
-function answer(id: string, body: JsonRecord = {}): TraceEvent {
-  const response = wireObject([
-    ["subtype", "success"],
-    ["request_id", id],
-    ["response", body],
-  ]);
-  return frame({ type: "control_response", response });
-}
-
-function result(uuid: string | null, isError = false): TraceEvent {
-  return frame(
-    wireObject([
-      ["type", "result"],
-      ["subtype", "success"],
-      ["user_message_uuid", uuid],
-      ["is_error", isError],
-    ]),
-  );
-}
-
-function drawn(text: string): TraceEvent {
-  return frame({
-    type: "stream_event",
-    event: { type: "content_block_delta", delta: { type: "text_delta", text } },
-  });
-}
-
-function card(id: string): TraceEvent {
-  return frame(
-    wireObject([
-      ["type", "control_request"],
-      ["request_id", id],
-      ["request", { subtype: "can_use_tool" }],
-    ]),
-  );
-}
-
-function withdrawal(id: string, uuid: string): readonly TraceEvent[] {
-  const request = wireObject([
-    ["subtype", "cancel_async_message"],
-    ["message_uuid", uuid],
-  ]);
-  const body = wireObject([
-    ["cancelled", true],
-    ["message_uuid", uuid],
-  ]);
-  return [{ kind: "control", id, request }, answer(id, body)];
-}
 
 const INITIALIZE: TraceEvent = { kind: "control", id: "d-1", request: { subtype: "initialize" } };
 const USER_1: TraceEvent = { kind: "user", uuid: "user-1" };
@@ -162,6 +108,27 @@ const BROKEN: ReadonlyMap<Invariant, Trace> = new Map<Invariant, Trace>([
   [
     "a turn agy finished ends with a success result",
     [USER_1, PROMPT_1, { kind: "prompt_end", prompt: 1, ending: "done" }, result("user-1", true), SETTLED],
+  ],
+  [
+    "a turn's result comes only once agy has answered every prompt of the turn",
+    [USER_1, PROMPT_1, result("user-1"), { kind: "prompt_end", prompt: 1, ending: "done" }, SETTLED],
+  ],
+  [
+    "a message agy was lost holding is given again only if none of its turn's work reached Desktop",
+    [
+      USER_1,
+      PROMPT_1,
+      frame({
+        type: "assistant",
+        message: { role: "assistant", content: [{ type: "text", text: "Done half." }] },
+      }),
+      { kind: "exited", launch: 0 },
+      { kind: "prompt_end", prompt: 1, ending: "ended" },
+      { kind: "prompt", launch: 1, prompt: 2, message: "user-1" },
+      { kind: "prompt_end", prompt: 2, ending: "done" },
+      result("user-1"),
+      SETTLED,
+    ],
   ],
   [
     "every text agy streams reaches Desktop once, in order",

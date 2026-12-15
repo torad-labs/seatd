@@ -159,30 +159,10 @@ function isCancelledAsSuccess(trace: Trace, uuid: string | undefined): boolean {
   );
 }
 
-/**
- * Message `uuid` opened a turn, a later message was steered into that turn, and only then did `agy` refuse the
- * opening message's prompt: its last prompt was refused after another message's prompt was given.
- */
-function isOpenerRefusedUnderSteer(trace: Trace, uuid: string | undefined): boolean {
-  const givenAt = trace.findLastIndex((event) => event.kind === "prompt" && event.message === uuid);
-  const given = trace[givenAt];
-  if (given?.kind !== "prompt") {
-    return false;
-  }
-  const refusedAt = trace.findIndex(
-    (event) => event.kind === "prompt_end" && event.prompt === given.prompt && event.ending === "refused",
-  );
-  return (
-    refusedAt > givenAt &&
-    trace.slice(givenAt, refusedAt).some((event) => event.kind === "prompt" && event.message !== uuid)
-  );
-}
-
 export {
   isCancelledAsSuccess,
   isDrainHeldAtClose,
   isDrainHeldAtExit,
-  isOpenerRefusedUnderSteer,
   isOpenerResentOverSteer,
   isSteerLostToRelaunch,
 };

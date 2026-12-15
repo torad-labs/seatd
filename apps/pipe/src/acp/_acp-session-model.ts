@@ -2,12 +2,13 @@ import { TRANSLATOR_DRAIN } from "../translator-drain.policy.ts";
 import { ELICITATION_PARAMS, PERMISSION_PARAMS, updateParams } from "./_acp-agent-surface-rows.ts";
 import { requestBodyForSubtype } from "./_acp-conformance-helpers.ts";
 import { controlLine } from "./_acp-fake.ts";
+import { END_TURN } from "./_acp-model-launch.ts";
 import { cardIdOf, framesOf, messageText } from "./_acp-model-trace.ts";
 import {
-  answerPrompts,
   closeInput,
-  END_TURN,
+  deliverAnswers,
   exitAgent,
+  finishPrompt,
   liveLaunch,
   type ModelWorld,
   startModelSession,
@@ -27,16 +28,6 @@ const INTERNAL_ERROR = -32_603;
 const PROMPT_ANSWERS: ReadonlyMap<PromptEnd, AcpAnswer> = new Map<PromptEnd, AcpAnswer>([
   ["end_turn", END_TURN],
   ["cancelled", { kind: "result", result: { stopReason: "cancelled" } }],
-  [
-    "not_admitted",
-    {
-      kind: "refused",
-      code: INTERNAL_ERROR,
-      // The words agy 1.5.17 was seen to send (`_acp-steer-scene.ts`); only their "send this prompt again" counts.
-      message:
-        "Can't add this prompt to session agy-sess-1: the running prompt is being cancelled; wait for it to finish, then send this prompt again",
-    },
-  ],
   ["failed", { kind: "refused", code: INTERNAL_ERROR, message: "Internal error" }],
 ]);
 /** The updates that stream text, each sent with words of its own so the text can be followed to Desktop. */
@@ -226,9 +217,11 @@ function updateOf(run: ModelRun, launch: number, kind: string): JsonRecord {
 function applyAgent(run: ModelRun, op: ModelOp): void {
   const launch = liveLaunch(run.world);
   if (op.kind === "finish") {
-    answerPrompts(run.world, PROMPT_ANSWERS.get(op.end) ?? END_TURN, { isAll: false });
+    finishPrompt(run.world, PROMPT_ANSWERS.get(op.end) ?? END_TURN);
   } else if (op.kind === "exit") {
     exitAgent(run.world);
+  } else if (op.kind === "deliver") {
+    deliverAnswers(run.world);
   } else if (op.kind === "start") {
     run.world.canStart = op.canStart;
   } else if (launch !== undefined && op.kind === "update") {
@@ -245,7 +238,14 @@ function applyAgent(run: ModelRun, op: ModelOp): void {
   }
 }
 
-const AGENT_OPS: ReadonlySet<ModelOp["kind"]> = new Set(["update", "ask", "finish", "exit", "start"]);
+const AGENT_OPS: ReadonlySet<ModelOp["kind"]> = new Set([
+  "update",
+  "ask",
+  "finish",
+  "deliver",
+  "exit",
+  "start",
+]);
 
 /** Desktop can do nothing once its input is closed; `agy` can act as long as it is live. */
 function applyOp(run: ModelRun, op: ModelOp): void {

@@ -28,6 +28,8 @@ interface Turn {
   readonly opener: string;
   /** The prompts given to `agy` while the turn ran, in order, the opening one first. */
   readonly prompts: TurnPrompt[];
+  /** Whether any of `agy`'s work in the turn reached Desktop (`isAgentWorkFrame`). */
+  hasShownWork: boolean;
   /** Whether the turn's result was an error, and how each of its prompts had ended when it was written. */
   closed:
     | { readonly isError: boolean; readonly endings: ReadonlyMap<number, PromptEnding | undefined> }

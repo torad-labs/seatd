@@ -119,6 +119,26 @@ function resultOf(line: JsonRecord): { readonly uuid: string | null; readonly is
   return { uuid: stringField(line, "user_message_uuid") ?? null, isError: line.is_error === true };
 }
 
+/** Frames of the translator's own bookkeeping about a turn, as opposed to `agy`'s work in it. */
+const WORK_TYPES: ReadonlySet<string> = new Set(["assistant", "stream_event", "control_request"]);
+
+/**
+ * Whether Desktop shows this frame as `agy`'s work: what `agy` wrote or drew, a tool's card or result, a question for
+ * the person, or a task it started. The translator's own frames (the turn's state, the echo of a message, answers to
+ * Desktop's requests, notices, the result) are not.
+ */
+function isAgentWorkFrame(line: JsonRecord): boolean {
+  const type = typeOf(line) ?? "";
+  if (WORK_TYPES.has(type)) {
+    return true;
+  }
+  if (type === "system") {
+    return stringField(line, "subtype")?.startsWith("task_") === true;
+  }
+  const content = arrayField(recordField(line, "message"), "content").filter(isJsonRecord);
+  return type === "user" && content.some((block) => block.type === "tool_result");
+}
+
 /** The text a `content_block_delta` stream event draws, message or thinking. */
 function drawnTextOf(line: JsonRecord): string | undefined {
   const event = recordField(line, "event");
@@ -156,6 +176,7 @@ export {
   endingOf,
   frameKeyOf,
   framesOf,
+  isAgentWorkFrame,
   messageOfPrompt,
   messageText,
   resultOf,

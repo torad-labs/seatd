@@ -3,6 +3,7 @@ import {
   answeredIdOf,
   cancelledCardOf,
   cardIdOf,
+  isAgentWorkFrame,
   resultOf,
   type Trace,
   type TraceEvent,
@@ -13,7 +14,8 @@ import { recordField } from "./acp-json.policy.ts";
 
 /*
  * The situations the generated model must reach to be worth its runs, each read from a run's trace: the interleavings
- * where an ordering bug would live. The coverage test counts, over a fixed seed, how many runs reach each one.
+ * where an ordering bug would live. The coverage test counts, over a fixed seed, how many runs reach each one. Each
+ * is counted only in the state the invariant it feeds is about.
  */
 
 const SITUATIONS = [
@@ -24,6 +26,7 @@ const SITUATIONS = [
   "a steered message agy refused, given to it again",
   "an opening message agy refused",
   "a turn agy stopped after Desktop's interrupt",
+  "agy lost holding a turn whose work Desktop was shown",
   "a message Desktop was told could not run, agy failing to start",
   "a message Desktop withdrew",
   "a drain that may interrupt",
@@ -50,8 +53,14 @@ interface Walk {
   readonly refusedSteers: Set<string>;
   readonly promptOf: Map<number, string>;
   readonly steeredPrompts: Set<number>;
-  isInterrupted: boolean;
-  hasStartFailed: boolean;
+  /** Prompts `agy` holds. */
+  readonly openPrompts: number[];
+  /** Prompts `agy` held when Desktop interrupted. */
+  readonly interruptedPrompts: Set<number>;
+  /** How many times `agy` had failed to start when each message was sent. */
+  readonly failuresAtSend: Map<string, number>;
+  startFailures: number;
+  hasTurnShownWork: boolean;
   openTurn: string | undefined;
 }
 
@@ -62,7 +71,9 @@ function onControl(walk: Walk, event: Extract<TraceEvent, { readonly kind: "cont
   walk.controlIds.add(event.id);
   walk.unanswered.set(event.id, (walk.unanswered.get(event.id) ?? 0) + 1);
   if (event.request.subtype === "interrupt") {
-    walk.isInterrupted = true;
+    for (const prompt of walk.openPrompts) {
+      walk.interruptedPrompts.add(prompt);
+    }
   }
   if (event.request.subtype === TRANSLATOR_DRAIN && event.request.canInterrupt === true) {
     walk.reached.add("a drain that may interrupt");
@@ -98,9 +109,19 @@ function onFrame(walk: Walk, line: JsonRecord): void {
     walk.reached.add("a turn agy began itself");
   } else if (result !== undefined && result.uuid === walk.openTurn) {
     walk.openTurn = undefined;
-  } else if (result?.isError === true && walk.hasStartFailed && !walk.launchesOf.has(result.uuid)) {
+  } else if (result?.isError === true && isUnstarted(walk, result.uuid)) {
     walk.reached.add("a message Desktop was told could not run, agy failing to start");
   }
+  if (walk.openTurn !== undefined && isAgentWorkFrame(line)) {
+    walk.hasTurnShownWork = true;
+  }
+}
+
+/** Message `uuid` never reached `agy`, which failed to start since it was sent. */
+function isUnstarted(walk: Walk, uuid: string): boolean {
+  return (
+    !walk.launchesOf.has(uuid) && walk.startFailures > (walk.failuresAtSend.get(uuid) ?? walk.startFailures)
+  );
 }
 
 function onPrompt(walk: Walk, event: Extract<TraceEvent, { readonly kind: "prompt" }>): void {
@@ -114,8 +135,10 @@ function onPrompt(walk: Walk, event: Extract<TraceEvent, { readonly kind: "promp
   }
   walk.launchesOf.set(message, [...launches, event.launch]);
   walk.promptOf.set(event.prompt, message);
+  walk.openPrompts.push(event.prompt);
   if (walk.openTurn === undefined) {
     walk.openTurn = message;
+    walk.hasTurnShownWork = false;
   } else if (walk.openTurn !== message) {
     walk.reached.add("a message steered into a running turn");
     walk.steeredPrompts.add(event.prompt);
@@ -124,12 +147,18 @@ function onPrompt(walk: Walk, event: Extract<TraceEvent, { readonly kind: "promp
 
 function onPromptEnd(walk: Walk, event: Extract<TraceEvent, { readonly kind: "prompt_end" }>): void {
   const isSteered = walk.steeredPrompts.has(event.prompt);
+  const at = walk.openPrompts.indexOf(event.prompt);
+  if (at >= 0) {
+    walk.openPrompts.splice(at, 1);
+  }
   if (event.ending === "refused" && isSteered) {
     walk.refusedSteers.add(walk.promptOf.get(event.prompt) ?? "");
   } else if (event.ending === "refused") {
     walk.reached.add("an opening message agy refused");
-  } else if (event.ending === "cancelled" && walk.isInterrupted) {
+  } else if (event.ending === "cancelled" && walk.interruptedPrompts.has(event.prompt)) {
     walk.reached.add("a turn agy stopped after Desktop's interrupt");
+  } else if (event.ending === "ended" && walk.openTurn !== undefined && walk.hasTurnShownWork) {
+    walk.reached.add("agy lost holding a turn whose work Desktop was shown");
   }
 }
 
@@ -148,6 +177,13 @@ function onAsk(walk: Walk, event: Extract<TraceEvent, { readonly kind: "ask" }>)
   }
 }
 
+function onUser(walk: Walk, uuid: string): void {
+  walk.failuresAtSend.set(uuid, walk.startFailures);
+  if (walk.openTurn !== undefined) {
+    walk.reached.add("a message sent while a turn runs");
+  }
+}
+
 function onEvent(walk: Walk, event: TraceEvent): void {
   if (event.kind === "control") {
     onControl(walk, event);
@@ -162,11 +198,11 @@ function onEvent(walk: Walk, event: TraceEvent): void {
   } else if (event.kind === "exited") {
     walk.exited.add(event.launch);
   } else if (event.kind === "start_failed") {
-    walk.hasStartFailed = true;
+    walk.startFailures += 1;
   } else if (event.kind === "ask") {
     onAsk(walk, event);
-  } else if (event.kind === "user" && walk.openTurn !== undefined) {
-    walk.reached.add("a message sent while a turn runs");
+  } else if (event.kind === "user") {
+    onUser(walk, event.uuid);
   } else if (event.kind === "input_closed" && walk.openTurn !== undefined) {
     walk.reached.add("Desktop's input closing while a turn runs");
   }
@@ -185,8 +221,11 @@ function situationsOf(trace: Trace): ReadonlySet<Situation> {
     refusedSteers: new Set(),
     promptOf: new Map(),
     steeredPrompts: new Set(),
-    isInterrupted: false,
-    hasStartFailed: false,
+    openPrompts: [],
+    interruptedPrompts: new Set(),
+    failuresAtSend: new Map(),
+    startFailures: 0,
+    hasTurnShownWork: false,
     openTurn: undefined,
   };
   for (const event of trace) {

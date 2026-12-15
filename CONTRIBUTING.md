@@ -275,16 +275,22 @@ Linux, launchd on macOS.
 - `acp-session-model.service.test.ts` drives the real `runAcpSession`, with
   steering on as in production, through random orderings of what Desktop and
   `agy` can do, `agy` exiting, relaunching, failing to start and refusing
-  prompts included. Everything that crosses an edge is logged in order in the
-  run's trace (`_acp-model-trace.ts`). After every operation, and again once
+  prompts included. Its `agy` handles prompts as agy 1.5.17 was seen to
+  (`_acp-model-launch.ts`): a steered prompt is taken and the one before it
+  answered at once, a prompt is refused at the door while `agy` waits on a
+  question or is stopping, and its answers reach the translator in the order
+  written, possibly after the translator has acted. Everything that crosses an
+  edge is logged in order in the run's trace (`_acp-model-trace.ts`). After every operation, and again once
   Desktop's input closes, the invariants in `_acp-session-invariants.ts` are
   checked over that trace: the protocol ones (each request answered once,
   every frame in the contract, a clean close) and the data-flow ones (every
   Desktop message reaches `agy` once and in order unless Desktop withdrew it
   or was told it could not run, each turn ends with one result naming its
-  message, that result is an error exactly when `agy` refused, lost or
-  stopped the turn's messages and none was given again, and every text `agy`
-  streams reaches Desktop once, in order). The headers of
+  message once `agy` has answered every prompt of the turn, that result is an
+  error exactly when `agy` refused, lost or stopped the turn's messages and
+  none was given again, a message `agy` was lost holding is given again only
+  if none of its turn's work reached Desktop, and every text `agy` streams
+  reaches Desktop once, in order). The headers of
   `_acp-session-flow-checks.ts` and `_acp-session-outcome-checks.ts` say which
   rules come from Desktop's side and which two restate the translator. A
   second test counts, over a fixed seed, how many runs reach each interleaving
@@ -342,7 +348,7 @@ updates from the same examples.
 | Model, drain held by a turn `agy` began itself, at close (#86) | `closeAcpSession` never answers or refuses the held `seatd_drain_before_replace`. |
 | Model, drain held by a turn `agy` began itself, when `agy` exits (#86) | The turn ends without the action runner running again, so the drain stays held. |
 | Model, `agy` exits during a turn with a steered message (#87) | The turn's opening message is sent to the next `agy`, a second time if `agy` had answered it; the steered message is dropped. |
-| Model, `agy` refuses a turn's opening message after a message was steered into it (#89) | The opening message is neither given again nor reported, and the turn ends with the steered message's success. |
+| `agy` refuses a turn's opening message after a message was steered into it (#89) | The opening message is neither given again nor reported, and the turn ends with the steered message's success. Found by an earlier model whose `agy` could refuse a prompt late; the model's `agy` now refuses only at the door, as the real one does, so the refusal must reach the translator after it steered, and no generated run has shown that yet. |
 | Model, a turn `agy` ends as `cancelled` (#90) | The result is a success with `stop_reason: "cancelled"`, where Claude Code writes an `error_during_execution` error (the recorded session's interrupted turn). |
 
 ### Parity

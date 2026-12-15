@@ -8,7 +8,16 @@ import {
   type LineStream,
   type SessionHarness,
 } from "./_acp-fake.ts";
-import { ENDED, endPrompt, type Launch, type LaunchWorld, startAgyIn } from "./_acp-model-launch.ts";
+import {
+  deliver,
+  END_TURN,
+  ENDED,
+  endPrompt,
+  finishRunning,
+  type Launch,
+  type LaunchWorld,
+  startAgyIn,
+} from "./_acp-model-launch.ts";
 import type { TraceEvent } from "./_acp-model-trace.ts";
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
@@ -111,7 +120,7 @@ function liveAgent(world: ModelWorld): FakeAgy | undefined {
   return liveLaunch(world)?.agent;
 }
 
-/** `agy` exits on its own: its open prompts end, and its channel closes. */
+/** `agy` exits on its own: what it wrote is read, the prompt it was running ends, and its channel closes. */
 function exitAgent(world: ModelWorld): void {
   const launch = liveLaunch(world);
   if (launch === undefined) {
@@ -119,7 +128,8 @@ function exitAgent(world: ModelWorld): void {
   }
   launch.hasExited = true;
   world.trace.push({ kind: "exited", launch: launch.index });
-  for (const open of launch.openPrompts.splice(0)) {
+  deliver(world, launch);
+  for (const open of launch.running.splice(0)) {
     endPrompt(world, open, ENDED);
   }
   launch.agent.closeIncoming();
@@ -158,19 +168,26 @@ async function settle(world: ModelWorld): Promise<void> {
   throw new Error(`the session never went quiet within ${MAX_SETTLE_TURNS} turns of the event loop`);
 }
 
-/** The live `agy` answers its oldest open prompt, or every one. */
-function answerPrompts(world: ModelWorld, answer: AcpAnswer, options: { readonly isAll: boolean }): void {
-  const open = liveLaunch(world)?.openPrompts ?? [];
-  let count = 1;
-  if (options.isAll) {
-    count = open.length;
-  }
-  for (const prompt of open.splice(0, count)) {
-    endPrompt(world, prompt, answer);
+/** The live `agy` ends the prompt it is running with `answer`, and the translator reads all it wrote. */
+function finishPrompt(world: ModelWorld, answer: AcpAnswer): void {
+  const launch = liveLaunch(world);
+  if (launch !== undefined) {
+    finishRunning(world, launch, answer);
   }
 }
 
-const END_TURN: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
+/** The translator reads the answers the live `agy` has written so far. */
+function deliverAnswers(world: ModelWorld): void {
+  const launch = liveLaunch(world);
+  if (launch !== undefined) {
+    deliver(world, launch);
+  }
+}
+
+function isHolding(world: ModelWorld): boolean {
+  const launch = liveLaunch(world);
+  return launch !== undefined && launch.running.length + launch.written.length > 0;
+}
 
 function closeInput(world: ModelWorld): void {
   if (!world.isInputClosed) {
@@ -187,8 +204,8 @@ function closeInput(world: ModelWorld): void {
 async function closeAndSettle(world: ModelWorld): Promise<void> {
   closeInput(world);
   await settle(world);
-  while (!world.end.isSettled && (liveLaunch(world)?.openPrompts.length ?? 0) > 0) {
-    answerPrompts(world, END_TURN, { isAll: true });
+  while (!world.end.isSettled && isHolding(world)) {
+    finishPrompt(world, END_TURN);
     await settle(world);
   }
 }
@@ -200,11 +217,11 @@ function initialize(world: ModelWorld, requestId: string): void {
 export type { ModelWorld };
 export {
   agentReplies,
-  answerPrompts,
   closeAndSettle,
   closeInput,
-  END_TURN,
+  deliverAnswers,
   exitAgent,
+  finishPrompt,
   initialize,
   liveAgent,
   liveLaunch,

@@ -7,7 +7,6 @@ import {
   isCancelledAsSuccess,
   isDrainHeldAtClose,
   isDrainHeldAtExit,
-  isOpenerRefusedUnderSteer,
   isOpenerResentOverSteer,
   isSteerLostToRelaunch,
 } from "./_acp-session-model-conditions.ts";
@@ -60,7 +59,7 @@ const EXCEPTIONS: readonly Exception[] = [
       "the steered message it never answered is dropped. #87.",
     cite: REVIVE_CITE,
     holdsFor: isOpenerResentOverSteer,
-    minimal: [{ kind: "user" }, { kind: "user" }, { kind: "finish", end: "end_turn" }, { kind: "exit" }],
+    minimal: [{ kind: "user" }, { kind: "user" }, { kind: "exit" }],
   },
   {
     invariant: "a Desktop control request is answered by the end",
@@ -108,20 +107,6 @@ const EXCEPTIONS: readonly Exception[] = [
     cite: "endPromptTurn, resultFrame",
     holdsFor: isCancelledAsSuccess,
     minimal: [{ kind: "user" }, { kind: "interrupt" }, { kind: "finish", end: "cancelled" }],
-  },
-  {
-    invariant: "a message agy refused or lost is given to it again, or its turn's result is an error",
-    subject: "the opening message agy refused, in a turn that ended as a success",
-    verdict: "defect",
-    why:
-      "Once a message is steered into a turn, the translator waits only on the newest prompt (settledPromptAnswer), " +
-      "and nothing watches the opening one's answer: submitSteer settles only the steered prompt, and retireSteer " +
-      "puts back only a steered message. When agy refuses the opening message after the steer was sent, a race " +
-      "with a refusal at the door, the opening message is neither given again nor reported, and the turn ends with " +
-      "the steer's success. #89.",
-    cite: "beginSteerableTurn, submitSteer, settledPromptAnswer, retireSteer",
-    holdsFor: isOpenerRefusedUnderSteer,
-    minimal: [{ kind: "user" }, { kind: "user" }, { kind: "finish", end: "not_admitted" }],
   },
 ];
 

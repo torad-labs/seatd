@@ -25,7 +25,9 @@ import { type ModelOp, modelOpArb } from "./_acp-session-model-ops.ts";
  * - an immediate reply that never lands holding shutdown (`finishImmediateControls`, a fixed second);
  * - a peer inbox message's read (acp-inbox-cancel.service.ts, `readSettleMs`; the model has no peer inbox).
  * The tunable durations are set far past a run, so none fires inside one; the fixed grace is reached only at the end,
- * when a reply has not landed.
+ * when a reply has not landed. Nor is `agy`'s transcript, which the model has no watcher for (no `wakeupWatch`): the
+ * reads of steered prompts, attempts `agy` throws away, and a turn ended at `agy`'s reply while background work holds
+ * its prompt (`endTurnAtReply`), the one turn whose result may come while `agy` still holds a prompt of it.
  */
 
 const MAX_OPS = 40;
@@ -42,7 +44,7 @@ const RUN_TIMEOUT_MS = 10_000;
 const TIMEOUT_MS = 90_000;
 const [DRAWN_SEED = 0] = fc.sample(fc.noBias(fc.integer()), 1);
 /** `ACP_MODEL_SEED` and `ACP_MODEL_PATH` replay a failure; a run without them draws a seed of its own. */
-const SEED = Number(Bun.env.ACP_MODEL_SEED ?? DRAWN_SEED);
+const SEED = seedOf(Bun.env.ACP_MODEL_SEED);
 const PATH: string | undefined = Bun.env.ACP_MODEL_PATH;
 const THIS_FILE = "apps/pipe/src/acp/acp-session-model.service.test.ts";
 /** The coverage check's own, fixed draw. */
@@ -50,6 +52,20 @@ const COVERAGE_SEED = 20_261_215;
 const COVERAGE_RUNS = 1000;
 /** The fixed draw takes about as long as a thousand runs of the property: a few seconds, given ten times that. */
 const COVERAGE_TIMEOUT_MS = 60_000;
+
+/** The seed to replay, refused at once when it is not an integer rather than run as `NaN`. */
+function seedOf(text: string | undefined): number {
+  if (text === undefined) {
+    return DRAWN_SEED;
+  }
+  const seed = Number(text);
+  if (text.trim() === "" || !Number.isSafeInteger(seed)) {
+    throw new Error(
+      `ACP_MODEL_SEED must be an integer, as a failure's replay command gives it; got "${text}"`,
+    );
+  }
+  return seed;
+}
 
 const sequenceArb: fc.Arbitrary<ModelOp[]> = fc.array(modelOpArb, { maxLength: MAX_OPS, size: "max" });
 
