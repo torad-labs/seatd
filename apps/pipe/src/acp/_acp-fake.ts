@@ -33,9 +33,16 @@ const CLOCK_STEP_MS = 100;
 /** Long enough for a look at the fake transcript, and short enough that no test waits on it. */
 const FAKE_READ_SETTLE_MS = 5;
 
+/** What the translator told `agy` in answer to one of its requests: a result, or a refusal with its code. */
+type AgentReply =
+  | { readonly id: JsonValue; readonly result: JsonRecord }
+  | { readonly id: JsonValue; readonly code: number; readonly message: string };
+
 interface FakeAgy {
   readonly connection: AcpConnection;
   readonly calls: { readonly method: string; readonly params: JsonRecord }[];
+  /** Every answer the translator gave to a request `agy` made, in the order given. */
+  readonly replies: AgentReply[];
   emit(message: JsonRecord): void;
   closeIncoming(): void;
 }
@@ -43,6 +50,8 @@ interface FakeAgy {
 interface LineStream {
   readonly iterable: AsyncIterable<string>;
   push(line: JsonRecord): void;
+  /** A line exactly as written, JSON or not. */
+  pushText(text: string): void;
   end(): void;
 }
 
@@ -79,10 +88,12 @@ function createFakeAgy(
   launches?: ConnectionLaunches,
 ): FakeAgy {
   const calls: { readonly method: string; readonly params: JsonRecord }[] = [];
+  const replies: AgentReply[] = [];
   const channel = createAsyncQueue<JsonRecord>();
   let nextId = 1;
   const fake: FakeAgy = {
     calls,
+    replies,
     emit: channel.push,
     closeIncoming: channel.end,
     connection: {
@@ -102,9 +113,14 @@ function createFakeAgy(
       },
       notifyFlushed: (method: string, params: JsonRecord): Promise<boolean> =>
         Promise.resolve(fake.connection.notify(method, params)),
-      respond: (_id: JsonValue, _result: JsonRecord): boolean => true,
-      refuse: (_id: JsonValue, _failure: { readonly code: number; readonly message: string }): boolean =>
-        true,
+      respond: (id: JsonValue, result: JsonRecord): boolean => {
+        replies.push({ id, result });
+        return true;
+      },
+      refuse: (id: JsonValue, failure: { readonly code: number; readonly message: string }): boolean => {
+        replies.push({ id, code: failure.code, message: failure.message });
+        return true;
+      },
       incoming: () => channel.iterable,
       lastWords: (): string => "",
       launches,
@@ -118,6 +134,7 @@ function createLineStream(): LineStream {
   const queue = createAsyncQueue<string>();
   return {
     push: (line: JsonRecord): void => queue.push(JSON.stringify(line)),
+    pushText: queue.push,
     end: queue.end,
     iterable: queue.iterable,
   };
@@ -257,7 +274,7 @@ function updateEnvelope(update: JsonRecord): JsonRecord {
   return { jsonrpc: "2.0", method: "session/update", params: { update } };
 }
 
-export type { FakeAgy, LineStream, SessionHarness };
+export type { AgentReply, FakeAgy, LineStream, SessionHarness };
 export {
   controlLine,
   createFakeAgy,
