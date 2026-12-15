@@ -417,7 +417,7 @@ cannot be respawned.
 ```sh
 printf '%s\n' '{"seat":"job-1","argv":["/usr/bin/printf","%s\\n","literal; text"],"remainOnExit":true}' | seatd --json spawn
 printf '%s\n' '{"seat":"job-1","argv":["/usr/bin/printf","replacement\\n"]}' | seatd --json respawn
-printf '%s\n' '{"seat":"batch-1","argv":["/usr/bin/sleep","600"],"group":"batch-nightly","limits":{"memoryMax":"2G"}}' | seatd --json spawn
+printf '%s\n' '{"seat":"batch-1","argv":["sleep","600"],"group":"batch-nightly","limits":{"memoryMax":"2G"}}' | seatd --json spawn
 ```
 
 JSON result: `{"seat":"job-1","pid":51234}` — never the seat's token. The `;` in the first example is plain data:

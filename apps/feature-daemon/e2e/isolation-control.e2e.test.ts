@@ -57,7 +57,7 @@ test("natural exit releases a disposable name for declarations and daemon-wide r
     const seat = "demo";
     const declaration = { provider: "/bin/cat", workDir: daemon.place.home };
     unwrap(await host.declare({ ...declaration, seat: "unrelated" }));
-    await cli(daemon, ["isolate", "launch", seat, "--mode", "ephemeral", "--", "/bin/true"]);
+    await cli(daemon, ["isolate", "launch", seat, "--mode", "ephemeral", "--", "true"]);
     await cleaned(daemon, seat, "reclaimed");
     const original = await resource(daemon, seat);
     expect(unwrap(await host.list()).seats).toEqual([]);
@@ -78,7 +78,7 @@ test("a retained isolated exit refuses declaration, recovery and native respawn 
     const { host } = daemon;
     const seat = "kept";
     const declaration = { seat, provider: "/bin/cat", workDir: daemon.place.home };
-    const launch = ["isolate", "launch", seat, "--mode", "ephemeral", "--remain-on-exit", "--", "/bin/true"];
+    const launch = ["isolate", "launch", seat, "--mode", "ephemeral", "--remain-on-exit", "--", "true"];
     await cli(daemon, launch);
     await cleaned(daemon, seat, "reclaimed");
     expect(refusalOf(await host.recover()).error).toBe("BACKEND_DENIED");
@@ -103,7 +103,7 @@ test("a refused isolated collision leaves no ledger row and cannot intercept a n
     const seat = "alpha";
     const incumbent = unwrap(await host.spawn({ seat, provider: "/bin/cat", workDir: daemon.place.home }));
     const launch = {
-      args: { seat, mode: "ephemeral", argv: ["/bin/true"], detached: true },
+      args: { seat, mode: "ephemeral", argv: ["true"], detached: true },
       read: VERB_TABLE.spawnIsolated.readResult,
     };
     const query = { args: { seat }, read: VERB_TABLE.isolationStatus.readResult };

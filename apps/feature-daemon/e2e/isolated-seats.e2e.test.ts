@@ -1,4 +1,5 @@
 import { expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
+import { realPathOf } from "#adapters/host-files/_real-path.ts";
 import { EXIT_FAILED, LONG_TEST_TIMEOUT_MS, seatdAt } from "./_cli.ts";
 import { refusalOf, unwrap } from "./_harness.ts";
 import { cleaned, cli, dispose, fixture, resource } from "./_isolation.ts";
@@ -40,7 +41,7 @@ test("real PTYs have distinct empty workspaces, a clean environment and generati
     const log = `${daemon.place.dir}/result`;
     const result = await cli(daemon, [...launch, "/bin/sh", "-c", inspect, "test", log]);
     const row = await resource(daemon, seat);
-    const path = `${daemon.place.root}/isolated/ephemeral/${row.resourceId}`;
+    const path = `${realPathOf(daemon.place.root)}/isolated/ephemeral/${row.resourceId}`;
     expect(result).toContain(row.resourceId);
     expect(result).not.toContain("token");
     await waitUntil(() => Bun.file(`${path}/workspace/sentinel`).exists(), "owned file");
@@ -68,7 +69,7 @@ test("real PTYs have distinct empty workspaces, a clean environment and generati
     expect(
       (
         await seatdAt(daemon.place.root, ["respawn"], {
-          stdin: JSON.stringify({ seat, argv: ["/bin/true"] }),
+          stdin: JSON.stringify({ seat, argv: ["true"] }),
         })
       ).exitCode,
     ).toBe(EXIT_FAILED);

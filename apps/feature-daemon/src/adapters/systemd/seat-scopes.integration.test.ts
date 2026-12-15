@@ -98,19 +98,19 @@ test("isolated launches strip the bus with the configured env or its absolute fa
   const launch = prepared(scopes, seatNamed("isolated"));
   const busNames = ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"];
   const unset = [...busNames.flatMap((name) => ["-u", name]), "--"];
-  expect(launch.isolatedPrefix?.("/bin/true")).toEqual([...launch.argvPrefix, `${folder}/env`, ...unset]);
+  expect(launch.isolatedPrefix?.("/bin/cat")).toEqual([...launch.argvPrefix, `${folder}/env`, ...unset]);
   const fallback = prepared(hostScopes().scopes, seatNamed("fallback"));
   const expected = [...fallback.argvPrefix, "/usr/bin/env", ...unset];
-  expect(fallback.isolatedPrefix?.("/bin/true")).toEqual(expected);
+  expect(fallback.isolatedPrefix?.("/bin/cat")).toEqual(expected);
 
   const executable = `${folder}/program=literal`;
   await installScript(
     executable,
-    '#!/bin/sh\ntest -z "$XDG_RUNTIME_DIR$DBUS_SESSION_BUS_ADDRESS" && test "$1" = "/bin/false" && test "$2" = "arg=value"\n',
+    '#!/bin/sh\ntest -z "$XDG_RUNTIME_DIR$DBUS_SESSION_BUS_ADDRESS" && test "$1" = "/bin/sh" && test "$2" = "arg=value"\n',
   );
   const wrapper = launch.isolatedPrefix?.(executable).slice(launch.argvPrefix.length) ?? [];
   const env = Object.fromEntries(busNames.map((name) => [name, "fixture"]));
-  expect(await Bun.spawn({ cmd: [...wrapper, executable, "/bin/false", "arg=value"], env }).exited).toBe(0);
+  expect(await Bun.spawn({ cmd: [...wrapper, executable, "/bin/sh", "arg=value"], env }).exited).toBe(0);
 });
 
 describe("systemd seat scopes: prepare wraps the command", () => {
