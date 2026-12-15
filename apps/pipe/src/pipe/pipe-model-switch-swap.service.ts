@@ -1,7 +1,7 @@
 import { err as errOf, ok, type Result } from "@seatd/protocol/protocol-result";
 import type { PipeReportEvent } from "@seatd/protocol/verb-pipe-seat";
 import type { PipeModelSwitch } from "@seatd/protocol/verb-pipe-seat-results";
-import { stopOutgoingChild } from "./pipe-child-stop.service.ts";
+import { stopAbandonedChild, stopOutgoingChild } from "./pipe-child-stop.service.ts";
 import { replacementArgvOf, rollbackArgvOf } from "./pipe-model-launch.policy.ts";
 import type { OpeningLines, SwitchState } from "./pipe-model-switch-swap.types.ts";
 import type { ReplacedBy } from "./pipe-open-turn-words.policy.ts";
@@ -42,21 +42,13 @@ async function abortIfSignalled(state: SwitchState, spawned?: PipeChild): Promis
   }
   const signal = state.pendingSignal;
   if (spawned !== undefined) {
+    spawned.abandonOutput?.();
     spawned.signal(signal);
     await stopOutgoingChild(state.deps, spawned);
   }
   state.isAbortedBySignal = true;
   state.failedExit = { code: undefined, signal };
   throw new Error(`model switch aborted by ${signal}`);
-}
-
-async function stopAbandonedChild(state: SwitchState, child: PipeChild): Promise<ChildExit | undefined> {
-  try {
-    return await stopOutgoingChild(state.deps, child);
-  } catch (error: unknown) {
-    state.deps.err(`seatd-pipe: stopping abandoned replacement failed: ${describeError(error)}`);
-    return undefined;
-  }
 }
 
 async function tryStartChild(
@@ -79,12 +71,13 @@ async function tryStartChild(
     state.spawningChild = spawned;
     if (state.pendingSignal !== undefined) {
       spawned.signal(state.pendingSignal);
-      const exit = await stopAbandonedChild(state, spawned);
+      const exit = await stopAbandonedChild(state.deps, spawned);
       return errOf({ reason: `aborted by ${state.pendingSignal}`, exit });
     }
     if (state.wrapper.length > 0 && state.plan.scope !== undefined) {
       const arrival = await arrivalIn(state.deps, { child: spawned, scope: state.plan.scope });
       if (arrival.kind === "endedFirst") {
+        spawned.abandonOutput?.();
         return errOf({
           reason: `the replacement program for ${options.label} ended before reaching its scope`,
           exit: arrival.exit,
@@ -94,7 +87,7 @@ async function tryStartChild(
     if (spawned.input === undefined) {
       return errOf({
         reason: "the replacement program has no input to relay",
-        exit: await stopAbandonedChild(state, spawned),
+        exit: await stopAbandonedChild(state.deps, spawned),
       });
     }
     let cancelScope: string | undefined;
@@ -105,7 +98,7 @@ async function tryStartChild(
   } catch (error: unknown) {
     let exit: ChildExit | undefined;
     if (spawned !== undefined) {
-      exit = await stopAbandonedChild(state, spawned);
+      exit = await stopAbandonedChild(state.deps, spawned);
     }
     return errOf({ reason: describeError(error), exit });
   } finally {

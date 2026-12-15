@@ -7,7 +7,8 @@ import type { PipeControlRunner } from "./pipe-control.service.ts";
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
 import { runLocal, runUnseated } from "./pipe-local-run.service.ts";
 import { initialLaunchArgvOf } from "./pipe-model-launch.policy.ts";
-import { PIPE_USAGE, pipeOptionsOf } from "./pipe-options.policy.ts";
+import { openPipeObservation } from "./pipe-observation.adapter.ts";
+import { PIPE_USAGE, type PipeOptions, pipeOptionsOf } from "./pipe-options.policy.ts";
 import {
   keepRegistered,
   report,
@@ -16,6 +17,7 @@ import {
   type StartReport,
 } from "./pipe-registration.service.ts";
 import type { Relay } from "./pipe-relay.service.ts";
+import { describeError } from "./pipe-relay-framing.policy.ts";
 import { attachRelayedProgram, exitCodeOf, type RelayedProgram } from "./pipe-relayed-run.service.ts";
 import type {
   ChildExit,
@@ -222,6 +224,7 @@ async function runSeated(deps: PipeRunDeps, input: AdmitInput & Admitted): Promi
   if (plan.scope !== undefined && plan.argv[0] !== executable) {
     const arrival = await arrivalIn(deps, { child, scope: plan.scope });
     if (arrival.kind === "endedFirst") {
+      child.abandonOutput?.();
       return await endedBeforeScope(deps, { client, plan, argv }, arrival.exit);
     }
   }
@@ -244,6 +247,26 @@ async function runPipe(argv: readonly string[], deps: PipeRunDeps): Promise<numb
     deps.err(PIPE_USAGE);
     return USAGE_EXIT;
   }
+  if (asked.events === undefined) {
+    return await launch(asked, deps);
+  }
+  let observer: ReturnType<typeof openPipeObservation>;
+  try {
+    observer = openPipeObservation(asked.events, deps.signals);
+  } catch (error) {
+    deps.err(`seatd-pipe: --events needs a new private absolute directory: ${describeError(error)}`);
+    return USAGE_EXIT;
+  }
+  let code: number | undefined;
+  try {
+    code = await launch(asked, { ...deps, start: observer.start });
+    return code;
+  } finally {
+    await observer.close(code);
+  }
+}
+
+async function launch(asked: PipeOptions, deps: PipeRunDeps): Promise<number> {
   // The model another session asked for this one is put in place before anything is started or asked of seatd.
   const options = { ...asked, args: await startArgsOf(deps, asked.args) };
   const executable = deps.resolve(options.command);

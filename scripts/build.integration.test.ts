@@ -180,7 +180,7 @@ test("compiled seatd-pipe answers its help without a caller environment, includi
   expect(help.exitCode).toBe(0);
   expect(help.stdout).toBe("");
   expect(help.stderr).toBe(
-    "usage: seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--root PATH] [--record DIR] [--harness-map FILE] [--extra-settings PATH]... [--agy-reads=session|off] [--] COMMAND [ARGUMENT ...] | seatd-pipe --version|-V\n",
+    "usage: seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--root PATH] [--record DIR] [--events NEW_DIR] [--harness-map FILE] [--extra-settings PATH]... [--agy-reads=session|off] [--] COMMAND [ARGUMENT ...] | seatd-pipe --subscribe DIR | seatd-pipe --version|-V\n",
   );
   const isolated = `${root}/multicall-pipe-alone`;
   await Bun.write(`${isolated}/seatd-pipe`, Bun.file(`${out}/seatd`));

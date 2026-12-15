@@ -51,3 +51,17 @@ export async function stopOutgoingChild(
     });
   return await waited;
 }
+
+/** A rejected replacement never gave its stdout to the application. Release it even if stopping fails. */
+export async function stopAbandonedChild(
+  deps: Pick<PipeRunDeps, "sleep" | "err">,
+  child: PipeChild,
+): Promise<ChildExit | undefined> {
+  child.abandonOutput?.();
+  try {
+    return await stopOutgoingChild(deps, child);
+  } catch (error: unknown) {
+    deps.err(`seatd-pipe: stopping abandoned replacement failed: ${describeError(error)}`);
+    return undefined;
+  }
+}

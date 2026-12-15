@@ -3,7 +3,7 @@
  */
 
 const PIPE_USAGE =
-  "usage: seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--root PATH] [--record DIR] [--harness-map FILE] [--extra-settings PATH]... [--agy-reads=session|off] [--] COMMAND [ARGUMENT ...] | seatd-pipe --version|-V";
+  "usage: seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--root PATH] [--record DIR] [--events NEW_DIR] [--harness-map FILE] [--extra-settings PATH]... [--agy-reads=session|off] [--] COMMAND [ARGUMENT ...] | seatd-pipe --subscribe DIR | seatd-pipe --version|-V";
 
 interface LauncherOptions {
   name: string | undefined;
@@ -11,6 +11,7 @@ interface LauncherOptions {
   group: string | undefined;
   root: string | undefined;
   record: string | undefined;
+  events?: string;
   harnessMap: string | undefined;
   extraSettings: string[];
   agyReads: "session" | "off" | undefined;
@@ -22,12 +23,16 @@ interface PipeOptions extends Omit<Readonly<LauncherOptions>, "extraSettings"> {
   readonly args: readonly string[];
 }
 
-const VALUE_OPTIONS = new Map<string, "name" | "program" | "group" | "root" | "record" | "harnessMap">([
+const VALUE_OPTIONS = new Map<
+  string,
+  "name" | "program" | "group" | "root" | "record" | "events" | "harnessMap"
+>([
   ["--name", "name"],
   ["--program", "program"],
   ["--group", "group"],
   ["--root", "root"],
   ["--record", "record"],
+  ["--events", "events"],
   ["--harness-map", "harnessMap"],
 ]);
 
@@ -72,7 +77,7 @@ function takeOption(
   if (key === undefined && word !== "--extra-settings") {
     return "command";
   }
-  if (value === undefined || value.length === 0) {
+  if (value === undefined || value.length === 0 || (key === "events" && taken.events !== undefined)) {
     return "usage";
   }
   if (key === undefined) {

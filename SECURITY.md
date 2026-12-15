@@ -165,6 +165,13 @@ environment supplied by a custom caller is ignored. The denylist therefore
 does not govern a pipe program's inherited environment; the stock launcher
 applies the prefix and identity exclusions above.
 
+The optional [Pipe Events](docs/pipe-events.md) endpoint is a raw copy of process I/O, not the
+daemon's content-free event subscription. It is off unless the launcher is given `--events`.
+Only enable it for a program whose data you may share with local processes of the same user.
+That includes prompts, credentials and tool results the process reads or writes. Base64 is
+not redaction. There is no authorization to store, forward or train on those bytes simply
+because you can subscribe. Use a trusted private parent and never expose the socket over a network.
+
 ### Execution policy
 
 By default (`SEATD_EXEC_POLICY=any`) an authorized caller may run any

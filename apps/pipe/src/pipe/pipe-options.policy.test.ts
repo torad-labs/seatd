@@ -56,6 +56,16 @@ describe("seatd-pipe's launcher options and program arguments", () => {
     });
   });
 
+  test("reserve only the launcher's --events, not the child's flags", () => {
+    expect(
+      pipeOptionsOf(["--name", "demo", "--events", "/tmp/new", CLAUDE, "--events", "app"]),
+    ).toMatchObject({
+      events: "/tmp/new",
+      command: CLAUDE,
+      args: ["--events", "app"],
+    });
+  });
+
   test("end at `--`, so a program whose name looks like an option still runs", () => {
     expect(pipeOptionsOf(["--name", "desk", "--", "--program", "a"])).toMatchObject({
       name: "desk",
@@ -72,6 +82,8 @@ describe("invalid seatd-pipe invocations", () => {
     ["no program", ["--program", "desktop"]],
     ["an option with no value", ["--name"]],
     ["--record with no value", ["--record"]],
+    ["--events with no value", ["--events"]],
+    ["two subscription directories", ["--events", "/one", "--events", "/two", CLAUDE]],
     ["--harness-map with no value", ["--harness-map"]],
     ["--extra-settings with no value", ["--extra-settings"]],
     ["unknown joined AGY read mode", ["--agy-reads=unknown", CLAUDE]],
