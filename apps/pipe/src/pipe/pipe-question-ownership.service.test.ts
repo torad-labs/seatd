@@ -66,3 +66,17 @@ test("a late answer for a reused request id cannot dismiss the replacement's que
     response: { response: { updatedInput: { answers: { "Color?": "green" } } } },
   });
 });
+
+test("an identified approval wins over an old answer with the same request id", async () => {
+  const scene = createScene();
+  scene.tracker.onChildLine(prompt("again"));
+  await scene.tracker.answer({ kind: "answerQuestion", id: "old", deny: true });
+  scene.tracker.onChildReplaced();
+  scene.tracker.onChildLine(
+    '{"type":"control_request","request_id":"again","request":{"subtype":"can_use_tool","tool_name":"Read","tool_use_id":"fresh","input":{}}}',
+  );
+  const approval =
+    '{"type":"control_response","response":{"request_id":"again","subtype":"success","response":{"toolUseID":"fresh","behavior":"allow"}}}';
+  expect(scene.tracker.tryInterceptStdin(approval)).toBe(false);
+  expect(scene.tracker.tryInterceptStdin(desktopReplyLine("again", "deny"))).toBe(true);
+});

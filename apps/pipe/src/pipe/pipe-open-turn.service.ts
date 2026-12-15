@@ -54,7 +54,7 @@ interface UnstartedEnding {
 interface OpenTurnWatch {
   onChildLine(line: string): void;
   onControlLine(line: string, isPassed: boolean): void;
-  onAccepted(id: string, accept: () => void): void;
+  onAccepted(line: string, accept: () => void): void;
   /** A user message went to the running program: its text, or as much of it as has gone, when known. */
   onUserLine(text?: string, isTranslated?: boolean): Uint8Array | undefined;
   rejectControl(line: string, reason: string): void;
@@ -278,7 +278,7 @@ function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions): OpenTu
     waitUntilIdle: (waitOptions?: { readonly signal?: AbortSignal }): Promise<boolean> =>
       waitForIdle(state, waitOptions?.signal),
     clearProgramRequest: (requestId: string): void => clearRequest(state, requestId),
-    onAccepted: (id: string, accept: () => void): void => rememberOnSuccess(state.running, id, accept),
+    onAccepted: (line: string, accept: () => void): void => rememberOnSuccess(state.running, line, accept),
     onControlLine: (line: string, isPassed: boolean): void => {
       const read = seatLineOf(line);
       if (read.kind === "request" && isPassed) {

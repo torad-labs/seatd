@@ -41,10 +41,11 @@ interface Ledger {
   readonly owed: string[];
 }
 
-function rememberOnSuccess(ledger: Ledger, id: string, accept: () => void): void {
-  const request = ledger.desktopAsked.get(id);
-  if (request !== undefined) {
-    request.onAccepted = accept;
+/** First-line controls pass through without interception; register their receipts here too. */
+function rememberOnSuccess(ledger: Ledger, line: string, accept: () => void): void {
+  const read = seatLineOf(line);
+  if (read.kind === "request") {
+    ledger.desktopAsked.set(read.requestId, { ...read, onAccepted: accept });
   }
 }
 

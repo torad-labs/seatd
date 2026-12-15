@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { controlLine } from "./_acp-fake.ts";
-import { type End, endEach, endOwned, ownChild, ownFolder } from "./_acp-owned-processes.ts";
-import { runtimeEnvOf } from "./_acp-reconnect-scene.ts";
+import { type End, endEach, endOwned, ownChild, ownFolder, waitFor } from "./_acp-owned-processes.ts";
+import { inReconnectScene, runtimeEnvOf } from "./_acp-reconnect-scene.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { parseJsonRecordLine, recordField, stringField } from "./acp-json.policy.ts";
 
@@ -132,4 +132,27 @@ test("Desktop receives only its process's notifications across open, prompt and 
   } finally {
     endEach(ends);
   }
+});
+
+test("an idle process loss reaches Desktop after the last notification, without another result", async () => {
+  await inReconnectScene(async (scene) => {
+    scene.say("First turn");
+    await waitFor(() => scene.emitted.some((frame) => frame.type === "result"), "turn result", scene.isOver);
+    await scene.agentSays({
+      jsonrpc: "2.0",
+      method: "notifications/message",
+      params: { data: "Last update" },
+    });
+    scene.crashAgent(0);
+    await waitFor(
+      () =>
+        scene.emitted.some((frame) => frame.content === "The connection to the agent closed unexpectedly."),
+      "connection loss",
+      scene.isOver,
+    );
+    expect(
+      scene.emitted.filter((frame) => frame.subtype === "informational").map((frame) => frame.content),
+    ).toEqual(["Last update", "The connection to the agent closed unexpectedly."]);
+    expect(scene.emitted.filter((frame) => frame.type === "result")).toHaveLength(1);
+  });
 });

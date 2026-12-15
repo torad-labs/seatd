@@ -18,6 +18,9 @@ import { forgetOver, identityOf, restoreAnswers } from "./turn-queue-rebuild.ser
 import { acceptsRequest, type QueueRequest } from "./turn-queue-request.service.ts";
 import type { InboxFollower, StoredIdentity, TurnQueue } from "./turn-queue-state.service.ts";
 
+/** A launcher whose stdin closed before its first poll may still have a running program. */
+const FIRST_POLL_WINDOW_MS = 10_000;
+
 /** Writes every waiting message, one after another, those sent ahead first, until one cannot be handed over. */
 async function sendAll(state: PipeState): Promise<void> {
   const [next] = waitingOrder(state);
@@ -25,11 +28,10 @@ async function sendAll(state: PipeState): Promise<void> {
     next === undefined ||
     state.isEnded ||
     state.isCurrent?.() === false ||
-    (state.isWaitingForLauncher && state.session.isReady?.(state.seat) === false)
+    (state.clock.monotonicMs() < state.launcherWaitUntil && state.session.isReady?.(state.seat) === false)
   ) {
     return;
   }
-  state.isWaitingForLauncher = false;
   if (await sendOne(state, next)) {
     await sendAll(state);
   }
@@ -242,7 +244,7 @@ function createPipeQueue(deps: PipeQueueDeps): TurnQueue {
   const { waiting = [], ...live } = deps;
   const state: PipeState = {
     ...live,
-    isWaitingForLauncher: true,
+    launcherWaitUntil: deps.clock.monotonicMs() + FIRST_POLL_WINDOW_MS,
     messages: [],
     byId: new Map(),
     seatFollowers: new Set(),

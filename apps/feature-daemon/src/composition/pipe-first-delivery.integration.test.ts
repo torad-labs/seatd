@@ -53,3 +53,17 @@ test("a launcher that stopped polling is not mistaken for one still starting", a
     expect(caller.receiptsOf("stale").at(-1)).toBe("refused");
   });
 });
+
+test("a live process whose launcher never opens input cannot keep a send accepted forever", async () => {
+  await withRig(async (rig) => {
+    const inbox = pipeInboxOf(rig);
+    const caller = listenerOf();
+    inbox.queue.receive(message("closed", WORDS), caller);
+    await inbox.tick();
+    expect(caller.receiptsOf("closed")).toEqual(["accepted"]);
+    const pastStartupMs = 30_000;
+    rig.again.next.clock.advance(pastStartupMs);
+    await inbox.tick();
+    expect(caller.receiptsOf("closed").at(-1)).toBe("refused");
+  });
+});

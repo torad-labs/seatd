@@ -37,7 +37,7 @@ interface TrackerState {
   readonly stdout: Pick<StdoutRelay, "insertLine">;
   readonly openTurn: Pick<OpenTurnWatch, "clearProgramRequest">;
   readonly pending: Map<string, PendingQuestion>;
-  readonly approvals: Set<string>;
+  readonly approvals: Map<string, string>;
   readonly onCount: QuestionTrackerOptions["onCount"];
   /** Prompts of the running program answered here, whose racing Desktop reply is dropped. */
   readonly answered: Map<string, string>;
@@ -88,7 +88,7 @@ function observePermission(state: TrackerState, line: string, requestId: string)
     state.pending.set(requestId, { requestId, toolUseId, input });
   } else {
     state.pending.delete(requestId);
-    state.approvals.add(requestId);
+    state.approvals.set(requestId, bridge.stringField(request, "tool_use_id") ?? "");
   }
   notifyCounts(state);
 }
@@ -117,14 +117,14 @@ function interceptStdinLine(state: TrackerState, line: string): boolean {
   }
   const oldTool = state.answered.get(read.requestId);
   if (oldTool !== undefined) {
-    const current = state.pending.get(read.requestId);
+    const current = state.pending.get(read.requestId)?.toolUseId ?? state.approvals.get(read.requestId);
     const parsed = parsedSeatLine(line);
     if (!state.bridge.isJsonRecord(parsed)) {
       return false;
     }
     const outer = state.bridge.recordField(parsed, "response");
     const tool = state.bridge.stringField(state.bridge.recordField(outer, "response"), "toolUseID");
-    if (current === undefined || tool === oldTool || tool !== current.toolUseId) {
+    if (current === undefined || tool === oldTool || tool !== current) {
       state.answered.delete(read.requestId);
       return true;
     }
@@ -260,7 +260,7 @@ function createQuestionTracker(options: QuestionTrackerOptions): QuestionTracker
     stdout: options.stdout,
     openTurn: options.openTurn,
     pending: new Map(),
-    approvals: new Set(),
+    approvals: new Map(),
     onCount: options.onCount,
     answered: new Map(),
     insertToChild: undefined,
