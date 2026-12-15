@@ -1,0 +1,43 @@
+/*
+ * The invariants the session model checks over a run's trace: the protocol ones (`_acp-session-model-checks.ts`)
+ * and the data-flow ones, from Desktop to `agy` and back (`_acp-session-flow-checks.ts`,
+ * `_acp-session-outcome-checks.ts`, `_acp-session-text-checks.ts`). A violation names its invariant, a subject (the
+ * Desktop subtype, agent method, frame or kind of message it concerns) and what it is about (the request id, message
+ * uuid or text), so a known one can be excused for the one request or message it concerns and any other still fails.
+ */
+
+const INVARIANTS = [
+  "a Desktop control request is answered at most once",
+  "a Desktop control request is answered by the end",
+  "no answer names a request Desktop never sent",
+  "an agent request is answered at most once",
+  "an agent request is answered by the end",
+  "every frame Desktop is sent is in the contract",
+  "every control request sent to Desktop has an id of its own",
+  "the session settles after its input closes, without rejecting",
+  "nothing is written after the session settles",
+  "every prompt agy is given carries a message Desktop sent",
+  "every Desktop message reaches agy, unless Desktop withdrew it",
+  "a withdrawn message never reaches agy",
+  "a message reaches agy again only after agy refused or lost it",
+  "messages first reach agy in the order Desktop sent them",
+  "each Desktop turn ends with one result, naming the message that opened it",
+  "Desktop is told a message could not run only when agy could not start",
+  "a message agy refused or lost is given to it again, or its turn's result is an error",
+  "a turn agy stopped ends with an error result, as Claude Code's does",
+  "a turn agy finished ends with a success result",
+  "a turn's result comes only once agy has answered every prompt of the turn",
+  "a message agy was lost holding is given again only if none of its turn's work reached Desktop",
+  "every text agy streams reaches Desktop once, in order",
+] as const;
+type Invariant = (typeof INVARIANTS)[number];
+
+interface Violation {
+  readonly invariant: Invariant;
+  readonly subject: string;
+  /** The request id, message uuid or text the violation concerns. */
+  readonly about?: string | undefined;
+}
+
+export type { Invariant, Violation };
+export { INVARIANTS };

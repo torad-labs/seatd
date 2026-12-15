@@ -1,0 +1,185 @@
+import { cliFrameKeyOf } from "../pipe/pipe-protocol-corpus.policy.ts";
+import type { AcpAnswer, JsonRecord, JsonValue } from "./acp.types.ts";
+import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
+
+/*
+ * What happened in one session-model run, in the order it happened: what Desktop sent, every line the translator
+ * wrote Desktop, every prompt each launch of `agy` was given and how it ended, what `agy` asked and said and how the
+ * translator answered it. The invariants are checked over this log alone, so a hand-built log tests the checker
+ * without the translator.
+ */
+
+/** How `agy` ended a prompt: done, stopped as cancelled, refused, or by its connection ending. */
+type PromptEnding = "done" | "cancelled" | "refused" | "ended";
+
+type TraceEvent =
+  /** Desktop sent a control request. */
+  | { readonly kind: "control"; readonly id: string; readonly request: JsonRecord }
+  /** Desktop sent a message, which a prompt carries as the text `message <uuid>`. */
+  | { readonly kind: "user"; readonly uuid: string }
+  /** Desktop answered a question card. */
+  | { readonly kind: "card_answer"; readonly id: string }
+  | { readonly kind: "input_closed" }
+  /** The run's operations are over: what follows is the session finishing its work and closing. */
+  | { readonly kind: "ops_end" }
+  /** A line the translator wrote Desktop. */
+  | { readonly kind: "frame"; readonly line: JsonRecord }
+  /** Launch `launch` of `agy` was given prompt number `prompt`, carrying Desktop's message `message`, if any. */
+  | {
+      readonly kind: "prompt";
+      readonly launch: number;
+      readonly prompt: number;
+      readonly message: string | undefined;
+    }
+  | { readonly kind: "prompt_end"; readonly prompt: number; readonly ending: PromptEnding }
+  /** `agy` sent a request. */
+  | { readonly kind: "ask"; readonly launch: number; readonly id: number; readonly method: string }
+  /** The translator answered a request of `agy`, on that launch's connection. */
+  | { readonly kind: "reply"; readonly launch: number; readonly id: JsonValue }
+  /** `agy` sent a `session/update` of this kind. */
+  | { readonly kind: "update"; readonly launch: number; readonly update: string }
+  /** `agy` streamed this text, as an agent message or thought chunk. */
+  | { readonly kind: "said"; readonly launch: number; readonly text: string }
+  /** `agy` exited on its own. */
+  | { readonly kind: "exited"; readonly launch: number }
+  /** The session tried to start `agy`, and it could not start. */
+  | { readonly kind: "start_failed" }
+  /** The session's promise settled; `failure` when it rejected. */
+  | { readonly kind: "settled"; readonly failure: string | undefined };
+
+type Trace = readonly TraceEvent[];
+
+function endingOf(answer: AcpAnswer): PromptEnding {
+  if (answer.kind === "result") {
+    if (answer.result.stopReason === "cancelled") {
+      return "cancelled";
+    }
+    return "done";
+  }
+  return answer.kind;
+}
+
+/** The words of Desktop's message `uuid`, which the prompt carrying it ends with. */
+function messageText(uuid: string): string {
+  return `message ${uuid}`;
+}
+
+const MESSAGE_TEXT = /^message (?<uuid>user-\d+)$/v;
+
+/** The Desktop message a `session/prompt` carries: its last block is the message's own text. */
+function messageOfPrompt(params: JsonRecord): string | undefined {
+  const last = arrayField(params, "prompt").filter(isJsonRecord).at(-1);
+  return MESSAGE_TEXT.exec(stringField(last, "text") ?? "")?.groups?.uuid;
+}
+
+function framesOf(trace: Trace): readonly JsonRecord[] {
+  const frames: JsonRecord[] = [];
+  for (const event of trace) {
+    if (event.kind === "frame") {
+      frames.push(event.line);
+    }
+  }
+  return frames;
+}
+
+function typeOf(line: JsonRecord): string | undefined {
+  return stringField(line, "type");
+}
+
+/** A Desktop-bound line's contract key: `control_request:<subtype>` for a request, else the contract's frame key. */
+function frameKeyOf(line: JsonRecord): string {
+  if (typeOf(line) === "control_request") {
+    return `control_request:${stringField(recordField(line, "request"), "subtype") ?? "?"}`;
+  }
+  return cliFrameKeyOf(line) ?? "?";
+}
+
+/** The id of the Desktop request a `control_response` frame answers. */
+function answeredIdOf(line: JsonRecord): string | undefined {
+  if (typeOf(line) !== "control_response") {
+    return undefined;
+  }
+  return stringField(recordField(line, "response"), "request_id");
+}
+
+/** The message a withdrawal answer says Desktop withdrew. */
+function withdrawnOf(line: JsonRecord): string | undefined {
+  const body = recordField(recordField(line, "response"), "response");
+  if (typeOf(line) !== "control_response" || body?.cancelled !== true) {
+    return undefined;
+  }
+  return stringField(body, "message_uuid");
+}
+
+/** A `result` frame's `user_message_uuid`: a Desktop message's, `null` for a turn `agy` began itself. */
+function resultOf(line: JsonRecord): { readonly uuid: string | null; readonly isError: boolean } | undefined {
+  if (typeOf(line) !== "result") {
+    return undefined;
+  }
+  return { uuid: stringField(line, "user_message_uuid") ?? null, isError: line.is_error === true };
+}
+
+/** Frames of the translator's own bookkeeping about a turn, as opposed to `agy`'s work in it. */
+const WORK_TYPES: ReadonlySet<string> = new Set(["assistant", "stream_event", "control_request"]);
+
+/**
+ * Whether Desktop shows this frame as `agy`'s work: what `agy` wrote or drew, a tool's card or result, a question for
+ * the person, or a task it started. The translator's own frames (the turn's state, the echo of a message, answers to
+ * Desktop's requests, notices, the result) are not.
+ */
+function isAgentWorkFrame(line: JsonRecord): boolean {
+  const type = typeOf(line) ?? "";
+  if (WORK_TYPES.has(type)) {
+    return true;
+  }
+  if (type === "system") {
+    return stringField(line, "subtype")?.startsWith("task_") === true;
+  }
+  const content = arrayField(recordField(line, "message"), "content").filter(isJsonRecord);
+  return type === "user" && content.some((block) => block.type === "tool_result");
+}
+
+/** The text a `content_block_delta` stream event draws, message or thinking. */
+function drawnTextOf(line: JsonRecord): string | undefined {
+  const event = recordField(line, "event");
+  if (typeOf(line) !== "stream_event" || stringField(event, "type") !== "content_block_delta") {
+    return undefined;
+  }
+  const delta = recordField(event, "delta");
+  return stringField(delta, "text") ?? stringField(delta, "thinking");
+}
+
+/** The card id of a question card the translator sent Desktop. */
+function cardIdOf(line: JsonRecord): string | undefined {
+  const isCard =
+    typeOf(line) === "control_request" &&
+    stringField(recordField(line, "request"), "subtype") === "can_use_tool";
+  if (!isCard) {
+    return undefined;
+  }
+  return stringField(line, "request_id");
+}
+
+function cancelledCardOf(line: JsonRecord): string | undefined {
+  if (typeOf(line) !== "control_cancel_request") {
+    return undefined;
+  }
+  return stringField(line, "request_id");
+}
+
+export type { PromptEnding, Trace, TraceEvent };
+export {
+  answeredIdOf,
+  cancelledCardOf,
+  cardIdOf,
+  drawnTextOf,
+  endingOf,
+  frameKeyOf,
+  framesOf,
+  isAgentWorkFrame,
+  messageOfPrompt,
+  messageText,
+  resultOf,
+  typeOf,
+  withdrawnOf,
+};

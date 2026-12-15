@@ -268,6 +268,89 @@ Integration and end-to-end tests spawn real processes, so they need the
 supported platform from the prerequisites above: a systemd user session on
 Linux, launchd on macOS.
 
+### The session model
+
+`seatd-pipe`'s ACP translator has two generated checks in `apps/pipe/src/acp`.
+
+- `acp-session-model.service.test.ts` drives the real `runAcpSession`, with
+  steering on as in production, through random orderings of what Desktop and
+  `agy` can do, `agy` exiting, relaunching, failing to start and refusing
+  prompts included. Its `agy` handles prompts as agy 1.5.17 was seen to
+  (`_acp-model-launch.ts`): a steered prompt is taken and the one before it
+  answered at once, a prompt is refused at the door while `agy` waits on a
+  question or is stopping, and its answers reach the translator in the order
+  written, possibly after the translator has acted. Everything that crosses an
+  edge is logged in order in the run's trace (`_acp-model-trace.ts`). After every operation, and again once
+  Desktop's input closes, the invariants in `_acp-session-invariants.ts` are
+  checked over that trace: the protocol ones (each request answered once,
+  every frame in the contract, a clean close) and the data-flow ones (every
+  Desktop message reaches `agy` once and in order unless Desktop withdrew it
+  or was told it could not run, each turn ends with one result naming its
+  message once `agy` has answered every prompt of the turn, that result is an
+  error exactly when `agy` refused, lost or stopped the turn's messages and
+  none was given again, a message `agy` was lost holding is given again only
+  if none of its turn's work reached Desktop, and every text `agy` streams
+  reaches Desktop once, in order). The headers of
+  `_acp-session-flow-checks.ts` and `_acp-session-outcome-checks.ts` say which
+  rules come from Desktop's side and which two restate the translator. A
+  second test counts, over a fixed seed, how many runs reach each interleaving
+  the model names (`_acp-session-model-coverage.ts`), and fails if one is never
+  reached.
+- `acp-session-model-checks.service.test.ts` tests the checker alone: for each
+  invariant, a hand-built trace that breaks it and nothing else, and for the
+  exceptions, that each excuses only the request or message it concerns.
+- `acp-agent-surface.service.test.ts` sends each message an ACP agent can send
+  once. Its table (`_acp-agent-surface-table.ts`) says what must happen to that
+  message: forwarded, answered, refused, or dropped with a verdict.
+
+**Replaying a failure.** fast-check shrinks a failing run to its shortest
+sequence, and the failure ends with the command that replays it:
+`ACP_MODEL_SEED=<seed> ACP_MODEL_PATH=<path> bun test apps/pipe/src/acp/acp-session-model.service.test.ts`.
+The seed is also in the property's name, which the runner prints whether the
+test passes, fails or times out. Generation and shrinking stop after 45
+seconds and a single run after 10, so a failure or a hang is reported with
+that command before the test's own timeout. The number of orderings checked
+therefore depends on the runner's speed: a slow runner checks fewer, and the
+test fails if it checks fewer than 1,000.
+
+**A violation.** Decide from the code whether it is intended. Either fix the
+translator, or add the violation to `EXCEPTIONS` in
+`_acp-session-model-exceptions.ts` with its condition
+(`_acp-session-model-conditions.ts`): the state of the run that produces it,
+read from the trace for the one request or message the violation is about, so
+the same violation about anything else, or anywhere else, still fails. Give a
+verdict (`intended`, with the reason the code or the protocol gives, or
+`defect`, with its issue), the translator functions that decide it, and the
+minimal sequence.
+A test checks that every exception still happens in its state, so the table
+never outlives the behavior it excuses.
+
+**Adding an operation.** Add a variant to `ModelOp` and its arbitrary in
+`_acp-session-model-ops.ts`. Then apply it in `_acp-session-model.ts`, logging
+what it sends in the trace before it is sent, so the invariants see it in its
+place. If the operation's outcome needs real time to pass, leave it out: the
+translator has no timer port, so list it with its timer in the test's header
+instead.
+
+**Adding a surface row.** Add the method, or the `session/update` kind and an
+example, to `_acp-agent-surface-rows.ts`. Then add its row and disposition to
+`SURFACE` in `_acp-agent-surface-table.ts`. A dropped row is `intended` only
+when the ACP schema or a translator function decides it, which its reason
+says and its cite names; otherwise it is a `gap`. The model draws its agent
+updates from the same examples.
+
+**Known gaps and defects.** What the checks pin today that nobody has fixed:
+
+| Where | What happens |
+| --- | --- |
+| Sweep, `auth/status_update` | `agy`'s sign-in state never reaches Desktop. |
+| Sweep, `$/cancel_request` withdrawing a pending permission request | Desktop's card stays open, and `agy` is answered only when the person answers or the session ends. |
+| Model, drain held by a turn `agy` began itself, at close (#86) | `closeAcpSession` never answers or refuses the held `seatd_drain_before_replace`. |
+| Model, drain held by a turn `agy` began itself, when `agy` exits (#86) | The turn ends without the action runner running again, so the drain stays held. |
+| Model, `agy` exits during a turn with a steered message (#87) | The turn's opening message is sent to the next `agy`, a second time if `agy` had answered it; the steered message is dropped. |
+| `agy` refuses a turn's opening message after a message was steered into it (#89) | The opening message is neither given again nor reported, and the turn ends with the steered message's success. Found by an earlier model whose `agy` could refuse a prompt late; the model's `agy` now refuses only at the door, as the real one does, so the refusal must reach the translator after it steered, and no generated run has shown that yet. |
+| Model, a turn `agy` ends as `cancelled` (#90) | The result is a success with `stop_reason: "cancelled"`, where Claude Code writes an `error_during_execution` error (the recorded session's interrupted turn). |
+
 ### Parity
 
 ```sh

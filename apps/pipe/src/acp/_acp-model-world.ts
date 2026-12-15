@@ -1,0 +1,230 @@
+import {
+  type AgentReply,
+  controlLine,
+  createFakeAgy,
+  createLineStream,
+  createSessionHarness,
+  type FakeAgy,
+  type LineStream,
+  type SessionHarness,
+} from "./_acp-fake.ts";
+import {
+  deliver,
+  END_TURN,
+  ENDED,
+  endPrompt,
+  finishRunning,
+  type Launch,
+  type LaunchWorld,
+  startAgyIn,
+} from "./_acp-model-launch.ts";
+import type { TraceEvent } from "./_acp-model-trace.ts";
+import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import { describeError } from "./acp-error.policy.ts";
+import { runAcpSession } from "./acp-session.service.ts";
+
+/*
+ * One Desktop session over the real `runAcpSession`, every edge in memory, for the generated session model and the
+ * agent-surface sweep, with `canSteerTurns` on as the production deps set it (`acp-process.adapter.ts`), and each
+ * launch of `agy` one of `_acp-model-launch.ts`. Everything that crosses an edge is logged in `trace`, in order.
+ * `settle` waits for quiescence without a clock: it yields to the event loop until nothing observable changes.
+ */
+
+const MODEL_ARG = "--model=claude-antigravity--gem-4-neon";
+/** No timer of the translator may fire inside a run: a run lasts milliseconds, and an hour is far past it. */
+const NEVER_MS = 3_600_000;
+/** Turns of the event loop that must pass with nothing new before the session counts as settled. */
+const QUIET_TURNS = 3;
+/** Past this many turns the session is busy forever, and the run says so instead of spinning. */
+const MAX_SETTLE_TURNS = 5000;
+
+interface SessionEnd {
+  isSettled: boolean;
+}
+
+interface ModelWorld extends LaunchWorld {
+  readonly harness: SessionHarness;
+  readonly stdin: LineStream;
+  readonly logs: string[];
+  readonly end: SessionEnd;
+  readonly session: Promise<void>;
+  isInputClosed: boolean;
+}
+
+function sessionEndOf(
+  running: Promise<void>,
+  trace: TraceEvent[],
+): { readonly end: SessionEnd; readonly session: Promise<void> } {
+  const end: SessionEnd = { isSettled: false };
+  const settled = (failure: string | undefined): void => {
+    end.isSettled = true;
+    trace.push({ kind: "settled", failure });
+  };
+  const session = running.then(
+    (): void => settled(undefined),
+    (error: unknown): void => settled(describeError(error)),
+  );
+  return { end, session };
+}
+
+function startModelSession(): ModelWorld {
+  const core: LaunchWorld = { launches: [], trace: [], promptCount: 0, canStart: true };
+  const logs: string[] = [];
+  // The harness's own `agy` is never launched: each launch below is an `agy` of its own, as a relaunch is.
+  const harness = createSessionHarness({
+    argv: [MODEL_ARG],
+    agy: createFakeAgy((): AcpAnswer => ENDED),
+    unsolicitedIdleMs: NEVER_MS,
+    readSettleMs: 0,
+  });
+  const stdin = createLineStream();
+  const running = runAcpSession(
+    {
+      ...harness.deps,
+      writeLine: (line: JsonRecord): void => {
+        harness.deps.writeLine(line);
+        core.trace.push({ kind: "frame", line });
+      },
+      log: (line: string): void => {
+        logs.push(line);
+      },
+      startAgy: startAgyIn(core),
+      canSteerTurns: true,
+      replySettleMs: NEVER_MS,
+      retryWaitMs: NEVER_MS,
+      cancelTimeoutMs: NEVER_MS,
+      mcpCallTimeoutMs: NEVER_MS,
+    },
+    stdin.iterable,
+  );
+  // The same object the launches write to, so what the model sets on the world (`canStart`) is what they read.
+  return Object.assign(core, {
+    harness,
+    stdin,
+    logs,
+    isInputClosed: false,
+    ...sessionEndOf(running, core.trace),
+  });
+}
+
+/** The launch of `agy` that can send: the last one, unless it exited or the session closed it. */
+function liveLaunch(world: ModelWorld): Launch | undefined {
+  const launch = world.launches.at(-1);
+  if (launch === undefined || launch.isClosed || launch.hasExited) {
+    return undefined;
+  }
+  return launch;
+}
+
+function liveAgent(world: ModelWorld): FakeAgy | undefined {
+  return liveLaunch(world)?.agent;
+}
+
+/** `agy` exits on its own: what it wrote is read, the prompt it was running ends, and its channel closes. */
+function exitAgent(world: ModelWorld): void {
+  const launch = liveLaunch(world);
+  if (launch === undefined) {
+    return;
+  }
+  launch.hasExited = true;
+  world.trace.push({ kind: "exited", launch: launch.index });
+  deliver(world, launch);
+  for (const open of launch.running.splice(0)) {
+    endPrompt(world, open, ENDED);
+  }
+  launch.agent.closeIncoming();
+}
+
+function agentReplies(world: ModelWorld): readonly AgentReply[] {
+  return world.launches.flatMap((launch) => launch.agent.replies);
+}
+
+function observedCount(world: ModelWorld): string {
+  const calls = world.launches.reduce((count, launch) => count + launch.agent.calls.length, 0);
+  return [world.trace.length, calls, world.logs.length, String(world.end.isSettled)].join("/");
+}
+
+/**
+ * Yields to the event loop until nothing observable changes for a few turns in a row. Each turn runs every timer due
+ * by then and the microtasks after it; no timer of the translator is due inside a run, so where this stops depends on
+ * the operations alone, not on how fast the machine is.
+ */
+async function settle(world: ModelWorld): Promise<void> {
+  let last = observedCount(world);
+  let quiet = 0;
+  for (let turn = 0; turn < MAX_SETTLE_TURNS; turn += 1) {
+    await Bun.sleep(0);
+    const now = observedCount(world);
+    if (now === last) {
+      quiet += 1;
+      if (quiet >= QUIET_TURNS) {
+        return;
+      }
+    } else {
+      quiet = 0;
+      last = now;
+    }
+  }
+  throw new Error(`the session never went quiet within ${MAX_SETTLE_TURNS} turns of the event loop`);
+}
+
+/** The live `agy` ends the prompt it is running with `answer`, and the translator reads all it wrote. */
+function finishPrompt(world: ModelWorld, answer: AcpAnswer): void {
+  const launch = liveLaunch(world);
+  if (launch !== undefined) {
+    finishRunning(world, launch, answer);
+  }
+}
+
+/** The translator reads the answers the live `agy` has written so far. */
+function deliverAnswers(world: ModelWorld): void {
+  const launch = liveLaunch(world);
+  if (launch !== undefined) {
+    deliver(world, launch);
+  }
+}
+
+function isHolding(world: ModelWorld): boolean {
+  const launch = liveLaunch(world);
+  return launch !== undefined && launch.running.length + launch.written.length > 0;
+}
+
+function closeInput(world: ModelWorld): void {
+  if (!world.isInputClosed) {
+    world.isInputClosed = true;
+    world.trace.push({ kind: "input_closed" });
+    world.stdin.end();
+  }
+}
+
+/**
+ * Closes Desktop's input and lets the session end: `agy` finishes every prompt still open, as it would once its work
+ * is done, until the session promise settles or no open prompt is left to finish.
+ */
+async function closeAndSettle(world: ModelWorld): Promise<void> {
+  closeInput(world);
+  await settle(world);
+  while (!world.end.isSettled && isHolding(world)) {
+    finishPrompt(world, END_TURN);
+    await settle(world);
+  }
+}
+
+function initialize(world: ModelWorld, requestId: string): void {
+  world.stdin.push(controlLine(requestId, { subtype: "initialize" }));
+}
+
+export type { ModelWorld };
+export {
+  agentReplies,
+  closeAndSettle,
+  closeInput,
+  deliverAnswers,
+  exitAgent,
+  finishPrompt,
+  initialize,
+  liveAgent,
+  liveLaunch,
+  settle,
+  startModelSession,
+};

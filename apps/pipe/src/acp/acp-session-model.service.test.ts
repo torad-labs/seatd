@@ -1,0 +1,135 @@
+import { expect, test } from "bun:test";
+import fc from "fast-check";
+import { SITUATIONS, type Situation, situationsOf } from "./_acp-session-model-coverage.ts";
+import { EXCEPTIONS, nameOf, runModel, unexcused } from "./_acp-session-model-exceptions.ts";
+import { type ModelOp, modelOpArb } from "./_acp-session-model-ops.ts";
+
+/*
+ * The generated session model: random orderings of what Desktop and `agy` can do, driven through the real
+ * `runAcpSession` with every edge in memory, the invariants of `_acp-session-invariants.ts` checked over the run's
+ * trace after every operation and again once Desktop's input closes. They cover the protocol (every request answered
+ * once, every frame in the contract, a clean close) and the data flow: every Desktop message reaches `agy` once and
+ * in order unless Desktop withdrew it or could not run it, every Desktop turn ends with one result naming its message
+ * and saying whether `agy` did its messages, and every text `agy` streams reaches Desktop once, in order. A failure is
+ * shrunk to its shortest sequence and printed with the command that replays it (CONTRIBUTING.md, "The session
+ * model"). The seed is in the property's name, which the runner prints whether the test passes, fails or times out:
+ * a unit test may not write output of its own (noConsole, and no `process` or Bun stdio in a unit test).
+ *
+ * Not generated, because what follows them needs real time to pass and the translator has no timer port to step:
+ * - an unsolicited reply ended by quiet (`armAcpIdleTimer`, `unsolicitedIdleMs`);
+ * - a reply step settled by quiet (`scheduleReplySettle`, `replySettleMs`);
+ * - a discarded attempt `agy` never retries (acp-turn-discard.service.ts, `retryWaitMs`);
+ * - a typed skill held for `agy`'s roster (`waitForRosterSettle`, `rosterSettleMs`);
+ * - a cancelled background prompt `agy` never answers (`waitForCancellingPrompt`, `cancelTimeoutMs`);
+ * - an MCP call or approval card Desktop never answers (`mcpCallTimeoutMs`);
+ * - an immediate reply that never lands holding shutdown (`finishImmediateControls`, a fixed second);
+ * - a peer inbox message's read (acp-inbox-cancel.service.ts, `readSettleMs`; the model has no peer inbox).
+ * The tunable durations are set far past a run, so none fires inside one; the fixed grace is reached only at the end,
+ * when a reply has not landed. Nor is `agy`'s transcript, which the model has no watcher for (no `wakeupWatch`): the
+ * reads of steered prompts, attempts `agy` throws away, and a turn ended at `agy`'s reply while background work holds
+ * its prompt (`endTurnAtReply`), the one turn whose result may come while `agy` still holds a prompt of it.
+ */
+
+const MAX_OPS = 40;
+/** Ten seconds or so on the build box, depending on its load; a slower runner checks fewer (CONTRIBUTING.md). */
+const RUNS = 5000;
+/**
+ * Generation and shrinking stop here, so a failure is reported with its replay command well before the test's own
+ * timeout; a slow box runs fewer orderings, never fewer than `MIN_RUNS`.
+ */
+const BUDGET_MS = 45_000;
+const MIN_RUNS = 1000;
+/** A run that hangs fails as itself, with its seed, instead of as the test's timeout. */
+const RUN_TIMEOUT_MS = 10_000;
+const TIMEOUT_MS = 90_000;
+const [DRAWN_SEED = 0] = fc.sample(fc.noBias(fc.integer()), 1);
+/** `ACP_MODEL_SEED` and `ACP_MODEL_PATH` replay a failure; a run without them draws a seed of its own. */
+const SEED = seedOf(Bun.env.ACP_MODEL_SEED);
+const PATH: string | undefined = Bun.env.ACP_MODEL_PATH;
+const THIS_FILE = "apps/pipe/src/acp/acp-session-model.service.test.ts";
+/** The coverage check's own, fixed draw. */
+const COVERAGE_SEED = 20_261_215;
+const COVERAGE_RUNS = 1000;
+/** The fixed draw takes about as long as a thousand runs of the property: a few seconds, given ten times that. */
+const COVERAGE_TIMEOUT_MS = 60_000;
+
+/** The seed to replay, refused at once when it is not an integer rather than run as `NaN`. */
+function seedOf(text: string | undefined): number {
+  if (text === undefined) {
+    return DRAWN_SEED;
+  }
+  const seed = Number(text);
+  if (text.trim() === "" || !Number.isSafeInteger(seed)) {
+    throw new Error(
+      `ACP_MODEL_SEED must be an integer, as a failure's replay command gives it; got "${text}"`,
+    );
+  }
+  return seed;
+}
+
+const sequenceArb: fc.Arbitrary<ModelOp[]> = fc.array(modelOpArb, { maxLength: MAX_OPS, size: "max" });
+
+function replayCommand(details: {
+  readonly seed: number;
+  readonly counterexamplePath: string | null;
+}): string {
+  return `ACP_MODEL_SEED=${details.seed} ACP_MODEL_PATH=${details.counterexamplePath ?? ""} bun test ${THIS_FILE}`;
+}
+
+test(
+  `over any ordering of Desktop and agent operations, every invariant holds (ACP_MODEL_SEED=${SEED})`,
+  async () => {
+    const details = await fc.check(
+      fc.asyncProperty(sequenceArb, async (ops) => {
+        expect(unexcused(await runModel(ops))).toEqual([]);
+      }),
+      {
+        numRuns: RUNS,
+        seed: SEED,
+        ...(PATH !== undefined && { path: PATH, endOnFailure: true }),
+        interruptAfterTimeLimit: BUDGET_MS,
+        timeout: RUN_TIMEOUT_MS,
+      },
+    );
+    if (details.failed) {
+      const report = fc.defaultReportMessage(details) ?? "";
+      throw new Error(`${report}\n${String(details.errorInstance)}\n\nReplay: ${replayCommand(details)}`);
+    }
+    let minimum = MIN_RUNS;
+    if (PATH !== undefined) {
+      minimum = 1;
+    }
+    expect(details.numRuns).toBeGreaterThanOrEqual(minimum);
+  },
+  TIMEOUT_MS,
+);
+
+test("each named exception still happens, so the table never outlives the behavior it excuses", async () => {
+  const shown: string[] = [];
+  for (const exception of EXCEPTIONS) {
+    const found = await runModel(exception.minimal);
+    const isShown = found.violations.some(
+      (violation) =>
+        nameOf(violation) === nameOf(exception) && exception.holdsFor(found.trace, violation.about),
+    );
+    if (isShown) {
+      shown.push(nameOf(exception));
+    }
+  }
+  expect(shown).toEqual(EXCEPTIONS.map(nameOf));
+});
+
+test(
+  "over a fixed draw, the generator reaches every interleaving the model names",
+  async () => {
+    const reached = new Map<Situation, number>();
+    for (const ops of fc.sample(sequenceArb, { seed: COVERAGE_SEED, numRuns: COVERAGE_RUNS })) {
+      const { trace } = await runModel(ops);
+      for (const situation of situationsOf(trace)) {
+        reached.set(situation, (reached.get(situation) ?? 0) + 1);
+      }
+    }
+    expect(SITUATIONS.filter((situation) => !reached.has(situation))).toEqual([]);
+  },
+  COVERAGE_TIMEOUT_MS,
+);
