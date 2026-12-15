@@ -6,14 +6,13 @@ import {
 } from "./acp-subagent-bindings.service.ts";
 import { abandonAwaitedStops, awaitSubagentStop } from "./acp-subagent-stop.service.ts";
 import type { DrawerState, SubagentStopWaiter } from "./acp-turn-drawer.types.ts";
+import { type ExternalTaskRegistration, registerTrackedTask } from "./acp-turn-external-tasks.service.ts";
 import {
   backgroundTrackedTasks,
   closeSubagentWatchers,
   completeTrackedTask,
   type ExternalTaskCompletion,
-  type ExternalTaskRegistration,
   hasBackgroundTasks,
-  registerTrackedTask,
 } from "./acp-turn-tasks.service.ts";
 
 /*

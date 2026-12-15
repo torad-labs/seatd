@@ -5,6 +5,7 @@ import { settleElicitationCard } from "./acp-elicitation.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { resetAcpMcp } from "./acp-session-bridge.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
+import type { PendingPermission } from "./acp-session-state.types.ts";
 
 /*
  * Stopping and detaching an `agy` turn or dead process: cancels open Desktop permission questions and elicitations,
@@ -12,21 +13,32 @@ import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.
  * roster, bridge sessions, and transcript flush) when detaching a dead or hung `agy`.
  */
 
-function dropPendingPermissions(state: AcpSessionState, modeChange = false): void {
+/** One pending question, answered as cancelled: the card (if any) closed, the agent told, the caller settled. */
+function cancelPendingPermission(
+  state: AcpSessionState,
+  pending: PendingPermission,
+  isModeChange: boolean,
+): void {
+  if (pending.kind === "elicitation") {
+    settleElicitationCard(state.live, pending, "Cancelled.");
+    state.live?.connection.respond(pending.agyRequestId, { action: "cancel" });
+    return;
+  }
+  if (pending.kind === "place" || pending.kind === "change") {
+    let reason = "Session approval cancelled: the turn ended or was interrupted.";
+    if (isModeChange) {
+      reason = "Session approval cancelled: Desktop switched to dontAsk.";
+    }
+    pending.resolve(reason);
+    return;
+  }
+  state.live?.connection.respond(pending.agyRequestId, permissionOutcomeOf(undefined));
+}
+
+function dropPendingPermissions(state: AcpSessionState, isModeChange = false): void {
   for (const [questionId, pending] of state.pendingPermissions.entries()) {
-    if (!modeChange || pending.kind !== "elicitation") {
-      if (pending.kind === "elicitation") {
-        settleElicitationCard(state.live, pending, "Cancelled.");
-        state.live?.connection.respond(pending.agyRequestId, { action: "cancel" });
-      } else if (pending.kind === "place") {
-        let reason = "Session approval cancelled: the turn ended or was interrupted.";
-        if (modeChange) {
-          reason = "Session approval cancelled: Desktop switched to dontAsk.";
-        }
-        pending.resolve(reason);
-      } else {
-        state.live?.connection.respond(pending.agyRequestId, permissionOutcomeOf(undefined));
-      }
+    if (!isModeChange || pending.kind !== "elicitation") {
+      cancelPendingPermission(state, pending, isModeChange);
       state.pendingPermissions.delete(questionId);
       state.deps.writeLine(controlCancelRequest(questionId));
     }

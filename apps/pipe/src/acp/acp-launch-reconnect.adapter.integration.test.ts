@@ -152,7 +152,7 @@ function endedCall(): JsonRecord {
 }
 
 test(
-  "a resumed call has its own attribution but no cancellation handle",
+  "a resumed call's shell is stopped through its own connection",
   async () => {
     await inReconnectScene(async (scene) => {
       const started: End[] = [];
@@ -168,9 +168,10 @@ test(
         await recorded(next, OPEN_CALL);
         expect(attributedPid(next, OPEN_CALL)).toBe(resumed.pid);
         expect(await scene.stop(taskRowId(scene.emitted, OPEN_CALL))).toMatchObject({
-          response: { subtype: "error" },
+          response: { subtype: "success" },
         });
-        expect(resumed.signalCode).toBeNull();
+        await resumed.exited;
+        expect(resumed.signalCode).toBe("SIGTERM");
       } finally {
         endEach(started);
       }

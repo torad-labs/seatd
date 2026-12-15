@@ -27,7 +27,7 @@ import {
 import { endOwned } from "./_acp-owned-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
-import { agyCommandStops } from "./acp-command-stop.adapter.ts";
+import { witnessLaunchesOf } from "./acp-command-stop.adapter.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 import type { CommandStopTarget } from "./acp-session-deps.types.ts";
@@ -77,7 +77,8 @@ async function inSessionScene(body: (world: SessionScene) => Promise<void>): Pro
         return { kind: "result", result: {} };
       },
       {
-        stopCommand: (target: CommandStopTarget) => agyCommandStops.stopCommand(target),
+        stopCommand: (target: CommandStopTarget) =>
+          witnessLaunchesOf({ rootPid: process.pid, witnessDir: scene.witness.dir }).stopCommand(target),
       },
     );
     const transcript = createFakeWakeupWatch();
@@ -237,7 +238,7 @@ test("alike calls keep each its own shell, whatever order they read in and whate
   });
 });
 
-test("a background task name and a witnessed PID do not authorize cancellation", async () => {
+test("a witnessed command started as a background task is stopped, and the shell ends", async () => {
   await inSessionScene(async (world) => {
     const line = await announced(world, "call-a", STEP);
     await backgrounded(world, "call-a", STEP);
@@ -245,8 +246,18 @@ test("a background task name and a witnessed PID do not authorize cancellation",
     await waitReady(shell);
     await recorded(world.scene.witness, "call-a");
     expect(await world.stop(taskRowId(world.emitted, taskOf(STEP)))).toMatchObject({
-      response: { subtype: "error" },
+      response: { subtype: "success" },
     });
-    expect(shell.signalCode).toBeNull();
+    await shell.exited;
+    expect(shell.signalCode).toBe("SIGTERM");
+    world.endTask(STEP);
+    await waitUntil(() =>
+      world.emitted.some(
+        (entry) =>
+          entry.subtype === "task_notification" &&
+          entry.tool_use_id === taskOf(STEP) &&
+          entry.status === "stopped",
+      ),
+    );
   });
 });

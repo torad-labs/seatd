@@ -16,7 +16,7 @@ import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.
 const NOT_STOPPED: Readonly<Record<Exclude<CommandStop, "stopped">, string>> = {
   none: "stop_task: the command is no longer running",
   ambiguous: "stop_task: more than one command could belong to this task, so nothing was stopped",
-  unidentified: "stop_task: Gemini provides no per-command cancellation handle, so nothing was stopped",
+  unidentified: "stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped",
 };
 
 function stoppedReply(

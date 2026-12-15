@@ -104,6 +104,7 @@ function isDuplicateRecentPlanner(
 function registerBackgroundTask(
   live: LiveSession,
   step: Extract<WakeupTranscriptStep, { readonly kind: "tool_result" }>,
+  originToolUseId?: string,
 ): void {
   if (step.status === "RUNNING" && step.backgroundTaskId !== undefined) {
     live.drawer.registerExternalTask({
@@ -112,6 +113,7 @@ function registerBackgroundTask(
       description: step.backgroundDescription ?? "Background command",
       isBackgrounded: true,
       command: step.backgroundDescription,
+      ...(originToolUseId !== undefined && { originToolUseId }),
     });
   }
 }

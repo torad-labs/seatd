@@ -49,8 +49,8 @@ function handleAcpTranscriptStep(state: WakeupState, step: WakeupTranscriptStep)
   }
   if (step.kind === "tool_result") {
     if (step.status === "RUNNING" && step.backgroundTaskId !== undefined) {
-      registerBackgroundTask(live, step);
       const backgrounded = backgroundedToolOf(state.openAcpTools, step.backgroundDescription);
+      registerBackgroundTask(live, step, backgrounded);
       if (backgrounded !== undefined) {
         settleOpenAcpTool(state, live, backgrounded, step);
         armAcpIdleTimer(state);
@@ -106,10 +106,11 @@ function handleTranscriptToolResult(
     return;
   }
   const toolCallId = state.pendingTranscriptTools.shift();
+  // The paired card still holds its task until `onUpdate` ends it, which is what the background task inherits.
+  registerBackgroundTask(live, step, toolCallId);
   if (toolCallId !== undefined) {
     live.drawer.onUpdate(toolResultUpdateOf(toolCallId, step));
   }
-  registerBackgroundTask(live, step);
 }
 
 type WakeupMessageStep = Extract<WakeupTranscriptStep, { readonly kind: "wakeup_message" }>;
@@ -160,9 +161,15 @@ function handleUserTurnStep(
     observeInputRead(state.session, undefined);
   }
   if (step.kind === "tool_result" && live !== undefined) {
-    registerBackgroundTask(live, step);
+    let origin: string | undefined;
+    if (step.status === "RUNNING" && step.backgroundTaskId !== undefined) {
+      origin = backgroundedToolOf(state.session.steer.openForegroundTools, step.backgroundDescription);
+      registerBackgroundTask(live, step, origin);
+    } else {
+      registerBackgroundTask(live, step);
+    }
     if (isTurnRunning && step.status === "RUNNING" && step.backgroundTaskId !== undefined) {
-      observeToolBackgrounded(state.session, step);
+      observeToolBackgrounded(state.session, step, origin);
     }
   } else if (isTurnRunning && step.kind === "planner") {
     flushUserTurnPlannerStep(state, step);

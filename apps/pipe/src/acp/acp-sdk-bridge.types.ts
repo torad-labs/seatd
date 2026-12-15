@@ -34,6 +34,17 @@ interface SdkBridgeOptions {
     message: JsonRecord,
     options: { signal: AbortSignal },
   ): Promise<true | string>;
+  /** Whether the named server is one of this session's Desktop SDK servers, with a manifest Desktop entrusted us. */
+  isIntendedServer?(serverName: string): boolean;
+  /**
+   * Asked once after Desktop refuses a call as unapproved: presents the call's own card and resolves true once the
+   * person approves it, so the bridge may retry the call once. Not called for calls that ran approved.
+   */
+  onApprovalRefusal?(
+    serverName: string,
+    message: JsonRecord,
+    options: { signal: AbortSignal },
+  ): Promise<true | string>;
   forward(serverName: string, message: JsonRecord): Promise<JsonRecord | undefined>;
   externalHttpOf?(serverName: string, routeId: string): RemoteMcpServer | undefined;
   manifestOf?(serverName: string): SdkMcpManifest | undefined;

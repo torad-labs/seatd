@@ -1,7 +1,7 @@
 import type { AcpAnswer, JsonRecord, ParsedMcpServers } from "./acp.types.ts";
 import { upstreamModelOf } from "./acp-args.policy.ts";
 import { desktopPromptOf } from "./acp-brief.policy.ts";
-import { permissionOutcomeOf, pickPermissionOption, unusableReasonOf } from "./acp-control.policy.ts";
+import { unusableReasonOf } from "./acp-control.policy.ts";
 import { controlError, controlOk, initializedResponse } from "./acp-control-frames.policy.ts";
 import { unsupportedReplyOf } from "./acp-desktop-commands.policy.ts";
 import { settleElicitationResponse } from "./acp-elicitation.service.ts";
@@ -29,8 +29,7 @@ import { writeContextUsage } from "./acp-session-context.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import { slashCommandsOf } from "./acp-session-live.service.ts";
 import { type AcpSessionState, storeManifests } from "./acp-session-mcp.service.ts";
-import type { PendingPermission } from "./acp-session-state.types.ts";
-import { permissionDecision } from "./acp-start-session-approval.service.ts";
+import { settleToolPermission } from "./acp-session-settle.service.ts";
 import { steerQueuedUser } from "./acp-turn-steer.service.ts";
 
 function persistParsedMcp(state: AcpSessionState, parsed: ParsedMcpServers): void {
@@ -222,27 +221,6 @@ async function handleApplyFlagSettings(
   if (!state.isClosed) {
     state.deps.writeLine(controlOk(requestId));
   }
-}
-
-function settleToolPermission(
-  state: AcpSessionState,
-  pending: Exclude<PendingPermission, { readonly kind: "elicitation" }>,
-  response: JsonRecord,
-): void {
-  const decision = permissionDecision(response, pending);
-  if (pending.kind === "place") {
-    pending.resolve(decision);
-    return;
-  }
-  let choice: "allow" | "reject" = "reject";
-  if (decision === true && !(pending.placeKey !== undefined && state.launchRules?.isDenied === true)) {
-    choice = "allow";
-  }
-  const picked = pickPermissionOption(pending.options, choice);
-  if (state.isTurnRunning && choice === "allow" && picked !== undefined && pending.placeKey !== undefined) {
-    state.approvedSessionPlaces.add(pending.placeKey);
-  }
-  state.live?.connection.respond(pending.agyRequestId, permissionOutcomeOf(picked));
 }
 
 function handleControlResponse(state: AcpSessionState, line: JsonRecord): void {

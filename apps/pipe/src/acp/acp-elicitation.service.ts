@@ -232,7 +232,7 @@ function closeOpenCardsForHuman(state: AcpSessionState, line: JsonRecord, isBusy
     if (pending.kind === "elicitation") {
       settleElicitationCard(state.live, pending, "Answered in chat.");
       state.live?.connection.respond(pending.agyRequestId, { action: "cancel" });
-    } else if (pending.kind === "place") {
+    } else if (pending.kind === "place" || pending.kind === "change") {
       pending.resolve("Session approval cancelled by a new chat message.");
     } else {
       const denied = pickPermissionOption(pending.options, "reject");

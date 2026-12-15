@@ -279,12 +279,12 @@ test("a command whose process is already gone is answered as not stopped, and en
   expect(notificationsOf(harness.emitted)).not.toContain("stopped");
 });
 
-test("a command without a per-command cancellation handle is refused and keeps its reported outcome", async () => {
+test("a command no launch of which was witnessed is refused and keeps its reported outcome", async () => {
   const { harness } = await stopScenario("unidentified");
   expect(findControlReply(harness.emitted, "stop-1")).toMatchObject({
     response: {
       subtype: "error",
-      error: "stop_task: Gemini provides no per-command cancellation handle, so nothing was stopped",
+      error: "stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped",
     },
   });
   expect(notificationsOf(harness.emitted)).not.toContain("stopped");

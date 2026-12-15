@@ -8,8 +8,9 @@ import {
   startChannelDrains,
   writeChannelJson,
 } from "./acp-channel-io.adapter.ts";
-import { agyCommandStops } from "./acp-command-stop.adapter.ts";
+import { unwitnessedCommandStops, witnessLaunchesOf } from "./acp-command-stop.adapter.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
+import type { ConnectionLaunches } from "./acp-session-deps.types.ts";
 
 /*
  * Stdio JSON-RPC subprocess channel for `seatd-pipe --acp`: spawns an ACP-speaking binary, bounds non-prompt
@@ -94,13 +95,26 @@ function connectionOfChannel(channel: AgyChannel, witness: LaunchWitness | undef
       }),
     }),
     lastWords: (): string => channel.stderrTail,
-    launches: agyCommandStops,
+    launches: launchesOf(witness, logToStderr),
     close: (): void => {
       closeChannel(channel);
       // The agent's shells that outlive it read no folder then: a shim that finds none runs its shell as it is.
       witness?.close();
     },
   };
+}
+
+/** The one line channel-side failures share with the other stderr diagnostics. */
+function logToStderr(line: string): void {
+  process.stderr.write(`${line}\n`);
+}
+
+/** The witness of this connection bounds what a stop may signal; no witness at all refuses rather than guesses. */
+function launchesOf(witness: LaunchWitness | undefined, log: (line: string) => void): ConnectionLaunches {
+  if (witness === undefined) {
+    return unwitnessedCommandStops;
+  }
+  return witnessLaunchesOf({ rootPid: process.pid, witnessDir: witness.dir, log });
 }
 
 function createBunAcpConnection(
