@@ -19,6 +19,15 @@ async function rpc(server,id,method,params) {
     method:"POST", headers:{...server.headers,"Content-Type":"application/json"},
     body:JSON.stringify({jsonrpc:"2.0", id, method, params}),
   });
+  if (method === "initialize") {
+    const session = response.headers.get("mcp-session-id");
+    if (!session) throw Error("no negotiated session");
+    server.headers["mcp-session-id"] = session;
+  }
+  if (id === undefined) {
+    if (response.status !== 202) throw Error("notification not accepted");
+    return;
+  }
   const reply = await response.json();
   if (reply.id !== id) throw Error("incorrect reply id");
   return reply.result;
@@ -30,10 +39,17 @@ async function discover() {
     if (!(await file.exists())) continue;
     const entries = [];
     for (const [name,server] of Object.entries((await file.json()).mcpServers)) {
+      const init = await rpc(server,"init-"+name,"initialize",{
+        protocolVersion:"2025-06-18",capabilities:{},clientInfo:{name:"agent",version:"1"}
+      });
+      await rpc(server,undefined,"notifications/initialized",{});
       const listing = await rpc(server,"list-"+name,"tools/list",{});
       for (const tool of listing.tools) {
         const proof = tool.inputSchema?.properties?.proof?.const;
-        if (proof) entries.push({server, name:tool.name, proof});
+        if (proof) {
+          if (init.serverInfo.name !== name || !init.capabilities.tools) throw Error("wrong registered server");
+          entries.push({server, name:tool.name, proof});
+        }
       }
     }
     return entries;
@@ -68,12 +84,25 @@ function manifestOf(server: string, names: readonly string[], expected: Map<stri
       inputSchema: { type: "object", properties: { proof: { type: "string", const: proof } } },
     };
   });
-  return { toolsListResult: { tools } };
+  return {
+    initializeResult: {
+      protocolVersion: "2025-06-18",
+      capabilities: { tools: {} },
+      serverInfo: { name: server, version: "1" },
+    },
+    toolsListResult: { tools },
+  };
 }
 
 function answer(frame: JsonRecord, expected: Map<string, string>, sent: Map<string, string>): JsonRecord {
   const request = recordField(frame, "request");
   const message = recordField(request, "message");
+  if (message?.method === "notifications/initialized") {
+    return {
+      type: "control_response",
+      response: { subtype: "success", ...wireObject([["request_id", frame.request_id]]), response: {} },
+    };
+  }
   const params = recordField(message, "params");
   const proof = stringField(recordField(params, "arguments"), "proof");
   const route = `${stringField(request, "server_name")}:${stringField(params, "name")}`;
