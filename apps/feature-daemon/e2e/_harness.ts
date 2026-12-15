@@ -62,6 +62,7 @@ export interface BootOptions
     | "activityHistoryEntries"
     | "maxSeats"
     | "attemptLimits"
+    | "taskSignalStallMs"
     | "processObserver"
   > {
   readonly launcher?: TestRootOptions["launcher"];

@@ -148,6 +148,13 @@ describe("fleet help", () => {
     expect(helpCommandJson("upgrade").flags).toContainEqual(
       expect.objectContaining({ name: "--check", value: false }),
     );
+    expect(pageText("taskSignals")).toContain("enable <episode-id> <role> [parent-task-id] [--extended]");
+    expect(helpCommandJson("taskSignals").flags).toContainEqual(
+      expect.objectContaining({ name: "--extended", value: false }),
+    );
+    expect(helpCommandJson("taskSignals").flags).toContainEqual(
+      expect.objectContaining({ name: "--jsonl", value: false }),
+    );
     expect(helpCommandJson("taskSignals").flags).toContainEqual(
       expect.objectContaining({ name: "--timeout", value: true }),
     );

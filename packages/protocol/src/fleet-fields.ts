@@ -19,15 +19,25 @@ interface FleetCheck extends JsonObject {
   readonly program?: string;
 }
 
+function isCommit(value: JsonValue | undefined): value is string {
+  return typeof value === "string" && COMMIT.test(value);
+}
+
+function isDigest(value: JsonValue | undefined): value is string {
+  return typeof value === "string" && DIGEST.test(value);
+}
+
+function isFailedCheck(row: JsonObject): boolean {
+  return count(row.exitCode) && row.exitCode > 0 && isCommit(row.commit) && isDigest(row.digest);
+}
+
 function isCheck(value: JsonValue | undefined): value is FleetCheck {
   return (
     isJsonObjectValue(value) &&
     only(value, ["commit", "digest", "program"]) &&
-    typeof value.commit === "string" &&
-    COMMIT.test(value.commit) &&
-    typeof value.digest === "string" &&
-    DIGEST.test(value.digest) &&
-    (value.program === undefined || (typeof value.program === "string" && DIGEST.test(value.program)))
+    isCommit(value.commit) &&
+    isDigest(value.digest) &&
+    (value.program === undefined || isDigest(value.program))
   );
 }
 
@@ -150,6 +160,9 @@ export {
   fleetCheckVerifier,
   intervention,
   isCheck,
+  isCommit,
+  isDigest,
+  isFailedCheck,
   key,
   label,
   matchesFleetArtifact,

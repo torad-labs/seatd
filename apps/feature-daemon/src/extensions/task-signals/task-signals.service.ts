@@ -11,23 +11,38 @@ import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { IdSource } from "#kernel/id-source.port.ts";
 import type { Principal } from "#kernel/principal.ts";
 import type { Result } from "#kernel/result.ts";
+import { formatSeatId } from "#kernel/seat-id.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
-import type { FeatureServices, VerbExtensionFactory } from "#server/feature-ports.port.ts";
+import type { FeatureServices } from "#server/feature-ports.port.ts";
 import type {
   ExtensionCall,
   ExtensionVerb,
   ExtensionWaits,
   VerbExtension,
 } from "#server/verb-extension.port.ts";
+import { activity, exitStatus, fleetOutcome, observationsAt, prompts } from "./task-observations.service.ts";
+
+import {
+  DISABLED,
+  eventsAfter,
+  forget,
+  publish,
+  publishBatch,
+  type Task,
+  unlink,
+} from "./task-window.service.ts";
 
 type Enable = Extract<TaskSignalRequest, { action: "enable" }>;
 type Reply = ParseResult<JsonObject>;
-type Listener = (reply: Reply) => void;
+
+type Seats = Pick<FeatureServices["seats"], "seatOf" | "liveRun" | "isAlive" | "exitedFacts">;
 
 interface Runs {
+  defer(run: () => void): void;
   seatOf(name: SeatName): SeatName;
   liveRun(seat: SeatName): EpisodeId | undefined;
   isAlive(seat: SeatName): boolean;
+  readonly exitedFacts: Seats["exitedFacts"];
   watch(seat: SeatName, changed: () => void): () => void;
   uuid(): string;
   now(): number;
@@ -37,23 +52,6 @@ interface State {
   readonly runs: Runs;
   readonly tasks: Map<SeatName, Task>;
 }
-
-interface Task {
-  readonly id: string;
-  readonly episode: string;
-  readonly role: Enable["role"];
-  readonly events: JsonObject[];
-  readonly listeners: Set<Listener>;
-  isCompleted: boolean;
-  unwatch(): void;
-}
-
-// A small replay window for a local reader between calls, never the seat's output ring or durable journal.
-const WINDOW_SIZE = 64;
-const DISABLED = err({
-  code: "BACKEND_DENIED",
-  reason: "task signals are not enabled for this run",
-} as const);
 
 function target(args: JsonObject | undefined): SeatName | undefined {
   if (typeof args?.seat !== "string") {
@@ -66,42 +64,7 @@ function target(args: JsonObject | undefined): SeatName | undefined {
   return undefined;
 }
 
-function publish(task: Task, event: JsonObject): Reply {
-  task.events.push(event);
-  if (task.events.length > WINDOW_SIZE) {
-    task.events.shift();
-  }
-  // A waiting reader hears one reply, so it leaves the set as it is answered.
-  const waiting = [...task.listeners];
-  task.listeners.clear();
-  for (const notify of waiting) {
-    notify(ok({ events: [event] }));
-  }
-  return ok(event);
-}
-
-/** An up-to-date reader waits on the daemon's normal deadline, disconnect and quiesce machinery. */
-async function eventsAfter(task: Task, after: string | undefined, waits: ExtensionWaits): Promise<Reply> {
-  if (after === undefined) {
-    return ok({ events: task.events.slice() });
-  }
-  const index = task.events.findIndex((event) => event.event_id === after);
-  if (index < 0) {
-    return err({ code: "BACKEND_DENIED", reason: "unknown or expired task signal cursor" });
-  }
-  if (index + 1 < task.events.length) {
-    return ok({ events: task.events.slice(index + 1) });
-  }
-  const next = Promise.withResolvers<Reply>();
-  task.listeners.add(next.resolve);
-  try {
-    return await Promise.race([next.promise, waits.ended().then(() => ok({ events: [] }))]);
-  } finally {
-    task.listeners.delete(next.resolve);
-  }
-}
-
-function eventOf(runs: Runs, task: Task, detail: JsonObject): JsonObject {
+function eventOf(runs: Pick<Runs, "now" | "uuid">, task: Task, detail: JsonObject): JsonObject {
   return {
     source: "seatd",
     [TASK_KEYS.event]: runs.uuid(),
@@ -113,31 +76,27 @@ function eventOf(runs: Runs, task: Task, detail: JsonObject): JsonObject {
   };
 }
 
-function forget(tasks: Map<SeatName, Task>, seat: SeatName, task: Task): void {
-  tasks.delete(seat);
-  task.unwatch();
-  task.events.length = 0;
-  const waiting = [...task.listeners];
-  task.listeners.clear();
-  for (const notify of waiting) {
-    notify(DISABLED);
+function finishRun(
+  state: State,
+  task: Task,
+  { seat, generation }: { seat: SeatName; generation: EpisodeId },
+): void {
+  const { tasks, runs } = state;
+  if (tasks.get(seat) !== task) {
+    return;
   }
-}
-
-/**
- * A parent that ends normally stays an observed fact in its children's windows. Only the host's explicit
- * revocation withdraws the link, and then from the child's opening event alone: the event and its id stay,
- * so a child's reader keeps its cursor and still sees its run open.
- */
-function unlink(tasks: Map<SeatName, Task>, parent: Task): void {
-  for (const child of tasks.values()) {
-    const index = child.events.findIndex((event) => event[TASK_KEYS.parent] === parent.id);
-    const opening = child.events[index];
-    if (opening !== undefined) {
-      const { [TASK_KEYS.parent]: _revoked, ...rest } = opening;
-      child.events[index] = rest;
+  if (task.listeners.size > 0) {
+    const batch: JsonObject[] = [];
+    if (task.isExtended) {
+      const status = exitStatus(runs.exitedFacts?.(formatSeatId(generation)));
+      if (status !== undefined) {
+        batch.push(eventOf(runs, task, status));
+      }
     }
+    batch.push(eventOf(runs, task, { kind: "seat_exited", provenance: "observed" }));
+    publishBatch(task, batch);
   }
+  forget(tasks, seat, task);
 }
 
 function enable(state: State, seat: SeatName, request: Enable): Reply {
@@ -164,7 +123,7 @@ function enable(state: State, seat: SeatName, request: Enable): Reply {
     role: request.role,
     events: [],
     listeners: new Set(),
-    isCompleted: false,
+    ...observationsAt(runs.now(), request.extended === true),
     unwatch: runs.watch(seat, () => {
       if (tasks.get(seat) !== task) {
         return;
@@ -176,10 +135,10 @@ function enable(state: State, seat: SeatName, request: Enable): Reply {
         }
         return;
       }
-      if (task.listeners.size > 0) {
-        publish(task, eventOf(runs, task, { kind: "seat_exited", provenance: "observed" }));
-      }
-      forget(tasks, seat, task);
+      // The registry announces death before the transition stamps its reason (including a host kill).
+      // Read that generation's facts after its effects, still before the next I/O turn.
+      task.unwatch();
+      runs.defer(() => finishRun(state, task, { seat, generation }));
     }),
   };
   tasks.set(seat, task);
@@ -211,7 +170,7 @@ function change(
     return DISABLED;
   }
   if (request.kind === "completion") {
-    // A task completes once; a consumer counting completions must never see a second.
+    // An attempt completes once. Only a successful fleet retry reopens it.
     if (task.isCompleted) {
       return err({ code: "BACKEND_DENIED", reason: "this task already reported its completion" });
     }
@@ -225,8 +184,8 @@ function change(
 }
 
 /** A run has no signal state or watcher until the host enables one. Nothing is inherited at spawn or adoption. */
-function extensionOf(runs: Runs): VerbExtension {
-  const state: State = { runs, tasks: new Map() };
+function extensionOf(state: State): VerbExtension {
+  const { runs } = state;
 
   function parse(args: JsonObject | undefined): Result<ExtensionCall, string> {
     const parsed = parseTaskSignal(args);
@@ -264,14 +223,76 @@ function extensionOf(runs: Runs): VerbExtension {
   return { capabilities: [TASK_SIGNALS_CAPABILITY], verbs: new Map([["taskSignals", verb]]) };
 }
 
-export function taskSignals(clock: Clock, ids: IdSource): VerbExtensionFactory {
-  return ({ seats, seatChanges }: FeatureServices): VerbExtension =>
-    extensionOf({
-      seatOf: seats.seatOf,
-      liveRun: seats.liveRun,
-      isAlive: seats.isAlive,
-      watch: seatChanges.watch,
-      uuid: () => ids.uuid(),
-      now: () => clock.now(),
-    });
+interface SignalServices {
+  readonly seats: Seats;
+  readonly seatChanges: FeatureServices["seatChanges"];
+}
+
+interface TaskSignals {
+  extension(services: SignalServices): VerbExtension;
+  readonly sink: {
+    onActivityReading(seat: SeatName, reading: Parameters<typeof activity>[1]): void;
+    onPromptCounts(seat: SeatName, counts: Parameters<typeof prompts>[1]): void;
+    onFleetOutcome(seat: SeatName, outcome: Parameters<typeof fleetOutcome>[1]): void;
+  };
+}
+
+const DEFAULT_STALL_MS = 60_000;
+
+export function createTaskSignals(
+  clock: Pick<Clock, "now" | "defer">,
+  ids: Pick<IdSource, "uuid">,
+  { stallThresholdMs = DEFAULT_STALL_MS }: { readonly stallThresholdMs?: number | undefined } = {},
+): TaskSignals {
+  const tasks = new Map<SeatName, Task>();
+  const source = { now: (): number => clock.now(), uuid: (): string => ids.uuid() };
+
+  function emit(task: Task, detail: JsonObject | undefined): void {
+    if (detail !== undefined) {
+      publish(task, eventOf(source, task, detail));
+    }
+  }
+
+  return {
+    extension({ seats, seatChanges }: SignalServices): VerbExtension {
+      return extensionOf({
+        tasks,
+        runs: {
+          seatOf: seats.seatOf,
+          liveRun: seats.liveRun,
+          isAlive: seats.isAlive,
+          exitedFacts: seats.exitedFacts,
+          watch: seatChanges.watch,
+          defer: clock.defer,
+          ...source,
+        },
+      });
+    },
+    sink: {
+      onActivityReading(seat: SeatName, reading: Parameters<typeof activity>[1]): void {
+        const task = tasks.get(seat);
+        if (task?.isExtended === true) {
+          emit(task, activity(task, reading, { stallThresholdMs }));
+        }
+      },
+      onPromptCounts(seat: SeatName, counts: Parameters<typeof prompts>[1]): void {
+        const task = tasks.get(seat);
+        if (task?.isExtended === true) {
+          const changes = prompts(task, counts);
+          if (changes.length > 0) {
+            publishBatch(
+              task,
+              changes.map((detail) => eventOf(source, task, detail)),
+            );
+          }
+        }
+      },
+      onFleetOutcome(seat: SeatName, outcome: Parameters<typeof fleetOutcome>[1]): void {
+        const task = tasks.get(seat);
+        if (task !== undefined) {
+          emit(task, fleetOutcome(task, outcome));
+        }
+      },
+    },
+  };
 }

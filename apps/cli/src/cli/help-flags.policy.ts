@@ -145,6 +145,10 @@ const FLAG_OVERRIDES: Partial<Record<CommandName, Readonly<Record<string, string
     "--remain-on-exit": "keep the terminal after exit, not its workspace",
   },
   attemptLeases: ATTEMPT_FLAGS,
+  taskSignals: {
+    "--jsonl": "events only: print one validated signal record per line",
+    "--extended": "enable only: add behavioral, retry, budget and exit events and verifier check metadata",
+  },
   fleet: {
     "--check":
       "review only: run in the repo without arguments or shell code; relative paths start in your directory",
@@ -258,7 +262,7 @@ const EXTRA_OPERANDS: Partial<Record<CommandName, readonly HelpOperand[]>> = {
   ],
   taskSignals: [
     {
-      label: "enable <episode-id> <role> [parent-task-id]",
+      label: "enable <episode-id> <role> [parent-task-id] [--extended]",
       description: "random UUIDv4; lead, worker, reviewer or verifier",
     },
     {
@@ -266,7 +270,7 @@ const EXTRA_OPERANDS: Partial<Record<CommandName, readonly HelpOperand[]>> = {
       description: "intervention, correction, completion or verifier pass|fail",
     },
     {
-      label: "events <task-id> [after-event-id]",
+      label: "events <task-id> [after-event-id] [--jsonl]",
       description: "read this run's window; wait for events after a cursor, up to --timeout",
     },
     { label: "disable", description: "forget this run's events immediately" },

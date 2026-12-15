@@ -13,7 +13,7 @@ import { createAttemptLeases } from "../extensions/attempt-leases/attempt-leases
 import { fleetExtension } from "../extensions/fleet/fleet.service.ts";
 import { createFleetObserver } from "../extensions/fleet/fleet-observer.service.ts";
 import type { TaskStore } from "../extensions/fleet/task-store.port.ts";
-import { taskSignals } from "../extensions/task-signals/task-signals.service.ts";
+import { createTaskSignals } from "../extensions/task-signals/task-signals.service.ts";
 import type { RootBase } from "./daemon-base.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
 
@@ -30,7 +30,7 @@ interface AttemptLimits {
 
 function compiledExtensions(
   base: RootBase,
-  management: VerbExtensionFactory,
+  { signals, management }: { signals: VerbExtensionFactory; management: VerbExtensionFactory },
   options: SupervisionOptions,
 ): DaemonExtensions {
   const { config, parts, stack } = options;
@@ -53,7 +53,7 @@ function compiledExtensions(
       }),
     );
   return {
-    verbs: [taskSignals(base.clock, base.ids), management, attempts],
+    verbs: [signals, management, attempts],
     episodes: NO_EPISODE_EXTENSIONS,
   };
 }
@@ -63,6 +63,7 @@ interface SupervisionOptions {
   readonly parts: {
     readonly storage?: "memory" | "sqlite";
     readonly extensions?: DaemonExtensions;
+    readonly taskSignalStallMs?: number;
     readonly attemptLimits?: AttemptLimits | undefined;
   };
   readonly stack: AsyncDisposableStack;
@@ -106,6 +107,7 @@ export function supervisionOf(
   options: SupervisionOptions,
 ): {
   readonly observer: ReturnType<typeof createFleetObserver>;
+  readonly onActivityReading: ReturnType<typeof createTaskSignals>["sink"]["onActivityReading"];
   readonly extensions: DaemonExtensions;
 } {
   const now = (): number => base.clock.now();
@@ -119,23 +121,35 @@ export function supervisionOf(
       openAtStart.add(episode.id);
     }
   }
-  const observer = createFleetObserver(base.ids.uuid(), { now, ledger: () => store(false) });
+  const { sink, extension } = createTaskSignals(base.clock, base.ids, {
+    stallThresholdMs: options.parts.taskSignalStallMs,
+  });
+  const observer = createFleetObserver(base.ids.uuid(), {
+    now,
+    ledger: () => store(false),
+    onPrompts: sink.onPromptCounts,
+  });
   return {
     observer,
+    onActivityReading: sink.onActivityReading,
     extensions:
       options.parts.extensions ??
       compiledExtensions(
         base,
-        (features: FeatureServices): VerbExtension =>
-          fleetExtension({
-            features,
-            episodes,
-            openAtStart,
-            observer,
-            store,
-            now,
-            outbox: { stampMessage, sizeRefusalOf, find: base.storage.deliveries.findManaged },
-          }),
+        {
+          signals: extension,
+          management: (features: FeatureServices): VerbExtension =>
+            fleetExtension({
+              features,
+              signals: sink,
+              episodes,
+              openAtStart,
+              observer,
+              store,
+              now,
+              outbox: { stampMessage, sizeRefusalOf, find: base.storage.deliveries.findManaged },
+            }),
+        },
         options,
       ),
   };

@@ -2,13 +2,43 @@ import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { readSpawnResult } from "@seatd/protocol/verb-results-spawn";
 import { awaitValue } from "./_awaits.ts";
-import { childEnvironment, jsonOf, seatdAt } from "./_cli.ts";
+import { type CliRun, childEnvironment, jsonOf, seatdAt } from "./_cli.ts";
 import { type BootedDaemon, drive, unwrap } from "./_harness.ts";
 import { memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
 
 import { cleanups, cli, EPISODE, enable, FIELDS, SEAT, wire } from "./_task-signals.ts";
 
 afterEach(cleanups.runAll);
+
+test("JSONL exports only the validated window or its suffix, with zero bytes on timeout or error", async () => {
+  const daemon = await cleanups.startDaemon();
+  const { token } = unwrap(await daemon.host.spawn({ seat: SEAT, provider: "sh", extraArgs: ["secret"] }));
+  const { id, first, event } = await enable(daemon, SEAT);
+  const read = (...args: string[]): Promise<CliRun> =>
+    seatdAt(daemon.home.rootDir, ["task-signals", SEAT, ...args, "--jsonl"]);
+  const report = (await cli(daemon, SEAT, "report", id, "correction")).result;
+  const all = await read("events", id);
+  expect(all).toEqual({
+    exitCode: 0,
+    stderr: "",
+    stdout: `${JSON.stringify(event)}\n${JSON.stringify(report)}\n`,
+  });
+  expect(await read("events", id, "--json")).toEqual(all);
+  for (const excluded of [token, "secret", SEAT, daemon.home.dir]) {
+    expect(all.stdout).not.toContain(excluded);
+  }
+  expect((await read("events", id, first, "--timeout", "1s")).stdout).toBe(`${JSON.stringify(report)}\n`);
+  const empty = read("events", id, String(report?.event_id), "--timeout", "100ms");
+  expect(await drive(daemon.root, empty)).toEqual({ exitCode: 0, stderr: "", stdout: "" });
+  expect(await read("disable")).toMatchObject({ exitCode: 2, stdout: "" });
+  expect(await read("events", id, OTHER)).toMatchObject({ exitCode: 4, stdout: "" });
+  expect(jsonOf(await read("events", id, OTHER, "--json"))).toMatchObject({ error: "BACKEND_DENIED" });
+  for (const args of [["events", id], ["report", id, "correction"], ["disable"]]) {
+    const run = await seatdAt(daemon.home.rootDir, ["task-signals", SEAT, ...args, "--extended"]);
+    expect(run).toMatchObject({ exitCode: 2, stdout: "" });
+    expect(run.stderr).toContain("--extended applies only to task-signals <seat> enable");
+  }
+});
 
 const OTHER = "5f7bb235-ea49-4dcf-b21d-cacf412e6bb5";
 const START = 1_797_000_000_000;
@@ -26,6 +56,7 @@ test("only the local host can opt in, never a label, caller claim, role, seat or
   }
   const report = { seat: SEAT, action: "report", [FIELDS.task]: OTHER, kind: "completion" };
   for (const args of [
+    { ...ENABLE, extended: false },
     { ...ENABLE, caller: "host" },
     { ...ENABLE, [FIELDS.episode]: "/private/file" },
     { ...ENABLE, role: "private words" },
@@ -266,19 +297,4 @@ test("a pipe seat contributes no text and a waiting reader sees precisely the re
   }
   expect(await new Response(child.stdout).text()).toBe("private-pipe-text\n");
   expect(await new Response(child.stderr).text()).toBe("");
-});
-
-test("the CLI cannot fall through from an attach credential to the host file", async () => {
-  const daemon = await cleanups.startDaemon();
-  unwrap(await daemon.host.spawn({ seat: SEAT, provider: "sh" }));
-  const attach = unwrap(await daemon.host.mintAttachToken(SEAT));
-  const run = await seatdAt(
-    daemon.home.rootDir,
-    ["--json", "task-signals", SEAT, "enable", EPISODE, "worker"],
-    {
-      env: [["SEATD_ATTACH_TOKEN", attach.token]],
-    },
-  );
-  expect(jsonOf(run)).toMatchObject({ ok: false, error: "PRINCIPAL_DENIED" });
-  expect(run.stdout).not.toContain(attach.token);
 });

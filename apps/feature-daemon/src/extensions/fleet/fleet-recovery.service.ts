@@ -2,7 +2,7 @@ import type { FleetTask } from "@seatd/protocol/fleet";
 import type { EpisodeRepository, StoredEpisode } from "#features/seats/episode.repository.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import { formatSeatId, parseSeatId } from "#kernel/seat-id.ts";
-import type { SeatName } from "#kernel/seat-name.ts";
+import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import type { FeatureServices } from "#server/feature-ports.port.ts";
 import { isClaimed } from "./task.machine.ts";
 
@@ -15,6 +15,19 @@ interface Evidence {
 interface Owner {
   readonly seat: SeatName;
   readonly id: string;
+}
+
+function live(seats: FeatureServices["seats"], ref: string): Owner | undefined {
+  const name = parseSeatName(ref);
+  if (!name.ok) {
+    return undefined;
+  }
+  const seat = seats.seatOf(name.value);
+  const run = seats.liveRun(seat);
+  if (run === undefined) {
+    return undefined;
+  }
+  return { seat, id: formatSeatId(run) };
 }
 
 // A registration links the adopted pipe to its first episode before a model switch can
@@ -87,4 +100,4 @@ function currentOwner(deps: Evidence, task: FleetTask): FleetTask {
   return { ...task, seat, ...(survived && { recovery: "survived" as const }) };
 }
 
-export { currentOwner, type Evidence, ownerOf };
+export { currentOwner, type Evidence, live, ownerOf };

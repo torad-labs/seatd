@@ -167,14 +167,6 @@ function loggerPart(logger: Logger | undefined): Pick<DaemonRootParts, "logger">
   return { logger };
 }
 
-/** Present only when the test handed in extensions: an absent part uses the compiled defaults. */
-function extensionsPart(extensions: DaemonRootParts["extensions"]): Pick<DaemonRootParts, "extensions"> {
-  if (extensions === undefined) {
-    return {};
-  }
-  return { extensions };
-}
-
 /**
  * Where the seats run: in the terminal holder a test hands in, unless it hands in a launcher too, and
  * otherwise in this process on the launcher it hands in or the sim backend.
@@ -212,8 +204,9 @@ function partsFor(
     userManager: options.userManager ?? createUserManagerMemory(),
     bootId: options.bootId ?? "test-boot",
     ...transcriptHomePart(options.transcriptHomeDir),
-    ...extensionsPart(options.extensions),
+    ...(options.extensions !== undefined && { extensions: options.extensions }),
     attemptLimits: options.attemptLimits,
+    ...(options.taskSignalStallMs !== undefined && { taskSignalStallMs: options.taskSignalStallMs }),
     ...loggerPart(options.logger),
   };
 }
@@ -324,6 +317,7 @@ export interface TestRootOptions extends Pick<DaemonConfig, "pasteConfirmWindowM
    */
   readonly extensions?: DaemonRootParts["extensions"];
   readonly attemptLimits?: DaemonRootParts["attemptLimits"];
+  readonly taskSignalStallMs?: number;
 }
 
 /**

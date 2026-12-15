@@ -1,3 +1,5 @@
+const BUDGET_EXHAUSTED = "task budget exhausted; approve a larger budget first";
+
 interface Usage {
   readonly tokens?: number;
   readonly costUsd?: number;
@@ -33,4 +35,4 @@ function credit<T extends Usage>(task: T, { tokens, costUsd, humanWaitMs }: Usag
 }
 
 export type { Usage };
-export { credit, elapsed };
+export { BUDGET_EXHAUSTED, credit, elapsed };

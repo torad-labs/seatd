@@ -347,12 +347,63 @@ Supply `seat` and `action` and exactly the fields for that action:
 
 | Action | Additional fields | Result |
 |---|---|---|
-| `enable` | `episode_id`, `role`, optional `parent_task_id` | observed live event with new `task_id` |
+| `enable` | `episode_id`, `role`, optional `parent_task_id`, optional `extended: true` | observed live event with new `task_id` |
 | `report` | `task_id`, `kind`, `result` only for `verifier` | reported event |
 | `events` | `task_id`, optional `after` (event ID), optional `timeoutMs` (0–300,000) | `{events: [...]}`; use a dedicated connection for a waiting read |
 | `disable` | none | `{"enabled":false}` |
 
 The capability advertises support, not consent. There is no subscription or history on the general event stream.
+The CLI form is `seatd task-signals SEAT enable EPISODE_ID ROLE [PARENT_TASK_ID] [--extended]`.
+Omit `extended` for strict `task-signals-v1` output compatible with qgre-shape v1 and older CLIs. Only
+`enable` accepts `extended: true` (`--extended`); `false` and non-booleans are malformed. This choice
+applies to the entire run, not just one reader.
+
+The CLI's [`events --jsonl`](cli-reference.md#task-signals) writes each validated event on its own line.
+Adding `--json` wraps errors only. Read the last 64 events without a cursor, then long-poll with the last
+processed `event_id`.
+An empty batch is a timeout, not an exit. An expired cursor signals a gap. A waiting reader receives the
+terminal batch before the window is erased. Disable, seat exit and daemon restart end consent.
+
+### Task signal records
+
+Every `task-signals-v1` record has exactly `source: "seatd"`, `event_id`, `timestamp_ms`, `episode_id`,
+`task_id`, `role` (`lead`, `worker`, `reviewer` or `verifier`), `kind`, `provenance` and the fields below.
+IDs are lowercase UUIDv4. Counts, exit codes and millisecond values are nonnegative safe integers.
+No seat names, paths, free text, program identities, prompt bodies, diffs or terminal bytes are included.
+
+| Kind | Provenance | Additional fields |
+|---|---|---|
+| `seat_live` | observed | Optional `parent_task_id`, distinct from `task_id` |
+| `seat_exited` | observed | None, even for an abnormal exit |
+| `intervention`, `correction`, `completion` | reported | None |
+| `verifier` | reported | `result`: `pass` or `fail` |
+
+Only extended runs add `check_exit_code`, `check_commit` (40 or 64 lowercase hex digits) and
+`check_digest` (64 lowercase hex digits) to fleet `review --check` verifier records. They also add
+these observations:
+
+| Kind | Provenance | Additional fields |
+|---|---|---|
+| `retry` | observed | Positive `attempt`; allows a new completion |
+| `permission_wait` | observed | `wait_kind`: `waiting`, `approval` or `question`; each re-arms independently |
+| `stall_detected` | observed | `idle_ms` since first idle reading, once at or beyond 60 seconds until work resumes |
+| `budget_exceeded` | observed | `tokens`, positive `budget_tokens`; a crossing and refusals at the same attempt and cap are deduplicated |
+| `exit_status` | observed | `termination`: `nonzero`, `signaled` or `fault`; optional `exit_code` and `exit_signal` (uppercase letter then up to 15 uppercase letters, digits or underscores) |
+
+The daemon observes `permission_wait` (`waiting`) and `stall_detected` when it samples seat status,
+including the periodic activity sweep, `status`, `list`, message delivery and `fleet watch`. An unknown
+sample does not re-arm a wait. Pipe meter updates supply approval and question counts and token usage.
+An abnormal `exit_status` immediately precedes `seat_exited` in the same batch. A confirmed host kill or
+daemon shutdown does not produce `exit_status`.
+
+The fleet bridge uses the live owner generation, not a reusable seat name, and does not copy signal IDs
+into the ledger. Report, block and manual verify/fail produce completion, intervention and verifier records
+respectively; a replay does not repeat them. A successful retry allows another completion in both modes.
+A passing check uses the normal verification transition. For a nonzero exit, the CLI sends the manager-only
+fleet action `check-failed` only if the worktree is still clean at the reported commit. It carries `id`,
+`attempt`, positive `exitCode`, `commit` and `digest` and must match an unarchived reported or verified
+artifact. Each run remembers the last 64 distinct failed checks by those fields, ignoring hex case.
+This changes no ledger state. An older daemon refusing this notification does not change the CLI verdict.
 
 ### Attempt leases
 
