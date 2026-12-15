@@ -8,12 +8,21 @@ type LocalOperation =
   | { readonly kind: "review"; readonly repo: string; readonly check?: string }
   | { readonly kind: "follow" };
 
-interface FleetCommand {
+interface FleetRequestCommand {
   readonly local?: LocalOperation;
   readonly name: "fleet";
   readonly request: FleetRequest;
   readonly isAttention: boolean;
+  readonly isCurrent?: undefined;
 }
+
+/** `fleet current`: the seat's own read-only view. It has no target, no argument and no request to build. */
+interface FleetCurrentCommand {
+  readonly name: "fleet";
+  readonly isCurrent: true;
+}
+
+type FleetCommand = FleetRequestCommand | FleetCurrentCommand;
 
 const COMMIT = /^[a-f0-9]{7,64}$/iu;
 
@@ -143,10 +152,25 @@ function requestOf(tokens: CommandTokens, local: LocalOperation | undefined): Js
   return update(tokens.operands);
 }
 
-export type { FleetCommand };
+function hasNoOtherWords(tokens: CommandTokens): boolean {
+  return (
+    tokens.operands.length === 1 &&
+    tokens.values.size === 0 &&
+    tokens.repeatedValues.size === 0 &&
+    tokens.switches.size === 0
+  );
+}
+
+export type { FleetCommand, FleetCurrentCommand };
 export { isCommitArtifact };
 
 export function buildFleet(tokens: CommandTokens): Result<FleetCommand, string> {
+  if (tokens.operands[0] === "current") {
+    if (!hasNoOtherWords(tokens)) {
+      return err("fleet current takes no arguments or flags; it reads this seat's own assignment");
+    }
+    return ok({ name: "fleet", isCurrent: true });
+  }
   const local = localOperation(tokens);
   const request = requestOf(tokens, local);
   if (request === undefined) {

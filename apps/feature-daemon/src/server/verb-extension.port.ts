@@ -26,6 +26,8 @@ export interface ExtensionVerb {
   readonly verbClass: VerbClass;
   /** Open to the local host alone: any other principal hears PRINCIPAL_DENIED before its arguments are parsed. */
   readonly isHostOnly?: boolean;
+  /** Open to a running seat alone, the one that presents its own token: any other principal hears PRINCIPAL_DENIED before its arguments are parsed. */
+  readonly isSeatOnly?: boolean;
   /** The seat the call addresses; undefined when it names none. */
   targetOf(caller: Principal, args: JsonObject | undefined): SeatName | undefined;
   /** Parses the arguments. The reason is answered MALFORMED. */

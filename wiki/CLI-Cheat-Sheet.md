@@ -47,6 +47,7 @@ literal `--`, where it is message text.
 | Event stream | `seatd --json subscribe worker-1` |
 | Memory, CPU time and tasks | `seatd seatUsage` |
 | Activity history over the last two hours | `seatd activityHistory --since 120` |
+| Your own fleet assignment, from inside the seat (read-only) | `seatd fleet current --json` |
 
 ## Type and message
 

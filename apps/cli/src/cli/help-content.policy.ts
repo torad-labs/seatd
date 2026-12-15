@@ -100,7 +100,12 @@ const COMMAND_NOTES: Partial<Record<CommandName, string>> = {
     "Changes groups visible results by local commit. It totals changes against each first parent, " +
     "not a net diff. --diff shows up to 32 KiB per commit. Review alone only inspects. " +
     "With review --check, a passing trusted program verifies the report if the working tree " +
-    "stays clean at the reported commit. Attention filters the display, not the JSON result.",
+    "stays clean at the reported commit. Attention filters the display, not the JSON result. " +
+    "Current is how a seat re-reads its own active assignment, for instance after its conversation was " +
+    "compacted. It shows task, attempt, state, goal, criteria and whether the token budget is used up. " +
+    "Of pendingCount unverified prerequisites, failedCount are failed or cancelled. Compare revision, " +
+    "not updatedAt, for changes within the same claim. It sends nothing and wakes nothing, and no manager, " +
+    "other seat or earlier run of this seat's name can read it.",
   declare:
     "--provider names what runs: a program on PATH, a path, or a harness profile such as claude. " +
     "declare only stores the declaration; start runs it.",

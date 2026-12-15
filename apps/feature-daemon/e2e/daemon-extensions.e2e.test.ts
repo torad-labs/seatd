@@ -181,9 +181,10 @@ describe("claims left seatd (17-evaluation-layer.md section 6.1)", () => {
   // hello alone differs, by `kill-episode-label` and each capability added since appended at the end of
   // its list, decided changes (19-contracts.md sections 3.1 and 3.2): the hello's list may grow only at its
   // end.
+  const added = ["task-signals-v1", "fleet-v1", "attempt-leases-v1", "fleet-current-v1"];
   const claimsOffHello =
     '{"ok":true,"result":{"authenticated":true,"protocolVersion":1,' +
-    `"capabilities":${JSON.stringify([...CORE_HELLO, "task-signals-v1", "fleet-v1", "attempt-leases-v1"])},` +
+    `"capabilities":${JSON.stringify([...CORE_HELLO, ...added])},` +
     '"writeEnc":["latin1","base64"]}}';
 
   test("the default hello offers task signals after the core, but no claim-window-close", async () => {

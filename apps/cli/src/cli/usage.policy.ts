@@ -275,7 +275,7 @@ export const GENERAL_OPTIONS: readonly (readonly [option: string, summary: strin
 
 /** What every command shares besides its options: where it finds the daemon, and how far `--remote` reaches. */
 export const HELP_NOTES: readonly string[] = [
-  "The daemon is found at <root>/seatd.sock. The token is $SEATD_SEAT_TOKEN when set, else <root>/host.token. The old names TORAD_FLEET_ROOT and TORAD_SEAT_TOKEN still work. Tokens are never printed.",
+  "The daemon is found at <root>/seatd.sock. The token is $SEATD_SEAT_TOKEN when set, else <root>/host.token, except fleet current, which uses only the seat's. The old names TORAD_FLEET_ROOT and TORAD_SEAT_TOKEN still work. Tokens are never printed.",
   "With --remote, roots, tokens and the launch environment come from the remote host. SSH handles authentication and host keys. Example: seatd --remote user@host attach build --read-only",
 ];
 

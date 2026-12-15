@@ -5,7 +5,8 @@ description: >-
   that runs every seat (it replaces tmux). Use whenever you need to start a Claude Code, Splice head (claudex,
   claude-grok...) or Codex session, a server or any long job in a terminal of its own; see what another seat is
   doing; send a seat a message; check whether a seat is working or idle; or are asked to "start a seat", "open a
-  session", "message the seat", "what is that seat doing", "attach", "is it done". Never start tmux for these.
+  session", "message the seat", "what is that seat doing", "attach", "is it done". Covers resolve and wait, Fleet
+  assignments and verification, task-signals and the turn inbox. Never start tmux for these.
 ---
 
 # seatd
@@ -27,6 +28,36 @@ scope, a screen seatd keeps a model of, and one socket every tool speaks to. Sea
   into it.
 - `seatd subscribe <seat> --json`: one line per event (output, screen-hash-change, exit) for a program that follows
   a seat instead of polling it. It runs until you stop it.
+
+## Follow an existing worker
+
+After messaging a working managed seat, use `seatd resolve --desktop <local_id> --json` (or `--session <id>`)
+to identify the live seat and run. Start one owned background `seatd wait <seat> --until idle,waiting,dead --json`.
+Prefer the job's own completion event when tracking a build or test. A wait can match an earlier idle state;
+check the run and the intended dispatch on return or reconnect. Activity is not completion. Don't poll a
+transcript, resend the task or start a replacement because of silence.
+
+## Find your own assignment
+
+If a manager gave this seat a fleet task, `seatd fleet current --json` reads it back: the goal and criteria labels, the
+state (`pending`, `assigned`, `working` or `blocked`), unverified prerequisites (`pendingCount`), the failed or cancelled
+subset (`failedCount`) and whether the token budget is used up (`budgetExhausted`), with the `id` and `attempt` that
+`seatd fleet work|block|report|fail ID ATTEMPT`
+take. Run it from inside the seat, for example after your conversation was compacted or when you are unsure what you
+were asked to do. It reads only; it sends nothing, and nothing wakes you when the assignment changes, so run it again
+when you need it. `BACKEND_DENIED` ("no active fleet assignment") means this run has none, whatever another seat or an
+older run of this name had. Only the seat itself can ask: a manager's shell, with no `$SEATD_SEAT_TOKEN`, is refused.
+Treat the two labels as short notes, not a full brief or authorization. Compare `revision`, not `updatedAt`, within
+the same task, attempt and seat generation. On refusal, don't try another identity.
+
+## Check what was accomplished
+
+- For explicit Fleet assignments, a manager uses `seatd fleet attention` or `seatd fleet watch`. Assignment reserves
+  a seat; only `fleet dispatch` sends the brief. A worker's `fleet report` names an artifact, not a verified outcome.
+  The manager inspects it with `seatd fleet review ID ATTEMPT --repo PATH`. Only add `--check PROGRAM` for an
+  explicitly trusted check. It proves that check on that commit, not deployment. Manual `fleet verify` is an attestation.
+- `seatd task-signals` is opt-in, host-only observation for one run. A completion or verifier event is a reported
+  assertion, not Fleet verification. It neither releases a prerequisite nor survives a daemon restart.
 
 ## Start a seat
 
@@ -69,10 +100,16 @@ full of codes is unreadable.
 
 ## Talk to a seat
 
-- `seatd sendMessage <seat> "text"`: hand seatd a message for an agent seat; it arrives as one message from you. Use
-  this to talk to another session. The answer `queued` means seatd accepted it, not that the seat got it, and it can
+Use one existing route. Keep linked sessions on Desktop SendMessage and peers on their peer transport. Never
+turn peer work into a user turn, type around a refusal or send a second copy over another route.
+
+- For an authorized human or app turn on a supported seat, `seatd inbox send <seat> --id <key> --wait -` reads
+  stdin. The turn inbox can hold a prompt behind a draft or dialog. Check `seatd inbox pending <seat>` for receipts.
+  `accepted` is queued; `entered` is input, not an answer. Reconcile an uncertain receipt rather than resending.
+- `seatd sendMessage <seat> "text"`: for a seat using the daemon's outbox. The answer `queued` means seatd
+  accepted it, not that the seat got it, and it can
   still fail at the seat: send with `--wait` (exit 0 only once the seat's transcript shows it) or read
-  `seatd deliveryStatus <id>` before you count on it.
+  `seatd deliveryStatus <id>` before you count on it. `confirmed` proves delivery, not execution.
 - A message is typed only into an input seatd read as empty. While the input holds text, nothing is typed, that text
   is left as it is and the message waits; after 20 s it fails, and `deliveryStatus` says nothing was typed and what to
   do next. The text may be someone's unfinished turn or an earlier message the program moved back, so read it before

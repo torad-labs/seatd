@@ -1,6 +1,4 @@
-import { CLI_VARIABLE } from "@seatd/client/fleet-root";
 import { placeRoot } from "@seatd/client/root-finder";
-import { readVariable } from "@seatd/protocol/variable-names";
 import { answerCommand } from "../commands/answer.handler.ts";
 import { runAttach } from "../commands/attach.handler.ts";
 import { attemptLeasesCommand } from "../commands/attempt-leases.handler.ts";
@@ -34,6 +32,7 @@ import { terminalToolsCommand } from "../commands/terminal-tools.handler.ts";
 import type { CliEnvironment } from "./cli-environment.types.ts";
 import type { CommandContext } from "./command-context.types.ts";
 import type { GlobalOptions, ParsedCommand } from "./command-line.policy.ts";
+import { credentialRefusal } from "./credential-refusal.policy.ts";
 import { EXIT_CODE, rootFailureOf } from "./exit-codes.policy.ts";
 import { connectToDaemon } from "./fleet-connection.adapter.ts";
 import { isInspectionCommand, runInspection } from "./inspection-run.service.ts";
@@ -211,44 +210,6 @@ function runConnected(command: ConnectedCommand, context: ConnectedContext): Pro
     default:
       return unknownConnected(command);
   }
-}
-
-// A blank seat token normally counts as unset. Fleet must not turn it into a host assignment.
-function hasBlankSeatToken(env: CliEnvironment["env"]): boolean {
-  const { current, former } = CLI_VARIABLE.seatToken;
-  return [current, ...former].some((name) => env[name]?.trim() === "");
-}
-
-// Even an empty or conflicting credential alias must prevent fallback to the host token.
-function hasNonHostCredential(env: CliEnvironment["env"]): boolean {
-  return [CLI_VARIABLE.attachToken, CLI_VARIABLE.seatToken].some(({ current, former }) =>
-    [current, ...former].some((key) => env[key] !== undefined),
-  );
-}
-
-const REFUSAL = {
-  attemptLeases: "attempt leases require the local host",
-  taskSignals: "task signals require the local host",
-  fleet: "fleet requires local host or seat credentials",
-} as const;
-type CredentialRefusal = (typeof REFUSAL)[keyof typeof REFUSAL];
-
-function credentialRefusal(
-  command: ConnectedCommand,
-  env: CliEnvironment["env"],
-): CredentialRefusal | undefined {
-  if (command.name === "attemptLeases" && hasNonHostCredential(env)) {
-    return REFUSAL.attemptLeases;
-  }
-  if (command.name === "taskSignals" || command.name === "fleet") {
-    // Neither spend a one-shot attach token nor mistake its holder for the owner.
-    const attach = readVariable(env, CLI_VARIABLE.attachToken);
-    const isFleet = command.name === "fleet";
-    if (!attach.ok || attach.value !== undefined || (isFleet && hasBlankSeatToken(env))) {
-      return REFUSAL[command.name];
-    }
-  }
-  return undefined;
 }
 
 /** Opens the connection, runs the command on it, and closes it whatever happens. */

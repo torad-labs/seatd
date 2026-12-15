@@ -32,5 +32,9 @@ function credit<T extends Usage>(task: T, { tokens, costUsd, humanWaitMs }: Usag
   };
 }
 
+export function isBudgetExhausted(task: Usage & { readonly budgetTokens?: number }): boolean {
+  return task.budgetTokens !== undefined && (task.tokens ?? 0) >= task.budgetTokens;
+}
+
 export type { Usage };
 export { credit, elapsed };

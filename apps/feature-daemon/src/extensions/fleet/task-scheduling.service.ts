@@ -22,20 +22,54 @@ function schedule(
   return ok(scheduleClaim(pendingOn));
 }
 
-// Run in the verifier's transaction. The visible set is bounded; no second dependency
-// index, startup reconciliation or work on the snapshot path is needed.
-function releaseDependents(store: TaskStore, verified: FleetTask): void {
+function isFailedPrerequisite(task: FleetTask): boolean {
+  return task.state === "failed" || task.state === "cancelled";
+}
+
+// Look up the latest attempt, including an archived failure. A retry replaces that outcome.
+function failedCountOf(store: TaskStore, task: FleetTask): number | undefined {
+  let count = 0;
+  for (const id of task.pendingOn ?? []) {
+    const prerequisite = store.get(id);
+    if (prerequisite === undefined) {
+      return undefined;
+    }
+    if (isFailedPrerequisite(prerequisite.task)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function release(task: FleetTask, verified: FleetTask): FleetTask {
+  const { pendingOn = [], ...base } = task;
+  const claim = scheduleClaim(pendingOn.filter((id) => id !== verified.id));
+  let { updatedAt } = task;
+  if (claim.state === "assigned") {
+    updatedAt = Math.max(updatedAt, verified.updatedAt);
+  }
+  return { ...base, ...claim, updatedAt };
+}
+
+// In the same transaction as the prerequisite. Failure and recovery change only the
+// dependent's visible failure count. Verification alone releases the reservation.
+function updateDependents(store: TaskStore, previous: FleetTask, next: FleetTask): void {
+  if (next.state !== "verified" && isFailedPrerequisite(previous) === isFailedPrerequisite(next)) {
+    return;
+  }
   for (const task of store.list()) {
-    if (task.state === "pending" && task.pendingOn?.includes(verified.id) === true) {
-      const { pendingOn, ...base } = task;
-      const claim = scheduleClaim(pendingOn.filter((id) => id !== verified.id));
-      let { updatedAt } = task;
-      if (claim.state === "assigned") {
-        updatedAt = Math.max(updatedAt, verified.updatedAt);
+    if (task.state === "pending" && task.pendingOn?.includes(next.id) === true) {
+      const record = store.get(task.id, task.attempt);
+      if (record === undefined) {
+        throw new Error("missing pending fleet attempt");
       }
-      store.save({ ...base, ...claim, updatedAt }, "claimed");
+      let dependent = task;
+      if (next.state === "verified") {
+        dependent = release(task, next);
+      }
+      store.save(dependent, "claimed", { revision: record.revision + 1 });
     }
   }
 }
 
-export { releaseDependents, schedule };
+export { failedCountOf, schedule, updateDependents };

@@ -11,6 +11,7 @@ import { memoryAttemptStore } from "../extensions/attempt-leases/attempt-lease-s
 import type { AttemptLeaseStore } from "../extensions/attempt-leases/attempt-lease-store.port.ts";
 import { createAttemptLeases } from "../extensions/attempt-leases/attempt-leases.service.ts";
 import { fleetExtension } from "../extensions/fleet/fleet.service.ts";
+import { fleetCurrentExtension } from "../extensions/fleet/fleet-current.service.ts";
 import { createFleetObserver } from "../extensions/fleet/fleet-observer.service.ts";
 import type { TaskStore } from "../extensions/fleet/task-store.port.ts";
 import { taskSignals } from "../extensions/task-signals/task-signals.service.ts";
@@ -30,7 +31,7 @@ interface AttemptLimits {
 
 function compiledExtensions(
   base: RootBase,
-  management: VerbExtensionFactory,
+  fleet: { readonly management: VerbExtensionFactory; readonly current: VerbExtensionFactory },
   options: SupervisionOptions,
 ): DaemonExtensions {
   const { config, parts, stack } = options;
@@ -53,7 +54,7 @@ function compiledExtensions(
       }),
     );
   return {
-    verbs: [taskSignals(base.clock, base.ids), management, attempts],
+    verbs: [taskSignals(base.clock, base.ids), fleet.management, attempts, fleet.current],
     episodes: NO_EPISODE_EXTENSIONS,
   };
 }
@@ -126,16 +127,20 @@ export function supervisionOf(
       options.parts.extensions ??
       compiledExtensions(
         base,
-        (features: FeatureServices): VerbExtension =>
-          fleetExtension({
-            features,
-            episodes,
-            openAtStart,
-            observer,
-            store,
-            now,
-            outbox: { stampMessage, sizeRefusalOf, find: base.storage.deliveries.findManaged },
-          }),
+        {
+          management: (features: FeatureServices): VerbExtension =>
+            fleetExtension({
+              features,
+              episodes,
+              openAtStart,
+              observer,
+              store,
+              now,
+              outbox: { stampMessage, sizeRefusalOf, find: base.storage.deliveries.findManaged },
+            }),
+          current: (features: FeatureServices): VerbExtension =>
+            fleetCurrentExtension({ features, episodes, openAtStart, store }),
+        },
         options,
       ),
   };

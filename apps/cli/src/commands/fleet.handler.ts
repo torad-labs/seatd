@@ -5,6 +5,7 @@ import type { FleetCommand } from "../cli/fleet-command.policy.ts";
 import { reportFailure, reportOutcome, viewOf } from "../cli/report.service.ts";
 import { fleetLines } from "../views/fleet-view.policy.ts";
 import { showChanges } from "./fleet-changes.service.ts";
+import { fleetCurrentCommand } from "./fleet-current.service.ts";
 import { dispatchFleet } from "./fleet-dispatch.service.ts";
 import { reviewFleet } from "./fleet-review.service.ts";
 import { followFleet } from "./fleet-watch.service.ts";
@@ -20,6 +21,9 @@ export async function fleetCommand(
   context: CommandContext & { readonly root: string },
 ): Promise<number> {
   const { client, report } = context;
+  if (command.isCurrent === true) {
+    return fleetCurrentCommand(context);
+  }
   if (!client.hasCapability(FLEET_CAPABILITY)) {
     return reportFailure(report, {
       failure: {

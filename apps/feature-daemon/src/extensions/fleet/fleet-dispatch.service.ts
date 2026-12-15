@@ -7,6 +7,7 @@ import { parseSeatId } from "#kernel/seat-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { FeatureServices } from "#server/feature-ports.port.ts";
 import type { createFleetObserver } from "./fleet-observer.service.ts";
+import { isBudgetExhausted } from "./task-accounting.policy.ts";
 
 interface Outbox {
   find(episode: EpisodeId, key: string): StoredDelivery | undefined;
@@ -85,7 +86,7 @@ export function dispatch(deps: Deps, input: Dispatch): Result<FleetTask, string>
   if (owner === undefined || !(task.state === "assigned" || task.state === "working")) {
     return err("dispatch requires a live assigned or working attempt");
   }
-  if (task.budgetTokens !== undefined && (task.tokens ?? 0) >= task.budgetTokens) {
+  if (isBudgetExhausted(task)) {
     return err("task budget exhausted; approve a larger budget first");
   }
   const sender = formatPrincipal(caller);

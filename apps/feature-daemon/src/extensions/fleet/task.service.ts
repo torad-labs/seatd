@@ -2,9 +2,9 @@ import type { FleetRequest, FleetTask } from "@seatd/protocol/fleet";
 import { fleetCheckVerifier, matchesFleetArtifact } from "@seatd/protocol/fleet-fields";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { isClaimed, nextTaskState } from "./task.machine.ts";
-import { credit, elapsed, type Usage } from "./task-accounting.policy.ts";
-import { releaseDependents, schedule } from "./task-scheduling.service.ts";
-import type { TaskStore } from "./task-store.port.ts";
+import { credit, elapsed, isBudgetExhausted, type Usage } from "./task-accounting.policy.ts";
+import { schedule, updateDependents } from "./task-scheduling.service.ts";
+import type { StoredTask, TaskStore } from "./task-store.port.ts";
 
 type Mutation = Exclude<FleetRequest, { action: "snapshot" | "watch" | "show" | "dispatch" }>;
 type Assignment = Extract<Mutation, { action: "assign" }>;
@@ -72,11 +72,12 @@ function assign(store: TaskStore, request: Assignment, input: Input): Change {
     blockedMs: 0,
     corrections: 0,
   };
-  store.save(task, "claimed");
+  store.save(task, "claimed", { revision: 1 });
   return ok(task);
 }
 
-function retry(store: TaskStore, task: FleetTask, seat: string, input: Input): Change {
+function retry(store: TaskStore, current: StoredTask, seat: string, input: Input): Change {
+  const { task, revision } = current;
   const { seatId, now } = input;
   if (seatId === undefined) {
     return err("retry requires a live seat");
@@ -95,7 +96,7 @@ function retry(store: TaskStore, task: FleetTask, seat: string, input: Input): C
     const { pendingOn: _pendingOn, ...timed } = elapsed(task, now);
     previous = { ...timed, state: "cancelled", updatedAt: now };
   }
-  store.save(previous, "archived");
+  store.save(previous, "archived", { revision });
   const { artifact: _artifact, reason: _reason, ...base } = previous;
   // Keep cumulative time and spend against the same task budget across corrections.
   const next: FleetTask = {
@@ -107,7 +108,8 @@ function retry(store: TaskStore, task: FleetTask, seat: string, input: Input): C
     corrections: task.corrections + 1,
     updatedAt: now,
   };
-  store.save(next, "claimed");
+  store.save(next, "claimed", { revision: revision + 1 });
+  updateDependents(store, task, next);
   return ok(next);
 }
 
@@ -139,12 +141,13 @@ function labels(request: Update): Pick<FleetTask, "artifact" | "reason" | "verif
   }
 }
 
-function replay(store: TaskStore, task: FleetTask, fields: ReturnType<typeof labels>): Change {
+function replay(store: TaskStore, current: StoredTask, fields: ReturnType<typeof labels>): Change {
+  const { task, revision } = current;
   if (fields.check !== undefined) {
     if (task.check === undefined) {
       // Supplement a manual attestation without replacing it or releasing dependents again.
       const checked = { ...task, check: fields.check };
-      store.save(checked, "visible");
+      store.save(checked, "visible", { revision });
       return ok(checked);
     }
     if (
@@ -194,24 +197,19 @@ function change(store: TaskStore, input: Input): Change {
     if (!next.ok) {
       return next;
     }
-    if (next.value !== task) {
-      saveVisible(store, next.value);
-    }
+    saveVisible(store, next.value, current.revision + 1);
     return ok(elapsed(next.value, input.now));
   }
-  return transition(store, task, request, input);
+  return transition(store, current, request, input);
 }
 
 type Step = Exclude<Update, Amendment>;
-function transition(store: TaskStore, task: FleetTask, request: Step, input: Input): Change {
+function transition(store: TaskStore, current: StoredTask, request: Step, input: Input): Change {
+  const { task, revision } = current;
   if (needsOwner(request, task, input.seatId) && task.seatId !== input.seatId) {
     return err("task belongs to a different seat generation");
   }
-  if (
-    (request.action === "work" || request.action === "retry") &&
-    task.budgetTokens !== undefined &&
-    (task.tokens ?? 0) >= task.budgetTokens
-  ) {
+  if ((request.action === "work" || request.action === "retry") && isBudgetExhausted(task)) {
     return err("task budget exhausted; approve a larger budget first");
   }
   const state = nextTaskState(task.state, request.action);
@@ -219,10 +217,10 @@ function transition(store: TaskStore, task: FleetTask, request: Step, input: Inp
     return err(`cannot ${request.action} a ${task.state} task`);
   }
   if (request.action === "retry") {
-    return retry(store, task, request.seat, input);
+    return retry(store, current, request.seat, input);
   }
   if (request.action === "archive") {
-    store.save(task, "archived");
+    store.save(task, "archived", { revision });
     return ok(task);
   }
   const fields = labels(request);
@@ -235,7 +233,7 @@ function transition(store: TaskStore, task: FleetTask, request: Step, input: Inp
   }
   const timed = elapsed(task, input.now);
   if (task.state === state) {
-    return replay(store, timed, fields);
+    return replay(store, { ...current, task: timed }, fields);
   }
   const { reason: _reason, pendingOn: _pendingOn, ...base } = timed;
   const next: FleetTask = {
@@ -244,18 +242,16 @@ function transition(store: TaskStore, task: FleetTask, request: Step, input: Inp
     state,
     updatedAt: Math.max(task.updatedAt, input.now),
   };
-  saveVisible(store, next);
-  if (state === "verified") {
-    releaseDependents(store, next);
-  }
+  saveVisible(store, next, revision + 1);
+  updateDependents(store, task, next);
   return ok(next);
 }
 
-function saveVisible(store: TaskStore, task: FleetTask): void {
+function saveVisible(store: TaskStore, task: FleetTask, revision: number): void {
   if (isClaimed(task.state)) {
-    store.save(task, "claimed");
+    store.save(task, "claimed", { revision });
   } else {
-    store.save(task, "visible");
+    store.save(task, "visible", { revision });
   }
 }
 
@@ -279,10 +275,12 @@ export function createTaskManager(store: TaskStore): TaskManager {
         while (record !== undefined) {
           const next = credit(record.task, delta);
           if (!record.isArchived) {
-            saveVisible(store, next);
+            // Raw spend is private; only crossing the limit changes the worker's view.
+            const changed = isBudgetExhausted(record.task) !== isBudgetExhausted(next);
+            saveVisible(store, next, record.revision + Number(changed));
             return;
           }
-          store.save(next, "archived");
+          store.save(next, "archived", { revision: record.revision });
           record = store.get(id, next.attempt + 1);
         }
       });

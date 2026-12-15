@@ -136,6 +136,14 @@ describe("fleet help", () => {
     expect(page).not.toContain("newer release");
   });
 
+  test("tells a seat how to find its own assignment again, and that it is read-only and seat-only", () => {
+    const page = pageText("fleet");
+    expect(page).toContain("current");
+    expect(page).toContain("your own active assignment");
+    expect(page).toContain("seat credentials only");
+    expect(page).toContain("sends nothing");
+  });
+
   test("scripts can distinguish fleet's executable from upgrade's switch and task-signals' timeout", () => {
     expect(helpCommandJson("fleet").flags).toEqual(
       expect.arrayContaining([
