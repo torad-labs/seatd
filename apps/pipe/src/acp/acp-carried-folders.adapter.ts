@@ -85,6 +85,13 @@ interface Runtime {
   readonly descriptions: Map<string, string>;
   /** The carried rows Desktop is shown now, by row. */
   readonly listed: Map<string, ActiveTaskSummary>;
+  /** The rows each open connection shows that its folder does not record, by folder and by row. */
+  readonly unkept: Map<string, Map<string, CarriedRowRecord>>;
+  /**
+   * The rows that outlived their connection with no record of them (`acp-carried-unkept.adapter.ts`), by row, each
+   * with the folder its connection had.
+   */
+  readonly lost: Map<string, { readonly dir: string; readonly row: CarriedRowRecord }>;
 }
 
 /**

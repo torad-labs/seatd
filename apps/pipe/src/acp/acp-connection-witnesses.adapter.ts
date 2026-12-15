@@ -1,17 +1,9 @@
 import type { PathLease } from "@seatd/host/path-lease.port";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
-import { removeRowSync, writeRowSync } from "../adapters/host-files/launch-carry-files.adapter.ts";
 import { hostBootId, hostFolderLease, hostPidDomain, hostProcesses } from "../composition/platform.ts";
 import { createRuntimeFolders, type RuntimeFolders } from "./acp-carried-launches.adapter.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
-import {
-  type FolderOrigin,
-  type FolderSession,
-  isRecordableRow,
-  isRowId,
-  rowTextOf,
-} from "./acp-carried-records.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
+import type { FolderOrigin, FolderSession } from "./acp-carried-records.policy.ts";
 import {
   type Generations,
   type LaunchWitness,
@@ -46,7 +38,9 @@ import type { WitnessedRow } from "./acp-task-lifecycle.types.ts";
  * environment lacks has no shim.
  *
  * The translator holds the lease of each folder from before it is made (`acp-carried-folders.adapter.ts`). A folder
- * whose lease could not be had is made all the same and removed whole with its connection.
+ * whose lease could not be had is made all the same and removed whole with its connection. A row that is not
+ * recorded, in such a folder or because its record could not be written, does not go unsaid with its connection: it
+ * is shown from then on as of a state not known, and nothing is done through it (`acp-carried-unkept.adapter.ts`).
  */
 
 interface ConnectionWitnesses {
@@ -88,40 +82,23 @@ const NO_SESSION: FolderSession = { id: undefined, launcher: undefined };
 /** The witness of one connection with its rows recorded in its folder, and its folder retired when it closes. */
 function recordingWitness(
   made: LaunchWitness,
-  how: {
-    readonly runtime: RuntimeFolders;
-    readonly open: Set<string>;
-    log(line: string): void;
-  },
+  how: { readonly runtime: RuntimeFolders; readonly open: Set<string> },
 ): LaunchWitness {
   const { runtime, open } = how;
   const { dir, generation } = made;
-  // A row is recorded only in a folder of a connection still open, whose lease this translator holds.
-  const guarded = (what: string, write: () => void): void => {
-    if (!(open.has(dir) && runtime.holds(dir))) {
-      return;
-    }
-    try {
-      write();
-    } catch (error: unknown) {
-      how.log(`seatd-pipe: a row's record could not be ${what} (${describeError(error)})`);
-    }
-  };
   return {
     ...made,
-    noteRow: (row: WitnessedRow): void =>
-      guarded("written", (): void => {
-        if (isRecordableRow(row)) {
-          runtime.remember(row.rowId, row.description);
-          writeRowSync(dir, row.rowId, rowTextOf({ ...row, generation }));
-        }
-      }),
-    noteRowEnded: (rowId: string): void =>
-      guarded("removed", (): void => {
-        if (isRowId(rowId)) {
-          removeRowSync(dir, rowId);
-        }
-      }),
+    // A row is noted only for a connection still open: what a closed one showed is its folder's, or lost.
+    noteRow: (row: WitnessedRow): void => {
+      if (open.has(dir)) {
+        runtime.noteRow(dir, { ...row, generation });
+      }
+    },
+    noteRowEnded: (rowId: string): void => {
+      if (open.has(dir)) {
+        runtime.noteRowEnded(dir, rowId);
+      }
+    },
     close: (): void => {
       if (open.delete(dir)) {
         runtime.retire(dir);
@@ -197,7 +174,7 @@ function createConnectionWitnesses(options: ConnectionWitnessesOptions): Connect
         return undefined;
       }
       open.add(made.dir);
-      const witness = recordingWitness(made, { runtime, open, log });
+      const witness = recordingWitness(made, { runtime, open });
       witnesses.set(made.dir, witness);
       return {
         ...witness,

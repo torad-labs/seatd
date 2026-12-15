@@ -27,7 +27,14 @@ interface Ownership {
 
 /** The real hook edges over the scripted agent, each connection's witness the real one and noted as it is made. */
 async function connectionsOver(
-  place: { readonly root: string; readonly env: Readonly<Record<string, string>> },
+  place: {
+    readonly root: string;
+    readonly env: Readonly<Record<string, string>>;
+    /** The translator holds its folders by no lease, as on a host that has none to give. */
+    readonly isUnleased?: boolean | undefined;
+    /** The translator's witnesses, when it has them already: those of one that took an earlier one's folders over. */
+    readonly witnesses?: ConnectionWitnesses | undefined;
+  },
   ownership: Ownership,
 ): Promise<{
   readonly startAgy: AcpSessionDeps["startAgy"];
@@ -35,12 +42,16 @@ async function connectionsOver(
   readonly witnesses: ConnectionWitnesses;
 }> {
   const { root, env } = place;
-  const real = createConnectionWitnesses({
+  let options: Parameters<typeof createConnectionWitnesses>[0] = {
     env,
     isScheduleDenied: false,
     session: SCENE_SESSION,
     log: (): void => undefined,
-  });
+  };
+  if (place.isUnleased === true) {
+    options = { ...options, lease: undefined };
+  }
+  const real = place.witnesses ?? createConnectionWitnesses(options);
   const made: LaunchWitness[] = [];
   const witnesses: ConnectionWitnesses = {
     ...real,

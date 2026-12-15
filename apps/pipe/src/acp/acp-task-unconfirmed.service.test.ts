@@ -11,10 +11,13 @@ import {
   SLEEP,
   STEP_A,
   STEP_B,
+  STEP_LATER,
   sceneOf,
   TURN_CANCELLED,
   taskName,
+  tellTask,
 } from "./_acp-task-lifecycle-scene.ts";
+import { announce, launchToken } from "./_acp-task-lifecycle-witness.ts";
 import { waitUntil } from "./_acp-wait.ts";
 
 /*
@@ -166,4 +169,42 @@ test("a released command found gone by a stop draws nothing once its drawer has 
   await Bun.sleep(SETTLE_MS * 2);
   expect(scene.frames).toHaveLength(drawn);
   expect(toldGone(scene, rows.released)).toBe(0);
+});
+
+test("a released command's row that passes to another invocation within that moment is not retired on the earlier stop's word", async () => {
+  const scene = sceneOf({ stopSettleMs: SETTLE_MS });
+  // A task `agy`'s transcript told of, which no call could be tied to: it is known by its name alone.
+  tellTask(scene, { step: STEP_A });
+  const row = rowsOf(scene, taskName(STEP_A))[0] ?? "";
+  const before = scene.drawer.lifecycleOfRow(row);
+  expect(scene.drawer.endUnconfirmedTask(taskName(STEP_A))).toBe(false);
+  // Within the moment a call's own result names the task: the row is that call's invocation's from here.
+  beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP, isAnnounced: false });
+  answerCall(scene, { id: "call-a", text: leftRunningText(STEP_A, SLEEP) });
+  expect(scene.drawer.lifecycleOfRow(row)).not.toBe(before);
+  expect(scene.drawer.lifecycleOfRow(row)).toMatchObject({ callId: "call-a", phase: "released" });
+
+  await Bun.sleep(SETTLE_MS * 2);
+  expect(toldGone(scene, row)).toBe(0);
+  expect(endsOf(scene, row)).toEqual([]);
+  expect(listedRows(scene)).toContain(row);
+  expect(scene.logs.some((line) => line.includes(RELEASED_SEEN_BY_STOP))).toBe(false);
+});
+
+test("a released command whose launch is disputed within that moment is not retired: what the stop saw gone is no longer known to be its command", async () => {
+  const scene = sceneOf({ stopSettleMs: SETTLE_MS });
+  const rows = releasedBesideForeground(scene);
+  expect(scene.drawer.lifecycleOfRow(rows.released)).toMatchObject({ launch: launchToken(scene, STEP_A) });
+  expect(scene.drawer.endUnconfirmedTask(taskName(STEP_A))).toBe(false);
+  // Within the moment the witness records a second launch under the task's name, and the row's launch is asked
+  // again: the name is no one launch's, so the row is bound to none from here.
+  announce(scene, { names: ["call-other", taskName(STEP_A)], step: STEP_LATER });
+  scene.drawer.taskToStop(rows.released);
+  expect(scene.drawer.lifecycleOfRow(rows.released)).toMatchObject({ launch: "conflict" });
+
+  await Bun.sleep(SETTLE_MS * 2);
+  expect(toldGone(scene, rows.released)).toBe(0);
+  expect(endsOf(scene, rows.released)).toEqual([]);
+  expect(listedRows(scene)).toEqual([rows.released]);
+  expect(scene.logs.some((line) => line.includes(RELEASED_SEEN_BY_STOP))).toBe(false);
 });

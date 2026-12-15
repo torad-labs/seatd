@@ -53,7 +53,10 @@ const ROW: fc.Arbitrary<CarriedRowRecord> = fc.record({
   rowId: fc.stringMatching(/^acp-task-[a-f0-9-]{8,36}$/u),
   toolUseId: NAME,
   launchName: NAME,
-  launch: fc.option(fc.oneof(fc.constant("conflict" as const), fc.uuid({ version: 4 })), { nil: undefined }),
+  launch: fc.option(
+    fc.oneof(fc.constant("conflict" as const), fc.constant("unnamed" as const), fc.uuid({ version: 4 })),
+    { nil: undefined },
+  ),
   taskType: fc.constant("local_bash"),
   isBackgrounded: fc.boolean(),
 });
@@ -168,6 +171,32 @@ test("a row record of another format, another kind of task, or an id that could 
     }),
   );
 });
+
+const TOKEN = "0a1b2c3d-0000-4000-8000-00000000000a";
+
+test.each([
+  { said: "pending", launch: undefined },
+  { said: "unnamed", launch: "unnamed" as const },
+  { said: "conflict", launch: "conflict" as const },
+  { said: TOKEN, launch: TOKEN },
+])(
+  "a row's record says $said of its launch and reads back as that alone: bound to none and to be looked up, bound to none and never looked up, disputed, or bound",
+  ({ said, launch }) => {
+    const row: CarriedRowRecord = {
+      generation: generationOf("0".repeat(EPOCH_DIGITS), 1),
+      rowId: "acp-task-00000000-0000-4000-8000-000000000001",
+      toolUseId: "call-a",
+      launchName: "call-a",
+      launch,
+      taskType: "local_bash",
+      isBackgrounded: true,
+    };
+    const text = rowTextOf(row);
+    expect(parseJsonRecordLine(text.trim())?.launch).toBe(said);
+    expect(rowOf(text)).toEqual(row);
+    expect(isRecordableRow(row)).toBe(true);
+  },
+);
 
 test.each(["../owner", "a/b", "", "a b", "x".repeat(TOO_LONG), "row.json"])(
   "%j cannot name a row's record",

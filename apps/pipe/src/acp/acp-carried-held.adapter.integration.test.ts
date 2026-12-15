@@ -4,10 +4,11 @@ import { hostProcesses } from "../composition/platform.ts";
 import { LAUNCHER, NO_ONE, OTHER_LAUNCHER } from "./_acp-carried-fixtures.ts";
 import { inCarriedWorld, ownerIn, servingIn, taken } from "./_acp-carried-scene.ts";
 import { stopNamed, stopsUnder, watchNamed } from "./_acp-launch-stops-scene.ts";
-import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
+import { CONVERSATION, isProcessRunning, STEP } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
 import type { FolderSession } from "./acp-carried-records.policy.ts";
+import { parseJsonRecordLine, stringField } from "./acp-json.policy.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 /*
@@ -25,6 +26,19 @@ const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
 const ASKED: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: LAUNCHER };
 /** Long enough for a signal that was sent to have ended the shell. */
 const SETTLE_MS = 300;
+
+const OTHER_ROW = "acp-task-00000000-0000-4000-8000-000000000002";
+/** The task `agy` makes of the call the carried world's hook announces, at that hook's step. */
+const TASK_OF_CALL = `${CONVERSATION}/task-${STEP}`;
+
+/** What each row's record in the folder says of its launch, in the order of their ids. */
+async function launchesSaidIn(witness: LaunchWitness): Promise<readonly (string | undefined)[]> {
+  const names = await Array.fromAsync(new Bun.Glob("*.json").scan({ cwd: `${witness.dir}/rows` }));
+  const texts = await Promise.all(
+    names.toSorted().map((name) => Bun.file(`${witness.dir}/rows/${name}`).text()),
+  );
+  return texts.map((text) => stringField(parseJsonRecordLine(text.trim()), "launch"));
+}
 
 /** The records a folder keeps, by their paths from it, sorted. */
 async function recordsIn(witness: LaunchWitness): Promise<readonly string[]> {
@@ -56,6 +70,43 @@ test("a row id that two folders held record is nobody's: it is listed once, its 
   });
 });
 
+test("a launch that rows of two names claim is nobody's for good: each row is recorded as disputed, and the one left when the other has ended is still refused, here and by the translator that takes the folder over", async () => {
+  await inCarriedWorld(async (world) => {
+    const first = world.translator({ session: SESSION });
+    const witness = first.connect();
+    // The hook records the launch under the call's id and under the task `agy` makes of it. A row is recorded
+    // under each name, neither bound to a launch: each would be told by its name, and both names say this launch.
+    const shell = await world.serve(witness, { callId: "call-a", rowId: ROW, isBound: false });
+    witness.noteRow?.({
+      rowId: OTHER_ROW,
+      toolUseId: TASK_OF_CALL,
+      launchName: TASK_OF_CALL,
+      launch: undefined,
+      taskType: "local_bash",
+      isBackgrounded: true,
+      description: "another row",
+    });
+    witness.close();
+    const { carried } = first.witnesses;
+
+    expect(await carried.stop(ROW)).toEqual({ outcome: "ambiguous" });
+    expect(await launchesSaidIn(witness)).toEqual(["conflict", "conflict"]);
+    // The other row is told its end and its record goes: the launch is not the first row's for that.
+    carried.forget(OTHER_ROW);
+    expect(carried.rows().map((row) => row.rowId)).toEqual([ROW]);
+    expect(await carried.stateOf(ROW)).toMatchObject({ kind: "unresolved" });
+    expect(await carried.stop(ROW)).toEqual({ outcome: "ambiguous" });
+    expect(carried.watch(ROW)).toBeUndefined();
+
+    first.witnesses.closeAll();
+    const next = world.translator({ session: SESSION });
+    await taken(next, ASKED, ROW);
+    expect(await next.witnesses.carried.stop(ROW)).toEqual({ outcome: "ambiguous" });
+    await Bun.sleep(SETTLE_MS);
+    expect(isProcessRunning(shell.pid)).toBe(true);
+  });
+});
+
 test("a Stop begun before its translator let the folder go dispatches nothing after: the command runs on, and the translator that took the folder stops it", async () => {
   await inCarriedWorld(async (world) => {
     const { first, witness, shell } = await servingIn(world, { session: SESSION, rowId: ROW });
@@ -75,6 +126,26 @@ test("a Stop begun before its translator let the folder go dispatches nothing af
     expect(await next.witnesses.carried.stop(ROW)).toEqual({ outcome: "stopped" });
     await shell.exited;
     expect(shell.signalCode).toBe("SIGTERM");
+  });
+});
+
+test("a row that names another launch once the host has answered is of no launch that can be told: its Stop dispatches nothing, and neither command is signalled", async () => {
+  await inCarriedWorld(async (world) => {
+    const { first, witness, shell } = await servingIn(world, { session: SESSION, rowId: ROW });
+    const other = await world.serve(witness, { callId: "call-b", rowId: OTHER_ROW });
+    witness.close();
+    const path = `${witness.dir}/rows/${ROW}.json`;
+    const [was, others] = await launchesSaidIn(witness);
+    const renamed = (await Bun.file(path).text()).replace(was ?? "", others ?? "");
+    // The Stop reads the row and its launch, and waits on what the host says of that command.
+    const begun = first.witnesses.carried.stop(ROW);
+    // Before that wait is over the row's record names the folder's other launch.
+    replacePrivateFileSync(path, renamed);
+
+    expect(await begun).toEqual({ outcome: "unidentified" });
+    expect(await launchesSaidIn(witness)).toEqual([others, others]);
+    await Bun.sleep(SETTLE_MS);
+    expect([shell, other].map((child) => isProcessRunning(child.pid))).toEqual([true, true]);
   });
 });
 

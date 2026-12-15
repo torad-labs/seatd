@@ -46,4 +46,11 @@ function agentScript(root: string, agent: ReconnectAgent): string {
   ].join("\n");
 }
 
-export { agentScript };
+/** Writes the agent where the scene's bridge looks for it, beside the folder its session runs in. */
+async function writeAgent(root: string, agent: ReconnectAgent): Promise<void> {
+  await Bun.$`mkdir ${root}/project`.quiet();
+  await Bun.write(`${root}/agent`, agentScript(root, agent));
+  await Bun.$`chmod 700 ${root}/agent`.quiet();
+}
+
+export { writeAgent };

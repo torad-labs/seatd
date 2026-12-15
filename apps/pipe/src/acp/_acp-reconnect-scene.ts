@@ -6,12 +6,13 @@ import {
   findControlReply,
 } from "./_acp-fake.ts";
 import { own, ownFolder } from "./_acp-owned-processes.ts";
-import { agentScript } from "./_acp-reconnect-agent.ts";
+import { writeAgent } from "./_acp-reconnect-agent.ts";
 import { connectionsOver, resumedOver } from "./_acp-reconnect-connections.ts";
 import { heldStates, type StateHold } from "./_acp-reconnect-holds.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type {
   AcpConnection,
+  AcpSessionDeps,
   JsonRecord,
   WakeupTranscriptStep,
   WakeupWatcher,
@@ -72,6 +73,11 @@ interface ReconnectScene {
   holdStateOf(rowId: string): StateHold;
   /** The scene's translator lets its folders go, as one that exits does, and a later one of its session has them. */
   handedOver(): Promise<ConnectionWitnesses>;
+  /**
+   * That later translator with a session of its own, as a resumed launcher starts one: what Desktop asks of that
+   * session and is told by it. Its agents are the scene's too, counted after the ones started before.
+   */
+  resumed(): Promise<ReconnectScene>;
 }
 
 /** The translator's environment in the scene: the folders its witnesses are made in, and the PATH it finds `bash` on. */
@@ -95,6 +101,7 @@ async function textOf(path: string): Promise<string> {
 /** What the scene's tests drive: the session's input and answers, and the scripted agents' wire. */
 function sceneOver(options: {
   readonly handedOver: ReconnectScene["handedOver"];
+  readonly resumed: ReconnectScene["resumed"];
   readonly root: string;
   readonly made: readonly LaunchWitness[];
   readonly connections: readonly AcpConnection[];
@@ -120,6 +127,7 @@ function sceneOver(options: {
     logs: options.logs,
     holdStateOf: options.holdStateOf,
     handedOver: options.handedOver,
+    resumed: options.resumed,
     agentsStarted: (): number => connections.length,
     crashAgent: (index: number): void => {
       const connection = connections[index];
@@ -159,6 +167,7 @@ function sceneOver(options: {
 function sessionOver(
   over: Awaited<ReturnType<typeof connectionsOver>>,
   stdin: ReturnType<typeof createLineStream>,
+  edges: Partial<AcpSessionDeps> = {},
 ): {
   readonly harness: ReturnType<typeof createSessionHarness>;
   readonly running: Promise<unknown>;
@@ -181,69 +190,106 @@ function sessionOver(
     logs.push(line);
   };
   const held = heldStates(over.witnesses.carried);
-  const deps = { ...harness.deps, log, startAgy: over.startAgy, carriedLaunches: held.carried };
+  const deps = { ...harness.deps, ...edges, log, startAgy: over.startAgy, carriedLaunches: held.carried };
   const running = runAcpSession(deps, stdin.iterable);
   const transcriptSays = (step: WakeupTranscriptStep): void => readers.at(-1)?.(step);
   return { harness, running, said: { transcriptSays, logs, holdStateOf: held.hold } };
 }
 
+/** How a scene differs from the plain one. */
+interface SceneOptions {
+  /** The scene's translator holds its folders by no lease, as on a host that has none to give. */
+  readonly isUnleased?: boolean;
+  /** Edges the scene's own session is given beside its own (`_acp-reconnect-schedules.ts`). */
+  readonly deps?: Partial<AcpSessionDeps>;
+}
+
+/** What a scene has made and must end: its sessions' inputs and runs, its agents' connections and its translators. */
+interface Stage {
+  readonly root: string;
+  readonly env: Readonly<Record<string, string>>;
+  readonly inputs: ReturnType<typeof createLineStream>[];
+  readonly sessions: Promise<unknown>[];
+  readonly connections: AcpConnection[];
+  readonly translators: ConnectionWitnesses[];
+  isOver: boolean;
+}
+
 /**
- * Runs `body` in a scene. The scene's folder, its witnesses and its session are registered before any is made, in the
- * order they must end (`_acp-owned-processes.ts`), so a test the runner timed out at any point leaves nothing: the
- * file's `afterAll` ends the agents the session started, its input, the witnesses and the folder.
+ * The scene's own session on its own translator, from which a test asks for the later translator of the same session
+ * (`handedOver`) or for that translator with a session of its own (`resumed`).
  */
-async function inReconnectScene(body: (scene: ReconnectScene) => Promise<void>): Promise<void> {
+async function sceneOn(stage: Stage, how: SceneOptions): Promise<ReconnectScene> {
+  const ownership = {
+    isOver: (): boolean => stage.isOver,
+    note: (connection: AcpConnection): void => {
+      stage.connections.push(connection);
+    },
+  };
+  const place = { root: stage.root, env: stage.env };
+  const over = await connectionsOver({ ...place, isUnleased: how.isUnleased }, ownership);
+  stage.translators.push(over.witnesses);
+  const handedOver = async (): Promise<ConnectionWitnesses> => {
+    const later = await resumedOver(stage.env, over.witnesses);
+    stage.translators.push(later);
+    return later;
+  };
+  const sceneOf = (made: typeof over, again: ReconnectScene["resumed"]): ReconnectScene => {
+    const stdin = createLineStream();
+    stage.inputs.push(stdin);
+    const session = sessionOver(made, stdin, how.deps);
+    stage.sessions.push(session.running);
+    const { root, connections } = stage;
+    const drive = { root, made: made.made, connections, harness: session.harness, stdin, ...session.said };
+    return sceneOver({ ...drive, handedOver, resumed: again, isOver: ownership.isOver });
+  };
+  const resumed = async (): Promise<ReconnectScene> =>
+    sceneOf(await connectionsOver({ ...place, witnesses: await handedOver() }, ownership), resumed);
+  return sceneOf(over, resumed);
+}
+
+/**
+ * Runs `body` in a scene. The scene's folder, its witnesses and its sessions are registered before any is made, in
+ * the order they must end (`_acp-owned-processes.ts`), so a test the runner timed out at any point leaves nothing: the
+ * file's `afterAll` ends the agents the sessions started, their inputs, the witnesses and the folder.
+ */
+async function inReconnectScene(
+  body: (scene: ReconnectScene) => Promise<void>,
+  how: SceneOptions = {},
+): Promise<void> {
   const root = `/tmp/acpr.${crypto.randomUUID()}`;
+  const stage: Stage = {
+    root,
+    env: runtimeEnvOf(root),
+    inputs: [],
+    sessions: [],
+    connections: [],
+    translators: [],
+    isOver: false,
+  };
   const endFolder = ownFolder(root);
-  const stdin = createLineStream();
-  const connections: AcpConnection[] = [];
-  let isOver = false;
-  let witnesses: ConnectionWitnesses | undefined;
-  let later: ConnectionWitnesses | undefined;
   const endWitnesses = own(() => {
-    witnesses?.closeAll();
-    later?.closeAll();
+    for (const translator of stage.translators) {
+      translator.closeAll();
+    }
   });
   const endProcesses = own(() => {
-    isOver = true;
+    stage.isOver = true;
     // A turn left open ends with its agent, which ends the session's wait on it.
-    for (const connection of connections) {
+    for (const connection of stage.connections) {
       connection.close();
     }
-    stdin.end();
+    for (const input of stage.inputs) {
+      input.end();
+    }
   });
-  let running: Promise<unknown> | undefined;
   try {
-    await Bun.$`mkdir ${root}/project`.quiet();
     const agent = { conversation: CONVERSATION, openCall: OPEN_CALL, command: COMMAND };
-    await Bun.write(
-      `${root}/agent`,
-      agentScript(root, { ...agent, crashMethod: CRASH_METHOD, sayMethod: SAY_METHOD }),
-    );
-    await Bun.$`chmod 700 ${root}/agent`.quiet();
-    const over = await connectionsOver(
-      { root, env: runtimeEnvOf(root) },
-      {
-        isOver: (): boolean => isOver,
-        note: (connection: AcpConnection): void => {
-          connections.push(connection);
-        },
-      },
-    );
-    ({ witnesses } = over);
-    const session = sessionOver(over, stdin);
-    ({ running } = session);
-    const { harness, said } = session;
-    const isSceneOver = (): boolean => isOver;
-    const handedOver = async (): Promise<ConnectionWitnesses> => {
-      later = await resumedOver(runtimeEnvOf(root), over.witnesses);
-      return later;
-    };
-    const drive = { root, made: over.made, connections, harness, stdin, ...said, handedOver };
-    await body(sceneOver({ ...drive, isOver: isSceneOver }));
+    await writeAgent(root, { ...agent, crashMethod: CRASH_METHOD, sayMethod: SAY_METHOD });
+    await body(await sceneOn(stage, how));
   } finally {
     endProcesses();
-    await running;
+    await Promise.all(stage.sessions);
     endWitnesses();
     endFolder();
   }

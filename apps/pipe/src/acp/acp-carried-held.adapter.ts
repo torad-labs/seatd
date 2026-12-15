@@ -8,7 +8,9 @@ import type { CarriedRow, CarriedState, CommandStopResult } from "./acp-session-
  * The rows of the folders one translator holds (`acp-carried-launches.adapter.ts`), as they are looked up and acted
  * on. A row is known by its id alone and read from its folder's own record of that id, never from a listing. A row is
  * acted on only while it is the one row of its id in the folders held, in a folder whose records were read whole when
- * it was kept: a row two folders record is nobody's, and a row of an unproven folder is shown and left as it is.
+ * it was kept: a row two folders record is nobody's, and a row of an unproven folder is shown and left as it is. So
+ * is a row that outlived its connection with no record of it (`acp-carried-unkept.adapter.ts`): it is held here by
+ * what this translator knew of it, and whatever a folder says under its id is not asked.
  */
 
 /** A row recorded in a folder this translator keeps, whose lease it holds. */
@@ -49,9 +51,15 @@ function carriedRowOf(runtime: Runtime, row: CarriedRowRecord): CarriedRow {
   };
 }
 
-/** Every row of every folder held, each id once: a row two folders record is shown as one, and is nobody's. */
+/**
+ * Every row held, each id once: the rows lost with their connection, and every row of every folder held. A row two
+ * folders record is shown as one, and is nobody's.
+ */
 function carriedRowsOf(runtime: Runtime): readonly CarriedRow[] {
   const rows = new Map<string, CarriedRow>();
+  for (const lost of runtime.lost.values()) {
+    rows.set(lost.row.rowId, carriedRowOf(runtime, lost.row));
+  }
   for (const kept of runtime.kept.values()) {
     for (const row of rowsIn(kept.dir, kept.generation).rows) {
       if (!rows.has(row.rowId)) {
@@ -64,6 +72,10 @@ function carriedRowsOf(runtime: Runtime): readonly CarriedRow[] {
 
 /** The row held under `rowId`, by its own record; a row two folders record is answered as the first of them. */
 function carriedRowUnder(runtime: Runtime, rowId: string): CarriedRow | undefined {
+  const lost = runtime.lost.get(rowId);
+  if (lost !== undefined) {
+    return carriedRowOf(runtime, lost.row);
+  }
   const held = heldRow(runtime, rowId);
   if (held === "duplicate") {
     return carriedRowsOf(runtime).find((row) => row.rowId === rowId);
@@ -86,6 +98,9 @@ function usableOf(held: HeldRow | "duplicate"): HeldRow | "ambiguous" | "unverif
 }
 
 async function stateOf(runtime: Runtime, rowId: string): Promise<CarriedState | undefined> {
+  if (runtime.lost.has(rowId)) {
+    return { kind: "unresolved", words: unresolvedWordsOf("unverified") };
+  }
   const found = heldRow(runtime, rowId);
   if (found === undefined) {
     return undefined;
@@ -141,6 +156,10 @@ function dispatchOf(
  * again before it signals. Nothing when this translator no longer holds the row.
  */
 async function stop(runtime: Runtime, rowId: string): Promise<CommandStopResult | undefined> {
+  if (runtime.lost.has(rowId)) {
+    // Nothing recorded says which process the row's command is: nothing is looked up for it, and nothing signalled.
+    return { outcome: "unverified" };
+  }
   const found = heldRow(runtime, rowId);
   if (found === undefined) {
     return undefined;
@@ -165,12 +184,12 @@ async function stop(runtime: Runtime, rowId: string): Promise<CommandStopResult 
 }
 
 /**
- * The row when something may be done through it or its record removed: never one two folders record, or one of a
- * folder whose records are unproven.
+ * The row when something may be done through it or its record removed: never one two folders record, one of a
+ * folder whose records are unproven, or one lost with its connection.
  */
 function removableRow(runtime: Runtime, rowId: string): HeldRow | undefined {
   const found = heldRow(runtime, rowId);
-  if (found === undefined) {
+  if (found === undefined || runtime.lost.has(rowId)) {
     return undefined;
   }
   const held = usableOf(found);

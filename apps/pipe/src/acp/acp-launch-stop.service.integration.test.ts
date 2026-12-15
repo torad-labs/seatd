@@ -27,6 +27,8 @@ const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; don
 const AT_ONCE_MS = 20;
 /** Longer than the wait of no length the session is given here, so what a stop's watch saw has been drawn. */
 const DRAWN_MS = 20;
+/** Long enough that what `agy` reports right after a stop comes before the row would be retired unreported. */
+const AGY_FIRST_MS = 5000;
 const NOT_YET_STOPPED = {
   response: {
     subtype: "error",
@@ -86,17 +88,22 @@ test("a background command that outlives its stop is not said to be stopped: it 
 });
 
 test("a stop of a background command that just ended by itself says it is no longer running, and it ends as agy reports", async () => {
-  await inSessionScene(async (world) => {
-    const shell = await served(world, { callId: "call-a", step: STEP, command: "echo ready" });
-    expect(await shell.exited).toBe(0);
-    expect(await world.stop(taskRowId(world.emitted, taskOf(STEP)))).toMatchObject({
-      response: { subtype: "error", error: "stop_task: the command is no longer running" },
-    });
-    expect(world.ends(STEP)).toEqual([]);
-    world.endTask(STEP);
-    expect(world.ends(STEP)).toEqual(["completed"]);
-    expect(shell.signalCode).toBeNull();
-  });
+  await inSessionScene(
+    async (world) => {
+      const shell = await served(world, { callId: "call-a", step: STEP, command: "echo ready" });
+      expect(await shell.exited).toBe(0);
+      expect(await world.stop(taskRowId(world.emitted, taskOf(STEP)))).toMatchObject({
+        response: { subtype: "error", error: "stop_task: the command is no longer running" },
+      });
+      expect(world.ends(STEP)).toEqual([]);
+      world.endTask(STEP);
+      expect(world.ends(STEP)).toEqual(["completed"]);
+      expect(shell.signalCode).toBeNull();
+      // `agy` is left long enough to report: with no report at all the row is retired unreported
+      // (`acp-session-stop-unreported.service.integration.test.ts`).
+    },
+    { stopSettleMs: AGY_FIRST_MS },
+  );
 });
 
 test("a stop of a command still in the foreground ends its shell, seen to end, and its call ends once, as stopped, with agy's own result", async () => {

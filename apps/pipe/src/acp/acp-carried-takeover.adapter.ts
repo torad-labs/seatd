@@ -17,6 +17,7 @@ import {
 } from "./acp-carried-folders.adapter.ts";
 import { type AskedSession, carriedLabelOf, mayAdopt, maySweep } from "./acp-carried-launches.policy.ts";
 import { type FolderOwner, ownerTextOf } from "./acp-carried-records.policy.ts";
+import { loseUnkept } from "./acp-carried-unkept.adapter.ts";
 import { type GroupReads, groupReadsOfOnePass } from "./acp-command-group.adapter.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { type LaunchIdentity, launchIdentityOf } from "./acp-launch-identity.policy.ts";
@@ -52,12 +53,16 @@ function ownWordsOf(runtime: Runtime): (rowId: string) => string {
 
 /**
  * A connection closed. Its folder is removed whole only when it is known to record no row: made with no lease, so
- * that it could never outlive its connection, or read whole under its lease and found to record none. Otherwise it
- * is kept, with what only a running connection needs withdrawn. A folder whose owner record cannot be read now is
- * kept by what this translator wrote of it when it made it, and as unproven: nothing of it is removed, and its rows
- * are shown as of a state not known.
+ * that it could never outlive its connection, or read whole under its lease and found to record none, with no row of
+ * its connection lost. Otherwise it is kept, with what only a running connection needs withdrawn. A folder whose
+ * owner record cannot be read now is kept by what this translator wrote of it when it made it, and as unproven:
+ * nothing of it is removed, and its rows are shown as of a state not known.
+ *
+ * The rows the connection still showed and its folder did not record are lost (`acp-carried-unkept.adapter.ts`):
+ * they are shown as of a state not known whatever becomes of the folder, so that no row goes with its folder unsaid.
  */
 function retireFolder(runtime: Runtime, dir: string): void {
+  const lost = loseUnkept(runtime, dir);
   if (!runtime.leases.has(dir)) {
     // Made without a lease, so nobody may take it over: it goes with its connection.
     removeLaunchWitnessDirSync(dir);
@@ -75,7 +80,7 @@ function retireFolder(runtime: Runtime, dir: string): void {
     return;
   }
   const rows = rowsIn(dir, owner.generation);
-  if (rows.isComplete && rows.rows.length === 0) {
+  if (rows.isComplete && rows.rows.length === 0 && lost === 0) {
     discardFolder(runtime, dir);
     return;
   }
@@ -250,6 +255,8 @@ function releaseFolders(runtime: Runtime): void {
   }
   runtime.kept.clear();
   runtime.made.clear();
+  runtime.unkept.clear();
+  runtime.lost.clear();
   runtime.leases.clear();
   for (const lease of leases) {
     lease.release();

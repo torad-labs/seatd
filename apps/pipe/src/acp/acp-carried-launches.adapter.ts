@@ -19,8 +19,9 @@ import {
   watch,
 } from "./acp-carried-held.adapter.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
-import { isRowId, rowOf } from "./acp-carried-records.policy.ts";
+import { type CarriedRowRecord, isRowId, rowOf } from "./acp-carried-records.policy.ts";
 import { releaseFolders, retireFolder, takeOverFolders } from "./acp-carried-takeover.adapter.ts";
+import { hasLostIn, noteRow, noteRowEnded } from "./acp-carried-unkept.adapter.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type {
   CarriedLaunches,
@@ -48,10 +49,13 @@ interface RuntimeFolders {
    * record; nothing when the folder may not outlive its connection.
    */
   begin(dir: string, generation: string): string | undefined;
-  /** Whether this translator holds the folder's lease: only then is anything of it recorded to be kept. */
-  holds(dir: string): boolean;
-  /** What a row of a live connection said, kept for when its connection is gone. */
-  remember(rowId: string, description: string): void;
+  /**
+   * Desktop is shown a row of the open connection whose folder is `dir`: it is recorded there when the folder is
+   * held under its lease and the record can be written, and is otherwise held as a row the folder does not record.
+   */
+  noteRow(dir: string, row: CarriedRowRecord & { readonly description: string }): void;
+  /** That row was told its end on its own connection. */
+  noteRowEnded(dir: string, rowId: string): void;
   /** A connection closed, or its folder could not be made: the folder is kept while it records a row. */
   retire(dir: string): void;
   /** Takes over the folders an earlier translator of `asked`'s session left, then sweeps what nobody can use. */
@@ -62,6 +66,10 @@ interface RuntimeFolders {
 }
 
 function forget(runtime: Runtime, rowId: string): void {
+  if (runtime.lost.has(rowId)) {
+    // A row lost with its connection is never told an end: it stays listed, and nothing of it is removed.
+    return;
+  }
   runtime.descriptions.delete(rowId);
   runtime.listed.delete(rowId);
   // A row two folders record, or one of a folder whose records are unproven, is never removed: it is evidence.
@@ -73,7 +81,8 @@ function forget(runtime: Runtime, rowId: string): void {
   removeRowSync(dir, rowId);
   const left = rowsIn(dir, generation);
   // A folder is removed only when it is read whole and records no row: one that could not be read may record one.
-  if (left.isComplete && left.rows.length === 0) {
+  // One whose connection lost a row is what is left of that row's command, and stays for whoever can verify it.
+  if (left.isComplete && left.rows.length === 0 && !hasLostIn(runtime, dir)) {
     discardFolder(runtime, dir);
   }
 }
@@ -157,12 +166,13 @@ function carriedOf(runtime: Runtime): CarriedLaunches {
     listed: (): readonly ActiveTaskSummary[] => [...runtime.listed.values()],
     forget: (rowId: string): void => forget(runtime, rowId),
     whereIs: (rowId: string): RowPlace => whereIs(runtime, rowId),
-    isCarriedName: (name: string): boolean =>
-      [...runtime.kept.values()].some((kept) =>
-        rowsIn(kept.dir, kept.generation).rows.some(
-          (row) => row.toolUseId === name || row.launchName === name,
-        ),
-      ),
+    isCarriedName: (name: string): boolean => {
+      const isNamed = (row: CarriedRowRecord): boolean => row.toolUseId === name || row.launchName === name;
+      return (
+        [...runtime.lost.values()].some((lost) => isNamed(lost.row)) ||
+        [...runtime.kept.values()].some((kept) => rowsIn(kept.dir, kept.generation).rows.some(isNamed))
+      );
+    },
   };
 }
 
@@ -175,14 +185,15 @@ function createRuntimeFolders(options: RuntimeFoldersOptions): RuntimeFolders {
     kept: new Map(),
     descriptions: new Map(),
     listed: new Map(),
+    unkept: new Map(),
+    lost: new Map(),
   };
   return {
     roots: runtime.roots,
     begin: (dir: string, generation: string): string | undefined => beginFolder(runtime, dir, generation),
-    holds: (dir: string): boolean => runtime.leases.has(dir),
-    remember: (rowId: string, description: string): void => {
-      runtime.descriptions.set(rowId, description);
-    },
+    noteRow: (dir: string, row: CarriedRowRecord & { readonly description: string }): void =>
+      noteRow(runtime, dir, row),
+    noteRowEnded: (dir: string, rowId: string): void => noteRowEnded(runtime, dir, rowId),
     retire: (dir: string): void => retireFolder(runtime, dir),
     takeOver: (asked: AskedSession): { readonly swept: Promise<void> } => takeOverFolders(runtime, asked),
     release: (): void => releaseFolders(runtime),
