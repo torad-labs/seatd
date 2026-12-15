@@ -230,7 +230,7 @@ function settleToolPermission(
   response: JsonRecord,
 ): void {
   const decision = permissionDecision(response, pending);
-  if (pending.kind === "place") {
+  if (pending.kind === "place" || pending.kind === "change") {
     pending.resolve(decision);
     return;
   }

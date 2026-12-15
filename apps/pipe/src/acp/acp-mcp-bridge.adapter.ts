@@ -3,6 +3,7 @@ import { prepareDesktopToolCall, withDesktopToolReply } from "./acp-desktop-tool
 import { describeError } from "./acp-error.policy.ts";
 import { createExternalMcpProxy } from "./acp-external-mcp.adapter.ts";
 import { isJsonRecord, stringField } from "./acp-json.policy.ts";
+import { forwardOnce, logBridge, withApprovalRetry } from "./acp-mcp-approval-retry.adapter.ts";
 import {
   isAuthorized,
   isLoopbackHostHeader,
@@ -59,14 +60,6 @@ function sessionHeadersOf(
   return { ...JSON_HEADERS, "mcp-session-id": sessionId };
 }
 
-function logBridge(bridge: SdkBridgeOptions, line: string): void {
-  if (bridge.log === undefined) {
-    process.stderr.write(`${line}\n`);
-  } else {
-    bridge.log(line);
-  }
-}
-
 async function readPostJson(
   request: Request,
   serverName: string,
@@ -116,13 +109,16 @@ async function forwardPost(
       });
     }
   }
-  let reply: JsonRecord | undefined;
-  try {
-    reply = await state.bridge.forward(serverName, prepared.message);
-  } catch (error: unknown) {
-    const detail = describeError(error);
-    logBridge(state.bridge, `seatd-pipe: MCP forward to ${serverName} failed: ${detail}`);
-    return internalErrorResponse(parsed.id, `MCP forward to ${serverName} failed: ${detail}`);
+  const first = await forwardOnce(state.bridge, serverName, prepared.message);
+  const reply = await withApprovalRetry(first, state.bridge, {
+    serverName,
+    message: prepared.message,
+    method,
+    parsed,
+    signal,
+  });
+  if (typeof reply === "string") {
+    return internalErrorResponse(parsed.id, reply);
   }
   if (reply === undefined) {
     logBridge(state.bridge, `seatd-pipe: MCP forward to ${serverName} returned no response`);

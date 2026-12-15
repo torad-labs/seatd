@@ -30,6 +30,12 @@ type PendingPermission =
       readonly toolUseId: string;
       resolve(decision: true | string): void;
     }
+  | {
+      readonly kind: "change";
+      readonly inputKey: string;
+      readonly toolUseId: string;
+      resolve(decision: true | string): void;
+    }
   | PendingElicitation;
 
 interface PendingMcpCall {

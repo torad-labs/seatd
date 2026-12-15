@@ -37,11 +37,17 @@ interface ApprovalWorld {
   readonly emitted: readonly JsonRecord[];
   readonly stdin: ReturnType<typeof createLineStream>;
   acpAnswer(): JsonRecord | undefined;
-  call(input?: JsonRecord): Promise<JsonRecord>;
+  call(
+    input?: JsonRecord,
+    options?: { readonly server?: string; readonly tool?: string },
+  ): Promise<JsonRecord>;
   close(): Promise<void>;
 }
 
-async function openWorld(mcpCallTimeoutMs?: number): Promise<ApprovalWorld> {
+async function openWorld(
+  mcpCallTimeoutMs?: number,
+  servers: readonly string[] = [SERVER],
+): Promise<ApprovalWorld> {
   let bridge: SdkBridgeHandle | undefined;
   let acpAnswer: JsonRecord | undefined;
   const turn = Promise.withResolvers<void>();
@@ -77,7 +83,7 @@ async function openWorld(mcpCallTimeoutMs?: number): Promise<ApprovalWorld> {
     },
     stdin.iterable,
   );
-  stdin.push(controlLine("init", { subtype: "initialize", sdkMcpServers: [SERVER] }));
+  stdin.push(controlLine("init", { subtype: "initialize", sdkMcpServers: [...servers] }));
   await waitUntil(() => findControlReply(emitted, "init") !== undefined && bridge !== undefined);
   if (bridge === undefined) {
     throw new Error("fixture did not start the bridge");
@@ -95,23 +101,29 @@ async function openWorld(mcpCallTimeoutMs?: number): Promise<ApprovalWorld> {
       stdin.end();
       await running;
     },
-    call: (input: JsonRecord = INPUT): Promise<JsonRecord> => callStart({ urlPrefix, token }, input),
+    call: (
+      input: JsonRecord = INPUT,
+      options: { readonly server?: string; readonly tool?: string } = {},
+    ): Promise<JsonRecord> => callStart({ urlPrefix, token }, input, options),
   };
 }
 
 async function callStart(
   bridge: Pick<SdkBridgeHandle, "urlPrefix" | "token">,
   input: JsonRecord,
+  options: { readonly server?: string; readonly tool?: string },
 ): Promise<JsonRecord> {
+  const server = options.server ?? SERVER;
+  const tool = options.tool ?? "start_session";
   const { urlPrefix, token } = bridge;
-  const response = await fetch(`${urlPrefix}/${SERVER}`, {
+  const response = await fetch(`${urlPrefix}/${server}`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify({
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",
-      params: { name: "start_session", arguments: input },
+      params: { name: tool, arguments: input },
     }),
   });
   const body: unknown = await response.json();
@@ -127,5 +139,34 @@ function completeMcp(world: ApprovalWorld, request: JsonRecord | undefined): voi
   world.stdin.push(reply(request, wireObject([["mcp_response", answer]])));
 }
 
+const APPROVAL_REFUSAL =
+  "The app did not get the user's approval for this place (its approval step did not run for this call). Nothing started.";
+
+/** Desktop's own line for a change nothing approved, as `ccd_settings` answered it. */
+const CHANGE_REFUSAL =
+  "No approval for this change reached the app (the card was dismissed or expired, or it approved a different change), so nothing changed.";
+
+/** Answers a forwarded MCP call as Desktop does when nothing approved it. */
+function refuseMcp(world: ApprovalWorld, request: JsonRecord | undefined, text = APPROVAL_REFUSAL): void {
+  const message = recordField(recordField(request, "request"), "message");
+  const answer = {
+    jsonrpc: "2.0",
+    id: message?.id ?? 1,
+    result: { isError: true, content: [{ type: "text", text }] },
+  };
+  world.stdin.push(reply(request, wireObject([["mcp_response", answer]])));
+}
+
 export type { ApprovalWorld };
-export { completeMcp, INPUT, OK_RESULT, openWorld, reply, requests, SERVER };
+export {
+  APPROVAL_REFUSAL,
+  CHANGE_REFUSAL,
+  completeMcp,
+  INPUT,
+  OK_RESULT,
+  openWorld,
+  refuseMcp,
+  reply,
+  requests,
+  SERVER,
+};
