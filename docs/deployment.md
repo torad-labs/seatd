@@ -395,7 +395,8 @@ unknown", with its Stop refused, for as long as that translator runs. In a folde
   on macOS), where it held the pid and a second. The shim no longer writes it. It has `seatd-pipe` itself record
   it (`seatd-pipe --acp-launch-start`), which reads the start from the host; where that cannot be done the
   launch's record names no process, and the command runs all the same. A start to the second (`ctime`), as an
-  earlier build's shim could write, is still read and is never grounds for a signal. The hook's records and the
+  earlier build's shim could write, is still read. It is never grounds for a signal, nor for calling a command
+  gone, after a reboot either. The hook's records and the
   shell's arrival are written under the same private-file rule they are read under, and what cannot be written
   under it is written nowhere else. A command call the hook could not record is denied: `agy` is told nothing was
   started. An arrival that could not be recorded leaves the launch unidentified, and Stop on that command is
@@ -411,19 +412,29 @@ unknown", with its Stop refused, for as long as that translator runs. In a folde
 - A folder has one holder, the translator that has its lease: on Linux an abstract socket name of the folder's
   path, on macOS a lock on `<folder>.lock` beside the folder. The system gives the lease back when the translator
   ends, however it ends, and never because time has passed. Nothing in a kept folder is written, taken over or
-  removed without it, and a folder whose records its holder cannot read is kept as it is, not removed. It is
-  held as unproven for as long as that translator runs: its rows are shown as "State unknown", and nothing is
-  signalled or removed through it.
+  removed without it, and a folder whose owner record or any of whose rows its holder cannot read whole is kept as
+  it is, not removed, one that records no row included. It is held as unproven for as long as that translator
+  runs, whatever a later read shows: its rows are shown as "State unknown", and nothing is signalled or removed
+  through it. A launch's record that cannot be read refuses the Stop that needed it, and keeps its folder out of
+  the cleanup of folders nobody holds. What cannot be read is never taken for what is not there.
 - A folder used to be removed when its connection ended. It now stays while it records a row, with its hook and
   shims removed, and goes with its last row. A later translator may also remove a folder nobody holds, as it
   starts, once every command it records is verified gone and all its records could be read. A folder is
   removed this way only when its launches are proven to be this machine's: recorded on this boot, or, on Linux, on
-  an earlier boot under this machine's id. On macOS the pid space has one name on every Mac, so a folder from
-  another boot cannot be told from another Mac's (a runtime folder that is shared, or was moved): it is not
+  an earlier boot under this machine's id. A boot counts only when it is named as the system names one, a UUID, in
+  the folder's record and on the host alike: a boot given empty, cut short or in any other words is not another
+  boot, proves no reboot, and keeps the folder. After such a reboot a command is said to have ended only when its
+  launch was recorded as a Linux machine records one (`v1 <pid> ticks <start>`): a `ctime` line, which gives the
+  start to the second, and a `micros` line, which a Mac writes, stay "State unknown" and keep the folder. So does
+  a command whose launch record is no longer there. On macOS the pid space has one name on every Mac, so a folder
+  from another boot cannot be told from another Mac's (a runtime folder that is shared, or was moved): it is not
   removed, and its commands are not said to have ended. Such folders stay until you remove them (see "Removing a
-  recovery folder by hand" below). That cleanup is opportunistic: it looks at a sample of the folders nobody
-  holds, at most 64 folders and 4096 recorded launches a start, and promises no folder's removal by any time.
-  Looking for a session's own folders, to take them over or to stop a command, is separate and complete.
+  recovery folder by hand" below). That cleanup is opportunistic: at one start it goes through at most 64 of the
+  folders nobody holds and reads at most 4096 records of them in all (row records and launch records). A folder's
+  records are counted before any is read, and a folder with more than the start has left is not read and is left
+  for a later start. It promises no folder's removal by any time. Looking for a session's own folders, to take
+  them over or to stop a command, is separate and complete: every folder is looked at, a bounded batch at a time,
+  and a root or a folder that cannot be read leaves what was not found unknown, never absent.
 
 So:
 
@@ -443,28 +454,52 @@ So:
   unknown, started by another session. It also learns of that launcher's death only from its own parent's pid
   changing after its first look at it, which misses a launcher already dead by then and one behind a wrapper that
   lives on. Both end once the session runs under a launcher of this build: quit and reopen Desktop. The
-  same holds for a translator started with no launcher at all. A translator that was told of a session and takes
-  nothing for want of a validated launcher says so in its log.
+  same holds for a translator started with no launcher at all. A launcher's flag given empty, with no value, or
+  twice with two different values is not read as a flag left out: the translator takes nothing over, on a resume
+  that names the session too. A translator refused a handover on what it was told says why in one line of its log
+  ("no earlier commands of the session are taken over: ..."): no launcher it could validate, a launcher flag it
+  could not use, more than one session to resume, a resume together with a session to succeed, or a fork told
+  that it succeeds a session. The line names the flag or the reason, and no session, process or command. A plain
+  fork, which was told of no session to take over, writes none, and neither does a translator that was free to
+  take a session's folders over and found none that was its to take.
 - A launch record with no version, in a folder this build reads, is never grounds for a signal, and nothing read
   of its process says its command has ended, after a reboot either: Stop for such a command is refused as
   "unknown, record from an older build".
 - Rolling back is installing the previous build (in the repository, reverting the one pull request). Running
   sessions keep working in both directions. The previous build does not read a `v1` record, so it refuses Stop for
   a command the newer build launched, and it neither carries nor removes the folders the newer build kept. Leave
-  them where they are. The newer build, installed again, takes them up, and removes each itself once its commands
-  are verified gone.
+  them where they are. Installing the newer build again makes their later cleanup possible and does not promise
+  it: a session resumed under it takes up the folders that are its own, and any other is removed only when the
+  opportunistic cleanup above reaches it and can prove every command it records gone.
 
-**Removing a recovery folder by hand.** A folder under `seatd-pipe-recovery-<uid>` can be the only record of which
-process a still-running command is and whether a Stop already signalled it. No Desktop session being open is not a
-reason to remove one: a command can outlive its session, its translator and its launcher. Remove a folder only
-when every command it records is verified ended. Each file in its `launches/` is one command, and each line of it
-reads `v1 <pid> <form> <start>`; that command is over only when the system knows no process group of that number,
-which `kill -0 -- -<pid>` says with "No such process". A launch file with no such line, a record of an older
-build, or anything that cannot be read this way is not verified: keep the folder. After a reboot of the machine
-the folder was made on, none of its commands is left and it may go, provided the folder was made on that machine
-and not copied or shared from another. On Linux the build concludes that itself, from the machine its records
-name. On a Mac it cannot yet prove a folder is this Mac's, so after a restart it keeps such folders, unresolved,
-and removing them is yours to do.
+**Removing a recovery folder by hand.** Prefer to leave these folders alone: `seatd-pipe` removes one itself,
+under the folder's lease and on proof, and a person can only approximate both. A folder under
+`seatd-pipe-recovery-<uid>` can be the only record of which process a still-running command is and whether a Stop
+already signalled it. No Desktop session being open is not a reason to remove one: a command can outlive its
+session, its translator and its launcher. Remove a folder by hand only when all of the following hold, checked in
+this order. On any doubt, leave it.
+
+1. **Nobody holds the folder or can still write to it.** No `seatd-pipe` of yours is running, and no `agy` that
+   one of them started. A running translator holds the folders of its connections, one it has just made and that
+   is still empty included, and an `agy` that outlived its translator can still have its hook write to one.
+2. **The folder was recorded here, on this boot.** Its `owner.json` says where its launches were recorded, as
+   `origin.pidDomain` and `origin.bootId`, and both must be this machine's now. On Linux those are
+   `linux:<the contents of /etc/machine-id>:<what /proc/self/ns/pid links to>` and the contents of
+   `/proc/sys/kernel/random/boot_id`; on macOS, `darwin` and what `sysctl -n kern.bootsessionuuid` prints. A
+   folder that is shared between machines, or was moved, can record commands that run where this machine cannot
+   see them, and a pid asked of this machine says nothing of those. If `owner.json` is missing, cannot be read or
+   names anywhere else, stop here.
+3. **Every command it records is verified ended.** Each file in its `launches/` is one command, and each line of
+   it reads `v1 <pid> <form> <start>`. That command is over only when the system has no process group of that
+   number, which `kill -0 -- -<pid>` says with "No such process". A launch file with no such line, a record of an
+   older build, or anything that cannot be read this way is not verified.
+
+One case needs no check of pids: after a reboot of the very machine a folder was recorded on, none of its commands
+is left. The first condition still applies, and the machine must be proven. On Linux, `origin.pidDomain` names
+this machine's id as above, and the boot id differs, as it should. On a Mac nothing in the folder says which Mac
+recorded it, so remove one only if you know the folder never left this Mac. On Linux the build reaches that
+conclusion itself, for each launch recorded in the `ticks` form under a boot named by a UUID. On a Mac it cannot
+yet, so after a restart it keeps such folders, unresolved, and removing them is yours to do.
 
 What a release proves of this behavior: its workflow runs the Desktop Stop product check
 ([CONTRIBUTING.md](../CONTRIBUTING.md#tests)) on every platform it builds, against both forms `seatd-pipe` ships
