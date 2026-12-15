@@ -104,7 +104,7 @@ const EXCEPTIONS: readonly Exception[] = [
       'true, errors ["interrupted"]; the recorded Desktop session\'s second turn). The translator writes a success ' +
       "result with stop_reason cancelled (endPromptTurn passes no error for any result answer), so Desktop shows a " +
       "stopped turn as one that finished. The corpus replay pins this divergence (EXPECTED_MILESTONES), and the " +
-      "Codex translator does the same. Reported for an issue; whether to follow Claude Code is the owner's call.",
+      "Codex translator does the same. #90; whether to follow Claude Code is the owner's call.",
     cite: "endPromptTurn, resultFrame",
     holdsFor: isCancelledAsSuccess,
     minimal: [{ kind: "user" }, { kind: "interrupt" }, { kind: "finish", end: "cancelled" }],
@@ -118,7 +118,7 @@ const EXCEPTIONS: readonly Exception[] = [
       "and nothing watches the opening one's answer: submitSteer settles only the steered prompt, and retireSteer " +
       "puts back only a steered message. When agy refuses the opening message after the steer was sent, a race " +
       "with a refusal at the door, the opening message is neither given again nor reported, and the turn ends with " +
-      "the steer's success. Reported for an issue.",
+      "the steer's success. #89.",
     cite: "beginSteerableTurn, submitSteer, settledPromptAnswer, retireSteer",
     holdsFor: isOpenerRefusedUnderSteer,
     minimal: [{ kind: "user" }, { kind: "user" }, { kind: "finish", end: "not_admitted" }],
