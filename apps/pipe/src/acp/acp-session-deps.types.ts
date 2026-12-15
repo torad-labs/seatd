@@ -127,10 +127,16 @@ interface CarriedLaunches {
   /** Where a row this translator does not hold is recorded, read now. */
   whereIs(rowId: string): RowPlace;
   /**
-   * Whether a row still recorded for an earlier connection is known by the name: the id Desktop knows it by, or a
+   * Whether a row still held for an earlier connection is known by the name: the id Desktop knows it by, or a
    * name `agy` gave its invocation. What `agy` says of such a name may be of that earlier command.
    */
   isCarriedName(name: string): boolean;
+  /**
+   * Whether any row that outlived its connection while this translator ran is, or was, known by the name: by any name
+   * it had while it was shown, and after it was forgotten too. What that command left in `agy`'s transcript can be
+   * read at any time, so the name is an earlier connection's for as long as the translator runs.
+   */
+  wasCarriedName(name: string): boolean;
 }
 
 interface OwnedScheduleClock {

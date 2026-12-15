@@ -98,8 +98,9 @@ function usableOf(held: HeldRow | "duplicate"): HeldRow | "ambiguous" | "unverif
 }
 
 async function stateOf(runtime: Runtime, rowId: string): Promise<CarriedState | undefined> {
-  if (runtime.lost.has(rowId)) {
-    return { kind: "unresolved", words: unresolvedWordsOf("unverified") };
+  const lost = runtime.lost.get(rowId);
+  if (lost !== undefined) {
+    return { kind: "unresolved", words: unresolvedWordsOf(lost.why) };
   }
   const found = heldRow(runtime, rowId);
   if (found === undefined) {
@@ -156,9 +157,10 @@ function dispatchOf(
  * again before it signals. Nothing when this translator no longer holds the row.
  */
 async function stop(runtime: Runtime, rowId: string): Promise<CommandStopResult | undefined> {
-  if (runtime.lost.has(rowId)) {
+  const lost = runtime.lost.get(rowId);
+  if (lost !== undefined) {
     // Nothing recorded says which process the row's command is: nothing is looked up for it, and nothing signalled.
-    return { outcome: "unverified" };
+    return { outcome: lost.why };
   }
   const found = heldRow(runtime, rowId);
   if (found === undefined) {

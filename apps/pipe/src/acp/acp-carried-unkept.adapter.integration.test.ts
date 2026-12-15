@@ -161,3 +161,87 @@ test("a row that was told its end on its own connection is not shown again, reco
     expect(first.lines).not.toContain(SHOWN_UNRESOLVED);
   });
 });
+
+test("a row whose earlier record stands when a later write of it fails is left with no record at all: the earlier one is removed, the row is shown as unresolved once its connection closes, and a later translator is told nothing of it", async () => {
+  await inCarriedWorld(async (world) => {
+    const { first, witness } = connected(world);
+    const shell = await world.serve(witness, { callId: "call-a", rowId: ROW });
+    const record = `rows/${ROW}.json`;
+    expect(await namesUnder(witness.dir)).toContain(record);
+    // A record is written beside its place under a random name and renamed there. The name the next write draws is
+    // taken already, so the file system itself refuses that write; nothing else of the folder is refused.
+    const taken = "00000000-0000-4000-8000-00000000f00d";
+    await Bun.write(`${witness.dir}/${record}.${taken}.tmp`, "");
+    const random = crypto.randomUUID;
+    crypto.randomUUID = (): typeof taken => taken;
+    try {
+      // What is known of the row's launch changed: no launch may be looked up for it by its name any more.
+      witness.noteRow?.({
+        rowId: ROW,
+        toolUseId: "call-a",
+        launchName: "call-a",
+        launch: "unnamed",
+        taskType: "local_bash",
+        isBackgrounded: true,
+        description: SERVE,
+      });
+    } finally {
+      crypto.randomUUID = random;
+    }
+    // What the folder said of the row is of a state it is no longer in: it says nothing of the row now.
+    expect(await namesUnder(witness.dir)).not.toContain(record);
+    expect(first.lines.filter((line) => line.startsWith(NOT_RECORDED))).toEqual([
+      expect.stringContaining("EEXIST"),
+    ]);
+    witness.close();
+
+    expect(await seenOf(first, shell)).toEqual(LEFT_UNRESOLVED);
+    first.witnesses.closeAll();
+    const next = world.translator({ session: SESSION });
+    next.witnesses.takeOver(ASKED);
+    expect(next.witnesses.carried.rows()).toEqual([]);
+    expect(isProcessRunning(shell.pid)).toBe(true);
+  });
+});
+
+test("a connection that has no witness holds its rows under no folder: one still shown when it closes stays listed as a row whose launch was never recorded, its Stop is refused and nothing is watched, removed or made; one told its end is not shown", async () => {
+  await inCarriedWorld(async (world) => {
+    const first = world.translator({ session: SESSION, isOff: true });
+    const { carried } = first.witnesses;
+    const ended = "acp-task-00000000-0000-4000-8000-000000000002";
+    const shown = { launch: undefined, taskType: "local_bash", isBackgrounded: true, description: SERVE };
+    const witness = first.witnesses.start();
+    const rows = first.witnesses.unwitnessed("generation-1");
+    rows.noteRow({ ...shown, rowId: ROW, toolUseId: "call-a", launchName: "call-a" });
+    rows.noteRow({ ...shown, rowId: ended, toolUseId: "call-b", launchName: "call-b" });
+    rows.noteRowEnded(ended);
+    const open = carried.rows();
+    rows.close();
+    carried.forget(ROW);
+
+    expect({
+      witness,
+      open,
+      rows: carried.rows().map((row) => row.rowId),
+      listed: carried.listed(),
+      state: await carried.stateOf(ROW),
+      stop: await carried.stop(ROW),
+      isWatched: carried.watch(ROW) !== undefined,
+      isSaidUnresolved: first.lines.includes(SHOWN_UNRESOLVED),
+      made: await namesUnder(world.root),
+    }).toEqual({
+      witness: undefined,
+      open: [],
+      rows: [ROW],
+      listed: [{ taskId: ROW, taskType: "local_bash", description: SERVE }],
+      state: {
+        kind: "unresolved",
+        words: "State unknown: its launch was not recorded, so it could not be verified.",
+      },
+      stop: { outcome: "unidentified" },
+      isWatched: false,
+      isSaidUnresolved: true,
+      made: [],
+    });
+  });
+});

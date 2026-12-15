@@ -34,13 +34,23 @@ function launcherLifeNow(bridge: Pick<AcpBridgeConfig, "launcher">): LauncherLif
 
 /**
  * The witnesses of the session this translator runs, having taken over the commands an earlier translator of that
- * session left running: they are this one's to account for.
+ * session left running: they are this one's to account for. Where launches are not witnessed
+ * (`--acp-launch-witness=off`) no folder is made or taken over, and the witnesses only hold each connection's rows,
+ * so that a command row its `agy` leaves behind is still shown, as one of a state not known.
  */
 function startedWitnessesOf(
   bridge: AcpBridgeConfig,
   started: { readonly launch: ClaudeLaunchArgs; log(line: string): void },
 ): ConnectionWitnesses {
   const { launch } = started;
+  if (bridge.hasLaunchWitness !== true) {
+    return createConnectionWitnesses({
+      env: Bun.env,
+      isScheduleDenied: bridge.isScheduleOwner === true,
+      isOff: true,
+      log: (line: string): void => started.log(line),
+    });
+  }
   const startedWith = {
     resume: launch.resume,
     sessionId: launch.sessionId,

@@ -14,47 +14,24 @@ import { noteTaskReport, type ReportResult, type TaskReports } from "./acp-wakeu
  * set aside before anything is done with it: nothing is drawn on a row, no row is ended, nothing is kept to be
  * applied to a task that bears the name later, and `agy` is not taken to have woken for this connection
  * (`acp-wakeup.service.ts`). The name stays set aside after the carried row is gone, because what the old command
- * left in the transcript can still be read then. A command set aside from its own banner ends as one whose outcome
- * nobody reported does, on what its own witness sees of it.
+ * left in the transcript can still be read then: the carried launches remember every name a carried row has had, by
+ * whichever of them `agy` writes and whenever the row was forgotten (`wasCarriedName`), so nothing is remembered
+ * here. A command set aside from its own banner ends as one whose outcome nobody reported does, on what its own
+ * witness sees of it.
  *
  * A result that says a task went to the background is set aside only while nothing of this connection is tied to its
  * name: it then opens no row, and is not taken for the one command that happens to be open. Once `agy` has tied the
  * name to a call of this connection over ACP, the result says of that call only what ACP said already.
  */
 
-/**
- * The names an earlier connection's carried command was known by while this session ran, by session. There is one
- * for each command that outlived a connection of the session, so they are few.
- */
-const earlierNames = new WeakMap<AcpSessionState, Set<string>>();
-
-function earlierNamesOf(session: AcpSessionState): Set<string> {
-  let names = earlierNames.get(session);
-  if (names === undefined) {
-    names = new Set();
-    earlierNames.set(session, names);
-  }
-  return names;
-}
-
-/**
- * A connection begins: every name a carried row is shown under now is an earlier connection's, and stays one for
- * what this session reads later, whether or not the row is still carried then.
- */
-function noteCarriedNames(session: AcpSessionState): void {
-  const names = earlierNamesOf(session);
-  for (const row of session.deps.carriedLaunches?.rows() ?? []) {
-    names.add(row.toolUseId);
-  }
-}
-
-/** Whether a row still recorded for an earlier connection is known by the name now; the name is then kept. */
+/** Whether a row still held for an earlier connection is known by the name now. */
 function isCarriedNow(session: AcpSessionState, name: string): boolean {
-  if (session.deps.carriedLaunches?.isCarriedName(name) !== true) {
-    return false;
-  }
-  earlierNamesOf(session).add(name);
-  return true;
+  return session.deps.carriedLaunches?.isCarriedName(name) === true;
+}
+
+/** Whether a command that outlived an earlier connection bore the name, now or earlier while this translator ran. */
+function wasCarried(session: AcpSessionState, name: string): boolean {
+  return session.deps.carriedLaunches?.wasCarriedName(name) === true;
 }
 
 /** Whether nothing of this connection is tied to the task name exactly, and the name is not one to guess for. */
@@ -75,7 +52,7 @@ function isReportSetAside(session: AcpSessionState, name: string): boolean {
   if (live === undefined) {
     return false;
   }
-  if (earlierNamesOf(session).has(name) || isCarriedNow(session, name)) {
+  if (wasCarried(session, name)) {
     return true;
   }
   return live.drawer.callOfTask(name) === undefined && live.drawer.isTaskContested(name);
@@ -118,4 +95,4 @@ function noteReport(
   );
 }
 
-export { isQuarantinedResult, noteCarriedNames, noteReport };
+export { isQuarantinedResult, noteReport };

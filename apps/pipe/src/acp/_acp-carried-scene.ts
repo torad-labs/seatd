@@ -44,6 +44,8 @@ interface TranslatorOptions {
   readonly host?: { readonly pidDomain: string | undefined; readonly bootId: string | undefined };
   /** What the translator holds its folders by: the host's own lease unless given, and none when given as none. */
   readonly lease?: PathLease | undefined;
+  /** It witnesses no launch (`--acp-launch-witness=off`): none of its connections has a witness. */
+  readonly isOff?: boolean;
 }
 
 interface Translator {
@@ -88,6 +90,7 @@ function translatorIn(root: string, ends: End[], options: TranslatorOptions): Tr
     generations: createGenerations(),
     facts: hostProcesses,
     host: options.host ?? { pidDomain: hostPidDomain(), bootId: hostBootId() },
+    isOff: options.isOff,
     ...lease,
     log: (line: string): void => {
       lines.push(line);

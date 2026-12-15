@@ -196,3 +196,40 @@ test(
   },
   CARRIED_TEST_MS,
 );
+
+test(
+  "the banner of a command whose row was forgotten before the next agy opened is the old command's still: read after the replacement's command took the same task name, it ends nothing, and that command runs on with its row listed",
+  async () => {
+    await inReconnectScene(async (scene) => {
+      const started: End[] = [];
+      try {
+        const lost = await lostWithCommand(scene, started);
+        await lose(scene, lost.old);
+        // With no agy open the old command is stopped and its row told its end: nothing is carried any more, and
+        // no connection ever began while the row was.
+        expect(await scene.stop(lost.row)).toMatchObject({ response: { subtype: "success" } });
+        await waitUntil(() => endsOf(scene, lost.row).length === 1, "the old row be told its end");
+        await waitUntil(() => !listedNow(scene).includes(lost.row), "the old row leave the list");
+        expect(isProcessRunning(lost.shell.pid)).toBe(false);
+
+        const witness = await reopened(scene);
+        const next = await leftRunning(scene, { witness, started, rows: 2 });
+        await waitUntil(() => listedNow(scene).includes(next.row), "the new task be listed");
+
+        // What the old command left in the transcript is read only now, under the name the new command bears.
+        scene.transcriptSays(OLD_PROGRESS);
+        scene.transcriptSays(OLD_BANNER);
+        await Bun.sleep(DRAWN_MS);
+        expect(setAside(scene)).toEqual(["progress", "exit:failed"]);
+        expect(endsOf(scene, next.row)).toEqual([]);
+        expect(endsOf(scene, lost.row)).toHaveLength(1);
+        expect(saidOf(scene, next.row)).not.toContain(OLD_NUDGE);
+        expect(listedNow(scene)).toContain(next.row);
+        expect(isProcessRunning(next.shell.pid)).toBe(true);
+      } finally {
+        endEach(started);
+      }
+    });
+  },
+  CARRIED_TEST_MS,
+);

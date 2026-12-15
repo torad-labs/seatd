@@ -85,13 +85,37 @@ interface Runtime {
   readonly descriptions: Map<string, string>;
   /** The carried rows Desktop is shown now, by row. */
   readonly listed: Map<string, ActiveTaskSummary>;
-  /** The rows each open connection shows that its folder does not record, by folder and by row. */
+  /** The rows each open connection shows that nothing records, by its folder (or its own name, with none) and by row. */
   readonly unkept: Map<string, Map<string, CarriedRowRecord>>;
+  /** The rows that outlived their connection with no record of them (`acp-carried-unkept.adapter.ts`), by row. */
+  readonly lost: Map<string, LostRow>;
+  /** Every name each row of an open connection has been shown under, by row: its names can change while it is shown. */
+  readonly names: Map<string, Set<string>>;
   /**
-   * The rows that outlived their connection with no record of them (`acp-carried-unkept.adapter.ts`), by row, each
-   * with the folder its connection had.
+   * Every name of every row that outlived its connection here: the id Desktop knew it by, and each name `agy` gave its
+   * invocation. Kept for as long as this translator runs, whatever became of the row since.
    */
-  readonly lost: Map<string, { readonly dir: string; readonly row: CarriedRowRecord }>;
+  readonly carriedNames: Set<string>;
+}
+
+/** A row that outlived its connection with no record of it. */
+interface LostRow {
+  /** What its connection's rows were held under: the connection's folder, or its own name when it had none. */
+  readonly dir: string;
+  readonly row: CarriedRowRecord;
+  /** `unidentified` when its connection had no witness, so that no launch of it was ever recorded. */
+  readonly why: "unverified" | "unidentified";
+}
+
+/**
+ * The row outlived its connection: every name it has had is an earlier connection's from now on. A row another
+ * translator left is known by the names its record holds alone.
+ */
+function rememberNames(runtime: Runtime, row: CarriedRowRecord): void {
+  for (const name of [row.toolUseId, row.launchName, ...(runtime.names.get(row.rowId) ?? [])]) {
+    runtime.carriedNames.add(name);
+  }
+  runtime.names.delete(row.rowId);
 }
 
 /**
@@ -219,6 +243,7 @@ function keep(
   const { options } = runtime;
   const { owner } = held;
   for (const row of rowsIn(dir, owner.generation).rows) {
+    rememberNames(runtime, row);
     const taskId = row.rowId;
     if (!runtime.listed.has(taskId)) {
       runtime.listed.set(taskId, { taskId, taskType: "local_bash", description: held.describe(taskId) });
@@ -255,5 +280,16 @@ function unheldDirsOf(runtime: Runtime): WitnessDirs {
   return { dirs, isComplete };
 }
 
-export type { KeptFolder, OwnerRead, RowsRead, Runtime, RuntimeFoldersOptions, WitnessRoot };
-export { beginFolder, discardFolder, factsOf, keep, ownerIn, rowIn, rowsIn, unheldDirsOf, witnessRootsOf };
+export type { KeptFolder, LostRow, OwnerRead, RowsRead, Runtime, RuntimeFoldersOptions, WitnessRoot };
+export {
+  beginFolder,
+  discardFolder,
+  factsOf,
+  keep,
+  ownerIn,
+  rememberNames,
+  rowIn,
+  rowsIn,
+  unheldDirsOf,
+  witnessRootsOf,
+};

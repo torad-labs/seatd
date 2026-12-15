@@ -32,6 +32,8 @@ async function connectionsOver(
     readonly env: Readonly<Record<string, string>>;
     /** The translator holds its folders by no lease, as on a host that has none to give. */
     readonly isUnleased?: boolean | undefined;
+    /** The translator witnesses no launch (`--acp-launch-witness=off`): no connection of its has a witness. */
+    readonly isOff?: boolean | undefined;
     /** The translator's witnesses, when it has them already: those of one that took an earlier one's folders over. */
     readonly witnesses?: ConnectionWitnesses | undefined;
   },
@@ -50,6 +52,9 @@ async function connectionsOver(
   };
   if (place.isUnleased === true) {
     options = { ...options, lease: undefined };
+  }
+  if (place.isOff === true) {
+    options = { ...options, isOff: true };
   }
   const real = place.witnesses ?? createConnectionWitnesses(options);
   const made: LaunchWitness[] = [];

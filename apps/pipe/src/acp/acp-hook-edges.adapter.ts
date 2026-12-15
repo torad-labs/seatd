@@ -1,5 +1,6 @@
 import type { AcpSessionDeps, ClaudeLaunchArgs } from "./acp.types.ts";
 import type { AcpBridgeConfig } from "./acp-bridge-config.policy.ts";
+import type { UnwitnessedRows } from "./acp-carried-unkept.adapter.ts";
 import { createBunAcpConnection } from "./acp-channel.adapter.ts";
 import type { ConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
 import type { HookTable } from "./acp-hook-edge.types.ts";
@@ -36,8 +37,11 @@ interface HookProcessOptions {
   readonly cwd: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly configDir: string | undefined;
-  /** Makes each `agy` connection its own launch witness (`acp-connection-witnesses.adapter.ts`); none leaves launches unwitnessed. */
-  readonly witnesses?: Pick<ConnectionWitnesses, "start"> | undefined;
+  /**
+   * Makes each `agy` connection its own launch witness (`acp-connection-witnesses.adapter.ts`), and holds the rows of
+   * a connection that got none; with none given, launches are unwitnessed and no row outlives its connection.
+   */
+  readonly witnesses?: Pick<ConnectionWitnesses, "start" | "unwitnessed"> | undefined;
   /** The folder `agy` reads the session's MCP servers from (`acp-agy-registration.adapter.ts`); none without one. */
   readonly mcpFolder?: string | undefined;
   transcriptPathOf(sessionId: string): string | undefined;
@@ -72,7 +76,9 @@ async function hookEdgesOf(options: HookProcessOptions): Promise<Pick<AcpSession
       witness,
       mcpFolder: options.mcpFolder,
     });
-    return Promise.resolve(withLaunchBindings(opened, { witness, log: options.log }));
+    const unwitnessed = (generation: string): UnwitnessedRows | undefined =>
+      options.witnesses?.unwitnessed(generation);
+    return Promise.resolve(withLaunchBindings(opened, { witness, unwitnessed, log: options.log }));
   };
   if (Object.keys(table).length === 0) {
     return { startAgy, hooks: undefined };

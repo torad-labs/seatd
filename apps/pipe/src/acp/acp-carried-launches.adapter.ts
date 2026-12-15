@@ -21,7 +21,13 @@ import {
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
 import { type CarriedRowRecord, isRowId, rowOf } from "./acp-carried-records.policy.ts";
 import { releaseFolders, retireFolder, takeOverFolders } from "./acp-carried-takeover.adapter.ts";
-import { hasLostIn, noteRow, noteRowEnded } from "./acp-carried-unkept.adapter.ts";
+import {
+  hasLostIn,
+  noteRow,
+  noteRowEnded,
+  type UnwitnessedRows,
+  unwitnessedRowsOf,
+} from "./acp-carried-unkept.adapter.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type {
   CarriedLaunches,
@@ -56,6 +62,8 @@ interface RuntimeFolders {
   noteRow(dir: string, row: CarriedRowRecord & { readonly description: string }): void;
   /** That row was told its end on its own connection. */
   noteRowEnded(dir: string, rowId: string): void;
+  /** The rows of the connection `generation`, which has no witness: held while it is open, and lost with it. */
+  unwitnessed(generation: string): UnwitnessedRows;
   /** A connection closed, or its folder could not be made: the folder is kept while it records a row. */
   retire(dir: string): void;
   /** Takes over the folders an earlier translator of `asked`'s session left, then sweeps what nobody can use. */
@@ -153,6 +161,15 @@ function whereIs(runtime: Runtime, rowId: string): RowPlace {
   return place;
 }
 
+/** Whether a row still held for an earlier connection, recorded or lost, is known by the name. */
+function isCarriedName(runtime: Runtime, name: string): boolean {
+  const isNamed = (row: CarriedRowRecord): boolean => row.toolUseId === name || row.launchName === name;
+  return (
+    [...runtime.lost.values()].some((lost) => isNamed(lost.row)) ||
+    [...runtime.kept.values()].some((kept) => rowsIn(kept.dir, kept.generation).rows.some(isNamed))
+  );
+}
+
 function carriedOf(runtime: Runtime): CarriedLaunches {
   return {
     rows: (): readonly CarriedRow[] => carriedRowsOf(runtime),
@@ -166,13 +183,8 @@ function carriedOf(runtime: Runtime): CarriedLaunches {
     listed: (): readonly ActiveTaskSummary[] => [...runtime.listed.values()],
     forget: (rowId: string): void => forget(runtime, rowId),
     whereIs: (rowId: string): RowPlace => whereIs(runtime, rowId),
-    isCarriedName: (name: string): boolean => {
-      const isNamed = (row: CarriedRowRecord): boolean => row.toolUseId === name || row.launchName === name;
-      return (
-        [...runtime.lost.values()].some((lost) => isNamed(lost.row)) ||
-        [...runtime.kept.values()].some((kept) => rowsIn(kept.dir, kept.generation).rows.some(isNamed))
-      );
-    },
+    isCarriedName: (name: string): boolean => isCarriedName(runtime, name),
+    wasCarriedName: (name: string): boolean => runtime.carriedNames.has(name) || isCarriedName(runtime, name),
   };
 }
 
@@ -187,6 +199,8 @@ function createRuntimeFolders(options: RuntimeFoldersOptions): RuntimeFolders {
     listed: new Map(),
     unkept: new Map(),
     lost: new Map(),
+    names: new Map(),
+    carriedNames: new Set(),
   };
   return {
     roots: runtime.roots,
@@ -194,6 +208,7 @@ function createRuntimeFolders(options: RuntimeFoldersOptions): RuntimeFolders {
     noteRow: (dir: string, row: CarriedRowRecord & { readonly description: string }): void =>
       noteRow(runtime, dir, row),
     noteRowEnded: (dir: string, rowId: string): void => noteRowEnded(runtime, dir, rowId),
+    unwitnessed: (generation: string): UnwitnessedRows => unwitnessedRowsOf(runtime, generation),
     retire: (dir: string): void => retireFolder(runtime, dir),
     takeOver: (asked: AskedSession): { readonly swept: Promise<void> } => takeOverFolders(runtime, asked),
     release: (): void => releaseFolders(runtime),

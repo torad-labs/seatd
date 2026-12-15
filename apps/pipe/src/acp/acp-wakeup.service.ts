@@ -19,7 +19,7 @@ import { observeInputRead, observeToolBackgrounded } from "./acp-turn-steer.serv
 import { isChatQuestionStep, plannerUpdatesOf, toolResultUpdateOf } from "./acp-wakeup.policy.ts";
 import { noteBackgroundTask, type ToolResultStep } from "./acp-wakeup-background.service.ts";
 import type { WakeupMessageStep } from "./acp-wakeup-message.policy.ts";
-import { isQuarantinedResult, noteCarriedNames, noteReport } from "./acp-wakeup-quarantine.service.ts";
+import { isQuarantinedResult, noteReport } from "./acp-wakeup-quarantine.service.ts";
 import { beginReportGeneration, createTaskReports, type TaskReports } from "./acp-wakeup-reports.service.ts";
 import {
   armAcpIdleTimer,
@@ -248,7 +248,6 @@ function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
   return {
     attachLive: (live: LiveSession): void => {
       beginReportGeneration(reports, live.connection.generation);
-      noteCarriedNames(session);
       watchConversation(state, live, (step: WakeupTranscriptStep): void =>
         handleTranscriptStep(state, reports, step),
       );

@@ -200,6 +200,8 @@ function sessionOver(
 interface SceneOptions {
   /** The scene's translator holds its folders by no lease, as on a host that has none to give. */
   readonly isUnleased?: boolean;
+  /** The scene's translator witnesses no launch, so none of its connections has a witness. */
+  readonly isOff?: boolean;
   /** Edges the scene's own session is given beside its own (`_acp-reconnect-schedules.ts`). */
   readonly deps?: Partial<AcpSessionDeps>;
 }
@@ -227,7 +229,7 @@ async function sceneOn(stage: Stage, how: SceneOptions): Promise<ReconnectScene>
     },
   };
   const place = { root: stage.root, env: stage.env };
-  const over = await connectionsOver({ ...place, isUnleased: how.isUnleased }, ownership);
+  const over = await connectionsOver({ ...place, isUnleased: how.isUnleased, isOff: how.isOff }, ownership);
   stage.translators.push(over.witnesses);
   const handedOver = async (): Promise<ConnectionWitnesses> => {
     const later = await resumedOver(stage.env, over.witnesses);

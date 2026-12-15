@@ -117,6 +117,7 @@ async function reopened(scene: ReconnectScene): Promise<LaunchWitness> {
 }
 
 export {
+  backgroundedCall,
   CARRIED_TEST_MS,
   endsOf,
   leftRunning,

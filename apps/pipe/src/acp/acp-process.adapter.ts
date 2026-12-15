@@ -258,11 +258,8 @@ async function runAcpProcess(
   });
   const cwd = process.cwd();
   const agy = createTranslatorAgyState(Bun.env.HOME, bridge.agyReads);
-  let witnesses: ConnectionWitnesses | undefined;
-  if (bridge.hasLaunchWitness === true) {
-    witnesses = startedWitnessesOf(bridge, { launch, log });
-    signals.cleanup.add((): void => witnesses?.closeAll());
-  }
+  const witnesses = startedWitnessesOf(bridge, { launch, log });
+  signals.cleanup.add((): void => witnesses.closeAll());
   let registration: AgyRegistration | undefined;
   if (bridge.hasMcpFolder === true) {
     registration = createAgyRegistration({ env: Bun.env });
