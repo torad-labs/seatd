@@ -40,22 +40,34 @@ Bun.spawn = (argv) => {
   const listing = fields.map(field => row[field]).join(" ") + "\\n";
   return { stdout: new Blob([listing]).stream(), exited: Promise.resolve(0) };
 };
-const { agyCommandStops } = await import(${JSON.stringify(adapter.href)});
+const { witnessLaunchesOf } = await import(${JSON.stringify(adapter.href)});
 if (secondClaim) announceLaunchSync(place.witnessDir, secondClaim);
-const result = await agyCommandStops.stopCommand(target);
+const launches = witnessLaunchesOf({ rootPid: place.rootPid, witnessDir: place.witnessDir });
+const result = await launches.stopCommand(target);
 console.log(JSON.stringify({ result, signals }));
 `;
 
 test.each([
-  { label: "only a matching numeric group remains", taskId: "other-call", expected: "unidentified" },
-  { label: "the named call was never bound", taskId: "unbound-call", expected: "unidentified" },
+  {
+    label: "the named call is bound and live",
+    taskId: "other-call",
+    expected: "stopped",
+    signals: [[-OTHER_PID, "SIGTERM"]],
+  },
+  {
+    label: "the named call was never bound",
+    taskId: "unbound-call",
+    expected: "unidentified",
+    signals: [],
+  },
   {
     label: "two invocations claim the native alias",
     taskId: "conv/task-7",
-    expected: "unidentified",
+    expected: "ambiguous",
+    signals: [],
   },
-])("Stop sends no signal when $label", async ({ taskId, expected }) => {
-  const dir = createLaunchWitnessDirSync("/tmp", `seatd-stop-unbound-${crypto.randomUUID()}`, {
+])("Stop when $label", async ({ taskId, expected, signals }) => {
+  const dir = createLaunchWitnessDirSync("/tmp", `seatd-stop-witness-${crypto.randomUUID()}`, {
     hooksJson: "{}",
     shims: [],
   });
@@ -88,10 +100,9 @@ test.each([
       env: { [PATH_VARIABLE]: "/dev/null" },
     });
     expect(stopped.exitCode, stopped.stderr.toString()).toBe(0);
-    expect(JSON.parse(stopped.stdout.toString())).toMatchObject({
-      result: { outcome: expected },
-      signals: [],
-    });
+    const parsed = JSON.parse(stopped.stdout.toString());
+    expect(parsed.result).toMatchObject({ outcome: expected });
+    expect(parsed.signals).toEqual(signals);
   } finally {
     close();
   }

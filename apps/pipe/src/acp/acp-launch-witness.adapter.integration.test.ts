@@ -12,13 +12,13 @@ import {
   waitReady,
 } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
-import { agyCommandStops } from "./acp-command-stop.adapter.ts";
+import { witnessLaunchesOf } from "./acp-command-stop.adapter.ts";
 import { recordedLaunchOf } from "./acp-launch-witness.adapter.ts";
 import type { CommandStop } from "./acp-session-deps.types.ts";
 
 /*
  * The launch witness with its real parts: the hook this program runs as, the shell shim on PATH and real processes.
- * A launch record attributes a shell to a call; it is not a cancellation handle.
+ * A launch record attributes a shell to a call, and bounds which process group a stop may signal.
  */
 
 // A scene whose test Bun timed out never reached its `finally`: the file's own scope ends what it left.
@@ -27,8 +27,9 @@ afterAll(endOwned);
 const PLAIN: SceneOptions = { isScheduleDenied: false };
 const DENYING: SceneOptions = { isScheduleDenied: true };
 
-async function stop(taskId: string, command: string | undefined): Promise<CommandStop> {
-  const stopped = await agyCommandStops.stopCommand({ taskId, command });
+async function stop(witnessDir: string, taskId: string, command: string | undefined): Promise<CommandStop> {
+  const launches = witnessLaunchesOf({ rootPid: process.pid, witnessDir });
+  const stopped = await launches.stopCommand({ taskId, command });
   return stopped.outcome;
 }
 
@@ -99,12 +100,12 @@ test("a command executed twice under the same binding is ambiguous without affec
 });
 
 test("a command no launch was recorded for is answered as not identified while it runs, never as ended", async () => {
-  await inScene(PLAIN, async ({ launch }) => {
+  await inScene(PLAIN, async ({ witness, launch }) => {
     // No hook announced it, and `exec` leaves no shell showing its command line.
     const cmd = "exec sh -c 'printf r; exec sleep 600'";
     const child = launch(cmd);
     await waitReady(child);
-    expect(await stop("call_unseen", cmd)).toBe("unidentified");
+    expect(await stop(witness.dir, "call_unseen", cmd)).toBe("unidentified");
     expect(isRunning(child)).toBe(true);
   });
 });
