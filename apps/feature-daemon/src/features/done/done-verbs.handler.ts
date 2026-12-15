@@ -5,7 +5,7 @@ import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import type { ResultArguments } from "@seatd/protocol/verb-seat-result";
 import { invalidSeatNameFailure } from "@seatd/protocol/wire-refusals";
 import { formatSeatId, parseSeatId } from "#kernel/seat-id.ts";
-import { parseSeatName } from "#kernel/seat-name.ts";
+import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
 import { refusalReason } from "./done.policy.ts";
 import type { DoneReceipt, DoneService } from "./done.service.ts";
@@ -36,7 +36,7 @@ function workOf(workId: string | undefined): JsonObject {
 function receiptJson(receipt: DoneReceipt): JsonObject {
   const { record } = receipt;
   return {
-    seat: record.seat,
+    seat: receipt.seat,
     episode: formatSeatId(record.episode),
     doneAt: record.doneAt,
     ...workOf(record.workId),
@@ -44,10 +44,11 @@ function receiptJson(receipt: DoneReceipt): JsonObject {
   };
 }
 
-function doneJson(record: DoneRecord): JsonObject {
+/** A recorded Done, named as the call named the seat, like every other reading of a run. */
+function doneJson(seat: SeatName, record: DoneRecord): JsonObject {
   return {
     state: "done",
-    seat: record.seat,
+    seat,
     episode: formatSeatId(record.episode),
     doneAt: record.doneAt,
     result: record.result,
@@ -70,7 +71,7 @@ function refusalNoteOf(lastRefusal: string | undefined): JsonObject {
 function readingJson(reading: RunReading): JsonObject {
   switch (reading.state) {
     case "done":
-      return doneJson(reading.record);
+      return doneJson(reading.seat, reading.record);
     case "running":
       return {
         state: "running",

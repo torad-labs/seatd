@@ -10,6 +10,12 @@ import { decideDone, readRun, refusalReason } from "./done.policy.ts";
 import type { DoneRuns } from "./done.port.ts";
 import type { DoneRepository } from "./done.repository.ts";
 import type { DoneRecord, DoneRefusal, DoneRun, RunReading, UndeliveredWork } from "./done.types.ts";
+import {
+  type AcceptedMessage,
+  admitMessage,
+  type MessageAdmission,
+  noteMessage,
+} from "./done-messages.service.ts";
 
 /**
  * How long after an accepted Done its run is stopped when the caller has not hung up by then. The stop revokes
@@ -19,6 +25,9 @@ const DONE_STOP_GRACE_MS = 2000;
 
 /** How many runs' last refused Done the service remembers for `result`; the oldest is forgotten first. */
 const MAX_REMEMBERED_REFUSALS = 256;
+
+/** Measures a result as it is stored and sent: in UTF-8 bytes. */
+const UTF8 = new TextEncoder();
 
 const NOTHING_UNDELIVERED: UndeliveredWork = { queued: 0, unconfirmed: 0, turns: 0 };
 
@@ -46,6 +55,8 @@ interface DoneState {
 interface PendingStop {
   isIssued: boolean;
   timer: TimerId | undefined;
+  /** Stops listening for the caller's hang-up, once the stop no longer waits for it. */
+  detach: (() => void) | undefined;
 }
 
 function issueStop(state: DoneState, run: DoneRun, pending: PendingStop): void {
@@ -56,6 +67,7 @@ function issueStop(state: DoneState, run: DoneRun, pending: PendingStop): void {
   if (pending.timer !== undefined) {
     state.clock.clearTimer(pending.timer);
   }
+  pending.detach?.();
   void state.runs.stop(run).then(undefined, (error: unknown) => {
     state.logger.error("stopping a run after its Done failed", {
       seat: run.seat,
@@ -70,7 +82,7 @@ function issueStop(state: DoneState, run: DoneRun, pending: PendingStop): void {
  * a stop issued no earlier than the caller's hang-up or the next timer cannot destroy the connection before it.
  */
 function scheduleStop(state: DoneState, run: DoneRun, signal: AbortSignal | undefined): void {
-  const pending: PendingStop = { isIssued: false, timer: undefined };
+  const pending: PendingStop = { isIssued: false, timer: undefined, detach: undefined };
   const issue = (): void => issueStop(state, run, pending);
   pending.timer = state.clock.setTimer(state.stopGraceMs, issue);
   if (signal === undefined) {
@@ -81,6 +93,7 @@ function scheduleStop(state: DoneState, run: DoneRun, signal: AbortSignal | unde
     return;
   }
   signal.addEventListener("abort", issue, { once: true });
+  pending.detach = (): void => signal.removeEventListener("abort", issue);
 }
 
 function rememberRefusal(state: DoneState, episode: EpisodeId, reason: string): void {
@@ -127,7 +140,7 @@ function recordDone(state: DoneState, run: DoneRun, request: DoneRequest): DoneR
     kind: "seat_done",
     seat: run.seat,
     episode: run.episode,
-    body: { workId: kept.workId ?? null, resultLength: kept.result.length },
+    body: { workId: kept.workId ?? null, resultBytes: UTF8.encode(kept.result).byteLength },
   });
   return kept;
 }
@@ -178,13 +191,27 @@ function done(state: DoneState, request: DoneRequest): Result<DoneReceipt, DoneR
       if (run !== undefined) {
         scheduleStop(state, run, request.connectionLost);
       }
-      return ok({ record: decision.record, isRepeated: true });
+      return ok({ record: decision.record, seat: state.runs.nameOf(decision.record.seat), isRepeated: true });
     default: {
       const record = recordDone(state, decision.run, request);
       scheduleStop(state, decision.run, request.connectionLost);
-      return ok({ record, isRepeated: false });
+      return ok({ record, seat: state.runs.nameOf(record.seat), isRepeated: false });
     }
   }
+}
+
+/**
+ * The seat a stored run belongs to, as this call names it. A seat renamed while its process runs keeps its live run
+ * under its launch name until the process ends, and answers to its new name meanwhile.
+ */
+function storedSeatAs(
+  stored: SeatName | undefined,
+  call: { readonly seat: SeatName; readonly live: DoneRun | undefined; readonly target: EpisodeId },
+): SeatName | undefined {
+  if (stored !== undefined && call.live?.episode === call.target && stored === call.live.seat) {
+    return call.seat;
+  }
+  return stored;
 }
 
 function readSeatRun(state: DoneState, seat: SeatName, episode: EpisodeId | undefined): RunReading {
@@ -197,7 +224,7 @@ function readSeatRun(state: DoneState, seat: SeatName, episode: EpisodeId | unde
   return readRun({
     seat,
     episode: target,
-    episodeSeat: stored?.seat,
+    episodeSeat: storedSeatAs(stored?.seat, { seat, live, target }),
     isLive: live?.episode === target,
     record: state.results.get(target),
     end: stored?.end,
@@ -215,36 +242,6 @@ function read(state: DoneState, seat: SeatName, episode: EpisodeId | undefined):
   }
 }
 
-/**
- * Why a message to a seat is refused before it is queued, or undefined. A run that recorded its Done takes no new
- * message, which would be lost when the run stops. A work id binds only to a running seat, and only to the run the
- * message is for.
- */
-function admitMessage(state: DoneState, message: MessageAdmission): string | undefined {
-  const run = state.runs.liveRun(message.seat);
-  if (run !== undefined && state.results.get(run.episode) !== undefined) {
-    return `seat-closing: seat ${message.seat} recorded its Done for ${formatSeatId(run.episode)} and its run is ending; start or resume it to send more`;
-  }
-  if (message.workId === undefined) {
-    return undefined;
-  }
-  if (run === undefined) {
-    return `work-id-needs-running-seat: seat ${message.seat} has no live run for work ${JSON.stringify(message.workId)}`;
-  }
-  if (message.recipientEpisode !== undefined && message.recipientEpisode !== run.episode) {
-    return `work-id-wrong-run: ${formatSeatId(message.recipientEpisode)} is not seat ${message.seat}'s live run`;
-  }
-  return undefined;
-}
-
-/** A repeat of an accepted message (its idempotency key) binds nothing again, so it never moves the run's work back. */
-function bindWork(state: DoneState, seat: SeatName, sent: { workId: string; messageId: string }): void {
-  const run = state.runs.liveRun(seat);
-  if (run !== undefined && state.results.workOfMessage(sent.messageId) === undefined) {
-    state.results.setWork({ episode: run.episode, ...sent, setAt: state.clock.now() });
-  }
-}
-
 export interface DoneRequest {
   readonly principal: Principal;
   readonly result: string;
@@ -256,14 +253,9 @@ export interface DoneRequest {
 /** An accepted Done's receipt: the record the store keeps for the run, and whether an earlier Done made it. */
 export interface DoneReceipt {
   readonly record: DoneRecord;
-  readonly isRepeated: boolean;
-}
-
-/** A message about to be queued for a seat, as the Done gate judges it. */
-export interface MessageAdmission {
+  /** The name the seat is called by now, which reads the run with `result` once it has ended. */
   readonly seat: SeatName;
-  readonly workId: string | undefined;
-  readonly recipientEpisode: EpisodeId | undefined;
+  readonly isRepeated: boolean;
 }
 
 export interface DoneServiceDeps {
@@ -282,9 +274,10 @@ export interface DoneService {
   done(request: DoneRequest): Result<DoneReceipt, DoneRefusal>;
   /** One run of the seat: the asked episode, or its live run, or its latest. */
   read(seat: SeatName, episode: EpisodeId | undefined): RunReading;
+  /** Why a message to the seat is refused before it is queued, or undefined. */
   admitMessage(message: MessageAdmission): string | undefined;
-  /** Makes the work id the seat's live run's current work, once its message was accepted. */
-  bindWork(seat: SeatName, sent: { workId: string; messageId: string }): void;
+  /** Moves the current work of the run a newly accepted message is for: to its work id, or to none. */
+  noteMessage(sent: AcceptedMessage): void;
 }
 
 export function createDoneService(deps: DoneServiceDeps): DoneService {
@@ -301,7 +294,6 @@ export function createDoneService(deps: DoneServiceDeps): DoneService {
     done: (request: DoneRequest): Result<DoneReceipt, DoneRefusal> => done(state, request),
     read: (seat: SeatName, episode: EpisodeId | undefined): RunReading => read(state, seat, episode),
     admitMessage: (message: MessageAdmission): string | undefined => admitMessage(state, message),
-    bindWork: (seat: SeatName, sent: { workId: string; messageId: string }): void =>
-      bindWork(state, seat, sent),
+    noteMessage: (sent: AcceptedMessage): void => noteMessage(state, sent),
   };
 }

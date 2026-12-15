@@ -16,7 +16,11 @@ const SECOND = "reviewer-b";
 const RESULT = "all checks passed: 42 files, 0 findings; report at out/report.md";
 const EXIT_REFUSED = 4;
 const POLL_MS = 100;
-const SETTLE_DEADLINE_MS = 60_000;
+/**
+ * The longest a stopped seat may hold its slot: the Done's 2 s grace before its stop, the scope's 8 s stop timeout,
+ * the 2 s margin the daemon gives the scope's control, and 3 s for the CLI and the polling. A slower release fails.
+ */
+const RELEASE_DEADLINE_MS = 15_000;
 const SEAT_EPISODE = /^seat_[1-9]\d*$/u;
 
 let world: RichWorld;
@@ -81,7 +85,7 @@ async function isRunning(seat: string): Promise<boolean> {
 
 /** Waits on the real clock until the seat is no longer running, with no one acting on it. */
 async function awaitGone(seat: string): Promise<void> {
-  const deadline = Date.now() + SETTLE_DEADLINE_MS;
+  const deadline = Date.now() + RELEASE_DEADLINE_MS;
   while (await isRunning(seat)) {
     if (Date.now() > deadline) {
       throw new Error(`${seat} was still running`);
@@ -95,7 +99,7 @@ async function awaitGone(seat: string): Promise<void> {
  * stopped), so a refusal for capacity is tried again until then; any other refusal fails the test.
  */
 async function startWhenFree(seat: string): Promise<Record<string, unknown>> {
-  const deadline = Date.now() + SETTLE_DEADLINE_MS;
+  const deadline = Date.now() + RELEASE_DEADLINE_MS;
   for (;;) {
     const run = await world.pipe(["--json", "start", seat]);
     const envelope = envelopeOf(run);

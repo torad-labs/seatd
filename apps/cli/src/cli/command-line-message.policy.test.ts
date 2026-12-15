@@ -223,3 +223,12 @@ describe("attach", () => {
     expect(reasonOf("attach")).toBe("missing <seat>");
   });
 });
+
+describe("done's result text", () => {
+  test("only a lone - reads standard input, so a bare done never waits on an open pipe", () => {
+    expect(commandOf("done", "-")).toMatchObject({ text: { kind: "stdin" } });
+    expect(commandOf("done", "all", "green")).toMatchObject({ text: { kind: "words", text: "all green" } });
+    expect(reasonOf("done")).toBe("no result text: give the words, - for standard input, or --result-file");
+    expect(reasonOf("done", "--work-id", "task-1")).toStartWith("no result text:");
+  });
+});

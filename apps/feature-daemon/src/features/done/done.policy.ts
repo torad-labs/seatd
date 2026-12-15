@@ -133,7 +133,10 @@ function readRun(facts: RunFacts): RunReading {
     return unknownRun(facts, `no run ${formatSeatId(episode)} is recorded`);
   }
   if (facts.episodeSeat !== facts.seat) {
-    return unknownRun(facts, `run ${formatSeatId(episode)} is not a run of seat ${facts.seat}`);
+    return unknownRun(
+      facts,
+      `run ${formatSeatId(episode)} is not a run of seat ${facts.seat}; it is recorded under seat ${facts.episodeSeat}`,
+    );
   }
   if (facts.record !== undefined) {
     return { state: "done", seat: facts.seat, record: facts.record };

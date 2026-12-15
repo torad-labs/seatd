@@ -1,8 +1,17 @@
 import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
+import { expect } from "@seatd/host/_seated-tests";
 import type { SeatResult } from "@seatd/protocol/verb-seat-result";
-import { awaitSeatGone } from "./_awaits.ts";
-import type { FleetDaemon, FleetWorld } from "./_fleet.ts";
-import { drive, lastSpecOf, unwrap } from "./_harness.ts";
+import { awaitDelivery, awaitSeatGone } from "./_awaits.ts";
+import {
+  ACTUATED_OR_TERMINAL,
+  appendTo,
+  DELIVERY_SCRIPT,
+  type FleetDaemon,
+  type FleetWorld,
+  TERMINAL_STATES,
+  userTurn,
+} from "./_fleet.ts";
+import { claudeTranscriptPath, drive, lastSpecOf, pinnedSessionOf, scriptOf, unwrap } from "./_harness.ts";
 
 /**
  * Shared steps of the seat-done scenarios: a seat declared and started, its own identity as its process was given
@@ -64,4 +73,61 @@ async function stopSeat(daemon: FleetDaemon, seat: string): Promise<void> {
   await awaitSeatGone(daemon, seat, { what: `${seat} stopped` });
 }
 
-export { declareAndStart, OTHER, resultOf, SEAT, seatClientOf, seatEnvOf, stopSeat };
+/** The stamped text the delivery script echoes, which the transcript records to confirm the message. */
+const DELIVERED_TEXT = "host: hello builder";
+
+/** A seat whose messages are confirmed from its pinned session's transcript, and its seat token. */
+async function startConfirmingSeat(
+  world: FleetWorld,
+): Promise<{ daemon: FleetDaemon; transcript: string; token: string }> {
+  const scene = await world.newScene();
+  const daemon = await world.boot(scene.home, {
+    scriptFor: scriptOf(DELIVERY_SCRIPT),
+    transcriptHomeDir: scene.transcriptHome,
+    storage: "sqlite-file",
+  });
+  const token = await declareAndStart(daemon, { seat: SEAT, workDir: scene.workDir });
+  const sessionId = pinnedSessionOf(lastSpecOf(daemon.recording, SEAT));
+  const transcript = claudeTranscriptPath({
+    transcriptHome: scene.transcriptHome,
+    workDir: scene.workDir,
+    sessionId,
+  });
+  await Bun.write(transcript, userTurn("an earlier note"));
+  return { daemon, transcript, token };
+}
+
+/**
+ * Sends the work to the seat, and confirms it as the harness does, by recording the turn in its transcript. Answers
+ * the message's id.
+ */
+async function deliverWork(
+  daemon: FleetDaemon,
+  input: { workId: string; transcript: string; idempotencyKey?: string },
+): Promise<string> {
+  const sent = unwrap(
+    await daemon.host.sendMessage({
+      seat: SEAT,
+      text: "hello builder",
+      workId: input.workId,
+      ...(input.idempotencyKey !== undefined && { idempotencyKey: input.idempotencyKey }),
+    }),
+  );
+  await awaitDelivery(daemon, sent.messageId, { states: ACTUATED_OR_TERMINAL });
+  await appendTo(input.transcript, userTurn(DELIVERED_TEXT));
+  const settled = await awaitDelivery(daemon, sent.messageId, { states: TERMINAL_STATES });
+  expect(settled.state).toBe("confirmed");
+  return sent.messageId;
+}
+
+export {
+  declareAndStart,
+  deliverWork,
+  OTHER,
+  resultOf,
+  SEAT,
+  seatClientOf,
+  seatEnvOf,
+  startConfirmingSeat,
+  stopSeat,
+};

@@ -42,11 +42,6 @@ async function resultTextOf(command: CommandOf<"done">, context: CommandContext)
     case "file":
       return await fileText(source.path, context);
     default:
-      if (!source.isExplicit && context.environment.isStdinTty) {
-        return {
-          failure: usageFailure("no result text: give the words, - for standard input, or --result-file"),
-        };
-      }
       return checkedText(await context.environment.readStdin());
   }
 }

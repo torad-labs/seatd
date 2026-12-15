@@ -21,6 +21,9 @@ export function createDoneRepositoryMemory(): DoneRepository {
       works.set(work.episode, work);
       messageWorks.set(work.messageId, work.workId);
     },
+    clearWork: (episode: EpisodeId): void => {
+      works.delete(episode);
+    },
     workOf: (episode: EpisodeId): RunWork | undefined => works.get(episode),
     workOfMessage: (messageId: string): string | undefined => messageWorks.get(messageId),
   };

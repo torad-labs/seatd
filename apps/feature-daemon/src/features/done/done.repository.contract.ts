@@ -68,5 +68,16 @@ export function runDoneRepositoryContract(label: string, make: () => DoneReposit
       expect(store.workOfMessage("m-2")).toBe("task-2");
       expect(store.workOfMessage("m-none")).toBeUndefined();
     });
+
+    test("clears one run's current work, and keeps every other run's and each message's own work id", () => {
+      const store = make();
+      store.setWork({ episode: episode(1), workId: "task-1", setAt: FIRST_AT, messageId: "m-1" });
+      store.setWork({ episode: episode(2), workId: "other", setAt: FIRST_AT, messageId: "m-2" });
+      store.clearWork(episode(1));
+      store.clearWork(episode(UNRECORDED_RUN));
+      expect(store.workOf(episode(1))).toBeUndefined();
+      expect(store.workOf(episode(2))?.workId).toBe("other");
+      expect(store.workOfMessage("m-1")).toBe("task-1");
+    });
   });
 }

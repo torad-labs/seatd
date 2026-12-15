@@ -1,25 +1,17 @@
 import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
 import { awaitDelivery, awaitSeatGone } from "./_awaits.ts";
 import { bootWithWorkDir, isSeatAlive } from "./_cli.ts";
+import { ACTUATED_OR_TERMINAL, createFleetWorld, SLOW_TEST_TIMEOUT_MS } from "./_fleet.ts";
+import { refusalOf, scriptOf, unwrap } from "./_harness.ts";
 import {
-  ACTUATED_OR_TERMINAL,
-  appendTo,
-  createFleetWorld,
-  DELIVERY_SCRIPT,
-  type FleetDaemon,
-  SLOW_TEST_TIMEOUT_MS,
-  TERMINAL_STATES,
-  userTurn,
-} from "./_fleet.ts";
-import {
-  claudeTranscriptPath,
-  lastSpecOf,
-  pinnedSessionOf,
-  refusalOf,
-  scriptOf,
-  unwrap,
-} from "./_harness.ts";
-import { declareAndStart, resultOf, SEAT, seatClientOf, stopSeat } from "./_seat-done.ts";
+  declareAndStart,
+  deliverWork,
+  resultOf,
+  SEAT,
+  seatClientOf,
+  startConfirmingSeat,
+  stopSeat,
+} from "./_seat-done.ts";
 
 /**
  * Each run of a seat answers for itself: a result is read by episode after the name is reused, a long idle seat is
@@ -36,23 +28,6 @@ const QUIET = scriptOf(["ok\r\n"]);
  */
 const IDLE_SLICES = 60;
 const IDLE_SLICE_MS = 60_000;
-/** The stamped text the delivery script echoes, which the transcript records to confirm the message. */
-const DELIVERED_TEXT = "host: hello builder";
-
-/** Sends the work to the seat, and confirms it as the harness does, by recording the turn in its transcript. */
-async function deliverWork(
-  daemon: FleetDaemon,
-  input: { workId: string; transcript: string },
-): Promise<void> {
-  const sent = unwrap(
-    await daemon.host.sendMessage({ seat: SEAT, text: "hello builder", workId: input.workId }),
-  );
-  await awaitDelivery(daemon, sent.messageId, { states: ACTUATED_OR_TERMINAL });
-  await appendTo(input.transcript, userTurn(DELIVERED_TEXT));
-  const settled = await awaitDelivery(daemon, sent.messageId, { states: TERMINAL_STATES });
-  expect(settled.state).toBe("confirmed");
-}
-
 describe("reading a run", () => {
   test(
     "by episode answers for that run after the name is reused: an exited run without a Done, a running one, and unknowns",
@@ -101,29 +76,10 @@ describe("reading a run", () => {
   );
 });
 
-/** A seat whose messages are confirmed from its pinned session's transcript, and a connection with its token. */
-async function startConfirmingSeat(): Promise<{ daemon: FleetDaemon; transcript: string; token: string }> {
-  const scene = await world.newScene();
-  const daemon = await world.boot(scene.home, {
-    scriptFor: scriptOf(DELIVERY_SCRIPT),
-    transcriptHomeDir: scene.transcriptHome,
-    storage: "sqlite-file",
-  });
-  const token = await declareAndStart(daemon, { seat: SEAT, workDir: scene.workDir });
-  const sessionId = pinnedSessionOf(lastSpecOf(daemon.recording, SEAT));
-  const transcript = claudeTranscriptPath({
-    transcriptHome: scene.transcriptHome,
-    workDir: scene.workDir,
-    sessionId,
-  });
-  await Bun.write(transcript, userTurn("an earlier note"));
-  return { daemon, transcript, token };
-}
-
 test(
   "a Done bound to work is accepted only for the run's current work, and a follow-up accepted first wins",
   async () => {
-    const { daemon, transcript, token } = await startConfirmingSeat();
+    const { daemon, transcript, token } = await startConfirmingSeat(world);
     const asSeat = await seatClientOf(world, { daemon, token });
     await deliverWork(daemon, { workId: "task-1", transcript });
     expect(refusalOf(await asSeat.done({ result: "stale", workId: "task-0" })).reason).toStartWith(
@@ -145,7 +101,7 @@ test(
 test(
   "a Done bound to work takes a typed message that carried the same work as the work in hand, before its arrival is confirmed",
   async () => {
-    const { daemon, token } = await startConfirmingSeat();
+    const { daemon, token } = await startConfirmingSeat(world);
     const asSeat = await seatClientOf(world, { daemon, token });
     const sent = unwrap(
       await daemon.host.sendMessage({ seat: SEAT, text: "hello builder", workId: "task-1" }),
@@ -166,7 +122,7 @@ test(
 test(
   "a Done bound to work echoes and stores its work id, and a follow-up after it is refused to its sender",
   async () => {
-    const { daemon, transcript, token } = await startConfirmingSeat();
+    const { daemon, transcript, token } = await startConfirmingSeat(world);
     const asSeat = await seatClientOf(world, { daemon, token });
     await deliverWork(daemon, { workId: "task-1", transcript });
     const receipt = unwrap(await asSeat.done({ result: "task 1 is done", workId: "task-1" }));

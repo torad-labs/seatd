@@ -20,6 +20,7 @@ function episode(value: number): EpisodeId {
 const THE_RUN = 7;
 const EARLIER_RUN = 6;
 const RUN = episode(THE_RUN);
+const RUN_STARTED_AT = 50_000;
 
 type Counted = "queued" | "unconfirmed" | "turn" | "none";
 
@@ -77,6 +78,19 @@ describe("what has not reached a seat's run", () => {
       episode: RUN,
     });
     expect(counts.queued).toBe(1);
+  });
+
+  test("a message typed before the run started went to an earlier run and does not count; one typed since does", () => {
+    const typedBefore = { ...rowIn("actuated"), messageId: "m-before", actuatedAt: RUN_STARTED_AT - 1 };
+    const typedSince = { ...rowIn("actuated"), messageId: "m-since", actuatedAt: RUN_STARTED_AT };
+    const pinnedBefore = { ...rowIn("actuated", RUN), messageId: "m-pinned", actuatedAt: RUN_STARTED_AT - 1 };
+    const counts = undeliveredOf({
+      deliveries: [typedBefore, typedSince, pinnedBefore, rowIn("queued")],
+      turns: [],
+      episode: RUN,
+      runStartedAt: RUN_STARTED_AT,
+    });
+    expect(counts).toEqual({ queued: 1, unconfirmed: 2, turns: 0 });
   });
 
   test.each(IN_HAND_TABLE)(

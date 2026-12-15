@@ -410,7 +410,8 @@ This changes no ledger state. An older daemon refusing this notification does no
 ### A seat's own Done
 
 A seat ends its own run with `done`, sent on a connection made with its own seat token (`SEATD_SEAT_TOKEN`). It names
-no seat: the token names the seat and the run. Capability `seat-done` advertises `done`, `result` and the `workId`
+no seat: the token names the seat and the run. Whoever holds the run's current token may say it, which includes the
+launcher that received the token in its `start` or `spawn` reply. Capability `seat-done` advertises `done`, `result` and the `workId`
 argument of `sendMessage`.
 
 ```json
@@ -431,12 +432,22 @@ argument of `sendMessage`.
 - A typed message whose arrival is not yet confirmed counts as undelivered, except one that carried the same
   `workId` as this Done: that message is the work being finished. A queued one always counts.
 - If the daemon ends after the record and before the stop, the daemon that takes the run over from the terminal
-  holder stops it at its start, through the same check that the run is still the seat's live run.
+  holder stops it at its start, through the same check that the run is still the seat's live run. No recovery after
+  a drain or a reboot restarts a seat whose latest run recorded its Done.
+- If the stop fails while the run is still live, the seat stays closing and refuses messages until it says `done`
+  again, which schedules the stop again, or its owner stops it.
+- The receipt's `seat` is the name the seat is called by now; with `episode` it reads the run with `result` once it
+  has ended, also after a rename while it ran.
 - seatd never ends a seat for idleness.
 
 `sendMessage` with `"workId"` makes that id the running seat's current work, bound to its live run in the same step
-that queues the message; the latest accepted one wins (a repeat of an accepted message by its idempotency key binds
-nothing again), and `done` must then name it. A `sendMessage` to a run that has recorded its Done is refused
+that queues the message, and `done` must then name it. The latest message accepted for the run defines its current
+work: one with a `workId` makes it current, and one without clears it, so `done` must then name none. A message with
+a `workId` is pinned to that run, as a `seat_N` address is: if the run ends before it is typed, it fails `seat gone`
+rather than reaching a later run that was not asked for it, and its idempotency key belongs to that run. Reusing a
+`workId` for several messages means the same work, so `done` naming it is accepted while a later message under it is
+typed but unconfirmed. A retry of an accepted message by its idempotency key answers the first receipt and moves no
+work, also while the seat is closing. A `sendMessage` to a run that has recorded its Done is refused
 `BACKEND_DENIED` `seat-closing`, and a new turn-inbox message to it is refused with `reason` `seat-closing`. Raw
 `write` and attach input are terminal writes and are not refused.
 

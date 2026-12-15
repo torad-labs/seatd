@@ -337,7 +337,8 @@ A seat ends its own run with `done` (capability `seat-done`), so a finished seat
 owner cleanup. The `done` feature owns the decision; composition joins it to the seats, the outbox and the turn
 inbox through the `DoneRuns` port.
 
-- **Bound to a generation.** The caller's seat token names the seat and the run it was minted for. A token from an
+- **Bound to a generation.** The caller's seat token names the seat and the run it was minted for; whoever holds it,
+  the launcher that received it included, speaks for the seat. A token from an
   earlier run is refused at the handshake, since a new mint or a stop revokes it. `done` acts only when the token's
   run is still the seat's live run, so it never reaches a successor. Pipe and isolated seats are refused: a pipe
   seat's input passes through its caller, where the gate below cannot see it, and an isolated seat has no token.
@@ -350,12 +351,15 @@ inbox through the `DoneRuns` port.
 - **Never on idleness.** Nothing but the seat's own `done` closes a run this way. `done` refuses while the run has
   outbox rows `queued`, `actuating` or `actuated` (typed but not yet confirmed), or turn-inbox turns not yet taken.
   A turn the seat has entered is its own work in hand and does not block, nor does an `actuated` row whose message
-  carried the work id the Done names: `message_work` keeps each message's work id for that.
-- **Work ids.** `sendMessage` may carry a `workId`. It needs a live run, and it is bound to that run in the same
-  outbox transaction that queues the message, in `seat_work`, the latest accepted one replacing the last; a repeat of
-  an accepted message binds nothing again. While a
-  run has a current work id, `done` must name it. The decision reads the current work, the pending gate and the
-  record in one dispatch step, so a follow-up accepted first wins.
+  carried the work id the Done names: `message_work` keeps each message's work id for that. An unpinned row typed
+  before the run started went to an earlier run and does not count against this one.
+- **Work ids.** `sendMessage` may carry a `workId`. It needs a live run; the message is pinned to that run, so it
+  can reach no other, and the work is bound to the run in the same outbox transaction that queues it, in
+  `seat_work`. The latest message accepted for a run defines its current work: one with a work id replaces it, one
+  without clears it. A retry of an accepted message by its idempotency key is answered before any gate, moves no
+  work and is answered also while the seat is closing. While a run has a current work id, `done` must name it. The
+  decision reads the current work, the pending gate and the record in one dispatch step, so a follow-up accepted
+  first wins. Reusing a work id for several messages means the same work.
 - **Closing gate.** Once a run has recorded its Done, `sendMessage` and a new turn-inbox message to it are refused
   `seat-closing` rather than queued for a run that is stopping. Raw keystrokes and attach input are terminal writes
   and are not gated.
@@ -367,7 +371,11 @@ inbox through the `DoneRuns` port.
 The exit event and `wait` are unchanged, so wire 1 stays as it was: a Done run's exit reads as the stop it is. Launch
 replies add `episode` after the core's keys. A daemon that ends after the record and before the stop leaves the run
 held by the terminal holder; the next daemon, as it takes the held runs over, stops each one that has a recorded
-Done, through the same check that it is still the seat's live run.
+Done, through the same check that it is still the seat's live run. The recovery after a drain or a reboot cancels a
+seat whose newest run recorded its Done, as it cancels a killed one: that run was stopping, and a restart from its
+declaration would hold a slot it never frees. If the stop fails while the run is still live, the seat stays closing
+until it says `done` again or its owner stops it. A run is read under the name the seat is called by, as the episode
+store keeps it across a rename.
 
 ## Wire protocol 1 at a glance
 

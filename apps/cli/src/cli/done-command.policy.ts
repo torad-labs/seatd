@@ -5,8 +5,8 @@ import { type CommandTokens, operandAt } from "./command-tokens.policy.ts";
 /** Where a Done's result comes from: the words on the line, standard input, or a file. */
 type DoneText =
   | { readonly kind: "words"; readonly text: string }
-  /** `isExplicit` is true for a lone `-`; false when no words and no file were given. */
-  | { readonly kind: "stdin"; readonly isExplicit: boolean }
+  /** Only a lone `-` reads standard input. */
+  | { readonly kind: "stdin" }
   | { readonly kind: "file"; readonly path: string };
 
 /** `seatd done`: the seat's own final result, and the work it answers. It names no seat: the token does. */
@@ -32,11 +32,13 @@ function doneTextOf(tokens: CommandTokens, cwd: string): Result<DoneText, string
     }
     return ok({ kind: "file", path: resolveWorkDir({ path: file, cwd }) });
   }
+  // A seat runs this from its own tool calls, whose standard input may be a pipe that never closes: without a lone
+  // `-`, nothing is read from it, and a bare `done` is a usage error rather than a wait that never ends.
   if (words.length === 0) {
-    return ok({ kind: "stdin", isExplicit: false });
+    return err("no result text: give the words, - for standard input, or --result-file");
   }
   if (words.length === 1 && words[0] === "-") {
-    return ok({ kind: "stdin", isExplicit: true });
+    return ok({ kind: "stdin" });
   }
   return ok({ kind: "words", text: words.join(" ") });
 }

@@ -14,8 +14,13 @@ export interface StoredRun {
  * dispatch step it arrives in, and nothing accepted in between can be missed.
  */
 export interface DoneRuns {
-  /** The seat's live run now, by the name its process was launched under, or undefined. */
+  /**
+   * The seat's live run now, by any name the seat answers to, or undefined. The run's seat is the name its process
+   * was launched under.
+   */
   liveRun(seat: SeatName): DoneRun | undefined;
+  /** The name a seat is called by now: its launch name, or the one it was renamed to while its process runs. */
+  nameOf(seat: SeatName): SeatName;
   /**
    * What was sent to this run and has not reached it. A typed message that carried `finishing`, the work id the Done
    * names, is that work, and is not counted.

@@ -20,9 +20,21 @@ const UNTAKEN_STAGES: ReadonlySet<TurnInboxStage> = new Set<TurnInboxStage>([
   "returned",
 ]);
 
-/** A row for this run: one pinned to it, or one pinned to no run, which the seat's live run takes. */
-function isForRun(row: StoredDelivery, episode: EpisodeId): boolean {
-  return row.recipientEpisode === undefined || row.recipientEpisode === episode;
+/** The run the rows are counted against: its episode, and its start in wall ms when it is known. */
+interface CountedRun {
+  readonly episode: EpisodeId;
+  readonly startedAt?: number | undefined;
+}
+
+/**
+ * A row for this run: one pinned to it, or one pinned to no run, which the seat's live run takes, unless it was
+ * typed before this run started, into a run before it.
+ */
+function isForRun(row: StoredDelivery, run: CountedRun): boolean {
+  if (row.recipientEpisode !== undefined) {
+    return row.recipientEpisode === run.episode;
+  }
+  return run.startedAt === undefined || row.actuatedAt === undefined || row.actuatedAt >= run.startedAt;
 }
 
 /**
@@ -33,9 +45,12 @@ export function undeliveredOf(input: {
   readonly deliveries: readonly StoredDelivery[];
   readonly turns: readonly StoredTurnMessage[];
   readonly episode: EpisodeId;
+  /** When the run started, in wall ms: a row typed before it went to an earlier run. */
+  readonly runStartedAt?: number | undefined;
   isWorkInHand?(messageId: string): boolean;
 }): { readonly queued: number; readonly unconfirmed: number; readonly turns: number } {
-  const forRun = input.deliveries.filter((row) => isForRun(row, input.episode));
+  const run = { episode: input.episode, startedAt: input.runStartedAt };
+  const forRun = input.deliveries.filter((row) => isForRun(row, run));
   const isInHand = input.isWorkInHand ?? ((): boolean => false);
   return {
     queued: forRun.filter((row) => QUEUED_STATES.has(row.state)).length,

@@ -66,6 +66,7 @@ export function createDoneRepositorySqlite(database: Database): DoneRepository {
   const putMessageWork = database.query(
     "INSERT OR REPLACE INTO message_work (message_id, episode_id, work_id) VALUES (?, ?, ?)",
   );
+  const deleteWork = database.query("DELETE FROM seat_work WHERE episode_id = ?");
   const selectWork = database.query<WorkRow, [number]>(
     "SELECT episode_id AS episode, work_id AS workId, set_at AS setAt, message_id AS messageId FROM seat_work WHERE episode_id = ?",
   );
@@ -90,6 +91,9 @@ export function createDoneRepositorySqlite(database: Database): DoneRepository {
         putWork.run(work.episode, work.workId, work.setAt, work.messageId);
         putMessageWork.run(work.messageId, work.episode, work.workId);
       })();
+    },
+    clearWork: (episode: EpisodeId): void => {
+      deleteWork.run(episode);
     },
     workOf: (episode: EpisodeId): RunWork | undefined => {
       const row = selectWork.get(episode);

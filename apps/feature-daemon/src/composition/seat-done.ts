@@ -69,20 +69,29 @@ async function stopRun(
   }
 }
 
+/** Every name a seat answers to: its launch name, and the one it was renamed to while its process runs. */
+function namesOf(seats: Pick<ServerSeats, "nameOf">, seat: SeatName): readonly SeatName[] {
+  return [...new Set([seat, seats.nameOf(seat)])];
+}
+
 function doneRunsOf(parts: SeatDoneParts, seats: ServerSeats): DoneRuns {
   return {
-    liveRun: (seat: SeatName): DoneRun | undefined => {
+    liveRun: (name: SeatName): DoneRun | undefined => {
+      const seat = seats.seatOf(name);
       const episode = seats.liveRun(seat);
       if (episode === undefined) {
         return undefined;
       }
       return { seat, episode, isPipe: seats.isPipeSeat(seat), isIsolated: seats.isIsolated?.(seat) === true };
     },
+    nameOf: (seat: SeatName): SeatName => seats.nameOf(seat),
     undeliveredTo: (run: DoneRun, finishing: string | undefined): UndeliveredWork =>
       undeliveredOf({
-        deliveries: parts.deliveries.listForRecipient(run.seat),
-        turns: parts.turnInbox.openOf(run.seat),
+        // A message is addressed by any name the seat answers to, and reaches its one run by each.
+        deliveries: namesOf(seats, run.seat).flatMap((name) => parts.deliveries.listForRecipient(name)),
+        turns: namesOf(seats, run.seat).flatMap((name) => parts.turnInbox.openOf(name)),
         episode: run.episode,
+        runStartedAt: parts.episodes.get(run.episode)?.startedAt,
         isWorkInHand: (messageId: string): boolean =>
           finishing !== undefined && parts.results.workOfMessage(messageId) === finishing,
       }),
@@ -92,15 +101,86 @@ function doneRunsOf(parts: SeatDoneParts, seats: ServerSeats): DoneRuns {
   };
 }
 
+/** What the Done gate reads besides the Done service: the seats' live runs, the outbox and the episodes. */
+interface MessageGate {
+  readonly inner: ServerMessaging;
+  readonly done: DoneService;
+  readonly seats: Pick<ServerSeats, "liveRun" | "seatOf">;
+  readonly parts: Pick<SeatDoneParts, "deliveries" | "episodes">;
+}
+
 /**
- * Every message passes the Done gate before it is queued. One with a work id is queued and bound in one
- * transaction, so a Done in the next dispatch step sees both or neither.
+ * The address a message is queued under. One with a work id is pinned to the seat's live run, so it reaches only the
+ * run whose current work it becomes, never a later run under the name that was not asked for it.
  */
-function gatedMessaging(
-  inner: ServerMessaging,
-  gate: { readonly done: DoneService; readonly deliveries: Pick<DeliveryRepository, "transaction"> },
-): ServerMessaging {
-  const { done, deliveries } = gate;
+function addressedOf(
+  gate: MessageGate,
+  seat: SeatName,
+  request: SendMessageRequest & WorkBoundSend,
+): SendMessageRequest {
+  if (request.workId === undefined || request.recipientEpisode !== undefined) {
+    return request;
+  }
+  const live = gate.seats.liveRun(gate.seats.seatOf(seat));
+  if (live === undefined) {
+    return request;
+  }
+  return { ...request, recipientEpisode: live };
+}
+
+/**
+ * The address under which the outbox already accepted this message's idempotency key, or undefined for a message it
+ * has not seen. A work id's key is the run's it was pinned to: the live run, or once that ended, the seat's latest.
+ */
+function repeatOf(
+  gate: MessageGate,
+  seat: SeatName,
+  addressed: SendMessageRequest & WorkBoundSend,
+): SendMessageRequest | undefined {
+  const key = addressed.idempotencyKey;
+  if (key === undefined) {
+    return undefined;
+  }
+  let target: SendMessageRequest = addressed;
+  if (addressed.workId !== undefined && addressed.recipientEpisode === undefined) {
+    target = { ...addressed, recipientEpisode: gate.parts.episodes.latestOf(seat)?.id };
+  }
+  if (gate.parts.deliveries.findByIdempotency(seat, key, target) === undefined) {
+    return undefined;
+  }
+  return target;
+}
+
+/**
+ * One message through the Done gate. A repeat of an accepted message answers its receipt again, also while the seat
+ * is closing, and moves no work. A new one is judged, queued, and moves its run's current work, all in one
+ * transaction, so a Done in the next dispatch step sees the message and its work or neither.
+ */
+function gatedSend(
+  gate: MessageGate,
+  seat: SeatName,
+  request: SendMessageRequest & WorkBoundSend,
+): Result<SendReceipt, SendFailure> {
+  const addressed = addressedOf(gate, seat, request);
+  const repeat = repeatOf(gate, seat, { ...addressed, workId: request.workId });
+  if (repeat !== undefined) {
+    return gate.inner.sendMessage(repeat);
+  }
+  const { workId } = request;
+  const refusal = gate.done.admitMessage({ seat, workId, recipientEpisode: request.recipientEpisode });
+  if (refusal !== undefined) {
+    return err({ kind: "refused", reason: refusal });
+  }
+  const sent = gate.inner.sendMessage(addressed);
+  if (sent.ok) {
+    const { messageId } = sent.value;
+    gate.done.noteMessage({ seat, workId, recipientEpisode: addressed.recipientEpisode, messageId });
+  }
+  return sent;
+}
+
+function gatedMessaging(gate: MessageGate): ServerMessaging {
+  const { inner } = gate;
   return {
     deliveryStatus: (messageId: string): ReturnType<ServerMessaging["deliveryStatus"]> =>
       inner.deliveryStatus(messageId),
@@ -109,25 +189,7 @@ function gatedMessaging(
       if (!seat.ok) {
         return inner.sendMessage(request);
       }
-      const { workId } = request;
-      const refusal = done.admitMessage({
-        seat: seat.value,
-        workId,
-        recipientEpisode: request.recipientEpisode,
-      });
-      if (refusal !== undefined) {
-        return err({ kind: "refused", reason: refusal });
-      }
-      if (workId === undefined) {
-        return inner.sendMessage(request);
-      }
-      return deliveries.transaction(() => {
-        const sent = inner.sendMessage(request);
-        if (sent.ok) {
-          done.bindWork(seat.value, { workId, messageId: sent.value.messageId });
-        }
-        return sent;
-      });
+      return gate.parts.deliveries.transaction(() => gatedSend(gate, seat.value, request));
     },
   };
 }
@@ -135,7 +197,7 @@ function gatedMessaging(
 /** What the Done gate is built over besides the seats: the stores it reads and writes, the journal and the log. */
 export interface SeatDoneParts {
   readonly results: DoneRepository;
-  readonly deliveries: Pick<DeliveryRepository, "listForRecipient" | "transaction">;
+  readonly deliveries: Pick<DeliveryRepository, "listForRecipient" | "transaction" | "findByIdempotency">;
   readonly turnInbox: Pick<TurnInboxRepository, "openOf">;
   readonly episodes: Pick<EpisodeRepository, "get" | "latestOf">;
   readonly journal: JournalRepository;
@@ -168,6 +230,21 @@ export function finishRecordedDone(
 }
 
 /**
+ * Whether the seat's newest run recorded its Done. No recovery brings such a run back: it ended its work, and a restart
+ * from the seat's declaration would never say Done again.
+ */
+export function hasRecordedDone(
+  stores: {
+    readonly results: Pick<DoneRepository, "get">;
+    readonly episodes: Pick<EpisodeRepository, "latestOf">;
+  },
+  seat: SeatName,
+): boolean {
+  const newest = stores.episodes.latestOf(seat);
+  return newest !== undefined && stores.results.get(newest.id) !== undefined;
+}
+
+/**
  * The Done service and the messaging the server takes, gated by it. Without parts the daemon records no Done, and
  * its messaging is the outbox's own.
  */
@@ -185,5 +262,5 @@ export function seatDoneOf(
     clock: over.clock,
     logger: parts.logger,
   });
-  return { done, messaging: gatedMessaging(over.messaging, { done, deliveries: parts.deliveries }) };
+  return { done, messaging: gatedMessaging({ inner: over.messaging, done, seats: over.seats, parts }) };
 }

@@ -5,7 +5,7 @@
 
 export const DONE_USAGE: Readonly<Record<"done" | "result", readonly [synopsis: string, summary: string]>> = {
   done: [
-    "done [<text>... | -] [--result-file <path>] [--work-id <id>]",
+    "done (<text>... | - | --result-file <path>) [--work-id <id>]",
     "run inside a seat: record its final result and end its own run, freeing its slot; refused with no seat token (exit 4), while messages to it are undelivered, or for work other than its current work; the declaration stays, so start and resume still work",
   ],
   result: [
