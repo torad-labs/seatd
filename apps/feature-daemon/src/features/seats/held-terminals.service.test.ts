@@ -64,6 +64,22 @@ describe("seats in the terminal holder", () => {
   });
 });
 
+describe("the terminal a held seat is told it has", () => {
+  test("a held terminal is never named dumb: a caller's dumb TERM is left behind", async () => {
+    const world = await connected();
+    const spec = specFor("eli-1");
+    const env = Object.fromEntries([...Object.entries(spec.env), ["TERM", "dumb"]]);
+    const started = await world.holding.launcher.spawn({ ...spec, env });
+    if (!started.ok) {
+      throw new Error(started.error.reason);
+    }
+    const terminal = terminalOf(world, started.value.pid);
+
+    expect(terminal.spawn.env.TERM).toBe("xterm-256color");
+    expect(terminal.spawn.terminalName).toBe("xterm-256color");
+  });
+});
+
 describe("a spawn the terminal holder does not start", () => {
   test("a spawn before the holder is reached fails launchFailed, and nothing starts", async () => {
     const world = createWorld();

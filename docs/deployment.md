@@ -671,7 +671,8 @@ The seat identity is also set under the legacy names `TORAD_SEAT`, `TORAD_SEAT_T
 A caller's `TERM=dumb`, or an empty `TERM`, is not carried into a seat: it describes the caller's own output, and
 the seat's PTY is a full terminal. A program told `dumb` draws no styles, and seatd tells a dim placeholder or
 suggestion in the input box from typed text by its styles. To make a program in a seat draw plainly, use the
-program's own switch.
+program's own switch, or make `env TERM=dumb` the start of the seat's command. A program that draws without styles
+for any reason, `NO_COLOR` included, cannot have a suggestion told from a draft.
 
 A seated pipe wrapper (`seatd-pipe`) handles its own environment: it removes inherited seatd authority and identity
 variables (`SEATD_*`, `TORAD_FLEET_*`, the legacy seat identity names), then overlays the new seat identity and any

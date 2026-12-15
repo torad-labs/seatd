@@ -1,3 +1,4 @@
+import { SEAT_TERMINAL_NAME } from "#kernel/seat-terminal-env.ts";
 import { isSeatEnvKeyDelivered } from "./spawn-env.policy.ts";
 
 const KEY = /^[a-zA-Z_][a-zA-Z_0-9]*$/u;
@@ -38,7 +39,7 @@ export function buildIsolatedEphemeralEnv(
     ["XDG_CACHE_HOME", `${root}/xdg/cache`],
     ["XDG_DATA_HOME", `${root}/xdg/data`],
     ["XDG_STATE_HOME", `${root}/xdg/state`],
-    ["TERM", "xterm-256color"],
+    ["TERM", SEAT_TERMINAL_NAME],
     ["COLORTERM", "truecolor"],
     ["LANG", "C.UTF-8"],
   ]);
