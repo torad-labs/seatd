@@ -21,7 +21,8 @@ afterAll(endOwned);
 
 const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
 const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
-const ASKED: AskedSession = { ...NO_ONE, resumeId: SESSION.id };
+/** A translator that resumes the session, started by a launcher it read alive. */
+const ASKED: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: LAUNCHER };
 /** Long enough for a signal that was sent to have ended the shell. */
 const SETTLE_MS = 300;
 
