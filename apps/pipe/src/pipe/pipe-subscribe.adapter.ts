@@ -5,6 +5,7 @@ import {
   type PipeEventEnd,
 } from "@seatd/protocol/pipe-events";
 import { trustedPipeEventSocket } from "../adapters/host-files/pipe-events.adapter.ts";
+import { writeStderrWithBackpressure, writeStdoutWithBackpressure } from "./pipe-output-writer.adapter.ts";
 
 /*
  * `seatd-pipe --subscribe DIR`: reads the Pipe Events v1 stream of a launcher started with `--events DIR` and
@@ -75,7 +76,7 @@ function stop(socket: ObserverSocket, observation: Observation): void {
 function writeOut(socket: ObserverSocket, bytes: Uint8Array, observation: Observation): void {
   socket.pause();
   observation.written = observation.written
-    .then(() => Bun.stdout.write(bytes))
+    .then(() => writeStdoutWithBackpressure(bytes))
     .then(() => {
       if (!observation.isStopped) {
         socket.resume();
@@ -130,7 +131,9 @@ function verdictOf(problem: string | undefined, end: PipeEventEnd): Verdict {
 
 async function say(notes: readonly string[]): Promise<void> {
   if (notes.length > 0) {
-    await Bun.write(Bun.stderr, notes.map((note) => `seatd-pipe: ${note}\n`).join(""));
+    await writeStderrWithBackpressure(
+      new TextEncoder().encode(notes.map((note) => `seatd-pipe: ${note}\n`).join("")),
+    );
   }
 }
 

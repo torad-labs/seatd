@@ -7,8 +7,9 @@ import { raceWithTimeout, runUntilDone, type TimeoutOutcome } from "./pipe-strea
  *
  * Waiting is counted in short ticks, and a tick counts as its own length however late it fires, so a loop that
  * was held never counts as more than one tick of silence. A tick that came due during a hold can fire before
- * input that arrived meanwhile is delivered. The next tick cannot, since the loop polls for input between two
- * timers, so a stream is given up only on a second silent tick in a row.
+ * input that arrived meanwhile is delivered. The next tick cannot, short of a second hold before the next
+ * poll, since the loop polls for input between two timers. So a stream is given up only on a second silent
+ * tick in a row.
  */
 
 const TICK_MS = 100;
@@ -37,8 +38,8 @@ function tick<Value>(pending: Promise<Value>): Promise<TimeoutOutcome<Value>> {
 
 /**
  * The read's result, or a timeout once waiting for it is no longer justified. Once the grace is spent, one
- * more tick confirms the silence, so input that is already there is never given up on, however much of the
- * grace earlier reads spent and whatever held the loop.
+ * more tick confirms the silence, so input that is already there is not given up on, however much of the
+ * grace earlier reads spent, unless the loop is held twice in a row without polling.
  */
 async function readPatiently<Value>(
   pending: Promise<Value>,
