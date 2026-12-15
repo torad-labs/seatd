@@ -1,4 +1,5 @@
 import type { ActivityRecord, ActivityState } from "#kernel/activity-record.ts";
+import type { IsolationSummary } from "#kernel/isolation.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
 export type ScreenHash = number;
@@ -29,6 +30,7 @@ export type StatusDeclarationRead =
 
 /** What the seat runs, where, who asked for it and since when, as the seats service keeps it (`seat-launch.ts`). */
 export interface StatusLaunchSnapshot {
+  readonly isolation?: IsolationSummary | undefined;
   readonly argv: readonly string[] | undefined;
   readonly workDir: string;
   /** The requester's principal spelling; undefined when the daemon does not know it. */

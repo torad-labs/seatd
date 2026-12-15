@@ -1,12 +1,11 @@
-import { CLI_VARIABLE } from "@seatd/client/fleet-root";
 import { placeRoot } from "@seatd/client/root-finder";
-import { readVariable } from "@seatd/protocol/variable-names";
 import { answerCommand } from "../commands/answer.handler.ts";
 import { runAttach } from "../commands/attach.handler.ts";
 import { attemptLeasesCommand } from "../commands/attempt-leases.handler.ts";
 import { bypassOnFirstLaunchCommand } from "../commands/first-launch-bypass.handler.ts";
 import { fleetCommand } from "../commands/fleet.handler.ts";
 import { groupSetCommand, groupStatusCommand } from "../commands/groups.handler.ts";
+import { isolateCommand } from "../commands/isolate.handler.ts";
 import {
   interruptCommand,
   sendKeyCommand,
@@ -34,6 +33,7 @@ import { terminalToolsCommand } from "../commands/terminal-tools.handler.ts";
 import type { CliEnvironment } from "./cli-environment.types.ts";
 import type { CommandContext } from "./command-context.types.ts";
 import type { GlobalOptions, ParsedCommand } from "./command-line.policy.ts";
+import { credentialRefusal } from "./credential-refusal.policy.ts";
 import { EXIT_CODE, rootFailureOf } from "./exit-codes.policy.ts";
 import { connectToDaemon } from "./fleet-connection.adapter.ts";
 import { isInspectionCommand, runInspection } from "./inspection-run.service.ts";
@@ -65,10 +65,16 @@ function runLaunch(
 function runKeyboard(
   command: Extract<
     ConnectedCommand,
-    { readonly name: "sendKey" | "sendKeys" | "type" | "interrupt" | "submitDraft" }
+    { readonly name: "sendKey" | "sendKeys" | "type" | "interrupt" | "submitDraft" | "resize" | "answer" }
   >,
   context: CommandContext,
 ): Promise<number> {
+  if (command.name === "resize") {
+    return resizeCommand(command, context);
+  }
+  if (command.name === "answer") {
+    return answerCommand(command, context);
+  }
   if (command.name === "submitDraft") {
     return submitDraftCommand(command, context);
   }
@@ -173,6 +179,8 @@ function runConnected(command: ConnectedCommand, context: ConnectedContext): Pro
       return runLifecycle(command, context);
     case "bypassOnFirstLaunch":
       return bypassOnFirstLaunchCommand(command, context);
+    case "isolate":
+      return isolateCommand(command, context);
     case "spawn":
     case "respawn":
     case "logOutput":
@@ -191,6 +199,8 @@ function runConnected(command: ConnectedCommand, context: ConnectedContext): Pro
       return sendMessageCommand(command, context);
     case "deliveryStatus":
       return deliveryStatusCommand(command, context);
+    case "answer":
+    case "resize":
     case "sendKey":
     case "sendKeys":
     case "type":
@@ -204,51 +214,9 @@ function runConnected(command: ConnectedCommand, context: ConnectedContext): Pro
       return renameCommand(command, context);
     case "setModel":
       return setModelCommand(command, context);
-    case "answer":
-      return answerCommand(command, context);
-    case "resize":
-      return resizeCommand(command, context);
     default:
       return unknownConnected(command);
   }
-}
-
-// A blank seat token normally counts as unset. Fleet must not turn it into a host assignment.
-function hasBlankSeatToken(env: CliEnvironment["env"]): boolean {
-  const { current, former } = CLI_VARIABLE.seatToken;
-  return [current, ...former].some((name) => env[name]?.trim() === "");
-}
-
-// Even an empty or conflicting credential alias must prevent fallback to the host token.
-function hasNonHostCredential(env: CliEnvironment["env"]): boolean {
-  return [CLI_VARIABLE.attachToken, CLI_VARIABLE.seatToken].some(({ current, former }) =>
-    [current, ...former].some((key) => env[key] !== undefined),
-  );
-}
-
-const REFUSAL = {
-  attemptLeases: "attempt leases require the local host",
-  taskSignals: "task signals require the local host",
-  fleet: "fleet requires local host or seat credentials",
-} as const;
-type CredentialRefusal = (typeof REFUSAL)[keyof typeof REFUSAL];
-
-function credentialRefusal(
-  command: ConnectedCommand,
-  env: CliEnvironment["env"],
-): CredentialRefusal | undefined {
-  if (command.name === "attemptLeases" && hasNonHostCredential(env)) {
-    return REFUSAL.attemptLeases;
-  }
-  if (command.name === "taskSignals" || command.name === "fleet") {
-    // Neither spend a one-shot attach token nor mistake its holder for the owner.
-    const attach = readVariable(env, CLI_VARIABLE.attachToken);
-    const isFleet = command.name === "fleet";
-    if (!attach.ok || attach.value !== undefined || (isFleet && hasBlankSeatToken(env))) {
-      return REFUSAL[command.name];
-    }
-  }
-  return undefined;
 }
 
 /** Opens the connection, runs the command on it, and closes it whatever happens. */

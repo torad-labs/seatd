@@ -163,6 +163,7 @@ export interface RespawnChange {
 export type OutputLogRefusal = SeatGone | { readonly kind: "logRefused"; readonly reason: string };
 
 export type RespawnFailure =
+  | { readonly kind: "isolatedSeat"; readonly seat: SeatName }
   | SpawnFailure
   | SeatGone
   /** An adopted seat with no argv: its last spawn was an earlier daemon's, which kept no request. */
@@ -184,7 +185,7 @@ export async function seatInfoOf(core: SeatCore, seat: SeatName): Promise<SeatIn
   }
   const pid = pidOf(record.state);
   let foreground: SeatForegroundProcess | undefined;
-  if (state === "live" && pid !== undefined) {
+  if (state === "live" && pid !== undefined && runtime.request?.isolation === undefined) {
     foreground = await core.deps.foreground?.foregroundOf(pid);
   }
   return {
@@ -249,6 +250,9 @@ export async function respawnSeat(
   const runtime = core.runtimes.get(seat);
   if (runtime === undefined) {
     return seatGone(target.seat);
+  }
+  if (runtime.request?.isolation !== undefined || core.deps.isolation?.pending(seat) === true) {
+    return err({ kind: "isolatedSeat", seat });
   }
   if (runtime.external !== undefined) {
     return err({ kind: "pipeSeat", seat });

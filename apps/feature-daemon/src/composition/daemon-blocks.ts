@@ -11,6 +11,7 @@ import { namesVerbs } from "#features/names/names-verbs.handler.ts";
 import { screenStateVerbs } from "#features/screen/screen-state.handler.ts";
 import { screenVerbs } from "#features/screen/screen-verbs.handler.ts";
 import { bypassOnFirstLaunchVerbs } from "#features/seats/first-launch-bypass-verbs.handler.ts";
+import { isolationVerbs } from "#features/seats/seat-isolation.handler.ts";
 import { pipeControlVerbs } from "#features/seats/seat-pipe-control.handler.ts";
 import { pipeVerbs } from "#features/seats/seat-pipe-verbs.handler.ts";
 import { seatToolsVerbs } from "#features/seats/seat-tools-verbs.handler.ts";
@@ -36,6 +37,7 @@ const CORE_VERB_BLOCKS: readonly VerbBlock[] = [
   serverVerbs,
   accessVerbs,
   seatVerbs,
+  isolationVerbs,
   seatToolsVerbs,
   pipeVerbs,
   pipeControlVerbs,

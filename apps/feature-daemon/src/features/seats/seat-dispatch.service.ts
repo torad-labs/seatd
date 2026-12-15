@@ -11,6 +11,7 @@ import {
   publishExit,
 } from "./seat-effects.service.ts";
 import { exitOnThisHost } from "./seat-exit.policy.ts";
+import { retirementEvidence } from "./seat-isolation.policy.ts";
 import { transitionSeat } from "./seat-lifecycle.machine.ts";
 import { releaseSeatName } from "./seat-names.service.ts";
 import { runScopeStop, scheduleScopeStop, scheduleStuckHeal } from "./seat-scope-stop.service.ts";
@@ -110,7 +111,9 @@ function runRecordKeepingEffect(
       runtime.token = mintedToken(generation);
       return;
     case "revokeToken":
-      deps.credentials.revoke(seat);
+      if (runtime.request?.isolation === undefined) {
+        deps.credentials.revoke(seat);
+      }
       return;
     case "restoreToken":
       restoreToken(generation);
@@ -195,9 +198,10 @@ function reapStaleTombstone(core: SeatCore, seat: SeatName): void {
 
 /** Reaps a settled seat when nothing more will be asked of it, or keeps it as a bounded tombstone. */
 function afterSettled(generation: SeatGeneration, record: SeatRecord): void {
-  const { core } = generation;
-  // Killed seats and pipe seats are reaped at once (32-pipe-seats.md s4); natural terminal exits stay as tombstones.
-  if (record.isKillRequested || generation.runtime.external !== undefined) {
+  const { core, runtime } = generation;
+  // Disposable history belongs to the ledger. Only an explicitly kept screen still holds the name.
+  const isDisposable = runtime.request?.isolation !== undefined && !runtime.isRetainedOnExit;
+  if (record.isKillRequested || runtime.external !== undefined || isDisposable) {
     dispatch(generation, { kind: "reaped" });
     return;
   }
@@ -244,9 +248,12 @@ function afterStateChange(generation: SeatGeneration, record: SeatRecord, change
   if (change.from === change.to) {
     return;
   }
-  const isNewlyEnded = change.to === "settled" || change.to === "stuck";
-  if (isNewlyEnded) {
+  if (record.state.kind === "settled" || record.state.kind === "stuck") {
     releaseProcess(generation);
+    const identity = generation.runtime.request?.isolation;
+    if (identity !== undefined) {
+      generation.core.deps.isolation?.ended(identity.resourceId, retirementEvidence(record.state));
+    }
   }
   if (change.to === "stuck" && record.state.kind === "stuck") {
     scheduleStuckHeal(generation, { scope: record.state.scope, onEvent: dispatchToSeat(generation) });

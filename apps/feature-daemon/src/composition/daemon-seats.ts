@@ -45,6 +45,7 @@ import {
   seatNoticesOf,
   seatScreensOf,
 } from "./seat-bridges.ts";
+import { isolationFor } from "./seat-isolation.ts";
 import { foldRenamedSeat } from "./seat-renames.ts";
 
 /** What the seat service is built from, beside the base every part stands on. */
@@ -105,6 +106,7 @@ function seatNamingOf(
 function createSeats(parts: SeatServiceParts): SeatService {
   const { config, base, events, screens, seatChanges } = parts;
   return createSeatService({
+    isolation: isolationFor(parts),
     launcher: base.seatProcesses.launcher,
     outputLogs: createOutputLogs(config.rootDir),
     foreground: createProcForeground({ facts: base.processFacts }),

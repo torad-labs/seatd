@@ -47,6 +47,7 @@ import type {
 } from "#features/seats/seat.service.ts";
 import type { SeatGone, SeatSignal, SpawnRequest } from "#features/seats/seat.types.ts";
 import type { EpisodeStop } from "#features/seats/seat-control.service.ts";
+import type { SeatIsolation } from "#features/seats/seat-isolation.port.ts";
 import type { ExternalLaunch } from "#features/seats/seat-pipe.port.ts";
 import type { PipeLaunches } from "#features/seats/seat-pipes.service.ts";
 import type { SessionIdentity } from "#features/sessions/session-identity.port.ts";
@@ -103,6 +104,9 @@ export interface ServerAccess {
  * wall in front of submit.
  */
 export interface ServerSeats {
+  readonly isolation?: SeatIsolation | undefined;
+  isIsolated?(seat: SeatName): boolean;
+  stopIsolated?(seat: SeatName): Promise<boolean> | undefined;
   delegateTerminalReplies(seat: SeatName): (() => void) | undefined;
   /** With `external`, a pipe seat, whose caller starts its process (32-pipe-seats.md). */
   spawn(request: SpawnRequest, external?: ExternalLaunch): Promise<Result<SpawnedSeat, SpawnFailure>>;

@@ -27,6 +27,20 @@ import { UNOBSERVED_EXIT } from "./seat.types.ts";
 // One row per row of 06-state-machines.md section 1, in its order, then the guards' other sides.
 export const tableRows: readonly Row[] = [
   {
+    name: "isolated admission holds the name without minting a credential",
+    from: absent,
+    event: spawnRequested({ isCapacityOpen: true, isProviderTrusted: true, isIsolated: true }),
+    to: spawning,
+    effects: [],
+  },
+  {
+    name: "isolated adoption restores only the screen, never a credential",
+    from: absent,
+    event: adopted(SCOPE, true),
+    to: liveScoped,
+    effects: [{ kind: "restoreScreen" }],
+  },
+  {
     name: "absent, spawnRequested, capacity open and provider trusted: spawning, mint the token",
     from: absent,
     event: spawnRequested({ isCapacityOpen: true, isProviderTrusted: true }),

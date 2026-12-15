@@ -182,3 +182,11 @@ describe("the options page", () => {
     expect(page).toContain("Exit codes");
   });
 });
+
+test("isolate explains the trust boundary", () => {
+  const page = pageText("isolate");
+  expect(page).toContain("trusted commands");
+  expect(page).toContain("--resource");
+  expect(page).toContain("launch, status or reconcile");
+  expect(page).not.toContain("reserve, renew");
+});

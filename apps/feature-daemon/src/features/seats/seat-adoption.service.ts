@@ -80,9 +80,12 @@ function runtimeOf(
 ): SeatRuntime {
   const { tag, episode } = found;
   return {
-    launched: { argv: [tag.executable, ...tag.args], startedAt: taken.terminal.spawnedAt },
+    launched: {
+      argv: tag.isolation?.argv ?? [tag.executable, ...tag.args],
+      startedAt: taken.terminal.spawnedAt,
+    },
     process: taken.process,
-    token: tag.token,
+    token: tag.token || undefined,
     extensionFields: NO_REPLY_FIELDS,
     isScreenOpen: false,
     isFeeding: false,
@@ -136,6 +139,7 @@ function adoptSeat(
   const ageMs = Math.max(0, deps.clock.now() - taken.terminal.spawnedAt);
   dispatch(generation, {
     kind: "adopted",
+    isIsolated: tag.isolation !== undefined,
     pid: taken.terminal.pid,
     scope: episode.scope,
     spawnedAt: deps.clock.monotonicMs() - ageMs,
@@ -151,6 +155,7 @@ function adoptTerminal(core: SeatCore, holding: SeatHolding, taken: TakenTermina
   const { logger, registry } = core.deps;
   const tag = readSeatTag(taken.terminal.tag);
   if (!tag.ok) {
+    core.deps.isolation?.unrecognized(taken.process.holderInstance, taken.terminal.id);
     // A record no reader understands is kept as written and reported (19-contracts.md section 3.3).
     logger.warn("a held terminal's tag cannot be read; it is left held, untouched", {
       terminal: taken.terminal.id,
@@ -161,11 +166,26 @@ function adoptTerminal(core: SeatCore, holding: SeatHolding, taken: TakenTermina
     return undefined;
   }
   const { seat } = tag.value;
+  const episode = openEpisodeOf(core, seat, taken.terminal.pid);
+  const accepted = core.deps.isolation?.adopt({
+    identity: tag.value.isolation,
+    holderInstance: taken.process.holderInstance,
+    seat,
+    terminal: taken.terminal.id,
+    episodeId: episode?.id,
+    scope: episode?.scope,
+    cwd: tag.value.cwd,
+    isDuplicate: registry.get(seat) !== undefined,
+  });
+  if (accepted === false || (tag.value.isolation !== undefined && accepted !== true)) {
+    logger.warn("unverified isolated terminal left held", { terminal: taken.terminal.id });
+    holding.leave(taken.process);
+    return;
+  }
   if (registry.get(seat) !== undefined) {
     releaseUnowned(core, taken, `seat ${seat} is already held by another terminal`);
     return undefined;
   }
-  const episode = openEpisodeOf(core, seat, taken.terminal.pid);
   if (episode === undefined) {
     const { recoveryAttempt } = tag.value;
     if (recoveryAttempt !== undefined && core.deps.isRecoveryCancelled?.(seat, recoveryAttempt) === true) {

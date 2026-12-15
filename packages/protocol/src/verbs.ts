@@ -39,6 +39,7 @@ import { SEAT_RENAME_VERB } from "./verb-seat-rename.ts";
 import { SEAT_USAGE_VERB } from "./verb-seat-usage.ts";
 import { SESSION_BIND_VERB, SESSION_CLEAR_VERB, SESSION_INSPECT_VERB } from "./verb-session-identity.ts";
 import type { VerbArgumentMap, VerbName, VerbResultMap } from "./verb-set.types.ts";
+import { ISOLATED_SPAWN, ISOLATION_RECONCILE, ISOLATION_STATUS } from "./verb-spawn-isolated.ts";
 import type { AddedCapability, VerbSpec } from "./verb-spec.ts";
 import { READ_STYLED_SCREEN_VERB } from "./verb-styled-screen.ts";
 import { SUBMIT_DRAFT_VERB } from "./verb-submit-draft.ts";
@@ -73,11 +74,9 @@ function inHelloOrder(): readonly string[] {
   const behind = VERB_NAMES.flatMap((verb) => VERB_TABLE[verb].capability ?? []);
   return [...new Set([...behind.filter((capability) => !added.includes(capability)), ...added])];
 }
-
 export type VerbTable = {
   readonly [Name in VerbName]: VerbSpec<VerbArgumentMap[Name], VerbResultMap[Name]>;
 };
-
 /**
  * The one list of verbs. Frame membership, the authorization class, the argument that addresses a seat, the
  * capability that offers the verb, the argument parser and the result reader all come from here, so none of
@@ -292,16 +291,15 @@ export const VERB_TABLE: VerbTable = {
   ...INBOX_STORE_VERBS,
   killEpisode: KILL_EPISODE_VERB,
   submitDraft: SUBMIT_DRAFT_VERB,
+  spawnIsolated: ISOLATED_SPAWN,
+  isolationStatus: ISOLATION_STATUS,
+  isolationReconcile: ISOLATION_RECONCILE,
 };
-
 /** Whether `value` is a verb name: the one test of the table's keys. */
 export const isVerbName = (value: string): value is VerbName => Object.hasOwn(VERB_TABLE, value);
-
 /** Every verb name, in table order. */
 export const VERB_NAMES: readonly VerbName[] = Object.freeze(Object.keys(VERB_TABLE).filter(isVerbName));
-
 export const verbSpecOf = <Name extends VerbName>(verb: Name): VerbTable[Name] => VERB_TABLE[verb];
-
 /**
  * Every capability the table's verbs add to the hello after the port's list, in the places they take.
  * The table's test holds the places to one run that starts after the port's list.
@@ -311,7 +309,6 @@ export const VERB_ADDED_CAPABILITIES: readonly AddedCapability[] = Object.freeze
     (first, second) => first.place - second.place,
   ),
 );
-
 /**
  * The capabilities the table's verbs are offered behind and add, each once: the ones no verb adds, which
  * the port's list holds, in table order, then the added ones in their places. The daemon's hello lists

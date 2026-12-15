@@ -1,3 +1,4 @@
+import { isolationFields } from "@seatd/protocol/isolation-summary";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
 import { writeSeatLaunchSection } from "@seatd/protocol/seat-launch";
@@ -63,6 +64,7 @@ function declarationSectionOf(declaration: StoredDeclaration | undefined): JsonO
 function statusObjectOf(status: StatusResult): JsonObject {
   const { process, screen, episode, declaration } = status;
   const result: JsonObject = {
+    ...isolationFields(status.launch?.isolation),
     seat: status.seat,
     process: {
       pid: process.pid ?? null,

@@ -254,12 +254,39 @@ paths testable without spinning up an operating system service.
 | Closed-loop submit and turn entry | Decide when the terminal is ready to take input and how to observe, submit or refuse a typed turn. |
 | Message delivery | Tracks the progress and outcome of a queued message. |
 
+## Disposable resource generations
+
+Wire 1 advertises `isolated-seats-v1`. Its three verbs are host-only before parsing. A separate launch verb
+avoids sending options an older native spawn would silently ignore. A launch reserves a random resource
+ID in `seat_resources` only after admission succeeds, before provisioning. A rejected name collision
+neither writes a row nor intercepts a stop for the incumbent. The snapshot records original and current
+names, configuration revision, pinned backend, scope and eventual episode. Held launches bind
+`holderInstance` and `holderTerminalId` together: a new holder can reuse a terminal number without
+inheriting an earlier holder's quarantine. Process callbacks use the current runtime; provider replies,
+cleanup and reconciliation use the resource ID, so reuse of a name cannot redirect them.
+
+Ephemeral creates a private tree with empty workspace, home, temporary and XDG directories. It runs as
+the same user with host filesystem and network access, **not** sandboxed. The systemd wrapper alone gets
+the manager bus variables; session containment uses a noncredential placement marker. OpenShell uses a
+foreground create attachment on the PTY. Its control environment, profile and executable are distinct from
+the logical guest argv. A Ready object with accepted configuration and matching ownership confirms readiness.
+Neither isolated admission nor adoption mints or restores a token.
+
+The holder carries a distinct isolated tag. Handover keeps running generations intact. Startup adopts matching
+held episodes before reclaiming stranded reservations, partial creations or ended resources; it never
+relaunches them. Mismatches are left held and quarantined. A normal exit waits for scope-stop confirmation;
+a stuck scope is not proof. Local deletion verifies the canonical direct child, directory type and recorded
+device/inode, then absence. Remote deletion checks pinned identity and ownership again, records deletion
+intent and requires authenticated typed absence afterward. An error leaves a reason in the ledger, not a
+success inferred from the wrapper's exit. Reconciliation skips live or in-flight generations and never
+starts work or modifies an attempt lease.
+
 ## Attempt leases
 
 The compiled, optional `attempt-leases-v1` verb extension is independent of fleet and task signals.
 It watches the launch key across renames and compares live episode IDs, not PIDs or timestamps.
 A host reservation opens a bounded in-memory evidence stream. The lazy owner-only
-`attempt-leases.sqlite` sidecar stores current authority, not evidence; schema 22 is unchanged.
+`attempt-leases.sqlite` sidecar stores current authority, not evidence; leases add no tables to `seatd.db`.
 Each operation sweeps expiry under an immediate transaction before deciding, even on refusal.
 The clock also schedules the earliest expiry. Only committed changes publish events.
 

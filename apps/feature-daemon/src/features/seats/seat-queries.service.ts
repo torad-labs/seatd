@@ -59,8 +59,13 @@ export function launchFactsOf(core: SeatCore, seat: SeatName): SeatLaunchFacts |
   if (runtime === undefined) {
     return undefined;
   }
-  const argv = runtime.launched?.argv;
+  const argv = runtime.launched?.argv ?? runtime.request?.isolation?.argv;
+  const extra: { isolation?: SeatLaunchFacts["isolation"] } = {};
+  if (runtime.request?.isolation !== undefined) {
+    extra.isolation = core.deps.isolation?.summary(runtime.request.isolation.resourceId);
+  }
   return {
+    ...extra,
     argv: argv && withoutSession(argv, runtime.request?.session),
     workDir: runtime.workDir,
     requester: requesterOf(runtime.request?.requester),

@@ -298,6 +298,7 @@ export function createTerminalHolderMemory(options: TerminalHolderMemoryOptions)
     start: (): void => {
       closeEveryTerminal(state, { isHeard: false });
       state.life += 1;
+      state.nextId = 1;
       state.identity = identityOf(options, state.life);
       state.connections = 0;
       state.isUp = true;

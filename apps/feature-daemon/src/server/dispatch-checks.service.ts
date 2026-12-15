@@ -85,6 +85,19 @@ function refusalForParsedVerb(request: {
     return invalidSeatNameFailure(seatTextOf(verb, parsed));
   }
   const target = reachedSeatOf(features, { verb, seat: named });
+  if (
+    named !== undefined &&
+    ["declare", "start", "resume", "restart"].includes(verb) &&
+    features.seats.isIsolated?.(named) === true
+  ) {
+    return { code: "BACKEND_DENIED", reason: "isolated seats cannot use declarations" };
+  }
+  if (
+    verb === "recover" &&
+    features.seats.list().some((row) => features.seats.isIsolated?.(row.seat) === true)
+  ) {
+    return { code: "BACKEND_DENIED", reason: "end isolated seats before declaration recovery" };
+  }
   const authorization = features.access.authorize(coreAuthorizationOf({ principal, verb, target }));
   if (authorization.kind === "denied") {
     return denialFailure(authorization.denial, authorization.reason);
@@ -159,6 +172,12 @@ export function parseCoreVerb<Name extends VerbName>(request: {
   const { features, principal, verb, args } = request;
   // Authorization runs before the parse, so a caller the verb is closed to hears PRINCIPAL_DENIED
   // whatever its arguments, never the MALFORMED that would teach it their shape.
+  if (
+    principal.kind !== "host" &&
+    ["spawnIsolated", "isolationStatus", "isolationReconcile"].includes(verb)
+  ) {
+    return err({ code: "PRINCIPAL_DENIED", reason: `${verb} is open to the local host only` });
+  }
   const denial = refusalForRawVerb({ features, principal, verb, args });
   if (denial !== undefined) {
     return err(denial);

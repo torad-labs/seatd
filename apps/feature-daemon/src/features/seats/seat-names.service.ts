@@ -42,6 +42,12 @@ function refusalOf(
   if (core.runtimes.get(seat)?.external !== undefined) {
     return { kind: "pipeSeat", seat };
   }
+  if (
+    core.runtimes.get(seat)?.request?.isolation !== undefined &&
+    core.deps.isolation?.declared(to) === true
+  ) {
+    return { kind: "nameTaken", name: to };
+  }
   const refusal = newSeatNameRefusal(to, core.deps.limits.nameMaxBytes);
   if (refusal !== undefined) {
     return { kind: "nameRefused", refusal };
@@ -218,6 +224,10 @@ export function renameLiveSeat(
     core.callings.set(seat, { name: to, episode, earlier: [...earlier], isFolded: false });
     core.keysByName.set(to, seat);
     core.deps.seatNames?.put({ seat, name: to, episode });
+  }
+  const identity = core.runtimes.get(seat)?.request?.isolation;
+  if (identity !== undefined) {
+    core.deps.isolation?.rename(identity.resourceId, to);
   }
   appendJournal(core, "seat_renamed", { seat, episode, body: { from, to } });
   core.deps.logger.info("a seat was renamed while its process runs", { seat, from, to });

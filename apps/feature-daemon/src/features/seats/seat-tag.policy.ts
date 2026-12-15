@@ -1,9 +1,11 @@
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { isJsonRecord } from "#kernel/json-shape.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { parseSeatName } from "#kernel/seat-name.ts";
 import type { HeldTag } from "./seat.types.ts";
+import { readIsolatedTag, writeIsolatedTag } from "./seat-isolated-tag.policy.ts";
 import { readSeatLaunch, type SeatLaunch, writeSeatLaunch } from "./seat-launch-tag.policy.ts";
+import type { SeatOwner, SeatTag } from "./seat-tag.types.ts";
 
 /*
  * A seat's tag: what the terminal holder keeps beside a seat's terminal so that the next daemon can
@@ -145,27 +147,11 @@ function optionalFieldsOf(tag: SeatTag): {
   return fields;
 }
 
-/** The seat a process runs, as the spawn knows it before the process starts. */
-export interface SeatOwner {
-  readonly seat: SeatName;
-  /** The token the process carries in its environment, which the next daemon accepts again. */
-  readonly token: string;
-  readonly isShell: boolean;
-  /** Identifies one automatic restoration across crashes, before its episode opens. */
-  readonly recoveryAttempt?: string | undefined;
-  /** What the caller asked the launch for, which the daemon that takes the seat over keeps. */
-  readonly launch?: SeatLaunch | undefined;
-}
-
-/** What a tag holds: the seat, and the launch the transcript lookup reads where the process works from. */
-export interface SeatTag extends SeatOwner {
-  readonly env?: Readonly<Record<string, string>>;
-  readonly executable: AbsolutePath;
-  readonly args: readonly string[];
-  readonly cwd: AbsolutePath;
-}
-
+export type { SeatOwner, SeatTag } from "./seat-tag.types.ts";
 export function writeSeatTag(tag: SeatTag): HeldTag {
+  if (tag.isolation !== undefined) {
+    return writeIsolatedTag(tag, tag.isolation);
+  }
   return {
     kind: TAG_KIND,
     version: TAG_VERSION,
@@ -183,6 +169,12 @@ export function writeSeatTag(tag: SeatTag): HeldTag {
 export function readSeatTag(tag: HeldTag): Result<SeatTag, string> {
   if (!isFields(tag)) {
     return err("the tag is not an object");
+  }
+  if (tag.kind === "isolated") {
+    return readIsolatedTag(tag);
+  }
+  if (tag.resourceId !== undefined || tag.isolationMode !== undefined || tag.isolation !== undefined) {
+    return err("mixed seat tag");
   }
   if (tag.kind !== TAG_KIND) {
     return err("the tag is not a seat's");

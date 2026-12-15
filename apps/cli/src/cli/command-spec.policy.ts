@@ -58,6 +58,14 @@ const SPEC_TABLE = {
     repeatableValueFlags: ["--repo"],
     switchFlags: ["--follow", "--diff"],
   }),
+  isolate: spec({
+    operands: ["subcommand"],
+    isOperandList: true,
+    valueFlags: ["--mode", "--profile", "--env", "--cols", "--rows", "--label", "--resource"],
+    repeatableValueFlags: ["--env"],
+    switchFlags: ["--remain-on-exit"],
+    tail: "extraArgs",
+  }),
   attemptLeases: spec({
     operands: ["operation"],
     valueFlags: [

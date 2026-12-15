@@ -1,3 +1,4 @@
+import { isolationFields } from "@seatd/protocol/isolation-summary";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { SeatLaunchSection } from "@seatd/protocol/seat-launch";
 import type {
@@ -150,6 +151,7 @@ export function deliveryRowWire(row: DeliveryStatusResult): JsonObject {
  */
 export function statusWire(result: StatusResult): JsonObject {
   const wire: JsonObject = {
+    ...isolationFields(result.isolation),
     seat: result.seat,
     process: {
       pid: orNull(result.process.pid),

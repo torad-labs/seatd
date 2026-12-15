@@ -19,6 +19,7 @@
         "src/main.ts",
         "src/adapters/transcripts/_session-identity-program.ts",
         "e2e/_durable-inbox-box.ts",
+        "e2e/_fake-openshell-cli.ts",
         "src/**/*.test.ts",
         "e2e/**/*.test.ts"
       ],

@@ -46,7 +46,7 @@ async function startWriter(rig: SessionIdentityRig): Promise<StartResult> {
 
 async function bindWriter(rig: SessionIdentityRig): Promise<StartResult> {
   const spawned = await startWriter(rig);
-  const inspected = unwrap(await rig.daemon.host.sessionInspect(SEAT));
+  const inspected = await inspectWriter(rig);
   unwrap(
     await rig.daemon.host.sessionBind({
       seat: SEAT,
@@ -162,7 +162,7 @@ for (const isRebound of [false, true]) {
     await using rig = await sessionIdentityRig();
     const spawned = await startWriter(rig);
     await declareWriterSession(rig, { sessionId: "first-session", model: "original-model" });
-    await rebindAsRole(rig, unwrap(await rig.daemon.host.sessionInspect(SEAT)));
+    await rebindAsRole(rig, await inspectWriter(rig));
     const { daemon } = rig;
     const bound = unwrap(await daemon.host.sessionInspect(SEAT));
     unwrap(await drive(daemon.root, daemon.host.stop(SEAT)));
@@ -208,9 +208,9 @@ for (const { model, sessionId } of [
     await using rig = await sessionIdentityRig();
     const spawned = await startWriter(rig);
     await declareWriterSession(rig, { sessionId: "first-session", model: "original-model" });
-    await rebindAsRole(rig, unwrap(await rig.daemon.host.sessionInspect(SEAT)));
+    await rebindAsRole(rig, await inspectWriter(rig));
     await declareWriterSession(rig, { sessionId, model });
-    await rebindAsRole(rig, unwrap(await rig.daemon.host.sessionInspect(SEAT)));
+    await rebindAsRole(rig, await inspectWriter(rig));
     const bound = unwrap(await rig.daemon.host.sessionInspect(SEAT));
     unwrap(await rig.daemon.host.sessionClear({ seat: SEAT, selection: bound.selection ?? "" }));
     expect(unwrap(await rig.daemon.host.list()).seats[0]?.pid).toBe(spawned.pid);
@@ -235,7 +235,7 @@ for (const isRebound of [false, true]) {
       await using rig = await sessionIdentityRig();
       await startWriter(rig);
       await declareWriterSession(rig, { sessionId: "first-session", model: "original-model" });
-      await rebindAsRole(rig, unwrap(await rig.daemon.host.sessionInspect(SEAT)));
+      await rebindAsRole(rig, await inspectWriter(rig));
       unwrap(await drive(rig.daemon.root, rig.daemon.host.stop(SEAT)));
       await awaitSeatGone(rig.daemon, SEAT, { what: "the bound process to stop" });
       unwrap(await drive(rig.daemon.root, rig.daemon.host.resume(SEAT)));

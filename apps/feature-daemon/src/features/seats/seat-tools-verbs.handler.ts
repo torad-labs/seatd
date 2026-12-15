@@ -1,4 +1,5 @@
 import { withExtensionFields } from "@seatd/protocol/extension-fields";
+import { isolationFields } from "@seatd/protocol/isolation-summary";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
 import { writeSeatLaunchSection } from "@seatd/protocol/seat-launch";
@@ -69,6 +70,7 @@ async function runSeatInfo(context: Context, args: SeatArguments): Promise<VerbR
     remainsOnExit: seatFacts.isRetainedOnExit,
     outputLog: seatFacts.outputLog ?? null,
     // After every field a client built before it reads (19-contracts.md section 3.3).
+    ...isolationFields(seatFacts.launch?.isolation),
     launch: writeSeatLaunchSection(seatFacts.launch),
   };
   if (inbox !== undefined) {
@@ -173,7 +175,7 @@ async function runRespawn(context: Context, args: RespawnArguments): Promise<Res
         },
       };
     }
-    if (failure.kind === "noLastSpawn" || failure.kind === "stillEnding") {
+    if (failure.kind === "isolatedSeat" || failure.kind === "noLastSpawn" || failure.kind === "stillEnding") {
       return {
         kind: "refused",
         failure: { code: "BACKEND_DENIED", reason: `Respawn refused: ${failure.kind}.` },

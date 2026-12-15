@@ -4,6 +4,7 @@ import { createDeclarationRepositorySqlite } from "#adapters/sqlite/declaration.
 import { createDeliveryRepositorySqlite } from "#adapters/sqlite/delivery.sqlite.ts";
 import { createEpisodeRepositorySqlite } from "#adapters/sqlite/episode.sqlite.ts";
 import { createJournalRepositorySqlite } from "#adapters/sqlite/journal.sqlite.ts";
+import { sqliteResources } from "#adapters/sqlite/seat-isolation.sqlite.ts";
 import { createSeatNameRepositorySqlite } from "#adapters/sqlite/seat-name.sqlite.ts";
 import { createSeatRecoveryRepositorySqlite } from "#adapters/sqlite/seat-recovery.sqlite.ts";
 import { createSeatStorageSqlite } from "#adapters/sqlite/seat-storage.sqlite.ts";
@@ -23,6 +24,8 @@ import { createTurnInboxRepositoryMemory } from "#features/messaging/turn-inbox.
 import type { TurnInboxRepository } from "#features/messaging/turn-inbox.repository.ts";
 import { createEpisodeRepositoryMemory } from "#features/seats/episode.repository.memory.ts";
 import type { EpisodeRepository } from "#features/seats/episode.repository.ts";
+import { memoryResources } from "#features/seats/seat-isolation.repository.memory.ts";
+import type { ResourceRepository } from "#features/seats/seat-isolation.repository.ts";
 import { createSeatNameRepositoryMemory } from "#features/seats/seat-name.repository.memory.ts";
 import type { SeatNameRepository } from "#features/seats/seat-name.repository.ts";
 import { createSeatStorageMemory } from "#features/seats/seat-storage.memory.ts";
@@ -79,6 +82,7 @@ function memoryStorage(now: () => number): Storage {
     runs: capturingRun(createDaemonRunRepositoryMemory(), run),
     recovery: createSeatRecoveryRepositoryMemory(),
     episodes,
+    resources: memoryResources(),
     declarations: createDeclarationRepositoryMemory(),
     deliveries: createDeliveryRepositoryMemory(),
     turnInbox: createTurnInboxRepositoryMemory(),
@@ -102,6 +106,7 @@ function sqliteStorage(seatd: SeatdDatabase, options: Pick<StorageOptions, "now"
       database: seatd.database,
       daemonRun: (): DaemonRunId => startedRunOf(run),
     }),
+    resources: sqliteResources(seatd.database),
     declarations: createDeclarationRepositorySqlite({ database: seatd.database }),
     deliveries: createDeliveryRepositorySqlite({ database: seatd.database }),
     turnInbox: createTurnInboxRepositorySqlite({ database: seatd.database, logger }),
@@ -121,6 +126,7 @@ export interface Storage {
   readonly runs: DaemonRunRepository;
   readonly recovery: SeatRecoveryRepository;
   readonly episodes: EpisodeRepository;
+  readonly resources: ResourceRepository;
   readonly declarations: DeclarationRepository;
   readonly deliveries: DeliveryRepository;
   /** The turn inbox's messages, kept from before their first receipt until seven days after they are over. */

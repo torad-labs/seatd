@@ -1,3 +1,4 @@
+import { ISOLATED_SEATS_CAPABILITY } from "@seatd/protocol/capabilities";
 import { buildTokenFrame, buildVerbFrame } from "@seatd/protocol/frame-builders";
 import type { DecodedFrame } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
@@ -137,6 +138,17 @@ async function handshakeWithin(
 
 function connectionOf(state: ConnectionState, greeting: Greeting): SeatdConnection {
   const { socket, hello } = greeting;
+  function guarded<Value>(verb: string, request: VerbRead<Value>): Promise<Result<Value, ClientFailure>> {
+    if (
+      ["spawnIsolated", "isolationStatus", "isolationReconcile"].includes(verb) &&
+      !hello.capabilities.includes(ISOLATED_SEATS_CAPABILITY)
+    ) {
+      return Promise.resolve(
+        err(refusedFailure("BACKEND_DENIED", `daemon does not advertise ${ISOLATED_SEATS_CAPABILITY}`)),
+      );
+    }
+    return sendVerbReadBy(state, verb, request);
+  }
   return {
     hello,
     get isOpen(): boolean {
@@ -149,7 +161,7 @@ function connectionOf(state: ConnectionState, greeting: Greeting): SeatdConnecti
       verb: Name,
       args?: JsonObject,
     ): Promise<Result<VerbResultMap[Name], ClientFailure>> {
-      return sendVerbReadBy(state, verb, {
+      return guarded(verb, {
         args: withOptIns(args, {
           advertised: hello.capabilities,
           added: VERB_TABLE[verb].addedCapabilities ?? [],
@@ -158,7 +170,7 @@ function connectionOf(state: ConnectionState, greeting: Greeting): SeatdConnecti
       });
     },
     sendVerbReadBy<Value>(verb: string, request: VerbRead<Value>): Promise<Result<Value, ClientFailure>> {
-      return sendVerbReadBy(state, verb, request);
+      return guarded(verb, request);
     },
     events(): AsyncGenerator<ClientEvent, void, void> {
       return state.eventQueue.events();

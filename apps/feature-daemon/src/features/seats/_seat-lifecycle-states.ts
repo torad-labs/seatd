@@ -118,6 +118,7 @@ export const removed: SeatState = { kind: "removed", seat: SEAT };
 export function spawnRequested(verdicts: {
   isCapacityOpen: boolean;
   isProviderTrusted: boolean;
+  isIsolated?: boolean;
 }): SeatLifecycleEvent {
   return {
     kind: "spawnRequested",
@@ -135,8 +136,8 @@ export function exited(
 }
 
 /** The terminal holder handed this daemon a seat's process that an earlier daemon spawned. */
-export function adopted(scope: ScopeName | undefined): SeatLifecycleEvent {
-  return { kind: "adopted", pid: 4242, scope, spawnedAt: SPAWNED_AT, scopeStops: LIMITS };
+export function adopted(scope: ScopeName | undefined, isIsolated = false): SeatLifecycleEvent {
+  return { kind: "adopted", isIsolated, pid: 4242, scope, spawnedAt: SPAWNED_AT, scopeStops: LIMITS };
 }
 
 export interface Row {
