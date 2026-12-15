@@ -17,7 +17,7 @@ import { scriptOf } from "./_harness.ts";
  */
 
 /** What start says before it hands the terminal over: the seat it started, then its pid under it. */
-const STARTED_LINES = /started builder-b\n {2}pid {3}\d+\n/u;
+const STARTED_LINES = /started builder-b\n {2}pid {6}\d+\n {2}episode {2}seat_\d+\n/u;
 /** The detach chord: the default prefix, Ctrl-A, then `d`. */
 const DETACH_CHORD = "\u0001d";
 /** The signal number that ends a process that will not end on its own. */

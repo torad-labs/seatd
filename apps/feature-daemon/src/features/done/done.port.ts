@@ -16,8 +16,11 @@ export interface StoredRun {
 export interface DoneRuns {
   /** The seat's live run now, by the name its process was launched under, or undefined. */
   liveRun(seat: SeatName): DoneRun | undefined;
-  /** What was sent to this run and has not reached it. */
-  undeliveredTo(run: DoneRun): UndeliveredWork;
+  /**
+   * What was sent to this run and has not reached it. A typed message that carried `finishing`, the work id the Done
+   * names, is that work, and is not counted.
+   */
+  undeliveredTo(run: DoneRun, finishing: string | undefined): UndeliveredWork;
   /**
    * Stops the run when it is still the seat's live run, through the seat's ordinary stop, and resolves once the
    * stop is issued. A run that already ended, or a later run under the same name, is left alone.

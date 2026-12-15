@@ -63,6 +63,8 @@ export interface StoringDeps {
   readonly run: WallMs;
   readonly waiting?: readonly StoredTurnMessage[] | undefined;
   isCurrent?(): boolean;
+  /** Whether the run recorded its Done and is stopping, so a new message is refused rather than queued. */
+  isClosing?(): boolean;
   /** A new uuid: each message's `messageId`, and a pipe seat's lines and requests. */
   newId(): string;
   /** SHA-256 of a text, as lowercase hex. The edge computes it, since runtime APIs live in adapters. */

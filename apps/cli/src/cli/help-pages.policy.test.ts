@@ -35,7 +35,7 @@ describe("the top-level summary's size and topics", () => {
   const summary = pageText(undefined);
   const lines = summary.split("\n");
 
-  test("is one screen: at most 70 lines and 3,400 bytes", () => {
+  test("is one screen: at most 72 lines and 3,400 bytes", () => {
     expect(lines.length).toBeLessThanOrEqual(MOST_SUMMARY_LINES);
     expect(new TextEncoder().encode(`${summary}\n`).length).toBeLessThanOrEqual(MOST_SUMMARY_BYTES);
   });

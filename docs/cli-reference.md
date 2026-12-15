@@ -306,10 +306,11 @@ arguments.
 JSON result (also for `resume` and `restart`):
 
 ```json
-{"ok":true,"command":"start","result":{"seat":"worker-1","pid":48213,"wakeSent":false,"warnings":[]}}
+{"ok":true,"command":"start","result":{"seat":"worker-1","pid":48213,"wakeSent":false,"warnings":[],"episode":"seat_12"}}
 ```
 
-The seat's own token is never included.
+The seat's own token is never included. `episode` names the run this start began, the id
+[`result --episode`](#result) reads; a daemon without the `seat-done` capability sends none.
 
 ### stop
 
@@ -343,7 +344,8 @@ stopped, with no owner cleanup.
   usage error, as is a result over 65,536 UTF-8 bytes after JSON escaping, excluding quotes (exit 2, nothing sent).
 - Order: seatd records the result durably first, replies, then stops the run as `stop` does, once the caller hangs up
   or two seconds after the reply, whichever comes first. The seat's children end with it. Printing the receipt is the
-  command's last act.
+  command's last act. If the daemon ends after the record and before the stop, the daemon that takes the run over
+  from the terminal holder stops it at its start.
 - A second `done` from the same run returns the first receipt with `"repeated":true` and records nothing new.
 - `--work-id ID` names the work this result answers. When the run's current work was set by
   [`sendMessage --work-id`](#sendmessage-and-deliverystatus), `done` must name the same id; the id is stored with the
@@ -360,7 +362,7 @@ Refusals change nothing, the run keeps running, and the reason is the start of t
 | `pipe-seat` | 4 | A [pipe seat](#pipe-seats-seatd-pipe): its input passes through its caller, which seatd cannot see. |
 | `isolated-seat` | 4 | An isolated seat. |
 | `work-mismatch` | 4 | The run's current work id differs from `--work-id`, or one is set and `--work-id` is missing. |
-| `undelivered-work` | 4 | Messages to the run are queued, typed but not yet confirmed, or inbox turns are not yet taken; the reason counts each. |
+| `undelivered-work` | 4 | Messages to the run are queued, typed but not yet confirmed, or inbox turns are not yet taken; the reason counts each. A typed message that carried the same work id as this `done --work-id` is the work being finished and does not count; one still queued always does. |
 
 The latest refusal shows on [`result`](#result) as `lastRefusal`, and the daemon's journal records each `done` as
 `seat_done` and each refusal as `seat_done_refused`.
@@ -466,7 +468,8 @@ printf '%s\n' '{"seat":"job-1","argv":["/usr/bin/printf","replacement\\n"]}' | s
 printf '%s\n' '{"seat":"batch-1","argv":["sleep","600"],"group":"batch-nightly","limits":{"memoryMax":"2G"}}' | seatd --json spawn
 ```
 
-JSON result: `{"seat":"job-1","pid":51234}` — never the seat's token. The `;` in the first example is plain data:
+JSON result: `{"seat":"job-1","pid":51234,"episode":"seat_12"}` — never the seat's token. `episode` names the run
+the launch began (absent from a daemon without `seat-done`). The `;` in the first example is plain data:
 there is no shell.
 
 ### bypassOnFirstLaunch
@@ -1182,7 +1185,9 @@ non-TTY stdin. Blank text is a usage error. Put options first, and option-like t
   [`done`](#done) must name the same id. The latest accepted message with a work id wins. The seat must be running;
   the message is bound to that run.
 - A message to a seat whose run has recorded its [`done`](#done) is refused `seat-closing` (exit 4) rather than
-  queued for a run that is stopping.
+  queued for a run that is stopping. Inbox messages are refused the same way (see [inbox](#inbox)). Direct keystrokes
+  (`write`, `type`, `sendKey`, `sendKeys`) and attach input are terminal writes, not queued messages, and are not
+  refused.
 - A terminal message is typed only into an input seatd read as empty; seatd never sends a key that clears or edits
   it. Text already there (a draft, or a message the program moved back) gets no key and stays as it was, and the
   message waits. Text still there after the wait (20 s by default) fails it, and `failureKind` says what held the
@@ -1247,6 +1252,9 @@ when the input box or turn state allows. It uses filesystem permissions, not a t
 Item receipts include `accepted`, `held`, `entering`, `entered`, `returned`, and finals `settled`, `unconfirmed`,
 `uncertain`, `handled-at-desk`, `cancelled` and `refused`; not every item produces every receipt. An `uncertain`
 outcome is exit 5.
+
+A seat whose run has recorded its [`done`](#done) is ending: a new message is refused with `reason` `seat-closing`
+and nothing is typed or stored, while an id the inbox already took answers as before.
 
 ### waitFor and signalChannel
 

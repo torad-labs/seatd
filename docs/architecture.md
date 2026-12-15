@@ -349,21 +349,25 @@ inbox through the `DoneRuns` port.
   connection, which is why it cannot come before the reply. The declaration stays.
 - **Never on idleness.** Nothing but the seat's own `done` closes a run this way. `done` refuses while the run has
   outbox rows `queued`, `actuating` or `actuated` (typed but not yet confirmed), or turn-inbox turns not yet taken.
-  A turn the seat has entered is its own work in hand and does not block.
+  A turn the seat has entered is its own work in hand and does not block, nor does an `actuated` row whose message
+  carried the work id the Done names: `message_work` keeps each message's work id for that.
 - **Work ids.** `sendMessage` may carry a `workId`. It needs a live run, and it is bound to that run in the same
-  outbox transaction that queues the message, in `seat_work`, the latest accepted one replacing the last. While a
+  outbox transaction that queues the message, in `seat_work`, the latest accepted one replacing the last; a repeat of
+  an accepted message binds nothing again. While a
   run has a current work id, `done` must name it. The decision reads the current work, the pending gate and the
   record in one dispatch step, so a follow-up accepted first wins.
-- **Closing gate.** Once a run has recorded its Done, `sendMessage` to it is refused `seat-closing` rather than
-  queued for a run that is stopping. Raw keystrokes and attach input are not gated.
+- **Closing gate.** Once a run has recorded its Done, `sendMessage` and a new turn-inbox message to it are refused
+  `seat-closing` rather than queued for a run that is stopping. Raw keystrokes and attach input are terminal writes
+  and are not gated.
 - **Observable.** Each Done is journaled as `seat_done` and each refusal as `seat_done_refused`; the latest refusal
   of a running seat is held in memory and shown by `result`. `result` reads one run without consuming anything:
   `running`, `done` (also while stopping), `exited` with the end seatd recorded, or `unknown` where no record
   answers. It never infers.
 
-The exit event and `wait` are unchanged, so wire 1 stays as it was: a Done run's exit reads as the stop it is. A
-daemon restart within the grace leaves a recorded Done whose run survived running; a repeat `done` from that run
-stops it.
+The exit event and `wait` are unchanged, so wire 1 stays as it was: a Done run's exit reads as the stop it is. Launch
+replies add `episode` after the core's keys. A daemon that ends after the record and before the stop leaves the run
+held by the terminal holder; the next daemon, as it takes the held runs over, stops each one that has a recorded
+Done, through the same check that it is still the seat's live run.
 
 ## Wire protocol 1 at a glance
 

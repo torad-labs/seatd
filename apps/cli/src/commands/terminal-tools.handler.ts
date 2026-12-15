@@ -20,6 +20,7 @@ import { commandInput as requestOf } from "../cli/command-input.policy.ts";
 import type { CommandOf } from "../cli/command-line.policy.ts";
 import { EXIT_CODE, usageFailure } from "../cli/exit-codes.policy.ts";
 import { reportFailure, reportOutcome, type View, viewOf } from "../cli/report.service.ts";
+import { launchedEpisodeWire } from "../cli/wire-json.policy.ts";
 import {
   outputLogBlock,
   signaledBlock,
@@ -40,7 +41,7 @@ function spawnView(input: {
   }
   return (result: SpawnResult): View =>
     viewOf({
-      wire: { seat: result.seat, pid: result.pid },
+      wire: { seat: result.seat, pid: result.pid, ...launchedEpisodeWire(result) },
       out: spawnedBlock({ verb, result, look: input.context.report.looks.out }),
     });
 }

@@ -7,7 +7,7 @@ import { mintEpisodeId, readSeatName } from "./row-values.policy.ts";
 /**
  * A seat's own Done (docs/architecture.md, "A seat's own Done"): each run's final result, at most one and never
  * replaced, and each run's current work, both keyed by episode so nothing moves to a later run under the same
- * name. Nothing is deleted when a run ends.
+ * name, and the work id each message carried, keyed by its outbox id. Nothing is deleted when a run ends.
  */
 const SEAT_DONE_MIGRATION_SQL = `CREATE TABLE seat_results (
   episode_id INTEGER PRIMARY KEY,
@@ -19,7 +19,13 @@ const SEAT_DONE_MIGRATION_SQL = `CREATE TABLE seat_results (
 CREATE TABLE seat_work (
   episode_id INTEGER PRIMARY KEY,
   work_id    TEXT NOT NULL,
-  set_at     INTEGER NOT NULL
+  set_at     INTEGER NOT NULL,
+  message_id TEXT NOT NULL
+);
+CREATE TABLE message_work (
+  message_id TEXT PRIMARY KEY,
+  episode_id INTEGER NOT NULL,
+  work_id    TEXT NOT NULL
 );`;
 
 interface ResultRow {
@@ -34,6 +40,7 @@ interface WorkRow {
   readonly episode: number;
   readonly workId: string;
   readonly setAt: number;
+  readonly messageId: string;
 }
 
 function recordOf(row: ResultRow): DoneRecord {
@@ -54,10 +61,16 @@ export function createDoneRepositorySqlite(database: Database): DoneRepository {
     "SELECT episode_id AS episode, seat, result, done_at AS doneAt, work_id AS workId FROM seat_results WHERE episode_id = ?",
   );
   const putWork = database.query(
-    "INSERT OR REPLACE INTO seat_work (episode_id, work_id, set_at) VALUES (?, ?, ?)",
+    "INSERT OR REPLACE INTO seat_work (episode_id, work_id, set_at, message_id) VALUES (?, ?, ?, ?)",
+  );
+  const putMessageWork = database.query(
+    "INSERT OR REPLACE INTO message_work (message_id, episode_id, work_id) VALUES (?, ?, ?)",
   );
   const selectWork = database.query<WorkRow, [number]>(
-    "SELECT episode_id AS episode, work_id AS workId, set_at AS setAt FROM seat_work WHERE episode_id = ?",
+    "SELECT episode_id AS episode, work_id AS workId, set_at AS setAt, message_id AS messageId FROM seat_work WHERE episode_id = ?",
+  );
+  const selectMessageWork = database.query<{ readonly workId: string }, [string]>(
+    "SELECT work_id AS workId FROM message_work WHERE message_id = ?",
   );
   const get = (episode: EpisodeId): DoneRecord | undefined => {
     const row = select.get(episode);
@@ -73,15 +86,24 @@ export function createDoneRepositorySqlite(database: Database): DoneRepository {
     },
     get,
     setWork: (work: RunWork): void => {
-      putWork.run(work.episode, work.workId, work.setAt);
+      database.transaction(() => {
+        putWork.run(work.episode, work.workId, work.setAt, work.messageId);
+        putMessageWork.run(work.messageId, work.episode, work.workId);
+      })();
     },
     workOf: (episode: EpisodeId): RunWork | undefined => {
       const row = selectWork.get(episode);
       if (row === null) {
         return undefined;
       }
-      return { episode: mintEpisodeId(row.episode), workId: row.workId, setAt: row.setAt };
+      return {
+        episode: mintEpisodeId(row.episode),
+        workId: row.workId,
+        setAt: row.setAt,
+        messageId: row.messageId,
+      };
     },
+    workOfMessage: (messageId: string): string | undefined => selectMessageWork.get(messageId)?.workId,
   };
 }
 

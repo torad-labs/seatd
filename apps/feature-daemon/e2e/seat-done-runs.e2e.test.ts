@@ -120,55 +120,72 @@ async function startConfirmingSeat(): Promise<{ daemon: FleetDaemon; transcript:
   return { daemon, transcript, token };
 }
 
-describe("a Done bound to work", () => {
-  test(
-    "is accepted only for the run's current work, and a follow-up accepted first wins",
-    async () => {
-      const { daemon, transcript, token } = await startConfirmingSeat();
-      const asSeat = await seatClientOf(world, { daemon, token });
-      await deliverWork(daemon, { workId: "task-1", transcript });
-      expect(refusalOf(await asSeat.done({ result: "stale", workId: "task-0" })).reason).toStartWith(
-        "work-mismatch:",
-      );
-      expect(refusalOf(await asSeat.done({ result: "unnamed" })).reason).toStartWith("work-mismatch:");
+test(
+  "a Done bound to work is accepted only for the run's current work, and a follow-up accepted first wins",
+  async () => {
+    const { daemon, transcript, token } = await startConfirmingSeat();
+    const asSeat = await seatClientOf(world, { daemon, token });
+    await deliverWork(daemon, { workId: "task-1", transcript });
+    expect(refusalOf(await asSeat.done({ result: "stale", workId: "task-0" })).reason).toStartWith(
+      "work-mismatch:",
+    );
+    expect(refusalOf(await asSeat.done({ result: "unnamed" })).reason).toStartWith("work-mismatch:");
 
-      // A follow-up the daemon accepted first moves the work on; a Done for the earlier work cannot close over it.
-      unwrap(await daemon.host.sendMessage({ seat: SEAT, text: "and one more", workId: "task-2" }));
-      expect(refusalOf(await asSeat.done({ result: "done with 1", workId: "task-1" })).error).toBe(
-        "BACKEND_DENIED",
-      );
-      expect(await isSeatAlive(daemon, SEAT)).toBe(true);
-      expect(await resultOf(daemon, { seat: SEAT })).toMatchObject({ state: "running", workId: "task-2" });
-    },
-    SLOW_TEST_TIMEOUT_MS,
-  );
+    // A follow-up the daemon accepted first moves the work on; a Done for the earlier work cannot close over it.
+    unwrap(await daemon.host.sendMessage({ seat: SEAT, text: "and one more", workId: "task-2" }));
+    expect(refusalOf(await asSeat.done({ result: "done with 1", workId: "task-1" })).error).toBe(
+      "BACKEND_DENIED",
+    );
+    expect(await isSeatAlive(daemon, SEAT)).toBe(true);
+    expect(await resultOf(daemon, { seat: SEAT })).toMatchObject({ state: "running", workId: "task-2" });
+  },
+  SLOW_TEST_TIMEOUT_MS,
+);
 
-  test(
-    "echoes and stores its work id, and a follow-up after it is refused to its sender",
-    async () => {
-      const { daemon, transcript, token } = await startConfirmingSeat();
-      const asSeat = await seatClientOf(world, { daemon, token });
-      await deliverWork(daemon, { workId: "task-1", transcript });
-      const receipt = unwrap(await asSeat.done({ result: "task 1 is done", workId: "task-1" }));
-      expect(receipt).toMatchObject({ seat: SEAT, workId: "task-1", isRepeated: false });
+test(
+  "a Done bound to work takes a typed message that carried the same work as the work in hand, before its arrival is confirmed",
+  async () => {
+    const { daemon, token } = await startConfirmingSeat();
+    const asSeat = await seatClientOf(world, { daemon, token });
+    const sent = unwrap(
+      await daemon.host.sendMessage({ seat: SEAT, text: "hello builder", workId: "task-1" }),
+    );
+    expect((await awaitDelivery(daemon, sent.messageId, { states: ACTUATED_OR_TERMINAL })).state).toBe(
+      "actuated",
+    );
+    expect(refusalOf(await asSeat.done({ result: "unnamed" })).reason).toStartWith("work-mismatch:");
+    const receipt = unwrap(await asSeat.done({ result: "task 1 is done", workId: "task-1" }));
+    expect(receipt).toMatchObject({ workId: "task-1", isRepeated: false });
+    expect(unwrap(await daemon.host.deliveryStatus(sent.messageId)).state).toBe("actuated");
+    asSeat.close();
+    await awaitSeatGone(daemon, SEAT, { what: "the seat ended by its own Done" });
+  },
+  SLOW_TEST_TIMEOUT_MS,
+);
 
-      const late = refusalOf(
-        await daemon.host.sendMessage({ seat: SEAT, text: "too late", workId: "task-2" }),
-      );
-      expect(late.error).toBe("BACKEND_DENIED");
-      expect(late.reason).toStartWith("seat-closing:");
-      expect(refusalOf(await daemon.host.sendMessage({ seat: SEAT, text: "too late" })).reason).toStartWith(
-        "seat-closing:",
-      );
+test(
+  "a Done bound to work echoes and stores its work id, and a follow-up after it is refused to its sender",
+  async () => {
+    const { daemon, transcript, token } = await startConfirmingSeat();
+    const asSeat = await seatClientOf(world, { daemon, token });
+    await deliverWork(daemon, { workId: "task-1", transcript });
+    const receipt = unwrap(await asSeat.done({ result: "task 1 is done", workId: "task-1" }));
+    expect(receipt).toMatchObject({ seat: SEAT, workId: "task-1", isRepeated: false });
 
-      asSeat.close();
-      await awaitSeatGone(daemon, SEAT, { what: "the seat ended by its own Done" });
-      expect(await resultOf(daemon, { seat: SEAT, episode: receipt.episode })).toMatchObject({
-        state: "done",
-        result: "task 1 is done",
-        workId: "task-1",
-      });
-    },
-    SLOW_TEST_TIMEOUT_MS,
-  );
-});
+    const late = refusalOf(await daemon.host.sendMessage({ seat: SEAT, text: "too late", workId: "task-2" }));
+    expect(late.error).toBe("BACKEND_DENIED");
+    expect(late.reason).toStartWith("seat-closing:");
+    expect(refusalOf(await daemon.host.sendMessage({ seat: SEAT, text: "too late" })).reason).toStartWith(
+      "seat-closing:",
+    );
+
+    asSeat.close();
+    await awaitSeatGone(daemon, SEAT, { what: "the seat ended by its own Done" });
+    expect(await resultOf(daemon, { seat: SEAT, episode: receipt.episode })).toMatchObject({
+      state: "done",
+      result: "task 1 is done",
+      workId: "task-1",
+    });
+  },
+  SLOW_TEST_TIMEOUT_MS,
+);

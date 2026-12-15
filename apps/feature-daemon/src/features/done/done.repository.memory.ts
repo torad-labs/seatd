@@ -6,6 +6,7 @@ import type { DoneRecord, RunWork } from "./done.types.ts";
 export function createDoneRepositoryMemory(): DoneRepository {
   const records = new Map<EpisodeId, DoneRecord>();
   const works = new Map<EpisodeId, RunWork>();
+  const messageWorks = new Map<string, string>();
   return {
     record: (entry: DoneRecord): DoneRecord => {
       const kept = records.get(entry.episode);
@@ -18,7 +19,9 @@ export function createDoneRepositoryMemory(): DoneRepository {
     get: (episode: EpisodeId): DoneRecord | undefined => records.get(episode),
     setWork: (work: RunWork): void => {
       works.set(work.episode, work);
+      messageWorks.set(work.messageId, work.workId);
     },
     workOf: (episode: EpisodeId): RunWork | undefined => works.get(episode),
+    workOfMessage: (messageId: string): string | undefined => messageWorks.get(messageId),
   };
 }

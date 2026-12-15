@@ -49,6 +49,13 @@ function countedAs(counts: ReturnType<typeof undeliveredOf>): Counted {
   return "none";
 }
 
+/** A message the Done's work id names: in hand once typed, still waiting while queued or being typed. */
+const IN_HAND_TABLE: readonly (readonly [DeliveryStateKind, Counted])[] = [
+  ["queued", "queued"],
+  ["actuating", "queued"],
+  ["actuated", "none"],
+];
+
 const TURN_TABLE: readonly (readonly [TurnInboxStage, Counted])[] = [
   ["waiting", "turn"],
   ["entering", "turn"],
@@ -70,6 +77,32 @@ describe("what has not reached a seat's run", () => {
       episode: RUN,
     });
     expect(counts.queued).toBe(1);
+  });
+
+  test.each(IN_HAND_TABLE)(
+    "a message %s that carried the work being finished counts as %s",
+    (state, expected) => {
+      const row = rowIn(state);
+      const counts = undeliveredOf({
+        deliveries: [row],
+        turns: [],
+        episode: RUN,
+        isWorkInHand: (messageId: string): boolean => messageId === row.messageId,
+      });
+      expect(countedAs(counts)).toBe(expected);
+    },
+  );
+
+  test("a typed message that carried other work, or none, still counts beside the one in hand", () => {
+    const inHand = rowIn("actuated");
+    const other = { ...rowIn("actuated"), messageId: "m-other" };
+    const counts = undeliveredOf({
+      deliveries: [inHand, other],
+      turns: [],
+      episode: RUN,
+      isWorkInHand: (messageId: string): boolean => messageId === inHand.messageId,
+    });
+    expect(counts.unconfirmed).toBe(1);
   });
 
   test.each(TURN_TABLE)("an inbox turn %s counts as %s", (stage, expected) => {

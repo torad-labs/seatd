@@ -428,11 +428,23 @@ argument of `sendMessage`.
   `not-a-seat`. The rest are `BACKEND_DENIED` with a reason that begins `not-running`, `pipe-seat`, `isolated-seat`,
   `work-mismatch` or `undelivered-work` (messages queued, typed but unconfirmed, or inbox turns not yet taken). A
   token from an earlier run fails at the handshake.
+- A typed message whose arrival is not yet confirmed counts as undelivered, except one that carried the same
+  `workId` as this Done: that message is the work being finished. A queued one always counts.
+- If the daemon ends after the record and before the stop, the daemon that takes the run over from the terminal
+  holder stops it at its start, through the same check that the run is still the seat's live run.
 - seatd never ends a seat for idleness.
 
 `sendMessage` with `"workId"` makes that id the running seat's current work, bound to its live run in the same step
-that queues the message; the latest accepted one wins, and `done` must then name it. A `sendMessage` to a run that
-has recorded its Done is refused `BACKEND_DENIED` `seat-closing`.
+that queues the message; the latest accepted one wins (a repeat of an accepted message by its idempotency key binds
+nothing again), and `done` must then name it. A `sendMessage` to a run that has recorded its Done is refused
+`BACKEND_DENIED` `seat-closing`, and a new turn-inbox message to it is refused with `reason` `seat-closing`. Raw
+`write` and attach input are terminal writes and are not refused.
+
+`spawn`, `respawn`, `spawnIsolated`, `start`, `resume` and `restart` replies carry `episode`, the run the launch
+began as `seat_<episode>`, when the daemon advertises `seat-done`; the TypeScript client reads it as
+`result.episode`. Reconcile by that id rather than by name. The `exit` event carries no episode id: with
+`exitDetail` it has `end`, `pid` and `labels` (where a caller's `episodeLabel` appears), so read a run's end with
+`result` and its `episode`.
 
 `result` reads one run without consuming anything: `{"verb":"result","args":{"seat":"worker-1","episode":"seat_12"}}`.
 `episode` is optional; without it the live run, or else the latest, is read. The reply's `state` is `running`, `done`

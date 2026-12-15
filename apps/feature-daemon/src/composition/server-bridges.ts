@@ -21,6 +21,7 @@ import type {
 } from "#features/screen/screen.types.ts";
 import type { FirstLaunchBypass } from "#features/seats/first-launch-bypass.service.ts";
 import type { SeatService } from "#features/seats/seat.service.ts";
+import type { AdoptedSeat } from "#features/seats/seat-adoption.service.ts";
 import { createSessionResolver } from "#features/sessions/session-resolve.service.ts";
 import type { SeatUsageService } from "#features/usage/seat-usage.service.ts";
 import type { WorkspacesService } from "#features/workspaces/workspaces.service.ts";
@@ -239,6 +240,8 @@ export interface DaemonSeatsDeps {
   readonly seats: SeatService;
   readonly seatProcesses: Pick<SeatProcessLog, "adopted">;
   readonly resumeDrained: ResumeDrained;
+  /** Finishes each run taken over whose Done was recorded before its stop was issued. */
+  finishDone?(adopted: readonly AdoptedSeat[]): void;
 }
 
 /**
@@ -261,7 +264,9 @@ export function daemonSeatsOf(
       return Promise.resolve();
     },
     takeOver: async (): Promise<void> => {
-      seatProcesses.adopted(await seats.takeOver());
+      const adopted = await seats.takeOver();
+      seatProcesses.adopted(adopted);
+      deps.finishDone?.(adopted);
       await seats.isolation?.recover();
     },
     recoverOpenEpisodes: (options: { isPreviousRunGraceful: boolean }): number =>

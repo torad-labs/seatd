@@ -51,14 +51,22 @@ export function runDoneRepositoryContract(label: string, make: () => DoneReposit
       expect(store.get(episode(UNRECORDED_RUN))).toBeUndefined();
     });
 
-    test("keeps a run's latest work, apart from every other run's", () => {
+    test("keeps a run's latest work, apart from every other run's, and each message's own work id", () => {
       const store = make();
       expect(store.workOf(episode(1))).toBeUndefined();
-      store.setWork({ episode: episode(1), workId: "task-1", setAt: FIRST_AT });
-      store.setWork({ episode: episode(1), workId: "task-2", setAt: LATER_AT });
-      store.setWork({ episode: episode(2), workId: "other", setAt: FIRST_AT });
-      expect(store.workOf(episode(1))).toEqual({ episode: episode(1), workId: "task-2", setAt: LATER_AT });
+      store.setWork({ episode: episode(1), workId: "task-1", setAt: FIRST_AT, messageId: "m-1" });
+      store.setWork({ episode: episode(1), workId: "task-2", setAt: LATER_AT, messageId: "m-2" });
+      store.setWork({ episode: episode(2), workId: "other", setAt: FIRST_AT, messageId: "m-3" });
+      expect(store.workOf(episode(1))).toEqual({
+        episode: episode(1),
+        workId: "task-2",
+        setAt: LATER_AT,
+        messageId: "m-2",
+      });
       expect(store.workOf(episode(2))?.workId).toBe("other");
+      expect(store.workOfMessage("m-1")).toBe("task-1");
+      expect(store.workOfMessage("m-2")).toBe("task-2");
+      expect(store.workOfMessage("m-none")).toBeUndefined();
     });
   });
 }

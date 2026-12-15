@@ -12,6 +12,7 @@ import { invalidSeatNameFailure, seatUnknownFailure } from "@seatd/protocol/wire
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
+import { launchedEpisodeField } from "#kernel/seat-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
@@ -190,6 +191,7 @@ async function runRespawn(context: Context, args: RespawnArguments): Promise<Res
         seat: spawned.value.seat,
         pid: spawned.value.pid,
         token: spawned.value.token,
+        ...launchedEpisodeField(spawned.value.episode),
       },
       spawned.value.extensionFields,
     ),

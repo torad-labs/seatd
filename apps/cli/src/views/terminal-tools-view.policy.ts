@@ -1,9 +1,18 @@
 import type { SignalChannelResult, WaitForResult } from "@seatd/protocol/verb-channels";
 import type { LogOutputResult } from "@seatd/protocol/verb-output-log";
 import type { SpawnResult } from "@seatd/protocol/verb-results-spawn";
+import type { Field } from "../style/blocks.policy.ts";
 import type { Look } from "../style/look.policy.ts";
 import type { Block } from "../style/rich-line.types.ts";
 import { actionBlock, named, textField, yesNoField } from "./action-view.policy.ts";
+
+/** The run a launch started, as a field, when the daemon named it. */
+export function episodeFields(result: { readonly episode?: string | undefined }): Field[] {
+  if (result.episode === undefined) {
+    return [];
+  }
+  return [textField("episode", result.episode)];
+}
 
 /** A seat `spawn` or `respawn` launched, and the pid it runs as. */
 export function spawnedBlock(input: {
@@ -15,7 +24,7 @@ export function spawnedBlock(input: {
   return actionBlock({
     look,
     text: [`${verb} `, named(result.seat)],
-    fields: [textField("pid", String(result.pid))],
+    fields: [textField("pid", String(result.pid)), ...episodeFields(result)],
   });
 }
 

@@ -165,6 +165,8 @@ const INBOX_REFUSAL = {
   screenTooSmall: "screen-too-small",
   noInputBox: "no-input-box",
   seatGone: "seat-gone",
+  /** The seat's run said Done and is stopping: a new message would reach no one (`seat-done`). */
+  seatClosing: "seat-closing",
 } as const;
 
 /** Why an action (cancel, now, stop, pending) was refused. An open set. */

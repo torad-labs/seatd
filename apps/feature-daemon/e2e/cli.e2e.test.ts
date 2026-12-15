@@ -80,6 +80,7 @@ describe("declare and start by command", () => {
         result: { seat: "builder-a", wakeSent: true },
       });
       expect(Object.keys(reply.result ?? {}).sort((left, right) => left.localeCompare(right))).toEqual([
+        "episode",
         "pid",
         "seat",
         "wakeSent",

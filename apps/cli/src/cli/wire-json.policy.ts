@@ -78,12 +78,21 @@ export function undeclareWire(result: UndeclareResult): JsonObject {
  * caller drove the lifecycle with its own token, and has no use for the seat's. A running extension's
  * fields follow under their own keys, as the daemon sent them.
  */
+/** The run a launch started, as `seat_<episode>`, under its wire key; nothing from a daemon that names none. */
+export function launchedEpisodeWire(result: { readonly episode?: string | undefined }): JsonObject {
+  if (result.episode === undefined) {
+    return {};
+  }
+  return { episode: result.episode };
+}
+
 export function startedWire(result: StartResult): JsonObject {
   return {
     seat: result.seat,
     pid: result.pid,
     wakeSent: result.isWakeSent,
     warnings: [...result.warnings],
+    ...launchedEpisodeWire(result),
     // Built from entries, so a key such as __proto__ stays a key.
     ...Object.fromEntries(result.extensionFields),
   };

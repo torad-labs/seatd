@@ -1,4 +1,4 @@
-import type { InboxAnswer, InboxRequest } from "@seatd/protocol/inbox";
+import { INBOX_REFUSAL, type InboxAnswer, type InboxRequest } from "@seatd/protocol/inbox";
 import { replayFromStore } from "./turn-queue-admission.service.ts";
 import { deliver } from "./turn-queue-answers.service.ts";
 import type { AnsweringState, InboxFollower } from "./turn-queue-state.service.ts";
@@ -37,6 +37,18 @@ function acceptsRequest(
         replayFromStore(state, { id: request.id, text: request.text, follower }));
     if (!hasReplayed) {
       deliver(state, follower, goneAnswer(request));
+    }
+    return false;
+  }
+  if (request.kind === "message" && state.isClosing?.() === true) {
+    // A message the queue already took answers as before; a new one is refused, never typed into a run that is ending.
+    if (!replayFromStore(state, { id: request.id, text: request.text, follower })) {
+      deliver(state, follower, {
+        id: request.id,
+        receipt: "refused",
+        reason: INBOX_REFUSAL.seatClosing,
+        detail: "the seat's run recorded its Done and is ending; nothing was typed",
+      });
     }
     return false;
   }

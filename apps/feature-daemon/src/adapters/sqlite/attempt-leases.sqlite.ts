@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { isAttemptEndReason, isAttemptId } from "@seatd/protocol/attempt-evidence";
-import { isSeatEpisodeId } from "@seatd/protocol/verb-kill-episode";
+import { isSeatEpisodeId } from "@seatd/protocol/seat-episode-id";
 import type { Environment } from "../../extensions/attempt-leases/attempt-lease.types.ts";
 import type { AttemptLeaseStore } from "../../extensions/attempt-leases/attempt-lease-store.port.ts";
 

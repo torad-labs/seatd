@@ -25,16 +25,21 @@ function isForRun(row: StoredDelivery, episode: EpisodeId): boolean {
   return row.recipientEpisode === undefined || row.recipientEpisode === episode;
 }
 
-/** What was sent to a seat's run and has not reached it, counted from the outbox's and turn inbox's rows. */
+/**
+ * What was sent to a seat's run and has not reached it, counted from the outbox's and turn inbox's rows. A typed
+ * message `isWorkInHand` names is the work the seat is finishing, and is not counted; one still queued always is.
+ */
 export function undeliveredOf(input: {
   readonly deliveries: readonly StoredDelivery[];
   readonly turns: readonly StoredTurnMessage[];
   readonly episode: EpisodeId;
+  isWorkInHand?(messageId: string): boolean;
 }): { readonly queued: number; readonly unconfirmed: number; readonly turns: number } {
   const forRun = input.deliveries.filter((row) => isForRun(row, input.episode));
+  const isInHand = input.isWorkInHand ?? ((): boolean => false);
   return {
     queued: forRun.filter((row) => QUEUED_STATES.has(row.state)).length,
-    unconfirmed: forRun.filter((row) => row.state === UNCONFIRMED_STATE).length,
+    unconfirmed: forRun.filter((row) => row.state === UNCONFIRMED_STATE && !isInHand(row.messageId)).length,
     turns: input.turns.filter((message) => UNTAKEN_STAGES.has(message.stage)).length,
   };
 }

@@ -1,8 +1,8 @@
 import { describeFailure } from "@seatd/client/client-failure";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { err as errOf, ok, type Result } from "@seatd/protocol/protocol-result";
+import { isSeatEpisodeId } from "@seatd/protocol/seat-episode-id";
 import {
-  isSeatEpisodeId,
   KILL_EPISODE_CAPABILITY,
   KILL_EPISODE_VERB,
   type ObservedExit,

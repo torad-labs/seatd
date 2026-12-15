@@ -22,6 +22,8 @@ export interface DoneRecord {
 export interface RunWork {
   readonly episode: EpisodeId;
   readonly workId: string;
+  /** The outbox message that carried it, whose own work id the store keeps beside the run's. */
+  readonly messageId: string;
   /** Wall ms when the message carrying it was accepted. */
   readonly setAt: number;
 }

@@ -1,6 +1,7 @@
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { ok, type ParseResult } from "./protocol-result.ts";
-import { objectOf, requireNumber, requireString } from "./result-field-readers.ts";
+import { objectOf, requireNumber, requireString, stringOrUndefined } from "./result-field-readers.ts";
+import { isSeatEpisodeId } from "./seat-episode-id.ts";
 
 /** One key a running extension appended to a reply, with its value as the daemon sent it. */
 export type ExtensionField = readonly [key: string, value: JsonValue];
@@ -9,6 +10,11 @@ export interface SpawnResult {
   readonly seat: string;
   readonly pid: number;
   readonly token: string;
+  /**
+   * The run this launch started, as `seat_<episode>`: the id `result --episode`, `killEpisode` and the seat's own
+   * Done name it by. Absent from a daemon older than `seat-done`, and from a launch that started no recorded run.
+   */
+  readonly episode?: string | undefined;
   /**
    * The fields a running extension appended to the reply after the core's, as key and value as sent,
    * in the reply's order, and nothing when no extension is on. The core reads none of them, so a
@@ -19,7 +25,16 @@ export interface SpawnResult {
 }
 
 /** The keys `spawn`'s reply carries for the core. Every other key is an extension's. */
-export const SPAWN_RESULT_KEYS: readonly string[] = Object.freeze(["seat", "pid", "token"]);
+export const SPAWN_RESULT_KEYS: readonly string[] = Object.freeze(["seat", "pid", "token", "episode"]);
+
+/** The run a launch reply names, when it names one as a `seat_<episode>` id; anything else is no run. */
+export function launchedEpisodeOf(result: JsonObject): string | undefined {
+  const episode = stringOrUndefined(result, "episode");
+  if (!isSeatEpisodeId(episode)) {
+    return undefined;
+  }
+  return episode;
+}
 
 /**
  * The fields a running extension appended to a spawn or start reply, in the reply's order: every key
@@ -60,6 +75,7 @@ export function readSpawnResult(result: JsonValue): ParseResult<SpawnResult> {
     seat: seat.value,
     pid: pid.value,
     token: token.value,
+    episode: launchedEpisodeOf(shape.value),
     extensionFields: extensionFieldsOf(shape.value, SPAWN_RESULT_KEYS),
   });
 }

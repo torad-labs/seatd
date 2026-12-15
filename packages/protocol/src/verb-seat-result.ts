@@ -14,8 +14,8 @@ import {
   requireString,
   stringOrUndefined,
 } from "./result-field-readers.ts";
+import { isSeatEpisodeId } from "./seat-episode-id.ts";
 import { DONE_VERB, type DoneArguments, type DoneResult, SEAT_DONE_CAPABILITY } from "./verb-done.ts";
-import { isSeatEpisodeId } from "./verb-kill-episode.ts";
 import type { VerbSpec } from "./verb-spec.ts";
 
 /**

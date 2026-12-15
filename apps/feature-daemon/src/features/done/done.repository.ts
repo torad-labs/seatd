@@ -13,7 +13,9 @@ export interface DoneRepository {
    */
   record(entry: DoneRecord): DoneRecord;
   get(episode: EpisodeId): DoneRecord | undefined;
-  /** Makes this the run's current work, replacing any earlier one. */
+  /** Makes this the run's current work, replacing any earlier one, and keeps it as its message's work id. */
   setWork(work: RunWork): void;
   workOf(episode: EpisodeId): RunWork | undefined;
+  /** The work id the message carried when it was accepted, or undefined for a message that carried none. */
+  workOfMessage(messageId: string): string | undefined;
 }

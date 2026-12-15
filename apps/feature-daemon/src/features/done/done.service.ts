@@ -140,7 +140,11 @@ interface CallerRun {
   readonly undelivered: UndeliveredWork;
 }
 
-function callerRunOf(state: DoneState, caller: SeatName | undefined): CallerRun {
+function callerRunOf(
+  state: DoneState,
+  caller: SeatName | undefined,
+  askedWork: string | undefined,
+): CallerRun {
   if (caller === undefined) {
     return { run: undefined, recorded: undefined, currentWork: undefined, undelivered: NOTHING_UNDELIVERED };
   }
@@ -152,13 +156,13 @@ function callerRunOf(state: DoneState, caller: SeatName | undefined): CallerRun 
     run,
     recorded: state.results.get(run.episode),
     currentWork: state.results.workOf(run.episode)?.workId,
-    undelivered: state.runs.undeliveredTo(run),
+    undelivered: state.runs.undeliveredTo(run, askedWork),
   };
 }
 
 function done(state: DoneState, request: DoneRequest): Result<DoneReceipt, DoneRefusal> {
   const caller = callerOf(request.principal);
-  const current = callerRunOf(state, caller);
+  const current = callerRunOf(state, caller, request.workId);
   const { run } = current;
   const decision = decideDone({
     ...current,
@@ -233,10 +237,11 @@ function admitMessage(state: DoneState, message: MessageAdmission): string | und
   return undefined;
 }
 
-function bindWork(state: DoneState, seat: SeatName, workId: string): void {
+/** A repeat of an accepted message (its idempotency key) binds nothing again, so it never moves the run's work back. */
+function bindWork(state: DoneState, seat: SeatName, sent: { workId: string; messageId: string }): void {
   const run = state.runs.liveRun(seat);
-  if (run !== undefined) {
-    state.results.setWork({ episode: run.episode, workId, setAt: state.clock.now() });
+  if (run !== undefined && state.results.workOfMessage(sent.messageId) === undefined) {
+    state.results.setWork({ episode: run.episode, ...sent, setAt: state.clock.now() });
   }
 }
 
@@ -279,7 +284,7 @@ export interface DoneService {
   read(seat: SeatName, episode: EpisodeId | undefined): RunReading;
   admitMessage(message: MessageAdmission): string | undefined;
   /** Makes the work id the seat's live run's current work, once its message was accepted. */
-  bindWork(seat: SeatName, workId: string): void;
+  bindWork(seat: SeatName, sent: { workId: string; messageId: string }): void;
 }
 
 export function createDoneService(deps: DoneServiceDeps): DoneService {
@@ -296,6 +301,7 @@ export function createDoneService(deps: DoneServiceDeps): DoneService {
     done: (request: DoneRequest): Result<DoneReceipt, DoneRefusal> => done(state, request),
     read: (seat: SeatName, episode: EpisodeId | undefined): RunReading => read(state, seat, episode),
     admitMessage: (message: MessageAdmission): string | undefined => admitMessage(state, message),
-    bindWork: (seat: SeatName, workId: string): void => bindWork(state, seat, workId),
+    bindWork: (seat: SeatName, sent: { workId: string; messageId: string }): void =>
+      bindWork(state, seat, sent),
   };
 }

@@ -2,6 +2,7 @@ import { isJsonObjectValue } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { objectOf, requireBoolean } from "./result-field-readers.ts";
+import { isSeatEpisodeId } from "./seat-episode-id.ts";
 import type { KillResult } from "./verb-results-seat-input.ts";
 import type { VerbShape as KillEpisodeShape } from "./verb-set.types.ts";
 import type { VerbSpec } from "./verb-spec.ts";
@@ -13,7 +14,6 @@ declare module "./verb-set.types.ts" {
 }
 
 const CAPABILITY_PLACE = 45;
-const EPISODE_ID = /^seat_[1-9]\d*$/u;
 
 function wholeNumber(value: JsonValue | undefined): number | undefined {
   if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
@@ -80,14 +80,6 @@ export interface KillEpisodeResult extends KillResult {
 }
 
 export const KILL_EPISODE_CAPABILITY = "kill-episode";
-
-export function isSeatEpisodeId(value: unknown): value is `seat_${number}` {
-  return (
-    typeof value === "string" &&
-    EPISODE_ID.test(value) &&
-    Number.isSafeInteger(Number(value.slice("seat_".length)))
-  );
-}
 
 /** No seat-name target: the dispatcher must pass the roster ID through without resolving aliases. */
 export const KILL_EPISODE_VERB: VerbSpec<KillEpisodeArguments, KillEpisodeResult> = {

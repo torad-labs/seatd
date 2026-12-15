@@ -1,6 +1,6 @@
 import { isJsonObjectValue } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
-import { isSeatEpisodeId } from "./verb-kill-episode.ts";
+import { isSeatEpisodeId } from "./seat-episode-id.ts";
 
 const ATTEMPT_LEASE_MAX_RENEWALS = 4096;
 const ATTEMPT_EVENT_MAX_BYTES = 16_384;

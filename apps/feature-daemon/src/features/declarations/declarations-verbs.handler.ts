@@ -7,6 +7,7 @@ import type { NoArguments, SeatArguments } from "@seatd/protocol/verbs-seat-or-n
 import { invalidSeatNameFailure, launchRefusalOf, seatUnknownFailure } from "@seatd/protocol/wire-refusals";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { parseSeatGroup, type SeatGroup } from "#kernel/seat-group.ts";
+import { launchedEpisodeField } from "#kernel/seat-id.ts";
 import { newSeatNameRefusalReason, parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
 import { parseWorkLabel, type WorkLabel } from "#kernel/work-label.ts";
@@ -29,6 +30,7 @@ function startedReply(started: SeatStartOutcome): VerbReply {
     token: started.token,
     wakeSent: started.isWakeSent,
     warnings: [...started.warnings],
+    ...launchedEpisodeField(started.episode),
   };
   return { kind: "reply", result: withExtensionFields(base, started.extensionFields) };
 }

@@ -108,6 +108,8 @@ interface QueueWorld {
   settle(): Promise<void>;
   /** Whether the daemon serves; entries wait while it does not. */
   setReady(isReady: boolean): void;
+  /** Whether the seat's run recorded its Done and is ending. */
+  setClosing(isClosing: boolean): void;
 }
 
 function message(id: string, text: string, from = "inbox"): InboxRequest {
@@ -151,6 +153,7 @@ function queueWorld(options: QueueWorldOptions = {}): QueueWorld {
   const logger = createMemoryLogger();
   const entry = createTurnEntryMemory();
   let isReady = true;
+  let isClosing = false;
   let lastId = 0;
   const queue = createTurnQueue({
     seat: parsed.value,
@@ -165,6 +168,7 @@ function queueWorld(options: QueueWorldOptions = {}): QueueWorld {
     },
     sha256: digestOf,
     isReady: (): boolean => isReady,
+    isClosing: (): boolean => isClosing,
   });
   const settle = async (): Promise<void> => {
     await queue.settled();
@@ -195,6 +199,9 @@ function queueWorld(options: QueueWorldOptions = {}): QueueWorld {
     settle,
     setReady: (isNowReady: boolean): void => {
       isReady = isNowReady;
+    },
+    setClosing: (isNowClosing: boolean): void => {
+      isClosing = isNowClosing;
     },
   };
 }

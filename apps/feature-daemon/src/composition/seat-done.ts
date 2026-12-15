@@ -8,6 +8,7 @@ import type { SendMessageRequest } from "#features/messaging/messaging.service.t
 import type { TurnInboxRepository } from "#features/messaging/turn-inbox.repository.ts";
 import { undeliveredOf } from "#features/messaging/undelivered.policy.ts";
 import type { EpisodeRepository } from "#features/seats/episode.repository.ts";
+import type { SeatService } from "#features/seats/seat.service.ts";
 import type { Clock } from "#kernel/clock.port.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { JournalRepository } from "#kernel/journal.repository.ts";
@@ -42,8 +43,18 @@ function storedRunOf(episodes: Pick<EpisodeRepository, "get">, episode: EpisodeI
   };
 }
 
+/** One run of one seat: what the stop compares against the seat's live run before it stops anything. */
+interface RunOfSeat {
+  readonly seat: SeatName;
+  readonly episode: EpisodeId;
+}
+
 /** Stops the run through the seat's ordinary stop, only while it is still the seat's live run. */
-async function stopRun(seats: ServerSeats, run: DoneRun, logger: Logger): Promise<void> {
+async function stopRun(
+  seats: Pick<SeatService, "liveRun" | "kill">,
+  run: RunOfSeat,
+  logger: Logger,
+): Promise<void> {
   if (seats.liveRun(run.seat) !== run.episode) {
     return;
   }
@@ -67,11 +78,13 @@ function doneRunsOf(parts: SeatDoneParts, seats: ServerSeats): DoneRuns {
       }
       return { seat, episode, isPipe: seats.isPipeSeat(seat), isIsolated: seats.isIsolated?.(seat) === true };
     },
-    undeliveredTo: (run: DoneRun): UndeliveredWork =>
+    undeliveredTo: (run: DoneRun, finishing: string | undefined): UndeliveredWork =>
       undeliveredOf({
         deliveries: parts.deliveries.listForRecipient(run.seat),
         turns: parts.turnInbox.openOf(run.seat),
         episode: run.episode,
+        isWorkInHand: (messageId: string): boolean =>
+          finishing !== undefined && parts.results.workOfMessage(messageId) === finishing,
       }),
     stop: (run: DoneRun): Promise<void> => stopRun(seats, run, parts.logger),
     storedRun: (episode: EpisodeId): StoredRun | undefined => storedRunOf(parts.episodes, episode),
@@ -111,7 +124,7 @@ function gatedMessaging(
       return deliveries.transaction(() => {
         const sent = inner.sendMessage(request);
         if (sent.ok) {
-          done.bindWork(seat.value, workId);
+          done.bindWork(seat.value, { workId, messageId: sent.value.messageId });
         }
         return sent;
       });
@@ -127,6 +140,31 @@ export interface SeatDoneParts {
   readonly episodes: Pick<EpisodeRepository, "get" | "latestOf">;
   readonly journal: JournalRepository;
   readonly logger: Logger;
+}
+
+/**
+ * Stops each run taken over from the terminal holder that had already recorded its Done. The daemon that recorded
+ * it ended before the run's stop was issued; the seat has stopped working and will not say Done again. The stop is
+ * the one a Done issues: only while the run is still the seat's live run.
+ */
+export function finishRecordedDone(
+  parts: Pick<SeatDoneParts, "results" | "logger">,
+  over: { readonly seats: Pick<SeatService, "liveRun" | "kill">; readonly adopted: readonly RunOfSeat[] },
+): void {
+  const finished = over.adopted.filter((run) => parts.results.get(run.episode) !== undefined);
+  for (const run of finished) {
+    parts.logger.info("stopping a run taken over with its Done recorded", {
+      seat: run.seat,
+      episode: formatSeatId(run.episode),
+    });
+    stopRun(over.seats, run, parts.logger).catch((error: unknown) => {
+      parts.logger.warn("the stop of a run taken over with its Done recorded failed", {
+        seat: run.seat,
+        episode: formatSeatId(run.episode),
+        error: String(error),
+      });
+    });
+  }
 }
 
 /**

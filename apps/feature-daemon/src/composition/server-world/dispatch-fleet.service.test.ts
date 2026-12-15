@@ -66,8 +66,11 @@ describe("declare and undeclare", () => {
   });
 });
 
+/** A run's id as a reply names it. */
+const SEAT_EPISODE = /^seat_[1-9]\d*$/u;
+
 describe("what a start answers", () => {
-  test("a start answers the spawn shape: the seat's own pid and token, the wake typed into it, and no other key", async () => {
+  test("a start answers the spawn shape: the seat's own pid and token, the wake typed into it, the run it started, and no other key", async () => {
     const world = harness();
     const reply = replyOf(
       await world.run("start", { seat: "builder-a", provider: "claude", workDir: "/home/m/x" }),
@@ -79,7 +82,8 @@ describe("what a start answers", () => {
     expect(reply.wakeSent).toBe(true);
     expect(typedInto(world, builder)).toBe(WAKE_TEXT);
     expect(reply.warnings).toEqual([]);
-    expect(Object.keys(reply)).toEqual(["seat", "pid", "token", "wakeSent", "warnings"]);
+    expect(reply.episode).toMatch(SEAT_EPISODE);
+    expect(Object.keys(reply)).toEqual(["seat", "pid", "token", "wakeSent", "warnings", "episode"]);
   });
 
   test("a started seat is not owned by the connection that asked for it", async () => {

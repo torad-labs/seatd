@@ -1,6 +1,7 @@
 import { ATTEMPT_FLAGS, ATTEMPT_VALUES } from "./attempt-leases-help.policy.ts";
 import { COMMAND_SPECS, type CommandName } from "./command-spec.policy.ts";
-import { DONE_FLAG_VALUES, DONE_FLAG_WORDS } from "./done-help.policy.ts";
+import { DONE_FLAG_WORDS } from "./done-help.policy.ts";
+import { FLAG_VALUE_NAMES } from "./help-flag-values.policy.ts";
 
 /*
  * What each command's own flags and operands mean, in one line each. The set of flags itself comes
@@ -82,49 +83,6 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "--check": "only say whether a newer release exists; nothing is downloaded or replaced",
   "--rollback": "put back the build the last upgrade or rollback replaced",
   ...DONE_FLAG_WORDS,
-};
-/** Each value flag's placeholder, as the synopses write it. */
-const FLAG_VALUE_NAMES: Readonly<Record<string, string>> = {
-  "--parent": "<id>",
-  "--depends-on": "<ids>",
-  "--budget-tokens": "<count>",
-  "--repo": "<path>",
-  "--provider": "<program>",
-  "--work-dir": "<dir>",
-  "--model": "<model>",
-  "--effort": "<effort>",
-  "--group": "<group>",
-  "--work": "<label>",
-  "--env": "<KEY=VALUE>",
-  "--harness-session": "<id>",
-  "--endpoint": "<url>",
-  "--session": "<id>",
-  "--episode-label": "<label>",
-  "--max-bytes": "<bytes>",
-  "--timeout": "<duration>",
-  "--by": "<grouping>",
-  "--interval": "<seconds>",
-  "--delivery": "<mode>",
-  "--idempotency-key": "<key>",
-  "--seat": "<name>",
-  "--desktop": "<local-id>",
-  "--since": "<hash>",
-  "--lines": "<count>",
-  "--until": "<states>",
-  "--memory-high": "<size>",
-  "--memory-max": "<size>",
-  "--cpu-quota": "<n%>",
-  "--tasks-max": "<n>",
-  "--cpu-weight": "<n>",
-  "--io-weight": "<n>",
-  "--tool-use": "<id>",
-  "--tool-use-id": "<id>",
-  "--answers": "<json>",
-  "--annotations": "<json>",
-  "--message": "<text>",
-  "--draft": "<id>",
-  "--to": "<version>",
-  ...DONE_FLAG_VALUES,
 };
 /** Flags whose shared words would mislead on one command. */
 const FLAG_OVERRIDES: Partial<Record<CommandName, Readonly<Record<string, string>>>> = {
