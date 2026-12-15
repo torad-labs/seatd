@@ -66,8 +66,8 @@ allows a final 500 ms for queued delivery to readers. Once the program has exite
 reaches its stdin: a descendant that kept that pipe reads end-of-file, and a write that was still
 going at the exit is marked `incomplete`.
 
-A caller that stops reading the launcher's stderr stalls the launcher, and with it the event
-stream, until it reads again.
+A caller that is slow to read one of the launcher's output streams holds back that stream only:
+the other stream, signals and the event stream keep moving.
 
 Start a subscriber while the program is still running. One that connects in the instant the
 launcher finishes can fail to connect and exit 1.

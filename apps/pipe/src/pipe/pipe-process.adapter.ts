@@ -9,6 +9,7 @@ import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
 import { createStartRecordStore } from "../adapters/host-files/pipe-start-records.adapter.ts";
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
 import type { PipeProcessBindings } from "./pipe-launch.port.ts";
+import { writeStdoutWithBackpressure } from "./pipe-output-writer.adapter.ts";
 import type { RelaySink } from "./pipe-relay.service.ts";
 import type { ChildExit, PipeChild, PipeHost, PipeRunDeps } from "./pipe-run.types.ts";
 import { FORWARDED_SIGNALS, signalNumberOf } from "./pipe-signals.policy.ts";
@@ -147,83 +148,6 @@ async function nameFor(input: {
   return await seatNameAt({ cwd: input.cwd, session: programNameOf(input.program), taken });
 }
 
-let isStdoutErrorGuarded = false;
-let activeStdoutReject: ((error: Error) => void) | undefined;
-
-function ensureStdoutErrorGuard(): void {
-  if (isStdoutErrorGuarded) {
-    return;
-  }
-  isStdoutErrorGuarded = true;
-  // Bun emits an 'error' event on process.stdout on the next tick after write(bytes, cb) reports EPIPE.
-  // Keeping a persistent listener absorbs that event and routes it to any active backpressure waiter.
-  process.stdout.on("error", (error: Error) => {
-    const reject = activeStdoutReject;
-    activeStdoutReject = undefined;
-    reject?.(error);
-  });
-}
-
-/** Writes bytes to process.stdout honoring backpressure and flushing to the OS pipe before resolving. */
-function writeStdoutWithBackpressure(bytes: Uint8Array): Promise<void> {
-  if (bytes.length === 0) {
-    return Promise.resolve();
-  }
-  ensureStdoutErrorGuard();
-  if (process.stdout.destroyed || process.stdout.writableEnded) {
-    return Promise.reject(new Error("stdout stream closed"));
-  }
-  return new Promise<void>((resolve, reject) => {
-    let isCbDone = false;
-    let isDrainDone = false;
-    let isSettled = false;
-    const cleanup = (): void => {
-      process.stdout.off("drain", onDrain);
-      process.stdout.off("close", onClose);
-      if (activeStdoutReject === fail) {
-        activeStdoutReject = undefined;
-      }
-    };
-    const fail = (error: Error): void => {
-      if (!isSettled) {
-        isSettled = true;
-        cleanup();
-        reject(error);
-      }
-    };
-    const finish = (): void => {
-      if (!isSettled && isCbDone && isDrainDone) {
-        isSettled = true;
-        cleanup();
-        resolve();
-      }
-    };
-    const onDrain = (): void => {
-      isDrainDone = true;
-      finish();
-    };
-    const onClose = (): void => {
-      fail(new Error("stdout closed before drain"));
-    };
-    activeStdoutReject = fail;
-    const isFlushed = process.stdout.write(bytes, (error?: Error | null) => {
-      if (error !== undefined && error !== null) {
-        fail(error);
-        return;
-      }
-      isCbDone = true;
-      finish();
-    });
-    if (isFlushed) {
-      isDrainDone = true;
-      finish();
-    } else {
-      process.stdout.once("drain", onDrain);
-      process.stdout.once("close", onClose);
-    }
-  });
-}
-
 /**
  * `seatd-pipe`'s deps over its own process: its environment and folder, Bun's spawn, the daemon's socket, and the
  * host's membership and signals, which its composition chose for the platform (`composition/platform.ts`).
@@ -275,4 +199,4 @@ function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): P
   };
 }
 
-export { childOf, createPipeProcessDeps, sinkOf, writeStdoutWithBackpressure };
+export { childOf, createPipeProcessDeps, sinkOf };

@@ -31,7 +31,8 @@ test("input that arrived while the loop was held is delivered even with the grac
       .then(() => {
         Bun.sleepSync(HOLD_MS);
       });
-    // The grace is spent, so a tick that came due during the hold would give the read up if it ran first.
+    // The grace is spent, and the tick that came due during the hold can run before the input is delivered:
+    // giving the read up on that tick alone would lose it.
     const patience = { waitedMs: GRACE_MS, bytes: 0 };
     const reading = readPatiently(child.stdout.getReader().read(), patience, GRACE_MS);
     expect(textOf(await reading)).toBe("waiting");
@@ -54,7 +55,7 @@ test("a stream that stays silent is given up once the grace has been waited", as
   }
 });
 
-test("with the grace spent, input that is there is still read, and silence is given up at once", async () => {
+test("with the grace spent, input that is there is still read, and silence is given up after two ticks", async () => {
   const child = pipeOf("printf now; sleep 5");
   try {
     const reader = child.stdout.getReader();

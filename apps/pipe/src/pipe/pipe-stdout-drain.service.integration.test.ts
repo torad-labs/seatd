@@ -105,7 +105,7 @@ test("drains a 1 MiB final output burst completely before returning exit code in
 });
 
 test("writeStdoutWithBackpressure delivers a 2 MiB burst intact over a real OS pipe before immediate process.exit", async () => {
-  const adapterUrl = Bun.fileURLToPath(new URL("./pipe-process.adapter.ts", import.meta.url));
+  const adapterUrl = Bun.fileURLToPath(new URL("./pipe-output-writer.adapter.ts", import.meta.url));
   const script = [
     `import { writeStdoutWithBackpressure } from ${JSON.stringify(adapterUrl)};`,
     `const chunk = new Uint8Array(${REAL_PIPE_CHUNK_BYTES}).fill(0x41);`,

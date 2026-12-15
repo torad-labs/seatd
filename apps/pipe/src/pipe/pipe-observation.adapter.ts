@@ -1,7 +1,8 @@
 import type { PipeEvent, PipeEventBody, PipeEventStream } from "@seatd/protocol/pipe-events";
 import { openPipeEventServer } from "../adapters/host-files/pipe-events.adapter.ts";
 import { ChildCapture, type ObservationRun } from "./pipe-child-capture.adapter.ts";
-import { childOf, sinkOf, writeStdoutWithBackpressure } from "./pipe-process.adapter.ts";
+import { writeStderrWithBackpressure, writeStdoutWithBackpressure } from "./pipe-output-writer.adapter.ts";
+import { childOf, sinkOf } from "./pipe-process.adapter.ts";
 import type { RelaySink } from "./pipe-relay.types.ts";
 import type { ChildExit, PipeChild, PipeRunDeps } from "./pipe-run.types.ts";
 import { readStreamWithDrain } from "./pipe-stream-drain.service.ts";
@@ -48,12 +49,11 @@ function observeChild(
   if (options.isRelayed !== true) {
     forward(capture, "stdin", copyInput(input));
   }
-  const stderr = readStreamWithDrain(capture.output("stderr"), {
-    onChunk: async (chunk: Uint8Array): Promise<void> => {
-      await Bun.write(Bun.stderr, chunk);
-    },
-  });
-  forward(capture, "stderr", stderr);
+  forward(
+    capture,
+    "stderr",
+    readStreamWithDrain(capture.output("stderr"), { onChunk: writeStderrWithBackpressure }),
+  );
   let output: AsyncIterable<Uint8Array> | undefined = capture.output("stdout");
   if (options.isStdoutRelayed !== true) {
     forward(capture, "stdout", readStreamWithDrain(output, { onChunk: writeStdoutWithBackpressure }));

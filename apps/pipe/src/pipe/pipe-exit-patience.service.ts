@@ -5,10 +5,10 @@ import { raceWithTimeout, runUntilDone, type TimeoutOutcome } from "./pipe-strea
  * when the launcher has waited `graceMs` in all for more of it, or when more of it arrived after the exit than
  * any pipe could have held at the exit, which only a descendant that is still writing can cause.
  *
- * Waiting is counted in short ticks, and a tick counts as its own length however late it fires. Forwarding to
- * the caller's stderr is a synchronous write: while it is blocked on a slow caller the whole loop stands still.
- * When it returns, input that arrived meanwhile is delivered before the timers that came due, so a hold of any
- * length never counts as more than one tick of silence, and never gives up input that is already there.
+ * Waiting is counted in short ticks, and a tick counts as its own length however late it fires, so a loop that
+ * was held never counts as more than one tick of silence. A tick that came due during a hold can fire before
+ * input that arrived meanwhile is delivered. The next tick cannot, since the loop polls for input between two
+ * timers, so a stream is given up only on a second silent tick in a row.
  */
 
 const TICK_MS = 100;
@@ -30,10 +30,15 @@ function hasForwardedEnough(patience: ExitPatience): boolean {
   return patience.bytes > POST_EXIT_BYTES;
 }
 
+/** One tick of waiting for the read. */
+function tick<Value>(pending: Promise<Value>): Promise<TimeoutOutcome<Value>> {
+  return raceWithTimeout(pending, TICK_MS);
+}
+
 /**
- * The read's result, or a timeout once waiting for it is no longer justified. Every call waits through at
- * least one tick, so input that is already there is never given up on, however much of the grace earlier
- * reads spent.
+ * The read's result, or a timeout once waiting for it is no longer justified. Once the grace is spent, one
+ * more tick confirms the silence, so input that is already there is never given up on, however much of the
+ * grace earlier reads spent and whatever held the loop.
  */
 async function readPatiently<Value>(
   pending: Promise<Value>,
@@ -42,16 +47,17 @@ async function readPatiently<Value>(
 ): Promise<TimeoutOutcome<Value>> {
   let result: TimeoutOutcome<Value> = { kind: "timeout" };
   await runUntilDone(undefined, async () => {
-    const outcome = await raceWithTimeout(pending, TICK_MS);
+    const outcome = await tick(pending);
     if (outcome.kind === "value") {
       result = outcome;
       return { kind: "done" };
     }
     patience.waitedMs += TICK_MS;
-    if (patience.waitedMs >= graceMs) {
-      return { kind: "done" };
+    if (patience.waitedMs < graceMs) {
+      return { kind: "continue", next: undefined };
     }
-    return { kind: "continue", next: undefined };
+    result = await tick(pending);
+    return { kind: "done" };
   });
   return result;
 }

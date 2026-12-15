@@ -215,3 +215,73 @@ test("a caller that reads late receives every byte the child wrote before it exi
     }
   }
 });
+
+const STDERR_BYTES = 2_000_000;
+const LATER_WAIT_MS = 10_000;
+// The caller's stderr reader reads nothing until the mark exists, then counts the child's bytes, which are
+// all NUL, apart from the launcher's own notes. Stdout goes straight to the test.
+const STDERR_HELD =
+  '{ "$0" "$@" 2>&1 1>&3 3>&- | (while [ ! -e "$MARK" ]; do sleep 0.1; done; tr -cd "\\000" | wc -c > "$MARK.count") 3>&-; } 3>&1';
+// More stderr than every pipe on the way can hold, then a line on stdout a second later.
+const NOISY_PROGRAM = `head -c ${STDERR_BYTES} /dev/zero >&2 & printf ready; sleep 1; printf later; wait`;
+
+async function readUntil(stream: ReadableStream<Uint8Array>, wanted: string): Promise<string> {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  try {
+    while (!text.includes(wanted)) {
+      const next = await reader.read();
+      if (next.done) {
+        break;
+      }
+      text += decoder.decode(next.value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return text;
+}
+
+test("a caller that is slow to read stderr still receives stdout, and then exactly the child's stderr", async () => {
+  const path = `${await realPathOf("/tmp")}/pipe-held-${crypto.randomUUID()}`;
+  const mark = `${path}-mark`;
+  const env: Record<string, string> = {};
+  env.PATH = "/usr/bin:/bin";
+  env.MARK = mark;
+  const launcher = Bun.spawn(
+    [
+      "/bin/sh",
+      "-c",
+      STDERR_HELD,
+      process.execPath,
+      ENTRY,
+      "--root",
+      `${path}-absent`,
+      "--events",
+      path,
+      "--",
+      "/bin/sh",
+      "-c",
+      NOISY_PROGRAM,
+    ],
+    { env, stdin: "ignore", stdout: "pipe", stderr: "ignore" },
+  );
+  try {
+    const seen = await Promise.race([
+      readUntil(launcher.stdout, "later"),
+      Bun.sleep(LATER_WAIT_MS).then(() => ""),
+    ]);
+    expect(seen).toContain("later");
+    await Bun.write(mark, "");
+    expect(await launcher.exited).toBe(0);
+    expect(Number((await Bun.file(`${mark}.count`).text()).trim())).toBe(STDERR_BYTES);
+  } finally {
+    await Bun.write(mark, "");
+    launcher.kill();
+    await Bun.file(mark).delete();
+    if (await Bun.file(`${mark}.count`).exists()) {
+      await Bun.file(`${mark}.count`).delete();
+    }
+  }
+});
