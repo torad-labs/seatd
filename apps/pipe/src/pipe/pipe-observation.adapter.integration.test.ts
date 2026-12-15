@@ -89,7 +89,7 @@ test("a rejected replacement releases its unread stdout before rollback", async 
     expect((await child.exited).code).toBe(0);
     child.abandonOutput?.();
     expect(await Array.fromAsync(child.output ?? [])).toEqual([]);
-    const next = observation.start(["/bin/true"], { cwd: "/tmp", env: {}, isRelayed: true });
+    const next = observation.start(["/usr/bin/true"], { cwd: "/tmp", env: {}, isRelayed: true });
     expect((await next.exited).code).toBe(0);
     await observation.close(0);
     expect(await reader.exited).toBe(2);

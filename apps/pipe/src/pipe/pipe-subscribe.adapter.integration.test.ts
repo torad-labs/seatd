@@ -10,6 +10,7 @@ const PROGRAM = `printf ready; read go; seq 1 ${LINES}; cat >/dev/null`;
 // The subscriber's reader passes on the first line, so the test knows the subscriber has joined, then reads
 // nothing for long enough that the subscriber's own writes back up.
 const SLOW_READER = `"$0" "$@" | (IFS= read -r line; printf '%s\\n' "$line"; sleep 3; cat)`;
+const LAST_LINE = `${LINES}\n`;
 
 async function firstChunk(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
   const reader = stream.getReader();
@@ -39,31 +40,40 @@ test("a subscriber whose reader is slow prints every event once, in order", asyn
       stderr: "ignore",
     });
     try {
-      const head = await firstChunk(observer.stdout);
-      const tail = Array.fromAsync(observer.stdout);
-      launcher.stdin.write("go\n");
-      await launcher.stdin.end();
-      expect(await launcher.exited).toBe(0);
       const decoder = new PipeEventDecoder();
-      const { events, failure } = decoder.push(
-        new Uint8Array(Bun.concatArrayBuffers([head, ...(await tail)])),
-      );
+      const text = new TextDecoder();
+      let printed = "";
+      let failure: unknown;
+      let isEnded = false;
+      const take = (chunk: Uint8Array): void => {
+        const pushed = decoder.push(chunk);
+        failure ??= pushed.failure;
+        for (const event of pushed.events) {
+          if (event.kind === "data" && event.stream === "stdout") {
+            printed += text.decode(Uint8Array.fromBase64(event.base64), { stream: true });
+          }
+        }
+      };
+      take(await firstChunk(observer.stdout));
+      launcher.stdin.write("go\n");
+      await launcher.stdin.flush();
+      // The child ends only once the reader has caught up, so the launcher's close is not what cuts it.
+      for await (const chunk of observer.stdout) {
+        take(chunk);
+        if (!isEnded && printed.endsWith(LAST_LINE)) {
+          isEnded = true;
+          await launcher.stdin.end();
+        }
+      }
       expect(failure).toBeUndefined();
+      expect(await launcher.exited).toBe(0);
       expect(decoder.finish()).toMatchObject({
         isClosed: true,
         hasIncompleteStream: false,
         omittedPrefixCount: 0,
       });
-      const printed = events
-        .flatMap((event) => {
-          if (event.kind === "data" && event.stream === "stdout") {
-            return [new TextDecoder().decode(Uint8Array.fromBase64(event.base64))];
-          }
-          return [];
-        })
-        .join("");
-      expect(printed).toBe(`ready${new TextDecoder().decode(Bun.concatArrayBuffers(await forwarded))}`);
-      expect(printed.split("\n").at(-2)).toBe(String(LINES));
+      expect(printed).toBe(`ready${text.decode(Bun.concatArrayBuffers(await forwarded))}`);
+      expect(printed.endsWith(LAST_LINE)).toBe(true);
     } finally {
       observer.kill();
     }
