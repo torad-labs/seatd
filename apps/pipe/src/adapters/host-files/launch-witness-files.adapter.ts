@@ -1,5 +1,10 @@
-import { appendFileSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { readPrivateRecordSync } from "./private-record.adapter.ts";
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendPrivateRecordSync,
+  type RecordMaking,
+  type RecordWrite,
+  readPrivateRecordSync,
+} from "./private-record.adapter.ts";
 import { replacePrivateFileSync } from "./replace-file.adapter.ts";
 
 /*
@@ -9,6 +14,11 @@ import { replacePrivateFileSync } from "./replace-file.adapter.ts";
  * What is read back is read as a private record (`private-record.adapter.ts`): no link is followed, nothing that is
  * not a regular file of this user is read, and nothing past a bound. What could not be read that way throws, and is
  * never taken for a record that is not there.
+ *
+ * A binding and an arrival are written as private records too, by that file's one rule: the hook's bindings here, and
+ * the arrival by the program the launch's shell asks to write it (`acp-launch-start.adapter.ts`), never by the shell
+ * itself. What could not be written that way is not written anywhere, and a launch with no binding or no arrival is
+ * one no stop is made of.
  */
 const PRIVATE_FOLDER = 0o700;
 const PRIVATE_FILE = 0o600;
@@ -108,14 +118,54 @@ function namePath(dir: string, name: string): string {
   return `${dir}/names/call.${digest}`;
 }
 
+/** Appends to the record at `path`, in the witness folder's `folder`, as a private record is written. */
+function appendIn(
+  place: { readonly dir: string; readonly folder: "names" | "launches"; readonly path: string },
+  write: { readonly text: string; readonly making: RecordMaking },
+): RecordWrite {
+  return appendPrivateRecordSync(
+    { folders: [place.dir, `${place.dir}/${place.folder}`], path: place.path },
+    write,
+  );
+}
+
+/** Throws for a record the hook could not write as a private record, so it allows no command it has no record of. */
+function mustBeWritten(wrote: RecordWrite): void {
+  if (wrote.kind === "absent") {
+    throw new Error("a launch record could not be written: its folder is not there");
+  }
+  if (wrote.kind === "refused") {
+    throw new Error(`a launch record could not be written: ${wrote.why}`);
+  }
+}
+
+/** The hook's own write of a launch: the invocation's empty arrival record, then its binding under each name. */
 function announceLaunchSync(dir: string, call: AnnouncedCall): string {
   const token = crypto.randomUUID();
-  writeFileSync(`${dir}/launches/${token}`, "", { mode: PRIVATE_FILE, flag: "wx" });
+  mustBeWritten(
+    appendIn({ dir, folder: "launches", path: `${dir}/launches/${token}` }, { text: "", making: "new" }),
+  );
   const binding = `${token} ${call.names.join(" ")}\n`;
   for (const name of call.names) {
-    appendFileSync(namePath(dir, name), binding, { mode: PRIVATE_FILE });
+    mustBeWritten(
+      appendIn({ dir, folder: "names", path: namePath(dir, name) }, { text: binding, making: "either" }),
+    );
   }
   return token;
+}
+
+/**
+ * Appends an arrival to the record the hook made for the invocation `token`: `absent` when the hook made none, so
+ * nothing is recorded for a launch it did not announce.
+ */
+function recordLaunchArrivalSync(dir: string, token: string, arrival: string): RecordWrite {
+  if (!TOKEN.test(token)) {
+    return { kind: "refused", why: "it names no launch" };
+  }
+  return appendIn(
+    { dir, folder: "launches", path: `${dir}/launches/${token}` },
+    { text: arrival, making: "kept" },
+  );
 }
 
 interface SoleBinding {
@@ -217,5 +267,6 @@ export {
   readLaunchCallSync,
   readLaunchRecordSync,
   readLaunchTokenSync,
+  recordLaunchArrivalSync,
   removeLaunchWitnessDirSync,
 };

@@ -1,17 +1,35 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readSync,
+  writeSync,
+} from "node:fs";
 
 /*
- * Reads of the records `seatd-pipe` keeps for itself in a folder of its own (a launch witness's folder,
+ * Reads and writes of the records `seatd-pipe` keeps for itself in a folder of its own (a launch witness's folder,
  * `launch-carry-files.adapter.ts`). A record is a regular file of this user that nobody else can read or write, and
  * the folder it is in is a real directory of this user that nobody else can enter. Nothing here follows a link,
  * waits on a file that is not a regular one, or reads more than a bound: a link, a pipe, another user's file, one
  * with looser permissions and one larger than a record can be are each refused, saying why, and never read.
+ *
+ * A record is written by the same rule. Its folders are checked first; it is opened with no link followed and no
+ * wait; and what was opened is itself looked at before a byte goes to it: a regular file of this user, private, and
+ * with no other name. What is refused is left as it was found, and nothing else is written in its place.
  *
  * What is not there is told apart from what could not be read: only the first is evidence of anything.
  */
 
 /** No link is followed to the file, and opening a pipe nobody writes to does not wait. */
 const READ_FLAGS: number = constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK;
+/** Written at its end only, no link followed to it, and opening a pipe nobody reads does not wait. */
+const APPEND_FLAGS: number =
+  constants.O_WRONLY + constants.O_APPEND + constants.O_NOFOLLOW + constants.O_NONBLOCK;
+/** What a record is made with: its owner's alone. */
+const PRIVATE_FILE = 0o600;
 /** The permission bits of anybody but the owner are the mode's remainder by this. */
 const OTHERS = 0o100;
 const ABSENT: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"]);
@@ -19,6 +37,18 @@ const ABSENT: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"]);
 /** What was read at a path: the record's text, nothing there, or something there that is not a record. */
 type RecordRead =
   | { readonly kind: "record"; readonly text: string }
+  | { readonly kind: "absent" }
+  | { readonly kind: "refused"; readonly why: string };
+
+/**
+ * How a record that is written may come to be at its path: `new` is made there and must not be there yet, `kept` must
+ * be there already, and `either` is made when it is not.
+ */
+type RecordMaking = "new" | "kept" | "either";
+
+/** What became of a write: the text is at the record's end, the record or a folder of it is not there, or why not. */
+type RecordWrite =
+  | { readonly kind: "written" }
   | { readonly kind: "absent" }
   | { readonly kind: "refused"; readonly why: string };
 
@@ -125,6 +155,77 @@ function privateFolderRefusalSync(path: string): string | "absent" | undefined {
   }
 }
 
+const OPEN_FLAGS: Readonly<Record<RecordMaking, number>> = {
+  new: APPEND_FLAGS + constants.O_CREAT + constants.O_EXCL,
+  kept: APPEND_FLAGS,
+  either: APPEND_FLAGS + constants.O_CREAT,
+};
+
+/** Why an open file is not a record that may be written to; nothing when it is one. */
+function unwritableOf(descriptor: number): string | undefined {
+  const stats = fstatSync(descriptor);
+  if (!stats.isFile()) {
+    return "it is not a regular file";
+  }
+  const stranger = strangerOf(stats);
+  if (stranger !== undefined) {
+    return stranger;
+  }
+  if (stats.nlink !== 1) {
+    return "it has another name";
+  }
+  return undefined;
+}
+
+function writeWhole(descriptor: number, text: string): void {
+  const bytes = new TextEncoder().encode(text);
+  let written = 0;
+  while (written < bytes.byteLength) {
+    written += writeSync(descriptor, bytes, written, bytes.byteLength - written);
+  }
+}
+
+/**
+ * Appends `text` to the record at `path`, which is in the last of `folders`, each inside the one before it. Every
+ * folder must be a private one of this user, and the file that was opened a private record of this user's: anything
+ * else is refused before a byte is written, and is left as it was.
+ */
+function appendPrivateRecordSync(
+  place: { readonly folders: readonly string[]; readonly path: string },
+  write: { readonly text: string; readonly making: RecordMaking },
+): RecordWrite {
+  for (const folder of place.folders) {
+    const refusal = privateFolderRefusalSync(folder);
+    if (refusal === "absent") {
+      return { kind: "absent" };
+    }
+    if (refusal !== undefined) {
+      return { kind: "refused", why: `its folder is not private: ${refusal}` };
+    }
+  }
+  let descriptor: number;
+  try {
+    descriptor = openSync(place.path, OPEN_FLAGS[write.making], PRIVATE_FILE);
+  } catch (error: unknown) {
+    if (ABSENT.has(codeOf(error) ?? "")) {
+      return { kind: "absent" };
+    }
+    return { kind: "refused", why: messageOf(error) };
+  }
+  try {
+    const unwritable = unwritableOf(descriptor);
+    if (unwritable !== undefined) {
+      return { kind: "refused", why: unwritable };
+    }
+    writeWhole(descriptor, write.text);
+    return { kind: "written" };
+  } catch (error: unknown) {
+    return { kind: "refused", why: messageOf(error) };
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
 /** The names in the folder at `path`, when it is a private folder of this user. */
 function listPrivateFolderSync(path: string): FolderRead {
   const refusal = privateFolderRefusalSync(path);
@@ -144,5 +245,5 @@ function listPrivateFolderSync(path: string): FolderRead {
   }
 }
 
-export type { FolderRead, RecordRead };
-export { listPrivateFolderSync, privateFolderRefusalSync, readPrivateRecordSync };
+export type { FolderRead, RecordMaking, RecordRead, RecordWrite };
+export { appendPrivateRecordSync, listPrivateFolderSync, privateFolderRefusalSync, readPrivateRecordSync };

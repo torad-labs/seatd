@@ -1,6 +1,5 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { numberField, recordField, stringField, wireObject } from "./acp-json.policy.ts";
-import { ARRIVAL_VERSION } from "./acp-launch-identity.policy.ts";
 
 /*
  * A PreToolUse hook knows the foreground call ID and the native task's conversation/step. It attaches one fresh
@@ -120,30 +119,26 @@ function launchHooksFileOf(hookArgv: readonly string[]): JsonRecord {
   ]);
 }
 
-/** Where `/proc/<pid>/stat` writes a process's start, counted from its state, the first word after its command. */
-const STAT_START_WORD = 20;
-
 /**
- * The shim only records the binding its own hook attached, strips the comment, and execs the original argv. What it
- * records is its pid and the start of that pid's life, which `exec` keeps, in the form the host itself writes one
- * (`acp-launch-identity.policy.ts`): `/proc/<pid>/stat`'s start on Linux, read by the shim; and where there is no
- * `/proc` (macOS), what the translator's own program answers when the shim asks it for the shim's start (`helper`,
- * `acp-launch-start.adapter.ts`), while the shim still runs and waits. A stop compares such a start for equality
- * and never by time. Where neither can be had, the shim records the start's second as `ps` writes it in UTC, which
- * says a launch was made and never which life of the pid it is. The line begins with the record's version, so a
- * later build never reads it as something else. A shim that cannot read its start at all records nothing, and the
- * command runs all the same.
+ * The shim only has the arrival of the binding its own hook attached recorded, strips the comment, and execs the
+ * original argv. It writes no record itself: a shell cannot look at what it has opened. It has the translator's own
+ * program write it (`helper`, `acp-launch-start.adapter.ts`), and passes that program its own pid, its witness's
+ * folder and the invocation's token while it still runs and waits. That program reads the start of the pid's life
+ * from the host, in the form the host itself writes one (`acp-launch-identity.policy.ts`), and appends the arrival to
+ * the record the hook made, as a private record is written. `exec` keeps the pid and its start, so what is recorded
+ * is the command's shell. A stop compares such a start for equality and never by time. A shim with no helper, or
+ * whose helper recorded nothing, leaves no arrival, and the command runs all the same.
  */
 function launchShimOf(options: {
   readonly dir: string;
   readonly realShell: string;
   readonly scope: string;
-  /** The words that run this program to answer a process's own start; none where it cannot be run. */
+  /** The words that run this program to record a shim's arrival; none where it cannot be run. */
   readonly helper?: readonly string[] | undefined;
 }): string {
-  let askHelper = "false";
+  let record = ":";
   if (options.helper !== undefined && options.helper.length > 0) {
-    askHelper = `${options.helper.map(shellWord).join(" ")} "$$" 2>/dev/null`;
+    record = `${options.helper.map(shellWord).join(" ")} "$$" "$__seatd_d" "$__seatd_id" </dev/null >/dev/null 2>&1`;
   }
   return `#!/bin/sh
 __seatd_d=${shellWord(options.dir)}
@@ -167,34 +162,14 @@ if [ "\${1-}" = -c ] && [ "$#" -ge 2 ]; then
       case $__seatd_id in
         '' | *[!0-9a-f-]*) ;;
         *)
-          __seatd_file="$__seatd_d/launches/$__seatd_id"
-          if [ -f "$__seatd_file" ]; then
-            (
-              set -f
-              if [ -r "/proc/$$/stat" ]; then
-                IFS= read -r __seatd_stat < "/proc/$$/stat" || exit
-                __seatd_close=') '
-                set -- \${__seatd_stat##*"$__seatd_close"}
-                [ -n "\${${STAT_START_WORD}-}" ] || exit
-                __seatd_start="ticks \${${STAT_START_WORD}}"
-              else
-                __seatd_start=$(${askHelper}) || __seatd_start=
-                if [ -z "$__seatd_start" ]; then
-                  __seatd_second=$(LC_ALL=C TZ=UTC /bin/ps -o lstart= -p "$$") || exit
-                  [ -n "$__seatd_second" ] || exit
-                  __seatd_start="ctime $__seatd_second"
-                fi
-              fi
-              printf '${ARRIVAL_VERSION} %s %s\\n' "$$" "$__seatd_start" >> "$__seatd_file"
-            ) </dev/null >/dev/null 2>&1
-          fi
+          ${record}
           __seatd_body=\${2#*"$__seatd_lf"}
           shift 2
           set -- -c "$__seatd_body" "$@" ;;
       esac ;;
   esac
 fi
-unset __seatd_d __seatd_p __seatd_lf __seatd_mark __seatd_head __seatd_id __seatd_file __seatd_body
+unset __seatd_d __seatd_p __seatd_lf __seatd_mark __seatd_head __seatd_id __seatd_body
 exec ${shellWord(options.realShell)} "$@"
 `;
 }
