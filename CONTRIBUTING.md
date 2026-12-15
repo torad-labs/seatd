@@ -65,7 +65,7 @@ Supported development and runtime platforms:
   the screen library links.
 - **macOS 13 or newer on Apple silicon**, where launchd runs the daemon and
   the terminal holder for the logged-in user. A release also carries an Intel
-  Mac archive, cross-built on Apple silicon. The release workflow runs it
+  Mac archive, cross-built on Apple silicon. The workflows run it
   only under Rosetta 2, and no run of it on an Intel Mac is recorded;
   develop on Apple silicon.
 
@@ -205,6 +205,15 @@ ast-grep, dependency-cruiser, knip, both type checks, the full test suite
 (followed by the same skipped-test check), and parity. `bun run check` is
 the closest single local equivalent, and CI must be green on both systems
 before a change merges.
+
+The macOS packaged check (`.github/workflows/macos-packaged.yml`) also runs
+on every pull request, and by hand. On `macos-15` it builds the
+`darwin-arm64` and `darwin-x86_64` archives with the release's own
+`scripts/build-pinned.sh`, unpacks them, and runs the Desktop Stop product
+check (see [Tests](#tests)) through `scripts/product-check.ts` against both
+forms of each archive's `seatd-pipe`, the Intel programs under Rosetta 2. It
+builds the pull request's head commit and publishes nothing: its logs and
+the archives it checked are the run's artifacts.
 
 The full test suite needs two more programs installed:
 
@@ -479,13 +488,15 @@ by their version alone. So a version names exactly one build:
   check's files is, and exactly its 27 scenarios ran, all passing and none
   skipped. A scenario added or removed changes that number in
   `scripts/product-check-verdict.ts` with it. The Intel Mac archive's
-  programs run under Rosetta 2 there, as in its other checks. The check
-  runs only when a tag is pushed; before tagging, run it as
+  programs run under Rosetta 2 there, as in its other checks. The release
+  workflow runs only when a tag is pushed. Before a tag, the macOS packaged
+  check runs the same check on the two macOS archives for each pull
+  request, and no workflow checks a Linux archive: run it as
   [Tests](#tests) shows, on each platform you can. An archive is checked
   only on its own platform, so one with no such machine to hand is proven
-  by the workflow alone. So far that is `linux-aarch64`: the workflow's
-  arm64 runner is the only place the repository's automation checks it,
-  and no other run of it is recorded.
+  by the workflows alone. So far that is `linux-aarch64`: the release
+  workflow's arm64 runner is the only place the repository's automation
+  checks it, and no other run of it is recorded.
 
 ## What is in scope, and what is not
 

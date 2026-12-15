@@ -508,8 +508,10 @@ own file. The other is the full archive's `seatd-pipe`, a symlink to the multi-c
 install lines above leave in `~/.local/lib/seatd`. Both are the one multi-call program; under each name it runs
 itself again, as its translator and as its launch hook, by a different path, so each is checked as it was
 unpacked. The Intel Mac archive's programs run under Rosetta 2 there; no run of them on an Intel Mac is recorded.
-In the repository's automation the check runs only in that workflow, when a tag is pushed, and no run of the
-`linux-aarch64` archive's check outside it is recorded. The check proves only the forms it is named: run by hand,
+Before a tag, the repository's automation runs the check on the two macOS archives alone, for each pull request
+(`.github/workflows/macos-packaged.yml`, which publishes nothing). The Linux archives are checked only in the
+release workflow, when a tag is pushed, and no run of the `linux-aarch64` archive's check outside it is recorded.
+The check proves only the forms it is named: run by hand,
 name both. It drives a stand-in `agy` and never Desktop, so it does not prove the live pair: what no recorded run
 has observed is listed under
 [Known limits](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats#known-limits). No macOS run of the
