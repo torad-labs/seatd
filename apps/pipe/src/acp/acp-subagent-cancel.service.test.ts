@@ -190,13 +190,47 @@ test("a write that fails with an error fails the stop with it, and no stop is le
   expect(endsOf(scene, CALL)).toEqual(["completed"]);
 });
 
-test("a subagent that ends by itself while its cancel is being written is gone: the stop does not wait for the write, and the end is the subagent's own", async () => {
+test("a report read while the cancel is still being written ends nothing, marked completed or failed: the row stays listed, and once agy has the cancel only ACP confirms the stop", async () => {
+  const { scene, row, pipe } = running();
+  const made = scene.drawer.cancelSubagent(CALL, { send: () => pipe.promise, withinMs: UNTIL_SETTLED_MS });
+  // Nothing is known to have reached agy, and nothing says it will not: the report may be a request for guidance.
+  expect(report(scene, "completed")).toBe(false);
+  expect(report(scene, "failed")).toBe(false);
+  expect(endsOf(scene, CALL)).toEqual([]);
+  expect(listed(scene)).toEqual([row]);
+
+  pipe.resolve(true);
+  await Bun.sleep(0);
+  expect(report(scene, "completed")).toBe(false);
+  expect(endsOf(scene, CALL)).toEqual([]);
+
+  endOverAcp(scene, CALL, "cancelled");
+  expect(await made).toEqual({ outcome: "stopped" });
+  expect(endsOf(scene, CALL)).toEqual(["stopped"]);
+});
+
+test("a report read before the deadline of a cancel agy never takes ends nothing, then or after: the row ends once, when ACP says so", async () => {
+  const { scene, row, pipe } = running();
+  const made = scene.drawer.cancelSubagent(CALL, { send: () => pipe.promise, withinMs: SOON_MS });
+  expect(report(scene, "completed")).toBe(false);
+  const answered = await made;
+  expect(answered.outcome).toBe("undelivered");
+  expect(report(scene, "completed")).toBe(false);
+  expect(endsOf(scene, CALL)).toEqual([]);
+  expect(listed(scene)).toEqual([row]);
+
+  endOverAcp(scene, CALL, "cancelled");
+  expect(await answered.lateEnd).toBe(true);
+  expect(endsOf(scene, CALL)).toEqual(["stopped"]);
+});
+
+test("a subagent ACP ends while its cancel is being written is gone: the stop does not wait for the write, and the end is the one ACP told", async () => {
   const { scene, pipe } = running();
   const made = scene.drawer.cancelSubagent(CALL, { send: () => pipe.promise, withinMs: UNTIL_SETTLED_MS });
-  expect(report(scene, "completed")).toBe(true);
+  endOverAcp(scene, CALL, "failed");
   expect(await made).toEqual({ outcome: "gone" });
   expect(isSuccess("gone")).toBe(false);
-  expect(endsOf(scene, CALL)).toEqual(["completed"]);
+  expect(endsOf(scene, CALL)).toEqual(["failed"]);
 
   // One with no row at all was never there to stop.
   expect(

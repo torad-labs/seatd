@@ -19,7 +19,7 @@ import { observeInputRead, observeToolBackgrounded } from "./acp-turn-steer.serv
 import { isChatQuestionStep, plannerUpdatesOf, toolResultUpdateOf } from "./acp-wakeup.policy.ts";
 import { noteBackgroundTask, type ToolResultStep } from "./acp-wakeup-background.service.ts";
 import type { WakeupMessageStep } from "./acp-wakeup-message.policy.ts";
-import { isQuarantinedResult, noteReport } from "./acp-wakeup-quarantine.service.ts";
+import { isQuarantinedResult, noteCarriedNames, noteReport } from "./acp-wakeup-quarantine.service.ts";
 import { beginReportGeneration, createTaskReports, type TaskReports } from "./acp-wakeup-reports.service.ts";
 import {
   armAcpIdleTimer,
@@ -122,14 +122,19 @@ function handleTranscriptToolResult(state: WakeupState, reports: TaskReports, st
 /**
  * The message that wakes `agy`: a task of its reported, or a schedule fired. Read outside the person's turn, it
  * begins a turn of `agy`'s own, which works from this step on, though `agy` may say nothing for seconds yet. `agy`
- * does not always answer, so the turn ends if it stays silent as long as it is given to try again.
+ * does not always answer, so the turn ends if it stays silent as long as it is given to try again. Whose the message
+ * is is decided first: one set aside (`acp-wakeup-quarantine.service.ts`) is no word of this connection's work. It
+ * begins no turn and holds back no reply. What `agy` then says of its own accord begins a turn as it always does.
  */
 function handleWakeupMessage(state: WakeupState, reports: TaskReports, step: WakeupMessageStep): void {
+  if (noteReport(state.session, reports, step) === "quarantined") {
+    return;
+  }
+  clearReplySettleTimer(state);
   const isAtRest = !(state.session.isTurnRunning || state.isResumingTurn);
   if (isAtRest) {
     state.recentTurnDedup = undefined;
   }
-  noteReport(state.session, reports, step);
   const isWaking = state.selfTurnSource === "none" || state.selfTurnSource === "wakeup";
   // While `agy` cancels a prompt nothing it says is drawn, so a turn opened then could only wait out its silence.
   const canWake = isAtRest && isWaking && state.session.steer.cancellingPrompt === undefined;
@@ -177,7 +182,6 @@ function readNoteStep(
   step: Extract<WakeupTranscriptStep, { readonly kind: "wakeup_message" | "checkpoint" | "retry_note" }>,
 ): void {
   if (step.kind === "wakeup_message") {
-    clearReplySettleTimer(state);
     handleWakeupMessage(state, reports, step);
   } else if (step.kind === "checkpoint") {
     forgetContextSize(state.session);
@@ -244,6 +248,7 @@ function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
   return {
     attachLive: (live: LiveSession): void => {
       beginReportGeneration(reports, live.connection.generation);
+      noteCarriedNames(session);
       watchConversation(state, live, (step: WakeupTranscriptStep): void =>
         handleTranscriptStep(state, reports, step),
       );

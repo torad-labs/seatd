@@ -22,6 +22,8 @@ import {
  * - an end read of a subagent a Desktop stop was made of ends nothing. `agy` sends a subagent's report when it has
  *   finished and when it asks for guidance, and nothing tells the two apart, so after a stop only ACP says the
  *   subagent ended (`acp-turn-stop.service.ts`). What it said is drawn as its word, and the row stays;
+ * - a report of a name that identifies no one invocation of this connection (`acp-wakeup-quarantine.service.ts`)
+ *   is set aside before any of the above: it is drawn on no row, ends none, and is kept for no later task;
  * - a report whose name no row answers to changes nothing. It is told to the log by its step, the connection it was
  *   read on and its kind, with nothing of what it said.
  */
@@ -50,8 +52,8 @@ type ReportResult = "drawn" | "repeat" | "held" | "unbound" | "unconfirmed" | "u
 interface ReportEdges {
   readonly drawer: LiveSession["drawer"];
   /**
-   * Whether what is said of a task name no task of the connection bears is set aside
-   * (`acp-wakeup-quarantine.service.ts`): it is then not kept for a task that bears the name later.
+   * Whether what is said of a task name is set aside (`acp-wakeup-quarantine.service.ts`): the name identifies no
+   * one invocation of the connection, so the report changes no row and is kept for no task.
    */
   readonly isSetAside?: ((name: string) => boolean) | undefined;
   log(line: string): void;
@@ -116,15 +118,16 @@ function applyReport(
   if (report.kind === "unrecognized") {
     return "unrecognized";
   }
+  if (edges.isSetAside?.(report.name) === true) {
+    // Whose the report is comes first: one that identifies no invocation here draws nothing and is not kept.
+    return "quarantined";
+  }
   if (reports.ended.has(report.name)) {
     return "repeat";
   }
   if (report.kind === "progress") {
     if (drawer.progressExternalTask(report.name, summary)) {
       return "drawn";
-    }
-    if (edges.isSetAside?.(report.name) === true) {
-      return "quarantined";
     }
     keepFirst(reports.noted, report.name, summary);
     return "unbound";
@@ -140,10 +143,6 @@ function applyReport(
   if (report.kind === "report") {
     return "unbound";
   }
-  if (edges.isSetAside?.(report.name) === true) {
-    // An end said of an earlier connection's command, or of a name that is no one call's: kept for no later task.
-    return "quarantined";
-  }
   keepFirst(reports.held, report.name, completion);
   return "held";
 }
@@ -155,12 +154,15 @@ function kindOf(report: WakeupReport): string {
   return report.kind;
 }
 
-/** Draws what a `[Message]` reports on the row it names, and tells the log of one that changed no row. */
-function noteTaskReport(reports: TaskReports, edges: ReportEdges, step: WakeupMessageStep): void {
+/**
+ * Draws what a `[Message]` reports on the row it names, tells the log of one that changed no task, and says what
+ * came of it.
+ */
+function noteTaskReport(reports: TaskReports, edges: ReportEdges, step: WakeupMessageStep): ReportResult {
   const report = reportOf(reports, step);
   const result = applyReport(reports, edges, { report, summary: step.summary });
   if (result === "drawn" || result === "repeat") {
-    return;
+    return result;
   }
   let request = "unnumbered";
   if (step.stepIndex !== undefined) {
@@ -169,6 +171,7 @@ function noteTaskReport(reports: TaskReports, edges: ReportEdges, step: WakeupMe
   edges.log(
     `seatd-pipe: an agy message changed no task (request=${request} generation=${reports.generation ?? "unknown"} kind=${kindOf(report)} result=${result})`,
   );
+  return result;
 }
 
 /**
@@ -217,5 +220,5 @@ function noteTaskBegan(
   drawEnd(reports, drawer, { name, completion: { status: "completed", summary: fired } });
 }
 
-export type { TaskReports };
+export type { ReportResult, TaskReports };
 export { beginReportGeneration, createTaskReports, noteTaskBegan, noteTaskReport };

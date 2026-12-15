@@ -15,14 +15,21 @@ import { completeTrackedTask, type ExternalTaskCompletion } from "./acp-turn-tas
  * - `undelivered`: the cancel had not reached `agy` when the deadline came or the drawer closed. Whether `agy` will
  *   ever read it is not known, so the row is held to what a stop not seen to take effect is held to;
  * - `unsent`: the cancel was refused, and nothing was written;
- * - `gone`: the subagent's row ended by itself before the cancel reached `agy`.
+ * - `gone`: ACP ended the subagent's row before the cancel reached `agy`.
  * Only `stopped` is a success. What becomes of a cancel after its stop was answered changes no answer: a write that
  * fails later is told to the log, and the row's end, when ACP confirms it, is the row's own (`lateEnd`).
  *
- * Once a stop is made of a subagent, only ACP ends its row: the end of its spawn's own call, or `agy`'s own kill of
- * it. `agy` writes a subagent's report to the parent's transcript when the subagent has finished and when it asks
- * for guidance and works on, and nothing tells the two apart. So a report read after the stop ends nothing
- * (`completeReportedTask`): the row stays, and the stop is never called done on it.
+ * From the moment a stop is begun of a subagent, only ACP ends its row: the end of its spawn's own call, or `agy`'s
+ * own kill of it. `agy` writes a subagent's report to the parent's transcript when the subagent has finished and when
+ * it asks for guidance and works on, and nothing tells the two apart. So a report read from then on ends nothing
+ * (`completeReportedTask`): the row stays, and the stop is never called done on it. Two things hold the row to that,
+ * and neither stands for the other:
+ * - the attempt itself (`cancelAttempts`), from before the first byte of the cancel is written until the stop is
+ *   answered. It says nothing of delivery: a cancel still being written may be read by `agy` at any moment;
+ * - the marks the stop leaves on the row as far as it got: delivered, or not seen to take effect. They outlast the
+ *   attempt.
+ * A stop whose cancel was refused, or whose write failed, sent `agy` nothing and leaves neither: the row is again
+ * what it was before the stop.
  */
 
 /** What a stop that had a conversation to cancel came to, as `acp-session-stop.policy.ts` answers Desktop for it. */
@@ -167,46 +174,99 @@ interface SubagentStopMarks {
   noteUnconfirmed(): void;
 }
 
+/** A stop being made of one row: the row Desktop was shown, not whatever later bears the task's key. */
+interface CancelAttempt {
+  readonly taskId: string;
+  readonly rowId: string;
+}
+
+/** The stops being made on each drawer, from before their cancel is written until they are answered. */
+const cancelAttempts = new WeakMap<DrawerState, Set<CancelAttempt>>();
+
+/**
+ * A stop of the task's row begins: until `lift` is called, only ACP ends that row. Nothing is held for a task with
+ * no row.
+ */
+function beginCancelAttempt(state: DrawerState, taskId: string): () => void {
+  const rowId = state.trackedTasks.get(taskId)?.rowId;
+  if (rowId === undefined) {
+    return (): void => undefined;
+  }
+  const attempts = cancelAttempts.get(state) ?? new Set<CancelAttempt>();
+  cancelAttempts.set(state, attempts);
+  const attempt: CancelAttempt = { taskId, rowId };
+  attempts.add(attempt);
+  return (): void => {
+    attempts.delete(attempt);
+  };
+}
+
+/** Whether a stop is being made of this very row, whatever has become of its cancel so far. */
+function isCancelUnderWay(
+  state: DrawerState,
+  row: { readonly taskId: string; readonly rowId: string },
+): boolean {
+  for (const attempt of cancelAttempts.get(state) ?? []) {
+    if (attempt.taskId === row.taskId && attempt.rowId === row.rowId) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Makes a Desktop stop of a subagent of this drawer: sends its cancel and waits for ACP to confirm its end, both
- * within the one deadline. The row is marked only as far as the stop got: as stopped once the cancel reached `agy`,
- * so the end ACP confirms next is that stop, and as a stop not seen to take effect when the deadline or the drawer's
- * close came first. A task with no row ended before the stop was made.
+ * within the one deadline. The row is held to ACP's word from before the cancel is written, by the attempt, and is
+ * marked as far as the stop got: as stopped once the cancel reached `agy`, so the end ACP confirms next is that
+ * stop, and as a stop not seen to take effect when the deadline or the drawer's close came first. The marks are left
+ * before the attempt is lifted, so the row is never without one of the two in between. A task with no row ended
+ * before the stop was made.
  */
-function cancelSubagent(
+async function cancelSubagent(
   state: DrawerState,
   taskId: string,
   stop: SubagentCancelRequest & SubagentStopMarks,
 ): Promise<SubagentCancelled> {
-  return cancelSubagentWithin({
-    send: (): Promise<boolean> | undefined => stop.send(),
-    rowEnd: (): Promise<boolean> | undefined => {
-      if (!state.trackedTasks.has(taskId)) {
-        return undefined;
-      }
-      return whenTaskEnds(state, taskId);
-    },
-    noteDelivered: (): boolean => {
-      if (!state.trackedTasks.has(taskId)) {
-        return false;
-      }
-      stop.noteDelivered();
-      return true;
-    },
-    noteUnconfirmed: (): void => stop.noteUnconfirmed(),
-    withinMs: stop.withinMs,
-    log: (line: string): void => state.deps.log?.(line),
-  });
+  const lift = beginCancelAttempt(state, taskId);
+  try {
+    return await cancelSubagentWithin({
+      send: (): Promise<boolean> | undefined => stop.send(),
+      rowEnd: (): Promise<boolean> | undefined => {
+        if (!state.trackedTasks.has(taskId)) {
+          return undefined;
+        }
+        return whenTaskEnds(state, taskId);
+      },
+      noteDelivered: (): boolean => {
+        if (!state.trackedTasks.has(taskId)) {
+          return false;
+        }
+        stop.noteDelivered();
+        return true;
+      },
+      noteUnconfirmed: (): void => stop.noteUnconfirmed(),
+      withinMs: stop.withinMs,
+      log: (line: string): void => state.deps.log?.(line),
+    });
+  } finally {
+    lift();
+  }
 }
 
 /**
- * Whether a Desktop stop was made of the subagent this name is bound to and ACP has not confirmed its end: its
- * cancel was handed to `agy`, and the row is marked with how far that got.
+ * Whether a Desktop stop of the subagent this name is bound to is being made, or was made, and ACP has not confirmed
+ * its end: its cancel is being written to `agy`, or the row is marked with how far a cancel got.
  */
 function isStopUnconfirmed(state: DrawerState, name: string): boolean {
-  const tracked = state.trackedTasks.get(resolveTrackedTaskId(state, name) ?? "");
+  const taskId = resolveTrackedTaskId(state, name);
+  const tracked = state.trackedTasks.get(taskId ?? "");
+  if (taskId === undefined || tracked?.taskType !== "local_agent") {
+    return false;
+  }
   return (
-    tracked?.taskType === "local_agent" && (tracked.isStopped === true || tracked.isStopPending === true)
+    tracked.isStopped === true ||
+    tracked.isStopPending === true ||
+    isCancelUnderWay(state, { taskId, rowId: tracked.rowId })
   );
 }
 
