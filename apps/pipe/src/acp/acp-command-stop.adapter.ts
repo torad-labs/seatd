@@ -232,14 +232,11 @@ async function stopCommandUnder(place: StopPlace, target: CommandStopTarget): Pr
   if (group.kind !== "one") {
     return { outcome: group.kind };
   }
-  // Nothing signals on a stale read: the table is read again and the same group must hold as witnessed.
+  // Nothing signals on a stale read: the table is read again; a "one" answer there derives from the
+  // same recorded launch, so it is the same group, and anything else refuses.
   const freshRows = await processRows();
   const revalidated = witnessedGroupOf(freshRows, { ...witness, nowMs: Date.now() });
-  if (revalidated.kind !== "one" || revalidated.pgid !== group.pgid) {
-    if (revalidated.kind === "one") {
-      // The group the witness recorded is not the group the table now shows; nothing is signalled.
-      return { outcome: "none" };
-    }
+  if (revalidated.kind !== "one") {
     return { outcome: revalidated.kind };
   }
   const result = await signalGroup(group);
