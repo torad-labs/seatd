@@ -510,10 +510,11 @@ the check by a label, and it proves only the forms it is named: see [Known limit
   `<label>=<launcher>` it is given and refuses to run with none; it does not itself require both. Named one form,
   a pass says nothing of the other, and a `SEATD_PIPE_UNDER_TEST` set around it names none. The release workflow
   names both.
-- **The `linux-aarch64` archive's check runs only in the release workflow.** In the repository's automation the
-  check runs only there, when a `v*` tag is pushed: nothing automated checks any archive before the tag. No run
-  of the `linux-aarch64` archive's check outside that workflow's arm64 runner is recorded. The workflow checks the
-  Intel Mac archive under Rosetta 2 on Apple silicon, and no run of it on an Intel Mac is recorded.
+- **The Linux archives' check runs only in the release workflow.** In the repository's automation a Linux archive
+  is checked only there, when a `v*` tag is pushed. The two macOS archives are also checked for each pull request,
+  by a workflow that publishes nothing. No run of the `linux-aarch64` archive's check outside the release
+  workflow's arm64 runner is recorded. Both workflows check the Intel Mac archive under Rosetta 2 on Apple
+  silicon, and no run of it on an Intel Mac is recorded.
 - **macOS runs of the revision that last changed this behavior are outstanding.** No macOS run of it is recorded
   yet: the whole check on Apple silicon, the packaged check of both forms there, and the packaged check of both
   forms of the Intel archive under Rosetta 2 are still to be run. The macOS runs that are recorded are of an
