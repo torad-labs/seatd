@@ -19,14 +19,25 @@ function pipeOf(program: string): Bun.Subprocess<"ignore", "pipe", "ignore"> {
   return Bun.spawn(["/bin/sh", "-c", program], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
 }
 
-test("input that was already waiting is delivered when the loop was held for longer than the grace", async () => {
-  const child = pipeOf("printf waiting; sleep 5");
+test("input that arrived while the loop was held is delivered even with the grace already spent", async () => {
+  const holder = pipeOf("printf go; sleep 5");
+  const child = pipeOf("sleep 0.3; printf waiting; sleep 5");
   try {
-    const reading = readPatiently(child.stdout.getReader().read(), createExitPatience(), GRACE_MS);
-    // As a blocking write to a slow caller does: nothing runs, the input arrives and the timers come due.
-    Bun.sleepSync(HOLD_MS);
+    // The hold starts inside another stream's read, as a blocking write of that stream's chunk to the caller
+    // does: the input arrives during it, and the timers that came due run before the loop polls again.
+    const held = holder.stdout
+      .getReader()
+      .read()
+      .then(() => {
+        Bun.sleepSync(HOLD_MS);
+      });
+    // The grace is spent, so a tick that came due during the hold would give the read up if it ran first.
+    const patience = { waitedMs: GRACE_MS, bytes: 0 };
+    const reading = readPatiently(child.stdout.getReader().read(), patience, GRACE_MS);
     expect(textOf(await reading)).toBe("waiting");
+    await held;
   } finally {
+    holder.kill();
     child.kill();
   }
 });
