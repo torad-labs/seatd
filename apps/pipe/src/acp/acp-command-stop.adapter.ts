@@ -1,192 +1,75 @@
+import { EXACT_STOP_OBSERVE_MS } from "@seatd/host/exact-stop";
+import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { readLaunchRecordSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
-import { stripChildCredentials } from "../child-credentials.policy.ts";
-import { errorCode } from "./acp-error.policy.ts";
+import { type GroupState, groupStateOf } from "./acp-command-group.adapter.ts";
+import { witnessedGroupOf } from "./acp-command-stop.policy.ts";
+import { noteSignalled, wasSignalled } from "./acp-command-stop-markers.adapter.ts";
+import { describeError, errorCode } from "./acp-error.policy.ts";
 import { launchIdentityOf } from "./acp-launch-identity.policy.ts";
 import { launchNameOfTask } from "./acp-launch-witness.policy.ts";
 import type { CommandStopResult, CommandStopTarget, ConnectionLaunches } from "./acp-session-deps.types.ts";
 
-const PROC_READ_IGNORED = new Set(["ENOENT", "ESRCH", "EACCES", "EPERM", "ENOTDIR"]);
-const SECONDS_PER_MINUTE = 60;
-const SECONDS_PER_HOUR = 3600;
-const SECONDS_PER_DAY = 86_400;
-const MS_PER_SECOND = 1000;
-/** What `ps`'s whole seconds and the shim's own start can differ by. */
-const LAUNCH_SLACK_MS = 3000;
-const DEFUNCT_STATE = /^Z/u;
-const PS_ROW =
-  /^\s*(?<pid>\d+)\s+(?<ppid>\d+)\s+(?<pgid>\d+)\s+(?<stat>\S+)\s+(?<etime>[\d:-]+)\s+(?<args>.*)$/u;
-const ELAPSED = /^(?:(?:(?<days>\d+)-)?(?<hours>\d+):)?(?<minutes>\d+):(?<seconds>\d+)$/u;
-const PS_COLUMNS = "pid=,ppid=,pgid=,stat=,etime=,args=";
-
 /*
  * Stops a command `agy` runs, for a Desktop `stop_task`. Only the launch the connection's own witness recorded
- * (`acp-launch-witness.adapter.ts`)
- * is ever signalled: the process the shim witnessed, checked still to be under this process, still leading its own
- * group, and still alive. A task no launch of which was recorded is refused, never matched by its command line, so
- * no other session's command can be the one touched. A group whose shell exited but left its command running is
- * still signalled; a group whose members have all exited (state `Z`) answers "no longer running" and is signalled
- * not at all. On macOS, where a fully exited group refuses the signal with EPERM, the table is read again and the
- * answer is "no longer running" when nothing in the group still runs.
+ * (`acp-launch-witness.adapter.ts`) is ever signalled, and only as the process group its witnessed shell still leads:
+ * the recorded pid, in the life the record names by its start. Nothing is matched by command line, parentage, age or a
+ * bare pid, so no other session's command and no process the number went to since can be the one touched. The read
+ * that verifies the shell and the signal are made in one turn, with nothing awaited between them.
+ *
+ * A signal is a request. The stop is answered as `stopped` only once every process of the group has been seen to have
+ * ended; a group that outlives the wait is answered as `pending`, and is watched until it ends or its connection
+ * closes. A launch already signalled is never signalled again: a second stop waits on the same watch. Only SIGTERM is
+ * sent; a command that ignores it keeps running, and is said to.
+ *
+ * The same watch can be begun with no signal at all (`watchCommand`), for a command whose turn was interrupted from
+ * under it: it says when the launch's group is seen gone, and a stop of that launch afterwards still signals it once.
+ *
+ * A group whose shell has exited is named by a number alone (`acp-command-stop.policy.ts`). With no process left in it
+ * the command is no longer running; with any left, whose they are cannot be verified, and nothing is signalled. What
+ * runs in a group is read in `acp-command-group.adapter.ts`.
  */
 
-interface ProcessRow {
-  readonly pid: number;
-  readonly ppid: number;
-  readonly pgid: number;
-  readonly state: string;
-  /** How long the process has run, in seconds, when `ps` said. */
-  readonly elapsedSeconds: number | undefined;
-  readonly args: string;
-}
-
-type CommandGroup =
-  | { readonly kind: "one"; readonly pgid: number }
-  | { readonly kind: "none" }
-  | { readonly kind: "ambiguous" };
+const RECORD_READ_REFUSED = new Set(["ENOENT", "ESRCH", "EACCES", "EPERM", "ENOTDIR"]);
+/** The first wait between two looks at a signalled group, doubled after each look up to the longest. */
+const FIRST_LOOK_MS = 5;
+const LONGEST_LOOK_MS = 2000;
 
 interface StopPlace {
-  /** The translator, under which a signalled process must run. */
-  readonly rootPid: number;
   /** The launch witness's folder; none when launches are not witnessed. */
   readonly witnessDir: string | undefined;
-  /** Where a stop says why it could say nothing, when a cause should be visible. */
+  /**
+   * The host's process reads, asked for when a stop needs them; none on a platform seatd does not run on. Where they
+   * are none, or cannot be made, no launch is verified and none is signalled.
+   */
+  facts(): ProcessFacts | undefined;
+  /** How long a stop waits to see its group end before it answers `pending`; the exact stop's wait unless given. */
+  readonly observeMs?: number | undefined;
+  /** Where a stop says why it could say nothing, by task id and pid alone. */
   log?(line: string): void;
 }
 
-/** `ps`'s elapsed time, `[[dd-]hh:]mm:ss`, in seconds. */
-function elapsedSecondsOf(etime: string): number | undefined {
-  const fields = ELAPSED.exec(etime)?.groups;
-  if (fields === undefined) {
-    return undefined;
-  }
-  return (
-    Number(fields.days ?? 0) * SECONDS_PER_DAY +
-    Number(fields.hours ?? 0) * SECONDS_PER_HOUR +
-    Number(fields.minutes) * SECONDS_PER_MINUTE +
-    Number(fields.seconds)
-  );
+/** A launch whose end is watched: what the watch settles with, and whether a stop has signalled the launch. */
+interface Watch {
+  readonly ended: Promise<boolean>;
+  isSignalled: boolean;
 }
 
-/** `ps -A -ww -o pid=,ppid=,pgid=,stat=,etime=,args=` output as rows; a line that is not one is left out. */
-function processRowsOf(text: string): readonly ProcessRow[] {
-  const rows: ProcessRow[] = [];
-  for (const line of text.split("\n")) {
-    const fields = PS_ROW.exec(line)?.groups;
-    if (fields !== undefined) {
-      rows.push({
-        pid: Number(fields.pid),
-        ppid: Number(fields.ppid),
-        pgid: Number(fields.pgid),
-        state: fields.stat ?? "",
-        elapsedSeconds: elapsedSecondsOf(fields.etime ?? ""),
-        args: fields.args ?? "",
-      });
-    }
-  }
-  return rows;
+/** The stops of one connection: the launches whose end is still watched, by their invocation token. */
+interface Stops {
+  readonly place: StopPlace;
+  readonly watched: Map<string, Watch>;
+  isClosed: boolean;
 }
 
-/** The pids under `rootPid`, itself left out. */
-function descendantsOf(rows: readonly ProcessRow[], rootPid: number): ReadonlySet<number> {
-  const found = new Set<number>([rootPid]);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const row of rows) {
-      if (!found.has(row.pid) && found.has(row.ppid)) {
-        found.add(row.pid);
-        grew = true;
-      }
-    }
-  }
-  found.delete(rootPid);
-  return found;
-}
-
-/** Whether every process in the group has ended; a group of them is signalled not at all. */
-function groupIsGone(rows: readonly ProcessRow[], pgid: number): boolean {
-  const members = rows.filter((row) => row.pgid === pgid);
-  return members.length === 0 || members.every((row) => DEFUNCT_STATE.test(row.state));
-}
-
-/**
- * The process group of a witnessed launch: the recorded pid while it is still that process, under `rootPid`,
- * leading its own group, and not wholly exited. A pid whose process began after the record was written is another
- * process the number went to, and nothing is signalled.
- */
-function witnessedGroupOf(
-  rows: readonly ProcessRow[],
-  launch: { readonly rootPid: number; readonly pid: number; readonly atMs: number; readonly nowMs: number },
-): CommandGroup {
-  const descendants = descendantsOf(rows, launch.rootPid);
-  const row = rows.find((candidate) => candidate.pid === launch.pid);
-  if (row !== undefined) {
-    if (
-      row.pgid !== row.pid ||
-      row.elapsedSeconds === undefined ||
-      !descendants.has(row.pid) ||
-      launch.nowMs - row.elapsedSeconds * MS_PER_SECOND > launch.atMs + LAUNCH_SLACK_MS
-    ) {
-      return { kind: "none" };
-    }
-    if (groupIsGone(rows, row.pgid)) {
-      return { kind: "none" };
-    }
-    return { kind: "one", pgid: row.pgid };
-  }
-  // The recorded shell exited but was reaped; its children keep its group. A live member of the witnessed group is
-  // enough, and the group id is the recorded pid, which no live process can still lead.
-  const members = rows.filter((candidate) => candidate.pgid === launch.pid);
-  const liveMembers = members.filter(
-    (member) => !DEFUNCT_STATE.test(member.state) && descendants.has(member.pid),
-  );
-  if (liveMembers.length > 0) {
-    return { kind: "one", pgid: launch.pid };
-  }
-  return { kind: "none" };
-}
-
-async function processRows(): Promise<readonly ProcessRow[]> {
-  const listing = Bun.spawn(["ps", "-A", "-ww", "-o", PS_COLUMNS], {
-    env: stripChildCredentials(Bun.env),
-    stdout: "pipe",
-    stderr: "ignore",
-  });
-  const text = await new Response(listing.stdout).text();
-  await listing.exited;
-  return processRowsOf(text);
-}
-
-function signalGroup(group: { readonly pgid: number }): CommandStopResult | Promise<CommandStopResult> {
-  try {
-    process.kill(-group.pgid, "SIGTERM");
-    return { outcome: "stopped" };
-  } catch (error: unknown) {
-    const code = errorCode(error);
-    if (code === "ESRCH") {
-      return { outcome: "none" };
-    }
-    if (code !== "EPERM") {
-      throw error;
-    }
-    // macOS refuses the signal to a fully exited group; read the table again before saying it is gone.
-    return processRows().then((rows): CommandStopResult => {
-      if (groupIsGone(rows, group.pgid)) {
-        return { outcome: "none" };
-      }
-      throw error;
-    });
-  }
-}
-
-interface WitnessedLaunch {
+interface RecordedLaunch {
+  readonly token: string;
   readonly pid: number;
-  readonly atMs: number;
+  readonly start: string;
   readonly names: readonly string[];
 }
 
 /** The launch the connection witnessed, or the refusal reading its record produced. */
-function witnessedLaunchOf(place: StopPlace, target: CommandStopTarget): CommandStopResult | WitnessedLaunch {
+function recordedLaunchOf(place: StopPlace, target: CommandStopTarget): CommandStopResult | RecordedLaunch {
   const name = launchNameOfTask(target.taskId);
   if (name === undefined || place.witnessDir === undefined) {
     return { outcome: "unidentified" };
@@ -196,10 +79,8 @@ function witnessedLaunchOf(place: StopPlace, target: CommandStopTarget): Command
     record = readLaunchRecordSync(place.witnessDir, name);
   } catch (error: unknown) {
     const code = errorCode(error);
-    if (code !== undefined && PROC_READ_IGNORED.has(code)) {
-      place.log?.(
-        `seatd-pipe: the launch record for ${target.taskId} could not be read (${code}), so nothing is stopped`,
-      );
+    if (code !== undefined && RECORD_READ_REFUSED.has(code)) {
+      place.log?.(`seatd-pipe: stop_task ${target.taskId}: its launch record could not be read (${code})`);
       return { outcome: "unidentified" };
     }
     throw error;
@@ -212,50 +93,234 @@ function witnessedLaunchOf(place: StopPlace, target: CommandStopTarget): Command
   }
   const identity = launchIdentityOf(record.arrivals);
   if (identity.kind !== "one") {
-    if (identity.kind === "ambiguous") {
-      return { outcome: "ambiguous" };
-    }
-    return { outcome: "unidentified" };
+    return { outcome: identity.kind };
   }
-  return { pid: identity.pid, atMs: identity.atMs, names: record.names };
+  return { token: record.token, pid: identity.pid, start: identity.start, names: record.names };
 }
 
-/** What stopping a command did: the witnessed group, or nothing when no launch of it was recorded. */
-async function stopCommandUnder(place: StopPlace, target: CommandStopTarget): Promise<CommandStopResult> {
-  const launch = witnessedLaunchOf(place, target);
+/** The host's process reads, or nothing, said once to the log, where there are none to verify a launch by. */
+function processReadsOf(place: StopPlace, taskId: string): ProcessFacts | undefined {
+  let why = "this platform has no process reads";
+  try {
+    const facts = place.facts();
+    if (facts !== undefined) {
+      return facts;
+    }
+  } catch (error: unknown) {
+    why = describeError(error);
+  }
+  place.log?.(
+    `seatd-pipe: stop_task ${taskId}: nothing was signalled; its launch cannot be verified (${why})`,
+  );
+  return undefined;
+}
+
+/**
+ * Watches a signalled group until no process of it runs (`true`) or the connection closes (`false`). A look that
+ * could not read the table is no look: the watch goes on, since an exit is only ever said when it was seen. The wait
+ * between two looks does not keep the process from exiting.
+ */
+function groupEnded(stops: Stops, pgid: number): Promise<boolean> {
+  const seen = Promise.withResolvers<boolean>();
+  const look = (wait: number): void => {
+    if (stops.isClosed) {
+      seen.resolve(false);
+      return;
+    }
+    groupStateOf(pgid).then((state: GroupState): void => {
+      if (state === "gone") {
+        seen.resolve(true);
+        return;
+      }
+      setTimeout(look, wait, Math.min(wait * 2, LONGEST_LOOK_MS)).unref();
+    }, seen.reject);
+  };
+  look(FIRST_LOOK_MS);
+  return seen.promise;
+}
+
+/** What a stop answers for a signalled launch: `stopped` when its end is seen within the wait, else `pending`. */
+async function answerOf(
+  stops: Stops,
+  ended: Promise<boolean>,
+  knownAs: readonly string[],
+): Promise<CommandStopResult> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const waited = new Promise<"waited">((resolve: (value: "waited") => void): void => {
+    timer = setTimeout(resolve, stops.place.observeMs ?? EXACT_STOP_OBSERVE_MS, "waited");
+  });
+  const seen = await Promise.race([ended, waited]);
+  clearTimeout(timer);
+  if (seen === true) {
+    return { outcome: "stopped", knownAs };
+  }
+  return { outcome: "pending", knownAs, ended };
+}
+
+/** The one watch of a launch's group, begun when none runs yet and kept under the launch's token until it settles. */
+function watch(stops: Stops, launch: RecordedLaunch, pgid: number, taskId: string): Watch {
+  const running = stops.watched.get(launch.token);
+  if (running !== undefined) {
+    return running;
+  }
+  const ended = groupEnded(stops, pgid)
+    .catch((error: unknown): boolean => {
+      stops.place.log?.(
+        `seatd-pipe: stop_task ${taskId}: its end could not be watched (${describeError(error)})`,
+      );
+      return false;
+    })
+    .finally((): void => {
+      stops.watched.delete(launch.token);
+    });
+  const begun: Watch = { ended, isSignalled: false };
+  stops.watched.set(launch.token, begun);
+  return begun;
+}
+
+/** The answer for a group no signal was delivered to: not running when none of it runs, else nothing verified. */
+async function unsignalledAnswer(
+  stops: Stops,
+  group: { readonly pgid: number; readonly taskId: string; readonly why: string },
+): Promise<CommandStopResult> {
+  const state = await groupStateOf(group.pgid);
+  if (state === "gone") {
+    return { outcome: "none" };
+  }
+  stops.place.log?.(
+    `seatd-pipe: stop_task ${group.taskId}: nothing was signalled; ${group.why} (group ${group.pgid} is ${state})`,
+  );
+  return { outcome: "unverified" };
+}
+
+/** The answer of a stop whose launch has been signalled: it joins the launch's one watch. */
+async function joinedAnswer(
+  stops: Stops,
+  launch: RecordedLaunch,
+  group: { readonly pgid: number; readonly taskId: string },
+): Promise<CommandStopResult> {
+  const signalled = watch(stops, launch, group.pgid, group.taskId);
+  signalled.isSignalled = true;
+  return await answerOf(stops, signalled.ended, launch.names);
+}
+
+/** What stopping a command did: its witnessed group signalled once and watched, or why nothing was signalled. */
+async function stopCommandUnder(stops: Stops, target: CommandStopTarget): Promise<CommandStopResult> {
+  const { place } = stops;
+  const launch = recordedLaunchOf(place, target);
   if ("outcome" in launch) {
     return launch;
   }
-  const witness = { rootPid: place.rootPid, pid: launch.pid, atMs: launch.atMs, nowMs: Date.now() };
-  const rows = await processRows();
-  const group = witnessedGroupOf(rows, witness);
-  if (group.kind !== "one") {
-    return { outcome: group.kind };
+  const watched = stops.watched.get(launch.token);
+  if (watched?.isSignalled === true) {
+    return await answerOf(stops, watched.ended, launch.names);
   }
-  // Nothing signals on a stale read: the table is read again; a "one" answer there derives from the
-  // same recorded launch, so it is the same group, and anything else refuses.
-  const freshRows = await processRows();
-  const revalidated = witnessedGroupOf(freshRows, { ...witness, nowMs: Date.now() });
-  if (revalidated.kind !== "one") {
-    return { outcome: revalidated.kind };
+  const facts = processReadsOf(place, target.taskId);
+  if (facts === undefined) {
+    return { outcome: "unverified" };
   }
-  const result = await signalGroup(group);
-  if (result.outcome === "stopped") {
-    return { ...result, knownAs: launch.names };
+  // From this read to the signal nothing is awaited: the process read is the process signalled.
+  const group = witnessedGroupOf(
+    launch,
+    { identity: facts.identity(launch.pid), fact: facts.fact(launch.pid) },
+    facts.startAs,
+  );
+  if (group.kind === "gone") {
+    return { outcome: "none" };
   }
-  return result;
+  if (group.kind === "unverified") {
+    place.log?.(`seatd-pipe: stop_task ${target.taskId}: nothing was signalled; ${group.reason}`);
+    return { outcome: "unverified" };
+  }
+  if (group.kind === "leaderless") {
+    return await unsignalledAnswer(stops, {
+      pgid: group.pgid,
+      taskId: target.taskId,
+      why: "the witnessed shell has exited, and what remains of its group cannot be verified as this launch's",
+    });
+  }
+  if (wasSignalled(place, launch.token)) {
+    // An earlier connection's stop signalled this launch, perhaps in another translator: this one only watches.
+    return await joinedAnswer(stops, launch, { pgid: group.pgid, taskId: target.taskId });
+  }
+  try {
+    process.kill(-group.pgid, "SIGTERM");
+  } catch (error: unknown) {
+    const code = errorCode(error);
+    if (code === "ESRCH") {
+      return { outcome: "none" };
+    }
+    if (code !== "EPERM") {
+      throw error;
+    }
+    // A group of processes that have all exited refuses the signal on macOS; so does one this user may not signal.
+    return await unsignalledAnswer(stops, {
+      pgid: group.pgid,
+      taskId: target.taskId,
+      why: "the system refused the signal",
+    });
+  }
+  noteSignalled(place, launch.token);
+  // A watch begun for an interrupt is this stop's too: the launch is signalled once, and watched once.
+  return await joinedAnswer(stops, launch, { pgid: group.pgid, taskId: target.taskId });
+}
+
+/**
+ * Watches a witnessed launch and signals nothing: `true` once no process of its group runs, `false` when the
+ * connection closes first. Nothing when the launch cannot be verified as this connection's, so that nothing can be
+ * seen of it. A group whose shell has exited is watched too: that none of it runs is all a stop reads of it either.
+ */
+function watchCommandUnder(stops: Stops, target: CommandStopTarget): Promise<boolean> | undefined {
+  const launch = recordedLaunchOf(stops.place, target);
+  if ("outcome" in launch) {
+    return undefined;
+  }
+  const watched = stops.watched.get(launch.token);
+  if (watched !== undefined) {
+    return watched.ended;
+  }
+  const facts = processReadsOf(stops.place, target.taskId);
+  if (facts === undefined) {
+    return undefined;
+  }
+  const group = witnessedGroupOf(
+    launch,
+    { identity: facts.identity(launch.pid), fact: facts.fact(launch.pid) },
+    facts.startAs,
+  );
+  if (group.kind === "gone") {
+    return Promise.resolve(true);
+  }
+  if (group.kind === "unverified") {
+    return undefined;
+  }
+  return watch(stops, launch, group.pgid, target.taskId).ended;
+}
+
+/** A connection's command stops, and the end of its watches when the connection ends. */
+interface WitnessLaunches extends ConnectionLaunches {
+  /** Ends every watch; a stop still `pending` settles with nothing seen. */
+  close(): void;
 }
 
 /** The refusal a connection with no witness answers with: no launch of its is ever signalled. */
-const unwitnessedCommandStops: ConnectionLaunches = {
+const unwitnessedCommandStops: WitnessLaunches = {
   stopCommand: () => Promise.resolve({ outcome: "unidentified" }),
+  close: (): void => undefined,
 };
 
 /** Command stops through the witness of one connection, and only it. */
-function witnessLaunchesOf(place: StopPlace): ConnectionLaunches {
+function witnessLaunchesOf(place: StopPlace): WitnessLaunches {
+  const stops: Stops = { place, watched: new Map(), isClosed: false };
   return {
-    stopCommand: (target: CommandStopTarget): Promise<CommandStopResult> => stopCommandUnder(place, target),
+    stopCommand: (target: CommandStopTarget): Promise<CommandStopResult> => stopCommandUnder(stops, target),
+    watchCommand: (target: CommandStopTarget): Promise<boolean> | undefined =>
+      watchCommandUnder(stops, target),
+    close: (): void => {
+      stops.isClosed = true;
+    },
   };
 }
 
+export type { WitnessLaunches };
 export { unwitnessedCommandStops, witnessLaunchesOf };

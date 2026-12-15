@@ -22,6 +22,11 @@ const ABSENT: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"]);
 interface LaunchWitnessFiles {
   readonly hooksJson: string;
   readonly shims: readonly { readonly name: string; readonly script: string }[];
+  /**
+   * Who holds the folder (`acp-carried-launches.policy.ts`), in place before the hook can run; none for a folder that
+   * is removed whole with its connection.
+   */
+  readonly ownerJson?: string | undefined;
 }
 
 function readIfPresent(path: string): string | undefined {
@@ -44,8 +49,11 @@ function createLaunchWitnessDirSync(root: string, name: string, files: LaunchWit
   const dir = `${root}/${name}`;
   mkdirSync(dir, { mode: PRIVATE_FOLDER });
   try {
-    for (const folder of [".agents", "bin", "names", "launches"]) {
+    for (const folder of [".agents", "bin", "names", "launches", "rows"]) {
       mkdirSync(`${dir}/${folder}`, { mode: PRIVATE_FOLDER });
+    }
+    if (files.ownerJson !== undefined) {
+      writeFileSync(`${dir}/owner.json`, files.ownerJson, { mode: PRIVATE_FILE, flag: "wx" });
     }
     writeFileSync(`${dir}/.agents/hooks.json`, files.hooksJson, { mode: PRIVATE_FILE });
     for (const shim of files.shims) {
@@ -115,8 +123,16 @@ function announceLaunchSync(dir: string, call: AnnouncedCall): string {
   return token;
 }
 
+interface SoleBinding {
+  readonly token: string;
+  /** The call the hook was asked about: the first name of every binding. */
+  readonly callId: string;
+  readonly names: readonly string[];
+  readonly line: string;
+}
+
 /** One complete binding is attributable; a second claimant never replaces the first. */
-function callNamesOf(dir: string, name: string): CallNames | "ambiguous" | undefined {
+function soleBindingOf(dir: string, name: string): SoleBinding | "ambiguous" | undefined {
   const binding = readIfPresent(namePath(dir, name));
   if (binding === undefined || !binding.endsWith("\n")) {
     return undefined;
@@ -136,9 +152,31 @@ function callNamesOf(dir: string, name: string): CallNames | "ambiguous" | undef
   ) {
     return undefined;
   }
+  return { token, callId, names, line: binding };
+}
+
+function callNamesOf(dir: string, name: string): CallNames | "ambiguous" | undefined {
+  const sole = soleBindingOf(dir, name);
+  if (sole === undefined || sole === "ambiguous") {
+    return sole;
+  }
   // Closing this call must not close a different call in Desktop's drawer via a shared alias.
-  const unique = names.filter((alias) => alias === name || readIfPresent(namePath(dir, alias)) === binding);
-  return { token, names: unique };
+  const unique = sole.names.filter(
+    (alias) => alias === name || readIfPresent(namePath(dir, alias)) === sole.line,
+  );
+  return { token: sole.token, names: unique };
+}
+
+/**
+ * The call a name was announced with, by the one binding that claims the name. It is read from that binding itself,
+ * so it is known even when the call's own id was announced again since and no longer names one launch.
+ */
+function readLaunchCallSync(dir: string, name: string): string | "ambiguous" | undefined {
+  const sole = soleBindingOf(dir, name);
+  if (sole === undefined || sole === "ambiguous") {
+    return sole;
+  }
+  return sole.callId;
 }
 
 interface LaunchRecord extends CallNames {
@@ -165,6 +203,7 @@ export {
   announceLaunchSync,
   announceLegacyLaunchSync,
   createLaunchWitnessDirSync,
+  readLaunchCallSync,
   readLaunchRecordSync,
   removeLaunchWitnessDirSync,
 };

@@ -1,10 +1,13 @@
 import { afterAll, expect, test } from "bun:test";
+import type { StartForm } from "@seatd/host/process-start";
+import { hostProcesses } from "../composition/platform.ts";
 import {
   announcedCommand,
   CONVERSATION,
   commandCall,
   inScene,
   isRunning,
+  launchCall,
   runHook,
   runHookOn,
   type SceneOptions,
@@ -26,9 +29,11 @@ afterAll(endOwned);
 
 const PLAIN: SceneOptions = { isScheduleDenied: false };
 const DENYING: SceneOptions = { isScheduleDenied: true };
+/** The forms a shim records a start in: the host's own, or the second `ps` prints where there is no `/proc`. */
+const RECORDED_FORMS: readonly StartForm[] = ["start", "utc-ctime-seconds"];
 
 async function stop(witnessDir: string, taskId: string, command: string | undefined): Promise<CommandStop> {
-  const launches = witnessLaunchesOf({ rootPid: process.pid, witnessDir });
+  const launches = witnessLaunchesOf({ witnessDir, facts: hostProcesses });
   const stopped = await launches.stopCommand({ taskId, command });
   return stopped.outcome;
 }
@@ -79,6 +84,22 @@ test("two identical commands arriving in reverse order each report their own cal
     await first.exited;
     expect(recordedLaunchOf(witness.dir, "call_a")?.identity).toMatchObject({ kind: "one", pid: first.pid });
     expect(recordedLaunchOf(witness.dir, "call_b")?.identity).toMatchObject({ kind: "one", pid: second.pid });
+  });
+});
+
+test("the shim records its shell's start as the host itself reads it, so one life of a pid is told from another", async () => {
+  await inScene(PLAIN, async (scene) => {
+    const child = await launchCall(scene, { callId: "call_start", command: "printf r; exec sleep 600" });
+    await waitReady(child);
+    const identity = recordedLaunchOf(scene.witness.dir, "call_start")?.identity;
+    const facts = hostProcesses();
+    const read = facts?.identity(child.pid);
+    if (identity?.kind !== "one" || facts === undefined || read?.kind !== "known") {
+      throw new Error("the launch was not recorded, or the host could not read its shell");
+    }
+    expect(identity.pid).toBe(child.pid);
+    // Equal as text in the form the shim wrote: a stop compares them and computes nothing.
+    expect(RECORDED_FORMS.map((form) => facts.startAs(read.value.start, form))).toContain(identity.start);
   });
 });
 

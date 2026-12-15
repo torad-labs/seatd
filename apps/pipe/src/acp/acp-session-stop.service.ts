@@ -1,72 +1,236 @@
 import type { JsonRecord } from "./acp.types.ts";
-import { controlError, controlOk } from "./acp-control-frames.policy.ts";
+import { stopCarriedRow } from "./acp-carried-stop.service.ts";
+import { describeError } from "./acp-error.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { stopOwnedSchedule } from "./acp-owned-schedule-mcp.service.ts";
-import type { CommandStop, ConnectionLaunches } from "./acp-session-deps.types.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
+import {
+  STOP_SETTLE_MS,
+  type StopVerdict,
+  type SubagentStop,
+  stopDiagnosticOf,
+  stopReplyOf,
+} from "./acp-session-stop.policy.ts";
+import type { StopTarget } from "./acp-turn-stop.service.ts";
 
 /*
- * A subagent cancel is a notification addressed to the conversation named by its spawn. A successful flush
- * answers Desktop's request, but only the agent's lifecycle updates can tell Desktop how the task ended.
- * A command stop confirmed by its owner updates only the drawer that requested it, never its replacement.
+ * Desktop's `stop_task`. Desktop ends the row the moment it is answered with success, and until it is answered at all
+ * shows the row as stopped, a guess it takes back only when the row is listed to it again
+ * (`acp-session-stop.policy.ts`). So success is said only once the task's end was seen or told, and every other
+ * answer is followed at once by the list of rows still running.
+ *
+ * A command (`CommandStop`, `acp-session-deps.types.ts`), stopped through the witness of the connection that ran it:
+ * - `stopped`, every process of the command seen to have ended: the task ends as stopped, and the request succeeds.
+ * - `pending`, signalled and not seen to end while the stop waited: the request fails, saying so, and the task stays
+ *   listed as running. Its one end comes later: from `agy`, when it reports the command's own outcome, or from the
+ *   stop's watch once the whole group is gone, which first leaves `agy` a moment to say what the outcome was.
+ * - anything else: nothing was signalled, the request fails saying why, and the task is left to what `agy` reports.
+ *   One verified to have ended by itself (`none`) is never called stopped: its row ends with what `agy` says it did.
+ *   The one exception is a command whose turn was interrupted from under it: nobody is left to report its end, so the
+ *   group verified gone is that end, and its row ends there while the request still fails as `none`.
+ *
+ * Either row of one invocation (its call's, and the task `agy` left of it) names the same launch and ends both.
+ *
+ * A subagent is cancelled by a notification to the conversation its spawn named, and only `agy` can tell that it
+ * ended. The stop waits a bounded time for that end. Told in time, the row has ended as stopped and the request
+ * succeeds. Not told, the request fails saying the end is not confirmed, the row stays listed, and its one end is
+ * whatever `agy` tells later. A second Stop of it within that wait joins the wait: one cancel is sent, not two.
+ *
+ * A schedule seatd-pipe keeps is cancelled outright and succeeds. One `agy` keeps has no cancel to send.
+ *
+ * A stop updates only the drawer of the session it was asked of, never that session's replacement.
+ *
+ * A row no open drawer has may be a command's that outlived the connection it was started on. Its Stop is made
+ * through the folder that connection's witness recorded it in, and by its row alone
+ * (`acp-carried-launches.service.ts`).
  */
 
-/** Why a command stop signalled nothing, by what it found. */
-const NOT_STOPPED: Readonly<Record<Exclude<CommandStop, "stopped">, string>> = {
-  none: "stop_task: the command is no longer running",
-  ambiguous: "stop_task: more than one command could belong to this task, so nothing was stopped",
-  unidentified: "stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped",
-};
+/** How long a subagent stop waits for `agy` to tell the subagent's end: as long as a command's exit is watched for. */
+const DEFAULT_STOP_CONFIRM_MS = 2000;
 
-function stoppedReply(
+/** One `stop_task`, as Desktop asked it. */
+interface StopAsk {
+  readonly requestId: string;
+  /** The row Desktop named. */
+  readonly rowId: string;
+  /** The task behind the row, by the session's own name for it; none when the row is no task's. */
+  readonly taskId?: string | undefined;
+}
+
+/** A `stop_task` of a row of the session that was live when it was asked. */
+interface RowStop extends StopAsk {
+  readonly live: LiveSession;
+  readonly taskId: string;
+}
+
+/** Subagent stops whose cancel is being sent or whose end is being waited for, by the session and task they are of. */
+const confirming = new WeakMap<LiveSession, Map<string, Promise<SubagentStop>>>();
+
+function isRowStop(ask: StopAsk | RowStop): ask is RowStop {
+  return "live" in ask;
+}
+
+function note(
   state: AcpSessionState,
-  stop: { readonly live: LiveSession; readonly requestId: string },
-  task: { readonly taskId: string; readonly knownAs?: readonly string[] | undefined },
+  ask: StopAsk | RowStop,
+  said: Pick<Parameters<typeof stopDiagnosticOf>[0], "event" | "owner" | "outcome" | "reply">,
 ): void {
+  let { live } = state;
+  if (isRowStop(ask)) {
+    ({ live } = ask);
+  }
+  const { requestId, taskId } = ask;
+  state.deps.log(stopDiagnosticOf({ ...said, requestId, generation: live?.connection.generation, taskId }));
+}
+
+/**
+ * Answers Desktop. After anything but success the rows still running are listed again, so the row Desktop took for
+ * stopped when Stop was pressed is shown running at once, not at the session's next change.
+ */
+function answer(state: AcpSessionState, ask: StopAsk | RowStop, verdict: StopVerdict): void {
+  const reply = stopReplyOf(ask.requestId, verdict, ask.taskId ?? ask.rowId);
+  state.deps.writeLine(reply.frame);
+  if (reply.kind !== "ok" && isRowStop(ask) && state.live === ask.live) {
+    ask.live.drawer.relistBackgroundTasks();
+  }
+  note(state, ask, { event: "answered", owner: verdict.owner, outcome: verdict.outcome, reply: reply.kind });
+}
+
+/** Ends the task as stopped in the drawer that asked, if it is still the session's. */
+function endStopped(state: AcpSessionState, stop: RowStop): void {
   if (state.live === stop.live) {
-    stop.live.drawer.endStoppedTask(task.taskId, task.knownAs);
-  }
-  state.deps.writeLine(controlOk(stop.requestId));
-}
-
-async function cancelConversation(
-  state: AcpSessionState,
-  live: LiveSession,
-  requestId: string,
-  conversationId: string,
-): Promise<void> {
-  const sent = await live.connection.notifyFlushed?.("session/cancel", { sessionId: conversationId });
-  if (sent === true) {
-    state.deps.writeLine(controlOk(requestId, { message: "Subagent cancellation requested." }));
-  } else {
-    state.deps.writeLine(
-      controlError(requestId, "stop_task: could not send the subagent cancellation request"),
-    );
+    stop.live.drawer.endStoppedTask(stop.taskId);
   }
 }
 
-/** Stops through the witness of the connection that ran the command, which no other connection's calls reach. */
+/**
+ * The late end of a command that outlived its stop's wait. `agy` is left a moment to report it first: what `agy`
+ * says is the command's own outcome, and the task ends once, with whichever report reaches it first.
+ */
+async function endOnceSeen(state: AcpSessionState, stop: RowStop, ended: Promise<boolean>): Promise<void> {
+  const hasEnded = await ended;
+  let outcome = "connection_closed";
+  if (hasEnded) {
+    outcome = "seen_ended";
+  }
+  note(state, stop, { event: "settled", owner: "command", outcome });
+  if (!hasEnded) {
+    return;
+  }
+  await Bun.sleep(state.deps.stopSettleMs ?? STOP_SETTLE_MS);
+  if (!state.isClosed) {
+    endStopped(state, stop);
+  }
+}
+
+/**
+ * Stops through the witness of the connection that ran the command, which no other connection's calls reach. The
+ * witness is asked by the launch's own name (`launchName`), which either row of the invocation gives.
+ */
 async function stopCommandTask(
   state: AcpSessionState,
-  stop: { readonly live: LiveSession; readonly requestId: string },
-  target: { readonly taskId: string; readonly command: string | undefined },
-  launches: ConnectionLaunches | undefined,
+  stop: RowStop,
+  target: Extract<StopTarget, { readonly kind: "command" }>,
 ): Promise<void> {
-  const { requestId } = stop;
+  const { launches } = stop.live.connection;
   if (launches === undefined) {
-    state.deps.writeLine(controlError(requestId, NOT_STOPPED.unidentified));
+    answer(state, stop, { owner: "command", outcome: "unidentified" });
     return;
   }
-  const { outcome, knownAs } = await launches.stopCommand({
-    taskId: target.taskId,
-    command: target.command,
+  const result = await launches.stopCommand({ taskId: target.launchName, command: target.command });
+  if (result.outcome === "stopped") {
+    endStopped(state, stop);
+    answer(state, stop, { owner: "command", outcome: "stopped" });
+    return;
+  }
+  if (result.outcome !== "pending") {
+    // Nothing was signalled. A group verified gone is the end of a command no one is left to report the end of.
+    if (result.outcome === "none" && state.live === stop.live) {
+      stop.live.drawer.endUnconfirmedTask(stop.taskId);
+    }
+    answer(state, stop, { owner: "command", outcome: result.outcome });
+    return;
+  }
+  if (state.live === stop.live) {
+    stop.live.drawer.noteStopPending(stop.taskId);
+  }
+  answer(state, stop, { owner: "command", outcome: "pending" });
+  // Not an immediate reply still under way: the request is answered, and a command may outlive the session.
+  void endOnceSeen(state, stop, result.ended).catch((error: unknown): void => {
+    state.deps.log(
+      `seatd-pipe: stop_task ${stop.taskId}: its late end was not drawn (${describeError(error)})`,
+    );
   });
-  if (outcome !== "stopped") {
-    state.deps.writeLine(controlError(requestId, NOT_STOPPED[outcome]));
-    return;
+}
+
+/** What `waited` settles with, or nothing when it has not settled within `ms`. */
+async function within<T>(waited: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const bound = new Promise<undefined>((resolve: (value: undefined) => void): void => {
+    timer = setTimeout(resolve, ms, undefined);
+  });
+  const settled = await Promise.race([waited, bound]);
+  clearTimeout(timer);
+  return settled;
+}
+
+/**
+ * Sends the subagent's cancel and waits, a bounded time, for `agy` to tell that subagent's end. From the cancel on,
+ * the end `agy` tells is this stop; once the wait runs out it is a stop not seen to take effect, and the row's one
+ * end is whatever `agy` tells of it afterwards.
+ */
+async function cancelAndConfirm(
+  state: AcpSessionState,
+  stop: RowStop,
+  conversationId: string,
+): Promise<Exclude<SubagentStop, "unnamed">> {
+  const { live, taskId } = stop;
+  const sent = await live.connection.notifyFlushed?.("session/cancel", { sessionId: conversationId });
+  if (sent !== true) {
+    return "unsent";
   }
-  stoppedReply(state, stop, { taskId: target.taskId, knownAs });
+  const ended = live.drawer.awaitStopEnd(taskId);
+  if (ended === undefined) {
+    return "gone";
+  }
+  const confirmed = await within(ended, state.deps.stopConfirmMs ?? DEFAULT_STOP_CONFIRM_MS);
+  if (confirmed === true) {
+    return "stopped";
+  }
+  live.drawer.noteStopUnconfirmed(taskId);
+  // Not an immediate reply still under way: the request is answered, and the subagent may outlive the session.
+  void ended.then(
+    (hasEnded: boolean): void => {
+      let outcome = "connection_closed";
+      if (hasEnded) {
+        outcome = "told_ended";
+      }
+      note(state, stop, { event: "settled", owner: "subagent", outcome });
+    },
+    (error: unknown): void => {
+      state.deps.log(`seatd-pipe: stop_task ${taskId}: its late end was not noted (${describeError(error)})`);
+    },
+  );
+  return "pending";
+}
+
+/** Stops the subagent in the conversation `agy` named for it, joining a stop of it that is still waiting. */
+async function stopSubagentTask(
+  state: AcpSessionState,
+  stop: RowStop,
+  conversationId: string,
+): Promise<void> {
+  const waiting = confirming.get(stop.live) ?? new Map<string, Promise<SubagentStop>>();
+  confirming.set(stop.live, waiting);
+  let outcome = waiting.get(stop.taskId);
+  if (outcome === undefined) {
+    outcome = cancelAndConfirm(state, stop, conversationId).finally((): void => {
+      waiting.delete(stop.taskId);
+    });
+    waiting.set(stop.taskId, outcome);
+  }
+  answer(state, stop, { owner: "subagent", outcome: await outcome });
 }
 
 /** Answers Desktop for the particular task it named. */
@@ -75,50 +239,42 @@ async function handleStopTaskControl(
   requestId: string,
   request: JsonRecord,
 ): Promise<void> {
-  const taskId = stringField(request, "task_id");
-  if (taskId === undefined || taskId.length === 0) {
-    state.deps.writeLine(controlError(requestId, "stop_task: task_id must be a string"));
-    return;
-  }
-  if (stopOwnedSchedule(state, taskId)) {
-    state.deps.writeLine(controlOk(requestId));
+  const rowId = stringField(request, "task_id");
+  if (rowId === undefined || rowId.length === 0) {
+    answer(state, { requestId, rowId: "" }, { owner: "none", outcome: "malformed" });
     return;
   }
   const { live } = state;
-  const target = live?.drawer.taskToStop(taskId);
-  if (live === undefined || target === undefined || target.kind === "not_found") {
-    state.deps.writeLine(controlError(requestId, `stop_task: no running task ${taskId}`));
+  if (stopOwnedSchedule(state, rowId)) {
+    answer(state, { requestId, rowId, taskId: rowId }, { owner: "owned_schedule", outcome: "stopped" });
     return;
   }
+  const target = live?.drawer.taskToStop(rowId);
+  if (live === undefined || target === undefined || target.kind === "not_found") {
+    // No open drawer has the row. It may be a command's that outlived the connection it was started on.
+    if (!(await stopCarriedRow(state, { requestId, rowId }))) {
+      answer(state, { requestId, rowId }, { owner: "none", outcome: "not_found" });
+    }
+    return;
+  }
+  const stop: RowStop = { requestId, rowId, live, taskId: target.taskId };
   if (target.kind === "native_schedule") {
-    state.deps.writeLine(
-      controlError(
-        requestId,
-        `stop_task: Ask Gemini to stop schedule ${target.taskId}; Seatd has no direct cancel for this agy schedule.`,
-      ),
-    );
+    answer(state, stop, { owner: "native_schedule", outcome: "uncancellable" });
     return;
   }
   if (target.kind === "command") {
-    await stopCommandTask(state, { live, requestId }, target, live.connection.launches);
+    await stopCommandTask(state, stop, target);
     return;
   }
   if (target.conversationId === undefined) {
     live.drawer.stopSubagentWhenKnown(target.taskId, {
       stop: (conversationId: string): void =>
-        trackImmediate(state, cancelConversation(state, live, requestId, conversationId), { requestId }),
-      abandon: (): void => {
-        state.deps.writeLine(
-          controlError(
-            requestId,
-            "stop_task: the subagent's conversation is not known, so it was not stopped; ask Gemini to stop it",
-          ),
-        );
-      },
+        trackImmediate(state, stopSubagentTask(state, stop, conversationId), { requestId }),
+      abandon: (): void => answer(state, stop, { owner: "subagent", outcome: "unnamed" }),
     });
     return;
   }
-  await cancelConversation(state, live, requestId, target.conversationId);
+  await stopSubagentTask(state, stop, target.conversationId);
 }
 
 export { handleStopTaskControl };

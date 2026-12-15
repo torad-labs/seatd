@@ -1,6 +1,7 @@
 import type { JsonRecord, SubagentWatcher, SubagentWatchPort, TranscriptStore } from "./acp.types.ts";
 import type { FrameContext } from "./acp-frames.policy.ts";
-import type { TrackedTaskMeta } from "./acp-task.types.ts";
+import type { ActiveTaskSummary, TrackedTaskMeta } from "./acp-task.types.ts";
+import type { LaunchBindings, LifecycleLedger } from "./acp-task-lifecycle.types.ts";
 import type { TranscriptOwner } from "./acp-transcript.policy.ts";
 
 /*
@@ -25,6 +26,19 @@ interface TurnDrawerDeps {
   uuid(): string;
   /** ACP can reuse a call id after reconnect. Desktop acts on the row minted for this invocation instead. */
   newTaskRowId?(): string;
+  /** Which `agy` connection the drawer draws (`AcpConnection.generation`), for its log lines. */
+  readonly generation?: string | undefined;
+  /** The rows Desktop is still shown for commands of earlier connections, listed with this connection's own. */
+  carriedRows?(): readonly ActiveTaskSummary[];
+  /** What the connection's own launch witness recorded of each command `agy` launched; none when it has no witness. */
+  readonly launchBindings?: LaunchBindings | undefined;
+  /**
+   * Watches a launch of this connection by its name and signals nothing: `true` once its whole process group is seen
+   * gone, `false` when the connection closes first; nothing when the launch cannot be verified, or is not witnessed.
+   */
+  watchLaunch?(launchName: string): Promise<boolean> | undefined;
+  /** How long (ms) a command seen gone is left for `agy` to report its own outcome before its row ends. */
+  readonly stopSettleMs?: number | undefined;
   writeLine(line: JsonRecord): void;
   readonly log?: ((line: string) => void) | undefined;
 }
@@ -41,6 +55,8 @@ interface DrawerState {
   readonly deps: TurnDrawerDeps;
   readonly frameContext: FrameContext;
   readonly trackedTasks: Map<string, TrackedTaskMeta & { readonly rowId: string }>;
+  /** One record for each invocation of this connection, tying a call, its task and their rows (`acp-task-lifecycle.service.ts`). */
+  readonly lifecycle: LifecycleLedger;
   readonly subagentWatchers: Map<string, SubagentWatcher>;
   /** A null owner is a completed ACP-confirmed child, whose transcript is not available for discovery. */
   readonly subagentTaskByConversationId: Map<string, string | null>;

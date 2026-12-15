@@ -6,6 +6,7 @@ import type { HookTable } from "./acp-hook-edge.types.ts";
 import { childEnvWith } from "./acp-hook-env.policy.ts";
 import { createHookRunner } from "./acp-hook-run.adapter.ts";
 import { readHookTable } from "./acp-hook-settings.adapter.ts";
+import { withLaunchBindings } from "./acp-launch-bindings.adapter.ts";
 
 /*
  * The Claude Code settings hooks of a `seatd-pipe --acp` process, and the `agy` it starts with what SessionStart's
@@ -63,15 +64,15 @@ async function hookEdgesOf(options: HookProcessOptions): Promise<Pick<AcpSession
   ) => {
     // One environment for the witness and the `agy` it watches: its shims resolve the shells that `agy`'s PATH finds.
     const childEnv = childEnvWith(env, started?.hookEnv ?? {});
-    return Promise.resolve(
-      createBunAcpConnection(launch, {
-        bridge,
-        cwd,
-        env: childEnv,
-        witness: options.witnesses?.start(childEnv),
-        mcpFolder: options.mcpFolder,
-      }),
-    );
+    const witness = options.witnesses?.start(childEnv);
+    const opened = createBunAcpConnection(launch, {
+      bridge,
+      cwd,
+      env: childEnv,
+      witness,
+      mcpFolder: options.mcpFolder,
+    });
+    return Promise.resolve(withLaunchBindings(opened, { witness, log: options.log }));
   };
   if (Object.keys(table).length === 0) {
     return { startAgy, hooks: undefined };

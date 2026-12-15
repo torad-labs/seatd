@@ -1,5 +1,6 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
+import { UNSUPPORTED_CODE } from "./acp-desktop-commands.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { binaryVersionResponse, sessionUsageResponse } from "./acp-frames.policy.ts";
 import {
@@ -9,7 +10,7 @@ import {
   recordWithdrawal,
   replyWithdrawn,
 } from "./acp-inbox-cancel.service.ts";
-import { stringField } from "./acp-json.policy.ts";
+import { stringField, wireObject } from "./acp-json.policy.ts";
 import { writeMcpStatus } from "./acp-mcp-status.service.ts";
 import { reloadSkills } from "./acp-session-commands.service.ts";
 import { contextWindowOf, writeContextUsage } from "./acp-session-context.service.ts";
@@ -107,16 +108,34 @@ async function cancelQueuedMessage(
   }
 }
 
+/**
+ * Answers Desktop's request to move running work to the background. No ACP request makes `agy` let go of a call it
+ * holds in the foreground, so nothing is moved here and no row is changed: the answer is `backgrounded: true` only
+ * for work `agy` has itself released, and otherwise an explicit `backgrounded: false` with the reason, in the terms
+ * of a request this session does not serve. Desktop reads a missing `backgrounded` as true, so it is never left out.
+ * Whether the turn can end, and a prompt `agy` still holds, are decided by what `agy` does (`acp-turn-end.service.ts`),
+ * never by this request.
+ */
 function handleBackgroundTasksControl(state: AcpSessionState, requestId: string, request: JsonRecord): void {
   const toolUseId = stringField(request, "tool_use_id");
-  const isCancelling =
-    (state.isTurnRunning && state.steer.replied === undefined) || state.steer.cancellingPrompt !== undefined;
-  const isBackgrounded = !isCancelling && (state.live?.drawer.backgroundTasks(toolUseId) ?? false);
-  if (toolUseId === undefined) {
-    state.deps.writeLine(controlOk(requestId));
+  const answer = state.live?.drawer.backgroundingOf({ requestId, toolUseId }) ?? {
+    isReleased: false,
+    reason: "the session has no agent connection",
+  };
+  if (answer.isReleased) {
+    state.deps.writeLine(controlOk(requestId, { backgrounded: true }));
     return;
   }
-  state.deps.writeLine(controlOk(requestId, { backgrounded: isBackgrounded }));
+  state.deps.writeLine(
+    controlOk(
+      requestId,
+      wireObject([
+        ["backgrounded", false],
+        ["error_code", UNSUPPORTED_CODE],
+        ["reason", `background_tasks: ${answer.reason}`],
+      ]),
+    ),
+  );
 }
 
 async function writeSessionUsage(state: AcpSessionState, requestId: string): Promise<void> {

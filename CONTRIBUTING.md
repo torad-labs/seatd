@@ -268,6 +268,25 @@ Integration and end-to-end tests spawn real processes, so they need the
 supported platform from the prerequisites above: a systemd user session on
 Linux, launchd on macOS.
 
+One group of integration tests is a product check: what Stop on a background
+task does in a Claude Desktop session on `agy`.
+
+```sh
+bun test acp-stop-product
+```
+
+It runs the `acp-stop-product*.integration.test.ts` files in
+`apps/pipe/src/acp/`. They start the packaged `seatd-pipe` the way Desktop
+starts a session, with a stand-in `agy` first on `PATH` and real shell jobs,
+and no daemon. What each Stop did is read from the process table and what
+Desktop was told from the stream, neither on the other's word. Without
+`SEATD_PIPE_UNDER_TEST` each file builds the launcher once; set it to the path
+of a built `seatd-pipe` to check that program instead. The stand-in is not
+`agy` and nothing here starts Desktop, so a pass proves neither. Run it after
+changing anything under `apps/pipe/src/acp`; `bun run check` runs it with
+every other test. The behavior it holds is described in the wiki's
+[Desktop Pipe Seats](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats#background-tasks-and-stop-with-agy).
+
 ### Parity
 
 ```sh
@@ -417,6 +436,15 @@ by their version alone. So a version names exactly one build:
   than the release workflow's tag check.
 - To release, land the bump on `main` through a pull request, then push the
   tag `v<version>` on that commit. The tag starts the release workflow.
+- The release workflow (`.github/workflows/release.yml`) runs the Desktop
+  Stop product check (see [Tests](#tests)) on every platform it builds,
+  against the `seatd-pipe` unpacked from that platform's archive
+  (`SEATD_PIPE_UNDER_TEST`) and with the pinned Bun, so the launcher that
+  ships is the one checked. It runs it through `scripts/product-check.ts`,
+  which fails the release unless that launcher is there, each of the
+  check's files is, and exactly its 27 scenarios ran, all passing and none
+  skipped. A scenario added or removed changes that number in
+  `scripts/product-check-verdict.ts` with it.
 
 ## What is in scope, and what is not
 

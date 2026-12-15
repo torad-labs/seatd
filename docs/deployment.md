@@ -376,6 +376,38 @@ the switch starts the new translator under the old launcher. If the two builds d
 fails and the session it was serving can be lost. On macOS, end or let finish the pipe seats whose model you will
 switch before you upgrade, or start them again after it.
 
+**Rollout and rollback of per-task Stop in Desktop Gemini sessions.** The build in which Stop on a background task
+answers only for an end it has seen
+([Desktop Pipe Seats](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats#background-tasks-and-stop-with-agy))
+changes `seatd-pipe` alone: the daemon, the database and the wire protocol are as they were, and nothing is
+migrated. What changed is what a translator keeps in its private runtime folder, one
+`seatd-pipe-launches-<uuid>` folder for each connection to `agy`, under `$XDG_RUNTIME_DIR`, else `$TMPDIR`, else
+`/tmp` (the folder mode 0700, its files 0600):
+
+- The record of each command it launches now begins with a version (`v1`) and holds the shell's pid with that pid's
+  exact start, where it held the pid and a second.
+- New: `owner.json` (which translator holds the folder, by its random name, pid, exact start, pid space and boot;
+  where the launches were recorded; and the session's ids), one `rows/<row>.json` for each row Desktop is still
+  shown, and `signalled/<launch>` for a command a Stop has signalled. They hold ids alone: no command line,
+  description or prompt is written.
+- A folder used to be removed when its connection ended. It now stays while it records a row, with its hook and
+  shims removed, and goes with its last row. A folder nobody holds whose every command is verified gone is removed
+  when a later translator starts, at most 64 folders a start.
+
+So:
+
+- A session open across the upgrade keeps its old translator, and the old Stop, until it has a fresh one: close the
+  session and open it again, or quit and reopen Desktop.
+- Commands the old build's translator left running are not carried into the fresh one: the old build removed its
+  records as it closed, and a folder with no `owner.json` is never taken over and never removed. One that a crash of
+  the old build left stays until you remove it.
+- A launch record with no version is never grounds for a signal, and is never read as a command that has ended:
+  Stop for such a command is refused as "unknown, record from an older build".
+- Rolling back is installing the previous build (in the repository, reverting the one pull request). Running
+  sessions keep working in both directions. The previous build does not read a `v1` record, so it refuses Stop for
+  a command the newer build launched, and it neither carries nor removes the folders the newer build kept: they stay
+  until the newer build is installed again, or you remove them once no Desktop Gemini session is running.
+
 ## Installing seatd on its own
 
 The steps above, and `seatd upgrade`, are for a seatd you installed yourself, in a folder that is yours: by default

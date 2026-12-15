@@ -97,6 +97,29 @@ async function runAsyncCloseStep(
   }
 }
 
+/**
+ * Closes the live `agy`. In order, the transcript is flushed first and `agy` is then asked to end. A translator
+ * whose launcher is gone has nobody to wait for: `agy` is ended at once through the process handle the connection
+ * holds, and the connection is closed before the transcript is flushed, so neither outlives a stalled write. The
+ * commands `agy` ran lead groups of their own and are not touched; their launch records are kept.
+ */
+async function closeLive(
+  state: AcpSessionState,
+  live: NonNullable<AcpSessionState["live"]>,
+  isParentGone: boolean,
+): Promise<void> {
+  const { log } = state.deps;
+  runCloseStep(log, "drawer close", (): void => live.drawer.close());
+  if (isParentGone) {
+    runCloseStep(log, "end live agy", (): void => live.connection.kill?.());
+    runCloseStep(log, "close live agy", (): void => live.connection.close());
+  }
+  await runAsyncCloseStep(log, "flush transcript", (): Promise<void> => live.drawer.flushTranscript());
+  if (!isParentGone) {
+    runCloseStep(log, "close live agy", (): void => live.connection.close());
+  }
+}
+
 async function closeAcpSession(
   state: AcpSessionState,
   options: { readonly wakeup: WakeupCoordinator; readonly inbox: PeerInbox | undefined },
@@ -112,13 +135,15 @@ async function closeAcpSession(
   runCloseStep(log, "close SDK bridge", (): void => closeSdkBridge(state));
   const { live } = state;
   state.live = undefined;
+  const isParentGone = state.deps.isLauncherGone?.() === true;
   if (live !== undefined) {
-    runCloseStep(log, "drawer close", (): void => live.drawer.close());
-    await runAsyncCloseStep(log, "flush transcript", (): Promise<void> => live.drawer.flushTranscript());
-    runCloseStep(log, "close live agy", (): void => live.connection.close());
+    await closeLive(state, live, isParentGone);
   }
   // An `agy` still answering `initialize`, or one whose open failed, is in no live session: closing ends its child.
   for (const connection of state.openingConnections) {
+    if (isParentGone) {
+      runCloseStep(log, "end opening agy", (): void => connection.kill?.());
+    }
     runCloseStep(log, "close opening agy", (): void => connection.close());
   }
   state.openingConnections.clear();

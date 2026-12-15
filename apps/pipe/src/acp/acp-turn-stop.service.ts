@@ -1,12 +1,18 @@
 import { taskProgressFrame } from "./acp-control-frames.policy.ts";
-import { launchNameOfTask } from "./acp-launch-witness.policy.ts";
 import {
   bindTranscriptSubagentConversationId,
   resolveTrackedTaskId,
 } from "./acp-subagent-bindings.service.ts";
-import { abandonAwaitedStops, awaitSubagentStop } from "./acp-subagent-stop.service.ts";
+import {
+  abandonAwaitedStops,
+  awaitSubagentStop,
+  closeEndWatches,
+  whenTaskEnds,
+} from "./acp-subagent-stop.service.ts";
+import { lifecycleOfRow, siblingRowOf } from "./acp-task-lifecycle.service.ts";
 import type { DrawerState, SubagentStopWaiter } from "./acp-turn-drawer.types.ts";
 import { type ExternalTaskRegistration, registerTrackedTask } from "./acp-turn-external-tasks.service.ts";
+import { emitBackgroundTasksSnapshot } from "./acp-turn-stream.service.ts";
 import {
   backgroundTrackedTasks,
   closeSubagentWatchers,
@@ -16,9 +22,10 @@ import {
 } from "./acp-turn-tasks.service.ts";
 
 /*
- * The turn drawer's tracked tasks as the session asks of them: Desktop's `stop_task` (what the named task is, and its
- * end as stopped once the session has stopped it, `acp-session-stop.service.ts`), backgrounding, tasks begun outside
- * a tool call, and closing the subagent watchers.
+ * The turn drawer's tracked tasks as the session asks of them: Desktop's `stop_task` (what the named task is, the
+ * mark of a stop not yet seen to take effect, its end as stopped once the session saw it stopped, the wait for an end
+ * only `agy` can tell, and the rows listed again after a stop that ended nothing, `acp-session-stop.service.ts`),
+ * backgrounding, tasks begun outside a tool call, and closing the subagent watchers.
  */
 
 /** What a Desktop `stop_task` names before choosing how to stop it. */
@@ -29,6 +36,11 @@ type StopTarget =
   | {
       readonly kind: "command";
       readonly taskId: string;
+      /**
+       * The name the connection's witness is asked by. Both rows of one invocation give the same one: the task's name
+       * once `agy` has left the command running, which stays one launch's when a call id is used again.
+       */
+      readonly launchName: string;
       readonly command: string | undefined;
     };
 
@@ -50,35 +62,99 @@ function stopTargetOf(state: DrawerState, rowId: string): StopTarget {
   if (tracked.isNativeSchedule === true) {
     return { kind: "native_schedule", taskId: resolvedId };
   }
-  return { kind: "command", taskId: resolvedId, command: tracked.command };
+  const launchName = lifecycleOfRow(state, rowId)?.alias ?? resolvedId;
+  return { kind: "command", taskId: resolvedId, launchName, command: tracked.command };
 }
 
 /**
- * Ends a task Desktop stopped, as a native session does: at once as stopped, or, when its tool result is still to
- * come from `agy`, as stopped once `agy` reports it, so the tool call keeps its result. The tool call a background
- * command began as, tracked apart from the task `agy` made of it, ends as stopped too. A stop made by a witnessed
- * launch names that call (`knownAs`). Command text is not evidence that a second drawer row belongs to it.
+ * Marks the invocation with what a Desktop stop did to it: the row Desktop named and the invocation's other row
+ * (`siblingRowOf`), its call's for its task and its task's for its call. Only the invocation's own record ties two
+ * rows; a command line, a title or a name that looks alike never does.
  */
-function endStoppedTask(state: DrawerState, taskId: string, knownAs?: readonly string[]): void {
-  const tracked = state.trackedTasks.get(taskId);
-  if (tracked === undefined) {
+function markStop(
+  state: DrawerState,
+  taskId: string,
+  mark:
+    | { readonly isStopped: true }
+    | { readonly isStopPending: true }
+    | { readonly isStopped: false; readonly isStopPending: true },
+): void {
+  for (const id of [taskId, siblingRowOf(state, taskId)]) {
+    const tracked = state.trackedTasks.get(id ?? "");
+    if (id !== undefined && tracked !== undefined) {
+      state.trackedTasks.set(id, { ...tracked, ...mark });
+    }
+  }
+}
+
+/**
+ * A Desktop stop signalled the task's command, and the command was not seen to end. The task stays as it is: still
+ * running, as far as anything shows. Its end, when `agy` or the stop's own watch reports it, is that stop unless `agy`
+ * says the command succeeded, which is then what it did (`completeTrackedTask`).
+ */
+function noteStopPending(state: DrawerState, taskId: string): void {
+  markStop(state, taskId, { isStopPending: true });
+}
+
+/**
+ * Ends a task Desktop stopped, once its command was seen to have ended, as a native session does. Every row of the
+ * invocation ends as stopped: at once, or, for a row whose tool result is still to come from `agy`, once `agy`
+ * reports it, so the tool call keeps its result.
+ */
+function endStoppedTask(state: DrawerState, taskId: string): void {
+  if (!state.trackedTasks.has(taskId)) {
     return;
   }
-  const siblings = [...state.trackedTasks.entries()].filter(
-    ([otherId]) =>
-      otherId !== taskId &&
-      state.unansweredToolUses.has(otherId) &&
-      knownAs?.includes(launchNameOfTask(otherId) ?? ""),
-  );
-  const [sibling] = siblings;
-  if (siblings.length === 1 && sibling !== undefined) {
-    state.trackedTasks.set(sibling[0], { ...sibling[1], isStopped: true });
+  markStop(state, taskId, { isStopped: true });
+  for (const id of [taskId, siblingRowOf(state, taskId)]) {
+    if (id !== undefined && !state.unansweredToolUses.has(id)) {
+      completeTrackedTask(state, id, { status: "stopped", summary: "Stopped" });
+    }
   }
-  if (state.unansweredToolUses.has(taskId)) {
-    state.trackedTasks.set(taskId, { ...tracked, isStopped: true });
-    return;
+}
+
+/**
+ * A Desktop stop was made on a task whose end only `agy` can tell (a subagent's cancel was sent). The end `agy` tells
+ * next is that stop, whatever `agy` calls it, as the exit of a signalled command is; `true` once the row has ended,
+ * `false` when the drawer closes first. Nothing waits for a task with no row: it ended before the stop was made.
+ */
+function awaitStopEnd(state: DrawerState, taskId: string): Promise<boolean> | undefined {
+  if (!state.trackedTasks.has(taskId)) {
+    return undefined;
   }
-  completeTrackedTask(state, taskId, { status: "stopped", summary: "Stopped" });
+  markStop(state, taskId, { isStopped: true });
+  return whenTaskEnds(state, taskId);
+}
+
+/**
+ * The stop made on the task was not confirmed while it waited: the task still runs, as far as anything shows. From
+ * here it is a stop not seen to take effect (`noteStopPending`), so a success `agy` reports later is the task's own.
+ */
+function noteStopUnconfirmed(state: DrawerState, taskId: string): void {
+  markStop(state, taskId, { isStopped: false, isStopPending: true });
+}
+
+/** The drawers that have closed: what becomes of their rows is the close's to say. */
+const closedDrawers = new WeakSet<DrawerState>();
+
+function isDrawerClosed(state: DrawerState): boolean {
+  return closedDrawers.has(state);
+}
+
+/**
+ * Lists the running rows again after a stop that ended nothing, so Desktop takes back its guess that the row
+ * stopped. A drawer that is closing lists nothing: a stop given up because of the close must not show its rows anew.
+ */
+function relistBackgroundTasks(state: DrawerState): void {
+  if (!isDrawerClosed(state)) {
+    emitBackgroundTasksSnapshot(state);
+  }
+}
+
+function closeTasks(state: DrawerState): void {
+  closedDrawers.add(state);
+  closeSubagentWatchers(state);
+  closeEndWatches(state);
 }
 
 function progressTrackedTask(state: DrawerState, taskIdOrConversationId: string, summary: string): boolean {
@@ -105,9 +181,20 @@ function progressTrackedTask(state: DrawerState, taskIdOrConversationId: string,
 
 /** What the session asks of the drawer's tracked tasks (`TurnDrawer`, `acp-turn.service.ts`). */
 interface DrawerTaskMethods {
-  /** What `stop_task` names; the session stops it and then completes it as stopped. */
+  /** What `stop_task` names; the session stops it, and completes it as stopped once its end was seen. */
   taskToStop(taskId: string): StopTarget;
-  endStoppedTask(taskId: string, knownAs?: readonly string[]): void;
+  /** The task's command was signalled and not seen to end: it stays running until an end is reported. */
+  noteStopPending(taskId: string): void;
+  endStoppedTask(taskId: string): void;
+  /** A stop was made whose end `agy` tells: the wait for the row's end, or nothing when it has no row. */
+  awaitStopEnd(taskId: string): Promise<boolean> | undefined;
+  /** The made stop's wait ran out with no end told: the task stays running until an end is reported. */
+  noteStopUnconfirmed(taskId: string): void;
+  /**
+   * Lists the running rows to Desktop again. Desktop guesses a row stopped the moment its Stop is pressed, and takes
+   * the guess back only when it is told the row still runs.
+   */
+  relistBackgroundTasks(): void;
   /** Stops a subagent once its conversation is known, or gives the stop up when the task ends first. */
   stopSubagentWhenKnown(taskId: string, waiter: SubagentStopWaiter): void;
   backgroundTasks(toolUseId: string | undefined): boolean;
@@ -124,8 +211,11 @@ interface DrawerTaskMethods {
 function taskMethodsOf(state: DrawerState): DrawerTaskMethods {
   return {
     taskToStop: (taskId: string): StopTarget => stopTargetOf(state, taskId),
-    endStoppedTask: (taskId: string, knownAs?: readonly string[]): void =>
-      endStoppedTask(state, taskId, knownAs),
+    noteStopPending: (taskId: string): void => noteStopPending(state, taskId),
+    endStoppedTask: (taskId: string): void => endStoppedTask(state, taskId),
+    awaitStopEnd: (taskId: string): Promise<boolean> | undefined => awaitStopEnd(state, taskId),
+    noteStopUnconfirmed: (taskId: string): void => noteStopUnconfirmed(state, taskId),
+    relistBackgroundTasks: (): void => relistBackgroundTasks(state),
     stopSubagentWhenKnown: (taskId: string, waiter: SubagentStopWaiter): void =>
       awaitSubagentStop(state, taskId, waiter),
     backgroundTasks: (toolUseId: string | undefined): boolean => backgroundTrackedTasks(state, toolUseId),
@@ -137,7 +227,7 @@ function taskMethodsOf(state: DrawerState): DrawerTaskMethods {
       progressTrackedTask(state, taskId, summary),
     completeExternalTask: (taskId: string, completion: ExternalTaskCompletion): boolean =>
       completeTrackedTask(state, taskId, completion),
-    close: (): void => closeSubagentWatchers(state),
+    close: (): void => closeTasks(state),
   };
 }
 
@@ -156,4 +246,4 @@ function subagentDiscoveryTimedOut(state: DrawerState, taskId: string): void {
 }
 
 export type { DrawerTaskMethods, StopTarget };
-export { subagentDiscoveryTimedOut, taskMethodsOf };
+export { isDrawerClosed, subagentDiscoveryTimedOut, taskMethodsOf };

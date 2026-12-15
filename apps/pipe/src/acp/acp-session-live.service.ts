@@ -1,5 +1,6 @@
 import type { AcpConnection, AcpMcpServer, AgyCommand, ParsedMcpServers } from "./acp.types.ts";
 import { upstreamModelOf } from "./acp-args.policy.ts";
+import { showCarriedRows } from "./acp-carried-launches.service.ts";
 import {
   ensureModelIds,
   mcpFolderNamesOf,
@@ -152,6 +153,10 @@ async function adoptOpenedSession(
     return;
   }
   showOwnedSchedules(state, live.drawer);
+  await showCarriedRows(state);
+  if (state.isClosed || state.live !== live) {
+    return;
+  }
   wakeup.attachLive(live);
   await wakeup.afterUserTurn();
 }

@@ -1,4 +1,4 @@
-import { type End, endEach, own, ownChild, waitFor } from "./_acp-owned-processes.ts";
+import { type End, endEach, type Killer, own, ownChild, waitFor } from "./_acp-owned-processes.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { parseJsonRecordLine, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { createLaunchWitness, type LaunchWitness, recordedLaunchOf } from "./acp-launch-witness.adapter.ts";
@@ -21,6 +21,8 @@ interface LaunchOptions {
   readonly conversationId?: string | undefined;
   readonly shell?: string | undefined;
   readonly args?: readonly string[] | undefined;
+  /** Started in the test runner's own process group, as a backend that makes no group for its command would. */
+  readonly isUngrouped?: boolean | undefined;
 }
 
 /** One test's own witness and processes: integration tests run side by side (`bunfig.toml`). */
@@ -52,7 +54,7 @@ async function inScene(options: SceneOptions, body: (scene: Scene) => Promise<vo
         [PATH_VARIABLE]: `${witness.binDir}:${Bun.env.PATH ?? ""}`,
         [CONVERSATION_VARIABLE]: how.conversationId ?? CONVERSATION,
       },
-      detached: true,
+      detached: how.isUngrouped !== true,
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
@@ -134,14 +136,19 @@ async function announcedCommand(witness: LaunchWitness, call: JsonRecord): Promi
 /** One call as `agy` makes it: the hook first, then the launch, which the shim records. */
 async function launchCall(
   scene: Scene,
-  call: { readonly callId: string; readonly command: string; readonly conversationId?: string },
+  call: {
+    readonly callId: string;
+    readonly command: string;
+    readonly conversationId?: string;
+    readonly isUngrouped?: boolean;
+  },
 ): Promise<Launched> {
   const { witness } = scene;
   const command = await announcedCommand(
     witness,
     commandCall(call.callId, call.command, call.conversationId),
   );
-  const child = scene.launch(command, { conversationId: call.conversationId });
+  const child = scene.launch(command, { conversationId: call.conversationId, isUngrouped: call.isUngrouped });
   await recorded(witness, call.callId);
   return child;
 }
@@ -153,6 +160,79 @@ function launchesIn(witness: LaunchWitness, ...names: readonly string[]): readon
 
 function isRunning(child: Launched): boolean {
   return child.exitCode === null && child.signalCode === null;
+}
+
+/**
+ * Whether the process of this pid still runs, asked of the system and of nothing under test: a pid no process has, or
+ * one whose process has exited and only waits to be reaped (state `Z`), does not. For a pid the test's own job named.
+ */
+function isProcessRunning(pid: number): boolean {
+  const listed = Bun.spawnSync(["ps", "-o", "stat=", "-p", String(pid)], {
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  const state = listed.stdout.toString().trim();
+  return state.length > 0 && !state.startsWith("Z");
+}
+
+/**
+ * Registers the whole process group a detached launch leads to be ended while its shell still runs: the shell's
+ * children are the test's own too, and ending the shell alone would leave them. Once the shell has been reaped its
+ * number names the group no longer, and nothing is signalled: a job whose members outlive its shell ends them itself
+ * (a file of the test's they run only as long as it exists).
+ */
+function ownGroup(host: Killer, child: Launched): End {
+  return own(() => {
+    if (!isRunning(child)) {
+      return;
+    }
+    try {
+      host.kill(-child.pid, "SIGKILL");
+    } catch (error: unknown) {
+      // No such group is a job that already ended whole.
+      if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
+        throw error;
+      }
+    }
+  });
+}
+
+/** What a launched job prints, read as it comes. */
+interface Heard {
+  /** Everything said so far, once that holds `wanted`. */
+  until(wanted: string): Promise<string>;
+  /** Everything said, once no process of the job holds its output open any more. */
+  rest(): Promise<string>;
+}
+
+function heard(child: Launched): Heard {
+  const reader = child.stdout.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  const hasMore = async (): Promise<boolean> => {
+    const chunk = await reader.read();
+    if (chunk.done) {
+      return false;
+    }
+    text += decoder.decode(chunk.value, { stream: true });
+    return true;
+  };
+  return {
+    until: async (wanted: string): Promise<string> => {
+      while (!text.includes(wanted)) {
+        if (!(await hasMore())) {
+          throw new Error(`the job ended before it said ${wanted}`);
+        }
+      }
+      return text;
+    },
+    rest: async (): Promise<string> => {
+      while (await hasMore()) {
+        // Read to the end.
+      }
+      return text;
+    },
+  };
 }
 
 /** Resolves once a launched command has printed something, so its shim has done its work and become the shell. */
@@ -168,15 +248,18 @@ async function waitReady(child: Launched): Promise<void> {
   }
 }
 
-export type { Launched, Scene, SceneOptions };
+export type { Heard, Launched, Scene, SceneOptions };
 export {
   announcedCommand,
   CONVERSATION,
   commandCall,
+  heard,
   inScene,
+  isProcessRunning,
   isRunning,
   launchCall,
   launchesIn,
+  ownGroup,
   recorded,
   runHook,
   runHookOn,

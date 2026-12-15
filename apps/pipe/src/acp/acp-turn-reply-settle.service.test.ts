@@ -260,6 +260,7 @@ test("Desktop gets its next turn while an agy cron is still scheduled", async ()
       response: {
         subtype: "error",
         error: expect.stringContaining(`Ask Gemini to stop schedule ${CRON_TASK_ID}`),
+        ...wireObject([["error_code", "unsupported_request"]]),
       },
     });
     expect(cronCompletionOf(world)).toBeUndefined();

@@ -80,7 +80,8 @@ interface ReconnectScene {
   /** The `index`th agent started dies, as `agy` does when it crashes: its ACP stream ends and no call's end comes. */
   crashAgent(index: number): void;
   say(text: string): void;
-  stop(taskId: string): Promise<JsonRecord | undefined>;
+  /** Desktop's `stop_task` of a row, and its answer; `requestId` tells a second request of one row from the first. */
+  stop(taskId: string, requestId?: string): Promise<JsonRecord | undefined>;
 }
 
 /** The translator's environment in the scene: the folders its witnesses are made in, and the PATH it finds `bash` on. */
@@ -198,8 +199,8 @@ function sceneOver(options: {
       stdin.push({ type: "user", uuid: `u-${requests}`, message: { role: "user", content: text } });
       requests += 1;
     },
-    stop: async (taskId: string): Promise<JsonRecord | undefined> => {
-      const id = `stop-${taskId}`;
+    stop: async (taskId: string, requestId?: string): Promise<JsonRecord | undefined> => {
+      const id = requestId ?? `stop-${taskId}`;
       const request = wireObject([
         ["subtype", "stop_task"],
         ["task_id", taskId],
@@ -249,7 +250,10 @@ async function inReconnectScene(body: (scene: ReconnectScene) => Promise<void>):
       argv: ["--model=claude-antigravity--gem-4-neon"],
       agy: createFakeAgy(() => ({ kind: "result", result: {} })),
     });
-    running = runAcpSession({ ...harness.deps, startAgy: over.startAgy }, stdin.iterable);
+    running = runAcpSession(
+      { ...harness.deps, startAgy: over.startAgy, carriedLaunches: opened.carried },
+      stdin.iterable,
+    );
     const scene = sceneOver({
       root,
       made: over.made,

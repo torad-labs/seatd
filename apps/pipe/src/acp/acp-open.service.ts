@@ -75,6 +75,7 @@ async function buildLiveSession(deps: AcpSessionDeps, options: Handshaken): Prom
     parentSessionId: options.acpSessionId,
     // A conversation asked for again, by a replacement or a resume, may hold children that finished unseen.
     isResumedConversation: options.resumeId !== undefined,
+    connection: options.connection,
   });
   drawer.setParentUuid(lastUuid);
   await sessionOptions.sessionRecord.identify({

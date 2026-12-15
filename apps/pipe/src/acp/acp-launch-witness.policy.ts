@@ -1,11 +1,13 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { numberField, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import { ARRIVAL_VERSION } from "./acp-launch-identity.policy.ts";
 
 /*
  * A PreToolUse hook knows the foreground call ID and the native task's conversation/step. It attaches one fresh
  * invocation ID as a shell comment using agy's documented argument overwrite. A supported -c shell on the
- * connection's PATH removes that comment and reports its own PID before exec. No command text or event ordering
- * is evidence of identity. A backend ignoring the annotation runs normally and leaves Stop unidentified.
+ * connection's PATH removes that comment and reports its own PID and that PID's start before exec. No command text
+ * or event ordering is evidence of identity. A backend ignoring the annotation runs normally and leaves Stop
+ * unidentified.
  */
 
 const RUN_COMMAND = "run_command";
@@ -118,7 +120,17 @@ function launchHooksFileOf(hookArgv: readonly string[]): JsonRecord {
   ]);
 }
 
-/** The shim only records the binding its own hook attached, strips the comment, and execs the original argv. */
+/** Where `/proc/<pid>/stat` writes a process's start, counted from its state, the first word after its command. */
+const STAT_START_WORD = 20;
+
+/**
+ * The shim only records the binding its own hook attached, strips the comment, and execs the original argv. What it
+ * records is its pid and the start of that pid's life, which `exec` keeps: `/proc/<pid>/stat`'s start on Linux, and
+ * where there is no `/proc` (macOS) the start's second as `ps` writes it in UTC. Both are forms the host's own
+ * process reads write (`@seatd/host/process-start`), so a stop compares them for equality and never by time. The
+ * line begins with the record's version (`acp-launch-identity.policy.ts`), so a later build never reads it as
+ * something else. A shim that cannot read its start records nothing, and the command runs all the same.
+ */
 function launchShimOf(options: {
   readonly dir: string;
   readonly realShell: string;
@@ -148,7 +160,18 @@ if [ "\${1-}" = -c ] && [ "$#" -ge 2 ]; then
         *)
           __seatd_file="$__seatd_d/launches/$__seatd_id"
           if [ -f "$__seatd_file" ]; then
-            (now=$(/bin/date +%s) && printf '%s %s\\n' "$$" "$now" >> "$__seatd_file") </dev/null >/dev/null 2>&1
+            (
+              set -f
+              if [ -r "/proc/$$/stat" ]; then
+                IFS= read -r __seatd_stat < "/proc/$$/stat" || exit
+                __seatd_close=') '
+                set -- \${__seatd_stat##*"$__seatd_close"}
+                __seatd_start=\${${STAT_START_WORD}-}
+              else
+                __seatd_start=$(LC_ALL=C TZ=UTC /bin/ps -o lstart= -p "$$") || exit
+              fi
+              [ -n "$__seatd_start" ] && printf '${ARRIVAL_VERSION} %s %s\\n' "$$" "$__seatd_start" >> "$__seatd_file"
+            ) </dev/null >/dev/null 2>&1
           fi
           __seatd_body=\${2#*"$__seatd_lf"}
           shift 2

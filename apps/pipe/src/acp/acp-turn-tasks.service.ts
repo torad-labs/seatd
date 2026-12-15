@@ -5,6 +5,8 @@ import { stringField } from "./acp-json.policy.ts";
 import { clearSubagentBindings, resolveTrackedTaskId } from "./acp-subagent-bindings.service.ts";
 import { abandonAwaitedStops } from "./acp-subagent-stop.service.ts";
 import { subagentStepFramesOf } from "./acp-subagent-transcript.policy.ts";
+import { lifecycleOfName, noteRow, noteRowEnded, siblingRowOf } from "./acp-task-lifecycle.service.ts";
+import { backgroundingOf } from "./acp-task-release.service.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 import { emitBackgroundTasksSnapshot } from "./acp-turn-stream.service.ts";
 
@@ -74,6 +76,7 @@ function startTrackedToolTask(state: DrawerState, toolCallId: string, card: Tool
   }
   const rowId = state.deps.newTaskRowId?.() ?? toolCallId;
   state.trackedTasks.set(toolCallId, { ...card.trackedTask, rowId });
+  noteRow(state, toolCallId, { rowId, isTask: false });
   state.deps.writeLine(
     taskStartedFrame(state.frameContext, { taskId: rowId, toolUseId: toolCallId, ...card.trackedTask }),
   );
@@ -135,13 +138,20 @@ function completeTrackedTask(
   }
   stopSubagentWatcher(state, taskId);
   abandonAwaitedStops(state, taskId);
+  // A stop is made of the invocation, whichever of its rows Desktop named: both rows end as that stop.
+  const sibling = siblingRowOf(state, taskId);
+  const siblingTask = state.trackedTasks.get(sibling ?? "");
+  const isStopped = tracked.isStopped === true || siblingTask?.isStopped === true;
+  const isStopPending = tracked.isStopPending === true || siblingTask?.isStopPending === true;
   state.trackedTasks.delete(taskId);
   let { status } = completion;
-  if (tracked.isStopped === true) {
+  if (isStopped || (isStopPending && status !== "completed")) {
     status = "stopped";
   }
   clearSubagentBindings(state, taskId, { shouldRetire: completion.shouldRetire ?? true });
   state.completedTools.add(taskId);
+  noteRowEnded(state, taskId);
+  state.deps.launchBindings?.noteRowEnded?.(tracked.rowId);
   let text = completion.summary.trim();
   if (text.length === 0) {
     text = tracked.description;
@@ -158,6 +168,14 @@ function completeTrackedTask(
   );
   if (tracked.taskType === "local_agent" || tracked.isBackgrounded) {
     emitBackgroundTasksSnapshot(state);
+  }
+  // The call was stopped and seen to end: the task `agy` left of it has no result to wait for, and ends with it.
+  if (
+    tracked.isStopped === true &&
+    sibling !== undefined &&
+    sibling === lifecycleOfName(state, taskId)?.alias
+  ) {
+    completeTrackedTask(state, sibling, { status: "stopped", summary: "Stopped" });
   }
   return true;
 }
@@ -185,9 +203,14 @@ function completeKilledSubagents(state: DrawerState, toolCallId: string, status:
   }
 }
 
+/**
+ * True while work `agy` released still runs. A command whose turn was interrupted from under it is listed, but is not
+ * such work: nothing shows it still runs, so it never ends a later turn at its reply.
+ */
 function hasBackgroundTasks(state: DrawerState): boolean {
-  for (const tracked of state.trackedTasks.values()) {
-    if (tracked.taskType === "local_agent" || tracked.isBackgrounded) {
+  for (const [name, tracked] of state.trackedTasks) {
+    const isUnconfirmed = lifecycleOfName(state, name)?.phase === "unconfirmed";
+    if (tracked.taskType === "local_agent" || (tracked.isBackgrounded && !isUnconfirmed)) {
       return true;
     }
   }
@@ -195,20 +218,7 @@ function hasBackgroundTasks(state: DrawerState): boolean {
 }
 
 function backgroundTrackedTasks(state: DrawerState, toolUseId: string | undefined): boolean {
-  if (toolUseId !== undefined) {
-    const tracked = state.trackedTasks.get(toolUseId);
-    if (tracked === undefined) {
-      return false;
-    }
-    state.trackedTasks.set(toolUseId, { ...tracked, isBackgrounded: true });
-    emitBackgroundTasksSnapshot(state);
-    return true;
-  }
-  for (const [taskId, tracked] of state.trackedTasks.entries()) {
-    state.trackedTasks.set(taskId, { ...tracked, isBackgrounded: true });
-  }
-  emitBackgroundTasksSnapshot(state);
-  return state.trackedTasks.size > 0;
+  return backgroundingOf(state, { toolUseId }).isReleased;
 }
 
 /** Stops every subagent transcript watcher and forgets what each was bound to. */

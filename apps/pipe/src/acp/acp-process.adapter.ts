@@ -19,6 +19,7 @@ import { type AgyRegistration, createAgyRegistration } from "./acp-agy-registrat
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { parseClaudeArgs } from "./acp-args.policy.ts";
 import { type AcpBridgeConfig, parseAcpBridgeConfig } from "./acp-bridge-config.policy.ts";
+import { sessionIdsOf } from "./acp-carried-launches.policy.ts";
 import { type ConnectionWitnesses, createConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
 import {
   createContextBaselineStore,
@@ -43,6 +44,7 @@ import { readClaudeMemory } from "./acp-memory.adapter.ts";
 import { desktopModelIdsOf } from "./acp-model-ids.policy.ts";
 import { readOwnMcpServers } from "./acp-own-mcp.adapter.ts";
 import { ownedScheduleClock } from "./acp-owned-schedules.service.ts";
+import { type LauncherWatch, launcherWatchOf } from "./acp-parent-watch.adapter.ts";
 import type { PeerEnv, PeerInbox, PeerInboxOptions } from "./acp-peer.types.ts";
 import { openAcpPeerInbox } from "./acp-peer-inbox.service.ts";
 import { canNamePeerSocket } from "./acp-peer-record.policy.ts";
@@ -204,6 +206,7 @@ async function createAcpProcessDeps(options: AcpProcessOptions): Promise<AcpSess
       process.stdout.write(`${JSON.stringify(line)}\n`);
     },
     log,
+    carriedLaunches: options.witnesses?.carried,
     ...(await ownSetupOf(options, files)),
     startSdkBridge: startSdkMcpBridge,
     openTranscript,
@@ -244,7 +247,11 @@ function shutdownBoundOf(bridge: AcpBridgeConfig): number | undefined {
   return undefined;
 }
 
-async function runAcpProcess(bridge: AcpBridgeConfig, signals: AcpShutdownSignals): Promise<void> {
+async function runAcpProcess(
+  bridge: AcpBridgeConfig,
+  signals: AcpShutdownSignals,
+  launcher: LauncherWatch,
+): Promise<void> {
   const launch = parseClaudeArgs(bridge.restArgv, {
     fallbackVersion: await resolveFallbackClaudeVersion(bridge.restArgv, Bun.env),
   });
@@ -252,12 +259,21 @@ async function runAcpProcess(bridge: AcpBridgeConfig, signals: AcpShutdownSignal
   const agy = createTranslatorAgyState(Bun.env.HOME, bridge.agyReads);
   let witnesses: ConnectionWitnesses | undefined;
   if (bridge.hasLaunchWitness === true) {
+    const { runs, resumes, hostSessionId } = sessionIdsOf({
+      resume: launch.resume,
+      sessionId: launch.sessionId,
+      argv: bridge.restArgv,
+      hostSessionId: Bun.env.CLAUDE_CODE_HOST_SESSION_ID,
+    });
     witnesses = createConnectionWitnesses({
       env: Bun.env,
       isScheduleDenied: bridge.isScheduleOwner === true,
+      session: { id: runs, hostSessionId },
       log,
     });
     signals.cleanup.add((): void => witnesses?.closeAll());
+    // The commands an earlier translator of this session left running are this one's to account for.
+    witnesses.takeOver({ resumeId: resumes, hostSessionId });
   }
   let registration: AgyRegistration | undefined;
   if (bridge.hasMcpFolder === true) {
@@ -265,8 +281,8 @@ async function runAcpProcess(bridge: AcpBridgeConfig, signals: AcpShutdownSignal
     signals.cleanup.add((): void => registration?.close());
   }
   const deps = await createAcpProcessDeps({ bridge, launch, cwd, agy, witnesses, registration });
-  await runAcpSession(deps, linesOfBytes(process.stdin), {
-    shutdown: signals.requested,
+  await runAcpSession({ ...deps, isLauncherGone: launcher.isGone }, linesOfBytes(process.stdin), {
+    shutdown: Promise.race([signals.requested, launcher.closing]),
     onPart: signals.cleanup.add,
   });
 }
@@ -275,8 +291,10 @@ async function runAcpProcess(bridge: AcpBridgeConfig, signals: AcpShutdownSignal
 async function runAcp(argv: readonly string[]): Promise<number> {
   const bridge = parseAcpBridgeConfig(argv, Bun.env.HOME);
   const signals = acpShutdownSignals(shutdownBoundOf(bridge));
+  // Read before anything waits: the parent this process has now is the one that started it.
+  const launcher = launcherWatchOf({ boundMs: shutdownBoundOf(bridge), endWithin: signals.endWithin, log });
   try {
-    await runAcpProcess(bridge, signals);
+    await runAcpProcess(bridge, signals, launcher);
     return signals.exitStatus();
   } finally {
     // Whatever a step still waiting at the end made (a SessionStart hook's env file among them) goes with the process.

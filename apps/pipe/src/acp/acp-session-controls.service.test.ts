@@ -167,11 +167,20 @@ async function runTasksAndUsageScenario(): Promise<SessionHarness> {
   return harness;
 }
 
-test("answers get_context_usage from fallback agy transcript usage and handles background_tasks", async () => {
+test("answers get_context_usage from fallback agy transcript usage, and background_tasks by what is so", async () => {
   const harness = await runTasksAndUsageScenario();
-  expect(findControlReply(harness.emitted, "bg-1")).toMatchObject({
-    response: { subtype: "success", response: { backgrounded: true } },
-  });
+  // The command is still agy's foreground call: nothing was released, and Desktop is told so in as many words.
+  const answer = recordField(findControlReply(harness.emitted, "bg-1"), "response");
+  expect(answer?.subtype).toBe("success");
+  const said = recordField(answer, "response");
+  expect(said?.backgrounded).toBe(false);
+  expect(said?.error_code).toBe("unsupported_request");
+  expect(stringField(said, "reason")).toContain("agy offers no way");
+  const row = harness.emitted.find(
+    (line) => line.subtype === "task_started" && line.tool_use_id === "bash-1",
+  );
+  expect(row?.is_backgrounded).toBe(false);
+  expect(harness.emitted.some((line) => line.subtype === "background_tasks_changed")).toBe(false);
   expect(harness.emitted).toContainEqual(
     expect.objectContaining({ type: "system", subtype: "thinking_tokens" }),
   );

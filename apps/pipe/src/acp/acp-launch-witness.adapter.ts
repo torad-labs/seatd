@@ -7,6 +7,7 @@ import {
 } from "../adapters/host-files/launch-witness-files.adapter.ts";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
 import { ACP_LAUNCH_HOOK_FLAG } from "../pipe/pipe-model-launch.policy.ts";
+import { generationOf } from "./acp-carried-records.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { parseJsonRecordLine } from "./acp-json.policy.ts";
 import { type LaunchIdentity, launchIdentityOf } from "./acp-launch-identity.policy.ts";
@@ -18,10 +19,13 @@ import {
   launchShimOf,
   WITNESSED_SHELLS,
 } from "./acp-launch-witness.policy.ts";
+import type { WitnessedRow } from "./acp-task-lifecycle.types.ts";
 
 /*
- * The launch witness of a `seatd-pipe --acp` process (`acp-launch-witness.policy.ts`): its private folder, removed with its connection, and the hook `agy` runs from it, which is this program started as
- * `seatd-pipe --acp-launch-hook <folder>`.
+ * The launch witness of a `seatd-pipe --acp` process (`acp-launch-witness.policy.ts`): its private folder, and the
+ * hook `agy` runs from it, which is this program started as `seatd-pipe --acp-launch-hook <folder>`. A witness made
+ * here alone is removed whole with its connection; the process's witnesses keep the records of a command that
+ * outlives the connection (`acp-connection-witnesses.adapter.ts`).
  */
 
 const BOUND_LAUNCH_FLAG = "--bound-launch";
@@ -34,6 +38,12 @@ interface LaunchWitness {
   readonly dir: string;
   /** Put first on `agy`'s PATH. */
   readonly binDir: string;
+  /** The connection the witness is of (`generationOf`, `acp-carried-records.policy.ts`). */
+  readonly generation: string;
+  /** Desktop was shown a row for a command of this connection; none where rows are not recorded. */
+  readonly noteRow?: ((row: WitnessedRow) => void) | undefined;
+  /** That row was told its end. */
+  readonly noteRowEnded?: ((rowId: string) => void) | undefined;
   close(): void;
 }
 
@@ -41,8 +51,37 @@ interface LaunchWitnessOptions {
   readonly env: Readonly<Record<string, string | undefined>>;
   /** The hook refuses `agy`'s native `schedule`, which the session runs itself. */
   readonly isScheduleDenied: boolean;
+  /** The connection the witness is made for; the process's next when none is given. */
+  readonly generation?: string | undefined;
+  /** The folder's owner record, for a folder that may outlive its connection; none removes it whole on close. */
+  readonly ownerJson?: string | undefined;
   log(line: string): void;
 }
+
+/** A translator's own random name: no two translators share one, on this boot or another. */
+function newEpoch(): string {
+  return crypto.randomUUID().replaceAll("-", "");
+}
+
+/** The generations of one translator's connections, in the order they were made. */
+interface Generations {
+  readonly epoch: string;
+  next(): string;
+}
+
+function createGenerations(epoch: string = newEpoch()): Generations {
+  let made = 0;
+  return {
+    epoch,
+    next: (): string => {
+      made += 1;
+      return generationOf(epoch, made);
+    },
+  };
+}
+
+/** This process's own generations: every `agy` connection it makes is named by one. */
+const processGenerations: Generations = createGenerations();
 
 /** Do not put a user's directory name into shell input. */
 function scopeOf(dir: string): string {
@@ -78,6 +117,7 @@ function recordedLaunchOf(
 function createLaunchWitness(options: LaunchWitnessOptions): LaunchWitness | undefined {
   const { env } = options;
   const self = ownSelfCommand(undefined);
+  const generation = options.generation ?? processGenerations.next();
   const name = `seatd-pipe-launches-${crypto.randomUUID()}`;
   let failure = "no runtime folder";
   for (const root of runtimeRootsOf(env)) {
@@ -100,10 +140,12 @@ function createLaunchWitness(options: LaunchWitnessOptions): LaunchWitness | und
       createLaunchWitnessDirSync(root, name, {
         hooksJson: JSON.stringify(launchHooksFileOf(hookArgv)),
         shims,
+        ownerJson: options.ownerJson,
       });
       return {
         dir,
         binDir: `${dir}/bin`,
+        generation,
         close: (): void => removeLaunchWitnessDirSync(dir),
       };
     } catch (error: unknown) {
@@ -146,5 +188,12 @@ async function runAcpLaunchHook(argv: readonly string[]): Promise<number> {
   return 0;
 }
 
-export type { LaunchWitness };
-export { createLaunchWitness, recordedLaunchOf, runAcpLaunchHook };
+export type { Generations, LaunchWitness };
+export {
+  createGenerations,
+  createLaunchWitness,
+  processGenerations,
+  recordedLaunchOf,
+  runAcpLaunchHook,
+  runtimeRootsOf,
+};

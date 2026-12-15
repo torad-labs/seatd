@@ -9,7 +9,7 @@ import {
   STEP,
   waitReady,
 } from "./_acp-launch-witness-scene.ts";
-import { type End, endEach, endOwned, ownChild, ownFolder, waitFor } from "./_acp-owned-processes.ts";
+import { type End, endEach, endOwned, ownFolder, waitFor } from "./_acp-owned-processes.ts";
 import {
   COMMAND,
   CONVERSATION,
@@ -18,6 +18,7 @@ import {
   type ReconnectScene,
   runtimeEnvOf,
 } from "./_acp-reconnect-scene.ts";
+import { startedUnder } from "./_acp-reconnect-shells.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { parseClaudeArgs } from "./acp-args.policy.ts";
@@ -41,37 +42,6 @@ const REPLACED_TEST_MS = 30_000;
 
 // A test Bun timed out never reached its `finally`: the file's own scope ends what it left.
 afterAll(endOwned);
-
-type Launched = Bun.Subprocess<"ignore", "pipe", "pipe">;
-
-/** A command as an `agy` of `witness` starts it: `bash -c` on that connection's PATH, leading its own group. */
-function startedUnder(
-  witness: LaunchWitness,
-  started: End[],
-  command: string,
-  loadedShim?: string,
-): Launched {
-  let argv = ["bash", "-c", command];
-  if (loadedShim !== undefined) {
-    // The shell has loaded its original shim, even though its old connection's directory is gone.
-    argv = ["/bin/sh", "-c", loadedShim, "bash", "-c", command];
-  }
-  const child = Bun.spawn(argv, {
-    env: {
-      ...Bun.env,
-      ...Object.fromEntries([
-        ["PATH", `${witness.binDir}:${Bun.env.PATH ?? ""}`],
-        ["ANTIGRAVITY_CONVERSATION_ID", CONVERSATION],
-      ]),
-    },
-    detached: true,
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  started.push(ownChild(child));
-  return child;
-}
 
 async function folderExists(witness: LaunchWitness): Promise<boolean> {
   return await Bun.file(`${witness.dir}/.agents/hooks.json`).exists();
@@ -160,10 +130,10 @@ test(
         const { old, shim, next } = await resumedConnection(scene);
         const line = await announcedCommand(next, commandCall(OPEN_CALL, COMMAND, CONVERSATION));
         // A shell of the dead `agy`, started after the new call was announced, finds nothing of the new connection's.
-        const late = startedUnder(old, started, line, shim);
+        const late = startedUnder(old, started, { command: line, loadedShim: shim });
         await waitReady(late);
         expect(attributedPid(next, OPEN_CALL)).toBeUndefined();
-        const resumed = startedUnder(next, started, line);
+        const resumed = startedUnder(next, started, { command: line });
         await waitReady(resumed);
         await recorded(next, OPEN_CALL);
         expect(attributedPid(next, OPEN_CALL)).toBe(resumed.pid);
@@ -202,14 +172,14 @@ async function answeredBeforeItsShellReads(
       const line = await announcedCommand(next, commandCall(OPEN_CALL, COMMAND, CONVERSATION));
       await scene.agentSays(answer);
       await waitUntil(() => scene.emitted.some(isHeard), "the session to hear the answer");
-      const resumed = startedUnder(next, started, line);
+      const resumed = startedUnder(next, started, { command: line });
       await waitReady(resumed);
       await recorded(next, OPEN_CALL);
       const later = await announcedCommand(next, {
         ...commandCall(LATER_CALL, COMMAND, CONVERSATION),
         stepIdx: STEP + 1,
       });
-      const second = startedUnder(next, started, later);
+      const second = startedUnder(next, started, { command: later });
       await waitReady(second);
       await recorded(next, LATER_CALL);
       result = {
@@ -255,6 +225,11 @@ test(
   REPLACED_TEST_MS,
 );
 
+/** The launch witness folders left under a runtime folder, by name. */
+async function foldersLeftIn(root: string): Promise<readonly string[]> {
+  return await Array.fromAsync(new Bun.Glob("seatd-pipe-launches-*").scan({ cwd: root, onlyFiles: false }));
+}
+
 test("an agent that cannot be started leaves no folder of its connection", async () => {
   const root = `/tmp/acpr.${crypto.randomUUID()}`;
   const endFolder = ownFolder(root);
@@ -265,16 +240,18 @@ test("an agent that cannot be started leaves no folder of its connection", async
     if (witness === undefined) {
       throw new Error("no witness could be made");
     }
+    expect(await foldersLeftIn(root)).toHaveLength(1);
     const bridge = parseAcpBridgeConfig(["--acp-bin", `${root}/no-such-agent`], root);
     const { connection } = createBunAcpConnection(parseClaudeArgs([]), { bridge, cwd: root, env, witness });
     expect(connection).toBeUndefined();
-    expect(await folderExists(witness)).toBe(false);
+    // It showed Desktop no command, so nothing of it is kept: the whole folder is gone, not its hook alone.
+    expect(await foldersLeftIn(root)).toEqual([]);
   } finally {
     endFolder();
   }
 });
 
-test("a process that ends leaves no folder of any connection it started", async () => {
+test("a process that ends leaves no folder of a connection that showed Desktop no command", async () => {
   const root = `/tmp/acpr.${crypto.randomUUID()}`;
   const endFolder = ownFolder(root);
   try {
@@ -287,9 +264,10 @@ test("a process that ends leaves no folder of any connection it started", async 
     }
     expect(first.dir).not.toBe(second.dir);
     expect(await folderExists(first)).toBe(true);
+    expect(await foldersLeftIn(root)).toHaveLength(2);
     witnesses.closeAll();
-    expect(await folderExists(first)).toBe(false);
-    expect(await folderExists(second)).toBe(false);
+    // What a folder with a command's row keeps instead is held in `acp-carried-takeover.adapter.integration.test.ts`.
+    expect(await foldersLeftIn(root)).toEqual([]);
   } finally {
     endFolder();
   }

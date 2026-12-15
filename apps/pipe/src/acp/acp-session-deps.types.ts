@@ -9,6 +9,7 @@ import type { SettingsHooks } from "./acp-hook-edge.types.ts";
 import type { McpShare } from "./acp-mcp-share.types.ts";
 import type { OwnMcpServer } from "./acp-mcp-status.types.ts";
 import type { PeerEdges } from "./acp-peer.types.ts";
+import type { ActiveTaskSummary, TrackedTaskKind } from "./acp-task.types.ts";
 
 /*
  * The edges of a `seatd-pipe --acp` session beyond `acp.types.ts`'s `AcpSessionDeps`, which extends this: what the
@@ -17,10 +18,23 @@ import type { PeerEdges } from "./acp-peer.types.ts";
  */
 
 /**
- * What stopping a command did: signalled its group, found it not running, found its launch ambiguous, or could not
- * tell which process runs it, which says nothing of whether it still does.
+ * What stopping a command did. Only `stopped` and `pending` signalled anything, and only `stopped` saw an exit:
+ * - `stopped`: its process group was signalled, and every process of that group was then seen to have ended;
+ * - `pending`: its group was signalled and was not seen to end while the stop waited, so it may still run;
+ * - `none`: its launch was witnessed and its group verified to hold no running process;
+ * - `ambiguous`: more than one launch claims the task;
+ * - `unidentified`: no launch of it was witnessed, which says nothing of whether it runs;
+ * - `unverified`: its launch was witnessed, and the host would not say which processes are that launch's now;
+ * - `unversioned`: its launch was recorded by another build, in a form this one does not read as a process.
  */
-type CommandStop = "stopped" | "none" | "ambiguous" | "unidentified";
+type CommandStop =
+  | "stopped"
+  | "pending"
+  | "none"
+  | "ambiguous"
+  | "unidentified"
+  | "unverified"
+  | "unversioned";
 
 /**
  * The command a `stop_task` names: its task, which is the `run_command` call itself or the task `agy` made of that
@@ -31,11 +45,19 @@ interface CommandStopTarget {
   readonly command: string | undefined;
 }
 
-/** What a command stop did, and, when its launch was witnessed, every name that launch is known by. */
-interface CommandStopResult {
-  readonly outcome: CommandStop;
-  readonly knownAs?: readonly string[] | undefined;
-}
+/**
+ * What a command stop did. A signalled launch carries every name it is known by; one not yet seen to end also
+ * carries `ended`, which settles `true` once its whole group is seen to have ended and `false` when its connection
+ * closes first, with nothing seen.
+ */
+type CommandStopResult =
+  | { readonly outcome: "stopped"; readonly knownAs?: readonly string[] | undefined }
+  | {
+      readonly outcome: "pending";
+      readonly knownAs?: readonly string[] | undefined;
+      readonly ended: Promise<boolean>;
+    }
+  | { readonly outcome: Exclude<CommandStop, "stopped" | "pending"> };
 
 /**
  * What one `agy` connection's own launch witness (`acp-launch-witness.adapter.ts`) does for the commands that
@@ -43,9 +65,57 @@ interface CommandStopResult {
  */
 interface ConnectionLaunches {
   /**
-   * Stops only through a handle bound to this invocation. Without one, it must not signal or report exit.
+   * Stops only through a handle bound to this invocation. Without one, it must not signal or report exit. A launch
+   * already signalled is not signalled again: a second stop of it waits on the same exit.
    */
   stopCommand(target: CommandStopTarget): Promise<CommandStopResult>;
+  /**
+   * Watches the witnessed launch and signals nothing: `true` once its whole group is seen gone, `false` when the
+   * connection closes first. Nothing when the launch is not verified as this connection's, or it has no witness.
+   */
+  watchCommand?(target: CommandStopTarget): Promise<boolean> | undefined;
+}
+
+/** A row Desktop is still shown for a command of an earlier connection (`acp-carried-launches.policy.ts`). */
+interface CarriedRow {
+  readonly rowId: string;
+  /** The id Desktop knows the row's tool use by. */
+  readonly toolUseId: string;
+  readonly taskType: TrackedTaskKind;
+  readonly isBackgrounded: boolean;
+  /** The connection the command was started on. */
+  readonly generation: string;
+  /** What the row said, when this translator drew it itself; none for a row another translator left. */
+  readonly description: string | undefined;
+}
+
+/** What became of a carried command, read now (`CarriedClass`, `acp-carried-launches.policy.ts`). */
+type CarriedState =
+  | { readonly kind: "restored" }
+  | { readonly kind: "gone" }
+  | { readonly kind: "unresolved"; readonly words: string };
+
+/**
+ * The commands that outlived the connection they were started on, in the runtime folders this translator holds
+ * (`acp-connection-witnesses.adapter.ts`): its own earlier connections', and those it took over from a translator of
+ * the same session. Each is reached by its row alone, through the folder it was recorded in, and by no name.
+ */
+interface CarriedLaunches {
+  /** The rows still recorded, read now. */
+  rows(): readonly CarriedRow[];
+  /** What the host says of the row's command now. Nothing is signalled. */
+  stateOf(rowId: string): Promise<CarriedState | undefined>;
+  /** Stops the row's command through its own folder's witness, as `ConnectionLaunches.stopCommand` does. */
+  stop(rowId: string): Promise<CommandStopResult | undefined>;
+  /** `true` once the row's command is seen gone, `false` when the translator ends first; nothing when unverified. */
+  watch(rowId: string): Promise<boolean> | undefined;
+  /** Desktop is shown the row: it is listed among the running rows until it is forgotten. */
+  list(row: ActiveTaskSummary): void;
+  listed(): readonly ActiveTaskSummary[];
+  /** The row has been told its end: its record is removed, and it is listed no longer. */
+  forget(rowId: string): void;
+  /** Whether a row is recorded in a folder this translator does not hold, where nothing of it can be verified. */
+  isHeldElsewhere(rowId: string): boolean;
 }
 
 interface OwnedScheduleClock {
@@ -55,6 +125,13 @@ interface OwnedScheduleClock {
 
 interface AcpSessionEdges extends PeerEdges {
   readonly ownedScheduleClock?: OwnedScheduleClock | undefined;
+  /** The commands that outlived their connection; none where launches are not witnessed. */
+  readonly carriedLaunches?: CarriedLaunches | undefined;
+  /**
+   * Whether the launcher that started this translator is gone (`acp-parent-watch.adapter.ts`). The session is then
+   * closed with nobody to wait for: `agy` is ended at once and its connection closed before the transcript is flushed.
+   */
+  isLauncherGone?(): boolean;
   /** The Claude Code settings hooks the session runs (`acp-hooks.service.ts`); none runs none. */
   readonly hooks?: SettingsHooks | undefined;
   /** The servers the person keeps from the agent or routes through the bridge, read once at start (`--acp-mcp-share`). */
@@ -99,10 +176,23 @@ interface AcpSessionEdges extends PeerEdges {
   readonly cancelTimeoutMs?: number | undefined;
   /** Bounded grace (ms) after open/resume to wait for `available_commands_update` before settling local skill roster. */
   readonly rosterSettleMs?: number | undefined;
+  /**
+   * How long (ms) a command stop that saw its command gone only after it had answered leaves `agy` to report that
+   * command's own outcome, before the task ends as stopped (`acp-session-stop.service.ts`).
+   */
+  readonly stopSettleMs?: number | undefined;
+  /**
+   * How long (ms) a subagent stop whose cancel was sent waits for `agy` to tell that subagent's end before it answers
+   * that the end is not confirmed (`acp-session-stop.service.ts`).
+   */
+  readonly stopConfirmMs?: number | undefined;
 }
 
 export type {
   AcpSessionEdges,
+  CarriedLaunches,
+  CarriedRow,
+  CarriedState,
   CommandStop,
   CommandStopResult,
   CommandStopTarget,

@@ -237,7 +237,7 @@ test("preserves monotonic step_index when present on agy transcript steps", () =
   ]);
 });
 
-test("classifies still-running/cron nudges as running and terminal Task id / one-shot timer messages by outcome", () => {
+test("a task ends by its own banner alone: nudges, schedule prompts and unknown wording leave it running", () => {
   const chunk = [
     JSON.stringify({
       type: "SYSTEM_MESSAGE",
@@ -278,7 +278,7 @@ test("classifies still-running/cron nudges as running and terminal Task id / one
   expect(parseWakeupStepsFromChunk(chunk)).toMatchObject([
     { kind: "wakeup_message", sender: "sess/task-9558", taskId: undefined, status: "running" },
     { kind: "wakeup_message", sender: "sess/task-4436", taskId: undefined, status: "running" },
-    { kind: "wakeup_message", sender: "sess/task-73", taskId: undefined, status: "completed" },
+    { kind: "wakeup_message", sender: "sess/task-73", taskId: undefined, status: "running" },
     { kind: "wakeup_message", sender: "sess/task-9558", taskId: "sess/task-9558", status: "stopped" },
     { kind: "wakeup_message", sender: "sess/task-9559", taskId: "sess/task-9559", status: "failed" },
     { kind: "wakeup_message", sender: "sess/task-9560", taskId: "sess/task-9560", status: "completed" },

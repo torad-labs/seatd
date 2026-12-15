@@ -1,24 +1,37 @@
-import type { JsonRecord, JsonValue, ToolCard, TurnEnd } from "./acp.types.ts";
+import type { JsonRecord, ToolCard, TurnEnd } from "./acp.types.ts";
 import type { Compaction } from "./acp-compaction.types.ts";
 import { toolResultTextOf } from "./acp-control.policy.ts";
-import { resultFrame, toolResultBlockOf, toolResultFrame } from "./acp-frames.policy.ts";
+import { resultFrame } from "./acp-frames.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
-import { bindSubagentConversationId, hasBoundSubagentConversation } from "./acp-subagent-bindings.service.ts";
+import { bindSubagentConversationId } from "./acp-subagent-bindings.service.ts";
 import { stopAwaitedSubagent } from "./acp-subagent-stop.service.ts";
 import { conversationIdFromUpdate } from "./acp-subagent-transcript.policy.ts";
+import {
+  callOfTask,
+  faceOf,
+  lifecycleOfName,
+  lifecycleOfRow,
+  noteCallOver,
+  noteReleased,
+  openCall,
+} from "./acp-task-lifecycle.service.ts";
+import type { ScheduleKind, TaskLifecycle } from "./acp-task-lifecycle.types.ts";
+import {
+  type BackgroundingAnswer,
+  type BackgroundingRequest,
+  backgroundingOf,
+  isResultOfAnotherCall,
+  keepInterruptedCommand,
+  showTaskOfResult,
+} from "./acp-task-release.service.ts";
+import { endUnconfirmedCommand, watchInterruptedCommand } from "./acp-task-unconfirmed.service.ts";
 import { toolCardOf } from "./acp-tool-cards.policy.ts";
 import { compactTranscript, endCompactingShown, showCompacting } from "./acp-turn-compaction.service.ts";
 import type { DrawerState, TurnDrawerDeps } from "./acp-turn-drawer.types.ts";
-import { registerTrackedTask } from "./acp-turn-external-tasks.service.ts";
 import { type DrawerRecordMethods, recordMethodsOf } from "./acp-turn-records.service.ts";
+import { emitToolResultFrame, keepLocalAgentAlive } from "./acp-turn-results.service.ts";
 import { type DrawerTaskMethods, subagentDiscoveryTimedOut, taskMethodsOf } from "./acp-turn-stop.service.ts";
-import {
-  appendChunk,
-  closeMessage,
-  createDrawerState,
-  emitToolUse,
-  recordTranscript,
-} from "./acp-turn-stream.service.ts";
+import { appendChunk, closeMessage, createDrawerState, emitToolUse } from "./acp-turn-stream.service.ts";
 import {
   completeKilledSubagents,
   completeTrackedTask,
@@ -28,7 +41,6 @@ import {
   stopSubagentWatcher,
   taskStatusOf,
 } from "./acp-turn-tasks.service.ts";
-import { backgroundTaskFromText } from "./acp-wakeup.policy.ts";
 
 /* Coordinates turn drawing and task updates (`local_agent`, `local_bash`), in a turn and after its `result`. */
 
@@ -52,6 +64,19 @@ interface TurnDrawer extends DrawerTaskMethods, DrawerRecordMethods {
   compact(compaction: Compaction): void;
   endTurn(end: TurnEnd): void;
   flushTranscript(): Promise<void>;
+  /** Whether the named work, or all of it when none is named, holds no turn; nothing is moved by asking. */
+  backgroundingOf(request: BackgroundingRequest): BackgroundingAnswer;
+  /** The ACP call a task name is of, when that is known exactly; nothing when it is not. */
+  callOfTask(taskName: string): string | undefined;
+  /** For a schedule's task or call, whether its `schedule` call's own arguments made it a timer or a cron. */
+  scheduleKindOf(name: string): ScheduleKind | undefined;
+  /** The invocation a Desktop row is of: its call's row and its task's row are of the same one. */
+  lifecycleOfRow(rowId: string): TaskLifecycle | undefined;
+  /**
+   * A stop found the command's launch gone and signalled nothing: ends the row of a command not seen to end since
+   * its turn was interrupted, and says whether it did. Any other row is left to what `agy` reports of it.
+   */
+  endUnconfirmedTask(taskId: string): boolean;
 }
 
 const UNFINISHED_CALL_TEXT = "The turn ended while agy was still running this call.";
@@ -62,83 +87,12 @@ const MODEL_DRAWN_UPDATES: ReadonlySet<string> = new Set([
   "tool_call",
 ]);
 
-function emitToolResultFrame(
-  state: DrawerState,
-  toolCallId: string,
-  options: { readonly text: string; readonly isError: boolean },
-): void {
-  if (state.settledToolUses.has(toolCallId)) {
-    return;
-  }
-  state.settledToolUses.add(toolCallId);
-  closeMessage(state, "tool_use");
-  const content: readonly JsonValue[] = [toolResultBlockOf(toolCallId, options)];
-  const uuid = state.deps.uuid();
-  state.deps.writeLine(toolResultFrame(state.deps.owner.sessionId, content, { uuid }));
-  state.unansweredToolUses.delete(toolCallId);
-  if (!state.compactedToolUses.delete(toolCallId)) {
-    recordTranscript(state, { kind: "user", uuid, message: { role: "user", content } }, "tool result");
-  }
-}
-
-function canTrackAsyncSubagent(state: DrawerState, toolCallId: string, text: string): boolean {
-  const isErrorText = text.trim().length > 0 && conversationIdFromUpdate({ rawOutput: text }) === undefined;
-  if (isErrorText && !state.authoritativeSubagentTasks.has(toolCallId)) {
-    return false;
-  }
-  return hasBoundSubagentConversation(state, toolCallId) || state.subagentWatchers.has(toolCallId);
-}
-
-function keepLocalAgentAlive(
-  state: DrawerState,
-  toolCallId: string,
-  options: { readonly status: string; readonly text: string; readonly isOutsideTurn: boolean },
-): boolean {
-  const tracked = state.trackedTasks.get(toolCallId);
-  if (tracked?.taskType !== "local_agent" || options.status !== "completed") {
-    return false;
-  }
-  if (
-    options.isOutsideTurn &&
-    state.settledToolUses.has(toolCallId) &&
-    !state.answeredAtTurnEnd.has(toolCallId)
-  ) {
-    return true;
-  }
-  if (!canTrackAsyncSubagent(state, toolCallId, options.text)) {
-    return false;
-  }
-  if (options.isOutsideTurn) {
-    state.settledToolUses.add(toolCallId);
-  } else {
-    let spawnText = options.text;
-    if (spawnText.length === 0) {
-      spawnText = "Subagent running in background";
-    }
-    emitToolResultFrame(state, toolCallId, { text: spawnText, isError: false });
-  }
-  return true;
-}
-
-function registerBackgroundedCommand(state: DrawerState, text: string, toolCallId: string): void {
-  const bgTask = backgroundTaskFromText(text);
-  if (bgTask !== undefined) {
-    registerTrackedTask(state, {
-      taskId: bgTask.taskId,
-      taskType: "local_bash",
-      description: bgTask.description ?? "Background command",
-      isBackgrounded: true,
-      command: bgTask.description,
-      originToolUseId: toolCallId,
-    });
-  }
-}
-
 function handleToolUpdate(state: DrawerState, update: JsonRecord, source?: "acp" | "outside"): void {
-  const toolCallId = stringField(update, "toolCallId");
-  if (toolCallId === undefined) {
+  const callId = stringField(update, "toolCallId");
+  if (callId === undefined) {
     return;
   }
+  const toolCallId = faceOf(state, callId);
   const text = toolResultTextOf(update);
   const isOutsideTurn = source === "outside";
   if (source !== undefined && state.trackedTasks.get(toolCallId)?.isAcpSpawn === true) {
@@ -153,12 +107,18 @@ function handleToolUpdate(state: DrawerState, update: JsonRecord, source?: "acp"
     emitTaskProgress(state, toolCallId, update);
     return;
   }
-  if (
-    state.completedTools.has(toolCallId) ||
-    keepLocalAgentAlive(state, toolCallId, { status, text, isOutsideTurn })
-  ) {
+  if (state.completedTools.has(toolCallId)) {
+    stopAwaitedSubagent(state, toolCallId);
+    return;
+  }
+  // Only `agy` says which call a result is of; one drawn from its transcript for a call it is not of draws nothing.
+  if (source === undefined && isResultOfAnotherCall(state, { toolCallId, text })) {
+    return;
+  }
+  if (keepLocalAgentAlive(state, toolCallId, { status, text, isOutsideTurn })) {
     // Only a subagent still running is stopped: one this update ends has its waiting stops given up instead.
     stopAwaitedSubagent(state, toolCallId);
+    noteReleased(state, toolCallId);
     return;
   }
   stopSubagentWatcher(state, toolCallId);
@@ -170,12 +130,13 @@ function handleToolUpdate(state: DrawerState, update: JsonRecord, source?: "acp"
   }
   if (!isOutsideTurn) {
     emitToolResultFrame(state, toolCallId, { text: resolvedText, isError: status !== "completed" });
-    registerBackgroundedCommand(state, resolvedText, toolCallId);
+    showTaskOfResult(state, { toolCallId, text: resolvedText });
   }
   completeKilledSubagents(state, toolCallId, status);
   const end = { status: taskStatusOf(status), summary: resolvedText, shouldRetire: false };
   if (!completeTrackedTask(state, toolCallId, end)) {
     state.completedTools.add(toolCallId);
+    noteCallOver(state, toolCallId);
   }
 }
 
@@ -198,8 +159,9 @@ function handleActiveUpdate(state: DrawerState, update: JsonRecord, source?: "ac
   } else if (kind === "agent_thought_chunk") {
     appendChunk(state, "thinking", stringField(recordField(update, "content"), "text") ?? "");
   } else if (kind === "tool_call") {
-    const id = stringField(update, "toolCallId");
-    emitToolCard(state, id ?? state.deps.uuid(), toolCardOf(update, state.mcpServerNames, source));
+    const callId = stringField(update, "toolCallId") ?? state.deps.uuid();
+    const card = toolCardOf(update, state.mcpServerNames, source);
+    emitToolCard(state, openCall(state, { callId, update, card }), card);
   } else if (kind === "tool_call_update") {
     handleToolUpdate(state, update, source);
   }
@@ -208,6 +170,9 @@ function handleActiveUpdate(state: DrawerState, update: JsonRecord, source?: "ac
 /**
  * A turn that ends while `agy` still runs a call (a new message or an interrupt closes its own turn) answers the call
  * first, so a transcript never holds a call without its result; the real result, if it comes, is not drawn again.
+ * An interrupt asks `agy` to stop and shows no command ending, so a command's task is told no end by it
+ * (`keepInterruptedCommand`): it ends when `agy` reports it, or once its launch is seen gone
+ * (`watchInterruptedCommand`).
  */
 function finishTurn(state: DrawerState, end: TurnEnd): void {
   const { isSilent } = state;
@@ -220,8 +185,9 @@ function finishTurn(state: DrawerState, end: TurnEnd): void {
   for (const toolCallId of [...state.unansweredToolUses]) {
     state.answeredAtTurnEnd.add(toolCallId);
     emitToolResultFrame(state, toolCallId, { text: UNFINISHED_CALL_TEXT, isError: false });
-    if (end.stopReason === "cancelled" && state.trackedTasks.get(toolCallId)?.taskType === "local_bash") {
-      completeTrackedTask(state, toolCallId, { status: "stopped", summary: UNFINISHED_CALL_TEXT });
+    if (end.stopReason === "cancelled") {
+      keepInterruptedCommand(state, toolCallId);
+      watchInterruptedCommand(state, toolCallId);
     }
   }
   let reason = "end_turn";
@@ -236,7 +202,7 @@ function finishTurn(state: DrawerState, end: TurnEnd): void {
 function presentToolCardInTurn(state: DrawerState, toolCallId: string | undefined, card: ToolCard): void {
   if (toolCallId !== undefined && state.isTurnActive && !state.isSilent) {
     endCompactingShown(state, "over");
-    emitToolCard(state, toolCallId, card);
+    emitToolCard(state, openCall(state, { callId: toolCallId, card }), card);
   }
 }
 
@@ -279,14 +245,19 @@ function createTurnDrawer(deps: TurnDrawerDeps): TurnDrawer {
     presentToolCard: (toolCallId: string, card: ToolCard): void =>
       presentToolCardInTurn(state, toolCallId, card),
     setToolResultOverride: (toolCallId: string, text: string): void => {
-      state.toolResultOverrides.set(toolCallId, text);
+      state.toolResultOverrides.set(faceOf(state, toolCallId), text);
     },
     completeSyntheticToolUse: (id: string, text: string, options?: { isError: boolean }): void => {
       if (state.isTurnActive && !state.isSilent) {
-        emitToolResultFrame(state, id, { text, isError: options?.isError === true });
+        emitToolResultFrame(state, faceOf(state, id), { text, isError: options?.isError === true });
       }
     },
     ...taskMethodsOf(state),
+    backgroundingOf: (request: BackgroundingRequest): BackgroundingAnswer => backgroundingOf(state, request),
+    callOfTask: (taskName: string): string | undefined => callOfTask(state, taskName),
+    scheduleKindOf: (name: string): ScheduleKind | undefined => lifecycleOfName(state, name)?.scheduleKind,
+    lifecycleOfRow: (rowId: string): TaskLifecycle | undefined => lifecycleOfRow(state, rowId),
+    endUnconfirmedTask: (taskId: string): boolean => endUnconfirmedCommand(state, taskId, "stop"),
     flushOpenMessage: (stopReason: string): void => {
       if (state.isTurnActive && !state.isSilent) {
         closeMessage(state, stopReason);

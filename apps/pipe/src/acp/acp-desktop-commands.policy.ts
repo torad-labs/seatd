@@ -76,4 +76,4 @@ function desktopCommandReplyOf(requestId: string, subtype: string | undefined): 
   return unsupportedReplyOf(requestId, `${name} is not offered on agy: ${reason}`);
 }
 
-export { desktopCommandReplyOf, NOTHING_TO_DO, unsupportedReplyOf };
+export { desktopCommandReplyOf, NOTHING_TO_DO, UNSUPPORTED_CODE, unsupportedReplyOf };

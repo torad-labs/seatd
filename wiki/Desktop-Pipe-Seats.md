@@ -174,14 +174,15 @@ protocol for other agent CLIs; `--sync-agy` mirrors transcripts and can run with
 | `seatd-pipe --codex …` | Translates Desktop's stream to `codex app-server`. Options: `--codex-bin`, `--codex-prefix` (default model prefix `claude-oai--`). |
 | `seatd-pipe --sync-agy [--watch]` | Mirrors standalone `agy` CLI transcripts into `~/.claude/projects/` so they appear alongside Claude Code's. `--watch` rescans every 5 s. On Linux the optional `seatd-agy-mirror.service` runs it. |
 
-With the default `agy`, Desktop's Stop on a background task ends that one task and nothing else. A command is
-stopped by the process its own call launched, so two tasks running the same command are told apart. A subagent is
-stopped through its own conversation. A schedule is stopped because the session runs schedules itself: `agy`'s
-native `schedule`, which nothing outside `agy` can cancel, is refused, and Gemini is given a
-`seatd_owned_schedules` connector to schedule, list and cancel wakeups instead. These schedules live as long as the
-session's translator does. To do this the translator gives `agy` a private folder (a hook file and shell shims,
-removed when the session ends). `--acp-schedule-owner=agy` leaves schedules to `agy`, and
-`--acp-launch-witness=off` leaves the folder out, which returns command stops to matching by command line.
+With the default `agy`, the translator gives `agy` a private folder: a hook file and shell shims that record which
+process each command's own call launched, so two tasks running the same command are told apart. The hook and shims
+are removed when the connection to `agy` ends. The folder's records stay while Desktop is still shown a row for one
+of its commands, and the folder is removed with its last row. The session also runs schedules itself: `agy`'s native `schedule`, which nothing
+outside `agy` can cancel, is refused, and Gemini is given a `seatd_owned_schedules` connector to schedule, list and
+cancel wakeups instead. These schedules live as long as the session's translator does. `--acp-schedule-owner=agy`
+leaves schedules to `agy`. `--acp-launch-witness=off` leaves the folder out: no command's launch is recorded, so
+Stop on a command is refused, and the hook that refuses `agy`'s native `schedule` goes with it. What Stop does with
+each kind of task is under [Background tasks and Stop with `agy`](#background-tasks-and-stop-with-agy).
 
 A session on `agy` is given what a Claude session is given: Desktop's whole system prompt, each MCP
 server's instructions, the model ids Desktop accepts, and every tool whole. What it is told goes in
@@ -191,6 +192,79 @@ folder that `agy` reads its MCP config from, where every tool stays callable thr
 so opening sends one short notice and ends it once they have connected. `--acp-mcp-folder=off` sends
 the servers over ACP instead, where `agy` holds them to its 20,000-token tool budget
 (`docs/architecture.md`, "What a Gemini session is given").
+
+### Background tasks and Stop with `agy`
+
+With the default `agy`, a row in Desktop's background tasks is a command `agy` left running, a subagent or a
+schedule. Desktop (19.9903.1) ends a row as soon as its Stop is answered with success and reads nothing else of the
+answer, so the translator answers success only for a task whose end it has seen or been told. Every other answer is
+an error. Desktop then shows its own fixed notice ("Couldn’t stop the task. Check your connection and try again."),
+whatever the reason; the row stays, and the translator lists the running rows again at once, so a row Desktop took
+for stopped comes back as running. Stop signals no other task, no other session's command and no process that a
+reused pid names.
+
+| Task | What Stop does | Answer | The row |
+|---|---|---|---|
+| Command that exits within 2 s | Sends SIGTERM once to the process group of the shell its own call launched, identified by its pid and exact start. Never SIGKILL. | Success, once every process of the group is seen gone. | Ends once, as stopped. |
+| Command still running after 2 s | Nothing more. A second Stop sends no second signal, on this connection or a later one: that the command was signalled is recorded with its launch. | Error: it "was sent SIGTERM and has not exited yet". | Stays. Ends once when the command exits: as completed if `agy` reports that, otherwise as stopped. |
+| Command whose processes cannot be verified as its own: its shell has exited while a process it started runs on (`nohup … &`), its shell leads no process group of its own, or the host's process reads cannot be made | Nothing is signalled. | Error with `unsupported_request`. | Stays. |
+| Command whose launch an older build recorded | Nothing is signalled: the record does not say which process it is. | Error with `unsupported_request`: "unknown, record from an older build". | Stays. Never said to be no longer running. |
+| Command that had already ended | Nothing is signalled. | Error: "no longer running". | Ends once, with the outcome `agy` reports for it. Only a command whose turn was interrupted, and which is then seen gone with no word from `agy`, ends as stopped. |
+| Command with no recorded launch, or one that two launches claim | Nothing is signalled. | Error. | Stays. |
+| Subagent | Asks `agy` to cancel that subagent's own conversation. When `agy` has not yet named that conversation, Stop waits for the name and then cancels that one alone. | Success only if `agy` confirms that subagent's end within 2 s. Otherwise an error, though the cancel was sent. An error with nothing sent only when the name never came: the wait was given up, or the connection ended. | On success, ends once as stopped. Otherwise stays, and ends once when `agy` tells its end. |
+| Schedule the session runs (`seatd_owned_schedules`) | Cancels it. | Success. | Ends once, as stopped. |
+| `agy`'s native timer or cron | Nothing: `agy` offers no cancel from outside. Ask Gemini to stop it. | Error with `unsupported_request`. | Stays. |
+
+- **No process id.** Nothing Desktop is told about a row carries a pid.
+- **Moving work to the background.** Desktop's `background_tasks` request changes nothing: `agy` offers no way to
+  let go of a call it holds. The answer is `backgrounded: true` only for work `agy` has itself left running;
+  otherwise it is `backgrounded: false` with `unsupported_request` and the reason.
+- **Interrupts.** Interrupting a turn is a request to `agy`, not an exit. A command that turn was running stays
+  listed, as not seen to end, until its exit is seen or `agy` reports it.
+- **Messages from `agy`.** A command's or schedule's row ends on a message only when the message is that task's own
+  banner, naming it (`Task id "<name>" finished`, `failed` or `was cancelled`); a one-shot timer of `agy`'s also
+  ends when its own firing arrives. A subagent's row ends on the report of the conversation `agy` named for it, or of
+  the only subagent still waiting for a name; several waiting at once stay running until `agy` names them. Any other
+  message ends nothing, whatever its wording, and nothing is tied to a row by its title, its order or its age. One
+  known limit: `agy` sends a subagent's report when it has finished or when it needs guidance, and nothing tells the
+  two apart, so a subagent that asked for guidance and works on is shown as completed.
+- **After a lost connection.** A command can outlive the `agy` it was started on. What its row records is kept in
+  the translator's private runtime folder, and is carried when `agy` is lost and opened again, across `/clear`, and
+  when the session is closed and resumed under a new launcher. A new translator takes over only what a translator of
+  the same session left: the session it resumes by id, or the one Desktop names both by its own id. It takes it only
+  when that translator let it go or is verified dead (by its pid and exact start), never from one still running, and
+  a fork takes nothing over from the session it forks. When the next `agy` opens, each carried row is shown again
+  under the id it had, as one of three things. *Restored*: the recorded process is verified still running; Stop works
+  as above, on that process's group alone. *Unknown*: it could not be verified (its record is from an older build,
+  its launch was not recorded or is claimed twice, the process reads cannot be made, or it was recorded where this
+  translator cannot compare pids); the row says "State unknown: …" and its Stop is refused with
+  `unsupported_request`. *No longer running*: its shell is not running and no process of its group is left, or the
+  machine has rebooted since; the row ends once, as stopped, saying "No longer running; its outcome was not
+  reported.", never as completed or failed. A command that a later connection starts under the same call or task id
+  is another row: no Stop or end of one reaches the other. A row whose command a different running session holds is
+  refused, saying so. Folders an older build left are never taken over or removed. Two limits: a folder made under a
+  runtime folder that a SessionStart hook moved is carried within its translator but not found by a later one; and
+  a translator that dies in the instant it is taking a folder over leaves that folder to nobody, so its rows are
+  refused from then on.
+- **When the launcher dies.** A translator behind the launcher reads its parent's pid every 500 ms. Once the
+  launcher is gone it leaves a turn in flight 1 s to finish, then ends `agy` at once and exits; 4 s after the
+  death was noticed the process ends whatever it is waiting on. The commands it started are not signalled, and
+  their records stay for the translator that resumes the session. One limit: a launcher that dies before its
+  translator has read its parent the first time is not noticed this way, and the translator then ends as it did
+  before, when its input ends and its turns are over.
+- **The log.** Each Stop leaves one line on the translator's stderr,
+  `seatd-pipe: stop_task answered (request=… generation=… task=… owner=… outcome=… reply=ok|error|unsupported_request)`,
+  and a `stop_task settled` line when a stop left waiting learns its end. `generation` names the connection: the
+  translator's own random name and the number of the connection among those it made, so it is never the same in two
+  translators, and a carried row keeps the one it was started under. A message that changed no row leaves a
+  line too. None holds a prompt, a command line or message text.
+
+The product check in [CONTRIBUTING.md](https://github.com/torad-labs/seatd/blob/main/CONTRIBUTING.md#tests) holds
+this behavior against a stand-in `agy`. How the live `agy` confirms a cancelled subagent has not been observed: if it
+says nothing within the 2 s, a subagent's Stop shows Desktop's notice even though the cancel went through.
+
+Upgrading with sessions open is covered under
+[Rollout and rollback of per-task Stop](https://github.com/torad-labs/seatd/blob/main/docs/deployment.md#upgrading-or-restarting-the-daemon-without-losing-seats).
 
 ## See also
 

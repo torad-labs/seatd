@@ -1,27 +1,55 @@
 import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
+import forms from "./acp-wakeup-message-forms.json" with { type: "json" };
 
 /*
- * Pure parser for `SYSTEM_MESSAGE` (`[Message]`) wakeup lines in `agy`'s `transcript.jsonl`: classifies
- * terminal `Task id "..."` outcomes (`finished`, `failed`, `was canceled` with result or empty `.`), keeps
- * `NotificationTimeoutSeconds` still-running nudges and recurring cron iterations as `"running"`, and
- * completes one-shot `schedule` timer prompts and subagent messages.
+ * Pure reader of `agy`'s `[Message]` lines (`SYSTEM_MESSAGE` in `transcript.jsonl`): what a message says of a task,
+ * and of which one. The wording `agy` uses is data (`acp-wakeup-message-forms.json`), and nothing outside it is read
+ * as an end:
+ * - a task ends by its own banner, `Task id "<name>" finished | failed | was canceled`, which names it. A banner
+ *   another sender quotes is that sender's words, not the task's end;
+ * - whatever else a task sends (a still-running nudge, a schedule's prompt, wording this bridge has never seen) is
+ *   not an end, so the task is still running as far as the message shows;
+ * - a message from anything that is not a task is a conversation's report to its parent, which `agy` sends for a
+ *   subagent that completed its task or needs guidance: that run is over, failed where `agy` marks it so.
+ * Which task a message is about is read from the names in it (`wakeupReportOf`), never from what it says.
+ *
+ * One kind of task ends without a banner: a one-shot timer of `agy`'s own scheduler, which sends its prompt once,
+ * when it fires, and is over. The message has no wording to know it by, so it is known by who sent it: the task
+ * `agy` described as a timer when it began (`isOneShotTimer`). `acp-wakeup-reports.service.ts` keeps which tasks
+ * those are and ends one on its own message.
  */
 
 const SUMMARY_LIMIT = 140;
-const SENDER_PATTERN = /\[Message\][^\n]*?\bsender=(?<sender>[^\s]+)/u;
-const TASK_FINISHED_PATTERN = /^Task id "(?<taskId>[^"]+)" finished(?: with result:|\.)/u;
-const TASK_FAILED_PATTERN = /^Task id "(?<taskId>[^"]+)" failed(?: with result:|\.)/u;
-const TASK_CANCELED_PATTERN = /^Task id "(?<taskId>[^"]+)" was cancell?ed(?: with result:|\.)/u;
-const TASK_STILL_RUNNING_PATTERN = /^Background (?:command|workflow) is still running after \d+s:/u;
-const CRON_ITERATION_PATTERN = /\(iteration \d+\)\s*(?:<\/SYSTEM_MESSAGE>\s*)?$/u;
-const EXIT_CODE_PATTERN = /Command exited with code (?<exitCode>\d+)/u;
+const SENDER = new RegExp(forms.sender, "u");
+const TASK_NAME = new RegExp(forms.taskName, "u");
+const EXIT_CODE = new RegExp(forms.taskExitCode, "u");
+const FAILED_HEADER = new RegExp(forms.failureMarks.header, "iu");
+const FAILED_CONTENT = new RegExp(forms.failureMarks.content, "iu");
+const ONE_SHOT_TIMER = new RegExp(forms.oneShotTimer, "u");
 // agy can truncate the nested status before its closing brace. The CLI writes the match first.
 const WAIT_RESULT =
   /Command output:\s*[^\n{]*\{"ok":true,"command":"wait","result":\{"seat":"(?<seat>[\w.:-]+)","matched":"(?<state>idle|working|waiting|dead)"/u;
-const MESSAGE_ERROR_STATUS_PATTERN = /\[Message\][^\n]*?\bstatus=(?:FAILED|ERROR)\b/iu;
-const SUBAGENT_ERROR_PATTERN =
-  /^(?:error:|failed:|encountered error in step execution\b|subagent\b[^\n]*?\b(?:failed|errored|crashed|terminated with error)\b)/iu;
+
+type WakeupMessageStep = Extract<WakeupTranscriptStep, { readonly kind: "wakeup_message" }>;
+type TaskEnd = "completed" | "failed" | "stopped";
+
+const TASK_EXITS: readonly (readonly [TaskEnd, RegExp])[] = [
+  ["stopped", new RegExp(forms.taskExits.stopped, "u")],
+  ["failed", new RegExp(forms.taskExits.failed, "u")],
+  ["completed", new RegExp(forms.taskExits.completed, "u")],
+];
+
+/** What a `[Message]` reports, and the one name it reports it of. */
+type WakeupReport =
+  /** A task's own banner of its end. */
+  | { readonly kind: "exit"; readonly name: string; readonly outcome: TaskEnd }
+  /** A task's note that is not its end. */
+  | { readonly kind: "progress"; readonly name: string }
+  /** A conversation's report to its parent: the end of that subagent's run. */
+  | { readonly kind: "report"; readonly name: string; readonly outcome: TaskEnd }
+  /** Nothing in it says which task it is about, or what became of one. */
+  | { readonly kind: "unrecognized" };
 
 function clipText(text: string): string {
   const collapsed = text.replace(/\s+/gu, " ").trim();
@@ -31,43 +59,42 @@ function clipText(text: string): string {
   return `${collapsed.slice(0, SUMMARY_LIMIT - 1)}…`;
 }
 
-function isRunningTaskNudge(
-  sender: string | undefined,
-  finishedTaskId: string | undefined,
-  trimmedSummary: string,
-): boolean {
-  if (finishedTaskId !== undefined || sender?.includes("/task-") !== true) {
-    return false;
+function namedExitOf(body: string): { readonly taskId: string; readonly outcome: TaskEnd } | undefined {
+  for (const [outcome, form] of TASK_EXITS) {
+    const taskId = form.exec(body)?.groups?.taskId;
+    if (taskId !== undefined) {
+      return { taskId, outcome };
+    }
   }
-  return TASK_STILL_RUNNING_PATTERN.test(trimmedSummary) || CRON_ITERATION_PATTERN.test(trimmedSummary);
+  return undefined;
 }
 
-function wakeupStatusOf(input: {
-  readonly content: string;
-  readonly trimmedSummary: string;
-  readonly sender: string | undefined;
-  readonly finishedTaskId: string | undefined;
-  readonly failedTaskId: string | undefined;
-  readonly canceledTaskId: string | undefined;
-}): "completed" | "failed" | "stopped" | "running" {
-  if (input.canceledTaskId !== undefined) {
-    return "stopped";
+function isMarkedFailed(content: string, body: string): boolean {
+  return FAILED_HEADER.test(content) || FAILED_CONTENT.test(body);
+}
+
+/** A task that finished did so with its command's exit code: one that is not zero is a failure. */
+function exitOutcomeOf(outcome: TaskEnd, content: string, body: string): TaskEnd {
+  if (outcome !== "completed") {
+    return outcome;
   }
-  if (input.failedTaskId !== undefined) {
+  const exitCode = EXIT_CODE.exec(body)?.groups?.exitCode;
+  if ((exitCode !== undefined && Number(exitCode) !== 0) || isMarkedFailed(content, body)) {
     return "failed";
   }
-  if (isRunningTaskNudge(input.sender, input.finishedTaskId, input.trimmedSummary)) {
+  return "completed";
+}
+
+/** What a message that is no task's banner says of its sender: only a conversation's report is an end. */
+function noteStatusOf(
+  sender: string | undefined,
+  content: string,
+  body: string,
+): WakeupMessageStep["status"] {
+  if (sender === undefined || TASK_NAME.test(sender)) {
     return "running";
   }
-  let exitMatch: string | undefined;
-  if (input.finishedTaskId !== undefined) {
-    exitMatch = EXIT_CODE_PATTERN.exec(input.trimmedSummary)?.groups?.exitCode;
-  }
-  const hasError =
-    (exitMatch !== undefined && Number(exitMatch) !== 0) ||
-    MESSAGE_ERROR_STATUS_PATTERN.test(input.content) ||
-    SUBAGENT_ERROR_PATTERN.test(input.trimmedSummary);
-  if (hasError) {
+  if (isMarkedFailed(content, body)) {
     return "failed";
   }
   return "completed";
@@ -78,38 +105,58 @@ function parseSystemMessage(record: JsonRecord): WakeupTranscriptStep | undefine
   if (!content.includes("[Message]")) {
     return undefined;
   }
-  const sender = SENDER_PATTERN.exec(content)?.groups?.sender;
+  const sender = SENDER.exec(content)?.groups?.sender;
   const contentIdx = content.indexOf("content=");
-  let summarySource = content;
+  let said = content;
   if (contentIdx !== -1) {
-    summarySource = content.slice(contentIdx + "content=".length);
+    said = content.slice(contentIdx + "content=".length);
   }
-  const trimmedSummary = summarySource.trim();
-  const finishedTaskId = TASK_FINISHED_PATTERN.exec(trimmedSummary)?.groups?.taskId;
-  const failedTaskId = TASK_FAILED_PATTERN.exec(trimmedSummary)?.groups?.taskId;
-  const canceledTaskId = TASK_CANCELED_PATTERN.exec(trimmedSummary)?.groups?.taskId;
-  const status = wakeupStatusOf({
-    content,
-    trimmedSummary,
-    sender,
-    finishedTaskId,
-    failedTaskId,
-    canceledTaskId,
-  });
-  let summary = summarySource;
-  if (finishedTaskId !== undefined && status === "completed") {
-    const match = WAIT_RESULT.exec(trimmedSummary)?.groups;
-    if (match !== undefined) {
-      summary = `${match.seat} reached ${match.state}`;
-    }
+  const body = said.trim();
+  const named = namedExitOf(body);
+  if (named === undefined || (sender !== undefined && sender !== named.taskId)) {
+    const status = noteStatusOf(sender, content, body);
+    return { kind: "wakeup_message", sender, taskId: undefined, status, summary: clipText(said) };
   }
-  return {
-    kind: "wakeup_message",
-    sender,
-    taskId: finishedTaskId ?? failedTaskId ?? canceledTaskId,
-    status,
-    summary: clipText(summary),
-  };
+  const status = exitOutcomeOf(named.outcome, content, body);
+  let summary = said;
+  const waited = WAIT_RESULT.exec(body)?.groups;
+  if (status === "completed" && waited !== undefined) {
+    summary = `${waited.seat} reached ${waited.state}`;
+  }
+  return { kind: "wakeup_message", sender, taskId: named.taskId, status, summary: clipText(summary) };
 }
 
-export { parseSystemMessage };
+/** Whether `agy` describes a task, as it begins, as a one-shot timer: a recurring schedule is described otherwise. */
+function isOneShotTimer(description: string | undefined): boolean {
+  return description !== undefined && ONE_SHOT_TIMER.test(description);
+}
+
+/**
+ * What a step reports, of which name. A task is named by its banner alone, and a banner whose sender is another is
+ * no one's end. A sender that is a task has not ended without one, whatever the step's status says.
+ */
+function wakeupReportOf(step: WakeupMessageStep): WakeupReport {
+  const { sender, taskId, status } = step;
+  if (taskId !== undefined) {
+    if (sender !== undefined && sender !== taskId) {
+      return { kind: "unrecognized" };
+    }
+    if (status === "running") {
+      return { kind: "progress", name: taskId };
+    }
+    return { kind: "exit", name: taskId, outcome: status };
+  }
+  if (sender === undefined) {
+    return { kind: "unrecognized" };
+  }
+  if (status === "running") {
+    return { kind: "progress", name: sender };
+  }
+  if (TASK_NAME.test(sender)) {
+    return { kind: "unrecognized" };
+  }
+  return { kind: "report", name: sender, outcome: status };
+}
+
+export type { WakeupMessageStep, WakeupReport };
+export { isOneShotTimer, parseSystemMessage, wakeupReportOf };

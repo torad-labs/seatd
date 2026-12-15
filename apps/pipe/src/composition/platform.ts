@@ -80,6 +80,14 @@ function hostProcessFacts(): { readonly platform: HostPlatform; readonly facts: 
   return cachedProcessFacts ?? undefined;
 }
 
+/**
+ * The host's process reads, for a caller that must know which life of a pid a process is before it acts on it (a
+ * command stop, `acp-command-stop.adapter.ts`); none on a platform seatd does not run on, where nothing is verified.
+ */
+function hostProcesses(): ProcessFacts | undefined {
+  return hostProcessFacts()?.facts;
+}
+
 /** Returns the host's PID namespace domain (`HostFacts.pidDomain`) for Claude session records. */
 function hostPidDomain(): string | undefined {
   if (cachedPidDomain !== undefined) {
@@ -96,6 +104,21 @@ function hostPidDomain(): string | undefined {
   return cachedPidDomain ?? undefined;
 }
 
+/**
+ * The identity of this boot of the machine (`HostFacts.bootId`), which tells a process start counted from one boot
+ * from the same count after another; none where the host does not say.
+ */
+function hostBootId(): string | undefined {
+  const platform = hostPlatformOf(process.platform);
+  if (platform === "linux") {
+    return createLinuxHostFacts().bootId();
+  }
+  if (platform === "darwin") {
+    return createDarwinHostFacts().bootId();
+  }
+  return undefined;
+}
+
 /** Reads `pid`'s recorded process start in Claude Code's platform format (Linux ticks, macOS UTC ctime). */
 function readProcStart(pid: number): Promise<string | undefined> {
   const host = hostProcessFacts();
@@ -109,4 +132,4 @@ function readProcStart(pid: number): Promise<string | undefined> {
   return Promise.resolve(identity.value.start);
 }
 
-export { hostPidDomain, pipeEscape, pipeHost, readProcStart };
+export { hostBootId, hostPidDomain, hostProcesses, pipeEscape, pipeHost, readProcStart };
