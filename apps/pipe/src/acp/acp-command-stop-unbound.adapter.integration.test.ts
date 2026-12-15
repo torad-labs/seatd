@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { readLaunchRecordSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
 import { hostProcesses } from "../composition/platform.ts";
+import { stopNamed, stopsUnder, watchNamed } from "./_acp-launch-stops-scene.ts";
 import {
   announcedCommand,
   commandCall,
@@ -11,11 +12,8 @@ import {
   type Launched,
   launchCall,
   type Scene,
-  stopNamed,
-  watchNamed,
 } from "./_acp-launch-witness-scene.ts";
 import { endOwned, ownFolder } from "./_acp-owned-processes.ts";
-import { witnessLaunchesOf } from "./acp-command-stop.adapter.ts";
 import { type ArrivalForm, arrivalLineOf, launchIdentityOf } from "./acp-launch-identity.policy.ts";
 
 /*
@@ -72,7 +70,7 @@ function anotherLifeOf(start: string): string {
 test("a call no hook announced is not identified, and a command of the same words runs on", async () => {
   await inScene(PLAIN, async (scene) => {
     const neighbour = await serving(scene, "call-known", SERVE);
-    const stops = witnessLaunchesOf({ witnessDir: scene.witness.dir, facts: hostProcesses });
+    const stops = stopsUnder({ witnessDir: scene.witness.dir, facts: hostProcesses });
     expect(await stopNamed(stops, "call-unknown")).toEqual({
       outcome: "unidentified",
     });
@@ -87,7 +85,7 @@ test("a call whose announced shell never arrived is not identified, whatever run
     // A backend that ignored the hook's rewrite runs the plain words: no shell of this call ever says its pid.
     const child = scene.launch(SERVE);
     await heard(child).until("ready");
-    const stops = witnessLaunchesOf({ witnessDir: scene.witness.dir, facts: hostProcesses });
+    const stops = stopsUnder({ witnessDir: scene.witness.dir, facts: hostProcesses });
     expect(await stopNamed(stops, "call-unarrived")).toEqual({
       outcome: "unidentified",
     });
@@ -111,7 +109,7 @@ test("a job whose shell exited leaving a process running is not verified, and th
       await child.exited;
       expect(isProcessRunning(left)).toBe(true);
       const lines: string[] = [];
-      const stops = witnessLaunchesOf({
+      const stops = stopsUnder({
         witnessDir: scene.witness.dir,
         facts: hostProcesses,
         log: (line: string): void => {
@@ -141,7 +139,7 @@ test("a record of another life of the pid, whose group still has a process, is n
     // The number as an earlier launch's record would hold it, after that launch ended and the pid went on.
     const another = { pid: child.pid, form: record.form, start: anotherLifeOf(record.start) };
     await Bun.write(record.path, arrivalLineOf(another));
-    const stops = witnessLaunchesOf({ witnessDir: scene.witness.dir, facts: hostProcesses });
+    const stops = stopsUnder({ witnessDir: scene.witness.dir, facts: hostProcesses });
     // The process that has the pid now leads a group of that number: whose it is, the table cannot say.
     expect(await stopNamed(stops, "call-life")).toEqual({ outcome: "unverified" });
     expect(isProcessRunning(child.pid)).toBe(true);
@@ -165,7 +163,7 @@ test("a start recorded to the second never names its process, though that very s
     // All a record to the second says of two lives of one pid inside that second is the same line.
     await Bun.write(record.path, arrivalLineOf({ pid: child.pid, form: "ctime", start: second }));
     const lines: string[] = [];
-    const stops = witnessLaunchesOf({
+    const stops = stopsUnder({
       witnessDir: scene.witness.dir,
       facts: hostProcesses,
       log: (line: string): void => {
@@ -186,7 +184,7 @@ test("a record an older build wrote is of no known process: nothing is signalled
     const record = recordOf(scene, "call-old");
     // The very shell, by its true pid and start, as the shim of an earlier build recorded it: with no version.
     await Bun.write(record.path, `${child.pid} ${record.start}\n`);
-    const stops = witnessLaunchesOf({ witnessDir: scene.witness.dir, facts: hostProcesses });
+    const stops = stopsUnder({ witnessDir: scene.witness.dir, facts: hostProcesses });
     expect(await stopNamed(stops, "call-old")).toEqual({
       outcome: "unversioned",
     });
@@ -201,7 +199,7 @@ test("a witnessed shell that leads no process group of its own is not verified, 
     // In the test runner's own group: a signal to "its group" would end the runner and every test with it.
     const child = await launchCall(scene, { callId: "call-ungrouped", command: SERVE, isUngrouped: true });
     await heard(child).until("ready");
-    const stops = witnessLaunchesOf({ witnessDir: scene.witness.dir, facts: hostProcesses });
+    const stops = stopsUnder({ witnessDir: scene.witness.dir, facts: hostProcesses });
     expect(await stopNamed(stops, "call-ungrouped")).toEqual({
       outcome: "unverified",
     });
@@ -222,7 +220,7 @@ test.each([
   await inScene(PLAIN, async (scene) => {
     const child = await serving(scene, "call-unread", SERVE);
     const lines: string[] = [];
-    const stops = witnessLaunchesOf({
+    const stops = stopsUnder({
       witnessDir: scene.witness.dir,
       facts,
       log: (line: string): void => {
@@ -240,7 +238,7 @@ test.each([
 test("a connection that closes ends the watch of a command still running, with no exit said", async () => {
   await inScene(PLAIN, async (scene) => {
     const child = await serving(scene, "call-closing", DEAF);
-    const stops = witnessLaunchesOf({
+    const stops = stopsUnder({
       witnessDir: scene.witness.dir,
       facts: hostProcesses,
       observeMs: AT_ONCE_MS,

@@ -6,6 +6,7 @@ import { recordField, stringField } from "./acp-json.policy.ts";
 import { bindSubagentConversationId } from "./acp-subagent-bindings.service.ts";
 import { stopAwaitedSubagent } from "./acp-subagent-stop.service.ts";
 import { conversationIdFromUpdate } from "./acp-subagent-transcript.policy.ts";
+import { bindLaunch } from "./acp-task-launch.service.ts";
 import {
   callOfTask,
   faceOf,
@@ -68,6 +69,8 @@ interface TurnDrawer extends DrawerTaskMethods, DrawerRecordMethods {
   backgroundingOf(request: BackgroundingRequest): BackgroundingAnswer;
   /** The ACP call a task name is of, when that is known exactly; nothing when it is not. */
   callOfTask(taskName: string): string | undefined;
+  /** Whether more than one launch of this connection claims the task name, so that it names no one call. */
+  isTaskContested(taskName: string): boolean;
   /** For a schedule's task or call, whether its `schedule` call's own arguments made it a timer or a cron. */
   scheduleKindOf(name: string): ScheduleKind | undefined;
   /** The invocation a Desktop row is of: its call's row and its task's row are of the same one. */
@@ -103,6 +106,8 @@ function handleToolUpdate(state: DrawerState, update: JsonRecord, source?: "acp"
   }
   const status = stringField(update, "status");
   if (!isTerminalToolStatus(status)) {
+    // `agy` asks its hook after it announces the call: the launch is bound once the witness has recorded it.
+    bindLaunch(state, state.lifecycle.byFace.get(toolCallId));
     stopAwaitedSubagent(state, toolCallId);
     emitTaskProgress(state, toolCallId, update);
     return;
@@ -255,6 +260,8 @@ function createTurnDrawer(deps: TurnDrawerDeps): TurnDrawer {
     ...taskMethodsOf(state),
     backgroundingOf: (request: BackgroundingRequest): BackgroundingAnswer => backgroundingOf(state, request),
     callOfTask: (taskName: string): string | undefined => callOfTask(state, taskName),
+    isTaskContested: (taskName: string): boolean =>
+      state.deps.launchBindings?.callOf(taskName) === "ambiguous",
     scheduleKindOf: (name: string): ScheduleKind | undefined => lifecycleOfName(state, name)?.scheduleKind,
     lifecycleOfRow: (rowId: string): TaskLifecycle | undefined => lifecycleOfRow(state, rowId),
     endUnconfirmedTask: (taskId: string): boolean => endUnconfirmedCommand(state, taskId, "stop"),

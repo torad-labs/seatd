@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { hostProcesses, hostStartForm } from "../composition/platform.ts";
+import { stopNamed, stopsUnder } from "./_acp-launch-stops-scene.ts";
 import {
   announcedCommand,
   CONVERSATION,
@@ -11,11 +12,9 @@ import {
   runHookOn,
   type SceneOptions,
   STEP,
-  stopNamed,
   waitReady,
 } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
-import { witnessLaunchesOf } from "./acp-command-stop.adapter.ts";
 import { recordedLaunchOf } from "./acp-launch-witness.adapter.ts";
 import type { CommandStop } from "./acp-session-deps.types.ts";
 
@@ -31,7 +30,7 @@ const PLAIN: SceneOptions = { isScheduleDenied: false };
 const DENYING: SceneOptions = { isScheduleDenied: true };
 
 async function stop(witnessDir: string, taskId: string): Promise<CommandStop> {
-  const stopped = await stopNamed(witnessLaunchesOf({ witnessDir, facts: hostProcesses }), taskId);
+  const stopped = await stopNamed(stopsUnder({ witnessDir, facts: hostProcesses }), taskId);
   return stopped.outcome;
 }
 

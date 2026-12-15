@@ -20,6 +20,10 @@ const CARRY_FORMAT = 2;
 const ROW_ID = /^[\w-]{1,128}$/u;
 const GENERATION = /^[a-f0-9]{32}\.[1-9]\d{0,8}$/u;
 const TASK_TYPES: ReadonlySet<string> = new Set(["local_bash"]);
+/** A launch's token, as the hook mints one (`launch-witness-files.adapter.ts`). */
+const LAUNCH_TOKEN = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u;
+/** What a row's record says of its launch while its invocation was bound to none yet. */
+const PENDING_LAUNCH = "pending";
 
 /**
  * Whose a folder's commands are now: the session its holder runs, and the launcher that started that holder. Both
@@ -64,8 +68,16 @@ interface CarriedRowRecord {
   readonly rowId: string;
   /** The id Desktop knows the row's tool use by: the call's, or the task `agy` made of it. */
   readonly toolUseId: string;
-  /** The name the folder's witness recorded the launch under. */
+  /**
+   * A name `agy` itself gave the row's invocation, which the folder's witness recorded its launch under: its task's
+   * name, or its call's own id.
+   */
   readonly launchName: string;
+  /**
+   * The launch the row's invocation was bound to on its own connection, by its token; `conflict` when what the
+   * witness recorded could not be one launch of that invocation alone; nothing when none was known yet.
+   */
+  readonly launch: string | "conflict" | undefined;
   readonly taskType: string;
   readonly isBackgrounded: boolean;
 }
@@ -151,6 +163,7 @@ function rowTextOf(row: CarriedRowRecord): string {
       ["rowId", row.rowId],
       ["toolUseId", row.toolUseId],
       ["launchName", row.launchName],
+      ["launch", row.launch ?? PENDING_LAUNCH],
       ["taskType", row.taskType],
       ["isBackgrounded", row.isBackgrounded],
     ]),
@@ -166,12 +179,26 @@ function isRowId(rowId: string): boolean {
  * Whether a row may be recorded at all: its id names its file, and what it is known by are ids a launch can be
  * announced under (`launchNameOfTask`) and nothing else, so no text of a command or a prompt reaches the record.
  */
-function isRecordableRow(row: Pick<CarriedRowRecord, "rowId" | "toolUseId" | "launchName">): boolean {
+function isRecordableRow(
+  row: Pick<CarriedRowRecord, "rowId" | "toolUseId" | "launchName" | "launch">,
+): boolean {
   return (
     ROW_ID.test(row.rowId) &&
     launchNameOfTask(row.toolUseId) !== undefined &&
-    launchNameOfTask(row.launchName) !== undefined
+    launchNameOfTask(row.launchName) !== undefined &&
+    (row.launch === undefined || row.launch === "conflict" || LAUNCH_TOKEN.test(row.launch))
   );
+}
+
+/** A row's launch as its record says it; `unread` for anything a record of this format does not say. */
+function launchOfRecord(said: string | undefined): string | "conflict" | undefined | "unread" {
+  if (said === PENDING_LAUNCH) {
+    return undefined;
+  }
+  if (said === "conflict" || (said !== undefined && LAUNCH_TOKEN.test(said))) {
+    return said;
+  }
+  return "unread";
 }
 
 /** The row a record in `rows/` names; nothing for another format, or for text that is not one in full. */
@@ -184,6 +211,7 @@ function rowOf(text: string | undefined): CarriedRowRecord | undefined {
   const rowId = stringField(record, "rowId");
   const toolUseId = stringField(record, "toolUseId");
   const launchName = stringField(record, "launchName");
+  const launch = launchOfRecord(stringField(record, "launch"));
   const taskType = stringField(record, "taskType");
   const { isBackgrounded } = record;
   if (
@@ -192,14 +220,15 @@ function rowOf(text: string | undefined): CarriedRowRecord | undefined {
     rowId === undefined ||
     toolUseId === undefined ||
     launchName === undefined ||
-    !isRecordableRow({ rowId, toolUseId, launchName }) ||
+    launch === "unread" ||
+    !isRecordableRow({ rowId, toolUseId, launchName, launch }) ||
     taskType === undefined ||
     !TASK_TYPES.has(taskType) ||
     typeof isBackgrounded !== "boolean"
   ) {
     return undefined;
   }
-  return { generation, rowId, toolUseId, launchName, taskType, isBackgrounded };
+  return { generation, rowId, toolUseId, launchName, launch, taskType, isBackgrounded };
 }
 
 export type { CarriedRowRecord, FolderOrigin, FolderOwner, FolderSession };

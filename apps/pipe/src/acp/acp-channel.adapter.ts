@@ -205,6 +205,7 @@ function createAcpChannel(
     encoder: new TextEncoder(),
     pending: new Map(),
     queue: [],
+    ended: Promise.withResolvers<false>(),
     controlTimeoutMs: controlTimeoutMs ?? DEFAULT_CONTROL_TIMEOUT_MS,
     waiter: undefined,
     exitGraceTimer: undefined,

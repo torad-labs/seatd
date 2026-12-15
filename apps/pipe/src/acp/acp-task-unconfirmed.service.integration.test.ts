@@ -19,8 +19,10 @@ import { arrayField, isJsonRecord, recordField } from "./acp-json.policy.ts";
 /*
  * A command whose turn the person interrupted, with nothing given in place of any part: the session, the drawer, the
  * connection's real witness, stop and watch, the real hook and shims, and real shells. The interrupt signals nothing
- * and tells the row no end; the row ends once the command's own processes are seen gone, or with a Stop of it. What
- * is said of the command is checked against what the system says of the shell the test started.
+ * and tells the row no end; the row ends once the command's own processes are seen gone, or with a Stop of it. An
+ * exit nobody reported is told as no terminal status: the row is told that it no longer runs and leaves the list, and
+ * it is called stopped only when a Stop signalled the command and its exit was then seen. What is said of the command
+ * is checked against what the system says of the shell the test started.
  */
 
 // A scene whose test Bun timed out never reached its `finally`: the file's own scope ends what it left.
@@ -37,6 +39,14 @@ const DRAWN_MS = 30;
 const AGY_FIRST_MS = 5000;
 const SEEN_BY_WATCH = "outcome=interrupted_exit_seen_by_watch";
 const SEEN_BY_STOP = "outcome=interrupted_exit_seen_by_stop";
+const GONE = "No longer running; its outcome was not reported.";
+
+/** How often the call's row was told that it no longer runs, its outcome unreported. */
+function toldGone(world: SessionScene): number {
+  return world.emitted.filter(
+    (frame) => frame.subtype === "task_progress" && frame.tool_use_id === CALL && frame.summary === GONE,
+  ).length;
+}
 
 /** `agy` begins a command in the open turn: its hook is asked, the call is told, its shell runs. It is not answered. */
 async function runningInForeground(world: SessionScene, command: string): Promise<Launched> {
@@ -72,7 +82,7 @@ function signalsIn(said: string): readonly string[] {
   return said.split("\n").filter((line) => line === "term");
 }
 
-test("an interrupted command is sent no signal and told no end while it runs, and its row ends once, as stopped, when it is seen gone", async () => {
+test("an interrupted command is sent no signal and told no end while it runs, and its row is retired once, with no terminal status, when it is seen gone", async () => {
   await inSessionScene(async (world) => {
     const shell = await runningInForeground(world, COUNTING);
     const endGroup = ownGroup(process, shell);
@@ -88,9 +98,11 @@ test("an interrupted command is sent no signal and told no end while it runs, an
 
       // The command ends, by the test's own hand: nothing of the session ended it.
       endGroup();
-      await waitUntil(() => world.endsOf(CALL).length > 0, "the row's end");
+      await waitUntil(() => listed(world).length === 0, "the row's retirement");
       await Bun.sleep(DRAWN_MS);
-      expect(world.endsOf(CALL)).toEqual(["stopped"]);
+      // Nothing reported how it ended, and nothing here stopped it: no terminal status is claimed.
+      expect(world.endsOf(CALL)).toEqual([]);
+      expect(toldGone(world)).toBe(1);
       expect(listed(world)).toEqual([]);
       expect(signalsIn(await said.rest())).toEqual([]);
       expect(world.logs.filter((line) => line.includes(SEEN_BY_WATCH))).toHaveLength(1);
@@ -102,7 +114,7 @@ test("an interrupted command is sent no signal and told no end while it runs, an
   });
 });
 
-test("a Stop of an interrupted command that has ended since signals nothing, says it is no longer running, and ends its row", async () => {
+test("a Stop of an interrupted command that has ended since signals nothing, says it is no longer running, and retires its row without calling it stopped", async () => {
   await inSessionScene(
     async (world) => {
       const shell = await runningInForeground(world, COUNTING);
@@ -120,8 +132,9 @@ test("a Stop of an interrupted command that has ended since signals nothing, say
           subtype: "error",
           error: "stop_task: the command is no longer running",
         });
-        // The row ended with the stop that found it gone, so the list sent after the refusal no longer holds it.
-        expect(world.endsOf(CALL)).toEqual(["stopped"]);
+        // The row was retired by the stop that found it gone, so the list sent after the refusal no longer holds it.
+        expect(world.endsOf(CALL)).toEqual([]);
+        expect(toldGone(world)).toBe(1);
         expect(listed(world)).toEqual([]);
         expect(signalsIn(await said.rest())).toEqual([]);
         expect(world.logs.filter((line) => line.includes(SEEN_BY_STOP))).toHaveLength(1);

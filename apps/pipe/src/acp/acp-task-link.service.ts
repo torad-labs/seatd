@@ -34,6 +34,7 @@ function nameOnlyRecord(
     callRowId: undefined,
     taskRowId: undefined,
     alias: name,
+    launch: undefined,
   };
   ledger.byAlias.set(name, record);
   return record;

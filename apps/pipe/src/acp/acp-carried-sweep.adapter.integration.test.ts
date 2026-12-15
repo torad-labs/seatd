@@ -244,6 +244,7 @@ test("more folders that cannot be swept than one start looks at do not keep anot
         rowId: `acp-task-00000000-0000-4000-8000-${String(index).padStart(ROW_DIGITS, "0")}`,
         toolUseId: `call-${index}`,
         launchName: `call-${index}`,
+        launch: undefined,
         taskType: "local_bash",
         isBackgrounded: true,
         description: "",

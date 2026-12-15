@@ -44,7 +44,7 @@ import { readClaudeMemory } from "./acp-memory.adapter.ts";
 import { desktopModelIdsOf } from "./acp-model-ids.policy.ts";
 import { readOwnMcpServers } from "./acp-own-mcp.adapter.ts";
 import { ownedScheduleClock } from "./acp-owned-schedules.service.ts";
-import { type LauncherWatch, launcherWatchOf } from "./acp-parent-watch.adapter.ts";
+import { edgesBehind, type LauncherWatch, launcherWatchOf } from "./acp-parent-watch.adapter.ts";
 import type { PeerEnv, PeerInbox, PeerInboxOptions } from "./acp-peer.types.ts";
 import { openAcpPeerInbox } from "./acp-peer-inbox.service.ts";
 import { canNamePeerSocket } from "./acp-peer-record.policy.ts";
@@ -269,7 +269,7 @@ async function runAcpProcess(
     signals.cleanup.add((): void => registration?.close());
   }
   const deps = await createAcpProcessDeps({ bridge, launch, cwd, agy, witnesses, registration });
-  await runAcpSession({ ...deps, isLauncherGone: launcher.isGone }, linesOfBytes(process.stdin), {
+  await runAcpSession(edgesBehind(deps, launcher), linesOfBytes(process.stdin), {
     shutdown: Promise.race([signals.requested, launcher.closing]),
     onPart: signals.cleanup.add,
   });

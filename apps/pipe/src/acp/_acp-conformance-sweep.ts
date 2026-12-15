@@ -22,6 +22,7 @@ import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { witnessLaunchesOf } from "./acp-command-stop.adapter.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import { launchBindingsOf } from "./acp-launch-bindings.adapter.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 import type { ConnectionLaunches } from "./acp-session-deps.types.ts";
 
@@ -61,8 +62,9 @@ interface SweepSession {
   readonly session: Promise<void>;
 }
 
-function createSweepSession(launches: ConnectionLaunches): SweepSession {
-  const agy = createFakeAgy((method: string): AcpAnswer => {
+/** The session of the sweep; its connection reads the witness's bindings, as one `agy` was started under does. */
+function createSweepSession(launches: ConnectionLaunches, witnessDir: string): SweepSession {
+  const served = createFakeAgy((method: string): AcpAnswer => {
     if (method === "initialize") {
       return { kind: "result", result: { agentCapabilities: {} } };
     }
@@ -71,6 +73,8 @@ function createSweepSession(launches: ConnectionLaunches): SweepSession {
     }
     return { kind: "result", result: {} };
   }, launches);
+  const bindings = launchBindingsOf({ dir: witnessDir }, (): void => undefined);
+  const agy = { ...served, connection: { ...served.connection, bindings } };
   const harness = createSessionHarness({
     argv: ["--model", "claude-antigravity--gem-4-neon", "--output-format", "stream-json"],
     agy,
@@ -135,7 +139,7 @@ async function sweepIn(scene: Scene, subtypes: readonly string[]): Promise<TierS
     facts: hostProcesses,
     observeMs: UNTIL_SEEN_MS,
   });
-  const world = createSweepSession(launches);
+  const world = createSweepSession(launches, scene.witness.dir);
   // The swept task's command as `agy` starts it, and one alike that no stop names.
   const shell = await launchCall(scene, { callId: LIVE_CALL, command: LIVE_COMMAND });
   const neighbour = await launchCall(scene, { callId: "task-live-2", command: LIVE_COMMAND });

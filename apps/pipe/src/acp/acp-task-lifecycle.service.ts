@@ -25,6 +25,7 @@ function createLifecycleLedger(generation: string | undefined): LifecycleLedger 
     byFace: new Map(),
     byAlias: new Map(),
     byRow: new Map(),
+    byLaunch: new Map(),
   };
 }
 
@@ -98,6 +99,7 @@ function openCall(
     callRowId: undefined,
     taskRowId: undefined,
     alias: undefined,
+    launch: undefined,
   };
   ledger.byCall.set(call.callId, record);
   ledger.byFace.set(faceId, record);
@@ -105,36 +107,6 @@ function openCall(
     logLifecycle(state, { record, outcome: "call_id_reused" });
   }
   return faceId;
-}
-
-function noteRow(
-  state: DrawerState,
-  name: string,
-  row: { readonly rowId: string; readonly isTask: boolean },
-): void {
-  const record = lifecycleOfName(state, name);
-  if (record === undefined) {
-    return;
-  }
-  if (row.isTask) {
-    record.taskRowId = row.rowId;
-  } else {
-    record.callRowId = row.rowId;
-  }
-  state.lifecycle.byRow.set(row.rowId, record);
-  // A command's row is recorded with its connection's witness, so that the row outlives the connection as the
-  // command may (`acp-connection-witnesses.adapter.ts`). Ids alone are written; what the row says is not.
-  const tracked = state.trackedTasks.get(name);
-  if (record.owner === "launch" && tracked !== undefined) {
-    state.deps.launchBindings?.noteRow?.({
-      rowId: row.rowId,
-      toolUseId: name,
-      launchName: record.alias ?? name,
-      taskType: tracked.taskType,
-      isBackgrounded: tracked.isBackgrounded,
-      description: tracked.description,
-    });
-  }
 }
 
 /**
@@ -226,7 +198,6 @@ export {
   noteCallOver,
   noteInterrupted,
   noteReleased,
-  noteRow,
   noteRowEnded,
   openCall,
   siblingRowOf,

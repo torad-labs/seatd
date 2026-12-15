@@ -5,7 +5,9 @@ import { stringField } from "./acp-json.policy.ts";
 import { clearSubagentBindings, resolveTrackedTaskId } from "./acp-subagent-bindings.service.ts";
 import { abandonAwaitedStops } from "./acp-subagent-stop.service.ts";
 import { subagentStepFramesOf } from "./acp-subagent-transcript.policy.ts";
-import { lifecycleOfName, noteRow, noteRowEnded, siblingRowOf } from "./acp-task-lifecycle.service.ts";
+import type { TrackedTaskMeta } from "./acp-task.types.ts";
+import { noteRow } from "./acp-task-launch.service.ts";
+import { lifecycleOfName, noteRowEnded, siblingRowOf } from "./acp-task-lifecycle.service.ts";
 import { backgroundingOf } from "./acp-task-release.service.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 import { emitBackgroundTasksSnapshot } from "./acp-turn-stream.service.ts";
@@ -117,10 +119,36 @@ function emitTaskProgress(state: DrawerState, toolCallId: string, update: JsonRe
   }
 }
 
+/**
+ * How a task is told to have ended. `unreported` is a task seen gone with no one left to say how it ended: a terminal
+ * status would be a claim of that, so its row is told that it no longer runs and leaves the list of running rows.
+ */
+type TaskEnd = TaskOutcome | "unreported";
+
 interface ExternalTaskCompletion {
-  readonly status: TaskOutcome;
+  readonly status: TaskEnd;
   readonly summary: string;
   readonly shouldRetire?: boolean | undefined;
+}
+
+/** The one line a row is told its end by: its terminal status, or, of an unreported end, that it no longer runs. */
+function endFrameOf(
+  state: DrawerState,
+  named: { readonly taskId: string; readonly tracked: TrackedTaskMeta & { readonly rowId: string } },
+  end: { readonly status: TaskEnd; readonly summary: string },
+): JsonRecord {
+  const { tracked } = named;
+  const row = {
+    taskId: tracked.rowId,
+    toolUseId: named.taskId,
+    taskType: tracked.taskType,
+    isBackgrounded: tracked.isBackgrounded,
+    summary: end.summary,
+  };
+  if (end.status === "unreported") {
+    return taskProgressFrame(state.frameContext, { ...row, description: tracked.description });
+  }
+  return taskNotificationFrame(state.frameContext, { ...row, status: end.status });
 }
 
 function completeTrackedTask(
@@ -156,17 +184,8 @@ function completeTrackedTask(
   if (text.length === 0) {
     text = tracked.description;
   }
-  state.deps.writeLine(
-    taskNotificationFrame(state.frameContext, {
-      taskId: tracked.rowId,
-      toolUseId: taskId,
-      taskType: tracked.taskType,
-      isBackgrounded: tracked.isBackgrounded,
-      status,
-      summary: text,
-    }),
-  );
-  if (tracked.taskType === "local_agent" || tracked.isBackgrounded) {
+  state.deps.writeLine(endFrameOf(state, { taskId, tracked }, { status, summary: text }));
+  if (status === "unreported" || tracked.taskType === "local_agent" || tracked.isBackgrounded) {
     emitBackgroundTasksSnapshot(state);
   }
   // The call was stopped and seen to end: the task `agy` left of it has no result to wait for, and ends with it.

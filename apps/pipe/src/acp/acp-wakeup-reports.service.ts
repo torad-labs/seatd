@@ -42,10 +42,15 @@ interface TaskReports {
   readonly noted: Map<string, string>;
 }
 
-type ReportResult = "drawn" | "repeat" | "held" | "unbound" | "unrecognized";
+type ReportResult = "drawn" | "repeat" | "held" | "unbound" | "unrecognized" | "quarantined";
 
 interface ReportEdges {
   readonly drawer: LiveSession["drawer"];
+  /**
+   * Whether what is said of a task name no task of the connection bears is set aside
+   * (`acp-wakeup-quarantine.service.ts`): it is then not kept for a task that bears the name later.
+   */
+  readonly isSetAside?: ((name: string) => boolean) | undefined;
   log(line: string): void;
 }
 
@@ -100,10 +105,11 @@ function reportOf(reports: TaskReports, step: WakeupMessageStep): WakeupReport {
 
 function applyReport(
   reports: TaskReports,
-  drawer: ReportEdges["drawer"],
+  edges: ReportEdges,
   options: { readonly report: WakeupReport; readonly summary: string },
 ): ReportResult {
   const { report, summary } = options;
+  const { drawer } = edges;
   if (report.kind === "unrecognized") {
     return "unrecognized";
   }
@@ -114,6 +120,9 @@ function applyReport(
     if (drawer.progressExternalTask(report.name, summary)) {
       return "drawn";
     }
+    if (edges.isSetAside?.(report.name) === true) {
+      return "quarantined";
+    }
     keepFirst(reports.noted, report.name, summary);
     return "unbound";
   }
@@ -123,6 +132,10 @@ function applyReport(
   }
   if (report.kind === "report") {
     return "unbound";
+  }
+  if (edges.isSetAside?.(report.name) === true) {
+    // An end said of an earlier connection's command, or of a name that is no one call's: kept for no later task.
+    return "quarantined";
   }
   keepFirst(reports.held, report.name, completion);
   return "held";
@@ -138,7 +151,7 @@ function kindOf(report: WakeupReport): string {
 /** Draws what a `[Message]` reports on the row it names, and tells the log of one that changed no row. */
 function noteTaskReport(reports: TaskReports, edges: ReportEdges, step: WakeupMessageStep): void {
   const report = reportOf(reports, step);
-  const result = applyReport(reports, edges.drawer, { report, summary: step.summary });
+  const result = applyReport(reports, edges, { report, summary: step.summary });
   if (result === "drawn" || result === "repeat") {
     return;
   }

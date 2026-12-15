@@ -8,7 +8,14 @@ import {
 } from "./_acp-fake.ts";
 import { own, ownFolder } from "./_acp-owned-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpConnection, AcpSessionDeps, JsonRecord } from "./acp.types.ts";
+import type {
+  AcpConnection,
+  AcpSessionDeps,
+  JsonRecord,
+  WakeupTranscriptStep,
+  WakeupWatcher,
+  WakeupWatchPort,
+} from "./acp.types.ts";
 import { parseAcpBridgeConfig } from "./acp-bridge-config.policy.ts";
 import { type ConnectionWitnesses, createConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
 import { hookEdgesOf } from "./acp-hook-edges.adapter.ts";
@@ -63,6 +70,11 @@ function agentScript(root: string): string {
   ].join("\n");
 }
 
+/** What a transcript watch of the scene does when it is paused or stopped. */
+function nothing(): void {
+  // The test is the transcript: there is nothing to pause or stop.
+}
+
 interface ReconnectScene {
   /** The witnesses the session's connections were given, in the order they started. */
   readonly witnesses: readonly LaunchWitness[];
@@ -77,6 +89,8 @@ interface ReconnectScene {
   leaveNextPromptOpen(): Promise<void>;
   /** The agent most recently started sends `update` as one of its session updates, with no request to answer. */
   agentSays(update: JsonRecord): Promise<void>;
+  /** `agy`'s transcript gains `step`, read by the watch of the connection now open. */
+  transcriptSays(step: WakeupTranscriptStep): void;
   /** The `index`th agent started dies, as `agy` does when it crashes: its ACP stream ends and no call's end comes. */
   crashAgent(index: number): void;
   say(text: string): void;
@@ -167,6 +181,7 @@ function sceneOver(options: {
   readonly connections: readonly AcpConnection[];
   readonly harness: ReturnType<typeof createSessionHarness>;
   readonly stdin: ReturnType<typeof createLineStream>;
+  readonly transcriptSays: ReconnectScene["transcriptSays"];
   isOver(): boolean;
 }): ReconnectScene {
   const { root, made, connections, harness, stdin } = options;
@@ -175,6 +190,7 @@ function sceneOver(options: {
     witnesses: made,
     emitted: harness.emitted,
     isOver: options.isOver,
+    transcriptSays: options.transcriptSays,
     agentsStarted: (): number => connections.length,
     crashAgent: (index: number): void => {
       const connection = connections[index];
@@ -246,9 +262,17 @@ async function inReconnectScene(body: (scene: ReconnectScene) => Promise<void>):
     });
     const { witnesses: opened } = over;
     witnesses = opened;
+    // The transcript is the edge: each connection's watch is handed the steps a test says `agy` wrote.
+    const readers: ((step: WakeupTranscriptStep) => void)[] = [];
     const harness = createSessionHarness({
       argv: ["--model=claude-antigravity--gem-4-neon"],
       agy: createFakeAgy(() => ({ kind: "result", result: {} })),
+      wakeupWatch: {
+        watch: (watched: Parameters<WakeupWatchPort["watch"]>[0]): WakeupWatcher => {
+          readers.push(watched.onStep);
+          return { pause: nothing, resumeFromEnd: () => Promise.resolve(), stop: nothing };
+        },
+      },
     });
     running = runAcpSession(
       { ...harness.deps, startAgy: over.startAgy, carriedLaunches: opened.carried },
@@ -260,6 +284,7 @@ async function inReconnectScene(body: (scene: ReconnectScene) => Promise<void>):
       connections,
       harness,
       stdin,
+      transcriptSays: (step: WakeupTranscriptStep): void => readers.at(-1)?.(step),
       isOver: (): boolean => isOver,
     });
     await body(scene);

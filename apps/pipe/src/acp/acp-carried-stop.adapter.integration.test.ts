@@ -3,11 +3,11 @@ import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adap
 import { hostBootId, hostPidDomain, hostProcesses } from "../composition/platform.ts";
 import { LAUNCHER, NO_ONE } from "./_acp-carried-fixtures.ts";
 import { inCarriedWorld, launchFileOf, type Translator, taken } from "./_acp-carried-scene.ts";
-import { heard, isProcessRunning, ownGroup, stopNamed } from "./_acp-launch-witness-scene.ts";
+import { stopNamed, stopsUnder } from "./_acp-launch-stops-scene.ts";
+import { heard, isProcessRunning, ownGroup } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
 import { type FolderSession, rowTextOf } from "./acp-carried-records.policy.ts";
-import { witnessLaunchesOf } from "./acp-command-stop.adapter.ts";
 
 /*
  * A Stop of a command that outlived its connection, with its real parts: two real witnesses, the hook, the shims,
@@ -85,6 +85,7 @@ test("a row record of another connection's generation is not a row of the folder
       rowId: FORGED_ROW,
       toolUseId: CALL,
       launchName: CALL,
+      launch: undefined,
       taskType: "local_bash",
       isBackgrounded: true,
     });
@@ -173,7 +174,7 @@ test("a command that outlives its Stop is sent the signal once, whichever connec
     try {
       const said = heard(shell);
       // The connection the command was started on stops it, as Desktop's Stop does while its `agy` is open.
-      const live = witnessLaunchesOf({
+      const live = stopsUnder({
         witnessDir: witness.dir,
         facts: hostProcesses,
         observeMs: AT_ONCE_MS,

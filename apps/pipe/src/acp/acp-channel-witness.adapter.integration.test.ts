@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { stopNamed, under } from "./_acp-launch-stops-scene.ts";
 import {
   announcedCommand,
   CONVERSATION,
@@ -6,7 +7,6 @@ import {
   isProcessRunning,
   type Launched,
   recorded,
-  stopNamed,
 } from "./_acp-launch-witness-scene.ts";
 import { endOwned, own, ownChild } from "./_acp-owned-processes.ts";
 import { parseClaudeArgs } from "./acp-args.policy.ts";
@@ -61,7 +61,7 @@ function launchesOf(world: World): ConnectionLaunches {
   if (launches === undefined) {
     throw new Error("the connection has no launches");
   }
-  return launches;
+  return under(launches, world.witness.dir);
 }
 
 /** One call as `agy` makes it: the hook binds it, and the shim on PATH records the shell that runs it. */

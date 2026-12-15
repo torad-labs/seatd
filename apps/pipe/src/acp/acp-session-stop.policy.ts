@@ -36,7 +36,7 @@ type StopVerdict =
   | { readonly owner: "subagent"; readonly outcome: SubagentStop }
   | { readonly owner: "owned_schedule"; readonly outcome: "stopped" }
   | { readonly owner: "native_schedule"; readonly outcome: "uncancellable" }
-  | { readonly owner: "none"; readonly outcome: "not_found" | "malformed" | "held_elsewhere" };
+  | { readonly owner: "none"; readonly outcome: "not_found" | "malformed" | "held_elsewhere" | "unread" };
 
 type StopReplyKind = "ok" | "error" | "unsupported_request";
 
@@ -115,6 +115,10 @@ function refusalOf(verdict: StopVerdict, named: string): string | undefined {
       `stop_task: unknown: task ${named} was started by another session of seatd-pipe, which this one could not ` +
       "be matched to, so its state could not be verified and nothing was stopped"
     );
+  }
+  if (verdict.outcome === "unread") {
+    // Not "no running task": a record that could not be read is no evidence that the task is not there.
+    return `stop_task: task ${named} could not be looked up just now, so nothing was stopped; try again`;
   }
   return `stop_task: no running task ${named}`;
 }

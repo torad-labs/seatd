@@ -3,6 +3,7 @@ import { systemInitFrame } from "./acp-frames.policy.ts";
 import { readMcpStatus } from "./acp-mcp-readback.service.ts";
 import type { McpWatch } from "./acp-mcp-status.types.ts";
 import type { OpenSessionOptions } from "./acp-open.types.ts";
+import type { CommandStopTarget } from "./acp-session-deps.types.ts";
 import { createTurnDrawer, type TurnDrawer } from "./acp-turn.service.ts";
 
 /*
@@ -73,13 +74,8 @@ function drawerOf(
     generation: connection.generation,
     carriedRows: () => deps.carriedLaunches?.listed() ?? [],
     launchBindings: connection.bindings,
-    watchLaunch: (launchName: string): Promise<boolean> | undefined => {
-      const token = connection.launches?.launchTokenOf?.(launchName);
-      if (token === undefined || token === "ambiguous") {
-        return undefined;
-      }
-      return connection.launches?.watchCommand?.({ taskId: launchName, token });
-    },
+    watchLaunch: (target: CommandStopTarget): Promise<boolean> | undefined =>
+      connection.launches?.watchCommand?.(target),
     stopSettleMs: deps.stopSettleMs,
     parentSessionId: options.parentSessionId,
     subagentWatch: deps.subagentWatch,

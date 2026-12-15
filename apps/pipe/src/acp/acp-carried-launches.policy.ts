@@ -20,8 +20,22 @@ import type { LauncherIdentity, LauncherLife, LauncherSaid } from "./acp-launche
 
 /** What Desktop is shown of a command restored in a translator that never knew its description. */
 const CARRIED_LABEL = "Command started on an earlier connection";
-/** The one end of a carried command verified to have exited: nobody is left to say how. */
+/** The last four hex digits of a row's id: enough to tell one restored row from another, and the same each time. */
+const ROW_MARK = /(?<mark>[a-f0-9]{4})$/u;
+/** What a carried command verified to have exited is said to be: nobody is left to say how it ended. */
 const GONE_SUMMARY = "No longer running; its outcome was not reported.";
+
+/**
+ * The label of a restored row whose description this translator never knew. It says nothing of the command, which
+ * is never written anywhere, and carries a short mark of the row's own id so that two such rows are told apart.
+ */
+function carriedLabelOf(rowId: string): string {
+  const mark = ROW_MARK.exec(rowId)?.groups?.mark;
+  if (mark === undefined) {
+    return CARRIED_LABEL;
+  }
+  return `${CARRIED_LABEL} (${mark})`;
+}
 
 /** How a starting translator stands to the sessions before it, by what it was started with. */
 interface AskedSession {
@@ -238,8 +252,8 @@ function provenanceOf(started: StartedWith): Provenance {
 
 export type { AskedSession, CarriedClass, OriginScope };
 export {
-  CARRIED_LABEL,
   carriedClassOf,
+  carriedLabelOf,
   GONE_SUMMARY,
   mayAdopt,
   maySweep,

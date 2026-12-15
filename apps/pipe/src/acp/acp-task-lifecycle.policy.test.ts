@@ -49,6 +49,7 @@ function invocation(over: Partial<TaskLifecycle> = {}): TaskLifecycle {
     callRowId: undefined,
     taskRowId: undefined,
     alias: undefined,
+    launch: undefined,
     ...over,
   };
 }

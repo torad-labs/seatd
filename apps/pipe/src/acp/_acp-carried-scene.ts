@@ -16,6 +16,7 @@ import { runtimeEnvOf } from "./_acp-reconnect-scene.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
 import { type FolderSession, ownerOf } from "./acp-carried-records.policy.ts";
 import { type ConnectionWitnesses, createConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
+import { launchBindingsOf } from "./acp-launch-bindings.adapter.ts";
 import { launchIdentityOf } from "./acp-launch-identity.policy.ts";
 import { createGenerations, type LaunchWitness, recordedLaunchOf } from "./acp-launch-witness.adapter.ts";
 
@@ -58,6 +59,8 @@ interface Served {
   readonly callId: string;
   readonly rowId: string;
   readonly command?: string;
+  /** False for a row recorded before its invocation was bound to any launch. */
+  readonly isBound?: boolean;
 }
 
 interface CarriedWorld {
@@ -104,6 +107,18 @@ function translatorIn(root: string, ends: End[], options: TranslatorOptions): Tr
   };
 }
 
+/**
+ * The launch the drawer binds a served command's row to, read as the drawer reads it; none for a row recorded before
+ * its invocation was bound to any launch.
+ */
+function boundLaunchOf(witness: LaunchWitness, served: Served): string | undefined {
+  const token = launchBindingsOf(witness, (): void => undefined).tokenOf?.(served.callId);
+  if (served.isBound === false || token === "ambiguous") {
+    return undefined;
+  }
+  return token;
+}
+
 async function serve(ends: End[], witness: LaunchWitness, served: Served): Promise<Launched> {
   const command = served.command ?? SERVE;
   const line = await announcedCommand(witness, commandCall(served.callId, command));
@@ -125,6 +140,7 @@ async function serve(ends: End[], witness: LaunchWitness, served: Served): Promi
     rowId: served.rowId,
     toolUseId: served.callId,
     launchName: served.callId,
+    launch: boundLaunchOf(witness, served),
     taskType: "local_bash",
     isBackgrounded: true,
     description: command,

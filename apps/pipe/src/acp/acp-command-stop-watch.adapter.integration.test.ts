@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { hostProcesses } from "../composition/platform.ts";
+import { stopNamed, stopsUnder, watchNamed } from "./_acp-launch-stops-scene.ts";
 import {
   heard,
   inScene,
@@ -8,11 +9,9 @@ import {
   launchCall,
   ownGroup,
   type Scene,
-  stopNamed,
-  watchNamed,
 } from "./_acp-launch-witness-scene.ts";
 import { endOwned, ownFolder } from "./_acp-owned-processes.ts";
-import { type WitnessLaunches, witnessLaunchesOf } from "./acp-command-stop.adapter.ts";
+import type { WitnessLaunches } from "./acp-command-stop.adapter.ts";
 import type { CommandStopResult } from "./acp-session-deps.types.ts";
 
 /*
@@ -33,7 +32,7 @@ const SEVERAL_LOOKS_MS = 150;
 const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
 
 function launchesOf(scene: Scene): WitnessLaunches {
-  return witnessLaunchesOf({ witnessDir: scene.witness.dir, facts: hostProcesses, observeMs: AT_ONCE_MS });
+  return stopsUnder({ witnessDir: scene.witness.dir, facts: hostProcesses, observeMs: AT_ONCE_MS });
 }
 
 /** One call as `agy` makes it, once its job has said it is under way; what it says is read as it comes. */

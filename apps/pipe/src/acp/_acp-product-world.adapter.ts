@@ -1,7 +1,7 @@
 import { fixtureBrainOf } from "../adapters/agy-state/_agy-state-fixture.ts";
 import { BRAIN_VARIABLE, CONTROL_VARIABLE, FAKE_AGY_PROGRAM } from "./_acp-fake-agy.adapter.ts";
 import type { FakeAgyCue } from "./_acp-fake-agy-wire.adapter.ts";
-import { ownGroup } from "./_acp-job-probe.adapter.ts";
+import { isPidAlive, ownGroup } from "./_acp-job-probe.adapter.ts";
 import { type End, own, ownFolder } from "./_acp-owned-processes.ts";
 import { packagedPipe, REPOSITORY } from "./_acp-product-build.adapter.ts";
 import {
@@ -181,12 +181,21 @@ async function announcedAgys(root: string): Promise<readonly FakeAgy[]> {
   return agys;
 }
 
+/**
+ * The last `agy` announced, once it is one that runs. An `agy` that has exited and that its translator has not yet
+ * reaped still answers to its pid and has no port to be asked on: it is no `agy` to ask, and the one that takes its
+ * place is waited for.
+ */
 async function agyOf(root: string, reading: Reading): Promise<FakeAgy> {
   let last: FakeAgy | undefined;
   await until(reading, {
     what: "an agy to be started",
     settled: async (): Promise<boolean> => {
-      last = (await announcedAgys(root)).at(-1);
+      const candidate = (await announcedAgys(root)).at(-1);
+      last = undefined;
+      if (candidate !== undefined && isPidAlive(candidate.pid)) {
+        last = candidate;
+      }
       return last !== undefined;
     },
   });

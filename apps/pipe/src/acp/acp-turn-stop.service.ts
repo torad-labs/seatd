@@ -9,6 +9,7 @@ import {
   closeEndWatches,
   whenTaskEnds,
 } from "./acp-subagent-stop.service.ts";
+import { type LaunchBinding, launchOf } from "./acp-task-launch.service.ts";
 import { lifecycleOfRow, siblingRowOf } from "./acp-task-lifecycle.service.ts";
 import type { DrawerState, SubagentStopWaiter } from "./acp-turn-drawer.types.ts";
 import { type ExternalTaskRegistration, registerTrackedTask } from "./acp-turn-external-tasks.service.ts";
@@ -37,10 +38,10 @@ type StopTarget =
       readonly kind: "command";
       readonly taskId: string;
       /**
-       * The name the connection's witness is asked by. Both rows of one invocation give the same one: the task's name
-       * once `agy` has left the command running, which stays one launch's when a call id is used again.
+       * The launch the row's invocation is bound to (`acp-task-launch.service.ts`). Both rows of one invocation give
+       * the same one, and it is never found by the id Desktop knows either row by.
        */
-      readonly launchName: string;
+      readonly launch: LaunchBinding;
       readonly command: string | undefined;
     };
 
@@ -62,8 +63,8 @@ function stopTargetOf(state: DrawerState, rowId: string): StopTarget {
   if (tracked.isNativeSchedule === true) {
     return { kind: "native_schedule", taskId: resolvedId };
   }
-  const launchName = lifecycleOfRow(state, rowId)?.alias ?? resolvedId;
-  return { kind: "command", taskId: resolvedId, launchName, command: tracked.command };
+  const launch = launchOf(state, lifecycleOfRow(state, rowId));
+  return { kind: "command", taskId: resolvedId, launch, command: tracked.command };
 }
 
 /**

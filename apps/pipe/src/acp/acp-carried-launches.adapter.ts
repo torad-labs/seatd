@@ -1,5 +1,5 @@
 import { readRowSync, removeRowSync } from "../adapters/host-files/launch-carry-files.adapter.ts";
-import { classIn } from "./acp-carried-class.adapter.ts";
+import { classIn, heldLaunchTokenIn } from "./acp-carried-class.adapter.ts";
 import {
   beginFolder,
   discardFolder,
@@ -27,6 +27,7 @@ import type {
   CarriedRow,
   CarriedState,
   CommandStopResult,
+  RowPlace,
 } from "./acp-session-deps.types.ts";
 import type { ActiveTaskSummary } from "./acp-task.types.ts";
 
@@ -119,11 +120,11 @@ async function stop(runtime: Runtime, rowId: string): Promise<CommandStopResult 
   if (found.kind !== "restored") {
     return { outcome: refusalOf(found) };
   }
-  const token = held.kept.launches.launchTokenOf?.(held.row.launchName);
+  const token = heldLaunchTokenIn(runtime, held.kept, held.row);
   if (token === "ambiguous") {
     return { outcome: "ambiguous" };
   }
-  return await held.kept.launches.stopCommand({ taskId: held.row.launchName, token });
+  return await held.kept.launches.stopCommand({ taskId: held.row.rowId, token });
 }
 
 function forget(runtime: Runtime, rowId: string): void {
@@ -142,20 +143,64 @@ function forget(runtime: Runtime, rowId: string): void {
   }
 }
 
-/** Whether a folder this translator does not hold records the row: its command is somebody's, and not verified here. */
-function isHeldElsewhere(runtime: Runtime, rowId: string): boolean {
-  if (!isRowId(rowId)) {
-    return false;
+/**
+ * What one folder says of a row it may record: nothing, a record this build reads as a row of the folder, or one it
+ * does not. A folder this translator holds records the rows of its own connection alone, by that generation.
+ */
+function rowRecordIn(
+  folder: { readonly dir: string; readonly generation?: string | undefined },
+  rowId: string,
+): "absent" | "row" | "unversioned" | "unread" {
+  const read = readRowSync(folder.dir, rowId);
+  if (read.kind === "absent") {
+    return "absent";
   }
+  if (read.kind !== "record") {
+    return "unread";
+  }
+  const row = rowOf(read.text);
+  if (row === undefined || (folder.generation !== undefined && row.generation !== folder.generation)) {
+    return "unversioned";
+  }
+  return "row";
+}
+
+/**
+ * Where a row this translator does not hold is recorded. Every folder under the recovery roots is asked, its own
+ * included: one that could not be read leaves the row's absence unproven, and it is then said to be unread.
+ */
+function whereIs(runtime: Runtime, rowId: string): RowPlace {
+  if (!isRowId(rowId)) {
+    return "absent";
+  }
+  let place: RowPlace = "absent";
   try {
-    return unheldDirsOf(runtime).some((dir) => {
-      const read = readRowSync(dir, rowId);
-      return ownerIn(runtime, dir) !== undefined && read.kind === "record" && rowOf(read.text) !== undefined;
-    });
+    const folders = [
+      ...[...runtime.kept.values()].map((kept) => ({
+        dir: kept.dir,
+        generation: kept.generation,
+        isKept: true,
+      })),
+      ...unheldDirsOf(runtime).map((dir) => ({ dir, generation: undefined, isKept: false })),
+    ];
+    for (const folder of folders) {
+      const found = rowRecordIn(folder, rowId);
+      if (found === "row" && !folder.isKept && ownerIn(runtime, folder.dir) !== undefined) {
+        return "elsewhere";
+      }
+      if (found === "unread" || (found === "row" && folder.isKept)) {
+        // Unread, or a row of a folder held here that its rows did not list a moment ago: it is asked again.
+        place = "unread";
+      } else if (found !== "absent" && place === "absent") {
+        // A record that is no row of this build's, or lies in a folder that names no owner: nothing is known of it.
+        place = "unversioned";
+      }
+    }
   } catch (error: unknown) {
     runtime.options.log(`seatd-pipe: the runtime folders could not be searched (${describeError(error)})`);
-    return false;
+    return "unread";
   }
+  return place;
 }
 
 function carriedOf(runtime: Runtime): CarriedLaunches {
@@ -168,18 +213,24 @@ function carriedOf(runtime: Runtime): CarriedLaunches {
       if (held === undefined || originScopeOf(held.kept.origin, runtime.options.host) !== "same") {
         return undefined;
       }
-      const token = held.kept.launches.launchTokenOf?.(held.row.launchName);
+      const token = heldLaunchTokenIn(runtime, held.kept, held.row);
       if (token === undefined || token === "ambiguous") {
         return undefined;
       }
-      return held.kept.launches.watchCommand?.({ taskId: held.row.launchName, token });
+      return held.kept.launches.watchCommand?.({ taskId: held.row.rowId, token });
     },
     list: (row: ActiveTaskSummary): void => {
       runtime.listed.set(row.taskId, row);
     },
     listed: (): readonly ActiveTaskSummary[] => [...runtime.listed.values()],
     forget: (rowId: string): void => forget(runtime, rowId),
-    isHeldElsewhere: (rowId: string): boolean => isHeldElsewhere(runtime, rowId),
+    whereIs: (rowId: string): RowPlace => whereIs(runtime, rowId),
+    isCarriedName: (name: string): boolean =>
+      [...runtime.kept.values()].some((kept) =>
+        rowsIn(kept.dir, kept.generation).rows.some(
+          (row) => row.toolUseId === name || row.launchName === name,
+        ),
+      ),
   };
 }
 

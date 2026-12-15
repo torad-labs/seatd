@@ -51,6 +51,12 @@ interface TaskLifecycle {
   taskRowId: string | undefined;
   /** The second name `agy` gave the invocation when it left it running: `<conversation>/task-<step>`. */
   alias: string | undefined;
+  /**
+   * The launch the connection's witness recorded for the invocation, by that launch's own token
+   * (`acp-task-launch.service.ts`). Once it is a token it is never looked up again; `conflict` when what the witness
+   * recorded cannot be one launch of this invocation alone, which is never undone; nothing while none is known yet.
+   */
+  launch: string | "conflict" | undefined;
 }
 
 /** The invocations of one connection, by each name and row they are known by. */
@@ -62,6 +68,8 @@ interface LifecycleLedger {
   readonly byFace: Map<string, TaskLifecycle>;
   readonly byAlias: Map<string, TaskLifecycle>;
   readonly byRow: Map<string, TaskLifecycle>;
+  /** The invocation each launch token was bound to; a token is one invocation's, or nobody's. */
+  readonly byLaunch: Map<string, TaskLifecycle>;
 }
 
 /** A row Desktop is shown for a command of a connection, as that connection's launch witness records it. */
@@ -69,8 +77,16 @@ interface WitnessedRow {
   readonly rowId: string;
   /** The id Desktop knows the row's tool use by. */
   readonly toolUseId: string;
-  /** The name the launch is recorded under. */
+  /**
+   * The name `agy` itself gave the invocation, which its launch was announced under: its task's name, or its call's
+   * own id. Never the id Desktop knows the row by, which this translator may have made up.
+   */
   readonly launchName: string;
+  /**
+   * The launch the invocation is bound to, by its token; `conflict` when what was recorded could not be one launch
+   * of this invocation alone; nothing while no launch of it is known yet.
+   */
+  readonly launch: string | "conflict" | undefined;
   readonly taskType: string;
   readonly isBackgrounded: boolean;
   /** What the row says. It is kept in this process alone, and never written. */
@@ -85,6 +101,11 @@ interface WitnessedRow {
  */
 interface LaunchBindings {
   callOf(taskName: string): string | "ambiguous" | undefined;
+  /**
+   * The token of the one launch recorded under a name `agy` itself gave (a call's id, or a task's name); `ambiguous`
+   * when more than one launch claims the name, nothing when none does.
+   */
+  readonly tokenOf?: ((name: string) => string | "ambiguous" | undefined) | undefined;
   readonly noteRow?: ((row: WitnessedRow) => void) | undefined;
   readonly noteRowEnded?: ((rowId: string) => void) | undefined;
 }

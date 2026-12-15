@@ -1,7 +1,6 @@
-import { GONE_SUMMARY } from "./acp-carried-launches.policy.ts";
-import { endRow, relist, STOPPED_SUMMARY, viewOf } from "./acp-carried-launches.service.ts";
+import { endRow, relist, viewOf } from "./acp-carried-launches.service.ts";
 import { describeError } from "./acp-error.policy.ts";
-import type { CarriedLaunches, CarriedRow, CommandStopResult } from "./acp-session-deps.types.ts";
+import type { CarriedLaunches, CarriedRow, CommandStopResult, RowPlace } from "./acp-session-deps.types.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import {
   STOP_SETTLE_MS,
@@ -49,9 +48,17 @@ async function endOnceSeen(
 ): Promise<void> {
   if (await pending.ended) {
     await Bun.sleep(state.deps.stopSettleMs ?? STOP_SETTLE_MS);
-    endRow(state, port, { row: pending.row, summary: STOPPED_SUMMARY });
+    endRow(state, port, { row: pending.row, how: "stopped" });
   }
 }
+
+/** What a Stop answers for a row this translator does not hold, by where the row was found; none when nowhere. */
+const UNHELD: Readonly<Record<RowPlace, StopVerdict | undefined>> = {
+  absent: undefined,
+  elsewhere: { owner: "none", outcome: "held_elsewhere" },
+  unversioned: { owner: "command", outcome: "unversioned" },
+  unread: { owner: "none", outcome: "unread" },
+};
 
 /**
  * A `stop_task` of a row no open drawer has. True when the row is a carried command's, or one another session of
@@ -70,10 +77,12 @@ async function stopCarriedRow(
   }
   const row = port.rows().find((carried) => carried.rowId === asked.rowId);
   if (row === undefined) {
-    if (!port.isHeldElsewhere(asked.rowId)) {
+    // Not a row this translator holds. That it is nobody's is said only when every place it could be was read.
+    const verdict = UNHELD[port.whereIs(asked.rowId)];
+    if (verdict === undefined) {
       return false;
     }
-    answer(state, port, { ...asked, verdict: { owner: "none", outcome: "held_elsewhere" } });
+    answer(state, port, { ...asked, verdict });
     return true;
   }
   const view = viewOf(state, row.rowId);
@@ -106,15 +115,15 @@ function answerStop(
   const view = viewOf(state, row.rowId);
   const verdict: StopVerdict = { owner: "command", outcome: result.outcome };
   if (result.outcome === "stopped") {
-    endRow(state, port, { row, summary: STOPPED_SUMMARY });
+    endRow(state, port, { row, how: "stopped" });
   } else if (result.outcome === "pending") {
     view.isSignalled = true;
     endOnceSeen(state, port, { row, ended: result.ended }).catch((error: unknown): void => {
       state.deps.log(`seatd-pipe: a carried command's late end was not drawn (${describeError(error)})`);
     });
   } else if (result.outcome === "none" || view.isSeenGone) {
-    // Verified gone with nobody left to report how it ended: that is the row's end, and never a success.
-    endRow(state, port, { row, summary: GONE_SUMMARY });
+    // Verified gone with nobody left to report how it ended: the row says so, and is told no terminal status.
+    endRow(state, port, { row, how: "gone" });
   }
   answer(state, port, { requestId: made.requestId, rowId: made.rowId, verdict });
 }

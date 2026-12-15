@@ -53,6 +53,7 @@ const ROW: fc.Arbitrary<CarriedRowRecord> = fc.record({
   rowId: fc.stringMatching(/^acp-task-[a-f0-9-]{8,36}$/u),
   toolUseId: NAME,
   launchName: NAME,
+  launch: fc.option(fc.oneof(fc.constant("conflict" as const), fc.uuid({ version: 4 })), { nil: undefined }),
   taskType: fc.constant("local_bash"),
   isBackgrounded: fc.boolean(),
 });
@@ -83,7 +84,16 @@ test("a record holds ids alone: an owner's and a row's fields are the ones named
     fc.property(OWNER, ROW, (owner, row) => {
       expect(fieldsOf(ownerTextOf(owner))).toEqual(new Set(["format", "generation", "origin", "session"]));
       expect(fieldsOf(rowTextOf(row))).toEqual(
-        new Set(["format", "generation", "isBackgrounded", "launchName", "rowId", "taskType", "toolUseId"]),
+        new Set([
+          "format",
+          "generation",
+          "isBackgrounded",
+          "launch",
+          "launchName",
+          "rowId",
+          "taskType",
+          "toolUseId",
+        ]),
       );
     }),
   );
@@ -150,6 +160,10 @@ test("a row record of another format, another kind of task, or an id that could 
       // What a row is known by is an id, never a line of a command or of a prompt.
       expect(rowOf(with_("toolUseId", "sleep 600; echo done"))).toBeUndefined();
       expect(rowOf(with_("launchName", "rm -rf /"))).toBeUndefined();
+      // Its launch is a token the hook minted, or one of the two words for none: never a name, or anything else.
+      expect(rowOf(with_("launch", "call-a"))).toBeUndefined();
+      expect(rowOf(with_("launch", "sleep 600"))).toBeUndefined();
+      expect(rowOf(with_("launch", null))).toBeUndefined();
       expect(rowOf(with_("isBackgrounded", "yes"))).toBeUndefined();
     }),
   );
@@ -159,7 +173,9 @@ test.each(["../owner", "a/b", "", "a b", "x".repeat(TOO_LONG), "row.json"])(
   "%j cannot name a row's record",
   (rowId) => {
     expect(isRowId(rowId)).toBe(false);
-    expect(isRecordableRow({ rowId, toolUseId: "call-a", launchName: "call-a" })).toBe(false);
+    expect(isRecordableRow({ rowId, toolUseId: "call-a", launchName: "call-a", launch: undefined })).toBe(
+      false,
+    );
   },
 );
 
@@ -167,9 +183,11 @@ test.each(["sleep 600", "", "a b", "call;a", "conv/task-x", "../task-1"])(
   "a row known by %j, which is no id, is never recorded",
   (name) => {
     const rowId = "acp-task-00000000-0000-4000-8000-000000000001";
-    expect(isRecordableRow({ rowId, toolUseId: name, launchName: "call-a" })).toBe(false);
-    expect(isRecordableRow({ rowId, toolUseId: "call-a", launchName: name })).toBe(false);
-    expect(isRecordableRow({ rowId, toolUseId: "call-a", launchName: "conversation-1/task-3" })).toBe(true);
+    expect(isRecordableRow({ rowId, toolUseId: name, launchName: "call-a", launch: undefined })).toBe(false);
+    expect(isRecordableRow({ rowId, toolUseId: "call-a", launchName: name, launch: undefined })).toBe(false);
+    const named = { rowId, toolUseId: "call-a", launchName: "conversation-1/task-3" };
+    expect(isRecordableRow({ ...named, launch: undefined })).toBe(true);
+    expect(isRecordableRow({ ...named, launch: name })).toBe(false);
   },
 );
 

@@ -143,7 +143,7 @@ test("a translator that only hangs keeps its folder: it is not taken and not swe
     const other = world.translator({ session: UNRELATED });
     await other.witnesses.takeOver(SWEEPS).swept;
     expect(rowsOf(next)).toEqual([]);
-    expect(next.witnesses.carried.isHeldElsewhere(ROW)).toBe(true);
+    expect(next.witnesses.carried.whereIs(ROW)).toBe("elsewhere");
     expect(await namesUnder(witness.dir)).toEqual(before);
     await hung.kill();
     await taken(next, RESUMES, ROW);
@@ -174,7 +174,8 @@ test.each([
       const other = world.translator({ session: UNRELATED });
       await other.witnesses.takeOver(SWEEPS).swept;
       expect(rowsOf(next)).toEqual([]);
-      expect(next.witnesses.carried.isHeldElsewhere(ROW)).toBe(false);
+      // Its row is recorded where nothing says whose the folder is: never "no such task", and never anybody's.
+      expect(next.witnesses.carried.whereIs(ROW)).toBe("unversioned");
       expect(await namesUnder(witness.dir)).toEqual(before);
       expect(isProcessRunning(shell.pid)).toBe(true);
     });

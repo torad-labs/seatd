@@ -19,12 +19,8 @@ import { observeInputRead, observeToolBackgrounded } from "./acp-turn-steer.serv
 import { isChatQuestionStep, plannerUpdatesOf, toolResultUpdateOf } from "./acp-wakeup.policy.ts";
 import { noteBackgroundTask, type ToolResultStep } from "./acp-wakeup-background.service.ts";
 import type { WakeupMessageStep } from "./acp-wakeup-message.policy.ts";
-import {
-  beginReportGeneration,
-  createTaskReports,
-  noteTaskReport,
-  type TaskReports,
-} from "./acp-wakeup-reports.service.ts";
+import { isQuarantinedResult, noteReport } from "./acp-wakeup-quarantine.service.ts";
+import { beginReportGeneration, createTaskReports, type TaskReports } from "./acp-wakeup-reports.service.ts";
 import {
   armAcpIdleTimer,
   clearAcpIdleTimer,
@@ -133,10 +129,7 @@ function handleWakeupMessage(state: WakeupState, reports: TaskReports, step: Wak
   if (isAtRest) {
     state.recentTurnDedup = undefined;
   }
-  const { live, deps } = state.session;
-  if (live !== undefined) {
-    noteTaskReport(reports, { drawer: live.drawer, log: (line: string): void => deps.log(line) }, step);
-  }
+  noteReport(state.session, reports, step);
   const isWaking = state.selfTurnSource === "none" || state.selfTurnSource === "wakeup";
   // While `agy` cancels a prompt nothing it says is drawn, so a turn opened then could only wait out its silence.
   const canWake = isAtRest && isWaking && state.session.steer.cancellingPrompt === undefined;
@@ -159,7 +152,7 @@ function handleUserTurnStep(
     clearReplySettleTimer(state);
     observeInputRead(state.session, undefined);
   }
-  if (step.kind === "tool_result" && live !== undefined) {
+  if (step.kind === "tool_result" && live !== undefined && !isQuarantinedResult(state.session, step)) {
     let origin: string | undefined;
     if (step.status === "RUNNING" && step.backgroundTaskId !== undefined) {
       origin = backgroundedToolOf(

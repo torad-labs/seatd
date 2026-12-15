@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { hostProcesses } from "../composition/platform.ts";
+import { stopNamed, stopsUnder, tokenNamed } from "./_acp-launch-stops-scene.ts";
 import {
   heard,
   inScene,
@@ -8,10 +9,9 @@ import {
   launchCall,
   ownGroup,
   type Scene,
-  stopNamed,
 } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
-import { type WitnessLaunches, witnessLaunchesOf } from "./acp-command-stop.adapter.ts";
+import type { WitnessLaunches } from "./acp-command-stop.adapter.ts";
 
 /*
  * A command is sent its stop signal at most once, whichever connection or translator is asked: what a stop did is
@@ -41,7 +41,7 @@ async function counting(scene: Scene, callId: string): Promise<Stopping> {
   const said = heard(child);
   await said.until("ready");
   const stops = (log: string[] = []): WitnessLaunches =>
-    witnessLaunchesOf({
+    stopsUnder({
       witnessDir: scene.witness.dir,
       facts: hostProcesses,
       observeMs: AT_ONCE_MS,
@@ -49,7 +49,7 @@ async function counting(scene: Scene, callId: string): Promise<Stopping> {
         log.push(line);
       },
     });
-  const token = stops().launchTokenOf?.(callId);
+  const token = tokenNamed(stops(), callId);
   if (token === undefined || token === "ambiguous") {
     throw new Error(`no one launch is bound to ${callId}`);
   }

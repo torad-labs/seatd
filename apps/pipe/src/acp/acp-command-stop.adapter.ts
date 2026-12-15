@@ -1,8 +1,5 @@
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
-import {
-  readLaunchArrivalsSync,
-  readLaunchTokenSync,
-} from "../adapters/host-files/launch-witness-files.adapter.ts";
+import { readLaunchArrivalsSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
 import { hostStartForm } from "../composition/platform.ts";
 import { type WitnessedGroup, witnessedGroupOf } from "./acp-command-stop.policy.ts";
 import { forgetIntent, markOf, noteIntent, noteSent } from "./acp-command-stop-markers.adapter.ts";
@@ -15,9 +12,8 @@ import {
   unsignalledAnswer,
   watch,
 } from "./acp-command-watch.adapter.ts";
-import { describeError, errorCode } from "./acp-error.policy.ts";
+import { errorCode } from "./acp-error.policy.ts";
 import { type ArrivalForm, launchIdentityOf } from "./acp-launch-identity.policy.ts";
-import { launchNameOfTask } from "./acp-launch-witness.policy.ts";
 import type { CommandStopResult, CommandStopTarget, ConnectionLaunches } from "./acp-session-deps.types.ts";
 
 /*
@@ -207,20 +203,6 @@ function watchCommandUnder(stops: Stops, target: CommandStopTarget): Promise<boo
   return watch(stops, { token: launch.token, pgid: group.pgid, taskId: target.taskId }).ended;
 }
 
-/** The token of the one launch the witness recorded under a name; `ambiguous` when more than one claims the name. */
-function tokenUnder(place: StopPlace, name: string): string | "ambiguous" | undefined {
-  const known = launchNameOfTask(name);
-  if (known === undefined || place.witnessDir === undefined) {
-    return undefined;
-  }
-  try {
-    return readLaunchTokenSync(place.witnessDir, known);
-  } catch (error: unknown) {
-    place.log?.(`seatd-pipe: a launch's binding could not be read (${describeError(error)})`);
-    return undefined;
-  }
-}
-
 /** A connection's command stops, and the end of its watches when the connection ends. */
 interface WitnessLaunches extends ConnectionLaunches {
   /** Ends every watch; a stop still `pending` settles with nothing seen. */
@@ -229,7 +211,6 @@ interface WitnessLaunches extends ConnectionLaunches {
 
 /** The refusal a connection with no witness answers with: no launch of its is ever signalled. */
 const unwitnessedCommandStops: WitnessLaunches = {
-  launchTokenOf: (): undefined => undefined,
   stopCommand: () => Promise.resolve({ outcome: "unidentified" }),
   close: (): void => undefined,
 };
@@ -243,7 +224,6 @@ function witnessLaunchesOf(place: StopPlace): WitnessLaunches {
     isClosed: false,
   };
   return {
-    launchTokenOf: (name: string): string | "ambiguous" | undefined => tokenUnder(place, name),
     stopCommand: (target: CommandStopTarget): Promise<CommandStopResult> => stopCommandUnder(stops, target),
     watchCommand: (target: CommandStopTarget): Promise<boolean> | undefined =>
       watchCommandUnder(stops, target),

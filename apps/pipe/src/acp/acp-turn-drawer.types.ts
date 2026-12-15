@@ -1,5 +1,6 @@
 import type { JsonRecord, SubagentWatcher, SubagentWatchPort, TranscriptStore } from "./acp.types.ts";
 import type { FrameContext } from "./acp-frames.policy.ts";
+import type { CommandStopTarget } from "./acp-session-deps.types.ts";
 import type { ActiveTaskSummary, TrackedTaskMeta } from "./acp-task.types.ts";
 import type { LaunchBindings, LifecycleLedger } from "./acp-task-lifecycle.types.ts";
 import type { TranscriptOwner } from "./acp-transcript.policy.ts";
@@ -36,7 +37,7 @@ interface TurnDrawerDeps {
    * Watches a launch of this connection by its name and signals nothing: `true` once its whole process group is seen
    * gone, `false` when the connection closes first; nothing when the launch cannot be verified, or is not witnessed.
    */
-  watchLaunch?(launchName: string): Promise<boolean> | undefined;
+  watchLaunch?(target: CommandStopTarget): Promise<boolean> | undefined;
   /** How long (ms) a command seen gone is left for `agy` to report its own outcome before its row ends. */
   readonly stopSettleMs?: number | undefined;
   writeLine(line: JsonRecord): void;

@@ -28,7 +28,8 @@ import type { StopTarget } from "./acp-turn-stop.service.ts";
  * - anything else: nothing was signalled, the request fails saying why, and the task is left to what `agy` reports.
  *   One verified to have ended by itself (`none`) is never called stopped: its row ends with what `agy` says it did.
  *   The one exception is a command whose turn was interrupted from under it: nobody is left to report its end, so the
- *   group verified gone is that end, and its row ends there while the request still fails as `none`.
+ *   group verified gone retires its row there, told that it no longer runs and no terminal status, while the request
+ *   still fails as `none`.
  *
  * Either row of one invocation (its call's, and the task `agy` left of it) names the same launch and ends both.
  *
@@ -126,7 +127,7 @@ async function endOnceSeen(state: AcpSessionState, stop: RowStop, ended: Promise
 
 /**
  * Stops through the witness of the connection that ran the command, which no other connection's calls reach. The
- * witness is asked by the launch's own name (`launchName`), which either row of the invocation gives.
+ * launch is the one the row's invocation was bound to; one that cannot be told from another is not stopped.
  */
 async function stopCommandTask(
   state: AcpSessionState,
@@ -138,8 +139,8 @@ async function stopCommandTask(
     answer(state, stop, { owner: "command", outcome: "unidentified" });
     return;
   }
-  const token = launches.launchTokenOf?.(target.launchName);
-  if (token === "ambiguous") {
+  const token = target.launch;
+  if (token === "ambiguous" || token === "conflict") {
     answer(state, stop, { owner: "command", outcome: "ambiguous" });
     return;
   }

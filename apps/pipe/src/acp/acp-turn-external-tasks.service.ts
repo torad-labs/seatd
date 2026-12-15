@@ -1,7 +1,7 @@
 import { taskStartedFrame } from "./acp-control-frames.policy.ts";
 import { isScheduleDescription } from "./acp-open-tools.policy.ts";
 import type { TrackedTaskKind } from "./acp-task.types.ts";
-import { noteRow } from "./acp-task-lifecycle.service.ts";
+import { noteRow } from "./acp-task-launch.service.ts";
 import type { TaskLifecycle } from "./acp-task-lifecycle.types.ts";
 import { linkExternalTask } from "./acp-task-link.service.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";

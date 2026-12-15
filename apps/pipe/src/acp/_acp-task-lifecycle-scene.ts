@@ -1,5 +1,6 @@
 import type { JsonRecord, TurnEnd } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import type { CommandStopTarget } from "./acp-session-deps.types.ts";
 import { createTurnDrawer, type TurnDrawer } from "./acp-turn.service.ts";
 
 /*
@@ -40,7 +41,12 @@ interface Scene {
   /** What the connection's witness recorded: the call each task name was announced with. */
   readonly witnessed: Map<string, string | "ambiguous">;
   /**
-   * The launches the drawer asked the witness to watch, by the name it asked with. The test settles each as the
+   * What the connection's witness recorded under each name `agy` gave: the token of the one launch announced with
+   * it, or `ambiguous` once a second launch was announced with the same name.
+   */
+  readonly tokens: Map<string, string | "ambiguous">;
+  /**
+   * The launches the drawer asked the witness to watch, by the token it asked with. The test settles each as the
    * witness would: `true` once the launch's group is seen gone, `false` when the connection closes first.
    */
   readonly watches: Map<string, PromiseWithResolvers<boolean>>;
@@ -57,6 +63,7 @@ function sceneOf(options: SceneOptions = {}): Scene {
   const frames: JsonRecord[] = [];
   const logs: string[] = [];
   const witnessed = new Map<string, string | "ambiguous">();
+  const tokens = new Map<string, string | "ambiguous">();
   const watches = new Map<string, PromiseWithResolvers<boolean>>();
   let generation: string | undefined = GENERATION;
   if ("generation" in options) {
@@ -84,16 +91,22 @@ function sceneOf(options: SceneOptions = {}): Scene {
     // No wait is left for `agy`'s own report once a launch is seen gone: each test says which came first.
     stopSettleMs: 0,
     ...(options.isWitnessed !== false && {
-      launchBindings: { callOf: (name: string): string | "ambiguous" | undefined => witnessed.get(name) },
-      watchLaunch: (launchName: string): Promise<boolean> => {
-        const watch = watches.get(launchName) ?? Promise.withResolvers<boolean>();
-        watches.set(launchName, watch);
+      launchBindings: {
+        callOf: (name: string): string | "ambiguous" | undefined => witnessed.get(name),
+        tokenOf: (name: string): string | "ambiguous" | undefined => tokens.get(name),
+      },
+      watchLaunch: (target: CommandStopTarget): Promise<boolean> | undefined => {
+        if (target.token === undefined) {
+          return undefined;
+        }
+        const watch = watches.get(target.token) ?? Promise.withResolvers<boolean>();
+        watches.set(target.token, watch);
         return watch.promise;
       },
     }),
   });
   drawer.beginTurn({ model: "gem", isSilent: false });
-  return { drawer, frames, logs, witnessed, watches };
+  return { drawer, frames, logs, witnessed, tokens, watches };
 }
 
 /** The name `agy` gives the task it leaves of the call made at `step`. */
@@ -106,12 +119,37 @@ function leftRunningText(step: number, command: string): string {
   return `Tool is running as a background task with task id: ${taskName(step)}\nTask Description: ${command}`;
 }
 
+/** The token the hook gives the launch of the command begun at `step`. */
+function launchToken(step: number): string {
+  return `launch-of-step-${step}`;
+}
+
+/** The hook records a launch under each name `agy` gave it: a name a second launch claims names neither. */
+function announce(scene: Scene, launch: { readonly names: readonly string[]; readonly token: string }): void {
+  for (const name of launch.names) {
+    let recorded: string | "ambiguous" = launch.token;
+    if (scene.tokens.has(name) && scene.tokens.get(name) !== launch.token) {
+      recorded = "ambiguous";
+    }
+    scene.tokens.set(name, recorded);
+  }
+}
+
 /** `agy` begins a command; its hook was asked first, so the witness has the call under the task's name. */
 function beginCommand(
   scene: Scene,
-  call: { readonly id: string; readonly step: number; readonly command: string },
+  call: {
+    readonly id: string;
+    readonly step: number;
+    readonly command: string;
+    /** False for a call the hook recorded no launch for. */
+    readonly isAnnounced?: boolean;
+  },
 ): void {
   scene.witnessed.set(taskName(call.step), call.id);
+  if (call.isAnnounced !== false) {
+    announce(scene, { names: [call.id, taskName(call.step)], token: launchToken(call.step) });
+  }
   scene.drawer.onUpdate(
     {
       sessionUpdate: "tool_call",
@@ -241,6 +279,7 @@ export {
   cardsOf,
   drawTranscriptResult,
   endsOf,
+  launchToken,
   leftRunningText,
   listedRows,
   resultsOf,

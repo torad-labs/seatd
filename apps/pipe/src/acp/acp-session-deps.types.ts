@@ -61,11 +61,6 @@ type CommandStopResult =
  */
 interface ConnectionLaunches {
   /**
-   * The token of the one launch the witness recorded under a name `agy` itself gave (a call's id, or the task it made
-   * of the call); `ambiguous` when more than one launch claims the name, nothing when none does.
-   */
-  launchTokenOf?(name: string): string | "ambiguous" | undefined;
-  /**
    * Stops only through a handle bound to this invocation. Without one, it must not signal or report exit. A launch
    * already signalled is not signalled again: a second stop of it waits on the same exit.
    */
@@ -101,6 +96,14 @@ type CarriedState =
  * (`acp-connection-witnesses.adapter.ts`): its own earlier connections', and those it took over from a translator of
  * the same session. Each is reached by its row alone, through the folder it was recorded in, and by no name.
  */
+/**
+ * Where a row no folder of this translator's holds was found: `absent` when every place it could be recorded was
+ * read and none records it; `elsewhere` when a folder another translator may hold records it, where nothing of it
+ * can be verified; `unversioned` when a record under its id is no record of this build's; `unread` when a place it
+ * could be recorded could not be read, which is no evidence that it is not there.
+ */
+type RowPlace = "absent" | "elsewhere" | "unversioned" | "unread";
+
 interface CarriedLaunches {
   /** The rows still recorded, read now. */
   rows(): readonly CarriedRow[];
@@ -115,8 +118,13 @@ interface CarriedLaunches {
   listed(): readonly ActiveTaskSummary[];
   /** The row has been told its end: its record is removed, and it is listed no longer. */
   forget(rowId: string): void;
-  /** Whether a row is recorded in a folder this translator does not hold, where nothing of it can be verified. */
-  isHeldElsewhere(rowId: string): boolean;
+  /** Where a row this translator does not hold is recorded, read now. */
+  whereIs(rowId: string): RowPlace;
+  /**
+   * Whether a row still recorded for an earlier connection is known by the name: the id Desktop knows it by, or a
+   * name `agy` gave its invocation. What `agy` says of such a name may be of that earlier command.
+   */
+  isCarriedName(name: string): boolean;
 }
 
 interface OwnedScheduleClock {
@@ -199,4 +207,5 @@ export type {
   CommandStopTarget,
   ConnectionLaunches,
   OwnedScheduleClock,
+  RowPlace,
 };

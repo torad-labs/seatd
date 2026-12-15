@@ -1,4 +1,5 @@
 import type { ProcessIdentity, Read } from "@seatd/host/process-facts.port";
+import type { JsonRecord } from "./acp.types.ts";
 import { type LauncherIdentity, launcherLifeOf } from "./acp-launcher-identity.policy.ts";
 
 /*
@@ -115,5 +116,24 @@ function launcherWatchOf(options: LauncherWatchOptions): LauncherWatch {
   return { closing: closing.promise, isGone: (): boolean => isGone };
 }
 
+/**
+ * The session's edges behind a launcher watch: whether the launcher is gone, and nothing written to it once it is.
+ * Nobody reads what a reply would say then, late or not, and a write to a pipe nobody holds can only fail or wait.
+ */
+function edgesBehind<Deps extends { writeLine(line: JsonRecord): void }>(
+  deps: Deps,
+  launcher: Pick<LauncherWatch, "isGone">,
+): Deps & { isLauncherGone(): boolean } {
+  return {
+    ...deps,
+    isLauncherGone: launcher.isGone,
+    writeLine: (line: JsonRecord): void => {
+      if (!launcher.isGone()) {
+        deps.writeLine(line);
+      }
+    },
+  };
+}
+
 export type { LauncherWatch, ParentWatch };
-export { launcherWatchOf, watchParent };
+export { edgesBehind, launcherWatchOf, watchParent };

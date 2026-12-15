@@ -135,8 +135,8 @@ test.each([
       await other.witnesses.takeOver(given.asked).swept;
       expect(rowsOf(other)).toEqual([]);
       expect(await other.witnesses.carried.stop(ROW)).toBeUndefined();
-      expect(other.witnesses.carried.isHeldElsewhere(ROW)).toBe(true);
-      expect(other.witnesses.carried.isHeldElsewhere(OTHER_ROW)).toBe(false);
+      expect(other.witnesses.carried.whereIs(ROW)).toBe("elsewhere");
+      expect(other.witnesses.carried.whereIs(OTHER_ROW)).toBe("absent");
       expect(await Bun.file(`${witness.dir}/owner.json`).text()).toBe(before);
       expect(isProcessRunning(shell.pid)).toBe(true);
     });

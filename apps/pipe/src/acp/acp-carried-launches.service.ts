@@ -1,4 +1,4 @@
-import { CARRIED_LABEL, GONE_SUMMARY } from "./acp-carried-launches.policy.ts";
+import { carriedLabelOf, GONE_SUMMARY } from "./acp-carried-launches.policy.ts";
 import {
   backgroundTasksChangedFrame,
   taskNotificationFrame,
@@ -18,7 +18,9 @@ import type { AcpSessionState } from "./acp-session-mcp.service.ts";
  *
  * - still running, as the very process its launch record names: the row is listed, and its Stop is made on that
  *   process's group alone, through the folder the launch was recorded in;
- * - verified to have exited: the row ends once, never as a success, saying its outcome was not reported;
+ * - verified to have exited: the row says once that it is no longer running and that its outcome was not reported,
+ *   and is listed no longer. It is told no terminal status: nobody is left to say how the command ended. Only an
+ *   exit seen after a Stop made in this session ends the row as stopped;
  * - anything else: the row is listed and says its state is unknown, and its Stop is refused with the reason and
  *   signals nothing.
  *
@@ -71,7 +73,7 @@ function contextOf(state: AcpSessionState): FrameContext {
 }
 
 function descriptionOf(row: CarriedRow): string {
-  return row.description ?? CARRIED_LABEL;
+  return row.description ?? carriedLabelOf(row.rowId);
 }
 
 /** Lists the running rows again, the carried ones among them, on the open drawer or with none open. */
@@ -83,11 +85,24 @@ function relist(state: AcpSessionState, port: CarriedLaunches): void {
   state.deps.writeLine(backgroundTasksChangedFrame(contextOf(state), port.listed()));
 }
 
-/** Tells the row its one end and forgets it. */
+/** The one end of a carried command a Stop of this session ended. */
+const STOPPED_SUMMARY = "Stopped";
+
+/**
+ * How a carried row ends: `stopped` after a Stop made in this session whose command was then seen gone; `gone` for a
+ * command verified to have exited that nobody stopped here, whose outcome nobody reported.
+ */
+type CarriedEnd = "stopped" | "gone";
+
+/**
+ * Tells the row its one end and forgets it. A row stopped here ends as stopped. A row whose command is merely gone
+ * is told no terminal status, which would be a claim of how it ended: it says that it is no longer running, and the
+ * list of running rows that follows is without it.
+ */
 function endRow(
   state: AcpSessionState,
   port: CarriedLaunches,
-  ended: { readonly row: CarriedRow; readonly summary: string },
+  ended: { readonly row: CarriedRow; readonly how: CarriedEnd },
 ): void {
   const { row } = ended;
   const view = viewOf(state, row.rowId);
@@ -95,29 +110,30 @@ function endRow(
     return;
   }
   view.isEnded = true;
-  state.deps.writeLine(
-    taskNotificationFrame(contextOf(state), {
-      taskId: row.rowId,
-      toolUseId: row.toolUseId,
-      taskType: row.taskType,
-      isBackgrounded: true,
-      status: "stopped",
-      summary: ended.summary,
-    }),
-  );
+  const named = { taskId: row.rowId, toolUseId: row.toolUseId, taskType: row.taskType, isBackgrounded: true };
+  if (ended.how === "stopped") {
+    state.deps.writeLine(
+      taskNotificationFrame(contextOf(state), { ...named, status: "stopped", summary: STOPPED_SUMMARY }),
+    );
+  } else {
+    state.deps.writeLine(
+      taskProgressFrame(contextOf(state), {
+        ...named,
+        description: descriptionOf(row),
+        summary: GONE_SUMMARY,
+      }),
+    );
+  }
   port.forget(row.rowId);
   relist(state, port);
 }
 
-/** The one end of a carried command a Stop of this session ended. */
-const STOPPED_SUMMARY = "Stopped";
-
-/** The words of a Stop made on the row, or of an exit nobody stopped. */
-function endSummaryOf(view: CarriedView): typeof STOPPED_SUMMARY | typeof GONE_SUMMARY {
+/** How the row of a command seen gone ends: as stopped only when a Stop of this session signalled it. */
+function seenGoneEndOf(view: CarriedView): CarriedEnd {
   if (view.isSignalled) {
-    return STOPPED_SUMMARY;
+    return "stopped";
   }
-  return GONE_SUMMARY;
+  return "gone";
 }
 
 /** Watches the row's command, signalling nothing, and ends the row when the command is seen gone. */
@@ -135,7 +151,7 @@ function watchRow(state: AcpSessionState, port: CarriedLaunches, row: CarriedRow
         // The Stop being made watches the same command: what it answers decides the words of the row's end.
         view.isSeenGone = true;
       } else if (isGone) {
-        endRow(state, port, { row, summary: endSummaryOf(view) });
+        endRow(state, port, { row, how: seenGoneEndOf(view) });
       }
     })
     .catch((error: unknown): void => {
@@ -176,7 +192,7 @@ function draw(
     }),
   );
   if (found.kind === "gone") {
-    endRow(state, port, { row, summary: GONE_SUMMARY });
+    endRow(state, port, { row, how: "gone" });
     return;
   }
   port.list({ taskId: row.rowId, taskType: row.taskType, description: descriptionOf(row) });
@@ -217,4 +233,4 @@ async function showCarriedRows(state: AcpSessionState): Promise<void> {
 }
 
 export type { CarriedView };
-export { endRow, relist, STOPPED_SUMMARY, showCarriedRows, viewOf };
+export { endRow, relist, showCarriedRows, viewOf };

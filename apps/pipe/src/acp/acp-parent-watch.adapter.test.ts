@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import type { ProcessIdentity, Read } from "@seatd/host/process-facts.port";
 import { parseProcessStart } from "@seatd/host/process-start";
-import { launcherWatchOf, type ParentWatch, watchParent } from "./acp-parent-watch.adapter.ts";
+import type { JsonRecord } from "./acp.types.ts";
+import { edgesBehind, launcherWatchOf, type ParentWatch, watchParent } from "./acp-parent-watch.adapter.ts";
 
 /*
  * A translator notices its launcher's death and closes its session within a bound. The launcher is known by the life
@@ -207,4 +208,28 @@ test("a translator no launcher started watches nothing: its session is never clo
   expect(hasSettled).toBe(false);
   expect(launcher.isGone()).toBe(false);
   expect(did).toEqual([]);
+});
+
+test("what the session writes reaches the launcher while it lives, and nothing is written once it is gone", () => {
+  const held = heldWatch();
+  const written: JsonRecord[] = [];
+  const launcher = launcherWatchOf({
+    boundMs: BOUND_MS,
+    endWithin: (): void => undefined,
+    endChildren: (): void => undefined,
+    log: (): void => undefined,
+    parent: held.parent,
+  });
+  const writeLine = (line: JsonRecord): void => {
+    written.push(line);
+  };
+  const edges = edgesBehind({ writeLine }, launcher);
+  edges.writeLine({ type: "control_response", id: "before" });
+  expect(edges.isLauncherGone()).toBe(false);
+
+  held.die();
+  // A reply still on its way when the launcher died, to a request it made while it lived.
+  edges.writeLine({ type: "control_response", id: "late" });
+  expect(edges.isLauncherGone()).toBe(true);
+  expect(written).toEqual([{ type: "control_response", id: "before" }]);
 });

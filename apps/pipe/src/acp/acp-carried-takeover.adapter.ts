@@ -107,7 +107,7 @@ function launchesIn(
   pass.launchesLeft -= asked;
   try {
     return [
-      ...rows.rows.map((row) => launchIn(folder.dir, row)),
+      ...rows.rows.map((row) => launchIn({ dir: folder.dir, ...rows }, row)),
       ...launches.entries.map((entry) => launchIdentityOf(entry.text)),
     ];
   } catch (error: unknown) {
