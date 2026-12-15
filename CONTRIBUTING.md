@@ -268,6 +268,41 @@ Integration and end-to-end tests spawn real processes, so they need the
 supported platform from the prerequisites above: a systemd user session on
 Linux, launchd on macOS.
 
+### The session model
+
+`seatd-pipe`'s ACP translator has two generated checks in `apps/pipe/src/acp`.
+
+- `acp-session-model.service.test.ts` drives the real `runAcpSession` through
+  random orderings of what Desktop and `agy` can do. After every operation, and
+  again once Desktop's input closes, it checks the protocol invariants in
+  `_acp-session-model-checks.ts`.
+- `acp-agent-surface.service.test.ts` sends each message an ACP agent can send
+  once. Its table says what must happen to that message: forwarded, answered,
+  refused, or dropped with a reason and a `file:line`.
+
+**Replaying a failure.** fast-check shrinks a failing run to its shortest
+sequence and prints `{ seed, path }`. The test title also carries the run's
+seed, so a hang can be replayed too. To replay, set `seed` and `path` in that
+test's `fc.assert` options (keep `endOnFailure: true` to stop at the shrunk
+case), then run
+`bun test apps/pipe/src/acp/acp-session-model.service.test.ts`.
+
+**A violation.** Decide from the code whether it is intended. Either fix the
+translator, or add the violation to `EXCEPTIONS` in the test with a verdict,
+the reason, a `file:line` and the minimal sequence. A test checks that every
+exception still happens, so the table never outlives the behavior it excuses.
+
+**Adding an operation.** Add a variant to `ModelOp` and its arbitrary in
+`_acp-session-model-ops.ts`. Then apply it in `_acp-session-model.ts`, recording
+any request it sends in the run's ledger so the invariants can check its
+answer. If the operation's outcome needs real time to pass, leave it out: the
+translator has no timer port, so list it with its timer in the test's header
+instead.
+
+**Adding a surface row.** Add the method, or the `session/update` kind and an
+example, to `_acp-agent-surface-rows.ts`. Then add its row and disposition to
+`SURFACE` in the sweep. The model draws its agent updates from the same examples.
+
 ### Parity
 
 ```sh
