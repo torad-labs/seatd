@@ -16,7 +16,7 @@ import {
   start,
   wire,
 } from "./_attempt-leases.ts";
-import { drive, unwrap } from "./_harness.ts";
+import { type BootedDaemon, drive, unwrap } from "./_harness.ts";
 import { memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
 
 const { freshHome, bootOver } = memoryHolderRig(cleanups);
@@ -25,7 +25,13 @@ const PERMISSIONS = 0o1000;
 const OWNER_ONLY = 0o600;
 afterEach(cleanups.runAll);
 
-test("a crash keeps the adopted PTY and durable fence but not consent, records or reset receipts", async () => {
+interface Recovery {
+  readonly second: BootedDaemon;
+  readonly owner: ReturnType<typeof binding>;
+  readonly file: ReturnType<typeof Bun.file>;
+}
+
+async function recoverLease(): Promise<Recovery> {
   const home = await freshHome();
   const holder = memoryHolder();
   const first = await bootOver(home, holder);
@@ -50,12 +56,19 @@ test("a crash keeps the adopted PTY and durable fence but not consent, records o
   expect(recovered).toMatchObject({
     environments: [{ ...owner, state: "quarantined", endReason: "restart" }],
   });
+  return { second, owner, file };
+}
+
+test("a crash keeps the adopted PTY and fence; a new reset replays without recreating evidence", async () => {
+  const { second, owner, file } = await recoverLease();
   expect(await call(second, EVENTS)).toMatchObject({ status: "lost", events: [] });
   expect(await refused(second, CLOSE)).toBe("BACKEND_DENIED");
   const reserve = { ...RESERVE, episodeId: OTHER };
   expect(await refused(second, reserve)).toBe("BACKEND_DENIED");
   expect(await refused(second, { ...owner, action: "reset", fence: owner.fence + 1 })).toBe("BACKEND_DENIED");
-  await call(second, { ...owner, action: "reset" });
+  const reset = { ...owner, action: "reset" };
+  expect(await call(second, reset)).toMatchObject({ idempotentReplay: false });
+  expect(await call(second, reset)).toMatchObject({ idempotentReplay: true });
   expect(await call(second, { action: "events" })).toMatchObject({ events: [] });
   expect((await call(second, INSPECT)).environments).toEqual([
     { environmentId: ENVIRONMENT, state: "available", fence: 1 },
@@ -64,7 +77,45 @@ test("a crash keeps the adopted PTY and durable fence but not consent, records o
   for (const id of [owner.leaseId, owner.generation, EPISODE, RESERVE.runId]) {
     expect(bytes).not.toContain(id);
   }
+  await call(second, { action: "withdraw", episodeId: EPISODE });
+  expect(await refused(second, reset)).toBe("BACKEND_DENIED");
   expect(binding(await call(second, reserve)).fence).toBe(2);
+});
+
+test("withdrawing a recovered episode wakes readers once and prevents reuse after reset", async () => {
+  const { second, owner } = await recoverLease();
+  const read = await wire(second);
+  const events = { action: "events", timeoutMs: RESERVE.ttlMs };
+  const withdraw = { action: "withdraw", episodeId: EPISODE };
+  const pending = read(events);
+  unwrap(await second.host.alive(SEAT));
+  expect(await call(second, withdraw)).toMatchObject({ status: "revoked", idempotentReplay: false });
+  expect(await drive(second.root, pending)).toMatchObject({ result: { status: "revoked", events: [] } });
+
+  const next = read(events);
+  unwrap(await second.host.alive(SEAT));
+  expect(await call(second, withdraw)).toMatchObject({ status: "revoked", idempotentReplay: true });
+  expect(await call(second, EVENTS)).toMatchObject({ status: "revoked", events: [] });
+  const reset = { ...owner, action: "reset" };
+  expect(await call(second, reset)).toMatchObject({ lease: { state: "available", fence: owner.fence } });
+  expect(await refused(second, reset)).toBe("BACKEND_DENIED");
+  expect(await refused(second, RESERVE)).toBe("BACKEND_DENIED");
+  await call(second, { ...RESERVE, episodeId: OTHER });
+  expect(await drive(second.root, next)).toMatchObject({
+    result: { status: "ok", events: [{ kind: "reserved", [K.episode]: OTHER }] },
+  });
+});
+
+test("a reset after sealed stream eviction replays without restoring the stream", async () => {
+  const daemon = await cleanups.startDaemon({ attemptLimits: { maxStreams: 1 } });
+  const owner = await start(daemon);
+  await call(daemon, { ...owner, action: "release" });
+  await call(daemon, CLOSE);
+  await call(daemon, { ...RESERVE, episodeId: OTHER, environmentId: OTHER });
+  const reset = { ...owner, action: "reset" };
+  expect(await call(daemon, reset)).toMatchObject({ idempotentReplay: false });
+  expect(await call(daemon, reset)).toMatchObject({ idempotentReplay: true });
+  expect(await call(daemon, EVENTS)).toMatchObject({ status: "lost", events: [] });
 });
 
 test("an authorized graceful shutdown seals interrupted evidence before draining the holder", async () => {

@@ -36,12 +36,16 @@ test("every action is closed to additional fields, even another action's authori
     RESERVE,
     RENEW,
     { ...RENEW, requestId: RUN },
-    ...["release", "revoke", "reset"].map((action) => ({ ...BINDING, action })),
-    ...["close", "withdraw", "inspect"].map((action) => ({ action, episodeId: EPISODE })),
+    { ...BINDING, action: "release" },
+    { ...BINDING, action: "revoke" },
+    { ...BINDING, action: "reset" },
+    { action: "close", episodeId: EPISODE },
+    { action: "withdraw", episodeId: EPISODE },
+    { action: "inspect", episodeId: EPISODE },
     { action: "inspect", environmentId: ENV },
     { action: "events", cursor: 0 },
     EVENTS,
-  ]) {
+  ] as const) {
     expect(parseAttemptLease(args)).toEqual({ ok: true, value: args });
     expect(parseAttemptLease({ ...args, extra: "not echoed" })).toEqual({
       ok: false,

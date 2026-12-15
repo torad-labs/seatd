@@ -235,6 +235,11 @@ export class AttemptFeed {
     return this.#admitted.has(this.#options.fingerprint(id));
   }
 
+  // Recovered authority may need a mark in this epoch, but never a new observation stream.
+  canWithdraw(id: string, hasBinding: boolean): boolean {
+    return this.hasAdmitted(id) || (hasBinding && this.#admitted.size < MAX_ADMISSIONS);
+  }
+
   get withdrawals(): number {
     return this.#withdrawn.size;
   }
@@ -245,7 +250,8 @@ export class AttemptFeed {
 
   withdraw(episodeId: string): void {
     const mark = this.#options.fingerprint(episodeId);
-    if (this.#admitted.has(mark)) {
+    if (!this.#withdrawn.has(mark)) {
+      this.#admitted.add(mark);
       this.#withdrawn.add(mark);
       this.#streams.delete(episodeId);
       this.#entries = this.#entries.filter(({ event }) => event.episode_id !== episodeId);

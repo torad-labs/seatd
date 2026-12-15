@@ -145,8 +145,9 @@ class Runtime implements Disposable {
       // Losing the backing file must never create a second fence lineage, even on a later call.
       this.#phase = "failed";
       this.#detach();
-      if (request?.action === "withdraw") {
-        this.#authority.withdraw(request.episodeId);
+      const { feed } = this.#authority;
+      if (request?.action === "withdraw" && feed.hasAdmitted(request.episodeId)) {
+        feed.withdraw(request.episodeId);
       }
       if (error instanceof Error) {
         return unavailable();
@@ -171,7 +172,10 @@ class Runtime implements Disposable {
     const change = Promise.withResolvers<void>();
     feed.listeners.set(change.resolve, request.episodeId);
     try {
-      await Promise.race([change.promise, waits.ended()]);
+      const ending = await Promise.race([change.promise, waits.ended()]);
+      if (ending === "dropped" || ending === "quiesced") {
+        return initial;
+      }
       if (request.episodeId === undefined && withdrawals !== feed.withdrawals) {
         return ok({ ...initial.value, status: "revoked" });
       }

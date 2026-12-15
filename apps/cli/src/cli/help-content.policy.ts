@@ -9,8 +9,8 @@ import { HELP_GROUPS, type HelpTopic } from "./usage.policy.ts";
  * in help-examples.policy.ts.
  */
 
-/** What `seatd` is, in one line, under the usage line of the top-level page. */
-const PROGRAM_TAGLINE = "Runs programs in seats: named terminals you can read, type into and attach to.";
+/** What `seatd` does, alongside the top-level synopsis. */
+const PROGRAM_TAGLINE = "run programs in named terminals (seats)";
 
 /** The sibling binaries and the holder then daemon start order, on one line of the top-level page. */
 const SIBLINGS_LINE =

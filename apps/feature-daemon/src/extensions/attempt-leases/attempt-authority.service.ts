@@ -31,7 +31,7 @@ interface Options {
   fingerprint(id: string): string;
 }
 
-type Receipt = Binding & { readonly episodeId: string };
+type Receipt = Binding & { readonly episodeMark: string };
 
 interface Owner {
   readonly seat: SeatName;
@@ -166,21 +166,9 @@ class AttemptAuthority {
     ) {
       return denied;
     }
-    const decision = transitionLease(
-      row,
-      {
-        action: "reserve",
-        admission: {
-          environmentId,
-          episodeId,
-          runId,
-          generation,
-          expiresAtMs,
-          leaseId: this.options.ids.uuid(),
-        },
-      },
-      tx,
-    );
+    const leaseId = this.options.ids.uuid();
+    const admission = { environmentId, episodeId, runId, generation, expiresAtMs, leaseId };
+    const decision = transitionLease(row, { action: "reserve", admission }, tx);
     if (decision?.row.state !== "leased") {
       return denied;
     }
@@ -197,8 +185,9 @@ class AttemptAuthority {
 
   #reset(row: Quarantine): void {
     const { environmentId, episodeId, leaseId, generation, fence } = row;
-    if (this.feed.stream(episodeId) !== undefined) {
-      this.#receipts.set(environmentId, { environmentId, episodeId, leaseId, generation, fence });
+    if (!this.feed.isWithdrawn(episodeId)) {
+      const episodeMark = this.options.fingerprint(episodeId);
+      this.#receipts.set(environmentId, { environmentId, episodeMark, leaseId, generation, fence });
       this.feed.publish(row, "reset");
     }
   }
@@ -243,13 +232,26 @@ class AttemptAuthority {
     return (): Reply => this.#reply(next, false);
   }
 
-  withdraw(episodeId: string): void {
-    this.feed.withdraw(episodeId);
-    for (const [key, receipt] of this.#receipts) {
-      if (receipt.episodeId === episodeId) {
+  #withdraw(tx: Transaction, episodeId: string): ResultAfterCommit {
+    const row = byEpisode(tx.rows, episodeId);
+    const mark = this.options.fingerprint(episodeId);
+    const receipts = [...this.#receipts].filter(([, receipt]) => receipt.episodeMark === mark);
+    if (!this.feed.canWithdraw(episodeId, row !== undefined || receipts.length > 0)) {
+      return denied;
+    }
+    const idempotentReplay = this.feed.isWithdrawn(episodeId);
+    tx.after.unshift(() => {
+      this.feed.withdraw(episodeId);
+      for (const [key] of receipts) {
         this.#receipts.delete(key);
       }
+    });
+    if (row?.state === "leased") {
+      const revoked = endLease(row, "revoked");
+      tx.rows.set(row.environmentId, revoked);
+      tx.after.push(() => this.ended(revoked));
     }
+    return (): Reply => ok({ producerEpoch: this.feed.producerEpoch, status: "revoked", idempotentReplay });
   }
 
   decide(tx: Transaction, request: AttemptLeaseRequest): ResultAfterCommit {
@@ -276,20 +278,8 @@ class AttemptAuthority {
         tx.after.push(() => feed.seal(request.episodeId));
         return (): Reply => ok({ producerEpoch, status: "closed", idempotentReplay });
       }
-      case "withdraw": {
-        const row = byEpisode(tx.rows, request.episodeId);
-        const idempotentReplay = feed.isWithdrawn(request.episodeId);
-        if (!feed.hasAdmitted(request.episodeId) && row === undefined) {
-          return denied;
-        }
-        tx.after.unshift(() => this.withdraw(request.episodeId));
-        if (row?.state === "leased") {
-          const revoked = endLease(row, "revoked");
-          tx.rows.set(row.environmentId, revoked);
-          tx.after.push(() => this.ended(revoked));
-        }
-        return (): Reply => ok({ producerEpoch, status: "revoked", idempotentReplay });
-      }
+      case "withdraw":
+        return this.#withdraw(tx, request.episodeId);
       default:
         return denied;
     }
