@@ -29,7 +29,6 @@ const NOT_OFFERED: ReadonlyMap<string, string> = new Map([
   ["side_question", "agy has no way to answer a question outside its conversation"],
   ["generate_session_title", "agy offers no title generation; rename the session instead"],
   ["set_max_thinking_tokens", "agy sets thinking by level, not by a token budget; set the effort instead"],
-  ["get_settings", "agy does not read Claude Code's settings files"],
   ["update_settings", "agy does not read Claude Code's settings files"],
   ["list_permission_rules", "agy does not apply Claude Code's permission rules"],
   ["get_hooks_listing", "agy does not run Claude Code's hooks"],

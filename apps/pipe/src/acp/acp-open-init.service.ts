@@ -14,6 +14,7 @@ async function emitSystemInit(
   deps: AcpSessionDeps,
   options: {
     readonly sessionId: string;
+    readonly acpSessionId: string;
     readonly model: string;
     readonly sessionOptions: OpenSessionOptions;
     readonly watches: ReadonlyMap<string, McpWatch>;
@@ -37,7 +38,7 @@ async function emitSystemInit(
         cwd: deps.cwd,
         model: options.model,
         permissionMode: sessionOptions.permissionMode,
-        commands: sessionOptions.commands(),
+        commands: sessionOptions.commands(options.acpSessionId),
         version: deps.launch.version,
         mcpServers: mcp.rows,
         skills: sessionOptions.skills?.() ?? [],

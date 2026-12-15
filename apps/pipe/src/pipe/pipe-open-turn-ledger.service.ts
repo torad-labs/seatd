@@ -41,6 +41,13 @@ interface Ledger {
   readonly owed: string[];
 }
 
+function rememberOnSuccess(ledger: Ledger, id: string, accept: () => void): void {
+  const request = ledger.desktopAsked.get(id);
+  if (request !== undefined) {
+    request.onAccepted = accept;
+  }
+}
+
 function newLedger(): Ledger {
   return {
     isTurnStarted: false,
@@ -175,6 +182,9 @@ function readOutput(ledger: Ledger, line: string, read: SeatLine): TurnUsage["ki
   } else if (read.kind === "response") {
     const asked = ledger.desktopAsked.get(read.requestId);
     ledger.desktopAsked.delete(read.requestId);
+    if (read.isSuccess === true) {
+      asked?.onAccepted?.();
+    }
     const target = asked?.withdraws;
     if (
       read.isCancelled === true &&
@@ -264,5 +274,6 @@ export {
   openTurn,
   payOwedOf,
   readOutput,
+  rememberOnSuccess,
   settleControls,
 };

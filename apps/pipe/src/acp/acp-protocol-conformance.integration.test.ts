@@ -63,6 +63,7 @@ const ACP_TIERS: RunnerTierSets = {
     "set_model",
     "set_permission_mode",
     "apply_flag_settings",
+    "get_settings",
     "mcp_status",
     "mcp_reconnect",
     "mcp_set_servers",

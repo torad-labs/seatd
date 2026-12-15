@@ -73,6 +73,7 @@ interface RelayOptions {
   isInitLine?(line: string): boolean;
   /** Returns the replay key for stateful post-init control requests replayed across swaps. */
   replayStateKeyOf?(line: string): string | undefined;
+  afterAcceptance?(): ((id: string, accept: () => void) => void) | undefined;
   /** Rewrites a replayed control line (e.g. with a synthetic request_id) before sending to a replacement. */
   prepareReplayLine?(line: string): string;
   /** Lines that open with this, from the caller or put in, are user messages: each is told as it goes to the program. */

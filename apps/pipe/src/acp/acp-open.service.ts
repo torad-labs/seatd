@@ -89,7 +89,8 @@ async function buildLiveSession(deps: AcpSessionDeps, options: Handshaken): Prom
   const watched = watchesAtOpen(deps, options);
   if (sessionOptions.shouldSkipSystemInit !== true) {
     const watches = { watches: watched.mcpWatches, ownWatch: watched.ownMcpWatch };
-    await emitSystemInit(deps, { sessionId, model: nextModel, sessionOptions, ...watches });
+    const session = { sessionId, acpSessionId: options.acpSessionId, model: nextModel };
+    await emitSystemInit(deps, { ...session, sessionOptions, ...watches });
   }
   return {
     live: {

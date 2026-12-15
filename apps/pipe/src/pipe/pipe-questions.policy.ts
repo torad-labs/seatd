@@ -22,11 +22,24 @@ function selectPending(
   | { readonly ok: true; readonly match: PendingQuestion }
   | { readonly ok: false; readonly outcome: PipeControlOutcome } {
   if (command.toolUseId !== undefined) {
-    // The id is the prompt's tool use, or its request id when it named none, as the list of open prompts gives it.
-    for (const candidate of pendingQuestions.values()) {
-      if (candidate.toolUseId === command.toolUseId || candidate.requestId === command.toolUseId) {
-        return { ok: true, match: candidate };
-      }
+    // Both identifiers are accepted on the wire. An alias collision must never decide which card to answer.
+    const matches = [...pendingQuestions.values()].filter(
+      (candidate) => candidate.toolUseId === command.toolUseId || candidate.requestId === command.toolUseId,
+    );
+    const [match] = matches;
+    if (matches.length > 1) {
+      return {
+        ok: false,
+        outcome: {
+          id: command.id,
+          ok: false,
+          reason: `multiple matching questions; pass a unique request id (${matches.map((entry) => entry.requestId).join(", ")})`,
+          errorKind: "refused",
+        },
+      };
+    }
+    if (match !== undefined) {
+      return { ok: true, match };
     }
     return {
       ok: false,

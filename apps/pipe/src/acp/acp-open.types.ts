@@ -68,7 +68,7 @@ interface OpenSessionOptions {
   brief(): string | undefined;
   /** The process's `<pid>.json`, written from startup; an opened session records its final session id there. */
   readonly sessionRecord: SessionRecord;
-  commands(): readonly AgyCommand[];
+  commands(acpSessionId: string): readonly AgyCommand[];
   skills?(): readonly string[];
   onConnection(connection: AcpConnection): void;
 }

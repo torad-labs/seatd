@@ -88,10 +88,6 @@ interface PipeInputs {
   offer(seat: SeatName, line: string, sent: SentLineOptions): Promise<PipeOffer>;
   /** Offer a control command (`desktopSetModel`, `pipeSetModel`, `answerQuestion`) to `seat`'s launcher. */
   offerControl(seat: SeatName, command: PipeControlCommandDraft): Promise<PipeControlOutcomeIn>;
-  /** The longest an offered command of `kind` can take to be answered, counted on `monotonicMs`. */
-  controlWorstCaseMs(kind: PipeControlCommandDraft["kind"]): number;
-  /** The clock the control windows run on, so a caller can keep its own deadline on it. */
-  monotonicMs(): number;
   target(seat: SeatName): PipeTarget | undefined;
   /** Acknowledge the last line and ask for the next line (kept for line-only callers). */
   take(seat: SeatName, ask: PipeAsk): Promise<Result<PipeLineOut | undefined, string>>;
@@ -99,6 +95,8 @@ interface PipeInputs {
   takeInput(seat: SeatName, ask: PipeAsk): Promise<Result<PipeTakeResult, string>>;
   /** Whether a live launcher for `seat`'s current process is actively asking for relayed input lines. */
   isReady(seat: SeatName): boolean;
+  /** True until the first input poll by this process, never after a previously active launcher goes stale. */
+  isStarting(seat: SeatName): boolean;
   /** Whether `seat`'s live launcher is ready and advertises `capability`. */
   hasCapability(seat: SeatName, capability: PipeControlCapabilityName): boolean;
   /** Settle any pending lines or control commands when a pipe seat's process ends. */

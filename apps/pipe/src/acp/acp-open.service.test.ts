@@ -164,30 +164,28 @@ test("fails open cleanly without emitting system init when agy dies during model
   }
 });
 
-test("refused initial model and effort are logged but a refused permission mode prevents startup", async () => {
+test.each([
+  ["model", "initial model"],
+  ["thought_level", "initial effort"],
+  ["mode", "permission mode plan"],
+])("a refused initial %s cannot appear to Desktop as an applied configuration", async (option, reason) => {
   const attempt = await openWithFake({
     argv: [],
     currentModel: "claude-antigravity--gem-4-neon",
     currentEffort: "max",
     permissionMode: "plan",
     responder: (method: string, params: JsonRecord): AcpAnswer => {
-      if (method === "session/set_config_option" && params.configId === "model") {
-        return { kind: "refused", code: REFUSED_CODE, message: "unknown model id" };
-      }
-      if (method === "session/set_config_option" && params.configId === "thought_level") {
-        return { kind: "refused", code: REFUSED_CODE, message: "effort max unsupported" };
-      }
-      if (method === "session/set_mode") {
-        return { kind: "refused", code: REFUSED_CODE, message: "plan mode unavailable" };
+      if (
+        (method === "session/set_config_option" && params.configId === option) ||
+        (method === "session/set_mode" && option === "mode")
+      ) {
+        return { kind: "refused", code: REFUSED_CODE, message: "unsupported" };
       }
       return okResponder(method);
     },
   });
-
   expect(attempt.result.live).toBeUndefined();
-  expect(attempt.result.unusableReason).toContain("permission mode plan");
+  expect(attempt.result.unusableReason).toContain(reason);
   expect(attempt.isClosed()).toBe(true);
-  expect(attempt.logs.some((line) => line.includes("unknown model id"))).toBe(true);
-  expect(attempt.logs.some((line) => line.includes("effort max unsupported"))).toBe(true);
-  expect(attempt.logs.some((line) => line.includes("plan mode unavailable"))).toBe(true);
+  expect(attempt.emitted.filter((line) => line.type === "system")).toHaveLength(0);
 });

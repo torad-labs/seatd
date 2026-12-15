@@ -1,25 +1,18 @@
 import type { AcpConnection, JsonRecord, JsonValue } from "./acp.types.ts";
-import {
-  commandsOfUpdate,
-  permissionOutcomeOf,
-  pickPermissionOption,
-  usageOfSessionUpdate,
-} from "./acp-control.policy.ts";
+import { permissionOutcomeOf, pickPermissionOption } from "./acp-control.policy.ts";
 import { canUseToolRequest } from "./acp-control-frames.policy.ts";
 import { handleElicitationRequest } from "./acp-elicitation.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
-import { observeToolUpdate, observeTurnText } from "./acp-hook-tools.service.ts";
 import { arrayField, recordField, stringField } from "./acp-json.policy.ts";
 import { START_SESSION } from "./acp-launch-rules.policy.ts";
 import { canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
 import { unpromptedAnswerOf } from "./acp-permission-mode.policy.ts";
-import { noteContextSize } from "./acp-session-context.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { handleNotification, isTurnUpdate } from "./acp-session-notices.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
 import { permissionInputKey, placeKeyOfCard } from "./acp-start-session-approval.service.ts";
-import { observeTurnUpdate } from "./acp-turn-steer.service.ts";
 
 /*
  * Drains incoming JSON-RPC notifications and requests from an `agy acp` connection: routes `session/update`
@@ -93,56 +86,6 @@ function handlePermissionRequest(
   );
 }
 
-function isDrawnTurnUpdate(update: JsonRecord): boolean {
-  const kind = stringField(update, "sessionUpdate");
-  if (kind === "tool_call" || kind === "tool_call_update") {
-    return true;
-  }
-  if (kind === "agent_message_chunk" || kind === "agent_thought_chunk") {
-    return (stringField(recordField(update, "content"), "text")?.length ?? 0) > 0;
-  }
-  return false;
-}
-
-function handleSessionUpdate(state: AcpSessionState, wakeup: WakeupCoordinator, update: JsonRecord): void {
-  const kind = stringField(update, "sessionUpdate");
-  if (kind === "available_commands_update") {
-    // Only an announced list is a roster; one that is not a list leaves the roster (and its gate) as it was.
-    if (Array.isArray(update.availableCommands)) {
-      state.commands = commandsOfUpdate(update);
-      state.isRosterSettled = true;
-      state.rosterSettled.resolve();
-    }
-    return;
-  }
-  if (kind === "usage_update") {
-    const parsed = usageOfSessionUpdate(update);
-    if (parsed.usage !== undefined) {
-      // The context size after agy's latest model call; a turn's spend comes from its prompt result.
-      noteContextSize(state, parsed.usage);
-    }
-    if (parsed.contextWindow !== undefined) {
-      state.contextWindowOverride = parsed.contextWindow;
-    }
-    return;
-  }
-  if (state.live === undefined) {
-    return;
-  }
-  observeToolUpdate(state, update);
-  if (state.isTurnRunning) {
-    if (isDrawnTurnUpdate(update)) {
-      state.hasTurnDrawnOutput = true;
-    }
-    wakeup.onTurnAcpUpdate(update);
-    state.live.drawer.onUpdate(update, "acp");
-    observeTurnUpdate(state, update);
-    observeTurnText(state, update);
-    return;
-  }
-  wakeup.onUnsolicitedAcpUpdate(update);
-}
-
 function ownsUpdate(state: AcpSessionState, connection: AcpConnection, params: JsonRecord): boolean {
   const { live } = state;
   return (
@@ -165,37 +108,49 @@ function handleIncomingAcp(
   }
   const method = stringField(message, "method");
   const params = recordField(message, "params");
-  if (method === "session/update" && params !== undefined) {
-    const update = recordField(params, "update");
-    if (update !== undefined && ownsUpdate(state, connection, params)) {
-      handleSessionUpdate(state, wakeup, update);
+  if (method === undefined) {
+    return;
+  }
+  if (message.id === undefined) {
+    if (params !== undefined && ownsUpdate(state, connection, params)) {
+      handleNotification(state, wakeup, method, params);
     }
     return;
   }
-  if (method === "session/request_permission" && message.id !== undefined && params !== undefined) {
+  if (params === undefined) {
+    refuseUnknown(connection, message.id, method);
+    return;
+  }
+  if (method === "session/request_permission") {
     handlePermissionRequest(state, connection, { id: message.id, params });
     return;
   }
-  if (method === "elicitation/create" && message.id !== undefined && params !== undefined) {
+  if (method === "elicitation/create") {
+    if (!ownsUpdate(state, connection, params)) {
+      connection.respond(message.id, { action: "cancel" });
+      return;
+    }
     if (state.isTurnRunning) {
       state.hasTurnDrawnOutput = true;
     }
     handleElicitationRequest(state, connection, { id: message.id, params });
     return;
   }
-  if (method !== undefined && message.id !== undefined && message.id !== null) {
-    state.deps.log(`seatd-pipe: unsupported ACP request method: ${method}`);
-    connection.refuse(message.id, {
-      code: JSON_RPC_METHOD_NOT_FOUND,
-      message: `Unsupported ACP request method: ${method}`,
-    });
-  }
+  refuseUnknown(connection, message.id, method);
+}
+
+function refuseUnknown(connection: AcpConnection, id: JsonValue, method: string): void {
+  connection.refuse(id, {
+    code: JSON_RPC_METHOD_NOT_FOUND,
+    message: `Unsupported ACP request method: ${method}`,
+  });
 }
 
 function drainIncomingAcp(
   state: AcpSessionState,
   wakeup: WakeupCoordinator,
   connection: AcpConnection,
+  opening: JsonRecord[],
 ): void {
   const iterator = connection.incoming()[Symbol.asyncIterator]();
   const step = (): void => {
@@ -205,7 +160,20 @@ function drainIncomingAcp(
           detachDeadAcpSession(state, connection);
           return;
         }
-        handleIncomingAcp(state, wakeup, { connection, message: next.value });
+        const message = next.value;
+        const params = recordField(message, "params");
+        const update = recordField(params, "update");
+        // session/load streams historical turn data. Never replay it as a new turn. Hold only session
+        // notifications until the handshake identifies their owner; requests must still be answered now.
+        if (
+          state.openingConnections.has(connection) &&
+          message.id === undefined &&
+          !isTurnUpdate(stringField(update, "sessionUpdate"))
+        ) {
+          opening.push(message);
+        } else {
+          handleIncomingAcp(state, wakeup, { connection, message });
+        }
         step();
       },
       (error: unknown) => {
@@ -217,4 +185,4 @@ function drainIncomingAcp(
   step();
 }
 
-export { drainIncomingAcp };
+export { drainIncomingAcp, handleIncomingAcp };

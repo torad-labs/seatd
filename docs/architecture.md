@@ -58,6 +58,24 @@ flowchart LR
 [Harness profiles](harness-profiles.md) provide program-specific behavior as data, not code.
 See the [CLI reference](cli-reference.md) for the commands that operate on seats.
 
+### The Desktop return stream
+
+The launcher writes one stream to Desktop. A child seat and the program each know only their own tasks;
+Desktop replaces its whole task list on each `background_tasks_changed`. At a complete line boundary the
+launcher combines the two snapshots for the same session. A completion removes only that producer's row.
+Subagent output still goes to Desktop but never opens or ends the parent turn or dismisses its questions.
+
+The ACP translator routes agent notifications by connection and session, not by the most recent prompt.
+An opening connection can announce a title or commands before its session ID is known. The translator
+holds those announcements until it can match the ID, without replaying historical turns from a load.
+Titles and command lists use Desktop's own frames. Plans and display messages use informational frames;
+an agent notification is never a Desktop control request. Model and effort readback reports the session's
+applied values, not host configuration files.
+
+A first inbox message stays accepted until its launcher asks for input. A write is not proof of entry.
+The daemon uses the target launcher's own Desktop capability for a model change. A missing answer is
+uncertain, not permission to switch again on a different connection.
+
 ### What a Gemini session is given
 
 A session on `agy` is given what a Claude session in Claude Desktop is given, with nothing cut to fit:

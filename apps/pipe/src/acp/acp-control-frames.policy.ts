@@ -5,6 +5,7 @@ import { wireObject } from "./acp-json.policy.ts";
 import type { CanUseToolMcpMetadata } from "./acp-mcp-cards.policy.ts";
 import { mcpStatusRecordOf } from "./acp-mcp-status.policy.ts";
 import type { AppliedMcpServer } from "./acp-mcp-status.types.ts";
+import { commandListOf } from "./acp-notifications.policy.ts";
 import type { TrackedTaskKind } from "./acp-task.types.ts";
 
 /*
@@ -70,14 +71,7 @@ function initializedResponse(
   return controlOk(
     requestId,
     wireObject([
-      [
-        "commands",
-        options.commands.map((command) => ({
-          name: command.name,
-          description: command.description,
-          argumentHint: command.hint,
-        })),
-      ],
+      ["commands", commandListOf(options.commands)],
       ["agents", []],
       ["output_style", OUTPUT_STYLE],
       ["available_output_styles", [OUTPUT_STYLE]],

@@ -242,7 +242,7 @@ function createPipeQueue(deps: PipeQueueDeps): TurnQueue {
   const { waiting = [], ...live } = deps;
   const state: PipeState = {
     ...live,
-    isWaitingForLauncher: waiting.length > 0,
+    isWaitingForLauncher: true,
     messages: [],
     byId: new Map(),
     seatFollowers: new Set(),

@@ -102,9 +102,7 @@ async function sendInitialConfig(
   }
   if (answer.kind === "refused") {
     deps.log(`${options.refusalPrefix}: ${answer.message}`);
-    if (options.method === "session/set_mode") {
-      return { kind: "refused", reason: options.refusalPrefix };
-    }
+    return { kind: "refused", reason: options.refusalPrefix };
   }
   return { kind: "ok" };
 }
@@ -133,7 +131,7 @@ async function applyInitialConfig(
       params: { sessionId: options.acpSessionId, configId: "model", value: upstream },
       refusalPrefix: `seatd-pipe: agy refused initial model ${upstream}`,
     });
-    if (modelResult.kind === "ended") {
+    if (modelResult.kind !== "ok") {
       return modelResult;
     }
   }
@@ -144,7 +142,7 @@ async function applyInitialConfig(
       params: { sessionId: options.acpSessionId, configId: "thought_level", value: effort },
       refusalPrefix: `seatd-pipe: agy refused initial effort ${effort}`,
     });
-    if (effortResult.kind === "ended") {
+    if (effortResult.kind !== "ok") {
       return effortResult;
     }
   }

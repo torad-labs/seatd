@@ -33,7 +33,12 @@ function cachedManifestReply(
   if (method === "initialize" && manifest.initializeResult !== undefined) {
     return { jsonrpc: "2.0", id: parsed.id, result: manifest.initializeResult };
   }
-  if (method === "tools/list" && manifest.toolsListResult !== undefined) {
+  // A Desktop manifest is the first page. A cursor belongs to the live server, not that cached page.
+  if (
+    method === "tools/list" &&
+    manifest.toolsListResult !== undefined &&
+    recordField(parsed, "params")?.cursor === undefined
+  ) {
     return { jsonrpc: "2.0", id: parsed.id, result: manifest.toolsListResult };
   }
   if (method === "resources/list" && shouldShortCircuitResources(manifest)) {

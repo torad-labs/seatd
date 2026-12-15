@@ -40,7 +40,7 @@ interface TrackerState {
   readonly approvals: Set<string>;
   readonly onCount: QuestionTrackerOptions["onCount"];
   /** Prompts of the running program answered here, whose racing Desktop reply is dropped. */
-  readonly answered: Set<string>;
+  readonly answered: Map<string, string>;
   insertToChild: ((line: string, isCurrent: () => boolean) => Promise<Insertion>) | undefined;
   /** Counts the programs that have run under the seat; an answer is written only to the one that asked. */
   generation: number;
@@ -60,7 +60,6 @@ function closePrompt(state: TrackerState, requestId: string): void {
 }
 
 function clearPrompts(state: TrackerState): void {
-  state.answered.clear();
   state.pending.clear();
   state.approvals.clear();
   notifyCounts(state);
@@ -77,7 +76,6 @@ function observePermission(state: TrackerState, line: string, requestId: string)
   if (tool === undefined || tool.trim().length === 0) {
     return;
   }
-  state.answered.delete(requestId);
   if (tool === ASK_USER_QUESTION_TOOL) {
     state.approvals.delete(requestId);
     const toolUseId = bridge.stringField(request, "tool_use_id") ?? "";
@@ -117,8 +115,19 @@ function interceptStdinLine(state: TrackerState, line: string): boolean {
   if (read.kind !== "response") {
     return false;
   }
-  if (state.answered.delete(read.requestId)) {
-    return true;
+  const oldTool = state.answered.get(read.requestId);
+  if (oldTool !== undefined) {
+    const current = state.pending.get(read.requestId);
+    const parsed = parsedSeatLine(line);
+    if (!state.bridge.isJsonRecord(parsed)) {
+      return false;
+    }
+    const outer = state.bridge.recordField(parsed, "response");
+    const tool = state.bridge.stringField(state.bridge.recordField(outer, "response"), "toolUseID");
+    if (current === undefined || tool === oldTool || tool !== current.toolUseId) {
+      state.answered.delete(read.requestId);
+      return true;
+    }
   }
   closePrompt(state, read.requestId);
   return false;
@@ -161,7 +170,7 @@ function answerGate(
         return false;
       }
       closePrompt(state, match.requestId);
-      state.answered.add(match.requestId);
+      state.answered.set(match.requestId, match.toolUseId);
       gate.isWriting = true;
       return true;
     },
@@ -190,9 +199,9 @@ async function answerPending(
   const inserted = insert(responseLineOf(state.bridge, match, command), gate.isCurrent);
   // However late it is written, the program then has its answer, so Desktop's prompt is closed.
   const delivered = inserted.then((result: Insertion): Insertion => {
-    if (result === "written") {
+    if (result === "written" && state.generation === askedIn && !state.pending.has(match.requestId)) {
       closeAnswered(state, match.requestId);
-    } else if (gate.isWriting) {
+    } else if (gate.isWriting && result !== "written" && state.generation === askedIn) {
       state.answered.delete(match.requestId);
     }
     return result;
@@ -253,7 +262,7 @@ function createQuestionTracker(options: QuestionTrackerOptions): QuestionTracker
     pending: new Map(),
     approvals: new Set(),
     onCount: options.onCount,
-    answered: new Set(),
+    answered: new Map(),
     insertToChild: undefined,
     generation: 0,
     timer: options.timer ?? SYSTEM_TIMER,

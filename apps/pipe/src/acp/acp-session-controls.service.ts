@@ -109,17 +109,17 @@ async function handleInitializeControl(
 async function reviveAfterEndedControl(
   state: AcpSessionState,
   requestId: string,
-  onRevived?: (live: LiveSession) => void,
+  restore: () => void,
 ): Promise<void> {
   const revived = await state.ensureLive(state.lastParsedMcp);
   if (state.isClosed) {
     return;
   }
   if (revived === undefined) {
+    restore();
     state.deps.writeLine(controlError(requestId, state.unusableReason ?? "agy is unavailable"));
     return;
   }
-  onRevived?.(revived);
   state.deps.writeLine(controlOk(requestId));
 }
 
@@ -129,8 +129,8 @@ async function handleSetModelControl(
   request: JsonRecord,
 ): Promise<void> {
   const model = stringField(request, "model");
-  if (model === undefined || model.length === 0) {
-    state.deps.writeLine(controlOk(requestId));
+  if (model === undefined || model.trim().length === 0) {
+    state.deps.writeLine(controlError(requestId, "set_model: a model is required"));
     return;
   }
   if (!model.startsWith(state.deps.prefix)) {
@@ -159,10 +159,10 @@ async function handleSetModelControl(
   }
   if (answer.kind === "ended") {
     detachDeadAcpSession(state, live.connection);
+    const previous = state.currentModel;
     state.currentModel = model;
-    await reviveAfterEndedControl(state, requestId, (revived): void => {
-      state.currentModel = model;
-      revived.drawer.setModel(model);
+    await reviveAfterEndedControl(state, requestId, (): void => {
+      state.currentModel = previous;
     });
     return;
   }
@@ -191,8 +191,8 @@ async function handleApplyFlagSettings(
   }
   const effort = stringField(settings, "effortLevel");
   const { live } = state;
-  if (effort === undefined) {
-    state.deps.writeLine(controlOk(requestId));
+  if (effort === undefined || effort.trim().length === 0 || Object.keys(settings ?? {}).length !== 1) {
+    state.deps.writeLine(unsupportedReplyOf(requestId, "Unsupported settings; no settings changed."));
     return;
   }
   if (live === undefined) {
@@ -207,8 +207,11 @@ async function handleApplyFlagSettings(
   });
   if (answer.kind === "ended") {
     detachDeadAcpSession(state, live.connection);
+    const previous = state.currentEffort;
     state.currentEffort = effort;
-    await reviveAfterEndedControl(state, requestId);
+    await reviveAfterEndedControl(state, requestId, (): void => {
+      state.currentEffort = previous;
+    });
     return;
   }
   if (answer.kind !== "result") {
@@ -257,6 +260,16 @@ async function handleQueuedControl(
   const subtype = stringField(request, "subtype");
   if (subtype === "initialize") {
     await handleInitializeControl(state, requestId, request);
+  } else if (subtype === "get_settings") {
+    const { currentModel: model, currentEffort: effort, permissionMode } = state;
+    state.deps.writeLine(
+      controlOk(requestId, {
+        applied: { model, effort, permissionMode },
+        effective: { model, effortLevel: effort },
+        sources: [],
+        errors: [],
+      }),
+    );
   } else if (subtype === "set_model") {
     await handleSetModelControl(state, requestId, request);
   } else if (subtype === "mcp_set_servers" || subtype === "set_mcp_servers") {
