@@ -201,6 +201,8 @@ function keep(runtime: Runtime, dir: string, owner: FolderOwner): void {
     launches: witnessLaunchesOf({
       witnessDir: dir,
       facts: (): ProcessFacts | undefined => options.facts(),
+      origin: owner.origin,
+      host: options.host,
       ownForm: options.ownForm,
       log: (line: string): void => options.log(line),
     }),

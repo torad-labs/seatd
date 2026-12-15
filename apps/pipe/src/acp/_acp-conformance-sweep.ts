@@ -11,6 +11,7 @@ import {
   taskRowId,
   updateEnvelope,
 } from "./_acp-fake.ts";
+import { here } from "./_acp-launch-stops-scene.ts";
 import {
   inScene,
   isProcessRunning,
@@ -137,6 +138,8 @@ async function sweepIn(scene: Scene, subtypes: readonly string[]): Promise<TierS
   const launches = witnessLaunchesOf({
     witnessDir: scene.witness.dir,
     facts: hostProcesses,
+    origin: scene.witness.origin,
+    host: here(),
     observeMs: UNTIL_SEEN_MS,
   });
   const world = createSweepSession(launches, scene.witness.dir);

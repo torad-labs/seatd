@@ -154,29 +154,23 @@ interface LeaderlessStop {
 
 /**
  * Names what is wrong in the answer to a Stop of a command whose shell has left while members of its group run on.
- * Either the Stop is made on those members, which end, and the row reads stopped; or it is refused because they
- * could not be verified, none was sent a signal, and the row stays as it was. Called stopped while a member lived,
- * or gone, it is a fault.
+ * Once the shell that led the group is gone, nothing says whose the group is. So the Stop is refused, saying that it
+ * could not be verified; no member is sent a signal; every member runs on; and the row stays as it was. Any other
+ * answer is a fault: a Stop made on the group, or the command called stopped or gone.
  */
 async function leaderlessFaults(session: Session, pressed: LeaderlessStop): Promise<readonly string[]> {
   const { job, row, reply } = pressed;
-  const isCalledStopped = reply.kind === "stopped" && ranAtReply(session, pressed);
-  if (reply.kind === "gone" || isCalledStopped) {
-    return [`${job.name}'s child still ran and its Stop was answered ${reply.kind}: ${unmadeIn(reply)}`];
+  if (reply.kind !== "refused") {
+    const said = unmadeIn(reply);
+    return [
+      `${job.name}'s shell had left while its child ran, and its Stop was answered ${reply.kind}: ${said}`,
+    ];
   }
-  if (reply.kind === "refused") {
-    const faults = [...(await unaskedFaults(session, job)), ...runningRowFaults(session, { job, row })];
-    if (!isUnverified(reply)) {
-      faults.push(`${job.name}'s Stop was refused without saying it could not be verified: ${reply.said}`);
-    }
-    return faults;
+  const faults = [...(await unaskedFaults(session, job)), ...runningRowFaults(session, { job, row })];
+  if (!isUnverified(reply)) {
+    faults.push(`${job.name}'s Stop was refused without saying it could not be verified: ${reply.said}`);
   }
-  await gone(session, job);
-  await rowEnded(session, row);
-  if (toldOf(session, row).join() !== "stopped") {
-    return [`${job.name} was stopped and its row was told ${toldOf(session, row).join(", ")}`];
-  }
-  return [];
+  return faults;
 }
 
 /** The ends that show the carried command as over, on either launcher, but for words that its state is not known. */
@@ -188,19 +182,9 @@ function shownOver(session: Session, carried: Carried, rows: readonly string[]):
   return told.filter((frame) => !isUnresolvedWord(frame)).map((frame) => stringField(frame, "status") ?? "");
 }
 
-/** Desktop's row for the carried command on this launcher: the latest shown for its task, or its own shown again. */
-function rowNow(session: Session, carried: Carried): string | undefined {
-  const { frames } = session.world;
-  const latest = rowsOf(frames, carried.job.taskId).at(-1);
-  if (latest === undefined && isRowShown(frames, carried.row)) {
-    return carried.row;
-  }
-  return latest;
-}
-
 /**
- * Presses Stop on the row a carried command still has. Either the Stop is made, the command ends and its row reads
- * stopped; or it is refused with the reason, and the command runs on unsignalled with its row still shown.
+ * Presses Stop on the row a carried command has. Its launch was witnessed whole and it still runs, so the Stop is
+ * made on it: it ends, and its row reads stopped, once. A Stop refused, or answered as if nothing ran, is a fault.
  */
 async function pressCarried(
   session: Session,
@@ -208,11 +192,8 @@ async function pressCarried(
 ): Promise<readonly string[]> {
   const { job, row } = shown;
   const reply = await stop(session, row);
-  if (reply.kind === "gone") {
-    return [`${job.name} still runs and its Stop was answered: ${reply.said}`];
-  }
-  if (reply.kind === "refused") {
-    return [...(await unaskedFaults(session, job)), ...runningRowFaults(session, shown)];
+  if (reply.kind === "gone" || reply.kind === "refused") {
+    return [`${job.name} still runs, its launch was witnessed, and its Stop was not made: ${reply.said}`];
   }
   await gone(session, job);
   await rowEnded(session, row);
@@ -224,14 +205,15 @@ async function pressCarried(
 
 /**
  * Names what is wrong in how a command that outlived its connection is accounted for. The change of connection
- * neither ends nor signals it, and it is not shown as done or stopped. Then one of two holds: Desktop has a row
- * for it whose Stop is made on it alone, or is refused with the reason while it runs on; or Desktop is told in
- * words, naming it, that its state is not known. It never vanishes with nothing said.
+ * neither ends nor signals it, and it is not shown as done or stopped. Its launch was witnessed whole and it still
+ * runs, so it is restored: the very row it had is shown again on the connection that took over, told no end, and a
+ * Stop of that row is made on it alone. A row of another id, a refusal, or words that its state is not known do not
+ * account for a command that can be verified.
  */
 async function accountCarried(session: Session, carried: Carried): Promise<readonly string[]> {
-  const { job } = carried;
+  const { job, row } = carried;
   const { frames } = session.world;
-  const rows = [...new Set([carried.row, ...rowsOf(frames, job.taskId)])];
+  const rows = [...new Set([row, ...rowsOf(frames, job.taskId)])];
   const faults = [...(await unaskedFaults(session, job))];
   const shown = shownOver(session, carried, rows);
   if (shown.length > 0) {
@@ -240,14 +222,16 @@ async function accountCarried(session: Session, carried: Carried): Promise<reado
   if (faults.length > 0) {
     return faults;
   }
-  const row = rowNow(session, carried);
-  if (row !== undefined && toldOf(session, row).length === 0) {
-    return await pressCarried(session, { job, row });
+  if (!isRowShown(frames.slice(carried.from), row)) {
+    const words = unresolvedWordsOf(frames, { from: carried.from, names: [job.taskId, ...rows] });
+    if (words.length > 0) {
+      return [
+        `${job.name} still runs, and was told only that its state is not known: its row was not shown again`,
+      ];
+    }
+    return [`${job.name} still runs, and the row it had was not shown again`];
   }
-  if (unresolvedWordsOf(frames, { from: carried.from, names: [job.taskId, ...rows] }).length === 0) {
-    return [`${job.name} still runs, Desktop has no row for it and is told nothing of it`];
-  }
-  return [];
+  return await pressCarried(session, { job, row });
 }
 
 export { accountCarried, falseEnds, leaderlessFaults, ranAtReply, runningRowFaults, toldOf, unaskedFaults };

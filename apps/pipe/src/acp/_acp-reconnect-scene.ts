@@ -4,9 +4,10 @@ import {
   createLineStream,
   createSessionHarness,
   findControlReply,
-  updateEnvelope,
 } from "./_acp-fake.ts";
 import { own, ownFolder } from "./_acp-owned-processes.ts";
+import { agentScript } from "./_acp-reconnect-agent.ts";
+import { heldStates, type StateHold } from "./_acp-reconnect-holds.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type {
   AcpConnection,
@@ -25,10 +26,9 @@ import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * The scene of the connection-replacement cases (`acp-launch-reconnect.adapter.integration.test.ts`): a real session
- * on real connections to a scripted `agy`, which is killed and opened again under the same conversation. The scripted
- * agent answers each request at once, except that a prompt it is told to leave open (`open-turn`) it answers with a
- * `run_command` call and no end. Each connection's witness is the real one; the scene only remembers the order they
- * were made in.
+ * on real connections to a scripted `agy` (`_acp-reconnect-agent.ts`), which is killed and opened again under the
+ * same conversation. Each connection's witness is the real one; the scene only remembers the order they were made
+ * in.
  *
  * The scene owns each agent through its connection, from the moment the connection is made: no agent is found by a
  * pid it wrote or a name it has, and once the scene is over it starts no other.
@@ -39,36 +39,6 @@ const OPEN_CALL = "call-b";
 const COMMAND = "echo ready; exec sleep 30";
 const CRASH_METHOD = "fixture/crash";
 const SAY_METHOD = "fixture/say";
-
-function agentScript(root: string): string {
-  const open = JSON.stringify(
-    updateEnvelope({
-      sessionUpdate: "tool_call",
-      toolCallId: OPEN_CALL,
-      name: "run_command",
-      title: COMMAND,
-      kind: "execute",
-      rawInput: wireObject([["CommandLine", COMMAND]]),
-    }),
-  );
-  return [
-    "#!/bin/sh",
-    "while IFS= read -r line; do",
-    // A crash: the agent is killed by a signal with its stream open, as when it dies on its own.
-    `  case "$line" in *'"${CRASH_METHOD}"'*) kill -KILL $$ ;; esac`,
-    // What the scene has the agent say on its own: the line the scene wrote, sent as it is.
-    `  case "$line" in *'"${SAY_METHOD}"'*) cat '${root}/say'; continue ;; esac`,
-    `  printf '%s\\n' "$line" >> '${root}/wire'`,
-    `  id=$(printf '%s' "$line" | sed -n 's/^{"jsonrpc":"2.0","id":\\([0-9]*\\),.*/\\1/p')`,
-    '  [ -n "$id" ] || continue',
-    `  if [ -e '${root}/open-turn' ] && printf '%s' "$line" | grep -q '"session/prompt"'; then`,
-    `    printf '%s\\n' '${open}'; continue`,
-    "  fi",
-    `  printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"sessionId":"${CONVERSATION}","stopReason":"end_turn"}}\\n' "$id"`,
-    "done",
-    "",
-  ].join("\n");
-}
 
 /** What a transcript watch of the scene does when it is paused or stopped. */
 function nothing(): void {
@@ -96,6 +66,10 @@ interface ReconnectScene {
   say(text: string): void;
   /** Desktop's `stop_task` of a row, and its answer; `requestId` tells a second request of one row from the first. */
   stop(taskId: string, requestId?: string): Promise<JsonRecord | undefined>;
+  /** What the session logged, a line each. */
+  readonly logs: readonly string[];
+  /** Holds back what is found of the row's carried command (`_acp-reconnect-holds.ts`). */
+  holdStateOf(rowId: string): StateHold;
 }
 
 /** The translator's environment in the scene: the folders its witnesses are made in, and the PATH it finds `bash` on. */
@@ -182,6 +156,8 @@ function sceneOver(options: {
   readonly harness: ReturnType<typeof createSessionHarness>;
   readonly stdin: ReturnType<typeof createLineStream>;
   readonly transcriptSays: ReconnectScene["transcriptSays"];
+  readonly logs: readonly string[];
+  readonly holdStateOf: ReconnectScene["holdStateOf"];
   isOver(): boolean;
 }): ReconnectScene {
   const { root, made, connections, harness, stdin } = options;
@@ -191,6 +167,8 @@ function sceneOver(options: {
     emitted: harness.emitted,
     isOver: options.isOver,
     transcriptSays: options.transcriptSays,
+    logs: options.logs,
+    holdStateOf: options.holdStateOf,
     agentsStarted: (): number => connections.length,
     crashAgent: (index: number): void => {
       const connection = connections[index];
@@ -228,6 +206,38 @@ function sceneOver(options: {
   };
 }
 
+/** The scene's session over those connections, with its log, its transcript's edge and its hold on what is found. */
+function sessionOver(
+  over: Awaited<ReturnType<typeof connectionsOver>>,
+  stdin: ReturnType<typeof createLineStream>,
+): {
+  readonly harness: ReturnType<typeof createSessionHarness>;
+  readonly running: Promise<unknown>;
+  readonly said: Pick<ReconnectScene, "transcriptSays" | "logs" | "holdStateOf">;
+} {
+  // The transcript is the edge: each connection's watch is handed the steps a test says `agy` wrote.
+  const readers: ((step: WakeupTranscriptStep) => void)[] = [];
+  const harness = createSessionHarness({
+    argv: ["--model=claude-antigravity--gem-4-neon"],
+    agy: createFakeAgy(() => ({ kind: "result", result: {} })),
+    wakeupWatch: {
+      watch: (watched: Parameters<WakeupWatchPort["watch"]>[0]): WakeupWatcher => {
+        readers.push(watched.onStep);
+        return { pause: nothing, resumeFromEnd: () => Promise.resolve(), stop: nothing };
+      },
+    },
+  });
+  const logs: string[] = [];
+  const log = (line: string): void => {
+    logs.push(line);
+  };
+  const held = heldStates(over.witnesses.carried);
+  const deps = { ...harness.deps, log, startAgy: over.startAgy, carriedLaunches: held.carried };
+  const running = runAcpSession(deps, stdin.iterable);
+  const transcriptSays = (step: WakeupTranscriptStep): void => readers.at(-1)?.(step);
+  return { harness, running, said: { transcriptSays, logs, holdStateOf: held.hold } };
+}
+
 /**
  * Runs `body` in a scene. The scene's folder, its witnesses and its session are registered before any is made, in the
  * order they must end (`_acp-owned-processes.ts`), so a test the runner timed out at any point leaves nothing: the
@@ -252,7 +262,11 @@ async function inReconnectScene(body: (scene: ReconnectScene) => Promise<void>):
   let running: Promise<unknown> | undefined;
   try {
     await Bun.$`mkdir ${root}/project`.quiet();
-    await Bun.write(`${root}/agent`, agentScript(root));
+    const agent = { conversation: CONVERSATION, openCall: OPEN_CALL, command: COMMAND };
+    await Bun.write(
+      `${root}/agent`,
+      agentScript(root, { ...agent, crashMethod: CRASH_METHOD, sayMethod: SAY_METHOD }),
+    );
     await Bun.$`chmod 700 ${root}/agent`.quiet();
     const over = await connectionsOver(root, {
       isOver: (): boolean => isOver,
@@ -260,34 +274,14 @@ async function inReconnectScene(body: (scene: ReconnectScene) => Promise<void>):
         connections.push(connection);
       },
     });
-    const { witnesses: opened } = over;
-    witnesses = opened;
-    // The transcript is the edge: each connection's watch is handed the steps a test says `agy` wrote.
-    const readers: ((step: WakeupTranscriptStep) => void)[] = [];
-    const harness = createSessionHarness({
-      argv: ["--model=claude-antigravity--gem-4-neon"],
-      agy: createFakeAgy(() => ({ kind: "result", result: {} })),
-      wakeupWatch: {
-        watch: (watched: Parameters<WakeupWatchPort["watch"]>[0]): WakeupWatcher => {
-          readers.push(watched.onStep);
-          return { pause: nothing, resumeFromEnd: () => Promise.resolve(), stop: nothing };
-        },
-      },
-    });
-    running = runAcpSession(
-      { ...harness.deps, startAgy: over.startAgy, carriedLaunches: opened.carried },
-      stdin.iterable,
+    ({ witnesses } = over);
+    const session = sessionOver(over, stdin);
+    ({ running } = session);
+    const { harness, said } = session;
+    const isSceneOver = (): boolean => isOver;
+    await body(
+      sceneOver({ root, made: over.made, connections, harness, stdin, ...said, isOver: isSceneOver }),
     );
-    const scene = sceneOver({
-      root,
-      made: over.made,
-      connections,
-      harness,
-      stdin,
-      transcriptSays: (step: WakeupTranscriptStep): void => readers.at(-1)?.(step),
-      isOver: (): boolean => isOver,
-    });
-    await body(scene);
   } finally {
     endProcesses();
     await running;

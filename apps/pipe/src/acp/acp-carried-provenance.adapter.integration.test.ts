@@ -28,13 +28,14 @@ const RESUMES: AskedSession = { ...NO_ONE, resumeId: SESSION.id };
 const CLEARS: AskedSession = { ...NO_ONE, succeeds: SESSION.id, launcher: LAUNCHER };
 const SWEEPS: AskedSession = { ...NO_ONE, resumeId: UNRELATED.id, launcher: OTHER_LAUNCHER };
 /** What a translator started with `--resume session-a --fork-session` stands as: it runs a session of its own. */
-const FORKS: AskedSession = provenanceOf({
+const FORKED = provenanceOf({
   resume: SESSION.id,
   sessionId: "session-f",
   argv: ["--resume", "session-a", "--fork-session"],
   said: { launcher: LAUNCHER },
   life: "alive",
-}).asked;
+});
+const FORKS: AskedSession = FORKED.asked;
 
 /** A translator of `SESSION` with one command running on a connection of its own. */
 function serving(world: Parameters<typeof servingIn>[0]): ReturnType<typeof servingIn> {
@@ -142,3 +143,27 @@ test.each([
     });
   },
 );
+
+test("a fork's folder is its own session's: the session it forked from does not take it by resuming, and the fork's own session does", async () => {
+  // What the fork records of itself names the session it runs, and nothing of the one it forked from.
+  expect(FORKED.session).toEqual({ id: "session-f", launcher: LAUNCHER });
+  await inCarriedWorld(async (world) => {
+    const { first, witness, shell } = await servingIn(world, { session: FORKED.session, rowId: ROW });
+    first.witnesses.closeAll();
+    const before = await Bun.file(`${witness.dir}/owner.json`).text();
+    // The session forked from is resumed, under the same launcher.
+    const parent = world.translator({ session: SESSION });
+    await parent.witnesses.takeOver({ ...RESUMES, launcher: LAUNCHER }).swept;
+    expect(rowsOf(parent)).toEqual([]);
+    expect(await parent.witnesses.carried.stop(ROW)).toBeUndefined();
+    expect(parent.witnesses.carried.whereIs(ROW)).toBe("elsewhere");
+    expect(await Bun.file(`${witness.dir}/owner.json`).text()).toBe(before);
+    expect(isProcessRunning(shell.pid)).toBe(true);
+    parent.witnesses.closeAll();
+    // The fork's own session, resumed, is the one that goes on in its folder.
+    const resumed = world.translator({ session: FORKED.session });
+    await taken(resumed, { ...NO_ONE, resumeId: "session-f", launcher: LAUNCHER }, ROW);
+    expect(rowsOf(resumed)).toEqual([ROW]);
+    expect(isProcessRunning(shell.pid)).toBe(true);
+  });
+});

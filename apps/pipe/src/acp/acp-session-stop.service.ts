@@ -25,6 +25,9 @@ import type { StopTarget } from "./acp-turn-stop.service.ts";
  * - `pending`, signalled and not seen to end while the stop waited: the request fails, saying so, and the task stays
  *   listed as running. Its one end comes later: from `agy`, when it reports the command's own outcome, or from the
  *   stop's watch once the whole group is gone, which first leaves `agy` a moment to say what the outcome was.
+ * - `uncertain`, a stop begun before (by a connection or translator since gone) of which nothing says whether its
+ *   signal was sent: nothing is sent again, the request fails saying so, and the task is not marked as stopped by
+ *   anyone. Its end is what `agy` reports of it.
  * - anything else: nothing was signalled, the request fails saying why, and the task is left to what `agy` reports.
  *   One verified to have ended by itself (`none`) is never called stopped: its row ends with what `agy` says it did.
  *   The one exception is a command whose turn was interrupted from under it: nobody is left to report its end, so the

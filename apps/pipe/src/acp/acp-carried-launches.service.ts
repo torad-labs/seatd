@@ -205,7 +205,9 @@ function draw(
 
 /**
  * Shows, on the connection just opened, every row a command of an earlier connection still has. A row is shown once
- * for each connection, so opening again changes nothing; what was found of its command is read anew each time.
+ * for each connection, so opening again changes nothing; what was found of its command is read anew each time. A row
+ * that ended while its command was being read is not shown again: it is checked once more after the wait, before
+ * anything is drawn or listed.
  */
 async function showCarriedRows(state: AcpSessionState): Promise<void> {
   const port = state.deps.carriedLaunches;
@@ -218,16 +220,24 @@ async function showCarriedRows(state: AcpSessionState): Promise<void> {
     return !(view.isEnded || (view.isShown && view.shownOn === generation));
   });
   const states = await Promise.all(due.map((row) => port.stateOf(row.rowId)));
+  // What was found is of the moment before the wait. Meanwhile the session may have closed, another connection may
+  // have opened, which is shown its rows by a call of its own, and a row may have ended by its own watch or Stop.
+  if (state.isClosed || state.live?.connection.generation !== generation) {
+    return;
+  }
+  const held = new Set(port.rows().map((row) => row.rowId));
   let hasShown = false;
   for (const [index, row] of due.entries()) {
     const found = states[index];
-    if (found !== undefined && !state.isClosed) {
-      viewOf(state, row.rowId).shownOn = generation;
+    const view = viewOf(state, row.rowId);
+    const isDue = !(view.isEnded || (view.isShown && view.shownOn === generation)) && held.has(row.rowId);
+    if (found !== undefined && isDue) {
+      view.shownOn = generation;
       draw(state, port, { row, found });
       hasShown = true;
     }
   }
-  if (hasShown && !state.isClosed) {
+  if (hasShown) {
     relist(state, port);
   }
 }

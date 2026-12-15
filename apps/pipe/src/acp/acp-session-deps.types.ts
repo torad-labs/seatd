@@ -21,6 +21,8 @@ import type { ActiveTaskSummary, TrackedTaskKind } from "./acp-task.types.ts";
  * What stopping a command did. Only `stopped` and `pending` signalled anything, and only `stopped` saw an exit:
  * - `stopped`: its process group was signalled, and every process of that group was then seen to have ended;
  * - `pending`: its group was signalled and was not seen to end while the stop waited, so it may still run;
+ * - `uncertain`: an earlier stop of it was begun and nothing says whether its signal was sent, so none is sent again;
+ *   it was not seen to end while the stop waited, and is watched. Its end, when seen, is nobody's stop to claim;
  * - `none`: its launch was witnessed and its group verified to hold no running process;
  * - `ambiguous`: more than one launch claims the task;
  * - `unidentified`: no launch of it was witnessed, which says nothing of whether it runs;
@@ -30,6 +32,7 @@ import type { ActiveTaskSummary, TrackedTaskKind } from "./acp-task.types.ts";
 type CommandStop =
   | "stopped"
   | "pending"
+  | "uncertain"
   | "none"
   | "ambiguous"
   | "unidentified"
@@ -47,13 +50,14 @@ interface CommandStopTarget {
 }
 
 /**
- * What a command stop did. A signalled launch not yet seen to end carries `ended`, which settles `true` once its whole
- * group is seen to have ended and `false` when its connection closes first, with nothing seen.
+ * What a command stop did. A launch that was signalled, or may have been, and is not yet seen to end carries `ended`,
+ * which settles `true` once its whole group is seen to have ended and `false` when its connection closes first, with
+ * nothing seen.
  */
 type CommandStopResult =
   | { readonly outcome: "stopped" }
-  | { readonly outcome: "pending"; readonly ended: Promise<boolean> }
-  | { readonly outcome: Exclude<CommandStop, "stopped" | "pending"> };
+  | { readonly outcome: "pending" | "uncertain"; readonly ended: Promise<boolean> }
+  | { readonly outcome: Exclude<CommandStop, "stopped" | "pending" | "uncertain"> };
 
 /**
  * What one `agy` connection's own launch witness (`acp-launch-witness.adapter.ts`) does for the commands that

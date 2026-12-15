@@ -1,5 +1,5 @@
 import { stripChildCredentials } from "../child-credentials.policy.ts";
-import { hostProcesses } from "../composition/platform.ts";
+import { hostBootId, hostPidDomain, hostProcesses } from "../composition/platform.ts";
 import type { AcpAnswer, AcpConnection, ClaudeLaunchArgs, JsonRecord, JsonValue } from "./acp.types.ts";
 import { type AgyChildren, processAgyChildren } from "./acp-agy-children.adapter.ts";
 import type { AcpBridgeConfig } from "./acp-bridge-config.policy.ts";
@@ -129,7 +129,13 @@ function launchesOf(witness: LaunchWitness | undefined, log: (line: string) => v
   if (witness === undefined) {
     return unwitnessedCommandStops;
   }
-  return witnessLaunchesOf({ witnessDir: witness.dir, facts: hostProcesses, log });
+  return witnessLaunchesOf({
+    witnessDir: witness.dir,
+    facts: hostProcesses,
+    origin: witness.origin,
+    host: { pidDomain: hostPidDomain(), bootId: hostBootId() },
+    log,
+  });
 }
 
 function createBunAcpConnection(

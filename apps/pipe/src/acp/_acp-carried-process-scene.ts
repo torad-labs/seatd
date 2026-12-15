@@ -1,4 +1,5 @@
 import { CARRIED_TRANSLATOR_PROGRAM } from "./_acp-carried-translator-child.ts";
+import { here } from "./_acp-launch-stops-scene.ts";
 import { type End, ownChild } from "./_acp-owned-processes.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
 import type { FolderSession } from "./acp-carried-records.policy.ts";
@@ -103,6 +104,8 @@ function translatorProcessIn(
         dir,
         binDir,
         generation,
+        // The translator's process is on the host the test is.
+        origin: here(),
         noteRow: (row: WitnessedRow): void => tell({ do: "row", dir, row }),
         close: (): void => tell({ do: "close", dir }),
       };

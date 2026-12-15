@@ -16,10 +16,18 @@ import {
  * is answered success only for an exit that was seen, and every other answer says why, with nothing signalled.
  */
 
+/** A `stop_task` of a carried row, and the connection the row's command was started on when the row was found. */
+interface CarriedAsk {
+  readonly requestId: string;
+  readonly rowId: string;
+  /** The generation of the row's own connection, not of the one open now; none for a row this translator lacks. */
+  readonly generation?: string | undefined;
+}
+
 function answer(
   state: AcpSessionState,
   port: CarriedLaunches,
-  asked: { readonly requestId: string; readonly rowId: string; readonly verdict: StopVerdict },
+  asked: CarriedAsk & { readonly verdict: StopVerdict },
 ): void {
   const { requestId, rowId, verdict } = asked;
   const reply = stopReplyOf(requestId, verdict, rowId);
@@ -31,7 +39,8 @@ function answer(
     stopDiagnosticOf({
       event: "answered",
       requestId,
-      generation: state.live?.connection.generation,
+      // The connection the row is of. The one open now, if any, never ran the row's command.
+      generation: asked.generation,
       taskId: rowId,
       owner: verdict.owner,
       outcome: verdict.outcome,
@@ -44,11 +53,27 @@ function answer(
 async function endOnceSeen(
   state: AcpSessionState,
   port: CarriedLaunches,
-  pending: { readonly row: CarriedRow; readonly ended: Promise<boolean> },
+  pending: { readonly requestId: string; readonly row: CarriedRow; readonly ended: Promise<boolean> },
 ): Promise<void> {
-  if (await pending.ended) {
+  const { row } = pending;
+  const hasEnded = await pending.ended;
+  let outcome = "connection_closed";
+  if (hasEnded) {
+    outcome = "seen_ended";
+  }
+  state.deps.log(
+    stopDiagnosticOf({
+      event: "settled",
+      requestId: pending.requestId,
+      generation: row.generation,
+      taskId: row.rowId,
+      owner: "command",
+      outcome,
+    }),
+  );
+  if (hasEnded) {
     await Bun.sleep(state.deps.stopSettleMs ?? STOP_SETTLE_MS);
-    endRow(state, port, { row: pending.row, how: "stopped" });
+    endRow(state, port, { row, how: "stopped" });
   }
 }
 
@@ -118,14 +143,15 @@ function answerStop(
     endRow(state, port, { row, how: "stopped" });
   } else if (result.outcome === "pending") {
     view.isSignalled = true;
-    endOnceSeen(state, port, { row, ended: result.ended }).catch((error: unknown): void => {
+    const { requestId } = made;
+    endOnceSeen(state, port, { requestId, row, ended: result.ended }).catch((error: unknown): void => {
       state.deps.log(`seatd-pipe: a carried command's late end was not drawn (${describeError(error)})`);
     });
   } else if (result.outcome === "none" || view.isSeenGone) {
     // Verified gone with nobody left to report how it ended: the row says so, and is told no terminal status.
     endRow(state, port, { row, how: "gone" });
   }
-  answer(state, port, { requestId: made.requestId, rowId: made.rowId, verdict });
+  answer(state, port, { requestId: made.requestId, rowId: made.rowId, generation: row.generation, verdict });
 }
 
 export { stopCarriedRow };

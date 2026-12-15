@@ -1,6 +1,8 @@
 import { EXACT_STOP_OBSERVE_MS } from "@seatd/host/exact-stop";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
+import type { FolderOrigin } from "./acp-carried-records.policy.ts";
 import { type GroupState, groupStateOf } from "./acp-command-group.adapter.ts";
+import type { RecordScope } from "./acp-command-stop.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type { ArrivalForm } from "./acp-launch-identity.policy.ts";
 import type { CommandStopResult } from "./acp-session-deps.types.ts";
@@ -23,6 +25,13 @@ interface StopPlace {
    * are none, or cannot be made, no launch is verified and none is signalled.
    */
   facts(): ProcessFacts | undefined;
+  /**
+   * The pid space and the boot the folder's launches were recorded in, as the folder has said since it was made, and
+   * those of the host a stop is asked on. A stop verifies a launch only where both are known and the same
+   * (`originScopeOf`): with either missing, no launch is verified and none is signalled.
+   */
+  readonly origin: FolderOrigin;
+  readonly host: FolderOrigin;
   /** The form this host writes its own starts in; the platform's unless given. */
   readonly ownForm?: ArrivalForm | undefined;
   /** How long a stop waits to see its group end before it answers `pending`; the exact stop's wait unless given. */
@@ -41,6 +50,8 @@ interface Watch {
 interface Stops {
   readonly place: StopPlace;
   readonly ownForm: ArrivalForm | undefined;
+  /** How the host stands to the one the folder's launches were recorded on. */
+  readonly scope: RecordScope;
   readonly watched: Map<string, Watch>;
   isClosed: boolean;
 }
@@ -97,15 +108,20 @@ function groupEnded(stops: Stops, pgid: number): Promise<boolean> {
   return seen.promise;
 }
 
-/** What a stop answers for a signalled launch: `stopped` when its end is seen within the wait, else `pending`. */
-async function answerOf(stops: Stops, ended: Promise<boolean>): Promise<CommandStopResult> {
+/** Whether the watched end was seen while a stop waited for it. */
+async function isSeenWithinWait(stops: Stops, ended: Promise<boolean>): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const waited = new Promise<"waited">((resolve: (value: "waited") => void): void => {
     timer = setTimeout(resolve, stops.place.observeMs ?? EXACT_STOP_OBSERVE_MS, "waited");
   });
   const seen = await Promise.race([ended, waited]);
   clearTimeout(timer);
-  if (seen === true) {
+  return seen === true;
+}
+
+/** What a stop answers for a signalled launch: `stopped` when its end is seen within the wait, else `pending`. */
+async function answerOf(stops: Stops, ended: Promise<boolean>): Promise<CommandStopResult> {
+  if (await isSeenWithinWait(stops, ended)) {
     return { outcome: "stopped" };
   }
   return { outcome: "pending", ended };
@@ -155,5 +171,18 @@ async function joinedAnswer(stops: Stops, group: LaunchGroup): Promise<CommandSt
   return await answerOf(stops, signalled.ended);
 }
 
+/**
+ * The answer of a stop whose launch an earlier stop may have signalled: nothing says whether that signal was sent.
+ * It is not sent again, and it is not claimed: the launch is watched as one nobody is known to have signalled. Seen
+ * gone within the wait, the command is no longer running, by whose doing nothing says; else it is `uncertain`.
+ */
+async function uncertainAnswer(stops: Stops, group: LaunchGroup): Promise<CommandStopResult> {
+  const { ended } = watch(stops, group);
+  if (await isSeenWithinWait(stops, ended)) {
+    return { outcome: "none" };
+  }
+  return { outcome: "uncertain", ended };
+}
+
 export type { StopPlace, Stops };
-export { answerOf, joinedAnswer, processReadsOf, unsignalledAnswer, watch };
+export { answerOf, joinedAnswer, processReadsOf, uncertainAnswer, unsignalledAnswer, watch };

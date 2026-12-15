@@ -39,9 +39,10 @@ function answering(opened: string): readonly string[] {
 }
 
 /**
- * An agent that writes its pid whole and reads its input. One that `answers` opens a session; one that `never
- * answers` leaves the translator opening it. Both ignore SIGTERM and stay once their input ends, for as long as the
- * test's lease is there. One that `ends with its input` is an agent that goes when it is asked to.
+ * An agent that writes its pid whole and reads its input, and marks `input-ended` when that ends. One that `answers`
+ * opens a session; one that `never answers` leaves the translator opening it. Both ignore SIGTERM and stay once their
+ * input ends, for as long as the test's lease is there. One that `ends with its input` is an agent that goes when it
+ * is asked to.
  */
 function agentOf(root: string, kind: AgentKind): string {
   const lines = ["#!/bin/sh"];
@@ -55,7 +56,7 @@ function agentOf(root: string, kind: AgentKind): string {
   } else {
     lines.push(...answering(`${root}/agy-opened`));
   }
-  lines.push("done");
+  lines.push("done", `touch '${root}/input-ended'`);
   if (kind !== "ends with its input") {
     lines.push(`while [ -e '${leaseOf(root)}' ]; do sleep 0.1; done`);
   }
@@ -209,6 +210,63 @@ test(
         "the agent gone",
         () => false,
       );
+      expect(await new Response(child.stderr).text()).not.toContain(GONE);
+    });
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "a translator that is closing its session when its launcher dies kills the agent it was waiting on and ends",
+  async () => {
+    await inWorld(async (root, ends) => {
+      const launcher = standInLauncher(ends);
+      const child = await translatorUnder(root, { ends, launcher: launcher.identity, kind: "answers" });
+      await waitFor(
+        () => peerPathExists(`${root}/agy-opened`),
+        "the agent open",
+        () => isEnded(child),
+      );
+      const agent = await agentPidIn(root);
+      // The translator's input ends while its launcher lives: it closes its session and asks its agent to end. The
+      // agent has read its own input's end and stays, so the session the translator has let go of is still closing.
+      await child.stdin.end();
+      await waitFor(
+        () => peerPathExists(`${root}/input-ended`),
+        "the agent's input ended",
+        () => isEnded(child),
+      );
+      expect(isProcessRunning(agent)).toBe(true);
+      await launcher.die();
+      await child.exited;
+      await waitFor(
+        () => !isProcessRunning(agent),
+        "the agent gone",
+        () => false,
+      );
+      expect(await new Response(child.stderr).text()).toContain(GONE);
+    });
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "a translator whose input ends does not leave behind an agent that stays: it ends once the agent is gone",
+  async () => {
+    await inWorld(async (root, ends) => {
+      const launcher = standInLauncher(ends);
+      const child = await translatorUnder(root, { ends, launcher: launcher.identity, kind: "answers" });
+      await waitFor(
+        () => peerPathExists(`${root}/agy-opened`),
+        "the agent open",
+        () => isEnded(child),
+      );
+      const agent = await agentPidIn(root);
+      // The launcher lives throughout. The agent ignores the request to end and stays past its input's end.
+      await child.stdin.end();
+      expect(await child.exited).toBe(0);
+      // The translator has ended, so its agent has: it was not left to run on behind it.
+      expect(isProcessRunning(agent)).toBe(false);
       expect(await new Response(child.stderr).text()).not.toContain(GONE);
     });
   },

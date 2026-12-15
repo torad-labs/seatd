@@ -288,8 +288,12 @@ async function runAcp(argv: readonly string[]): Promise<number> {
     launcher: bridge.launcher,
     identity: readLauncherIdentity,
   });
+  // An end forced past its bound waits for nothing: no `agy` this process started is left behind it.
+  signals.cleanup.add((): void => processAgyChildren.endAll());
   try {
     await runAcpProcess(bridge, signals, launcher);
+    // Each `agy` was asked to end: the process stays until each is seen gone, and kills one that outstays the grace.
+    await processAgyChildren.settle();
     return signals.exitStatus();
   } finally {
     // Whatever a step still waiting at the end made (a SessionStart hook's env file among them) goes with the process.

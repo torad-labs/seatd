@@ -1,25 +1,30 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
+import { endOwned } from "./_acp-owned-processes.ts";
 import {
   answerCall,
   beginCommand,
   endsOf,
-  launchToken,
   rowsOf,
   SLEEP,
   STEP_A,
   STEP_B,
   STEP_C,
+  STEP_LATER,
   sceneOf,
   taskName,
   tellTask,
 } from "./_acp-task-lifecycle-scene.ts";
+import { announce, launchToken, tokenOf } from "./_acp-task-lifecycle-witness.ts";
 
 /*
  * Which launch and which rows a Desktop Stop is of. A command `agy` left running is shown as two rows, its call's and
  * its task's, and Stop may be pressed on either: both name the one launch, by the token the hook gave it, and the
  * stop's mark and its end reach both. Two rows are tied only by the invocation's own record, never by a command line
- * or a name that looks alike; and a launch is never found by the id Desktop knows a row by.
+ * or a name that looks alike; and a launch is never found by the id Desktop knows a row by. The witness is a real
+ * folder, written as the hook writes it (`_acp-task-lifecycle-witness.ts`).
  */
+
+afterAll(endOwned);
 
 /** The one row Desktop was shown for a tool use. */
 function rowOf(scene: Parameters<typeof rowsOf>[0], toolUseId: string): string {
@@ -30,7 +35,7 @@ test("Stop on the call's row and on its task's row name one launch, bound while 
   const scene = sceneOf();
   beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP });
   const callRow = rowOf(scene, "call-a");
-  const launch = launchToken(STEP_A);
+  const launch = launchToken(scene, STEP_A);
   expect(scene.drawer.taskToStop(callRow)).toMatchObject({ kind: "command", taskId: "call-a", launch });
 
   tellTask(scene, { step: STEP_A });
@@ -47,15 +52,15 @@ test("a launch bound to its invocation stays that invocation's when its call id 
   const scene = sceneOf();
   beginCommand(scene, { id: "call-x", step: STEP_A, command: SLEEP });
   const firstRow = rowOf(scene, "call-x");
-  expect(scene.drawer.taskToStop(firstRow)).toMatchObject({ launch: launchToken(STEP_A) });
+  expect(scene.drawer.taskToStop(firstRow)).toMatchObject({ launch: launchToken(scene, STEP_A) });
   tellTask(scene, { step: STEP_A });
 
   // The id now names two launches in the witness's record; the first invocation's was bound before it did.
   beginCommand(scene, { id: "call-x", step: STEP_B, command: SLEEP });
-  expect(scene.tokens.get("call-x")).toBe("ambiguous");
-  expect(scene.drawer.taskToStop(firstRow)).toMatchObject({ launch: launchToken(STEP_A) });
+  expect(tokenOf(scene, "call-x")).toBe("ambiguous");
+  expect(scene.drawer.taskToStop(firstRow)).toMatchObject({ launch: launchToken(scene, STEP_A) });
   expect(scene.drawer.taskToStop(rowOf(scene, taskName(STEP_A)))).toMatchObject({
-    launch: launchToken(STEP_A),
+    launch: launchToken(scene, STEP_A),
   });
 });
 
@@ -71,29 +76,32 @@ test("a call that bears the id Desktop knows another call by is not that call: e
 
   // The call used again has no task name yet, and its id names two launches: no launch is taken for it, and never
   // the one recorded under the id Desktop knows it by, which is the other call's.
-  expect(scene.tokens.get("call-a_r2")).toBe(launchToken(STEP_C));
+  expect(tokenOf(scene, "call-a_r2")).toBe(launchToken(scene, STEP_C));
   expect(scene.drawer.taskToStop(againRow)).toMatchObject({ taskId: "call-a_r2", launch: undefined });
   expect(scene.drawer.taskToStop(genuineRow)).toMatchObject({
     taskId: "call-a_r2_r1",
-    launch: launchToken(STEP_C),
+    launch: launchToken(scene, STEP_C),
   });
 
   tellTask(scene, { step: STEP_B });
-  expect(scene.drawer.taskToStop(againRow)).toMatchObject({ launch: launchToken(STEP_B) });
-  expect(scene.drawer.taskToStop(genuineRow)).toMatchObject({ launch: launchToken(STEP_C) });
+  expect(scene.drawer.taskToStop(againRow)).toMatchObject({ launch: launchToken(scene, STEP_B) });
+  expect(scene.drawer.taskToStop(genuineRow)).toMatchObject({ launch: launchToken(scene, STEP_C) });
 });
 
 test("one launch recorded for two invocations is neither's: both Stops are refused, and stay refused", () => {
   const scene = sceneOf();
-  beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP });
-  expect(scene.drawer.taskToStop(rowOf(scene, "call-a"))).toMatchObject({ launch: launchToken(STEP_A) });
-  // The witness's record names the first call's launch under the second call's id, and no launch of its own.
-  scene.tokens.set("call-b", launchToken(STEP_A));
+  // The witness's record names one launch under both calls' ids, and no launch of the second call's own.
+  announce(scene, { names: ["call-a", taskName(STEP_A), "call-b"], step: STEP_A });
+  beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP, isAnnounced: false });
+  expect(scene.drawer.taskToStop(rowOf(scene, "call-a"))).toMatchObject({
+    launch: launchToken(scene, STEP_A),
+  });
   beginCommand(scene, { id: "call-b", step: STEP_B, command: SLEEP, isAnnounced: false });
 
   expect(scene.drawer.taskToStop(rowOf(scene, "call-b"))).toMatchObject({ launch: "conflict" });
   expect(scene.drawer.taskToStop(rowOf(scene, "call-a"))).toMatchObject({ launch: "conflict" });
-  scene.tokens.set("call-b", launchToken(STEP_B));
+  // A launch recorded for the second call afterwards gives neither its launch back.
+  announce(scene, { names: ["call-b", taskName(STEP_B)], step: STEP_B });
   expect(scene.drawer.taskToStop(rowOf(scene, "call-b"))).toMatchObject({ launch: "conflict" });
   expect(scene.logs.filter((line) => line.includes("outcome=launch_binding_conflict"))).toHaveLength(2);
 });
@@ -104,10 +112,9 @@ test("a task's name that a second launch comes to claim takes away the launch bo
   tellTask(scene, { step: STEP_A });
   const callRow = rowOf(scene, "call-a");
   const taskRow = rowOf(scene, taskName(STEP_A));
-  expect(scene.drawer.taskToStop(callRow)).toMatchObject({ launch: launchToken(STEP_A) });
+  expect(scene.drawer.taskToStop(callRow)).toMatchObject({ launch: launchToken(scene, STEP_A) });
   // Another call's hook then announces the very same task name: which launch the task is, nothing says any more.
-  scene.tokens.set(taskName(STEP_A), "ambiguous");
-  scene.witnessed.set(taskName(STEP_A), "ambiguous");
+  announce(scene, { names: ["call-other", taskName(STEP_A)], step: STEP_LATER });
 
   expect(scene.drawer.taskToStop(taskRow)).toMatchObject({ launch: "conflict" });
   expect(scene.drawer.taskToStop(callRow)).toMatchObject({ launch: "conflict" });
@@ -127,8 +134,8 @@ test("for a call id used again, Stop on either row of the new command names that
 
   tellTask(scene, { step: STEP_B });
   const taskRow = rowOf(scene, taskName(STEP_B));
-  expect(scene.drawer.taskToStop(callRow)).toMatchObject({ launch: launchToken(STEP_B) });
-  expect(scene.drawer.taskToStop(taskRow)).toMatchObject({ launch: launchToken(STEP_B) });
+  expect(scene.drawer.taskToStop(callRow)).toMatchObject({ launch: launchToken(scene, STEP_B) });
+  expect(scene.drawer.taskToStop(taskRow)).toMatchObject({ launch: launchToken(scene, STEP_B) });
   expect(scene.drawer.taskToStop(earlierRow)).toEqual({ kind: "not_found" });
 
   // The stop seen to take effect ends the new command's rows alone.

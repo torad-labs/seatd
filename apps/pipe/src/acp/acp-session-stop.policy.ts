@@ -51,6 +51,9 @@ const COMMAND_NOT_STOPPED: Readonly<Record<CommandStop, string | undefined>> = {
   pending:
     "stop_task: the command was sent SIGTERM and has not exited yet, so it stays listed until it ends; " +
     "seatd-pipe does not force it",
+  uncertain:
+    "stop_task: an earlier stop of this command was begun and it is not known whether SIGTERM was sent, " +
+    "so it was not sent again; the command stays listed until it ends, and seatd-pipe does not force it",
   none: "stop_task: the command is no longer running",
   ambiguous: "stop_task: more than one command could belong to this task, so nothing was stopped",
   unidentified: "stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped",

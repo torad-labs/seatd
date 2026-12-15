@@ -1,7 +1,8 @@
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { readLaunchArrivalsSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
 import { hostStartForm } from "../composition/platform.ts";
-import { type WitnessedGroup, witnessedGroupOf } from "./acp-command-stop.policy.ts";
+import { originScopeOf } from "./acp-carried-launches.policy.ts";
+import { type RecordScope, type WitnessedGroup, witnessedGroupOf } from "./acp-command-stop.policy.ts";
 import { forgetIntent, markOf, noteIntent, noteSent } from "./acp-command-stop-markers.adapter.ts";
 import {
   answerOf,
@@ -9,6 +10,7 @@ import {
   processReadsOf,
   type StopPlace,
   type Stops,
+  uncertainAnswer,
   unsignalledAnswer,
   watch,
 } from "./acp-command-watch.adapter.ts";
@@ -23,13 +25,18 @@ import type { CommandStopResult, CommandStopTarget, ConnectionLaunches } from ".
  * row was bound to when it was drawn: nothing is looked up again by a name at the press, and nothing is matched by
  * command line, parentage, age or a bare pid. So no other session's command, no other call of the same id and no
  * process the number went to since can be the one touched. One read of the pid says its start and its group, and the
- * signal follows that read in the same turn, with nothing awaited between them.
+ * signal follows that read in the same turn, with nothing awaited between them. A pid and a start name a process only
+ * in the pid space and on the boot they were recorded in: where either is not known, of the folder or of this host,
+ * no launch is verified, on a live connection as in a folder taken over, and nothing is signalled or watched.
  *
  * A signal is a request. The stop is answered as `stopped` only once every process of the group has been seen to have
  * ended; a group that outlives the wait is answered as `pending`, and is watched until it ends or its connection
  * closes. A launch is sent SIGTERM at most once, whichever connection or translator is asked: what was done is
  * written in the launch's folder before the signal and completed after it (`acp-command-stop-markers.adapter.ts`), and
- * a launch with any such mark is only watched. A command that ignores the signal keeps running, and is said to.
+ * a launch with any such mark is only watched. A mark completed says the signal was sent, and a later stop joins it.
+ * A mark left unfinished, or one that cannot be read, says only that it may have been: that stop is `uncertain`, is
+ * never said to have signalled, and the command's later end is not called its doing. A command that ignores the
+ * signal keeps running, and is said to.
  *
  * The same watch can be begun with no signal at all (`watchCommand`), for a command whose turn was interrupted from
  * under it: it says when the launch's group is seen gone, and a stop of that launch afterwards still signals it once.
@@ -99,9 +106,14 @@ async function refusedAnswer(
  */
 function signalWitnessed(
   launch: RecordedLaunch,
-  how: { readonly facts: ProcessFacts; readonly ownForm: ArrivalForm | undefined },
+  how: {
+    readonly facts: ProcessFacts;
+    readonly ownForm: ArrivalForm | undefined;
+    readonly scope: RecordScope;
+  },
 ): "sent" | "no_group" | "refused" | Exclude<WitnessedGroup, { readonly kind: "live" }> {
-  const group = witnessedGroupOf(launch, { fact: how.facts.fact(launch.pid), ownForm: how.ownForm });
+  const { ownForm, scope } = how;
+  const group = witnessedGroupOf(launch, { fact: how.facts.fact(launch.pid), ownForm, scope });
   if (group.kind !== "live") {
     return group;
   }
@@ -135,7 +147,7 @@ async function signalOnce(
     );
     return { outcome: "unverified" };
   }
-  const done = signalWitnessed(launch, { facts: how.facts, ownForm: stops.ownForm });
+  const done = signalWitnessed(launch, { facts: how.facts, ownForm: stops.ownForm, scope: stops.scope });
   if (done === "sent") {
     noteSent(place, launch.token);
     // A watch begun for an interrupt is this stop's too: the launch is signalled once, and watched once.
@@ -166,13 +178,26 @@ async function stopCommandUnder(stops: Stops, target: CommandStopTarget): Promis
   if (facts === undefined) {
     return { outcome: "unverified" };
   }
-  const group = witnessedGroupOf(launch, { fact: facts.fact(launch.pid), ownForm: stops.ownForm });
+  const group = witnessedGroupOf(launch, {
+    fact: facts.fact(launch.pid),
+    ownForm: stops.ownForm,
+    scope: stops.scope,
+  });
   if (group.kind !== "live") {
     return await refusedAnswer(stops, { taskId: target.taskId, group });
   }
-  if (markOf(place, launch.token) !== "none") {
-    // Signalled before, on this connection or another, or perhaps: a stop that may have been sent is never sent again.
-    return await joinedAnswer(stops, { token: launch.token, pgid: group.pgid, taskId: target.taskId });
+  const mark = markOf(place, launch.token);
+  const marked = { token: launch.token, pgid: group.pgid, taskId: target.taskId };
+  if (mark === "sent") {
+    // Signalled before, on this connection or another: it is never signalled again, and this stop joins that one.
+    return await joinedAnswer(stops, marked);
+  }
+  if (mark === "uncertain") {
+    // A stop was begun and nothing says it was sent. One that may have been sent is not sent again, nor claimed.
+    place.log?.(
+      `seatd-pipe: stop_task ${target.taskId}: nothing was signalled; an earlier stop of it may have been sent`,
+    );
+    return await uncertainAnswer(stops, marked);
   }
   return await signalOnce(stops, launch, { facts, taskId: target.taskId });
 }
@@ -196,7 +221,11 @@ function watchCommandUnder(stops: Stops, target: CommandStopTarget): Promise<boo
   if (facts === undefined) {
     return undefined;
   }
-  const group = witnessedGroupOf(launch, { fact: facts.fact(launch.pid), ownForm: stops.ownForm });
+  const group = witnessedGroupOf(launch, {
+    fact: facts.fact(launch.pid),
+    ownForm: stops.ownForm,
+    scope: stops.scope,
+  });
   if (group.kind === "unverified") {
     return undefined;
   }
@@ -220,6 +249,7 @@ function witnessLaunchesOf(place: StopPlace): WitnessLaunches {
   const stops: Stops = {
     place,
     ownForm: place.ownForm ?? hostStartForm(),
+    scope: originScopeOf(place.origin, place.host),
     watched: new Map(),
     isClosed: false,
   };

@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
+import { endOwned } from "./_acp-owned-processes.ts";
 import {
   answerCall,
   beginCommand,
@@ -18,12 +19,15 @@ import {
   taskName,
   tellTask,
 } from "./_acp-task-lifecycle-scene.ts";
+import { announce } from "./_acp-task-lifecycle-witness.ts";
 
 /*
  * Which task a row is: one invocation is one record, whichever of its two rows or two names is used, and what
  * happens to one invocation never reaches another's row. Each test is a way a person was shown the wrong task.
  * What state a row is shown in is `acp-task-release.service.test.ts`.
  */
+
+afterAll(endOwned);
 
 test("a command agy leaves running is one invocation with a call row and a task row, tied by the witness", () => {
   const scene = sceneOf();
@@ -158,7 +162,8 @@ test("a task agy tells in its transcript alone is tied to the call the witness r
 test("a task two launches claimed, read from the transcript, is tied to no call and is still shown", () => {
   const scene = sceneOf();
   beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP });
-  scene.witnessed.set(taskName(STEP_A), "ambiguous");
+  // A second call's hook announces the very same task name.
+  announce(scene, { names: ["call-other", taskName(STEP_A)], step: STEP_LATER });
   tellTask(scene, { step: STEP_A, origin: "call-a" });
   const [taskRow] = rowsOf(scene, taskName(STEP_A));
   expect(scene.drawer.lifecycleOfRow(taskRow ?? "")).toMatchObject({ hasCall: false, owner: "launch" });

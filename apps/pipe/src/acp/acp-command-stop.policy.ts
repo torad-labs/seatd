@@ -10,6 +10,11 @@ import type { ArrivalForm } from "./acp-launch-identity.policy.ts";
  * pid. Only a start in the form this host writes its own in names one life (`acp-launch-identity.policy.ts`); a
  * start to the second never says a process is the launch's, so it never authorizes a signal.
  *
+ * A pid and a start name a process only in the pid space and on the boot they were recorded in. So before anything
+ * is read of the pid, the record must be one this host can answer for: recorded in this pid space on this boot, both
+ * positively known, and in the host's own form. A record short of that is `unverified` whatever the pid shows, a pid
+ * that is not there included: nothing is concluded of its group, neither that it runs nor that it is gone.
+ *
  * A group is named by a number alone once its leader is not the witnessed shell. That such a group has ended is said
  * only on the process table's own evidence (`groupMembersOf`), never because the leader went.
  */
@@ -28,7 +33,8 @@ interface WitnessedLaunch {
  * The witnessed launch's process group: `live` is the group the witnessed shell still leads, that very life of its
  * pid; `leaderless` is a group of that number the witnessed shell does not lead (no live process has the pid, or
  * another life of it does), whose members the process table must answer for; `unverified` is anything the host would
- * not say, a start recorded in a form that names no one life on this host, or a shell that leads no group of its own.
+ * not say, a record this host cannot answer for (another or an unknown boot or pid space, or a start in a form that
+ * names no one life here), or a shell that leads no group of its own.
  */
 type WitnessedGroup =
   | { readonly kind: "live"; readonly pgid: number }
@@ -36,10 +42,18 @@ type WitnessedGroup =
   | { readonly kind: "unverified"; readonly reason: string };
 
 /** Why a launch whose shell may still run is not verified, as a stop's log says it. */
-const UNVERIFIED: Readonly<Record<"form" | "group", string>> = {
+const UNVERIFIED: Readonly<Record<"scope" | "form" | "group", string>> = {
+  scope: "the boot or the pid space its launch was recorded in is not known to be this host's",
   form: "its start was not recorded in the form that names one life of a pid on this host",
   group: "the witnessed shell does not lead a process group of its own",
 };
+
+/**
+ * How the host that is asked stands to the one the launch was recorded on (`originScopeOf`,
+ * `acp-carried-launches.policy.ts`): only `same`, the same pid space on the same boot with both known, is a host
+ * that can answer for the recorded pid.
+ */
+type RecordScope = "same" | "rebooted" | "unknown";
 
 function witnessedGroupOf(
   launch: WitnessedLaunch,
@@ -48,17 +62,22 @@ function witnessedGroupOf(
     readonly fact: Read<ProcessFact>;
     /** The form this host writes its own starts in (`ownFormOf`). */
     readonly ownForm: ArrivalForm | undefined;
+    /** Whether this host is the one the launch was recorded on. */
+    readonly scope: RecordScope;
   },
 ): WitnessedGroup {
   const { fact, ownForm } = read;
+  if (read.scope !== "same") {
+    return { kind: "unverified", reason: UNVERIFIED.scope };
+  }
+  if (ownForm === undefined || launch.form !== ownForm) {
+    return { kind: "unverified", reason: UNVERIFIED.form };
+  }
   if (fact.kind === "unreadable") {
     return { kind: "unverified", reason: fact.reason };
   }
   if (fact.kind === "absent") {
     return { kind: "leaderless", pgid: launch.pid, why: "absent" };
-  }
-  if (ownForm === undefined || launch.form !== ownForm) {
-    return { kind: "unverified", reason: UNVERIFIED.form };
   }
   if (fact.value.start !== launch.start) {
     return { kind: "leaderless", pgid: launch.pid, why: "replaced" };
@@ -94,13 +113,25 @@ function processRowsOf(text: string): readonly ProcessRow[] | undefined {
   return rows;
 }
 
+/** The first process of a pid space, which every listing of all of it holds. */
+const FIRST_PID = 1;
+
 /**
- * A listing of every process as a whole table: its rows, or nothing when it is not one. Every whole table lists the
- * process that asked for it, so one that leaves it out was cut short, or is of another pid space.
+ * A listing of every process as a whole table: its rows, or nothing when it is not one. A whole table lists the
+ * process that asked for it, so one that leaves it out was cut short, or is of another pid space. It lists the first
+ * process of the pid space, which a listing of this user's processes alone does not, so one without it shows less
+ * than the system has. And it lists each pid once: one that lists a pid twice contradicts itself.
+ *
+ * A whole table is still one moment's listing. It can be cut short after these rows, or be read while a group forks,
+ * and so miss a process that runs (`confirmedExitOf`).
  */
 function wholeTableOf(text: string, ownPid: number): readonly ProcessRow[] | undefined {
   const rows = processRowsOf(text);
-  if (rows?.some((row) => row.pid === ownPid) !== true) {
+  if (rows === undefined) {
+    return undefined;
+  }
+  const pids = new Set(rows.map((row) => row.pid));
+  if (pids.size !== rows.length || !pids.has(ownPid) || !pids.has(FIRST_PID)) {
     return undefined;
   }
   return rows;
@@ -122,5 +153,32 @@ function groupMembersOf(rows: readonly ProcessRow[], pgid: number): "running" | 
   return "exited";
 }
 
-export type { ProcessRow, WitnessedGroup, WitnessedLaunch };
-export { groupMembersOf, processRowsOf, wholeTableOf, witnessedGroupOf };
+/**
+ * What a second listing, read after the first had answered, says of a group whose every member the first listed had
+ * exited. One listing that shows only exited members is not yet evidence that none runs: it may have missed one. So
+ * the exit is `exited` only when the second lists nothing of the group that the first did not, and nothing running;
+ * `running` when it lists a member that runs; `unlisted` when it lists none of the group, which the system must then
+ * answer for; and `unsettled` when it could not be read, or lists a member the first did not have.
+ */
+function confirmedExitOf(read: {
+  readonly first: readonly ProcessRow[];
+  readonly second: readonly ProcessRow[] | undefined;
+  readonly pgid: number;
+}): "running" | "exited" | "unlisted" | "unsettled" {
+  const { first, second, pgid } = read;
+  if (second === undefined) {
+    return "unsettled";
+  }
+  const members = groupMembersOf(second, pgid);
+  if (members !== "exited") {
+    return members;
+  }
+  const before = new Set(first.filter((row) => row.pgid === pgid).map((row) => row.pid));
+  if (second.some((row) => row.pgid === pgid && !before.has(row.pid))) {
+    return "unsettled";
+  }
+  return "exited";
+}
+
+export type { ProcessRow, RecordScope, WitnessedGroup, WitnessedLaunch };
+export { confirmedExitOf, groupMembersOf, processRowsOf, wholeTableOf, witnessedGroupOf };

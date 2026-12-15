@@ -1,3 +1,4 @@
+import { type SceneWitness, sceneWitness } from "./_acp-task-lifecycle-witness.ts";
 import type { JsonRecord, TurnEnd } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import type { CommandStopTarget } from "./acp-session-deps.types.ts";
@@ -6,8 +7,10 @@ import { createTurnDrawer, type TurnDrawer } from "./acp-turn.service.ts";
 /*
  * A turn drawer on its own, for the tests of what Desktop is shown of an invocation
  * (`acp-task-lifecycle.service.test.ts`, `acp-task-release.service.test.ts`): what `agy` says is given to it as ACP
- * updates, what Desktop is told is read from the frames it writes, and the connection's launch witness is a table of
- * the names it recorded and of the launches it was asked to watch, each settled as the test says the witness saw.
+ * updates, and what Desktop is told is read from the frames it writes. The connection's launch witness is a real
+ * folder, written as the hook writes it and read through the connection's own bindings
+ * (`_acp-task-lifecycle-witness.ts`). What the system would say of a launch's processes is the edge: the launches the
+ * drawer asked to have watched are a table, each settled as the test says the process table showed.
  */
 
 const CLOCK = 1_700_000_000_000;
@@ -38,16 +41,11 @@ interface Scene {
   readonly drawer: TurnDrawer;
   readonly frames: JsonRecord[];
   readonly logs: string[];
-  /** What the connection's witness recorded: the call each task name was announced with. */
-  readonly witnessed: Map<string, string | "ambiguous">;
+  /** The connection's launch witness; none for a connection that has none. */
+  readonly witness: SceneWitness | undefined;
   /**
-   * What the connection's witness recorded under each name `agy` gave: the token of the one launch announced with
-   * it, or `ambiguous` once a second launch was announced with the same name.
-   */
-  readonly tokens: Map<string, string | "ambiguous">;
-  /**
-   * The launches the drawer asked the witness to watch, by the token it asked with. The test settles each as the
-   * witness would: `true` once the launch's group is seen gone, `false` when the connection closes first.
+   * The launches the drawer asked to have watched, by the token it asked with. The test settles each as the process
+   * table would have it: `true` once the launch's group is seen gone, `false` when the connection closes first.
    */
   readonly watches: Map<string, PromiseWithResolvers<boolean>>;
 }
@@ -62,12 +60,17 @@ interface SceneOptions {
 function sceneOf(options: SceneOptions = {}): Scene {
   const frames: JsonRecord[] = [];
   const logs: string[] = [];
-  const witnessed = new Map<string, string | "ambiguous">();
-  const tokens = new Map<string, string | "ambiguous">();
   const watches = new Map<string, PromiseWithResolvers<boolean>>();
   let generation: string | undefined = GENERATION;
   if ("generation" in options) {
     ({ generation } = options);
+  }
+  const log = (line: string): void => {
+    logs.push(line);
+  };
+  let witness: SceneWitness | undefined;
+  if (options.isWitnessed !== false) {
+    witness = sceneWitness(CONVERSATION, log);
   }
   let ids = 0;
   const uuid = (): string => {
@@ -83,18 +86,13 @@ function sceneOf(options: SceneOptions = {}): Scene {
     writeLine: (line: JsonRecord): void => {
       frames.push(line);
     },
-    log: (line: string): void => {
-      logs.push(line);
-    },
+    log,
     transcript: { readExisting: () => Promise.resolve(undefined), appendLine: () => Promise.resolve() },
     generation,
     // No wait is left for `agy`'s own report once a launch is seen gone: each test says which came first.
     stopSettleMs: 0,
-    ...(options.isWitnessed !== false && {
-      launchBindings: {
-        callOf: (name: string): string | "ambiguous" | undefined => witnessed.get(name),
-        tokenOf: (name: string): string | "ambiguous" | undefined => tokens.get(name),
-      },
+    ...(witness !== undefined && {
+      launchBindings: witness.bindings,
       watchLaunch: (target: CommandStopTarget): Promise<boolean> | undefined => {
         if (target.token === undefined) {
           return undefined;
@@ -106,7 +104,7 @@ function sceneOf(options: SceneOptions = {}): Scene {
     }),
   });
   drawer.beginTurn({ model: "gem", isSilent: false });
-  return { drawer, frames, logs, witnessed, tokens, watches };
+  return { drawer, frames, logs, witness, watches };
 }
 
 /** The name `agy` gives the task it leaves of the call made at `step`. */
@@ -117,22 +115,6 @@ function taskName(step: number): string {
 /** `agy`'s words for a call it left running as a task. */
 function leftRunningText(step: number, command: string): string {
   return `Tool is running as a background task with task id: ${taskName(step)}\nTask Description: ${command}`;
-}
-
-/** The token the hook gives the launch of the command begun at `step`. */
-function launchToken(step: number): string {
-  return `launch-of-step-${step}`;
-}
-
-/** The hook records a launch under each name `agy` gave it: a name a second launch claims names neither. */
-function announce(scene: Scene, launch: { readonly names: readonly string[]; readonly token: string }): void {
-  for (const name of launch.names) {
-    let recorded: string | "ambiguous" = launch.token;
-    if (scene.tokens.has(name) && scene.tokens.get(name) !== launch.token) {
-      recorded = "ambiguous";
-    }
-    scene.tokens.set(name, recorded);
-  }
 }
 
 /** `agy` begins a command; its hook was asked first, so the witness has the call under the task's name. */
@@ -146,9 +128,8 @@ function beginCommand(
     readonly isAnnounced?: boolean;
   },
 ): void {
-  scene.witnessed.set(taskName(call.step), call.id);
   if (call.isAnnounced !== false) {
-    announce(scene, { names: [call.id, taskName(call.step)], token: launchToken(call.step) });
+    scene.witness?.announce({ names: [call.id, taskName(call.step)], step: call.step });
   }
   scene.drawer.onUpdate(
     {
@@ -279,7 +260,6 @@ export {
   cardsOf,
   drawTranscriptResult,
   endsOf,
-  launchToken,
   leftRunningText,
   listedRows,
   resultsOf,

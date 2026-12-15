@@ -48,7 +48,7 @@ async function serving(scene: Scene, callId: string, command: string): Promise<L
   return child;
 }
 
-function pendingOf(result: CommandStopResult): Extract<CommandStopResult, { readonly outcome: "pending" }> {
+function pendingOf(result: CommandStopResult): { readonly ended: Promise<boolean> } {
   if (result.outcome !== "pending") {
     throw new Error(`the stop answered ${result.outcome}, not pending`);
   }

@@ -6,8 +6,9 @@ import {
   removeLaunchWitnessDirSync,
 } from "../adapters/host-files/launch-witness-files.adapter.ts";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
+import { hostBootId, hostPidDomain } from "../composition/platform.ts";
 import { ACP_LAUNCH_HOOK_FLAG, ACP_LAUNCH_START_FLAG } from "../pipe/pipe-model-launch.policy.ts";
-import { generationOf } from "./acp-carried-records.policy.ts";
+import { type FolderOrigin, generationOf } from "./acp-carried-records.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { parseJsonRecordLine } from "./acp-json.policy.ts";
 import { type LaunchIdentity, launchIdentityOf } from "./acp-launch-identity.policy.ts";
@@ -40,6 +41,8 @@ interface LaunchWitness {
   readonly binDir: string;
   /** The connection the witness is of (`generationOf`, `acp-carried-records.policy.ts`). */
   readonly generation: string;
+  /** The pid space and the boot its launches are recorded in: those of the process that made it, as it read them. */
+  readonly origin: FolderOrigin;
   /** Desktop was shown a row for a command of this connection; none where rows are not recorded. */
   readonly noteRow?: ((row: WitnessedRow) => void) | undefined;
   /** That row was told its end. */
@@ -55,6 +58,8 @@ interface LaunchWitnessOptions {
   readonly generation?: string | undefined;
   /** The folder's owner record, for a folder that may outlive its connection; none removes it whole on close. */
   readonly ownerJson?: string | undefined;
+  /** The pid space and the boot the witness is made in; the platform's own unless given. */
+  readonly origin?: FolderOrigin | undefined;
   log(line: string): void;
 }
 
@@ -161,6 +166,7 @@ function makeLaunchWitness(
       dir,
       binDir: `${dir}/bin`,
       generation: options.generation,
+      origin: options.origin ?? { pidDomain: hostPidDomain(), bootId: hostBootId() },
       close: (): void => removeLaunchWitnessDirSync(dir),
     },
   };

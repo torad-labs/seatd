@@ -9,6 +9,7 @@ import {
 } from "./_acp-fake.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { interruptOver, sayOver, stopOver, type Turns, type Wire } from "./_acp-launch-session-wire.ts";
+import { here } from "./_acp-launch-stops-scene.ts";
 import {
   announcedCommand,
   CONVERSATION,
@@ -131,6 +132,8 @@ async function inSessionScene(
     const launches = witnessLaunchesOf({
       witnessDir: scene.witness.dir,
       facts: hostProcesses,
+      origin: scene.witness.origin,
+      host: here(),
       observeMs: options.observeMs ?? UNTIL_SEEN_MS,
     });
     const turns: Turns = [];

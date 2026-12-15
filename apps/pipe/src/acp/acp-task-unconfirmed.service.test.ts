@@ -1,9 +1,9 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
+import { endOwned } from "./_acp-owned-processes.ts";
 import {
   answerCall,
   beginCommand,
   endsOf,
-  launchToken,
   leftRunningText,
   listedRows,
   rowsOf,
@@ -16,15 +16,20 @@ import {
   TURN_CANCELLED,
   taskName,
 } from "./_acp-task-lifecycle-scene.ts";
+import { launchToken } from "./_acp-task-lifecycle-witness.ts";
 import { waitUntil } from "./_acp-wait.ts";
 
 /*
  * How the row of a command ends whose turn was interrupted from under it. The interrupt tells it no end. It ends
  * once: with what `agy` reports, or once the connection's witness, asked to watch its launch and signal nothing, has
  * seen that launch gone, or when a stop of it finds the launch gone. An end the witness saw is one nobody reported:
- * the row is told that it no longer runs and leaves the list, and is told no terminal status. The witness is the edge
- * here: the test says what it saw.
+ * the row is told that it no longer runs and leaves the list, and is told no terminal status. Which launch is the
+ * command's is read from a real witness folder (`_acp-task-lifecycle-witness.ts`). What the process table shows of
+ * that launch is the edge here: the test says what was seen. The same ends over real shells and the real table are
+ * in `acp-task-unconfirmed.service.integration.test.ts`.
  */
+
+afterAll(endOwned);
 
 const GONE = "No longer running; its outcome was not reported.";
 
@@ -62,11 +67,11 @@ async function watchSettled(): Promise<void> {
 test("an interrupted command is watched by the launch it was bound to, and its row is retired once, with no terminal status, when the launch is seen gone", async () => {
   const scene = sceneOf();
   const row = interrupted(scene, "call-a");
-  expect([...scene.watches.keys()]).toEqual([launchToken(STEP_A)]);
+  expect([...scene.watches.keys()]).toEqual([launchToken(scene, STEP_A)]);
   expect(endsOf(scene, row)).toEqual([]);
   expect(listedRows(scene)).toEqual([row]);
 
-  scene.watches.get(launchToken(STEP_A))?.resolve(true);
+  scene.watches.get(launchToken(scene, STEP_A))?.resolve(true);
   await waitUntil(() => listedRows(scene).length === 0, "the row's retirement");
   // How it ended was not reported, so no terminal status is claimed for it.
   expect(endsOf(scene, row)).toEqual([]);
@@ -93,7 +98,7 @@ test.each([
     reportedLate(scene, "call-a", said);
     expect(endsOf(scene, row)).toEqual([reads]);
 
-    scene.watches.get(launchToken(STEP_A))?.resolve(true);
+    scene.watches.get(launchToken(scene, STEP_A))?.resolve(true);
     await watchSettled();
     expect(endsOf(scene, row)).toEqual([reads]);
     expect(scene.logs.some((line) => line.includes(SEEN_BY_WATCH))).toBe(false);
@@ -103,7 +108,7 @@ test.each([
 test("a watch that ends with its connection, nothing seen, tells the row no end", async () => {
   const scene = sceneOf();
   const row = interrupted(scene, "call-a");
-  scene.watches.get(launchToken(STEP_A))?.resolve(false);
+  scene.watches.get(launchToken(scene, STEP_A))?.resolve(false);
   await watchSettled();
   expect(endsOf(scene, row)).toEqual([]);
   expect(listedRows(scene)).toEqual([row]);
@@ -115,7 +120,7 @@ test("a launch seen gone after its drawer closed draws nothing", async () => {
   const row = interrupted(scene, "call-a");
   scene.drawer.close();
   const drawn = scene.frames.length;
-  scene.watches.get(launchToken(STEP_A))?.resolve(true);
+  scene.watches.get(launchToken(scene, STEP_A))?.resolve(true);
   await watchSettled();
   expect(endsOf(scene, row)).toEqual([]);
   expect(scene.frames).toHaveLength(drawn);
@@ -138,7 +143,7 @@ test("only the command the interrupt left unconfirmed is watched: a task agy had
   beginCommand(scene, { id: "call-b", step: STEP_B, command: SLEEP });
   scene.drawer.endTurn(TURN_CANCELLED);
   // The released task was no part of the turn; the open call was.
-  expect([...scene.watches.keys()]).toEqual([launchToken(STEP_B)]);
+  expect([...scene.watches.keys()]).toEqual([launchToken(scene, STEP_B)]);
 });
 
 test("a stop that finds an interrupted command's launch gone retires its row, once, as no longer running, and the watch seeing it after adds nothing", async () => {
@@ -152,7 +157,7 @@ test("a stop that finds an interrupted command's launch gone retires its row, on
   expect(scene.logs.filter((line) => line.includes(SEEN_BY_STOP))).toHaveLength(1);
 
   expect(scene.drawer.endUnconfirmedTask("call-a")).toBe(false);
-  scene.watches.get(launchToken(STEP_A))?.resolve(true);
+  scene.watches.get(launchToken(scene, STEP_A))?.resolve(true);
   await watchSettled();
   expect(endsOf(scene, row)).toEqual([]);
   expect(toldGone(scene, row)).toBe(1);
@@ -189,5 +194,5 @@ test("an interrupted command whose id names two launches is not watched by the i
   beginCommand(scene, { id: "call-a_r2", step: STEP_C, command: SLEEP });
   scene.drawer.endTurn(TURN_CANCELLED);
   // Only the call whose id names one launch is watched, by that launch; nothing is watched for the other.
-  expect([...scene.watches.keys()]).toEqual([launchToken(STEP_C)]);
+  expect([...scene.watches.keys()]).toEqual([launchToken(scene, STEP_C)]);
 });

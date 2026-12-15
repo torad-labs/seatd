@@ -94,6 +94,7 @@ async function classOf(
     group = witnessedGroupOf(launch, {
       fact: facts.fact(launch.pid),
       ownForm: runtime.options.ownForm ?? hostStartForm(),
+      scope,
     });
     if (group.kind === "leaderless" && reads !== undefined) {
       isGroupEmpty = (await groupStateFrom(group.pgid, reads)) === "gone";

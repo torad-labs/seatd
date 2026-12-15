@@ -4,7 +4,13 @@ import { removeRowSync, writeRowSync } from "../adapters/host-files/launch-carry
 import { hostBootId, hostFolderLease, hostPidDomain, hostProcesses } from "../composition/platform.ts";
 import { createRuntimeFolders, type RuntimeFolders } from "./acp-carried-launches.adapter.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
-import { type FolderSession, isRecordableRow, isRowId, rowTextOf } from "./acp-carried-records.policy.ts";
+import {
+  type FolderOrigin,
+  type FolderSession,
+  isRecordableRow,
+  isRowId,
+  rowTextOf,
+} from "./acp-carried-records.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import {
   type Generations,
@@ -134,6 +140,8 @@ function witnessIn(
     readonly env: Readonly<Record<string, string | undefined>>;
     readonly isScheduleDenied: boolean;
     readonly generation: string;
+    /** The pid space and the boot this translator reads: what a folder's owner record says, and its witness. */
+    readonly origin: FolderOrigin;
     log(line: string): void;
   },
 ): LaunchWitness | undefined {
@@ -164,11 +172,13 @@ function createConnectionWitnesses(options: ConnectionWitnessesOptions): Connect
   if ("lease" in options) {
     ({ lease } = options);
   }
+  // Read once: what a folder's owner record says of where its launches were recorded is what its witness says.
+  const host: FolderOrigin = options.host ?? { pidDomain: hostPidDomain(), bootId: hostBootId() };
   const runtime = createRuntimeFolders({
     bases: runtimeRootsOf(options.env),
     session: options.session ?? NO_SESSION,
     facts: options.facts ?? hostProcesses,
-    host: options.host ?? { pidDomain: hostPidDomain(), bootId: hostBootId() },
+    host,
     lease,
     log,
   });
@@ -180,6 +190,7 @@ function createConnectionWitnesses(options: ConnectionWitnessesOptions): Connect
         env,
         isScheduleDenied: options.isScheduleDenied,
         generation: generations.next(),
+        origin: host,
         log,
       });
       if (made === undefined) {

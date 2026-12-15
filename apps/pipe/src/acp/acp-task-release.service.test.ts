@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
+import { endOwned } from "./_acp-owned-processes.ts";
 import {
   answerCall,
   beginCommand,
@@ -19,6 +20,7 @@ import {
   taskName,
   tellTask,
 } from "./_acp-task-lifecycle-scene.ts";
+import { announce } from "./_acp-task-lifecycle-witness.ts";
 import { stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
@@ -26,6 +28,8 @@ import { stringField, wireObject } from "./acp-json.policy.ts";
  * interrupt is no end, Desktop is told work is in the background only when `agy` released it, and what a task is
  * comes from its call. Which task a row is: `acp-task-lifecycle.service.test.ts`.
  */
+
+afterAll(endOwned);
 
 /** `agy`'s words for a timer it set. */
 const TIMER_WORDS = "Timer: 4m, Prompt: not a schedule";
@@ -169,7 +173,7 @@ test("a task no call or launch is known for is a schedule when agy's own words s
   const scene = sceneOf();
   // Read from the transcript with no call drawn for either: the witness recorded a launch for the second alone.
   tellTask(scene, { step: STEP_C, description: TIMER_WORDS });
-  scene.witnessed.set(taskName(STEP_D), "call-elsewhere");
+  announce(scene, { names: ["call-elsewhere", taskName(STEP_D)], step: STEP_D });
   tellTask(scene, { step: STEP_D, description: TIMER_WORDS });
 
   expect(scene.drawer.taskToStop(rowsOf(scene, taskName(STEP_C))[0] ?? "")).toMatchObject({

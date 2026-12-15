@@ -89,13 +89,19 @@ async function lostWithCommand(
   return { old, ...left };
 }
 
-async function lose(scene: ReconnectScene, old: LaunchWitness): Promise<void> {
-  scene.crashAgent(0);
+/** The `agent`th `agy` started dies, the first unless said, and the witness of its connection closes. */
+async function lose(scene: ReconnectScene, old: LaunchWitness, agent = 0): Promise<void> {
+  scene.crashAgent(agent);
   await waitFor(
     async () => !(await Bun.file(`${old.dir}/.agents/hooks.json`).exists()),
     "the dead connection's hook go",
     () => scene.isOver(),
   );
+}
+
+/** How many times Desktop was shown the row: once on the connection it began on, and once on each it was carried to. */
+function shownTimes(scene: ReconnectScene, row: string): number {
+  return scene.emitted.filter((line) => line.subtype === "task_started" && line.task_id === row).length;
 }
 
 /** The conversation goes on in a second `agy`, whose turn is open on a call of the same id. */
@@ -121,5 +127,6 @@ export {
   reopened,
   rowsShownFor,
   saidOf,
+  shownTimes,
   TASK,
 };
