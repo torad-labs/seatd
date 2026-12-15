@@ -17,7 +17,7 @@ function isAttemptId(value: unknown): value is string {
   return typeof value === "string" && UUID.test(value);
 }
 
-function integer(value: unknown, min: number, max = Number.MAX_SAFE_INTEGER): value is number {
+function integer(value: unknown, min: number, max: number = Number.MAX_SAFE_INTEGER): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max;
 }
 
