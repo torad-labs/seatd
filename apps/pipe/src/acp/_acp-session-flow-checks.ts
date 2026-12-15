@@ -8,31 +8,30 @@ import {
   withdrawnOf,
 } from "./_acp-model-trace.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
+import { outcomeViolations, type Turn } from "./_acp-session-outcome-checks.ts";
 
 /*
  * The data-flow invariants of the session model: what Desktop sends reaches `agy`, and what `agy` says reaches
- * Desktop. They follow the translator's own rules, read from its code:
- * - each Desktop message is given to `agy` as one `session/prompt` (`sendUserPrompt`), in the order Desktop sent them;
- *   one sent while a turn runs is steered into it as a further prompt of that turn (`steerQueuedUser`);
- * - a message is given again only when `agy` refused its prompt (a refused steer goes back in the queue,
- *   `retireSteer`) or lost it (its `agy` ended before answering and the turn had drawn nothing, so it is sent to the
- *   new `agy`, `reviveAndResendPrompt`); a lost message that is not sent again ends its turn with an error result;
- * - Desktop may withdraw a message still queued (`cancel_async_message` answered `cancelled: true`), and a withdrawn
- *   message is never given to `agy`; a message `agy` could not be started for is answered by an error result naming it
- *   (`reportUnavailableTurn`);
- * - a Desktop turn ends with one `result` frame naming the message that opened it (`user_message_uuid`), however many
- *   prompts were steered into it; a turn `agy` began itself ends with one naming none;
- * - each text chunk `agy` streams is drawn as one `content_block_delta` carrying exactly that text
- *   (`appendChunk`), in a Desktop turn or one `agy` began itself.
+ * Desktop. Most are stated from Desktop's side, what the person must see, and hold whatever the translator does:
+ * - every message Desktop sends reaches `agy` unless Desktop withdrew it (`cancel_async_message` answered
+ *   `cancelled: true`) or was told by an error result that it could not run, and a withdrawn one never does;
+ * - messages first reach `agy` in the order Desktop sent them, and every prompt carries a message Desktop sent;
+ * - Desktop is told a message could not run, by an error result of its own outside a turn, only when `agy` could not
+ *   be started since the message was sent;
+ * - each turn's result says whether its messages were done (`_acp-session-outcome-checks.ts`);
+ * - each text chunk `agy` streams reaches Desktop once, in the order `agy` said them.
+ * Two restate the translator, because Desktop's contract and recorded session say nothing either way:
+ * - a message reaches `agy` again only after `agy` refused or lost its prompt (`retireSteer`,
+ *   `reviveAndResendPrompt`): any other resend has `agy` run it twice;
+ * - a Desktop turn ends with one `result` naming the message that opened it (`user_message_uuid`), however many
+ *   messages were steered into it, and a turn `agy` began itself with one naming none. The recorded session never
+ *   sends a message mid-turn. This pins the translator's behavior, believed right because a steered message is shown
+ *   to Desktop inside the running turn (`showSteered`) and Desktop sees the session go from running to idle once per
+ *   result, as it does in the recorded session.
  */
 
 /** Endings after which a message may be given to `agy` again. */
 const RESENDABLE: ReadonlySet<PromptEnding | undefined> = new Set(["refused", "ended"]);
-
-interface Turn {
-  readonly opener: string;
-  isError: boolean | undefined;
-}
 
 interface FlowState {
   readonly sent: string[];
@@ -40,9 +39,12 @@ interface FlowState {
   /** Each message's prompts, in order. */
   readonly prompts: Map<string, number[]>;
   readonly endings: Map<number, PromptEnding>;
-  readonly turnOfPrompt: Map<number, Turn>;
-  /** Messages Desktop was told by an error result could not run, never having reached `agy`. */
+  /** Messages Desktop was told by an error result of their own could not run, `agy` not holding them. */
   readonly reported: Set<string>;
+  /** How many times `agy` had failed to start when each message was sent. */
+  readonly failuresAtSend: Map<string, number>;
+  startFailures: number;
+  readonly turns: Turn[];
   open: Turn | undefined;
   readonly found: Violation[];
 }
@@ -57,18 +59,23 @@ function checkFirstDelivery(state: FlowState, message: string): void {
     state.found.push({
       invariant: "messages first reach agy in the order Desktop sent them",
       subject: "a message overtook one sent before it",
+      about: message,
     });
   }
 }
 
-function checkResend(state: FlowState, earlier: number): void {
+function checkResend(state: FlowState, message: string, earlier: number): void {
   const ending = state.endings.get(earlier);
   if (!RESENDABLE.has(ending)) {
     let subject = "while agy still held its earlier prompt";
     if (ending !== undefined) {
       subject = "after agy took its earlier prompt";
     }
-    state.found.push({ invariant: "a message reaches agy again only after agy refused or lost it", subject });
+    state.found.push({
+      invariant: "a message reaches agy again only after agy refused or lost it",
+      subject,
+      about: message,
+    });
   }
 }
 
@@ -78,22 +85,48 @@ function onPrompt(state: FlowState, event: Extract<TraceEvent, { readonly kind: 
     state.found.push({
       invariant: "every prompt agy is given carries a message Desktop sent",
       subject: "a prompt carrying no message of Desktop's",
+      about: message,
     });
     return;
   }
   if (state.withdrawn.has(message)) {
-    state.found.push({ invariant: "a withdrawn message never reaches agy", subject: "a withdrawn message" });
+    state.found.push({
+      invariant: "a withdrawn message never reaches agy",
+      subject: "a withdrawn message",
+      about: message,
+    });
   }
   const earlier = state.prompts.get(message) ?? [];
   const last = earlier.at(-1);
   if (last === undefined) {
     checkFirstDelivery(state, message);
   } else {
-    checkResend(state, last);
+    checkResend(state, message, last);
   }
   state.prompts.set(message, [...earlier, event.prompt]);
-  state.open ??= { opener: message, isError: undefined };
-  state.turnOfPrompt.set(event.prompt, state.open);
+  if (state.open === undefined) {
+    state.open = { opener: message, prompts: [], closed: undefined };
+    state.turns.push(state.open);
+  }
+  state.open.prompts.push({ prompt: event.prompt, message });
+}
+
+/** Whether `message` may yet be given to `agy`: it never was, or `agy` refused or lost its last prompt. */
+function isResendable(state: FlowState, message: string): boolean {
+  const last = state.prompts.get(message)?.at(-1);
+  return last === undefined || RESENDABLE.has(state.endings.get(last));
+}
+
+/** An error result for a message `agy` does not hold: Desktop's word that it could not run. */
+function onReported(state: FlowState, uuid: string): void {
+  state.reported.add(uuid);
+  if (state.startFailures <= (state.failuresAtSend.get(uuid) ?? 0)) {
+    state.found.push({
+      invariant: "Desktop is told a message could not run only when agy could not start",
+      subject: "an error result for a message agy did not hold, though agy never failed to start",
+      about: uuid,
+    });
+  }
 }
 
 function onResult(
@@ -104,13 +137,15 @@ function onResult(
   if (uuid === null) {
     return;
   }
-  if (state.open?.opener === uuid) {
-    state.open.isError = isError;
+  const { open } = state;
+  if (open?.opener === uuid) {
+    const endings = new Map(open.prompts.map(({ prompt }) => [prompt, state.endings.get(prompt)]));
+    open.closed = { isError, endings };
     state.open = undefined;
     return;
   }
-  if (state.open === undefined && isError && state.sent.includes(uuid) && !state.prompts.has(uuid)) {
-    state.reported.add(uuid);
+  if (open === undefined && isError && state.sent.includes(uuid) && isResendable(state, uuid)) {
+    onReported(state, uuid);
     return;
   }
   let subject = "a result naming a message that opened no turn";
@@ -120,12 +155,16 @@ function onResult(
   state.found.push({
     invariant: "each Desktop turn ends with one result, naming the message that opened it",
     subject,
+    about: uuid,
   });
 }
 
 function onEvent(state: FlowState, event: TraceEvent): void {
   if (event.kind === "user") {
     state.sent.push(event.uuid);
+    state.failuresAtSend.set(event.uuid, state.startFailures);
+  } else if (event.kind === "start_failed") {
+    state.startFailures += 1;
   } else if (event.kind === "prompt") {
     onPrompt(state, event);
   } else if (event.kind === "prompt_end") {
@@ -142,41 +181,21 @@ function onEvent(state: FlowState, event: TraceEvent): void {
   }
 }
 
-function lostViolations(state: FlowState): readonly Violation[] {
-  const found: Violation[] = [];
-  for (const [message, prompts] of state.prompts) {
-    const last = prompts.at(-1) ?? -1;
-    const turn = state.turnOfPrompt.get(last);
-    if (
-      state.endings.get(last) !== "result" &&
-      state.endings.get(last) !== "refused" &&
-      turn?.isError !== true
-    ) {
-      let subject = "a message steered into the turn";
-      if (turn?.opener === message) {
-        subject = "the message that opened the turn";
-      }
-      found.push({
-        invariant: "a message agy lost is sent again, or its turn's result says it failed",
-        subject,
-      });
-    }
-  }
-  return found;
-}
-
 function endViolations(state: FlowState): readonly Violation[] {
-  const found: Violation[] = [...lostViolations(state)];
+  const told = new Set([...state.withdrawn, ...state.reported]);
+  const found: Violation[] = [...outcomeViolations({ turns: state.turns, told })];
   if (state.open !== undefined) {
     found.push({
       invariant: "each Desktop turn ends with one result, naming the message that opened it",
       subject: "a turn that never ended",
+      about: state.open.opener,
     });
   }
-  if (state.sent.some((message) => !isAccounted(state, message))) {
+  for (const message of state.sent.filter((sent) => !isAccounted(state, sent))) {
     found.push({
       invariant: "every Desktop message reaches agy, unless Desktop withdrew it",
       subject: "a message that never reached agy",
+      about: message,
     });
   }
   return found;
@@ -196,13 +215,19 @@ function textViolations(trace: Trace): readonly Violation[] {
     .filter((text): text is string => text !== undefined && saidSet.has(text));
   const invariant = "every text agy streams reaches Desktop once, in order";
   if (said.some((text) => !drawn.includes(text))) {
-    return [{ invariant, subject: "a text Desktop never saw" }];
+    return [
+      { invariant, subject: "a text Desktop never saw", about: said.find((text) => !drawn.includes(text)) },
+    ];
   }
   if (drawn.length > said.length) {
-    return [{ invariant, subject: "a text drawn twice" }];
+    return [
+      { invariant, subject: "a text drawn twice", about: drawn.find((text, at) => drawn.indexOf(text) < at) },
+    ];
   }
   if (drawn.some((text, index) => said[index] !== text)) {
-    return [{ invariant, subject: "texts drawn out of order" }];
+    return [
+      { invariant, subject: "texts drawn out of order", about: drawn.find((text, at) => said[at] !== text) },
+    ];
   }
   return [];
 }
@@ -213,8 +238,10 @@ function flowViolations(trace: Trace, options: { readonly isEnd: boolean }): rea
     withdrawn: new Set(),
     prompts: new Map(),
     endings: new Map(),
-    turnOfPrompt: new Map(),
     reported: new Set(),
+    failuresAtSend: new Map(),
+    startFailures: 0,
+    turns: [],
     open: undefined,
     found: [],
   };

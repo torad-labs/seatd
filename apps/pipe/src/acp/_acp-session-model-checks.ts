@@ -42,20 +42,23 @@ function isAnswerTooMany(ledger: Ledger, key: string): boolean {
   return bump(ledger.answered, key) > (ledger.sent.get(key) ?? 0);
 }
 
-/** The names of the requests still owed an answer. */
-function owed(ledger: Ledger, isOwed: (key: string) => boolean): readonly string[] {
+/** The requests still owed an answer: what each is, and its key. */
+function owed(
+  ledger: Ledger,
+  isOwed: (key: string) => boolean,
+): readonly { readonly subject: string; readonly about: string }[] {
   return [...ledger.sent]
     .filter(([key, count]) => isOwed(key) && (ledger.answered.get(key) ?? 0) < count)
-    .map(([key]) => ledger.names.get(key) ?? "?");
+    .map(([key]) => ({ subject: ledger.names.get(key) ?? "?", about: key }));
 }
 
 function desktopAnswerViolation(ledger: Ledger, id: string): readonly Violation[] {
   const subject = ledger.names.get(id);
   if (subject === undefined) {
-    return [{ invariant: "no answer names a request Desktop never sent", subject: id }];
+    return [{ invariant: "no answer names a request Desktop never sent", subject: id, about: id }];
   }
   if (isAnswerTooMany(ledger, id)) {
-    return [{ invariant: "a Desktop control request is answered at most once", subject }];
+    return [{ invariant: "a Desktop control request is answered at most once", subject, about: id }];
   }
   return [];
 }
@@ -75,8 +78,8 @@ function desktopReplyViolations(trace: Trace, isEnd: boolean): readonly Violatio
     }
   }
   if (isEnd) {
-    for (const subject of owed(ledger, () => true)) {
-      found.push({ invariant: "a Desktop control request is answered by the end", subject });
+    for (const request of owed(ledger, () => true)) {
+      found.push({ invariant: "a Desktop control request is answered by the end", ...request });
     }
   }
   return found;
@@ -106,14 +109,15 @@ function agentReplyViolations(trace: Trace, isEnd: boolean): readonly Violation[
         found.push({
           invariant: "an agent request is answered at most once",
           subject: ledger.names.get(key) ?? "?",
+          about: key,
         });
       }
     }
   }
   if (isEnd) {
     const isLive = (key: string): boolean => !exited.has(launchOf.get(key) ?? -1);
-    for (const subject of owed(ledger, isLive)) {
-      found.push({ invariant: "an agent request is answered by the end", subject });
+    for (const request of owed(ledger, isLive)) {
+      found.push({ invariant: "an agent request is answered by the end", ...request });
     }
   }
   return found;
@@ -131,7 +135,11 @@ function frameViolations(trace: Trace): readonly Violation[] {
     const id = stringField(line, "request_id");
     if (key === "control_request" && id !== undefined) {
       if (requestIds.has(id)) {
-        found.push({ invariant: "every control request sent to Desktop has an id of its own", subject: id });
+        found.push({
+          invariant: "every control request sent to Desktop has an id of its own",
+          subject: id,
+          about: id,
+        });
       }
       requestIds.add(id);
     }

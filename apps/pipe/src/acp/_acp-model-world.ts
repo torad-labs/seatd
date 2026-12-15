@@ -6,21 +6,19 @@ import {
   createSessionHarness,
   type FakeAgy,
   type LineStream,
-  ROSTER_RESULT,
   type SessionHarness,
 } from "./_acp-fake.ts";
-import { messageOfPrompt, type TraceEvent } from "./_acp-model-trace.ts";
-import type { AcpAnswer, JsonRecord, JsonValue } from "./acp.types.ts";
+import { ENDED, endPrompt, type Launch, type LaunchWorld, startAgyIn } from "./_acp-model-launch.ts";
+import type { TraceEvent } from "./_acp-model-trace.ts";
+import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * One Desktop session over the real `runAcpSession`, every edge in memory, for the generated session model and the
- * agent-surface sweep, with `canSteerTurns` on as the production deps set it (`acp-process.adapter.ts`). Each launch
- * of `agy` answers every request at once except `session/prompt`, which stays open until the test finishes or fails
- * it; a launch that exits or is closed ends its own open prompts, as a real `agy` channel does. Everything that
- * crosses an edge is logged in `trace`, in order. `settle` waits for quiescence without a clock: it yields to the
- * event loop until nothing observable changes.
+ * agent-surface sweep, with `canSteerTurns` on as the production deps set it (`acp-process.adapter.ts`), and each
+ * launch of `agy` one of `_acp-model-launch.ts`. Everything that crosses an edge is logged in `trace`, in order.
+ * `settle` waits for quiescence without a clock: it yields to the event loop until nothing observable changes.
  */
 
 const MODEL_ARG = "--model=claude-antigravity--gem-4-neon";
@@ -30,103 +28,18 @@ const NEVER_MS = 3_600_000;
 const QUIET_TURNS = 3;
 /** Past this many turns the session is busy forever, and the run says so instead of spinning. */
 const MAX_SETTLE_TURNS = 5000;
-/** What an `agy` that ended answers, and the harness's own, which is never launched. */
-const ENDED: AcpAnswer = { kind: "ended" };
-
-interface OpenPrompt {
-  readonly prompt: number;
-  readonly answer: PromiseWithResolvers<AcpAnswer>;
-}
-
-interface Launch {
-  readonly index: number;
-  readonly agent: FakeAgy;
-  /** This launch's `session/prompt` requests it has not answered, oldest first. */
-  readonly openPrompts: OpenPrompt[];
-  isClosed: boolean;
-  hasExited: boolean;
-}
 
 interface SessionEnd {
   isSettled: boolean;
 }
 
-interface ModelWorld {
-  /** Every launch of `agy`, in order; only the last can be live. */
-  readonly launches: Launch[];
-  readonly trace: TraceEvent[];
+interface ModelWorld extends LaunchWorld {
   readonly harness: SessionHarness;
   readonly stdin: LineStream;
   readonly logs: string[];
   readonly end: SessionEnd;
   readonly session: Promise<void>;
-  promptCount: number;
   isInputClosed: boolean;
-}
-
-type WorldCore = Pick<ModelWorld, "launches" | "trace" | "promptCount">;
-
-function endPrompt(world: Pick<ModelWorld, "trace">, open: OpenPrompt, answer: AcpAnswer): void {
-  world.trace.push({ kind: "prompt_end", prompt: open.prompt, ending: answer.kind });
-  open.answer.resolve(answer);
-}
-
-function respondTo(
-  world: WorldCore,
-  launch: () => Launch,
-  request: { readonly method: string; readonly params: JsonRecord },
-): Promise<AcpAnswer> | AcpAnswer {
-  const self = launch();
-  if (self.isClosed || self.hasExited) {
-    return ENDED;
-  }
-  if (request.method === "session/new") {
-    return { kind: "result", result: ROSTER_RESULT };
-  }
-  if (request.method !== "session/prompt") {
-    return { kind: "result", result: {} };
-  }
-  world.promptCount += 1;
-  const open: OpenPrompt = { prompt: world.promptCount, answer: Promise.withResolvers<AcpAnswer>() };
-  self.openPrompts.push(open);
-  const message = messageOfPrompt(request.params);
-  world.trace.push({ kind: "prompt", launch: self.index, prompt: open.prompt, message });
-  return open.answer.promise;
-}
-
-/** One launch of `agy`. Closing it ends its own open prompts, as a real channel ends the requests it still holds. */
-function launchAgy(world: WorldCore): FakeAgy {
-  const index = world.launches.length;
-  const base = createFakeAgy((method: string, params: JsonRecord): Promise<AcpAnswer> | AcpAnswer =>
-    respondTo(world, () => launch, { method, params }),
-  );
-  const replied = (id: JsonValue): void => {
-    world.trace.push({ kind: "reply", launch: index, id });
-  };
-  const agent: FakeAgy = {
-    ...base,
-    connection: {
-      ...base.connection,
-      respond: (id: JsonValue, result: JsonRecord): boolean => {
-        replied(id);
-        return base.connection.respond(id, result);
-      },
-      refuse: (id: JsonValue, failure: { readonly code: number; readonly message: string }): boolean => {
-        replied(id);
-        return base.connection.refuse(id, failure);
-      },
-      close: (): void => {
-        launch.isClosed = true;
-        for (const open of launch.openPrompts.splice(0)) {
-          endPrompt(world, open, ENDED);
-        }
-        base.connection.close();
-      },
-    },
-  };
-  const launch: Launch = { index, agent, openPrompts: [], isClosed: false, hasExited: false };
-  world.launches.push(launch);
-  return agent;
 }
 
 function sessionEndOf(
@@ -146,7 +59,7 @@ function sessionEndOf(
 }
 
 function startModelSession(): ModelWorld {
-  const core: WorldCore = { launches: [], trace: [], promptCount: 0 };
+  const core: LaunchWorld = { launches: [], trace: [], promptCount: 0, canStart: true };
   const logs: string[] = [];
   // The harness's own `agy` is never launched: each launch below is an `agy` of its own, as a relaunch is.
   const harness = createSessionHarness({
@@ -166,7 +79,7 @@ function startModelSession(): ModelWorld {
       log: (line: string): void => {
         logs.push(line);
       },
-      startAgy: () => Promise.resolve({ connection: launchAgy(core).connection, reason: "" }),
+      startAgy: startAgyIn(core),
       canSteerTurns: true,
       replySettleMs: NEVER_MS,
       retryWaitMs: NEVER_MS,
@@ -175,7 +88,14 @@ function startModelSession(): ModelWorld {
     },
     stdin.iterable,
   );
-  return { ...core, harness, stdin, logs, isInputClosed: false, ...sessionEndOf(running, core.trace) };
+  // The same object the launches write to, so what the model sets on the world (`canStart`) is what they read.
+  return Object.assign(core, {
+    harness,
+    stdin,
+    logs,
+    isInputClosed: false,
+    ...sessionEndOf(running, core.trace),
+  });
 }
 
 /** The launch of `agy` that can send: the last one, unless it exited or the session closed it. */

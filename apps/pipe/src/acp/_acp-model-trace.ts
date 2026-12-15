@@ -9,8 +9,8 @@ import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.p
  * without the translator.
  */
 
-/** How `agy` ended a prompt: with a result (done or cancelled), a refusal, or by its connection ending. */
-type PromptEnding = AcpAnswer["kind"];
+/** How `agy` ended a prompt: done, stopped as cancelled, refused, or by its connection ending. */
+type PromptEnding = "done" | "cancelled" | "refused" | "ended";
 
 type TraceEvent =
   /** Desktop sent a control request. */
@@ -36,14 +36,28 @@ type TraceEvent =
   | { readonly kind: "ask"; readonly launch: number; readonly id: number; readonly method: string }
   /** The translator answered a request of `agy`, on that launch's connection. */
   | { readonly kind: "reply"; readonly launch: number; readonly id: JsonValue }
+  /** `agy` sent a `session/update` of this kind. */
+  | { readonly kind: "update"; readonly launch: number; readonly update: string }
   /** `agy` streamed this text, as an agent message or thought chunk. */
   | { readonly kind: "said"; readonly launch: number; readonly text: string }
   /** `agy` exited on its own. */
   | { readonly kind: "exited"; readonly launch: number }
+  /** The session tried to start `agy`, and it could not start. */
+  | { readonly kind: "start_failed" }
   /** The session's promise settled; `failure` when it rejected. */
   | { readonly kind: "settled"; readonly failure: string | undefined };
 
 type Trace = readonly TraceEvent[];
+
+function endingOf(answer: AcpAnswer): PromptEnding {
+  if (answer.kind === "result") {
+    if (answer.result.stopReason === "cancelled") {
+      return "cancelled";
+    }
+    return "done";
+  }
+  return answer.kind;
+}
 
 /** The words of Desktop's message `uuid`, which the prompt carrying it ends with. */
 function messageText(uuid: string): string {
@@ -139,6 +153,7 @@ export {
   cancelledCardOf,
   cardIdOf,
   drawnTextOf,
+  endingOf,
   frameKeyOf,
   framesOf,
   messageOfPrompt,

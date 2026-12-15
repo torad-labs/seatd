@@ -7,7 +7,8 @@ import { SESSION_UPDATES } from "./_acp-agent-surface-rows.ts";
  * Desktop's control requests (every subtype the contract lists, those only the translator names, and one nobody
  * does), a request sent again under an id it already used, the launcher's drain with and without leave to interrupt,
  * messages, answers to question cards, junk lines, interrupts and closing its input; `agy`'s updates of every kind,
- * its requests (some under an id it already used), its answers to open prompts, and exiting on its own.
+ * its requests (some under an id it already used), its answers to open prompts, exiting on its own, and failing to
+ * start when the session next starts it.
  */
 
 /** Control subtypes the translator handles by name though the Desktop contract does not list them. */
@@ -15,8 +16,11 @@ const CODE_SUBTYPES = ["host_sleep_notice", "set_mcp_servers", "start_shell_task
 const INVENTED_SUBTYPE = "future_desktop_control";
 /** Every mode Desktop can set; each changes what the translator asks Desktop and what it drops when switched. */
 const MODES = ["default", "acceptEdits", "plan", "bypassPermissions", "dontAsk"] as const;
-/** How `agy` can answer a prompt: done, stopped after a cancel, or failed. */
-const PROMPT_ENDS = ["end_turn", "cancelled", "failed"] as const;
+/**
+ * How `agy` can answer a prompt: done, stopped after a cancel, refused at the door with its word that it never took
+ * the prompt, or failed with no word either way (`_acp-steer-scene.ts` holds the real ones).
+ */
+const PROMPT_ENDS = ["end_turn", "cancelled", "not_admitted", "failed"] as const;
 type PromptEnd = (typeof PROMPT_ENDS)[number];
 const AGENT_REQUESTS = ["session/request_permission", "elicitation/create", "fs/read_text_file"] as const;
 type AgentRequestMethod = (typeof AGENT_REQUESTS)[number];
@@ -42,7 +46,9 @@ type ModelOp =
   /** `agy` asks, under a new id or the one its previous request used. */
   | { readonly kind: "ask"; readonly method: AgentRequestMethod; readonly isIdReused: boolean }
   | { readonly kind: "finish"; readonly end: PromptEnd }
-  | { readonly kind: "exit" };
+  | { readonly kind: "exit" }
+  /** From now on, each time the session starts `agy` it starts, or fails to, as with a binary gone missing. */
+  | { readonly kind: "start"; readonly canStart: boolean };
 
 /** Messages, answers and agent work make a session's middle, so they come up most. */
 const OFTEN = 4;
@@ -112,6 +118,7 @@ const modelOpArb: fc.Arbitrary<ModelOp> = fc.oneof(
     arbitrary: fc.record({ kind: fc.constant("finish" as const), end: fc.constantFrom(...PROMPT_ENDS) }),
   },
   { weight: 1, arbitrary: plain("exit") },
+  { weight: 1, arbitrary: fc.record({ kind: fc.constant("start" as const), canStart: fc.boolean() }) },
 );
 
 export type { AgentRequestMethod, ModelOp, PromptEnd };

@@ -22,6 +22,9 @@ const SITUATIONS = [
   "a message sent while a turn runs",
   "a message steered into a running turn",
   "a steered message agy refused, given to it again",
+  "an opening message agy refused",
+  "a turn agy stopped after Desktop's interrupt",
+  "a message Desktop was told could not run, agy failing to start",
   "a message Desktop withdrew",
   "a drain that may interrupt",
   "a drain that may not interrupt",
@@ -42,8 +45,13 @@ interface Walk {
   readonly controlIds: Set<string>;
   readonly askIds: Set<string>;
   readonly launchesOf: Map<string, number[]>;
-  readonly refused: Set<string>;
+  readonly exited: Set<number>;
+  /** Steered messages whose prompt `agy` refused. */
+  readonly refusedSteers: Set<string>;
   readonly promptOf: Map<number, string>;
+  readonly steeredPrompts: Set<number>;
+  isInterrupted: boolean;
+  hasStartFailed: boolean;
   openTurn: string | undefined;
 }
 
@@ -53,6 +61,9 @@ function onControl(walk: Walk, event: Extract<TraceEvent, { readonly kind: "cont
   }
   walk.controlIds.add(event.id);
   walk.unanswered.set(event.id, (walk.unanswered.get(event.id) ?? 0) + 1);
+  if (event.request.subtype === "interrupt") {
+    walk.isInterrupted = true;
+  }
   if (event.request.subtype === TRANSLATOR_DRAIN && event.request.canInterrupt === true) {
     walk.reached.add("a drain that may interrupt");
   } else if (event.request.subtype === TRANSLATOR_DRAIN) {
@@ -87,16 +98,18 @@ function onFrame(walk: Walk, line: JsonRecord): void {
     walk.reached.add("a turn agy began itself");
   } else if (result !== undefined && result.uuid === walk.openTurn) {
     walk.openTurn = undefined;
+  } else if (result?.isError === true && walk.hasStartFailed && !walk.launchesOf.has(result.uuid)) {
+    walk.reached.add("a message Desktop was told could not run, agy failing to start");
   }
 }
 
 function onPrompt(walk: Walk, event: Extract<TraceEvent, { readonly kind: "prompt" }>): void {
   const message = event.message ?? "";
   const launches = walk.launchesOf.get(message) ?? [];
-  if (launches.some((launch) => launch < event.launch)) {
+  if (launches.some((launch) => launch < event.launch && walk.exited.has(launch))) {
     walk.reached.add("agy exiting, and a message given to the next agy");
   }
-  if (walk.refused.has(message)) {
+  if (walk.refusedSteers.has(message)) {
     walk.reached.add("a steered message agy refused, given to it again");
   }
   walk.launchesOf.set(message, [...launches, event.launch]);
@@ -105,6 +118,18 @@ function onPrompt(walk: Walk, event: Extract<TraceEvent, { readonly kind: "promp
     walk.openTurn = message;
   } else if (walk.openTurn !== message) {
     walk.reached.add("a message steered into a running turn");
+    walk.steeredPrompts.add(event.prompt);
+  }
+}
+
+function onPromptEnd(walk: Walk, event: Extract<TraceEvent, { readonly kind: "prompt_end" }>): void {
+  const isSteered = walk.steeredPrompts.has(event.prompt);
+  if (event.ending === "refused" && isSteered) {
+    walk.refusedSteers.add(walk.promptOf.get(event.prompt) ?? "");
+  } else if (event.ending === "refused") {
+    walk.reached.add("an opening message agy refused");
+  } else if (event.ending === "cancelled" && walk.isInterrupted) {
+    walk.reached.add("a turn agy stopped after Desktop's interrupt");
   }
 }
 
@@ -132,8 +157,12 @@ function onEvent(walk: Walk, event: TraceEvent): void {
     onFrame(walk, event.line);
   } else if (event.kind === "prompt") {
     onPrompt(walk, event);
-  } else if (event.kind === "prompt_end" && event.ending === "refused") {
-    walk.refused.add(walk.promptOf.get(event.prompt) ?? "");
+  } else if (event.kind === "prompt_end") {
+    onPromptEnd(walk, event);
+  } else if (event.kind === "exited") {
+    walk.exited.add(event.launch);
+  } else if (event.kind === "start_failed") {
+    walk.hasStartFailed = true;
   } else if (event.kind === "ask") {
     onAsk(walk, event);
   } else if (event.kind === "user" && walk.openTurn !== undefined) {
@@ -152,8 +181,12 @@ function situationsOf(trace: Trace): ReadonlySet<Situation> {
     controlIds: new Set(),
     askIds: new Set(),
     launchesOf: new Map(),
-    refused: new Set(),
+    exited: new Set(),
+    refusedSteers: new Set(),
     promptOf: new Map(),
+    steeredPrompts: new Set(),
+    isInterrupted: false,
+    hasStartFailed: false,
     openTurn: undefined,
   };
   for (const event of trace) {

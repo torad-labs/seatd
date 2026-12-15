@@ -27,7 +27,17 @@ const INTERNAL_ERROR = -32_603;
 const PROMPT_ANSWERS: ReadonlyMap<PromptEnd, AcpAnswer> = new Map<PromptEnd, AcpAnswer>([
   ["end_turn", END_TURN],
   ["cancelled", { kind: "result", result: { stopReason: "cancelled" } }],
-  ["failed", { kind: "refused", code: INTERNAL_ERROR, message: "agy failed the prompt" }],
+  [
+    "not_admitted",
+    {
+      kind: "refused",
+      code: INTERNAL_ERROR,
+      // The words agy 1.5.17 was seen to send (`_acp-steer-scene.ts`); only their "send this prompt again" counts.
+      message:
+        "Can't add this prompt to session agy-sess-1: the running prompt is being cancelled; wait for it to finish, then send this prompt again",
+    },
+  ],
+  ["failed", { kind: "refused", code: INTERNAL_ERROR, message: "Internal error" }],
 ]);
 /** The updates that stream text, each sent with words of its own so the text can be followed to Desktop. */
 const SAID_UPDATES: ReadonlySet<string> = new Set(["agent_message_chunk", "agent_thought_chunk"]);
@@ -204,6 +214,7 @@ function requestParams(method: AgentRequestMethod, serial: number): JsonRecord {
 /** An update's params; a text update carries words no other update in the run carries. */
 function updateOf(run: ModelRun, launch: number, kind: string): JsonRecord {
   const params = updateParams(kind);
+  run.world.trace.push({ kind: "update", launch, update: kind });
   if (!SAID_UPDATES.has(kind)) {
     return params;
   }
@@ -218,6 +229,8 @@ function applyAgent(run: ModelRun, op: ModelOp): void {
     answerPrompts(run.world, PROMPT_ANSWERS.get(op.end) ?? END_TURN, { isAll: false });
   } else if (op.kind === "exit") {
     exitAgent(run.world);
+  } else if (op.kind === "start") {
+    run.world.canStart = op.canStart;
   } else if (launch !== undefined && op.kind === "update") {
     const params = updateOf(run, launch.index, op.update);
     launch.agent.emit({ jsonrpc: "2.0", method: "session/update", params });
@@ -232,7 +245,7 @@ function applyAgent(run: ModelRun, op: ModelOp): void {
   }
 }
 
-const AGENT_OPS: ReadonlySet<ModelOp["kind"]> = new Set(["update", "ask", "finish", "exit"]);
+const AGENT_OPS: ReadonlySet<ModelOp["kind"]> = new Set(["update", "ask", "finish", "exit", "start"]);
 
 /** Desktop can do nothing once its input is closed; `agy` can act as long as it is live. */
 function applyOp(run: ModelRun, op: ModelOp): void {

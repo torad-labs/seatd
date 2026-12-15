@@ -9,10 +9,11 @@ import { type ModelOp, modelOpArb } from "./_acp-session-model-ops.ts";
  * `runAcpSession` with every edge in memory, the invariants of `_acp-session-invariants.ts` checked over the run's
  * trace after every operation and again once Desktop's input closes. They cover the protocol (every request answered
  * once, every frame in the contract, a clean close) and the data flow: every Desktop message reaches `agy` once and
- * in order unless Desktop withdrew it, every Desktop turn ends with one result naming its message, a message `agy`
- * lost is sent again or its turn says it failed, and every text `agy` streams reaches Desktop once, in order. A
- * failure is shrunk to its shortest sequence and printed with the command that replays it (CONTRIBUTING.md, "The
- * session model").
+ * in order unless Desktop withdrew it or could not run it, every Desktop turn ends with one result naming its message
+ * and saying whether `agy` did its messages, and every text `agy` streams reaches Desktop once, in order. A failure is
+ * shrunk to its shortest sequence and printed with the command that replays it (CONTRIBUTING.md, "The session
+ * model"). The seed is in the property's name, which the runner prints whether the test passes, fails or times out:
+ * a unit test may not write output of its own (noConsole, and no `process` or Bun stdio in a unit test).
  *
  * Not generated, because what follows them needs real time to pass and the translator has no timer port to step:
  * - an unsolicited reply ended by quiet (`armAcpIdleTimer`, `unsolicitedIdleMs`);
@@ -28,7 +29,7 @@ import { type ModelOp, modelOpArb } from "./_acp-session-model-ops.ts";
  */
 
 const MAX_OPS = 40;
-/** Ten seconds or so on the build box, depending on its load. */
+/** Ten seconds or so on the build box, depending on its load; a slower runner checks fewer (CONTRIBUTING.md). */
 const RUNS = 5000;
 /**
  * Generation and shrinking stop here, so a failure is reported with its replay command well before the test's own
@@ -47,6 +48,8 @@ const THIS_FILE = "apps/pipe/src/acp/acp-session-model.service.test.ts";
 /** The coverage check's own, fixed draw. */
 const COVERAGE_SEED = 20_261_215;
 const COVERAGE_RUNS = 1000;
+/** The fixed draw takes about as long as a thousand runs of the property: a few seconds, given ten times that. */
+const COVERAGE_TIMEOUT_MS = 60_000;
 
 const sequenceArb: fc.Arbitrary<ModelOp[]> = fc.array(modelOpArb, { maxLength: MAX_OPS, size: "max" });
 
@@ -58,7 +61,7 @@ function replayCommand(details: {
 }
 
 test(
-  "over any ordering of Desktop and agent operations, every invariant holds",
+  `over any ordering of Desktop and agent operations, every invariant holds (ACP_MODEL_SEED=${SEED})`,
   async () => {
     const details = await fc.check(
       fc.asyncProperty(sequenceArb, async (ops) => {
@@ -89,23 +92,28 @@ test("each named exception still happens, so the table never outlives the behavi
   const shown: string[] = [];
   for (const exception of EXCEPTIONS) {
     const found = await runModel(exception.minimal);
-    const isHeld = exception.holdsIn(found.trace);
-    shown.push(
-      ...found.violations
-        .filter((violation) => isHeld && nameOf(violation) === `${exception.invariant}: ${exception.subject}`)
-        .map(nameOf),
+    const isShown = found.violations.some(
+      (violation) =>
+        nameOf(violation) === nameOf(exception) && exception.holdsFor(found.trace, violation.about),
     );
-  }
-  expect(shown).toEqual(EXCEPTIONS.map((exception) => `${exception.invariant}: ${exception.subject}`));
-});
-
-test("over a fixed draw, the generator reaches every interleaving the model names", async () => {
-  const reached = new Map<Situation, number>();
-  for (const ops of fc.sample(sequenceArb, { seed: COVERAGE_SEED, numRuns: COVERAGE_RUNS })) {
-    const { trace } = await runModel(ops);
-    for (const situation of situationsOf(trace)) {
-      reached.set(situation, (reached.get(situation) ?? 0) + 1);
+    if (isShown) {
+      shown.push(nameOf(exception));
     }
   }
-  expect(SITUATIONS.filter((situation) => !reached.has(situation))).toEqual([]);
+  expect(shown).toEqual(EXCEPTIONS.map(nameOf));
 });
+
+test(
+  "over a fixed draw, the generator reaches every interleaving the model names",
+  async () => {
+    const reached = new Map<Situation, number>();
+    for (const ops of fc.sample(sequenceArb, { seed: COVERAGE_SEED, numRuns: COVERAGE_RUNS })) {
+      const { trace } = await runModel(ops);
+      for (const situation of situationsOf(trace)) {
+        reached.set(situation, (reached.get(situation) ?? 0) + 1);
+      }
+    }
+    expect(SITUATIONS.filter((situation) => !reached.has(situation))).toEqual([]);
+  },
+  COVERAGE_TIMEOUT_MS,
+);
