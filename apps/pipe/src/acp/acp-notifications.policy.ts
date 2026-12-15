@@ -1,11 +1,7 @@
-import type { AgyCommand, JsonRecord } from "./acp.types.ts";
+import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
 
 /** Session notices are not model output. They never start a turn or complete somebody else's task. */
-function commandListOf(commands: readonly AgyCommand[]): readonly JsonRecord[] {
-  return commands.map(({ name, description, hint }) => ({ name, description, argumentHint: hint }));
-}
-
 function notice(content: string | undefined): JsonRecord | undefined {
   if (content === undefined || content.trim().length === 0) {
     return undefined;
@@ -81,4 +77,4 @@ function notificationFrame(sessionId: string, uuid: string, event: JsonRecord): 
   return { type: "system", ...event, uuid, ...wireObject([["session_id", sessionId]]) };
 }
 
-export { commandListOf, notificationFrame, processNoticeOf, sessionNoticeOf };
+export { notificationFrame, processNoticeOf, sessionNoticeOf };

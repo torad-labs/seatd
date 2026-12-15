@@ -1,13 +1,9 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { commandsOfUpdate, usageOfSessionUpdate } from "./acp-control.policy.ts";
+import { commandListOf } from "./acp-control-frames.policy.ts";
 import { observeToolUpdate, observeTurnText } from "./acp-hook-tools.service.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
-import {
-  commandListOf,
-  notificationFrame,
-  processNoticeOf,
-  sessionNoticeOf,
-} from "./acp-notifications.policy.ts";
+import { notificationFrame, processNoticeOf, sessionNoticeOf } from "./acp-notifications.policy.ts";
 import { noteContextSize } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";

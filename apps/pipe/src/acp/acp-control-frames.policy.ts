@@ -5,7 +5,6 @@ import { wireObject } from "./acp-json.policy.ts";
 import type { CanUseToolMcpMetadata } from "./acp-mcp-cards.policy.ts";
 import { mcpStatusRecordOf } from "./acp-mcp-status.policy.ts";
 import type { AppliedMcpServer } from "./acp-mcp-status.types.ts";
-import { commandListOf } from "./acp-notifications.policy.ts";
 import type { TrackedTaskKind } from "./acp-task.types.ts";
 
 /*
@@ -53,6 +52,10 @@ function desktopModelsOf(
     supportsEffort: model.efforts.length > 0,
     supportedEffortLevels: [...model.efforts],
   }));
+}
+
+function commandListOf(commands: readonly AgyCommand[]): readonly JsonRecord[] {
+  return commands.map(({ name, description, hint }) => ({ name, description, argumentHint: hint }));
 }
 
 function initializedResponse(
@@ -259,6 +262,7 @@ export type { ActiveTaskSummary };
 export {
   backgroundTasksChangedFrame,
   canUseToolRequest,
+  commandListOf,
   controlCancelRequest,
   controlError,
   controlOk,
