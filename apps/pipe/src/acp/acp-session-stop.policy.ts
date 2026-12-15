@@ -22,13 +22,17 @@ import type { CommandStop } from "./acp-session-deps.types.ts";
 
 /**
  * What stopping a subagent did:
- * - `stopped`: its cancel was sent, and `agy` then told that the subagent ended;
- * - `pending`: its cancel was sent, and `agy` had not told its end when the stop's wait ran out;
- * - `unnamed`: `agy` has named no conversation for it, so there was nothing to send a cancel to;
+ * - `stopped`: its cancel reached `agy`, and `agy` then confirmed over ACP that the subagent ended;
+ * - `pending`: its cancel reached `agy`, and `agy` had not confirmed its end when the stop's wait ran out;
+ * - `undelivered`: its cancel had not reached `agy` when the stop's wait ran out: `agy` was not reading, and
+ *   nothing says whether it ever will;
+ * - `unnamed`: no conversation is proven to be its own, so there was nothing to send a cancel to. `agy` has named
+ *   none on its spawn's own call; a conversation only acknowledged in the parent's transcript, or only matched by
+ *   its prompt, is never cancelled on;
  * - `unsent`: its cancel could not be written to `agy`;
  * - `gone`: it ended while its cancel was being written, by itself.
  */
-type SubagentStop = "stopped" | "pending" | "unnamed" | "unsent" | "gone";
+type SubagentStop = "stopped" | "pending" | "undelivered" | "unnamed" | "unsent" | "gone";
 
 /** What a `stop_task` found and did, by the kind of thing that owns the task it named. */
 type StopVerdict =
@@ -68,6 +72,9 @@ const SUBAGENT_NOT_STOPPED: Readonly<Record<SubagentStop, string | undefined>> =
   pending:
     "stop_task: the subagent's cancellation was requested and agy has not confirmed its end yet, " +
     "so it stays listed until it ends",
+  undelivered:
+    "stop_task: the subagent's cancellation could not be delivered to agy in time, so its end is not " +
+    "confirmed and it stays listed until it ends",
   unnamed:
     "stop_task: the subagent's conversation is not known, so it was not stopped; ask Gemini to stop it",
   unsent: "stop_task: could not send the subagent cancellation request",

@@ -36,10 +36,13 @@ import type { StopTarget } from "./acp-turn-stop.service.ts";
  *
  * Either row of one invocation (its call's, and the task `agy` left of it) names the same launch and ends both.
  *
- * A subagent is cancelled by a notification to the conversation its spawn named, and only `agy` can tell that it
- * ended. The stop waits a bounded time for that end. Told in time, the row has ended as stopped and the request
- * succeeds. Not told, the request fails saying the end is not confirmed, the row stays listed, and its one end is
- * whatever `agy` tells later. A second Stop of it within that wait joins the wait: one cancel is sent, not two.
+ * A subagent is cancelled by a notification to the conversation its spawn named, and only ACP can confirm that it
+ * ended: the end of its spawn's own call. One deadline bounds the cancel's delivery to `agy` and that confirmation
+ * together (`acp-subagent-cancel.service.ts`). Confirmed in time, the row has ended as stopped and the request
+ * succeeds. Delivered and not confirmed, or not delivered because `agy` has stopped reading, the request fails
+ * saying which, the row stays listed, and its one end is whatever ACP confirms later; a report read from the
+ * parent's transcript confirms nothing. A second Stop of it within that wait joins the wait: one cancel is sent, not
+ * two.
  *
  * A schedule seatd-pipe keeps is cancelled outright and succeeds. One `agy` keeps has no cancel to send.
  *
@@ -50,7 +53,10 @@ import type { StopTarget } from "./acp-turn-stop.service.ts";
  * (`acp-carried-launches.service.ts`).
  */
 
-/** How long a subagent stop waits for `agy` to tell the subagent's end: as long as a command's exit is watched for. */
+/**
+ * How long a subagent stop may take, its cancel's delivery to `agy` and `agy`'s confirmation of the end together: as
+ * long as a command's exit is watched for.
+ */
 const DEFAULT_STOP_CONFIRM_MS = 2000;
 
 /** One `stop_task`, as Desktop asked it. */
@@ -173,21 +179,11 @@ async function stopCommandTask(
   });
 }
 
-/** What `waited` settles with, or nothing when it has not settled within `ms`. */
-async function within<T>(waited: Promise<T>, ms: number): Promise<T | undefined> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const bound = new Promise<undefined>((resolve: (value: undefined) => void): void => {
-    timer = setTimeout(resolve, ms, undefined);
-  });
-  const settled = await Promise.race([waited, bound]);
-  clearTimeout(timer);
-  return settled;
-}
-
 /**
- * Sends the subagent's cancel and waits, a bounded time, for `agy` to tell that subagent's end. From the cancel on,
- * the end `agy` tells is this stop; once the wait runs out it is a stop not seen to take effect, and the row's one
- * end is whatever `agy` tells of it afterwards.
+ * Sends the subagent's cancel and waits for ACP to confirm that subagent's end, the two within one deadline
+ * (`acp-subagent-cancel.service.ts`): a cancel `agy` never reads is answered as not delivered, and is
+ * not waited on. From the cancel on, only the end ACP confirms is this stop. A stop left waiting is one not seen to
+ * take effect, and the row's one end is whatever ACP confirms of it afterwards.
  */
 async function cancelAndConfirm(
   state: AcpSessionState,
@@ -195,33 +191,29 @@ async function cancelAndConfirm(
   conversationId: string,
 ): Promise<Exclude<SubagentStop, "unnamed">> {
   const { live, taskId } = stop;
-  const sent = await live.connection.notifyFlushed?.("session/cancel", { sessionId: conversationId });
-  if (sent !== true) {
-    return "unsent";
+  const made = await live.drawer.cancelSubagent(taskId, {
+    send: (): Promise<boolean> | undefined =>
+      live.connection.notifyFlushed?.("session/cancel", { sessionId: conversationId }),
+    withinMs: state.deps.stopConfirmMs ?? DEFAULT_STOP_CONFIRM_MS,
+  });
+  if (made.lateEnd !== undefined) {
+    // Not an immediate reply still under way: the request is answered, and the subagent may outlive the session.
+    void made.lateEnd.then(
+      (hasEnded: boolean): void => {
+        let outcome = "connection_closed";
+        if (hasEnded) {
+          outcome = "told_ended";
+        }
+        note(state, stop, { event: "settled", owner: "subagent", outcome });
+      },
+      (error: unknown): void => {
+        state.deps.log(
+          `seatd-pipe: stop_task ${taskId}: its late end was not noted (${describeError(error)})`,
+        );
+      },
+    );
   }
-  const ended = live.drawer.awaitStopEnd(taskId);
-  if (ended === undefined) {
-    return "gone";
-  }
-  const confirmed = await within(ended, state.deps.stopConfirmMs ?? DEFAULT_STOP_CONFIRM_MS);
-  if (confirmed === true) {
-    return "stopped";
-  }
-  live.drawer.noteStopUnconfirmed(taskId);
-  // Not an immediate reply still under way: the request is answered, and the subagent may outlive the session.
-  void ended.then(
-    (hasEnded: boolean): void => {
-      let outcome = "connection_closed";
-      if (hasEnded) {
-        outcome = "told_ended";
-      }
-      note(state, stop, { event: "settled", owner: "subagent", outcome });
-    },
-    (error: unknown): void => {
-      state.deps.log(`seatd-pipe: stop_task ${taskId}: its late end was not noted (${describeError(error)})`);
-    },
-  );
-  return "pending";
+  return made.outcome;
 }
 
 /** Stops the subagent in the conversation `agy` named for it, joining a stop of it that is still waiting. */

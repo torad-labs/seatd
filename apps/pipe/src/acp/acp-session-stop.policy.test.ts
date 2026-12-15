@@ -32,6 +32,7 @@ const NOT_NOW: readonly StopVerdict[] = [
   { owner: "command", outcome: "ambiguous" },
   { owner: "command", outcome: "unidentified" },
   { owner: "subagent", outcome: "pending" },
+  { owner: "subagent", outcome: "undelivered" },
   { owner: "subagent", outcome: "unnamed" },
   { owner: "subagent", outcome: "unsent" },
   { owner: "subagent", outcome: "gone" },
@@ -71,15 +72,34 @@ test.each(NOT_NOW)("a $owner a later Stop may yet end ($outcome) is refused with
   expect(stringField(response, "error")).toStartWith("stop_task: ");
 });
 
-test("a stop that was made and not seen to take effect says so, and never that nothing was done", () => {
-  for (const owner of ["command", "subagent"] as const) {
+/** Stops that were made, and not seen to take effect: a signal sent, a cancel `agy` read, a cancel it may yet read. */
+const MADE: readonly StopVerdict[] = [
+  { owner: "command", outcome: "pending" },
+  { owner: "subagent", outcome: "pending" },
+  { owner: "subagent", outcome: "undelivered" },
+];
+
+test.each(MADE)(
+  "a $owner stop that was made and not seen to take effect ($outcome) says so, and never that nothing was done",
+  (verdict) => {
     const said = stringField(
-      recordField(stopReplyOf("stop-1", { owner, outcome: "pending" }, "task-1").frame, "response"),
+      recordField(stopReplyOf("stop-1", verdict, "task-1").frame, "response"),
       "error",
     );
     expect(said).toContain("stays listed until it ends");
     expect(said).not.toMatch(NOTHING_DONE);
-  }
+  },
+);
+
+test("a cancel agy had not taken says its delivery failed, never that agy was asked and has not confirmed", () => {
+  const said = (outcome: "pending" | "undelivered"): string | undefined =>
+    stringField(
+      recordField(stopReplyOf("stop-1", { owner: "subagent", outcome }, "task-1").frame, "response"),
+      "error",
+    );
+  expect(said("undelivered")).toContain("could not be delivered to agy in time");
+  expect(said("undelivered")).not.toContain("was requested");
+  expect(said("pending")).toContain("was requested and agy has not confirmed");
 });
 
 test("a refusal names the schedule to ask Gemini about, and the row Desktop named when there is no task", () => {

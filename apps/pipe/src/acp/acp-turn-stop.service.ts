@@ -11,12 +11,7 @@ import {
   type SubagentCancelRequest,
 } from "./acp-subagent-cancel.service.ts";
 import type { SubagentAcknowledgement } from "./acp-subagent-join.policy.ts";
-import {
-  abandonAwaitedStops,
-  awaitSubagentStop,
-  closeEndWatches,
-  whenTaskEnds,
-} from "./acp-subagent-stop.service.ts";
+import { abandonAwaitedStops, awaitSubagentStop, closeEndWatches } from "./acp-subagent-stop.service.ts";
 import { type LaunchBinding, launchOf } from "./acp-task-launch.service.ts";
 import { lifecycleOfRow, siblingRowOf } from "./acp-task-lifecycle.service.ts";
 import type { DrawerState, SubagentStopWaiter } from "./acp-turn-drawer.types.ts";
@@ -126,20 +121,6 @@ function endStoppedTask(state: DrawerState, taskId: string): void {
 }
 
 /**
- * A Desktop stop was made on a task whose end only `agy` can confirm (a subagent's cancel was sent). The end ACP
- * confirms next is that stop, whatever `agy` calls it, as the exit of a signalled command is; `true` once the row has
- * ended, `false` when the drawer closes first. Nothing waits for a task with no row: it ended before the stop was
- * made.
- */
-function awaitStopEnd(state: DrawerState, taskId: string): Promise<boolean> | undefined {
-  if (!state.trackedTasks.has(taskId)) {
-    return undefined;
-  }
-  markStop(state, taskId, { isStopped: true });
-  return whenTaskEnds(state, taskId);
-}
-
-/**
  * The stop made on the task was not confirmed while it waited: the task still runs, as far as anything shows. From
  * here it is a stop not seen to take effect (`noteStopPending`), so a success `agy` reports later is the task's own.
  */
@@ -199,10 +180,6 @@ interface DrawerTaskMethods {
   /** The task's command was signalled and not seen to end: it stays running until an end is reported. */
   noteStopPending(taskId: string): void;
   endStoppedTask(taskId: string): void;
-  /** A stop was made whose end `agy` tells: the wait for the row's end, or nothing when it has no row. */
-  awaitStopEnd(taskId: string): Promise<boolean> | undefined;
-  /** The made stop's wait ran out with no end told: the task stays running until an end is reported. */
-  noteStopUnconfirmed(taskId: string): void;
   /**
    * Makes a stop of a subagent: sends its cancel and waits for ACP to confirm the subagent's end, within one
    * deadline that bounds both. Success is `stopped` alone.
@@ -240,8 +217,6 @@ function taskMethodsOf(state: DrawerState): DrawerTaskMethods {
     taskToStop: (taskId: string): StopTarget => stopTargetOf(state, taskId),
     noteStopPending: (taskId: string): void => noteStopPending(state, taskId),
     endStoppedTask: (taskId: string): void => endStoppedTask(state, taskId),
-    awaitStopEnd: (taskId: string): Promise<boolean> | undefined => awaitStopEnd(state, taskId),
-    noteStopUnconfirmed: (taskId: string): void => noteStopUnconfirmed(state, taskId),
     cancelSubagent: (taskId: string, cancel: SubagentCancelRequest): Promise<SubagentCancelled> =>
       cancelSubagent(state, taskId, {
         send: (): Promise<boolean> | undefined => cancel.send(),
