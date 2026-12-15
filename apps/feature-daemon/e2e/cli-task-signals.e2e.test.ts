@@ -23,6 +23,7 @@ test("JSONL exports only the validated window or its suffix, with zero bytes on 
     stderr: "",
     stdout: `${JSON.stringify(event)}\n${JSON.stringify(report)}\n`,
   });
+  expect(await read("events", id, "--json")).toEqual(all);
   for (const excluded of [token, "secret", SEAT, daemon.home.dir]) {
     expect(all.stdout).not.toContain(excluded);
   }
@@ -31,6 +32,12 @@ test("JSONL exports only the validated window or its suffix, with zero bytes on 
   expect(await drive(daemon.root, empty)).toEqual({ exitCode: 0, stderr: "", stdout: "" });
   expect(await read("disable")).toMatchObject({ exitCode: 2, stdout: "" });
   expect(await read("events", id, OTHER)).toMatchObject({ exitCode: 4, stdout: "" });
+  expect(jsonOf(await read("events", id, OTHER, "--json"))).toMatchObject({ error: "BACKEND_DENIED" });
+  for (const args of [["events", id], ["report", id, "correction"], ["disable"]]) {
+    const run = await seatdAt(daemon.home.rootDir, ["task-signals", SEAT, ...args, "--extended"]);
+    expect(run).toMatchObject({ exitCode: 2, stdout: "" });
+    expect(run.stderr).toContain("--extended applies only to task-signals <seat> enable");
+  }
 });
 
 const OTHER = "5f7bb235-ea49-4dcf-b21d-cacf412e6bb5";
@@ -49,6 +56,7 @@ test("only the local host can opt in, never a label, caller claim, role, seat or
   }
   const report = { seat: SEAT, action: "report", [FIELDS.task]: OTHER, kind: "completion" };
   for (const args of [
+    { ...ENABLE, extended: false },
     { ...ENABLE, caller: "host" },
     { ...ENABLE, [FIELDS.episode]: "/private/file" },
     { ...ENABLE, role: "private words" },

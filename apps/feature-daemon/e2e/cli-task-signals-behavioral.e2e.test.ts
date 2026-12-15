@@ -1,11 +1,13 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
+import { readFleetReply } from "@seatd/protocol/fleet";
 import { TASK_KEYS } from "@seatd/protocol/task-signals";
 import { createBunTerminalAdapter } from "#adapters/bun-terminal/seat-launcher.adapter.ts";
 import { realPathOf } from "#adapters/host-files/_real-path.ts";
 import { awaitValue } from "./_awaits.ts";
 import { LONG_TEST_TIMEOUT_MS, seatdAt } from "./_cli.ts";
+import { claim, meterScene, seat } from "./_fleet-meter.ts";
 import { type BootedDaemon, drive, unwrap } from "./_harness.ts";
-import { cleanups, cli, enable, SEAT } from "./_task-signals.ts";
+import { cleanups, cli, enable, fleet, SEAT } from "./_task-signals.ts";
 
 afterEach(cleanups.runAll);
 
@@ -45,7 +47,7 @@ for (const [command, status] of [
           extraArgs: ["-c", `printf 'private-terminal\\n'; read -r line; ${command}`],
         }),
       );
-      const { id, first } = await enable(daemon, SEAT);
+      const { id, first } = await enable(daemon, SEAT, "--extended");
       const baseline = root.clock.pendingTimers;
       const waiting = seatdAt(home.rootDir, [
         "task-signals",
@@ -123,7 +125,7 @@ test(
   async () => {
     const daemon = await terminal();
     const read = await activitySeat(daemon);
-    const { id } = await enable(daemon, SEAT);
+    const { id } = await enable(daemon, SEAT, "--extended");
     const threshold = 100;
     await read("waiting");
     await read("waiting");
@@ -147,3 +149,40 @@ test(
   },
   LONG_TEST_TIMEOUT_MS,
 );
+
+test("a pipe meter crosses a budget once, even when work, dispatch and retry hit the same cap", async () => {
+  const { daemon, task, sample } = await meterScene(cleanups);
+  const { id } = await enable(daemon, seat, "--extended");
+  const target = { id: "private-ledger-task", attempt: 1 };
+  await task({ ...claim, id: target.id, budgetTokens: 5 });
+  await sample({ results: 0, isTurnOpen: true, tokens: 0, approvals: 1, questions: 1 });
+  await sample({ results: 1, isTurnOpen: false, tokens: 5 });
+  const window = async (): Promise<unknown> => (await cli(daemon, seat, "events", id)).result;
+  const signals = [
+    { kind: "seat_live" },
+    { kind: "permission_wait", [TASK_KEYS.waitKind]: "approval" },
+    { kind: "permission_wait", [TASK_KEYS.waitKind]: "question" },
+    { kind: "budget_exceeded", tokens: 5, [TASK_KEYS.budgetTokens]: 5 },
+  ];
+  expect(await window()).toMatchObject({ events: signals });
+  for (const action of [{ action: "work" }, { action: "dispatch", text: "private-brief" }]) {
+    expect(
+      (await daemon.host.call("fleet", { args: { ...target, ...action }, read: readFleetReply })).ok,
+    ).toBe(false);
+  }
+  await task({ action: "fail", ...target, reason: "private-failure" });
+  expect((await fleet(daemon, "retry", target.id, "1", seat)).ok).toBe(false);
+  expect(await window()).toMatchObject({ events: [...signals, { kind: "verifier", result: "fail" }] });
+  await task({ action: "approve-budget", ...target, budgetTokens: 8 });
+  await task({ action: "retry", ...target, seat });
+  await sample({ results: 1, isTurnOpen: true, tokens: 5 });
+  await sample({ results: 2, isTurnOpen: false, tokens: 9 });
+  expect(await window()).toMatchObject({
+    events: [
+      ...signals,
+      { kind: "verifier" },
+      { kind: "retry" },
+      { kind: "budget_exceeded", tokens: 9, [TASK_KEYS.budgetTokens]: 8 },
+    ],
+  });
+});

@@ -11,6 +11,7 @@ const TASK_KEYS = {
   episode: "episode_id",
   task: "task_id",
   parent: "parent_task_id",
+  extended: "extended",
   event: "event_id",
   timestamp: "timestamp_ms",
   checkExitCode: "check_exit_code",
@@ -34,6 +35,7 @@ type TaskSignalRequest = { readonly seat: string } & (
       readonly [TASK_KEYS.episode]: string;
       readonly role: Role;
       readonly [TASK_KEYS.parent]?: string;
+      readonly [TASK_KEYS.extended]?: true;
     }
   | { readonly action: "disable" }
   | ({ readonly action: "report"; readonly [TASK_KEYS.task]: string } & Report)
@@ -79,7 +81,8 @@ function isRequest(args: JsonObject): args is JsonObject & TaskSignalRequest {
   switch (args.action) {
     case "enable":
       return (
-        only(args, ["action", "seat", "role", "episode_id", "parent_task_id"]) &&
+        only(args, ["action", "seat", "role", "episode_id", "parent_task_id", "extended"]) &&
+        (args.extended === undefined || args.extended === true) &&
         isRole(args.role) &&
         isId(args.episode_id) &&
         (args.parent_task_id === undefined || isId(args.parent_task_id))

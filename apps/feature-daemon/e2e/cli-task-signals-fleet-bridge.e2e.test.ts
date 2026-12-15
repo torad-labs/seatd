@@ -2,21 +2,16 @@ import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { readFleetReply } from "@seatd/protocol/fleet";
 import { TASK_KEYS } from "@seatd/protocol/task-signals";
 import { realPathOf } from "#adapters/host-files/_real-path.ts";
-import { type JsonReply, jsonOf, LONG_TEST_TIMEOUT_MS, seatdAt } from "./_cli.ts";
-import { claim, meterScene, seat } from "./_fleet-meter.ts";
+import { LONG_TEST_TIMEOUT_MS, seatdAt } from "./_cli.ts";
 import { type BootedDaemon, unwrap } from "./_harness.ts";
-import { cleanups, cli, enable, SEAT } from "./_task-signals.ts";
+import { cleanups, cli, enable, fleet, SEAT } from "./_task-signals.ts";
 
 afterEach(cleanups.runAll);
 
 const digestPattern = /^[0-9a-f]{64}$/u;
 const privateId = "private-ledger-task";
-
-async function fleet(daemon: BootedDaemon, ...args: string[]): Promise<JsonReply> {
-  const run = await seatdAt(daemon.home.rootDir, ["fleet", ...args, "--json"]);
-  expect(run.stderr).toBe("");
-  return jsonOf(run);
-}
+const commitLength = 40;
+const digestLength = 64;
 
 function git(repo: string, ...args: string[]): string {
   const result = Bun.spawnSync(
@@ -38,6 +33,7 @@ function git(repo: string, ...args: string[]): string {
 
 async function repository(
   dir: string,
+  failure = "exit 1",
 ): Promise<{ repo: string; commit: string; pass: string; fail: string }> {
   const root = realPathOf(dir);
   const repo = `${root}/private-repo`;
@@ -48,7 +44,7 @@ async function repository(
   const pass = `${root}/private-pass`;
   const fail = `${root}/private-fail`;
   await Bun.write(pass, "#!/bin/sh\nexit 0\n");
-  await Bun.write(fail, "#!/bin/sh\nexit 1\n");
+  await Bun.write(fail, `#!/bin/sh\n${failure}\n`);
   expect(await Bun.spawn(["chmod", "700", pass, fail]).exited).toBe(0);
   return { repo, commit: git(repo, "rev-parse", "HEAD"), pass, fail };
 }
@@ -68,13 +64,14 @@ test(
     const daemon = await cleanups.startDaemon();
     const { repo, commit, pass, fail } = await repository(daemon.home.dir);
     const token = await assigned(daemon);
-    const { id } = await enable(daemon, SEAT);
+    const { id } = await enable(daemon, SEAT, "--extended");
     const target = [privateId, "1"];
     const reported = await fleet(daemon, "report", ...target, commit);
     expect(reported).toMatchObject({ ok: true, result: { task: { state: "reported" } } });
     const review = ["review", ...target, "--repo", repo, "--check"];
     const failed = await fleet(daemon, ...review, fail);
     expect(failed).toMatchObject({ ok: false, error: "REVIEW_FAILED", result: { check: { exitCode: 1 } } });
+    expect(await fleet(daemon, ...review, fail)).toEqual(failed);
     expect((await fleet(daemon, "show", ...target)).result).toEqual(reported.result);
     const passed = await fleet(daemon, ...review, pass);
     expect(passed).toMatchObject({ ok: true, result: { task: { state: "verified" } } });
@@ -112,14 +109,98 @@ test(
   LONG_TEST_TIMEOUT_MS,
 );
 
+const moveHead = "git -c user.name=fixture -c user.email=test@example.invalid commit -qm moved --allow-empty";
+for (const [change, script, isClean] of [
+  ["dirty worktree", "touch leftover", false],
+  ["moved HEAD", moveHead, true],
+] as const) {
+  test(
+    `a failed check with a ${change} cannot label the original commit`,
+    async () => {
+      const daemon = await cleanups.startDaemon();
+      const { repo, commit, fail } = await repository(daemon.home.dir, `${script}\nexit 1`);
+      await assigned(daemon);
+      const { id } = await enable(daemon, SEAT, "--extended");
+      const target = [privateId, "1"];
+      expect((await fleet(daemon, "report", ...target, commit)).ok).toBe(true);
+      const before = (await cli(daemon, SEAT, "events", id)).result;
+      expect(before).toMatchObject({ events: [{ kind: "seat_live" }, { kind: "completion" }] });
+      const failed = await fleet(daemon, "review", ...target, "--repo", repo, "--check", fail);
+      const head = git(repo, "rev-parse", "HEAD");
+      expect(head === commit).toBe(!isClean);
+      expect(failed).toMatchObject({
+        ok: false,
+        error: "REVIEW_FAILED",
+        reason: "the check exited 1",
+        result: { head, isClean },
+      });
+      expect((await cli(daemon, SEAT, "events", id)).result).toEqual(before);
+    },
+    LONG_TEST_TIMEOUT_MS,
+  );
+}
+
+test("failed checks distinguish attempt, commit, digest and exit code but not hex case", async () => {
+  const daemon = await cleanups.startDaemon();
+  await assigned(daemon);
+  const { id } = await enable(daemon, SEAT, "--extended");
+  const commit = "a".repeat(commitLength);
+  const digest = "b".repeat(digestLength);
+  const otherCommit = `${commit.slice(1)}c`;
+  const otherDigest = "d".repeat(digestLength);
+  const report = "aaaaaaaa";
+  const failure = { action: "check-failed", id: privateId, attempt: 1, exitCode: 1, commit, digest };
+  expect((await fleet(daemon, "report", privateId, "1", report)).ok).toBe(true);
+  for (const args of [
+    { ...failure, commit: commit.toUpperCase(), digest: digest.toUpperCase() },
+    failure,
+    { ...failure, commit: otherCommit },
+    { ...failure, digest: otherDigest },
+    { ...failure, exitCode: 2 },
+    failure,
+  ]) {
+    expect((await daemon.host.call("fleet", { args, read: readFleetReply })).ok).toBe(true);
+  }
+  expect((await fleet(daemon, "fail", privateId, "1", "rejected")).ok).toBe(true);
+  expect((await fleet(daemon, "retry", privateId, "1", SEAT)).ok).toBe(true);
+  expect((await fleet(daemon, "report", privateId, "2", report)).ok).toBe(true);
+  const args = { ...failure, attempt: 2 };
+  expect((await daemon.host.call("fleet", { args, read: readFleetReply })).ok).toBe(true);
+  const verdict = {
+    kind: "verifier",
+    result: "fail",
+    [TASK_KEYS.checkExitCode]: 1,
+    [TASK_KEYS.checkCommit]: commit,
+    [TASK_KEYS.checkDigest]: digest,
+  };
+  expect((await cli(daemon, SEAT, "events", id)).result).toMatchObject({
+    events: [
+      { kind: "seat_live" },
+      { kind: "completion" },
+      verdict,
+      { ...verdict, [TASK_KEYS.checkCommit]: otherCommit },
+      { ...verdict, [TASK_KEYS.checkDigest]: otherDigest },
+      { ...verdict, [TASK_KEYS.checkExitCode]: 2 },
+      { kind: "verifier", result: "fail" },
+      { kind: "retry", attempt: 2 },
+      { kind: "completion" },
+      verdict,
+    ],
+  });
+  expect((await cli(daemon, SEAT, "disable")).ok).toBe(true);
+  const next = await enable(daemon, SEAT, "--extended");
+  expect((await daemon.host.call("fleet", { args, read: readFleetReply })).ok).toBe(true);
+  expect((await cli(daemon, SEAT, "events", next.id)).result).toMatchObject({
+    events: [next.event, verdict],
+  });
+});
+
 test(
   "a worker, a mismatched commit and an archived task cannot publish a failed check",
   async () => {
     const daemon = await cleanups.startDaemon();
     const token = await assigned(daemon);
     const { id } = await enable(daemon, SEAT);
-    const commitLength = 40;
-    const digestLength = 64;
     const args = {
       action: "check-failed",
       id: privateId,
@@ -151,9 +232,10 @@ test(
 );
 
 test(
-  "only transitions reach the owner; retry reopens completion and manual verdicts carry no check",
+  "default v1 bridges manual and checked verdicts without metadata and silently reopens on retry",
   async () => {
     const daemon = await cleanups.startDaemon();
+    const { repo, commit, pass, fail } = await repository(daemon.home.dir);
     await assigned(daemon);
     const { id } = await enable(daemon, SEAT);
     for (const [action, attempt, label] of [
@@ -163,11 +245,15 @@ test(
       ["report", "1", "private-artifact"],
       ["fail", "1", "private-reason"],
       ["retry", "1", SEAT],
-      ["report", "2", "private-revision"],
+      ["report", "2", commit],
       ["verify", "2", "private-attestation"],
     ] as const) {
       expect((await fleet(daemon, action, privateId, attempt, label)).ok).toBe(true);
     }
+    const review = ["review", privateId, "2", "--repo", repo, "--check"];
+    expect((await fleet(daemon, ...review, fail)).error).toBe("REVIEW_FAILED");
+    expect((await fleet(daemon, ...review, fail)).error).toBe("REVIEW_FAILED");
+    expect((await fleet(daemon, ...review, pass)).ok).toBe(true);
     const window = (await cli(daemon, SEAT, "events", id)).result;
     expect(window).toMatchObject({
       events: [
@@ -175,8 +261,9 @@ test(
         { kind: "intervention" },
         { kind: "completion" },
         { kind: "verifier", result: "fail" },
-        { kind: "retry", attempt: 2 },
         { kind: "completion" },
+        { kind: "verifier", result: "pass" },
+        { kind: "verifier", result: "fail" },
         { kind: "verifier", result: "pass" },
       ],
     });
@@ -185,43 +272,6 @@ test(
   },
   LONG_TEST_TIMEOUT_MS,
 );
-
-test("a pipe meter crosses a budget once, even when work, dispatch and retry hit the same cap", async () => {
-  const { daemon, task, sample } = await meterScene(cleanups);
-  const { id } = await enable(daemon, seat);
-  const target = { id: privateId, attempt: 1 };
-  await task({ ...claim, id: privateId, budgetTokens: 5 });
-  await sample({ results: 0, isTurnOpen: true, tokens: 0, approvals: 1, questions: 1 });
-  await sample({ results: 1, isTurnOpen: false, tokens: 5 });
-  const window = async (): Promise<unknown> => (await cli(daemon, seat, "events", id)).result;
-  const signals = [
-    { kind: "seat_live" },
-    { kind: "permission_wait", [TASK_KEYS.waitKind]: "approval" },
-    { kind: "permission_wait", [TASK_KEYS.waitKind]: "question" },
-    { kind: "budget_exceeded", tokens: 5, [TASK_KEYS.budgetTokens]: 5 },
-  ];
-  expect(await window()).toMatchObject({ events: signals });
-  for (const action of [{ action: "work" }, { action: "dispatch", text: "private-brief" }]) {
-    expect(
-      (await daemon.host.call("fleet", { args: { ...target, ...action }, read: readFleetReply })).ok,
-    ).toBe(false);
-  }
-  await task({ action: "fail", ...target, reason: "private-failure" });
-  expect((await fleet(daemon, "retry", privateId, "1", seat)).ok).toBe(false);
-  expect(await window()).toMatchObject({ events: [...signals, { kind: "verifier", result: "fail" }] });
-  await task({ action: "approve-budget", ...target, budgetTokens: 8 });
-  await task({ action: "retry", ...target, seat });
-  await sample({ results: 1, isTurnOpen: true, tokens: 5 });
-  await sample({ results: 2, isTurnOpen: false, tokens: 9 });
-  expect(await window()).toMatchObject({
-    events: [
-      ...signals,
-      { kind: "verifier" },
-      { kind: "retry" },
-      { kind: "budget_exceeded", tokens: 9, [TASK_KEYS.budgetTokens]: 8 },
-    ],
-  });
-});
 
 test(
   "without consent fleet still reports, checks and verifies, with no signals to recover",

@@ -89,7 +89,7 @@ const SPEC_TABLE = {
     operands: ["seat", "action"],
     isOperandList: true,
     valueFlags: ["--timeout"],
-    switchFlags: ["--jsonl"],
+    switchFlags: ["--jsonl", "--extended"],
   }),
   setModel: spec({ operands: ["seat", "model"] }),
   answer: spec({

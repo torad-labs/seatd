@@ -45,8 +45,8 @@ function noteChange(deps: Deps, next: FleetTask, request: Mutation): void {
         result: "pass",
         ...(request.check !== undefined && {
           checkExitCode: 0,
-          checkCommit: request.check.commit,
-          checkDigest: request.check.digest,
+          checkCommit: request.check.commit.toLowerCase(),
+          checkDigest: request.check.digest.toLowerCase(),
         }),
       });
       return;
@@ -83,12 +83,15 @@ function noteFailedCheck(
   }
   const owner = ownerOf(deps, task);
   if (owner !== undefined) {
+    const checkCommit = commit.toLowerCase();
+    const checkDigest = digest.toLowerCase();
     deps.signals?.onFleetOutcome(owner.seat, {
       kind: "verifier",
       result: "fail",
       checkExitCode: exitCode,
-      checkCommit: commit,
-      checkDigest: digest,
+      checkCommit,
+      checkDigest,
+      checkKey: `${task.id}:${task.attempt}:${checkCommit}:${checkDigest}:${exitCode}`,
     });
   }
   return true;

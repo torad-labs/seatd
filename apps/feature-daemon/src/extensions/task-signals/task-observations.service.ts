@@ -12,6 +12,7 @@ type Outcome =
       readonly checkExitCode?: number;
       readonly checkCommit?: string;
       readonly checkDigest?: string;
+      readonly checkKey?: string;
     }
   | {
       readonly kind: "budget_exceeded";
@@ -21,6 +22,7 @@ type Outcome =
     };
 
 interface Observations {
+  readonly isExtended: boolean;
   lastActivityAt: number;
   quietSince: number | undefined;
   hasEmittedStall: boolean;
@@ -29,10 +31,12 @@ interface Observations {
   isQuestionWaiting: boolean;
   isCompleted: boolean;
   readonly budgetExceededKeys: Set<string>;
+  readonly failedCheckKeys: Set<string>;
 }
 
-function observationsAt(enabledAt: number): Observations {
+function observationsAt(enabledAt: number, isExtended: boolean): Observations {
   return {
+    isExtended,
     lastActivityAt: enabledAt,
     quietSince: undefined,
     hasEmittedStall: false,
@@ -41,6 +45,7 @@ function observationsAt(enabledAt: number): Observations {
     isQuestionWaiting: false,
     isCompleted: false,
     budgetExceededKeys: new Set(),
+    failedCheckKeys: new Set(),
   };
 }
 
@@ -58,6 +63,9 @@ function activity(
     return undefined;
   }
   task.lastActivityAt = reading.at;
+  if (reading.state === "unknown") {
+    return undefined;
+  }
   const wasWaiting = task.isActivityWaiting;
   task.isActivityWaiting = reading.state === "waiting";
   if (task.isActivityWaiting && !wasWaiting) {
@@ -94,21 +102,47 @@ function prompts(
   return changes;
 }
 
-// Keep the deduplication index bounded even for a run that outlives many ledger tasks and raises.
-const MAX_BUDGET_KEYS = 64;
+// Bound each index independently, even if a run outlives many ledger tasks.
+const MAX_KEYS = 64;
+
+function remember(keys: Set<string>, key: string): boolean {
+  if (keys.has(key)) {
+    return false;
+  }
+  if (keys.size >= MAX_KEYS) {
+    const oldest = keys.values().next();
+    if (oldest.done !== true) {
+      keys.delete(oldest.value);
+    }
+  }
+  keys.add(key);
+  return true;
+}
+
+function verifier(
+  task: Observations,
+  outcome: Extract<Outcome, { kind: "verifier" }>,
+): JsonObject | undefined {
+  if (outcome.checkKey !== undefined && !remember(task.failedCheckKeys, outcome.checkKey)) {
+    return undefined;
+  }
+  const verdict = { kind: outcome.kind, provenance: "reported", result: outcome.result };
+  if (!task.isExtended) {
+    return verdict;
+  }
+  return {
+    ...verdict,
+    ...(outcome.checkExitCode !== undefined && { [TASK_KEYS.checkExitCode]: outcome.checkExitCode }),
+    ...(outcome.checkCommit !== undefined && { [TASK_KEYS.checkCommit]: outcome.checkCommit }),
+    ...(outcome.checkDigest !== undefined && { [TASK_KEYS.checkDigest]: outcome.checkDigest }),
+  };
+}
 
 function fleetOutcome(task: Observations, outcome: Outcome): JsonObject | undefined {
   const { kind } = outcome;
   switch (kind) {
     case "verifier":
-      return {
-        kind,
-        provenance: "reported",
-        result: outcome.result,
-        ...(outcome.checkExitCode !== undefined && { [TASK_KEYS.checkExitCode]: outcome.checkExitCode }),
-        ...(outcome.checkCommit !== undefined && { [TASK_KEYS.checkCommit]: outcome.checkCommit }),
-        ...(outcome.checkDigest !== undefined && { [TASK_KEYS.checkDigest]: outcome.checkDigest }),
-      };
+      return verifier(task, outcome);
     case "intervention":
       return { kind, provenance: "reported" };
     case "completion":
@@ -118,34 +152,29 @@ function fleetOutcome(task: Observations, outcome: Outcome): JsonObject | undefi
       task.isCompleted = true;
       return { kind, provenance: "reported" };
     case "retry":
+      // A new attempt can complete again even when the reader only understands v1.
       task.isCompleted = false;
-      return { kind, provenance: "observed", attempt: outcome.attempt };
-    case "budget_exceeded": {
-      const keys = task.budgetExceededKeys;
-      if (keys.has(outcome.budgetKey)) {
+      if (!task.isExtended) {
         return undefined;
       }
-      if (keys.size >= MAX_BUDGET_KEYS) {
-        const oldest = keys.values().next();
-        if (oldest.done !== true) {
-          keys.delete(oldest.value);
-        }
+      return { kind, provenance: "observed", attempt: outcome.attempt };
+    case "budget_exceeded":
+      if (!(task.isExtended && remember(task.budgetExceededKeys, outcome.budgetKey))) {
+        return undefined;
       }
-      keys.add(outcome.budgetKey);
       return {
         kind,
         provenance: "observed",
         tokens: outcome.tokens,
         [TASK_KEYS.budgetTokens]: outcome.budgetTokens,
       };
-    }
     default:
       return undefined;
   }
 }
 
 function exitStatus(facts: ExitedSeatFacts | undefined): JsonObject | undefined {
-  if (facts === undefined || facts.endReason === "killed") {
+  if (facts === undefined || facts.endReason === "killed" || facts.endReason === "daemonShutdown") {
     return undefined;
   }
   const { exit, endReason } = facts;

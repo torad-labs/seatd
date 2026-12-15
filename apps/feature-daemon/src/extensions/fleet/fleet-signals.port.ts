@@ -9,6 +9,7 @@ type FleetOutcome =
       readonly checkExitCode?: number;
       readonly checkCommit?: string;
       readonly checkDigest?: string;
+      readonly checkKey?: string;
     }
   | {
       readonly kind: "budget_exceeded";

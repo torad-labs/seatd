@@ -27,7 +27,11 @@ interface Scene {
   exit(facts: Pick<ExitedSeatFacts, "exit" | "endReason">): void;
 }
 
-function controls(verb: ExtensionVerb, seat: SeatName): Pick<Scene, "task" | "cursor" | "change" | "events"> {
+function controls(
+  verb: ExtensionVerb,
+  seat: SeatName,
+  options: JsonObject,
+): Pick<Scene, "task" | "cursor" | "change" | "events"> {
   function change(args: JsonObject): ParseResult<JsonObject> {
     const call = verb.parse({ ...args, seat });
     if (!(call.ok && "run" in call.value)) {
@@ -35,7 +39,7 @@ function controls(verb: ExtensionVerb, seat: SeatName): Pick<Scene, "task" | "cu
     }
     return call.value.run(host);
   }
-  const opening = change({ action: "enable", [TASK_KEYS.episode]: episode, role: "worker" });
+  const opening = change({ action: "enable", [TASK_KEYS.episode]: episode, role: "worker", ...options });
   if (
     !opening.ok ||
     typeof opening.value.task_id !== "string" ||
@@ -63,7 +67,7 @@ function controls(verb: ExtensionVerb, seat: SeatName): Pick<Scene, "task" | "cu
   };
 }
 
-function scene(): Scene {
+function scene(options: JsonObject = {}): Scene {
   const name = parseSeatName("private-worker");
   if (!name.ok) {
     throw new Error("invalid fixture seat");
@@ -102,7 +106,7 @@ function scene(): Scene {
     throw new Error("missing task signals verb");
   }
   return {
-    ...controls(verb, seat),
+    ...controls(verb, seat, options),
     seat,
     sink,
     exit(ending: Pick<ExitedSeatFacts, "exit" | "endReason">): void {
@@ -113,11 +117,25 @@ function scene(): Scene {
   };
 }
 
+test("default v1 omits waits, stalls, budget crossings and abnormal exit details", async () => {
+  const { sink, seat, events, cursor, exit } = scene();
+  sink.onActivityReading(seat, { state: "waiting", at: 101 });
+  sink.onActivityReading(seat, { state: "idle", at: 102 });
+  sink.onActivityReading(seat, { state: "idle", at: 112 });
+  sink.onPromptCounts(seat, { approvals: 1, questions: 1 });
+  sink.onFleetOutcome(seat, { kind: "budget_exceeded", tokens: 5, budgetTokens: 5, budgetKey: "task:1:5" });
+  expect(await events()).toMatchObject({ value: { events: [{ kind: "seat_live" }] } });
+  const waiting = events(cursor);
+  exit({ endReason: "signaled", exit: { code: undefined, signal: "SIGTERM" } });
+  expect(await waiting).toMatchObject({ value: { events: [{ kind: "seat_exited" }] } });
+});
+
 test("activity and each kind of pipe prompt re-arm independently and ignore stale readings", async () => {
-  const { sink, seat, events } = scene();
+  const { sink, seat, events } = scene({ extended: true });
   sink.onActivityReading(seat, { state: "waiting", at: 99 });
   sink.onActivityReading(seat, { state: "waiting", at: 101 });
   sink.onActivityReading(seat, { state: "working", at: 100 });
+  sink.onActivityReading(seat, { state: "unknown", at: 102 });
   sink.onActivityReading(seat, { state: "waiting", at: 102 });
   sink.onActivityReading(seat, { state: "idle", at: 103 });
   sink.onActivityReading(seat, { state: "waiting", at: 104 });
@@ -142,7 +160,7 @@ test("activity and each kind of pipe prompt re-arm independently and ignore stal
 });
 
 test("quiet time starts at the first idle sample, crosses once, and resets only on work", async () => {
-  const { sink, seat, events } = scene();
+  const { sink, seat, events } = scene({ extended: true });
   const beforeWork = [{ at: 80 }, { at: 100 }, { at: 109 }, { at: 110 }, { at: 112 }];
   for (const { at } of beforeWork) {
     sink.onActivityReading(seat, { state: "idle", at });
@@ -164,7 +182,7 @@ test("quiet time starts at the first idle sample, crosses once, and resets only 
 });
 
 test("a budget crossing and repeated refusals share a cap, not its successor", async () => {
-  const { sink, seat, events } = scene();
+  const { sink, seat, events } = scene({ extended: true });
   const first = 5;
   const raised = 8;
   const caps = [first, first, raised, first, raised];
@@ -190,7 +208,7 @@ test("a budget crossing and repeated refusals share a cap, not its successor", a
 });
 
 test("manual and fleet completion share one latch per attempt, and disable forgets the task", async () => {
-  const { sink, seat, events, task, change } = scene();
+  const { sink, seat, events, task, change } = scene({ extended: true });
   const report = { action: "report", [TASK_KEYS.task]: task, kind: "completion" };
   sink.onFleetOutcome(seat, { kind: "intervention" });
   sink.onFleetOutcome(seat, { kind: "completion" });
@@ -223,13 +241,14 @@ test("each waiting reader gets the entire terminal batch before the window disap
   const endings = [
     ["natural", 0, undefined, undefined],
     ["killed", undefined, "SIGKILL", undefined],
+    ["daemonShutdown", undefined, "SIGTERM", undefined],
     ["spawnFailed", failed, undefined, { termination: "nonzero", [TASK_KEYS.exitCode]: 42 }],
     ["signaled", undefined, "SIGTERM", { termination: "signaled", [TASK_KEYS.exitSignal]: "SIGTERM" }],
     ["signaled", undefined, "private text", { termination: "signaled" }],
     ["faultTruncated", undefined, undefined, { termination: "fault" }],
   ] as const;
   for (const [endReason, code, signal, status] of endings) {
-    const { events, cursor, exit } = scene();
+    const { events, cursor, exit } = scene({ extended: true });
     const first = events(cursor);
     const second = events(cursor);
     exit({ endReason, exit: { code, signal } });

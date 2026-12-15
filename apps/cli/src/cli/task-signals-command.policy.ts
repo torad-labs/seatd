@@ -37,6 +37,17 @@ function eventsTimeout(raw: string | undefined): Result<number, string> {
   return timeoutMs;
 }
 
+function operandsOf(fields: readonly string[], values: readonly string[]): Record<string, string> {
+  const args: Record<string, string> = {};
+  for (const [index, value] of values.entries()) {
+    const key = fields[index];
+    if (key !== undefined) {
+      args[key] = value;
+    }
+  }
+  return args;
+}
+
 export type { TaskSignalsCommand };
 
 export function buildTaskSignals(tokens: CommandTokens): Result<TaskSignalsCommand, string> {
@@ -45,16 +56,16 @@ export function buildTaskSignals(tokens: CommandTokens): Result<TaskSignalsComma
   if (seat === undefined || action === undefined || fields === undefined || values.length > fields.length) {
     return err("use task-signals <seat> enable, report, events or disable");
   }
+  const args: Record<string, JsonValue> = { seat, action, ...operandsOf(fields, values) };
+  if (tokens.switches.has("--extended")) {
+    if (action !== "enable") {
+      return err("--extended applies only to task-signals <seat> enable");
+    }
+    args.extended = true;
+  }
   const isJsonl = tokens.switches.has("--jsonl");
   if (isJsonl && action !== "events") {
     return err("--jsonl applies only to task-signals <seat> events");
-  }
-  const args: Record<string, JsonValue> = { seat, action };
-  for (const [index, value] of values.entries()) {
-    const key = fields[index];
-    if (key !== undefined) {
-      args[key] = value;
-    }
   }
   const timeout = tokens.values.get("--timeout");
   if (action === "events") {

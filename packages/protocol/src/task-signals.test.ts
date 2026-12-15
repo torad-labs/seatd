@@ -37,6 +37,31 @@ const reported: JsonObject[] = [
   { ...verifier, result: "fail", ...evidence },
 ];
 
+test("only enable accepts the explicit extended opt-in", () => {
+  const enable = {
+    action: "enable",
+    seat: "demo",
+    role: "worker",
+    [TASK_KEYS.episode]: "487d29fc-3979-4022-926b-ba35cc9ca1c4",
+  };
+  expect(parseTaskSignal(enable).ok).toBe(true);
+  expect(parseTaskSignal({ ...enable, extended: true }).ok).toBe(true);
+  for (const extended of [false, null, 1, "true", {}, []]) {
+    expect(parseTaskSignal({ ...enable, extended })).toMatchObject({
+      ok: false,
+      error: { code: "MALFORMED" },
+    });
+  }
+  const task = { seat: "demo", [TASK_KEYS.task]: "5f7bb235-ea49-4dcf-b21d-cacf412e6bb5" };
+  for (const request of [
+    { seat: "demo", action: "disable" },
+    { ...task, action: "events" },
+    { ...task, action: "report", kind: "completion" },
+  ]) {
+    expect(parseTaskSignal({ ...request, extended: true }).ok).toBe(false);
+  }
+});
+
 test("neither a request nor a returned event admits extra metadata of any shape", () => {
   const ids = {
     [TASK_KEYS.task]: "5f7bb235-ea49-4dcf-b21d-cacf412e6bb5",

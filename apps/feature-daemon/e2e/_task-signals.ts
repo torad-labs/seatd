@@ -22,12 +22,18 @@ async function cli(daemon: BootedDaemon, ...words: string[]): Promise<JsonReply>
   return jsonOf(run);
 }
 
+async function fleet(daemon: BootedDaemon, ...args: string[]): Promise<JsonReply> {
+  const run = await seatdAt(daemon.home.rootDir, ["fleet", ...args, "--json"]);
+  expect(run.stderr).toBe("");
+  return jsonOf(run);
+}
+
 async function enable(
   daemon: BootedDaemon,
   seat: string,
-  ...parent: string[]
+  ...options: string[]
 ): Promise<{ event: Record<string, unknown>; id: string; first: string }> {
-  const reply = await cli(daemon, seat, "enable", EPISODE, "worker", ...parent);
+  const reply = await cli(daemon, seat, "enable", EPISODE, "worker", ...options);
   expect(reply).toMatchObject({ ok: true, command: "taskSignals" });
   const event = reply.result;
   if (typeof event?.task_id !== "string" || typeof event.event_id !== "string") {
@@ -48,4 +54,4 @@ async function wire(
   };
 }
 
-export { cleanups, cli, EPISODE, enable, FIELDS, SEAT, wire };
+export { cleanups, cli, EPISODE, enable, FIELDS, fleet, SEAT, wire };

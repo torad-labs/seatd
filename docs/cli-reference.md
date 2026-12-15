@@ -855,10 +855,10 @@ a new random lowercase UUIDv4 for the episode, not a name, existing session ID, 
 Use a seat name or its current `seat_<episode>` ID. This local seat identifier is not the shared episode ID.
 
 ```
-seatd task-signals SEAT enable EPISODE_ID ROLE [PARENT_TASK_ID] --json
+seatd task-signals SEAT enable EPISODE_ID ROLE [PARENT_TASK_ID] [--extended] [--json]
 seatd task-signals SEAT report TASK_ID intervention|correction|completion --json
 seatd task-signals SEAT report TASK_ID verifier pass|fail --json
-seatd task-signals SEAT events TASK_ID [AFTER_EVENT_ID] [--timeout DURATION] [--json | --jsonl]
+seatd task-signals SEAT events TASK_ID [AFTER_EVENT_ID] [--timeout DURATION] [--json] [--jsonl]
 seatd task-signals SEAT disable
 ```
 
@@ -867,8 +867,12 @@ caller hears `PRINCIPAL_DENIED` before its arguments are read.
 Neither SSH forwarding nor browser control is supported. No label, setting, request tag, credential from a
 seat or other service enables signals. There is no retroactive capture.
 
+By default, `enable` emits strict `task-signals-v1` records compatible with qgre-shape v1 and older CLIs:
+`seat_live`, `seat_exited` and the report kinds above. Use `--extended` **only on enable** to opt this run
+into additional observations and verifier check metadata. Choose it only if every reader supports them.
+
 1. Choose `lead`, `worker`, `reviewer` or `verifier` as the task role. Enable returns a `seat_live` observation
-   in `result` with a fresh random `task_id`. It records that the seat is live **now**, not when it started.
+   (`result` with `--json`) with a fresh random `task_id`. It records that the seat is live **now**, not when it started.
    To link a delegated task, enable its seat separately with the same episode and its active parent's
    `task_id`. Only the child's opening event carries `parent_task_id`. The link is the owner's annotation,
    not an inferred process relationship.
@@ -889,9 +893,10 @@ seat or other service enables signals. There is no retroactive capture.
    and re-enablement never inherit the old task. A new enable returns a new task ID; stale reports are refused.
    Disabling cannot recall output already received by another program.
 
-**Export or follow.** On `events` only, `--jsonl` prints one validated event per line, without a CLI
-envelope. Each invocation returns one batch. A timeout succeeds with empty stdout. To follow, repeat the
-second command with the last `event_id` consumed, keeping the same cursor after an empty batch. Stop after
+**Export or follow.** On `events` only, `--jsonl` prints one raw, validated event per line on success,
+without a CLI envelope. Add `--json` to get an error envelope on failure; successful output stays JSONL.
+Each invocation returns one batch. A timeout succeeds with empty stdout. To follow, repeat the second
+command with the last `event_id` consumed, keeping the same cursor after an empty batch. Stop after
 `seat_exited` or an error.
 
 ```sh
@@ -900,15 +905,20 @@ seatd task-signals "$seat" events "$task" "$cursor" --jsonl --timeout 30s
 ```
 
 **What arrives automatically.** While enabled, a seat's fleet `report` contributes `completion`, `block`
-contributes `intervention`, and `verify` or `fail` contributes a passing or failing `verifier`. Replaying an
-unchanged transition adds nothing. `review --check` includes the exit code, Git commit and output digest;
-a nonzero exit is reported best-effort without changing the task or replacing a prior verdict. A retry
-goes to the new owner's stream. Only that seat's own opt-in applies. Fleet never enables signals itself.
+contributes `intervention`, and `verify` or `fail` contributes a passing or failing `verifier`. A fleet
+`review --check` also contributes a verdict if the tree stays clean at the reported commit. A nonzero
+exit is reported best-effort without changing the task or replacing a prior verdict. Replaying unchanged
+transitions adds nothing. Each run deduplicates the last 64 distinct failed checks. Fleet never enables
+signals itself.
 
-The daemon also observes entry into waiting, open pipe approvals and questions, idle stretches of at
-least 60 seconds, and measured token caps. These are observations, not requests for action. An abnormal
-exit delivers `exit_status` and `seat_exited` in one batch; a normal exit or confirmed host kill delivers
-only `seat_exited`. See the [closed event schema](agent-integration.md#task-signal-records).
+**With `--extended`**, checked verdicts include `check_exit_code`, `check_commit` and `check_digest`.
+A `retry` goes to the new owner's stream if that seat opted in. The daemon observes `permission_wait`
+(`waiting`) and `stall_detected` (at least 60 seconds idle) when it samples seat status: during the periodic
+activity sweep, `status`, `list`, message delivery or `fleet watch`. Pipe meter updates reveal open approvals
+and questions (also `permission_wait`) and token usage. A measured token cap can trigger `budget_exceeded`.
+An abnormal exit delivers `exit_status` just before `seat_exited` in one batch. A normal exit, confirmed
+host kill or daemon shutdown does not produce `exit_status`. See the
+[closed event schema](agent-integration.md#task-signal-records).
 
 Signals do not enter `subscribe`, the terminal, seat metadata, logs or SQLite. There is no remote sink, grader,
 prompt, transcript, tool body, seat name, path or free-text field. Timestamps are Unix milliseconds. A synthetic

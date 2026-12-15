@@ -86,10 +86,12 @@ function finishRun(
     return;
   }
   if (task.listeners.size > 0) {
-    const status = exitStatus(runs.exitedFacts?.(formatSeatId(generation)));
     const batch: JsonObject[] = [];
-    if (status !== undefined) {
-      batch.push(eventOf(runs, task, status));
+    if (task.isExtended) {
+      const status = exitStatus(runs.exitedFacts?.(formatSeatId(generation)));
+      if (status !== undefined) {
+        batch.push(eventOf(runs, task, status));
+      }
     }
     batch.push(eventOf(runs, task, { kind: "seat_exited", provenance: "observed" }));
     publishBatch(task, batch);
@@ -121,7 +123,7 @@ function enable(state: State, seat: SeatName, request: Enable): Reply {
     role: request.role,
     events: [],
     listeners: new Set(),
-    ...observationsAt(runs.now()),
+    ...observationsAt(runs.now(), request.extended === true),
     unwatch: runs.watch(seat, () => {
       if (tasks.get(seat) !== task) {
         return;
@@ -269,13 +271,13 @@ export function createTaskSignals(
     sink: {
       onActivityReading(seat: SeatName, reading: Parameters<typeof activity>[1]): void {
         const task = tasks.get(seat);
-        if (task !== undefined) {
+        if (task?.isExtended === true) {
           emit(task, activity(task, reading, { stallThresholdMs }));
         }
       },
       onPromptCounts(seat: SeatName, counts: Parameters<typeof prompts>[1]): void {
         const task = tasks.get(seat);
-        if (task !== undefined) {
+        if (task?.isExtended === true) {
           const changes = prompts(task, counts);
           if (changes.length > 0) {
             publishBatch(
