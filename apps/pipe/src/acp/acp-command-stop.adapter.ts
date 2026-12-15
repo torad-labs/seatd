@@ -15,7 +15,7 @@ import {
   unsignalledAnswer,
   watch,
 } from "./acp-command-watch.adapter.ts";
-import { errorCode } from "./acp-error.policy.ts";
+import { describeError, errorCode } from "./acp-error.policy.ts";
 import { type ArrivalForm, launchIdentityOf } from "./acp-launch-identity.policy.ts";
 import type { CommandStopResult, CommandStopTarget, ConnectionLaunches } from "./acp-session-deps.types.ts";
 
@@ -47,7 +47,6 @@ import type { CommandStopResult, CommandStopTarget, ConnectionLaunches } from ".
  * is signalled. What runs in a group is read in `acp-command-group.adapter.ts`.
  */
 
-const RECORD_READ_REFUSED = new Set(["ENOENT", "ESRCH", "EACCES", "EPERM", "ENOTDIR", "ELOOP"]);
 interface RecordedLaunch {
   readonly token: string;
   readonly pid: number;
@@ -65,12 +64,11 @@ function recordedLaunchOf(place: StopPlace, target: CommandStopTarget): CommandS
   try {
     arrivals = readLaunchArrivalsSync(place.witnessDir, token);
   } catch (error: unknown) {
-    const code = errorCode(error);
-    if (code !== undefined && RECORD_READ_REFUSED.has(code)) {
-      place.log?.(`seatd-pipe: stop_task ${target.taskId}: its launch record could not be read (${code})`);
-      return { outcome: "unidentified" };
-    }
-    throw error;
+    // A record that is not there to be read as this user's private record tells of no launch: nothing is signalled.
+    place.log?.(
+      `seatd-pipe: stop_task ${target.taskId}: its launch record could not be read (${describeError(error)})`,
+    );
+    return { outcome: "unidentified" };
   }
   if (arrivals === undefined) {
     return { outcome: "unidentified" };
