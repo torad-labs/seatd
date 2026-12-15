@@ -136,23 +136,44 @@ test("a broken output consumer closes the source instead of stranding a writer",
   }
 });
 
-test("a write after the child exits is refused, because it could reach nobody", async () => {
+test("a write after the child exits reaches nobody and is never reported as data", async () => {
   const path = `${await realPathOf("/tmp")}/pipe-heir-${crypto.randomUUID()}`;
   const observation = openPipeObservation(path, new Map([["SIGTERM", SIGTERM]]));
   // Bun closes a child's stdin when the child exits, so even this descendant, which kept the pipe,
-  // reads end-of-file. A write that resolved would be reported as data nobody received.
+  // reads end-of-file. The write resolves, as it does unobserved, and the stream must not show it.
   const child = observation.start(["/bin/sh", "-c", "exec 3<&0; cat <&3 & exit 0"], {
     cwd: "/tmp",
     env: {},
     isRelayed: true,
     isStdoutRelayed: true,
   });
+  const reader = Bun.spawn([process.execPath, ENTRY, "--subscribe", path], {
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
   try {
+    // The subscriber is connected before the launcher is allowed to finish.
+    const wire = reader.stdout.getReader();
+    const first = await wire.read();
+    wire.releaseLock();
+    if (first.done) {
+      throw new Error("the observer did not receive the initial child event");
+    }
+    const tail = Array.fromAsync(reader.stdout);
     expect((await child.exited).code).toBe(0);
-    const late = child.input?.write(new TextEncoder().encode("late"));
-    await expect(late).rejects.toThrow("the pipe child exited");
+    await child.input?.write(new TextEncoder().encode("late"));
     expect(await Array.fromAsync(child.output ?? [])).toEqual([]);
+    await observation.close(0);
+    expect(await reader.exited).toBe(0);
+    const events: PipeEvent[] = new TextDecoder()
+      .decode(Bun.concatArrayBuffers([first.value, ...(await tail)]))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(events.map((event) => event.kind)).toEqual(["started", "exited", "closed"]);
   } finally {
+    reader.kill();
     await observation.close(undefined);
   }
 });

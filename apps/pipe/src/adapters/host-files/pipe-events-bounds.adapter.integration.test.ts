@@ -5,7 +5,8 @@ import { openPipeEventServer } from "./pipe-events.adapter.ts";
 const STARTED = '{"kind":"started","child":1,"pid":42}\n';
 const BACKLOG_LINE_LENGTH = 16_384;
 const BACKLOG_LINE = `${"A".repeat(BACKLOG_LINE_LENGTH - 1)}\n`;
-// 240 KiB: under the 256 KiB pending bound, so the reader stays connected with lines still queued.
+// 240 KiB: under the 256 KiB pending bound, so the reader stays connected, and more than a Unix
+// socket takes by default on Linux or macOS, so some of it is still queued when the server closes.
 const BACKLOG_LINES = 15;
 const SHORT_LINE = "1234567\n";
 // 160 KB in all: under the byte bound whatever the kernel takes, and far over the 1,024-line bound.
@@ -80,7 +81,8 @@ test("a reader that never reads cannot hold the launcher's exit past the final f
   await scene.server.drained;
   stalled.socket.resume();
   await stalled.closed;
-  expect(stalled.received()).toBeGreaterThanOrEqual(STARTED.length);
+  // Less than everything: the deadline gave up on what was still queued.
+  expect(stalled.received()).toBeLessThan(STARTED.length + BACKLOG_LINES * BACKLOG_LINE_LENGTH);
 });
 
 test("a reader more than 1,024 lines behind is disconnected while under the byte bound", async () => {

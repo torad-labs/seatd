@@ -73,6 +73,45 @@ test("a plain child retains its bytes, stderr and exit status without a daemon",
   }
 });
 
+const TICKS = 100;
+const LONGEST_EXIT_MS = 15_000;
+// The program exits at once and leaves a descendant writing to stderr four times a second for 25 s.
+const TICKING_PROGRAM = `
+(i=0; while [ $i -lt ${TICKS} ]; do echo tick >&2; sleep 0.25; i=$((i + 1)); done) &
+exit 0
+`;
+
+test("a descendant that keeps writing to stderr cannot hold the launcher's exit", async () => {
+  const path = `${await realPathOf("/tmp")}/pipe-tick-${crypto.randomUUID()}`;
+  const env: Record<string, string> = {};
+  env.PATH = "/usr/bin:/bin";
+  const started = performance.now();
+  const launcher = Bun.spawn(
+    [
+      process.execPath,
+      ENTRY,
+      "--root",
+      `${path}-absent`,
+      "--events",
+      path,
+      "--",
+      "/bin/sh",
+      "-c",
+      TICKING_PROGRAM,
+    ],
+    { env, stdin: "ignore", stdout: "ignore", stderr: "pipe" },
+  );
+  try {
+    const stderr = new Response(launcher.stderr).text();
+    expect(await launcher.exited).toBe(0);
+    // Well before the descendant is done: the launcher stopped following it, it did not wait it out.
+    expect(performance.now() - started).toBeLessThan(LONGEST_EXIT_MS);
+    expect(await stderr).toContain("tick");
+  } finally {
+    launcher.kill();
+  }
+});
+
 const CHUNK_BYTES = 512;
 // Bun drains a child's stdout as it arrives, so the caller that reads late has to be another
 // process. It reads nothing for long enough that the child has filled the pipes and exited, and

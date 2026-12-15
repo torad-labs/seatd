@@ -28,10 +28,10 @@ interface ObservationRun {
 }
 
 /** Process death is immediate for the supervisor. Observers get a terminal event only after all
- * streams settle. After death each output the launcher pumps is followed until it ends or stays
- * silent for the grace period, so a caller that is slow to read loses nothing and a descendant that
- * only holds a descriptor open cannot hold the launcher. Only a stdin write that never completes is
- * given up on by the clock. */
+ * streams settle. After death each output the launcher pumps is followed until it ends, or until
+ * the launcher has waited the grace period in total for more of it. Delivering to the caller is not
+ * waiting, so a caller that reads late loses nothing, while a descendant that holds a descriptor
+ * open, silent or still writing, cannot hold the launcher. */
 class ChildCapture {
   readonly drain: DrainTrigger = createDrainTrigger();
   readonly #run: ObservationRun;
@@ -41,6 +41,8 @@ class ChildCapture {
   readonly #finished = Promise.withResolvers<void>();
   readonly #isStdoutRelayed: boolean;
   #exit: ChildExit | undefined;
+  readonly #waited = new Map<Output, number>();
+  #diedAt: number | undefined;
   #writes = 0;
   #hasInputExpired = false;
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -100,8 +102,22 @@ class ChildCapture {
     }
   }
 
+  /** Nobody else bounds how long a stream the launcher itself pumps is followed after death. */
+  #hasWaitedEnough(stream: Output): boolean {
+    const isPumped = stream === "stderr" || !this.#isStdoutRelayed;
+    return isPumped && (this.#waited.get(stream) ?? 0) >= DEFAULT_DRAIN_GRACE_MS;
+  }
+
+  #countWait(stream: Output, started: number): void {
+    if (this.#diedAt !== undefined) {
+      const waited = performance.now() - Math.max(started, this.#diedAt);
+      this.#waited.set(stream, (this.#waited.get(stream) ?? 0) + waited);
+    }
+  }
+
   died(exit: ChildExit): void {
     this.#exit = exit;
+    this.#diedAt = performance.now();
     // A read that stays idle is given up on. A write to the caller that is still going is never cut.
     this.drain.trigger(DEFAULT_DRAIN_GRACE_MS);
     this.#timer = setTimeout(() => {
@@ -130,12 +146,13 @@ class ChildCapture {
 
   /** Observe actual writes, including injections and replay. Bun closes a child's stdin when the
    * child exits, and a later write then resolves without reaching anyone, not even a descendant that
-   * kept the pipe. Such a write is refused, so it is never reported as data. */
+   * kept the pipe. It is passed on as it would be unobserved, and never reported as data. */
   input(sink: RelaySink): RelaySink {
     return {
       write: async (bytes: Uint8Array): Promise<void> => {
         if (this.#exit !== undefined) {
-          throw new Error("the pipe child exited");
+          await sink.write(bytes);
+          return;
         }
         this.#writes += 1;
         try {
@@ -158,9 +175,14 @@ class ChildCapture {
     return {
       [Symbol.asyncIterator]: (): AsyncIterator<Uint8Array> => ({
         next: async (): Promise<IteratorResult<Uint8Array>> => {
+          if (this.#hasWaitedEnough(stream)) {
+            this.#cancel(stream);
+          }
           const reader = this.#readers.get(stream);
           if (reader !== undefined) {
+            const started = performance.now();
             const read = await reader.read();
+            this.#countWait(stream, started);
             if (!read.done && this.#readers.has(stream)) {
               this.#bytes(stream, read.value);
               return { done: false, value: read.value };
