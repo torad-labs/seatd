@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { ATTEMPT_KEYS as K } from "@seatd/protocol/attempt-evidence";
 import { readSpawnResult } from "@seatd/protocol/verb-results-spawn";
+import { probeAttemptStorage } from "#adapters/sqlite/_schema-probe.ts";
 import {
   binding,
   CLOSE,
@@ -21,6 +22,13 @@ import { memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
 
 const { freshHome, bootOver } = memoryHolderRig(cleanups);
 const INSPECT = { action: "inspect", environmentId: ENVIRONMENT } as const;
+const SUCCESSOR = { ...RESERVE, episodeId: OTHER } as const;
+const PARALLEL = {
+  ...RESERVE,
+  episodeId: "00000000-0000-4000-8000-000000000005",
+  environmentId: "00000000-0000-4000-8000-000000000006",
+  runId: "00000000-0000-4000-8000-000000000007",
+} as const;
 const PERMISSIONS = 0o1000;
 const OWNER_ONLY = 0o600;
 afterEach(cleanups.runAll);
@@ -63,8 +71,7 @@ test("a crash keeps the adopted PTY and fence; a new reset replays without recre
   const { second, owner, file } = await recoverLease();
   expect(await call(second, EVENTS)).toMatchObject({ status: "lost", events: [] });
   expect(await refused(second, CLOSE)).toBe("BACKEND_DENIED");
-  const reserve = { ...RESERVE, episodeId: OTHER };
-  expect(await refused(second, reserve)).toBe("BACKEND_DENIED");
+  expect(await refused(second, SUCCESSOR)).toBe("BACKEND_DENIED");
   expect(await refused(second, { ...owner, action: "reset", fence: owner.fence + 1 })).toBe("BACKEND_DENIED");
   const reset = { ...owner, action: "reset" };
   expect(await call(second, reset)).toMatchObject({ idempotentReplay: false });
@@ -79,14 +86,36 @@ test("a crash keeps the adopted PTY and fence; a new reset replays without recre
   }
   await call(second, { action: "withdraw", episodeId: EPISODE });
   expect(await refused(second, reset)).toBe("BACKEND_DENIED");
-  expect(binding(await call(second, reserve)).fence).toBe(2);
+  expect(binding(await call(second, SUCCESSOR)).fence).toBe(2);
 });
 
-test("withdrawing a recovered episode wakes readers once and prevents reuse after reset", async () => {
+function expectDurableReset(second: BootedDaemon, fence: number): void {
+  const { tables, rows } = probeAttemptStorage(`${second.home.rootDir}/attempt-leases.sqlite`);
+  const cleared = ["lease_id", "run_id", "episode_id", "seat_episode", "expires_at_ms", "end_reason"];
+  expect(tables).toEqual(["environments"]);
+  expect(rows).toHaveLength(2);
+  expect(rows).toContainEqual({
+    [K.environment]: ENVIRONMENT,
+    state: "available",
+    fence,
+    ...Object.fromEntries(cleared.map((field) => [field, null])),
+  });
+}
+
+test("withdrawing a recovered episode wakes readers once and leaves a parallel lease intact", async () => {
   const { second, owner } = await recoverLease();
+  expect(await refused(second, SUCCESSOR)).toBe("BACKEND_DENIED");
+  expect(await call(second, EVENTS)).toMatchObject({ status: "lost", events: [] });
+  const parallel = await call(second, PARALLEL);
+  const parallelEvents = { action: "events", episodeId: PARALLEL.episodeId };
+  const evidence = await call(second, parallelEvents);
+  expect(evidence).toMatchObject({ status: "ok", nextCursor: 1, events: [{ seq: 1, kind: "reserved" }] });
+
   const read = await wire(second);
-  const events = { action: "events", timeoutMs: RESERVE.ttlMs };
+  const readParallel = await wire(second);
+  const events = { action: "events", cursor: 1, timeoutMs: RESERVE.ttlMs };
   const withdraw = { action: "withdraw", episodeId: EPISODE };
+  const waiting = readParallel({ ...parallelEvents, afterSeq: 1, timeoutMs: RESERVE.ttlMs });
   const pending = read(events);
   unwrap(await second.host.alive(SEAT));
   expect(await call(second, withdraw)).toMatchObject({ status: "revoked", idempotentReplay: false });
@@ -96,13 +125,32 @@ test("withdrawing a recovered episode wakes readers once and prevents reuse afte
   unwrap(await second.host.alive(SEAT));
   expect(await call(second, withdraw)).toMatchObject({ status: "revoked", idempotentReplay: true });
   expect(await call(second, EVENTS)).toMatchObject({ status: "revoked", events: [] });
+  expect(await refused(second, SUCCESSOR)).toBe("BACKEND_DENIED");
+
   const reset = { ...owner, action: "reset" };
-  expect(await call(second, reset)).toMatchObject({ lease: { state: "available", fence: owner.fence } });
+  expect(await call(second, reset)).toMatchObject({
+    idempotentReplay: false,
+    lease: { state: "available", fence: owner.fence },
+  });
+  expectDurableReset(second, owner.fence);
   expect(await refused(second, reset)).toBe("BACKEND_DENIED");
+  expect(await refused(second, CLOSE)).toBe("BACKEND_DENIED");
+  expect(await call(second, EVENTS)).toMatchObject({ status: "revoked", events: [] });
+  expect(await call(second, { action: "events" })).toEqual(evidence);
   expect(await refused(second, RESERVE)).toBe("BACKEND_DENIED");
-  await call(second, { ...RESERVE, episodeId: OTHER });
+  const { episodeId } = SUCCESSOR;
+  expect(await call(second, SUCCESSOR)).toMatchObject({
+    lease: { state: "leased", environmentId: ENVIRONMENT, episodeId, fence: owner.fence + 1 },
+  });
   expect(await drive(second.root, next)).toMatchObject({
-    result: { status: "ok", events: [{ kind: "reserved", [K.episode]: OTHER }] },
+    result: { status: "ok", nextCursor: 2, events: [{ kind: "reserved", [K.episode]: episodeId }] },
+  });
+
+  expect(await call(second, PARALLEL)).toEqual({ ...parallel, idempotentReplay: true });
+  expect(await call(second, parallelEvents)).toEqual(evidence);
+  await call(second, { ...binding(parallel), action: "renew", ttlMs: RESERVE.ttlMs });
+  expect(await drive(second.root, waiting)).toMatchObject({
+    result: { status: "ok", events: [{ seq: 2, kind: "renewed", [K.episode]: PARALLEL.episodeId }] },
   });
 });
 
