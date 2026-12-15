@@ -189,13 +189,15 @@ test("a task no call or launch is known for is a schedule when agy's own words s
 
 test("no diagnostic line holds a command line, a description or a result", () => {
   const scene = sceneOf();
-  const secret = "curl -H 'Authorization: token-123' https://example.test";
-  beginCommand(scene, { id: "call-a", step: STEP_A, command: secret });
-  answerCall(scene, { id: "call-a", text: leftRunningText(STEP_A, secret) });
-  beginCommand(scene, { id: "call-a", step: STEP_B, command: secret });
+  // A word found nowhere else, in a command line that is the description and the result too.
+  const marker = "only-in-the-command-7f3a";
+  const told = `curl --user-agent ${marker} https://example.test`;
+  beginCommand(scene, { id: "call-a", step: STEP_A, command: told });
+  answerCall(scene, { id: "call-a", text: leftRunningText(STEP_A, told) });
+  beginCommand(scene, { id: "call-a", step: STEP_B, command: told });
   scene.drawer.backgroundingOf({ requestId: "r1", toolUseId: undefined });
   scene.drawer.endTurn(TURN_CANCELLED);
-  scene.drawer.completeExternalTask(taskName(STEP_A), { status: "failed", summary: secret });
+  scene.drawer.completeExternalTask(taskName(STEP_A), { status: "failed", summary: told });
 
   expect(scene.logs.map(saidOf)).toEqual([
     "request=- task=call-a#2 kind=command owner=launch outcome=call_id_reused",
@@ -204,6 +206,6 @@ test("no diagnostic line holds a command line, a description or a result", () =>
   ]);
   for (const line of scene.logs) {
     expect(line).toMatch(LINE_SHAPE);
-    expect(line).not.toContain("token-123");
+    expect(line).not.toContain(marker);
   }
 });
