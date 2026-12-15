@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { hostBootId, hostPidDomain, hostProcesses } from "../composition/platform.ts";
 import { inCarriedWorld, launchFileOf, type Translator } from "./_acp-carried-scene.ts";
-import { CONVERSATION, heard, isProcessRunning, ownGroup, STEP } from "./_acp-launch-witness-scene.ts";
+import { heard, isProcessRunning, ownGroup, stopNamed } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
 import { type FolderSession, ownerOf, ownerTextOf, rowTextOf } from "./acp-carried-records.policy.ts";
@@ -26,7 +26,7 @@ const ASKED: AskedSession = { resumeId: SESSION.id, hostSessionId: HOST_SESSION 
 /** One call id, as `agy` gives the first call of each conversation the same one. */
 const CALL = "call-a";
 /** What a stop that saw its command end answers: the names the command's launch is recorded under. */
-const STOPPED = { outcome: "stopped", knownAs: [CALL, `${CONVERSATION}/task-${STEP}`] } as const;
+const STOPPED = { outcome: "stopped" } as const;
 
 /** Says each stop signal it is sent, and goes on. */
 const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
@@ -198,7 +198,7 @@ test("a command that outlives its Stop is sent the signal once, whichever connec
         facts: hostProcesses,
         observeMs: AT_ONCE_MS,
       });
-      expect(await live.stopCommand({ taskId: CALL, command: COUNTING })).toMatchObject({
+      expect(await stopNamed(live, CALL)).toMatchObject({
         outcome: "pending",
       });
       await said.until("term");

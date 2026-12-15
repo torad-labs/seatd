@@ -122,7 +122,11 @@ async function stop(runtime: Runtime, rowId: string): Promise<CommandStopResult 
   if (found.kind !== "restored") {
     return { outcome: refusalOf(found) };
   }
-  return await held.kept.launches.stopCommand({ taskId: held.row.launchName, command: undefined });
+  const token = held.kept.launches.launchTokenOf?.(held.row.launchName);
+  if (token === "ambiguous") {
+    return { outcome: "ambiguous" };
+  }
+  return await held.kept.launches.stopCommand({ taskId: held.row.launchName, token });
 }
 
 function forget(runtime: Runtime, rowId: string): void {
@@ -165,7 +169,11 @@ function carriedOf(runtime: Runtime): CarriedLaunches {
       if (held === undefined || originScopeOf(held.kept.origin, runtime.options.host) !== "same") {
         return undefined;
       }
-      return held.kept.launches.watchCommand?.({ taskId: held.row.launchName, command: undefined });
+      const token = held.kept.launches.launchTokenOf?.(held.row.launchName);
+      if (token === undefined || token === "ambiguous") {
+        return undefined;
+      }
+      return held.kept.launches.watchCommand?.({ taskId: held.row.launchName, token });
     },
     list: (row: ActiveTaskSummary): void => {
       runtime.listed.set(row.taskId, row);

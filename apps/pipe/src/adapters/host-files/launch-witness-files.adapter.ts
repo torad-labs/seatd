@@ -179,6 +179,21 @@ function readLaunchCallSync(dir: string, name: string): string | "ambiguous" | u
   return sole.callId;
 }
 
+/** The token of the one launch a name was announced with; `ambiguous` when more than one launch claims the name. */
+function readLaunchTokenSync(dir: string, name: string): string | "ambiguous" | undefined {
+  const sole = soleBindingOf(dir, name);
+  if (sole === undefined || sole === "ambiguous") {
+    return sole;
+  }
+  return sole.token;
+}
+/** What the launch's own shell appended to its arrival file; nothing when the hook made no such launch. */
+function readLaunchArrivalsSync(dir: string, token: string): string | undefined {
+  if (!TOKEN.test(token)) {
+    return undefined;
+  }
+  return readIfPresent(`${dir}/launches/${token}`);
+}
 interface LaunchRecord extends CallNames {
   readonly arrivals: string;
 }
@@ -203,7 +218,9 @@ export {
   announceLaunchSync,
   announceLegacyLaunchSync,
   createLaunchWitnessDirSync,
+  readLaunchArrivalsSync,
   readLaunchCallSync,
   readLaunchRecordSync,
+  readLaunchTokenSync,
   removeLaunchWitnessDirSync,
 };

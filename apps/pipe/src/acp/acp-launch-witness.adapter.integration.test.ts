@@ -1,6 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import type { StartForm } from "@seatd/host/process-start";
-import { hostProcesses } from "../composition/platform.ts";
+import { hostProcesses, hostStartForm } from "../composition/platform.ts";
 import {
   announcedCommand,
   CONVERSATION,
@@ -12,6 +11,7 @@ import {
   runHookOn,
   type SceneOptions,
   STEP,
+  stopNamed,
   waitReady,
 } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
@@ -29,12 +29,9 @@ afterAll(endOwned);
 
 const PLAIN: SceneOptions = { isScheduleDenied: false };
 const DENYING: SceneOptions = { isScheduleDenied: true };
-/** The forms a shim records a start in: the host's own, or the second `ps` prints where there is no `/proc`. */
-const RECORDED_FORMS: readonly StartForm[] = ["start", "utc-ctime-seconds"];
 
-async function stop(witnessDir: string, taskId: string, command: string | undefined): Promise<CommandStop> {
-  const launches = witnessLaunchesOf({ witnessDir, facts: hostProcesses });
-  const stopped = await launches.stopCommand({ taskId, command });
+async function stop(witnessDir: string, taskId: string): Promise<CommandStop> {
+  const stopped = await stopNamed(witnessLaunchesOf({ witnessDir, facts: hostProcesses }), taskId);
   return stopped.outcome;
 }
 
@@ -98,8 +95,11 @@ test("the shim records its shell's start as the host itself reads it, so one lif
       throw new Error("the launch was not recorded, or the host could not read its shell");
     }
     expect(identity.pid).toBe(child.pid);
-    // Equal as text in the form the shim wrote: a stop compares them and computes nothing.
-    expect(RECORDED_FORMS.map((form) => facts.startAs(read.value.start, form))).toContain(identity.start);
+    // The host's own form and the very start it reads: a stop compares them as text and computes nothing.
+    const own: string | undefined = hostStartForm();
+    expect(own).toBeDefined();
+    expect(identity.form === own).toBe(true);
+    expect(identity.start).toBe(read.value.start);
   });
 });
 
@@ -126,7 +126,7 @@ test("a command no launch was recorded for is answered as not identified while i
     const cmd = "exec sh -c 'printf r; exec sleep 600'";
     const child = launch(cmd);
     await waitReady(child);
-    expect(await stop(witness.dir, "call_unseen", cmd)).toBe("unidentified");
+    expect(await stop(witness.dir, "call_unseen")).toBe("unidentified");
     expect(isRunning(child)).toBe(true);
   });
 });

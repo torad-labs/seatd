@@ -20,6 +20,7 @@ import {
 import { type Launched, startedUnder } from "./_acp-reconnect-shells.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
+import { launchIdentityOf } from "./acp-launch-identity.policy.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 /*
@@ -177,8 +178,12 @@ test(
         if (record === undefined || record === "ambiguous") {
           throw new Error("no launch is recorded for the call");
         }
+        const launch = launchIdentityOf(record.arrivals);
+        if (launch.kind !== "one") {
+          throw new Error("the call's launch names no one shell");
+        }
         // The very shell, as the shim of an earlier build recorded it: its pid and start, with no version.
-        await Bun.write(`${old.dir}/launches/${record.token}`, record.arrivals.replace("v1 ", ""));
+        await Bun.write(`${old.dir}/launches/${record.token}`, `${launch.pid} ${launch.start}\n`);
         await lose(scene, old);
         await reopened(scene);
         const words = "State unknown: its record is from an older build, so it could not be verified.";

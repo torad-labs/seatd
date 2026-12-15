@@ -145,7 +145,10 @@ interface CarriedRead {
   readonly launch: LaunchIdentity | undefined;
   /** The recorded shell's group as the host answers for it; none when the record names no one process. */
   readonly group: WitnessedGroup | undefined;
-  /** For a shell that is not running: whether no process is left of its group; none when that was not read. */
+  /**
+   * For a group the recorded shell does not lead: whether the process table itself says no process of it is left;
+   * none when that was not read, or could not be.
+   */
   readonly isGroupEmpty: boolean | undefined;
 }
 
@@ -154,9 +157,9 @@ function unresolved(reason: UnresolvedReason): CarriedClass {
 }
 
 /**
- * `gone` is said only on positive evidence: the machine has rebooted since, or the recorded shell is not running and
- * the system knows no running process of its group. A recorded shell that is merely not the one running under its
- * pid now proves nothing of what it left behind.
+ * `gone` is said only on positive evidence: the machine has rebooted since, or the recorded shell does not lead its
+ * group and the process table says no process of that group is left. A recorded shell that is merely not the one
+ * running under its pid now proves nothing of what it left behind.
  */
 function carriedClassOf(read: CarriedRead): CarriedClass {
   const { launch, group } = read;

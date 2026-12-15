@@ -39,10 +39,10 @@ test.each([
   expect(originScopeOf(given.origin, given.host)).toBe(given.scope);
 });
 
-const ONE: LaunchIdentity = { kind: "one", pid: PID, start: START };
+const ONE: LaunchIdentity = { kind: "one", pid: PID, start: START, form: "ticks" };
 const LIVE: WitnessedGroup = { kind: "live", pgid: PID };
-const LEADERLESS: WitnessedGroup = { kind: "leaderless", pgid: PID };
-const ANOTHER_LIFE: WitnessedGroup = { kind: "gone" };
+const LEADERLESS: WitnessedGroup = { kind: "leaderless", pgid: PID, why: "absent" };
+const ANOTHER_LIFE: WitnessedGroup = { kind: "leaderless", pgid: PID, why: "replaced" };
 const UNVERIFIED: WitnessedGroup = { kind: "unverified", reason: "refused" };
 const RESTORED: CarriedClass = { kind: "restored" };
 const GONE: CarriedClass = { kind: "gone" };

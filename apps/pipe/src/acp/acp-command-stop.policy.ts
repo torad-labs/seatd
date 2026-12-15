@@ -1,19 +1,19 @@
-import type { ProcessFact, ProcessFacts, ProcessIdentity, Read } from "@seatd/host/process-facts.port";
-import type { StartForm } from "@seatd/host/process-start";
+import type { ProcessFact, Read } from "@seatd/host/process-facts.port";
+import type { ArrivalForm } from "./acp-launch-identity.policy.ts";
 
 /*
  * What a command stop may conclude about the process group of a witnessed launch (`acp-command-stop.adapter.ts`), from
  * what the host says of it. Nothing here does I/O.
  *
- * The witness names a launch by its shell's pid and the start of that pid's life. A process group is named by its
- * leader's pid, and a system gives no new process a pid that still names a process, a group or a session (POSIX
- * `fork`). So while the witnessed shell holds its pid, the group of that number is the launch's own; and once another
- * life holds the pid, the launch's group had emptied before. A group whose leader is gone is named by a number alone:
- * its members may be this launch's or another's that the number went to since, and nothing read here tells them apart.
+ * The witness names a launch by its shell's pid and the start of that pid's life. Everything is concluded from one
+ * read of that pid, which carries its start and its group together: two reads could each see another life of the
+ * pid. Only a start in the form this host writes its own in names one life (`acp-launch-identity.policy.ts`); a
+ * start to the second never says a process is the launch's, so it never authorizes a signal.
+ *
+ * A group is named by a number alone once its leader is not the witnessed shell. That such a group has ended is said
+ * only on the process table's own evidence (`groupMembersOf`), never because the leader went.
  */
 
-/** A start recorded as the host's own (`/proc/<pid>/stat`); the other form a shim records is a UTC ctime second. */
-const START_ITSELF = /^\d+$/u;
 const DEFUNCT_STATE = /^Z/u;
 const PS_ROW = /^\s*(?<pid>\d+)\s+(?<pgid>\d+)\s+(?<stat>\S+)\s*$/u;
 
@@ -21,64 +21,47 @@ const PS_ROW = /^\s*(?<pid>\d+)\s+(?<pgid>\d+)\s+(?<stat>\S+)\s*$/u;
 interface WitnessedLaunch {
   readonly pid: number;
   readonly start: string;
-}
-
-/** What the host says of the recorded pid, read in one turn with the decision made from it. */
-interface LeaderReads {
-  readonly identity: Read<ProcessIdentity>;
-  readonly fact: Read<ProcessFact>;
+  readonly form: ArrivalForm;
 }
 
 /**
- * The witnessed launch's process group: `live` is the group the witnessed shell still leads; `gone` is a launch whose
- * pid another life now holds; `leaderless` is a pid no live process holds, whose group the process table must answer
- * for; `unverified` is anything the host would not say, a start recorded in a form this host does not write (so no
- * life of the pid can be told from another), or a shell that leads no group of its own to signal.
+ * The witnessed launch's process group: `live` is the group the witnessed shell still leads, that very life of its
+ * pid; `leaderless` is a group of that number the witnessed shell does not lead (no live process has the pid, or
+ * another life of it does), whose members the process table must answer for; `unverified` is anything the host would
+ * not say, a start recorded in a form that names no one life on this host, or a shell that leads no group of its own.
  */
 type WitnessedGroup =
   | { readonly kind: "live"; readonly pgid: number }
-  | { readonly kind: "gone" }
-  | { readonly kind: "leaderless"; readonly pgid: number }
+  | { readonly kind: "leaderless"; readonly pgid: number; readonly why: "absent" | "replaced" }
   | { readonly kind: "unverified"; readonly reason: string };
 
-/** Why a launch whose shell still runs is not verified, as a stop's log says it. */
+/** Why a launch whose shell may still run is not verified, as a stop's log says it. */
 const UNVERIFIED: Readonly<Record<"form" | "group", string>> = {
-  form: "this host does not write a start in the form the launch's was recorded in",
+  form: "its start was not recorded in the form that names one life of a pid on this host",
   group: "the witnessed shell does not lead a process group of its own",
 };
 
-/** The form a shim recorded a start in (`acp-launch-witness.policy.ts`, `acp-launch-identity.policy.ts`). */
-function recordedFormOf(start: string): StartForm {
-  if (START_ITSELF.test(start)) {
-    return "start";
-  }
-  return "utc-ctime-seconds";
-}
-
 function witnessedGroupOf(
   launch: WitnessedLaunch,
-  reads: LeaderReads,
-  startAs: ProcessFacts["startAs"],
+  read: {
+    /** The one read of the recorded pid: its start and its group together. */
+    readonly fact: Read<ProcessFact>;
+    /** The form this host writes its own starts in (`ownFormOf`). */
+    readonly ownForm: ArrivalForm | undefined;
+  },
 ): WitnessedGroup {
-  const { identity, fact } = reads;
-  if (identity.kind === "unreadable") {
-    return { kind: "unverified", reason: identity.reason };
-  }
-  if (identity.kind === "absent") {
-    return { kind: "leaderless", pgid: launch.pid };
-  }
-  const written = startAs(identity.value.start, recordedFormOf(launch.start));
-  if (written === undefined) {
-    return { kind: "unverified", reason: UNVERIFIED.form };
-  }
-  if (written !== launch.start) {
-    return { kind: "gone" };
-  }
+  const { fact, ownForm } = read;
   if (fact.kind === "unreadable") {
     return { kind: "unverified", reason: fact.reason };
   }
   if (fact.kind === "absent") {
-    return { kind: "leaderless", pgid: launch.pid };
+    return { kind: "leaderless", pgid: launch.pid, why: "absent" };
+  }
+  if (ownForm === undefined || launch.form !== ownForm) {
+    return { kind: "unverified", reason: UNVERIFIED.form };
+  }
+  if (fact.value.start !== launch.start) {
+    return { kind: "leaderless", pgid: launch.pid, why: "replaced" };
   }
   if (fact.value.group !== launch.pid) {
     return { kind: "unverified", reason: UNVERIFIED.group };
@@ -93,22 +76,51 @@ interface ProcessRow {
   readonly state: string;
 }
 
-/** That listing as rows, every user's processes; a line that is not one is left out. */
-function processRowsOf(text: string): readonly ProcessRow[] {
+/** That listing as rows, every user's processes; nothing when any line of it is not a row, or it lists none. */
+function processRowsOf(text: string): readonly ProcessRow[] | undefined {
   const rows: ProcessRow[] = [];
   for (const line of text.split("\n")) {
-    const fields = PS_ROW.exec(line)?.groups;
-    if (fields !== undefined) {
+    if (line.trim().length > 0) {
+      const fields = PS_ROW.exec(line)?.groups;
+      if (fields === undefined) {
+        return undefined;
+      }
       rows.push({ pid: Number(fields.pid), pgid: Number(fields.pgid), state: fields.stat ?? "" });
     }
+  }
+  if (rows.length === 0) {
+    return undefined;
   }
   return rows;
 }
 
-/** Whether any process of the group still runs: one that has exited and waits to be reaped (state `Z`) does not. */
-function hasLiveMember(rows: readonly ProcessRow[], pgid: number): boolean {
-  return rows.some((row) => row.pgid === pgid && !DEFUNCT_STATE.test(row.state));
+/**
+ * A listing of every process as a whole table: its rows, or nothing when it is not one. Every whole table lists the
+ * process that asked for it, so one that leaves it out was cut short, or is of another pid space.
+ */
+function wholeTableOf(text: string, ownPid: number): readonly ProcessRow[] | undefined {
+  const rows = processRowsOf(text);
+  if (rows?.some((row) => row.pid === ownPid) !== true) {
+    return undefined;
+  }
+  return rows;
 }
 
-export type { LeaderReads, ProcessRow, WitnessedGroup, WitnessedLaunch };
-export { hasLiveMember, processRowsOf, witnessedGroupOf };
+/**
+ * What a listing says of a group: `running` when a member still runs; `exited` when it lists members and every one
+ * has exited and waits to be reaped (state `Z`); `unlisted` when it lists no member at all, which proves nothing of a
+ * group the system knows.
+ */
+function groupMembersOf(rows: readonly ProcessRow[], pgid: number): "running" | "exited" | "unlisted" {
+  const members = rows.filter((row) => row.pgid === pgid);
+  if (members.length === 0) {
+    return "unlisted";
+  }
+  if (members.some((row) => !DEFUNCT_STATE.test(row.state))) {
+    return "running";
+  }
+  return "exited";
+}
+
+export type { ProcessRow, WitnessedGroup, WitnessedLaunch };
+export { groupMembersOf, processRowsOf, wholeTableOf, witnessedGroupOf };

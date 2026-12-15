@@ -8,6 +8,7 @@ import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { createSessionMembership } from "@seatd/host/session-membership";
 import { signalNumbersOf } from "@seatd/host/signal-numbers";
+import { type ArrivalForm, ownFormOf } from "../acp/acp-launch-identity.policy.ts";
 import { createPipeEscapeDeps } from "../pipe/pipe-escape.adapter.ts";
 import { createPipeEscape, type PipeEscape } from "../pipe/pipe-escape.service.ts";
 import type { PipeHost } from "../pipe/pipe-run.types.ts";
@@ -119,6 +120,11 @@ function hostBootId(): string | undefined {
   return undefined;
 }
 
+/** The form this host writes a process's start in (`ownFormOf`); none on a platform seatd does not run on. */
+function hostStartForm(): ArrivalForm | undefined {
+  return ownFormOf(hostPlatformOf(process.platform) ?? "");
+}
+
 /** Reads `pid`'s recorded process start in Claude Code's platform format (Linux ticks, macOS UTC ctime). */
 function readProcStart(pid: number): Promise<string | undefined> {
   const host = hostProcessFacts();
@@ -132,4 +138,4 @@ function readProcStart(pid: number): Promise<string | undefined> {
   return Promise.resolve(identity.value.start);
 }
 
-export { hostBootId, hostPidDomain, hostProcesses, pipeEscape, pipeHost, readProcStart };
+export { hostBootId, hostPidDomain, hostProcesses, hostStartForm, pipeEscape, pipeHost, readProcStart };

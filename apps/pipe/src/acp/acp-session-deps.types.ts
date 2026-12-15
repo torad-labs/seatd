@@ -37,26 +37,22 @@ type CommandStop =
   | "unversioned";
 
 /**
- * The command a `stop_task` names: its task, which is the `run_command` call itself or the task `agy` made of that
- * call when it left the command running, and its command line.
+ * The command a `stop_task` names: the launch its invocation was bound to, by that launch's own token. The task is
+ * named for the log alone, and is never looked up.
  */
 interface CommandStopTarget {
   readonly taskId: string;
-  readonly command: string | undefined;
+  /** The token the connection's hook gave the invocation; none for an invocation no launch was bound to. */
+  readonly token: string | undefined;
 }
 
 /**
- * What a command stop did. A signalled launch carries every name it is known by; one not yet seen to end also
- * carries `ended`, which settles `true` once its whole group is seen to have ended and `false` when its connection
- * closes first, with nothing seen.
+ * What a command stop did. A signalled launch not yet seen to end carries `ended`, which settles `true` once its whole
+ * group is seen to have ended and `false` when its connection closes first, with nothing seen.
  */
 type CommandStopResult =
-  | { readonly outcome: "stopped"; readonly knownAs?: readonly string[] | undefined }
-  | {
-      readonly outcome: "pending";
-      readonly knownAs?: readonly string[] | undefined;
-      readonly ended: Promise<boolean>;
-    }
+  | { readonly outcome: "stopped" }
+  | { readonly outcome: "pending"; readonly ended: Promise<boolean> }
   | { readonly outcome: Exclude<CommandStop, "stopped" | "pending"> };
 
 /**
@@ -64,6 +60,11 @@ type CommandStopResult =
  * connection ran, and only for them: no other connection's calls are seen or stopped through it.
  */
 interface ConnectionLaunches {
+  /**
+   * The token of the one launch the witness recorded under a name `agy` itself gave (a call's id, or the task it made
+   * of the call); `ambiguous` when more than one launch claims the name, nothing when none does.
+   */
+  launchTokenOf?(name: string): string | "ambiguous" | undefined;
   /**
    * Stops only through a handle bound to this invocation. Without one, it must not signal or report exit. A launch
    * already signalled is not signalled again: a second stop of it waits on the same exit.

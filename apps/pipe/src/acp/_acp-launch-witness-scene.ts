@@ -2,6 +2,7 @@ import { type End, endEach, type Killer, own, ownChild, waitFor } from "./_acp-o
 import type { JsonRecord } from "./acp.types.ts";
 import { parseJsonRecordLine, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { createLaunchWitness, type LaunchWitness, recordedLaunchOf } from "./acp-launch-witness.adapter.ts";
+import type { CommandStopResult, ConnectionLaunches } from "./acp-session-deps.types.ts";
 
 /*
  * One launch-witness test's world (`acp-launch-witness.adapter.integration.test.ts`): a witness of its own, the hook
@@ -158,6 +159,27 @@ function launchesIn(witness: LaunchWitness, ...names: readonly string[]): readon
   return names.filter((name) => recordedLaunchOf(witness.dir, name)?.identity.kind === "one").toSorted();
 }
 
+/**
+ * Stops the launch `agy` announced under `name`, as a row bound to that launch does: by the launch's own token. A
+ * name more than one launch claims binds to none, and is answered so.
+ */
+function stopNamed(launches: ConnectionLaunches, name: string): Promise<CommandStopResult> {
+  const token = launches.launchTokenOf?.(name);
+  if (token === "ambiguous") {
+    return Promise.resolve({ outcome: "ambiguous" });
+  }
+  return launches.stopCommand({ taskId: name, token });
+}
+
+/** Watches the launch announced under `name` with no signal; nothing when the name binds to no one launch. */
+function watchNamed(launches: ConnectionLaunches, name: string): Promise<boolean> | undefined {
+  const token = launches.launchTokenOf?.(name);
+  if (token === undefined || token === "ambiguous") {
+    return undefined;
+  }
+  return launches.watchCommand?.({ taskId: name, token });
+}
+
 function isRunning(child: Launched): boolean {
   return child.exitCode === null && child.signalCode === null;
 }
@@ -264,5 +286,7 @@ export {
   runHook,
   runHookOn,
   STEP,
+  stopNamed,
   waitReady,
+  watchNamed,
 };

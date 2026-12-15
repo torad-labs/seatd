@@ -138,7 +138,12 @@ async function stopCommandTask(
     answer(state, stop, { owner: "command", outcome: "unidentified" });
     return;
   }
-  const result = await launches.stopCommand({ taskId: target.launchName, command: target.command });
+  const token = launches.launchTokenOf?.(target.launchName);
+  if (token === "ambiguous") {
+    answer(state, stop, { owner: "command", outcome: "ambiguous" });
+    return;
+  }
+  const result = await launches.stopCommand({ taskId: target.taskId, token });
   if (result.outcome === "stopped") {
     endStopped(state, stop);
     answer(state, stop, { owner: "command", outcome: "stopped" });

@@ -1,6 +1,10 @@
 import { pipeBindings } from "./composition/pipe-bindings.ts";
 import { pipeEscape, pipeHost } from "./composition/platform.ts";
-import { ACP_LAUNCH_HOOK_FLAG, ACP_MODE_FLAG } from "./pipe/pipe-model-launch.policy.ts";
+import {
+  ACP_LAUNCH_HOOK_FLAG,
+  ACP_LAUNCH_START_FLAG,
+  ACP_MODE_FLAG,
+} from "./pipe/pipe-model-launch.policy.ts";
 import { createPipeProcessDeps } from "./pipe/pipe-process.adapter.ts";
 import { runPipe } from "./pipe/pipe-run.service.ts";
 
@@ -11,6 +15,9 @@ const SYNC_AGY_FLAG = "--sync-agy";
 async function runPipeCommand(args: readonly string[]): Promise<number> {
   if (args[0] === ACP_LAUNCH_HOOK_FLAG) {
     return await pipeBindings.runAcpLaunchHook(args.slice(1));
+  }
+  if (args[0] === ACP_LAUNCH_START_FLAG) {
+    return pipeBindings.runAcpLaunchStart(args.slice(1));
   }
   const escaped = await pipeEscape().run(args);
   if (escaped !== undefined) {

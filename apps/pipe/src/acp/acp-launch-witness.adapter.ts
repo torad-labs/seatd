@@ -6,7 +6,7 @@ import {
   removeLaunchWitnessDirSync,
 } from "../adapters/host-files/launch-witness-files.adapter.ts";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
-import { ACP_LAUNCH_HOOK_FLAG } from "../pipe/pipe-model-launch.policy.ts";
+import { ACP_LAUNCH_HOOK_FLAG, ACP_LAUNCH_START_FLAG } from "../pipe/pipe-model-launch.policy.ts";
 import { generationOf } from "./acp-carried-records.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { parseJsonRecordLine } from "./acp-json.policy.ts";
@@ -134,7 +134,8 @@ function createLaunchWitness(options: LaunchWitnessOptions): LaunchWitness | und
       if (realShell === null) {
         return [];
       }
-      return [{ name: shell, script: launchShimOf({ dir, realShell, scope: scopeOf(dir) }) }];
+      const helper = [self.path, ...self.leadingArgs, ACP_LAUNCH_START_FLAG];
+      return [{ name: shell, script: launchShimOf({ dir, realShell, scope: scopeOf(dir), helper }) }];
     });
     try {
       createLaunchWitnessDirSync(root, name, {

@@ -92,34 +92,40 @@ function readRowsSync(dir: string): readonly string[] {
 
 /** What may name a launch's marker: an invocation token as the hook mints it. */
 const TOKEN = /^[\w-]{1,128}$/u;
-
 /**
- * Records that a launch's group was sent its one stop signal, so that no later connection or translator sends
- * another. Written once the signal has been delivered: a marker never says more than was done.
+ * Writes what a stop has done to a launch (`acp-command-stop-markers.adapter.ts`), whole or not at all, so that no
+ * later connection or translator sends the launch another signal.
  */
-function noteSignalledSync(dir: string, token: string): void {
+function writeStopMarkSync(dir: string, token: string, text: string): void {
   if (!TOKEN.test(token)) {
-    return;
+    throw new Error("a stop's mark names no launch");
   }
   mkdirSync(`${dir}/signalled`, { recursive: true, mode: PRIVATE_FOLDER });
-  writeFileSync(`${dir}/signalled/${token}`, "", { mode: PRIVATE_FILE });
+  replacePrivateFileSync(`${dir}/signalled/${token}`, text);
 }
-
-/** Whether a launch's group was already sent its stop signal, by this connection or an earlier one. */
-function wasSignalledSync(dir: string, token: string): boolean {
+/** A launch's stop mark as text; nothing when the folder has none for it. */
+function readStopMarkSync(dir: string, token: string): string | undefined {
   if (!TOKEN.test(token)) {
-    return false;
+    return undefined;
   }
   try {
-    return lstatSync(`${dir}/signalled/${token}`).isFile();
+    const stats = lstatSync(`${dir}/signalled/${token}`);
+    if (!stats.isFile() || stats.size > RECORD_BYTES) {
+      throw new Error("a stop's mark is not a record");
+    }
+    return readFileSync(`${dir}/signalled/${token}`, "utf8");
   } catch (error: unknown) {
     if (ABSENT.has(codeOf(error) ?? "")) {
-      return false;
+      return undefined;
     }
     throw error;
   }
 }
-
+function removeStopMarkSync(dir: string, token: string): void {
+  if (TOKEN.test(token)) {
+    rmSync(`${dir}/signalled/${token}`, { force: true });
+  }
+}
 /** Removes what only a running connection needs, and leaves the folder's records. */
 function retireLaunchWitnessDirSync(dir: string): void {
   for (const part of MACHINERY) {
@@ -190,14 +196,15 @@ function listLaunchWitnessDirsSync(root: string, limit: number): readonly string
 export {
   claimSync,
   listLaunchWitnessDirsSync,
-  noteSignalledSync,
   readOwnerSync,
   readRowSync,
   readRowsSync,
+  readStopMarkSync,
   removeRowSync,
+  removeStopMarkSync,
   retireLaunchWitnessDirSync,
   unclaimSync,
-  wasSignalledSync,
   writeOwnerSync,
   writeRowSync,
+  writeStopMarkSync,
 };

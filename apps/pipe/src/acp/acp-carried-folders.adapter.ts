@@ -5,6 +5,7 @@ import {
   readRowsSync,
 } from "../adapters/host-files/launch-carry-files.adapter.ts";
 import { readLaunchRecordSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
+import { hostStartForm } from "../composition/platform.ts";
 import { type CarriedClass, carriedClassOf, originScopeOf } from "./acp-carried-launches.policy.ts";
 import {
   type CarriedRowRecord,
@@ -19,7 +20,7 @@ import { groupStateOf } from "./acp-command-group.adapter.ts";
 import { type WitnessLaunches, witnessLaunchesOf } from "./acp-command-stop.adapter.ts";
 import { type WitnessedGroup, witnessedGroupOf } from "./acp-command-stop.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { type LaunchIdentity, launchIdentityOf } from "./acp-launch-identity.policy.ts";
+import { type ArrivalForm, type LaunchIdentity, launchIdentityOf } from "./acp-launch-identity.policy.ts";
 import { launchNameOfTask } from "./acp-launch-witness.policy.ts";
 import type { ActiveTaskSummary } from "./acp-task.types.ts";
 
@@ -42,6 +43,8 @@ interface RuntimeFoldersOptions {
   /** The host's process reads; none on a platform seatd does not run on, where nothing is verified or kept. */
   facts(): ProcessFacts | undefined;
   readonly host: { readonly pidDomain: string | undefined; readonly bootId: string | undefined };
+  /** The form this host writes its own starts in; the platform's unless given. */
+  readonly ownForm?: ArrivalForm | undefined;
   /** The translator's own process, as its holder record names it; read from the host unless given. */
   readonly self?: { readonly pid: number; readonly start: string } | undefined;
   log(line: string): void;
@@ -129,6 +132,7 @@ function keep(runtime: Runtime, dir: string, owner: FolderOwner): void {
     launches: witnessLaunchesOf({
       witnessDir: dir,
       facts: (): ProcessFacts | undefined => options.facts(),
+      ownForm: options.ownForm,
       log: (line: string): void => options.log(line),
     }),
   });
@@ -188,14 +192,13 @@ async function classIn(
   let isGroupEmpty: boolean | undefined;
   const facts = factsOf(runtime.options);
   if (scope === "same" && launch?.kind === "one" && facts !== undefined) {
-    group = witnessedGroupOf(
-      launch,
-      { identity: facts.identity(launch.pid), fact: facts.fact(launch.pid) },
-      facts.startAs,
-    );
-    if (group.kind === "leaderless" || group.kind === "gone") {
-      // The shell is not running. What it left is known by its group's number, which was the shell's own pid.
-      isGroupEmpty = (await groupStateOf(launch.pid)) === "gone";
+    group = witnessedGroupOf(launch, {
+      fact: facts.fact(launch.pid),
+      ownForm: runtime.options.ownForm ?? hostStartForm(),
+    });
+    if (group.kind === "leaderless") {
+      // The recorded shell does not lead the group. What is left of it is known by its number, the shell's own pid.
+      isGroupEmpty = (await groupStateOf(group.pgid)) === "gone";
     }
   }
   return carriedClassOf({ scope, launch, group, isGroupEmpty });

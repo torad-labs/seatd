@@ -8,6 +8,8 @@ import {
   launchCall,
   ownGroup,
   type Scene,
+  stopNamed,
+  watchNamed,
 } from "./_acp-launch-witness-scene.ts";
 import { endOwned, ownFolder } from "./_acp-owned-processes.ts";
 import { type WitnessLaunches, witnessLaunchesOf } from "./acp-command-stop.adapter.ts";
@@ -70,7 +72,7 @@ test("a watch signals nothing, and says the command gone only once every process
     const { child, said } = await serving(scene, "call-watch");
     const endGroup = ownGroup(process, child);
     try {
-      const watched = launchesOf(scene).watchCommand?.({ taskId: "call-watch", command: undefined });
+      const watched = watchNamed(launchesOf(scene), "call-watch");
       expect(await after(watched, SEVERAL_LOOKS_MS)).toBe("watching");
       expect(isProcessRunning(child.pid)).toBe(true);
       // The test's own end of it: the watch says the exit when it happens.
@@ -90,15 +92,15 @@ test("a stop of a command already watched still signals it, once, and both wait 
     const endGroup = ownGroup(process, child);
     try {
       const launches = launchesOf(scene);
-      const target = { taskId: "call-both", command: undefined };
-      const watched = launches.watchCommand?.(target);
-      const first = await launches.stopCommand(target);
+      const target = "call-both";
+      const watched = watchNamed(launches, target);
+      const first = await stopNamed(launches, target);
       await said.until("term");
-      const second = await launches.stopCommand(target);
+      const second = await stopNamed(launches, target);
       // The stop's watch is the one begun before it, and a watch asked for after the stop is the same again.
       expect(watchOf(first)).toBe(watchOf(second));
       expect(watched).toBe(watchOf(first));
-      expect(launches.watchCommand?.(target)).toBe(watchOf(first));
+      expect(watchNamed(launches, target)).toBe(watchOf(first));
       expect(isProcessRunning(child.pid)).toBe(true);
       endGroup();
       expect(await watched).toBe(true);
@@ -114,8 +116,8 @@ test("a command that had ended by itself is seen gone at once, and a launch no h
     const child = await launchCall(scene, { callId: "call-done", command: "echo ready" });
     await child.exited;
     const launches = launchesOf(scene);
-    expect(await launches.watchCommand?.({ taskId: "call-done", command: undefined })).toBe(true);
-    expect(launches.watchCommand?.({ taskId: "call-never", command: undefined })).toBeUndefined();
+    expect(await watchNamed(launches, "call-done")).toBe(true);
+    expect(watchNamed(launches, "call-never")).toBeUndefined();
   });
 });
 
@@ -125,7 +127,7 @@ test("a watch whose connection closes ends with nothing seen, and its command ru
     const endGroup = ownGroup(process, child);
     try {
       const launches = launchesOf(scene);
-      const watched = launches.watchCommand?.({ taskId: "call-closing", command: undefined });
+      const watched = watchNamed(launches, "call-closing");
       launches.close();
       expect(await watched).toBe(false);
       expect(isProcessRunning(child.pid)).toBe(true);
@@ -149,7 +151,7 @@ test("what a shell left running after it exited is watched until it has ended to
       const left = Number((await said.until("ready")).split("\n")[0]);
       expect(Number.isSafeInteger(left) && left > 1).toBe(true);
       await child.exited;
-      const watched = launchesOf(scene).watchCommand?.({ taskId: "call-orphan", command: undefined });
+      const watched = watchNamed(launchesOf(scene), "call-orphan");
       expect(await after(watched, SEVERAL_LOOKS_MS)).toBe("watching");
       expect(isProcessRunning(left)).toBe(true);
       endFolder();

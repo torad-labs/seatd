@@ -6,13 +6,14 @@ import {
   isProcessRunning,
   type Launched,
   recorded,
+  stopNamed,
 } from "./_acp-launch-witness-scene.ts";
 import { endOwned, own, ownChild } from "./_acp-owned-processes.ts";
 import { parseClaudeArgs } from "./acp-args.policy.ts";
 import { parseAcpBridgeConfig } from "./acp-bridge-config.policy.ts";
 import { createBunAcpConnection } from "./acp-channel.adapter.ts";
 import { createConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
-import type { CommandStopResult } from "./acp-session-deps.types.ts";
+import type { CommandStopResult, ConnectionLaunches } from "./acp-session-deps.types.ts";
 
 afterAll(endOwned);
 
@@ -55,6 +56,14 @@ function makeWorld(): World {
   return world;
 }
 
+function launchesOf(world: World): ConnectionLaunches {
+  const { launches } = world.connection;
+  if (launches === undefined) {
+    throw new Error("the connection has no launches");
+  }
+  return launches;
+}
+
 /** One call as `agy` makes it: the hook binds it, and the shim on PATH records the shell that runs it. */
 async function launchRecorded(world: World, callId: string): Promise<Launched> {
   const command = await announcedCommand(world.witness, commandCall(callId, COMMAND));
@@ -89,9 +98,7 @@ test("the connection stops a witnessed background command through its own witnes
   const world = makeWorld();
   const child = await launchRecorded(world, "call-wire-1");
   expect(isProcessRunning(child.pid)).toBe(true);
-  const result = await world.connection.launches?.stopCommand({ taskId: "call-wire-1", command: COMMAND });
-  // The launch answers by every name the hook bound it to, the call's own among them.
-  expect(result).toHaveProperty("knownAs", expect.arrayContaining(["call-wire-1"]));
+  const result = await stopNamed(launchesOf(world), "call-wire-1");
   expect(await isSeenEnded(result)).toBe(true);
   expect(isProcessRunning(child.pid)).toBe(false);
   await child.exited;
@@ -101,7 +108,7 @@ test("the connection stops a witnessed background command through its own witnes
 test("the connection refuses a task no launch of which was recorded, and a running command is left alone", async () => {
   const world = makeWorld();
   const child = await launchRecorded(world, "call-wire-2");
-  const result = await world.connection.launches?.stopCommand({ taskId: "never-recorded", command: COMMAND });
+  const result = await stopNamed(launchesOf(world), "never-recorded");
   expect(result).toEqual({ outcome: "unidentified" });
   expect(isProcessRunning(child.pid)).toBe(true);
 });

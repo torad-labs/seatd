@@ -25,6 +25,8 @@ import { withPermissionMode } from "./pipe-permission-mode.policy.ts";
 const ACP_MODE_FLAG = "--acp";
 /** The translator's own hook for `agy`, started by `agy` itself (`acp/acp-launch-witness.adapter.ts`). */
 const ACP_LAUNCH_HOOK_FLAG = "--acp-launch-hook";
+/** The translator's own answer to a launch shim that asks for its start (`acp/acp-launch-start.adapter.ts`). */
+const ACP_LAUNCH_START_FLAG = "--acp-launch-start";
 
 /** Match a bridge executable before interpreting its mode flag; a plain program can have a flag of the same name. */
 function usesAcpMode(
@@ -200,6 +202,7 @@ function rollbackArgvOf(
 
 export {
   ACP_LAUNCH_HOOK_FLAG,
+  ACP_LAUNCH_START_FLAG,
   ACP_MODE_FLAG,
   initialLaunchArgvOf,
   isNativeDesktopProgram,

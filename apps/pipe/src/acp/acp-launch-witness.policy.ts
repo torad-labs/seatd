@@ -125,17 +125,26 @@ const STAT_START_WORD = 20;
 
 /**
  * The shim only records the binding its own hook attached, strips the comment, and execs the original argv. What it
- * records is its pid and the start of that pid's life, which `exec` keeps: `/proc/<pid>/stat`'s start on Linux, and
- * where there is no `/proc` (macOS) the start's second as `ps` writes it in UTC. Both are forms the host's own
- * process reads write (`@seatd/host/process-start`), so a stop compares them for equality and never by time. The
- * line begins with the record's version (`acp-launch-identity.policy.ts`), so a later build never reads it as
- * something else. A shim that cannot read its start records nothing, and the command runs all the same.
+ * records is its pid and the start of that pid's life, which `exec` keeps, in the form the host itself writes one
+ * (`acp-launch-identity.policy.ts`): `/proc/<pid>/stat`'s start on Linux, read by the shim; and where there is no
+ * `/proc` (macOS), what the translator's own program answers when the shim asks it for the shim's start (`helper`,
+ * `acp-launch-start.adapter.ts`), while the shim still runs and waits. A stop compares such a start for equality
+ * and never by time. Where neither can be had, the shim records the start's second as `ps` writes it in UTC, which
+ * says a launch was made and never which life of the pid it is. The line begins with the record's version, so a
+ * later build never reads it as something else. A shim that cannot read its start at all records nothing, and the
+ * command runs all the same.
  */
 function launchShimOf(options: {
   readonly dir: string;
   readonly realShell: string;
   readonly scope: string;
+  /** The words that run this program to answer a process's own start; none where it cannot be run. */
+  readonly helper?: readonly string[] | undefined;
 }): string {
+  let askHelper = "false";
+  if (options.helper !== undefined && options.helper.length > 0) {
+    askHelper = `${options.helper.map(shellWord).join(" ")} "$$" 2>/dev/null`;
+  }
   return `#!/bin/sh
 __seatd_d=${shellWord(options.dir)}
 __seatd_mark=${shellWord(launchPrefix(options.scope))}
@@ -166,11 +175,17 @@ if [ "\${1-}" = -c ] && [ "$#" -ge 2 ]; then
                 IFS= read -r __seatd_stat < "/proc/$$/stat" || exit
                 __seatd_close=') '
                 set -- \${__seatd_stat##*"$__seatd_close"}
-                __seatd_start=\${${STAT_START_WORD}-}
+                [ -n "\${${STAT_START_WORD}-}" ] || exit
+                __seatd_start="ticks \${${STAT_START_WORD}}"
               else
-                __seatd_start=$(LC_ALL=C TZ=UTC /bin/ps -o lstart= -p "$$") || exit
+                __seatd_start=$(${askHelper}) || __seatd_start=
+                if [ -z "$__seatd_start" ]; then
+                  __seatd_second=$(LC_ALL=C TZ=UTC /bin/ps -o lstart= -p "$$") || exit
+                  [ -n "$__seatd_second" ] || exit
+                  __seatd_start="ctime $__seatd_second"
+                fi
               fi
-              [ -n "$__seatd_start" ] && printf '${ARRIVAL_VERSION} %s %s\\n' "$$" "$__seatd_start" >> "$__seatd_file"
+              printf '${ARRIVAL_VERSION} %s %s\\n' "$$" "$__seatd_start" >> "$__seatd_file"
             ) </dev/null >/dev/null 2>&1
           fi
           __seatd_body=\${2#*"$__seatd_lf"}
