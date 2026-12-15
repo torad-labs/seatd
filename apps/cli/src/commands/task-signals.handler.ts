@@ -21,6 +21,18 @@ export async function taskSignalsCommand(
     });
   }
   const outcome = await client.call("taskSignals", { args: command.request, read: readTaskSignalReply });
+  if (command.isJsonl && outcome.ok) {
+    const { events } = outcome.value;
+    if (!Array.isArray(events)) {
+      return reportFailure(report, {
+        failure: { error: "PROTOCOL", reason: "expected task signal events", exitCode: EXIT_CODE.refused },
+      });
+    }
+    for (const event of events) {
+      report.output.out(JSON.stringify(event));
+    }
+    return EXIT_CODE.ok;
+  }
   return reportOutcome(report, {
     outcome,
     view: (wire: JsonObject) => {

@@ -858,7 +858,7 @@ Use a seat name or its current `seat_<episode>` ID. This local seat identifier i
 seatd task-signals SEAT enable EPISODE_ID ROLE [PARENT_TASK_ID] --json
 seatd task-signals SEAT report TASK_ID intervention|correction|completion --json
 seatd task-signals SEAT report TASK_ID verifier pass|fail --json
-seatd task-signals SEAT events TASK_ID [AFTER_EVENT_ID] [--timeout DURATION] --json
+seatd task-signals SEAT events TASK_ID [AFTER_EVENT_ID] [--timeout DURATION] [--json | --jsonl]
 seatd task-signals SEAT disable
 ```
 
@@ -874,20 +874,41 @@ seat or other service enables signals. There is no retroactive capture.
    not an inferred process relationship.
 2. Pass the returned `task_id` on each report and read. Only the four report kinds above are accepted;
    `result` on a verifier event is exactly `pass` or `fail`. A report is an assertion by the host, not
-   seatd's judgment. An exit or idle seat is never a completion or a grade. A task completes once: a second
-   `completion` for the same `task_id` is refused `BACKEND_DENIED` and adds no event.
+   seatd's judgment. An exit or idle seat is never a completion or a grade. A second manual `completion`
+   is refused with `BACKEND_DENIED` until a successful fleet retry starts a new attempt.
 3. Read `result.events` in order. Without a cursor this returns the current in-memory window (last 64 events).
    With the last `event_id`, it returns later events or waits for one (empty array on timeout): up to
    `--timeout` (such as `500ms` or `30s`), by default and at most 294 seconds, which leaves the reply time to
    arrive within the connection's 300 seconds. On the wire, `timeoutMs` may be 0 to 300,000.
    An unknown or evicted cursor is refused; omit it to start from the current window. A reader already waiting
-   at exit receives `seat_exited`; there is no post-exit history. Deduplicate receipts and reads by `event_id`.
+   at exit receives `seat_exited` last; there is no post-exit history. Deduplicate receipts and reads by `event_id`.
 4. **Disable with one command**: `seatd task-signals SEAT disable`. It ends pending reads and drops consent and
    history. Disabling a parent removes only `parent_task_id` from an active child's opening event: the event, its
    `event_id` and the child's separate consent stay, so the child's readers keep their cursors. A parent that ends
    any other way, by seat exit or a new run, stays linked in its children's windows as an observed fact. Seat exit or daemon restart also ends consent, even if a holder restores the seat. New runs, children
    and re-enablement never inherit the old task. A new enable returns a new task ID; stale reports are refused.
    Disabling cannot recall output already received by another program.
+
+**Export or follow.** On `events` only, `--jsonl` prints one validated event per line, without a CLI
+envelope. Each invocation returns one batch. A timeout succeeds with empty stdout. To follow, repeat the
+second command with the last `event_id` consumed, keeping the same cursor after an empty batch. Stop after
+`seat_exited` or an error.
+
+```sh
+seatd task-signals "$seat" events "$task" --jsonl
+seatd task-signals "$seat" events "$task" "$cursor" --jsonl --timeout 30s
+```
+
+**What arrives automatically.** While enabled, a seat's fleet `report` contributes `completion`, `block`
+contributes `intervention`, and `verify` or `fail` contributes a passing or failing `verifier`. Replaying an
+unchanged transition adds nothing. `review --check` includes the exit code, Git commit and output digest;
+a nonzero exit is reported best-effort without changing the task or replacing a prior verdict. A retry
+goes to the new owner's stream. Only that seat's own opt-in applies. Fleet never enables signals itself.
+
+The daemon also observes entry into waiting, open pipe approvals and questions, idle stretches of at
+least 60 seconds, and measured token caps. These are observations, not requests for action. An abnormal
+exit delivers `exit_status` and `seat_exited` in one batch; a normal exit or confirmed host kill delivers
+only `seat_exited`. See the [closed event schema](agent-integration.md#task-signal-records).
 
 Signals do not enter `subscribe`, the terminal, seat metadata, logs or SQLite. There is no remote sink, grader,
 prompt, transcript, tool body, seat name, path or free-text field. Timestamps are Unix milliseconds. A synthetic

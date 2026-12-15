@@ -11,7 +11,7 @@ import { cellSafe } from "../style/cells.policy.ts";
 import { inspectReport, prepareReviewCheck, reviewWorktree } from "./fleet-review.adapter.ts";
 
 type ReviewContext = CommandContext & { readonly root: string };
-type ReviewRequest = Extract<FleetRequest, { action: "show" | "verify" }>;
+type ReviewRequest = Extract<FleetRequest, { action: "show" | "verify" | "check-failed" }>;
 type Reply = Extract<ReturnType<typeof readFleetReply>, { ok: true }>["value"];
 type Inspection = Awaited<ReturnType<typeof inspectReport>> & {
   readonly repo: string;
@@ -181,6 +181,18 @@ async function checked(review: Inspection, program: string, context: ReviewConte
     return reportFailure(report, { failure: reasonOf(error) });
   }
   if (check.exitCode !== 0) {
+    // This is a notification, not a transition. A missing or older daemon cannot change the check's verdict.
+    await publish(
+      {
+        action: "check-failed",
+        id: task.id,
+        attempt: task.attempt,
+        exitCode: check.exitCode,
+        commit,
+        digest: check.digest,
+      },
+      context,
+    ).catch((error: unknown) => err(reasonOf(error)));
     return finish(report, after, refused(`the check exited ${check.exitCode}`));
   }
   if (!after.isClean || after.head !== commit) {

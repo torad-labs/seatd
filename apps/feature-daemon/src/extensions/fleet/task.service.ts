@@ -2,11 +2,14 @@ import type { FleetRequest, FleetTask } from "@seatd/protocol/fleet";
 import { fleetCheckVerifier, matchesFleetArtifact } from "@seatd/protocol/fleet-fields";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { isClaimed, nextTaskState } from "./task.machine.ts";
-import { credit, elapsed, type Usage } from "./task-accounting.policy.ts";
+import { BUDGET_EXHAUSTED, credit, elapsed, type Usage } from "./task-accounting.policy.ts";
 import { releaseDependents, schedule } from "./task-scheduling.service.ts";
 import type { TaskStore } from "./task-store.port.ts";
 
-type Mutation = Exclude<FleetRequest, { action: "snapshot" | "watch" | "show" | "dispatch" }>;
+type Mutation = Exclude<
+  FleetRequest,
+  { action: "snapshot" | "watch" | "show" | "dispatch" | "check-failed" }
+>;
 type Assignment = Extract<Mutation, { action: "assign" }>;
 type Update = Exclude<Mutation, Assignment>;
 type Change = Result<FleetTask, string>;
@@ -212,7 +215,7 @@ function transition(store: TaskStore, task: FleetTask, request: Step, input: Inp
     task.budgetTokens !== undefined &&
     (task.tokens ?? 0) >= task.budgetTokens
   ) {
-    return err("task budget exhausted; approve a larger budget first");
+    return err(BUDGET_EXHAUSTED);
   }
   const state = nextTaskState(task.state, request.action);
   if (state === undefined) {
@@ -267,6 +270,7 @@ interface TaskManager {
   accountAttempt(key: Attempt, delta: Usage): void;
 }
 
+export type { Mutation };
 export function createTaskManager(store: TaskStore): TaskManager {
   return {
     list: (now: number): readonly FleetTask[] => store.list().map((task) => elapsed(task, now)),

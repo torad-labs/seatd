@@ -60,6 +60,24 @@ const verified: FleetTask = {
   corrections: 0,
 };
 
+test("a failed check names an attempt, nonzero exit and exact Git and digest identities only", () => {
+  const failure = { action: "check-failed", id: assignment.id, attempt: 1, exitCode: 1, ...check };
+  expect(parseFleetRequest(failure).ok).toBe(true);
+  expect(parseFleetRequest({ ...failure, commit: check.digest }).ok).toBe(true);
+  for (const bad of [
+    { attempt: 0 },
+    { exitCode: 0 },
+    { exitCode: -1 },
+    { exitCode: 0.5 },
+    { commit: "abc1234" },
+    { digest: commit },
+    { program: check.digest },
+    { output: "private" },
+  ]) {
+    expect(parseFleetRequest({ ...failure, ...bad }).ok).toBe(false);
+  }
+});
+
 test("only verify can carry check evidence, and matching text alone is still manual", () => {
   const verify = { action: "verify", id: assignment.id, attempt: 1, verifier };
   expect<unknown>(parseFleetRequest(verify)).toEqual({ ok: true, value: verify });

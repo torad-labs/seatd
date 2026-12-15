@@ -9,7 +9,7 @@ import { err, ok, type ParseResult } from "@seatd/protocol/protocol-result";
 import type { ClientPrincipal, Principal } from "#kernel/principal.ts";
 import type { Result } from "#kernel/result.ts";
 import { formatSeatId } from "#kernel/seat-id.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import type { FeatureServices } from "#server/feature-ports.port.ts";
 import type {
   ExtensionCall,
@@ -20,19 +20,20 @@ import type {
 import { dispatch, type Outbox, withReceipt } from "./fleet-dispatch.service.ts";
 import { meterVerb } from "./fleet-meter.service.ts";
 import type { Attempt, createFleetObserver, Usage } from "./fleet-observer.service.ts";
-import { currentOwner, type Evidence, ownerOf } from "./fleet-recovery.service.ts";
+import { currentOwner, type Evidence, live, ownerOf } from "./fleet-recovery.service.ts";
+import type { FleetSignalsSink } from "./fleet-signals.port.ts";
+import { hasChanged, noteBudget, noteChange, noteFailedCheck } from "./fleet-signals.service.ts";
 import { isClaimed } from "./task.machine.ts";
-import { createTaskManager } from "./task.service.ts";
-import { elapsed } from "./task-accounting.policy.ts";
+import { createTaskManager, type Mutation } from "./task.service.ts";
+import { BUDGET_EXHAUSTED, elapsed } from "./task-accounting.policy.ts";
 import type { TaskStore } from "./task-store.port.ts";
 
-type Mutation = Exclude<FleetRequest, { action: "snapshot" | "watch" | "show" | "dispatch" }>;
 type Reply = ParseResult<JsonObject>;
 type Observer = ReturnType<typeof createFleetObserver>;
-type Seats = FeatureServices["seats"];
 
 interface Deps extends Evidence {
   readonly observer: Observer;
+  readonly signals?: FleetSignalsSink;
   readonly features: Pick<FeatureServices, "seats" | "access" | "messaging">;
   readonly outbox: Outbox;
   now(): number;
@@ -46,19 +47,6 @@ const DENIED = err({
 
 function refusal(reason: string): Reply {
   return err({ code: "BACKEND_DENIED", reason });
-}
-
-function live(seats: Seats, ref: string): { seat: SeatName; id: string } | undefined {
-  const name = parseSeatName(ref);
-  if (!name.ok) {
-    return undefined;
-  }
-  const seat = seats.seatOf(name.value);
-  const run = seats.liveRun(seat);
-  if (run === undefined) {
-    return undefined;
-  }
-  return { seat, id: formatSeatId(run) };
 }
 
 function snapshot(deps: Deps, after?: string): Reply {
@@ -118,17 +106,23 @@ function targetOf(
   return ok(claimed?.seatId ?? target.id);
 }
 
-function hasChanged(task: FleetTask | undefined, next: FleetTask): boolean {
-  return (
-    task?.state !== next.state ||
-    task.attempt !== next.attempt ||
-    task.budgetTokens !== next.budgetTokens ||
-    task.check?.digest !== next.check?.digest
-  );
-}
-
 function mayChange(caller: Principal, request: Mutation): boolean {
   return isManager(caller) || (caller.kind === "seat" && workerAction(request));
+}
+
+function rejectedChange(
+  deps: Deps,
+  request: Mutation,
+  { reason, task, owner }: { reason: string; task: FleetTask | undefined; owner: ReturnType<typeof live> },
+): Reply {
+  if (reason === BUDGET_EXHAUSTED && task !== undefined) {
+    let seat = owner?.seat;
+    if (request.action === "retry") {
+      seat = live(deps.features.seats, request.seat)?.seat;
+    }
+    noteBudget(deps, task, seat);
+  }
+  return refusal(reason);
 }
 
 function change(deps: Deps, request: Mutation, caller: Principal): Reply {
@@ -157,10 +151,14 @@ function change(deps: Deps, request: Mutation, caller: Principal): Reply {
   const now = deps.now();
   const changed = createTaskManager(store).change({ request, seatId, now });
   if (!changed.ok) {
-    return refusal(changed.error);
+    return rejectedChange(deps, request, { reason: changed.error, task, owner });
   }
   const next = changed.value;
-  if (hasChanged(task, next) || (request.action === "archive" && saved?.isArchived === false)) {
+  const didChange = hasChanged(task, next);
+  if (didChange) {
+    noteChange(deps, next, request);
+  }
+  if (didChange || (request.action === "archive" && saved?.isArchived === false)) {
     observer.feed.note({ kind: request.action, id: next.id, at: now });
   }
   return ok({ task: withReceipt(deps, currentOwner(deps, next)) });
@@ -168,7 +166,7 @@ function change(deps: Deps, request: Mutation, caller: Principal): Reply {
 
 function manage(
   deps: Deps,
-  request: Extract<FleetRequest, { action: "show" | "snapshot" | "dispatch" }>,
+  request: Extract<FleetRequest, { action: "show" | "snapshot" | "dispatch" | "check-failed" }>,
   caller: ClientPrincipal,
 ): Reply {
   if (request.action === "snapshot") {
@@ -178,14 +176,24 @@ function manage(
   if (record === undefined) {
     return refusal("unknown task attempt");
   }
+  if (request.action === "check-failed") {
+    if (!noteFailedCheck(deps, record, request)) {
+      return refusal("failed check does not match a reviewable report");
+    }
+    return ok({ task: withReceipt(deps, currentOwner(deps, record.task)) });
+  }
   if (request.action === "dispatch") {
+    const owner = ownerOf(deps, record.task)?.seat;
     const sent = dispatch(deps, {
       caller,
       task: record.task,
-      owner: ownerOf(deps, record.task)?.seat,
+      owner,
       text: request.text,
     });
     if (!sent.ok) {
+      if (sent.error === BUDGET_EXHAUSTED) {
+        noteBudget(deps, record.task, owner);
+      }
       return refusal(sent.error);
     }
     return ok({ task: currentOwner(deps, sent.value) });
@@ -217,7 +225,12 @@ function tasksVerb(deps: Deps): ExtensionVerb {
           },
         });
       }
-      if (request.action === "snapshot" || request.action === "show" || request.action === "dispatch") {
+      if (
+        request.action === "snapshot" ||
+        request.action === "show" ||
+        request.action === "dispatch" ||
+        request.action === "check-failed"
+      ) {
         return ok({
           run(caller: Principal): Reply {
             if (!isManager(caller)) {
@@ -260,7 +273,17 @@ export function fleetExtension(deps: Deps): VerbExtension {
     account(attempt: Attempt, usage: Usage): void {
       const store = deps.store(false);
       if (store !== undefined) {
+        // Late usage follows retries. Observe the current cumulative cap, not an archived owner's.
+        const priorTokens = store.get(attempt.id)?.task.tokens ?? 0;
         createTaskManager(store).accountAttempt(attempt, usage);
+        const next = store.get(attempt.id)?.task;
+        if (
+          next?.budgetTokens !== undefined &&
+          priorTokens < next.budgetTokens &&
+          (next.tokens ?? 0) >= next.budgetTokens
+        ) {
+          noteBudget(deps, next, ownerOf(deps, next)?.seat);
+        }
       }
     },
   });

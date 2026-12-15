@@ -85,7 +85,12 @@ const SPEC_TABLE = {
     ],
     switchFlags: ["--jsonl"],
   }),
-  taskSignals: spec({ operands: ["seat", "action"], isOperandList: true, valueFlags: ["--timeout"] }),
+  taskSignals: spec({
+    operands: ["seat", "action"],
+    isOperandList: true,
+    valueFlags: ["--timeout"],
+    switchFlags: ["--jsonl"],
+  }),
   setModel: spec({ operands: ["seat", "model"] }),
   answer: spec({
     operands: ["seat"],

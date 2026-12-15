@@ -8,6 +8,7 @@ import { parseDurationMs } from "./duration.policy.ts";
 
 interface TaskSignalsCommand {
   readonly name: "taskSignals";
+  readonly isJsonl: boolean;
   readonly request: TaskSignalRequest;
 }
 
@@ -44,6 +45,10 @@ export function buildTaskSignals(tokens: CommandTokens): Result<TaskSignalsComma
   if (seat === undefined || action === undefined || fields === undefined || values.length > fields.length) {
     return err("use task-signals <seat> enable, report, events or disable");
   }
+  const isJsonl = tokens.switches.has("--jsonl");
+  if (isJsonl && action !== "events") {
+    return err("--jsonl applies only to task-signals <seat> events");
+  }
   const args: Record<string, JsonValue> = { seat, action };
   for (const [index, value] of values.entries()) {
     const key = fields[index];
@@ -65,5 +70,5 @@ export function buildTaskSignals(tokens: CommandTokens): Result<TaskSignalsComma
   if (!parsed.ok) {
     return err(parsed.error.reason);
   }
-  return ok({ name: "taskSignals", request: parsed.value });
+  return ok({ name: "taskSignals", isJsonl, request: parsed.value });
 }

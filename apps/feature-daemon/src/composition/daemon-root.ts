@@ -185,13 +185,13 @@ async function buildRoot(
   }
   const base = built.value;
   const switches = switchSourceFor(loaded, harnesses, base.logger);
-  const { observer, extensions } = supervisionOf(base, { config, parts, stack });
+  const { extensions, ...supervision } = supervisionOf(base, { config, parts, stack });
   const containment = containmentOf(config, { ...base, parts, plan });
   const seatsGraph = seatsForRoot({ config, base, containment, parts, extensions, switches });
   const signals = signalsWithReload({ config, harnesses, switches, base, parts, stack, seatsGraph });
   const daemon: DaemonSlot = createDaemonSlot();
   const { transcriptHomeDir } = parts;
-  const fleet = buildFleet({ observer, config, base, seatsGraph, daemon, transcriptHomeDir, stack });
+  const fleet = buildFleet({ ...supervision, config, base, seatsGraph, daemon, transcriptHomeDir, stack });
   const inbox = inboxForRoot({ config, base, seatsGraph, daemon, fleet, parts });
   const serverParts = buildServer(
     {
@@ -245,6 +245,7 @@ interface DaemonRootParts extends ContainmentParts {
   readonly logger?: Logger;
   readonly transcriptHomeDir?: string;
   readonly extensions?: DaemonExtensions;
+  readonly taskSignalStallMs?: number;
   readonly attemptLimits?: AttemptLimits | undefined;
   readonly inboxListener?: InboxListener | undefined;
   readonly inboxFolder?: InboxFolder | undefined;

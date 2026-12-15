@@ -1,4 +1,5 @@
 import { isJsonObjectValue } from "./field-readers.ts";
+import { count, isCommit, isDigest, only } from "./fleet-fields.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { parseWaitTimeout, WAIT_TIMEOUT_ARGUMENT } from "./waits.ts";
@@ -12,6 +13,14 @@ const TASK_KEYS = {
   parent: "parent_task_id",
   event: "event_id",
   timestamp: "timestamp_ms",
+  checkExitCode: "check_exit_code",
+  checkCommit: "check_commit",
+  checkDigest: "check_digest",
+  waitKind: "wait_kind",
+  idleMs: "idle_ms",
+  budgetTokens: "budget_tokens",
+  exitCode: "exit_code",
+  exitSignal: "exit_signal",
 } as const;
 
 type Role = "lead" | "worker" | "reviewer" | "verifier";
@@ -47,8 +56,10 @@ function isRole(value: JsonValue | undefined): value is Role {
   return value === "lead" || value === "worker" || value === "reviewer" || value === "verifier";
 }
 
-function only(object: JsonObject, fields: readonly string[]): boolean {
-  return Object.keys(object).every((key) => fields.includes(key));
+const EXIT_SIGNAL = /^[A-Z][A-Z0-9_]{0,15}$/u;
+
+function isExitSignal(value: JsonValue | undefined): value is string {
+  return typeof value === "string" && EXIT_SIGNAL.test(value);
 }
 
 function isReport(object: JsonObject): object is JsonObject & Report {
@@ -112,36 +123,74 @@ const EVENT_FIELDS = [
   "role",
   "kind",
   "provenance",
-  "parent_task_id",
-  "result",
 ];
 
-// Only a child's opening fact names its parent, and a task is never its own parent.
-function isLink(event: JsonObject): boolean {
-  const parent = event.parent_task_id;
-  return parent === undefined || (event.kind === "seat_live" && isId(parent) && parent !== event.task_id);
+function isObserved(event: JsonObject): boolean {
+  switch (event.kind) {
+    case "seat_live":
+      return (
+        only(event, [...EVENT_FIELDS, "parent_task_id"]) &&
+        (event.parent_task_id === undefined ||
+          (isId(event.parent_task_id) && event.parent_task_id !== event.task_id))
+      );
+    case "seat_exited":
+      return only(event, EVENT_FIELDS);
+    case "retry":
+      return only(event, [...EVENT_FIELDS, "attempt"]) && count(event.attempt) && event.attempt > 0;
+    case "permission_wait":
+      return (
+        only(event, [...EVENT_FIELDS, "wait_kind"]) &&
+        (event.wait_kind === "waiting" || event.wait_kind === "approval" || event.wait_kind === "question")
+      );
+    case "stall_detected":
+      return only(event, [...EVENT_FIELDS, "idle_ms"]) && count(event.idle_ms);
+    case "budget_exceeded":
+      return (
+        only(event, [...EVENT_FIELDS, "tokens", "budget_tokens"]) &&
+        count(event.tokens) &&
+        count(event.budget_tokens) &&
+        event.budget_tokens > 0
+      );
+    case "exit_status":
+      return (
+        only(event, [...EVENT_FIELDS, "termination", "exit_code", "exit_signal"]) &&
+        (event.termination === "nonzero" ||
+          event.termination === "signaled" ||
+          event.termination === "fault") &&
+        (event.exit_code === undefined || count(event.exit_code)) &&
+        (event.exit_signal === undefined || isExitSignal(event.exit_signal))
+      );
+    default:
+      return false;
+  }
 }
 
 function isEvent(value: JsonValue): boolean {
   if (
-    !(isJsonObjectValue(value) && only(value, EVENT_FIELDS)) ||
+    !isJsonObjectValue(value) ||
     value.source !== "seatd" ||
     !isId(value.event_id) ||
     !isId(value.task_id) ||
     !isId(value.episode_id) ||
     !isRole(value.role) ||
-    !(Number.isSafeInteger(value.timestamp_ms) && Number(value.timestamp_ms) >= 0) ||
-    !isLink(value)
+    !count(value.timestamp_ms)
   ) {
     return false;
   }
-  if (value.provenance === "reported") {
-    return isReport(value);
+  if (value.provenance === "observed") {
+    return isObserved(value);
+  }
+  if (value.provenance !== "reported" || !isReport(value)) {
+    return false;
+  }
+  if (value.kind !== "verifier") {
+    return only(value, EVENT_FIELDS);
   }
   return (
-    value.provenance === "observed" &&
-    value.result === undefined &&
-    (value.kind === "seat_live" || value.kind === "seat_exited")
+    only(value, [...EVENT_FIELDS, "result", "check_exit_code", "check_commit", "check_digest"]) &&
+    (value.check_exit_code === undefined || count(value.check_exit_code)) &&
+    (value.check_commit === undefined || isCommit(value.check_commit)) &&
+    (value.check_digest === undefined || isDigest(value.check_digest))
   );
 }
 
@@ -171,4 +220,4 @@ function readTaskSignalReply(value: JsonValue): ParseResult<JsonObject> {
 }
 
 export type { TaskSignalRequest };
-export { parseTaskSignal, readTaskSignalReply, TASK_KEYS, TASK_SIGNALS_CAPABILITY };
+export { isExitSignal, parseTaskSignal, readTaskSignalReply, TASK_KEYS, TASK_SIGNALS_CAPABILITY };

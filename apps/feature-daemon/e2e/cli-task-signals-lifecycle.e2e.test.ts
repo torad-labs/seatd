@@ -6,6 +6,21 @@ import { cleanups, cli, EPISODE, enable, FIELDS, SEAT, wire } from "./_task-sign
 
 afterEach(cleanups.runAll);
 
+test("the CLI cannot fall through from an attach credential to the host file", async () => {
+  const daemon = await cleanups.startDaemon();
+  unwrap(await daemon.host.spawn({ seat: SEAT, provider: "sh" }));
+  const attach = unwrap(await daemon.host.mintAttachToken(SEAT));
+  const run = await seatdAt(
+    daemon.home.rootDir,
+    ["--json", "task-signals", SEAT, "enable", EPISODE, "worker"],
+    {
+      env: [["SEATD_ATTACH_TOKEN", attach.token]],
+    },
+  );
+  expect(jsonOf(run)).toMatchObject({ ok: false, error: "PRINCIPAL_DENIED" });
+  expect(run.stdout).not.toContain(attach.token);
+});
+
 test("a parent's normal exit stays a fact in its child's window, with the child's cursor intact", async () => {
   const daemon = await cleanups.startDaemon();
   const host = await wire(daemon);

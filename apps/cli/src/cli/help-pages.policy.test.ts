@@ -149,6 +149,9 @@ describe("fleet help", () => {
       expect.objectContaining({ name: "--check", value: false }),
     );
     expect(helpCommandJson("taskSignals").flags).toContainEqual(
+      expect.objectContaining({ name: "--jsonl", value: false }),
+    );
+    expect(helpCommandJson("taskSignals").flags).toContainEqual(
       expect.objectContaining({ name: "--timeout", value: true }),
     );
   });

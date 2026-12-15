@@ -1,7 +1,41 @@
 import { expect, test } from "bun:test";
 import fc from "fast-check";
+import type { JsonObject } from "./json-value.types.ts";
 import { parseTaskSignal, readTaskSignalReply, TASK_KEYS } from "./task-signals.ts";
 import { MAX_WAIT_MS } from "./waits.ts";
+
+const sha1Length = 40;
+const sha256Length = 64;
+const tooLong = 17;
+const commit = "a".repeat(sha1Length);
+const digest = "B".repeat(sha256Length);
+const evidence: JsonObject = {
+  [TASK_KEYS.checkExitCode]: 1,
+  [TASK_KEYS.checkCommit]: commit,
+  [TASK_KEYS.checkDigest]: digest,
+};
+const observed = [
+  { kind: "seat_live" },
+  { kind: "seat_exited" },
+  { kind: "retry", attempt: 2 },
+  { kind: "permission_wait", [TASK_KEYS.waitKind]: "waiting" },
+  { kind: "permission_wait", [TASK_KEYS.waitKind]: "approval" },
+  { kind: "permission_wait", [TASK_KEYS.waitKind]: "question" },
+  { kind: "stall_detected", [TASK_KEYS.idleMs]: 0 },
+  { kind: "budget_exceeded", tokens: 3, [TASK_KEYS.budgetTokens]: 2 },
+  { kind: "exit_status", termination: "nonzero", [TASK_KEYS.exitCode]: 42 },
+  { kind: "exit_status", termination: "signaled", [TASK_KEYS.exitSignal]: "SIGTERM" },
+  { kind: "exit_status", termination: "fault" },
+];
+const verifier = { kind: "verifier", result: "pass" };
+const reported: JsonObject[] = [
+  { kind: "intervention" },
+  { kind: "correction" },
+  { kind: "completion" },
+  verifier,
+  { ...verifier, [TASK_KEYS.checkExitCode]: 0 },
+  { ...verifier, result: "fail", ...evidence },
+];
 
 test("neither a request nor a returned event admits extra metadata of any shape", () => {
   const ids = {
@@ -19,13 +53,28 @@ test("neither a request nor a returned event admits extra metadata of any shape"
   };
   const request = { action: "report", seat: "demo", kind: "completion", [TASK_KEYS.task]: ids.task_id };
   expect(parseTaskSignal(request).ok).toBe(true);
-  expect(readTaskSignalReply({ events: [event] }).ok).toBe(true);
+  const events = [
+    ...observed.map((fields) => ({ ...event, ...fields, provenance: "observed" })),
+    ...reported.map((fields) => ({ ...event, ...fields })),
+  ];
+  expect(readTaskSignalReply({ events }).ok).toBe(true);
+  for (const signal of events) {
+    let provenance = "observed";
+    if (signal.provenance === "observed") {
+      provenance = "reported";
+    }
+    expect(readTaskSignalReply({ ...signal, provenance }).ok).toBe(false);
+  }
+  expect(parseTaskSignal({ ...request, ...verifier, ...evidence }).ok).toBe(false);
   fc.assert(
     fc.property(fc.string(), fc.jsonValue(), (name, value) => {
       const extra = { [`x_${name}`]: value };
       expect(parseTaskSignal({ ...request, ...extra }).ok).toBe(false);
-      expect(readTaskSignalReply({ ...event, ...extra }).ok).toBe(false);
-      expect(readTaskSignalReply({ events: [event, { ...event, ...extra }] }).ok).toBe(false);
+      for (const signal of events) {
+        const invalid = { ...signal, ...extra };
+        expect(readTaskSignalReply(invalid).ok).toBe(false);
+        expect(readTaskSignalReply({ events: [event, invalid] }).ok).toBe(false);
+      }
     }),
   );
 });
@@ -43,6 +92,28 @@ test("an event is held to its lifecycle: no negative time, and a parent only on 
     kind: "seat_live",
     provenance: "observed",
   };
+  const checked = { ...opening, ...verifier, provenance: "reported" };
+  for (const invalid of [
+    { kind: "seat_exited", [TASK_KEYS.exitCode]: 0 },
+    { kind: "retry", attempt: 0 },
+    { kind: "retry", attempt: Number.MAX_SAFE_INTEGER + 1 },
+    { kind: "permission_wait", [TASK_KEYS.waitKind]: "yes?" },
+    { kind: "stall_detected", [TASK_KEYS.idleMs]: -1 },
+    { kind: "budget_exceeded", tokens: 1, [TASK_KEYS.budgetTokens]: 0 },
+    { kind: "budget_exceeded", tokens: -1, [TASK_KEYS.budgetTokens]: 1 },
+    { kind: "exit_status", termination: "unknown" },
+    { kind: "exit_status", termination: "nonzero", [TASK_KEYS.exitCode]: -1 },
+    { kind: "exit_status", termination: "signaled", [TASK_KEYS.exitSignal]: "SIG KILL" },
+    { kind: "exit_status", termination: "signaled", [TASK_KEYS.exitSignal]: "S".repeat(tooLong) },
+    { ...checked, [TASK_KEYS.checkCommit]: "HEAD" },
+    { ...checked, [TASK_KEYS.checkDigest]: commit },
+    { ...checked, [TASK_KEYS.checkExitCode]: -1 },
+    { ...checked, [TASK_KEYS.checkExitCode]: 0.5 },
+    { ...checked, program: digest },
+    { kind: "intervention", provenance: "reported", ...evidence },
+  ]) {
+    expect(readTaskSignalReply({ ...opening, ...invalid }).ok).toBe(false);
+  }
   expect(readTaskSignalReply(opening).ok).toBe(true);
   expect(readTaskSignalReply({ ...opening, [TASK_KEYS.parent]: parent }).ok).toBe(true);
   expect(readTaskSignalReply({ ...opening, [TASK_KEYS.timestamp]: -1 }).ok).toBe(false);

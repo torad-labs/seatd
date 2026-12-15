@@ -9,6 +9,7 @@ import {
   fleetCheckVerifier,
   intervention,
   isCheck,
+  isFailedCheck,
   key,
   label,
   matchesFleetArtifact,
@@ -59,6 +60,7 @@ type Update = { readonly id: string; readonly attempt: number } & (
   | { readonly action: "block"; readonly reason: string }
   | { readonly action: "fail"; readonly reason: string }
   | { readonly action: "report"; readonly artifact: string }
+  | ({ readonly action: "check-failed"; readonly exitCode: number } & Pick<FleetCheck, "commit" | "digest">)
   | { readonly action: "verify"; readonly verifier: string; readonly check?: FleetCheck }
 );
 
@@ -140,6 +142,8 @@ function update(row: JsonObject): boolean {
       return only(row, [...BASE, "reason"]) && label(row.reason);
     case "report":
       return only(row, [...BASE, "artifact"]) && label(row.artifact);
+    case "check-failed":
+      return only(row, [...BASE, "exitCode", "commit", "digest"]) && isFailedCheck(row);
     case "verify":
       return (
         only(row, [...BASE, "verifier", "check"]) &&

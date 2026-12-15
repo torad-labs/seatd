@@ -166,6 +166,7 @@ function messagingOf(deps: FleetDeps, transcripts: TranscriptLookup): MessagingS
 
 /** What the fleet is built from: the base and the seats beneath it, and where the daemon will be. */
 export interface FleetDeps {
+  readonly onActivityReading?: StatusReadingsPort["noted"];
   readonly observer?:
     | (StatusReadingsPort & {
         readonly record: Parameters<SeatsGraph["seatChanges"]["onRecord"]>[0];
@@ -247,6 +248,7 @@ export function buildFleet(deps: FleetDeps): FleetGraph {
       noted(seat: SeatName, reading: Parameters<StatusReadingsPort["noted"]>[1]): void {
         activityRecorder.noted(seat, reading);
         deps.observer?.noted(seat, reading);
+        deps.onActivityReading?.(seat, reading);
       },
     },
   });

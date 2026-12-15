@@ -127,14 +127,17 @@ function observationOf(row: SeatSummary, presence: Presence | undefined, now: ()
   };
 }
 
+type PromptListener = (seat: SeatName, counts: { approvals: number; questions: number }) => void;
+
 interface Recording {
+  readonly onPrompts: PromptListener | undefined;
   readonly feed: FleetObserver["feed"];
   readonly interventions: FleetObserver["interventions"];
   readonly entries: Map<SeatName, Presence>;
   now(): number;
 }
 
-function meterRecorder({ feed, interventions, entries, now }: Recording): FleetObserver["meter"] {
+function meterRecorder({ feed, interventions, entries, now, onPrompts }: Recording): FleetObserver["meter"] {
   return function meter(seat: SeatName, options: MeterOptions): void {
     const { input } = options;
     const current = entries.get(seat);
@@ -148,6 +151,7 @@ function meterRecorder({ feed, interventions, entries, now }: Recording): FleetO
     const at = now();
     current.meter = input;
     current.meterAt = at;
+    onPrompts?.(seat, { questions: input.questions, approvals: input.approvals ?? 0 });
     const kind = meterChange(prior, input);
     if (kind !== undefined) {
       feed.note({ kind, id: current.id, at });
@@ -194,7 +198,8 @@ function sameProcess(old: Presence | undefined, id: string, pid: number | undefi
   return undefined;
 }
 
-function registryRecorder({ feed, interventions, entries, now }: Recording): FleetObserver["record"] {
+function registryRecorder(recording: Recording): FleetObserver["record"] {
+  const { feed, interventions, entries, now, onPrompts } = recording;
   return function recordChange(seat: SeatName, record: SeatRecord | undefined): void {
     const old = entries.get(seat);
     const at = now();
@@ -221,6 +226,7 @@ function registryRecorder({ feed, interventions, entries, now }: Recording): Fle
     }
     // A failed history write cannot leave a stopped worker live.
     if (old?.meter !== undefined && old.phase === "live" && stopped(old, record)) {
+      onPrompts?.(seat, { questions: 0, approvals: 0 });
       interventions.observe({
         seat,
         id: old.id,
@@ -239,7 +245,15 @@ function registryRecorder({ feed, interventions, entries, now }: Recording): Fle
 export type { Attempt, Meter, Usage } from "./fleet-turn.service.ts";
 export function createFleetObserver(
   epoch: string,
-  { now, ledger }: { now(): number; ledger: Parameters<typeof createInterventions>[0] },
+  {
+    now,
+    ledger,
+    onPrompts,
+  }: {
+    now(): number;
+    ledger: Parameters<typeof createInterventions>[0];
+    onPrompts?: PromptListener;
+  },
 ): FleetObserver {
   const feed = createFleetFeed(epoch);
   const interventions = createInterventions(ledger);
@@ -250,7 +264,7 @@ export function createFleetObserver(
     renamed(seat: SeatName): void {
       feed.note({ kind: "renamed", id: entries.get(seat)?.id ?? seat, at: now() });
     },
-    record: registryRecorder({ feed, entries, now, interventions }),
+    record: registryRecorder({ feed, entries, now, interventions, onPrompts }),
     noted(seat: SeatName, reading: StatusReading): void {
       const current = entries.get(seat);
       if (current === undefined || (current.activity !== undefined && current.activity.at > reading.at)) {
@@ -277,6 +291,6 @@ export function createFleetObserver(
       const current = entries.get(seat);
       return current?.pid === pid && current.phase === "live";
     },
-    meter: meterRecorder({ feed, interventions, entries, now }),
+    meter: meterRecorder({ feed, interventions, entries, now, onPrompts }),
   };
 }
