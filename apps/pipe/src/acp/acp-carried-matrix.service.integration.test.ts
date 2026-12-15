@@ -1,8 +1,14 @@
 import { afterAll, expect, test } from "bun:test";
-import { type Fault, type Ordering, type Point, played, type State } from "./_acp-carried-matrix-scene.ts";
+import {
+  begun,
+  type Fault,
+  type Ordering,
+  type Point,
+  pressed,
+  type State,
+  seenNow,
+} from "./_acp-carried-matrix-scene.ts";
 import { expectedOf } from "./_acp-carried-matrix-verdicts.ts";
-import { endsOf, listedNow } from "./_acp-carried-rows-scene.ts";
-import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { inReconnectScene } from "./_acp-reconnect-scene.ts";
 
@@ -16,14 +22,17 @@ import { inReconnectScene } from "./_acp-reconnect-scene.ts";
  *
  * Every play is held to the same three things (`_acp-carried-matrix-verdicts.ts`): exactly the intended process
  * exited, the other runs on, and Desktop was given the right answer to each Stop and the right list of running rows.
- * Evidence in conflict or lost never grants a Stop and never proves an exit. What a call id used again makes of a
- * launch is played the same way in `acp-launch-reuse-names.service.integration.test.ts`.
+ * It is held to them press by press: what a Stop left is read as soon as it is answered and before the next is
+ * asked, so a Stop that ended the other row's command fails at that press, even in a play whose two Stops are both
+ * granted and leave both commands ended. Evidence in conflict or lost never grants a Stop and never proves an exit.
+ * What a call id used again makes of a launch is played the same way in
+ * `acp-launch-reuse-names.service.integration.test.ts`.
  */
 
 afterAll(endOwned);
 
 const MATRIX_TEST_MS = 60_000;
-/** Long enough for a signal that was sent to have ended the shell. */
+/** Long enough for a signal sent after the last answer to have ended the shell. */
 const SETTLE_MS = 300;
 const STAYS: readonly (readonly [State, State])[] = [
   ["live", "live"],
@@ -71,25 +80,18 @@ const LOST_BETWEEN = LOST.flatMap((fault) =>
 );
 
 test.each([...CONFLICTS, ...LOST_BEFORE, ...LOST_BETWEEN])(
-  "ordering ($label): exactly the intended process exits, the other runs on, and Desktop gets the right answers and list",
+  "ordering ($label): each Stop ends exactly its own command or none, the other runs on, and Desktop gets the right answer and list each time",
   async (ordering) => {
     await inReconnectScene(async (scene) => {
       const started: End[] = [];
       try {
-        const left = await played(scene, started, ordering);
-        const expected = expectedOf(ordering, left);
-
-        expect(left.replies).toMatchObject(expected.replies);
-        await left.later.shell.exited;
-        expect(left.later.shell.signalCode).toBe("SIGTERM");
+        const play = await begun(scene, started, ordering);
+        const expected = expectedOf(ordering);
+        for (const { press, left } of expected.presses) {
+          expect({ press, left: await pressed(play, press) }).toEqual({ press, left });
+        }
         await Bun.sleep(SETTLE_MS);
-        expect(isProcessRunning(left.earlier.shell.pid)).toBe(expected.isEarlierRunning);
-        const listed = listedNow(left.scene);
-        expect(listed).not.toContain(left.later.row);
-        const rows = [left.earlier.row, left.claimant ?? ""].filter((row) => row !== "");
-        expect(rows.filter((row) => listed.includes(row))).toEqual(expected.listed);
-        const ends = left.scenes.flatMap((spoken) => endsOf(spoken, left.earlier.row));
-        expect(ends.map((end) => end.status)).toEqual(expected.earlierEnds);
+        expect(await seenNow(play)).toEqual(expected.end);
       } finally {
         endEach(started);
       }

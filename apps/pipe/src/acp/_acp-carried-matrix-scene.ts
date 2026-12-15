@@ -1,12 +1,19 @@
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
-import { leftRunning, lose, lostWithCommand, reopened } from "./_acp-carried-rows-scene.ts";
+import {
+  endsOf,
+  leftRunning,
+  listedNow,
+  lose,
+  lostWithCommand,
+  reopened,
+} from "./_acp-carried-rows-scene.ts";
 import { run } from "./_acp-carried-scene.ts";
+import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import type { End } from "./_acp-owned-processes.ts";
 import { OPEN_CALL, type ReconnectScene } from "./_acp-reconnect-scene.ts";
 import type { Launched } from "./_acp-reconnect-shells.ts";
-import type { JsonRecord } from "./acp.types.ts";
 import { rowOf } from "./acp-carried-records.policy.ts";
-import { recordField } from "./acp-json.policy.ts";
+import { recordField, stringField } from "./acp-json.policy.ts";
 import { launchBindingsOf } from "./acp-launch-bindings.adapter.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
@@ -17,6 +24,11 @@ import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
  * command's evidence at a chosen point, Desktop asks to stop the two rows in a chosen order, and the session is where
  * the play says at each Stop: its second connection open, lost too, or the whole session resumed by another
  * translator. Everything is real: the session, witnesses, folders, leases, hook, shims and shells.
+ *
+ * A play is made a press at a time (`begun`, then `pressed`), and each press answers what it left as soon as Desktop
+ * was answered: which shells run, what ended the ones that do not, what each row was told, and which rows are listed.
+ * So a test holds a press to its own command before the next is made, and a Stop that reached the other command is
+ * seen where it happened. A command here dies of SIGTERM at once, so one still running has been sent none.
  */
 
 /** What is wrong with the evidence of the earlier command, if anything. */
@@ -53,20 +65,51 @@ interface Command {
   readonly shell: Launched;
 }
 
-/** What a play left: the scene Desktop last spoke to, the two commands, and what each Stop was answered. */
-interface Played {
-  readonly scene: ReconnectScene;
-  /** Every scene Desktop spoke to in the play, in order: the one the play began in, and each that resumed it. */
-  readonly scenes: readonly ReconnectScene[];
+/** A press of Stop: of the two commands' rows in the play's order, and between them of the claimant row, if any. */
+type Press = "first" | "claimant" | "second";
+
+/** Whose row it is: the earlier command's, the later one's, or the row that claims the earlier command's launch. */
+type Role = "earlier" | "later" | "claimant";
+
+/** What the system shows of a command's shell, and what Desktop was told of its row. */
+interface Shown {
+  /** Whether the shell still runs, asked of the system and of nothing under test. */
+  readonly isRunning: boolean;
+  /** The signal the shell died of; none while it runs. */
+  readonly endedBy: Launched["signalCode"];
+  /** The terminal statuses the row was told, by every scene Desktop spoke to. */
+  readonly ends: readonly string[];
+}
+
+/** What a play shows at one moment. */
+interface Seen {
+  readonly earlier: Shown;
+  readonly later: Shown;
+  /** Whose rows Desktop's last list of running rows holds. */
+  readonly listed: readonly Role[];
+}
+
+/** What a press left: what Desktop was answered, and what the play showed as soon as it was. */
+interface Pressed {
+  readonly answer: { readonly subtype: string | undefined; readonly error: string | undefined };
+  readonly seen: Seen;
+}
+
+/** A play under way. */
+interface Play {
+  readonly ordering: Ordering;
   readonly earlier: Command;
   readonly later: Command;
   /** The row of another name that claims the earlier command's launch, in a play that has one. */
   readonly claimant: string | undefined;
-  readonly replies: {
-    readonly earlier: JsonRecord | undefined;
-    readonly later: JsonRecord | undefined;
-    readonly claimant: JsonRecord | undefined;
-  };
+  /** The earlier command's folder and row, whose records a fault is made of. */
+  readonly evidence: { readonly dir: string; readonly row: string };
+  /** The witness of the connection the later command was started on. */
+  readonly open: LaunchWitness;
+  /** Every scene Desktop spoke to so far, in order; the last is the one it speaks to now. */
+  readonly scenes: ReconnectScene[];
+  /** How many presses were made. */
+  presses: number;
 }
 
 const CLAIMANT = "acp-task-00000000-0000-4000-8000-0000000000c1";
@@ -136,63 +179,116 @@ async function moved(
   return await scene.resumed();
 }
 
-function responseOf(reply: JsonRecord | undefined): JsonRecord | undefined {
-  return recordField(reply, "response");
+function sceneNow(play: Play): ReconnectScene {
+  const scene = play.scenes.at(-1);
+  if (scene === undefined) {
+    throw new Error("the play has no scene");
+  }
+  return scene;
 }
 
-/** Plays one ordering through, and answers what it left. */
-async function played(scene: ReconnectScene, started: End[], ordering: Ordering): Promise<Played> {
-  const { fault, at, states } = ordering;
+/** The session is taken to `state`, and the scene Desktop speaks to from then on is noted. */
+async function taken(play: Play, states: { readonly from: State; readonly to: State }): Promise<void> {
+  const next = await moved(sceneNow(play), play.open, states);
+  if (!play.scenes.includes(next)) {
+    play.scenes.push(next);
+  }
+}
+
+/** Makes the play's fault of the earlier command's records, if `point` is where the play makes it. */
+function reached(play: Pick<Play, "ordering" | "evidence">, point: Point): void {
+  if (play.ordering.at === point) {
+    unread(play.ordering.fault, play.evidence);
+  }
+}
+
+/**
+ * A play up to its first Stop: both commands running, its fault made if the play makes it by then, and the session
+ * where the first Stop finds it.
+ */
+async function begun(scene: ReconnectScene, started: End[], ordering: Ordering): Promise<Play> {
+  const { fault, states } = ordering;
   const first = await lostWithCommand(scene, started);
   const earlier: Command = { row: first.row, shell: first.shell };
   const evidence = { dir: first.old.dir, row: first.row };
-  const reached = (point: Point): void => {
-    if (at === point) {
-      unread(fault, evidence);
-    }
-  };
   let claimant: string | undefined;
   if (fault === "claim") {
     claimant = claimed(first.old);
   }
-  reached("beforeLoss");
+  reached({ ordering, evidence }, "beforeLoss");
   await lose(scene, first.old);
-  reached("afterLoss");
+  reached({ ordering, evidence }, "afterLoss");
   const open = await reopened(scene);
   const later: Command = await leftRunning(scene, { witness: open, started, rows: 2 });
   if (fault === "duplicate") {
     await duplicated(open, { of: later.row, as: earlier.row });
   }
-  let current = await moved(scene, open, { from: "live", to: states[0] });
-  reached("atState");
+  const play: Play = { ordering, earlier, later, claimant, evidence, open, scenes: [scene], presses: 0 };
+  await taken(play, { from: "live", to: states[0] });
+  reached(play, "atState");
+  return play;
+}
 
-  const order = { earlier: [earlier, later], later: [later, earlier] }[ordering.first];
-  const answered = new Map<string, JsonRecord | undefined>();
-  const [one, other] = order;
-  if (one === undefined || other === undefined) {
-    throw new Error("a play stops two rows");
+/** The row a press asks to stop. */
+function rowAsked(play: Play, press: Press): string {
+  const { earlier, later, ordering } = play;
+  const inOrder = {
+    earlier: { first: earlier.row, second: later.row },
+    later: { first: later.row, second: earlier.row },
+  }[ordering.first];
+  const row = { ...inOrder, claimant: play.claimant }[press];
+  if (row === undefined) {
+    throw new Error(`the play has no row for its ${press} press`);
   }
-  const atFirst = current;
-  answered.set(one.row, responseOf(await current.stop(one.row, "first")));
-  reached("afterFirstStop");
-  current = await moved(current, open, { from: states[0], to: states[1] });
-  if (claimant !== undefined) {
-    answered.set(claimant, responseOf(await current.stop(claimant, "claimant")));
+  return row;
+}
+
+/** What is shown of a command now. A shell that no longer runs has ended, and what ended it is waited for. */
+async function shownOf(play: Play, command: Command): Promise<Shown> {
+  const isRunning = isProcessRunning(command.shell.pid);
+  if (!isRunning) {
+    await command.shell.exited;
   }
-  answered.set(other.row, responseOf(await current.stop(other.row, "second")));
+  const ends = play.scenes.flatMap((scene) => endsOf(scene, command.row));
   return {
-    scene: current,
-    scenes: [...new Set([scene, atFirst, current])],
-    earlier,
-    later,
-    claimant,
-    replies: {
-      earlier: answered.get(earlier.row),
-      later: answered.get(later.row),
-      claimant: answered.get(claimant ?? ""),
-    },
+    isRunning,
+    endedBy: command.shell.signalCode,
+    ends: ends.map((end) => stringField(end, "status") ?? "none"),
   };
 }
 
-export type { Fault, Ordering, Played, Point, State };
-export { played };
+/** What the play shows now: of each command, and of the list Desktop was last given by the scene it speaks to. */
+async function seenNow(play: Play): Promise<Seen> {
+  const list = listedNow(sceneNow(play));
+  const rows: readonly (readonly [Role, string | undefined])[] = [
+    ["earlier", play.earlier.row],
+    ["later", play.later.row],
+    ["claimant", play.claimant],
+  ];
+  return {
+    earlier: await shownOf(play, play.earlier),
+    later: await shownOf(play, play.later),
+    listed: rows.filter(([, row]) => row !== undefined && list.includes(row)).map(([role]) => role),
+  };
+}
+
+/**
+ * Desktop presses Stop, and what that left. After the first press the play goes on to where its later presses find
+ * the session, its fault made on the way if that is where the play makes it.
+ */
+async function pressed(play: Play, press: Press): Promise<Pressed> {
+  const { states } = play.ordering;
+  if (play.presses === 1) {
+    reached(play, "afterFirstStop");
+    await taken(play, { from: states[0], to: states[1] });
+  }
+  play.presses += 1;
+  const response = recordField(await sceneNow(play).stop(rowAsked(play, press), press), "response");
+  return {
+    answer: { subtype: stringField(response, "subtype"), error: stringField(response, "error") },
+    seen: await seenNow(play),
+  };
+}
+
+export type { Fault, Ordering, Point, Press, Pressed, Role, Seen, Shown, State };
+export { begun, pressed, seenNow };
