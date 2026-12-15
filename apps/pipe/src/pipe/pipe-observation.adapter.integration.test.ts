@@ -89,7 +89,7 @@ test("a rejected replacement releases its unread stdout before rollback", async 
     expect((await child.exited).code).toBe(0);
     child.abandonOutput?.();
     expect(await Array.fromAsync(child.output ?? [])).toEqual([]);
-    const next = observation.start(["/usr/bin/true"], { cwd: "/tmp", env: {}, isRelayed: true });
+    const next = observation.start(["/bin/sh", "-c", "exit 0"], { cwd: "/tmp", env: {}, isRelayed: true });
     expect((await next.exited).code).toBe(0);
     await observation.close(0);
     expect(await reader.exited).toBe(2);
@@ -182,7 +182,10 @@ test("a write after the child exits reaches nobody and is never reported as data
 test("a write the child cannot take is reported as incomplete stdin and never as data", async () => {
   const path = `${await realPathOf("/tmp")}/pipe-shut-${crypto.randomUUID()}`;
   const observation = openPipeObservation(path, new Map([["SIGTERM", SIGTERM]]));
-  const child = observation.start(["/bin/sh", "-c", "exec <&-; printf shut; sleep 0.3"], {
+  const mark = `${path}-go`;
+  // The child has closed its stdin and stays until the mark exists, so the write meets a living child.
+  const program = `exec <&-; printf shut; while [ ! -e "${mark}" ]; do sleep 0.05; done`;
+  const child = observation.start(["/bin/sh", "-c", program], {
     cwd: "/tmp",
     env: {},
     isRelayed: true,
@@ -197,14 +200,24 @@ test("a write the child cannot take is reported as incomplete stdin and never as
     if (!child.output) {
       throw new Error("expected relayed stdout");
     }
+    // The subscriber is connected before the launcher is allowed to finish.
+    const wire = reader.stdout.getReader();
+    const first = await wire.read();
+    wire.releaseLock();
+    if (first.done) {
+      throw new Error("the observer did not receive the initial child event");
+    }
+    const tail = Array.fromAsync(reader.stdout);
     const output = child.output[Symbol.asyncIterator]();
     expect((await output.next()).value).toEqual(new TextEncoder().encode("shut"));
     await expect(child.input?.write(new TextEncoder().encode("lost"))).rejects.toThrow();
+    await Bun.write(mark, "");
     expect((await output.next()).done).toBe(true);
     expect((await child.exited).code).toBe(0);
     await observation.close(0);
     expect(await reader.exited).toBe(2);
-    const events: PipeEvent[] = (await new Response(reader.stdout).text())
+    const events: PipeEvent[] = new TextDecoder()
+      .decode(Bun.concatArrayBuffers([first.value, ...(await tail)]))
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line));
@@ -215,6 +228,9 @@ test("a write the child cannot take is reported as incomplete stdin and never as
     reader.kill();
     child.signal("SIGTERM");
     await observation.close(undefined);
+    if (await Bun.file(mark).exists()) {
+      await Bun.file(mark).delete();
+    }
   }
 });
 

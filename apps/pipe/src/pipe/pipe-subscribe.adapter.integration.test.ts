@@ -65,6 +65,10 @@ test("a subscriber whose reader is slow prints every event once, in order", asyn
           await launcher.stdin.end();
         }
       }
+      if (!isEnded) {
+        // The reader was cut before the last line: let the child go, so the assertions say so and not a timeout.
+        await launcher.stdin.end();
+      }
       expect(failure).toBeUndefined();
       expect(await launcher.exited).toBe(0);
       expect(decoder.finish()).toMatchObject({
