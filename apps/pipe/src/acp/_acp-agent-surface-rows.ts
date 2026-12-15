@@ -107,8 +107,17 @@ type Disposition =
   | { readonly kind: "answered" }
   /** Desktop sees nothing, and the agent is refused with this JSON-RPC error code. */
   | { readonly kind: "refused"; readonly code: number }
-  /** Nothing happens, on purpose: why, and the line of the translator that decides it. */
-  | { readonly kind: "dropped"; readonly reason: string; readonly cite: string };
+  /**
+   * Nothing changes: Desktop sees nothing more, and the agent is answered no differently. `intended` when the
+   * protocol or the translator's code decides it, as `reason` says and `cite` names; `gap` when nothing does, a known
+   * drop nobody owns, which `reason` states plainly.
+   */
+  | {
+      readonly kind: "dropped";
+      readonly verdict: "intended" | "gap";
+      readonly reason: string;
+      readonly cite: string;
+    };
 
 interface SurfaceRow {
   readonly method: string;
@@ -117,6 +126,8 @@ interface SurfaceRow {
   readonly params: JsonRecord | undefined;
   /** Tells apart rows that send the same method with different params. */
   readonly label: string;
+  /** A request the agent sends first, in the baseline too, when the row is about what follows it. */
+  readonly setup?: JsonRecord;
 }
 
 export type { Disposition, SurfaceRow };

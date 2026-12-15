@@ -1,10 +1,14 @@
+import { TRANSLATOR_DRAIN } from "../translator-drain.policy.ts";
 import { ELICITATION_PARAMS, PERMISSION_PARAMS, updateParams } from "./_acp-agent-surface-rows.ts";
 import { requestBodyForSubtype } from "./_acp-conformance-helpers.ts";
 import { controlLine } from "./_acp-fake.ts";
+import { cardIdOf, framesOf, messageText } from "./_acp-model-trace.ts";
 import {
   answerPrompts,
+  closeInput,
   END_TURN,
-  liveAgent,
+  exitAgent,
+  liveLaunch,
   type ModelWorld,
   startModelSession,
 } from "./_acp-model-world.ts";
@@ -13,8 +17,8 @@ import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
- * Applies the model's operations to one session, and keeps the ledger the invariants are checked against: every
- * control request Desktop sent, by id and subtype, and every request `agy` sent, by id and method.
+ * Applies the model's operations to one session. Everything Desktop and `agy` send is logged in the world's trace
+ * before it is sent, so the invariants see each request, message and streamed text in its place.
  */
 
 /** `agy`'s request ids start far from the ones the translator's own requests use. */
@@ -25,29 +29,22 @@ const PROMPT_ANSWERS: ReadonlyMap<PromptEnd, AcpAnswer> = new Map<PromptEnd, Acp
   ["cancelled", { kind: "result", result: { stopReason: "cancelled" } }],
   ["failed", { kind: "refused", code: INTERNAL_ERROR, message: "agy failed the prompt" }],
 ]);
+/** The updates that stream text, each sent with words of its own so the text can be followed to Desktop. */
+const SAID_UPDATES: ReadonlySet<string> = new Set(["agent_message_chunk", "agent_thought_chunk"]);
 
 interface ModelRun {
   readonly world: ModelWorld;
-  readonly desktopRequests: Map<string, string>;
-  readonly agentRequests: Map<number, string>;
   /** The uuids of the messages Desktop sent, so it can withdraw one. */
   readonly messages: string[];
-  /** Question cards Desktop has answered, so it never answers one twice. */
-  readonly answeredCards: Set<string>;
-  isInputClosed: boolean;
+  /** The control requests Desktop sent, so it can send one again. */
+  readonly controls: { readonly id: string; readonly request: JsonRecord }[];
+  /** The id of `agy`'s last request, so it can use it again. */
+  lastAgentId: number | undefined;
   serial: number;
 }
 
 function startModelRun(): ModelRun {
-  return {
-    world: startModelSession(),
-    desktopRequests: new Map(),
-    agentRequests: new Map(),
-    messages: [],
-    answeredCards: new Set(),
-    isInputClosed: false,
-    serial: 0,
-  };
+  return { world: startModelSession(), messages: [], controls: [], lastAgentId: undefined, serial: 0 };
 }
 
 function nextSerial(run: ModelRun): number {
@@ -55,20 +52,28 @@ function nextSerial(run: ModelRun): number {
   return run.serial;
 }
 
-function sendControl(run: ModelRun, request: JsonRecord): void {
-  const id = `desktop-${nextSerial(run)}`;
-  run.desktopRequests.set(id, stringField(request, "subtype") ?? "?");
+function sendControlAs(run: ModelRun, id: string, request: JsonRecord): void {
+  run.controls.push({ id, request });
+  run.world.trace.push({ kind: "control", id, request });
   run.world.stdin.push(controlLine(id, request));
+}
+
+function sendControl(run: ModelRun, request: JsonRecord): void {
+  sendControlAs(run, `desktop-${nextSerial(run)}`, request);
 }
 
 /** Question cards the translator sent that Desktop has not answered yet, cancelled ones included. */
 function openCards(run: ModelRun): readonly JsonRecord[] {
-  return run.world.harness.emitted.filter(
-    (line) =>
-      stringField(line, "type") === "control_request" &&
-      stringField(recordField(line, "request"), "subtype") === "can_use_tool" &&
-      !run.answeredCards.has(stringField(line, "request_id") ?? ""),
-  );
+  const answered = new Set<string>();
+  for (const event of run.world.trace) {
+    if (event.kind === "card_answer") {
+      answered.add(event.id);
+    }
+  }
+  return framesOf(run.world.trace).filter((line) => {
+    const id = cardIdOf(line);
+    return id !== undefined && !answered.has(id);
+  });
 }
 
 /** What a person allowing the card sends back: its own input, and a question card's first choice for each question. */
@@ -105,37 +110,71 @@ function answerCard(run: ModelRun, op: Extract<ModelOp, { readonly kind: "answer
   if (id === undefined) {
     return;
   }
-  run.answeredCards.add(id);
   let decision: JsonRecord = { behavior: "deny", message: "No." };
   if (op.isAllowed) {
     decision = { behavior: "allow", updatedInput: allowedInput(recordField(card, "request")) };
   }
+  run.world.trace.push({ kind: "card_answer", id });
   run.world.stdin.push({ type: "control_response", response: successFor(id, decision) });
 }
 
-function applyDesktop(run: ModelRun, op: ModelOp): void {
-  const { stdin } = run.world;
+function sendMessage(run: ModelRun): void {
+  const uuid = `user-${nextSerial(run)}`;
+  run.messages.push(uuid);
+  run.world.trace.push({ kind: "user", uuid });
+  run.world.stdin.push({ type: "user", uuid, message: { role: "user", content: messageText(uuid) } });
+}
+
+function withdrawMessage(run: ModelRun, pick: number): void {
+  const uuid = run.messages[pick % Math.max(1, run.messages.length)] ?? "user-none";
+  sendControl(
+    run,
+    wireObject([
+      ["subtype", "cancel_async_message"],
+      ["message_uuid", uuid],
+    ]),
+  );
+}
+
+function drainRequest(canInterrupt: boolean): JsonRecord {
+  if (canInterrupt) {
+    return { subtype: TRANSLATOR_DRAIN, canInterrupt: true };
+  }
+  return { subtype: TRANSLATOR_DRAIN };
+}
+
+/** The operations that are a control request of Desktop's; false for any other. */
+function applyControl(run: ModelRun, op: ModelOp): boolean {
   if (op.kind === "initialize") {
     sendControl(run, { subtype: "initialize" });
   } else if (op.kind === "control") {
     sendControl(run, requestBodyForSubtype(op.subtype));
+  } else if (op.kind === "drain") {
+    sendControl(run, drainRequest(op.canInterrupt));
+  } else if (op.kind === "control_again") {
+    const again = run.controls[op.pick % Math.max(1, run.controls.length)];
+    if (again !== undefined) {
+      sendControlAs(run, again.id, again.request);
+    }
   } else if (op.kind === "mode") {
     sendControl(run, { subtype: "set_permission_mode", mode: op.mode });
   } else if (op.kind === "interrupt") {
     sendControl(run, { subtype: "interrupt" });
-  } else if (op.kind === "user") {
-    const uuid = `user-${nextSerial(run)}`;
-    run.messages.push(uuid);
-    stdin.push({ type: "user", uuid, message: { role: "user", content: `message ${uuid}` } });
+  } else {
+    return false;
+  }
+  return true;
+}
+
+function applyDesktop(run: ModelRun, op: ModelOp): void {
+  const { stdin } = run.world;
+  if (applyControl(run, op)) {
+    return;
+  }
+  if (op.kind === "user") {
+    sendMessage(run);
   } else if (op.kind === "cancel_message") {
-    const uuid = run.messages[op.pick % Math.max(1, run.messages.length)] ?? "user-none";
-    sendControl(
-      run,
-      wireObject([
-        ["subtype", "cancel_async_message"],
-        ["message_uuid", uuid],
-      ]),
-    );
+    withdrawMessage(run, op.pick);
   } else if (op.kind === "answer") {
     answerCard(run, op);
   } else if (op.kind === "answer_unknown") {
@@ -145,8 +184,7 @@ function applyDesktop(run: ModelRun, op: ModelOp): void {
   } else if (op.kind === "malformed") {
     stdin.pushText('{"type":"user","message":');
   } else if (op.kind === "close_input") {
-    run.isInputClosed = true;
-    stdin.end();
+    closeInput(run.world);
   }
 }
 
@@ -163,26 +201,44 @@ function requestParams(method: AgentRequestMethod, serial: number): JsonRecord {
   return { sessionId: "agy-sess-1", path: "/workspace/project/README.md" };
 }
 
+/** An update's params; a text update carries words no other update in the run carries. */
+function updateOf(run: ModelRun, launch: number, kind: string): JsonRecord {
+  const params = updateParams(kind);
+  if (!SAID_UPDATES.has(kind)) {
+    return params;
+  }
+  const text = `[said ${nextSerial(run)}]`;
+  run.world.trace.push({ kind: "said", launch, text });
+  return { ...params, update: { ...recordField(params, "update"), content: { type: "text", text } } };
+}
+
 function applyAgent(run: ModelRun, op: ModelOp): void {
-  const agent = liveAgent(run.world);
+  const launch = liveLaunch(run.world);
   if (op.kind === "finish") {
     answerPrompts(run.world, PROMPT_ANSWERS.get(op.end) ?? END_TURN, { isAll: false });
-  } else if (agent !== undefined && op.kind === "update") {
-    agent.emit({ jsonrpc: "2.0", method: "session/update", params: updateParams(op.update) });
-  } else if (agent !== undefined && op.kind === "ask") {
-    const id = FIRST_AGENT_ID + nextSerial(run);
-    run.agentRequests.set(id, op.method);
-    agent.emit({ jsonrpc: "2.0", id, method: op.method, params: requestParams(op.method, id) });
+  } else if (op.kind === "exit") {
+    exitAgent(run.world);
+  } else if (launch !== undefined && op.kind === "update") {
+    const params = updateOf(run, launch.index, op.update);
+    launch.agent.emit({ jsonrpc: "2.0", method: "session/update", params });
+  } else if (launch !== undefined && op.kind === "ask") {
+    let id = FIRST_AGENT_ID + nextSerial(run);
+    if (op.isIdReused && run.lastAgentId !== undefined) {
+      id = run.lastAgentId;
+    }
+    run.lastAgentId = id;
+    run.world.trace.push({ kind: "ask", launch: launch.index, id, method: op.method });
+    launch.agent.emit({ jsonrpc: "2.0", id, method: op.method, params: requestParams(op.method, id) });
   }
 }
 
-const AGENT_OPS: ReadonlySet<ModelOp["kind"]> = new Set(["update", "ask", "finish"]);
+const AGENT_OPS: ReadonlySet<ModelOp["kind"]> = new Set(["update", "ask", "finish", "exit"]);
 
 /** Desktop can do nothing once its input is closed; `agy` can act as long as it is live. */
 function applyOp(run: ModelRun, op: ModelOp): void {
   if (AGENT_OPS.has(op.kind)) {
     applyAgent(run, op);
-  } else if (!run.isInputClosed) {
+  } else if (!run.world.isInputClosed) {
     applyDesktop(run, op);
   }
 }

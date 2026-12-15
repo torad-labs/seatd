@@ -1,4 +1,3 @@
-import { cliFrameKeyOf } from "../pipe/pipe-protocol-corpus.policy.ts";
 import {
   type AgentReply,
   controlLine,
@@ -10,16 +9,18 @@ import {
   ROSTER_RESULT,
   type SessionHarness,
 } from "./_acp-fake.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import { messageOfPrompt, type TraceEvent } from "./_acp-model-trace.ts";
+import type { AcpAnswer, JsonRecord, JsonValue } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { recordField, stringField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * One Desktop session over the real `runAcpSession`, every edge in memory, for the generated session model and the
- * agent-surface sweep. `agy` answers every request at once except `session/prompt`, which stays open until the test
- * finishes or fails it, and closing the connection ends every open request as a real `agy` channel does. `settle`
- * waits for quiescence without a clock: it yields to the event loop until nothing observable changes.
+ * agent-surface sweep, with `canSteerTurns` on as the production deps set it (`acp-process.adapter.ts`). Each launch
+ * of `agy` answers every request at once except `session/prompt`, which stays open until the test finishes or fails
+ * it; a launch that exits or is closed ends its own open prompts, as a real `agy` channel does. Everything that
+ * crosses an edge is logged in `trace`, in order. `settle` waits for quiescence without a clock: it yields to the
+ * event loop until nothing observable changes.
  */
 
 const MODEL_ARG = "--model=claude-antigravity--gem-4-neon";
@@ -29,69 +30,113 @@ const NEVER_MS = 3_600_000;
 const QUIET_TURNS = 3;
 /** Past this many turns the session is busy forever, and the run says so instead of spinning. */
 const MAX_SETTLE_TURNS = 5000;
-/** What the harness's own `agy`, which is never launched, would answer. */
-const NEVER_LAUNCHED: AcpAnswer = { kind: "ended" };
+/** What an `agy` that ended answers, and the harness's own, which is never launched. */
+const ENDED: AcpAnswer = { kind: "ended" };
+
+interface OpenPrompt {
+  readonly prompt: number;
+  readonly answer: PromiseWithResolvers<AcpAnswer>;
+}
+
+interface Launch {
+  readonly index: number;
+  readonly agent: FakeAgy;
+  /** This launch's `session/prompt` requests it has not answered, oldest first. */
+  readonly openPrompts: OpenPrompt[];
+  isClosed: boolean;
+  hasExited: boolean;
+}
 
 interface SessionEnd {
   isSettled: boolean;
-  /** How many lines Desktop had been sent when the session promise settled. */
-  linesAtSettle: number | undefined;
-  failure: string | undefined;
 }
 
 interface ModelWorld {
-  /** Every `agy` the session launched, in order; only the last can be live. */
-  readonly agents: FakeAgy[];
-  readonly closedAgents: Set<FakeAgy>;
+  /** Every launch of `agy`, in order; only the last can be live. */
+  readonly launches: Launch[];
+  readonly trace: TraceEvent[];
   readonly harness: SessionHarness;
   readonly stdin: LineStream;
-  /** `session/prompt` requests `agy` has not answered, oldest first. */
-  readonly openPrompts: PromiseWithResolvers<AcpAnswer>[];
   readonly logs: string[];
   readonly end: SessionEnd;
   readonly session: Promise<void>;
+  promptCount: number;
+  isInputClosed: boolean;
 }
 
-/** One launch of `agy`. Closing it ends its open prompts, as a real channel ends the requests it still holds. */
-function launchAgy(world: Pick<ModelWorld, "agents" | "closedAgents" | "openPrompts">): FakeAgy {
-  const { openPrompts } = world;
-  const base = createFakeAgy((method: string): Promise<AcpAnswer> | AcpAnswer => {
-    if (method === "session/new") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method === "session/prompt") {
-      const prompt = Promise.withResolvers<AcpAnswer>();
-      openPrompts.push(prompt);
-      return prompt.promise;
-    }
+type WorldCore = Pick<ModelWorld, "launches" | "trace" | "promptCount">;
+
+function endPrompt(world: Pick<ModelWorld, "trace">, open: OpenPrompt, answer: AcpAnswer): void {
+  world.trace.push({ kind: "prompt_end", prompt: open.prompt, ending: answer.kind });
+  open.answer.resolve(answer);
+}
+
+function respondTo(
+  world: WorldCore,
+  launch: () => Launch,
+  request: { readonly method: string; readonly params: JsonRecord },
+): Promise<AcpAnswer> | AcpAnswer {
+  const self = launch();
+  if (self.isClosed || self.hasExited) {
+    return ENDED;
+  }
+  if (request.method === "session/new") {
+    return { kind: "result", result: ROSTER_RESULT };
+  }
+  if (request.method !== "session/prompt") {
     return { kind: "result", result: {} };
-  });
+  }
+  world.promptCount += 1;
+  const open: OpenPrompt = { prompt: world.promptCount, answer: Promise.withResolvers<AcpAnswer>() };
+  self.openPrompts.push(open);
+  const message = messageOfPrompt(request.params);
+  world.trace.push({ kind: "prompt", launch: self.index, prompt: open.prompt, message });
+  return open.answer.promise;
+}
+
+/** One launch of `agy`. Closing it ends its own open prompts, as a real channel ends the requests it still holds. */
+function launchAgy(world: WorldCore): FakeAgy {
+  const index = world.launches.length;
+  const base = createFakeAgy((method: string, params: JsonRecord): Promise<AcpAnswer> | AcpAnswer =>
+    respondTo(world, () => launch, { method, params }),
+  );
+  const replied = (id: JsonValue): void => {
+    world.trace.push({ kind: "reply", launch: index, id });
+  };
   const agent: FakeAgy = {
     ...base,
     connection: {
       ...base.connection,
+      respond: (id: JsonValue, result: JsonRecord): boolean => {
+        replied(id);
+        return base.connection.respond(id, result);
+      },
+      refuse: (id: JsonValue, failure: { readonly code: number; readonly message: string }): boolean => {
+        replied(id);
+        return base.connection.refuse(id, failure);
+      },
       close: (): void => {
-        world.closedAgents.add(agent);
-        for (const prompt of openPrompts.splice(0)) {
-          prompt.resolve({ kind: "ended" });
+        launch.isClosed = true;
+        for (const open of launch.openPrompts.splice(0)) {
+          endPrompt(world, open, ENDED);
         }
         base.connection.close();
       },
     },
   };
-  world.agents.push(agent);
+  const launch: Launch = { index, agent, openPrompts: [], isClosed: false, hasExited: false };
+  world.launches.push(launch);
   return agent;
 }
 
 function sessionEndOf(
   running: Promise<void>,
-  emitted: readonly JsonRecord[],
+  trace: TraceEvent[],
 ): { readonly end: SessionEnd; readonly session: Promise<void> } {
-  const end: SessionEnd = { isSettled: false, linesAtSettle: undefined, failure: undefined };
+  const end: SessionEnd = { isSettled: false };
   const settled = (failure: string | undefined): void => {
     end.isSettled = true;
-    end.linesAtSettle = emitted.length;
-    end.failure = failure;
+    trace.push({ kind: "settled", failure });
   };
   const session = running.then(
     (): void => settled(undefined),
@@ -101,16 +146,12 @@ function sessionEndOf(
 }
 
 function startModelSession(): ModelWorld {
-  const launched: Pick<ModelWorld, "agents" | "closedAgents" | "openPrompts"> = {
-    agents: [],
-    closedAgents: new Set(),
-    openPrompts: [],
-  };
+  const core: WorldCore = { launches: [], trace: [], promptCount: 0 };
   const logs: string[] = [];
   // The harness's own `agy` is never launched: each launch below is an `agy` of its own, as a relaunch is.
   const harness = createSessionHarness({
     argv: [MODEL_ARG],
-    agy: createFakeAgy((): AcpAnswer => NEVER_LAUNCHED),
+    agy: createFakeAgy((): AcpAnswer => ENDED),
     unsolicitedIdleMs: NEVER_MS,
     readSettleMs: 0,
   });
@@ -118,10 +159,15 @@ function startModelSession(): ModelWorld {
   const running = runAcpSession(
     {
       ...harness.deps,
+      writeLine: (line: JsonRecord): void => {
+        harness.deps.writeLine(line);
+        core.trace.push({ kind: "frame", line });
+      },
       log: (line: string): void => {
         logs.push(line);
       },
-      startAgy: () => Promise.resolve({ connection: launchAgy(launched).connection, reason: "" }),
+      startAgy: () => Promise.resolve({ connection: launchAgy(core).connection, reason: "" }),
+      canSteerTurns: true,
       replySettleMs: NEVER_MS,
       retryWaitMs: NEVER_MS,
       cancelTimeoutMs: NEVER_MS,
@@ -129,36 +175,43 @@ function startModelSession(): ModelWorld {
     },
     stdin.iterable,
   );
-  return { ...launched, harness, stdin, logs, ...sessionEndOf(running, harness.emitted) };
+  return { ...core, harness, stdin, logs, isInputClosed: false, ...sessionEndOf(running, core.trace) };
 }
 
-/** The `agy` that can send: the last one launched, unless the session closed it; none before the first launch. */
-function liveAgent(world: ModelWorld): FakeAgy | undefined {
-  const agent = world.agents.at(-1);
-  if (agent === undefined || world.closedAgents.has(agent)) {
+/** The launch of `agy` that can send: the last one, unless it exited or the session closed it. */
+function liveLaunch(world: ModelWorld): Launch | undefined {
+  const launch = world.launches.at(-1);
+  if (launch === undefined || launch.isClosed || launch.hasExited) {
     return undefined;
   }
-  return agent;
+  return launch;
+}
+
+function liveAgent(world: ModelWorld): FakeAgy | undefined {
+  return liveLaunch(world)?.agent;
+}
+
+/** `agy` exits on its own: its open prompts end, and its channel closes. */
+function exitAgent(world: ModelWorld): void {
+  const launch = liveLaunch(world);
+  if (launch === undefined) {
+    return;
+  }
+  launch.hasExited = true;
+  world.trace.push({ kind: "exited", launch: launch.index });
+  for (const open of launch.openPrompts.splice(0)) {
+    endPrompt(world, open, ENDED);
+  }
+  launch.agent.closeIncoming();
 }
 
 function agentReplies(world: ModelWorld): readonly AgentReply[] {
-  return world.agents.flatMap((agent) => agent.replies);
-}
-
-function agentCalls(world: ModelWorld): number {
-  return world.agents.reduce((count, agent) => count + agent.calls.length, 0);
+  return world.launches.flatMap((launch) => launch.agent.replies);
 }
 
 function observedCount(world: ModelWorld): string {
-  const { harness, end, openPrompts } = world;
-  return [
-    harness.emitted.length,
-    agentCalls(world),
-    agentReplies(world).length,
-    openPrompts.length,
-    world.logs.length,
-    String(end.isSettled),
-  ].join("/");
+  const calls = world.launches.reduce((count, launch) => count + launch.agent.calls.length, 0);
+  return [world.trace.length, calls, world.logs.length, String(world.end.isSettled)].join("/");
 }
 
 /**
@@ -185,38 +238,39 @@ async function settle(world: ModelWorld): Promise<void> {
   throw new Error(`the session never went quiet within ${MAX_SETTLE_TURNS} turns of the event loop`);
 }
 
-/** `agy` answers its oldest open prompt, or every one. */
+/** The live `agy` answers its oldest open prompt, or every one. */
 function answerPrompts(world: ModelWorld, answer: AcpAnswer, options: { readonly isAll: boolean }): void {
+  const open = liveLaunch(world)?.openPrompts ?? [];
   let count = 1;
   if (options.isAll) {
-    count = world.openPrompts.length;
+    count = open.length;
   }
-  for (const prompt of world.openPrompts.splice(0, count)) {
-    prompt.resolve(answer);
+  for (const prompt of open.splice(0, count)) {
+    endPrompt(world, prompt, answer);
   }
 }
 
 const END_TURN: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
+
+function closeInput(world: ModelWorld): void {
+  if (!world.isInputClosed) {
+    world.isInputClosed = true;
+    world.trace.push({ kind: "input_closed" });
+    world.stdin.end();
+  }
+}
 
 /**
  * Closes Desktop's input and lets the session end: `agy` finishes every prompt still open, as it would once its work
  * is done, until the session promise settles or no open prompt is left to finish.
  */
 async function closeAndSettle(world: ModelWorld): Promise<void> {
-  world.stdin.end();
+  closeInput(world);
   await settle(world);
-  while (!world.end.isSettled && world.openPrompts.length > 0) {
+  while (!world.end.isSettled && (liveLaunch(world)?.openPrompts.length ?? 0) > 0) {
     answerPrompts(world, END_TURN, { isAll: true });
     await settle(world);
   }
-}
-
-/** A Desktop-bound line's contract key: `control_request:<subtype>` for a request, else the contract's frame key. */
-function frameKeyOf(line: JsonRecord): string {
-  if (stringField(line, "type") === "control_request") {
-    return `control_request:${stringField(recordField(line, "request"), "subtype") ?? "?"}`;
-  }
-  return cliFrameKeyOf(line) ?? "?";
 }
 
 function initialize(world: ModelWorld, requestId: string): void {
@@ -228,10 +282,12 @@ export {
   agentReplies,
   answerPrompts,
   closeAndSettle,
+  closeInput,
   END_TURN,
-  frameKeyOf,
+  exitAgent,
   initialize,
   liveAgent,
+  liveLaunch,
   settle,
   startModelSession,
 };

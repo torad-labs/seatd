@@ -1,125 +1,111 @@
 import { expect, test } from "bun:test";
 import fc from "fast-check";
-import { controlLine } from "./_acp-fake.ts";
-import { closeAndSettle, settle } from "./_acp-model-world.ts";
-import { applyOp, startModelRun } from "./_acp-session-model.ts";
-import { type Invariant, type Violation, violationsOf } from "./_acp-session-model-checks.ts";
+import { SITUATIONS, type Situation, situationsOf } from "./_acp-session-model-coverage.ts";
+import { EXCEPTIONS, nameOf, runModel, unexcused } from "./_acp-session-model-exceptions.ts";
 import { type ModelOp, modelOpArb } from "./_acp-session-model-ops.ts";
 
 /*
  * The generated session model: random orderings of what Desktop and `agy` can do, driven through the real
- * `runAcpSession` with every edge in memory, the protocol invariants of `_acp-session-model-checks.ts` checked after
- * every operation and again once Desktop's input closes. Ordering bugs, silent drops and double answers fail here,
- * shrunk to the shortest sequence, with the seed and path that replay it (CONTRIBUTING.md, "The session model").
+ * `runAcpSession` with every edge in memory, the invariants of `_acp-session-invariants.ts` checked over the run's
+ * trace after every operation and again once Desktop's input closes. They cover the protocol (every request answered
+ * once, every frame in the contract, a clean close) and the data flow: every Desktop message reaches `agy` once and
+ * in order unless Desktop withdrew it, every Desktop turn ends with one result naming its message, a message `agy`
+ * lost is sent again or its turn says it failed, and every text `agy` streams reaches Desktop once, in order. A
+ * failure is shrunk to its shortest sequence and printed with the command that replays it (CONTRIBUTING.md, "The
+ * session model").
  *
  * Not generated, because what follows them needs real time to pass and the translator has no timer port to step:
- * - an unsolicited reply ended by quiet: acp-wakeup-state.service.ts:197 (`unsolicitedIdleMs`);
- * - a reply step settled by quiet: acp-turn-reply.service.ts:83 (`replySettleMs`);
- * - a discarded attempt `agy` never retries: acp-turn-discard.service.ts:26 (`retryWaitMs`);
- * - a typed skill held for `agy`'s roster: acp-turn-prompt.service.ts:53 (`rosterSettleMs`);
- * - a cancelled background prompt `agy` never answers: acp-inbox-steer.service.ts:157 (`cancelTimeoutMs`);
- * - an MCP call or approval card Desktop never answers: acp-session-bridge.service.ts:43,
- *   acp-start-session-approval.service.ts:163, acp-change-approval.service.ts:111 (`mcpCallTimeoutMs`);
- * - an immediate reply that never lands holding shutdown: acp-session-immediate.service.ts:191 (fixed 1 s);
- * - a peer inbox message's read: acp-inbox-cancel.service.ts:190 (`readSettleMs`; the model has no peer inbox).
+ * - an unsolicited reply ended by quiet (`armAcpIdleTimer`, `unsolicitedIdleMs`);
+ * - a reply step settled by quiet (`scheduleReplySettle`, `replySettleMs`);
+ * - a discarded attempt `agy` never retries (acp-turn-discard.service.ts, `retryWaitMs`);
+ * - a typed skill held for `agy`'s roster (`waitForRosterSettle`, `rosterSettleMs`);
+ * - a cancelled background prompt `agy` never answers (`waitForCancellingPrompt`, `cancelTimeoutMs`);
+ * - an MCP call or approval card Desktop never answers (`mcpCallTimeoutMs`);
+ * - an immediate reply that never lands holding shutdown (`finishImmediateControls`, a fixed second);
+ * - a peer inbox message's read (acp-inbox-cancel.service.ts, `readSettleMs`; the model has no peer inbox).
  * The tunable durations are set far past a run, so none fires inside one; the fixed grace is reached only at the end,
  * when a reply has not landed.
  */
 
 const MAX_OPS = 40;
-/** Five to ten seconds on the build box, depending on its load. */
+/** Ten seconds or so on the build box, depending on its load. */
 const RUNS = 5000;
-const TIMEOUT_MS = 60_000;
-/** Fixed per process and carried in the title, so even a failure fast-check does not catch (a hang) can be replayed. */
-const [SEED = 0] = fc.sample(fc.noBias(fc.integer()), 1);
+/**
+ * Generation and shrinking stop here, so a failure is reported with its replay command well before the test's own
+ * timeout; a slow box runs fewer orderings, never fewer than `MIN_RUNS`.
+ */
+const BUDGET_MS = 45_000;
+const MIN_RUNS = 1000;
+/** A run that hangs fails as itself, with its seed, instead of as the test's timeout. */
+const RUN_TIMEOUT_MS = 10_000;
+const TIMEOUT_MS = 90_000;
+const [DRAWN_SEED = 0] = fc.sample(fc.noBias(fc.integer()), 1);
+/** `ACP_MODEL_SEED` and `ACP_MODEL_PATH` replay a failure; a run without them draws a seed of its own. */
+const SEED = Number(Bun.env.ACP_MODEL_SEED ?? DRAWN_SEED);
+const PATH: string | undefined = Bun.env.ACP_MODEL_PATH;
+const THIS_FILE = "apps/pipe/src/acp/acp-session-model.service.test.ts";
+/** The coverage check's own, fixed draw. */
+const COVERAGE_SEED = 20_261_215;
+const COVERAGE_RUNS = 1000;
 
-interface Exception {
-  readonly invariant: Invariant;
-  readonly subject: string;
-  readonly verdict: "looks intended" | "looks like a defect";
-  readonly why: string;
-  readonly cite: string;
-  /** The shortest sequence that shows it; the last test checks it still does. */
-  readonly minimal: readonly ModelOp[];
-}
+const sequenceArb: fc.Arbitrary<ModelOp[]> = fc.array(modelOpArb, { maxLength: MAX_OPS, size: "max" });
 
-/** Violations known and judged. Any violation not named here fails the model. */
-const EXCEPTIONS: readonly Exception[] = [
-  {
-    invariant: "a Desktop control request is answered by the end",
-    subject: "seatd_drain_before_replace",
-    verdict: "looks intended",
-    why:
-      "A drain is answered only once no turn of agy's own is running; an unsolicited update starts one that " +
-      "only quiet ends. Input closing first leaves the drain unanswered, which the pipe treats as unconfirmed.",
-    cite: "acp-session.service.ts:206, pipe/pipe-model-switch-wait.service.ts:27",
-    minimal: [
-      { kind: "initialize" },
-      { kind: "update", update: "tool_call" },
-      { kind: "control", subtype: "seatd_drain_before_replace" },
-    ],
-  },
-];
-
-function nameOf(violation: Violation): string {
-  return `${violation.invariant}: ${violation.subject}`;
-}
-
-/** Every violation over `ops`, once each, after every operation and at the end. */
-async function violationsOver(ops: readonly ModelOp[]): Promise<readonly Violation[]> {
-  const run = startModelRun();
-  const seen = new Map<string, Violation>();
-  const note = (found: readonly Violation[]): void => {
-    for (const violation of found) {
-      seen.set(nameOf(violation), violation);
-    }
-  };
-  for (const op of ops) {
-    applyOp(run, op);
-    await settle(run.world);
-    note(violationsOf(run, { isEnd: false }));
-  }
-  await closeAndSettle(run.world);
-  note(violationsOf(run, { isEnd: true }));
-  return [...seen.values()];
-}
-
-function isExcepted(violation: Violation): boolean {
-  return EXCEPTIONS.some(
-    (exception) => exception.invariant === violation.invariant && exception.subject === violation.subject,
-  );
+function replayCommand(details: {
+  readonly seed: number;
+  readonly counterexamplePath: string | null;
+}): string {
+  return `ACP_MODEL_SEED=${details.seed} ACP_MODEL_PATH=${details.counterexamplePath ?? ""} bun test ${THIS_FILE}`;
 }
 
 test(
-  `over any ordering of Desktop and agent operations, every protocol invariant holds (seed ${SEED})`,
+  "over any ordering of Desktop and agent operations, every invariant holds",
   async () => {
-    await fc.assert(
-      fc.asyncProperty(fc.array(modelOpArb, { maxLength: MAX_OPS, size: "max" }), async (ops) => {
-        const found = await violationsOver(ops);
-        expect(found.filter((violation) => !isExcepted(violation)).map(nameOf)).toEqual([]);
+    const details = await fc.check(
+      fc.asyncProperty(sequenceArb, async (ops) => {
+        expect(unexcused(await runModel(ops))).toEqual([]);
       }),
-      { numRuns: RUNS, seed: SEED },
+      {
+        numRuns: RUNS,
+        seed: SEED,
+        ...(PATH !== undefined && { path: PATH, endOnFailure: true }),
+        interruptAfterTimeLimit: BUDGET_MS,
+        timeout: RUN_TIMEOUT_MS,
+      },
     );
+    if (details.failed) {
+      const report = fc.defaultReportMessage(details) ?? "";
+      throw new Error(`${report}\n${String(details.errorInstance)}\n\nReplay: ${replayCommand(details)}`);
+    }
+    let minimum = MIN_RUNS;
+    if (PATH !== undefined) {
+      minimum = 1;
+    }
+    expect(details.numRuns).toBeGreaterThanOrEqual(minimum);
   },
   TIMEOUT_MS,
 );
 
-test("the model sees a Desktop request answered twice", async () => {
-  const run = startModelRun();
-  run.desktopRequests.set("twice", "initialize");
-  run.world.stdin.push(controlLine("twice", { subtype: "initialize" }));
-  run.world.stdin.push(controlLine("twice", { subtype: "initialize" }));
-  await closeAndSettle(run.world);
-  expect(violationsOf(run, { isEnd: true }).map(nameOf)).toEqual([
-    "a Desktop control request is answered at most once: initialize",
-  ]);
-});
-
 test("each named exception still happens, so the table never outlives the behavior it excuses", async () => {
   const shown: string[] = [];
   for (const exception of EXCEPTIONS) {
-    const found = await violationsOver(exception.minimal);
-    shown.push(...found.filter((violation) => violation.subject === exception.subject).map(nameOf));
+    const found = await runModel(exception.minimal);
+    const isHeld = exception.holdsIn(found.trace);
+    shown.push(
+      ...found.violations
+        .filter((violation) => isHeld && nameOf(violation) === `${exception.invariant}: ${exception.subject}`)
+        .map(nameOf),
+    );
   }
   expect(shown).toEqual(EXCEPTIONS.map((exception) => `${exception.invariant}: ${exception.subject}`));
+});
+
+test("over a fixed draw, the generator reaches every interleaving the model names", async () => {
+  const reached = new Map<Situation, number>();
+  for (const ops of fc.sample(sequenceArb, { seed: COVERAGE_SEED, numRuns: COVERAGE_RUNS })) {
+    const { trace } = await runModel(ops);
+    for (const situation of situationsOf(trace)) {
+      reached.set(situation, (reached.get(situation) ?? 0) + 1);
+    }
+  }
+  expect(SITUATIONS.filter((situation) => !reached.has(situation))).toEqual([]);
 });

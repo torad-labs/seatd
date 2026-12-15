@@ -272,36 +272,64 @@ Linux, launchd on macOS.
 
 `seatd-pipe`'s ACP translator has two generated checks in `apps/pipe/src/acp`.
 
-- `acp-session-model.service.test.ts` drives the real `runAcpSession` through
-  random orderings of what Desktop and `agy` can do. After every operation, and
-  again once Desktop's input closes, it checks the protocol invariants in
-  `_acp-session-model-checks.ts`.
+- `acp-session-model.service.test.ts` drives the real `runAcpSession`, with
+  steering on as in production, through random orderings of what Desktop and
+  `agy` can do, `agy` exiting and relaunching included. Everything that crosses
+  an edge is logged in order in the run's trace (`_acp-model-trace.ts`). After
+  every operation, and again once Desktop's input closes, the invariants in
+  `_acp-session-invariants.ts` are checked over that trace: the protocol ones
+  (each request answered once, every frame in the contract, a clean close) and
+  the data-flow ones (every Desktop message reaches `agy` once and in order
+  unless Desktop withdrew it, each turn ends with one result naming its
+  message, a message `agy` lost is sent again or its turn says it failed, and
+  every text `agy` streams reaches Desktop once, in order). A second test
+  counts, over a fixed seed, how many runs reach each interleaving the model
+  names (`_acp-session-model-coverage.ts`), and fails if one is never reached.
+- `acp-session-model-checks.service.test.ts` tests the checker alone: for each
+  invariant, a hand-built trace that breaks it and nothing else.
 - `acp-agent-surface.service.test.ts` sends each message an ACP agent can send
-  once. Its table says what must happen to that message: forwarded, answered,
-  refused, or dropped with a reason and a `file:line`.
+  once. Its table (`_acp-agent-surface-table.ts`) says what must happen to that
+  message: forwarded, answered, refused, or dropped with a verdict.
 
 **Replaying a failure.** fast-check shrinks a failing run to its shortest
-sequence and prints `{ seed, path }`. The test title also carries the run's
-seed, so a hang can be replayed too. To replay, set `seed` and `path` in that
-test's `fc.assert` options (keep `endOnFailure: true` to stop at the shrunk
-case), then run
-`bun test apps/pipe/src/acp/acp-session-model.service.test.ts`.
+sequence, and the failure ends with the command that replays it:
+`ACP_MODEL_SEED=<seed> ACP_MODEL_PATH=<path> bun test apps/pipe/src/acp/acp-session-model.service.test.ts`.
+Generation and shrinking stop after 45 seconds and a single run after 10, so a
+failure or a hang is reported with that command before the test's own
+timeout; a slow box runs fewer orderings, never fewer than 1,000.
 
 **A violation.** Decide from the code whether it is intended. Either fix the
-translator, or add the violation to `EXCEPTIONS` in the test with a verdict,
-the reason, a `file:line` and the minimal sequence. A test checks that every
-exception still happens, so the table never outlives the behavior it excuses.
+translator, or add the violation to `EXCEPTIONS` in
+`_acp-session-model-exceptions.ts` with the state of the run that produces it
+(read from the trace, so the same violation anywhere else still fails), a
+verdict (`intended`, with the reason the code or the protocol gives, or
+`defect`), the translator functions that decide it, and the minimal sequence.
+A test checks that every exception still happens in its state, so the table
+never outlives the behavior it excuses.
 
 **Adding an operation.** Add a variant to `ModelOp` and its arbitrary in
-`_acp-session-model-ops.ts`. Then apply it in `_acp-session-model.ts`, recording
-any request it sends in the run's ledger so the invariants can check its
-answer. If the operation's outcome needs real time to pass, leave it out: the
+`_acp-session-model-ops.ts`. Then apply it in `_acp-session-model.ts`, logging
+what it sends in the trace before it is sent, so the invariants see it in its
+place. If the operation's outcome needs real time to pass, leave it out: the
 translator has no timer port, so list it with its timer in the test's header
 instead.
 
 **Adding a surface row.** Add the method, or the `session/update` kind and an
 example, to `_acp-agent-surface-rows.ts`. Then add its row and disposition to
-`SURFACE` in the sweep. The model draws its agent updates from the same examples.
+`SURFACE` in `_acp-agent-surface-table.ts`. A dropped row is `intended` only
+when the ACP schema or a translator function decides it, which its reason
+says and its cite names; otherwise it is a `gap`. The model draws its agent
+updates from the same examples.
+
+**Known gaps and defects.** What the checks pin today that nobody has fixed:
+
+| Where | What happens |
+| --- | --- |
+| Sweep, `auth/status_update` | `agy`'s sign-in state never reaches Desktop. |
+| Sweep, `$/cancel_request` withdrawing a pending permission request | Desktop's card stays open, and `agy` is answered only when the person answers or the session ends. |
+| Model, drain held by a turn `agy` began itself, at close | `closeAcpSession` never answers or refuses the held `seatd_drain_before_replace`. |
+| Model, drain held by a turn `agy` began itself, when `agy` exits | The turn ends without the action runner running again, so the drain stays held. |
+| Model, `agy` exits during a turn with a steered message | The turn's opening message is sent to the next `agy`, a second time if `agy` had answered it; the steered message is dropped. |
 
 ### Parity
 

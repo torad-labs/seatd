@@ -1,20 +1,14 @@
 import { expect, test } from "bun:test";
-import {
-  type Disposition,
-  ELICITATION_PARAMS,
-  METHOD_NOT_FOUND,
-  PERMISSION_PARAMS,
-  type SurfaceRow,
-  URL_ELICITATION_PARAMS,
-  updateParams,
-} from "./_acp-agent-surface-rows.ts";
+import type { Disposition, SurfaceRow } from "./_acp-agent-surface-rows.ts";
+import { ROW_ID, SETUP_ID, SURFACE } from "./_acp-agent-surface-table.ts";
 import type { AgentReply } from "./_acp-fake.ts";
+import { frameKeyOf } from "./_acp-model-trace.ts";
 import {
   agentReplies,
   closeAndSettle,
-  frameKeyOf,
   initialize,
   liveAgent,
+  type ModelWorld,
   settle,
   startModelSession,
 } from "./_acp-model-world.ts";
@@ -24,114 +18,27 @@ import { wireObject } from "./acp-json.policy.ts";
 /*
  * Every message an ACP agent can send the client, driven once through the real translator in the middle of a running
  * turn, and what became of it: forwarded to Desktop (as which frames, beyond what the same turn sends without it),
- * answered, refused, or dropped. A row's declared disposition is the contract; a message the translator drops passes
- * only when its row says it is dropped, why, and where the translator decides it.
+ * answered, refused, or dropped. A row's declared disposition is the contract (`_acp-agent-surface-table.ts`). A
+ * dropped row passes only when nothing changed against the baseline, the same session without it: no frame more or
+ * less, and the agent's request answered as it was, both before Desktop's input closes and by the end.
  */
 
-const ROW_ID = 501;
-/** A cite names a translator file and a line in it. */
-const CITE = /^[\w.\-]+\.ts:\d+$/v;
-const SHOWN_FIELDS = "acp-notifications.policy.ts:64";
-const NOTICE_FIELDS = "acp-notifications.policy.ts:73";
-const SHOWS_NOTHING = "a notice shows only a `message` or `text` field, and this one carries neither";
-const NO_FIELD: Disposition = { kind: "dropped", reason: SHOWS_NOTHING, cite: SHOWN_FIELDS };
-const NO_NOTICE: Disposition = { kind: "dropped", reason: SHOWS_NOTHING, cite: NOTICE_FIELDS };
-const INFORMATIONAL: Disposition = { kind: "forwarded", frames: ["system/informational"] };
-/** The client offers neither a file system nor a terminal: `initialize` advertises elicitation alone. */
-const REFUSED: Disposition = { kind: "refused", code: METHOD_NOT_FOUND };
-/** One drawn message: its `assistant` frame and the six stream events of its content block. */
-const DRAWN: readonly string[] = ["assistant", ...Array.from({ length: 6 }, () => "stream_event")];
-/** A question card: the tool call drawn, the state change, and the card cancelled when the session ends unanswered. */
-const ASKED: readonly string[] = [
-  ...DRAWN,
-  "control_cancel_request",
-  "control_request:can_use_tool",
-  "system/session_state_changed",
-  "user",
-];
+/** A cite names translator functions (`file.ts: name, name; file.ts: name`), never a line number, which drifts. */
+const CITE = /^[\w.\-]+\.ts: \w+(?:, \w+)*(?: \(\w+\))?(?:; [\w.\-]+\.ts: \w+(?:, \w+)*)*$/v;
 
-function request(method: string, params: JsonRecord | undefined, label = ""): SurfaceRow {
-  return { method, isRequest: true, params, label };
+interface Observed {
+  readonly frames: readonly string[];
+  /** The replies to the request the row is about: its own, or its setup's. */
+  readonly replies: readonly AgentReply[];
+  readonly repliesBeforeClose: readonly AgentReply[];
 }
-
-function update(kind: string): SurfaceRow {
-  return { method: "session/update", isRequest: false, params: updateParams(kind), label: kind };
-}
-
-function notification(method: string, params: JsonRecord, label = ""): SurfaceRow {
-  return { method, isRequest: false, params, label };
-}
-
-const SURFACE: readonly (readonly [SurfaceRow, Disposition])[] = [
-  [
-    request("session/request_permission", PERMISSION_PARAMS),
-    // A command line is also a task row of its own.
-    { kind: "forwarded", frames: [...ASKED, "system/task_started"], reply: "result" },
-  ],
-  [
-    request("elicitation/create", ELICITATION_PARAMS, "form"),
-    { kind: "forwarded", frames: ASKED, reply: "result" },
-  ],
-  [request("elicitation/create", URL_ELICITATION_PARAMS, "url"), { kind: "answered" }],
-  [request("fs/read_text_file", { sessionId: "s", path: "/a" }), REFUSED],
-  [request("fs/write_text_file", { sessionId: "s", path: "/a", content: "" }), REFUSED],
-  [request("terminal/create", { sessionId: "s", command: "ls" }), REFUSED],
-  [request("terminal/output", { sessionId: "s", terminalId: "t" }), REFUSED],
-  [request("terminal/release", { sessionId: "s", terminalId: "t" }), REFUSED],
-  [request("terminal/wait_for_exit", { sessionId: "s", terminalId: "t" }), REFUSED],
-  [request("terminal/kill", { sessionId: "s", terminalId: "t" }), REFUSED],
-  [request("_vendor/ask", {}, "extension"), REFUSED],
-  [request("future/new_request", {}, "unknown"), REFUSED],
-  [request("session/request_permission", undefined, "without params"), REFUSED],
-  [
-    update("user_message_chunk"),
-    {
-      kind: "dropped",
-      reason:
-        "the person's own words, which Desktop already shows; the turn's drawer draws no branch for them",
-      cite: "acp-turn.service.ts:196",
-    },
-  ],
-  [update("agent_message_chunk"), { kind: "forwarded", frames: DRAWN }],
-  [update("agent_thought_chunk"), { kind: "forwarded", frames: [...DRAWN, "system/thinking_tokens"] }],
-  [update("tool_call"), { kind: "forwarded", frames: [...DRAWN, "user"] }],
-  [update("tool_call_update"), { kind: "forwarded", frames: ["user"] }],
-  [update("plan"), INFORMATIONAL],
-  [update("plan_update"), NO_FIELD],
-  [update("plan_removed"), NO_FIELD],
-  [update("available_commands_update"), { kind: "forwarded", frames: ["system/commands_changed"] }],
-  [update("current_mode_update"), INFORMATIONAL],
-  [update("config_option_update"), INFORMATIONAL],
-  [update("session_info_update"), { kind: "forwarded", frames: ["system/session_title_changed"] }],
-  [
-    update("usage_update"),
-    {
-      kind: "dropped",
-      reason: "the context size it carries is kept for get_context_usage; nothing is shown",
-      cite: "acp-session-notices.service.ts:43",
-    },
-  ],
-  [update("notice"), INFORMATIONAL],
-  [update("compaction_update"), NO_FIELD],
-  [update("compaction_summary_chunk"), NO_FIELD],
-  [update("subagent_update"), NO_FIELD],
-  [update("session_message"), NO_FIELD],
-  [update("session_message_chunk"), NO_FIELD],
-  [update("future_update_kind"), INFORMATIONAL],
-  [update("future_silent_kind"), NO_FIELD],
-  [notification("elicitation/complete", { elicitationId: "e-1" }), NO_NOTICE],
-  [notification("auth/status_update", { status: "ok" }), NO_NOTICE],
-  [notification("$/cancel_request", { requestId: 9 }), NO_NOTICE],
-  [notification("notifications/message", { level: "info", data: "A log line." }), INFORMATIONAL],
-  [notification("_vendor/note", { message: "Shown." }, "with a message"), INFORMATIONAL],
-  [notification("_vendor/note", { detail: "Not shown." }, "with nothing to show"), NO_NOTICE],
-];
 
 interface Outcome {
   readonly row: string;
   readonly added: readonly string[];
   readonly missing: readonly string[];
   readonly reply: string;
+  readonly replyBeforeClose: string;
 }
 
 function messageOf(row: SurfaceRow): JsonRecord {
@@ -147,25 +54,39 @@ function messageOf(row: SurfaceRow): JsonRecord {
   ]);
 }
 
-/** One session with a turn running: `row` is sent in the middle of it, or nothing is, for the baseline. */
-async function framesOf(row: SurfaceRow | undefined): Promise<{
-  readonly frames: readonly string[];
-  readonly replies: readonly AgentReply[];
-}> {
+function repliesTo(world: ModelWorld, id: number): readonly AgentReply[] {
+  return agentReplies(world).filter((reply) => reply.id === id);
+}
+
+/** One session with a turn running: the setup and then the row are sent in the middle of it. */
+async function observe(setup: JsonRecord | undefined, row: SurfaceRow | undefined): Promise<Observed> {
   const world = startModelSession();
   initialize(world, "init");
   await settle(world);
   world.stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "hello" } });
   await settle(world);
+  const messages: JsonRecord[] = [];
+  if (setup !== undefined) {
+    messages.push(setup);
+  }
   if (row !== undefined) {
-    liveAgent(world)?.emit(messageOf(row));
+    messages.push(messageOf(row));
+  }
+  for (const message of messages) {
+    liveAgent(world)?.emit(message);
     await settle(world);
   }
+  let asked = ROW_ID;
+  if (row?.isRequest !== true && setup !== undefined) {
+    asked = SETUP_ID;
+  }
+  const repliesBeforeClose = repliesTo(world, asked);
   await closeAndSettle(world);
   await world.session;
   return {
     frames: world.harness.emitted.map(frameKeyOf),
-    replies: agentReplies(world).filter((reply) => reply.id === ROW_ID),
+    replies: repliesTo(world, asked),
+    repliesBeforeClose,
   };
 }
 
@@ -203,18 +124,35 @@ function rowName(row: SurfaceRow): string {
   return `${row.method} ${row.label}`.trim();
 }
 
-function declaredOutcome(row: SurfaceRow, disposition: Disposition): Outcome {
+function outcomeOf(row: SurfaceRow, seen: Observed, baseline: Observed): Outcome {
+  return {
+    row: rowName(row),
+    added: lessOf(seen.frames, baseline.frames),
+    missing: lessOf(baseline.frames, seen.frames),
+    reply: replyName(seen.replies),
+    replyBeforeClose: replyName(seen.repliesBeforeClose),
+  };
+}
+
+/** What the row declares; a dropped row declares that nothing changes against its baseline. */
+function declaredOutcome(row: SurfaceRow, disposition: Disposition, baseline: Observed): Outcome {
   const named = { row: rowName(row), added: [], missing: [] };
   if (disposition.kind === "forwarded") {
-    return { ...named, added: [...disposition.frames].sort(byText), reply: disposition.reply ?? "0 replies" };
+    const reply = disposition.reply ?? "0 replies";
+    return { ...named, added: [...disposition.frames].sort(byText), reply, replyBeforeClose: "0 replies" };
   }
   if (disposition.kind === "answered") {
-    return { ...named, reply: "result" };
+    return { ...named, reply: "result", replyBeforeClose: "result" };
   }
   if (disposition.kind === "refused") {
-    return { ...named, reply: `refused ${disposition.code}` };
+    const refused = `refused ${disposition.code}`;
+    return { ...named, reply: refused, replyBeforeClose: refused };
   }
-  return { ...named, reply: "0 replies" };
+  return {
+    ...named,
+    reply: replyName(baseline.replies),
+    replyBeforeClose: replyName(baseline.repliesBeforeClose),
+  };
 }
 
 function isCited(disposition: Disposition): boolean {
@@ -222,17 +160,15 @@ function isCited(disposition: Disposition): boolean {
 }
 
 test("every message an ACP agent can send is forwarded, answered, refused or dropped as its row declares", async () => {
-  const baseline = await framesOf(undefined);
+  const baselines = new Map<JsonRecord | undefined, Observed>();
   const observed: Outcome[] = [];
-  for (const [row] of SURFACE) {
-    const seen = await framesOf(row);
-    observed.push({
-      row: rowName(row),
-      added: lessOf(seen.frames, baseline.frames),
-      missing: lessOf(baseline.frames, seen.frames),
-      reply: replyName(seen.replies),
-    });
+  const declared: Outcome[] = [];
+  for (const [row, disposition] of SURFACE) {
+    const baseline = baselines.get(row.setup) ?? (await observe(row.setup, undefined));
+    baselines.set(row.setup, baseline);
+    observed.push(outcomeOf(row, await observe(row.setup, row), baseline));
+    declared.push(declaredOutcome(row, disposition, baseline));
   }
-  expect(observed).toEqual(SURFACE.map(([row, disposition]) => declaredOutcome(row, disposition)));
+  expect(observed).toEqual(declared);
   expect(SURFACE.filter(([, disposition]) => !isCited(disposition)).map(([row]) => rowName(row))).toEqual([]);
 });
