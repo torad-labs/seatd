@@ -433,6 +433,84 @@ Records a one-shot request for the next matching [pipe-seat](#pipe-seats-seatd-p
 matching pipe launcher appends the profile's `bypassArgs` or, if absent, its built-in
 `--permission-mode bypassPermissions` fallback. The request expires after 10 minutes or on daemon restart.
 
+### isolate
+
+```text
+seatd isolate launch NAME --mode ephemeral [--env KEY=VALUE]... [OPTIONS] -- PROGRAM ARG...
+seatd isolate launch NAME --mode openshell --profile NAME [OPTIONS] -- PROGRAM ARG...
+seatd isolate status [NAME | --resource ID] [--json]
+seatd isolate reconcile [--resource ID] [--json]
+```
+
+Local host only, no SSH or seat/role/attach credentials. An older daemon without `isolated-seats-v1`
+is refused (exit 4). Launch is detached and accepts `--cols N --rows N`, `--remain-on-exit`, `--label TEXT`
+and `--json`. Arguments after the separator are literal. Use ordinary attach, write, resize, rename and
+stop. No persistent declaration, automatic restart or native fallback. The reply names the PID and
+immutable resource ID. Status shows up to 64 recent generations, including old uses of a name;
+query by ID for an exact answer. Reconcile retries verified cleanup of non-live resources. Check the
+returned states: pending, failed or quarantined does **not** mean deleted.
+
+Ephemeral is for trusted programs only. Home and work directories start empty under
+`<root>/isolated/ephemeral/<resourceId>`. PATH is the configured seat path or
+`/usr/local/bin:/usr/bin:/bin`. No inherited login exports, agent sockets, project copy or seat token.
+Do not use it as a sandbox: same-UID filesystem and network access remain.
+
+#### OpenShell operator configuration
+
+Disabled by default. Provision the NVIDIA OpenShell v0.1.12 CLI, authenticated gateway, dedicated
+workspace and image separately. Protect `<root>/isolation.json` (or absolute `SEATD_ISOLATION_CONFIG`)
+and all files it names. Example (replace paths and selectors):
+
+```json
+{
+  "version": 1,
+  "openshell": {
+    "isEnabled": true,
+    "executable": "/opt/openshell/bin/openshell",
+    "configDir": "/var/lib/isolated/xdg",
+    "supportedPlatforms": ["linux-x64"],
+    "profiles": {
+      "locked": {
+        "gateway": "private",
+        "workspace": "trials",
+        "image": "registry.example.org/team/workload:fixed",
+        "policy": "/etc/isolated/locked.yaml",
+        "provisionTimeoutSeconds": 90,
+        "teardownTimeoutSeconds": 30
+      }
+    }
+  }
+}
+```
+
+`configDir` is optional and sets XDG_CONFIG_HOME, not a gateway endpoint. Supported host selectors
+are linux-x64, linux-arm64 and darwin-arm64. Use regular operator files, not symlinks or files writable
+by group/others. Timeouts are integer seconds (1–3600). Supply a version 1 policy with
+`landlock.compatibility: hard_requirement`, explicit `filesystem_policy.include_workdir: false`,
+only required absolute read-only and read-write paths (no writable root), empty `network_policies: {}`
+and no network middleware. Lint it against your image and gateway. No host mounts, providers, uploads,
+caller environment, control flags or shell hooks are accepted. Use SIGHUP to reload for future launches;
+an invalid snapshot is rejected, not substituted for the previous one. Preserve old gateway contexts
+for teardown. See [the ownership assumptions](../SECURITY.md#disposable-seats-and-trust).
+
+#### Opt-in real OpenShell smoke test
+
+Only with explicit operator approval, use a disposable daemon root and a dedicated test gateway and
+workspace, never production. Check the exact binary version, authenticated `status -o json`, healthy
+`gateway info -o json` and `policy lint` first. Confirm no other writer can use the managed namespace.
+
+1. Run `seatd isolate launch trial --mode openshell --profile locked --remain-on-exit -- /bin/sh`.
+   Record the ID. Check `seatd isolate status trial --json` for Ready and confirmed admission, and
+   independently compare the gateway's object ID, workspace and both seatd labels.
+2. Attach and exercise literal input and resize. Verify policy denials and no host credentials inside.
+   With an independent holder, restart only the test daemon and check the same process and object survive.
+3. Exit with a distinctive code, verify it through seatInfo, then wait for reclaimed and confirm
+   `sandbox get` returns authenticated NotFound. Repeat with stop during creation. Investigate any
+   quarantine before retrying by ID. Do not bulk-delete. Stop the test daemon and holder when finished.
+
+The automated suite uses a control-binary double. It cannot certify real gateway enforcement or
+the installed CLI's diagnostics; ambiguous responses deliberately fail closed.
+
 ## Inspection
 
 ### list

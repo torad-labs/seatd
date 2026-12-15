@@ -154,6 +154,10 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
     "the group's memory, CPU time, tasks and caps, and the seats in it and in the groups inside it",
   ],
   fleet: ["fleet [<action> [arguments...]]", "inspect local seats, assign tasks and review results"],
+  isolate: [
+    "isolate <subcommand> [name] [flags] [-- program args...]",
+    "launch NAME --mode ephemeral|openshell [--profile NAME] -- PROGRAM [args...]; status [NAME | --resource ID]; reconcile [--resource ID]. Local host only. Ephemeral is for trusted commands, not a sandbox: same-UID files and network remain accessible. OpenShell requires an operator profile. Exit does not prove cleanup.",
+  ],
   attemptLeases: ATTEMPT_USAGE,
   taskSignals: [
     "task-signals <seat> <action> [arguments...]",
@@ -182,7 +186,6 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
     "the live seat that runs a session reference, its run and its inbox socket; a session seatd does not run is refused session-not-held (exit 3), a seat with no inbox no-inbox (exit 4), and nothing is typed anywhere",
   ],
 };
-
 export const HELP_GROUPS: readonly (readonly [heading: string, commands: readonly HelpTopic[]])[] = [
   [
     "Seats",
@@ -196,6 +199,7 @@ export const HELP_GROUPS: readonly (readonly [heading: string, commands: readonl
       "bypassOnFirstLaunch",
       "rename",
       "fleet",
+      "isolate",
       "attemptLeases",
       "taskSignals",
       "setModel",
@@ -231,14 +235,11 @@ export const HELP_GROUPS: readonly (readonly [heading: string, commands: readonl
   ],
   ["Messaging", ["inbox", "resolve", "sendMessage", "deliveryStatus", "waitFor", "signalChannel"]],
   ["Keyboard", ["sendKey", "sendKeys", "type", "interrupt", "submitDraft"]],
-  ["Groups", ["groupSet", "groupStatus"]],
-  ["Workspaces", ["workspace"]],
+  ["Groups and workspaces", ["groupSet", "groupStatus", "workspace"]],
   ["Setup", ["whoami", "doctor", "version", "upgrade", "legacy"]],
 ];
-
 /** A command `seatd help` lists: one of the commands, or the workspace or inbox family. */
 export type HelpTopic = CommandName | "workspace" | "inbox";
-
 /** A command's synopsis, its name first, and what it does. */
 export function usageLineOf(topic: HelpTopic): readonly [synopsis: string, summary: string] {
   if (topic === "workspace") {
@@ -249,11 +250,9 @@ export function usageLineOf(topic: HelpTopic): readonly [synopsis: string, summa
   }
   return COMMAND_USAGE[topic];
 }
-
 /** The usage of the whole program, as its first line says it. */
 export const PROGRAM_SYNOPSIS =
   "[--remote <ssh-destination>] <command> [arguments] [--json] [--root <dir>] [--color <when>]";
-
 /** The options every command takes, and what each does. */
 export const GENERAL_OPTIONS: readonly (readonly [option: string, summary: string])[] = [
   [
@@ -272,13 +271,11 @@ export const GENERAL_OPTIONS: readonly (readonly [option: string, summary: strin
   ["--no-color", "same as --color never"],
   ["-h, --help", "print this help"],
 ];
-
 /** What every command shares besides its options: where it finds the daemon, and how far `--remote` reaches. */
 export const HELP_NOTES: readonly string[] = [
   "The daemon is found at <root>/seatd.sock. The token is $SEATD_SEAT_TOKEN when set, else <root>/host.token. The old names TORAD_FLEET_ROOT and TORAD_SEAT_TOKEN still work. Tokens are never printed.",
   "With --remote, roots, tokens and the launch environment come from the remote host. SSH handles authentication and host keys. Example: seatd --remote user@host attach build --read-only",
 ];
-
 export const EXIT_CODE_MEANINGS: readonly (readonly [code: string, meaning: string])[] = [
   ["0", "ok"],
   ["2", "bad invocation"],
@@ -289,7 +286,6 @@ export const EXIT_CODE_MEANINGS: readonly (readonly [code: string, meaning: stri
     "the outcome waited for did not come: a message failed, was unverifiable or did not settle (send-message --wait, inbox send), a seat did not reach the states before --timeout (wait), or a draft was not submitted or not found (submit-draft)",
   ],
 ];
-
 /** The one line a bad invocation gets: the command's synopsis, and where to read more. */
 export function shortUsageOf(command: CommandName | undefined): string {
   if (command === undefined) {

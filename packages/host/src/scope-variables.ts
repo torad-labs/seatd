@@ -10,7 +10,9 @@ import type { ProcessFacts, Read } from "./process-facts.port.ts";
 const SCOPE_VARIABLE = "SEATD_SCOPE";
 /** The group that scope runs in, for a seat in a group. */
 const SCOPE_GROUP_VARIABLE = "SEATD_SCOPE_GROUP";
+const ISOLATED_SCOPE_VARIABLE = "PTY_SCOPE_ID";
 const SCOPE_VARIABLES: readonly string[] = [SCOPE_VARIABLE, SCOPE_GROUP_VARIABLE];
+const PLACEMENT_KEYS: readonly string[] = [...SCOPE_VARIABLES, ISOLATED_SCOPE_VARIABLE];
 
 /** Where one process says it was placed: each undefined where its environment does not carry it. */
 interface Placement {
@@ -23,13 +25,16 @@ interface Placement {
  * binary's) is unreadable, never a process placed nowhere.
  */
 function placementOf(facts: ProcessFacts, pid: number): Read<Placement> {
-  const read = facts.environment(pid, SCOPE_VARIABLES);
+  const read = facts.environment(pid, PLACEMENT_KEYS);
   if (read.kind !== "known") {
     return read;
   }
   return {
     kind: "known",
-    value: { scope: read.value.get(SCOPE_VARIABLE), group: read.value.get(SCOPE_GROUP_VARIABLE) },
+    value: {
+      scope: read.value.get(SCOPE_VARIABLE) ?? read.value.get(ISOLATED_SCOPE_VARIABLE),
+      group: read.value.get(SCOPE_GROUP_VARIABLE),
+    },
   };
 }
 
@@ -44,4 +49,11 @@ function launchVariablesOf(scope: string, group?: string): Readonly<Record<strin
 }
 
 export type { Placement };
-export { launchVariablesOf, placementOf, SCOPE_GROUP_VARIABLE, SCOPE_VARIABLE, SCOPE_VARIABLES };
+export {
+  ISOLATED_SCOPE_VARIABLE,
+  launchVariablesOf,
+  placementOf,
+  SCOPE_GROUP_VARIABLE,
+  SCOPE_VARIABLE,
+  SCOPE_VARIABLES,
+};

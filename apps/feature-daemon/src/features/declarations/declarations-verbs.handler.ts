@@ -146,6 +146,10 @@ async function runStop(context: DeclarationsContext, args: SeatArguments): Promi
   if (!seat.ok) {
     return { kind: "refused", failure: invalidSeatNameFailure(args.seat) };
   }
+  const isolated = features.seats.stopIsolated?.(seat.value);
+  if (isolated !== undefined) {
+    return { kind: "reply", result: { killed: await isolated } };
+  }
   const wasSpawning = await features.seats.awaitSpawns(seat.value);
   const stopped = await features.seats.kill(seat.value);
   if (stopped.ok) {
@@ -246,6 +250,7 @@ export interface DeclarationsVerbPorts {
     "declare" | "undeclare" | "start" | "resume" | "restart" | "recover"
   >;
   readonly seats: {
+    stopIsolated?(seat: SeatName): Promise<boolean> | undefined;
     awaitSpawns(seat: SeatName): Promise<boolean>;
     kill(seat: SeatName): Promise<Result<void, unknown>>;
   };

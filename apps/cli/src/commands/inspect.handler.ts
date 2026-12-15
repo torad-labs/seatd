@@ -1,3 +1,4 @@
+import { isolationFields } from "@seatd/protocol/isolation-summary";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { ReadScreenResult } from "@seatd/protocol/verb-results-seat-input";
 import type { StatusResult } from "@seatd/protocol/verb-results-status";
@@ -93,6 +94,7 @@ export async function seatInfoCommand(
         viewers: result.viewers,
         remainsOnExit: result.isRetainedOnExit,
         outputLog: result.outputLog ?? null,
+        ...isolationFields(result.isolation),
         launch: launchWire(result.launch),
       };
       if (result.hostSession !== undefined) {

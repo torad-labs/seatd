@@ -6,7 +6,6 @@ import { COMMAND_SPECS, type CommandName } from "./command-spec.policy.ts";
  * from COMMAND_SPECS, so help can never list a flag the parser refuses; this file only holds the
  * words. A flag that means something else on one command overrides the shared words by name.
  */
-
 /** One of a command's own flags as its help page and the JSON index show it. */
 interface HelpFlag {
   readonly name: string;
@@ -15,13 +14,11 @@ interface HelpFlag {
   readonly isRepeatable: boolean;
   readonly description: string;
 }
-
 /** One operand as a command's help page and the JSON index show it. */
 interface HelpOperand {
   readonly label: string;
   readonly description: string;
 }
-
 /** Every flag any command takes, and what it does, unless a command below says otherwise. */
 const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "--parent": "assign only: parent task ID",
@@ -84,7 +81,6 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "--check": "only say whether a newer release exists; nothing is downloaded or replaced",
   "--rollback": "put back the build the last upgrade or rollback replaced",
 };
-
 /** Each value flag's placeholder, as the synopses write it. */
 const FLAG_VALUE_NAMES: Readonly<Record<string, string>> = {
   "--parent": "<id>",
@@ -127,7 +123,6 @@ const FLAG_VALUE_NAMES: Readonly<Record<string, string>> = {
   "--draft": "<id>",
   "--to": "<version>",
 };
-
 /** Flags whose shared words would mislead on one command. */
 const FLAG_OVERRIDES: Partial<Record<CommandName, Readonly<Record<string, string>>>> = {
   start: {
@@ -139,6 +134,16 @@ const FLAG_OVERRIDES: Partial<Record<CommandName, Readonly<Record<string, string
       "the folder the seat runs in, made absolute from your current folder; no default: a seat not " +
       "declared yet needs it and --provider, a declared one keeps its own when left out",
   },
+  isolate: {
+    "--env": "ephemeral only: set an allowed environment variable; repeatable",
+    "--mode": "ephemeral or openshell",
+    "--profile": "operator OpenShell profile",
+    "--cols": "terminal width",
+    "--rows": "terminal height",
+    "--label": "unique episode label",
+    "--resource": "immutable generation id",
+    "--remain-on-exit": "keep the terminal after exit, not its workspace",
+  },
   attemptLeases: ATTEMPT_FLAGS,
   fleet: {
     "--check":
@@ -148,21 +153,25 @@ const FLAG_OVERRIDES: Partial<Record<CommandName, Readonly<Record<string, string
   screenState: { "--provider": "judge a frame read from stdin by this profile's rules" },
   activityHistory: { "--since": "how many minutes back to read (default: the last hour)" },
 };
-
 const FLAG_VALUE_OVERRIDES: Partial<Record<CommandName, Readonly<Record<string, string>>>> = {
+  isolate: {
+    "--mode": "<mode>",
+    "--profile": "<name>",
+    "--cols": "<n>",
+    "--rows": "<n>",
+    "--label": "<text>",
+    "--resource": "<id>",
+  },
   attemptLeases: ATTEMPT_VALUES,
   fleet: { "--check": "<command>" },
   activityHistory: { "--since": "<minutes>" },
 };
-
 function flagDescriptionOf(command: CommandName, flag: string): string {
   return FLAG_OVERRIDES[command]?.[flag] ?? FLAG_DESCRIPTIONS[flag] ?? "";
 }
-
 function flagValueNameOf(command: CommandName, flag: string): string | undefined {
   return FLAG_VALUE_OVERRIDES[command]?.[flag] ?? FLAG_VALUE_NAMES[flag];
 }
-
 /** A command's own flags, described: value flags first in spec order, then its switches. */
 function helpFlagsOf(command: CommandName): readonly HelpFlag[] {
   const spec = COMMAND_SPECS[command];
@@ -177,10 +186,10 @@ function helpFlagsOf(command: CommandName): readonly HelpFlag[] {
     ...spec.switchFlags.map((flag) => described(flag, undefined)),
   ];
 }
-
 /** What a required operand names, wherever a command takes it. */
 const OPERAND_DESCRIPTIONS: Readonly<Record<string, string>> = {
   seat: "the seat's name",
+  subcommand: "launch, status or reconcile",
   operation: "reserve, renew, release, revoke, reset, close, withdraw, inspect or events",
   action: "enable, report, events or disable; host token only",
   to: "the new name",
@@ -194,12 +203,10 @@ const OPERAND_DESCRIPTIONS: Readonly<Record<string, string>> = {
   pid: "the process id to check",
   procStart: "that process's start identity, as seat-info reports it",
 };
-
 /** Operands whose label is not simply their name in angle brackets. */
 const OPERAND_LABELS: Readonly<Record<string, string>> = {
   size: "<cols>x<rows>",
 };
-
 /** Operands the specs do not name as required: lists, message text, stdin requests and extra args. */
 const EXTRA_OPERANDS: Partial<Record<CommandName, readonly HelpOperand[]>> = {
   declare: [{ label: "[-- <extra args...>]", description: "extra arguments stored for the program" }],
@@ -278,7 +285,6 @@ const EXTRA_OPERANDS: Partial<Record<CommandName, readonly HelpOperand[]>> = {
   sendKeys: [{ label: "<key...>", description: "key names in order, such as Down Enter or C-u" }],
   screenState: [{ label: "(stdin)", description: "with --provider, the plain or ANSI frame to judge" }],
 };
-
 /** A command's operands, described: the required ones its spec names, then the rest it accepts. */
 function helpOperandsOf(command: CommandName): readonly HelpOperand[] {
   const required = COMMAND_SPECS[command].operands.map(

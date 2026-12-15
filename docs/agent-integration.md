@@ -665,6 +665,22 @@ file, `skill/SKILL.md`, follows the same outline.) Cover:
 - **Stopping**: `stop` keeps the declaration; `undeclare` forgets it.
 - **Troubleshooting**: `doctor`, the service log, and the exit codes.
 
+## Independent episodes
+
+For each independent job, require `isolated-seats-v1` in hello, then as the host send
+`spawnIsolated` with e.g. `{"seat":"trial","mode":"ephemeral","argv":["/bin/pwd"],"detached":true}`.
+Use **only trusted commands** in ephemeral mode; the user retains host filesystem and network access.
+Use `"mode":"openshell","profile":"locked"` for a configured sandbox. Never retry with `spawn`.
+Capture `resourceId` from the reply. Use ordinary terminal verbs for I/O, and `isolationStatus` with
+`{"resourceId":"…"}` for that generation, even after rename, exit, restart or name reuse.
+Wait for confirmed provider readiness if your work depends on admission. Save needed results outside
+the disposable tree before exit; it may disappear immediately. Require `cleanupStatus: "reclaimed"`
+for verified disposal. Ask the operator about quarantined resources. Launch the next episode explicitly
+with a fresh ID. Do not declare, resume, restart, recover or respawn a disposable seat.
+
+This is resource ownership, not episode consent, Splice authorization, grading, fencing or reset.
+If a trial uses `attempt-leases-v1`, keep its lifecycle and all required evidence separate.
+
 ## Patterns
 
 **Supervisor of a worker fleet.** When `fleet-v1` is advertised, claim a running worker with `fleet assign`,

@@ -10,6 +10,7 @@ import { type CommandTokens, operandAt, splitAtTerminator, tokenize } from "./co
 import { buildFleet, type FleetCommand } from "./fleet-command.policy.ts";
 import { takeGlobalOptions } from "./global-options.policy.ts";
 import { commandHelpRefusal, type HelpPage, helpPageOf } from "./help-topic.policy.ts";
+import { buildIsolate, type IsolateCommand } from "./isolate-command.policy.ts";
 import { buildKeyboardCommand, type KeyboardCommand } from "./keyboard-command.policy.ts";
 import { buildPipeControlCommand, type PipeControlCommand } from "./pipe-control-command.policy.ts";
 import { buildReading, isReadingName, type ReadingCommand } from "./reading-commands.policy.ts";
@@ -34,13 +35,11 @@ import { buildUpgrade, type UpgradeCommand } from "./upgrade-command.policy.ts";
 import { buildWaitCommand, type WaitCommand } from "./wait-command.policy.ts";
 
 const BARE_COMMANDS = ["recover", "spawn", "respawn", "legacy", "whoami", "doctor", "version"] as const;
-
 type BareName = (typeof BARE_COMMANDS)[number];
 function isBareCommand(name: CommandName): name is BareName {
   const names: readonly string[] = BARE_COMMANDS;
   return names.includes(name);
 }
-
 function messageSpecOf(word: string): CommandSpec | undefined {
   const name = resolveCommandName(word);
   if (isCommandName(name) && COMMAND_SPECS[name].isVariadic) {
@@ -48,7 +47,6 @@ function messageSpecOf(word: string): CommandSpec | undefined {
   }
   return undefined;
 }
-
 function buildToolOrWait(
   name: "logOutput" | "waitFor" | "signalChannel" | "wait",
   tokens: CommandTokens,
@@ -65,7 +63,6 @@ function buildToolOrWait(
       return buildWaitCommand(tokens);
   }
 }
-
 type SeatTargetedName =
   | "undeclare"
   | "resume"
@@ -78,7 +75,6 @@ type SeatTargetedName =
   | "subscribe"
   | "interrupt"
   | "submitDraft";
-
 function buildSeatTargeted(name: SeatTargetedName, tokens: CommandTokens): ParsedCommand {
   const seat = operandAt(tokens, 0);
   if (name === "subscribe") {
@@ -98,15 +94,15 @@ function buildSeatTargeted(name: SeatTargetedName, tokens: CommandTokens): Parse
   }
   return { name, seat };
 }
-
 type BuiltName = Exclude<CommandName, BareName | ReadingCommand["name"] | "rename" | "resize" | "fleet">;
-
 function buildCommand(name: BuiltName, tokens: CommandTokens, cwd: string): Result<ParsedCommand, string> {
   if (name === "logOutput" || name === "waitFor" || name === "signalChannel" || name === "wait") {
     return buildToolOrWait(name, tokens, cwd);
   }
   const first = operandAt(tokens, 0);
   switch (name) {
+    case "isolate":
+      return buildIsolate(tokens);
     case "attemptLeases":
       return buildAttemptLeases(tokens);
     case "taskSignals":
@@ -150,11 +146,9 @@ function buildCommand(name: BuiltName, tokens: CommandTokens, cwd: string): Resu
       return ok(buildSeatTargeted(name, tokens));
   }
 }
-
 function usageOf(options: GlobalOptions, command: CommandName | undefined, reason: string): CommandLine {
   return { kind: "usage", options, command, reason };
 }
-
 function commandLineOf(input: {
   readonly options: GlobalOptions;
   readonly name: CommandName;
@@ -195,7 +189,6 @@ function commandLineOf(input: {
   }
   return { kind: "run", options, command };
 }
-
 /** Options every command takes, wherever they sit on the line. */
 interface GlobalOptions {
   readonly isJson: boolean;
@@ -203,12 +196,12 @@ interface GlobalOptions {
   /** Whether output is colored: by the stream, always, or never. */
   readonly color: ColorChoice;
 }
-
 type ParsedCommand =
   | { readonly name: "declare"; readonly request: DeclareRequest }
   | { readonly name: "undeclare"; readonly seat: string }
   | { readonly name: "rename"; readonly seat: string; readonly to: string }
   | FleetCommand
+  | IsolateCommand
   | AttemptLeasesCommand
   | TaskSignalsCommand
   | PipeControlCommand
@@ -245,9 +238,7 @@ type ParsedCommand =
   | { readonly name: "doctor" }
   | { readonly name: "version" }
   | UpgradeCommand;
-
 type CommandOf<Name extends ParsedCommand["name"]> = Extract<ParsedCommand, { readonly name: Name }>;
-
 type CommandLine =
   | { readonly kind: "run"; readonly options: GlobalOptions; readonly command: ParsedCommand }
   | { readonly kind: "help"; readonly options: GlobalOptions; readonly command: HelpPage }
@@ -257,7 +248,6 @@ type CommandLine =
       readonly command: CommandName | undefined;
       readonly reason: string;
     };
-
 function parseCommandLine(input: { readonly argv: readonly string[]; readonly cwd: string }): CommandLine {
   const { head, tail } = splitAtTerminator(input.argv);
   const taken = takeGlobalOptions(head, messageSpecOf, { isAtArgvEnd: tail === undefined });

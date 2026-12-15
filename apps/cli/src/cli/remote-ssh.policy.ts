@@ -234,6 +234,9 @@ function remoteInvocationOf(input: {
   if (scan.command === "fleet") {
     return { kind: "usage", reason: "fleet is local only", isJson: scan.isJson };
   }
+  if (scan.command === "isolate") {
+    return { kind: "usage", reason: "isolate is local only", isJson: scan.isJson };
+  }
   if (scan.command === "attemptLeases") {
     return { kind: "usage", reason: "attempt leases are local only", isJson: scan.isJson };
   }

@@ -10,7 +10,7 @@ import { HELP_GROUPS, type HelpTopic } from "./usage.policy.ts";
  */
 
 /** What `seatd` does, alongside the top-level synopsis. */
-const PROGRAM_TAGLINE = "run programs in named terminals (seats)";
+const PROGRAM_TAGLINE = "run programs in named terminals";
 
 /** The sibling binaries and the holder then daemon start order, on one line of the top-level page. */
 const SIBLINGS_LINE =
@@ -34,16 +34,17 @@ const SIBLING_BINARIES: readonly (readonly [name: string, role: string])[] = [
 
 /** One short line per topic for the top-level page: what it does, with no syntax in it. */
 const SHORT_SUMMARIES: Readonly<Record<HelpTopic, string>> = {
-  declare: "store a seat's declaration",
-  undeclare: "delete a seat's declaration",
-  start: "start a seat from its declaration",
+  declare: "declare a seat",
+  undeclare: "remove a declaration",
+  start: "start a declared seat",
   stop: "kill a seat",
   rename: "rename a seat",
   fleet: "track local work and decisions",
-  attemptLeases: "lease isolated environments (host only)",
+  isolate: "disposable seats (host only)",
+  attemptLeases: "lease environments (host only)",
   taskSignals: "opt in to local task events",
   setModel: "switch a pipe seat's model",
-  answer: "answer a pending question prompt",
+  answer: "answer a pending question",
   resize: "set a seat's terminal size",
   resume: "restart a seat in its session",
   restart: "stop, then resume a seat",

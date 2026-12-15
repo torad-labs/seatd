@@ -128,9 +128,17 @@ function reapOrphanAttempt(
       core.winningEnds.delete(record.episode);
     }
   } finally {
-    core.deps.credentials.revoke(seat);
-    core.deps.registry.remove(seat);
-    core.runtimes.delete(seat);
+    const identity = runtime.request?.isolation;
+    if (identity !== undefined) {
+      core.deps.isolation?.ended(identity.resourceId, "exit_unconfirmed");
+    }
+    if (isCurrent(generation)) {
+      if (identity === undefined) {
+        core.deps.credentials.revoke(seat);
+      }
+      core.deps.registry.remove(seat);
+      core.runtimes.delete(seat);
+    }
   }
 }
 

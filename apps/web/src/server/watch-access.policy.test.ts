@@ -64,7 +64,15 @@ describe("watch access to attach", () => {
 
 describe("control access", () => {
   test("a browser grant never gives access to local supervision", () => {
-    for (const verb of ["attemptLeases", "taskSignals", "fleet", "fleetMeter"]) {
+    for (const verb of [
+      "attemptLeases",
+      "taskSignals",
+      "fleet",
+      "fleetMeter",
+      "spawnIsolated",
+      "isolationStatus",
+      "isolationReconcile",
+    ]) {
       expect(canForwardWebFrame({ verb }, "control")).toBe(false);
       expect(canForwardWebFrame({ verb }, "watch")).toBe(false);
     }

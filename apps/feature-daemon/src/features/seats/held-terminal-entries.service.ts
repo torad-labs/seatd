@@ -218,6 +218,7 @@ export function createEntry(
     exit,
     hasExited: false,
     process: {
+      holderTerminalId: terminal.id,
       pid: terminal.pid,
       exited: exit.promise,
       write: (bytes: Uint8Array, _origin: WriteOrigin): void =>

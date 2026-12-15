@@ -1,10 +1,11 @@
+import type { SeatIsolation } from "#features/seats/seat-isolation.port.ts";
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatGone, SeatSignal, SpawnRequest } from "./seat.types.ts";
-import { type AdoptedSeat, takeOverSeats } from "./seat-adoption.service.ts";
+import type { AdoptedSeat } from "./seat-adoption.service.ts";
 import {
   delegateTerminalReplies,
   type EpisodeStop,
@@ -19,9 +20,11 @@ import {
 } from "./seat-control.service.ts";
 import { createSeatCore, type SeatCore } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
-import { drainSeats, killAllSeats, recoverOpenEpisodes, stampLiveSeats } from "./seat-drain.service.ts";
+import { recoverOpenEpisodes } from "./seat-drain.service.ts";
 import { exitedSeatFacts } from "./seat-exited.service.ts";
-import { type HolderReturnListener, listenToHolding, stopHeldSeats } from "./seat-handover.service.ts";
+import type { HolderReturnListener } from "./seat-handover.service.ts";
+import { holdingParts, type SeatDrainOptions } from "./seat-holding-parts.service.ts";
+import { isolationControls } from "./seat-isolation-controls.service.ts";
 import {
   isNameTaken,
   namesOfSeat,
@@ -69,63 +72,6 @@ interface OutputLogOptions {
   readonly maxBytes?: number | undefined;
 }
 
-/** How the seats drain at the daemon's stop: the deadline, and whether a terminal holder stops with the daemon. */
-interface SeatDrainOptions {
-  readonly deadlineMs: number;
-  /**
-   * The holder stops with the daemon, at the user manager's stop, so its seats end rather than go on.
-   * Absent, false: a stop of the daemon's own hands them on.
-   */
-  readonly shouldEndSeats?: boolean;
-}
-
-/** The parts of the service that differ when the seats' terminals live in the terminal holder. */
-interface HoldingParts {
-  takeOver(): Promise<readonly AdoptedSeat[]>;
-  drain(options: SeatDrainOptions): Promise<{ readonly unsettled: number }>;
-  stampLiveSeats(reason: "faultTruncated"): void;
-  killAllSeats(): void;
-  onHolderReturned(listener: HolderReturnListener): void;
-}
-
-function inProcessParts(core: SeatCore): HoldingParts {
-  return {
-    takeOver: () => takeOverSeats(core),
-    drain: (options: SeatDrainOptions) => drainSeats(core, options),
-    stampLiveSeats: (reason: "faultTruncated"): void => {
-      stampLiveSeats(core, reason);
-    },
-    killAllSeats: (): void => {
-      killAllSeats(core);
-    },
-    // With the seats in this process no holder stops them, so no listener is ever called.
-    onHolderReturned: (): void => undefined,
-  };
-}
-
-function holdingParts(core: SeatCore): HoldingParts {
-  const { holding, logger } = core.deps;
-  if (holding === undefined) {
-    return inProcessParts(core);
-  }
-  const listening = listenToHolding(core, holding);
-  return {
-    takeOver: async (): Promise<readonly AdoptedSeat[]> => {
-      const adopted = await takeOverSeats(core);
-      listening.startCheckpoints();
-      return adopted;
-    },
-    drain: (options: SeatDrainOptions) => stopHeldSeats(core, holding, options),
-    stampLiveSeats: (): void => {
-      core.isDraining = true;
-      core.isHandingOver = true;
-      logger.warn("the daemon is crashing; its seats run on in the terminal holder for the next one");
-    },
-    killAllSeats: (): void => holding.detach(),
-    onHolderReturned: (listener: HolderReturnListener): void => listening.onHolderReturned(listener),
-  };
-}
-
 function pipeLaunchesOf(core: SeatCore): PipeLaunches {
   const { deps } = core;
   return createPipeLaunches({
@@ -164,6 +110,9 @@ export type {
 export type { OutputLogRefusal, RespawnChange, RespawnFailure, SeatInfo } from "./seat-tools.service.ts";
 
 export interface SeatService {
+  readonly isolation?: SeatIsolation | undefined;
+  isIsolated?(seat: SeatName): boolean;
+  stopIsolated?(seat: SeatName): Promise<boolean> | undefined;
   /** With `external`, a pipe seat: its caller starts the process with its own input and output (32-pipe-seats.md). */
   spawn(request: SpawnRequest, external?: ExternalLaunch): Promise<Result<SpawnedSeat, SpawnFailure>>;
   /** Pipe seats' launches, and what their callers report of the processes they started (32-pipe-seats.md). */
@@ -330,6 +279,8 @@ export function createSeatService(deps: SeatServiceDeps): SeatService {
   const parts = holdingParts(core);
   return {
     spawn: (request: SpawnRequest, external?: ExternalLaunch) => startSpawn(core, request, { external }),
+    isolation: deps.isolation,
+    ...isolationControls(core),
     pipes: pipeLaunchesOf(core),
     isPipeSeat: (seat: SeatName) => core.runtimes.get(seat)?.external !== undefined,
     write: (seat: SeatName, bytes: Uint8Array) => writeToSeat(core, { seat, bytes }),

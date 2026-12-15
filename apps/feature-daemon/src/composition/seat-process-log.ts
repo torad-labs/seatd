@@ -143,7 +143,7 @@ function createLoggingLauncher(
   return {
     spawn: async (spec: ProcessSpec): Promise<Result<SeatProcess, ProcessSpawnFailure>> => {
       const result = await launching.spawn(spec);
-      if (!result.ok) {
+      if (!result.ok || spec.owner.isolation !== undefined) {
         return result;
       }
       const launched: LaunchedProcess = {
@@ -164,6 +164,9 @@ function adoptProcess(
   adopted: AdoptedSeat,
   deps: { readonly tables: LogTables; readonly harnesses: HarnessCatalog; readonly watch: WatchDeps },
 ): void {
+  if (adopted.tag.isolation !== undefined) {
+    return;
+  }
   const entry = deps.tables.logged.get(adopted.episode);
   if (entry === undefined) {
     return;

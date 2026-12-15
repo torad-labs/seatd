@@ -1,5 +1,7 @@
 import type { ContainmentMembership } from "@seatd/host/containment-membership.port";
 import type { PipeModelSwitch } from "@seatd/pipe-plan/model-switch";
+import type { IsolationSummary } from "@seatd/protocol/isolation.types";
+import type { SeatIsolation } from "#features/seats/seat-isolation.port.ts";
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { Clock } from "#kernel/clock.port.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
@@ -64,6 +66,7 @@ export interface ProviderTrust {
 }
 
 export interface SeatServiceDeps {
+  readonly isolation?: SeatIsolation | undefined;
   readonly launcher: SeatLauncher;
   /**
    * The terminal holder's side of the launcher, when the seats' terminals live in it
@@ -186,6 +189,7 @@ export type SpawnFailure =
  * program draws nothing can still be told apart (19-contracts.md section 3.1).
  */
 export interface SeatLaunchFacts {
+  readonly isolation?: IsolationSummary | undefined;
   /** The program and its arguments as executed; undefined until the generation's process exists. */
   readonly argv: readonly string[] | undefined;
   readonly workDir: AbsolutePath;

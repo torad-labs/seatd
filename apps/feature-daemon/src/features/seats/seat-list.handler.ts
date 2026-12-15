@@ -1,4 +1,5 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
+import { writeSeatLaunchSection } from "@seatd/protocol/seat-launch";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import type { ActivityState } from "#kernel/activity-record.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
@@ -58,6 +59,9 @@ function listRowOf(row: SeatSummary, listed: ListedActivityOfRow, inbox: string 
   if (row.id !== undefined) {
     // Stable episode-scoped identifier (`seat_<episode>`), appended after requester.
     json = { ...json, id: row.id };
+  }
+  if (row.launch?.isolation !== undefined) {
+    return { ...json, isolation: { ...row.launch.isolation }, launch: writeSeatLaunchSection(row.launch) };
   }
   return json;
 }

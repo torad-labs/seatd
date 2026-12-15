@@ -5,21 +5,17 @@ interface HelpExample {
   readonly argv: readonly string[];
   readonly text: string;
 }
-
 /** An argument a shell takes as written; anything else is shown single-quoted. */
 const PLAIN_ARGUMENT = /^[A-Za-z0-9_@%+=:,./-]+$/u;
-
 function displayArgument(argument: string): string {
   if (PLAIN_ARGUMENT.test(argument)) {
     return argument;
   }
   return `'${argument.replaceAll("'", "'\\''")}'`;
 }
-
 function exampleTextOf(argv: readonly string[]): string {
   return `seatd ${argv.map(displayArgument).join(" ")}`;
 }
-
 /** Examples whose printed form carries a stdin redirect an argv cannot say, by example index. */
 const EXAMPLE_TEXT: Partial<Record<HelpTopic, Readonly<Record<number, string>>>> = {
   spawn: {
@@ -40,7 +36,6 @@ const EXAMPLE_TEXT: Partial<Record<HelpTopic, Readonly<Record<number, string>>>>
   signalChannel: { 1: "seatd signal-channel < request.json" },
   screenState: { 1: "seatd screen-state --provider claude < frame.txt" },
 };
-
 /** Each topic has three examples, tested as argv against the same parser used at the terminal. */
 const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
   declare: [
@@ -72,6 +67,11 @@ const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
     ["fleet", "attention"],
     ["fleet", "assign", "build", "worker", "release", "ci", "--budget-tokens", "5000"],
     ["fleet", "watch", "--follow", "--json"],
+  ],
+  isolate: [
+    ["isolate", "launch", "demo", "--mode", "ephemeral", "--", "pwd"],
+    ["isolate", "status", "demo", "--json"],
+    ["isolate", "reconcile"],
   ],
   attemptLeases: [
     ["attempt-leases", "inspect"],
@@ -270,7 +270,6 @@ const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
     ["inbox", "pending", "agent", "--json"],
   ],
 };
-
 /**
  * The four lines that take a first-time reader to a working shell seat and back out of it. The seat
  * is not declared yet, so the start names both --provider and --work-dir, as the daemon requires.
@@ -281,7 +280,6 @@ const QUICK_START: readonly (readonly string[])[] = [
   ["read-screen", "demo"],
   ["stop", "demo"],
 ];
-
 /** A topic's three examples, each as the argv to run and the line to copy. */
 function examplesOf(topic: HelpTopic): readonly HelpExample[] {
   return EXAMPLES[topic].map(
@@ -291,7 +289,6 @@ function examplesOf(topic: HelpTopic): readonly HelpExample[] {
     }),
   );
 }
-
 /** The first-seat quick start the top-level page shows, each line as the argv to run and the line to copy. */
 function quickStartExamples(): readonly HelpExample[] {
   return QUICK_START.map((argv): HelpExample => ({ argv, text: exampleTextOf(argv) }));

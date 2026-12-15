@@ -144,6 +144,20 @@ In an interactive attach, `Ctrl-A` `[` enters copy mode (select with your termin
 Copy mode isn't available in `--read-only` attaches or when Escape is the prefix. `Ctrl-A` `Ctrl-A` sends a literal
 Ctrl-A only outside copy mode.
 
+## Disposable seats
+
+```sh
+seatd isolate launch scratch --mode ephemeral -- /bin/sh
+seatd attach scratch
+seatd stop scratch
+seatd isolate status scratch --json
+```
+
+Use **ephemeral only for trusted commands**. An empty work directory, private home and clean environment
+make independent runs convenient, not secure: the same user can still reach host files, sockets and the
+network. Nothing is copied from your project. For a separate workload boundary an operator can configure
+[NVIDIA OpenShell](docs/cli-reference.md#isolate). Neither mode falls back to a native launch.
+
 ## Architecture at a glance
 
 ```mermaid

@@ -14,7 +14,7 @@ const TEST_TIMEOUT_MS = 60_000;
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
 const EXIT = { ok: 0 } as const;
-const HEADINGS = ["Seats", "Inspect", "Messaging", "Keyboard", "Groups", "Workspaces", "Setup"];
+const HEADINGS = ["Seats", "Inspect", "Messaging", "Keyboard", "Groups and workspaces", "Setup"];
 const GRID = { workspace: 40, help: 60, pipe: 50, ascii: 300, unbounded: 1000 } as const;
 /** The cells the widest uncut help line takes at least: the declare synopsis on its own page, whole. */
 const UNCUT_HELP_CELLS = 150;
@@ -69,15 +69,15 @@ describe("seatd help lists the commands", () => {
     const at = HEADINGS.map((heading) => all.indexOf(heading));
     expect(at.every((index) => index >= 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
-    for (const command of ["declare", "start", "stop", "recover"]) {
+    for (const command of ["declare", "start", "stop", "recover", "isolate"]) {
       expect(isUnder(help, "Seats", command)).toBe(true);
     }
     for (const [heading, command] of [
       ["Inspect", "status"],
       ["Messaging", "send-message"],
       ["Keyboard", "send-keys"],
-      ["Groups", "group-status"],
-      ["Workspaces", "workspace"],
+      ["Groups and workspaces", "group-status"],
+      ["Groups and workspaces", "workspace"],
       ["Setup", "doctor"],
     ] as const) {
       expect(isUnder(help, heading, command)).toBe(true);

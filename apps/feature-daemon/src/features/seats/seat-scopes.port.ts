@@ -45,6 +45,9 @@ export interface ContainmentCapabilities {
 
 /** How a seat's program starts inside its scope. */
 export interface ScopeLaunch {
+  /** Split the manager's control environment from an isolated workload's. */
+  readonly isolatedPrefix?: readonly string[];
+  readonly isolatedEnv?: Readonly<Record<string, string>>;
   readonly scope: ScopeName;
   /** The argv that goes before the executable. Empty where no wrapper is needed. */
   readonly argvPrefix: readonly string[];
@@ -69,6 +72,8 @@ export type SurvivorScan =
  * ignores the stop. Retries are the seat machine's decision, not the adapter's (`pty/Lifecycle.kt:536-541`).
  */
 export interface SeatScopes {
+  /** A different manager cannot certify the absence of a previous generation’s scope. */
+  readonly containment?: "systemd" | "session";
   readonly capabilities: ContainmentCapabilities;
   /**
    * Every variable this containment may set on a seat's program. A caller's value of any of them never reaches a seat

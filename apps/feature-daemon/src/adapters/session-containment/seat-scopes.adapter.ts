@@ -1,5 +1,5 @@
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
-import { launchVariablesOf, SCOPE_VARIABLES } from "@seatd/host/scope-variables";
+import { ISOLATED_SCOPE_VARIABLE, launchVariablesOf, SCOPE_VARIABLES } from "@seatd/host/scope-variables";
 import { userPlacements } from "@seatd/host/session-membership";
 import type { PidControl } from "#features/seats/seat-pipe.port.ts";
 import type {
@@ -83,13 +83,14 @@ function scanSurvivors(deps: SessionScopesDeps, timeoutMs: number): SurvivorScan
  */
 function reclaimCommandOf(scopes: readonly ScopeName[]): string {
   const pattern = scopes.map((scope) => scope.replace(REGEX_SPECIALS, "\\$&")).join("|");
-  return `ps eww -U "$(id -u)" -o pid=,command= | grep -E 'SEATD_SCOPE=(${pattern})( |$)' | awk '{print $1}' | xargs kill -KILL`;
+  return `ps eww -U "$(id -u)" -o pid=,command= | grep -E '(SEATD_SCOPE|PTY_SCOPE_ID)=(${pattern})( |$)' | awk '{print $1}' | xargs kill -KILL`;
 }
 
 /** SeatScopes by placement variable, over ProcessFacts and signals alone. */
 function createSessionScopes(deps: SessionScopesDeps): SeatScopes {
   const stopTimeoutMs = deps.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS;
   return {
+    containment: "session",
     capabilities: SESSION_CAPABILITIES,
     variables: SCOPE_VARIABLES,
     prepare: (
@@ -98,7 +99,12 @@ function createSessionScopes(deps: SessionScopesDeps): SeatScopes {
       placement?: { readonly group?: SeatGroup | undefined },
     ): ScopeLaunch => {
       const scope = scopeNameOf(seat, { suffix: deps.ids.token(SCOPE_SUFFIX_BYTES), rootTag: deps.root.tag });
-      return { scope, argvPrefix: [], env: launchVariablesOf(scope, placement?.group) };
+      return {
+        scope,
+        argvPrefix: [],
+        isolatedEnv: { [ISOLATED_SCOPE_VARIABLE]: scope },
+        env: launchVariablesOf(scope, placement?.group),
+      };
     },
     stop: (scope: ScopeName, leader?: number): Promise<ScopeStopOutcome> =>
       stopScope({ ...deps, stopTimeoutMs }, { scope, leader }),

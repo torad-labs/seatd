@@ -188,9 +188,18 @@ function prepareScope(
   }
   const unit = scopeNameOf(seat, { suffix: deps.ids.token(SCOPE_SUFFIX_BYTES), rootTag: deps.root.tag });
   const { systemdRun, choom } = binaries;
+  const argvPrefix = argvPrefixOf({ systemdRun, choom, unit, limits, group });
   return {
     scope: unit,
-    argvPrefix: argvPrefixOf({ systemdRun, choom, unit, limits, group }),
+    argvPrefix,
+    isolatedPrefix: [
+      ...argvPrefix,
+      "/usr/bin/env",
+      "-u",
+      "XDG_RUNTIME_DIR",
+      "-u",
+      "DBUS_SESSION_BUS_ADDRESS",
+    ],
     env: userBusEnvOf(deps.userBus),
   };
 }
@@ -247,6 +256,7 @@ export function createSystemdScopeAdapter(deps: SystemdScopesDeps): SeatScopes {
   };
   reportStartConditions(context);
   return {
+    containment: "systemd",
     capabilities: SYSTEMD_CAPABILITIES,
     variables: SYSTEMD_SCOPE_VARIABLES,
     prepare: (

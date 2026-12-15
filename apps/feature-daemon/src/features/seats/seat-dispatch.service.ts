@@ -11,6 +11,7 @@ import {
   publishExit,
 } from "./seat-effects.service.ts";
 import { exitOnThisHost } from "./seat-exit.policy.ts";
+import { retirementEvidence } from "./seat-isolation.policy.ts";
 import { transitionSeat } from "./seat-lifecycle.machine.ts";
 import { releaseSeatName } from "./seat-names.service.ts";
 import { runScopeStop, scheduleScopeStop, scheduleStuckHeal } from "./seat-scope-stop.service.ts";
@@ -110,7 +111,9 @@ function runRecordKeepingEffect(
       runtime.token = mintedToken(generation);
       return;
     case "revokeToken":
-      deps.credentials.revoke(seat);
+      if (runtime.request?.isolation === undefined) {
+        deps.credentials.revoke(seat);
+      }
       return;
     case "restoreToken":
       restoreToken(generation);
@@ -244,9 +247,12 @@ function afterStateChange(generation: SeatGeneration, record: SeatRecord, change
   if (change.from === change.to) {
     return;
   }
-  const isNewlyEnded = change.to === "settled" || change.to === "stuck";
-  if (isNewlyEnded) {
+  if (record.state.kind === "settled" || record.state.kind === "stuck") {
     releaseProcess(generation);
+    const identity = generation.runtime.request?.isolation;
+    if (identity !== undefined) {
+      generation.core.deps.isolation?.ended(identity.resourceId, retirementEvidence(record.state));
+    }
   }
   if (change.to === "stuck" && record.state.kind === "stuck") {
     scheduleStuckHeal(generation, { scope: record.state.scope, onEvent: dispatchToSeat(generation) });

@@ -8,6 +8,7 @@ import type { CapAmounts } from "#kernel/seat-caps.ts";
 import type { SeatGroup } from "#kernel/seat-group.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { WorkLabel } from "#kernel/work-label.ts";
+import type { IsolationIdentity } from "./seat-isolation.types.ts";
 
 /**
  * How an episode ended. The first stamp wins, so a later, vaguer stamp never overwrites an earlier
@@ -127,6 +128,7 @@ export type SeatLifecycleEvent =
   /** A spawn passed argument checks. The service reports the capacity and trust verdicts. */
   | {
       readonly kind: "spawnRequested";
+      readonly isIsolated?: boolean;
       readonly at: number;
       readonly isCapacityOpen: boolean;
       readonly isProviderTrusted: boolean;
@@ -139,6 +141,7 @@ export type SeatLifecycleEvent =
    */
   | {
       readonly kind: "adopted";
+      readonly isIsolated?: boolean;
       readonly pid: number;
       readonly scope: ScopeName | undefined;
       /** When the process started, on this daemon's monotonic clock. */
@@ -264,6 +267,7 @@ export type SeatSignal =
 
 /** A spawn whose arguments the server has already parsed (`09-wire-protocol.md`, `spawn`). */
 export interface SpawnRequest {
+  readonly isolation?: IsolationIdentity | undefined;
   /** Internal automatic restoration identity, persisted in the terminal holder's tag. */
   readonly recoveryAttempt?: string | undefined;
   readonly seat: SeatName;

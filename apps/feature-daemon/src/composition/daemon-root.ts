@@ -65,6 +65,7 @@ function withLiveHarnesses(config: DaemonConfig, harnesses: LiveHarnesses): Daem
 }
 
 function signalsWithReload(options: {
+  readonly seatsGraph: SeatsGraph;
   readonly config: DaemonConfig;
   readonly harnesses: LiveHarnesses;
   readonly switches: ModelSwitchSource;
@@ -75,12 +76,12 @@ function signalsWithReload(options: {
   const { config, harnesses, switches, base, parts, stack } = options;
   logLoadedHarnessProfiles(harnesses, { variable: config.harnessProfilesVariable, logger: base.logger });
   const signals = signalsOf(parts.signals, stack);
-  signals.onReload(
-    (): Promise<void> =>
-      reloadWithMaps(() => reloadHarnessProfiles(harnesses, base.logger), switches, {
-        logger: base.logger,
-      }),
-  );
+  signals.onReload((): Promise<void> => {
+    options.seatsGraph.seats.isolation?.reload();
+    return reloadWithMaps(() => reloadHarnessProfiles(harnesses, base.logger), switches, {
+      logger: base.logger,
+    });
+  });
   return signals;
 }
 
@@ -184,10 +185,10 @@ async function buildRoot(
   }
   const base = built.value;
   const switches = switchSourceFor(loaded, harnesses, base.logger);
-  const signals = signalsWithReload({ config, harnesses, switches, base, parts, stack });
   const { observer, extensions } = supervisionOf(base, { config, parts, stack });
   const containment = containmentOf(config, { ...base, parts, plan });
   const seatsGraph = seatsForRoot({ config, base, containment, parts, extensions, switches });
+  const signals = signalsWithReload({ config, harnesses, switches, base, parts, stack, seatsGraph });
   const daemon: DaemonSlot = createDaemonSlot();
   const { transcriptHomeDir } = parts;
   const fleet = buildFleet({ observer, config, base, seatsGraph, daemon, transcriptHomeDir, stack });

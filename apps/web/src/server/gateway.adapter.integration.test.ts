@@ -153,7 +153,7 @@ test.serial(
 );
 
 test.serial(
-  "a browser control grant cannot use the gateway's host token for task signals or attempt leases",
+  "a browser control grant cannot use the gateway's host token for host-only operations",
   async () => {
     const world = await createGatewayWorld();
     try {
@@ -161,6 +161,9 @@ test.serial(
       for (const request of [
         { verb: "taskSignals", args: { seat: "test-seat", action: "disable" } },
         { verb: "attemptLeases", args: { action: "inspect" } },
+        { verb: "spawnIsolated", args: {} },
+        { verb: "isolationStatus", args: {} },
+        { verb: "isolationReconcile", args: {} },
       ] as const) {
         const control = world.connect(session);
         expect(await control.next()).toMatchObject({ ok: true });

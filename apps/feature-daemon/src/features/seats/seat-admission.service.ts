@@ -113,6 +113,10 @@ function judgeWhenOpen(core: SeatCore, request: SpawnRequest, isOpen: boolean): 
   if (!isOpen) {
     return undefined;
   }
+  // The guest executable lives in the image. Only the pinned control binary runs here.
+  if (request.isolation?.isolationMode === "openshell" && request.workDir !== undefined) {
+    return { kind: "trusted", executable: request.workDir, isShell: false };
+  }
   return judgeProvider(request.provider, core.deps.trust, {
     workDir: request.workDir ?? core.deps.limits.defaultWorkDir,
     env: request.env,
@@ -136,6 +140,7 @@ function judgeAdmission(
     { kind: "absent", seat },
     {
       kind: "spawnRequested",
+      isIsolated: request.isolation !== undefined,
       at: core.deps.clock.monotonicMs(),
       isCapacityOpen: isOpen,
       isProviderTrusted: verdict?.kind === "trusted",
@@ -205,6 +210,14 @@ function registerAdmitted(
   return ok({ runtime });
 }
 
+function conflictsWithIsolation(core: SeatCore, seat: SeatName): boolean {
+  const runtime = core.runtimes.get(endedSeatCalled(core, seat) ?? seat);
+  return (
+    core.deps.isolation?.pending(seat) === true ||
+    (runtime?.request?.isolation !== undefined && runtime.isRetainedOnExit)
+  );
+}
+
 function hasStuckSeatNamed(core: SeatCore, seat: SeatName): boolean {
   if (core.deps.registry.get(seat)?.state.kind === "stuck") {
     return true;
@@ -256,6 +269,13 @@ export function admit(
 ): Admission {
   if (core.isDraining) {
     return err({ kind: "shuttingDown" });
+  }
+  const { isolation } = core.deps;
+  if (request.isolation !== undefined && (isolation === undefined || isolation.declared(request.seat))) {
+    return err({ kind: "alreadyLive", seat: request.seat });
+  }
+  if (request.isolation === undefined && conflictsWithIsolation(core, request.seat)) {
+    return err({ kind: "alreadyLive", seat: request.seat });
   }
   reapSettledName(core, request.seat);
   const taken = refuseTakenName(core, request);

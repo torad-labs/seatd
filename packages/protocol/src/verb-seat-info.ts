@@ -1,4 +1,6 @@
 import { isJsonObjectValue } from "./field-readers.ts";
+import type { IsolationSummary } from "./isolation.types.ts";
+import { readIsolation } from "./isolation-summary.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import {
@@ -123,6 +125,7 @@ export interface SeatForeground {
 }
 
 export interface SeatInfoResult extends SeatInfoProcess, SeatInfoKeeping {
+  readonly isolation?: IsolationSummary | undefined;
   readonly seat: string;
   /**
    * What the seat runs, where, who started it and since when, appended after every field above; undefined from a
@@ -163,6 +166,7 @@ export function readSeatInfoResult(result: JsonValue): ParseResult<SeatInfoResul
     seat: seat.value,
     ...process.value,
     ...keeping.value,
+    isolation: readIsolation(shape.value.isolation),
     launch: readSeatLaunchSection(shape.value),
     inbox: stringOrUndefined(shape.value, "inbox"),
     hostSession: stringOrUndefined(shape.value, "hostSession"),

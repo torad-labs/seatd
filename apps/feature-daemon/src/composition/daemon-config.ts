@@ -222,6 +222,7 @@ export interface DaemonConfig {
   readonly harnesses: HarnessCatalog;
   /** `<root>/harness-profiles.json`, the profiles read at start and at each reload (16-provider-profiles.md section 3). */
   readonly harnessProfilesPath: AbsolutePath;
+  readonly isolationConfigPath?: string | undefined;
   /**
    * The name `SEATD_HARNESS_PROFILES` was set under, or undefined when it was not. The variable is still
    * read, once at start, so a reload never changes its profiles, and the daemon says so when it starts.
@@ -323,6 +324,7 @@ export function loadDaemonConfig(options: DaemonConfigOptions): DaemonConfig {
 
   return {
     ...root,
+    isolationConfigPath: env.SEATD_ISOLATION_CONFIG,
     roles: rolesOf(env),
     logLevel: logLevelOf(env),
     pid,

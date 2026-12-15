@@ -258,6 +258,7 @@ export function daemonSeatsOf(
     },
     takeOver: async (): Promise<void> => {
       seatProcesses.adopted(await seats.takeOver());
+      await seats.isolation?.recover();
     },
     recoverOpenEpisodes: (options: { isPreviousRunGraceful: boolean }): number =>
       seats.recoverOpenEpisodes(options),
@@ -265,7 +266,13 @@ export function daemonSeatsOf(
     drain: (options: {
       deadlineMs: number;
       shouldEndSeats: boolean;
-    }): Promise<{ readonly unsettled: number }> => seats.drain(options),
+    }): Promise<{ readonly unsettled: number }> => {
+      seats.isolation?.beginDrain();
+      return seats.drain(options).then(async (result) => {
+        await seats.isolation?.drain();
+        return result;
+      });
+    },
     resumeDrained: (drained: DrainedSeats): Promise<void> => resumeDrained(drained),
   };
   return {

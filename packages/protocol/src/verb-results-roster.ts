@@ -1,3 +1,5 @@
+import type { IsolationSummary } from "./isolation.types.ts";
+import { readIsolation } from "./isolation-summary.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import {
@@ -10,6 +12,7 @@ import {
   requireString,
   stringOrUndefined,
 } from "./result-field-readers.ts";
+import { readSeatLaunchSection, type SeatLaunchSection } from "./seat-launch.ts";
 import { STATUS_ACTIVITY_STATES } from "./verb-results-status.ts";
 
 /** The assessed state a row carries, absent from an older daemon and for a seat with no reading. */
@@ -34,6 +37,8 @@ function readSeatRow(row: JsonValue): ParseResult<SeatRow> {
     return pid;
   }
   return ok({
+    isolation: readIsolation(shape.value.isolation),
+    launch: readSeatLaunchSection(shape.value),
     seat: seat.value,
     pid: pid.value,
     episodeLabel: stringOrUndefined(shape.value, "episodeLabel"),
@@ -63,6 +68,8 @@ export interface AliveResult {
  * (09-wire-protocol.md): where the seat works, its resource group, what it is doing, and the work it is part of.
  */
 export interface SeatRow {
+  readonly launch?: SeatLaunchSection | undefined;
+  readonly isolation?: IsolationSummary | undefined;
   readonly seat: string;
   readonly pid: number;
   readonly episodeLabel: string | undefined;

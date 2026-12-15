@@ -6,6 +6,8 @@ import { PROTOCOL_VERSION_1 } from "./protocol-version.ts";
  * (`server/ProtocolHelloTest.kt` in the legacy's tests at commit `7bbbbca`), so the order is part of the wire. An
  * extension's own capability is not here: the extension names it, and the hello lists it after these.
  */
+export const ISOLATED_SEATS_CAPABILITY = "isolated-seats-v1";
+
 export const CAPABILITY = {
   attachEventDiverged: "attach-event-diverged",
   attachStream: "attach-stream",

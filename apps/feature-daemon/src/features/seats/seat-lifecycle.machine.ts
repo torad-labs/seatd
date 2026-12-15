@@ -37,6 +37,18 @@ const ADOPTION_EFFECTS: readonly SeatEffect[] = Object.freeze([
  * A seat the terminal holder kept goes live as it was: no token is minted, no episode opened and no
  * process started (20-terminal-holder.md section 6.2).
  */
+function adoptionEffects(event: EventOf<"adopted">): readonly SeatEffect[] {
+  if (event.isIsolated === true) {
+    return [{ kind: "restoreScreen" }];
+  }
+  return ADOPTION_EFFECTS;
+}
+function tokenEffects(event: EventOf<"spawnRequested">): readonly SeatEffect[] {
+  if (event.isIsolated === true) {
+    return [];
+  }
+  return [{ kind: "mintToken" }];
+}
 function adopt(state: StateOf<"absent">, event: EventOf<"adopted">): SeatTransition {
   return {
     state: {
@@ -47,7 +59,7 @@ function adopt(state: StateOf<"absent">, event: EventOf<"adopted">): SeatTransit
       spawnedAt: event.spawnedAt,
       scopeStops: event.scopeStops,
     },
-    effects: ADOPTION_EFFECTS,
+    effects: adoptionEffects(event),
   };
 }
 
@@ -72,7 +84,7 @@ function fromAbsent(state: StateOf<"absent">, event: SeatLifecycleEvent): SeatTr
       requestedAt: event.at,
       scopeStops: event.scopeStops,
     },
-    effects: [{ kind: "mintToken" }],
+    effects: tokenEffects(event),
   };
 }
 

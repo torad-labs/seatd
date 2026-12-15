@@ -40,6 +40,7 @@ export type WriteOrigin = "caller" | "terminalReply";
 
 /** One running seat process. Disposing it releases the terminal; it does not signal the process. */
 export interface SeatProcess extends Disposable {
+  readonly holderTerminalId?: number;
   readonly pid: number;
   write(bytes: Uint8Array, origin: WriteOrigin): void;
   resize(size: GridSize): void;

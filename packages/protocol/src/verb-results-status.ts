@@ -1,4 +1,6 @@
 import { isJsonObjectValue } from "./field-readers.ts";
+import type { IsolationSummary } from "./isolation.types.ts";
+import { readIsolation } from "./isolation-summary.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import {
@@ -129,8 +131,12 @@ function requireStatusAssistant(result: JsonObject): ParseResult<StatusAssistant
 }
 
 /** The fields appended after the sourced sections, each read as a daemon that predates it leaves it out. */
-function appendedFieldsOf(result: JsonObject): Pick<StatusResult, "work" | "launch"> {
-  return { work: stringOrUndefined(result, "work"), launch: readSeatLaunchSection(result) };
+function appendedFieldsOf(result: JsonObject): Pick<StatusResult, "work" | "launch" | "isolation"> {
+  return {
+    isolation: readIsolation(result.isolation),
+    work: stringOrUndefined(result, "work"),
+    launch: readSeatLaunchSection(result),
+  };
 }
 
 function readStatusFields(result: JsonObject): ParseResult<StatusResult> {
@@ -255,6 +261,7 @@ export interface StatusAssistant {
  * build knows or `"unknown"`, which a newer daemon's source reads as.
  */
 export interface StatusResult {
+  readonly isolation?: IsolationSummary | undefined;
   readonly seat: string;
   readonly process: StatusProcess;
   readonly processSource: OrUnknown<"process">;

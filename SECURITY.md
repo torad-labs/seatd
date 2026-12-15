@@ -292,6 +292,27 @@ Reports we treat as vulnerabilities include:
   as unsafe operator choices.
 - Automated scanner output with no demonstrated effect on seatd.
 
+## Disposable seats and trust
+
+Only a local host principal may launch, query the resource ledger or request reconciliation. A seat, role
+or attach token is not that principal. Do not give an untrusted process the host token or access to its
+directory. Isolated seats get no seat credential. Other seats can still drive them as terminals; ordinary
+seat inspection shows logical arguments and a small resource summary. Keep secrets out of argv, labels,
+screen output and logs. A diagnostic output log is a separate host file, not reclaimed with the seat.
+
+**Ephemeral is for trusted commands, not an OS sandbox.** The process has the daemon user's filesystem,
+network and socket access. Even with a private HOME it can read other files, including credentials the user
+can read. The clean environment is not a permissions boundary. Session containment follows an inherited
+placement marker and a child can escape it; prefer systemd scopes. Do not put mounts under disposable roots.
+
+OpenShell delegates enforcement to the configured gateway, image, driver and policy. Use a dedicated,
+operator-controlled gateway/workspace and reserve the entire `seatd-` namespace. OpenShell v0.1.12 deletes
+by **name**, not immutable ID: a concurrent writer replacing an object between inspection and deletion
+cannot be fenced by seatd. Do not share that namespace with another writer. Protect the executable, config,
+policy, their parent directories and the gateway credentials from modification. Never retarget a pinned
+gateway name or reuse its account while resources remain. A successful wrapper launch is not evidence of
+admission. Treat uncertain cleanup as outstanding work and investigate before reconciling.
+
 ## Hardening checklist for operators
 
 - Keep the root folder at mode 0700 and the token files in it at 0600. Do
