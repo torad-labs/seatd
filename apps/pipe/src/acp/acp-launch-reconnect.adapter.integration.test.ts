@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { foldersUnder } from "./_acp-carried-scene.ts";
 import { taskRowId, updateEnvelope } from "./_acp-fake.ts";
 import { attributedPid } from "./_acp-launch-attribution.ts";
 import {
@@ -225,9 +226,13 @@ test(
   REPLACED_TEST_MS,
 );
 
-/** The launch witness folders left under a runtime folder, by name. */
+/** The launch witness folders left for a translator given the runtime folder `root`, by name. */
 async function foldersLeftIn(root: string): Promise<readonly string[]> {
-  return await Array.fromAsync(new Bun.Glob("seatd-pipe-launches-*").scan({ cwd: root, onlyFiles: false }));
+  const names = await Array.fromAsync(
+    new Bun.Glob("seatd-pipe-launches-*").scan({ cwd: foldersUnder(root), onlyFiles: false }),
+  );
+  // A folder's lease may keep a file beside it, which is not a folder.
+  return names.filter((name) => !name.endsWith(".lock"));
 }
 
 test("an agent that cannot be started leaves no folder of its connection", async () => {

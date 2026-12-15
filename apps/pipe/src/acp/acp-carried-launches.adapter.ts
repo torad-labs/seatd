@@ -1,20 +1,17 @@
+import { readRowSync, removeRowSync } from "../adapters/host-files/launch-carry-files.adapter.ts";
+import { classIn } from "./acp-carried-class.adapter.ts";
 import {
-  readOwnerSync,
-  readRowSync,
-  removeRowSync,
-} from "../adapters/host-files/launch-carry-files.adapter.ts";
-import { removeLaunchWitnessDirSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
-import {
-  classIn,
-  drop,
-  holderOf,
-  isMine,
+  beginFolder,
+  discardFolder,
   type KeptFolder,
   ownerIn,
   type Runtime,
   type RuntimeFoldersOptions,
+  rowIn,
   rowsIn,
   unheldDirsOf,
+  type WitnessRoot,
+  witnessRootsOf,
 } from "./acp-carried-folders.adapter.ts";
 import {
   type AskedSession,
@@ -22,13 +19,7 @@ import {
   refusalOf,
   unresolvedWordsOf,
 } from "./acp-carried-launches.policy.ts";
-import {
-  type CarriedRowRecord,
-  type FolderHolder,
-  isRecordableRow,
-  ownerOf,
-  rowOf,
-} from "./acp-carried-records.policy.ts";
+import { type CarriedRowRecord, isRowId, rowOf } from "./acp-carried-records.policy.ts";
 import { releaseFolders, retireFolder, takeOverFolders } from "./acp-carried-takeover.adapter.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type {
@@ -44,37 +35,43 @@ import type { ActiveTaskSummary } from "./acp-task.types.ts";
  * a closed connection's folder while it records a row, and the folders taken over from an earlier translator of the
  * same session (`acp-carried-takeover.adapter.ts`). A command in one is reached by its row alone: the row's record
  * names its launch, the launch's record names one life of one pid, and the stop core signals that life's group or
- * nothing (`acp-command-stop.adapter.ts`). Before anything is read as this translator's, the folder's owner record is
- * read again: a folder another translator has taken is let go at once.
+ * nothing (`acp-command-stop.adapter.ts`). A folder kept here is held by its lease, so nobody else writes to it or
+ * takes it while this translator runs (`acp-carried-folders.adapter.ts`).
  */
 
 interface RuntimeFolders {
-  /** This translator as a folder's holder; none when the host would not say which life of its pid it is. */
-  readonly holder: FolderHolder | undefined;
+  /** Where a witness's folder is made, in the order they are tried. */
+  readonly roots: readonly WitnessRoot[];
+  /**
+   * Takes the lease of a folder about to be made at `dir` for the connection `generation`, and answers its owner
+   * record; nothing when the folder may not outlive its connection.
+   */
+  begin(dir: string, generation: string): string | undefined;
+  /** Whether this translator holds the folder's lease: only then is anything of it recorded to be kept. */
+  holds(dir: string): boolean;
   /** What a row of a live connection said, kept for when its connection is gone. */
   remember(rowId: string, description: string): void;
-  /** A connection closed: its folder is kept while it records a row, and removed whole otherwise. */
+  /** A connection closed, or its folder could not be made: the folder is kept while it records a row. */
   retire(dir: string): void;
   /** Takes over the folders an earlier translator of `asked`'s session left, then sweeps what nobody can use. */
   takeOver(asked: AskedSession): { readonly swept: Promise<void> };
-  /** Lets go of every kept folder, for a process that is exiting. */
+  /** Lets go of every folder held, for a process that is exiting. */
   release(): void;
   readonly carried: CarriedLaunches;
 }
 
-/** A row this translator may act on: recorded in a folder it kept, which its owner record still says is its own. */
+/** A row this translator may act on: recorded in a folder it keeps, whose lease it holds. */
 function heldRow(
   runtime: Runtime,
   rowId: string,
 ): { readonly kept: KeptFolder; readonly row: CarriedRowRecord } | undefined {
-  for (const kept of [...runtime.kept.values()]) {
-    const row = rowsIn(runtime, kept.dir, kept.generation).find((record) => record.rowId === rowId);
+  if (!isRowId(rowId)) {
+    return undefined;
+  }
+  for (const kept of runtime.kept.values()) {
+    const row = rowIn(kept, rowId);
     if (row !== undefined) {
-      const owner = ownerIn(runtime, kept.dir)?.owner;
-      if (owner !== undefined && isMine(runtime, owner) && owner.generation === row.generation) {
-        return { kept, row };
-      }
-      drop(runtime, kept.dir);
+      return { kept, row };
     }
   }
   return undefined;
@@ -83,7 +80,7 @@ function heldRow(
 function carriedRowsOf(runtime: Runtime): readonly CarriedRow[] {
   const rows: CarriedRow[] = [];
   for (const kept of runtime.kept.values()) {
-    for (const row of rowsIn(runtime, kept.dir, kept.generation)) {
+    for (const row of rowsIn(kept.dir, kept.generation).rows) {
       rows.push({
         rowId: row.rowId,
         toolUseId: row.toolUseId,
@@ -138,21 +135,23 @@ function forget(runtime: Runtime, rowId: string): void {
   }
   const { dir, generation } = held.kept;
   removeRowSync(dir, rowId);
-  if (rowsIn(runtime, dir, generation).length === 0) {
-    drop(runtime, dir);
-    removeLaunchWitnessDirSync(dir);
+  const left = rowsIn(dir, generation);
+  // A folder is removed only when it is read whole and records no row: one that could not be read may record one.
+  if (left.isComplete && left.rows.length === 0) {
+    discardFolder(runtime, dir);
   }
 }
 
 /** Whether a folder this translator does not hold records the row: its command is somebody's, and not verified here. */
 function isHeldElsewhere(runtime: Runtime, rowId: string): boolean {
-  if (!isRecordableRow(rowId)) {
+  if (!isRowId(rowId)) {
     return false;
   }
   try {
-    return unheldDirsOf(runtime).some(
-      (dir) => ownerOf(readOwnerSync(dir)) !== undefined && rowOf(readRowSync(dir, rowId)) !== undefined,
-    );
+    return unheldDirsOf(runtime).some((dir) => {
+      const read = readRowSync(dir, rowId);
+      return ownerIn(runtime, dir) !== undefined && read.kind === "record" && rowOf(read.text) !== undefined;
+    });
   } catch (error: unknown) {
     runtime.options.log(`seatd-pipe: the runtime folders could not be searched (${describeError(error)})`);
     return false;
@@ -187,13 +186,16 @@ function carriedOf(runtime: Runtime): CarriedLaunches {
 function createRuntimeFolders(options: RuntimeFoldersOptions): RuntimeFolders {
   const runtime: Runtime = {
     options,
-    holder: holderOf(options),
+    roots: witnessRootsOf(options.bases),
+    leases: new Map(),
     kept: new Map(),
     descriptions: new Map(),
     listed: new Map(),
   };
   return {
-    holder: runtime.holder,
+    roots: runtime.roots,
+    begin: (dir: string, generation: string): string | undefined => beginFolder(runtime, dir, generation),
+    holds: (dir: string): boolean => runtime.leases.has(dir),
     remember: (rowId: string, description: string): void => {
       runtime.descriptions.set(rowId, description);
     },

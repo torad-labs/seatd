@@ -232,8 +232,8 @@ reused pid names.
   the translator's private runtime folder, and is carried when `agy` is lost and opened again, across `/clear`, and
   when the session is closed and resumed under a new launcher. A new translator takes over only what a translator of
   the same session left: the session it resumes by id, or the one Desktop names both by its own id. It takes it only
-  when that translator let it go or is verified dead (by its pid and exact start), never from one still running, and
-  a fork takes nothing over from the session it forks. When the next `agy` opens, each carried row is shown again
+  once that translator has ended or let it go, which the operating system says and no timer does: a translator that
+  is running keeps what it holds, and so does one that hangs. A fork takes nothing over from the session it forks. When the next `agy` opens, each carried row is shown again
   under the id it had, as one of three things. *Restored*: the recorded process is verified still running; Stop works
   as above, on that process's group alone. *Unknown*: it could not be verified (its record is from an older build,
   its launch was not recorded or is claimed twice, the process reads cannot be made, or it was recorded where this
@@ -242,10 +242,9 @@ reused pid names.
   machine has rebooted since; the row ends once, as stopped, saying "No longer running; its outcome was not
   reported.", never as completed or failed. A command that a later connection starts under the same call or task id
   is another row: no Stop or end of one reaches the other. A row whose command a different running session holds is
-  refused, saying so. Folders an older build left are never taken over or removed. Two limits: a folder made under a
-  runtime folder that a SessionStart hook moved is carried within its translator but not found by a later one; and
-  a translator that dies in the instant it is taking a folder over leaves that folder to nobody, so its rows are
-  refused from then on.
+  refused, saying so. Folders an older build left are never taken over or removed, and neither is one whose records
+  cannot all be read. The records are kept where the translator's own environment says, whatever a SessionStart
+  hook gives `agy`.
 - **When the launcher dies.** A translator behind the launcher reads its parent's pid every 500 ms. Once the
   launcher is gone it leaves a turn in flight 1 s to finish, then ends `agy` at once and exits; 4 s after the
   death was noticed the process ends whatever it is waiting on. The commands it started are not signalled, and

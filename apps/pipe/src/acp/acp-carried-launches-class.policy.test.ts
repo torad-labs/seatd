@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test";
-import { HERE, owner, PID, START } from "./_acp-carried-fixtures.ts";
+import { HERE, PID, START } from "./_acp-carried-fixtures.ts";
 import {
   type CarriedClass,
   carriedClassOf,
-  isLetGo,
   maySweep,
   type OriginScope,
   originScopeOf,
@@ -226,21 +225,16 @@ test.each(["olderBuild", "unidentified", "ambiguous", "unverified"] as const)(
 );
 
 test.each([
-  { state: "dead", isReleased: false, rows: [GONE, GONE], may: true },
-  { state: "dead", isReleased: false, rows: [], may: true },
-  { state: "alive", isReleased: true, rows: [GONE], may: true },
-  { state: "dead", isReleased: true, rows: [GONE, RESTORED], may: false },
-  { state: "dead", isReleased: true, rows: [GONE, unknown("unverified")], may: false },
-  { state: "dead", isReleased: true, rows: [unknown("olderBuild")], may: false },
-  { state: "alive", isReleased: false, rows: [GONE], may: false },
-  { state: "unknown", isReleased: false, rows: [GONE], may: false },
-  { state: "unknown", isReleased: true, rows: [GONE], may: false },
-  { state: "mine", isReleased: true, rows: [GONE], may: false },
-] as const)(
-  "a folder whose holder is $state (released: $isReleased) with rows $rows may be swept: $may",
-  (given) => {
-    const folder = owner({ isReleased: given.isReleased });
-    expect(maySweep(folder, given.state, given.rows)).toBe(given.may);
-    expect(isLetGo(folder, given.state) || !given.may).toBe(true);
+  { label: "every command verified gone", commands: [GONE, GONE], may: true },
+  { label: "no command at all", commands: [], may: true },
+  { label: "one command still running", commands: [GONE, RESTORED], may: false },
+  { label: "one command not verified", commands: [GONE, unknown("unverified")], may: false },
+  {
+    label: "one launch that never said which process it is",
+    commands: [unknown("unidentified")],
+    may: false,
   },
-);
+  { label: "one record of an older build", commands: [unknown("olderBuild")], may: false },
+] as const)("a folder nobody holds that records $label may be swept: $may", (given) => {
+  expect(maySweep(given.commands)).toBe(given.may);
+});

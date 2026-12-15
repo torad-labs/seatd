@@ -1,5 +1,8 @@
+import type { PathLease } from "@seatd/host/path-lease.port";
+import { recoveryRootOf } from "../adapters/host-files/launch-carry-files.adapter.ts";
 import { readLaunchRecordSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
 import { hostBootId, hostPidDomain, hostProcesses } from "../composition/platform.ts";
+import { type TranslatorProcess, translatorProcessIn } from "./_acp-carried-process-scene.ts";
 import {
   announcedCommand,
   CONVERSATION,
@@ -8,8 +11,9 @@ import {
   recorded,
   waitReady,
 } from "./_acp-launch-witness-scene.ts";
-import { type End, endEach, own, ownChild, ownFolder } from "./_acp-owned-processes.ts";
+import { type End, endEach, own, ownChild, ownFolder, waitFor } from "./_acp-owned-processes.ts";
 import { runtimeEnvOf } from "./_acp-reconnect-scene.ts";
+import type { AskedSession } from "./acp-carried-launches.policy.ts";
 import type { FolderSession } from "./acp-carried-records.policy.ts";
 import { type ConnectionWitnesses, createConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
 import { launchIdentityOf } from "./acp-launch-identity.policy.ts";
@@ -18,27 +22,27 @@ import { createGenerations, type LaunchWitness, recordedLaunchOf } from "./acp-l
 /*
  * The world of the carried-launch tests: one runtime folder of the test's own, and in it as many translators as the
  * test makes, each with a random name of its own as two processes of `seatd-pipe --acp` have. Their witnesses, hooks,
- * shims, records and the host's process reads are the real ones, and so are the commands: shells the test starts as
- * `agy` starts them, ended when the world closes or by the file's `afterAll` (`_acp-owned-processes.ts`).
+ * shims, records, leases and the host's process reads are the real ones, and so are the commands: shells the test
+ * starts as `agy` starts them, ended when the world closes or by the file's `afterAll` (`_acp-owned-processes.ts`).
+ *
+ * A translator is made in the test's own process (`translator`) or as a process of its own (`process`,
+ * `_acp-carried-translator-child.ts`), which can be killed outright or stopped where it is, as a real one can.
+ *
+ * A lease one process gave back can be refused for a moment to the next that asks: a child the first started holds
+ * a copy of its descriptors from its fork until its exec. So a test waits for a take-over it expects (`taken`), and
+ * never counts on its happening at the first ask.
  */
 
 const PATH_VARIABLE = "PATH";
 const CONVERSATION_VARIABLE = "ANTIGRAVITY_CONVERSATION_ID";
 /** Says it runs, and runs until it is ended. */
 const SERVE = "echo ready; exec sleep 600";
-const STAND_IN_ARGV: readonly string[] = ["sleep", "600"];
-
-/** One life of one pid, as a folder's holder record names a translator. */
-interface Self {
-  readonly pid: number;
-  readonly start: string;
-}
 
 interface TranslatorOptions {
   readonly session?: FolderSession;
-  /** The process the translator is; the test's own unless given, which runs for as long as the test does. */
-  readonly self?: Self;
   readonly host?: { readonly pidDomain: string | undefined; readonly bootId: string | undefined };
+  /** What the translator holds its folders by: the host's own lease unless given, and none when given as none. */
+  readonly lease?: PathLease | undefined;
 }
 
 interface Translator {
@@ -57,25 +61,23 @@ interface Served {
 }
 
 interface CarriedWorld {
-  /** The runtime folder every translator of the world makes its folders in. */
+  /** The runtime folder every translator of the world is given. */
   readonly root: string;
+  /** Where the world's translators make their folders: this user's own root under the runtime folder. */
+  readonly folders: string;
   translator(options?: TranslatorOptions): Translator;
+  /** A translator of `session` in a process of its own. */
+  process(session: FolderSession): Promise<TranslatorProcess>;
   /** Runs the call as `agy` does (the hook, then the shell through its shim), and records its row with the witness. */
   serve(witness: LaunchWitness, served: Served): Promise<Launched>;
-  /** A process of the test's own that stands as a translator's: its identity, and its end, seen. */
-  standIn(): { readonly self: Self; end(): Promise<void> };
-}
-
-function identityOf(pid: number): Self {
-  const read = hostProcesses()?.identity(pid);
-  if (read?.kind !== "known") {
-    throw new Error(`the host would not say which life of ${pid} this is`);
-  }
-  return { pid, start: read.value.start };
 }
 
 function translatorIn(root: string, ends: End[], options: TranslatorOptions): Translator {
   const lines: string[] = [];
+  let lease: { readonly lease?: PathLease | undefined } = {};
+  if ("lease" in options) {
+    lease = { lease: options.lease };
+  }
   const witnesses = createConnectionWitnesses({
     env: runtimeEnvOf(root),
     isScheduleDenied: false,
@@ -83,7 +85,7 @@ function translatorIn(root: string, ends: End[], options: TranslatorOptions): Tr
     generations: createGenerations(),
     facts: hostProcesses,
     host: options.host ?? { pidDomain: hostPidDomain(), bootId: hostBootId() },
-    self: options.self,
+    ...lease,
     log: (line: string): void => {
       lines.push(line);
     },
@@ -130,6 +132,15 @@ async function serve(ends: End[], witness: LaunchWitness, served: Served): Promi
   return child;
 }
 
+/** The root a translator given the runtime folder `root` makes its folders under. */
+function foldersUnder(root: string): string {
+  const under = recoveryRootOf(root);
+  if (under === undefined) {
+    throw new Error("this user has no id to name its folders by");
+  }
+  return under;
+}
+
 /** Runs `body` in a world of its own, and ends everything the world started. */
 async function inCarriedWorld(body: (world: CarriedWorld) => Promise<void>): Promise<void> {
   const root = `/tmp/acpc.${crypto.randomUUID()}`;
@@ -138,23 +149,40 @@ async function inCarriedWorld(body: (world: CarriedWorld) => Promise<void>): Pro
   try {
     await body({
       root,
+      folders: foldersUnder(root),
       translator: (options: TranslatorOptions = {}): Translator => translatorIn(root, ends, options),
-      serve: (witness: LaunchWitness, served: Served): Promise<Launched> => serve(ends, witness, served),
-      standIn: (): { readonly self: Self; end(): Promise<void> } => {
-        const child = Bun.spawn([...STAND_IN_ARGV], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-        ends.push(ownChild(child));
-        return {
-          self: identityOf(child.pid),
-          end: async (): Promise<void> => {
-            child.kill("SIGKILL");
-            await child.exited;
-          },
-        };
+      process: async (session: FolderSession): Promise<TranslatorProcess> => {
+        const made = translatorProcessIn(root, { ends, session });
+        // It has answered once it runs: nothing is asked of a process still starting.
+        await made.rows();
+        return made;
       },
+      serve: (witness: LaunchWitness, served: Served): Promise<Launched> => serve(ends, witness, served),
     });
   } finally {
     endEach(ends);
   }
+}
+
+/**
+ * Waits until `translator` has taken over the row `rowId` of `asked`'s session, asking again until it has: a lease
+ * just given back may be refused for a moment (see the head of this file).
+ */
+async function taken(
+  translator: Translator,
+  asked: AskedSession,
+  rowId: string,
+): Promise<{ readonly swept: Promise<void> }> {
+  let last: { readonly swept: Promise<void> } = { swept: Promise.resolve() };
+  await waitFor(
+    (): boolean => {
+      last = translator.witnesses.takeOver(asked);
+      return translator.witnesses.carried.rows().some((row) => row.rowId === rowId);
+    },
+    `the row ${rowId} taken over`,
+    (): boolean => false,
+  );
+  return last;
 }
 
 /** The file a witness's shim recorded a call's launch in, and the start it recorded. */
@@ -179,5 +207,5 @@ async function namesUnder(dir: string): Promise<readonly string[]> {
   return names.toSorted();
 }
 
-export type { CarriedWorld, Self, Translator };
-export { inCarriedWorld, launchFileOf, namesUnder, SERVE };
+export type { CarriedWorld, Translator };
+export { foldersUnder, inCarriedWorld, launchFileOf, namesUnder, SERVE, taken };

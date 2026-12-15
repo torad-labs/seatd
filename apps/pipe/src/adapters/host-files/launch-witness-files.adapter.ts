@@ -1,48 +1,42 @@
-import {
-  appendFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readPrivateRecordSync } from "./private-record.adapter.ts";
+import { replacePrivateFileSync } from "./replace-file.adapter.ts";
 
 /*
  * Each hook invocation gets an empty private arrival file. A name binds to that invocation, not to its command text.
  * A second claimant appends rather than replacing a binding; shared names can never authorize a stop.
+ *
+ * What is read back is read as a private record (`private-record.adapter.ts`): no link is followed, nothing that is
+ * not a regular file of this user is read, and nothing past a bound. What could not be read that way throws, and is
+ * never taken for a record that is not there.
  */
 const PRIVATE_FOLDER = 0o700;
 const PRIVATE_FILE = 0o600;
 const TOKEN = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u;
 const CALL_NAME = /^[\w-]{1,128}$/u;
 const TASK_NAME = /^[\w-]{1,128}\/task-\d+$/u;
-const ABSENT: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"]);
+/** The longest a binding or an arrival record can be: a name many launches claim, each on a line of its own. */
+const RECORD_BYTES = 65_536;
 
 interface LaunchWitnessFiles {
   readonly hooksJson: string;
   readonly shims: readonly { readonly name: string; readonly script: string }[];
   /**
-   * Who holds the folder (`acp-carried-launches.policy.ts`), in place before the hook can run; none for a folder that
-   * is removed whole with its connection.
+   * What the folder is of (`acp-carried-launches.policy.ts`), in place before the hook can run; none for a folder
+   * that is removed whole with its connection.
    */
   readonly ownerJson?: string | undefined;
 }
 
 function readIfPresent(path: string): string | undefined {
-  try {
-    return readFileSync(path, "utf8");
-  } catch (error: unknown) {
-    if (
-      error instanceof Error &&
-      "code" in error &&
-      typeof error.code === "string" &&
-      ABSENT.has(error.code)
-    ) {
-      return undefined;
-    }
-    throw error;
+  const read = readPrivateRecordSync(path, RECORD_BYTES);
+  if (read.kind === "refused") {
+    throw new Error(`a launch record could not be read: ${read.why}`);
   }
+  if (read.kind === "absent") {
+    return undefined;
+  }
+  return read.text;
 }
 
 function createLaunchWitnessDirSync(root: string, name: string, files: LaunchWitnessFiles): string {
@@ -53,7 +47,8 @@ function createLaunchWitnessDirSync(root: string, name: string, files: LaunchWit
       mkdirSync(`${dir}/${folder}`, { mode: PRIVATE_FOLDER });
     }
     if (files.ownerJson !== undefined) {
-      writeFileSync(`${dir}/owner.json`, files.ownerJson, { mode: PRIVATE_FILE, flag: "wx" });
+      // Whole or absent: a folder whose maker died here has no owner record, and is nobody's to take.
+      replacePrivateFileSync(`${dir}/owner.json`, files.ownerJson);
     }
     writeFileSync(`${dir}/.agents/hooks.json`, files.hooksJson, { mode: PRIVATE_FILE });
     for (const shim of files.shims) {

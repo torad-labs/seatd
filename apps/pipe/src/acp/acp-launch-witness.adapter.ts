@@ -113,47 +113,76 @@ function recordedLaunchOf(
   return { identity: launchIdentityOf(record.arrivals), names: record.names };
 }
 
-/** The witness's folder in the first runtime folder that takes it; none, said once, when none does. */
-function createLaunchWitness(options: LaunchWitnessOptions): LaunchWitness | undefined {
+/** Where one witness's folder is made: the root it is made under, and its name there. */
+interface LaunchWitnessPlace {
+  readonly root: string;
+  readonly name: string;
+}
+
+/** A name for a witness's folder that no other folder has. */
+function newWitnessName(): string {
+  return `seatd-pipe-launches-${crypto.randomUUID()}`;
+}
+
+/** The witness's folder at `place`, or why it could not be made there. */
+function makeLaunchWitness(
+  place: LaunchWitnessPlace,
+  options: LaunchWitnessOptions & { readonly generation: string },
+): { readonly witness: LaunchWitness } | { readonly failure: string } {
   const { env } = options;
   const self = ownSelfCommand(undefined);
-  const generation = options.generation ?? processGenerations.next();
-  const name = `seatd-pipe-launches-${crypto.randomUUID()}`;
-  let failure = "no runtime folder";
-  for (const root of runtimeRootsOf(env)) {
-    const dir = `${root}/${name}`;
-    const hookArgv = [self.path, ...self.leadingArgs, ACP_LAUNCH_HOOK_FLAG, dir, BOUND_LAUNCH_FLAG];
-    if (options.isScheduleDenied) {
-      hookArgv.push(DENY_SCHEDULE_FLAG);
-    }
-    const shims = WITNESSED_SHELLS.flatMap((shell) => {
-      if (env.PATH === undefined) {
-        return [];
-      }
-      const realShell = Bun.which(shell, { [PATH_VARIABLE]: env.PATH });
-      if (realShell === null) {
-        return [];
-      }
-      const helper = [self.path, ...self.leadingArgs, ACP_LAUNCH_START_FLAG];
-      return [{ name: shell, script: launchShimOf({ dir, realShell, scope: scopeOf(dir), helper }) }];
-    });
-    try {
-      createLaunchWitnessDirSync(root, name, {
-        hooksJson: JSON.stringify(launchHooksFileOf(hookArgv)),
-        shims,
-        ownerJson: options.ownerJson,
-      });
-      return {
-        dir,
-        binDir: `${dir}/bin`,
-        generation,
-        close: (): void => removeLaunchWitnessDirSync(dir),
-      };
-    } catch (error: unknown) {
-      failure = describeError(error);
-    }
+  const dir = `${place.root}/${place.name}`;
+  const hookArgv = [self.path, ...self.leadingArgs, ACP_LAUNCH_HOOK_FLAG, dir, BOUND_LAUNCH_FLAG];
+  if (options.isScheduleDenied) {
+    hookArgv.push(DENY_SCHEDULE_FLAG);
   }
+  const shims = WITNESSED_SHELLS.flatMap((shell) => {
+    if (env.PATH === undefined) {
+      return [];
+    }
+    const realShell = Bun.which(shell, { [PATH_VARIABLE]: env.PATH });
+    if (realShell === null) {
+      return [];
+    }
+    const helper = [self.path, ...self.leadingArgs, ACP_LAUNCH_START_FLAG];
+    return [{ name: shell, script: launchShimOf({ dir, realShell, scope: scopeOf(dir), helper }) }];
+  });
+  try {
+    createLaunchWitnessDirSync(place.root, place.name, {
+      hooksJson: JSON.stringify(launchHooksFileOf(hookArgv)),
+      shims,
+      ownerJson: options.ownerJson,
+    });
+  } catch (error: unknown) {
+    return { failure: describeError(error) };
+  }
+  return {
+    witness: {
+      dir,
+      binDir: `${dir}/bin`,
+      generation: options.generation,
+      close: (): void => removeLaunchWitnessDirSync(dir),
+    },
+  };
+}
+
+/** Says, once, that no folder could be made for a connection's witness. */
+function logNoWitness(options: Pick<LaunchWitnessOptions, "log">, failure: string): void {
   options.log(`seatd-pipe: cannot identify command processes for Stop Task; no launch witness (${failure})`);
+}
+
+/** The witness's folder in the first runtime folder that takes it; none, said once, when none does. */
+function createLaunchWitness(options: LaunchWitnessOptions): LaunchWitness | undefined {
+  const generation = options.generation ?? processGenerations.next();
+  let failure = "no runtime folder";
+  for (const root of runtimeRootsOf(options.env)) {
+    const made = makeLaunchWitness({ root, name: newWitnessName() }, { ...options, generation });
+    if ("witness" in made) {
+      return made.witness;
+    }
+    ({ failure } = made);
+  }
+  logNoWitness(options, failure);
   return undefined;
 }
 
@@ -193,6 +222,9 @@ export type { Generations, LaunchWitness };
 export {
   createGenerations,
   createLaunchWitness,
+  logNoWitness,
+  makeLaunchWitness,
+  newWitnessName,
   processGenerations,
   recordedLaunchOf,
   runAcpLaunchHook,

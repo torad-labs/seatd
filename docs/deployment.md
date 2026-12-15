@@ -380,27 +380,32 @@ switch before you upgrade, or start them again after it.
 answers only for an end it has seen
 ([Desktop Pipe Seats](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats#background-tasks-and-stop-with-agy))
 changes `seatd-pipe` alone: the daemon, the database and the wire protocol are as they were, and nothing is
-migrated. What changed is what a translator keeps in its private runtime folder, one
-`seatd-pipe-launches-<uuid>` folder for each connection to `agy`, under `$XDG_RUNTIME_DIR`, else `$TMPDIR`, else
-`/tmp` (the folder mode 0700, its files 0600):
+migrated. What changed is what a translator keeps in its private runtime folder: one
+`seatd-pipe-launches-<uuid>` folder for each connection to `agy`, in `seatd-pipe-recovery-<uid>` under
+`$XDG_RUNTIME_DIR`, else `$TMPDIR`, else `/tmp`, as the translator's own environment has them (each folder mode
+0700, each file 0600):
 
 - The record of each command it launches now begins with a version (`v1`) and holds the shell's pid with that pid's
   exact start, where it held the pid and a second.
-- New: `owner.json` (which translator holds the folder, by its random name, pid, exact start, pid space and boot;
-  where the launches were recorded; and the session's ids), one `rows/<row>.json` for each row Desktop is still
-  shown, and `signalled/<launch>` for a command a Stop has signalled. They hold ids alone: no command line,
-  description or prompt is written.
+- New: `owner.json` (the connection the folder was made for, where its launches were recorded, and the session's
+  ids), one `rows/<row>.json` for each row Desktop is still shown, and `signalled/<launch>` for a command a Stop
+  has signalled. They hold ids alone: no command line, description or prompt is written.
+- A folder has one holder, the translator that has its lease: on Linux an abstract socket name of the folder's
+  path, on macOS a lock on `<folder>.lock` beside the folder. The system gives the lease back when the translator
+  ends, however it ends, and never because time has passed. Nothing in a folder is written, taken over or removed
+  without it.
 - A folder used to be removed when its connection ended. It now stays while it records a row, with its hook and
-  shims removed, and goes with its last row. A folder nobody holds whose every command is verified gone is removed
-  when a later translator starts, at most 64 folders a start.
+  shims removed, and goes with its last row. A folder nobody holds is removed when a later translator starts, once
+  every command it records is verified gone and all its records could be read; at most 64 folders a start.
 
 So:
 
 - A session open across the upgrade keeps its old translator, and the old Stop, until it has a fresh one: close the
   session and open it again, or quit and reopen Desktop.
 - Commands the old build's translator left running are not carried into the fresh one: the old build removed its
-  records as it closed, and a folder with no `owner.json` is never taken over and never removed. One that a crash of
-  the old build left stays until you remove it.
+  records as it closed. A folder a crash of the old build left is directly under the runtime folder, where this
+  build does not look, and stays until you remove it. Under `seatd-pipe-recovery-<uid>`, a folder with no
+  `owner.json` this build reads is never taken over and never removed.
 - A launch record with no version is never grounds for a signal, and is never read as a command that has ended:
   Stop for such a command is refused as "unknown, record from an older build".
 - Rolling back is installing the previous build (in the repository, reverting the one pull request). Running

@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { foldersUnder } from "./_acp-carried-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpConnection } from "./acp.types.ts";
 import { parseClaudeArgs } from "./acp-args.policy.ts";
@@ -111,8 +112,11 @@ async function startedWith(scene: Scene, hookPath: string | undefined): Promise<
   }
   open.push(connection);
   await waitUntil(() => exists(`${root}/ready`), "the agent having asked for bash");
-  const [witnessFolder] = [...new Bun.Glob("*").scanSync({ cwd: runtime, onlyFiles: false })];
-  return { binDir: `${runtime}/${witnessFolder ?? ""}/bin` };
+  const under = foldersUnder(runtime);
+  const [witnessFolder] = [
+    ...new Bun.Glob("seatd-pipe-launches-*").scanSync({ cwd: under, onlyFiles: false }),
+  ].filter((name) => !name.endsWith(".lock"));
+  return { binDir: `${under}/${witnessFolder ?? ""}/bin` };
 }
 
 function exists(path: string): boolean {

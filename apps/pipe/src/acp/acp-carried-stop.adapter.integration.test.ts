@@ -1,10 +1,11 @@
 import { afterAll, expect, test } from "bun:test";
+import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import { hostBootId, hostPidDomain, hostProcesses } from "../composition/platform.ts";
-import { inCarriedWorld, launchFileOf, type Translator } from "./_acp-carried-scene.ts";
+import { inCarriedWorld, launchFileOf, type Translator, taken } from "./_acp-carried-scene.ts";
 import { heard, isProcessRunning, ownGroup, stopNamed } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
-import { type FolderSession, ownerOf, ownerTextOf, rowTextOf } from "./acp-carried-records.policy.ts";
+import { type FolderSession, rowTextOf } from "./acp-carried-records.policy.ts";
 import { witnessLaunchesOf } from "./acp-command-stop.adapter.ts";
 
 /*
@@ -87,7 +88,7 @@ test("a row record of another connection's generation is not a row of the folder
       taskType: "local_bash",
       isBackgrounded: true,
     });
-    await Bun.write(`${after.dir}/rows/${FORGED_ROW}.json`, stale);
+    replacePrivateFileSync(`${after.dir}/rows/${FORGED_ROW}.json`, stale);
     before.close();
     after.close();
     const carried = carriedOf(translator);
@@ -97,27 +98,6 @@ test("a row record of another connection's generation is not a row of the folder
     expect(carried.watch(FORGED_ROW)).toBeUndefined();
     expect(isProcessRunning(old.pid)).toBe(true);
     expect(isProcessRunning(later.pid)).toBe(true);
-  });
-});
-
-test("a folder whose owner record names another translator is this one's no longer: its row is dropped, and its Stop reaches nothing", async () => {
-  await inCarriedWorld(async (world) => {
-    const translator = world.translator({ session: SESSION });
-    const witness = translator.connect();
-    const shell = await world.serve(witness, { callId: CALL, rowId: ROW });
-    witness.close();
-    const carried = carriedOf(translator);
-    expect(carried.rows().map((row) => row.rowId)).toEqual([ROW]);
-    const owner = ownerOf(await Bun.file(`${witness.dir}/owner.json`).text());
-    if (owner === undefined) {
-      throw new Error("the folder has no owner record");
-    }
-    // As another translator's taking the folder would leave it.
-    const taken = { ...owner, holder: { ...owner.holder, epoch: "0".repeat(owner.holder.epoch.length) } };
-    await Bun.write(`${witness.dir}/owner.json`, ownerTextOf(taken));
-    expect(await carried.stop(ROW)).toBeUndefined();
-    expect(carried.rows()).toEqual([]);
-    expect(isProcessRunning(shell.pid)).toBe(true);
   });
 });
 
@@ -131,7 +111,7 @@ test("a carried command whose launch an older build recorded is shown as unknown
     await Bun.write(launch.path, `${shell.pid} ${launch.start}\n`);
     first.witnesses.closeAll();
     const next = world.translator({ session: SESSION });
-    next.witnesses.takeOver(ASKED);
+    await taken(next, ASKED, ROW);
     const carried = carriedOf(next);
     expect(await carried.stateOf(ROW)).toEqual({
       kind: "unresolved",
@@ -173,7 +153,7 @@ test.each([
         session: SESSION,
         host: { pidDomain: hostPidDomain(), bootId: hostBootId() },
       });
-      next.witnesses.takeOver(ASKED);
+      await taken(next, ASKED, ROW);
       const carried = carriedOf(next);
       expect(carried.rows().map((row) => row.rowId)).toEqual([ROW]);
       expect(await carried.stateOf(ROW)).toEqual(given.state);
@@ -209,7 +189,7 @@ test("a command that outlives its Stop is sent the signal once, whichever connec
       // The translator ends, and the one that resumes the session is asked again.
       first.witnesses.closeAll();
       const next = world.translator({ session: SESSION });
-      next.witnesses.takeOver(ASKED);
+      await taken(next, ASKED, ROW);
       expect(await carriedOf(next).stop(ROW)).toMatchObject({ outcome: "pending" });
       expect(isProcessRunning(shell.pid)).toBe(true);
       // The test's own end of it, long after every stop answered: nothing of seatd-pipe's forced it.

@@ -96,5 +96,21 @@ function groupStateOf(pgid: number): Promise<GroupState> {
   return groupStateFrom(pgid, HOST_READS);
 }
 
+/**
+ * The system's reads with its process table read once and answered again to every later asker, for one pass over
+ * many groups. A table read before a group was asked about still says truly that a group in it had no running
+ * process, since a process that ended stays ended; one it does not list is asked of the system again, as always.
+ */
+function groupReadsOfOnePass(): GroupReads {
+  let table: Promise<readonly ProcessRow[] | undefined> | undefined;
+  return {
+    isKnown: isGroupKnown,
+    table: (): Promise<readonly ProcessRow[] | undefined> => {
+      table ??= processTable();
+      return table;
+    },
+  };
+}
+
 export type { GroupReads, GroupState };
-export { groupStateFrom, groupStateOf };
+export { groupReadsOfOnePass, groupStateFrom, groupStateOf };

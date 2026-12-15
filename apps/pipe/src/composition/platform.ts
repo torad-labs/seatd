@@ -1,10 +1,13 @@
 import type { ContainmentMembership, Membership } from "@seatd/host/containment-membership.port";
+import { createFlockPathLease } from "@seatd/host/darwin/flock-path-lease.adapter";
 import { createDarwinHostFacts } from "@seatd/host/darwin/host-facts.adapter";
 import { createDarwinProcessFacts } from "@seatd/host/darwin/process-facts.adapter";
 import { type HostPlatform, hostPlatformOf } from "@seatd/host/host-platform";
+import { createAbstractPathLease } from "@seatd/host/linux/abstract-path-lease.adapter";
 import { createCgroupMembership } from "@seatd/host/linux/cgroup-membership.adapter";
 import { createLinuxHostFacts } from "@seatd/host/linux/host-facts.adapter";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
+import type { PathLease } from "@seatd/host/path-lease.port";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { createSessionMembership } from "@seatd/host/session-membership";
 import { signalNumbersOf } from "@seatd/host/signal-numbers";
@@ -120,6 +123,25 @@ function hostBootId(): string | undefined {
   return undefined;
 }
 
+/** The abstract name a launch witness folder's lease is held under on Linux, before the digest of its path. */
+const FOLDER_LEASE_PREFIX = "seatd-pipe-folder-";
+
+/**
+ * The lease one translator holds on a launch witness's folder for as long as it may write to it
+ * (`acp-carried-folders.adapter.ts`), given back by the host when the translator ends; none on a platform seatd does
+ * not run on, where no folder outlives its connection.
+ */
+function hostFolderLease(): PathLease | undefined {
+  const platform = hostPlatformOf(process.platform);
+  if (platform === "linux") {
+    return createAbstractPathLease({ prefix: FOLDER_LEASE_PREFIX });
+  }
+  if (platform === "darwin") {
+    return createFlockPathLease();
+  }
+  return undefined;
+}
+
 /** The form this host writes a process's start in (`ownFormOf`); none on a platform seatd does not run on. */
 function hostStartForm(): ArrivalForm | undefined {
   return ownFormOf(hostPlatformOf(process.platform) ?? "");
@@ -138,4 +160,13 @@ function readProcStart(pid: number): Promise<string | undefined> {
   return Promise.resolve(identity.value.start);
 }
 
-export { hostBootId, hostPidDomain, hostProcesses, hostStartForm, pipeEscape, pipeHost, readProcStart };
+export {
+  hostBootId,
+  hostFolderLease,
+  hostPidDomain,
+  hostProcesses,
+  hostStartForm,
+  pipeEscape,
+  pipeHost,
+  readProcStart,
+};

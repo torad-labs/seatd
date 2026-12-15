@@ -1,63 +1,25 @@
-import type { ProcessIdentity, Read } from "@seatd/host/process-facts.port";
 import { isHostSession } from "@seatd/protocol/host-session";
-import type { FolderHolder, FolderOrigin, FolderOwner, FolderSession } from "./acp-carried-records.policy.ts";
+import type { FolderOrigin, FolderOwner, FolderSession } from "./acp-carried-records.policy.ts";
 import type { WitnessedGroup } from "./acp-command-stop.policy.ts";
 import type { LaunchIdentity } from "./acp-launch-identity.policy.ts";
 
 /*
  * A command that outlives the `agy` connection it was started on (`acp-connection-witnesses.adapter.ts`). Its launch
- * witness's folder is kept, with a record of who holds the folder and one for each row Desktop still shows
+ * witness's folder is kept, with a record of what the folder is of and one for each row Desktop still shows
  * (`acp-carried-records.policy.ts`), so that the next connection, or the next translator of the same session, can say
  * what became of the command and stop it. Nothing here does I/O: this is what may be concluded from those records.
  *
- * A folder is held by one translator at a time (`FolderHolder`). Another translator takes it only when its holder
- * let it go or is verified dead, and only for the same session: the one it resumes, or the one Desktop names both.
- * What a row's command is doing is read from the operating system each time it is asked (`carriedClassOf`), never
- * from what was true when the record was written.
+ * A folder is held by one translator at a time: the one that has its lease, which the host takes back when that
+ * translator ends and at no other time (`acp-carried-folders.adapter.ts`). Another translator takes a folder only
+ * with that lease in hand, and only for the same session: the one it resumes, or the one Desktop names both. What a
+ * row's command is doing is read from the operating system each time it is asked (`carriedClassOf`), never from what
+ * was true when the record was written.
  */
 
 /** What Desktop is shown of a command restored in a translator that never knew its description. */
 const CARRIED_LABEL = "Command started on an earlier connection";
 /** The one end of a carried command verified to have exited: nobody is left to say how. */
 const GONE_SUMMARY = "No longer running; its outcome was not reported.";
-
-/** The translator asking, as far as a folder's holder is compared with it. */
-interface Asker {
-  readonly epoch: string;
-  readonly pidDomain: string | undefined;
-  readonly bootId: string | undefined;
-}
-
-/**
- * Where a folder's holder stands: `mine` is this translator; `dead` is a life of a pid that is verified over (no such
- * process, another life of the pid, or another boot of the machine); `alive` is that very life still running;
- * `unknown` is anything the host would not say, and a holder in a pid space this translator cannot read.
- */
-type HolderState = "mine" | "dead" | "alive" | "unknown";
-
-function holderStateOf(
-  holder: FolderHolder,
-  asker: Asker,
-  identityOf: (pid: number) => Read<ProcessIdentity> | undefined,
-): HolderState {
-  if (holder.epoch === asker.epoch) {
-    return "mine";
-  }
-  if (holder.pidDomain === undefined || holder.pidDomain !== asker.pidDomain) {
-    return "unknown";
-  }
-  if (holder.bootId !== undefined && asker.bootId !== undefined && holder.bootId !== asker.bootId) {
-    return "dead";
-  }
-  const read = identityOf(holder.pid);
-  if (read === undefined || read.kind === "unreadable") {
-    return "unknown";
-  }
-  if (read.kind === "absent" || read.value.start !== holder.start) {
-    return "dead";
-  }
-  return "alive";
-}
 
 /** The session a starting translator runs, by the ids it was given. */
 interface AskedSession {
@@ -75,20 +37,15 @@ function isSameSession(session: FolderSession, asked: AskedSession): boolean {
 }
 
 /**
- * Whether a starting translator may take a folder over. Its holder must have let it go or be verified dead, in a pid
- * space this translator reads; and the folder must be of the same session. Anything less leaves the folder alone.
+ * Whether a translator that has a folder's lease may keep the folder as its own. The folder's launches must have been
+ * recorded in the pid space this translator reads, and the folder must be of the same session. Anything less leaves
+ * the folder as it was.
  */
-function mayAdopt(
-  owner: FolderOwner,
-  holder: HolderState,
-  asked: AskedSession & Pick<Asker, "pidDomain">,
-): boolean {
-  if (owner.holder.pidDomain === undefined || owner.holder.pidDomain !== asked.pidDomain) {
+function mayAdopt(owner: FolderOwner, asked: AskedSession & Pick<FolderOrigin, "pidDomain">): boolean {
+  if (owner.origin.pidDomain === undefined || owner.origin.pidDomain !== asked.pidDomain) {
     return false;
   }
-  // A holder that closed in order said so itself: that needs no read of its process.
-  const isFreed = holder === "dead" || (owner.isReleased && holder !== "mine");
-  return isFreed && isSameSession(owner.session, asked);
+  return isSameSession(owner.session, asked);
 }
 
 /** Why a carried command's state is not known. */
@@ -211,16 +168,12 @@ function unresolvedWordsOf(reason: UnresolvedReason): string {
 }
 
 /**
- * Whether a folder nobody will take over may be removed: its holder is verified dead or let it go, and every row it
- * still records is of a command verified gone. Anything not verified keeps the folder.
+ * Whether a folder nobody will take over may be removed: every command it records, for a row or for none, is
+ * verified gone. One command not verified keeps the folder, and so does a folder whose records could not all be read,
+ * which is decided before this is asked (`acp-carried-takeover.adapter.ts`).
  */
-function maySweep(owner: FolderOwner, holder: HolderState, rows: readonly CarriedClass[]): boolean {
-  return isLetGo(owner, holder) && rows.every((row) => row.kind === "gone");
-}
-
-/** Whether nobody holds the folder: its holder is verified dead, or closed in order and is not unknown to this host. */
-function isLetGo(owner: FolderOwner, holder: HolderState): boolean {
-  return holder === "dead" || (owner.isReleased && holder !== "mine" && holder !== "unknown");
+function maySweep(commands: readonly CarriedClass[]): boolean {
+  return commands.every((command) => command.kind === "gone");
 }
 
 /** The flag Desktop qualifies a resume with to begin another session from the one it names. */
@@ -257,8 +210,6 @@ export {
   CARRIED_LABEL,
   carriedClassOf,
   GONE_SUMMARY,
-  holderStateOf,
-  isLetGo,
   mayAdopt,
   maySweep,
   originScopeOf,

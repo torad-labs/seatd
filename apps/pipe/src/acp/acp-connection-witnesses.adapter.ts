@@ -1,14 +1,17 @@
+import type { PathLease } from "@seatd/host/path-lease.port";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { removeRowSync, writeRowSync } from "../adapters/host-files/launch-carry-files.adapter.ts";
-import { hostBootId, hostPidDomain, hostProcesses } from "../composition/platform.ts";
+import { hostBootId, hostFolderLease, hostPidDomain, hostProcesses } from "../composition/platform.ts";
 import { createRuntimeFolders, type RuntimeFolders } from "./acp-carried-launches.adapter.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
-import { type FolderSession, isRecordableRow, ownerTextOf, rowTextOf } from "./acp-carried-records.policy.ts";
+import { type FolderSession, isRecordableRow, isRowId, rowTextOf } from "./acp-carried-records.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import {
-  createLaunchWitness,
   type Generations,
   type LaunchWitness,
+  logNoWitness,
+  makeLaunchWitness,
+  newWitnessName,
   processGenerations,
   runtimeRootsOf,
 } from "./acp-launch-witness.adapter.ts";
@@ -19,7 +22,7 @@ import type { WitnessedRow } from "./acp-task-lifecycle.types.ts";
  * The launch witnesses of a `seatd-pipe --acp` process, one for each `agy` connection it starts. A connection that
  * is replaced (its `agy` died, or the conversation was resumed under the same id) must not leave its records where
  * the next connection's shims read them, and a shim of the old `agy`, started late, must find nothing of the new
- * one's. So each connection has a folder, shims and hook of its own (`createLaunchWitness`), and no connection ever
+ * one's. So each connection has a folder, shims and hook of its own (`makeLaunchWitness`), and no connection ever
  * reads another's.
  *
  * A command can outlive the connection it was started on: its `agy` died, the conversation was cleared, the launcher
@@ -29,10 +32,15 @@ import type { WitnessedRow } from "./acp-task-lifecycle.types.ts";
  * is removed whole, as before. A translator that starts for the same session takes over what an earlier one left
  * (`takeOver`).
  *
- * A witness is made for the environment its `agy` is started with, which is not the translator's: SessionStart's hooks
- * may have changed `PATH` or the runtime folders. Its shims stand in front of the shells that environment finds, so
- * the same `PATH` that finds a shell for `agy` finds the one the shim runs, and a shell that environment lacks has no
- * shim.
+ * Every folder is made where this translator's own environment says, under a root of this user's own
+ * (`witnessRootsOf`), and never where the environment its `agy` is started with says: SessionStart's hooks may have
+ * changed the runtime folders, and a folder made where they point would not be where the next translator looks. What
+ * a witness takes from its `agy`'s environment is `PATH` alone: its shims stand in front of the shells that
+ * environment finds, so the same `PATH` that finds a shell for `agy` finds the one the shim runs, and a shell that
+ * environment lacks has no shim.
+ *
+ * The translator holds the lease of each folder from before it is made (`acp-carried-folders.adapter.ts`). A folder
+ * whose lease could not be had is made all the same and removed whole with its connection.
  */
 
 interface ConnectionWitnesses {
@@ -53,7 +61,7 @@ interface ConnectionWitnesses {
 }
 
 interface ConnectionWitnessesOptions {
-  /** The translator's own environment: what a connection started with no other is witnessed for. */
+  /** The translator's own environment: where its folders are made, and what a connection with no other is given. */
   readonly env: Readonly<Record<string, string | undefined>>;
   /** The hook refuses `agy`'s native `schedule`, which the session runs itself. */
   readonly isScheduleDenied: boolean;
@@ -64,8 +72,8 @@ interface ConnectionWitnessesOptions {
   /** The host's process reads, pid space and boot; the platform's own unless given. */
   facts?(): ProcessFacts | undefined;
   readonly host?: { readonly pidDomain: string | undefined; readonly bootId: string | undefined } | undefined;
-  /** The translator's own process as a folder's holder; read from the host unless given. */
-  readonly self?: { readonly pid: number; readonly start: string } | undefined;
+  /** What a folder is held by; the platform's own lease unless given. */
+  readonly lease?: PathLease | undefined;
   log(line: string): void;
 }
 
@@ -82,8 +90,9 @@ function recordingWitness(
 ): LaunchWitness {
   const { runtime, open } = how;
   const { dir, generation } = made;
+  // A row is recorded only in a folder of a connection still open, whose lease this translator holds.
   const guarded = (what: string, write: () => void): void => {
-    if (!open.has(dir) || runtime.holder === undefined) {
+    if (!(open.has(dir) && runtime.holds(dir))) {
       return;
     }
     try {
@@ -96,14 +105,14 @@ function recordingWitness(
     ...made,
     noteRow: (row: WitnessedRow): void =>
       guarded("written", (): void => {
-        if (isRecordableRow(row.rowId)) {
+        if (isRecordableRow(row)) {
           runtime.remember(row.rowId, row.description);
           writeRowSync(dir, row.rowId, rowTextOf({ ...row, generation }));
         }
       }),
     noteRowEnded: (rowId: string): void =>
       guarded("removed", (): void => {
-        if (isRecordableRow(rowId)) {
+        if (isRowId(rowId)) {
           removeRowSync(dir, rowId);
         }
       }),
@@ -115,40 +124,62 @@ function recordingWitness(
   };
 }
 
+/**
+ * A witness for the connection `generation` in the first root that takes its folder, with the folder's lease taken
+ * before the folder is made; none, said once, when no root takes it.
+ */
+function witnessIn(
+  runtime: RuntimeFolders,
+  options: {
+    readonly env: Readonly<Record<string, string | undefined>>;
+    readonly isScheduleDenied: boolean;
+    readonly generation: string;
+    log(line: string): void;
+  },
+): LaunchWitness | undefined {
+  let failure = "no runtime folder";
+  for (const place of runtime.roots) {
+    const name = newWitnessName();
+    const dir = `${place.root}/${name}`;
+    let ownerJson: string | undefined;
+    if (place.isCarried) {
+      ownerJson = runtime.begin(dir, options.generation);
+    }
+    const made = makeLaunchWitness({ root: place.root, name }, { ...options, ownerJson });
+    if ("witness" in made) {
+      return made.witness;
+    }
+    // Nothing was made at the folder's name, and its lease names nothing.
+    runtime.retire(dir);
+    ({ failure } = made);
+  }
+  logNoWitness(options, failure);
+  return undefined;
+}
+
 function createConnectionWitnesses(options: ConnectionWitnessesOptions): ConnectionWitnesses {
   const generations = options.generations ?? processGenerations;
-  const session = options.session ?? NO_SESSION;
   const log = (line: string): void => options.log(line);
-  const host = options.host ?? { pidDomain: hostPidDomain(), bootId: hostBootId() };
+  let lease = hostFolderLease();
+  if ("lease" in options) {
+    ({ lease } = options);
+  }
   const runtime = createRuntimeFolders({
-    epoch: generations.epoch,
-    roots: runtimeRootsOf(options.env),
-    session,
+    bases: runtimeRootsOf(options.env),
+    session: options.session ?? NO_SESSION,
     facts: options.facts ?? hostProcesses,
-    host,
-    self: options.self,
+    host: options.host ?? { pidDomain: hostPidDomain(), bootId: hostBootId() },
+    lease,
     log,
   });
   const open = new Set<string>();
   const witnesses = new Map<string, LaunchWitness>();
   return {
     start: (env: Readonly<Record<string, string | undefined>> = options.env): LaunchWitness | undefined => {
-      const generation = generations.next();
-      let ownerJson: string | undefined;
-      if (runtime.holder !== undefined) {
-        ownerJson = ownerTextOf({
-          generation,
-          origin: host,
-          holder: runtime.holder,
-          session,
-          isReleased: false,
-        });
-      }
-      const made = createLaunchWitness({
+      const made = witnessIn(runtime, {
         env,
         isScheduleDenied: options.isScheduleDenied,
-        generation,
-        ownerJson,
+        generation: generations.next(),
         log,
       });
       if (made === undefined) {

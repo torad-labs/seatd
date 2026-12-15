@@ -1,97 +1,125 @@
-import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
+import {
+  listPrivateFolderSync,
+  privateFolderRefusalSync,
+  type RecordRead,
+  readPrivateRecordSync,
+} from "./private-record.adapter.ts";
 import { replacePrivateFileSync } from "./replace-file.adapter.ts";
 
 /*
- * The files that let a launch witness's folder outlive its connection (`acp-carried-launches.policy.ts`): who holds
- * the folder (`owner.json`), one record for each row Desktop is still shown (`rows/<row>.json`), and the claim a
- * translator makes before it takes a folder over (`claim`), and a marker for each launch a stop has signalled
- * (`signalled/<token>`). Every write is whole or absent: a record is put in place
- * by rename, and a claim is made by exclusive creation, which only one of two translators can win. A claim is never
- * broken: nothing tells a claim whose maker died from one still held without a second race.
+ * The files that let a launch witness's folder outlive its connection (`acp-carried-launches.policy.ts`): what the
+ * folder is of (`owner.json`), one record for each row Desktop is still shown (`rows/<row>.json`), and a mark for
+ * each launch a stop has signalled (`signalled/<token>`). Every write is whole or absent: a record is put in place by
+ * rename. Who may write to a folder is decided by its lease, never here (`acp-carried-folders.adapter.ts`).
  *
- * Nothing here follows a link or reads more than a bound: a folder is listed only when it is a real directory of this
- * user that nobody else can enter, and a record larger than a record can be is no record.
+ * Every read is of a private record in a private folder (`private-record.adapter.ts`): nothing follows a link or
+ * reads more than a bound. A folder's records are read whole or said to be incomplete: more entries than are read, a
+ * name that is no record's, and a record that could not be read each make the folder's records incomplete, which is
+ * never the same as there being none.
+ *
+ * The folders are made under a root of this user's own in a runtime folder (`ensureRecoveryRootSync`), which nobody
+ * else can enter, so that nothing another user leaves in a shared temporary folder is ever listed.
  */
 
 const PRIVATE_FOLDER = 0o700;
-const PRIVATE_FILE = 0o600;
-const PERMISSION_BITS = 0o777;
 const FOLDER_NAME = /^seatd-pipe-launches-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u;
-const ROW_FILE = /^[\w-]{1,128}\.json$/u;
-const ABSENT: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"]);
+const ROW_FILE = /^(?<rowId>[\w-]{1,128})\.json$/u;
+/** A record on its way into place (`replacePrivateFileSync`): never a record, and never read. */
+const PENDING_FILE = /\.tmp$/u;
+/** What names a launch's arrival file and its stop mark: an invocation token as the hook mints it. */
+const TOKEN = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u;
 /** The longest a record of this folder can be; a longer file is not one. */
 const RECORD_BYTES = 4096;
 /** The most row records read of one folder. */
 const ROWS_READ = 256;
+/** The most launches read of one folder. */
+const LAUNCHES_READ = 4096;
 /** What a connection needs of the folder while it runs, and nothing needs after: the hook, the shims, old layouts. */
 const MACHINERY: readonly string[] = [".agents", "bin", "calls", "doubt"];
-
-function codeOf(error: unknown): string | undefined {
-  if (error instanceof Error && "code" in error && typeof error.code === "string") {
-    return error.code;
-  }
-  return undefined;
-}
-
-/** A record's text; nothing when there is none, or when the file is not a record's size. */
-function readRecordSync(path: string): string | undefined {
-  try {
-    const stats = lstatSync(path);
-    if (!stats.isFile() || stats.size > RECORD_BYTES) {
-      return undefined;
-    }
-    return readFileSync(path, "utf8");
-  } catch (error: unknown) {
-    if (ABSENT.has(codeOf(error) ?? "")) {
-      return undefined;
-    }
-    throw error;
-  }
-}
 
 function writeOwnerSync(dir: string, text: string): void {
   replacePrivateFileSync(`${dir}/owner.json`, text);
 }
 
-function readOwnerSync(dir: string): string | undefined {
-  return readRecordSync(`${dir}/owner.json`);
+function readOwnerSync(dir: string): RecordRead {
+  return readPrivateRecordSync(`${dir}/owner.json`, RECORD_BYTES);
 }
 
 function writeRowSync(dir: string, rowId: string, text: string): void {
   replacePrivateFileSync(`${dir}/rows/${rowId}.json`, text);
 }
 
-function readRowSync(dir: string, rowId: string): string | undefined {
-  return readRecordSync(`${dir}/rows/${rowId}.json`);
+function readRowSync(dir: string, rowId: string): RecordRead {
+  return readPrivateRecordSync(`${dir}/rows/${rowId}.json`, RECORD_BYTES);
 }
 
 function removeRowSync(dir: string, rowId: string): void {
   rmSync(`${dir}/rows/${rowId}.json`, { force: true });
 }
 
-/** The folder's row records as text, at most `ROWS_READ` of them; none of a folder that has no `rows/`. */
-function readRowsSync(dir: string): readonly string[] {
-  let names: readonly string[];
-  try {
-    names = readdirSync(`${dir}/rows`);
-  } catch (error: unknown) {
-    if (ABSENT.has(codeOf(error) ?? "")) {
-      return [];
-    }
-    throw error;
-  }
-  const texts: string[] = [];
-  for (const name of names.filter((entry) => ROW_FILE.test(entry)).slice(0, ROWS_READ)) {
-    const text = readRecordSync(`${dir}/rows/${name}`);
-    if (text !== undefined) {
-      texts.push(text);
-    }
-  }
-  return texts;
+/** What a folder holds of one kind of record, and whether that is all of it. */
+interface Records<Entry> {
+  readonly entries: readonly Entry[];
+  /** False when an entry was skipped, was no record's, or could not be read: the entries are then not the whole. */
+  readonly isComplete: boolean;
 }
 
-/** What may name a launch's marker: an invocation token as the hook mints it. */
-const TOKEN = /^[\w-]{1,128}$/u;
+/**
+ * The records in `dir/part` whose names `nameOf` accepts, at most `limit` of them, each read as text. Records on
+ * their way into place are passed over. Any other name, any record that could not be read and any entry past the
+ * limit makes the result incomplete.
+ */
+function readRecordsSync(
+  folder: string,
+  how: { readonly limit: number; nameOf(entry: string): string | undefined },
+): Records<{ readonly name: string; readonly text: string }> {
+  const listed = listPrivateFolderSync(folder);
+  if (listed.kind === "absent") {
+    return { entries: [], isComplete: true };
+  }
+  if (listed.kind === "refused") {
+    return { entries: [], isComplete: false };
+  }
+  const entries: { readonly name: string; readonly text: string }[] = [];
+  const settled = listed.names.filter((entry) => !PENDING_FILE.test(entry));
+  let isComplete = settled.length <= how.limit;
+  for (const entry of settled.slice(0, how.limit)) {
+    const name = how.nameOf(entry);
+    let read: RecordRead = { kind: "refused", why: "its name is no record's" };
+    if (name !== undefined) {
+      read = readPrivateRecordSync(`${folder}/${entry}`, RECORD_BYTES);
+    }
+    if (read.kind === "record" && name !== undefined) {
+      entries.push({ name, text: read.text });
+    } else if (read.kind === "refused") {
+      isComplete = false;
+    }
+  }
+  return { entries, isComplete };
+}
+
+/** The folder's row records as text, by row. */
+function readRowsSync(dir: string): Records<{ readonly name: string; readonly text: string }> {
+  return readRecordsSync(`${dir}/rows`, {
+    limit: ROWS_READ,
+    nameOf: (entry: string): string | undefined => ROW_FILE.exec(entry)?.groups?.rowId,
+  });
+}
+
+/** What each launch's own shell appended to its arrival file, by the launch's token. */
+function readLaunchesSync(dir: string): Records<{ readonly name: string; readonly text: string }> {
+  return readRecordsSync(`${dir}/launches`, {
+    limit: LAUNCHES_READ,
+    nameOf: (entry: string): string | undefined => {
+      if (TOKEN.test(entry)) {
+        return entry;
+      }
+      return undefined;
+    },
+  });
+}
+
 /**
  * Writes what a stop has done to a launch (`acp-command-stop-markers.adapter.ts`), whole or not at all, so that no
  * later connection or translator sends the launch another signal.
@@ -103,29 +131,28 @@ function writeStopMarkSync(dir: string, token: string, text: string): void {
   mkdirSync(`${dir}/signalled`, { recursive: true, mode: PRIVATE_FOLDER });
   replacePrivateFileSync(`${dir}/signalled/${token}`, text);
 }
-/** A launch's stop mark as text; nothing when the folder has none for it. */
+
+/** A launch's stop mark as text; nothing when the folder positively has none for it. A mark not read throws. */
 function readStopMarkSync(dir: string, token: string): string | undefined {
   if (!TOKEN.test(token)) {
     return undefined;
   }
-  try {
-    const stats = lstatSync(`${dir}/signalled/${token}`);
-    if (!stats.isFile() || stats.size > RECORD_BYTES) {
-      throw new Error("a stop's mark is not a record");
-    }
-    return readFileSync(`${dir}/signalled/${token}`, "utf8");
-  } catch (error: unknown) {
-    if (ABSENT.has(codeOf(error) ?? "")) {
-      return undefined;
-    }
-    throw error;
+  const read = readPrivateRecordSync(`${dir}/signalled/${token}`, RECORD_BYTES);
+  if (read.kind === "refused") {
+    throw new Error(`a stop's mark is not a record: ${read.why}`);
   }
+  if (read.kind === "absent") {
+    return undefined;
+  }
+  return read.text;
 }
+
 function removeStopMarkSync(dir: string, token: string): void {
   if (TOKEN.test(token)) {
     rmSync(`${dir}/signalled/${token}`, { force: true });
   }
 }
+
 /** Removes what only a running connection needs, and leaves the folder's records. */
 function retireLaunchWitnessDirSync(dir: string): void {
   for (const part of MACHINERY) {
@@ -133,77 +160,69 @@ function retireLaunchWitnessDirSync(dir: string): void {
   }
 }
 
-/** Makes the folder's one claim; false when another translator made it first, or the folder is no longer there. */
-function claimSync(dir: string, text: string): boolean {
-  try {
-    writeFileSync(`${dir}/claim`, text, { mode: PRIVATE_FILE, flag: "wx" });
-    return true;
-  } catch (error: unknown) {
-    const code = codeOf(error) ?? "";
-    if (code === "EEXIST" || ABSENT.has(code)) {
-      return false;
-    }
-    throw error;
+/** Where the root of this user's launch witness folders is in the runtime folder `base`; none for a user with no id. */
+function recoveryRootOf(base: string): string | undefined {
+  const uid = process.getuid?.();
+  if (uid === undefined) {
+    return undefined;
   }
-}
-
-function unclaimSync(dir: string): void {
-  try {
-    unlinkSync(`${dir}/claim`);
-  } catch (error: unknown) {
-    if (!ABSENT.has(codeOf(error) ?? "")) {
-      throw error;
-    }
-  }
+  return `${base}/seatd-pipe-recovery-${uid}`;
 }
 
 /**
- * The launch witness folders under `root`, oldest first and at most `limit`: real directories of this user that only
- * it can enter. A link, another user's folder or one with looser permissions is not listed, whatever its name.
+ * The root launch witness folders are made under in the runtime folder `base`: a folder of this user's own that
+ * nobody else can enter, made if it is not there. Nothing when it cannot be made, or when what is at its name is not
+ * such a folder: then nothing is made or listed under it.
  */
-function listLaunchWitnessDirsSync(root: string, limit: number): readonly string[] {
-  let names: readonly string[];
+function ensureRecoveryRootSync(base: string): string | undefined {
+  const root = recoveryRootOf(base);
+  if (root === undefined) {
+    return undefined;
+  }
   try {
-    names = readdirSync(root);
+    mkdirSync(root, { mode: PRIVATE_FOLDER });
   } catch (error: unknown) {
-    if (ABSENT.has(codeOf(error) ?? "") || codeOf(error) === "EACCES") {
-      return [];
-    }
-    throw error;
-  }
-  const uid = process.getuid?.();
-  const found: { readonly dir: string; readonly at: number }[] = [];
-  for (const name of names.filter((entry) => FOLDER_NAME.test(entry))) {
-    const dir = `${root}/${name}`;
-    try {
-      const stats = lstatSync(dir);
-      const isPrivate = stats.mode % (PERMISSION_BITS + 1) === PRIVATE_FOLDER;
-      if (stats.isDirectory() && stats.uid === uid && isPrivate) {
-        found.push({ dir, at: stats.mtimeMs });
-      }
-    } catch (error: unknown) {
-      if (!ABSENT.has(codeOf(error) ?? "")) {
-        throw error;
-      }
+    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) {
+      return undefined;
     }
   }
-  return found
-    .toSorted((one, other) => one.at - other.at)
-    .slice(0, limit)
-    .map((folder) => folder.dir);
+  if (privateFolderRefusalSync(root) !== undefined) {
+    return undefined;
+  }
+  return root;
 }
 
+/**
+ * The launch witness folders under the recovery root `root`: real directories of this user that only it can enter.
+ * A link, another user's folder or one with looser permissions is not listed, whatever its name. At most `limit` are
+ * listed, beginning at another of them each time when there are more, so that none is passed over for good.
+ */
+function listLaunchWitnessDirsSync(root: string, limit: number): readonly string[] {
+  const listed = listPrivateFolderSync(root);
+  if (listed.kind !== "names") {
+    return [];
+  }
+  let names = listed.names.filter((entry) => FOLDER_NAME.test(entry));
+  if (names.length > limit) {
+    const first = Math.floor(Math.random() * names.length);
+    names = [...names.slice(first), ...names.slice(0, first)].slice(0, limit);
+  }
+  return names.map((name) => `${root}/${name}`).filter((dir) => privateFolderRefusalSync(dir) === undefined);
+}
+
+export type { Records };
 export {
-  claimSync,
+  ensureRecoveryRootSync,
   listLaunchWitnessDirsSync,
+  readLaunchesSync,
   readOwnerSync,
   readRowSync,
   readRowsSync,
   readStopMarkSync,
+  recoveryRootOf,
   removeRowSync,
   removeStopMarkSync,
   retireLaunchWitnessDirSync,
-  unclaimSync,
   writeOwnerSync,
   writeRowSync,
   writeStopMarkSync,

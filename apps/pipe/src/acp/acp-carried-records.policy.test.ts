@@ -5,6 +5,7 @@ import {
   type FolderOwner,
   generationOf,
   isRecordableRow,
+  isRowId,
   ownerOf,
   ownerTextOf,
   rowOf,
@@ -13,7 +14,7 @@ import {
 import { parseJsonRecordLine } from "./acp-json.policy.ts";
 
 /*
- * The records a launch witness's folder keeps of who holds it and which rows it has, as text. A record of another
+ * The records a launch witness's folder keeps of what it is of and which rows it has, as text. A record of another
  * format, or one that is not whole, is no record: nothing is taken over, shown or stopped on what it seems to say.
  */
 
@@ -26,26 +27,23 @@ const TOO_LONG = 129;
 const ORDINAL = fc.integer({ min: 1, max: 999_999_999 });
 const ID = fc.stringMatching(/^[a-z0-9-]{1,40}$/u);
 const SCOPE = fc.option(ID, { nil: undefined });
+/** What a row is known by: a call's id, or the name `agy` gives the task a call made. */
+const NAME = fc.oneof(
+  ID,
+  ID.map((conversation) => `${conversation}/task-7`),
+);
 
 const OWNER: fc.Arbitrary<FolderOwner> = fc.record({
   generation: fc.tuple(EPOCH, ORDINAL).map(([epoch, ordinal]) => generationOf(epoch, ordinal)),
   origin: fc.record({ pidDomain: SCOPE, bootId: SCOPE }),
-  holder: fc.record({
-    epoch: EPOCH,
-    pid: fc.integer({ min: 2, max: 4_194_304 }),
-    start: fc.constantFrom("48211937", "48211938"),
-    pidDomain: SCOPE,
-    bootId: SCOPE,
-  }),
   session: fc.record({ id: SCOPE, hostSessionId: SCOPE }),
-  isReleased: fc.boolean(),
 });
 
 const ROW: fc.Arbitrary<CarriedRowRecord> = fc.record({
   generation: fc.tuple(EPOCH, ORDINAL).map(([epoch, ordinal]) => generationOf(epoch, ordinal)),
   rowId: fc.stringMatching(/^acp-task-[a-f0-9-]{8,36}$/u),
-  toolUseId: ID,
-  launchName: ID,
+  toolUseId: NAME,
+  launchName: NAME,
   taskType: fc.constant("local_bash"),
   isBackgrounded: fc.boolean(),
 });
@@ -74,9 +72,7 @@ test("a row record reads back as what was written", () => {
 test("a record holds ids alone: an owner's and a row's fields are the ones named, and nothing more", () => {
   fc.assert(
     fc.property(OWNER, ROW, (owner, row) => {
-      expect(fieldsOf(ownerTextOf(owner))).toEqual(
-        new Set(["format", "generation", "holder", "origin", "released", "session"]),
-      );
+      expect(fieldsOf(ownerTextOf(owner))).toEqual(new Set(["format", "generation", "origin", "session"]));
       expect(fieldsOf(rowTextOf(row))).toEqual(
         new Set(["format", "generation", "isBackgrounded", "launchName", "rowId", "taskType", "toolUseId"]),
       );
@@ -108,13 +104,12 @@ test("an owner record of another format, or one that is not whole, names no owne
       expect(ownerOf(text.slice(0, text.length / 2))).toBeUndefined();
       expect(ownerOf(without("format"))).toBeUndefined();
       expect(ownerOf(without("origin"))).toBeUndefined();
-      expect(ownerOf(without("holder"))).toBeUndefined();
       expect(ownerOf(without("session"))).toBeUndefined();
-      expect(ownerOf(without("released"))).toBeUndefined();
+      // The format before this one named a folder's holder by its pid: such a record is another build's.
       expect(
         ownerOf(
           altered(text, (record) => {
-            record.format = 2;
+            record.format = 1;
           }),
         ),
       ).toBeUndefined();
@@ -122,13 +117,6 @@ test("an owner record of another format, or one that is not whole, names no owne
         ownerOf(
           altered(text, (record) => {
             record.generation = "7";
-          }),
-        ),
-      ).toBeUndefined();
-      expect(
-        ownerOf(
-          altered(text, (record) => {
-            record.holder = { ...owner.holder, pid: 1 };
           }),
         ),
       ).toBeUndefined();
@@ -150,6 +138,9 @@ test("a row record of another format, another kind of task, or an id that could 
       expect(rowOf(with_("generation", "1"))).toBeUndefined();
       expect(rowOf(with_("taskType", "local_agent"))).toBeUndefined();
       expect(rowOf(with_("rowId", "../owner"))).toBeUndefined();
+      // What a row is known by is an id, never a line of a command or of a prompt.
+      expect(rowOf(with_("toolUseId", "sleep 600; echo done"))).toBeUndefined();
+      expect(rowOf(with_("launchName", "rm -rf /"))).toBeUndefined();
       expect(rowOf(with_("isBackgrounded", "yes"))).toBeUndefined();
     }),
   );
@@ -158,7 +149,18 @@ test("a row record of another format, another kind of task, or an id that could 
 test.each(["../owner", "a/b", "", "a b", "x".repeat(TOO_LONG), "row.json"])(
   "%j cannot name a row's record",
   (rowId) => {
-    expect(isRecordableRow(rowId)).toBe(false);
+    expect(isRowId(rowId)).toBe(false);
+    expect(isRecordableRow({ rowId, toolUseId: "call-a", launchName: "call-a" })).toBe(false);
+  },
+);
+
+test.each(["sleep 600", "", "a b", "call;a", "conv/task-x", "../task-1"])(
+  "a row known by %j, which is no id, is never recorded",
+  (name) => {
+    const rowId = "acp-task-00000000-0000-4000-8000-000000000001";
+    expect(isRecordableRow({ rowId, toolUseId: name, launchName: "call-a" })).toBe(false);
+    expect(isRecordableRow({ rowId, toolUseId: "call-a", launchName: name })).toBe(false);
+    expect(isRecordableRow({ rowId, toolUseId: "call-a", launchName: "conversation-1/task-3" })).toBe(true);
   },
 );
 
