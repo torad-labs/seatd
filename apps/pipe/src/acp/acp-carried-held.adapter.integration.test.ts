@@ -62,7 +62,8 @@ test("a row id that two folders held record is nobody's: it is listed once, its 
     expect(await carried.stateOf(ROW)).toMatchObject({ kind: "unresolved" });
     expect(await carried.stop(ROW)).toEqual({ outcome: "ambiguous" });
     expect(carried.watch(ROW)).toBeUndefined();
-    carried.forget(ROW);
+    expect(carried.forget(ROW)).toBe(false);
+    expect(carried.listed().map((row) => row.taskId)).toEqual([ROW]);
 
     await Bun.sleep(SETTLE_MS);
     expect([first, second].map((shell) => isProcessRunning(shell.pid))).toEqual([true, true]);
@@ -91,9 +92,9 @@ test("a launch that rows of two names claim is nobody's for good: each row is re
 
     expect(await carried.stop(ROW)).toEqual({ outcome: "ambiguous" });
     expect(await launchesSaidIn(witness)).toEqual(["conflict", "conflict"]);
-    // The other row is told its end and its record goes: the launch is not the first row's for that.
-    carried.forget(OTHER_ROW);
-    expect(carried.rows().map((row) => row.rowId)).toEqual([ROW]);
+    // Neither row is forgotten for the asking: nothing says either ended, and each is evidence of the other's claim.
+    expect(carried.forget(OTHER_ROW)).toBe(false);
+    expect(carried.rows().map((row) => row.rowId)).toEqual([ROW, OTHER_ROW]);
     expect(await carried.stateOf(ROW)).toMatchObject({ kind: "unresolved" });
     expect(await carried.stop(ROW)).toEqual({ outcome: "ambiguous" });
     expect(carried.watch(ROW)).toBeUndefined();

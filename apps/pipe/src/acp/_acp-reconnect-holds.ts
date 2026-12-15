@@ -1,4 +1,4 @@
-import type { CarriedLaunches } from "./acp-session-deps.types.ts";
+import type { CarriedFound, CarriedLaunches } from "./acp-session-deps.types.ts";
 
 /*
  * What is found of a carried row's command, held back when a test of the connection-replacement scene says so
@@ -10,6 +10,24 @@ import type { CarriedLaunches } from "./acp-session-deps.types.ts";
 interface StateHold {
   readonly found: Promise<void>;
   release(): void;
+}
+
+/** The real reading of the rows, each batch handed on once every held row of it was released. */
+async function* heldBatches(
+  batches: AsyncIterable<readonly CarriedFound[]>,
+  holds: ReadonlyMap<
+    string,
+    { readonly found: PromiseWithResolvers<void>; readonly released: Promise<void> }
+  >,
+): AsyncGenerator<readonly CarriedFound[]> {
+  for await (const batch of batches) {
+    for (const found of batch) {
+      const held = holds.get(found.rowId);
+      held?.found.resolve();
+      await held?.released;
+    }
+    yield batch;
+  }
 }
 
 function heldStates(real: CarriedLaunches): {
@@ -30,6 +48,8 @@ function heldStates(real: CarriedLaunches): {
         await held?.released;
         return found;
       },
+      statesOf: (rowIds: readonly string[]): AsyncIterable<readonly CarriedFound[]> =>
+        heldBatches(real.statesOf(rowIds), holds),
     },
     hold: (rowId: string): StateHold => {
       const found = Promise.withResolvers<void>();

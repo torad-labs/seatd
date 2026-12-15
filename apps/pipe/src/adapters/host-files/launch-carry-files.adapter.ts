@@ -14,11 +14,15 @@ import { replacePrivateFileSync } from "./replace-file.adapter.ts";
  * rename. Who may write to a folder is decided by its lease, never here (`acp-carried-folders.adapter.ts`).
  *
  * Every read is of a private record in a private folder (`private-record.adapter.ts`): nothing follows a link or
- * reads more of a record than a bound. A folder's records are read whole or said to be incomplete: a name that is no
- * record's and a record that could not be read each make the folder's records incomplete, and so does a listing that
- * could not be made, which is never the same as there being none. A folder's rows, and the folders under a root, are
- * read every one: what a row's Stop, a take-over and a search answer by is never a sample. Only the launches a sweep
- * asks of are bounded, and a folder with more is not swept.
+ * reads more of a record than a bound. What is not there is told apart from what could not be read, at every level: a
+ * record, a folder's listing, a folder under a root. A name that is no record's, a listing that could not be made
+ * and a folder that is not a private one of this user each leave what is there unknown, which is never the same as
+ * there being nothing.
+ *
+ * Names are listed apart from the records they name, so that whoever reads a folder decides how many records it reads
+ * at once and counts them before it reads any (`acp-carried-takeover.adapter.ts`). A folder's rows and the folders
+ * under a root are listed every one: what a row's Stop, a take-over and a search answer by is never a sample. Only
+ * the launches a sweep asks of are bounded, and a folder with more is not swept.
  *
  * The folders are made under a root of this user's own in a runtime folder (`ensureRecoveryRootSync`), which nobody
  * else can enter, so that nothing another user leaves in a shared temporary folder is ever listed.
@@ -50,67 +54,76 @@ function writeRowSync(dir: string, rowId: string, text: string): void {
   replacePrivateFileSync(`${dir}/rows/${rowId}.json`, text);
 }
 
+/**
+ * One record of `folder`, read by its name and nothing listed. The folder is asked first what it is, as a listing of
+ * it asks: a record is read only out of a real directory of this user that nobody else can enter, and what any other
+ * folder holds is refused, never taken for a record that is not there.
+ */
+function readRecordInSync(folder: string, name: string): RecordRead {
+  const refusal = privateFolderRefusalSync(folder);
+  if (refusal === "absent") {
+    return { kind: "absent" };
+  }
+  if (refusal !== undefined) {
+    return { kind: "refused", why: refusal };
+  }
+  return readPrivateRecordSync(`${folder}/${name}`, RECORD_BYTES);
+}
+
 function readRowSync(dir: string, rowId: string): RecordRead {
-  return readPrivateRecordSync(`${dir}/rows/${rowId}.json`, RECORD_BYTES);
+  return readRecordInSync(`${dir}/rows`, `${rowId}.json`);
 }
 
 function removeRowSync(dir: string, rowId: string): void {
   rmSync(`${dir}/rows/${rowId}.json`, { force: true });
 }
 
-/** What a folder holds of one kind of record, and whether that is all of it. */
-interface Records<Entry> {
-  readonly entries: readonly Entry[];
-  /** False when an entry was skipped, was no record's, or could not be read: the entries are then not the whole. */
+/** The records of one kind a folder holds, by name, and whether they are all of them. */
+interface RecordNames {
+  readonly names: readonly string[];
+  /**
+   * False when the folder could not be listed, holds a name that is no record's, or holds more records than were
+   * asked for: what it holds is then not known whole.
+   */
   readonly isComplete: boolean;
 }
 
 /**
- * The records in `dir/part` whose names `nameOf` accepts, each read as text: every one, or at most `limit` of them
- * when one is given. Records on their way into place are passed over. Any other name, any record that could not be
- * read and any entry past a limit makes the result incomplete.
+ * The names of the records in `folder` that `nameOf` accepts, and no record read: every one, or at most `limit` of
+ * them when one is given. Records on their way into place are passed over. A folder that is not there holds none; any
+ * other name, a folder that could not be listed and a record past the limit each make the names incomplete.
  */
-function readRecordsSync(
+function recordNamesSync(
   folder: string,
   how: { readonly limit?: number; nameOf(entry: string): string | undefined },
-): Records<{ readonly name: string; readonly text: string }> {
+): RecordNames {
   const listed = listPrivateFolderSync(folder);
   if (listed.kind === "absent") {
-    return { entries: [], isComplete: true };
+    return { names: [], isComplete: true };
   }
   if (listed.kind === "refused") {
-    return { entries: [], isComplete: false };
+    return { names: [], isComplete: false };
   }
-  const entries: { readonly name: string; readonly text: string }[] = [];
   const settled = listed.names.filter((entry) => !PENDING_FILE.test(entry));
-  const limit = how.limit ?? settled.length;
-  let isComplete = settled.length <= limit;
-  for (const entry of settled.slice(0, limit)) {
-    const name = how.nameOf(entry);
-    let read: RecordRead = { kind: "refused", why: "its name is no record's" };
-    if (name !== undefined) {
-      read = readPrivateRecordSync(`${folder}/${entry}`, RECORD_BYTES);
-    }
-    if (read.kind === "record" && name !== undefined) {
-      entries.push({ name, text: read.text });
-    } else if (read.kind === "refused") {
-      isComplete = false;
-    }
-  }
-  return { entries, isComplete };
+  const names = settled.map((entry) => how.nameOf(entry)).filter((name) => name !== undefined);
+  const limit = how.limit ?? names.length;
+  return {
+    names: names.slice(0, limit),
+    isComplete: names.length === settled.length && names.length <= limit,
+  };
 }
 
-/** The folder's row records as text, by row: every one of them, however many. */
-function readRowsSync(dir: string): Records<{ readonly name: string; readonly text: string }> {
-  return readRecordsSync(`${dir}/rows`, {
+/** The rows a folder records, by their ids, and no record read: every one of them, however many. */
+function listRowIdsSync(dir: string): RecordNames {
+  return recordNamesSync(`${dir}/rows`, {
     nameOf: (entry: string): string | undefined => ROW_FILE.exec(entry)?.groups?.rowId,
   });
 }
 
-/** What each launch's own shell appended to its arrival file, by the launch's token. */
-function readLaunchesSync(dir: string): Records<{ readonly name: string; readonly text: string }> {
-  return readRecordsSync(`${dir}/launches`, {
-    limit: LAUNCHES_READ,
+/** The launches a folder records, by their tokens, and no record read: at most `limit` of them. */
+function listLaunchTokensSync(dir: string, limit: number): RecordNames {
+  return recordNamesSync(`${dir}/launches`, {
+    limit: Math.min(limit, LAUNCHES_READ),
     nameOf: (entry: string): string | undefined => {
       if (TOKEN.test(entry)) {
         return entry;
@@ -118,6 +131,11 @@ function readLaunchesSync(dir: string): Records<{ readonly name: string; readonl
       return undefined;
     },
   });
+}
+
+/** What the launch's own shell appended to its arrival file, as a sweep reads it. */
+function readLaunchSync(dir: string, token: string): RecordRead {
+  return readRecordInSync(`${dir}/launches`, token);
 }
 
 /**
@@ -192,19 +210,19 @@ function ensureRecoveryRootSync(base: string): string | undefined {
   return root;
 }
 
-/** The launch witness folders under a recovery root, and whether they are all of them. */
-interface WitnessDirs {
+/** What may be a launch witness folder under a recovery root, by name, and whether the root could be listed. */
+interface WitnessCandidates {
   readonly dirs: readonly string[];
-  /** False when the root could not be listed: the folders are then not known, which is not there being none. */
+  /** False when the root could not be listed: what is under it is then not known, which is not there being nothing. */
   readonly isComplete: boolean;
 }
 
 /**
- * Every launch witness folder under the recovery root `root`: real directories of this user that only it can enter.
- * A link, another user's folder or one with looser permissions is not listed, whatever its name. A root that is not
- * there has none; one that could not be listed says so.
+ * Every name under the recovery root `root` that a launch witness folder has, as a path, and nothing looked at: what
+ * is at each is asked one at a time (`witnessDirStateSync`). A root that is not there has none; one that is not a
+ * private folder of this user, or could not be listed, says so.
  */
-function listLaunchWitnessDirsSync(root: string): WitnessDirs {
+function listWitnessCandidatesSync(root: string): WitnessCandidates {
   const listed = listPrivateFolderSync(root);
   if (listed.kind === "absent") {
     return { dirs: [], isComplete: true };
@@ -212,26 +230,44 @@ function listLaunchWitnessDirsSync(root: string): WitnessDirs {
   if (listed.kind === "refused") {
     return { dirs: [], isComplete: false };
   }
-  const dirs = listed.names
-    .filter((entry) => FOLDER_NAME.test(entry))
-    .map((name) => `${root}/${name}`)
-    .filter((dir) => privateFolderRefusalSync(dir) === undefined);
-  return { dirs, isComplete: true };
+  return {
+    dirs: listed.names.filter((entry) => FOLDER_NAME.test(entry)).map((name) => `${root}/${name}`),
+    isComplete: true,
+  };
 }
 
-export type { Records, WitnessDirs };
+/**
+ * What is at a launch witness folder's name: `private` is a real directory of this user that only it can enter,
+ * which alone is read; `absent` is nothing there; `refused` is anything else (a link, another user's folder, one
+ * with looser permissions, one that could not be looked at). What a refused folder holds is not known: it is never
+ * read, and never taken for a folder that is not there.
+ */
+function witnessDirStateSync(dir: string): "private" | "absent" | "refused" {
+  const refusal = privateFolderRefusalSync(dir);
+  if (refusal === undefined) {
+    return "private";
+  }
+  if (refusal === "absent") {
+    return "absent";
+  }
+  return "refused";
+}
+
+export type { RecordNames, WitnessCandidates };
 export {
   ensureRecoveryRootSync,
-  listLaunchWitnessDirsSync,
-  readLaunchesSync,
+  listLaunchTokensSync,
+  listRowIdsSync,
+  listWitnessCandidatesSync,
+  readLaunchSync,
   readOwnerSync,
   readRowSync,
-  readRowsSync,
   readStopMarkSync,
   recoveryRootOf,
   removeRowSync,
   removeStopMarkSync,
   retireLaunchWitnessDirSync,
+  witnessDirStateSync,
   writeOwnerSync,
   writeRowSync,
   writeStopMarkSync,

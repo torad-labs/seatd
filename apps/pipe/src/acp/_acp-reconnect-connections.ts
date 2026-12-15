@@ -116,8 +116,12 @@ async function resumedOver(
     log: (): void => undefined,
   });
   await waitFor(
-    (): boolean => {
-      later.takeOver({ resumeId: SCENE_SESSION.id, succeeds: undefined, launcher: SCENE_SESSION.launcher });
+    async (): Promise<boolean> => {
+      await later.takeOver({
+        resumeId: SCENE_SESSION.id,
+        succeeds: undefined,
+        launcher: SCENE_SESSION.launcher,
+      }).taken;
       return later.carried.rows().length > 0;
     },
     "the earlier translator's rows taken over",
@@ -126,4 +130,4 @@ async function resumedOver(
   return later;
 }
 
-export { connectionsOver, resumedOver };
+export { connectionsOver, resumedOver, SCENE_SESSION };

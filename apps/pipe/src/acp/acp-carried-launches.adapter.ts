@@ -1,26 +1,29 @@
-import { readRowSync, removeRowSync } from "../adapters/host-files/launch-carry-files.adapter.ts";
+import { listRowIdsSync, removeRowSync } from "../adapters/host-files/launch-carry-files.adapter.ts";
+import { isOwnerProven, isRefused } from "./acp-carried-claims.adapter.ts";
 import {
   beginFolder,
   discardFolder,
-  ownerIn,
+  type KeptFolder,
+  markUnproven,
   type Runtime,
   type RuntimeFoldersOptions,
-  rowsIn,
-  unheldDirsOf,
   type WitnessRoot,
   witnessRootsOf,
 } from "./acp-carried-folders.adapter.ts";
 import {
   carriedRowsOf,
   carriedRowUnder,
+  heldRow,
   removableRow,
   stateOf,
   stop,
-  watch,
 } from "./acp-carried-held.adapter.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
-import { type CarriedRowRecord, isRowId, rowOf } from "./acp-carried-records.policy.ts";
-import { releaseFolders, retireFolder, takeOverFolders } from "./acp-carried-takeover.adapter.ts";
+import { whereIs } from "./acp-carried-places.adapter.ts";
+import type { CarriedRowRecord } from "./acp-carried-records.policy.ts";
+import { retireFolder } from "./acp-carried-retire.adapter.ts";
+import { statesOf, watch } from "./acp-carried-states.adapter.ts";
+import { releaseFolders, takeOverFolders } from "./acp-carried-takeover.adapter.ts";
 import {
   hasLostIn,
   noteRow,
@@ -30,6 +33,7 @@ import {
 } from "./acp-carried-unkept.adapter.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type {
+  CarriedFound,
   CarriedLaunches,
   CarriedRow,
   CarriedState,
@@ -66,123 +70,101 @@ interface RuntimeFolders {
   unwitnessed(generation: string): UnwitnessedRows;
   /** A connection closed, or its folder could not be made: the folder is kept while it records a row. */
   retire(dir: string): void;
-  /** Takes over the folders an earlier translator of `asked`'s session left, then sweeps what nobody can use. */
-  takeOver(asked: AskedSession): { readonly swept: Promise<void> };
+  /**
+   * Takes over the folders an earlier translator of `asked`'s session left, then sweeps what nobody can use: `taken`
+   * settles when every folder was looked at, and `swept` after it.
+   */
+  takeOver(asked: AskedSession): { readonly taken: Promise<void>; readonly swept: Promise<void> };
   /** Lets go of every folder held, for a process that is exiting. */
   release(): void;
   readonly carried: CarriedLaunches;
 }
 
-function forget(runtime: Runtime, rowId: string): void {
-  if (runtime.lost.has(rowId)) {
-    // A row lost with its connection is never told an end: it stays listed, and nothing of it is removed.
+/**
+ * Removes a folder this translator keeps once it is proven to record nothing: no row is retained for it, none of its
+ * connection's was lost, its records are known whole, its owner record reads as the one it was kept by, and its rows,
+ * listed now, are none. The owner record is asked first: a folder that does not prove itself is not removed for
+ * recording no row. A name left under its rows that is no row this translator knew of is not nothing either: the
+ * folder is then unproven, and stays.
+ */
+function discardIfEmpty(runtime: Runtime, kept: KeptFolder): void {
+  if (kept.members.size > 0 || kept.isUnproven || hasLostIn(runtime, kept.dir)) {
     return;
   }
+  if (!isOwnerProven(runtime, kept)) {
+    markUnproven(runtime, kept, "its owner record does not read as the one it was kept by");
+    return;
+  }
+  const left = listRowIdsSync(kept.dir);
+  if (left.isComplete && left.names.length === 0) {
+    discardFolder(runtime, kept.dir);
+  } else {
+    markUnproven(runtime, kept, "it holds a record that is no row this translator knew of");
+  }
+}
+
+/**
+ * The row has been told its end. True when it is forgotten: its record is removed and it is listed no longer. That
+ * is decided on evidence before anything is removed, the listing included: a row is forgotten only while it is the
+ * one row of its id, by a record that is there and is what was recorded, in a folder whose records are known whole.
+ * A row lost with its connection, one that more than one folder claims, one whose record or folder is not known and
+ * one of a launch that rows of two names claim are each left exactly as they are, listed and recorded: they are
+ * evidence, and nothing says they ended.
+ */
+function forget(runtime: Runtime, rowId: string): boolean {
+  if (runtime.lost.has(rowId)) {
+    return false;
+  }
+  if (heldRow(runtime, rowId) === undefined) {
+    // No folder held lays any claim to the row: there is nothing of it to keep.
+    runtime.descriptions.delete(rowId);
+    runtime.listed.delete(rowId);
+    return true;
+  }
+  const held = removableRow(runtime, rowId);
+  if (held === undefined || isRefused(runtime, held.kept, held.row)) {
+    return false;
+  }
+  try {
+    removeRowSync(held.kept.dir, rowId);
+  } catch (error: unknown) {
+    runtime.options.log(`seatd-pipe: a row's record could not be removed (${describeError(error)})`);
+  }
+  held.kept.members.delete(rowId);
   runtime.descriptions.delete(rowId);
   runtime.listed.delete(rowId);
-  // A row two folders record, or one of a folder whose records are unproven, is never removed: it is evidence.
-  const held = removableRow(runtime, rowId);
-  if (held === undefined) {
-    return;
-  }
-  const { dir, generation } = held.kept;
-  removeRowSync(dir, rowId);
-  const left = rowsIn(dir, generation);
-  // A folder is removed only when it is read whole and records no row: one that could not be read may record one.
-  // One whose connection lost a row is what is left of that row's command, and stays for whoever can verify it.
-  if (left.isComplete && left.rows.length === 0 && !hasLostIn(runtime, dir)) {
-    discardFolder(runtime, dir);
-  }
+  discardIfEmpty(runtime, held.kept);
+  return true;
 }
 
 /**
- * What one folder says of a row it may record: nothing, a record this build reads as a row of the folder, or one it
- * does not. A folder this translator holds records the rows of its own connection alone, by that generation.
+ * Whether a row still held for an earlier connection, recorded or lost, is known by the name. It is asked of what
+ * the translator retains, and of no record: a row whose record cannot be read just now is still known by its names.
  */
-function rowRecordIn(
-  folder: { readonly dir: string; readonly generation?: string | undefined },
-  rowId: string,
-): "absent" | "row" | "unversioned" | "unread" {
-  const read = readRowSync(folder.dir, rowId);
-  if (read.kind === "absent") {
-    return "absent";
-  }
-  if (read.kind !== "record") {
-    return "unread";
-  }
-  const row = rowOf(read.text);
-  if (row === undefined || (folder.generation !== undefined && row.generation !== folder.generation)) {
-    return "unversioned";
-  }
-  return "row";
-}
-
-/**
- * Where a row this translator does not hold is recorded. Every folder under the recovery roots is asked, its own
- * included, however many there are: one that could not be read, or a root that could not be listed, leaves the row's
- * absence unproven, and it is then said to be unread.
- */
-function whereIs(runtime: Runtime, rowId: string): RowPlace {
-  if (!isRowId(rowId)) {
-    return "absent";
-  }
-  let place: RowPlace = "absent";
-  try {
-    const unheld = unheldDirsOf(runtime);
-    if (!unheld.isComplete) {
-      // A root that could not be listed may hold the row: that it is nowhere is not known.
-      place = "unread";
-    }
-    const folders = [
-      ...[...runtime.kept.values()].map((kept) => ({
-        dir: kept.dir,
-        generation: kept.generation,
-        isKept: true,
-      })),
-      ...unheld.dirs.map((dir) => ({ dir, generation: undefined, isKept: false })),
-    ];
-    for (const folder of folders) {
-      const found = rowRecordIn(folder, rowId);
-      if (found === "row" && !folder.isKept && ownerIn(runtime, folder.dir) !== undefined) {
-        return "elsewhere";
-      }
-      if (found === "unread" || (found === "row" && folder.isKept)) {
-        // Unread, or a row of a folder held here that its rows did not list a moment ago: it is asked again.
-        place = "unread";
-      } else if (found !== "absent" && place === "absent") {
-        // A record that is no row of this build's, or lies in a folder that names no owner: nothing is known of it.
-        place = "unversioned";
-      }
-    }
-  } catch (error: unknown) {
-    runtime.options.log(`seatd-pipe: the runtime folders could not be searched (${describeError(error)})`);
-    return "unread";
-  }
-  return place;
-}
-
-/** Whether a row still held for an earlier connection, recorded or lost, is known by the name. */
 function isCarriedName(runtime: Runtime, name: string): boolean {
   const isNamed = (row: CarriedRowRecord): boolean => row.toolUseId === name || row.launchName === name;
   return (
     [...runtime.lost.values()].some((lost) => isNamed(lost.row)) ||
-    [...runtime.kept.values()].some((kept) => rowsIn(kept.dir, kept.generation).rows.some(isNamed))
+    [...runtime.kept.values()].some((kept) => [...kept.members.values()].some(isNamed))
   );
 }
 
 function carriedOf(runtime: Runtime): CarriedLaunches {
   return {
+    settled: (): Promise<void> => runtime.taking,
     rows: (): readonly CarriedRow[] => carriedRowsOf(runtime),
     rowOf: (rowId: string): CarriedRow | undefined => carriedRowUnder(runtime, rowId),
     stateOf: (rowId: string): Promise<CarriedState | undefined> => stateOf(runtime, rowId),
+    statesOf: (rowIds: readonly string[]): AsyncIterable<readonly CarriedFound[]> =>
+      statesOf(runtime, rowIds),
     stop: (rowId: string): Promise<CommandStopResult | undefined> => stop(runtime, rowId),
     watch: (rowId: string): Promise<boolean> | undefined => watch(runtime, rowId),
     list: (row: ActiveTaskSummary): void => {
       runtime.listed.set(row.taskId, row);
     },
     listed: (): readonly ActiveTaskSummary[] => [...runtime.listed.values()],
-    forget: (rowId: string): void => forget(runtime, rowId),
-    whereIs: (rowId: string): RowPlace => whereIs(runtime, rowId),
+    forget: (rowId: string): boolean => forget(runtime, rowId),
+    whereIs: (rowId: string): Promise<RowPlace> => whereIs(runtime, rowId),
     isCarriedName: (name: string): boolean => isCarriedName(runtime, name),
     wasCarriedName: (name: string): boolean => runtime.carriedNames.has(name) || isCarriedName(runtime, name),
   };
@@ -197,10 +179,15 @@ function createRuntimeFolders(options: RuntimeFoldersOptions): RuntimeFolders {
     kept: new Map(),
     descriptions: new Map(),
     listed: new Map(),
+    shown: new Map(),
     unkept: new Map(),
     lost: new Map(),
     names: new Map(),
     carriedNames: new Set(),
+    disputed: new Set(),
+    taking: Promise.resolve(),
+    takingNow: 0,
+    epoch: 0,
   };
   return {
     roots: runtime.roots,
@@ -210,7 +197,8 @@ function createRuntimeFolders(options: RuntimeFoldersOptions): RuntimeFolders {
     noteRowEnded: (dir: string, rowId: string): void => noteRowEnded(runtime, dir, rowId),
     unwitnessed: (generation: string): UnwitnessedRows => unwitnessedRowsOf(runtime, generation),
     retire: (dir: string): void => retireFolder(runtime, dir),
-    takeOver: (asked: AskedSession): { readonly swept: Promise<void> } => takeOverFolders(runtime, asked),
+    takeOver: (asked: AskedSession): { readonly taken: Promise<void>; readonly swept: Promise<void> } =>
+      takeOverFolders(runtime, asked),
     release: (): void => releaseFolders(runtime),
     carried: carriedOf(runtime),
   };

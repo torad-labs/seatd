@@ -78,7 +78,7 @@ test(
 
       const next = world.translator({ session: SESSION });
       // Once, as a translator does at its start: nothing is asked again.
-      next.witnesses.takeOver(ASKED);
+      await next.witnesses.takeOver(ASKED).taken;
 
       const expected = Array.from({ length: OWN_FOLDERS }, (_, index) => rowNumbered(index));
       expect(rowsOf(next).toSorted()).toEqual(expected);

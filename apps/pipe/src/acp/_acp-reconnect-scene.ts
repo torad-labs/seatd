@@ -45,6 +45,8 @@ function nothing(): void {
 }
 
 interface ReconnectScene {
+  /** The runtime folder the scene's translators are given. */
+  readonly root: string;
   /** The witnesses the session's connections were given, in the order they started. */
   readonly witnesses: readonly LaunchWitness[];
   readonly emitted: readonly JsonRecord[];
@@ -121,6 +123,7 @@ function sceneOver(options: {
   };
   return {
     witnesses: made,
+    root: options.root,
     emitted: harness.emitted,
     isOver: options.isOver,
     transcriptSays: options.transcriptSays,

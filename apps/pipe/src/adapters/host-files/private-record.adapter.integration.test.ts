@@ -2,8 +2,10 @@ import { afterAll, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import {
   ensureRecoveryRootSync,
-  listLaunchWitnessDirsSync,
-  readRowsSync,
+  listRowIdsSync,
+  listWitnessCandidatesSync,
+  readRowSync,
+  witnessDirStateSync,
 } from "./launch-carry-files.adapter.ts";
 import {
   listPrivateFolderSync,
@@ -134,28 +136,38 @@ test("the recovery root is made private under a runtime folder, found again, and
   expect(ensureRecoveryRootSync(`${base}/none`)).toBeUndefined();
 });
 
-test("only real private folders with a witness's name are listed under the recovery root", () => {
+test("everything with a witness's name under the recovery root is a candidate, and only a real private folder is one to read", () => {
   const root = scratch();
-  const name = (): string => `seatd-pipe-launches-${crypto.randomUUID()}`;
-  const real = `${root}/${name()}`;
+  const name = (): string => `${root}/seatd-pipe-launches-${crypto.randomUUID()}`;
+  const real = name();
   mkdirSync(real, { mode: PRIVATE_FOLDER });
-  const loose = `${root}/${name()}`;
+  const loose = name();
   mkdirSync(loose, { mode: PRIVATE_FOLDER });
   chmodSync(loose, ANYBODY_ENTERS);
-  symlinkSync(real, `${root}/${name()}`);
-  record(`${root}/${name()}`, "");
+  const link = name();
+  symlinkSync(real, link);
+  const file = name();
+  record(file, "");
   mkdirSync(`${root}/other-folder`, { mode: PRIVATE_FOLDER });
   // What a folder's lease keeps beside it is not a folder.
   record(`${real}.lock`, "");
-  expect(listLaunchWitnessDirsSync(root)).toEqual({ dirs: [real], isComplete: true });
+  const listed = listWitnessCandidatesSync(root);
+  expect(listed.isComplete).toBe(true);
+  expect(listed.dirs.toSorted()).toEqual([real, loose, link, file].toSorted());
+  // What is at a candidate's name is one of three things, and what is refused is never what is not there.
+  expect(witnessDirStateSync(real)).toBe("private");
+  for (const refused of [loose, link, file]) {
+    expect(witnessDirStateSync(refused)).toBe("refused");
+  }
+  expect(witnessDirStateSync(name())).toBe("absent");
   // A root that is not there has no folders; one that cannot be listed leaves them unknown.
-  expect(listLaunchWitnessDirsSync(`${root}/none`)).toEqual({ dirs: [], isComplete: true });
+  expect(listWitnessCandidatesSync(`${root}/none`)).toEqual({ dirs: [], isComplete: true });
   chmodSync(root, ANYBODY_ENTERS);
-  expect(listLaunchWitnessDirsSync(root)).toEqual({ dirs: [], isComplete: false });
+  expect(listWitnessCandidatesSync(root)).toEqual({ dirs: [], isComplete: false });
   chmodSync(root, PRIVATE_FOLDER);
 });
 
-test("every folder under the recovery root is listed, and every row of a folder is read, however many there are", () => {
+test("every folder under the recovery root is listed, and every row of a folder is named, however many there are", () => {
   const root = scratch();
   const dirs: string[] = [];
   for (let made = 0; made < MANY_FOLDERS; made += 1) {
@@ -163,7 +175,7 @@ test("every folder under the recovery root is listed, and every row of a folder 
     mkdirSync(dir, { mode: PRIVATE_FOLDER });
     dirs.push(dir);
   }
-  const listed = listLaunchWitnessDirsSync(root);
+  const listed = listWitnessCandidatesSync(root);
   expect(listed.isComplete).toBe(true);
   const inOrder = (names: readonly string[]): readonly string[] =>
     names.toSorted((one, other) => one.localeCompare(other));
@@ -177,24 +189,30 @@ test("every folder under the recovery root is listed, and every row of a folder 
     record(`${dir}/rows/${rowId}.json`, "{}\n");
     rows.push(rowId);
   }
-  const read = readRowsSync(dir ?? "");
-  expect(read.isComplete).toBe(true);
-  expect(inOrder(read.entries.map((entry) => entry.name))).toEqual(inOrder(rows));
+  const named = listRowIdsSync(dir ?? "");
+  expect(named.isComplete).toBe(true);
+  expect(inOrder(named.names)).toEqual(inOrder(rows));
 });
 
-test("a folder's rows are read whole or said to be incomplete: a record on its way into place is passed over, and nothing else is", () => {
+test("a folder's rows are named whole or said to be incomplete, and a row is a record, not there, or refused", () => {
   const dir = scratch();
-  expect(readRowsSync(dir)).toEqual({ entries: [], isComplete: true });
+  expect(listRowIdsSync(dir)).toEqual({ names: [], isComplete: true });
   mkdirSync(`${dir}/rows`, { mode: PRIVATE_FOLDER });
   record(`${dir}/rows/acp-task-1.json`, "one");
+  // A record on its way into place is passed over, and nothing else is.
   record(`${dir}/rows/acp-task-2.json.0e5c1a8e-0000-4000-8000-000000000000.tmp`, "half");
-  expect(readRowsSync(dir)).toEqual({ entries: [{ name: "acp-task-1", text: "one" }], isComplete: true });
+  expect(listRowIdsSync(dir)).toEqual({ names: ["acp-task-1"], isComplete: true });
+  expect(readRowSync(dir, "acp-task-1")).toEqual({ kind: "record", text: "one" });
+  expect(readRowSync(dir, "acp-task-2")).toEqual({ kind: "absent" });
   record(`${dir}/rows/stray`, "");
-  expect(readRowsSync(dir)).toEqual({ entries: [{ name: "acp-task-1", text: "one" }], isComplete: false });
+  expect(listRowIdsSync(dir)).toEqual({ names: ["acp-task-1"], isComplete: false });
   rmSync(`${dir}/rows/stray`);
+  // What is at a row's name and is no record is named, and is refused when read: never taken for no row.
   pipeAt(`${dir}/rows/acp-task-3.json`);
-  expect(readRowsSync(dir).isComplete).toBe(false);
+  expect(listRowIdsSync(dir).names.toSorted()).toEqual(["acp-task-1", "acp-task-3"]);
+  expect(readRowSync(dir, "acp-task-3").kind).toBe("refused");
   rmSync(`${dir}/rows/acp-task-3.json`);
   chmodSync(`${dir}/rows`, ANYBODY_ENTERS);
-  expect(readRowsSync(dir)).toEqual({ entries: [], isComplete: false });
+  expect(listRowIdsSync(dir)).toEqual({ names: [], isComplete: false });
+  expect(readRowSync(dir, "acp-task-1").kind).toBe("refused");
 });

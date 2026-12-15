@@ -57,7 +57,7 @@ test("a translator that ends lets go of the folders it keeps, and the one its la
     expect(owner?.session).toEqual(CLEARED);
     expect(owner?.generation).toBe(witness.generation);
     // Taking over again finds nothing more to take.
-    next.witnesses.takeOver(CLEARS);
+    await next.witnesses.takeOver(CLEARS).taken;
     expect(rowsOf(next)).toEqual([ROW]);
     // What the translator that let go still has in hand reaches nothing of the folder now.
     witness.noteRowEnded?.(ROW);
@@ -142,8 +142,8 @@ test.each([
       await other.witnesses.takeOver(given.asked).swept;
       expect(rowsOf(other)).toEqual([]);
       expect(await other.witnesses.carried.stop(ROW)).toBeUndefined();
-      expect(other.witnesses.carried.whereIs(ROW)).toBe("elsewhere");
-      expect(other.witnesses.carried.whereIs(OTHER_ROW)).toBe("absent");
+      expect(await other.witnesses.carried.whereIs(ROW)).toBe("elsewhere");
+      expect(await other.witnesses.carried.whereIs(OTHER_ROW)).toBe("absent");
       expect(await Bun.file(`${witness.dir}/owner.json`).text()).toBe(before);
       expect(isProcessRunning(shell.pid)).toBe(true);
     });
@@ -162,7 +162,7 @@ test("a fork's folder is its own session's: the session it forked from does not 
     await parent.witnesses.takeOver({ ...RESUMES, launcher: LAUNCHER }).swept;
     expect(rowsOf(parent)).toEqual([]);
     expect(await parent.witnesses.carried.stop(ROW)).toBeUndefined();
-    expect(parent.witnesses.carried.whereIs(ROW)).toBe("elsewhere");
+    expect(await parent.witnesses.carried.whereIs(ROW)).toBe("elsewhere");
     expect(await Bun.file(`${witness.dir}/owner.json`).text()).toBe(before);
     expect(isProcessRunning(shell.pid)).toBe(true);
     parent.witnesses.closeAll();

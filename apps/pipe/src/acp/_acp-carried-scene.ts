@@ -13,6 +13,7 @@ import {
 } from "./_acp-launch-witness-scene.ts";
 import { type End, endEach, own, ownChild, ownFolder, waitFor } from "./_acp-owned-processes.ts";
 import { runtimeEnvOf } from "./_acp-reconnect-scene.ts";
+import type { SweepBounds } from "./acp-carried-folders.adapter.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
 import { type FolderSession, ownerOf } from "./acp-carried-records.policy.ts";
 import { type ConnectionWitnesses, createConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
@@ -46,6 +47,8 @@ interface TranslatorOptions {
   readonly lease?: PathLease | undefined;
   /** It witnesses no launch (`--acp-launch-witness=off`): none of its connections has a witness. */
   readonly isOff?: boolean;
+  /** What one start's sweep is bounded by: the build's own bounds unless given. */
+  readonly sweep?: SweepBounds;
 }
 
 interface Translator {
@@ -91,6 +94,7 @@ function translatorIn(root: string, ends: End[], options: TranslatorOptions): Tr
     facts: hostProcesses,
     host: options.host ?? { pidDomain: hostPidDomain(), bootId: hostBootId() },
     isOff: options.isOff,
+    sweep: options.sweep,
     ...lease,
     log: (line: string): void => {
       lines.push(line);
@@ -122,6 +126,10 @@ function boundLaunchOf(witness: LaunchWitness, served: Served): string | undefin
   return token;
 }
 
+/**
+ * Runs the call as `agy` does (the hook, then the shell through its shim), and records its row with the witness. The
+ * shell is the test's own, ended with `ends`.
+ */
 async function serve(ends: End[], witness: LaunchWitness, served: Served): Promise<Launched> {
   const command = served.command ?? SERVE;
   const line = await announcedCommand(witness, commandCall(served.callId, command));
@@ -185,7 +193,8 @@ async function inCarriedWorld(body: (world: CarriedWorld) => Promise<void>): Pro
 
 /**
  * Waits until `translator` has taken over the row `rowId` of `asked`'s session, asking again until it has: a lease
- * just given back may be refused for a moment (see the head of this file).
+ * just given back may be refused for a moment (see the head of this file). Each asking is waited out (`taken`):
+ * folders are taken over a bounded batch at a time.
  */
 async function taken(
   translator: Translator,
@@ -194,8 +203,10 @@ async function taken(
 ): Promise<{ readonly swept: Promise<void> }> {
   let last: { readonly swept: Promise<void> } = { swept: Promise.resolve() };
   await waitFor(
-    (): boolean => {
-      last = translator.witnesses.takeOver(asked);
+    async (): Promise<boolean> => {
+      const asking = translator.witnesses.takeOver(asked);
+      last = asking;
+      await asking.taken;
       return translator.witnesses.carried.rows().some((row) => row.rowId === rowId);
     },
     `the row ${rowId} taken over`,
@@ -247,5 +258,25 @@ async function namesUnder(dir: string): Promise<readonly string[]> {
   return names.toSorted();
 }
 
+/** Runs a system command to its end before anything else runs, as a test changes a mode or removes a file. */
+function run(...argv: readonly string[]): void {
+  const done = Bun.spawnSync([...argv], { stdout: "ignore", stderr: "pipe" });
+  if (done.exitCode !== 0) {
+    throw new Error(`${argv.join(" ")} failed: ${done.stderr.toString().trim()}`);
+  }
+}
+
 export type { CarriedWorld, Translator };
-export { foldersUnder, inCarriedWorld, launchFileOf, namesUnder, ownerIn, rowsOf, SERVE, servingIn, taken };
+export {
+  foldersUnder,
+  inCarriedWorld,
+  launchFileOf,
+  namesUnder,
+  ownerIn,
+  rowsOf,
+  run,
+  SERVE,
+  serve,
+  servingIn,
+  taken,
+};

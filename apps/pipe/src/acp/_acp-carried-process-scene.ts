@@ -23,6 +23,11 @@ interface TranslatorProcess {
   takeOver(asked: AskedSession, forMs?: number): Promise<readonly string[]>;
   rows(): Promise<readonly string[]>;
   closeAll(): Promise<void>;
+  /**
+   * Stops the carried row's command there and dies in the middle of it, as a translator that crashes does: where
+   * the stop's signal is handed to the system, before it is sent or after. Settles once the process has ended.
+   */
+  dieStopping(rowId: string, dieAt: "beforeSignal" | "afterSignal"): Promise<void>;
   /** Stops it where it is, as SIGSTOP does, once it has done what it was asked: it holds what it held. */
   hang(): Promise<void>;
   /** Ends it as SIGKILL does, once it has done what it was asked, with no chance to give anything back. */
@@ -62,6 +67,37 @@ function rowsOf(said: Record<string, unknown>): readonly string[] {
   return rows.map(String);
 }
 
+/** What the process answered to being asked; nothing when it ended before it answered, which a test may ask of it. */
+async function answerOrEnd(
+  asking: Promise<Record<string, unknown>>,
+): Promise<Record<string, unknown> | undefined> {
+  try {
+    return await asking;
+  } catch (error: unknown) {
+    if (!String(error).includes("ended before it answered")) {
+      throw error;
+    }
+    return undefined;
+  }
+}
+
+/** The witness a connection made in the process, as the test's own process holds it: what it is told goes there. */
+function witnessSaid(said: Record<string, unknown>, tell: (asked: object) => void): LaunchWitness {
+  const { dir, binDir, generation } = said;
+  if (typeof dir !== "string" || typeof binDir !== "string" || typeof generation !== "string") {
+    throw new Error(`no launch witness could be made in the translator process: ${JSON.stringify(said)}`);
+  }
+  return {
+    dir,
+    binDir,
+    generation,
+    // The translator's process is on the host the test is.
+    origin: here(),
+    noteRow: (row: WitnessedRow): void => tell({ do: "row", dir, row }),
+    close: (): void => tell({ do: "close", dir }),
+  };
+}
+
 function translatorProcessIn(
   root: string,
   world: { readonly ends: End[]; readonly session: FolderSession },
@@ -94,27 +130,19 @@ function translatorProcessIn(
     );
   };
   return {
-    connect: async (): Promise<LaunchWitness> => {
-      const said = await ask({ do: "connect" });
-      const { dir, binDir, generation } = said;
-      if (typeof dir !== "string" || typeof binDir !== "string" || typeof generation !== "string") {
-        throw new Error(`no launch witness could be made in the translator process: ${JSON.stringify(said)}`);
-      }
-      return {
-        dir,
-        binDir,
-        generation,
-        // The translator's process is on the host the test is.
-        origin: here(),
-        noteRow: (row: WitnessedRow): void => tell({ do: "row", dir, row }),
-        close: (): void => tell({ do: "close", dir }),
-      };
-    },
+    connect: async (): Promise<LaunchWitness> => witnessSaid(await ask({ do: "connect" }), tell),
     takeOver: async (asked: AskedSession, forMs: number = TAKE_OVER_MS): Promise<readonly string[]> =>
       rowsOf(await ask({ do: "takeOver", asked, forMs })),
     rows: async (): Promise<readonly string[]> => rowsOf(await ask({ do: "rows" })),
     closeAll: async (): Promise<void> => {
       await ask({ do: "closeAll" });
+    },
+    dieStopping: async (rowId: string, dieAt: "beforeSignal" | "afterSignal"): Promise<void> => {
+      const answered = await answerOrEnd(ask({ do: "stop", rowId, dieAt }));
+      if (answered !== undefined) {
+        throw new Error(`the translator process did not die at its signal: ${JSON.stringify(answered)}`);
+      }
+      await child.exited;
     },
     hang: async (): Promise<void> => {
       await last;

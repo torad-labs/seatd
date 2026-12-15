@@ -106,7 +106,7 @@ test.each<{ readonly label: string; readonly started: Started }>([
       expect(await other.witnesses.carried.stateOf(ROW)).toBeUndefined();
       expect(await other.witnesses.carried.stop(ROW)).toBeUndefined();
       expect(other.witnesses.carried.watch(ROW)).toBeUndefined();
-      expect(other.witnesses.carried.whereIs(ROW)).toBe("elsewhere");
+      expect(await other.witnesses.carried.whereIs(ROW)).toBe("elsewhere");
       expect(await Bun.file(`${witness.dir}/owner.json`).text()).toBe(before);
       expect(isProcessRunning(shell.pid)).toBe(true);
       // The folder was there to take all along: a translator started as one may be takes it, the command still running.

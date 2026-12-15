@@ -1,3 +1,4 @@
+import { dieAtSignal } from "./_acp-carried-crash.adapter.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
 import type { FolderSession } from "./acp-carried-records.policy.ts";
 import { type ConnectionWitnesses, createConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
@@ -9,6 +10,10 @@ import type { WitnessedRow } from "./acp-task-lifecycle.types.ts";
  * (`_acp-carried-scene.ts`): a translator with the real witnesses and the host's own lease, which does what it is
  * asked on its standard input, one JSON line each, answers each with one line, and holds what it holds until it is
  * killed. Two of these and the test's own process are three real contenders for one folder.
+ *
+ * It can also be made to die in the middle of a Stop (`stop`), as a translator that crashes there does: at the
+ * system's own edge, where the stop's signal is handed to the host, either just before the signal is sent or just
+ * after, and before anything more of the stop is written. Nothing of seatd-pipe's own is replaced for that.
  */
 
 /** How long a take-over is tried again for, so that contenders started together really meet. */
@@ -20,6 +25,7 @@ type Asked =
   | { readonly do: "close"; readonly dir: string }
   | { readonly do: "takeOver"; readonly asked: AskedSession; readonly forMs: number }
   | { readonly do: "rows" }
+  | { readonly do: "stop"; readonly rowId: string; readonly dieAt: "beforeSignal" | "afterSignal" }
   | { readonly do: "closeAll" };
 
 /** The program itself, for whoever starts it. */
@@ -66,6 +72,11 @@ async function takeOver(
 
 async function answer(translator: Translator, asked: Asked): Promise<unknown> {
   const { witnesses, open } = translator;
+  if (asked.do === "stop") {
+    dieAtSignal(asked.dieAt);
+    // Answered only by a stop that signalled nothing: one that reaches its signal ends this process there.
+    return { stopped: await witnesses.carried.stop(asked.rowId) };
+  }
   if (asked.do === "connect") {
     const witness = witnesses.start();
     if (witness === undefined) {

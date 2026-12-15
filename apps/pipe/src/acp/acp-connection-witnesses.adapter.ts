@@ -1,6 +1,7 @@
 import type { PathLease } from "@seatd/host/path-lease.port";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { hostBootId, hostFolderLease, hostPidDomain, hostProcesses } from "../composition/platform.ts";
+import type { SweepBounds } from "./acp-carried-folders.adapter.ts";
 import { createRuntimeFolders, type RuntimeFolders } from "./acp-carried-launches.adapter.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
 import type { FolderOrigin, FolderSession } from "./acp-carried-records.policy.ts";
@@ -60,10 +61,12 @@ interface ConnectionWitnesses {
   /** Ends every witness still open and lets go of every folder kept, synchronously, for a process that is exiting. */
   closeAll(): void;
   /**
-   * Takes over what an earlier translator of `asked`'s session left, once, before the first connection starts. What
-   * was left of other sessions that nobody can use is swept after; `swept` settles when that is done, and never fails.
+   * Takes over what an earlier translator of `asked`'s session left, once, at start, a bounded batch of folders at a
+   * time: `taken` settles when every folder was looked at, and the carried rows wait on it (`CarriedLaunches.settled`).
+   * What was left of other sessions that nobody can use is swept after; `swept` settles when that is done. Neither
+   * fails.
    */
-  takeOver(asked: AskedSession): { readonly swept: Promise<void> };
+  takeOver(asked: AskedSession): { readonly taken: Promise<void>; readonly swept: Promise<void> };
   /** The commands that outlived their connection, in the folders this process holds. */
   readonly carried: CarriedLaunches;
 }
@@ -82,6 +85,8 @@ interface ConnectionWitnessesOptions {
   readonly host?: { readonly pidDomain: string | undefined; readonly bootId: string | undefined } | undefined;
   /** What a folder is held by; the platform's own lease unless given. */
   readonly lease?: PathLease | undefined;
+  /** What one start's sweep is bounded by; the build's own bounds unless given. */
+  readonly sweep?: SweepBounds | undefined;
   /** Launches are not witnessed: no folder is made, looked for or taken over, and every connection has no witness. */
   readonly isOff?: boolean | undefined;
   log(line: string): void;
@@ -171,6 +176,7 @@ function createConnectionWitnesses(options: ConnectionWitnessesOptions): Connect
     facts: options.facts ?? hostProcesses,
     host,
     lease,
+    sweep: options.sweep,
     log,
   });
   const open = new Set<string>();
@@ -209,7 +215,8 @@ function createConnectionWitnesses(options: ConnectionWitnessesOptions): Connect
       witnesses.clear();
       runtime.release();
     },
-    takeOver: (asked: AskedSession): { readonly swept: Promise<void> } => runtime.takeOver(asked),
+    takeOver: (asked: AskedSession): { readonly taken: Promise<void>; readonly swept: Promise<void> } =>
+      runtime.takeOver(asked),
     carried: runtime.carried,
   };
 }

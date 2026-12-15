@@ -19,7 +19,8 @@ import { waitUntil } from "./_acp-wait.ts";
  * How the row of a command that outlived its `agy` ends, and what its Stop answers while no `agy` is open, through
  * the real session, witness, hook, shims and shells (`_acp-carried-rows-scene.ts`). An exit nobody reported is said
  * once and told no terminal status; a Stop is made on the row whether or not a connection is open; and a record that
- * could not be read is never taken for a row that is not there.
+ * could not be read is never taken for a row that is not there, nor, once it reads again, for proof of what was not
+ * known while it did not.
  */
 
 afterAll(endOwned);
@@ -28,6 +29,10 @@ const OPEN_TO_OTHERS = "644";
 const OWNER_ONLY = "600";
 
 const NOT_REPORTED = "No longer running; its outcome was not reported.";
+const UNVERIFIED =
+  "stop_task: seatd-pipe could not verify which processes are this command's, so nothing was stopped";
+/** Long enough for a signal that was sent to have ended the shell. */
+const SETTLE_MS = 300;
 
 test(
   "after agy is lost, a command that ended with nobody to report it says so once and is listed no longer: it is told no terminal status",
@@ -88,7 +93,7 @@ test(
 );
 
 test(
-  "a row whose record cannot be read just now is not called gone: its Stop says to try again, and is made once it reads",
+  "a row whose record cannot be read is not called gone and is not stopped: it stays listed, and its Stop is refused still once the record reads again",
   async () => {
     await inReconnectScene(async (scene) => {
       const started: End[] = [];
@@ -99,18 +104,22 @@ test(
         // Readable beyond its owner, the record is another's as far as anything shows, and is not read.
         await Bun.$`chmod ${OPEN_TO_OTHERS} ${record}`.quiet();
         expect(await scene.stop(row, "stop-unread")).toMatchObject({
-          response: {
-            subtype: "error",
-            error: `stop_task: task ${row} could not be looked up just now, so nothing was stopped; try again`,
-          },
+          response: { subtype: "error", error: UNVERIFIED },
         });
         expect(isProcessRunning(shell.pid)).toBe(true);
         expect(endsOf(scene, row)).toEqual([]);
+        expect(listedNow(scene)).toContain(row);
 
+        // What this translator once could not read it has not proven by reading it later: the row is its to show,
+        // and no longer its to stop. A translator that takes the folder over, and reads it whole, may.
         await Bun.$`chmod ${OWNER_ONLY} ${record}`.quiet();
-        expect(await scene.stop(row, "stop-read")).toMatchObject({ response: { subtype: "success" } });
-        await shell.exited;
-        expect(shell.signalCode).toBe("SIGTERM");
+        expect(await scene.stop(row, "stop-read")).toMatchObject({
+          response: { subtype: "error", error: UNVERIFIED },
+        });
+        await Bun.sleep(SETTLE_MS);
+        expect(isProcessRunning(shell.pid)).toBe(true);
+        expect(endsOf(scene, row)).toEqual([]);
+        expect(listedNow(scene)).toContain(row);
       } finally {
         endEach(started);
       }

@@ -126,7 +126,7 @@ test("a row that is known by no name a record takes leaves no earlier record of 
 
     first.witnesses.closeAll();
     const next = world.translator({ session: SESSION });
-    next.witnesses.takeOver(ASKED);
+    await next.witnesses.takeOver(ASKED).taken;
     expect(next.witnesses.carried.rows()).toEqual([]);
     expect(isProcessRunning(shell.pid)).toBe(true);
     expect(await isThere(witness)).toBe(true);
@@ -198,7 +198,7 @@ test("a row whose earlier record stands when a later write of it fails is left w
     expect(await seenOf(first, shell)).toEqual(LEFT_UNRESOLVED);
     first.witnesses.closeAll();
     const next = world.translator({ session: SESSION });
-    next.witnesses.takeOver(ASKED);
+    await next.witnesses.takeOver(ASKED).taken;
     expect(next.witnesses.carried.rows()).toEqual([]);
     expect(isProcessRunning(shell.pid)).toBe(true);
   });

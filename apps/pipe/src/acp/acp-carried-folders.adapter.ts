@@ -2,11 +2,9 @@ import type { HeldPathLease, PathLease } from "@seatd/host/path-lease.port";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import {
   ensureRecoveryRootSync,
-  listLaunchWitnessDirsSync,
-  readOwnerSync,
-  readRowSync,
-  readRowsSync,
-  type WitnessDirs,
+  listWitnessCandidatesSync,
+  recoveryRootOf,
+  type WitnessCandidates,
 } from "../adapters/host-files/launch-carry-files.adapter.ts";
 import { removeLaunchWitnessDirSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
 import {
@@ -14,9 +12,7 @@ import {
   type FolderOrigin,
   type FolderOwner,
   type FolderSession,
-  ownerOf,
   ownerTextOf,
-  rowOf,
 } from "./acp-carried-records.policy.ts";
 import { type WitnessLaunches, witnessLaunchesOf } from "./acp-command-stop.adapter.ts";
 import { describeError } from "./acp-error.policy.ts";
@@ -33,9 +29,25 @@ import type { ActiveTaskSummary } from "./acp-task.types.ts";
  * takes the lease of a folder another translator held reads the folder again under it. A translator that hangs holds
  * its folders; nothing tells it from one that works, and nothing needs to.
  *
- * What a folder records is read from the folder each time it is asked; what the host says of a recorded command is
- * `acp-carried-class.adapter.ts`.
+ * Every read of a folder answers one of three things: what is there, that nothing is there, or that it is not known
+ * (`acp-carried-reads.adapter.ts`). A record that could not be read, one that reads as no record of its folder and a
+ * listing that could not be made are each not known, and never nothing. Only what is there lets anything be done
+ * through it, and only what is known not to be there lets anything be removed or called gone or absent.
+ *
+ * What a translator holds of a folder is what it knows the folder to record, kept in memory (`KeptFolder.members`):
+ * the rows it last showed on the folder's connection, or the rows it read when it took the folder over. A read that
+ * fails never takes a row out of that. It makes the folder unproven instead, and what was once found unproven or
+ * disputed stays so for as long as the translator runs: a later reading that finds nothing wrong proves nothing of
+ * what an earlier one could not read.
+ *
+ * What the host says of a recorded command is `acp-carried-class.adapter.ts`.
  */
+
+/** The most a start's sweep looks at: folders nobody holds, and the records it reads over all of them. */
+interface SweepBounds {
+  readonly folders: number;
+  readonly reads: number;
+}
 
 interface RuntimeFoldersOptions {
   /** The runtime folders, in the order a witness tries them: the translator's own, whatever its `agy` is given. */
@@ -49,6 +61,8 @@ interface RuntimeFoldersOptions {
   readonly ownForm?: ArrivalForm | undefined;
   /** What a folder is held by; none where the host has no lease, and then no folder outlives its connection. */
   readonly lease: PathLease | undefined;
+  /** What one start's sweep is bounded by; the build's own bounds unless given. */
+  readonly sweep?: SweepBounds | undefined;
   log(line: string): void;
 }
 
@@ -60,10 +74,22 @@ interface KeptFolder {
   readonly origin: FolderOrigin;
   readonly launches: WitnessLaunches;
   /**
-   * The folder's records could not be read whole when it was kept: what it records is kept and shown as of a state
-   * not known, and nothing is done through it or removed from it.
+   * What the folder records is not known whole: a record of it could not be read, reads as no record of the folder,
+   * is gone though nobody ended its row, or is not what this translator knew it to be. What the folder records is then
+   * kept and shown as of a state not known, and nothing is done through it or removed from it. Once said it is never
+   * unsaid while this translator runs.
    */
-  readonly isUnproven: boolean;
+  isUnproven: boolean;
+  /**
+   * The rows this translator knows the folder to record, by row: as each was recorded when its connection closed, or
+   * as it read when the folder was taken over. A row leaves only when its end was told and its record removed.
+   */
+  readonly members: Map<string, CarriedRowRecord>;
+  /**
+   * The launches that rows of more than one name have laid claim to (`acp-carried-claims.adapter.ts`): nobody's, for
+   * as long as this translator runs, whichever of those rows is still recorded.
+   */
+  readonly disputed: Set<string>;
 }
 
 /** Where a witness's folder is made: a root, and whether folders under it may outlive their connection. */
@@ -71,6 +97,12 @@ interface WitnessRoot {
   readonly root: string;
   /** The root is this user's own recovery root, which later translators list. */
   readonly isCarried: boolean;
+  /**
+   * Where folders that outlived their connection are looked for under this runtime folder: this user's recovery root,
+   * whether or not it could be had at start. One that is not a private folder of this user is asked again each time,
+   * and says each time that what is under it is not known.
+   */
+  readonly lookup: string | undefined;
 }
 
 interface Runtime {
@@ -85,7 +117,12 @@ interface Runtime {
   readonly descriptions: Map<string, string>;
   /** The carried rows Desktop is shown now, by row. */
   readonly listed: Map<string, ActiveTaskSummary>;
-  /** The rows each open connection shows that nothing records, by its folder (or its own name, with none) and by row. */
+  /**
+   * The rows each open connection shows now, recorded or not, by its folder (or its own name, with none) and by row:
+   * what the connection's rows are carried from when it closes, before anything is read of its folder.
+   */
+  readonly shown: Map<string, Map<string, CarriedRowRecord>>;
+  /** Of those, the rows that nothing records, the same way. */
   readonly unkept: Map<string, Map<string, CarriedRowRecord>>;
   /** The rows that outlived their connection with no record of them (`acp-carried-unkept.adapter.ts`), by row. */
   readonly lost: Map<string, LostRow>;
@@ -96,9 +133,23 @@ interface Runtime {
    * invocation. Kept for as long as this translator runs, whatever became of the row since.
    */
   readonly carriedNames: Set<string>;
+  /**
+   * The row ids that more than one folder held has laid claim to, by a row it records or by a record under that id
+   * that could not be read. Such a row is nobody's for as long as this translator runs, whatever is read later.
+   */
+  readonly disputed: Set<string>;
+  /** The take-overs begun (`acp-carried-takeover.adapter.ts`), one after another: settles when the last has ended. */
+  taking: Promise<void>;
+  /** How many take-overs have not ended: while one has not, a row no folder held records may be in one not yet looked at. */
+  takingNow: number;
+  /**
+   * How many times every folder was let go (`releaseFolders`): a take-over or a sweep begun before the last of them
+   * takes, keeps and removes nothing more.
+   */
+  epoch: number;
 }
 
-/** A row that outlived its connection with no record of it. */
+/** A row that outlived its connection with no record of it that could be verified. */
 interface LostRow {
   /** What its connection's rows were held under: the connection's folder, or its own name when it had none. */
   readonly dir: string;
@@ -124,11 +175,12 @@ function rememberNames(runtime: Runtime, row: CarriedRowRecord): void {
  */
 function witnessRootsOf(bases: readonly string[]): readonly WitnessRoot[] {
   return [...new Set(bases)].map((base) => {
+    const lookup = recoveryRootOf(base);
     const root = ensureRecoveryRootSync(base);
     if (root === undefined) {
-      return { root: base, isCarried: false };
+      return { root: base, isCarried: false, lookup };
     }
-    return { root, isCarried: true };
+    return { root, isCarried: true, lookup };
   });
 }
 
@@ -176,73 +228,36 @@ function discardFolder(runtime: Runtime, dir: string): void {
   }
 }
 
-/** A folder's owner record, as it was read. */
-interface OwnerRead {
-  readonly owner: FolderOwner;
-}
-
-/** The folder's owner record; nothing for a folder with none this build reads, or none readable. */
-function ownerIn(runtime: Runtime, dir: string): OwnerRead | undefined {
-  const read = readOwnerSync(dir);
-  if (read.kind === "refused") {
-    runtime.options.log(`seatd-pipe: a runtime folder's owner could not be read (${read.why})`);
+/** Says, once for each folder, that what the folder records is not known whole, and why. */
+function markUnproven(runtime: Runtime, kept: KeptFolder, why: string): void {
+  if (!kept.isUnproven) {
+    kept.isUnproven = true;
+    runtime.options.log(
+      `seatd-pipe: a runtime folder's records are not known whole (${why}); its rows are kept as unresolved`,
+    );
   }
-  if (read.kind !== "record") {
-    return undefined;
-  }
-  const owner = ownerOf(read.text);
-  if (owner === undefined) {
-    return undefined;
-  }
-  return { owner };
-}
-
-/** A folder's row records, and whether they are all of them: `isComplete` is false when any could not be read. */
-interface RowsRead {
-  readonly rows: readonly CarriedRowRecord[];
-  readonly isComplete: boolean;
-}
-
-function rowsIn(dir: string, generation: string): RowsRead {
-  const read = readRowsSync(dir);
-  const rows: CarriedRowRecord[] = [];
-  let { isComplete } = read;
-  for (const entry of read.entries) {
-    const row = rowOf(entry.text);
-    if (row !== undefined && row.rowId === entry.name && row.generation === generation) {
-      rows.push(row);
-    } else {
-      isComplete = false;
-    }
-  }
-  return { rows, isComplete };
-}
-
-/** The one row a folder records under `rowId`; nothing when it records none, or none that reads as the folder's. */
-function rowIn(folder: Pick<KeptFolder, "dir" | "generation">, rowId: string): CarriedRowRecord | undefined {
-  const read = readRowSync(folder.dir, rowId);
-  if (read.kind !== "record") {
-    return undefined;
-  }
-  const row = rowOf(read.text);
-  if (row?.rowId !== rowId || row.generation !== folder.generation) {
-    return undefined;
-  }
-  return row;
 }
 
 /**
- * Keeps a folder whose lease is in hand, and lists its rows as running: Desktop was last told they were, and a list
- * written before the next `agy` opens must not be without them. A row leaves that list only when it is ended.
+ * Keeps a folder whose lease is in hand, with the rows known to be recorded in it, and lists those rows as running:
+ * Desktop was last told they were, and a list written before the next `agy` opens must not be without them. A row
+ * leaves that list only when it is ended.
  */
 function keep(
   runtime: Runtime,
   dir: string,
-  held: { readonly owner: FolderOwner; readonly isUnproven: boolean; describe(rowId: string): string },
+  held: {
+    readonly owner: FolderOwner;
+    readonly isUnproven: boolean;
+    readonly rows: readonly CarriedRowRecord[];
+    describe(rowId: string): string;
+  },
 ): void {
   const { options } = runtime;
   const { owner } = held;
-  for (const row of rowsIn(dir, owner.generation).rows) {
+  const members = new Map<string, CarriedRowRecord>();
+  for (const row of held.rows) {
+    members.set(row.rowId, row);
     rememberNames(runtime, row);
     const taskId = row.rowId;
     if (!runtime.listed.has(taskId)) {
@@ -252,6 +267,8 @@ function keep(
   runtime.kept.set(dir, {
     dir,
     isUnproven: held.isUnproven,
+    members,
+    disputed: new Set(),
     generation: owner.generation,
     origin: owner.origin,
     launches: witnessLaunchesOf({
@@ -266,30 +283,30 @@ function keep(
 }
 
 /**
- * Every folder under the recovery roots that this translator does not hold, and whether they are all of them: a root
- * that could not be listed leaves them unknown.
+ * Every name under the recovery roots that a folder this translator does not hold may have, and whether the roots
+ * could all be listed: one that could not leaves what is under it unknown. Nothing is looked at here but the names.
  */
-function unheldDirsOf(runtime: Runtime): WitnessDirs {
+function candidatesOf(runtime: Runtime): WitnessCandidates {
   const dirs: string[] = [];
   let isComplete = true;
-  for (const place of runtime.roots.filter((root) => root.isCarried)) {
-    const listed = listLaunchWitnessDirsSync(place.root);
-    isComplete &&= listed.isComplete;
-    dirs.push(...listed.dirs.filter((dir) => !runtime.leases.has(dir)));
+  for (const place of runtime.roots) {
+    if (place.lookup !== undefined) {
+      const listed = listWitnessCandidatesSync(place.lookup);
+      isComplete &&= listed.isComplete;
+      dirs.push(...listed.dirs.filter((dir) => !runtime.leases.has(dir)));
+    }
   }
   return { dirs, isComplete };
 }
 
-export type { KeptFolder, LostRow, OwnerRead, RowsRead, Runtime, RuntimeFoldersOptions, WitnessRoot };
+export type { KeptFolder, LostRow, Runtime, RuntimeFoldersOptions, SweepBounds, WitnessRoot };
 export {
   beginFolder,
+  candidatesOf,
   discardFolder,
   factsOf,
   keep,
-  ownerIn,
+  markUnproven,
   rememberNames,
-  rowIn,
-  rowsIn,
-  unheldDirsOf,
   witnessRootsOf,
 };

@@ -7,7 +7,7 @@ import {
 } from "./acp-control-frames.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type { FrameContext } from "./acp-frames.policy.ts";
-import type { CarriedLaunches, CarriedRow, CarriedState } from "./acp-session-deps.types.ts";
+import type { CarriedFound, CarriedLaunches, CarriedRow } from "./acp-session-deps.types.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { ActiveTaskSummary } from "./acp-task.types.ts";
 
@@ -106,19 +106,27 @@ const STOPPED_SUMMARY = "Stopped";
 type CarriedEnd = "stopped" | "gone";
 
 /**
- * Tells the row its one end and forgets it. A row stopped here ends as stopped. A row whose command is merely gone
- * is told no terminal status, which would be a claim of how it ended: it says that it is no longer running, and the
- * list of running rows that follows is without it.
+ * Forgets the row and tells it its one end; true when it did. Whether the row may be forgotten is asked first, of
+ * the evidence (`CarriedLaunches.forget`): a row that may not be is told nothing and stays listed, so that no row is
+ * taken off Desktop's list on an end its own record does not bear out. A row stopped here ends as stopped. A row
+ * whose command is merely gone is told no terminal status, which would be a claim of how it ended: it says that it is
+ * no longer running, and the list of running rows that follows is without it.
  */
 function endRow(
   state: AcpSessionState,
   port: CarriedLaunches,
   ended: { readonly row: CarriedRow; readonly how: CarriedEnd },
-): void {
+): boolean {
   const { row } = ended;
   const view = viewOf(state, row.rowId);
   if (view.isEnded || state.isClosed) {
-    return;
+    return false;
+  }
+  if (!port.forget(row.rowId)) {
+    state.deps.log(
+      `seatd-pipe: a carried row's end was not told: its record does not bear it out (task=${row.rowId})`,
+    );
+    return false;
   }
   view.isEnded = true;
   const named = { taskId: row.rowId, toolUseId: row.toolUseId, taskType: row.taskType, isBackgrounded: true };
@@ -135,8 +143,8 @@ function endRow(
       }),
     );
   }
-  port.forget(row.rowId);
   relist(state, port);
+  return true;
 }
 
 /** How the row of a command seen gone ends: as stopped only when a Stop of this session signalled it. */
@@ -147,11 +155,22 @@ function seenGoneEndOf(view: CarriedView): CarriedEnd {
   return "gone";
 }
 
-/** Watches the row's command, signalling nothing, and ends the row when the command is seen gone. */
-function watchRow(state: AcpSessionState, port: CarriedLaunches, row: CarriedRow): void {
+/**
+ * Watches the row's command, signalling nothing, and ends the row when the command is seen gone. The watch is begun
+ * by `begin`: on the reading that found the command running.
+ */
+function watchRow(
+  state: AcpSessionState,
+  port: CarriedLaunches,
+  watched: { readonly row: CarriedRow; begin(): Promise<boolean> | undefined },
+): void {
+  const { row } = watched;
   const view = viewOf(state, row.rowId);
-  const ended = port.watch(row.rowId);
-  if (view.isWatched || ended === undefined) {
+  if (view.isWatched) {
+    return;
+  }
+  const ended = watched.begin();
+  if (ended === undefined) {
     return;
   }
   view.isWatched = true;
@@ -183,13 +202,20 @@ function sayUnresolved(state: AcpSessionState, row: CarriedRow, words: string): 
   );
 }
 
+/** What is said of a command found gone whose row's record does not let the row be ended. */
+const UNENDED_WORDS = "State unknown: it could not be verified whether this command still runs.";
+
 /** Shows the row under the id it had, as what was found of its command. */
 function draw(
   state: AcpSessionState,
   port: CarriedLaunches,
-  shown: { readonly row: CarriedRow; readonly found: CarriedState },
+  shown: { readonly row: CarriedRow; readonly found: CarriedFound },
 ): void {
-  const { row, found } = shown;
+  const { row } = shown;
+  const found = shown.found.state;
+  if (found === undefined) {
+    return;
+  }
   const view = viewOf(state, row.rowId);
   view.isShown = true;
   state.deps.writeLine(
@@ -202,23 +228,34 @@ function draw(
       isBackgrounded: true,
     }),
   );
-  if (found.kind === "gone") {
-    endRow(state, port, { row, how: "gone" });
+  if (found.kind === "gone" && endRow(state, port, { row, how: "gone" })) {
     return;
   }
   port.list({ taskId: row.rowId, taskType: row.taskType, description: descriptionOf(row) });
-  if (found.kind === "unresolved") {
+  if (found.kind === "gone") {
+    sayUnresolved(state, row, UNENDED_WORDS);
+  } else if (found.kind === "unresolved") {
     sayUnresolved(state, row, found.words);
-    return;
+  } else {
+    watchRow(state, port, { row, begin: () => shown.found.watch() });
   }
-  watchRow(state, port, row);
+}
+
+/** Whether the row is still to be shown on the connection `generation`: not ended, and not shown there already. */
+function isDueOn(state: AcpSessionState, rowId: string, generation: string | undefined): boolean {
+  const view = viewOf(state, rowId);
+  return !(view.isEnded || (view.isShown && view.shownOn === generation));
 }
 
 /**
  * Shows, on the connection just opened, every row a command of an earlier connection still has. A row is shown once
- * for each connection, so opening again changes nothing; what was found of its command is read anew each time. A row
- * that ended while its command was being read is not shown again: it is checked once more after the wait, before
- * anything is drawn or listed.
+ * for each connection, so opening again changes nothing; what was found of its command is read anew each time.
+ *
+ * The rows are read and shown a bounded batch at a time (`CarriedLaunches.statesOf`), and the session serves whatever
+ * else waits between two batches: a control is not kept waiting on however many rows there are. What was found of a
+ * batch is of the moment before its wait, so before anything of it is drawn or listed the session is asked again
+ * whether it is still open on this connection, and each row whether it has ended or been let go meanwhile. The rows
+ * an earlier translator left are waited for first (`settled`): none is shown before every folder was looked at.
  */
 async function showCarriedRows(state: AcpSessionState): Promise<void> {
   const port = state.deps.carriedLaunches;
@@ -226,26 +263,27 @@ async function showCarriedRows(state: AcpSessionState): Promise<void> {
   if (port === undefined) {
     return;
   }
-  const due = port.rows().filter((row) => {
-    const view = viewOf(state, row.rowId);
-    return !(view.isEnded || (view.isShown && view.shownOn === generation));
-  });
-  const states = await Promise.all(due.map((row) => port.stateOf(row.rowId)));
-  // What was found is of the moment before the wait. Meanwhile the session may have closed, another connection may
-  // have opened, which is shown its rows by a call of its own, and a row may have ended by its own watch or Stop.
-  if (state.isClosed || state.live?.connection.generation !== generation) {
+  await port.settled();
+  const isStale = (): boolean => state.isClosed || state.live?.connection.generation !== generation;
+  if (isStale()) {
     return;
   }
-  const held = new Set(port.rows().map((row) => row.rowId));
+  const due = port.rows().filter((row) => isDueOn(state, row.rowId, generation));
   let hasShown = false;
-  for (const [index, row] of due.entries()) {
-    const found = states[index];
-    const view = viewOf(state, row.rowId);
-    const isDue = !(view.isEnded || (view.isShown && view.shownOn === generation)) && held.has(row.rowId);
-    if (found !== undefined && isDue) {
-      view.shownOn = generation;
-      draw(state, port, { row, found });
-      hasShown = true;
+  for await (const batch of port.statesOf(due.map((row) => row.rowId))) {
+    // Meanwhile the session may have closed, another connection may have opened, which is shown its rows by a call
+    // of its own, and a row may have ended by its own watch or Stop.
+    if (isStale()) {
+      return;
+    }
+    const held = new Map(port.rows().map((row) => [row.rowId, row]));
+    for (const found of batch) {
+      const row = held.get(found.rowId);
+      if (row !== undefined && found.state !== undefined && isDueOn(state, row.rowId, generation)) {
+        viewOf(state, row.rowId).shownOn = generation;
+        draw(state, port, { row, found });
+        hasShown = true;
+      }
     }
   }
   if (hasShown) {

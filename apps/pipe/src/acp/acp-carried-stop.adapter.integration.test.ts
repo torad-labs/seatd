@@ -32,6 +32,8 @@ const STOPPED = { outcome: "stopped" } as const;
 
 /** Says each stop signal it is sent, and goes on. */
 const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
+/** Long enough for a signal that was sent to have ended the shell. */
+const SETTLE_MS = 300;
 /** A stop given this long answers a command that does not end as still running, at once. */
 const AT_ONCE_MS = 20;
 
@@ -73,7 +75,7 @@ test("two connections' commands of one call id are two rows: a Stop of either en
   });
 });
 
-test("a row record of another connection's generation is not a row of the folder it lies in: it is not listed, and its Stop reaches nothing", async () => {
+test("a row record of another connection's generation is not a row of the folder it lies in: it is not listed, its Stop reaches nothing, and the folder it lies in is no longer known whole", async () => {
   await inCarriedWorld(async (world) => {
     const translator = world.translator({ session: SESSION });
     const before = translator.connect();
@@ -95,9 +97,17 @@ test("a row record of another connection's generation is not a row of the folder
     after.close();
     const carried = carriedOf(translator);
     expect(carried.rows().map((row) => row.rowId)).toEqual([ROW, LATER_ROW]);
-    expect(await carried.stateOf(FORGED_ROW)).toBeUndefined();
-    expect(await carried.stop(FORGED_ROW)).toBeUndefined();
+    // What lies under the forged id is no row to show, and is not nothing either: it is not known.
+    expect(await carried.stateOf(FORGED_ROW)).toMatchObject({ kind: "unresolved" });
+    expect(await carried.stop(FORGED_ROW)).toEqual({ outcome: "unverified" });
     expect(carried.watch(FORGED_ROW)).toBeUndefined();
+    expect(await carried.whereIs(FORGED_ROW)).toBe("unversioned");
+    // The folder it lies in holds a record nobody here wrote, so nothing is done through that folder's own row;
+    // the other folder is as it was.
+    expect(await carried.stop(LATER_ROW)).toEqual({ outcome: "unverified" });
+    expect(carried.watch(LATER_ROW)).toBeUndefined();
+    expect(await carried.stateOf(ROW)).toEqual({ kind: "restored" });
+    await Bun.sleep(SETTLE_MS);
     expect(isProcessRunning(old.pid)).toBe(true);
     expect(isProcessRunning(later.pid)).toBe(true);
   });

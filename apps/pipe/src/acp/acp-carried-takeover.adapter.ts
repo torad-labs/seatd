@@ -1,38 +1,28 @@
 import type { HeldPathLease } from "@seatd/host/path-lease.port";
 import {
-  readLaunchesSync,
   retireLaunchWitnessDirSync,
+  witnessDirStateSync,
   writeOwnerSync,
 } from "../adapters/host-files/launch-carry-files.adapter.ts";
-import { removeLaunchWitnessDirSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
-import { classOf, launchIn } from "./acp-carried-class.adapter.ts";
+import { candidatesOf, keep, type Runtime } from "./acp-carried-folders.adapter.ts";
+import { type AskedSession, carriedLabelOf, mayAdopt } from "./acp-carried-launches.policy.ts";
+import { ownerIn, rowsInTurns } from "./acp-carried-reads.adapter.ts";
 import {
-  discardFolder,
-  keep,
-  type OwnerRead,
-  ownerIn,
-  type Runtime,
-  rowsIn,
-  unheldDirsOf,
-} from "./acp-carried-folders.adapter.ts";
-import {
-  type AskedSession,
-  carriedLabelOf,
-  isRecordedHere,
-  mayAdopt,
-  maySweep,
-  originScopeOf,
-} from "./acp-carried-launches.policy.ts";
-import { type FolderOwner, ownerTextOf } from "./acp-carried-records.policy.ts";
-import { loseUnkept } from "./acp-carried-unkept.adapter.ts";
-import { type GroupReads, groupReadsOfOnePass } from "./acp-command-group.adapter.ts";
+  type CarriedRowRecord,
+  type FolderOwner,
+  isRowId,
+  ownerTextOf,
+} from "./acp-carried-records.policy.ts";
+import { sweepEach } from "./acp-carried-sweep.adapter.ts";
+import { eachBatch } from "./acp-carried-turns.adapter.ts";
+import { loseRow } from "./acp-carried-unkept.adapter.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { type LaunchIdentity, launchIdentityOf } from "./acp-launch-identity.policy.ts";
 
 /*
  * How a runtime folder changes hands (`acp-carried-launches.policy.ts`): kept by its own translator when its
- * connection closes, taken over by a later translator of the same session, let go when the translator exits, and
- * swept when nobody holds it and nothing runs from it.
+ * connection closes (`acp-carried-retire.adapter.ts`), taken over by a later translator of the same session, let go
+ * when the translator exits, and swept when nobody holds it and nothing runs from it
+ * (`acp-carried-sweep.adapter.ts`).
  *
  * A folder changes hands only under its lease (`acp-carried-folders.adapter.ts`). A translator that would take a
  * folder over or sweep it takes the lease first, which it is refused while any process holds it, and then reads the
@@ -42,86 +32,73 @@ import { type LaunchIdentity, launchIdentityOf } from "./acp-launch-identity.pol
  * back, which the host also does for a translator that dies.
  *
  * Taking over looks at every folder under the recovery roots, once, at start: which folder is this session's is never
- * decided by a sample. Sweeping is what is bounded: at most `FOLDERS_SWEPT` of the folders nobody holds are swept,
- * beginning each time at another, over at most `LAUNCHES_SWEPT` recorded launches. A folder is swept only when every command it records is verified gone and its
- * records were read whole: a record that could not be read, or one past a bound, keeps the folder. And it is swept
- * only when its launches are proven to be this machine's (`isRecordedHere`): one that may be another machine's is
- * kept though it records nothing, since whoever holds it may run where this host cannot see its lease. Folders that
- * are nobody's to sweep are never among the ones counted, so they keep no other from being looked at.
+ * decided by a sample. It looks at them a bounded batch at a time, with the event loop turning between batches, and
+ * a folder that is there and is not a private folder of this user is said to be one that could not be looked at:
+ * what an earlier session left is then not known to have been found whole. Folders that are nobody's to sweep are
+ * never among the ones a sweep counts, so they keep no other from being looked at.
  */
 
-/** The most folders one start sweeps. */
-const FOLDERS_SWEPT = 64;
-/** The most recorded launches one start asks the host about, over all the folders it sweeps. */
-const LAUNCHES_SWEPT = 4096;
-
-/** What a row of a folder this translator made itself says: what it was shown as, or the label of one never known. */
-function ownWordsOf(runtime: Runtime): (rowId: string) => string {
-  return (rowId: string): string => runtime.descriptions.get(rowId) ?? carriedLabelOf(rowId);
+/** A take-over in hand: which letting-go of this translator's folders it began after. */
+interface Taking {
+  readonly asked: AskedSession;
+  readonly epoch: number;
 }
 
 /**
- * A connection closed. Its folder is removed whole only when it is known to record no row: made with no lease, so
- * that it could never outlive its connection, or read whole under its lease and found to record none, with no row of
- * its connection lost. Otherwise it is kept, with what only a running connection needs withdrawn. A folder whose
- * owner record cannot be read now is kept by what this translator wrote of it when it made it, and as unproven:
- * nothing of it is removed, and its rows are shown as of a state not known.
- *
- * The rows the connection still showed and its folder did not record are lost (`acp-carried-unkept.adapter.ts`):
- * they are shown as of a state not known whatever becomes of the folder, so that no row goes with its folder unsaid.
+ * Holds the rows of a folder taken over whose records are there and could not be read. Desktop was shown each by the
+ * translator that recorded it, and nothing says it ended: it is listed, by its id alone, as a row whose state is not
+ * known, and is of no launch, for as long as this translator runs.
  */
-function retireFolder(runtime: Runtime, dir: string): void {
-  const lost = loseUnkept(runtime, dir);
-  if (!runtime.leases.has(dir)) {
-    // Made without a lease, so nobody may take it over: it goes with its connection.
-    removeLaunchWitnessDirSync(dir);
-    return;
+function keepUnread(
+  runtime: Runtime,
+  dir: string,
+  unread: { readonly generation: string; readonly rowIds: readonly string[] },
+): void {
+  for (const rowId of unread.rowIds.filter(isRowId)) {
+    const row: CarriedRowRecord = {
+      generation: unread.generation,
+      rowId,
+      toolUseId: rowId,
+      launchName: rowId,
+      launch: "unnamed",
+      taskType: "local_bash",
+      isBackgrounded: true,
+    };
+    loseRow(runtime, { dir, row, why: "unverified" });
+    if (!runtime.listed.has(rowId)) {
+      runtime.listed.set(rowId, {
+        taskId: rowId,
+        taskType: "local_bash",
+        description: carriedLabelOf(rowId),
+      });
+    }
   }
-  const read = ownerIn(runtime, dir);
-  const owner = read?.owner ?? runtime.made.get(dir);
-  if (owner === undefined) {
-    // Nothing says what the folder is of. It is left as it is, for whoever can read it, and its lease given back.
-    runtime.options.log(
-      "seatd-pipe: a runtime folder's owner could not be read; the folder is left as it is",
-    );
-    runtime.leases.get(dir)?.release();
-    runtime.leases.delete(dir);
-    return;
-  }
-  const rows = rowsIn(dir, owner.generation);
-  if (rows.isComplete && rows.rows.length === 0 && lost === 0) {
-    discardFolder(runtime, dir);
-    return;
-  }
-  const isUnproven = read === undefined;
-  if (isUnproven) {
-    runtime.options.log(
-      `seatd-pipe: a runtime folder's owner could not be read; its ${rows.rows.length} row(s) are kept as unresolved`,
-    );
-  }
-  retireLaunchWitnessDirSync(dir);
-  keep(runtime, dir, { owner, isUnproven, describe: ownWordsOf(runtime) });
 }
 
 /**
  * Keeps a folder whose lease is in hand as this translator's own, of the session it runs. What the folder records
- * is read first: its owner record names this session only once its rows were read whole under the lease. A folder
- * whose rows could not all be read is held as unproven, its owner record left as it was.
+ * is read first, a bounded batch at a time: its owner record names this session only once its rows were read whole
+ * under the lease. A folder whose rows could not all be read is held as unproven, its owner record left as it was.
  */
-function adopt(
+async function adopt(
   runtime: Runtime,
   dir: string,
-  held: { readonly lease: HeldPathLease; readonly owner: FolderOwner },
-): void {
+  held: { readonly lease: HeldPathLease; readonly owner: FolderOwner; readonly epoch: number },
+): Promise<void> {
   const { owner } = held;
-  const rows = rowsIn(dir, owner.generation);
+  const rows = await rowsInTurns({ dir, generation: owner.generation });
+  if (runtime.epoch !== held.epoch) {
+    // The translator let its folders go while this one was read: it is left as it was found.
+    return;
+  }
   const isUnproven = !rows.isComplete;
   if (!isUnproven) {
     writeOwnerSync(dir, ownerTextOf({ ...owner, session: runtime.options.session }));
   }
   retireLaunchWitnessDirSync(dir);
   runtime.leases.set(dir, held.lease);
-  keep(runtime, dir, { owner, isUnproven, describe: carriedLabelOf });
+  keep(runtime, dir, { owner, isUnproven, rows: rows.rows, describe: carriedLabelOf });
+  keepUnread(runtime, dir, { generation: owner.generation, rowIds: rows.unread });
   let how = "";
   if (isUnproven) {
     how = ", not all of them read: kept as unresolved";
@@ -131,102 +108,28 @@ function adopt(
   );
 }
 
-/** What one start's sweep shares over its folders: the host's reads, and how many launches it may still ask of. */
-interface SweepPass {
-  readonly reads: GroupReads;
-  launchesLeft: number;
-}
-
 /**
- * Every launch a folder records, for a row or for none; nothing when its records could not all be read, or are more
- * than this pass may still ask the host about.
- */
-function launchesIn(
-  runtime: Runtime,
-  folder: { readonly dir: string; readonly owner: FolderOwner },
-  pass: SweepPass,
-): readonly (LaunchIdentity | undefined)[] | undefined {
-  const rows = rowsIn(folder.dir, folder.owner.generation);
-  const launches = readLaunchesSync(folder.dir);
-  const asked = rows.rows.length + launches.entries.length;
-  if (!(rows.isComplete && launches.isComplete) || asked > pass.launchesLeft) {
-    return undefined;
-  }
-  pass.launchesLeft -= asked;
-  try {
-    return [
-      ...rows.rows.map((row) =>
-        launchIn({ dir: folder.dir, ...rows, log: (line: string): void => runtime.options.log(line) }, row),
-      ),
-      ...launches.entries.map((entry) => launchIdentityOf(entry.text)),
-    ];
-  } catch (error: unknown) {
-    runtime.options.log(
-      `seatd-pipe: a runtime folder's launches could not be read (${describeError(error)})`,
-    );
-    return undefined;
-  }
-}
-
-/** Removes a folder nobody holds and nothing runs from, with its lease in hand and its records read under it. */
-async function sweep(runtime: Runtime, dir: string, pass: SweepPass): Promise<void> {
-  const taken = runtime.options.lease?.take(dir);
-  if (taken?.ok !== true) {
-    return;
-  }
-  const lease = taken.value;
-  try {
-    const read = ownerIn(runtime, dir);
-    if (read === undefined) {
-      return;
-    }
-    const { origin } = read.owner;
-    if (!isRecordedHere(originScopeOf(origin, runtime.options.host))) {
-      return;
-    }
-    const launches = launchesIn(runtime, { dir, owner: read.owner }, pass);
-    if (launches === undefined) {
-      return;
-    }
-    const commands = await Promise.all(
-      launches.map((launch) => classOf(runtime, origin, { launch, reads: pass.reads })),
-    );
-    if (maySweep(commands)) {
-      removeLaunchWitnessDirSync(dir);
-      lease.retire();
-    }
-  } finally {
-    lease.release();
-  }
-}
-
-/** At most `FOLDERS_SWEPT` of the folders nobody holds, beginning at another of them each start. */
-function sweptOf<Folder>(unheld: readonly Folder[]): readonly Folder[] {
-  if (unheld.length <= FOLDERS_SWEPT) {
-    return unheld;
-  }
-  const first = Math.floor(Math.random() * unheld.length);
-  return [...unheld.slice(first), ...unheld.slice(0, first)].slice(0, FOLDERS_SWEPT);
-}
-
-/**
- * Looks at one folder this translator does not hold, with its lease in hand: taken over when it is of `asked`'s
- * session, and otherwise let go again. True when the folder is one a sweep may look at: nobody holds it, and its
+ * Looks at one folder this translator does not hold, with its lease in hand: taken over when it is of the session
+ * asked for, and otherwise let go again. True when the folder is one a sweep may look at: nobody holds it, and its
  * owner record is this build's.
  */
-function takeOrLeave(runtime: Runtime, dir: string, asked: AskedSession): boolean {
+async function takeOrLeave(runtime: Runtime, dir: string, taking: Taking): Promise<boolean> {
   const { options } = runtime;
   const taken = options.lease?.take(dir);
   if (taken?.ok !== true) {
     return false;
   }
   const lease = taken.value;
-  let read: OwnerRead | undefined;
+  let isSweepable = false;
   try {
-    read = ownerIn(runtime, dir);
-    if (read !== undefined && mayAdopt(read.owner, { ...asked, pidDomain: options.host.pidDomain })) {
-      adopt(runtime, dir, { lease, owner: read.owner });
-      return false;
+    const read = ownerIn(dir, options);
+    isSweepable = read.kind === "owner";
+    if (
+      read.kind === "owner" &&
+      mayAdopt(read.owner, { ...taking.asked, pidDomain: options.host.pidDomain })
+    ) {
+      isSweepable = false;
+      await adopt(runtime, dir, { lease, owner: read.owner, epoch: taking.epoch });
     }
   } catch (error: unknown) {
     options.log(`seatd-pipe: a runtime folder could not be taken over (${describeError(error)})`);
@@ -234,39 +137,107 @@ function takeOrLeave(runtime: Runtime, dir: string, asked: AskedSession): boolea
   if (runtime.leases.get(dir) !== lease) {
     lease.release();
   }
-  return read !== undefined;
+  return isSweepable;
 }
 
-function takeOverFolders(runtime: Runtime, asked: AskedSession): { readonly swept: Promise<void> } {
-  const { options } = runtime;
-  const found = unheldDirsOf(runtime);
-  if (!found.isComplete) {
-    options.log(
+/** What looking at one name under a recovery root found: a folder a sweep may look at, one that could not be looked at, or neither. */
+async function lookAt(
+  runtime: Runtime,
+  dir: string,
+  taking: Taking,
+): Promise<"sweepable" | "refused" | "left"> {
+  if (runtime.leases.has(dir)) {
+    return "left";
+  }
+  const state = witnessDirStateSync(dir);
+  if (state === "absent") {
+    return "left";
+  }
+  if (state === "refused") {
+    // Something is there that is not a private folder of this user: what it holds is not known, and is not read.
+    return "refused";
+  }
+  if (await takeOrLeave(runtime, dir, taking)) {
+    return "sweepable";
+  }
+  return "left";
+}
+
+/**
+ * Looks at every folder under the recovery roots that this translator does not hold, a bounded batch at a time, and
+ * takes over each that is of the session asked for. Answers the folders a sweep may look at.
+ */
+async function takeEach(runtime: Runtime, taking: Taking): Promise<readonly string[]> {
+  const found = candidatesOf(runtime);
+  const unheld: string[] = [];
+  let { isComplete } = found;
+  await eachBatch(found.dirs, async (dirs): Promise<boolean> => {
+    if (runtime.epoch !== taking.epoch) {
+      return false;
+    }
+    const looked = await Promise.all(dirs.map((dir) => lookAt(runtime, dir, taking)));
+    for (const [index, dir] of dirs.entries()) {
+      if (looked[index] === "sweepable") {
+        unheld.push(dir);
+      }
+      isComplete &&= looked[index] !== "refused";
+    }
+    return true;
+  });
+  if (!isComplete) {
+    runtime.options.log(
       "seatd-pipe: the runtime folders could not all be listed; what an earlier session left may be missed",
     );
   }
-  // A folder with no owner record this build reads is another build's, or nobody's: it is never taken or removed.
-  const unheld = found.dirs.filter((dir) => takeOrLeave(runtime, dir, asked));
-  const pass: SweepPass = { reads: groupReadsOfOnePass(), launchesLeft: LAUNCHES_SWEPT };
-  const left = sweptOf(unheld).map((dir) => sweep(runtime, dir, pass));
+  return unheld;
+}
+
+/**
+ * Takes over what an earlier translator of `asked`'s session left, then sweeps what nobody can use. `taken` settles
+ * once every folder was looked at and each of the session's is held; `swept` settles after it, when the sweep is
+ * done. Neither fails. A take-over begun while another runs begins when that one has ended.
+ */
+function takeOverFolders(
+  runtime: Runtime,
+  asked: AskedSession,
+): { readonly taken: Promise<void>; readonly swept: Promise<void> } {
+  const { options } = runtime;
+  const taking: Taking = { asked, epoch: runtime.epoch };
+  runtime.takingNow += 1;
+  const found = runtime.taking.then(() => takeEach(runtime, taking));
+  const taken = found
+    .then(
+      (): void => undefined,
+      (error: unknown): void => {
+        options.log(`seatd-pipe: the runtime folders could not be taken over (${describeError(error)})`);
+      },
+    )
+    .then((): void => {
+      runtime.takingNow -= 1;
+    });
+  runtime.taking = taken;
   // The session does not wait on what nobody uses, and a folder not swept now is looked at next start.
-  const swept = Promise.all(left).then(
-    (): void => undefined,
-    (error: unknown): void => {
-      options.log(`seatd-pipe: a runtime folder could not be swept (${describeError(error)})`);
-    },
-  );
-  return { swept };
+  const swept = found
+    .then((unheld) => sweepEach(runtime, unheld, taking.epoch))
+    .then(
+      (): void => undefined,
+      (error: unknown): void => {
+        options.log(`seatd-pipe: a runtime folder could not be swept (${describeError(error)})`);
+      },
+    );
+  return { taken, swept };
 }
 
 /** Lets go of every folder this translator holds, for a process that is exiting: nothing of them is used after. */
 function releaseFolders(runtime: Runtime): void {
+  runtime.epoch += 1;
   const leases = [...runtime.leases.values()];
   for (const kept of runtime.kept.values()) {
     kept.launches.close();
   }
   runtime.kept.clear();
   runtime.made.clear();
+  runtime.shown.clear();
   runtime.unkept.clear();
   runtime.lost.clear();
   runtime.leases.clear();
@@ -275,4 +246,4 @@ function releaseFolders(runtime: Runtime): void {
   }
 }
 
-export { releaseFolders, retireFolder, takeOverFolders };
+export { releaseFolders, takeOverFolders };

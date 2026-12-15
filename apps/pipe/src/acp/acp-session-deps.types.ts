@@ -108,13 +108,35 @@ type CarriedState =
  */
 type RowPlace = "absent" | "elsewhere" | "unversioned" | "unread";
 
+/** What one reading of the folders held found of a carried row. */
+interface CarriedFound {
+  readonly rowId: string;
+  /** What the host said of the row's command; nothing for a row this translator no longer holds. */
+  readonly state: CarriedState | undefined;
+  /** Watches the row's command as `CarriedLaunches.watch` does, by what that same reading found of its folder. */
+  watch(): Promise<boolean> | undefined;
+}
+
 interface CarriedLaunches {
-  /** The rows still recorded, read now: every one, each id once. */
+  /**
+   * Settles once the folders an earlier translator of the session left were all looked at, and the session's taken
+   * over: until then a row of theirs may not be held yet. It never fails.
+   */
+  settled(): Promise<void>;
+  /**
+   * The rows held, each id once, as this translator retains them: nothing is read for it, so a row whose record
+   * cannot be read just now is among them all the same.
+   */
   rows(): readonly CarriedRow[];
-  /** The row recorded under `rowId`, read from its own record and from no listing; nothing when none is held. */
+  /** The row held under `rowId`, as it is known now; nothing when none is held. */
   rowOf(rowId: string): CarriedRow | undefined;
   /** What the host says of the row's command now. Nothing is signalled. */
   stateOf(rowId: string): Promise<CarriedState | undefined>;
+  /**
+   * What the host says of each row's command, a bounded batch of rows at a time, with the event loop turning before
+   * each batch: whoever shows many rows is served a control, or the launcher's death, between two batches.
+   */
+  statesOf(rowIds: readonly string[]): AsyncIterable<readonly CarriedFound[]>;
   /** Stops the row's command through its own folder's witness, as `ConnectionLaunches.stopCommand` does. */
   stop(rowId: string): Promise<CommandStopResult | undefined>;
   /** `true` once the row's command is seen gone, `false` when the translator ends first; nothing when unverified. */
@@ -122,10 +144,14 @@ interface CarriedLaunches {
   /** Desktop is shown the row: it is listed among the running rows until it is forgotten. */
   list(row: ActiveTaskSummary): void;
   listed(): readonly ActiveTaskSummary[];
-  /** The row has been told its end: its record is removed, and it is listed no longer. */
-  forget(rowId: string): void;
-  /** Where a row this translator does not hold is recorded, read now. */
-  whereIs(rowId: string): RowPlace;
+  /**
+   * The row is to be told its end. True when it is forgotten: its record is removed and it is listed no longer.
+   * False when the evidence does not let it be removed (it was lost with its connection, more than one folder claims
+   * it, or its record or its folder is not known): it then stays listed and recorded, and is told no end.
+   */
+  forget(rowId: string): boolean;
+  /** Where a row this translator does not hold is recorded, read now, a bounded batch of folders at a time. */
+  whereIs(rowId: string): Promise<RowPlace>;
   /**
    * Whether a row still held for an earlier connection is known by the name: the id Desktop knows it by, or a
    * name `agy` gave its invocation. What `agy` says of such a name may be of that earlier command.
@@ -211,6 +237,7 @@ interface AcpSessionEdges extends PeerEdges {
 
 export type {
   AcpSessionEdges,
+  CarriedFound,
   CarriedLaunches,
   CarriedRow,
   CarriedState,

@@ -112,7 +112,7 @@ async function stopCarriedRow(
   // The row is looked up by its own record, never in a listing: a row one listing left out is still this one's.
   const row = port.rowOf(asked.rowId);
   if (row === undefined) {
-    return answerUnheld(state, port, asked);
+    return await answerUnheld(state, port, asked);
   }
   const view = viewOf(state, row.rowId);
   view.isStopping = true;
@@ -124,7 +124,7 @@ async function stopCarriedRow(
   }
   if (result === undefined) {
     // The row was let go while its command was looked at: nothing was signalled, and it is answered as found now.
-    return answerUnheld(state, port, asked);
+    return await answerUnheld(state, port, asked);
   }
   answerStop(state, port, { ...asked, row, result });
   return true;
@@ -134,13 +134,13 @@ async function stopCarriedRow(
  * Answers a Stop of a row this translator does not hold, by where the row is recorded. False when it is nobody's,
  * which is said only when every place it could be was read.
  */
-function answerUnheld(
+async function answerUnheld(
   state: AcpSessionState,
   port: CarriedLaunches,
   asked: { readonly requestId: string; readonly rowId: string },
-): boolean {
-  const verdict = UNHELD[port.whereIs(asked.rowId)];
-  if (verdict === undefined) {
+): Promise<boolean> {
+  const verdict = UNHELD[await port.whereIs(asked.rowId)];
+  if (verdict === undefined || state.isClosed) {
     return false;
   }
   answer(state, port, { ...asked, verdict });
@@ -162,7 +162,11 @@ function answerStop(
   const view = viewOf(state, row.rowId);
   const verdict: StopVerdict = { owner: "command", outcome: result.outcome };
   if (result.outcome === "stopped") {
-    endRow(state, port, { row, how: "stopped" });
+    if (!endRow(state, port, { row, how: "stopped" })) {
+      // Its command was stopped and seen gone, and its record does not let the row be ended: Desktop is answered
+      // what was done, and is listed the row again, which is still held.
+      relist(state, port);
+    }
   } else if (result.outcome === "pending" || result.outcome === "uncertain") {
     // Only a signal known to have been sent makes the exit that follows a stop.
     let how: "stopped" | "gone" = "gone";

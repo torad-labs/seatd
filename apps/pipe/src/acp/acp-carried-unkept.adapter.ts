@@ -20,9 +20,24 @@ import type { WitnessedRow } from "./acp-task-lifecycle.types.ts";
  * What a folder recorded of a row before a write of it failed is not what the row is now, so it is removed where it
  * can be: an earlier record must never stand for a later state that could not be written.
  *
- * Every name a row is shown under while its connection is open is kept with it, and is an earlier connection's once
- * the row outlives that connection (`rememberNames`).
+ * Every row a connection shows is kept here while the connection is open, recorded or not, with every name it is
+ * shown under (`Runtime.shown`, `Runtime.names`). When the connection closes its rows are carried from that, before
+ * anything is read of its folder (`carryShown`): what Desktop was last shown, and the names an earlier command may
+ * still be spoken of by, never depend on a record being readable at that moment.
  */
+
+/** A row as its record holds it: what it was shown as is kept apart, and never written. */
+function recordOf(row: CarriedRowRecord): CarriedRowRecord {
+  return {
+    generation: row.generation,
+    rowId: row.rowId,
+    toolUseId: row.toolUseId,
+    launchName: row.launchName,
+    launch: row.launch,
+    taskType: row.taskType,
+    isBackgrounded: row.isBackgrounded,
+  };
+}
 
 /** Writes the row's record in the folder; why it could not be written, or nothing when it was. */
 function writeFailureOf(dir: string, row: CarriedRowRecord): string | undefined {
@@ -58,12 +73,22 @@ function unrecordedReasonOf(runtime: Runtime, dir: string, row: CarriedRowRecord
   return why;
 }
 
-/** Desktop is shown the row under these names and with these words, on a connection still open. */
-function noteShown(runtime: Runtime, row: CarriedRowRecord & { readonly description: string }): void {
+/**
+ * Desktop is shown the row under these names and with these words, on a connection still open whose rows are held
+ * under `held`.
+ */
+function noteShown(
+  runtime: Runtime,
+  held: string,
+  row: CarriedRowRecord & { readonly description: string },
+): void {
   runtime.descriptions.set(row.rowId, row.description);
   const names = runtime.names.get(row.rowId) ?? new Set<string>();
   runtime.names.set(row.rowId, names);
   names.add(row.toolUseId).add(row.launchName);
+  const shown = runtime.shown.get(held) ?? new Map<string, CarriedRowRecord>();
+  runtime.shown.set(held, shown);
+  shown.set(row.rowId, recordOf(row));
 }
 
 /** Holds the row as one nothing records, under what its connection's rows are held by. Said once for each row. */
@@ -92,17 +117,18 @@ function noteRow(
   dir: string,
   row: CarriedRowRecord & { readonly description: string },
 ): void {
-  noteShown(runtime, row);
+  noteShown(runtime, dir, row);
   const why = unrecordedReasonOf(runtime, dir, row);
   if (why === undefined) {
     runtime.unkept.get(dir)?.delete(row.rowId);
     return;
   }
-  hold(runtime, dir, { row, why });
+  hold(runtime, dir, { row: recordOf(row), why });
 }
 
 /** The row was told its end on its own connection: nothing of it is kept. */
 function noteRowEnded(runtime: Runtime, dir: string, rowId: string): void {
+  runtime.shown.get(dir)?.delete(rowId);
   runtime.unkept.get(dir)?.delete(rowId);
   runtime.names.delete(rowId);
   if (!(runtime.leases.has(dir) && isRowId(rowId))) {
@@ -115,19 +141,25 @@ function noteRowEnded(runtime: Runtime, dir: string, rowId: string): void {
   }
 }
 
+/** The rows a closed connection still showed, and which of them nothing records. */
+interface ShownRows {
+  readonly shown: ReadonlyMap<string, CarriedRowRecord>;
+  readonly unkept: ReadonlyMap<string, CarriedRowRecord>;
+}
+
 /**
- * The connection whose rows were held under `held` closed: every row it still showed that nothing records is lost,
- * and listed as running, which is what Desktop was last told of it. How many there were.
+ * The connection whose rows were held under `held` closed. Every row it still showed is carried from what this
+ * translator knows of it, before anything is read of its folder: each of its names is an earlier connection's from
+ * now on, and it is listed as running, which is what Desktop was last told of it. The rows are answered for the
+ * caller to settle what records each: none is held for the connection any more.
  */
-function loseUnkept(runtime: Runtime, held: string, why: LostRow["why"] = "unverified"): number {
-  const unkept = runtime.unkept.get(held);
+function carryShown(runtime: Runtime, held: string): ShownRows {
+  const shown = runtime.shown.get(held) ?? new Map<string, CarriedRowRecord>();
+  const unkept = runtime.unkept.get(held) ?? new Map<string, CarriedRowRecord>();
+  runtime.shown.delete(held);
   runtime.unkept.delete(held);
-  if (unkept === undefined || unkept.size === 0) {
-    return 0;
-  }
-  for (const row of unkept.values()) {
+  for (const row of shown.values()) {
     rememberNames(runtime, row);
-    runtime.lost.set(row.rowId, { dir: held, row, why });
     if (!runtime.listed.has(row.rowId)) {
       runtime.listed.set(row.rowId, {
         taskId: row.rowId,
@@ -136,10 +168,40 @@ function loseUnkept(runtime: Runtime, held: string, why: LostRow["why"] = "unver
       });
     }
   }
+  return { shown, unkept };
+}
+
+/**
+ * Holds a row as one nothing may be done through. A row of its id already held so for another connection is a second
+ * claim on the id: the row is then nobody's, for as long as this translator runs.
+ */
+function loseRow(runtime: Runtime, lost: LostRow): void {
+  const earlier = runtime.lost.get(lost.row.rowId);
+  if (earlier !== undefined && earlier.dir !== lost.dir) {
+    runtime.disputed.add(lost.row.rowId);
+  }
+  runtime.lost.set(lost.row.rowId, lost);
+}
+
+/**
+ * Rows that outlived the connection whose rows were held under `held`, with no record of them that could be
+ * verified: each is lost, which is to stay listed and say that its state is not known for as long as this translator
+ * runs, whatever is written or becomes readable later.
+ */
+function loseRows(
+  runtime: Runtime,
+  held: string,
+  lost: { readonly rows: readonly CarriedRowRecord[]; readonly why: LostRow["why"] },
+): void {
+  if (lost.rows.length === 0) {
+    return;
+  }
+  for (const row of lost.rows) {
+    loseRow(runtime, { dir: held, row, why: lost.why });
+  }
   runtime.options.log(
-    `seatd-pipe: ${unkept.size} row(s) of a closed connection were not recorded; they are shown as unresolved`,
+    `seatd-pipe: ${lost.rows.length} row(s) of a closed connection were not recorded; they are shown as unresolved`,
   );
-  return unkept.size;
 }
 
 /** What a connection that has no witness is told of the rows Desktop is shown for its commands, and of its end. */
@@ -162,12 +224,13 @@ function unwitnessedRowsOf(runtime: Runtime, generation: string): UnwitnessedRow
     noteRow: (shown: WitnessedRow): void => {
       if (isOpen) {
         const row = { ...shown, generation };
-        noteShown(runtime, row);
-        hold(runtime, held, { row, why: "its connection has no witness" });
+        noteShown(runtime, held, row);
+        hold(runtime, held, { row: recordOf(row), why: "its connection has no witness" });
       }
     },
     noteRowEnded: (rowId: string): void => {
       if (isOpen) {
+        runtime.shown.get(held)?.delete(rowId);
         runtime.unkept.get(held)?.delete(rowId);
         runtime.names.delete(rowId);
       }
@@ -175,7 +238,7 @@ function unwitnessedRowsOf(runtime: Runtime, generation: string): UnwitnessedRow
     close: (): void => {
       if (isOpen) {
         isOpen = false;
-        loseUnkept(runtime, held, "unidentified");
+        loseRows(runtime, held, { rows: [...carryShown(runtime, held).shown.values()], why: "unidentified" });
       }
     },
   };
@@ -187,4 +250,4 @@ function hasLostIn(runtime: Runtime, dir: string): boolean {
 }
 
 export type { UnwitnessedRows };
-export { hasLostIn, loseUnkept, noteRow, noteRowEnded, unwitnessedRowsOf };
+export { carryShown, hasLostIn, loseRow, loseRows, noteRow, noteRowEnded, unwitnessedRowsOf };
