@@ -6,7 +6,7 @@ import { recordField, stringField } from "./acp-json.policy.ts";
 import { bindSubagentConversationId } from "./acp-subagent-bindings.service.ts";
 import { stopAwaitedSubagent } from "./acp-subagent-stop.service.ts";
 import { conversationIdFromUpdate } from "./acp-subagent-transcript.policy.ts";
-import { bindLaunch } from "./acp-task-launch.service.ts";
+import { bindLaunch, openInvocation } from "./acp-task-launch.service.ts";
 import {
   callOfTask,
   faceOf,
@@ -14,7 +14,6 @@ import {
   lifecycleOfRow,
   noteCallOver,
   noteReleased,
-  openCall,
 } from "./acp-task-lifecycle.service.ts";
 import type { ScheduleKind, TaskLifecycle } from "./acp-task-lifecycle.types.ts";
 import {
@@ -110,9 +109,11 @@ function handleToolUpdate(state: DrawerState, update: JsonRecord, source?: "acp"
     }
   }
   const status = stringField(update, "status");
+  // `agy` asks its hook after it announces the call: the launch is bound once the witness has recorded it, at each
+  // word of the call and at its last, so that a launch witnessed under the call's id is its before the id is used
+  // again.
+  bindLaunch(state, state.lifecycle.byFace.get(toolCallId));
   if (!isTerminalToolStatus(status)) {
-    // `agy` asks its hook after it announces the call: the launch is bound once the witness has recorded it.
-    bindLaunch(state, state.lifecycle.byFace.get(toolCallId));
     stopAwaitedSubagent(state, toolCallId);
     emitTaskProgress(state, toolCallId, update);
     return;
@@ -171,7 +172,7 @@ function handleActiveUpdate(state: DrawerState, update: JsonRecord, source?: "ac
   } else if (kind === "tool_call") {
     const callId = stringField(update, "toolCallId") ?? state.deps.uuid();
     const card = toolCardOf(update, state.mcpServerNames, source);
-    emitToolCard(state, openCall(state, { callId, update, card }), card);
+    emitToolCard(state, openInvocation(state, { callId, update, card }), card);
   } else if (kind === "tool_call_update") {
     handleToolUpdate(state, update, source);
   }
@@ -193,6 +194,8 @@ function finishTurn(state: DrawerState, end: TurnEnd): void {
     return;
   }
   for (const toolCallId of [...state.unansweredToolUses]) {
+    // The call's id may be used again once its turn is over: what was witnessed under it until now is this call's.
+    bindLaunch(state, state.lifecycle.byFace.get(toolCallId));
     state.answeredAtTurnEnd.add(toolCallId);
     emitToolResultFrame(state, toolCallId, { text: UNFINISHED_CALL_TEXT, isError: false });
     if (end.stopReason === "cancelled") {
@@ -215,7 +218,7 @@ function presentToolCardInTurn(state: DrawerState, toolCallId: string, card: Too
     return faceOf(state, toolCallId);
   }
   endCompactingShown(state, "over");
-  const faceId = openCall(state, { callId: toolCallId, card });
+  const faceId = openInvocation(state, { callId: toolCallId, card });
   emitToolCard(state, faceId, card);
   return faceId;
 }

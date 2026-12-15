@@ -103,6 +103,11 @@ interface AliasClaim {
   /** The call the connection's witness recorded the name for; nothing when it recorded none, or was not asked. */
   readonly witnessed: string | "ambiguous" | undefined;
   /**
+   * The invocation that holds the launch the witness recorded the name with, while it has not ended. A call id may
+   * have been used again since the name was recorded, so the id alone does not say which use the name is of.
+   */
+  readonly launchHolder?: TaskLifecycle | undefined;
+  /**
    * The claim is not the call's own word, no launch was recorded for the name, and `agy`'s words for the task call
    * it a schedule: a call that is no schedule is then contradicted by the only thing that says what the task is.
    */
@@ -129,8 +134,9 @@ type AliasVerdict =
 
 /**
  * Whether a task name may be tied to an invocation. Only a command or a schedule leaves a task; an invocation has one
- * task name; a name is one invocation's; a name the witness recorded for another call is not this one's; and a call
- * chosen for a task with nothing exact behind the choice is not its call when `agy` calls the task another thing.
+ * task name; a name is one invocation's; a name the witness recorded for another call, or for another use of this
+ * call's id that still holds the launch recorded with it, is not this one's; and a call chosen for a task with
+ * nothing exact behind the choice is not its call when `agy` calls the task another thing.
  */
 function aliasVerdictOf(claim: AliasClaim): AliasVerdict {
   const { claimant, holder, witnessed } = claim;
@@ -147,6 +153,10 @@ function aliasVerdictOf(claim: AliasClaim): AliasVerdict {
     return { kind: "refuse", reason: "already_ended" };
   }
   if (witnessed !== undefined && witnessed !== "ambiguous" && witnessed !== claimant.callId) {
+    return { kind: "refuse", reason: "witnessed_for_another" };
+  }
+  const { launchHolder } = claim;
+  if (launchHolder !== undefined && launchHolder !== claimant && launchHolder !== holder) {
     return { kind: "refuse", reason: "witnessed_for_another" };
   }
   if (claim.isSaidSchedule === true && claimant.kind !== "schedule") {

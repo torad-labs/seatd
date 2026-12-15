@@ -62,12 +62,19 @@ const UNTIED = invocation({
   alias: "conv/task-7",
 });
 const TIED = invocation({ alias: "conv/task-7", phase: "released" });
+/** The first use of `call-a`, whose turn was interrupted under it: it holds the launch recorded under its id. */
+const EARLIER_USE = invocation({ phase: "unconfirmed", launch: "launch-1" });
+/** The use of `call-a` that came after it. */
+const LATER_USE = invocation({ sequence: 2, faceId: "call-a_r2" });
+/** A task known by its own name alone, bound to the launch recorded with that name. */
+const UNTIED_BOUND: TaskLifecycle = { ...UNTIED, launch: "launch-1" };
 
 interface VerdictRow {
   readonly title: string;
   readonly claimant: TaskLifecycle;
   readonly holder?: TaskLifecycle;
   readonly witnessed?: string | "ambiguous";
+  readonly launchHolder?: TaskLifecycle;
   readonly isSaidSchedule?: boolean;
   readonly verdict: AliasVerdict;
 }
@@ -130,6 +137,27 @@ const VERDICTS: readonly VerdictRow[] = [
     verdict: { kind: "refuse", reason: "witnessed_for_another" },
   },
   {
+    title: "a name recorded with a launch an earlier use of the call's id holds is not the later use's",
+    claimant: LATER_USE,
+    witnessed: "call-a",
+    launchHolder: EARLIER_USE,
+    verdict: { kind: "refuse", reason: "witnessed_for_another" },
+  },
+  {
+    title: "a name recorded with the launch the invocation itself holds is its",
+    claimant: EARLIER_USE,
+    witnessed: "call-a",
+    launchHolder: EARLIER_USE,
+    verdict: { kind: "bind" },
+  },
+  {
+    title: "a task no call was tied to that holds its name's launch is still taken by the call it is of",
+    claimant: invocation(),
+    holder: UNTIED_BOUND,
+    launchHolder: UNTIED_BOUND,
+    verdict: { kind: "adopt" },
+  },
+  {
     title: "a name another call holds is not taken from it",
     claimant: invocation(),
     holder: OTHER,
@@ -155,8 +183,8 @@ const VERDICTS: readonly VerdictRow[] = [
   },
 ];
 
-test.each(VERDICTS)("$title", ({ claimant, holder, witnessed, isSaidSchedule, verdict }) => {
-  expect(aliasVerdictOf({ claimant, holder, witnessed, isSaidSchedule })).toEqual(verdict);
+test.each(VERDICTS)("$title", ({ claimant, holder, witnessed, launchHolder, isSaidSchedule, verdict }) => {
+  expect(aliasVerdictOf({ claimant, holder, witnessed, launchHolder, isSaidSchedule })).toEqual(verdict);
 });
 
 test("a call id keeps its own id the first time and gets one of its own each time it is used again", () => {

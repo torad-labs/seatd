@@ -1,3 +1,4 @@
+import { launchHolderOf } from "./acp-task-launch.service.ts";
 import { aliasVerdictOf } from "./acp-task-lifecycle.policy.ts";
 import { logLifecycle, moveLifecycle } from "./acp-task-lifecycle.service.ts";
 import type { ControlOwner, LifecycleKind, TaskLifecycle } from "./acp-task-lifecycle.types.ts";
@@ -8,6 +9,10 @@ import type { DrawerState } from "./acp-turn-drawer.types.ts";
  * to its call by the call's own result, or by what the connection's launch witness recorded when `agy` asked its
  * hook. A tie that cannot be made exactly is not made: the task is then known by its own name alone, or, when its
  * name came in a call's result and may not be that call's, is not shown at all.
+ *
+ * What the witness recorded for a name is one invocation's, not a call id's: the id may have been used again since.
+ * While the invocation that holds the launch recorded with the name has not ended, the name is that invocation's
+ * (`launchHolderOf`), and is tied to no other use of its id.
  */
 
 /** A task known by its own name alone: none of this connection's calls could be tied to it. */
@@ -53,21 +58,33 @@ interface ExternalTaskLink {
   readonly isScheduleWorded: boolean;
 }
 
+/** What the connection's witness recorded for a task's name. */
+interface WitnessedName {
+  /** The call the name was announced with, by its id. */
+  readonly callId: string | "ambiguous" | undefined;
+  /** The invocation that holds the launch the name was announced with, while it has not ended. */
+  readonly holder: TaskLifecycle | undefined;
+}
+
 /** The invocation the name is claimed for, and whether the witness's word is held against that claim. */
 function claimantOf(
   state: DrawerState,
   task: ExternalTaskLink,
-  witnessed: string | "ambiguous" | undefined,
+  witnessed: WitnessedName,
 ): { readonly record: TaskLifecycle; readonly isWitnessHeld: boolean } | undefined {
   const { byCall, byFace } = state.lifecycle;
   const claimed = byFace.get(task.origin ?? "");
   if (task.isOwnResult) {
     return claimed && { record: claimed, isWitnessHeld: true };
   }
-  if (witnessed === "ambiguous") {
+  if (witnessed.callId === "ambiguous") {
     return undefined;
   }
-  const seen = byCall.get(witnessed ?? "");
+  // The use of the call that holds the launch, when one does; else the newest use of the call the witness named.
+  let seen = byCall.get(witnessed.callId ?? "");
+  if (witnessed.holder?.hasCall === true) {
+    seen = witnessed.holder;
+  }
   if (seen !== undefined) {
     return { record: seen, isWitnessHeld: true };
   }
@@ -111,7 +128,8 @@ function linkExternalTask(state: DrawerState, task: ExternalTaskLink): TaskLifec
   }
   const holder = state.lifecycle.byAlias.get(task.name);
   const witnessed = state.deps.launchBindings?.callOf(task.name);
-  const claim = claimantOf(state, task, witnessed);
+  const launchHolder = launchHolderOf(state, task.name);
+  const claim = claimantOf(state, task, { callId: witnessed, holder: launchHolder });
   if (claim === undefined) {
     if (task.isOwnResult) {
       return undefined;
@@ -124,7 +142,13 @@ function linkExternalTask(state: DrawerState, task: ExternalTaskLink): TaskLifec
     heldWitness = witnessed;
   }
   const isSaidSchedule = !task.isOwnResult && witnessed === undefined && task.isScheduleWorded;
-  const verdict = aliasVerdictOf({ claimant: record, holder, witnessed: heldWitness, isSaidSchedule });
+  const verdict = aliasVerdictOf({
+    claimant: record,
+    holder,
+    witnessed: heldWitness,
+    launchHolder,
+    isSaidSchedule,
+  });
   if (verdict.kind === "known") {
     return record;
   }
