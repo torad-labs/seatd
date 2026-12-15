@@ -2,7 +2,13 @@ import { afterAll, expect, test } from "bun:test";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { hostProcesses } from "../composition/platform.ts";
 import { endOwned, ownChild, waitFor } from "./_acp-owned-processes.ts";
-import { isExitedUnreaped, isOver, pidSaidBy, stateOf } from "./_acp-unreaped-processes.ts";
+import {
+  isExitedUnreaped,
+  isOver,
+  KEEPS_AN_EXITED_CHILD,
+  pidSaidBy,
+  stateOf,
+} from "./_acp-unreaped-processes.ts";
 import {
   groupReadsOfOnePass,
   groupStateFrom,
@@ -22,23 +28,6 @@ afterAll(endOwned);
 
 const QUIET = { stdin: "ignore", stdout: "ignore", stderr: "ignore" } as const;
 const ASKED_AGAIN = 3;
-
-/**
- * A program that starts one child in a process group of the child's own, waits for that child to have exited, says
- * its pid, and then stays without ever reaping it: the child is left exited and unreaped for as long as this runs.
- */
-const KEEPS_AN_EXITED_CHILD = [
-  "pipe(my $r, my $w) or die;",
-  "my $pid = fork();",
-  "die unless defined $pid;",
-  "if ($pid == 0) { close $r; setpgrp(0, 0); exit 0 }",
-  "close $w;",
-  // The child held the other end: this reads its end once the child has gone.
-  "sysread($r, my $gone, 1);",
-  "$| = 1;",
-  'print "$pid\\n";',
-  "sleep 600;",
-].join(" ");
 
 /** The host's own process reads, which every platform seatd runs on has. */
 function hostReads(): ProcessFacts {

@@ -1,0 +1,79 @@
+import { afterAll, expect, test } from "bun:test";
+import { ownGroup } from "./_acp-launch-witness-scene.ts";
+import { endOwned, type Killer, ownChild, waitFor } from "./_acp-owned-processes.ts";
+import { isExitedUnreaped, isOver, KEEPS_AN_EXITED_CHILD, pidSaidBy } from "./_acp-unreaped-processes.ts";
+
+/*
+ * How a test ends a process group it owns (`ownGroup`, `_acp-launch-witness-scene.ts`), asked of real groups the test
+ * itself started. The group is sent SIGKILL while its leader is not known to have ended. A system that refuses the
+ * signal has ended nothing by it: the refusal is taken for an end only when the system's own process table shows no
+ * process of the group that still runs. That is how macOS answers for a group whose processes have all exited and
+ * are not yet reaped, where Linux takes the signal. A refusal with a process of the group still running is said,
+ * never dropped: a process a test could not end is a leak.
+ */
+
+afterAll(endOwned);
+
+/** A system that lets no group be signalled, refusing as `kill` does. */
+const REFUSES: Killer = {
+  kill: (): void => {
+    throw Object.assign(new Error("kill() failed: EPERM: Operation not permitted"), { code: "EPERM" });
+  },
+};
+
+/** A group leader the runtime has not seen end: all a test knows of a child it killed a moment ago. */
+function unseen(pid: number): { readonly pid: number; readonly exitCode: null; readonly signalCode: null } {
+  return { pid, exitCode: null, signalCode: null };
+}
+
+/** A group whose one process has exited and stays unreaped for as long as its keeper runs: the group's number. */
+async function exitedGroup(): Promise<{ readonly group: number; end(): void }> {
+  const keeper = Bun.spawn(["perl", "-e", KEEPS_AN_EXITED_CHILD], {
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  const end = ownChild(keeper);
+  const group = await pidSaidBy(keeper);
+  await waitFor(
+    () => isExitedUnreaped(group),
+    "the child exited and unreaped",
+    () => isOver(keeper),
+  );
+  return { group, end };
+}
+
+test("a group whose every process has exited and is not yet reaped is ended with no failure, whatever this system answers its signal with", async () => {
+  const { group, end } = await exitedGroup();
+  try {
+    expect(ownGroup(process, unseen(group))).not.toThrow();
+    expect(isExitedUnreaped(group)).toBe(true);
+  } finally {
+    end();
+  }
+});
+
+test("a group the system will not let be signalled, in which no process still runs, is taken as ended", async () => {
+  const { group, end } = await exitedGroup();
+  try {
+    expect(ownGroup(REFUSES, unseen(group))).not.toThrow();
+  } finally {
+    end();
+  }
+});
+
+test("a group the system will not let be signalled, in which a process still runs, is not taken as ended: the refusal is said", () => {
+  const child = Bun.spawn(["sleep", "600"], {
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+    detached: true,
+  });
+  const end = ownChild(child);
+  try {
+    expect(ownGroup(REFUSES, child)).toThrow("EPERM");
+    expect(child.exitCode).toBeNull();
+  } finally {
+    end();
+  }
+});

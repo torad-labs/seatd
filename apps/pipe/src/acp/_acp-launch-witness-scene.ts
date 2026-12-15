@@ -1,5 +1,7 @@
 import { type End, endEach, type Killer, own, ownChild, waitFor } from "./_acp-owned-processes.ts";
+import { hasNoneRunning } from "./_acp-unreaped-processes.ts";
 import type { JsonRecord } from "./acp.types.ts";
+import { errorCode } from "./acp-error.policy.ts";
 import { parseJsonRecordLine, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { createLaunchWitness, type LaunchWitness, recordedLaunchOf } from "./acp-launch-witness.adapter.ts";
 
@@ -158,7 +160,10 @@ function launchesIn(witness: LaunchWitness, ...names: readonly string[]): readon
   return names.filter((name) => recordedLaunchOf(witness.dir, name)?.identity.kind === "one").toSorted();
 }
 
-function isRunning(child: Launched): boolean {
+/** A group's leader as its end reads it: its pid, and whether the runtime has seen it end. */
+type Leader = Pick<Launched, "pid" | "exitCode" | "signalCode">;
+
+function isRunning(child: Leader): boolean {
   return child.exitCode === null && child.signalCode === null;
 }
 
@@ -181,7 +186,7 @@ function isProcessRunning(pid: number): boolean {
  * number names the group no longer, and nothing is signalled: a job whose members outlive its shell ends them itself
  * (a file of the test's they run only as long as it exists).
  */
-function ownGroup(host: Killer, child: Launched): End {
+function ownGroup(host: Killer, child: Leader): End {
   return own(() => {
     if (!isRunning(child)) {
       return;
@@ -189,12 +194,24 @@ function ownGroup(host: Killer, child: Launched): End {
     try {
       host.kill(-child.pid, "SIGKILL");
     } catch (error: unknown) {
-      // No such group is a job that already ended whole.
-      if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
+      if (!isNothingLeftToEnd(error, child.pid)) {
         throw error;
       }
     }
   });
+}
+
+/**
+ * Whether a signal a group would not take leaves nothing of the group to end. No such group (`ESRCH`) is a job that
+ * already ended whole. A group the system will not let be signalled (`EPERM`) is one only when the process table
+ * shows no process of it that still runs: macOS refuses a signal to a group whose processes have all exited and are
+ * not yet reaped, as a leader killed a moment ago is before the runtime has seen it end, where Linux takes the
+ * signal. Any other failure, and that refusal with a process of the group still running, is a group not ended: it is
+ * thrown as it came, since a process a test could not end is a leak.
+ */
+function isNothingLeftToEnd(error: unknown, pgid: number): boolean {
+  const code = errorCode(error);
+  return code === "ESRCH" || (code === "EPERM" && hasNoneRunning(pgid));
 }
 
 /** What a launched job prints, read as it comes. */
