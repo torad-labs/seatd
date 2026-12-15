@@ -65,7 +65,7 @@ const DONE_TABLE: readonly (readonly [string, Partial<DoneFacts>, string])[] = [
   ["no work id while the run has one is refused", { currentWork: "w2" }, "work-mismatch"],
   ["a work id while the run has none is refused", { askedWork: "w1" }, "work-mismatch"],
   [
-    "the work a later message without one cleared is refused as superseded",
+    "the work later input without one cleared is refused as superseded",
     { clearedWork: "w1", askedWork: "w1" },
     "work-superseded",
   ],

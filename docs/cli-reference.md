@@ -355,9 +355,9 @@ stopped, with no owner cleanup.
 - `--work-id ID` names the work this result answers. When the run's current work was set by
   [`sendMessage --work-id`](#sendmessage-and-deliverystatus), `done` must name the same id; the id is stored with the
   result. The latest input accepted for the run, from any path, defines its current work: a `sendMessage` without a
-  work id or an inbox turn clears it, and `done` must then name none. A `done` that still names the cleared work is
-  refused `work-superseded`; once that later input is delivered, a plain `done` is accepted. Up to 256 bytes, counted
-  like the result.
+  work id, an inbox turn, a `submit`, or a `submit-draft` that presses Enter clears it, and `done` must then name
+  none. A `done` that still names the cleared work is refused `work-superseded`; once that later input is delivered,
+  a plain `done` is accepted. Up to 256 bytes, counted like the result.
 - seatd never ends a seat for being idle; only the seat's own `done`, `stop` or its program's exit does.
 
 Refusals change nothing, the run keeps running, and the reason is the start of the message:
@@ -370,7 +370,7 @@ Refusals change nothing, the run keeps running, and the reason is the start of t
 | `pipe-seat` | 4 | A [pipe seat](#pipe-seats-seatd-pipe): its input passes through its caller, which seatd cannot see. |
 | `isolated-seat` | 4 | An isolated seat. |
 | `work-mismatch` | 4 | The run's current work id differs from `--work-id`, or one is set and `--work-id` is missing. |
-| `work-superseded` | 4 | `--work-id` names the work the run had until a later input without a work id (a message or an inbox turn) was accepted and cleared it. Say `done` without `--work-id` once that input is delivered. |
+| `work-superseded` | 4 | `--work-id` names the work the run had until a later input without a work id (a message, an inbox turn or a turn submitted at the terminal) was accepted and cleared it. Say `done` without `--work-id` once that input is delivered. |
 | `undelivered-work` | 4 | Messages to the run are queued, typed but not yet confirmed, or inbox turns are not yet taken; the reason counts each. A typed message that carried the same work id as this `done --work-id` is the work being finished and does not count; one still queued always does. |
 
 The latest refusal shows on [`result`](#result) as `lastRefusal`, and the daemon's journal records each `done` as

@@ -357,7 +357,11 @@ inbox through the `DoneRuns` port.
   can reach no other, and the work is bound to the run in the same outbox transaction that queues it, in
   `seat_work`. The latest input accepted for a run, from any path, defines its current work: a message with a work
   id replaces it, and a message without one or a new turn-inbox message clears it (the turn queue reports each new
-  message through the inbox seats port; a replayed id is not new). The cleared work stays marked in `seat_work`, so
+  message through the inbox seats port; a replayed id is not new). A turn a host enters at the terminal clears it
+  too: a `submit`, or a `submitDraft` that names the draft to enter, clears the work as the request is taken, before
+  any key is sent, and it stays cleared if the turn was not entered. A `submitDraft` without a draft is a look and
+  clears nothing. Raw keystrokes, `answer` and attach input are terminal writes seatd does not read as turns; they
+  move no work. The cleared work stays marked in `seat_work`, so
   a `done` that names it is refused `work-superseded` rather than `work-mismatch`. A retry of an accepted message by
   its idempotency key is answered before any gate, moves no work and is answered also while the seat is closing;
   `message_work` keeps the key a work-id message was accepted under, so the key answers that message across the
@@ -366,7 +370,8 @@ inbox through the `DoneRuns` port.
   first wins. Reusing a work id for several messages means the same work.
 - **Closing gate.** Once a run has recorded its Done, `sendMessage` and a new turn-inbox message to it are refused
   `seat-closing` rather than queued for a run that is stopping. Raw keystrokes and attach input are terminal writes
-  and are not gated.
+  and are not gated, nor are `submit` and `submitDraft`, which type at the terminal: the stop that follows the Done
+  ends the seat under them.
 - **Observable.** Each Done is journaled as `seat_done` and each refusal as `seat_done_refused`; the latest refusal
   of a running seat is held in memory and shown by `result`. `result` reads one run without consuming anything:
   `running`, `done` (also while stopping), `exited` with the end seatd recorded, or `unknown` where no record

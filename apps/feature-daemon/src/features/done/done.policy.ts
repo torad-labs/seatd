@@ -100,7 +100,7 @@ function refusalReason(refusal: DoneRefusal): string {
     case "workMismatch":
       return `work-mismatch: the run's current work is ${quotedOrNone(refusal.current)}; this Done names ${quotedOrNone(refusal.asked)}`;
     case "workSuperseded":
-      return `work-superseded: a later message without a work id was accepted after work ${JSON.stringify(refusal.cleared)}, so the run has no current work; once that message is delivered, say done without a work id`;
+      return `work-superseded: later input without a work id was accepted after work ${JSON.stringify(refusal.cleared)}, so the run has no current work; once that input is delivered, say done without a work id`;
     case "undeliveredWork": {
       const { queued, unconfirmed, turns } = refusal.work;
       return `undelivered-work: ${queued} message(s) queued, ${unconfirmed} typed but not yet confirmed, ${turns} inbox turn(s) not yet taken`;

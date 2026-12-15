@@ -49,6 +49,7 @@ import type { SeatsGraph } from "./daemon-seats.ts";
 import type { ResumeDrained } from "./drained-seats.ts";
 import { createScreenStateClassifier } from "./screen-state-bridge.ts";
 import { type SeatDoneParts, seatDoneOf } from "./seat-done.ts";
+import { submitsMovingWork } from "./seat-done-submits.ts";
 import type { SeatProcessLog } from "./seat-process-log.ts";
 import { sessionResolveSeatsOf } from "./session-resolve-bridge.ts";
 
@@ -190,8 +191,7 @@ export function featurePortsOf(parts: FeaturePortsParts): FeaturePorts {
       harnessOf: seatsGraph.harnessOf,
     }),
     seatChanges: { watch: seatsGraph.seatChanges.watch },
-    submit: seatsGraph.submit,
-    draftSubmit: seatsGraph.draftSubmit,
+    ...submitsMovingWork({ results: parts.done?.results, seats }, seatsGraph),
     events: seatsGraph.events,
     daemon: createServerDaemon(parts.daemon),
     attribution: createServerAttribution({ journal: parts.journal }),
