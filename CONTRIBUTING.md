@@ -312,7 +312,10 @@ one form after another, and prints one line for each under its label. It
 exits 1 unless, for every form, the launcher named is there, each of the
 check's files is, and exactly its 27 scenarios ran, all passing and none
 skipped. Name the full archive's `seatd-pipe` as it was unpacked: a copy or
-a renamed `seatd` is the other form.
+a renamed `seatd` is the other form. The script checks only the forms it
+is named and refuses to run with none; it does not itself require both, so
+name both: a pass with one named says nothing of the other, and a
+`SEATD_PIPE_UNDER_TEST` set around the script names none.
 
 ### Parity
 
@@ -477,7 +480,10 @@ by their version alone. So a version names exactly one build:
   `scripts/product-check-verdict.ts` with it. The Intel Mac archive's
   programs run under Rosetta 2 there, as in its other checks. The check
   runs only when a tag is pushed; before tagging, run it as
-  [Tests](#tests) shows.
+  [Tests](#tests) shows, on each platform you can. An archive is checked
+  only on its own platform, so one with no such machine to hand is proven
+  by the workflow alone: so far that is `linux-aarch64`, which nothing but
+  the workflow's arm64 runner checks.
 
 ## What is in scope, and what is not
 
