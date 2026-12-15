@@ -10,23 +10,7 @@ import type {
 import type { Clock } from "#kernel/clock.port.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
-
-/**
- * The terminfo name the PTY advertises, and the `TERM` and `COLORTERM` a seat's TUI reads to decide
- * its colour depth. A seat born on `xterm-color` paints in 16 colours even though the attach pipe
- * carries truecolor. They are defaults: a caller's own `TERM` or `COLORTERM` wins
- * (`pty/Lifecycle.kt:1221-1253`).
- */
-const TERMINAL_NAME = "xterm-256color";
-const DEFAULT_TERMINAL_ENV: readonly (readonly [string, string])[] = [
-  ["TERM", TERMINAL_NAME],
-  ["COLORTERM", "truecolor"],
-];
-
-/** The defaults first, so the entries after them win. */
-function envOf(spec: ProcessSpec): Record<string, string> {
-  return Object.fromEntries([...DEFAULT_TERMINAL_ENV, ...Object.entries(spec.env)]);
-}
+import { SEAT_TERMINAL_NAME, seatTerminalEnv } from "#kernel/seat-terminal-env.ts";
 
 /**
  * The scope's wrapper, if any, goes before the executable, as Linux's `systemd-run ... -- choom -n 300 --`. What the
@@ -200,11 +184,11 @@ function spawnNow(spec: ProcessSpec): Result<SeatProcess, ProcessSpawnFailure> {
     subprocess = Bun.spawn({
       cmd: commandOf(spec),
       cwd: spec.cwd,
-      env: envOf(spec),
+      env: seatTerminalEnv(spec.env),
       terminal: {
         cols: spec.size.cols,
         rows: spec.size.rows,
-        name: TERMINAL_NAME,
+        name: SEAT_TERMINAL_NAME,
         data: (_terminal: Bun.Terminal, chunk: Uint8Array<ArrayBuffer>): void => inbox.receive(chunk),
       },
     });

@@ -27,22 +27,23 @@ describe("bun terminal launcher: what the process is started with", () => {
     expect(output.text().split("\r\n")).toEqual(["foo=bar", "/usr", "30 100", "home=[]", ""]);
   });
 
-  test("a seat is born on a 256-colour terminal unless its caller says otherwise", async () => {
+  test("a seat is born on a 256-colour terminal unless its caller names another", async () => {
     using plain = await start(scriptSpec('echo "$TERM $COLORTERM"'));
     using chosen = await start(scriptSpec('echo "$TERM $COLORTERM"', { env: envWith(["TERM", "vt100"]) }));
-    using both = await start(
+    // A caller that was not on a terminal itself carries `dumb`; the seat's PTY is one all the same.
+    using carried = await start(
       scriptSpec('echo "$TERM $COLORTERM"', {
         env: envWith(["TERM", "dumb"], ["COLORTERM", ""]),
       }),
     );
-    const outputs = [collect(plain), collect(chosen), collect(both)];
+    const outputs = [collect(plain), collect(chosen), collect(carried)];
 
-    await Promise.all([plain.exited, chosen.exited, both.exited]);
+    await Promise.all([plain.exited, chosen.exited, carried.exited]);
 
     expect(outputs.map((output) => output.text())).toEqual([
       "xterm-256color truecolor\r\n",
       "vt100 truecolor\r\n",
-      "dumb \r\n",
+      "xterm-256color \r\n",
     ]);
   });
 

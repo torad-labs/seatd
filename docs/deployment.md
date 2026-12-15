@@ -668,6 +668,10 @@ them:
 
 The seat identity is also set under the legacy names `TORAD_SEAT`, `TORAD_SEAT_TOKEN` and `TORAD_SEAT_MODEL`.
 `TERM` and `COLORTERM` are overridable defaults: `xterm-256color` and `truecolor` unless the caller sets its own.
+A caller's `TERM=dumb`, or an empty `TERM`, is not carried into a seat: it describes the caller's own output, and
+the seat's PTY is a full terminal. A program told `dumb` draws no styles, and seatd tells a dim placeholder or
+suggestion in the input box from typed text by its styles. To make a program in a seat draw plainly, use the
+program's own switch.
 
 A seated pipe wrapper (`seatd-pipe`) handles its own environment: it removes inherited seatd authority and identity
 variables (`SEATD_*`, `TORAD_FLEET_*`, the legacy seat identity names), then overlays the new seat identity and any
@@ -750,7 +754,8 @@ environment: it removes inherited seatd authority and identity variables, then o
 any containment variables the daemon supplies.
 
 A PTY seat starts from its caller's environment. The daemon sets the seat identity and the resolved `PATH` itself;
-`TERM` and `COLORTERM` are overridable defaults. It strips from the caller's environment:
+`TERM` and `COLORTERM` are overridable defaults, except a `TERM` of `dumb` or empty. It strips from the caller's
+environment:
 
 - **The denylist** (PTY seats only; it doesn't apply to pipe wrappers), by default every variable beginning with `LD_`, `DYLD_` or `BASH_FUNC_`, which could inject code
   into the program or its shell. `SEATD_ENV_DENYLIST` replaces this list.
