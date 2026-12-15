@@ -7,8 +7,9 @@ import type { DrawerState, SubagentStopWaiter } from "./acp-turn-drawer.types.ts
  * task ends first, or nothing is looking for the name any more, the stop is given up and says so: Desktop is never
  * told a subagent was stopped that was not, and no stop is left unanswered.
  *
- * A stop that was made (its cancel sent) waits here too, for the one thing that lets it be called done: the end of
- * its task's row (`whenTaskEnds`). `agy` tells that end; nothing here guesses it.
+ * A stop that was made (its cancel handed to `agy`) waits here too, for the one thing that lets it be called done:
+ * the end of its task's row (`whenTaskEnds`). Nothing here guesses that end, and from the stop on only ACP brings
+ * it: a report read from the parent's transcript ends no row a stop was made of (`acp-subagent-cancel.service.ts`).
  */
 
 /** A stop that was made, waiting to learn that the row it was asked of has ended. */
@@ -20,14 +21,20 @@ interface EndWatch {
 /** The made stops of each drawer, by task. A drawer's own state stays what the turn needs to draw. */
 const endWatches = new WeakMap<DrawerState, Map<string, readonly EndWatch[]>>();
 
+/** The drawers that have closed: nothing more is seen of their rows, so no wait for an end is begun on one. */
+const closedDrawers = new WeakSet<DrawerState>();
+
 /**
- * Settles `true` once the task's row has ended, and `false` when its drawer closes first, with nothing seen of it. A
- * task with no row has ended already.
+ * Settles `true` once the task's row has ended, and `false` when its drawer closes first, or has closed already,
+ * with nothing seen of it. A task with no row has ended already.
  */
 function whenTaskEnds(state: DrawerState, taskId: string): Promise<boolean> {
   const tracked = state.trackedTasks.get(taskId);
   if (tracked === undefined) {
     return Promise.resolve(true);
+  }
+  if (closedDrawers.has(state)) {
+    return Promise.resolve(false);
   }
   const ended = Promise.withResolvers<boolean>();
   const watches = endWatches.get(state) ?? new Map<string, readonly EndWatch[]>();
@@ -64,6 +71,7 @@ function settleEndedWatches(state: DrawerState, taskId: string): void {
 
 /** The drawer closes: what its rows did from here is not seen, and no made stop is left waiting. */
 function closeEndWatches(state: DrawerState): void {
+  closedDrawers.add(state);
   const watches = endWatches.get(state);
   endWatches.delete(state);
   for (const waiting of watches?.values() ?? []) {

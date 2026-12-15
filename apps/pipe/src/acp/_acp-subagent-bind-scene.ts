@@ -23,6 +23,8 @@ import { runAcpSession } from "./acp-session.service.ts";
 const SUB_A = "78f13b4c-28da-4c74-94c4-483b1a7c501c";
 const SUB_B = "89a24c5d-39eb-4d85-a5d5-594c2b8d612d";
 const SUB_C = "9ab35d6e-4afc-4e96-b6e6-6a5d3c9e723e";
+/** The scene's connection by its own name, as a real one always has: an acknowledgement is read for a connection. */
+const GENERATION = "00000000000000000000000000000000.1";
 
 function subagentCall(toolCallId: string): JsonRecord {
   return updateEnvelope({
@@ -54,8 +56,12 @@ function namedOverAcp(toolCallId: string, conversationId: string): JsonRecord {
   });
 }
 
-/** `agy`'s acknowledgement of a spawn in the parent's transcript: the conversation, and no call id. */
-function acknowledged(conversationId: string): WakeupTranscriptStep {
+/**
+ * `agy`'s acknowledgement of a spawn in the parent's transcript: the conversation, at the step of that transcript it
+ * is written at, and no call id. The transcript is read forward, so a scene's steps are given in rising order; one
+ * given with no step is a record that carried none.
+ */
+function acknowledged(conversationId: string, stepIndex: number | undefined): WakeupTranscriptStep {
   return {
     kind: "tool_result",
     status: "DONE",
@@ -63,16 +69,23 @@ function acknowledged(conversationId: string): WakeupTranscriptStep {
     backgroundTaskId: undefined,
     backgroundDescription: undefined,
     subagentConversationId: conversationId,
+    ...(stepIndex !== undefined && { stepIndex }),
   };
 }
 
-function reported(sender: string, summary: string): WakeupTranscriptStep {
-  return { kind: "wakeup_message", sender, taskId: undefined, status: "completed", summary };
+function reported(
+  sender: string,
+  summary: string,
+  status: "completed" | "failed" = "completed",
+): WakeupTranscriptStep {
+  return { kind: "wakeup_message", sender, taskId: undefined, status, summary };
 }
 
 interface SceneOptions {
   readonly isResumed: boolean;
   readonly spawns: readonly string[];
+  /** False for a connection that gives itself no name, which no real one does: nothing can be read for it. */
+  readonly isNamed?: boolean;
 }
 
 interface SceneQueries {
@@ -128,9 +141,13 @@ function harnessOf(
   if (options.isResumed) {
     argv = ["--resume=claude-session-1"];
   }
+  let { agy } = edges;
+  if (options.isNamed !== false) {
+    agy = { ...agy, connection: { ...agy.connection, generation: GENERATION } };
+  }
   return createSessionHarness({
     argv,
-    agy: edges.agy,
+    agy,
     subagentWatch: edges.watch.port,
     wakeupWatch: edges.wake.port,
     ...(options.isResumed && {
@@ -243,4 +260,15 @@ async function settled(scene: Scene, toolCallId: string): Promise<void> {
   );
 }
 
-export { acknowledged, emitManageSubagents, namedOverAcp, openScene, reported, SUB_A, SUB_B, SUB_C, settled };
+export {
+  acknowledged,
+  emitManageSubagents,
+  GENERATION,
+  namedOverAcp,
+  openScene,
+  reported,
+  SUB_A,
+  SUB_B,
+  SUB_C,
+  settled,
+};

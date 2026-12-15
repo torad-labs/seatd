@@ -17,6 +17,10 @@ import { wireObject } from "./acp-json.policy.ts";
  * `agy` named, never a row a conversation is only guessed to be, and every subagent on `kill_all`.
  */
 
+/** The steps of the parent's transcript the two spawns are acknowledged at. */
+const STEP_A = 11;
+const STEP_B = 12;
+
 test("manage_subagents kill ends the subagent whose conversation agy named, ignoring failed and repeat kills", async () => {
   const scene = await openScene({ isResumed: false, spawns: ["sub-a", "sub-b"] });
   try {
@@ -60,8 +64,8 @@ test("manage_subagents kill ends the subagent whose conversation agy named, igno
 test("manage_subagents kill of a conversation no row is proven to own ends no row", async () => {
   const scene = await openScene({ isResumed: true, spawns: ["sub-a", "sub-b"] });
   try {
-    scene.wake.emit(acknowledged(SUB_A));
-    scene.wake.emit(acknowledged(SUB_B));
+    scene.wake.emit(acknowledged(SUB_A, STEP_A));
+    scene.wake.emit(acknowledged(SUB_B, STEP_B));
     emitManageSubagents(scene.agy, {
       toolCallId: "kill-a",
       action: "kill",
@@ -79,8 +83,8 @@ test("manage_subagents kill of a conversation no row is proven to own ends no ro
 test("manage_subagents kill_all outside a turn ends every subagent, pending ones too, without touching bash tasks", async () => {
   const scene = await openScene({ isResumed: false, spawns: ["sub-a", "sub-b"] });
   try {
-    scene.wake.emit(acknowledged(SUB_A));
-    scene.wake.emit(acknowledged(SUB_B));
+    scene.wake.emit(acknowledged(SUB_A, STEP_A));
+    scene.wake.emit(acknowledged(SUB_B, STEP_B));
     scene.wake.emit({
       kind: "tool_result",
       status: "RUNNING",

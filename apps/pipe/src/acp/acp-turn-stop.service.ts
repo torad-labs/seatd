@@ -4,6 +4,14 @@ import {
   resolveTrackedTaskId,
 } from "./acp-subagent-bindings.service.ts";
 import {
+  cancelSubagent,
+  completeReportedTask,
+  isStopUnconfirmed,
+  type SubagentCancelled,
+  type SubagentCancelRequest,
+} from "./acp-subagent-cancel.service.ts";
+import type { SubagentAcknowledgement } from "./acp-subagent-join.policy.ts";
+import {
   abandonAwaitedStops,
   awaitSubagentStop,
   closeEndWatches,
@@ -24,9 +32,12 @@ import {
 
 /*
  * The turn drawer's tracked tasks as the session asks of them: Desktop's `stop_task` (what the named task is, the
- * mark of a stop not yet seen to take effect, its end as stopped once the session saw it stopped, the wait for an end
- * only `agy` can tell, and the rows listed again after a stop that ended nothing, `acp-session-stop.service.ts`),
- * backgrounding, tasks begun outside a tool call, and closing the subagent watchers.
+ * mark of a stop not yet seen to take effect, its end as stopped once the session saw it stopped, the stop made of a
+ * subagent, whose end only `agy` can confirm, and the rows listed again after a stop that ended nothing,
+ * `acp-session-stop.service.ts`), backgrounding, tasks begun outside a tool call, and closing the subagent watchers.
+ *
+ * Once a stop is made of a subagent, only ACP ends its row, and no report read from the parent's transcript does
+ * (`acp-subagent-cancel.service.ts`).
  */
 
 /** What a Desktop `stop_task` names before choosing how to stop it. */
@@ -115,9 +126,10 @@ function endStoppedTask(state: DrawerState, taskId: string): void {
 }
 
 /**
- * A Desktop stop was made on a task whose end only `agy` can tell (a subagent's cancel was sent). The end `agy` tells
- * next is that stop, whatever `agy` calls it, as the exit of a signalled command is; `true` once the row has ended,
- * `false` when the drawer closes first. Nothing waits for a task with no row: it ended before the stop was made.
+ * A Desktop stop was made on a task whose end only `agy` can confirm (a subagent's cancel was sent). The end ACP
+ * confirms next is that stop, whatever `agy` calls it, as the exit of a signalled command is; `true` once the row has
+ * ended, `false` when the drawer closes first. Nothing waits for a task with no row: it ended before the stop was
+ * made.
  */
 function awaitStopEnd(state: DrawerState, taskId: string): Promise<boolean> | undefined {
   if (!state.trackedTasks.has(taskId)) {
@@ -192,6 +204,13 @@ interface DrawerTaskMethods {
   /** The made stop's wait ran out with no end told: the task stays running until an end is reported. */
   noteStopUnconfirmed(taskId: string): void;
   /**
+   * Makes a stop of a subagent: sends its cancel and waits for ACP to confirm the subagent's end, within one
+   * deadline that bounds both. Success is `stopped` alone.
+   */
+  cancelSubagent(taskId: string, cancel: SubagentCancelRequest): Promise<SubagentCancelled>;
+  /** Whether a stop was made of the subagent this name is bound to and ACP has not confirmed its end. */
+  isStopUnconfirmed(name: string): boolean;
+  /**
    * Lists the running rows to Desktop again. Desktop guesses a row stopped the moment its Stop is pressed, and takes
    * the guess back only when it is told the row still runs.
    */
@@ -200,11 +219,18 @@ interface DrawerTaskMethods {
   stopSubagentWhenKnown(taskId: string, waiter: SubagentStopWaiter): void;
   backgroundTasks(toolUseId: string | undefined): boolean;
   registerExternalTask(task: ExternalTaskRegistration): void;
-  /** Tentatively binds a subagent conversation written to the parent transcript to an unbound `local_agent`. */
-  bindTranscriptSubagent(conversationId: string): void;
+  /**
+   * Takes a subagent conversation `agy` acknowledged in the parent's transcript, with where it was read. It becomes
+   * a row's only on the whole key of that join, and never one a stop may cancel on.
+   */
+  bindTranscriptSubagent(acknowledgement: SubagentAcknowledgement): void;
   /** True while a subagent or a backgrounded command the agent started is still running. */
   hasBackgroundWork(): boolean;
   progressExternalTask(taskId: string, summary: string): boolean;
+  /**
+   * Ends a task on what `agy`'s transcript says of it, or on the session's own word for a schedule it runs. Never a
+   * subagent a stop was made of: only ACP ends that row.
+   */
   completeExternalTask(taskId: string, completion: ExternalTaskCompletion): boolean;
   close(): void;
 }
@@ -216,18 +242,26 @@ function taskMethodsOf(state: DrawerState): DrawerTaskMethods {
     endStoppedTask: (taskId: string): void => endStoppedTask(state, taskId),
     awaitStopEnd: (taskId: string): Promise<boolean> | undefined => awaitStopEnd(state, taskId),
     noteStopUnconfirmed: (taskId: string): void => noteStopUnconfirmed(state, taskId),
+    cancelSubagent: (taskId: string, cancel: SubagentCancelRequest): Promise<SubagentCancelled> =>
+      cancelSubagent(state, taskId, {
+        send: (): Promise<boolean> | undefined => cancel.send(),
+        withinMs: cancel.withinMs,
+        noteDelivered: (): void => markStop(state, taskId, { isStopped: true }),
+        noteUnconfirmed: (): void => noteStopUnconfirmed(state, taskId),
+      }),
+    isStopUnconfirmed: (name: string): boolean => isStopUnconfirmed(state, name),
     relistBackgroundTasks: (): void => relistBackgroundTasks(state),
     stopSubagentWhenKnown: (taskId: string, waiter: SubagentStopWaiter): void =>
       awaitSubagentStop(state, taskId, waiter),
     backgroundTasks: (toolUseId: string | undefined): boolean => backgroundTrackedTasks(state, toolUseId),
     registerExternalTask: (task: ExternalTaskRegistration): void => registerTrackedTask(state, task),
-    bindTranscriptSubagent: (conversationId: string): void =>
-      bindTranscriptSubagentConversationId(state, conversationId),
+    bindTranscriptSubagent: (acknowledgement: SubagentAcknowledgement): void =>
+      bindTranscriptSubagentConversationId(state, acknowledgement),
     hasBackgroundWork: (): boolean => hasBackgroundTasks(state),
     progressExternalTask: (taskId: string, summary: string): boolean =>
       progressTrackedTask(state, taskId, summary),
     completeExternalTask: (taskId: string, completion: ExternalTaskCompletion): boolean =>
-      completeTrackedTask(state, taskId, completion),
+      completeReportedTask(state, taskId, completion),
     close: (): void => closeTasks(state),
   };
 }

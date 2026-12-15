@@ -19,6 +19,9 @@ import {
  *   name's. A recurring schedule's messages are its progress, as a command's nudges are. Which a task is, its
  *   `schedule` call's own arguments say (`drawer.scheduleKindOf`); `agy`'s description of the task is read only for a
  *   task no call is known for;
+ * - an end read of a subagent a Desktop stop was made of ends nothing. `agy` sends a subagent's report when it has
+ *   finished and when it asks for guidance, and nothing tells the two apart, so after a stop only ACP says the
+ *   subagent ended (`acp-turn-stop.service.ts`). What it said is drawn as its word, and the row stays;
  * - a report whose name no row answers to changes nothing. It is told to the log by its step, the connection it was
  *   read on and its kind, with nothing of what it said.
  */
@@ -42,7 +45,7 @@ interface TaskReports {
   readonly noted: Map<string, string>;
 }
 
-type ReportResult = "drawn" | "repeat" | "held" | "unbound" | "unrecognized" | "quarantined";
+type ReportResult = "drawn" | "repeat" | "held" | "unbound" | "unconfirmed" | "unrecognized" | "quarantined";
 
 interface ReportEdges {
   readonly drawer: LiveSession["drawer"];
@@ -125,6 +128,10 @@ function applyReport(
     }
     keepFirst(reports.noted, report.name, summary);
     return "unbound";
+  }
+  if (drawer.isStopUnconfirmed(report.name)) {
+    drawer.progressExternalTask(report.name, summary);
+    return "unconfirmed";
   }
   const completion: ExternalTaskCompletion = { status: report.outcome, summary };
   if (drawEnd(reports, drawer, { name: report.name, completion })) {
