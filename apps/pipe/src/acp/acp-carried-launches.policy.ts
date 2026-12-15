@@ -1,7 +1,7 @@
-import { isHostSession } from "@seatd/protocol/host-session";
 import type { FolderOrigin, FolderOwner, FolderSession } from "./acp-carried-records.policy.ts";
 import type { WitnessedGroup } from "./acp-command-stop.policy.ts";
 import type { LaunchIdentity } from "./acp-launch-identity.policy.ts";
+import type { LauncherIdentity, LauncherLife, LauncherSaid } from "./acp-launcher-identity.policy.ts";
 
 /*
  * A command that outlives the `agy` connection it was started on (`acp-connection-witnesses.adapter.ts`). Its launch
@@ -11,9 +11,11 @@ import type { LaunchIdentity } from "./acp-launch-identity.policy.ts";
  *
  * A folder is held by one translator at a time: the one that has its lease, which the host takes back when that
  * translator ends and at no other time (`acp-carried-folders.adapter.ts`). Another translator takes a folder only
- * with that lease in hand, and only for the same session: the one it resumes, or the one Desktop names both. What a
- * row's command is doing is read from the operating system each time it is asked (`carriedClassOf`), never from what
- * was true when the record was written.
+ * with that lease in hand, and only as the folder's session goes on (`mayAdopt`): it resumes that very session, or
+ * the launcher that ran it began this one in its place at a clear and says so. Desktop's own id for a session, a
+ * variable of the environment, decides nothing: a translator of another session nested in this one inherits it.
+ * What a row's command is doing is read from the operating system each time it is asked (`carriedClassOf`), never
+ * from what was true when the record was written.
  */
 
 /** What Desktop is shown of a command restored in a translator that never knew its description. */
@@ -21,31 +23,46 @@ const CARRIED_LABEL = "Command started on an earlier connection";
 /** The one end of a carried command verified to have exited: nobody is left to say how. */
 const GONE_SUMMARY = "No longer running; its outcome was not reported.";
 
-/** The session a starting translator runs, by the ids it was given. */
+/** How a starting translator stands to the sessions before it, by what it was started with. */
 interface AskedSession {
-  /** The session it resumes (`--resume`); none when it begins one. */
+  /** The session it resumes (`--resume` of that very id, and no fork); none when it begins one. */
   readonly resumeId: string | undefined;
-  readonly hostSessionId: string | undefined;
+  /** The session its launcher says this one was begun in place of, at a clear; none when the launcher said none. */
+  readonly succeeds: string | undefined;
+  /** The launcher that started it, read alive at its start; none when it could not be checked. */
+  readonly launcher: LauncherIdentity | undefined;
 }
 
-/** Whether the folder is of the session the translator was started for: the one it resumes, or Desktop's own. */
-function isSameSession(session: FolderSession, asked: AskedSession): boolean {
-  if (asked.resumeId !== undefined && session.id === asked.resumeId) {
-    return true;
+function isSameLauncher(one: LauncherIdentity | undefined, other: LauncherIdentity | undefined): boolean {
+  return one !== undefined && other !== undefined && one.pid === other.pid && one.start === other.start;
+}
+
+/**
+ * Whether the folder's session goes on in the translator that asks. A resume goes on with the session it names,
+ * whatever launcher runs it now. A clear goes on only by the launcher's own word and under that very launcher: it
+ * ran the folder's session, it outlived the clear, and it is the one that started this translator. A translator
+ * that both resumes a session and succeeds one was told two things, and goes on with neither.
+ */
+function isSuccessor(session: FolderSession, asked: AskedSession): boolean {
+  if (session.id === undefined || (asked.resumeId !== undefined && asked.succeeds !== undefined)) {
+    return false;
   }
-  return asked.hostSessionId !== undefined && session.hostSessionId === asked.hostSessionId;
+  if (asked.resumeId !== undefined) {
+    return session.id === asked.resumeId;
+  }
+  return session.id === asked.succeeds && isSameLauncher(session.launcher, asked.launcher);
 }
 
 /**
  * Whether a translator that has a folder's lease may keep the folder as its own. The folder's launches must have been
- * recorded in the pid space this translator reads, and the folder must be of the same session. Anything less leaves
+ * recorded in the pid space this translator reads, and the folder's session must go on in it. Anything less leaves
  * the folder as it was.
  */
 function mayAdopt(owner: FolderOwner, asked: AskedSession & Pick<FolderOrigin, "pidDomain">): boolean {
   if (owner.origin.pidDomain === undefined || owner.origin.pidDomain !== asked.pidDomain) {
     return false;
   }
-  return isSameSession(owner.session, asked);
+  return isSuccessor(owner.session, asked);
 }
 
 /** Why a carried command's state is not known. */
@@ -179,30 +196,44 @@ function maySweep(commands: readonly CarriedClass[]): boolean {
 /** The flag Desktop qualifies a resume with to begin another session from the one it names. */
 const FORK_FLAG = "--fork-session";
 
-/** The ids a translator was started with: the session it runs, the one it may take over from, and Desktop's own. */
-interface SessionIds {
-  readonly runs: string | undefined;
-  readonly resumes: string | undefined;
-  readonly hostSessionId: string | undefined;
-}
-
-function sessionIdsOf(launch: {
+/** What a translator was started with, as far as the sessions before it go. Its environment is no part of it. */
+interface StartedWith {
   readonly resume: string | undefined;
   readonly sessionId: string | undefined;
   /** The arguments Desktop gave `claude`, read for the fork flag alone. */
   readonly argv: readonly string[];
-  /** Desktop's id for the session as the environment has it; anything that is not one of Desktop's ids is none. */
-  readonly hostSessionId: string | undefined;
-}): SessionIds {
-  let hostSessionId: string | undefined;
-  if (launch.hostSessionId !== undefined && isHostSession(launch.hostSessionId)) {
-    ({ hostSessionId } = launch);
+  /** What its launcher said to it, on its own arguments. */
+  readonly said: Partial<LauncherSaid>;
+  /** What the host answered for the launcher's pid; none when no launcher said which process it is. */
+  readonly life: LauncherLife | undefined;
+}
+
+/** The session a translator runs, as its folders record it, and how it stands to the sessions before it. */
+interface Provenance {
+  readonly session: FolderSession;
+  readonly asked: AskedSession;
+}
+
+/**
+ * A fork begins another session from the one it names: that session's commands stay that session's, so a fork
+ * resumes nothing. A launcher counts only when the host answered for that very life of its pid: one that could not
+ * be checked is no launcher, here and in the folders this translator makes.
+ */
+function provenanceOf(started: StartedWith): Provenance {
+  let runs = started.resume ?? started.sessionId;
+  let resumes = started.resume;
+  if (started.argv.includes(FORK_FLAG)) {
+    runs = started.sessionId;
+    resumes = undefined;
   }
-  if (launch.argv.includes(FORK_FLAG)) {
-    // A fork begins another session from the one it names: that session's commands stay that session's.
-    return { runs: launch.sessionId, resumes: undefined, hostSessionId };
+  let launcher: LauncherIdentity | undefined;
+  if (started.life === "alive") {
+    ({ launcher } = started.said);
   }
-  return { runs: launch.resume ?? launch.sessionId, resumes: launch.resume, hostSessionId };
+  return {
+    session: { id: runs, launcher },
+    asked: { resumeId: resumes, succeeds: started.said.succeeds, launcher },
+  };
 }
 
 export type { AskedSession, CarriedClass, OriginScope };
@@ -213,7 +244,7 @@ export {
   mayAdopt,
   maySweep,
   originScopeOf,
+  provenanceOf,
   refusalOf,
-  sessionIdsOf,
   unresolvedWordsOf,
 };

@@ -204,7 +204,13 @@ async function runSeated(deps: PipeRunDeps, input: AdmitInput & Admitted): Promi
   const isStdoutRelayed =
     (hostSession !== undefined && deps.desktop !== undefined) ||
     (options.record !== undefined && deps.appendRecordLine !== undefined && deps.writeStdout !== undefined);
-  const planned = initialLaunchArgvOf(plan, { executable, args: options.args, extraSuffix });
+  const planned = initialLaunchArgvOf(plan, {
+    executable,
+    args: options.args,
+    extraSuffix,
+    self: deps.self(),
+    launcher: deps.launcher,
+  });
   const started = startSeatedChild(deps, {
     planned,
     plan,

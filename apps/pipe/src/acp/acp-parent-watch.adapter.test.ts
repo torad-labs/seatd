@@ -1,44 +1,66 @@
 import { expect, test } from "bun:test";
-import { launcherWatchOf, watchParent } from "./acp-parent-watch.adapter.ts";
+import type { ProcessIdentity, Read } from "@seatd/host/process-facts.port";
+import { parseProcessStart } from "@seatd/host/process-start";
+import { launcherWatchOf, type ParentWatch, watchParent } from "./acp-parent-watch.adapter.ts";
 
 /*
- * A translator notices its launcher's death by the pid the system gives for its parent, and closes its session
- * within a bound. The reads of that pid are given here; that Bun reads it anew each time is checked on Linux and
- * macOS by the packaged scenario that kills a launcher (`acp-stop-product-connection.integration.test.ts`).
+ * A translator notices its launcher's death and closes its session within a bound. The launcher is known by the life
+ * of its pid it said it is, read from the host, and where it said nothing by the pid the system gives for the
+ * translator's parent. The reads are given here; the real ones are made by a real translator beside a real launcher
+ * in `acp-launcher-death.adapter.integration.test.ts`, and by the packaged scenario that kills a launcher
+ * (`acp-stop-product-connection.integration.test.ts`).
  */
 
 const POLL_MS = 1;
-/** Long enough for many reads of the parent, and for whatever one of them settled to be seen. */
+/** Long enough for many reads of the launcher, and for whatever one of them settled to be seen. */
 const SETTLE_MS = 20;
 const LAUNCHER = 4242;
 const SUBREAPER = 977;
+const WRAPPER = 5151;
 const BOUND_MS = 4000;
+const START = "880011";
+const OTHER_START = "880012";
 
-/** Whether `promise` has settled by the time every microtask queued so far has run. */
-async function isSettled(promise: Promise<unknown>): Promise<boolean> {
-  let hasSettled = false;
-  const mark = (): void => {
-    hasSettled = true;
-  };
-  promise.then(mark, mark);
+/** How many times a watch has called back, asked after many reads of the launcher. */
+async function seenBy(watch: ParentWatch): Promise<{ count: number }> {
+  const seen = { count: 0 };
+  watch.onGone((): void => {
+    seen.count += 1;
+  });
   await Bun.sleep(SETTLE_MS);
-  return hasSettled;
+  return seen;
 }
+
+function known(start: string): Read<ProcessIdentity> {
+  const parsed = parseProcessStart(start);
+  if (parsed === undefined) {
+    throw new Error(`${start} is no process start`);
+  }
+  return { kind: "known", value: { pid: LAUNCHER, start: parsed, parent: 1, terminal: 0 } };
+}
+
+const ABSENT: Read<ProcessIdentity> = { kind: "absent" };
+const UNREADABLE: Read<ProcessIdentity> = { kind: "unreadable", reason: "the host did not answer" };
 
 test.each([
   { label: "the first process", adopter: 1 },
   // On a machine with a subreaper the new parent is the subreaper, whose pid is not 1.
   { label: "a subreaper", adopter: SUBREAPER },
-])("a parent that dies, leaving the process to $label, is seen gone", async ({ adopter }) => {
-  let parent = LAUNCHER;
-  const watch = watchParent({ pollMs: POLL_MS, ppid: (): number => parent });
-  expect(await isSettled(watch.gone)).toBe(false);
-  parent = adopter;
-  await watch.gone;
-  watch.stop();
-});
+])(
+  "a launcher that said nothing of itself and dies, leaving the process to $label, is seen gone once",
+  async ({ adopter }) => {
+    let parent = LAUNCHER;
+    const watch = watchParent({ pollMs: POLL_MS, ppid: (): number => parent });
+    const seen = await seenBy(watch);
+    expect(seen.count).toBe(0);
+    parent = adopter;
+    await Bun.sleep(SETTLE_MS);
+    expect(seen.count).toBe(1);
+    watch.stop();
+  },
+);
 
-test("a parent that lives is never seen gone, and a watch that is stopped reads no more", async () => {
+test("a launcher that lives is never seen gone, and a watch that is stopped reads no more", async () => {
   let reads = 0;
   const watch = watchParent({
     pollMs: POLL_MS,
@@ -47,52 +69,142 @@ test("a parent that lives is never seen gone, and a watch that is stopped reads 
       return LAUNCHER;
     },
   });
-  expect(await isSettled(watch.gone)).toBe(false);
+  const seen = await seenBy(watch);
+  expect(seen.count).toBe(0);
   watch.stop();
   const before = reads;
-  expect(await isSettled(watch.gone)).toBe(false);
+  await Bun.sleep(SETTLE_MS);
   expect(reads).toBe(before);
+  expect(seen.count).toBe(0);
 });
 
-test("a translator behind a launcher that dies bounds its end at once, then closes its session after the drain", async () => {
-  const gone = Promise.withResolvers<void>();
-  const bounds: number[] = [];
-  const lines: string[] = [];
+/*
+ * The launcher's life as the host answers for the pid it said, against what the translator's parent pid does. The
+ * host's answer decides whenever it gives one; the parent's pid is asked only of a host that gave none.
+ */
+test.each([
+  {
+    label: "that very life, though the parent changed",
+    read: known(START),
+    parent: SUBREAPER,
+    isGone: false,
+  },
+  { label: "another life of its pid", read: known(OTHER_START), parent: WRAPPER, isGone: true },
+  {
+    label: "no such process, though a wrapper is still the parent",
+    read: ABSENT,
+    parent: WRAPPER,
+    isGone: true,
+  },
+  { label: "no answer, and the same parent", read: UNREADABLE, parent: WRAPPER, isGone: false },
+  { label: "no answer, and another parent", read: UNREADABLE, parent: SUBREAPER, isGone: true },
+])(
+  "a launcher that said which process it is, read later as $label: gone is $isGone",
+  async ({ read, parent, isGone }) => {
+    let answer: Read<ProcessIdentity> = known(START);
+    let ppid = WRAPPER;
+    const watch = watchParent({
+      pollMs: POLL_MS,
+      ppid: (): number => ppid,
+      launcher: { pid: LAUNCHER, start: START },
+      identity: (): Read<ProcessIdentity> => answer,
+    });
+    const seen = await seenBy(watch);
+    expect(seen.count).toBe(0);
+    answer = read;
+    ppid = parent;
+    await Bun.sleep(SETTLE_MS);
+    expect(seen.count).toBe(Number(isGone));
+    watch.stop();
+  },
+);
+
+test.each([
+  { label: "is no process any more", read: ABSENT },
+  { label: "is another life of its pid", read: known(OTHER_START) },
+])(
+  "a launcher that $label before the first read is seen gone in that read, with nothing waited for",
+  ({ read }) => {
+    let count = 0;
+    const watch = watchParent({
+      pollMs: POLL_MS,
+      ppid: (): number => WRAPPER,
+      launcher: { pid: LAUNCHER, start: START },
+      identity: (): Read<ProcessIdentity> => read,
+    });
+    watch.onGone((): void => {
+      count += 1;
+    });
+    expect(count).toBe(1);
+    watch.stop();
+  },
+);
+
+/** A watch the test ends when it says. */
+function heldWatch(): { readonly parent: ParentWatch; die(): void } {
+  let seen: (() => void) | undefined;
+  return {
+    parent: {
+      onGone: (heard: () => void): void => {
+        seen = heard;
+      },
+      stop: (): void => undefined,
+    },
+    die: (): void => seen?.(),
+  };
+}
+
+test("a translator whose launcher dies ends its agents first, then bounds its end and closes its session, in one turn", async () => {
+  const held = heldWatch();
+  const did: string[] = [];
   const launcher = launcherWatchOf({
     boundMs: BOUND_MS,
     endWithin: (ms: number): void => {
-      bounds.push(ms);
+      did.push(`bound ${ms}`);
+    },
+    endChildren: (): void => {
+      did.push("agents ended");
     },
     log: (line: string): void => {
-      lines.push(line);
+      did.push(line);
     },
-    drainMs: POLL_MS,
-    parent: { gone: gone.promise, stop: (): void => undefined },
+    parent: held.parent,
   });
   expect(launcher.isGone()).toBe(false);
-  expect(await isSettled(launcher.closing)).toBe(false);
-  expect(bounds).toEqual([]);
-  gone.resolve();
-  await launcher.closing;
+  expect(did).toEqual([]);
+  held.die();
+  // Nothing was waited for: all of it is done by the time the death was told.
   expect(launcher.isGone()).toBe(true);
-  expect(bounds).toEqual([BOUND_MS]);
-  expect(lines).toEqual(["seatd-pipe: the launcher is gone; closing the session"]);
+  expect(did).toEqual([
+    "agents ended",
+    "seatd-pipe: the launcher is gone; closing the session",
+    `bound ${BOUND_MS}`,
+  ]);
+  await launcher.closing;
 });
 
-test("a translator no launcher started watches no parent: its session is never closed for one", async () => {
-  const gone = Promise.withResolvers<void>();
-  const bounds: number[] = [];
+test("a translator no launcher started watches nothing: its session is never closed for one", async () => {
+  const held = heldWatch();
+  const did: string[] = [];
   const launcher = launcherWatchOf({
     boundMs: undefined,
-    endWithin: (ms: number): void => {
-      bounds.push(ms);
+    endWithin: (): void => {
+      did.push("bound");
+    },
+    endChildren: (): void => {
+      did.push("agents ended");
     },
     log: (): void => undefined,
-    drainMs: POLL_MS,
-    parent: { gone: gone.promise, stop: (): void => undefined },
+    parent: held.parent,
   });
-  gone.resolve();
-  expect(await isSettled(launcher.closing)).toBe(false);
+  held.die();
+  let hasSettled = false;
+  const mark = (): void => {
+    hasSettled = true;
+  };
+  launcher.closing.then(mark, mark);
+  await Bun.sleep(SETTLE_MS);
+  expect(hasSettled).toBe(false);
   expect(launcher.isGone()).toBe(false);
-  expect(bounds).toEqual([]);
+  expect(did).toEqual([]);
 });

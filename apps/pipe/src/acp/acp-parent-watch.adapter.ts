@@ -1,41 +1,75 @@
+import type { ProcessIdentity, Read } from "@seatd/host/process-facts.port";
+import { type LauncherIdentity, launcherLifeOf } from "./acp-launcher-identity.policy.ts";
+
 /*
- * Notices that the process that started a `seatd-pipe --acp` translator is gone (`acp-process.adapter.ts`). A
+ * Notices that the launcher that started a `seatd-pipe --acp` translator is gone (`acp-process.adapter.ts`). A
  * translator behind the launcher has nobody to write to once the launcher dies: Desktop reads the launcher, not the
  * translator. Its input ending is not that news, since input also ends when a session is simply over and its turns
  * are left to finish.
  *
- * The parent is known by the pid the system gives for it. When a process's parent dies the system gives the process
+ * A launcher says which process it is (`acp-launcher-identity.policy.ts`), and the host is read for that very life of
+ * its pid: at once, before the translator waits on anything, and then as long as it runs. No such process, or another
+ * life of the pid, is a launcher that has died. That holds where a wrapper stands between the two, and for a launcher
+ * that died before the translator read anything at all.
+ *
+ * Where the launcher said nothing of itself, or the host does not answer for its pid, it is known as before by the
+ * pid the system gives for the translator's parent. When a process's parent dies the system gives the process
  * another parent, so the pid read later differs from the one read at start. It is compared with that first read and
  * never with 1: on a machine with a subreaper the new parent is the subreaper, whose pid is not 1. Bun reads the
  * parent's pid from the system each time it is asked (checked on Linux and macOS with Bun 1.4.5).
  */
 
-/** How often the parent's pid is read. */
+/** How often the launcher is read. */
 const PARENT_POLL_MS = 500;
 
+interface ParentWatchOptions {
+  readonly pollMs?: number;
+  ppid?(): number;
+  /** The launcher as it said it is; none when it said nothing. */
+  readonly launcher?: LauncherIdentity | undefined;
+  /** One read of the host for a pid; none where the host has no reads. */
+  identity?(pid: number): Read<ProcessIdentity>;
+}
+
 interface ParentWatch {
-  /** Settles once the parent read differs from the one read at start. */
-  readonly gone: Promise<void>;
+  /** Calls `seen` once, in the very turn the launcher is read gone: at once when it already is. */
+  onGone(seen: () => void): void;
   stop(): void;
 }
 
-function watchParent(options: { readonly pollMs?: number; ppid?(): number } = {}): ParentWatch {
+function watchParent(options: ParentWatchOptions = {}): ParentWatch {
   const read = options.ppid ?? ((): number => process.ppid);
   const atStart = read();
-  const gone = Promise.withResolvers<void>();
-  const timer = setInterval((): void => {
-    if (read() !== atStart) {
-      clearInterval(timer);
-      gone.resolve();
+  const { launcher, identity } = options;
+  const isGoneNow = (): boolean => {
+    if (launcher !== undefined && identity !== undefined) {
+      const life = launcherLifeOf(launcher, identity(launcher.pid));
+      if (life !== "unread") {
+        return life === "gone";
+      }
     }
-  }, options.pollMs ?? PARENT_POLL_MS);
-  // Unref'd, so a translator whose session is over is never kept for it.
-  timer.unref();
-  return { gone: gone.promise, stop: (): void => clearInterval(timer) };
+    return read() !== atStart;
+  };
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const stop = (): void => clearInterval(timer);
+  return {
+    onGone: (seen: () => void): void => {
+      if (isGoneNow()) {
+        seen();
+        return;
+      }
+      timer = setInterval((): void => {
+        if (isGoneNow()) {
+          stop();
+          seen();
+        }
+      }, options.pollMs ?? PARENT_POLL_MS);
+      // Unref'd, so a translator whose session is over is never kept for it.
+      timer.unref();
+    },
+    stop,
+  };
 }
-
-/** How long a session whose launcher is gone is left to finish what it was doing before it is closed. */
-const LAUNCHER_GONE_DRAIN_MS = 1000;
 
 /** What a translator does about its launcher's death: when its session must close, and whether that is why. */
 interface LauncherWatch {
@@ -49,15 +83,19 @@ interface LauncherWatchOptions {
   readonly boundMs: number | undefined;
   /** Ends the process at once past a bound (`AcpShutdownSignals.endWithin`). */
   endWithin(ms: number): void;
+  /** Ends every `agy` this process started, at once, and lets none be started after (`acp-agy-children.adapter.ts`). */
+  endChildren(): void;
   log(line: string): void;
-  readonly drainMs?: number;
   readonly parent?: ParentWatch;
+  readonly launcher?: LauncherIdentity | undefined;
+  identity?(pid: number): Read<ProcessIdentity>;
 }
 
 /**
- * A translator behind the launcher watches for the launcher's death. Its input ending does not close a session that
- * holds a turn, and nobody is left to read that turn. So from the launcher's death the session is left a bounded time
- * to finish, then closed; and the whole end has the bound a signal sets, past which the process ends at once.
+ * A translator behind the launcher watches for the launcher's death. Nobody is left to read what its session would
+ * still write, so in the turn the death is seen every `agy` it started is ended, before anything that could wait:
+ * then the whole end is given the bound a signal sets, past which the process ends at once, and the session is
+ * closed. The first read is made here, before the caller waits on anything.
  */
 function launcherWatchOf(options: LauncherWatchOptions): LauncherWatch {
   const { boundMs } = options;
@@ -65,14 +103,16 @@ function launcherWatchOf(options: LauncherWatchOptions): LauncherWatch {
     return { closing: new Promise<void>((): void => undefined), isGone: (): boolean => false };
   }
   let isGone = false;
-  const parent = options.parent ?? watchParent();
-  const closing = parent.gone.then(async (): Promise<void> => {
+  const closing = Promise.withResolvers<void>();
+  const parent = options.parent ?? watchParent(options);
+  parent.onGone((): void => {
     isGone = true;
+    options.endChildren();
     options.log("seatd-pipe: the launcher is gone; closing the session");
     options.endWithin(boundMs);
-    await Bun.sleep(options.drainMs ?? LAUNCHER_GONE_DRAIN_MS);
+    closing.resolve();
   });
-  return { closing, isGone: (): boolean => isGone };
+  return { closing: closing.promise, isGone: (): boolean => isGone };
 }
 
 export type { LauncherWatch, ParentWatch };

@@ -1,5 +1,7 @@
-import { parseJsonRecordLine, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import { numberField, parseJsonRecordLine, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import type { JsonRecord, JsonValue } from "./acp-json.types.ts";
 import { launchNameOfTask } from "./acp-launch-witness.policy.ts";
+import { type LauncherIdentity, launcherOfWord, launcherWordOf } from "./acp-launcher-identity.policy.ts";
 
 /*
  * The records a launch witness's folder keeps so that it can outlive its connection (`acp-carried-launches.policy.ts`):
@@ -19,12 +21,19 @@ const ROW_ID = /^[\w-]{1,128}$/u;
 const GENERATION = /^[a-f0-9]{32}\.[1-9]\d{0,8}$/u;
 const TASK_TYPES: ReadonlySet<string> = new Set(["local_bash"]);
 
-/** The session a folder's commands belong to, by the two ids a later translator may be given again. */
+/**
+ * Whose a folder's commands are now: the session its holder runs, and the launcher that started that holder. Both
+ * move on when the folder is taken over, under its lease; where its launches were recorded never does.
+ */
 interface FolderSession {
   /** The CLI session the translator ran (`--session-id` or `--resume`). */
   readonly id: string | undefined;
-  /** Desktop's own id for the session, where it gives one (`CLAUDE_CODE_HOST_SESSION_ID`). */
-  readonly hostSessionId: string | undefined;
+  /**
+   * The launcher that started the translator, as the translator read it alive at its start
+   * (`acp-launcher-identity.policy.ts`); none when no launcher said which process it is, or the host did not
+   * answer for it.
+   */
+  readonly launcher: LauncherIdentity | undefined;
 }
 
 /**
@@ -66,6 +75,26 @@ function generationOf(epoch: string, ordinal: number): string {
   return `${epoch}.${ordinal}`;
 }
 
+function launcherRecordOf(launcher: LauncherIdentity | undefined): JsonValue {
+  if (launcher === undefined) {
+    return null;
+  }
+  return wireObject([
+    ["pid", launcher.pid],
+    ["start", launcher.start],
+  ]);
+}
+
+/** The launcher a record names; none for a record that names no pid and start as a launcher says them. */
+function launcherIn(record: JsonRecord | undefined): LauncherIdentity | undefined {
+  const pid = numberField(record, "pid");
+  const start = stringField(record, "start");
+  if (pid === undefined || start === undefined) {
+    return undefined;
+  }
+  return launcherOfWord(launcherWordOf({ pid, start }));
+}
+
 function ownerTextOf(owner: FolderOwner): string {
   const { session } = owner;
   return `${JSON.stringify(
@@ -83,7 +112,7 @@ function ownerTextOf(owner: FolderOwner): string {
         "session",
         wireObject([
           ["id", session.id ?? null],
-          ["hostSessionId", session.hostSessionId ?? null],
+          ["launcher", launcherRecordOf(session.launcher)],
         ]),
       ],
     ]),
@@ -110,7 +139,7 @@ function ownerOf(text: string | undefined): FolderOwner | undefined {
   return {
     generation,
     origin: { pidDomain: stringField(origin, "pidDomain"), bootId: stringField(origin, "bootId") },
-    session: { id: stringField(session, "id"), hostSessionId: stringField(session, "hostSessionId") },
+    session: { id: stringField(session, "id"), launcher: launcherIn(recordField(session, "launcher")) },
   };
 }
 

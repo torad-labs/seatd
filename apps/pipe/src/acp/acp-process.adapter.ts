@@ -15,12 +15,12 @@ import type {
   SessionRecordStore,
   TurnUsage,
 } from "./acp.types.ts";
+import { processAgyChildren } from "./acp-agy-children.adapter.ts";
 import { type AgyRegistration, createAgyRegistration } from "./acp-agy-registration.adapter.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { parseClaudeArgs } from "./acp-args.policy.ts";
 import { type AcpBridgeConfig, parseAcpBridgeConfig } from "./acp-bridge-config.policy.ts";
-import { sessionIdsOf } from "./acp-carried-launches.policy.ts";
-import { type ConnectionWitnesses, createConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
+import type { ConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
 import {
   createContextBaselineStore,
   readAgyCatalog,
@@ -48,6 +48,7 @@ import { type LauncherWatch, launcherWatchOf } from "./acp-parent-watch.adapter.
 import type { PeerEnv, PeerInbox, PeerInboxOptions } from "./acp-peer.types.ts";
 import { openAcpPeerInbox } from "./acp-peer-inbox.service.ts";
 import { canNamePeerSocket } from "./acp-peer-record.policy.ts";
+import { readLauncherIdentity, startedWitnessesOf } from "./acp-process-witnesses.adapter.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 import { createSessionRecordStore } from "./acp-session-record.adapter.ts";
 import { type AcpShutdownSignals, acpShutdownSignals } from "./acp-shutdown-signals.adapter.ts";
@@ -259,21 +260,8 @@ async function runAcpProcess(
   const agy = createTranslatorAgyState(Bun.env.HOME, bridge.agyReads);
   let witnesses: ConnectionWitnesses | undefined;
   if (bridge.hasLaunchWitness === true) {
-    const { runs, resumes, hostSessionId } = sessionIdsOf({
-      resume: launch.resume,
-      sessionId: launch.sessionId,
-      argv: bridge.restArgv,
-      hostSessionId: Bun.env.CLAUDE_CODE_HOST_SESSION_ID,
-    });
-    witnesses = createConnectionWitnesses({
-      env: Bun.env,
-      isScheduleDenied: bridge.isScheduleOwner === true,
-      session: { id: runs, hostSessionId },
-      log,
-    });
+    witnesses = startedWitnessesOf(bridge, { launch, log });
     signals.cleanup.add((): void => witnesses?.closeAll());
-    // The commands an earlier translator of this session left running are this one's to account for.
-    witnesses.takeOver({ resumeId: resumes, hostSessionId });
   }
   let registration: AgyRegistration | undefined;
   if (bridge.hasMcpFolder === true) {
@@ -291,8 +279,15 @@ async function runAcpProcess(
 async function runAcp(argv: readonly string[]): Promise<number> {
   const bridge = parseAcpBridgeConfig(argv, Bun.env.HOME);
   const signals = acpShutdownSignals(shutdownBoundOf(bridge));
-  // Read before anything waits: the parent this process has now is the one that started it.
-  const launcher = launcherWatchOf({ boundMs: shutdownBoundOf(bridge), endWithin: signals.endWithin, log });
+  // Read before anything waits: the launcher is the process it said it is, or this process's parent as it is now.
+  const launcher = launcherWatchOf({
+    boundMs: shutdownBoundOf(bridge),
+    endWithin: signals.endWithin,
+    endChildren: (): void => processAgyChildren.endAll(),
+    log,
+    launcher: bridge.launcher,
+    identity: readLauncherIdentity,
+  });
   try {
     await runAcpProcess(bridge, signals, launcher);
     return signals.exitStatus();

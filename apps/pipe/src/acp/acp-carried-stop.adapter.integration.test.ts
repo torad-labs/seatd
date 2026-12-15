@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import { hostBootId, hostPidDomain, hostProcesses } from "../composition/platform.ts";
+import { LAUNCHER, NO_ONE } from "./_acp-carried-fixtures.ts";
 import { inCarriedWorld, launchFileOf, type Translator, taken } from "./_acp-carried-scene.ts";
 import { heard, isProcessRunning, ownGroup, stopNamed } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
@@ -21,9 +22,8 @@ afterAll(endOwned);
 const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
 const LATER_ROW = "acp-task-00000000-0000-4000-8000-000000000002";
 const FORGED_ROW = "acp-task-00000000-0000-4000-8000-000000000003";
-const HOST_SESSION = "local_00000000-0000-4000-8000-00000000000a";
-const SESSION: FolderSession = { id: "session-a", hostSessionId: HOST_SESSION };
-const ASKED: AskedSession = { resumeId: SESSION.id, hostSessionId: HOST_SESSION };
+const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
+const ASKED: AskedSession = { ...NO_ONE, resumeId: SESSION.id };
 /** One call id, as `agy` gives the first call of each conversation the same one. */
 const CALL = "call-a";
 /** What a stop that saw its command end answers: the names the command's launch is recorded under. */

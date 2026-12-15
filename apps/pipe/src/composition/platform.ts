@@ -12,6 +12,7 @@ import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { createSessionMembership } from "@seatd/host/session-membership";
 import { signalNumbersOf } from "@seatd/host/signal-numbers";
 import { type ArrivalForm, ownFormOf } from "../acp/acp-launch-identity.policy.ts";
+import type { LauncherIdentity } from "../acp/acp-launcher-identity.policy.ts";
 import { createPipeEscapeDeps } from "../pipe/pipe-escape.adapter.ts";
 import { createPipeEscape, type PipeEscape } from "../pipe/pipe-escape.service.ts";
 import type { PipeHost } from "../pipe/pipe-run.types.ts";
@@ -62,6 +63,7 @@ function pipeHost(): PipeHost {
     membershipOf: (scope: string, pid: number): Membership =>
       membership.membership({ id: scope, leader: pid }, pid),
     signals: signalNumbersOf(platform),
+    launcher: ownIdentity(),
     ...(platform === "linux" && { linuxLauncherPid: process.pid }),
   };
 }
@@ -82,6 +84,18 @@ function hostProcessFacts(): { readonly platform: HostPlatform; readonly facts: 
     cachedProcessFacts = null;
   }
   return cachedProcessFacts ?? undefined;
+}
+
+/**
+ * This process as the host knows it: its pid and the start the host keeps for it, which name this life of the pid
+ * and no other. None where the host does not answer for it.
+ */
+function ownIdentity(): LauncherIdentity | undefined {
+  const read = hostProcessFacts()?.facts.identity(process.pid);
+  if (read?.kind !== "known") {
+    return undefined;
+  }
+  return { pid: process.pid, start: read.value.start };
 }
 
 /**

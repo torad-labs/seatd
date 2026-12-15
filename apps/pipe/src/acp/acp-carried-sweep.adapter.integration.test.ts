@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
+import { LAUNCHER, NO_ONE, OTHER_LAUNCHER } from "./_acp-carried-fixtures.ts";
 import {
   type CarriedWorld,
   inCarriedWorld,
@@ -25,12 +26,10 @@ afterAll(endOwned);
 
 const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
 const OTHER_ROW = "acp-task-00000000-0000-4000-8000-000000000002";
-const HOST_SESSION = "local_00000000-0000-4000-8000-00000000000a";
-const OTHER_HOST_SESSION = "local_00000000-0000-4000-8000-00000000000b";
-const SESSION: FolderSession = { id: "session-a", hostSessionId: HOST_SESSION };
-const UNRELATED: FolderSession = { id: "session-z", hostSessionId: OTHER_HOST_SESSION };
-const RESUMES: AskedSession = { resumeId: SESSION.id, hostSessionId: HOST_SESSION };
-const SWEEPS: AskedSession = { resumeId: UNRELATED.id, hostSessionId: OTHER_HOST_SESSION };
+const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
+const UNRELATED: FolderSession = { id: "session-z", launcher: OTHER_LAUNCHER };
+const RESUMES: AskedSession = { ...NO_ONE, resumeId: SESSION.id };
+const SWEEPS: AskedSession = { ...NO_ONE, resumeId: UNRELATED.id, launcher: OTHER_LAUNCHER };
 /** More folders than one start sweeps (`FOLDERS_SWEPT`). */
 const MANY = 70;
 /** How many digits end a row's id. */

@@ -387,8 +387,8 @@ migrated. What changed is what a translator keeps in its private runtime folder:
 
 - The record of each command it launches now begins with a version (`v1`) and holds the shell's pid with that pid's
   exact start, where it held the pid and a second.
-- New: `owner.json` (the connection the folder was made for, where its launches were recorded, and the session's
-  ids), one `rows/<row>.json` for each row Desktop is still shown, and `signalled/<launch>` for a command a Stop
+- New: `owner.json` (the connection the folder was made for, where its launches were recorded, the session whose
+  commands these are now and the launcher that ran it, as a pid and its exact start), one `rows/<row>.json` for each row Desktop is still shown, and `signalled/<launch>` for a command a Stop
   has signalled. They hold ids alone: no command line, description or prompt is written.
 - A folder has one holder, the translator that has its lease: on Linux an abstract socket name of the folder's
   path, on macOS a lock on `<folder>.lock` beside the folder. The system gives the lease back when the translator
@@ -406,6 +406,11 @@ So:
   records as it closed. A folder a crash of the old build left is directly under the runtime folder, where this
   build does not look, and stays until you remove it. Under `seatd-pipe-recovery-<uid>`, a folder with no
   `owner.json` this build reads is never taken over and never removed.
+- A launcher of this build tells the translator it starts which process it is (`--acp-launcher=<pid>.<start>`) and,
+  at `/clear`, which conversation the new one succeeds (`--acp-succeeds=<session id>`). A launcher of the previous
+  build says neither. Under one, a translator of this build notices the launcher's death by its own parent's pid, as
+  before, and takes nothing over at `/clear`: a command the earlier conversation left running keeps running, and a
+  Stop of its row is refused as unknown, started by another session. Resuming the session takes it over as usual.
 - A launch record with no version is never grounds for a signal, and is never read as a command that has ended:
   Stop for such a command is refused as "unknown, record from an older build".
 - Rolling back is installing the previous build (in the repository, reverting the one pull request). Running

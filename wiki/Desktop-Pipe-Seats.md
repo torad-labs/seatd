@@ -180,7 +180,8 @@ are removed when the connection to `agy` ends. The folder's records stay while D
 of its commands, and the folder is removed with its last row. The session also runs schedules itself: `agy`'s native `schedule`, which nothing
 outside `agy` can cancel, is refused, and Gemini is given a `seatd_owned_schedules` connector to schedule, list and
 cancel wakeups instead. These schedules live as long as the session's translator does. `--acp-schedule-owner=agy`
-leaves schedules to `agy`. `--acp-launch-witness=off` leaves the folder out: no command's launch is recorded, so
+leaves schedules to `agy`. The launcher itself adds `--acp-launcher` and, at `/clear`, `--acp-succeeds` (see "When the launcher dies" and
+"After a lost connection" below); they are not for a profile's `translatorArgs`. `--acp-launch-witness=off` leaves the folder out: no command's launch is recorded, so
 Stop on a command is refused, and the hook that refuses `agy`'s native `schedule` goes with it. What Stop does with
 each kind of task is under [Background tasks and Stop with `agy`](#background-tasks-and-stop-with-agy).
 
@@ -231,9 +232,14 @@ reused pid names.
 - **After a lost connection.** A command can outlive the `agy` it was started on. What its row records is kept in
   the translator's private runtime folder, and is carried when `agy` is lost and opened again, across `/clear`, and
   when the session is closed and resumed under a new launcher. A new translator takes over only what a translator of
-  the same session left: the session it resumes by id, or the one Desktop names both by its own id. It takes it only
-  once that translator has ended or let it go, which the operating system says and no timer does: a translator that
-  is running keeps what it holds, and so does one that hangs. A fork takes nothing over from the session it forks. When the next `agy` opens, each carried row is shown again
+  the same session left, in one of two ways. It resumes that session by its id, under whatever launcher. Or the
+  launcher that ran that session began this one in its place at `/clear`, says so on the translator's arguments
+  (`--acp-succeeds`), and is verified to be the running process that started the translator (`--acp-launcher`, its
+  pid and exact start). Desktop's own id for a session decides nothing: every process started under a session
+  inherits it, a session nested inside it included. A fork takes nothing over from the session it forks, and a
+  translator told two things takes nothing. A translator takes a folder only once the one before has ended or let it
+  go, which the operating system says and no timer does: a translator that is running keeps what it holds, and so
+  does one that hangs. When the next `agy` opens, each carried row is shown again
   under the id it had, as one of three things. *Restored*: the recorded process is verified still running; Stop works
   as above, on that process's group alone. *Unknown*: it could not be verified (its record is from an older build,
   its launch was not recorded or is claimed twice, the process reads cannot be made, or it was recorded where this
@@ -245,12 +251,17 @@ reused pid names.
   refused, saying so. Folders an older build left are never taken over or removed, and neither is one whose records
   cannot all be read. The records are kept where the translator's own environment says, whatever a SessionStart
   hook gives `agy`.
-- **When the launcher dies.** A translator behind the launcher reads its parent's pid every 500 ms. Once the
-  launcher is gone it leaves a turn in flight 1 s to finish, then ends `agy` at once and exits; 4 s after the
-  death was noticed the process ends whatever it is waiting on. The commands it started are not signalled, and
-  their records stay for the translator that resumes the session. One limit: a launcher that dies before its
-  translator has read its parent the first time is not noticed this way, and the translator then ends as it did
-  before, when its input ends and its turns are over.
+- **When the launcher dies.** A launcher tells each translator it starts which process it is: its pid and the exact
+  start the system keeps for that pid. The translator asks the system for that process before it waits on anything,
+  and every 500 ms after. No such process, or another process under that pid, is a launcher that has died; this
+  holds when a wrapper stands between the two, and for a launcher that died before its translator read anything.
+  (Where the system gives no answer for the pid, or the launcher is an older build that says nothing of itself, the
+  translator falls back to watching its own parent's pid.) In the moment the death is seen, every `agy` the
+  translator started and has not seen exit is killed, one still opening or already asked to close included, and no
+  other is started; then the session closes, and 4 s after the death was noticed the process ends whatever it is
+  waiting on. Only those `agy` processes are signalled, never a group: the commands they started run on, and their
+  records stay for the translator that resumes the session. A session whose input ends while its launcher lives is
+  closed as before, its turns left to finish.
 - **The log.** Each Stop leaves one line on the translator's stderr,
   `seatd-pipe: stop_task answered (request=… generation=… task=… owner=… outcome=… reply=ok|error|unsupported_request)`,
   and a `stop_task settled` line when a stop left waiting learns its end. `generation` names the connection: the

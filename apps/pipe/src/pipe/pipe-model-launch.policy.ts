@@ -5,6 +5,7 @@ import {
   type PipeModelSwitch,
   type PipeSpawnResult,
 } from "@seatd/protocol/verb-pipe-seat-results";
+import { type LauncherIdentity, launcherFlagsOf } from "../acp/acp-launcher-identity.policy.ts";
 import {
   type InitialProgram,
   initialActiveSwitchOf,
@@ -28,11 +29,14 @@ const ACP_LAUNCH_HOOK_FLAG = "--acp-launch-hook";
 /** The translator's own answer to a launch shim that asks for its start (`acp/acp-launch-start.adapter.ts`). */
 const ACP_LAUNCH_START_FLAG = "--acp-launch-start";
 
-/** Match a bridge executable before interpreting its mode flag; a plain program can have a flag of the same name. */
-function usesAcpMode(
+/**
+ * Where the mode flag of a `seatd-pipe --acp` translator is among `command`'s words; none for any other program. The
+ * bridge executable is matched before its mode flag is read: a plain program can have a flag of the same name.
+ */
+function acpModeAt(
   command: readonly string[],
   options: { readonly self: SelfCommand; readonly switches: readonly PipeModelSwitch[] },
-): boolean {
+): number | undefined {
   const [executable, ...args] = command;
   const { self, switches } = options;
   if (
@@ -40,12 +44,49 @@ function usesAcpMode(
     executable?.split("/").at(-1) !== "seatd-pipe" &&
     !switches.some((entry) => entry.translator === executable)
   ) {
-    return false;
+    return undefined;
   }
+  let at = 0;
   if (self.leadingArgs.every((word, index) => args[index] === word)) {
-    return args[self.leadingArgs.length] === ACP_MODE_FLAG;
+    at = self.leadingArgs.length;
   }
-  return args[0] === ACP_MODE_FLAG;
+  if (args[at] !== ACP_MODE_FLAG) {
+    return undefined;
+  }
+  return at + 1;
+}
+
+function usesAcpMode(
+  command: readonly string[],
+  options: { readonly self: SelfCommand; readonly switches: readonly PipeModelSwitch[] },
+): boolean {
+  return acpModeAt(command, options) !== undefined;
+}
+
+/**
+ * `argv` with what the launcher says to an ACP translator it starts (`acp/acp-launcher-identity.policy.ts`), among
+ * the translator's own flags, right after its mode flag; `argv` as it is for any other program, which is told
+ * nothing.
+ */
+function withLauncherFlags(
+  argv: readonly string[],
+  told: {
+    readonly wrapper: readonly string[];
+    readonly self: SelfCommand;
+    readonly switches: readonly PipeModelSwitch[];
+    /** Which process the launcher is; a launcher with none says nothing. */
+    readonly launcher: LauncherIdentity | undefined;
+    /** At a clear, the conversation the translator is begun in place of. */
+    readonly succeeds?: string | undefined;
+  },
+): readonly string[] {
+  const mode = acpModeAt(argv.slice(told.wrapper.length), told);
+  const flags = launcherFlagsOf(told);
+  if (mode === undefined || flags.length === 0) {
+    return argv;
+  }
+  const after = told.wrapper.length + mode + 1;
+  return [...argv.slice(0, after), ...flags, ...argv.slice(after)];
 }
 
 function wrapperOf(plan: PipeSpawnResult, executable: string, args: readonly string[]): readonly string[] {
@@ -61,6 +102,25 @@ function wrapperOf(plan: PipeSpawnResult, executable: string, args: readonly str
  * `--model=<prefix>...` argument, keeping containment and any extra appended flags intact.
  */
 function initialLaunchArgvOf(
+  plan: PipeSpawnResult,
+  options: {
+    readonly executable: string;
+    readonly args: readonly string[];
+    readonly extraSuffix: readonly string[];
+    /** The launcher's own command, and which process it is, which it tells a translator it starts. */
+    readonly self: SelfCommand;
+    readonly launcher: LauncherIdentity | undefined;
+  },
+): readonly string[] {
+  return withLauncherFlags(plannedArgvOf(plan, options), {
+    wrapper: wrapperOf(plan, options.executable, options.args),
+    self: options.self,
+    switches: modelSwitchesOf(plan),
+    launcher: options.launcher,
+  });
+}
+
+function plannedArgvOf(
   plan: PipeSpawnResult,
   options: {
     readonly executable: string;
@@ -209,5 +269,6 @@ export {
   replacementArgvOf,
   rollbackArgvOf,
   usesAcpMode,
+  withLauncherFlags,
   wrapperOf,
 };

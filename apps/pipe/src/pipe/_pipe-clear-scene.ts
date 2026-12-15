@@ -1,4 +1,5 @@
 import type { JsonValue } from "@seatd/protocol/json-value.types";
+import type { LauncherIdentity } from "../acp/acp-launcher-identity.policy.ts";
 import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import type { FakeProcess, Host } from "./_pipe-host.ts";
@@ -151,6 +152,8 @@ async function onSession(
     beforeOutput?(bytes: Uint8Array): Promise<void> | undefined;
     onStart?(started: FakeProcess, index: number): void;
     sleep?(ms: number, scene: (ms: number) => Promise<void>): Promise<void>;
+    /** Which process the launcher is, as its host answers it; a launcher with none tells its translators nothing. */
+    readonly launcher?: LauncherIdentity;
   },
 ): Promise<void> {
   const script = { pipeSpawn: planFor(args), ...(options?.hasSeatdLines === true && { pipeInput: [] }) };
@@ -186,7 +189,10 @@ async function onSession(
         },
       };
     }
-    const { sleep } = options ?? {};
+    const { sleep, launcher } = options ?? {};
+    if (launcher !== undefined) {
+      launched = { ...launched, launcher };
+    }
     if (sleep !== undefined) {
       launched = { ...launched, sleep: (ms: number): Promise<void> => sleep(ms, desktop.deps.sleep) };
     }

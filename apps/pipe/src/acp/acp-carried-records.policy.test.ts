@@ -36,7 +36,16 @@ const NAME = fc.oneof(
 const OWNER: fc.Arbitrary<FolderOwner> = fc.record({
   generation: fc.tuple(EPOCH, ORDINAL).map(([epoch, ordinal]) => generationOf(epoch, ordinal)),
   origin: fc.record({ pidDomain: SCOPE, bootId: SCOPE }),
-  session: fc.record({ id: SCOPE, hostSessionId: SCOPE }),
+  session: fc.record({
+    id: SCOPE,
+    launcher: fc.option(
+      fc.record({
+        pid: fc.integer({ min: 2, max: 4_194_304 }),
+        start: fc.stringMatching(/^[1-9]\d{0,15}$/u),
+      }),
+      { nil: undefined },
+    ),
+  }),
 });
 
 const ROW: fc.Arbitrary<CarriedRowRecord> = fc.record({

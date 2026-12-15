@@ -1,6 +1,7 @@
 import { stripChildCredentials } from "../child-credentials.policy.ts";
 import { hostProcesses } from "../composition/platform.ts";
 import type { AcpAnswer, AcpConnection, ClaudeLaunchArgs, JsonRecord, JsonValue } from "./acp.types.ts";
+import { type AgyChildren, processAgyChildren } from "./acp-agy-children.adapter.ts";
 import type { AcpBridgeConfig } from "./acp-bridge-config.policy.ts";
 import {
   type AgyChannel,
@@ -145,9 +146,17 @@ function createBunAcpConnection(
     readonly witness?: LaunchWitness | undefined;
     /** The folder the agent reads the session's MCP servers from, for an agent that takes folders. */
     readonly mcpFolder?: string | undefined;
+    /** Where the agent is held until its exit is seen; this process's own children unless given. */
+    readonly children?: AgyChildren | undefined;
   },
 ): { readonly connection: AcpConnection | undefined; readonly reason: string } {
   const { bridge } = options;
+  const children = options.children ?? processAgyChildren;
+  if (!children.mayStart()) {
+    // The launcher is gone and every agent was ended with it: nobody is left to read what another would say.
+    options.witness?.close();
+    return { connection: undefined, reason: `${bridge.binary} was not started: the launcher is gone` };
+  }
   let { env } = options;
   const cmd: string[] = [Bun.which(bridge.binary) ?? bridge.binary, ...bridge.binaryArgs];
   if (bridge.addDirFlag !== undefined) {
@@ -181,6 +190,8 @@ function createBunAcpConnection(
     options.witness?.close();
     return { connection: undefined, reason: `${bridge.binary} could not be started (${String(error)})` };
   }
+  // Held from here, whatever becomes of its connection, until its exit is seen.
+  children.own(proc);
   return { connection: createAcpChannel(proc, options.controlTimeoutMs, options.witness), reason: "" };
 }
 

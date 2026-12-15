@@ -77,7 +77,7 @@ interface ConnectionWitnessesOptions {
   log(line: string): void;
 }
 
-const NO_SESSION: FolderSession = { id: undefined, hostSessionId: undefined };
+const NO_SESSION: FolderSession = { id: undefined, launcher: undefined };
 
 /** The witness of one connection with its rows recorded in its folder, and its folder retired when it closes. */
 function recordingWitness(

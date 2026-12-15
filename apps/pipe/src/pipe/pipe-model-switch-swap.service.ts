@@ -2,8 +2,8 @@ import { err as errOf, ok, type Result } from "@seatd/protocol/protocol-result";
 import type { PipeReportEvent } from "@seatd/protocol/verb-pipe-seat";
 import type { PipeModelSwitch } from "@seatd/protocol/verb-pipe-seat-results";
 import { stopOutgoingChild } from "./pipe-child-stop.service.ts";
-import { replacementArgvOf, rollbackArgvOf } from "./pipe-model-launch.policy.ts";
-import type { OpeningLines, SwitchState } from "./pipe-model-switch-swap.types.ts";
+import { replacementArgvOf, rollbackArgvOf, withLauncherFlags } from "./pipe-model-launch.policy.ts";
+import type { PreviousProgram, SwapRequest, SwitchState } from "./pipe-model-switch-swap.types.ts";
 import type { ReplacedBy } from "./pipe-open-turn-words.policy.ts";
 import { EXIT_REPORT_MS, report } from "./pipe-registration.service.ts";
 import type { RelaySink, SwapResult } from "./pipe-relay.types.ts";
@@ -59,18 +59,30 @@ async function stopAbandonedChild(state: SwitchState, child: PipeChild): Promise
   }
 }
 
+/** A program to start in the seat's place. */
+interface ChildStart {
+  readonly argv: readonly string[];
+  readonly label: string;
+  readonly targetSwitch: PipeModelSwitch | undefined;
+  /** The conversation the program is begun in place of, at a clear: an ACP translator is told of it. */
+  readonly succeeds?: string | undefined;
+  cancelScopeOf(argv: readonly string[]): string | undefined;
+}
+
+/** `argv` with what an ACP translator is told: which launcher starts it, and at a clear the conversation left. */
+function toldArgvOf(state: SwitchState, start: Pick<ChildStart, "argv" | "succeeds">): readonly string[] {
+  const { wrapper, switches, deps } = state;
+  const told = { wrapper, switches, self: deps.self(), launcher: deps.launcher, succeeds: start.succeeds };
+  return withLauncherFlags(start.argv, told);
+}
+
 async function tryStartChild(
   state: SwitchState,
-  options: {
-    readonly argv: readonly string[];
-    readonly label: string;
-    readonly targetSwitch: PipeModelSwitch | undefined;
-    cancelScopeOf(argv: readonly string[]): string | undefined;
-  },
+  options: ChildStart,
 ): Promise<Result<StartSuccess, StartFailure>> {
   let spawned: PipeChild | undefined;
   try {
-    spawned = state.deps.start(options.argv, {
+    spawned = state.deps.start(toldArgvOf(state, options), {
       cwd: state.deps.cwd,
       env: state.env,
       isRelayed: true,
@@ -170,28 +182,6 @@ async function commitChild(
   return { sink: input, isRolledBack: committed.isRolledBack };
 }
 
-interface SwapRequest {
-  readonly model: string;
-  readonly nextSwitch: PipeModelSwitch | undefined;
-  readonly line: string;
-  /** Why the program is replaced: a model change, or a clear that begins a new conversation on the same model. */
-  readonly cause: Exclude<ReplacedBy, "restart">;
-  /** A new conversation the replacement begins, resuming none; the rollback, if any, resumes the one left. */
-  readonly freshSessionId?: string | undefined;
-  readonly openingLines?: OpeningLines | undefined;
-  cancelScopeOf(argv: readonly string[]): string | undefined;
-  watch(child: PipeChild): void;
-  /** The replacement became the program the seat runs: the swap happened, whatever fails after. */
-  onTakenOver?(): void;
-}
-
-/** The program the seat ran before a swap, and how it ended when stopped. */
-interface PreviousProgram {
-  readonly previousSwitch: PipeModelSwitch | undefined;
-  readonly previousModel: string | undefined;
-  readonly oldExit: ChildExit;
-}
-
 async function replaceOrRollback(
   state: SwitchState,
   request: SwapRequest,
@@ -205,10 +195,16 @@ async function replaceOrRollback(
     { ...state, sessionId: freshSessionId ?? state.sessionId },
     { model, nextSwitch, isFreshSession: isFresh },
   );
+  let succeeds: string | undefined;
+  if (request.cause === "clear") {
+    // Read before the swap moves the session on: the conversation the clear leaves.
+    succeeds = state.sessionId;
+  }
   const launched = await tryStartChild(state, {
     argv,
     label: model,
     targetSwitch: nextSwitch,
+    succeeds,
     cancelScopeOf,
   });
   if (launched.ok) {
@@ -301,5 +297,4 @@ async function executeModelSwap(state: SwitchState, request: SwapRequest): Promi
   }
 }
 
-export type { SwapRequest };
 export { executeModelSwap };

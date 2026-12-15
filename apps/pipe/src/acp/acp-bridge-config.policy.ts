@@ -1,5 +1,6 @@
 import type { AgyReadMode } from "../adapters/agy-state/agy-paths.policy.ts";
 import { MODEL_PREFIX } from "./acp-args.policy.ts";
+import { LAUNCHER_FLAGS, type LauncherSaid, launcherSaidOf } from "./acp-launcher-identity.policy.ts";
 import type { PeerSocketMode } from "./acp-peer-record.policy.ts";
 
 /*
@@ -41,11 +42,13 @@ const ACP_FLAGS = new Set([
   "--acp-schedule-owner",
   "--acp-launch-witness",
   "--acp-mcp-folder",
+  ...LAUNCHER_FLAGS,
   EXTRA_SETTINGS,
 ]);
 const CODEX_FLAGS = new Set([AGY_READS, "--codex-bin", "--codex-prefix"]);
 
-interface AcpBridgeConfig {
+/** What the launcher that started the translator said of itself (`acp-launcher-identity.policy.ts`) is part of it. */
+interface AcpBridgeConfig extends Partial<LauncherSaid> {
   readonly prefix: string;
   readonly binary: string;
   readonly binaryArgs: readonly string[];
@@ -270,6 +273,7 @@ function parseAcpBridgeConfig(argv: readonly string[], homeDir?: string | undefi
       .map((path) => expandHomePath(path, homeDir)),
     // Only the boundary the translator's own flags end at: past `--`, a `--stands-in-for` is an operand's text.
     isLaunched: isStandInFlag(boundary),
+    ...launcherSaidOf(values),
     restArgv,
   };
 }

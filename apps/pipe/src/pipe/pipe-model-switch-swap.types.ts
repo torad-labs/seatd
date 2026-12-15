@@ -2,6 +2,7 @@ import type { PipeModelSwitch, PipeSpawnResult } from "@seatd/protocol/verb-pipe
 import type { Boundary } from "../translator-drain.policy.ts";
 import type { InitialProgram } from "./pipe-model-switch.policy.ts";
 import type { AttachChildOptions, OpenTurnWatch } from "./pipe-open-turn.service.ts";
+import type { ReplacedBy } from "./pipe-open-turn-words.policy.ts";
 import type { ChildExit, ModelSwitchDeps, PipeChild, Registration } from "./pipe-run.types.ts";
 import type { SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
 
@@ -83,4 +84,26 @@ interface SwitchState {
     | undefined;
 }
 
-export type { ChildStartedOptions, OpeningLines, SwitchOpenTurn, SwitchState };
+interface SwapRequest {
+  readonly model: string;
+  readonly nextSwitch: PipeModelSwitch | undefined;
+  readonly line: string;
+  /** Why the program is replaced: a model change, or a clear that begins a new conversation on the same model. */
+  readonly cause: Exclude<ReplacedBy, "restart">;
+  /** A new conversation the replacement begins, resuming none; the rollback, if any, resumes the one left. */
+  readonly freshSessionId?: string | undefined;
+  readonly openingLines?: OpeningLines | undefined;
+  cancelScopeOf(argv: readonly string[]): string | undefined;
+  watch(child: PipeChild): void;
+  /** The replacement became the program the seat runs: the swap happened, whatever fails after. */
+  onTakenOver?(): void;
+}
+
+/** The program the seat ran before a swap, and how it ended when stopped. */
+interface PreviousProgram {
+  readonly previousSwitch: PipeModelSwitch | undefined;
+  readonly previousModel: string | undefined;
+  readonly oldExit: ChildExit;
+}
+
+export type { ChildStartedOptions, OpeningLines, PreviousProgram, SwapRequest, SwitchOpenTurn, SwitchState };

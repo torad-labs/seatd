@@ -14,7 +14,7 @@ import {
 import { type End, endEach, own, ownChild, ownFolder, waitFor } from "./_acp-owned-processes.ts";
 import { runtimeEnvOf } from "./_acp-reconnect-scene.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
-import type { FolderSession } from "./acp-carried-records.policy.ts";
+import { type FolderSession, ownerOf } from "./acp-carried-records.policy.ts";
 import { type ConnectionWitnesses, createConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
 import { launchIdentityOf } from "./acp-launch-identity.policy.ts";
 import { createGenerations, type LaunchWitness, recordedLaunchOf } from "./acp-launch-witness.adapter.ts";
@@ -185,6 +185,27 @@ async function taken(
   return last;
 }
 
+/** The rows a translator holds of commands that outlived their connection. */
+function rowsOf(translator: Translator): readonly string[] {
+  return translator.witnesses.carried.rows().map((row) => row.rowId);
+}
+
+/** What a witness's folder says of itself now. */
+async function ownerIn(witness: LaunchWitness): Promise<ReturnType<typeof ownerOf>> {
+  return ownerOf(await Bun.file(`${witness.dir}/owner.json`).text());
+}
+
+/** A translator of `session` with one command running on a connection of its own, shown as the row `rowId`. */
+async function servingIn(
+  world: CarriedWorld,
+  of: { readonly session: FolderSession; readonly rowId: string },
+): Promise<{ readonly first: Translator; readonly witness: LaunchWitness; readonly shell: Launched }> {
+  const first = world.translator({ session: of.session });
+  const witness = first.connect();
+  const shell = await world.serve(witness, { callId: "call-a", rowId: of.rowId });
+  return { first, witness, shell };
+}
+
 /** The file a witness's shim recorded a call's launch in, and the start it recorded. */
 function launchFileOf(
   witness: LaunchWitness,
@@ -208,4 +229,4 @@ async function namesUnder(dir: string): Promise<readonly string[]> {
 }
 
 export type { CarriedWorld, Translator };
-export { foldersUnder, inCarriedWorld, launchFileOf, namesUnder, SERVE, taken };
+export { foldersUnder, inCarriedWorld, launchFileOf, namesUnder, ownerIn, rowsOf, SERVE, servingIn, taken };
