@@ -15,7 +15,14 @@ import {
   rowsIn,
   unheldDirsOf,
 } from "./acp-carried-folders.adapter.ts";
-import { type AskedSession, carriedLabelOf, mayAdopt, maySweep } from "./acp-carried-launches.policy.ts";
+import {
+  type AskedSession,
+  carriedLabelOf,
+  isRecordedHere,
+  mayAdopt,
+  maySweep,
+  originScopeOf,
+} from "./acp-carried-launches.policy.ts";
 import { type FolderOwner, ownerTextOf } from "./acp-carried-records.policy.ts";
 import { loseUnkept } from "./acp-carried-unkept.adapter.ts";
 import { type GroupReads, groupReadsOfOnePass } from "./acp-command-group.adapter.ts";
@@ -37,8 +44,10 @@ import { type LaunchIdentity, launchIdentityOf } from "./acp-launch-identity.pol
  * Taking over looks at every folder under the recovery roots, once, at start: which folder is this session's is never
  * decided by a sample. Sweeping is what is bounded: at most `FOLDERS_SWEPT` of the folders nobody holds are swept,
  * beginning each time at another, over at most `LAUNCHES_SWEPT` recorded launches. A folder is swept only when every command it records is verified gone and its
- * records were read whole: a record that could not be read, or one past a bound, keeps the folder. Folders that are
- * nobody's to sweep are never among the ones counted, so they keep no other from being looked at.
+ * records were read whole: a record that could not be read, or one past a bound, keeps the folder. And it is swept
+ * only when its launches are proven to be this machine's (`isRecordedHere`): one that may be another machine's is
+ * kept though it records nothing, since whoever holds it may run where this host cannot see its lease. Folders that
+ * are nobody's to sweep are never among the ones counted, so they keep no other from being looked at.
  */
 
 /** The most folders one start sweeps. */
@@ -171,11 +180,14 @@ async function sweep(runtime: Runtime, dir: string, pass: SweepPass): Promise<vo
     if (read === undefined) {
       return;
     }
+    const { origin } = read.owner;
+    if (!isRecordedHere(originScopeOf(origin, runtime.options.host))) {
+      return;
+    }
     const launches = launchesIn(runtime, { dir, owner: read.owner }, pass);
     if (launches === undefined) {
       return;
     }
-    const { origin } = read.owner;
     const commands = await Promise.all(
       launches.map((launch) => classOf(runtime, origin, { launch, reads: pass.reads })),
     );

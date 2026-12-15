@@ -54,15 +54,17 @@ function handlePermissionRequest(
     live.connection.respond(request.id, permissionOutcomeOf(pickPermissionOption(options, unprompted)));
     return;
   }
-  const toolUseId = stringField(call, "toolCallId");
-  if (toolUseId === undefined) {
+  const callId = stringField(call, "toolCallId");
+  if (callId === undefined) {
     live.connection.respond(request.id, permissionOutcomeOf(undefined));
     return;
   }
   if (state.isTurnRunning) {
     state.hasTurnDrawnOutput = true;
   }
-  live.drawer.presentToolCard(toolUseId, card);
+  // `agy` names the call by its own id, which it may use again for another call. Desktop is asked about the card it
+  // was shown, by the id that card was drawn with; `agy` is answered by its request's id, whatever the card's is.
+  const toolUseId = live.drawer.presentToolCard(callId, card);
   const questionId = state.deps.uuid();
   state.pendingPermissions.set(questionId, {
     kind: "permission",

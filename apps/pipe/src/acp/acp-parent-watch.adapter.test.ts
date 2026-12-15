@@ -6,10 +6,11 @@ import { edgesBehind, launcherWatchOf, type ParentWatch, watchParent } from "./a
 
 /*
  * A translator notices its launcher's death and closes its session within a bound. The launcher is known by the life
- * of its pid it said it is, read from the host, and where it said nothing by the pid the system gives for the
+ * of its pid it said it is, read from the host, and only where it said nothing by the pid the system gives for the
  * translator's parent. The reads are given here; the real ones are made by a real translator beside a real launcher
  * in `acp-launcher-death.adapter.integration.test.ts`, and by the packaged scenario that kills a launcher
- * (`acp-stop-product-connection.integration.test.ts`).
+ * (`acp-stop-product-connection.integration.test.ts`). What a death seen here ends and leaves, among real processes,
+ * is `acp-parent-watch.adapter.integration.test.ts`.
  */
 
 const POLL_MS = 1;
@@ -81,7 +82,8 @@ test("a launcher that lives is never seen gone, and a watch that is stopped read
 
 /*
  * The launcher's life as the host answers for the pid it said, against what the translator's parent pid does. The
- * host's answer decides whenever it gives one; the parent's pid is asked only of a host that gave none.
+ * host's answer alone decides, and only that very life keeps the session: the parent's pid is never asked of a
+ * launcher that said which process it is, since behind a wrapper it is the wrapper's and never changes.
  */
 test.each([
   {
@@ -97,7 +99,13 @@ test.each([
     parent: WRAPPER,
     isGone: true,
   },
-  { label: "no answer, and the same parent", read: UNREADABLE, parent: WRAPPER, isGone: false },
+  // A wrapper that lives on would hide the death for as long as the host did not answer.
+  {
+    label: "no answer, though a wrapper is still the parent",
+    read: UNREADABLE,
+    parent: WRAPPER,
+    isGone: true,
+  },
   { label: "no answer, and another parent", read: UNREADABLE, parent: SUBREAPER, isGone: true },
 ])(
   "a launcher that said which process it is, read later as $label: gone is $isGone",
@@ -123,6 +131,7 @@ test.each([
 test.each([
   { label: "is no process any more", read: ABSENT },
   { label: "is another life of its pid", read: known(OTHER_START) },
+  { label: "the host does not answer for", read: UNREADABLE },
 ])(
   "a launcher that $label before the first read is seen gone in that read, with nothing waited for",
   ({ read }) => {
@@ -140,6 +149,37 @@ test.each([
     watch.stop();
   },
 );
+
+test("a launcher that said which process it is, on a host with no reads at all, is seen gone in the first read", () => {
+  let count = 0;
+  const watch = watchParent({
+    pollMs: POLL_MS,
+    ppid: (): number => WRAPPER,
+    launcher: { pid: LAUNCHER, start: START },
+  });
+  watch.onGone((): void => {
+    count += 1;
+  });
+  expect(count).toBe(1);
+  watch.stop();
+});
+
+test("a launcher that said nothing of itself is known by the parent's pid alone, whatever the host would answer", async () => {
+  let reads = 0;
+  const watch = watchParent({
+    pollMs: POLL_MS,
+    ppid: (): number => LAUNCHER,
+    identity: (): Read<ProcessIdentity> => {
+      reads += 1;
+      return UNREADABLE;
+    },
+  });
+  const seen = await seenBy(watch);
+  // The same parent all along: it lives, and the host was never asked for a launcher nobody named.
+  expect(seen.count).toBe(0);
+  expect(reads).toBe(0);
+  watch.stop();
+});
 
 /** A watch the test ends when it says. */
 function heldWatch(): { readonly parent: ParentWatch; die(): void } {

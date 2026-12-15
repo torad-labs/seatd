@@ -57,7 +57,12 @@ interface TurnDrawer extends DrawerTaskMethods, DrawerRecordMethods {
   onUpdate(update: JsonRecord, source?: "acp"): void;
   onAcpUpdateOutsideTurn(update: JsonRecord): void;
   cardForCall(call: JsonRecord, source?: "acp"): ToolCard;
-  presentToolCard(toolCallId: string, card: ToolCard): void;
+  /**
+   * Draws the card of the call `agy` knows by `toolCallId`, in a turn that is shown, and answers the id Desktop knows
+   * that card by. It is the call id itself for a call id's first use, and an id of its own for a later one
+   * (`faceIdOf`): whatever is then asked of Desktop about the call names the card by this id, never by `agy`'s.
+   */
+  presentToolCard(toolCallId: string, card: ToolCard): string;
   setToolResultOverride(toolCallId: string, text: string): void;
   completeSyntheticToolUse(toolCallId: string, text: string, options?: { isError: boolean }): void;
   flushOpenMessage(stopReason: string): void;
@@ -204,11 +209,15 @@ function finishTurn(state: DrawerState, end: TurnEnd): void {
   state.deps.writeLine(resultFrame(state.frameContext, end));
 }
 
-function presentToolCardInTurn(state: DrawerState, toolCallId: string | undefined, card: ToolCard): void {
-  if (toolCallId !== undefined && state.isTurnActive && !state.isSilent) {
-    endCompactingShown(state, "over");
-    emitToolCard(state, openCall(state, { callId: toolCallId, card }), card);
+function presentToolCardInTurn(state: DrawerState, toolCallId: string, card: ToolCard): string {
+  if (!state.isTurnActive || state.isSilent) {
+    // Nothing is drawn: the call is known to Desktop, if at all, by the card its newest invocation already has.
+    return faceOf(state, toolCallId);
   }
+  endCompactingShown(state, "over");
+  const faceId = openCall(state, { callId: toolCallId, card });
+  emitToolCard(state, faceId, card);
+  return faceId;
 }
 
 function createTurnDrawer(deps: TurnDrawerDeps): TurnDrawer {
@@ -247,7 +256,7 @@ function createTurnDrawer(deps: TurnDrawerDeps): TurnDrawer {
     },
     cardForCall: (call: JsonRecord, source?: "acp"): ToolCard =>
       toolCardOf(call, state.mcpServerNames, source),
-    presentToolCard: (toolCallId: string, card: ToolCard): void =>
+    presentToolCard: (toolCallId: string, card: ToolCard): string =>
       presentToolCardInTurn(state, toolCallId, card),
     setToolResultOverride: (toolCallId: string, text: string): void => {
       state.toolResultOverrides.set(faceOf(state, toolCallId), text);

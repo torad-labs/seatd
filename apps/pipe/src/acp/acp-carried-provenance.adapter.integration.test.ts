@@ -9,8 +9,9 @@ import type { FolderSession } from "./acp-carried-records.policy.ts";
 /*
  * Whose a launch witness's folder becomes when its session goes on in another translator, between real translators
  * with real witnesses, records, leases and shells (`_acp-carried-scene.ts`). A session goes on by a resume of that
- * very session, under whatever launcher, or by a clear the launcher that ran it says it made. Everything else a
- * translator can be started with takes nothing and leaves the folder exactly as it was: Desktop's id for the
+ * very session, under whatever launcher the host answered for, or by a clear the launcher that ran it says it made.
+ * Everything else a translator can be started with takes nothing and leaves the folder exactly as it was: a resume
+ * under no launcher that was checked (`acp-succession.adapter.integration.test.ts`) among them. Desktop's id for the
  * session, which every process under the session inherits, is not something a translator is started with here at
  * all. What each case left running is asked of the system.
  */
@@ -23,7 +24,7 @@ const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
 /** The session a clear begins: another id of its own, under the same launcher. */
 const CLEARED: FolderSession = { id: "session-b", launcher: LAUNCHER };
 const UNRELATED: FolderSession = { id: "session-z", launcher: OTHER_LAUNCHER };
-const RESUMES: AskedSession = { ...NO_ONE, resumeId: SESSION.id };
+const RESUMES: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: LAUNCHER };
 /** What the launcher of `SESSION` tells the translator it begins in its place at a clear. */
 const CLEARS: AskedSession = { ...NO_ONE, succeeds: SESSION.id, launcher: LAUNCHER };
 const SWEEPS: AskedSession = { ...NO_ONE, resumeId: UNRELATED.id, launcher: OTHER_LAUNCHER };
@@ -108,6 +109,11 @@ test.each([
     asked: { ...NO_ONE, launcher: LAUNCHER },
   },
   { label: "the translator forked from its session, which resumes nothing", isLetGo: true, asked: FORKS },
+  {
+    label: "the translator resumes its session under no launcher that was checked",
+    isLetGo: true,
+    asked: { ...RESUMES, launcher: undefined },
+  },
   {
     label: "another launcher says its translator succeeds it",
     isLetGo: true,

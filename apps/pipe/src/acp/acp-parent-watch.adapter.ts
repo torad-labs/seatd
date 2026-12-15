@@ -9,15 +9,19 @@ import { type LauncherIdentity, launcherLifeOf } from "./acp-launcher-identity.p
  * are left to finish.
  *
  * A launcher says which process it is (`acp-launcher-identity.policy.ts`), and the host is read for that very life of
- * its pid: at once, before the translator waits on anything, and then as long as it runs. No such process, or another
- * life of the pid, is a launcher that has died. That holds where a wrapper stands between the two, and for a launcher
- * that died before the translator read anything at all.
+ * its pid: at once, before the translator waits on anything, and then as long as it runs. The launcher lives only
+ * while the host answers for it with that very life. No such process, another life of the pid, or a host that does
+ * not answer for it is a launcher that has died: one that named itself read its own start on this host, so a host
+ * that cannot be read for it any more says nothing that keeps it alive. That holds where a wrapper stands between the
+ * two, whose own pid never changes and says nothing of the launcher behind it, and for a launcher that died before
+ * the translator read anything at all.
  *
- * Where the launcher said nothing of itself, or the host does not answer for its pid, it is known as before by the
- * pid the system gives for the translator's parent. When a process's parent dies the system gives the process
- * another parent, so the pid read later differs from the one read at start. It is compared with that first read and
- * never with 1: on a machine with a subreaper the new parent is the subreaper, whose pid is not 1. Bun reads the
- * parent's pid from the system each time it is asked (checked on Linux and macOS with Bun 1.4.5).
+ * Only where the launcher said nothing of itself, as one of an earlier build does, is it known by the pid the system
+ * gives for the translator's parent. When a process's parent dies the system gives the process another parent, so
+ * the pid read later differs from the one read at start. It is compared with that first read and never with 1: on a
+ * machine with a subreaper the new parent is the subreaper, whose pid is not 1. Bun reads the parent's pid from the
+ * system each time it is asked (checked on Linux and macOS with Bun 1.4.5). The parent's pid is never asked of a
+ * launcher that named itself: behind a wrapper it would answer for the wrapper, and hide the launcher's death.
  */
 
 /** How often the launcher is read. */
@@ -26,11 +30,14 @@ const PARENT_POLL_MS = 500;
 interface ParentWatchOptions {
   readonly pollMs?: number;
   ppid?(): number;
-  /** The launcher as it said it is; none when it said nothing. */
+  /** The launcher as it said it is; none when it said nothing, which is then known by the parent's pid. */
   readonly launcher?: LauncherIdentity | undefined;
-  /** One read of the host for a pid; none where the host has no reads. */
+  /** One read of the host for a pid; none where the host has no reads, which answers for no launcher. */
   identity?(pid: number): Read<ProcessIdentity>;
 }
+
+/** What a host with no reads answers for any pid. */
+const NO_READS: Read<ProcessIdentity> = { kind: "unreadable", reason: "no process reads on this host" };
 
 interface ParentWatch {
   /** Calls `seen` once, in the very turn the launcher is read gone: at once when it already is. */
@@ -43,13 +50,11 @@ function watchParent(options: ParentWatchOptions = {}): ParentWatch {
   const atStart = read();
   const { launcher, identity } = options;
   const isGoneNow = (): boolean => {
-    if (launcher !== undefined && identity !== undefined) {
-      const life = launcherLifeOf(launcher, identity(launcher.pid));
-      if (life !== "unread") {
-        return life === "gone";
-      }
+    if (launcher === undefined) {
+      return read() !== atStart;
     }
-    return read() !== atStart;
+    // Alive is the one answer that keeps the session: gone and unread both end it.
+    return launcherLifeOf(launcher, identity?.(launcher.pid) ?? NO_READS) !== "alive";
   };
   let timer: ReturnType<typeof setInterval> | undefined;
   const stop = (): void => clearInterval(timer);

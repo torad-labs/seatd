@@ -29,7 +29,8 @@ afterAll(endOwned);
 const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
 const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
 const UNRELATED: FolderSession = { id: "session-z", launcher: OTHER_LAUNCHER };
-const RESUMES: AskedSession = { ...NO_ONE, resumeId: SESSION.id };
+/** It resumes the session, started by a launcher the host answered for: a resume under none takes nothing. */
+const RESUMES: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: LAUNCHER };
 const SWEEPS: AskedSession = { ...NO_ONE, resumeId: UNRELATED.id, launcher: OTHER_LAUNCHER };
 const PRIVATE_FOLDER = 0o700;
 const PRIVATE_FILE = 0o600;

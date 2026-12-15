@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
-import { hostBootId, hostPidDomain, hostProcesses } from "../composition/platform.ts";
+import { hostBootId, hostProcesses } from "../composition/platform.ts";
 import { LAUNCHER, NO_ONE } from "./_acp-carried-fixtures.ts";
 import { inCarriedWorld, launchFileOf, type Translator, taken } from "./_acp-carried-scene.ts";
 import { stopNamed, stopsUnder } from "./_acp-launch-stops-scene.ts";
@@ -23,7 +23,8 @@ const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
 const LATER_ROW = "acp-task-00000000-0000-4000-8000-000000000002";
 const FORGED_ROW = "acp-task-00000000-0000-4000-8000-000000000003";
 const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
-const ASKED: AskedSession = { ...NO_ONE, resumeId: SESSION.id };
+/** It resumes the session, started by a launcher the host answered for: a resume under none takes nothing. */
+const ASKED: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: LAUNCHER };
 /** One call id, as `agy` gives the first call of each conversation the same one. */
 const CALL = "call-a";
 /** What a stop that saw its command end answers: the names the command's launch is recorded under. */
@@ -125,20 +126,31 @@ test("a carried command whose launch an older build recorded is shown as unknown
   });
 });
 
+/** A Linux machine's pid space, named after the machine's own id: where another boot is a proven reboot. */
+const MACHINE = "linux:0123456789abcdef0123456789abcdef:pid:[4026531836]";
+const UNVERIFIED = {
+  kind: "unresolved",
+  words: "State unknown: it could not be verified whether this command still runs.",
+} as const;
+
 test.each([
   {
     label: "on another boot of the machine",
-    origin: { pidDomain: hostPidDomain(), bootId: "another-boot" },
+    origin: { pidDomain: MACHINE, bootId: "another-boot" },
     state: { kind: "gone" },
     outcome: "none",
   },
+  // Every Mac's pid space has one name: another boot of it may be another Mac's, so nothing is said to have ended.
+  {
+    label: "on another boot of a Mac",
+    origin: { pidDomain: "darwin", bootId: "another-boot" },
+    state: UNVERIFIED,
+    outcome: "unverified",
+  },
   {
     label: "on a boot nothing names",
-    origin: { pidDomain: hostPidDomain(), bootId: undefined },
-    state: {
-      kind: "unresolved",
-      words: "State unknown: it could not be verified whether this command still runs.",
-    },
+    origin: { pidDomain: MACHINE, bootId: undefined },
+    state: UNVERIFIED,
     outcome: "unverified",
   },
 ])(
@@ -152,7 +164,7 @@ test.each([
       first.witnesses.closeAll();
       const next = world.translator({
         session: SESSION,
-        host: { pidDomain: hostPidDomain(), bootId: hostBootId() },
+        host: { pidDomain: given.origin.pidDomain, bootId: hostBootId() },
       });
       await taken(next, ASKED, ROW);
       const carried = carriedOf(next);

@@ -1,4 +1,5 @@
 import type { FolderOrigin, FolderOwner, FolderSession } from "./acp-carried-records.policy.ts";
+import { sessionSelectorsOf } from "./acp-claude-flags.policy.ts";
 import type { WitnessedGroup } from "./acp-command-stop.policy.ts";
 import type { LaunchIdentity } from "./acp-launch-identity.policy.ts";
 import type { LauncherIdentity, LauncherLife, LauncherSaid } from "./acp-launcher-identity.policy.ts";
@@ -11,11 +12,17 @@ import type { LauncherIdentity, LauncherLife, LauncherSaid } from "./acp-launche
  *
  * A folder is held by one translator at a time: the one that has its lease, which the host takes back when that
  * translator ends and at no other time (`acp-carried-folders.adapter.ts`). Another translator takes a folder only
- * with that lease in hand, and only as the folder's session goes on (`mayAdopt`): it resumes that very session, or
- * the launcher that ran it began this one in its place at a clear and says so. Desktop's own id for a session, a
- * variable of the environment, decides nothing: a translator of another session nested in this one inherits it.
+ * with that lease in hand, and only as the folder's session goes on (`mayAdopt`): its own launcher is one the host
+ * answered for, and it was told one thing of the sessions before it, that it resumes that very session or that the
+ * launcher that ran it began this one in its place at a clear. Desktop's own id for a session, a variable of the
+ * environment, decides nothing: a translator of another session nested in this one inherits it.
  * What a row's command is doing is read from the operating system each time it is asked (`carriedClassOf`), never
  * from what was true when the record was written.
+ *
+ * A folder's records are evidence, and so is the folder: neither is given up on a guess. A command is said to have
+ * gone only when its launch is proven to be this machine's (`originScopeOf`) and was recorded by this build as one
+ * process, and a folder nobody holds is this machine's to remove only on that same proof (`isRecordedHere`).
+ * Everything short of it is kept, shown as of a state not known, and sent no signal.
  */
 
 /** What Desktop is shown of a command restored in a translator that never knew its description. */
@@ -39,11 +46,15 @@ function carriedLabelOf(rowId: string): string {
 
 /** How a starting translator stands to the sessions before it, by what it was started with. */
 interface AskedSession {
-  /** The session it resumes (`--resume` of that very id, and no fork); none when it begins one. */
+  /** The session it resumes (`--resume` of that one id, and no fork); none when it begins one. */
   readonly resumeId: string | undefined;
   /** The session its launcher says this one was begun in place of, at a clear; none when the launcher said none. */
   readonly succeeds: string | undefined;
-  /** The launcher that started it, read alive at its start; none when it could not be checked. */
+  /**
+   * The launcher that started it, as the host answered for it at its start: that very life of the pid the launcher
+   * said it is. None for a launcher that said nothing of itself, is no such process any more, or could not be read:
+   * none of those is a launcher that was checked.
+   */
   readonly launcher: LauncherIdentity | undefined;
 }
 
@@ -52,13 +63,19 @@ function isSameLauncher(one: LauncherIdentity | undefined, other: LauncherIdenti
 }
 
 /**
- * Whether the folder's session goes on in the translator that asks. A resume goes on with the session it names,
- * whatever launcher runs it now. A clear goes on only by the launcher's own word and under that very launcher: it
- * ran the folder's session, it outlived the clear, and it is the one that started this translator. A translator
- * that both resumes a session and succeeds one was told two things, and goes on with neither.
+ * Whether the folder's session goes on in the translator that asks. Two things must hold, and neither stands in for
+ * the other. The translator's own launcher was checked: a session named by a translator nobody verifiable started
+ * hands nothing on, however exactly it is named. And the translator was told one thing of the sessions before it. A
+ * resume goes on with the session it names, whatever checked launcher runs it now. A clear goes on only by the
+ * launcher's own word and under that very launcher: it ran the folder's session, it outlived the clear, and it is the
+ * one that started this translator. A translator that both resumes a session and succeeds one was told two things,
+ * and goes on with neither.
  */
 function isSuccessor(session: FolderSession, asked: AskedSession): boolean {
-  if (session.id === undefined || (asked.resumeId !== undefined && asked.succeeds !== undefined)) {
+  if (session.id === undefined || asked.launcher === undefined) {
+    return false;
+  }
+  if (asked.resumeId !== undefined && asked.succeeds !== undefined) {
     return false;
   }
   if (asked.resumeId !== undefined) {
@@ -103,9 +120,19 @@ type CarriedClass =
   | { readonly kind: "unresolved"; readonly reason: UnresolvedReason };
 
 /**
- * How the host a translator runs on stands to the one a folder's launches were recorded on: `same` is the same pid
- * space on the same boot, both positively known; `rebooted` is the same pid space on another boot, which no process
- * of the folder's outlived; `unknown` is everything else, two unknowns that happen to be equal included.
+ * A pid space whose name says which machine it is of. Linux's does, by the machine's own id as the system writes
+ * one: `linux:<machine-id>:<pid namespace>` (`@seatd/host`, `linux/host-facts.adapter.ts`). A Mac's is the constant
+ * `darwin`, the same on every Mac, and says none.
+ */
+const MACHINE_PID_DOMAIN = /^linux:[a-f0-9]{32}:pid:\[\d+\]$/u;
+
+/**
+ * How the host a translator runs on stands to the one a folder's launches were recorded on. `same` is the same pid
+ * space on the same boot, both positively known: a boot's identity is made anew at each boot, so no two machines
+ * share one. `rebooted` is another boot of this very machine, which no process of the folder's outlived: the same
+ * pid space, and one whose name says which machine it is of. `unknown` is everything else: two unknowns that happen
+ * to be equal, and another boot in a pid space that names no machine, where the folder may as well be another
+ * machine's (a root that is shared, or was moved) with its commands running there.
  */
 type OriginScope = "same" | "rebooted" | "unknown";
 
@@ -119,10 +146,13 @@ function originScopeOf(origin: FolderOrigin, host: FolderOrigin): OriginScope {
   ) {
     return "unknown";
   }
-  if (origin.bootId !== host.bootId) {
+  if (origin.bootId === host.bootId) {
+    return "same";
+  }
+  if (MACHINE_PID_DOMAIN.test(host.pidDomain)) {
     return "rebooted";
   }
-  return "same";
+  return "unknown";
 }
 
 /** What was read of a carried command: its launch record, and what the host says of the recorded process. */
@@ -145,15 +175,14 @@ function unresolved(reason: UnresolvedReason): CarriedClass {
 }
 
 /**
- * `gone` is said only on positive evidence: the machine has rebooted since, or the recorded shell does not lead its
- * group and the process table says no process of that group is left. A recorded shell that is merely not the one
- * running under its pid now proves nothing of what it left behind.
+ * `gone` is said only on positive evidence, and only of a launch this build recorded as one process: this machine
+ * has rebooted since, or the recorded shell does not lead its group and the process table says no process of that
+ * group is left. A recorded shell that is merely not the one running under its pid now proves nothing of what it
+ * left behind. A record that names no one process, or is an older build's, says nothing of which command it was, so
+ * it is not called gone after a reboot either: what it is evidence of stays unknown.
  */
 function carriedClassOf(read: CarriedRead): CarriedClass {
   const { launch, group } = read;
-  if (read.scope === "rebooted") {
-    return { kind: "gone" };
-  }
   if (read.scope === "unknown") {
     return unresolved("unverified");
   }
@@ -165,6 +194,9 @@ function carriedClassOf(read: CarriedRead): CarriedClass {
   }
   if (launch.kind === "ambiguous") {
     return unresolved("ambiguous");
+  }
+  if (read.scope === "rebooted") {
+    return { kind: "gone" };
   }
   if (group === undefined || group.kind === "unverified") {
     return unresolved("unverified");
@@ -199,22 +231,28 @@ function unresolvedWordsOf(reason: UnresolvedReason): string {
 }
 
 /**
+ * Whether a folder nobody holds is this machine's to remove at all: its launches were recorded here, on this boot
+ * or an earlier one, by positive proof. A folder that may be another machine's is kept whatever it records, and
+ * though it records nothing: whoever holds it may run where this host cannot see its lease.
+ */
+function isRecordedHere(scope: OriginScope): boolean {
+  return scope !== "unknown";
+}
+
+/**
  * Whether a folder nobody will take over may be removed: every command it records, for a row or for none, is
- * verified gone. One command not verified keeps the folder, and so does a folder whose records could not all be read,
- * which is decided before this is asked (`acp-carried-takeover.adapter.ts`).
+ * verified gone. One command not verified keeps the folder. So do a folder that is not this machine's to remove
+ * (`isRecordedHere`) and one whose records could not all be read: its caller decides both before this is asked.
  */
 function maySweep(commands: readonly CarriedClass[]): boolean {
   return commands.every((command) => command.kind === "gone");
 }
 
-/** The flag Desktop qualifies a resume with to begin another session from the one it names. */
-const FORK_FLAG = "--fork-session";
-
 /** What a translator was started with, as far as the sessions before it go. Its environment is no part of it. */
 interface StartedWith {
   readonly resume: string | undefined;
   readonly sessionId: string | undefined;
-  /** The arguments Desktop gave `claude`, read for the fork flag alone. */
+  /** The arguments Desktop gave `claude`, read for what qualifies the resume: a fork, or a second session named. */
   readonly argv: readonly string[];
   /** What its launcher said to it, on its own arguments. */
   readonly said: Partial<LauncherSaid>;
@@ -229,25 +267,65 @@ interface Provenance {
 }
 
 /**
- * A fork begins another session from the one it names: that session's commands stay that session's, so a fork
- * resumes nothing. A launcher counts only when the host answered for that very life of its pid: one that could not
- * be checked is no launcher, here and in the folders this translator makes.
+ * A launcher counts only when the host answered for that very life of its pid: one that could not be checked is no
+ * launcher, here and in the folders this translator makes.
+ *
+ * A fork begins another session from the one it names: that session's commands stay that session's, so a fork goes
+ * on with nothing, neither by the resume it qualifies nor by anything its launcher said of a clear. A resume given
+ * two sessions names no one session, so it goes on with nothing either: which of the two was meant is not guessed.
  */
 function provenanceOf(started: StartedWith): Provenance {
-  let runs = started.resume ?? started.sessionId;
-  let resumes = started.resume;
-  if (started.argv.includes(FORK_FLAG)) {
-    runs = started.sessionId;
-    resumes = undefined;
-  }
+  const selectors = sessionSelectorsOf(started.argv);
   let launcher: LauncherIdentity | undefined;
   if (started.life === "alive") {
     ({ launcher } = started.said);
   }
-  return {
-    session: { id: runs, launcher },
-    asked: { resumeId: resumes, succeeds: started.said.succeeds, launcher },
-  };
+  const nothing: AskedSession = { resumeId: undefined, succeeds: undefined, launcher };
+  if (selectors.isFork) {
+    return { session: { id: started.sessionId, launcher }, asked: nothing };
+  }
+  const session: FolderSession = { id: started.resume ?? started.sessionId, launcher };
+  if (selectors.isResumeContested) {
+    return { session, asked: nothing };
+  }
+  return { session, asked: { resumeId: started.resume, succeeds: started.said.succeeds, launcher } };
+}
+
+/** What is said of a launcher the host did not answer for as the very process it said it is. */
+const UNCHECKED_LAUNCHER: Readonly<Record<Exclude<LauncherLife, "alive"> | "unsaid", string>> = {
+  unsaid: "no launcher said which process it is",
+  gone: "the launcher it was told of is no such process any more",
+  unread: "the host did not answer for the launcher it was told of",
+};
+
+/**
+ * Why a translator that was told of a session before it goes on with none, as its log says it; nothing for one that
+ * was told of none, or that may ask for the one it was told of (`provenanceOf`). A fork alone is told of none: it
+ * begins a session of its own, which is what was asked.
+ */
+function refusedSuccessionOf(started: StartedWith): string | undefined {
+  const selectors = sessionSelectorsOf(started.argv);
+  const { succeeds } = started.said;
+  if (selectors.isFork) {
+    if (succeeds === undefined) {
+      return undefined;
+    }
+    return "it forks a session and was told it succeeds one";
+  }
+  if (started.resume === undefined && succeeds === undefined) {
+    return undefined;
+  }
+  if (selectors.isResumeContested) {
+    return "it was told to resume more than one session";
+  }
+  const { life } = started;
+  if (started.said.launcher === undefined || life === undefined) {
+    return UNCHECKED_LAUNCHER.unsaid;
+  }
+  if (life === "alive") {
+    return undefined;
+  }
+  return UNCHECKED_LAUNCHER[life];
 }
 
 export type { AskedSession, CarriedClass, OriginScope };
@@ -255,10 +333,12 @@ export {
   carriedClassOf,
   carriedLabelOf,
   GONE_SUMMARY,
+  isRecordedHere,
   mayAdopt,
   maySweep,
   originScopeOf,
   provenanceOf,
   refusalOf,
+  refusedSuccessionOf,
   unresolvedWordsOf,
 };

@@ -1,11 +1,10 @@
 import { expect, test } from "bun:test";
-import { HERE, PID, START } from "./_acp-carried-fixtures.ts";
+import { PID, START } from "./_acp-carried-fixtures.ts";
 import {
   type CarriedClass,
   carriedClassOf,
   maySweep,
   type OriginScope,
-  originScopeOf,
   refusalOf,
   unresolvedWordsOf,
 } from "./acp-carried-launches.policy.ts";
@@ -15,28 +14,12 @@ import type { LaunchIdentity } from "./acp-launch-identity.policy.ts";
 /*
  * What became of a command that outlived its connection, row by row: every reading of its launch record and of the
  * process it names, and when its folder may be removed. A wrong row here signals a process that only shares a pid,
- * or tells a person a running command has ended.
+ * or tells a person a running command has ended. Where a launch was recorded, which is asked first, is
+ * `acp-origin-proof.policy.test.ts`.
  */
 
 /** Words that would tell a person the command is over. */
 const AN_END = /no longer running|stopped|completed|failed/u;
-
-test.each([
-  { origin: HERE, host: HERE, scope: "same" },
-  { origin: { ...HERE, bootId: "boot-0" }, host: HERE, scope: "rebooted" },
-  { origin: { ...HERE, pidDomain: "pid:[2]" }, host: HERE, scope: "unknown" },
-  { origin: { ...HERE, bootId: undefined }, host: HERE, scope: "unknown" },
-  { origin: HERE, host: { ...HERE, bootId: undefined }, scope: "unknown" },
-  // Two unknowns that are equal are not a match.
-  {
-    origin: { pidDomain: undefined, bootId: undefined },
-    host: { pidDomain: undefined, bootId: undefined },
-    scope: "unknown",
-  },
-  { origin: { ...HERE, bootId: undefined }, host: { ...HERE, bootId: undefined }, scope: "unknown" },
-] as const)("launches recorded at $origin are $scope to a translator at $host", (given) => {
-  expect(originScopeOf(given.origin, given.host)).toBe(given.scope);
-});
 
 const ONE: LaunchIdentity = { kind: "one", pid: PID, start: START, form: "ticks" };
 const LIVE: WitnessedGroup = { kind: "live", pgid: PID };
@@ -193,12 +176,54 @@ const CLASSES: readonly ClassRow[] = [
     found: GONE,
   },
   {
+    label: "the machine rebooted and no process was read",
+    scope: "rebooted",
+    launch: ONE,
+    group: undefined,
+    isGroupEmpty: undefined,
+    found: GONE,
+  },
+  // A reboot says nothing of a record that names no one process: what it is evidence of stays unknown.
+  {
     label: "the machine rebooted and an older build recorded it",
     scope: "rebooted",
     launch: { kind: "unversioned" },
     group: undefined,
     isGroupEmpty: undefined,
-    found: GONE,
+    found: unknown("olderBuild"),
+  },
+  {
+    label: "the machine rebooted and its launch was not recorded",
+    scope: "rebooted",
+    launch: undefined,
+    group: undefined,
+    isGroupEmpty: undefined,
+    found: unknown("unidentified"),
+  },
+  {
+    label: "the machine rebooted and its launch names no one shell",
+    scope: "rebooted",
+    launch: { kind: "unidentified" },
+    group: undefined,
+    isGroupEmpty: undefined,
+    found: unknown("unidentified"),
+  },
+  {
+    label: "the machine rebooted and two launches claim it",
+    scope: "rebooted",
+    launch: { kind: "ambiguous" },
+    group: undefined,
+    isGroupEmpty: undefined,
+    found: unknown("ambiguous"),
+  },
+  // Where it was recorded is asked first: an older build's record from somewhere unknown is no more than unverified.
+  {
+    label: "it was recorded somewhere unknown by an older build",
+    scope: "unknown",
+    launch: { kind: "unversioned" },
+    group: undefined,
+    isGroupEmpty: undefined,
+    found: unknown("unverified"),
   },
 ];
 

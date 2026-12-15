@@ -2,7 +2,7 @@ import type { ProcessIdentity, Read } from "@seatd/host/process-facts.port";
 import { hostProcesses } from "../composition/platform.ts";
 import type { ClaudeLaunchArgs } from "./acp.types.ts";
 import type { AcpBridgeConfig } from "./acp-bridge-config.policy.ts";
-import { provenanceOf } from "./acp-carried-launches.policy.ts";
+import { provenanceOf, refusedSuccessionOf } from "./acp-carried-launches.policy.ts";
 import { type ConnectionWitnesses, createConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
 import { type LauncherLife, launcherLifeOf } from "./acp-launcher-identity.policy.ts";
 
@@ -13,6 +13,10 @@ import { type LauncherLife, launcherLifeOf } from "./acp-launcher-identity.polic
  * What a starting translator may take over of the sessions before it is said by its own arguments and by the host
  * (`provenanceOf`), never by its environment: Desktop's id for a session is a variable every process started under
  * that session inherits, a translator of another session nested in it among them, so it names nobody.
+ *
+ * The host is read once for the launcher, and only that very life of its pid is a launcher that was checked. One the
+ * host does not answer for, or answers for as another process, is none: a translator under it takes nothing over, and
+ * says so in its log, since the commands it would have taken are then shown as held elsewhere.
  */
 
 /** One read of the host for a pid; unreadable where the host has no process reads. */
@@ -37,13 +41,18 @@ function startedWitnessesOf(
   started: { readonly launch: ClaudeLaunchArgs; log(line: string): void },
 ): ConnectionWitnesses {
   const { launch } = started;
-  const { session, asked } = provenanceOf({
+  const startedWith = {
     resume: launch.resume,
     sessionId: launch.sessionId,
     argv: bridge.restArgv,
     said: bridge,
     life: launcherLifeNow(bridge),
-  });
+  };
+  const { session, asked } = provenanceOf(startedWith);
+  const refused = refusedSuccessionOf(startedWith);
+  if (refused !== undefined) {
+    started.log(`seatd-pipe: no earlier commands of the session are taken over: ${refused}`);
+  }
   const witnesses = createConnectionWitnesses({
     env: Bun.env,
     isScheduleDenied: bridge.isScheduleOwner === true,

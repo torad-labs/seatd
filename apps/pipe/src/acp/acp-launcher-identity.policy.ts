@@ -8,8 +8,10 @@ import type { ProcessIdentity, Read } from "@seatd/host/process-facts.port";
  *
  * The translator reads the host for that pid before it waits on anything, and again as long as it runs
  * (`acp-parent-watch.adapter.ts`). The launcher is alive only while the host answers for that pid with that very
- * start: no process, or another life of the pid, is a launcher that has died. This holds when a wrapper stands
- * between the two, where the translator's parent is the wrapper and says nothing of the launcher.
+ * start: no process, or another life of the pid, is a launcher that has died. A host that does not answer for the
+ * pid has not said the launcher lives, and nothing is done on its behalf that needs it alive: a session is not kept
+ * for it, and no conversation is handed on under it. This holds when a wrapper stands between the two, where the
+ * translator's parent is the wrapper and says nothing of the launcher.
  *
  * At a clear the launcher starts a new translator for a new conversation, and tells it which conversation it
  * succeeds (`--acp-succeeds=<session id>`): the commands the earlier conversation left running are then the new
