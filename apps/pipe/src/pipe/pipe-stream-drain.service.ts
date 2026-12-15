@@ -35,20 +35,33 @@ function runUntilDone<State>(
 }
 
 interface DrainTrigger {
-  readonly triggered: Promise<number>;
+  /** Remove the waiter as soon as its read completes, rather than retaining every lost race until exit. */
+  listen(wake: (ms: number) => void): () => void;
   trigger(graceMs: number): void;
 }
 
 /** Creates a one-shot trigger that switches a running stream read into bounded post-exit drain mode. */
 function createDrainTrigger(): DrainTrigger {
-  const deferred = Promise.withResolvers<number>();
-  let hasTriggered = false;
+  const waiters = new Set<(ms: number) => void>();
+  let grace: number | undefined;
   return {
-    triggered: deferred.promise,
-    trigger: (graceMs: number): void => {
-      if (!hasTriggered) {
-        hasTriggered = true;
-        deferred.resolve(graceMs);
+    listen(wake: (ms: number) => void): () => void {
+      if (grace === undefined) {
+        waiters.add(wake);
+      } else {
+        wake(grace);
+      }
+      return (): void => {
+        waiters.delete(wake);
+      };
+    },
+    trigger(graceMs: number): void {
+      if (grace === undefined) {
+        grace = graceMs;
+        for (const wake of waiters) {
+          wake(graceMs);
+        }
+        waiters.clear();
       }
     },
   };
@@ -97,18 +110,18 @@ async function nextReadOutcome(
   if (drain === undefined) {
     return toReadOutcome(await pending);
   }
-  type RaceEntry =
-    | { readonly kind: "read"; readonly result: IteratorResult<Uint8Array> }
-    | { readonly kind: "drain"; readonly graceMs: number };
-  const winner = await Promise.race([
-    pending.then((result): RaceEntry => ({ kind: "read", result })),
-    drain.triggered.then((graceMs): RaceEntry => ({ kind: "drain", graceMs })),
-  ]);
-  if (winner.kind === "drain") {
-    state.drainGraceMs = winner.graceMs;
-    return await readWithGrace(pending, winner.graceMs);
+  const closing = Promise.withResolvers<number>();
+  const release = drain.listen(closing.resolve);
+  try {
+    const winner = await Promise.race([pending, closing.promise]);
+    if (typeof winner === "number") {
+      state.drainGraceMs = winner;
+      return await readWithGrace(pending, winner);
+    }
+    return toReadOutcome(winner);
+  } finally {
+    release();
   }
-  return toReadOutcome(winner.result);
 }
 
 function cancelIterator(
@@ -144,7 +157,13 @@ async function readStreamWithDrain(
       cancelIterator(iterator, options.onError);
       return { kind: "done" };
     }
-    await options.onChunk(outcome.value);
+    try {
+      await options.onChunk(outcome.value);
+    } catch (error) {
+      // An abandoned but still open read end can leave a live writer stuck on a full pipe.
+      cancelIterator(iterator, options.onError);
+      throw error;
+    }
     return { kind: "continue", next: undefined };
   });
 }

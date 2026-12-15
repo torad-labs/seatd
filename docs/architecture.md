@@ -58,6 +58,15 @@ flowchart LR
 [Harness profiles](harness-profiles.md) provide program-specific behavior as data, not code.
 See the [CLI reference](cli-reference.md) for the commands that operate on seats.
 
+### Pipe Events v1
+
+An application can opt a launch into [Pipe Events](pipe-events.md). The launcher observes the child end of
+the pipes, not the Desktop interface: a daemon-injected message reaches the same input writer as caller
+bytes, and child output is observed before any Desktop translation by the launcher. Replacements get
+distinct child numbers. A private local socket fans out a bounded history and live events independently
+of daemon registration. The daemon's wire protocol, content-free subscriptions and durable inbox are
+unchanged. No event archive or new database is required.
+
 ### The Desktop return stream
 
 The launcher writes one stream to Desktop. A child seat and the program each know only their own tasks;

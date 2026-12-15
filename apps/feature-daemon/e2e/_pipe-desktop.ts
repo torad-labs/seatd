@@ -19,6 +19,7 @@ interface DesktopScene {
   readonly daemon: FleetDaemon;
   readonly workDir: string;
   readonly transcriptHome: string;
+  readonly events?: string;
 }
 
 interface DesktopSession {
@@ -63,7 +64,11 @@ async function desktopSession(
     transcript,
     sessionId,
   ]);
-  const desktop = Bun.spawn([process.execPath, PIPE_ENTRY, "--name", "desk", "--", program], {
+  const options = ["--name", "desk"];
+  if (scene.events !== undefined) {
+    options.push("--events", scene.events);
+  }
+  const desktop = Bun.spawn([process.execPath, PIPE_ENTRY, ...options, "--", program], {
     cwd: workDir,
     env: childEnvironment({ env: hostSessionEnv(hostSession) }, daemon.home.rootDir),
     stdin: "pipe",

@@ -1354,7 +1354,8 @@ Exit 0 on success or help, 1 on any error (including bad usage). No JSON output.
 ## Pipe seats: seatd-pipe
 
 ```
-seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--root PATH] [--] PROGRAM [ARGS...]
+seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--root PATH] [--events NEW_DIR] [--] PROGRAM [ARGS...]
+seatd-pipe --subscribe DIR
 ```
 
 Runs `PROGRAM` without a PTY while registering it on the roster as a *pipe seat*: listed, stoppable, and reachable
@@ -1367,6 +1368,8 @@ stdout for supported Desktop sessions.
 | `--program WORD` | program name | The program part of a generated name (does not change what runs). |
 | `--group GROUP` | ungrouped | Resource group. |
 | `--root PATH` | discovered | Daemon root. |
+| `--events NEW_DIR` | off | Publish [Pipe Events v1](pipe-events.md) in a new private directory. Raw I/O can contain secrets. |
+| `--subscribe DIR` | separate command | Stream that launcher's events as NDJSON. No input or control access. |
 
 Options take a separate value (no `=`) and go before the program. Absolute paths are used as given, relative paths
 containing `/` resolve from the working directory, and bare names use `PATH`. No shell is used; the daemon's launch

@@ -275,4 +275,4 @@ function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): P
   };
 }
 
-export { createPipeProcessDeps, writeStdoutWithBackpressure };
+export { childOf, createPipeProcessDeps, sinkOf, writeStdoutWithBackpressure };

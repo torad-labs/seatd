@@ -21,6 +21,8 @@ export interface PipeChild {
   readonly input: RelaySink | undefined;
   /** The program's stdout stream when `isStdoutRelayed` was requested; undefined when inherited directly. */
   readonly output?: AsyncIterable<Uint8Array> | undefined;
+  /** Admission failed: this stdout will never be given to a relay. */
+  abandonOutput?(): void;
   readonly exited: Promise<ChildExit>;
   signal(signal: string): void;
 }
