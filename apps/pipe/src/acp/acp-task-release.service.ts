@@ -24,11 +24,15 @@ interface BackgroundingAnswer {
   readonly isReleased: boolean;
   /** Why nothing was moved, when nothing was. */
   readonly reason: string;
+  /** False when the drawer has no row the request means: the work may still be a carried command's. */
+  readonly hasTask: boolean;
 }
 
 const NOT_RELEASABLE =
   "agy offers no way to move a running call to the background; a task is in the background only once agy leaves " +
   "it running";
+
+const NO_TASK = "no such task is running";
 
 /** True when the row's work holds no turn: `agy` left it running, or its turn was interrupted from under it. */
 function isRowReleased(state: DrawerState, name: string): boolean {
@@ -53,11 +57,11 @@ function backgroundingOf(state: DrawerState, request: BackgroundingRequest): Bac
   if (toolUseId !== undefined) {
     names = names.filter((name) => name === toolUseId);
   }
-  let answer: BackgroundingAnswer = { isReleased: true, reason: "" };
+  let answer: BackgroundingAnswer = { isReleased: true, reason: "", hasTask: true };
   if (names.length === 0) {
-    answer = { isReleased: false, reason: "no such task is running" };
+    answer = { isReleased: false, reason: NO_TASK, hasTask: false };
   } else if (!names.every((name) => isRowReleased(state, name))) {
-    answer = { isReleased: false, reason: NOT_RELEASABLE };
+    answer = { isReleased: false, reason: NOT_RELEASABLE, hasTask: true };
   }
   let outcome = "backgrounding_refused_not_released";
   if (answer.isReleased) {

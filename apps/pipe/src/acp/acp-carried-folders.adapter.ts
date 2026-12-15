@@ -6,6 +6,7 @@ import {
   readOwnerSync,
   readRowSync,
   readRowsSync,
+  type WitnessDirs,
 } from "../adapters/host-files/launch-carry-files.adapter.ts";
 import { removeLaunchWitnessDirSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
 import {
@@ -36,9 +37,6 @@ import type { ActiveTaskSummary } from "./acp-task.types.ts";
  * `acp-carried-class.adapter.ts`.
  */
 
-/** The most folders looked at under one recovery root: what bounds every search of them. */
-const FOLDERS_LISTED = 1024;
-
 interface RuntimeFoldersOptions {
   /** The runtime folders, in the order a witness tries them: the translator's own, whatever its `agy` is given. */
   readonly bases: readonly string[];
@@ -61,6 +59,11 @@ interface KeptFolder {
   /** Where the folder's launches were recorded, as its owner record has said since it was made. */
   readonly origin: FolderOrigin;
   readonly launches: WitnessLaunches;
+  /**
+   * The folder's records could not be read whole when it was kept: what it records is kept and shown as of a state
+   * not known, and nothing is done through it or removed from it.
+   */
+  readonly isUnproven: boolean;
 }
 
 /** Where a witness's folder is made: a root, and whether folders under it may outlive their connection. */
@@ -76,6 +79,8 @@ interface Runtime {
   readonly roots: readonly WitnessRoot[];
   /** The lease of every folder this translator holds: its open connections' and the ones it keeps. */
   readonly leases: Map<string, HeldPathLease>;
+  /** What this translator wrote of each folder it made, when it took the folder's lease. */
+  readonly made: Map<string, FolderOwner>;
   readonly kept: Map<string, KeptFolder>;
   readonly descriptions: Map<string, string>;
   /** The carried rows Desktop is shown now, by row. */
@@ -120,13 +125,16 @@ function beginFolder(runtime: Runtime, dir: string, generation: string): string 
     return undefined;
   }
   runtime.leases.set(dir, begun.value);
-  return ownerTextOf({ generation, origin: options.host, session: options.session });
+  const owner: FolderOwner = { generation, origin: options.host, session: options.session };
+  runtime.made.set(dir, owner);
+  return ownerTextOf(owner);
 }
 
 /** Removes a folder this translator holds, with everything it keeps of it, and gives its lease back for good. */
 function discardFolder(runtime: Runtime, dir: string): void {
   runtime.kept.get(dir)?.launches.close();
   runtime.kept.delete(dir);
+  runtime.made.delete(dir);
   const lease = runtime.leases.get(dir);
   runtime.leases.delete(dir);
   try {
@@ -192,10 +200,26 @@ function rowIn(folder: Pick<KeptFolder, "dir" | "generation">, rowId: string): C
   return row;
 }
 
-function keep(runtime: Runtime, dir: string, owner: FolderOwner): void {
+/**
+ * Keeps a folder whose lease is in hand, and lists its rows as running: Desktop was last told they were, and a list
+ * written before the next `agy` opens must not be without them. A row leaves that list only when it is ended.
+ */
+function keep(
+  runtime: Runtime,
+  dir: string,
+  held: { readonly owner: FolderOwner; readonly isUnproven: boolean; describe(rowId: string): string },
+): void {
   const { options } = runtime;
+  const { owner } = held;
+  for (const row of rowsIn(dir, owner.generation).rows) {
+    const taskId = row.rowId;
+    if (!runtime.listed.has(taskId)) {
+      runtime.listed.set(taskId, { taskId, taskType: "local_bash", description: held.describe(taskId) });
+    }
+  }
   runtime.kept.set(dir, {
     dir,
+    isUnproven: held.isUnproven,
     generation: owner.generation,
     origin: owner.origin,
     launches: witnessLaunchesOf({
@@ -209,17 +233,19 @@ function keep(runtime: Runtime, dir: string, owner: FolderOwner): void {
   });
 }
 
-/** The folders under the recovery roots that this translator does not hold. */
-function unheldDirsOf(runtime: Runtime): readonly string[] {
+/**
+ * Every folder under the recovery roots that this translator does not hold, and whether they are all of them: a root
+ * that could not be listed leaves them unknown.
+ */
+function unheldDirsOf(runtime: Runtime): WitnessDirs {
   const dirs: string[] = [];
+  let isComplete = true;
   for (const place of runtime.roots.filter((root) => root.isCarried)) {
-    for (const dir of listLaunchWitnessDirsSync(place.root, FOLDERS_LISTED)) {
-      if (!runtime.leases.has(dir)) {
-        dirs.push(dir);
-      }
-    }
+    const listed = listLaunchWitnessDirsSync(place.root);
+    isComplete &&= listed.isComplete;
+    dirs.push(...listed.dirs.filter((dir) => !runtime.leases.has(dir)));
   }
-  return dirs;
+  return { dirs, isComplete };
 }
 
 export type { KeptFolder, OwnerRead, RowsRead, Runtime, RuntimeFoldersOptions, WitnessRoot };

@@ -1,25 +1,25 @@
 import { readRowSync, removeRowSync } from "../adapters/host-files/launch-carry-files.adapter.ts";
-import { classIn, heldLaunchTokenIn } from "./acp-carried-class.adapter.ts";
 import {
   beginFolder,
   discardFolder,
-  type KeptFolder,
   ownerIn,
   type Runtime,
   type RuntimeFoldersOptions,
-  rowIn,
   rowsIn,
   unheldDirsOf,
   type WitnessRoot,
   witnessRootsOf,
 } from "./acp-carried-folders.adapter.ts";
 import {
-  type AskedSession,
-  originScopeOf,
-  refusalOf,
-  unresolvedWordsOf,
-} from "./acp-carried-launches.policy.ts";
-import { type CarriedRowRecord, isRowId, rowOf } from "./acp-carried-records.policy.ts";
+  carriedRowsOf,
+  carriedRowUnder,
+  removableRow,
+  stateOf,
+  stop,
+  watch,
+} from "./acp-carried-held.adapter.ts";
+import type { AskedSession } from "./acp-carried-launches.policy.ts";
+import { isRowId, rowOf } from "./acp-carried-records.policy.ts";
 import { releaseFolders, retireFolder, takeOverFolders } from "./acp-carried-takeover.adapter.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type {
@@ -61,76 +61,11 @@ interface RuntimeFolders {
   readonly carried: CarriedLaunches;
 }
 
-/** A row this translator may act on: recorded in a folder it keeps, whose lease it holds. */
-function heldRow(
-  runtime: Runtime,
-  rowId: string,
-): { readonly kept: KeptFolder; readonly row: CarriedRowRecord } | undefined {
-  if (!isRowId(rowId)) {
-    return undefined;
-  }
-  for (const kept of runtime.kept.values()) {
-    const row = rowIn(kept, rowId);
-    if (row !== undefined) {
-      return { kept, row };
-    }
-  }
-  return undefined;
-}
-
-function carriedRowsOf(runtime: Runtime): readonly CarriedRow[] {
-  const rows: CarriedRow[] = [];
-  for (const kept of runtime.kept.values()) {
-    for (const row of rowsIn(kept.dir, kept.generation).rows) {
-      rows.push({
-        rowId: row.rowId,
-        toolUseId: row.toolUseId,
-        taskType: "local_bash",
-        isBackgrounded: row.isBackgrounded,
-        generation: row.generation,
-        description: runtime.descriptions.get(row.rowId),
-      });
-    }
-  }
-  return rows;
-}
-
-async function stateOf(runtime: Runtime, rowId: string): Promise<CarriedState | undefined> {
-  const held = heldRow(runtime, rowId);
-  if (held === undefined) {
-    return undefined;
-  }
-  const found = await classIn(runtime, held.kept, held.row);
-  if (found.kind === "unresolved") {
-    return { kind: "unresolved", words: unresolvedWordsOf(found.reason) };
-  }
-  return found;
-}
-
-/**
- * Stops the row's command, when it is the very process its launch record names, running where the record was made;
- * else answers what it is, and signals nothing. The stop core verifies the process again before it signals.
- */
-async function stop(runtime: Runtime, rowId: string): Promise<CommandStopResult | undefined> {
-  const held = heldRow(runtime, rowId);
-  if (held === undefined) {
-    return undefined;
-  }
-  const found = await classIn(runtime, held.kept, held.row);
-  if (found.kind !== "restored") {
-    return { outcome: refusalOf(found) };
-  }
-  const token = heldLaunchTokenIn(runtime, held.kept, held.row);
-  if (token === "ambiguous") {
-    return { outcome: "ambiguous" };
-  }
-  return await held.kept.launches.stopCommand({ taskId: held.row.rowId, token });
-}
-
 function forget(runtime: Runtime, rowId: string): void {
   runtime.descriptions.delete(rowId);
   runtime.listed.delete(rowId);
-  const held = heldRow(runtime, rowId);
+  // A row two folders record, or one of a folder whose records are unproven, is never removed: it is evidence.
+  const held = removableRow(runtime, rowId);
   if (held === undefined) {
     return;
   }
@@ -167,7 +102,8 @@ function rowRecordIn(
 
 /**
  * Where a row this translator does not hold is recorded. Every folder under the recovery roots is asked, its own
- * included: one that could not be read leaves the row's absence unproven, and it is then said to be unread.
+ * included, however many there are: one that could not be read, or a root that could not be listed, leaves the row's
+ * absence unproven, and it is then said to be unread.
  */
 function whereIs(runtime: Runtime, rowId: string): RowPlace {
   if (!isRowId(rowId)) {
@@ -175,13 +111,18 @@ function whereIs(runtime: Runtime, rowId: string): RowPlace {
   }
   let place: RowPlace = "absent";
   try {
+    const unheld = unheldDirsOf(runtime);
+    if (!unheld.isComplete) {
+      // A root that could not be listed may hold the row: that it is nowhere is not known.
+      place = "unread";
+    }
     const folders = [
       ...[...runtime.kept.values()].map((kept) => ({
         dir: kept.dir,
         generation: kept.generation,
         isKept: true,
       })),
-      ...unheldDirsOf(runtime).map((dir) => ({ dir, generation: undefined, isKept: false })),
+      ...unheld.dirs.map((dir) => ({ dir, generation: undefined, isKept: false })),
     ];
     for (const folder of folders) {
       const found = rowRecordIn(folder, rowId);
@@ -206,19 +147,10 @@ function whereIs(runtime: Runtime, rowId: string): RowPlace {
 function carriedOf(runtime: Runtime): CarriedLaunches {
   return {
     rows: (): readonly CarriedRow[] => carriedRowsOf(runtime),
+    rowOf: (rowId: string): CarriedRow | undefined => carriedRowUnder(runtime, rowId),
     stateOf: (rowId: string): Promise<CarriedState | undefined> => stateOf(runtime, rowId),
     stop: (rowId: string): Promise<CommandStopResult | undefined> => stop(runtime, rowId),
-    watch: (rowId: string): Promise<boolean> | undefined => {
-      const held = heldRow(runtime, rowId);
-      if (held === undefined || originScopeOf(held.kept.origin, runtime.options.host) !== "same") {
-        return undefined;
-      }
-      const token = heldLaunchTokenIn(runtime, held.kept, held.row);
-      if (token === undefined || token === "ambiguous") {
-        return undefined;
-      }
-      return held.kept.launches.watchCommand?.({ taskId: held.row.rowId, token });
-    },
+    watch: (rowId: string): Promise<boolean> | undefined => watch(runtime, rowId),
     list: (row: ActiveTaskSummary): void => {
       runtime.listed.set(row.taskId, row);
     },
@@ -239,6 +171,7 @@ function createRuntimeFolders(options: RuntimeFoldersOptions): RuntimeFolders {
     options,
     roots: witnessRootsOf(options.bases),
     leases: new Map(),
+    made: new Map(),
     kept: new Map(),
     descriptions: new Map(),
     listed: new Map(),

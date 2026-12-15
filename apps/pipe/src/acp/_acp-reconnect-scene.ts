@@ -7,19 +7,17 @@ import {
 } from "./_acp-fake.ts";
 import { own, ownFolder } from "./_acp-owned-processes.ts";
 import { agentScript } from "./_acp-reconnect-agent.ts";
+import { connectionsOver, resumedOver } from "./_acp-reconnect-connections.ts";
 import { heldStates, type StateHold } from "./_acp-reconnect-holds.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type {
   AcpConnection,
-  AcpSessionDeps,
   JsonRecord,
   WakeupTranscriptStep,
   WakeupWatcher,
   WakeupWatchPort,
 } from "./acp.types.ts";
-import { parseAcpBridgeConfig } from "./acp-bridge-config.policy.ts";
-import { type ConnectionWitnesses, createConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
-import { hookEdgesOf } from "./acp-hook-edges.adapter.ts";
+import type { ConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 import { runAcpSession } from "./acp-session.service.ts";
@@ -66,10 +64,14 @@ interface ReconnectScene {
   say(text: string): void;
   /** Desktop's `stop_task` of a row, and its answer; `requestId` tells a second request of one row from the first. */
   stop(taskId: string, requestId?: string): Promise<JsonRecord | undefined>;
+  /** A control request of Desktop's, and its answer. */
+  control(requestId: string, request: JsonRecord): Promise<JsonRecord | undefined>;
   /** What the session logged, a line each. */
   readonly logs: readonly string[];
   /** Holds back what is found of the row's carried command (`_acp-reconnect-holds.ts`). */
   holdStateOf(rowId: string): StateHold;
+  /** The scene's translator lets its folders go, as one that exits does, and a later one of its session has them. */
+  handedOver(): Promise<ConnectionWitnesses>;
 }
 
 /** The translator's environment in the scene: the folders its witnesses are made in, and the PATH it finds `bash` on. */
@@ -79,64 +81,6 @@ function runtimeEnvOf(root: string): Record<string, string> {
     ["XDG_RUNTIME_DIR", root],
     ["PATH", Bun.env.PATH ?? "/usr/bin:/bin"],
   ]);
-}
-
-/** What the scene has started and must end: each agent's connection, owned from the tick that made it. */
-interface Ownership {
-  isOver(): boolean;
-  note(connection: AcpConnection): void;
-}
-
-/** The real hook edges over the scripted agent, each connection's witness the real one and noted as it is made. */
-async function connectionsOver(
-  root: string,
-  ownership: Ownership,
-): Promise<{
-  readonly startAgy: AcpSessionDeps["startAgy"];
-  readonly made: LaunchWitness[];
-  readonly witnesses: ConnectionWitnesses;
-}> {
-  const env = runtimeEnvOf(root);
-  const real = createConnectionWitnesses({ env, isScheduleDenied: false, log: (): void => undefined });
-  const made: LaunchWitness[] = [];
-  const witnesses: ConnectionWitnesses = {
-    ...real,
-    start: (childEnv?: Readonly<Record<string, string | undefined>>): LaunchWitness | undefined => {
-      const witness = real.start(childEnv);
-      if (witness !== undefined) {
-        made.push(witness);
-      }
-      return witness;
-    },
-  };
-  const bridge = {
-    ...parseAcpBridgeConfig(["--acp-bin", `${root}/agent`, "--acp-add-dir-flag=--add-dir"], root),
-    hasLaunchWitness: true,
-  };
-  const edges = await hookEdgesOf({
-    bridge,
-    cwd: `${root}/project`,
-    env,
-    configDir: undefined,
-    transcriptPathOf: (): undefined => undefined,
-    log: (): void => undefined,
-    resolve: (path: string): Promise<string | undefined> => Promise.resolve(path),
-    witnesses,
-  });
-  const startAgy: AcpSessionDeps["startAgy"] = (...args: Parameters<AcpSessionDeps["startAgy"]>) => {
-    if (ownership.isOver()) {
-      return Promise.resolve({ connection: undefined, reason: "the scene is over" });
-    }
-    // The agent is spawned inside this call, and `then` of a settled promise runs in the next microtask, before the
-    // runner can run a timer: no timeout falls between the process existing and the scene owning it.
-    return edges.startAgy(...args).then((result) => {
-      if (result.connection !== undefined) {
-        ownership.note(result.connection);
-      }
-      return result;
-    });
-  };
-  return { startAgy, made, witnesses };
 }
 
 /** What a scripted agent wrote to `path`; nothing before it wrote anything. */
@@ -150,6 +94,7 @@ async function textOf(path: string): Promise<string> {
 
 /** What the scene's tests drive: the session's input and answers, and the scripted agents' wire. */
 function sceneOver(options: {
+  readonly handedOver: ReconnectScene["handedOver"];
   readonly root: string;
   readonly made: readonly LaunchWitness[];
   readonly connections: readonly AcpConnection[];
@@ -162,6 +107,11 @@ function sceneOver(options: {
 }): ReconnectScene {
   const { root, made, connections, harness, stdin } = options;
   let requests = 0;
+  const control = async (id: string, request: JsonRecord): Promise<JsonRecord | undefined> => {
+    stdin.push(controlLine(id, request));
+    await waitUntil(() => findControlReply(harness.emitted, id) !== undefined, `the reply to ${id}`);
+    return findControlReply(harness.emitted, id);
+  };
   return {
     witnesses: made,
     emitted: harness.emitted,
@@ -169,6 +119,7 @@ function sceneOver(options: {
     transcriptSays: options.transcriptSays,
     logs: options.logs,
     holdStateOf: options.holdStateOf,
+    handedOver: options.handedOver,
     agentsStarted: (): number => connections.length,
     crashAgent: (index: number): void => {
       const connection = connections[index];
@@ -193,16 +144,14 @@ function sceneOver(options: {
       stdin.push({ type: "user", uuid: `u-${requests}`, message: { role: "user", content: text } });
       requests += 1;
     },
-    stop: async (taskId: string, requestId?: string): Promise<JsonRecord | undefined> => {
-      const id = requestId ?? `stop-${taskId}`;
+    stop: (taskId: string, requestId?: string): Promise<JsonRecord | undefined> => {
       const request = wireObject([
         ["subtype", "stop_task"],
         ["task_id", taskId],
       ]);
-      stdin.push(controlLine(id, request));
-      await waitUntil(() => findControlReply(harness.emitted, id) !== undefined, `the reply to ${id}`);
-      return findControlReply(harness.emitted, id);
+      return control(requestId ?? `stop-${taskId}`, request);
     },
+    control,
   };
 }
 
@@ -250,7 +199,11 @@ async function inReconnectScene(body: (scene: ReconnectScene) => Promise<void>):
   const connections: AcpConnection[] = [];
   let isOver = false;
   let witnesses: ConnectionWitnesses | undefined;
-  const endWitnesses = own(() => witnesses?.closeAll());
+  let later: ConnectionWitnesses | undefined;
+  const endWitnesses = own(() => {
+    witnesses?.closeAll();
+    later?.closeAll();
+  });
   const endProcesses = own(() => {
     isOver = true;
     // A turn left open ends with its agent, which ends the session's wait on it.
@@ -268,20 +221,26 @@ async function inReconnectScene(body: (scene: ReconnectScene) => Promise<void>):
       agentScript(root, { ...agent, crashMethod: CRASH_METHOD, sayMethod: SAY_METHOD }),
     );
     await Bun.$`chmod 700 ${root}/agent`.quiet();
-    const over = await connectionsOver(root, {
-      isOver: (): boolean => isOver,
-      note: (connection: AcpConnection): void => {
-        connections.push(connection);
+    const over = await connectionsOver(
+      { root, env: runtimeEnvOf(root) },
+      {
+        isOver: (): boolean => isOver,
+        note: (connection: AcpConnection): void => {
+          connections.push(connection);
+        },
       },
-    });
+    );
     ({ witnesses } = over);
     const session = sessionOver(over, stdin);
     ({ running } = session);
     const { harness, said } = session;
     const isSceneOver = (): boolean => isOver;
-    await body(
-      sceneOver({ root, made: over.made, connections, harness, stdin, ...said, isOver: isSceneOver }),
-    );
+    const handedOver = async (): Promise<ConnectionWitnesses> => {
+      later = await resumedOver(runtimeEnvOf(root), over.witnesses);
+      return later;
+    };
+    const drive = { root, made: over.made, connections, harness, stdin, ...said, handedOver };
+    await body(sceneOver({ ...drive, isOver: isSceneOver }));
   } finally {
     endProcesses();
     await running;

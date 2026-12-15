@@ -24,6 +24,8 @@ const TASK_TYPES: ReadonlySet<string> = new Set(["local_bash"]);
 const LAUNCH_TOKEN = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u;
 /** What a row's record says of its launch while its invocation was bound to none yet. */
 const PENDING_LAUNCH = "pending";
+/** What it says while none was bound and no name `agy` gave is that invocation's alone: nothing is looked up for it. */
+const UNNAMED_LAUNCH = "unnamed";
 
 /**
  * Whose a folder's commands are now: the session its holder runs, and the launcher that started that holder. Both
@@ -75,9 +77,12 @@ interface CarriedRowRecord {
   readonly launchName: string;
   /**
    * The launch the row's invocation was bound to on its own connection, by its token; `conflict` when what the
-   * witness recorded could not be one launch of that invocation alone; nothing when none was known yet.
+   * witness recorded could not be one launch of that invocation alone; nothing when none was known yet and the launch
+   * recorded under `launchName` may be taken for it; `unnamed` when none was known and none may be: its only name is a
+   * call id that named another invocation of its connection too, so a launch recorded under it is not known to be
+   * this row's, whatever other rows the folder still records.
    */
-  readonly launch: string | "conflict" | undefined;
+  readonly launch: string | "conflict" | "unnamed" | undefined;
   readonly taskType: string;
   readonly isBackgrounded: boolean;
 }
@@ -186,14 +191,20 @@ function isRecordableRow(
     ROW_ID.test(row.rowId) &&
     launchNameOfTask(row.toolUseId) !== undefined &&
     launchNameOfTask(row.launchName) !== undefined &&
-    (row.launch === undefined || row.launch === "conflict" || LAUNCH_TOKEN.test(row.launch))
+    (row.launch === undefined ||
+      row.launch === "conflict" ||
+      row.launch === UNNAMED_LAUNCH ||
+      LAUNCH_TOKEN.test(row.launch))
   );
 }
 
 /** A row's launch as its record says it; `unread` for anything a record of this format does not say. */
-function launchOfRecord(said: string | undefined): string | "conflict" | undefined | "unread" {
+function launchOfRecord(said: string | undefined): CarriedRowRecord["launch"] | "unread" {
   if (said === PENDING_LAUNCH) {
     return undefined;
+  }
+  if (said === UNNAMED_LAUNCH) {
+    return UNNAMED_LAUNCH;
   }
   if (said === "conflict" || (said !== undefined && LAUNCH_TOKEN.test(said))) {
     return said;

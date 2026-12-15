@@ -109,8 +109,10 @@ type CarriedState =
 type RowPlace = "absent" | "elsewhere" | "unversioned" | "unread";
 
 interface CarriedLaunches {
-  /** The rows still recorded, read now. */
+  /** The rows still recorded, read now: every one, each id once. */
   rows(): readonly CarriedRow[];
+  /** The row recorded under `rowId`, read from its own record and from no listing; nothing when none is held. */
+  rowOf(rowId: string): CarriedRow | undefined;
   /** What the host says of the row's command now. Nothing is signalled. */
   stateOf(rowId: string): Promise<CarriedState | undefined>;
   /** Stops the row's command through its own folder's witness, as `ConnectionLaunches.stopCommand` does. */

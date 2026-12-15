@@ -2,6 +2,7 @@ import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { readLaunchArrivalsSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
 import { hostStartForm } from "../composition/platform.ts";
 import { originScopeOf } from "./acp-carried-launches.policy.ts";
+import { afterSignal, deliveryOfFailure, type SignalDelivery } from "./acp-command-signal.policy.ts";
 import { type RecordScope, type WitnessedGroup, witnessedGroupOf } from "./acp-command-stop.policy.ts";
 import { forgetIntent, markOf, noteIntent, noteSent } from "./acp-command-stop-markers.adapter.ts";
 import {
@@ -111,7 +112,7 @@ function signalWitnessed(
     readonly ownForm: ArrivalForm | undefined;
     readonly scope: RecordScope;
   },
-): "sent" | "no_group" | "refused" | Exclude<WitnessedGroup, { readonly kind: "live" }> {
+): SignalDelivery | Exclude<WitnessedGroup, { readonly kind: "live" }> {
   const { ownForm, scope } = how;
   const group = witnessedGroupOf(launch, { fact: how.facts.fact(launch.pid), ownForm, scope });
   if (group.kind !== "live") {
@@ -121,15 +122,11 @@ function signalWitnessed(
     process.kill(-group.pgid, "SIGTERM");
     return "sent";
   } catch (error: unknown) {
-    const code = errorCode(error);
-    if (code === "ESRCH") {
-      return "no_group";
-    }
-    if (code !== "EPERM") {
+    const delivery = deliveryOfFailure(errorCode(error));
+    if (delivery === undefined) {
       throw error;
     }
-    // A group of processes that have all exited refuses the signal on macOS; so does one this user may not signal.
-    return "refused";
+    return delivery;
   }
 }
 
@@ -148,24 +145,34 @@ async function signalOnce(
     return { outcome: "unverified" };
   }
   const done = signalWitnessed(launch, { facts: how.facts, ownForm: stops.ownForm, scope: stops.scope });
-  if (done === "sent") {
+  if (typeof done !== "string") {
+    forgetIntent(place, launch.token);
+    return await refusedAnswer(stops, { taskId: how.taskId, group: done });
+  }
+  const next = afterSignal(done);
+  if (next.mark === "sent") {
     noteSent(place, launch.token);
+  } else {
+    forgetIntent(place, launch.token);
+  }
+  if (next.answer === "joined") {
     // A watch begun for an interrupt is this stop's too: the launch is signalled once, and watched once.
     return await joinedAnswer(stops, group);
   }
-  forgetIntent(place, launch.token);
-  if (done === "no_group") {
+  if (next.answer === "none") {
     return { outcome: "none" };
   }
-  if (done === "refused") {
-    return await unsignalledAnswer(stops, { ...group, why: "the system refused the signal" });
-  }
-  return await refusedAnswer(stops, { taskId: how.taskId, group: done });
+  return await unsignalledAnswer(stops, { ...group, why: "the system refused the signal" });
 }
 
 /** What stopping a command did: its witnessed group signalled once and watched, or why nothing was signalled. */
 async function stopCommandUnder(stops: Stops, target: CommandStopTarget): Promise<CommandStopResult> {
   const { place } = stops;
+  if (stops.isClosed) {
+    // Its connection ended, or its folder was let go: whoever holds the folder now makes its stops, and nobody here.
+    place.log?.(`seatd-pipe: stop_task ${target.taskId}: nothing was signalled; its connection is closed`);
+    return { outcome: "unverified" };
+  }
   const launch = recordedLaunchOf(place, target);
   if ("outcome" in launch) {
     return launch;
@@ -210,7 +217,7 @@ async function stopCommandUnder(stops: Stops, target: CommandStopTarget): Promis
  */
 function watchCommandUnder(stops: Stops, target: CommandStopTarget): Promise<boolean> | undefined {
   const launch = recordedLaunchOf(stops.place, target);
-  if ("outcome" in launch) {
+  if (stops.isClosed || "outcome" in launch) {
     return undefined;
   }
   const watched = stops.watched.get(launch.token);

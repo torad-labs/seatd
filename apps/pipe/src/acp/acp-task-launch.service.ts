@@ -38,12 +38,27 @@ function isSoleUse(state: DrawerState, record: TaskLifecycle): boolean {
   return record.hasCall && record.sequence === 1 && state.lifecycle.byCall.get(record.callId) === record;
 }
 
-/** Each row Desktop is shown for the invocation is recorded again, now with the launch it is bound to. */
+/** Each row Desktop is shown for the invocation is recorded again, with what is known of its launch now. */
 function recordRows(state: DrawerState, record: TaskLifecycle): void {
   for (const name of [record.faceId, record.alias]) {
     const tracked = state.trackedTasks.get(name ?? "");
     if (name !== undefined && tracked !== undefined && state.lifecycle.byRow.get(tracked.rowId) === record) {
-      state.deps.launchBindings?.noteRow?.(witnessedRowOf(record, { ...tracked, toolUseId: name }));
+      state.deps.launchBindings?.noteRow?.(witnessedRowOf(state, record, { ...tracked, toolUseId: name }));
+    }
+  }
+}
+
+/**
+ * A call id was used again: no invocation under it is its sole use any more, so the rows of an earlier one that is
+ * still bound to no launch are recorded again, as rows no launch may be looked up for by that id.
+ */
+function demoteEarlierUses(state: DrawerState, record: TaskLifecycle): void {
+  if (record.sequence === 1 || !record.hasCall) {
+    return;
+  }
+  for (const earlier of new Set(state.lifecycle.byRow.values())) {
+    if (earlier !== record && earlier.callId === record.callId && earlier.launch === undefined) {
+      recordRows(state, earlier);
     }
   }
 }
@@ -97,8 +112,31 @@ function bindLaunch(state: DrawerState, record: TaskLifecycle | undefined): void
   }
 }
 
+/**
+ * What a row's record says of its invocation's launch: the one it is bound to, or that it is bound to none. Bound to
+ * none, a later translator may take the launch recorded under the invocation's name for it only while that name is
+ * this invocation's alone: its task's name, or its call's own id while no other invocation bears it. A call id used
+ * again names none of its invocations, then or later, whichever of their rows are still shown.
+ */
+function recordedLaunchOf(state: DrawerState, record: TaskLifecycle): WitnessedRow["launch"] {
+  if (record.launch !== undefined) {
+    return record.launch;
+  }
+  let isNamedAlone = isSoleUse(state, record);
+  if (record.alias !== undefined) {
+    // A task known by its own name alone is its name's first use or it is not the only one that name has meant.
+    isNamedAlone =
+      state.lifecycle.byAlias.get(record.alias) === record && (record.hasCall || record.sequence === 1);
+  }
+  if (isNamedAlone) {
+    return undefined;
+  }
+  return "unnamed";
+}
+
 /** What the connection's witness is told of a row Desktop is shown for the invocation. */
 function witnessedRowOf(
+  state: DrawerState,
   record: TaskLifecycle,
   row: Pick<WitnessedRow, "rowId" | "toolUseId" | "taskType" | "isBackgrounded" | "description">,
 ): WitnessedRow {
@@ -106,7 +144,7 @@ function witnessedRowOf(
     rowId: row.rowId,
     toolUseId: row.toolUseId,
     launchName: record.alias ?? record.callId,
-    launch: record.launch,
+    launch: recordedLaunchOf(state, record),
     taskType: row.taskType,
     isBackgrounded: row.isBackgrounded,
     description: row.description,
@@ -127,17 +165,19 @@ function noteRow(
   if (record === undefined) {
     return;
   }
-  // Bound before the row is the invocation's: the rows it already has are recorded again, and this one once, below.
+  // Bound before the row is the invocation's: its rows are recorded below, this one among them.
   bindLaunch(state, record);
+  demoteEarlierUses(state, record);
   if (row.isTask) {
     record.taskRowId = row.rowId;
   } else {
     record.callRowId = row.rowId;
   }
   state.lifecycle.byRow.set(row.rowId, record);
-  const tracked = state.trackedTasks.get(name);
-  if (record.owner === "launch" && tracked !== undefined) {
-    state.deps.launchBindings?.noteRow?.(witnessedRowOf(record, { ...tracked, toolUseId: name }));
+  if (record.owner === "launch") {
+    // Every row of the invocation is recorded under the one name it is now known by, so that its rows are told
+    // from another invocation's by that name wherever they are read again.
+    recordRows(state, record);
   }
 }
 

@@ -14,6 +14,9 @@ import { completeTrackedTask } from "./acp-turn-tasks.service.ts";
  * command's launch is seen gone, by the watch begun at the interrupt or by a later stop that found nothing running.
  * Nothing here signals anything, and only the launch's group seen gone is taken for an end.
  *
+ * A command `agy` left running of its own accord ends here too, when a stop of it finds its launch gone and `agy`
+ * reports nothing of it within a moment: a row verified to run nothing is not left listed for good.
+ *
  * An end seen here is one nobody reported: how the command ended is not known, so its row is told no terminal status.
  * It is told that it no longer runs and leaves the list of running rows, as the row of a command an earlier
  * connection started is (`acp-carried-launches.service.ts`). It is called stopped only when a Stop of this session
@@ -23,20 +26,60 @@ import { completeTrackedTask } from "./acp-turn-tasks.service.ts";
 /** Who saw the launch's group gone: the watch begun at the interrupt, or a Desktop stop with nothing to signal. */
 type SeenBy = "watch" | "stop";
 
-/**
- * Retires the row of a command not seen to end since its turn was interrupted, now that its launch was seen gone.
- * True when it ended here. Any other row is left alone: what `agy` reports of it is the command's own outcome.
- */
-function endUnconfirmedCommand(state: DrawerState, taskId: string, seenBy: SeenBy): boolean {
+/** Ends the row as one whose command no longer runs and whose outcome nobody reported: no terminal status. */
+function endUnreported(state: DrawerState, taskId: string, outcome: string): boolean {
   const record = lifecycleOfName(state, taskId);
-  if (record?.phase !== "unconfirmed" || isDrawerClosed(state)) {
-    return false;
-  }
   if (!completeTrackedTask(state, taskId, { status: "unreported", summary: GONE_SUMMARY })) {
     return false;
   }
-  logLifecycle(state, { record, outcome: `interrupted_exit_seen_by_${seenBy}` });
+  logLifecycle(state, { record, outcome });
   return true;
+}
+
+/**
+ * A command `agy` left running was seen gone by a stop that found nothing to signal, and `agy` has reported no end
+ * of it. `agy` is left a moment to report the command's own outcome, which ends the row as that. If none comes, the
+ * row ends here with no terminal status, when it is still the same row of the same invocation, bound to the same
+ * launch and still not ended.
+ */
+async function endReleasedUnlessReported(state: DrawerState, taskId: string): Promise<void> {
+  const record = lifecycleOfName(state, taskId);
+  const rowId = state.trackedTasks.get(taskId)?.rowId;
+  const launch = record?.launch;
+  if (record === undefined || rowId === undefined) {
+    return;
+  }
+  await Bun.sleep(state.deps.stopSettleMs ?? STOP_SETTLE_MS);
+  const isSame =
+    lifecycleOfName(state, taskId) === record &&
+    state.trackedTasks.get(taskId)?.rowId === rowId &&
+    record.launch === launch &&
+    record.phase === "released";
+  if (isSame && !isDrawerClosed(state)) {
+    endUnreported(state, taskId, "released_exit_seen_by_stop");
+  }
+}
+
+/**
+ * Retires the row of a command whose launch was seen gone with no end reported. A command not seen to end since its
+ * turn was interrupted ends at once: true when it ended here. A command `agy` left running, seen gone by a stop, ends
+ * after `agy` was left a moment to report it (`endReleasedUnlessReported`). Any other row is left alone: what `agy`
+ * reports of it is the command's own outcome.
+ */
+function endUnconfirmedCommand(state: DrawerState, taskId: string, seenBy: SeenBy): boolean {
+  const record = lifecycleOfName(state, taskId);
+  if (record === undefined || isDrawerClosed(state)) {
+    return false;
+  }
+  if (record.phase === "unconfirmed") {
+    return endUnreported(state, taskId, `interrupted_exit_seen_by_${seenBy}`);
+  }
+  if (record.phase === "released" && record.owner === "launch" && seenBy === "stop") {
+    endReleasedUnlessReported(state, taskId).catch((error: unknown): void => {
+      state.deps.log?.(`seatd-pipe: the end of a released command was not drawn (${describeError(error)})`);
+    });
+  }
+  return false;
 }
 
 /**

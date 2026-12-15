@@ -118,12 +118,14 @@ test("Desktop is told work is in the background only when agy released it, and a
   expect(scene.drawer.backgroundingOf({ requestId: "r2", toolUseId: taskName(STEP_B) })).toEqual({
     isReleased: true,
     reason: "",
+    hasTask: true,
   });
   // One call is still in the foreground, so "everything" is not in the background.
   expect(scene.drawer.backgroundingOf({ requestId: "r3", toolUseId: undefined }).isReleased).toBe(false);
   expect(scene.drawer.backgroundingOf({ requestId: "r4", toolUseId: "nothing" })).toEqual({
     isReleased: false,
     reason: "no such task is running",
+    hasTask: false,
   });
   expect(scene.drawer.backgroundTasks("call-a")).toBe(false);
 

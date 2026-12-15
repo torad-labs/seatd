@@ -32,6 +32,8 @@ const AT_ONCE_MS = 20;
 /** Longer than the wait of no length the session is given here, so what a stop's watch saw has been drawn. */
 const DRAWN_MS = 20;
 const FAILURE_CODE = 3;
+/** Long enough that what `agy` reports right after a stop comes before the row would be retired unreported. */
+const AGY_FIRST_MS = 5000;
 /** The id each reply carries of the one stop these tests ask. */
 const STOP_1 = wireObject([["request_id", "stop-1"]]);
 /** Words of the command these tests run that no log line may carry. */
@@ -138,8 +140,8 @@ test("a stop of a command whose processes cannot be told apart is refused as uns
   });
 });
 
-test("a stop of a command that had failed by itself says it is no longer running, and the row ends once, as failed, never as stopped", async () => {
-  await inSessionScene(async (world) => {
+test("a stop of a command that had failed by itself says it is no longer running, and the row ends once, as agy then reports it failed, never as stopped", async () => {
+  const body = async (world: SessionScene): Promise<void> => {
     const shell = await served(world, {
       callId: "call-a",
       step: STEP,
@@ -163,7 +165,10 @@ test("a stop of a command that had failed by itself says it is no longer running
     expect(stopLogs(world, "stop-1")).toEqual([
       logLine({ event: "answered", rest: "outcome=none reply=error" }),
     ]);
-  });
+  };
+  // `agy` is left long enough to report: with no report at all the row is retired unreported
+  // (`acp-session-stop-unreported.service.integration.test.ts`).
+  await inSessionScene(body, { stopSettleMs: AGY_FIRST_MS });
 });
 
 test.each([

@@ -1,3 +1,4 @@
+import { writeRowSync } from "../adapters/host-files/launch-carry-files.adapter.ts";
 import {
   readLaunchArrivalsSync,
   readLaunchTokenSync,
@@ -11,7 +12,7 @@ import {
   rowsIn,
 } from "./acp-carried-folders.adapter.ts";
 import { type CarriedClass, carriedClassOf, originScopeOf } from "./acp-carried-launches.policy.ts";
-import type { CarriedRowRecord, FolderOrigin } from "./acp-carried-records.policy.ts";
+import { type CarriedRowRecord, type FolderOrigin, rowTextOf } from "./acp-carried-records.policy.ts";
 import { type GroupReads, groupStateFrom, groupStateOf } from "./acp-command-group.adapter.ts";
 import { type WitnessedGroup, witnessedGroupOf } from "./acp-command-stop.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
@@ -27,6 +28,7 @@ import { launchNameOfTask } from "./acp-launch-witness.policy.ts";
 /** A folder's rows, read whole or not, among which one row's launch is told from another's. */
 interface RowsOfFolder extends RowsRead {
   readonly dir: string;
+  log?(line: string): void;
 }
 
 /** The token of the one launch the folder's witness recorded under a name `agy` gave. */
@@ -38,15 +40,47 @@ function namedTokenIn(dir: string, given: string): string | "ambiguous" | undefi
   return readLaunchTokenSync(dir, name);
 }
 
+/** The token a row lays claim to: the one it was bound to, or the one recorded under its name while it is pending. */
+function claimedTokenIn(dir: string, row: CarriedRowRecord): string | undefined {
+  if (row.launch === "conflict" || row.launch === "unnamed") {
+    return undefined;
+  }
+  const token = row.launch ?? namedTokenIn(dir, row.launchName);
+  if (token === "ambiguous") {
+    return undefined;
+  }
+  return token;
+}
+
+/**
+ * Records, for good, that none of `rows` is of a launch that can be told: each claimed a launch another invocation's
+ * row claims too. It is written so that the refusal holds whichever of the rows is still recorded later: a row is
+ * never taken to be a launch's because the row that disputed it is gone.
+ */
+function refuseRows(folder: RowsOfFolder, rows: readonly CarriedRowRecord[]): void {
+  for (const row of rows) {
+    try {
+      writeRowSync(folder.dir, row.rowId, rowTextOf({ ...row, launch: "conflict" }));
+    } catch (error: unknown) {
+      folder.log?.(`seatd-pipe: a carried row's refusal could not be recorded (${describeError(error)})`);
+    }
+  }
+}
+
 /**
  * The launch a row is of, by its token. A row whose invocation was bound to a launch on its own connection names
- * that launch, and nothing is looked up. A row recorded before any launch was bound is of the one launch recorded
- * under the name `agy` gave its invocation, and only while no other row of the folder is of that launch: with
- * another, or with a row of the folder unread, which of them the launch is cannot be told, and it is nobody's.
+ * that launch, and nothing is looked up. A row recorded as bound to none, under a name that is its invocation's alone,
+ * is of the one launch recorded under that name; a row recorded as having no such name is of no launch that can be
+ * told, whatever else the folder records. Rows under one name are one invocation's. When a row of another name lays
+ * claim to the same launch, the launch is nobody's and every row that claims it is recorded as refused; with a row of
+ * the folder unread, which of them the launch is cannot be told just now.
  */
 function launchTokenIn(folder: RowsOfFolder, row: CarriedRowRecord): string | "ambiguous" | undefined {
   if (row.launch === "conflict") {
     return "ambiguous";
+  }
+  if (row.launch === "unnamed") {
+    return undefined;
   }
   if (row.launch !== undefined) {
     return row.launch;
@@ -55,13 +89,12 @@ function launchTokenIn(folder: RowsOfFolder, row: CarriedRowRecord): string | "a
   if (token === undefined || token === "ambiguous") {
     return token;
   }
-  const isAnothers = folder.rows.some(
-    (other) =>
-      other.rowId !== row.rowId &&
-      (other.launch === token ||
-        (other.launch === undefined && namedTokenIn(folder.dir, other.launchName) === token)),
-  );
-  if (isAnothers || !folder.isComplete) {
+  if (!folder.isComplete) {
+    return "ambiguous";
+  }
+  const claimants = folder.rows.filter((other) => claimedTokenIn(folder.dir, other) === token);
+  if (claimants.some((other) => other.launchName !== row.launchName)) {
+    refuseRows(folder, [row, ...claimants.filter((other) => other.rowId !== row.rowId)]);
     return "ambiguous";
   }
   return token;
@@ -106,6 +139,14 @@ async function classOf(
   return carriedClassOf({ scope, launch, group, isGroupEmpty });
 }
 
+function rowsOfFolder(runtime: Runtime, folder: Pick<KeptFolder, "dir" | "generation">): RowsOfFolder {
+  return {
+    dir: folder.dir,
+    ...rowsIn(folder.dir, folder.generation),
+    log: (line: string): void => runtime.options.log(line),
+  };
+}
+
 /** What the host says now of the command a row records, in the folder it was recorded in. */
 function classIn(
   runtime: Runtime,
@@ -114,7 +155,7 @@ function classIn(
 ): Promise<CarriedClass> {
   let launch: LaunchIdentity | undefined;
   try {
-    launch = launchIn({ dir: folder.dir, ...rowsIn(folder.dir, folder.generation) }, row);
+    launch = launchIn(rowsOfFolder(runtime, folder), row);
   } catch (error: unknown) {
     runtime.options.log(`seatd-pipe: a carried launch could not be read (${describeError(error)})`);
   }
@@ -128,7 +169,7 @@ function heldLaunchTokenIn(
   row: CarriedRowRecord,
 ): string | "ambiguous" | undefined {
   try {
-    return launchTokenIn({ dir: folder.dir, ...rowsIn(folder.dir, folder.generation) }, row);
+    return launchTokenIn(rowsOfFolder(runtime, folder), row);
   } catch (error: unknown) {
     runtime.options.log(`seatd-pipe: a carried launch could not be read (${describeError(error)})`);
     return undefined;

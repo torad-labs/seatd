@@ -15,7 +15,7 @@ import {
   rowsIn,
   unheldDirsOf,
 } from "./acp-carried-folders.adapter.ts";
-import { type AskedSession, mayAdopt, maySweep } from "./acp-carried-launches.policy.ts";
+import { type AskedSession, carriedLabelOf, mayAdopt, maySweep } from "./acp-carried-launches.policy.ts";
 import { type FolderOwner, ownerTextOf } from "./acp-carried-records.policy.ts";
 import { type GroupReads, groupReadsOfOnePass } from "./acp-command-group.adapter.ts";
 import { describeError } from "./acp-error.policy.ts";
@@ -33,9 +33,9 @@ import { type LaunchIdentity, launchIdentityOf } from "./acp-launch-identity.pol
  * owner record is changed by rename alone, so it is whole or the one before. Letting a folder go is giving its lease
  * back, which the host also does for a translator that dies.
  *
- * Taking over and sweeping are bounded: the folders of each recovery root are listed once, at start, up to a bound,
- * and at most `FOLDERS_SWEPT` of those nobody holds are swept, beginning each time at another, over at most
- * `LAUNCHES_SWEPT` recorded launches. A folder is swept only when every command it records is verified gone and its
+ * Taking over looks at every folder under the recovery roots, once, at start: which folder is this session's is never
+ * decided by a sample. Sweeping is what is bounded: at most `FOLDERS_SWEPT` of the folders nobody holds are swept,
+ * beginning each time at another, over at most `LAUNCHES_SWEPT` recorded launches. A folder is swept only when every command it records is verified gone and its
  * records were read whole: a record that could not be read, or one past a bound, keeps the folder. Folders that are
  * nobody's to sweep are never among the ones counted, so they keep no other from being looked at.
  */
@@ -45,7 +45,18 @@ const FOLDERS_SWEPT = 64;
 /** The most recorded launches one start asks the host about, over all the folders it sweeps. */
 const LAUNCHES_SWEPT = 4096;
 
-/** A connection closed: its folder is kept while it records a row, and removed whole otherwise. */
+/** What a row of a folder this translator made itself says: what it was shown as, or the label of one never known. */
+function ownWordsOf(runtime: Runtime): (rowId: string) => string {
+  return (rowId: string): string => runtime.descriptions.get(rowId) ?? carriedLabelOf(rowId);
+}
+
+/**
+ * A connection closed. Its folder is removed whole only when it is known to record no row: made with no lease, so
+ * that it could never outlive its connection, or read whole under its lease and found to record none. Otherwise it
+ * is kept, with what only a running connection needs withdrawn. A folder whose owner record cannot be read now is
+ * kept by what this translator wrote of it when it made it, and as unproven: nothing of it is removed, and its rows
+ * are shown as of a state not known.
+ */
 function retireFolder(runtime: Runtime, dir: string): void {
   if (!runtime.leases.has(dir)) {
     // Made without a lease, so nobody may take it over: it goes with its connection.
@@ -53,33 +64,56 @@ function retireFolder(runtime: Runtime, dir: string): void {
     return;
   }
   const read = ownerIn(runtime, dir);
-  if (read === undefined) {
-    discardFolder(runtime, dir);
+  const owner = read?.owner ?? runtime.made.get(dir);
+  if (owner === undefined) {
+    // Nothing says what the folder is of. It is left as it is, for whoever can read it, and its lease given back.
+    runtime.options.log(
+      "seatd-pipe: a runtime folder's owner could not be read; the folder is left as it is",
+    );
+    runtime.leases.get(dir)?.release();
+    runtime.leases.delete(dir);
     return;
   }
-  const rows = rowsIn(dir, read.owner.generation);
+  const rows = rowsIn(dir, owner.generation);
   if (rows.isComplete && rows.rows.length === 0) {
     discardFolder(runtime, dir);
     return;
   }
+  const isUnproven = read === undefined;
+  if (isUnproven) {
+    runtime.options.log(
+      `seatd-pipe: a runtime folder's owner could not be read; its ${rows.rows.length} row(s) are kept as unresolved`,
+    );
+  }
   retireLaunchWitnessDirSync(dir);
-  keep(runtime, dir, read.owner);
+  keep(runtime, dir, { owner, isUnproven, describe: ownWordsOf(runtime) });
 }
 
-/** Keeps a folder whose lease is in hand as this translator's own, of the session it runs. */
+/**
+ * Keeps a folder whose lease is in hand as this translator's own, of the session it runs. What the folder records
+ * is read first: its owner record names this session only once its rows were read whole under the lease. A folder
+ * whose rows could not all be read is held as unproven, its owner record left as it was.
+ */
 function adopt(
   runtime: Runtime,
   dir: string,
   held: { readonly lease: HeldPathLease; readonly owner: FolderOwner },
 ): void {
   const { owner } = held;
-  writeOwnerSync(dir, ownerTextOf({ ...owner, session: runtime.options.session }));
+  const rows = rowsIn(dir, owner.generation);
+  const isUnproven = !rows.isComplete;
+  if (!isUnproven) {
+    writeOwnerSync(dir, ownerTextOf({ ...owner, session: runtime.options.session }));
+  }
   retireLaunchWitnessDirSync(dir);
   runtime.leases.set(dir, held.lease);
-  keep(runtime, dir, owner);
-  const { rows } = rowsIn(dir, owner.generation);
+  keep(runtime, dir, { owner, isUnproven, describe: carriedLabelOf });
+  let how = "";
+  if (isUnproven) {
+    how = ", not all of them read: kept as unresolved";
+  }
   runtime.options.log(
-    `seatd-pipe: took over the commands of connection ${owner.generation} (${rows.length} row(s))`,
+    `seatd-pipe: took over the commands of connection ${owner.generation} (${rows.rows.length} row(s)${how})`,
   );
 }
 
@@ -107,7 +141,9 @@ function launchesIn(
   pass.launchesLeft -= asked;
   try {
     return [
-      ...rows.rows.map((row) => launchIn({ dir: folder.dir, ...rows }, row)),
+      ...rows.rows.map((row) =>
+        launchIn({ dir: folder.dir, ...rows, log: (line: string): void => runtime.options.log(line) }, row),
+      ),
       ...launches.entries.map((entry) => launchIdentityOf(entry.text)),
     ];
   } catch (error: unknown) {
@@ -186,8 +222,14 @@ function takeOrLeave(runtime: Runtime, dir: string, asked: AskedSession): boolea
 
 function takeOverFolders(runtime: Runtime, asked: AskedSession): { readonly swept: Promise<void> } {
   const { options } = runtime;
+  const found = unheldDirsOf(runtime);
+  if (!found.isComplete) {
+    options.log(
+      "seatd-pipe: the runtime folders could not all be listed; what an earlier session left may be missed",
+    );
+  }
   // A folder with no owner record this build reads is another build's, or nobody's: it is never taken or removed.
-  const unheld = unheldDirsOf(runtime).filter((dir) => takeOrLeave(runtime, dir, asked));
+  const unheld = found.dirs.filter((dir) => takeOrLeave(runtime, dir, asked));
   const pass: SweepPass = { reads: groupReadsOfOnePass(), launchesLeft: LAUNCHES_SWEPT };
   const left = sweptOf(unheld).map((dir) => sweep(runtime, dir, pass));
   // The session does not wait on what nobody uses, and a folder not swept now is looked at next start.
@@ -207,6 +249,7 @@ function releaseFolders(runtime: Runtime): void {
     kept.launches.close();
   }
   runtime.kept.clear();
+  runtime.made.clear();
   runtime.leases.clear();
   for (const lease of leases) {
     lease.release();

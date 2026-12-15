@@ -9,6 +9,7 @@ import { describeError } from "./acp-error.policy.ts";
 import type { FrameContext } from "./acp-frames.policy.ts";
 import type { CarriedLaunches, CarriedRow, CarriedState } from "./acp-session-deps.types.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import type { ActiveTaskSummary } from "./acp-task.types.ts";
 
 /*
  * The rows of commands that outlived the `agy` connection they were started on (`acp-carried-launches.policy.ts`):
@@ -76,13 +77,23 @@ function descriptionOf(row: CarriedRow): string {
   return row.description ?? carriedLabelOf(row.rowId);
 }
 
-/** Lists the running rows again, the carried ones among them, on the open drawer or with none open. */
+/**
+ * Lists the running rows again, the carried ones among them, on the open drawer or with none open. With no `agy`
+ * open the list is still the whole of what runs: the schedules the session runs itself, and every carried row not
+ * yet ended, drawn on a connection or not. Desktop replaces its list with each one it is given, so a list short of a
+ * row would tell it the row had ended.
+ */
 function relist(state: AcpSessionState, port: CarriedLaunches): void {
   if (state.live !== undefined) {
     state.live.drawer.relistBackgroundTasks();
     return;
   }
-  state.deps.writeLine(backgroundTasksChangedFrame(contextOf(state), port.listed()));
+  const schedules: ActiveTaskSummary[] = (state.ownedSchedules?.active() ?? []).map((task) => ({
+    taskId: task.id,
+    taskType: "local_bash",
+    description: task.description ?? "Scheduled wakeup",
+  }));
+  state.deps.writeLine(backgroundTasksChangedFrame(contextOf(state), [...schedules, ...port.listed()]));
 }
 
 /** The one end of a carried command a Stop of this session ended. */

@@ -49,11 +49,20 @@ function answer(
   );
 }
 
-/** The late end of a carried command that outlived its stop's wait: its row ends once it is seen gone. */
+/**
+ * The late end of a carried command that outlived its stop's wait: its row ends once it is seen gone. It ends as
+ * stopped when this stop's signal is known to have been sent, and with no terminal status when nothing says a signal
+ * was: an exit nobody is known to have caused is not called a stop.
+ */
 async function endOnceSeen(
   state: AcpSessionState,
   port: CarriedLaunches,
-  pending: { readonly requestId: string; readonly row: CarriedRow; readonly ended: Promise<boolean> },
+  pending: {
+    readonly requestId: string;
+    readonly row: CarriedRow;
+    readonly ended: Promise<boolean>;
+    readonly how: "stopped" | "gone";
+  },
 ): Promise<void> {
   const { row } = pending;
   const hasEnded = await pending.ended;
@@ -73,7 +82,7 @@ async function endOnceSeen(
   );
   if (hasEnded) {
     await Bun.sleep(state.deps.stopSettleMs ?? STOP_SETTLE_MS);
-    endRow(state, port, { row, how: "stopped" });
+    endRow(state, port, { row, how: pending.how });
   }
 }
 
@@ -100,15 +109,10 @@ async function stopCarriedRow(
   if (port === undefined) {
     return false;
   }
-  const row = port.rows().find((carried) => carried.rowId === asked.rowId);
+  // The row is looked up by its own record, never in a listing: a row one listing left out is still this one's.
+  const row = port.rowOf(asked.rowId);
   if (row === undefined) {
-    // Not a row this translator holds. That it is nobody's is said only when every place it could be was read.
-    const verdict = UNHELD[port.whereIs(asked.rowId)];
-    if (verdict === undefined) {
-      return false;
-    }
-    answer(state, port, { ...asked, verdict });
-    return true;
+    return answerUnheld(state, port, asked);
   }
   const view = viewOf(state, row.rowId);
   view.isStopping = true;
@@ -119,9 +123,27 @@ async function stopCarriedRow(
     view.isStopping = false;
   }
   if (result === undefined) {
-    return false;
+    // The row was let go while its command was looked at: nothing was signalled, and it is answered as found now.
+    return answerUnheld(state, port, asked);
   }
   answerStop(state, port, { ...asked, row, result });
+  return true;
+}
+
+/**
+ * Answers a Stop of a row this translator does not hold, by where the row is recorded. False when it is nobody's,
+ * which is said only when every place it could be was read.
+ */
+function answerUnheld(
+  state: AcpSessionState,
+  port: CarriedLaunches,
+  asked: { readonly requestId: string; readonly rowId: string },
+): boolean {
+  const verdict = UNHELD[port.whereIs(asked.rowId)];
+  if (verdict === undefined) {
+    return false;
+  }
+  answer(state, port, { ...asked, verdict });
   return true;
 }
 
@@ -141,10 +163,15 @@ function answerStop(
   const verdict: StopVerdict = { owner: "command", outcome: result.outcome };
   if (result.outcome === "stopped") {
     endRow(state, port, { row, how: "stopped" });
-  } else if (result.outcome === "pending") {
-    view.isSignalled = true;
+  } else if (result.outcome === "pending" || result.outcome === "uncertain") {
+    // Only a signal known to have been sent makes the exit that follows a stop.
+    let how: "stopped" | "gone" = "gone";
+    if (result.outcome === "pending") {
+      view.isSignalled = true;
+      how = "stopped";
+    }
     const { requestId } = made;
-    endOnceSeen(state, port, { requestId, row, ended: result.ended }).catch((error: unknown): void => {
+    endOnceSeen(state, port, { requestId, row, ended: result.ended, how }).catch((error: unknown): void => {
       state.deps.log(`seatd-pipe: a carried command's late end was not drawn (${describeError(error)})`);
     });
   } else if (result.outcome === "none" || view.isSeenGone) {

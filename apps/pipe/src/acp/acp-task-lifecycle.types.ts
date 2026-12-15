@@ -84,9 +84,11 @@ interface WitnessedRow {
   readonly launchName: string;
   /**
    * The launch the invocation is bound to, by its token; `conflict` when what was recorded could not be one launch
-   * of this invocation alone; nothing while no launch of it is known yet.
+   * of this invocation alone; nothing while no launch of it is known yet and `launchName` is this invocation's alone
+   * to be looked up by; `unnamed` while none is known and it has no such name, because its only one is a call id that
+   * `agy` has used for more than one invocation.
    */
-  readonly launch: string | "conflict" | undefined;
+  readonly launch: string | "conflict" | "unnamed" | undefined;
   readonly taskType: string;
   readonly isBackgrounded: boolean;
   /** What the row says. It is kept in this process alone, and never written. */

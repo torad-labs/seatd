@@ -26,7 +26,9 @@ const GROUP_ENTERS = 0o750;
 const ANYBODY_ENTERS = 0o755;
 const BOUND = 64;
 const SAID = /\S/u;
-const LISTED = 1024;
+/** More folders than a listing was once cut off at, and more rows than a folder's were. */
+const MANY_FOLDERS = 1030;
+const MANY_ROWS = 300;
 const scratchDirs: string[] = [];
 
 // Integration tests run concurrently, so folders are removed once every test is done.
@@ -145,8 +147,39 @@ test("only real private folders with a witness's name are listed under the recov
   mkdirSync(`${root}/other-folder`, { mode: PRIVATE_FOLDER });
   // What a folder's lease keeps beside it is not a folder.
   record(`${real}.lock`, "");
-  expect(listLaunchWitnessDirsSync(root, LISTED)).toEqual([real]);
-  expect(listLaunchWitnessDirsSync(`${root}/none`, LISTED)).toEqual([]);
+  expect(listLaunchWitnessDirsSync(root)).toEqual({ dirs: [real], isComplete: true });
+  // A root that is not there has no folders; one that cannot be listed leaves them unknown.
+  expect(listLaunchWitnessDirsSync(`${root}/none`)).toEqual({ dirs: [], isComplete: true });
+  chmodSync(root, ANYBODY_ENTERS);
+  expect(listLaunchWitnessDirsSync(root)).toEqual({ dirs: [], isComplete: false });
+  chmodSync(root, PRIVATE_FOLDER);
+});
+
+test("every folder under the recovery root is listed, and every row of a folder is read, however many there are", () => {
+  const root = scratch();
+  const dirs: string[] = [];
+  for (let made = 0; made < MANY_FOLDERS; made += 1) {
+    const dir = `${root}/seatd-pipe-launches-${crypto.randomUUID()}`;
+    mkdirSync(dir, { mode: PRIVATE_FOLDER });
+    dirs.push(dir);
+  }
+  const listed = listLaunchWitnessDirsSync(root);
+  expect(listed.isComplete).toBe(true);
+  const inOrder = (names: readonly string[]): readonly string[] =>
+    names.toSorted((one, other) => one.localeCompare(other));
+  expect(inOrder(listed.dirs)).toEqual(inOrder(dirs));
+
+  const [dir] = dirs;
+  mkdirSync(`${dir}/rows`, { mode: PRIVATE_FOLDER });
+  const rows: string[] = [];
+  for (let made = 0; made < MANY_ROWS; made += 1) {
+    const rowId = `acp-task-${crypto.randomUUID()}`;
+    record(`${dir}/rows/${rowId}.json`, "{}\n");
+    rows.push(rowId);
+  }
+  const read = readRowsSync(dir ?? "");
+  expect(read.isComplete).toBe(true);
+  expect(inOrder(read.entries.map((entry) => entry.name))).toEqual(inOrder(rows));
 });
 
 test("a folder's rows are read whole or said to be incomplete: a record on its way into place is passed over, and nothing else is", () => {

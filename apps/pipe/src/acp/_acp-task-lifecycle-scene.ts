@@ -9,8 +9,10 @@ import { createTurnDrawer, type TurnDrawer } from "./acp-turn.service.ts";
  * (`acp-task-lifecycle.service.test.ts`, `acp-task-release.service.test.ts`): what `agy` says is given to it as ACP
  * updates, and what Desktop is told is read from the frames it writes. The connection's launch witness is a real
  * folder, written as the hook writes it and read through the connection's own bindings
- * (`_acp-task-lifecycle-witness.ts`). What the system would say of a launch's processes is the edge: the launches the
- * drawer asked to have watched are a table, each settled as the test says the process table showed.
+ * (`_acp-task-lifecycle-witness.ts`), and a launch is watched by the connection's real watch over that folder and the
+ * host's own process reads. No shell runs in this scene, so no launch of it is one the watch can verify, and it
+ * watches none: what a watch does when a command's processes are seen gone is tested over real shells
+ * (`acp-task-unconfirmed.service.integration.test.ts`).
  */
 
 const CLOCK = 1_700_000_000_000;
@@ -43,11 +45,6 @@ interface Scene {
   readonly logs: string[];
   /** The connection's launch witness; none for a connection that has none. */
   readonly witness: SceneWitness | undefined;
-  /**
-   * The launches the drawer asked to have watched, by the token it asked with. The test settles each as the process
-   * table would have it: `true` once the launch's group is seen gone, `false` when the connection closes first.
-   */
-  readonly watches: Map<string, PromiseWithResolvers<boolean>>;
 }
 
 interface SceneOptions {
@@ -55,12 +52,13 @@ interface SceneOptions {
   readonly isWitnessed?: boolean;
   /** The connection's number; none for a connection that gives none. */
   readonly generation?: string | undefined;
+  /** How long `agy` is left to report a command seen gone before its row ends; no wait unless given. */
+  readonly stopSettleMs?: number;
 }
 
 function sceneOf(options: SceneOptions = {}): Scene {
   const frames: JsonRecord[] = [];
   const logs: string[] = [];
-  const watches = new Map<string, PromiseWithResolvers<boolean>>();
   let generation: string | undefined = GENERATION;
   if ("generation" in options) {
     ({ generation } = options);
@@ -89,22 +87,15 @@ function sceneOf(options: SceneOptions = {}): Scene {
     log,
     transcript: { readExisting: () => Promise.resolve(undefined), appendLine: () => Promise.resolve() },
     generation,
-    // No wait is left for `agy`'s own report once a launch is seen gone: each test says which came first.
-    stopSettleMs: 0,
+    // No wait is left for `agy`'s own report once a launch is seen gone, unless a test says which came first.
+    stopSettleMs: options.stopSettleMs ?? 0,
     ...(witness !== undefined && {
       launchBindings: witness.bindings,
-      watchLaunch: (target: CommandStopTarget): Promise<boolean> | undefined => {
-        if (target.token === undefined) {
-          return undefined;
-        }
-        const watch = watches.get(target.token) ?? Promise.withResolvers<boolean>();
-        watches.set(target.token, watch);
-        return watch.promise;
-      },
+      watchLaunch: (target: CommandStopTarget): Promise<boolean> | undefined => witness.watch(target),
     }),
   });
   drawer.beginTurn({ model: "gem", isSilent: false });
-  return { drawer, frames, logs, witness, watches };
+  return { drawer, frames, logs, witness };
 }
 
 /** The name `agy` gives the task it leaves of the call made at `step`. */

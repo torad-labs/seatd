@@ -118,10 +118,18 @@ async function cancelQueuedMessage(
  */
 function handleBackgroundTasksControl(state: AcpSessionState, requestId: string, request: JsonRecord): void {
   const toolUseId = stringField(request, "tool_use_id");
-  const answer = state.live?.drawer.backgroundingOf({ requestId, toolUseId }) ?? {
+  let answer = state.live?.drawer.backgroundingOf({ requestId, toolUseId }) ?? {
     isReleased: false,
     reason: "the session has no agent connection",
+    hasTask: false,
   };
+  // A command that outlived its connection holds no turn: it is in the background, with an `agy` open or none.
+  const carried = (state.deps.carriedLaunches?.rows() ?? []).filter(
+    (row) => toolUseId === undefined || row.toolUseId === toolUseId,
+  );
+  if (!answer.hasTask && carried.length > 0) {
+    answer = { isReleased: true, reason: "", hasTask: true };
+  }
   if (answer.isReleased) {
     state.deps.writeLine(controlOk(requestId, { backgrounded: true }));
     return;

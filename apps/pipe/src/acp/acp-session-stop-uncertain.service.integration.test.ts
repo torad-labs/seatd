@@ -22,6 +22,8 @@ const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; don
 const AT_ONCE_MS = 20;
 /** Long enough for a signal that was sent to have been said by the job, and for a watch's end to have been drawn. */
 const SETTLE_MS = 300;
+/** Long enough that what `agy` reports once the command is gone comes before the row would be retired unreported. */
+const AGY_FIRST_MS = 5000;
 const UNCERTAIN =
   "stop_task: an earlier stop of this command was begun and it is not known whether SIGTERM was sent, " +
   "so it was not sent again; the command stays listed until it ends, and seatd-pipe does not force it";
@@ -64,7 +66,8 @@ test("a stop of a command whose earlier stop may or may not have been sent says 
         expect(isProcessRunning(shell.pid)).toBe(true);
         expect(world.ends(STEP)).toEqual([]);
 
-        // The command ends, by the test's hand. The watch of an uncertain stop ends no row, and claims no stop.
+        // The command ends, by the test's hand. The watch of an uncertain stop claims no stop: `agy` is left its
+        // moment to report the command's own outcome.
         endGroup();
         await shell.exited;
         expect((await said.rest()).split("\n").filter((line) => line === "term")).toEqual([]);
@@ -78,11 +81,14 @@ test("a stop of a command whose earlier stop may or may not have been sent says 
         );
         expect(stopLogs).toEqual([
           `seatd-pipe: stop_task answered (request=stop-1 generation=unknown task=${taskOf(STEP)} owner=command outcome=uncertain reply=error)`,
+          `seatd-pipe: stop_task settled (request=stop-1 generation=unknown task=${taskOf(STEP)} owner=command outcome=seen_ended)`,
         ]);
       } finally {
         endGroup();
       }
     },
-    { observeMs: AT_ONCE_MS },
+    // `agy` is left long enough to report: with no report at all the row is retired unreported
+    // (`acp-session-stop-unreported.service.integration.test.ts`).
+    { observeMs: AT_ONCE_MS, stopSettleMs: AGY_FIRST_MS },
   );
 });

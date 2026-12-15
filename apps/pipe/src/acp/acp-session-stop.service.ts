@@ -115,17 +115,29 @@ function endStopped(state: AcpSessionState, stop: RowStop): void {
 }
 
 /**
- * The late end of a command that outlived its stop's wait. `agy` is left a moment to report it first: what `agy`
- * says is the command's own outcome, and the task ends once, with whichever report reaches it first.
+ * The late end of a command that outlived its stop's wait. After a stop that signalled it, `agy` is left a moment to
+ * report it first: what `agy` says is the command's own outcome, and the task ends once, with whichever report
+ * reaches it first. After a stop that may or may not have signalled it, its exit is an end nobody reported: the row
+ * is told that it no longer runs and leaves the list (`acp-task-unconfirmed.service.ts`), and is never called stopped.
  */
-async function endOnceSeen(state: AcpSessionState, stop: RowStop, ended: Promise<boolean>): Promise<void> {
-  const hasEnded = await ended;
+async function endOnceSeen(
+  state: AcpSessionState,
+  stop: RowStop,
+  late: { readonly ended: Promise<boolean>; readonly how: "stopped" | "unreported" },
+): Promise<void> {
+  const hasEnded = await late.ended;
   let outcome = "connection_closed";
   if (hasEnded) {
     outcome = "seen_ended";
   }
   note(state, stop, { event: "settled", owner: "command", outcome });
   if (!hasEnded) {
+    return;
+  }
+  if (late.how === "unreported") {
+    if (!state.isClosed && state.live === stop.live) {
+      stop.live.drawer.endUnconfirmedTask(stop.taskId);
+    }
     return;
   }
   await Bun.sleep(state.deps.stopSettleMs ?? STOP_SETTLE_MS);
@@ -159,7 +171,7 @@ async function stopCommandTask(
     answer(state, stop, { owner: "command", outcome: "stopped" });
     return;
   }
-  if (result.outcome !== "pending") {
+  if (result.outcome !== "pending" && result.outcome !== "uncertain") {
     // Nothing was signalled. A group verified gone is the end of a command no one is left to report the end of.
     if (result.outcome === "none" && state.live === stop.live) {
       stop.live.drawer.endUnconfirmedTask(stop.taskId);
@@ -167,12 +179,17 @@ async function stopCommandTask(
     answer(state, stop, { owner: "command", outcome: result.outcome });
     return;
   }
-  if (state.live === stop.live) {
-    stop.live.drawer.noteStopPending(stop.taskId);
+  // Only a signal known to have been sent makes the exit that follows a stop.
+  let how: "stopped" | "unreported" = "unreported";
+  if (result.outcome === "pending") {
+    how = "stopped";
+    if (state.live === stop.live) {
+      stop.live.drawer.noteStopPending(stop.taskId);
+    }
   }
-  answer(state, stop, { owner: "command", outcome: "pending" });
+  answer(state, stop, { owner: "command", outcome: result.outcome });
   // Not an immediate reply still under way: the request is answered, and a command may outlive the session.
-  void endOnceSeen(state, stop, result.ended).catch((error: unknown): void => {
+  void endOnceSeen(state, stop, { ended: result.ended, how }).catch((error: unknown): void => {
     state.deps.log(
       `seatd-pipe: stop_task ${stop.taskId}: its late end was not drawn (${describeError(error)})`,
     );

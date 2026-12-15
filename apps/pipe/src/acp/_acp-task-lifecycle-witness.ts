@@ -2,15 +2,21 @@ import {
   announceLaunchSync,
   createLaunchWitnessDirSync,
 } from "../adapters/host-files/launch-witness-files.adapter.ts";
-import { ownFolder } from "./_acp-owned-processes.ts";
+import { hostProcesses } from "../composition/platform.ts";
+import { here } from "./_acp-launch-stops-scene.ts";
+import { own, ownFolder } from "./_acp-owned-processes.ts";
+import { witnessLaunchesOf } from "./acp-command-stop.adapter.ts";
 import { launchBindingsOf } from "./acp-launch-bindings.adapter.ts";
+import type { CommandStopTarget } from "./acp-session-deps.types.ts";
 import type { LaunchBindings } from "./acp-task-lifecycle.types.ts";
 
 /*
  * The launch witness of the drawer scene (`_acp-task-lifecycle-scene.ts`): a real witness folder of the scene's own.
  * A launch is recorded in it by the writer the hook itself records one with, and the drawer reads it through the
  * bindings a connection is given. Nothing stands in for either: a name two launches were announced under reads as
- * ambiguous because the folder says so. The folder is the test file's to remove (`endOwned`).
+ * ambiguous because the folder says so. A launch is watched by the connection's own watch over that folder
+ * (`witnessLaunchesOf`) and the host's process reads, with nothing in its place. The folder and the watch are the test
+ * file's to end (`endOwned`).
  */
 
 /** A launch as the hook is asked about it: the names `agy` gave it, the call's id first, and the step it is of. */
@@ -26,6 +32,8 @@ interface SceneWitness {
   announce(launch: AnnouncedLaunch): string;
   /** The token of the launch announced at `step`. */
   tokenAt(step: number): string;
+  /** The connection's real watch of a launch: nothing for a launch no shell recorded itself under. */
+  watch(target: CommandStopTarget): Promise<boolean> | undefined;
 }
 
 function sceneWitness(conversationId: string, log: (line: string) => void): SceneWitness {
@@ -33,8 +41,17 @@ function sceneWitness(conversationId: string, log: (line: string) => void): Scen
   ownFolder(root);
   const dir = createLaunchWitnessDirSync(root, "witness", { hooksJson: "{}", shims: [] });
   const tokens = new Map<number, string>();
+  const launches = witnessLaunchesOf({
+    witnessDir: dir,
+    facts: hostProcesses,
+    origin: here(),
+    host: here(),
+    log,
+  });
+  own(() => launches.close());
   return {
     bindings: launchBindingsOf({ dir }, log),
+    watch: (target: CommandStopTarget): Promise<boolean> | undefined => launches.watchCommand?.(target),
     announce: (launch: AnnouncedLaunch): string => {
       const [callId] = launch.names;
       if (callId === undefined) {
