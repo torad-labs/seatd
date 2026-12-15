@@ -383,42 +383,88 @@ changes `seatd-pipe` alone: the daemon, the database and the wire protocol are a
 migrated. What changed is what a translator keeps in its private runtime folder: one
 `seatd-pipe-launches-<uuid>` folder for each connection to `agy`, in `seatd-pipe-recovery-<uid>` under
 `$XDG_RUNTIME_DIR`, else `$TMPDIR`, else `/tmp`, as the translator's own environment has them (each folder mode
-0700, each file 0600):
+0700, each record 0600; the shell shims, which are run, 0700). Where a folder cannot be made there, or its lease
+cannot be taken, the connection's folder is temporary: its commands can be stopped while the connection lasts, it
+goes with the connection, and nothing of it is carried. Where no folder can be made at all, or launches are not
+witnessed (`--acp-launch-witness=off`), the connection records no launch and Stop on its commands is refused. In
+each of these cases a command row still shown when the connection closes is not dropped: it stays listed as "State
+unknown", with its Stop refused, for as long as that translator runs. In a folder that is kept:
 
-- The record of each command it launches now begins with a version (`v1`) and holds the shell's pid with that pid's
-  exact start, where it held the pid and a second.
-- New: `owner.json` (the connection the folder was made for, where its launches were recorded, the session whose
-  commands these are now and the launcher that ran it, as a pid and its exact start), one `rows/<row>.json` for each row Desktop is still shown (with the launch that row is bound to, once it is), and `signalled/<launch>` for a command a Stop
-  has begun to signal: it is written before the signal and completed after it, and no later Stop signals a
+- The record of each command it launches is now one line, `v1 <pid> <form> <start>`: a version, the shell's pid
+  and that pid's start in the host's own form (`ticks`, clock ticks since boot, on Linux; `micros`, microseconds,
+  on macOS), where it held the pid and a second. The shim no longer writes it. It has `seatd-pipe` itself record
+  it (`seatd-pipe --acp-launch-start`), which reads the start from the host; where that cannot be done the
+  launch's record names no process, and the command runs all the same. A start to the second (`ctime`), as an
+  earlier build's shim could write, is still read and is never grounds for a signal. The hook's records and the
+  shell's arrival are written under the same private-file rule they are read under, and what cannot be written
+  under it is written nowhere else. A command call the hook could not record is denied: `agy` is told nothing was
+  started. An arrival that could not be recorded leaves the launch unidentified, and Stop on that command is
+  refused.
+- New: `owner.json` (the connection the folder was made for, where its launches were recorded (the pid space,
+  which on Linux names the machine by its `/etc/machine-id`, and the boot), and, where each is
+  known, the session whose commands these are now and the launcher that ran it, as a pid and its exact start), one
+  `rows/<row>.json` for each command row Desktop is still shown whose record could be written (with the launch that
+  row is bound to, once it is, and whether it may still be found by name), and `signalled/<launch>` for a command a
+  Stop has begun to signal: it is written before the signal and completed after it, and no later Stop signals a
   command whose mark is there, finished or not, or cannot be read. They hold ids alone: no command line,
-  description or prompt is written.
+  description or prompt is written in them.
 - A folder has one holder, the translator that has its lease: on Linux an abstract socket name of the folder's
   path, on macOS a lock on `<folder>.lock` beside the folder. The system gives the lease back when the translator
-  ends, however it ends, and never because time has passed. Nothing in a folder is written, taken over or removed
-  without it.
+  ends, however it ends, and never because time has passed. Nothing in a kept folder is written, taken over or
+  removed without it, and a folder whose records its holder cannot read is kept as it is, not removed. It is
+  held as unproven for as long as that translator runs: its rows are shown as "State unknown", and nothing is
+  signalled or removed through it.
 - A folder used to be removed when its connection ended. It now stays while it records a row, with its hook and
-  shims removed, and goes with its last row. A folder nobody holds is removed when a later translator starts, once
-  every command it records is verified gone and all its records could be read; at most 64 folders a start.
+  shims removed, and goes with its last row. A later translator may also remove a folder nobody holds, as it
+  starts, once every command it records is verified gone and all its records could be read. A folder is
+  removed this way only when its launches are proven to be this machine's: recorded on this boot, or, on Linux, on
+  an earlier boot under this machine's id. On macOS the pid space has one name on every Mac, so a folder from
+  another boot cannot be told from another Mac's (a runtime folder that is shared, or was moved): it is not
+  removed, and its commands are not said to have ended. Such folders stay until you remove them (see "Removing a
+  recovery folder by hand" below). That cleanup is opportunistic: it looks at a sample of the folders nobody
+  holds, at most 64 folders and 4096 recorded launches a start, and promises no folder's removal by any time.
+  Looking for a session's own folders, to take them over or to stop a command, is separate and complete.
 
 So:
 
 - A session open across the upgrade keeps its old translator, and the old Stop, until it has a fresh one: close the
-  session and open it again, or quit and reopen Desktop.
+  session and open it again, or quit and reopen Desktop. Until then that translator keeps writing its own older
+  records, which hold each command's line as they did before the upgrade.
 - Commands the old build's translator left running are not carried into the fresh one: the old build removed its
   records as it closed. A folder a crash of the old build left is directly under the runtime folder, where this
-  build does not look, and stays until you remove it. Under `seatd-pipe-recovery-<uid>`, a folder with no
-  `owner.json` this build reads is never taken over and never removed.
+  build does not look: it stays, and a Stop that names one of its rows is answered as no such task, not as an
+  older build's record. Under `seatd-pipe-recovery-<uid>`, a folder with no `owner.json` this build reads is not
+  taken over and not removed by it.
 - A launcher of this build tells the translator it starts which process it is (`--acp-launcher=<pid>.<start>`) and,
   at `/clear`, which conversation the new one succeeds (`--acp-succeeds=<session id>`). A launcher of the previous
-  build says neither. Under one, a translator of this build notices the launcher's death by its own parent's pid, as
-  before, and takes nothing over at `/clear`: a command the earlier conversation left running keeps running, and a
-  Stop of its row is refused as unknown, started by another session. Resuming the session takes it over as usual.
-- A launch record with no version is never grounds for a signal, and is never read as a command that has ended:
-  Stop for such a command is refused as "unknown, record from an older build".
+  build says neither, and a translator takes over a session's commands only under a launcher it can validate.
+  Under a previous build's launcher, then, a translator of this build takes nothing over, at `/clear` or on a
+  resume: a command the earlier conversation left running keeps running, and a Stop of its row is refused as
+  unknown, started by another session. It also learns of that launcher's death only from its own parent's pid
+  changing after its first look at it, which misses a launcher already dead by then and one behind a wrapper that
+  lives on. Both end once the session runs under a launcher of this build: quit and reopen Desktop. The
+  same holds for a translator started with no launcher at all. A translator that was told of a session and takes
+  nothing for want of a validated launcher says so in its log.
+- A launch record with no version, in a folder this build reads, is never grounds for a signal, and nothing read
+  of its process says its command has ended, after a reboot either: Stop for such a command is refused as
+  "unknown, record from an older build".
 - Rolling back is installing the previous build (in the repository, reverting the one pull request). Running
   sessions keep working in both directions. The previous build does not read a `v1` record, so it refuses Stop for
-  a command the newer build launched, and it neither carries nor removes the folders the newer build kept: they stay
-  until the newer build is installed again, or you remove them once no Desktop Gemini session is running.
+  a command the newer build launched, and it neither carries nor removes the folders the newer build kept. Leave
+  them where they are. The newer build, installed again, takes them up, and removes each itself once its commands
+  are verified gone.
+
+**Removing a recovery folder by hand.** A folder under `seatd-pipe-recovery-<uid>` can be the only record of which
+process a still-running command is and whether a Stop already signalled it. No Desktop session being open is not a
+reason to remove one: a command can outlive its session, its translator and its launcher. Remove a folder only
+when every command it records is verified ended. Each file in its `launches/` is one command, and each line of it
+reads `v1 <pid> <form> <start>`; that command is over only when the system knows no process group of that number,
+which `kill -0 -- -<pid>` says with "No such process". A launch file with no such line, a record of an older
+build, or anything that cannot be read this way is not verified: keep the folder. After a reboot of the machine
+the folder was made on, none of its commands is left and it may go, provided the folder was made on that machine
+and not copied or shared from another. On Linux the build concludes that itself, from the machine its records
+name. On a Mac it cannot yet prove a folder is this Mac's, so after a restart it keeps such folders, unresolved,
+and removing them is yours to do.
 
 What a release proves of this behavior: its workflow runs the Desktop Stop product check
 ([CONTRIBUTING.md](../CONTRIBUTING.md#tests)) on every platform it builds, against both forms `seatd-pipe` ships
@@ -426,11 +472,15 @@ in, and a failure in either stops the release. One form is the `seatd-pipe-<vers
 own file. The other is the full archive's `seatd-pipe`, a symlink to the multi-call `seatd`, which is what the
 install lines above leave in `~/.local/lib/seatd`. Both are the one multi-call program; under each name it runs
 itself again, as its translator and as its launch hook, by a different path, so each is checked as it was
-unpacked. The Intel Mac archive's programs run under Rosetta 2 there, never on an Intel Mac, and the
-`linux-aarch64` archive's check runs nowhere but in that workflow, which runs only when a tag is pushed. The
-check proves only the forms it is named: run by hand, name both. It drives a stand-in `agy` and never
-Desktop, so it does not prove the live pair: what nothing has observed is listed under
-[Known limits](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats#known-limits).
+unpacked. The Intel Mac archive's programs run under Rosetta 2 there; no run of them on an Intel Mac is recorded.
+In the repository's automation the check runs only in that workflow, when a tag is pushed, and no run of the
+`linux-aarch64` archive's check outside it is recorded. The check proves only the forms it is named: run by hand,
+name both. It drives a stand-in `agy` and never Desktop, so it does not prove the live pair: what no recorded run
+has observed is listed under
+[Known limits](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats#known-limits). No macOS run of the
+revision that last changed this behavior is recorded yet: the whole check on Apple silicon and the packaged check
+of both forms, on Apple silicon and of the Intel archive under Rosetta 2, are outstanding, and the macOS runs that
+are recorded are of an earlier revision.
 
 ## Installing seatd on its own
 

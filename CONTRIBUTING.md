@@ -65,8 +65,9 @@ Supported development and runtime platforms:
   the screen library links.
 - **macOS 13 or newer on Apple silicon**, where launchd runs the daemon and
   the terminal holder for the logged-in user. A release also carries an Intel
-  Mac archive, cross-built on Apple silicon and only run under Rosetta 2
-  before release, so no Intel Mac has proven it; develop on Apple silicon.
+  Mac archive, cross-built on Apple silicon. The release workflow runs it
+  only under Rosetta 2, and no run of it on an Intel Mac is recorded;
+  develop on Apple silicon.
 
 Bun and Rust are needed to build, not to run the compiled programs. Build
 the Rust crate with the pinned 1.94.1 toolchain from
@@ -482,8 +483,9 @@ by their version alone. So a version names exactly one build:
   runs only when a tag is pushed; before tagging, run it as
   [Tests](#tests) shows, on each platform you can. An archive is checked
   only on its own platform, so one with no such machine to hand is proven
-  by the workflow alone: so far that is `linux-aarch64`, which nothing but
-  the workflow's arm64 runner checks.
+  by the workflow alone. So far that is `linux-aarch64`: the workflow's
+  arm64 runner is the only place the repository's automation checks it,
+  and no other run of it is recorded.
 
 ## What is in scope, and what is not
 
