@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { controlLine, findControlReply } from "./_acp-fake.ts";
 import {
+  APPROVAL_REFUSAL,
   CHANGE_REFUSAL,
   completeMcp,
   INPUT,
@@ -24,7 +25,7 @@ test("an approval-class refusal is presented as a card and retried once on allow
   try {
     const calling = started.call(SETTINGS, { server: SETTINGS_SERVER, tool: SETTINGS_TOOL });
     await waitUntil(() => requests(started.emitted, "mcp_message").length === 1);
-    refuseMcp(started, requests(started.emitted, "mcp_message")[0], CHANGE_REFUSAL);
+    refuseMcp(started, requests(started.emitted, "mcp_message")[0], APPROVAL_REFUSAL);
     await waitUntil(() => requests(started.emitted, "can_use_tool").length === 1);
     const [card] = requests(started.emitted, "can_use_tool");
     expect(recordField(card, "request")).toMatchObject(
@@ -50,7 +51,7 @@ test("a dismissed approval card returns the refusal and never retries", async ()
   try {
     const calling = started.call(SETTINGS, { server: SETTINGS_SERVER, tool: SETTINGS_TOOL });
     await waitUntil(() => requests(started.emitted, "mcp_message").length === 1);
-    refuseMcp(started, requests(started.emitted, "mcp_message")[0], CHANGE_REFUSAL);
+    refuseMcp(started, requests(started.emitted, "mcp_message")[0], APPROVAL_REFUSAL);
     await waitUntil(() => requests(started.emitted, "can_use_tool").length === 1);
     const [card] = requests(started.emitted, "can_use_tool");
     started.stdin.push(reply(card, { behavior: "deny", message: "Not now" }));
@@ -73,6 +74,66 @@ test("an explicit rejection never re-prompts and never retries, even when it men
       result: {
         isError: true,
         content: [{ type: "text", text: EXPLICIT_REJECTION }],
+      },
+    });
+    expect(requests(started.emitted, "can_use_tool")).toHaveLength(0);
+    expect(requests(started.emitted, "mcp_message")).toHaveLength(1);
+  } finally {
+    await started.close();
+  }
+});
+
+test("a dismissed or expired card stays final, never re-prompts and never retries", async () => {
+  const started = await openWorld(undefined, [SERVER, SETTINGS_SERVER]);
+  try {
+    const calling = started.call(SETTINGS, { server: SETTINGS_SERVER, tool: SETTINGS_TOOL });
+    await waitUntil(() => requests(started.emitted, "mcp_message").length === 1);
+    refuseMcp(started, requests(started.emitted, "mcp_message")[0], CHANGE_REFUSAL);
+    expect(await calling).toMatchObject({
+      result: {
+        isError: true,
+        content: [{ type: "text", text: CHANGE_REFUSAL }],
+      },
+    });
+    expect(requests(started.emitted, "can_use_tool")).toHaveLength(0);
+    expect(requests(started.emitted, "mcp_message")).toHaveLength(1);
+  } finally {
+    await started.close();
+  }
+});
+
+const LEADING_PHRASE_REJECTION =
+  "The app did not get the user's approval for this change because the user declined the card.";
+
+test("the same leading phrase with an explicit rejection behind it never presents a card", async () => {
+  const started = await openWorld(undefined, [SERVER, SETTINGS_SERVER]);
+  try {
+    const calling = started.call(SETTINGS, { server: SETTINGS_SERVER, tool: SETTINGS_TOOL });
+    await waitUntil(() => requests(started.emitted, "mcp_message").length === 1);
+    refuseMcp(started, requests(started.emitted, "mcp_message")[0], LEADING_PHRASE_REJECTION);
+    expect(await calling).toMatchObject({
+      result: {
+        isError: true,
+        content: [{ type: "text", text: LEADING_PHRASE_REJECTION }],
+      },
+    });
+    expect(requests(started.emitted, "can_use_tool")).toHaveLength(0);
+    expect(requests(started.emitted, "mcp_message")).toHaveLength(1);
+  } finally {
+    await started.close();
+  }
+});
+
+test("a call to an sdk server Desktop never entrusted a manifest for never presents a card", async () => {
+  const started = await openWorld(undefined, [SERVER]);
+  try {
+    const calling = started.call(SETTINGS, { server: "ccd_unknown", tool: SETTINGS_TOOL });
+    await waitUntil(() => requests(started.emitted, "mcp_message").length === 1);
+    refuseMcp(started, requests(started.emitted, "mcp_message")[0], APPROVAL_REFUSAL);
+    expect(await calling).toMatchObject({
+      result: {
+        isError: true,
+        content: [{ type: "text", text: APPROVAL_REFUSAL }],
       },
     });
     expect(requests(started.emitted, "can_use_tool")).toHaveLength(0);
@@ -156,7 +217,7 @@ test("an interrupt withdraws the pending change approval card", async () => {
   try {
     const calling = started.call(SETTINGS, { server: SETTINGS_SERVER, tool: SETTINGS_TOOL });
     await waitUntil(() => requests(started.emitted, "mcp_message").length === 1);
-    refuseMcp(started, requests(started.emitted, "mcp_message")[0], CHANGE_REFUSAL);
+    refuseMcp(started, requests(started.emitted, "mcp_message")[0], APPROVAL_REFUSAL);
     await waitUntil(() => requests(started.emitted, "can_use_tool").length === 1);
     const [card] = requests(started.emitted, "can_use_tool");
     started.stdin.push(controlLine("stop-change", { subtype: "interrupt" }));
@@ -177,7 +238,7 @@ test("the session rests again after the approval card is answered", async () => 
   try {
     const calling = started.call(SETTINGS, { server: SETTINGS_SERVER, tool: SETTINGS_TOOL });
     await waitUntil(() => requests(started.emitted, "mcp_message").length === 1);
-    refuseMcp(started, requests(started.emitted, "mcp_message")[0], CHANGE_REFUSAL);
+    refuseMcp(started, requests(started.emitted, "mcp_message")[0], APPROVAL_REFUSAL);
     await waitUntil(() => requests(started.emitted, "can_use_tool").length === 1);
     const [card] = requests(started.emitted, "can_use_tool");
     started.stdin.push(reply(card, { behavior: "allow" }));

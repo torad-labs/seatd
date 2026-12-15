@@ -53,8 +53,13 @@ async function withApprovalRetry(
   if (typeof reply === "string" || reply === undefined) {
     return reply;
   }
-  const { onApprovalRefusal } = bridge;
-  if (method !== "tools/call" || onApprovalRefusal === undefined || !isApprovalRefusal(reply)) {
+  const { onApprovalRefusal, isIntendedServer } = bridge;
+  if (
+    method !== "tools/call" ||
+    onApprovalRefusal === undefined ||
+    isIntendedServer?.(serverName) !== true ||
+    !isApprovalRefusal(reply)
+  ) {
     return reply;
   }
   const decision = await onApprovalRefusal(serverName, message, { signal });

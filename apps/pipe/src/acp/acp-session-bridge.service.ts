@@ -99,6 +99,7 @@ async function openSdkBridgeOnce(state: AcpSessionState): Promise<SdkBridgeHandl
     hostSessionId: state.deps.hostSessionId,
     approveCall: (serverName: string, message: JsonRecord, options: { readonly signal: AbortSignal }) =>
       approveStartPlace(state, { serverName, message, signal: options.signal }),
+    isIntendedServer: (serverName: string): boolean => state.sdkManifests.has(serverName),
     onApprovalRefusal: (serverName: string, message: JsonRecord, options: { readonly signal: AbortSignal }) =>
       approveRefusedCall(state, { serverName, message, signal: options.signal }),
     forward: (serverName: string, message: JsonRecord) => {

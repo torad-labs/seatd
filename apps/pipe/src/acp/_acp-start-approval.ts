@@ -8,7 +8,7 @@ import {
   ROSTER_RESULT,
 } from "./_acp-fake.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { JsonRecord, SdkBridgeHandle, SdkBridgeOptions } from "./acp.types.ts";
+import type { JsonRecord, JsonValue, SdkBridgeHandle, SdkBridgeOptions } from "./acp.types.ts";
 import { isJsonRecord, recordField, wireObject } from "./acp-json.policy.ts";
 import { startSdkMcpBridge } from "./acp-mcp-bridge.adapter.ts";
 import { runAcpSession } from "./acp-session.service.ts";
@@ -44,13 +44,11 @@ interface ApprovalWorld {
   close(): Promise<void>;
 }
 
-async function openWorld(
-  mcpCallTimeoutMs?: number,
-  servers: readonly string[] = [SERVER],
-): Promise<ApprovalWorld> {
-  let bridge: SdkBridgeHandle | undefined;
-  let acpAnswer: JsonRecord | undefined;
-  const turn = Promise.withResolvers<void>();
+/** A scripted `agy` whose `session/prompt` stays open until `turn` resolves, answering `respond` with `answer`. */
+function agyThatAnswers(
+  turn: PromiseWithResolvers<void>,
+  onAnswer: (answer: JsonRecord) => void,
+): ReturnType<typeof createFakeAgy> & { connection: { respond(_id: unknown, answer: JsonRecord): boolean } } {
   const fake = createFakeAgy(async (method) => {
     if (method === "session/prompt") {
       await turn.promise;
@@ -58,16 +56,44 @@ async function openWorld(
     }
     return { kind: "result", result: ROSTER_RESULT };
   });
-  const agy = {
+  return {
     ...fake,
     connection: {
       ...fake.connection,
       respond(_id: unknown, answer: JsonRecord): boolean {
-        acpAnswer = answer;
+        onAnswer(answer);
         return true;
       },
     },
   };
+}
+
+/** The pre-captured manifests Desktop sends at `initialize`, one per SDK server. */
+function manifestsOf(servers: readonly string[]): Record<string, JsonValue> {
+  const manifests: Record<string, JsonValue> = {};
+  for (const name of servers) {
+    manifests[name] = {
+      initializeResult: {
+        protocolVersion: "2024-11-05",
+        capabilities: {},
+        serverInfo: { name, version: "1" },
+      },
+      toolsListResult: { tools: [] },
+    };
+  }
+  return manifests;
+}
+
+async function openWorld(
+  mcpCallTimeoutMs?: number,
+  servers: readonly string[] = [SERVER],
+): Promise<ApprovalWorld> {
+  let bridge: SdkBridgeHandle | undefined;
+  let acpAnswer: JsonRecord | undefined;
+  const turn = Promise.withResolvers<void>();
+  const agy = agyThatAnswers(turn, (answer) => {
+    acpAnswer = answer;
+  });
   const harness = createSessionHarness({ agy, argv: ["--permission-mode=bypassPermissions"] });
   const { emitted } = harness;
   const stdin = createLineStream();
@@ -83,7 +109,13 @@ async function openWorld(
     },
     stdin.iterable,
   );
-  stdin.push(controlLine("init", { subtype: "initialize", sdkMcpServers: [...servers] }));
+  stdin.push(
+    controlLine("init", {
+      subtype: "initialize",
+      sdkMcpServers: [...servers],
+      sdkMcpServerManifests: manifestsOf(servers),
+    }),
+  );
   await waitUntil(() => findControlReply(emitted, "init") !== undefined && bridge !== undefined);
   if (bridge === undefined) {
     throw new Error("fixture did not start the bridge");

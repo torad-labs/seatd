@@ -17,16 +17,14 @@ import { permissionInputKey } from "./acp-start-session-approval.service.ts";
 const CHANGE_APPROVAL_TIMEOUT_MS = 120_000;
 
 /*
- * Desktop's own words for a call nothing approved, verbatim from the failing calls (cross-repo `start_session`, and
- * `ccd_settings`' `set_setting`): the approval step did not run for this call, or no approval reached the app. A
- * dismissal of the card or an expiry is also reported this way, which is why the person gets one fresh card. An
- * explicit rejection, an unknown failure, a cancellation or any other text never matches, so an approved-then-denied
- * call is never re-prompted and a retried call carries the same arguments as the refused one.
+ * Desktop's own line for a call whose approval step never ran, verbatim from the cross-repo `start_session` failure:
+ * it states the step did not run for this call, which is positive evidence no card was presented for this attempt.
+ * Desktop's other line ("No approval ... reached the app ... the card was dismissed or expired") reports a dismissed
+ * or expired card and is indistinguishable from an explicit rejection, so it stays final and never re-prompts; an
+ * unknown failure, a cancellation or any other text does not match either. A retried call carries the same arguments
+ * as the refused one.
  */
-const MISSING_APPROVAL_SIGNALS = [
-  /did not get the user's approval/iu,
-  /no approval[^.\n]{0,64}reached the app/iu,
-];
+const MISSING_APPROVAL_SIGNAL = /approval step did not run/iu;
 
 function toolTextOf(reply: JsonRecord | undefined): string | undefined {
   const result = recordField(reply, "result");
@@ -53,10 +51,10 @@ function toolTextOf(reply: JsonRecord | undefined): string | undefined {
   return undefined;
 }
 
-/** Whether the reply is Desktop's refusal of a call whose missing approval it reports; anything else is not. */
+/** Whether the reply is Desktop's refusal affirming the approval step never ran for this call; anything else is not. */
 function isApprovalRefusal(reply: JsonRecord | undefined): boolean {
   const text = toolTextOf(reply);
-  return text !== undefined && MISSING_APPROVAL_SIGNALS.some((signal) => signal.test(text));
+  return text !== undefined && MISSING_APPROVAL_SIGNAL.test(text);
 }
 
 /** Presents the refused call's card to Desktop; resolves true once the person approves it. */
@@ -88,9 +86,11 @@ function requestChangeApproval(
     if (options.signal.aborted || state.isClosed || state.live !== live) {
       outcome = "Session approval cancelled: the requesting session is no longer active.";
     }
-    let note = outcome;
+    let note: string;
     if (outcome === true) {
       note = "Approved.";
+    } else {
+      note = outcome;
     }
     live.drawer.completeSyntheticToolUse(toolUseId, note, {
       isError: outcome !== true,
