@@ -58,12 +58,13 @@ write side or falls behind its own 256 KiB / 1,024-line pending queue is disconn
 hold up another observer or the child.
 
 After the program exits, the launcher keeps forwarding each of its output streams until that
-stream ends, or until it has waited 2 s in total for more output on it. Time spent delivering to
-the caller is not waiting, so a caller that is slow to read loses nothing and the launcher's own
-exit waits for it. A stream cut because a descendant still held it open, silent or still
-writing, is marked `incomplete`. The launcher then allows a final 500 ms for queued delivery to
-readers. Once the program has exited, nothing more reaches its stdin: a descendant that kept
-that pipe reads end-of-file.
+stream ends. It gives a stream up, and marks it `incomplete`, only when a descendant still holds
+it open: once the launcher has waited 2 s in total for more output on it, or once 16 MiB more of
+it has arrived after the exit. Time spent delivering to the caller is not waiting, so a caller
+that is slow to read loses nothing and the launcher's own exit waits for it. The launcher then
+allows a final 500 ms for queued delivery to readers. Once the program has exited, nothing more
+reaches its stdin: a descendant that kept that pipe reads end-of-file, and a write that was still
+going at the exit is marked `incomplete`.
 
 A caller that stops reading the launcher's output stalls the launcher, and with it the event
 stream, until it reads again.

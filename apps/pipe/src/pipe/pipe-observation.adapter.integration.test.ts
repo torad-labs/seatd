@@ -8,6 +8,7 @@ const ENTRY = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 const FAILURE_EXIT = 7;
 const SIGTERM = 15;
 const BINARY = "AP+AAQ==";
+const MEGABYTE = 1_048_576;
 
 /** The first child waits for a byte. Registration and subscription use no time-based start guesses. */
 test("a replacement cannot inherit a child's identity or the tail of its byte stream", async () => {
@@ -204,6 +205,50 @@ test("a write the child cannot take is reported as incomplete stdin and never as
     await observation.close(0);
     expect(await reader.exited).toBe(2);
     const events: PipeEvent[] = (await new Response(reader.stdout).text())
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(events.filter((event) => "stream" in event && event.stream === "stdin")).toMatchObject([
+      { kind: "incomplete", child: 1 },
+    ]);
+  } finally {
+    reader.kill();
+    child.signal("SIGTERM");
+    await observation.close(undefined);
+  }
+});
+
+test("a write still going when the child exits is reported as incomplete stdin, never as data", async () => {
+  const path = `${await realPathOf("/tmp")}/pipe-cut-${crypto.randomUUID()}`;
+  const observation = openPipeObservation(path, new Map([["SIGTERM", SIGTERM]]));
+  // The child takes one byte and exits while far more than a pipe holds is still being written.
+  const child = observation.start(["/bin/sh", "-c", "head -c 1 >/dev/null"], {
+    cwd: "/tmp",
+    env: {},
+    isRelayed: true,
+    isStdoutRelayed: true,
+  });
+  const reader = Bun.spawn([process.execPath, ENTRY, "--subscribe", path], {
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  try {
+    const wire = reader.stdout.getReader();
+    const first = await wire.read();
+    wire.releaseLock();
+    if (first.done) {
+      throw new Error("the observer did not receive the initial child event");
+    }
+    const tail = Array.fromAsync(reader.stdout);
+    // Whether the runtime resolves or rejects it, the stream must not claim the megabyte.
+    await Promise.allSettled([child.input?.write(new Uint8Array(MEGABYTE))]);
+    expect(await Array.fromAsync(child.output ?? [])).toEqual([]);
+    expect((await child.exited).code).toBe(0);
+    await observation.close(0);
+    expect(await reader.exited).toBe(2);
+    const events: PipeEvent[] = new TextDecoder()
+      .decode(Bun.concatArrayBuffers([first.value, ...(await tail)]))
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line));

@@ -75,38 +75,77 @@ test("a plain child retains its bytes, stderr and exit status without a daemon",
 
 const TICKS = 100;
 const LONGEST_EXIT_MS = 15_000;
-// The program exits at once and leaves a descendant writing to stderr four times a second for 25 s.
+const INCOMPLETE_EXIT = 2;
+// The program exits after a second and leaves a descendant writing to stderr four times a second
+// for 25 s.
 const TICKING_PROGRAM = `
+printf ready
 (i=0; while [ $i -lt ${TICKS} ]; do echo tick >&2; sleep 0.25; i=$((i + 1)); done) &
+sleep 1
 exit 0
 `;
 
-test("a descendant that keeps writing to stderr cannot hold the launcher's exit", async () => {
-  const path = `${await realPathOf("/tmp")}/pipe-tick-${crypto.randomUUID()}`;
+function launch(path: string, program: string): Bun.Subprocess<"ignore", "pipe", "pipe"> {
   const env: Record<string, string> = {};
   env.PATH = "/usr/bin:/bin";
+  const argv = [
+    process.execPath,
+    ENTRY,
+    "--root",
+    `${path}-absent`,
+    "--events",
+    path,
+    "--",
+    "/bin/sh",
+    "-c",
+    program,
+  ];
+  return Bun.spawn(argv, { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+}
+
+test("a descendant that keeps writing to stderr cannot hold the launcher, and the cut is reported", async () => {
+  const path = `${await realPathOf("/tmp")}/pipe-tick-${crypto.randomUUID()}`;
   const started = performance.now();
-  const launcher = Bun.spawn(
-    [
-      process.execPath,
-      ENTRY,
-      "--root",
-      `${path}-absent`,
-      "--events",
-      path,
-      "--",
-      "/bin/sh",
-      "-c",
-      TICKING_PROGRAM,
-    ],
-    { env, stdin: "ignore", stdout: "ignore", stderr: "pipe" },
-  );
+  const launcher = launch(path, TICKING_PROGRAM);
+  await firstChunk(launcher.stdout);
+  const observer = Bun.spawn([process.execPath, ENTRY, "--subscribe", path], {
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "ignore",
+  });
   try {
+    const prefix = await firstChunk(observer.stdout);
+    const tail = Array.fromAsync(observer.stdout);
     const stderr = new Response(launcher.stderr).text();
     expect(await launcher.exited).toBe(0);
     // Well before the descendant is done: the launcher stopped following it, it did not wait it out.
     expect(performance.now() - started).toBeLessThan(LONGEST_EXIT_MS);
     expect(await stderr).toContain("tick");
+    expect(await observer.exited).toBe(INCOMPLETE_EXIT);
+    const events: PipeEvent[] = new TextDecoder()
+      .decode(Bun.concatArrayBuffers([prefix, ...(await tail)]))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(events).toContainEqual(
+      expect.objectContaining({ kind: "incomplete", child: 1, stream: "stderr" }),
+    );
+  } finally {
+    observer.kill();
+    launcher.kill();
+  }
+});
+
+const FLOOD_BYTES = 100_000_000;
+const FLOOD_PROGRAM = `(head -c ${FLOOD_BYTES} /dev/zero >&2) & exit 0`;
+
+test("a descendant that floods stderr is cut off, not followed to its end", async () => {
+  const path = `${await realPathOf("/tmp")}/pipe-flood-${crypto.randomUUID()}`;
+  const launcher = launch(path, FLOOD_PROGRAM);
+  try {
+    const stderr = await new Response(launcher.stderr).bytes();
+    expect(await launcher.exited).toBe(0);
+    expect(stderr.byteLength).toBeLessThan(FLOOD_BYTES);
   } finally {
     launcher.kill();
   }
