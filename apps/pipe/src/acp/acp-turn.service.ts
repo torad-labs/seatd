@@ -9,6 +9,7 @@ import { conversationIdFromUpdate } from "./acp-subagent-transcript.policy.ts";
 import { toolCardOf } from "./acp-tool-cards.policy.ts";
 import { compactTranscript, endCompactingShown, showCompacting } from "./acp-turn-compaction.service.ts";
 import type { DrawerState, TurnDrawerDeps } from "./acp-turn-drawer.types.ts";
+import { registerTrackedTask } from "./acp-turn-external-tasks.service.ts";
 import { type DrawerRecordMethods, recordMethodsOf } from "./acp-turn-records.service.ts";
 import { type DrawerTaskMethods, subagentDiscoveryTimedOut, taskMethodsOf } from "./acp-turn-stop.service.ts";
 import {
@@ -23,7 +24,6 @@ import {
   completeTrackedTask,
   emitTaskProgress,
   isTerminalToolStatus,
-  registerTrackedTask,
   startTrackedToolTask,
   stopSubagentWatcher,
   taskStatusOf,
@@ -120,7 +120,7 @@ function keepLocalAgentAlive(
   return true;
 }
 
-function registerBackgroundedCommand(state: DrawerState, text: string): void {
+function registerBackgroundedCommand(state: DrawerState, text: string, toolCallId: string): void {
   const bgTask = backgroundTaskFromText(text);
   if (bgTask !== undefined) {
     registerTrackedTask(state, {
@@ -129,6 +129,7 @@ function registerBackgroundedCommand(state: DrawerState, text: string): void {
       description: bgTask.description ?? "Background command",
       isBackgrounded: true,
       command: bgTask.description,
+      originToolUseId: toolCallId,
     });
   }
 }
@@ -169,7 +170,7 @@ function handleToolUpdate(state: DrawerState, update: JsonRecord, source?: "acp"
   }
   if (!isOutsideTurn) {
     emitToolResultFrame(state, toolCallId, { text: resolvedText, isError: status !== "completed" });
-    registerBackgroundedCommand(state, resolvedText);
+    registerBackgroundedCommand(state, resolvedText, toolCallId);
   }
   completeKilledSubagents(state, toolCallId, status);
   const end = { status: taskStatusOf(status), summary: resolvedText, shouldRetire: false };

@@ -2,11 +2,9 @@ import type { JsonRecord, SubagentStepEvent, ToolCard } from "./acp.types.ts";
 import { toolResultTextOf } from "./acp-control.policy.ts";
 import { taskNotificationFrame, taskProgressFrame, taskStartedFrame } from "./acp-control-frames.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
-import { isScheduleDescription } from "./acp-open-tools.policy.ts";
 import { clearSubagentBindings, resolveTrackedTaskId } from "./acp-subagent-bindings.service.ts";
 import { abandonAwaitedStops } from "./acp-subagent-stop.service.ts";
 import { subagentStepFramesOf } from "./acp-subagent-transcript.policy.ts";
-import type { TrackedTaskKind } from "./acp-task.types.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 import { emitBackgroundTasksSnapshot } from "./acp-turn-stream.service.ts";
 
@@ -16,15 +14,6 @@ import { emitBackgroundTasksSnapshot } from "./acp-turn-stream.service.ts";
  */
 
 type TaskOutcome = "completed" | "failed" | "stopped";
-interface ExternalTaskRegistration {
-  readonly taskId: string;
-  /** A schedule owned by the launcher keeps its row when the ACP connection changes. */
-  readonly rowId?: string;
-  readonly taskType: TrackedTaskKind;
-  readonly description: string;
-  readonly isBackgrounded: boolean;
-  readonly command?: string | undefined;
-}
 
 function emitSubagentStep(state: DrawerState, taskId: string, step: SubagentStepEvent): void {
   const tracked = state.trackedTasks.get(taskId);
@@ -122,40 +111,6 @@ function emitTaskProgress(state: DrawerState, toolCallId: string, update: JsonRe
         summary: text,
       }),
     );
-  }
-}
-
-function registerTrackedTask(state: DrawerState, task: ExternalTaskRegistration): void {
-  if (state.trackedTasks.has(task.taskId) || state.completedTools.has(task.taskId)) {
-    return;
-  }
-  const isNativeSchedule = isScheduleDescription(task.description);
-  let { command } = task;
-  if (isNativeSchedule) {
-    command = undefined;
-  }
-  const rowId = task.rowId ?? state.deps.newTaskRowId?.() ?? task.taskId;
-  state.trackedTasks.set(task.taskId, {
-    rowId,
-    taskType: task.taskType,
-    description: task.description,
-    subagentType: undefined,
-    isBackgrounded: task.isBackgrounded,
-    command,
-    isNativeSchedule,
-  });
-  state.deps.writeLine(
-    taskStartedFrame(state.frameContext, {
-      taskId: rowId,
-      toolUseId: task.taskId,
-      taskType: task.taskType,
-      description: task.description,
-      subagentType: undefined,
-      isBackgrounded: task.isBackgrounded,
-    }),
-  );
-  if (task.taskType === "local_agent" || task.isBackgrounded) {
-    emitBackgroundTasksSnapshot(state);
   }
 }
 
@@ -286,7 +241,7 @@ function isTerminalToolStatus(status: string | undefined): status is "completed"
   return status === "completed" || status === "failed" || status === "cancelled";
 }
 
-export type { ExternalTaskCompletion, ExternalTaskRegistration, TaskOutcome };
+export type { ExternalTaskCompletion, TaskOutcome };
 export {
   backgroundTrackedTasks,
   closeSubagentWatchers,
@@ -295,7 +250,6 @@ export {
   emitTaskProgress,
   hasBackgroundTasks,
   isTerminalToolStatus,
-  registerTrackedTask,
   startTrackedToolTask,
   stopSubagentWatcher,
   taskStatusOf,
