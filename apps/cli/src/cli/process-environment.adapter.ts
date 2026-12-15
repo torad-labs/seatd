@@ -45,5 +45,6 @@ export function createProcessEnvironment(): CliEnvironment {
     },
     streams: { out: streamFactsOf(process.stdout), err: streamFactsOf(process.stderr) },
     readStdin: () => Bun.stdin.text(),
+    readTextFile: (path: string): Promise<string> => Bun.file(path).text(),
   };
 }

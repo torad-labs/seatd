@@ -14,7 +14,7 @@ import { HELP_GROUPS } from "./usage.policy.ts";
  * command's page carries its own flags and examples rather than the shared options repeated.
  */
 
-const MOST_SUMMARY_LINES = 70;
+const MOST_SUMMARY_LINES = 72;
 const MOST_SUMMARY_BYTES = 3400;
 /** The lines of the first-seat quick start, after its heading. */
 const QUICK_START_LINE_COUNT = 4;

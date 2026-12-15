@@ -11,6 +11,8 @@ export interface SendMessageCommand {
   readonly delivery?: "terminal";
   /** The text is the caller's own turn, typed as written: newlines kept, no sender stamp, through the terminal. */
   readonly verbatim?: true;
+  /** The work the message asks for, which becomes the running seat's current work (`seat-done`). */
+  readonly workId?: string;
 }
 
 export function buildSendMessageCommand(tokens: CommandTokens): Result<SendMessageCommand, string> {
@@ -31,6 +33,10 @@ export function buildSendMessageCommand(tokens: CommandTokens): Result<SendMessa
   }
   if (tokens.switches.has("--verbatim")) {
     built = { ...built, verbatim: true };
+  }
+  const workId = tokens.values.get("--work-id");
+  if (workId !== undefined) {
+    built = { ...built, workId };
   }
   return ok(built);
 }

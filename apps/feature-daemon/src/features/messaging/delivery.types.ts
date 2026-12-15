@@ -145,6 +145,13 @@ export interface SendReceipt {
  * Refusing it keeps a retry from being delivered twice. A recipient the daemon does not know is refused by dispatch
  * before messaging is asked (15-fleet-commands.md §3.4), since only dispatch knows the live seats.
  */
+/** The work a send asks for (`seat-done`), which the root's Done gate binds to the run; the outbox ignores it. */
+export interface WorkBoundSend {
+  readonly workId?: string | undefined;
+}
+
 export type SendFailure =
   | { readonly kind: "malformed"; readonly reason: string }
-  | { readonly kind: "keyUncertain"; readonly reason: string; readonly messageId: string };
+  | { readonly kind: "keyUncertain"; readonly reason: string; readonly messageId: string }
+  /** A gate in front of the outbox refused the message, which was not queued: a seat closing after its Done. */
+  | { readonly kind: "refused"; readonly reason: string };

@@ -6,6 +6,7 @@ import { type ClientFailure, closedFailure } from "./client-failure.ts";
 import { inboxStoreVerbsOf } from "./inbox-store-verbs.service.ts";
 import { nameVerbsOf } from "./name-verbs.service.ts";
 import { pipeControlVerbsOf } from "./pipe-control-verbs.service.ts";
+import { seatDoneVerbsOf } from "./seat-done-verbs.service.ts";
 import type {
   ClientEvent,
   SeatdClient,
@@ -32,6 +33,7 @@ function clientOver(connection: SeatdConnection): SeatdClient {
     ...inboxStoreVerbsOf(connection),
     ...pipeControlVerbsOf(connection),
     ...submitDraftVerbsOf(connection),
+    ...seatDoneVerbsOf(connection),
     events(): AsyncGenerator<ClientEvent, void, void> {
       return connection.events();
     },

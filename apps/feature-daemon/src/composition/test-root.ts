@@ -247,7 +247,7 @@ export interface TestRoot extends AsyncDisposable {
 
 export interface TestRootOptions extends Pick<DaemonConfig, "pasteConfirmWindowMs"> {
   readonly processObserver?: DaemonRootParts["processObserver"];
-  readonly maxSeats?: number;
+  readonly maxSeats?: number | undefined;
   /** Starting wall and monotonic time for a test; defaults to zero. */
   readonly clockStartMs?: number;
   /** The most changes of activity kept per seat, as `SEATD_ACTIVITY_HISTORY_ENTRIES` sets it. Absent, the default. */

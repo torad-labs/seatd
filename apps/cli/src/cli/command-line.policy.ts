@@ -7,6 +7,7 @@ import { resolveCommandName } from "./command-alias.policy.ts";
 import { buildDeclare, groupCapsOf } from "./command-requests.policy.ts";
 import { COMMAND_SPECS, type CommandName, type CommandSpec, isCommandName } from "./command-spec.policy.ts";
 import { type CommandTokens, operandAt, splitAtTerminator, tokenize } from "./command-tokens.policy.ts";
+import { buildDoneCommand, type DoneCommand, type ResultCommand } from "./done-command.policy.ts";
 import { buildFleet, type FleetCommand } from "./fleet-command.policy.ts";
 import { takeGlobalOptions } from "./global-options.policy.ts";
 import { commandHelpRefusal, type HelpPage, helpPageOf } from "./help-topic.policy.ts";
@@ -130,6 +131,9 @@ function buildCommand(name: BuiltName, tokens: CommandTokens, cwd: string): Resu
       return ok({ name, sessionId: first });
     case "sendMessage":
       return buildSendMessageCommand(tokens);
+    case "done":
+    case "result":
+      return buildDoneCommand(name, tokens, cwd);
     case "capture":
       return buildCapture(tokens);
     case "groupSet":
@@ -217,6 +221,8 @@ type ParsedCommand =
   | ReadingCommand
   | { readonly name: "attach"; readonly seat: string; readonly attach: AttachChoice }
   | SendMessageCommand
+  | DoneCommand
+  | ResultCommand
   | { readonly name: "deliveryStatus"; readonly messageId: string }
   | { readonly name: "status"; readonly seat: string }
   | { readonly name: "seatInfo"; readonly seat: string }

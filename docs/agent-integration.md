@@ -214,6 +214,7 @@ Never log the token.
 | Terminal | `write({ seat, bytes, encoding? })`, `submit({ seat, text })`, `submitDraft({ seat, draft? })`, `readScreen(seat, sinceHash?)`, `resize`, `signal(seat, sig)` |
 | Inspection | `list()`, `alive(seat)`, `status(seat)`, `whoami()`, `seatUsage(seats?)`, `activityHistory(request?)`, `sessionInspect`, `sessionBind`, `sessionClear` |
 | Messaging | `sendMessage(request)`, `deliveryStatus(messageId)`, `resolveSession(ref)`, `inboxStatus(seat, id)` |
+| A run's end | `done({ result, workId? })` from a seat's own token, `result({ seat, episode? })` (both need `seat-done`) |
 | Groups & names | `groupSet(group, caps)`, `groupStatus(group)`, `seatRename(seat, to)` |
 | Workspaces | `workspaceList`, `workspaceGet`, `workspaceCreate`, `workspaceEdit`, `workspaceDelete` |
 | Attach tokens | `mintAttachToken(seat)`, `identify(token)` |
@@ -336,6 +337,7 @@ Treat unknown codes as a generic refusal and always keep the `reason`.
 | Messaging | `sendMessage`, `deliveryStatus`, `waitFor`, `signalChannel`, `resolveSession`, `inboxStatus` |
 | Workspaces & groups | `workspaceList`, `workspaceGet`, `workspaceCreate`, `workspaceEdit`, `workspaceDelete`, `groupSet`, `groupStatus` |
 | Pipe seats | `pipeSpawn`, `pipeReport`, `pipeInput` |
+| A run's end | [`done`](#a-seats-own-done), [`result`](cli-reference.md#result) (requires `seat-done`) |
 | Fleet management | [`fleet`](cli-reference.md#fleet), `fleetMeter` (registered launchers only; requires `fleet-v1`) |
 | Isolated environments | [`attemptLeases`](cli-reference.md#attempt-leases) (local host only; requires `attempt-leases-v1`) |
 | Local host extension | [`taskSignals`](cli-reference.md#task-signals) (requires `task-signals-v1`) |
@@ -404,6 +406,39 @@ fleet action `check-failed` only if the worktree is still clean at the reported 
 `attempt`, positive `exitCode`, `commit` and `digest` and must match an unarchived reported or verified
 artifact. Each run remembers the last 64 distinct failed checks by those fields, ignoring hex case.
 This changes no ledger state. An older daemon refusing this notification does not change the CLI verdict.
+
+### A seat's own Done
+
+A seat ends its own run with `done`, sent on a connection made with its own seat token (`SEATD_SEAT_TOKEN`). It names
+no seat: the token names the seat and the run. Capability `seat-done` advertises `done`, `result` and the `workId`
+argument of `sendMessage`.
+
+```json
+{"verb":"done","args":{"result":"all tests pass","workId":"task-42"}}
+{"ok":true,"result":{"seat":"worker-1","episode":"seat_12","doneAt":1760000000000,"workId":"task-42","repeated":false}}
+```
+
+- `result` is required and non-blank, up to 65,536 UTF-8 bytes after JSON escaping, excluding quotes. `workId` is
+  optional, non-blank, up to 256 bytes.
+- seatd records the result durably, keyed by the run's episode, then replies, then stops the run as `stop` does,
+  once the connection closes or two seconds after the reply. Close the connection when you have the receipt. The
+  declaration stays.
+- A repeat from the same run returns the first receipt with `"repeated":true` and records nothing.
+- Refusals change nothing and leave the run running. A host, role or attach connection hears `PRINCIPAL_DENIED`
+  `not-a-seat`. The rest are `BACKEND_DENIED` with a reason that begins `not-running`, `pipe-seat`, `isolated-seat`,
+  `work-mismatch` or `undelivered-work` (messages queued, typed but unconfirmed, or inbox turns not yet taken). A
+  token from an earlier run fails at the handshake.
+- seatd never ends a seat for idleness.
+
+`sendMessage` with `"workId"` makes that id the running seat's current work, bound to its live run in the same step
+that queues the message; the latest accepted one wins, and `done` must then name it. A `sendMessage` to a run that
+has recorded its Done is refused `BACKEND_DENIED` `seat-closing`.
+
+`result` reads one run without consuming anything: `{"verb":"result","args":{"seat":"worker-1","episode":"seat_12"}}`.
+`episode` is optional; without it the live run, or else the latest, is read. The reply's `state` is `running`, `done`
+(with `result`, `doneAt`, `workId`), `exited` (with `end`: `reason`, `at`, `exitCode`, `signal`) or `unknown` (with
+`reason`); see the [CLI reference](cli-reference.md#result). The `exit` event and `wait` are unchanged: a Done run's
+exit reads as the stop it is, and `result` is where its Done is read.
 
 ### Attempt leases
 

@@ -1,6 +1,7 @@
 import { ATTEMPT_USAGE } from "./attempt-leases-help.policy.ts";
 import { canonicalNameOf } from "./command-alias.policy.ts";
 import type { CommandName } from "./command-line.policy.ts";
+import { DONE_USAGE } from "./done-help.policy.ts";
 import { INBOX_USAGE_LINE } from "./inbox-usage.policy.ts";
 import { WORKSPACE_USAGE_LINE } from "./workspace-usage.policy.ts";
 
@@ -171,6 +172,7 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
     "activity-history [<seat>...] [--since <minutes>]",
     "each seat's activity over the last hour or the minutes given: a strip of a cell per minute, then each change and its time",
   ],
+  ...DONE_USAGE,
   whoami: ["whoami", "who the token says you are"],
   doctor: [
     "doctor",
@@ -213,6 +215,7 @@ export const HELP_GROUPS: readonly (readonly [heading: string, commands: readonl
       "sessionInspect",
       "sessionBind",
       "sessionClear",
+      "done",
     ],
   ],
   [
@@ -231,6 +234,7 @@ export const HELP_GROUPS: readonly (readonly [heading: string, commands: readonl
       "capture",
       "subscribe",
       "wait",
+      "result",
     ],
   ],
   ["Messaging", ["inbox", "resolve", "sendMessage", "deliveryStatus", "waitFor", "signalChannel"]],

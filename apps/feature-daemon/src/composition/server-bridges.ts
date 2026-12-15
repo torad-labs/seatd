@@ -47,6 +47,7 @@ import type { FleetGraph } from "./daemon-fleet.ts";
 import type { SeatsGraph } from "./daemon-seats.ts";
 import type { ResumeDrained } from "./drained-seats.ts";
 import { createScreenStateClassifier } from "./screen-state-bridge.ts";
+import { type SeatDoneParts, seatDoneOf } from "./seat-done.ts";
 import type { SeatProcessLog } from "./seat-process-log.ts";
 import { sessionResolveSeatsOf } from "./session-resolve-bridge.ts";
 
@@ -168,12 +169,15 @@ export interface FeaturePortsParts {
   inboxOf?(name: SeatName): string | undefined;
   /** The turn inbox's messages, which `inboxStatus` reads. */
   readonly turnInbox: Pick<TurnInboxRepository, "find">;
+  /** What a seat's own Done is kept in and reads; absent, `done` and `result` refuse. */
+  readonly done?: SeatDoneParts | undefined;
 }
 
 /** The ports the server takes: every feature as the server asks of it, and the record of verbs its blocks build. */
 export function featurePortsOf(parts: FeaturePortsParts): FeaturePorts {
   const { seatsGraph, fleet } = parts;
   const seats = createServerSeats(seatsGraph.seats, parts.cancelRecovery);
+  const gated = seatDoneOf(parts.done, { seats, messaging: fleet.messaging, clock: parts.clock });
   const services: FeatureServices = {
     names: parts.names,
     workspaces: parts.workspaces,
@@ -191,7 +195,7 @@ export function featurePortsOf(parts: FeaturePortsParts): FeaturePorts {
     daemon: createServerDaemon(parts.daemon),
     attribution: createServerAttribution({ journal: parts.journal }),
     declarations: fleet.declarations,
-    messaging: fleet.messaging,
+    ...gated,
     status: fleet.status,
     sessions: fleet.sessions,
     knownSeats: createKnownSeats(seatsGraph.seats, fleet.declarations),

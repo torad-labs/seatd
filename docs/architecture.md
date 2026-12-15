@@ -331,6 +331,40 @@ name match. A manual verification and structured check evidence can coexist. Onl
 towards checked-result metrics. The CLI reads explicitly selected Git object stores for the repository
 overview; the daemon does not open repositories or run verification programs.
 
+## A seat's own Done
+
+A seat ends its own run with `done` (capability `seat-done`), so a finished seat frees its capacity slot with no
+owner cleanup. The `done` feature owns the decision; composition joins it to the seats, the outbox and the turn
+inbox through the `DoneRuns` port.
+
+- **Bound to a generation.** The caller's seat token names the seat and the run it was minted for. A token from an
+  earlier run is refused at the handshake, since a new mint or a stop revokes it. `done` acts only when the token's
+  run is still the seat's live run, so it never reaches a successor. Pipe and isolated seats are refused: a pipe
+  seat's input passes through its caller, where the gate below cannot see it, and an isolated seat has no token.
+- **Record, reply, stop.** The result is written to `seat_results`, keyed by episode, before anything stops. An
+  existing record is kept, so a repeat answers the first receipt and never overwrites. Then the reply is written.
+  Only then is the stop scheduled: on the caller's connection closing, or after a two-second grace on the clock
+  port, whichever comes first. The stop is the existing `kill` path, issued only if the recorded episode is still
+  the live run, checked and dispatched in one turn. Stopping revokes the token and closes the caller's
+  connection, which is why it cannot come before the reply. The declaration stays.
+- **Never on idleness.** Nothing but the seat's own `done` closes a run this way. `done` refuses while the run has
+  outbox rows `queued`, `actuating` or `actuated` (typed but not yet confirmed), or turn-inbox turns not yet taken.
+  A turn the seat has entered is its own work in hand and does not block.
+- **Work ids.** `sendMessage` may carry a `workId`. It needs a live run, and it is bound to that run in the same
+  outbox transaction that queues the message, in `seat_work`, the latest accepted one replacing the last. While a
+  run has a current work id, `done` must name it. The decision reads the current work, the pending gate and the
+  record in one dispatch step, so a follow-up accepted first wins.
+- **Closing gate.** Once a run has recorded its Done, `sendMessage` to it is refused `seat-closing` rather than
+  queued for a run that is stopping. Raw keystrokes and attach input are not gated.
+- **Observable.** Each Done is journaled as `seat_done` and each refusal as `seat_done_refused`; the latest refusal
+  of a running seat is held in memory and shown by `result`. `result` reads one run without consuming anything:
+  `running`, `done` (also while stopping), `exited` with the end seatd recorded, or `unknown` where no record
+  answers. It never infers.
+
+The exit event and `wait` are unchanged, so wire 1 stays as it was: a Done run's exit reads as the stop it is. A
+daemon restart within the grace leaves a recorded Done whose run survived running; a repeat `done` from that run
+stops it.
+
 ## Wire protocol 1 at a glance
 
 The client socket carries UTF-8 JSON, prefixed with a 4-byte big-endian body length. Frame

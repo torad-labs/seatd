@@ -16,7 +16,14 @@ function hasNonHostCredential(env: CliEnvironment["env"]): boolean {
   );
 }
 
+// A Done names no seat: the seat token names it, so a caller without one has no run to end.
+function hasSeatToken(env: CliEnvironment["env"]): boolean {
+  const { current, former } = CLI_VARIABLE.seatToken;
+  return [current, ...former].some((name) => (env[name]?.trim() ?? "") !== "");
+}
+
 const REFUSAL = {
+  done: "done runs inside a seat: this environment has no seat identity (SEATD_SEAT_TOKEN is not set)",
   isolate: "isolate requires the local host",
   attemptLeases: "attempt leases require the local host",
   taskSignals: "task signals require the local host",
@@ -36,6 +43,9 @@ export function credentialRefusal(
       ))
   ) {
     return REFUSAL.isolate;
+  }
+  if (command.name === "done" && !hasSeatToken(env)) {
+    return REFUSAL.done;
   }
   if (command.name === "attemptLeases" && hasNonHostCredential(env)) {
     return REFUSAL.attemptLeases;

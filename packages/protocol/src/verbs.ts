@@ -36,6 +36,7 @@ import { SCREEN_STATE_VERB } from "./verb-screen-state.ts";
 import { SEAT_INFO_VERB } from "./verb-seat-info.ts";
 import { SEAT_PROCESS_CHECK_VERB } from "./verb-seat-process-check.ts";
 import { SEAT_RENAME_VERB } from "./verb-seat-rename.ts";
+import { SEAT_DONE_VERBS } from "./verb-seat-result.ts";
 import { SEAT_USAGE_VERB } from "./verb-seat-usage.ts";
 import { SESSION_BIND_VERB, SESSION_CLEAR_VERB, SESSION_INSPECT_VERB } from "./verb-session-identity.ts";
 import type { VerbArgumentMap, VerbName, VerbResultMap } from "./verb-set.types.ts";
@@ -294,6 +295,7 @@ export const VERB_TABLE: VerbTable = {
   spawnIsolated: ISOLATED_SPAWN,
   isolationStatus: ISOLATION_STATUS,
   isolationReconcile: ISOLATION_RECONCILE,
+  ...SEAT_DONE_VERBS,
 };
 /** Whether `value` is a verb name: the one test of the table's keys. */
 export const isVerbName = (value: string): value is VerbName => Object.hasOwn(VERB_TABLE, value);

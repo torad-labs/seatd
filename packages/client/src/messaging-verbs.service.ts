@@ -1,4 +1,5 @@
 import type { Result } from "@seatd/protocol/protocol-result";
+import { SEAT_DONE_CAPABILITY } from "@seatd/protocol/verb-done";
 import type { DeliveryStatusResult, SendMessageResult } from "@seatd/protocol/verb-results-messaging";
 import { readDeliveryStatusResult } from "@seatd/protocol/verb-results-messaging";
 import type { IdentifyResult } from "@seatd/protocol/verb-results-session";
@@ -21,6 +22,10 @@ export function messagingVerbsOf(connection: SeatdConnection): MessagingVerbs {
       if (request.verbatim === true && !connection.hello.capabilities.includes(VERBATIM_TURN_CAPABILITY)) {
         return Promise.resolve({ ok: false, error: unadvertisedFailure(VERBATIM_TURN_CAPABILITY) });
       }
+      // A daemon that does not read `workId` would queue the message with no work bound: never sent to one.
+      if (request.workId !== undefined && !connection.hello.capabilities.includes(SEAT_DONE_CAPABILITY)) {
+        return Promise.resolve({ ok: false, error: unadvertisedFailure(SEAT_DONE_CAPABILITY) });
+      }
       return connection.sendVerb(
         "sendMessage",
         argsOf({
@@ -29,6 +34,7 @@ export function messagingVerbsOf(connection: SeatdConnection): MessagingVerbs {
           idempotencyKey: request.idempotencyKey,
           delivery: request.delivery,
           verbatim: request.verbatim,
+          workId: request.workId,
         }),
       );
     },

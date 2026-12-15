@@ -158,6 +158,14 @@ function serverFeaturesOf(
     cancelRecovery: (seat: SeatName): void => base.storage.recovery.cancel(seat),
     inboxOf: (name: SeatName): string | undefined => deps.inboxOf(name),
     turnInbox: base.storage.turnInbox,
+    done: {
+      results: base.storage.results,
+      deliveries: base.storage.deliveries,
+      turnInbox: base.storage.turnInbox,
+      episodes: base.storage.episodes,
+      journal: base.storage.journal,
+      logger: base.logger,
+    },
   });
 }
 

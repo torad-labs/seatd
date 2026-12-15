@@ -1,0 +1,64 @@
+import { describe, expect, test } from "bun:test";
+import type { EpisodeId } from "#kernel/episode-id.ts";
+import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import type { DoneRepository } from "./done.repository.ts";
+import type { DoneRecord } from "./done.types.ts";
+
+function seatNamed(raw: string): SeatName {
+  const parsed = parseSeatName(raw);
+  if (!parsed.ok) {
+    throw new Error(`bad seat name in contract: ${raw}`);
+  }
+  return parsed.value;
+}
+
+function isEpisodeId(value: number): value is EpisodeId {
+  return Number.isInteger(value) && value > 0;
+}
+
+function episode(value: number): EpisodeId {
+  if (!isEpisodeId(value)) {
+    throw new Error(`not an episode id: ${value}`);
+  }
+  return value;
+}
+
+const FIRST_AT = 1000;
+const LATER_AT = 2000;
+const UNRECORDED_RUN = 3;
+
+function recordOf(run: number, result: string): DoneRecord {
+  return { episode: episode(run), seat: seatNamed("builder-a"), result, doneAt: FIRST_AT, workId: undefined };
+}
+
+/** What every store of the runs' results keeps: one result per run, never replaced, and each run's current work. */
+export function runDoneRepositoryContract(label: string, make: () => DoneRepository): void {
+  describe(`${label} keeps each run's final result and current work`, () => {
+    test("keeps a run's first result, answers it to a second record, and never replaces it", () => {
+      const store = make();
+      const first = { ...recordOf(1, "the answer, with ünïcode and\nnewlines"), workId: "task-7" };
+      expect(store.record(first)).toEqual(first);
+      expect(store.record({ ...recordOf(1, "a second answer"), doneAt: LATER_AT })).toEqual(first);
+      expect(store.get(episode(1))).toEqual(first);
+    });
+
+    test("keeps each run's result apart, and has none for a run that recorded none", () => {
+      const store = make();
+      store.record(recordOf(1, "first run"));
+      store.record(recordOf(2, "second run"));
+      expect(store.get(episode(1))?.result).toBe("first run");
+      expect(store.get(episode(2))?.result).toBe("second run");
+      expect(store.get(episode(UNRECORDED_RUN))).toBeUndefined();
+    });
+
+    test("keeps a run's latest work, apart from every other run's", () => {
+      const store = make();
+      expect(store.workOf(episode(1))).toBeUndefined();
+      store.setWork({ episode: episode(1), workId: "task-1", setAt: FIRST_AT });
+      store.setWork({ episode: episode(1), workId: "task-2", setAt: LATER_AT });
+      store.setWork({ episode: episode(2), workId: "other", setAt: FIRST_AT });
+      expect(store.workOf(episode(1))).toEqual({ episode: episode(1), workId: "task-2", setAt: LATER_AT });
+      expect(store.workOf(episode(2))?.workId).toBe("other");
+    });
+  });
+}
