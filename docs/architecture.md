@@ -355,9 +355,13 @@ inbox through the `DoneRuns` port.
   before the run started went to an earlier run and does not count against this one.
 - **Work ids.** `sendMessage` may carry a `workId`. It needs a live run; the message is pinned to that run, so it
   can reach no other, and the work is bound to the run in the same outbox transaction that queues it, in
-  `seat_work`. The latest message accepted for a run defines its current work: one with a work id replaces it, one
-  without clears it. A retry of an accepted message by its idempotency key is answered before any gate, moves no
-  work and is answered also while the seat is closing. While a run has a current work id, `done` must name it. The
+  `seat_work`. The latest input accepted for a run, from any path, defines its current work: a message with a work
+  id replaces it, and a message without one or a new turn-inbox message clears it (the turn queue reports each new
+  message through the inbox seats port; a replayed id is not new). The cleared work stays marked in `seat_work`, so
+  a `done` that names it is refused `work-superseded` rather than `work-mismatch`. A retry of an accepted message by
+  its idempotency key is answered before any gate, moves no work and is answered also while the seat is closing;
+  `message_work` keeps the key a work-id message was accepted under, so the key answers that message across the
+  seat's runs. While a run has a current work id, `done` must name it. The
   decision reads the current work, the pending gate and the record in one dispatch step, so a follow-up accepted
   first wins. Reusing a work id for several messages means the same work.
 - **Closing gate.** Once a run has recorded its Done, `sendMessage` and a new turn-inbox message to it are refused

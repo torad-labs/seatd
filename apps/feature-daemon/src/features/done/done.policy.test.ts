@@ -42,6 +42,7 @@ const BASE: DoneFacts = {
   run: RUN,
   recorded: undefined,
   currentWork: undefined,
+  clearedWork: undefined,
   askedWork: undefined,
   undelivered: CLEAR,
 };
@@ -63,6 +64,18 @@ const DONE_TABLE: readonly (readonly [string, Partial<DoneFacts>, string])[] = [
   ["another work id is refused", { currentWork: "w2", askedWork: "w1" }, "work-mismatch"],
   ["no work id while the run has one is refused", { currentWork: "w2" }, "work-mismatch"],
   ["a work id while the run has none is refused", { askedWork: "w1" }, "work-mismatch"],
+  [
+    "the work a later message without one cleared is refused as superseded",
+    { clearedWork: "w1", askedWork: "w1" },
+    "work-superseded",
+  ],
+  ["other work than the cleared one is a mismatch", { clearedWork: "w1", askedWork: "w2" }, "work-mismatch"],
+  ["no work id once the work was cleared is accepted", { clearedWork: "w1" }, "accept"],
+  [
+    "no work id once the work was cleared still waits for the later message",
+    { clearedWork: "w1", undelivered: { ...CLEAR, queued: 1 } },
+    "undelivered-work",
+  ],
   ["a queued message refuses it", { undelivered: { ...CLEAR, queued: 1 } }, "undelivered-work"],
   [
     "a typed, unconfirmed message refuses it",

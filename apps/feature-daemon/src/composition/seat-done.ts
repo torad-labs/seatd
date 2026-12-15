@@ -106,7 +106,7 @@ interface MessageGate {
   readonly inner: ServerMessaging;
   readonly done: DoneService;
   readonly seats: Pick<ServerSeats, "liveRun" | "seatOf">;
-  readonly parts: Pick<SeatDoneParts, "deliveries" | "episodes">;
+  readonly parts: Pick<SeatDoneParts, "deliveries" | "results">;
 }
 
 /**
@@ -130,7 +130,8 @@ function addressedOf(
 
 /**
  * The address under which the outbox already accepted this message's idempotency key, or undefined for a message it
- * has not seen. A work id's key is the run's it was pinned to: the live run, or once that ended, the seat's latest.
+ * has not seen. A key a message with a work id was accepted under answers that message across the seat's runs, under
+ * the run it was pinned to, and the sender decides whether to send again.
  */
 function repeatOf(
   gate: MessageGate,
@@ -141,14 +142,17 @@ function repeatOf(
   if (key === undefined) {
     return undefined;
   }
-  let target: SendMessageRequest = addressed;
-  if (addressed.workId !== undefined && addressed.recipientEpisode === undefined) {
-    target = { ...addressed, recipientEpisode: gate.parts.episodes.latestOf(seat)?.id };
+  const keyed = gate.parts.results.messageOfKey({ recipient: seat, idempotencyKey: key });
+  if (keyed !== undefined) {
+    const first = gate.parts.deliveries.get(keyed);
+    if (first !== undefined) {
+      return { ...addressed, recipientEpisode: first.recipientEpisode };
+    }
   }
-  if (gate.parts.deliveries.findByIdempotency(seat, key, target) === undefined) {
+  if (gate.parts.deliveries.findByIdempotency(seat, key, addressed) === undefined) {
     return undefined;
   }
-  return target;
+  return addressed;
 }
 
 /**
@@ -162,7 +166,7 @@ function gatedSend(
   request: SendMessageRequest & WorkBoundSend,
 ): Result<SendReceipt, SendFailure> {
   const addressed = addressedOf(gate, seat, request);
-  const repeat = repeatOf(gate, seat, { ...addressed, workId: request.workId });
+  const repeat = repeatOf(gate, seat, addressed);
   if (repeat !== undefined) {
     return gate.inner.sendMessage(repeat);
   }
@@ -174,7 +178,8 @@ function gatedSend(
   const sent = gate.inner.sendMessage(addressed);
   if (sent.ok) {
     const { messageId } = sent.value;
-    gate.done.noteMessage({ seat, workId, recipientEpisode: addressed.recipientEpisode, messageId });
+    const { recipientEpisode, idempotencyKey } = addressed;
+    gate.done.noteMessage({ seat, workId, recipientEpisode, messageId, idempotencyKey });
   }
   return sent;
 }
@@ -197,7 +202,10 @@ function gatedMessaging(gate: MessageGate): ServerMessaging {
 /** What the Done gate is built over besides the seats: the stores it reads and writes, the journal and the log. */
 export interface SeatDoneParts {
   readonly results: DoneRepository;
-  readonly deliveries: Pick<DeliveryRepository, "listForRecipient" | "transaction" | "findByIdempotency">;
+  readonly deliveries: Pick<
+    DeliveryRepository,
+    "listForRecipient" | "transaction" | "findByIdempotency" | "get"
+  >;
   readonly turnInbox: Pick<TurnInboxRepository, "openOf">;
   readonly episodes: Pick<EpisodeRepository, "get" | "latestOf">;
   readonly journal: JournalRepository;

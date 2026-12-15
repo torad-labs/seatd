@@ -27,6 +27,8 @@ interface MessageAdmission {
 /** A message the outbox accepted as new: not a repeat of an earlier one's idempotency key. */
 interface AcceptedMessage extends MessageAdmission {
   readonly messageId: string;
+  /** The key it was accepted under, which answers its receipt to a retry across the seat's runs. */
+  readonly idempotencyKey: string | undefined;
 }
 
 /**
@@ -66,8 +68,13 @@ function noteMessage(deps: DoneMessagesDeps, sent: AcceptedMessage): void {
     return;
   }
   if (deps.results.workOfMessage(sent.messageId) === undefined) {
-    const { workId, messageId } = sent;
-    deps.results.setWork({ episode: run.episode, workId, messageId, setAt: deps.clock.now() });
+    const { workId, messageId, idempotencyKey } = sent;
+    const work = { episode: run.episode, workId, messageId, setAt: deps.clock.now() };
+    if (idempotencyKey === undefined) {
+      deps.results.setWork(work);
+    } else {
+      deps.results.setWork(work, { recipient: sent.seat, idempotencyKey });
+    }
   }
 }
 

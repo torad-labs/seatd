@@ -31,6 +31,14 @@ const UTF8 = new TextEncoder();
 
 const NOTHING_UNDELIVERED: UndeliveredWork = { queued: 0, unconfirmed: 0, turns: 0 };
 
+/** What a caller without a live run holds. */
+const NO_CALLER_RUN = {
+  recorded: undefined,
+  currentWork: undefined,
+  clearedWork: undefined,
+  undelivered: NOTHING_UNDELIVERED,
+} as const;
+
 /** The facts of a seat with no recorded run. */
 const NO_RUN_FACTS = {
   episodeSeat: undefined,
@@ -150,6 +158,7 @@ interface CallerRun {
   readonly run: DoneRun | undefined;
   readonly recorded: DoneRecord | undefined;
   readonly currentWork: string | undefined;
+  readonly clearedWork: string | undefined;
   readonly undelivered: UndeliveredWork;
 }
 
@@ -159,16 +168,17 @@ function callerRunOf(
   askedWork: string | undefined,
 ): CallerRun {
   if (caller === undefined) {
-    return { run: undefined, recorded: undefined, currentWork: undefined, undelivered: NOTHING_UNDELIVERED };
+    return { run: undefined, ...NO_CALLER_RUN };
   }
   const run = state.runs.liveRun(caller);
   if (run === undefined) {
-    return { run, recorded: undefined, currentWork: undefined, undelivered: NOTHING_UNDELIVERED };
+    return { run, ...NO_CALLER_RUN };
   }
   return {
     run,
     recorded: state.results.get(run.episode),
     currentWork: state.results.workOf(run.episode)?.workId,
+    clearedWork: state.results.clearedWorkOf(run.episode),
     undelivered: state.runs.undeliveredTo(run, askedWork),
   };
 }

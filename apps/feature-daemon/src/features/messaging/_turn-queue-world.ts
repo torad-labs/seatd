@@ -110,6 +110,10 @@ interface QueueWorld {
   setReady(isReady: boolean): void;
   /** Whether the seat's run recorded its Done and is ending. */
   setClosing(isClosing: boolean): void;
+  /** The work a message with a work id made the run's current work, as the daemon's seats keep it. */
+  setWork(workId: string | undefined): void;
+  /** The run's current work now: an accepted inbox message, the run's latest input, clears it. */
+  work(): string | undefined;
 }
 
 function message(id: string, text: string, from = "inbox"): InboxRequest {
@@ -143,6 +147,24 @@ function listenerOf(): Listener {
   };
 }
 
+/** The daemon's side of a queue: whether it serves, whether the run is closing, and the run's current work. */
+interface SeatSide {
+  isReady: boolean;
+  isClosing: boolean;
+  work: string | undefined;
+}
+
+/** Lets the queue's pending work run, through the turns its promises take. */
+function settlerOf(queue: TurnQueue): () => Promise<void> {
+  return async (): Promise<void> => {
+    await queue.settled();
+    for (let turn = 0; turn < SETTLE_TURNS; turn += 1) {
+      await Promise.resolve();
+    }
+    await queue.settled();
+  };
+}
+
 function queueWorld(options: QueueWorldOptions = {}): QueueWorld {
   const parsed = parseSeatName("builder-a");
   if (!parsed.ok) {
@@ -152,8 +174,7 @@ function queueWorld(options: QueueWorldOptions = {}): QueueWorld {
   const inbox = options.inbox ?? breakableInbox();
   const logger = createMemoryLogger();
   const entry = createTurnEntryMemory();
-  let isReady = true;
-  let isClosing = false;
+  const side: SeatSide = { isReady: true, isClosing: false, work: undefined };
   let lastId = 0;
   const queue = createTurnQueue({
     seat: parsed.value,
@@ -167,16 +188,13 @@ function queueWorld(options: QueueWorldOptions = {}): QueueWorld {
       return `message-${clock.now()}-${lastId}`;
     },
     sha256: digestOf,
-    isReady: (): boolean => isReady,
-    isClosing: (): boolean => isClosing,
+    isReady: (): boolean => side.isReady,
+    isClosing: (): boolean => side.isClosing,
+    onAccepted: (): void => {
+      side.work = undefined;
+    },
   });
-  const settle = async (): Promise<void> => {
-    await queue.settled();
-    for (let turn = 0; turn < SETTLE_TURNS; turn += 1) {
-      await Promise.resolve();
-    }
-    await queue.settled();
-  };
+  const settle = settlerOf(queue);
   return {
     entry,
     inbox,
@@ -198,11 +216,15 @@ function queueWorld(options: QueueWorldOptions = {}): QueueWorld {
     },
     settle,
     setReady: (isNowReady: boolean): void => {
-      isReady = isNowReady;
+      side.isReady = isNowReady;
     },
     setClosing: (isNowClosing: boolean): void => {
-      isClosing = isNowClosing;
+      side.isClosing = isNowClosing;
     },
+    setWork: (workId: string | undefined): void => {
+      side.work = workId;
+    },
+    work: (): string | undefined => side.work,
   };
 }
 

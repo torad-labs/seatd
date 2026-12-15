@@ -82,6 +82,14 @@ function inboxSeatsOf(deps: InboxWiringDeps): InboxSeats {
       const episode = seats.liveRun(seat);
       return episode !== undefined && base.storage.results.get(episode) !== undefined;
     },
+    // The rule the Done gate holds for `sendMessage`: the latest accepted input defines the run's current work, and
+    // an inbox turn carries no work id.
+    inputAccepted: (seat: SeatName): void => {
+      const episode = seats.liveRun(seat);
+      if (episode !== undefined) {
+        base.storage.results.clearWork(episode);
+      }
+    },
     isPipeRunAlive: (run: InboxRun): Promise<boolean> => {
       const episode = base.storage.episodes.latestOf(run.seat);
       if (

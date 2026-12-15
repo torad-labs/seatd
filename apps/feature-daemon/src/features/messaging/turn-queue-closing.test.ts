@@ -40,3 +40,22 @@ describe("an inbox whose run recorded its Done", () => {
     expect(again.receiptsOf("m1").at(-1)).toBe(before.at(-1));
   });
 });
+
+describe("an inbox message and the run's current work", () => {
+  test("a new message is the run's latest input and clears its work; a replay or a refusal does not", async () => {
+    const world = queueWorld();
+    const caller = world.listener();
+    world.setWork("task-1");
+    await world.send(message("m1", "Ship it"), caller);
+    expect(caller.receiptsOf("m1")[0]).toBe("accepted");
+    expect(world.work()).toBeUndefined();
+
+    world.setWork("task-2");
+    await world.send(message("m1", "Ship it"), world.listener());
+    expect(world.work()).toBe("task-2");
+
+    world.setClosing(true);
+    await world.send(message("m2", "one more thing"), world.listener());
+    expect(world.work()).toBe("task-2");
+  });
+});

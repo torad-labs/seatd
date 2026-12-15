@@ -28,6 +28,13 @@ export interface RunWork {
   readonly setAt: number;
 }
 
+/** The address and idempotency key a message with a work id was accepted under, kept with its work. */
+export interface WorkMessageKey {
+  /** The seat as the sender named it. */
+  readonly recipient: SeatName;
+  readonly idempotencyKey: string;
+}
+
 /** A seat's live run, as the Done gate reads it at the moment the Done arrives. */
 export interface DoneRun {
   readonly seat: SeatName;
@@ -59,6 +66,8 @@ export type DoneRefusal =
       readonly current: string | undefined;
       readonly asked: string | undefined;
     }
+  /** The work the Done names was the run's until a later input without a work id was accepted and cleared it. */
+  | { readonly kind: "workSuperseded"; readonly cleared: string }
   | { readonly kind: "undeliveredWork"; readonly work: UndeliveredWork };
 
 /** What a Done comes to: the receipt already recorded, a new record to make, or a refusal. */

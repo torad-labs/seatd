@@ -67,6 +67,7 @@ function queueFor(deps: InboxSocketsDeps, seat: InboxSeat): TurnQueue {
     waiting: restoreWaiting({ ...deps, now: (): number => deps.clock.now() }, seat),
     isCurrent: (): boolean => isCurrent(deps.seats, seat),
     isClosing: (): boolean => deps.seats.isClosing?.(seat.key) === true,
+    onAccepted: (): void => deps.seats.inputAccepted?.(seat.key),
     newId: (): string => deps.newId(),
     sha256: (text: string): string => deps.sha256(text),
     isReady: (): boolean => deps.isReady(),

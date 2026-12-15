@@ -183,6 +183,7 @@ function admitNew<Message extends AnsweredMessage>(
   message.followers.add(follower);
   state.byId.set(message.id, message);
   state.messages.push(message);
+  state.onAccepted?.();
   tell(state, message, accepted);
   return message;
 }

@@ -354,8 +354,10 @@ stopped, with no owner cleanup.
 - A second `done` from the same run returns the first receipt with `"repeated":true` and records nothing new.
 - `--work-id ID` names the work this result answers. When the run's current work was set by
   [`sendMessage --work-id`](#sendmessage-and-deliverystatus), `done` must name the same id; the id is stored with the
-  result. The latest message accepted for the run defines its current work, so after a message with no work id the run
-  has none, and `done` must name none. Up to 256 bytes, counted like the result.
+  result. The latest input accepted for the run, from any path, defines its current work: a `sendMessage` without a
+  work id or an inbox turn clears it, and `done` must then name none. A `done` that still names the cleared work is
+  refused `work-superseded`; once that later input is delivered, a plain `done` is accepted. Up to 256 bytes, counted
+  like the result.
 - seatd never ends a seat for being idle; only the seat's own `done`, `stop` or its program's exit does.
 
 Refusals change nothing, the run keeps running, and the reason is the start of the message:
@@ -368,6 +370,7 @@ Refusals change nothing, the run keeps running, and the reason is the start of t
 | `pipe-seat` | 4 | A [pipe seat](#pipe-seats-seatd-pipe): its input passes through its caller, which seatd cannot see. |
 | `isolated-seat` | 4 | An isolated seat. |
 | `work-mismatch` | 4 | The run's current work id differs from `--work-id`, or one is set and `--work-id` is missing. |
+| `work-superseded` | 4 | `--work-id` names the work the run had until a later input without a work id (a message or an inbox turn) was accepted and cleared it. Say `done` without `--work-id` once that input is delivered. |
 | `undelivered-work` | 4 | Messages to the run are queued, typed but not yet confirmed, or inbox turns are not yet taken; the reason counts each. A typed message that carried the same work id as this `done --work-id` is the work being finished and does not count; one still queued always does. |
 
 The latest refusal shows on [`result`](#result) as `lastRefusal`, and the daemon's journal records each `done` as
@@ -1193,13 +1196,15 @@ non-TTY stdin. Blank text is a usage error. Put options first, and option-like t
 - Limits count UTF-8 bytes after JSON escaping, excluding quotes: 1,024 for the key, 65,536 for the stored text
   including any stamp.
 - `--work-id ID` (needs the `seat-done` capability) makes `ID` the running seat's current work, so its
-  [`done`](#done) must name the same id. The latest message accepted for the run defines its current work: one with a
-  work id makes that id current, and one without clears it. The seat must be running; the message is pinned to that
-  run, as a `seat_N` address is, so it never reaches a later run under the name: if the run ends first, the message
-  fails `seat gone`, and its key belongs to that run. Reusing a work id for several messages means the same work, so
+  [`done`](#done) must name the same id. The latest input accepted for the run, from any path, defines its current
+  work: a message with a work id makes that id current, and a message without one or an inbox turn clears it. The
+  seat must be running; the message is pinned to that run, as a `seat_N` address is, so it never reaches a later run
+  under the name: if the run ends first, the message fails `seat gone`. Reusing a work id for several messages means the same work, so
   `done --work-id ID` is accepted while a later message under `ID` is typed but not yet confirmed.
 - A retry of an accepted message (the same seat and `--idempotency-key`) answers with the first message, also while
-  the seat is closing.
+  the seat is closing. A key a message with `--work-id` was accepted under answers that message across the seat's
+  runs, also after a restart or once the seat stopped: nothing is sent to a later run, and whether to send the work
+  again, under a new key, is the sender's decision.
 - A message to a seat whose run has recorded its [`done`](#done) is refused `seat-closing` (exit 4) rather than
   queued for a run that is stopping. Inbox messages are refused the same way (see [inbox](#inbox)). Direct keystrokes
   (`write`, `type`, `sendKey`, `sendKeys`) and attach input are terminal writes, not queued messages, and are not
