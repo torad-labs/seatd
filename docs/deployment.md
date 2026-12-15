@@ -388,7 +388,7 @@ migrated. What changed is what a translator keeps in its private runtime folder:
 - The record of each command it launches now begins with a version (`v1`) and holds the shell's pid with that pid's
   exact start, where it held the pid and a second.
 - New: `owner.json` (the connection the folder was made for, where its launches were recorded, the session whose
-  commands these are now and the launcher that ran it, as a pid and its exact start), one `rows/<row>.json` for each row Desktop is still shown, and `signalled/<launch>` for a command a Stop
+  commands these are now and the launcher that ran it, as a pid and its exact start), one `rows/<row>.json` for each row Desktop is still shown (with the launch that row is bound to, once it is), and `signalled/<launch>` for a command a Stop
   has signalled. They hold ids alone: no command line, description or prompt is written.
 - A folder has one holder, the translator that has its lease: on Linux an abstract socket name of the folder's
   path, on macOS a lock on `<folder>.lock` beside the folder. The system gives the lease back when the translator
@@ -417,6 +417,16 @@ So:
   sessions keep working in both directions. The previous build does not read a `v1` record, so it refuses Stop for
   a command the newer build launched, and it neither carries nor removes the folders the newer build kept: they stay
   until the newer build is installed again, or you remove them once no Desktop Gemini session is running.
+
+What a release proves of this behavior: its workflow runs the Desktop Stop product check
+([CONTRIBUTING.md](../CONTRIBUTING.md#tests)) on every platform it builds, against both forms `seatd-pipe` ships
+in, and a failure in either stops the release. One form is the `seatd-pipe-<version>-<platform>.tar.gz` archive's
+own file. The other is the full archive's `seatd-pipe`, a symlink to the multi-call `seatd`, which is what the
+install lines above leave in `~/.local/lib/seatd`. Both are the one multi-call program; under each name it runs
+itself again, as its translator and as its launch hook, by a different path, so each is checked as it was
+unpacked. The Intel Mac archive's programs run under Rosetta 2 there. The check drives a stand-in `agy` and never
+Desktop, so it does not prove the live pair: what nothing has observed is listed under
+[Known limits](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats#known-limits).
 
 ## Installing seatd on its own
 

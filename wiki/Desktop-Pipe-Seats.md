@@ -43,8 +43,10 @@ Two settings, both machine-wide and both an administrator's (a seat can't set ei
 - **Claude Code's `processWrapper` managed setting** names the launcher.
 - **Claude Desktop's `claudeCodeProcessWrapperEnabled` policy** tells Desktop to use it.
 
-`seatd-pipe` must be the **compiled** program from `bun run build`; Desktop refuses a script. A symlink to it (such as
-`~/.local/bin/seatd-pipe`) is fine. Use an absolute path in the setting.
+`seatd-pipe` must be the **compiled** program from `bun run build` or a release; Desktop refuses a script. A symlink
+to it (such as `~/.local/bin/seatd-pipe`) is fine, as long as the link is itself named `seatd-pipe`: in a full build
+or the full release archive, `seatd-pipe` is already a symlink to the one multi-call `seatd` program, which runs as
+the launcher only when it is started under that name (or as `seatd pipe`). Use an absolute path in the setting.
 
 Desktop reads its policy once at start: **quit Desktop and open it again** after any change.
 
@@ -201,8 +203,12 @@ schedule. Desktop (19.9903.1) ends a row as soon as its Stop is answered with su
 answer, so the translator answers success only for a task whose end it has seen or been told. Every other answer is
 an error. Desktop then shows its own fixed notice ("Couldn’t stop the task. Check your connection and try again."),
 whatever the reason; the row stays, and the translator lists the running rows again at once, so a row Desktop took
-for stopped comes back as running. Stop signals no other task, no other session's command and no process that a
-reused pid names.
+for stopped comes back as running. Stop signals no other task and no other session's command, and a process that
+has taken a recorded pid is told apart by its start (one instant remains, under [Known limits](#known-limits)).
+A command's row is bound, while its connection is open, to the one launch its own call recorded, and Stop names
+that launch: nothing is looked up again when Stop is pressed, and never by the id Desktop shows for the row, which
+the translator makes up when `agy` uses a call id twice and which another call may bear as its own. A row whose
+launch cannot be told from another's is refused.
 
 | Task | What Stop does | Answer | The row |
 |---|---|---|---|
@@ -210,9 +216,10 @@ reused pid names.
 | Command still running after 2 s | Nothing more. A second Stop sends no second signal, on this connection or a later one: the stop is recorded with the launch before the signal is sent and completed after it, and a launch with any such record, a record left unfinished or unreadable included, is only watched. | Error: it "was sent SIGTERM and has not exited yet". | Stays. Ends once when the command exits: as completed if `agy` reports that, otherwise as stopped. |
 | Command whose processes cannot be verified as its own: its shell has exited while a process it started runs on (`nohup … &`), another process has its shell's pid while a group of that number still has a process, its shell leads no process group of its own, its start was recorded only to the second (the shell could not ask this program for its start on macOS, or read `/proc` on Linux), the host's process reads cannot be made, or the process table could not be read whole | Nothing is signalled. | Error with `unsupported_request`. | Stays. |
 | Command whose launch an older build recorded | Nothing is signalled: the record does not say which process it is. | Error with `unsupported_request`: "unknown, record from an older build". | Stays. Never said to be no longer running. |
-| Command that had already ended: the system knows no process group of its shell's number, or the process table lists that group's processes and every one has exited | Nothing is signalled. | Error: "no longer running". | Ends once, with the outcome `agy` reports for it. Only a command whose turn was interrupted, and which is then seen gone with no word from `agy`, ends as stopped. |
+| Command that had already ended: the system knows no process group of its shell's number, or the process table lists that group's processes and every one has exited | Nothing is signalled. | Error: "no longer running". | Ends once, with the outcome `agy` reports for it. A command whose turn was interrupted, and which is then seen gone with no word from `agy`, is told no outcome: its row says "No longer running; its outcome was not reported." and leaves the list. |
 | Command with no recorded launch, or one that two launches claim | Nothing is signalled. | Error. | Stays. |
-| Subagent | Asks `agy` to cancel that subagent's own conversation. When `agy` has not yet named that conversation, Stop waits for the name and then cancels that one alone. | Success only if `agy` confirms that subagent's end within 2 s. Otherwise an error, though the cancel was sent. An error with nothing sent only when the name never came: the wait was given up, or the connection ended. | On success, ends once as stopped. Otherwise stays, and ends once when `agy` tells its end. |
+| Row whose record could not be read just now | Nothing is signalled. | Error: it "could not be looked up just now"; the same Stop works once the record reads. | Stays. Never said to be no longer running. |
+| Subagent | Asks `agy` to cancel that subagent's own conversation: the one `agy` named on that subagent's own call. When `agy` has not yet named it, Stop waits for the name and then cancels that one alone. A conversation known for the row any other way is never cancelled on. | Success only if `agy` confirms that subagent's end within 2 s. Otherwise an error, though the cancel was sent. An error with nothing sent when the name never came (the wait was given up, or the connection ended): "the subagent's conversation is not known, so it was not stopped". | On success, ends once as stopped. Otherwise stays, and ends once when `agy` tells its end. |
 | Schedule the session runs (`seatd_owned_schedules`) | Cancels it. | Success. | Ends once, as stopped. |
 | `agy`'s native timer or cron | Nothing: `agy` offers no cancel from outside. Ask Gemini to stop it. | Error with `unsupported_request`. | Stays. |
 
@@ -221,7 +228,8 @@ reused pid names.
   let go of a call it holds. The answer is `backgrounded: true` only for work `agy` has itself left running;
   otherwise it is `backgrounded: false` with `unsupported_request` and the reason.
 - **Interrupts.** Interrupting a turn is a request to `agy`, not an exit. A command that turn was running stays
-  listed, as not seen to end, until its exit is seen or `agy` reports it.
+  listed, as not seen to end, until its exit is seen or `agy` reports it. An exit seen with no report from `agy` is
+  told as any unreported end is: the row says so and leaves the list, with no final status.
 - **Messages from `agy`.** A command's or schedule's row ends on a message only when the message is that task's own
   banner, naming it (`Task id "<name>" finished`, `failed` or `was cancelled`); a one-shot timer of `agy`'s also
   ends when its own firing arrives. A subagent's row ends on the report of the conversation `agy` named for it, or of
@@ -245,8 +253,13 @@ reused pid names.
   its launch was not recorded or is claimed twice, the process reads cannot be made, or it was recorded where this
   translator cannot compare pids); the row says "State unknown: …" and its Stop is refused with
   `unsupported_request`. *No longer running*: its shell is not running and no process of its group is left, or the
-  machine has rebooted since; the row ends once, as stopped, saying "No longer running; its outcome was not
-  reported.", never as completed or failed. A command that a later connection starts under the same call or task id
+  machine has rebooted since; the row says once "No longer running; its outcome was not reported." and leaves the
+  list. It is told no outcome, as stopped, completed or failed: nobody is left to say how it ended. A row ends as
+  stopped only when a Stop made in this session signalled its command and the command was then seen gone. A
+  restored row whose description this translator never knew is labelled "Command started on an earlier connection"
+  with four characters of its own id, so that two such rows can be told apart; what the command was is never
+  written anywhere. Stop of a carried row works whether or not an `agy` is open at that moment. A command that a
+  later connection starts under the same call or task id
   is another row: no Stop or end of one reaches the other. A row whose command a different running session holds is
   refused, saying so. Folders an older build left are never taken over or removed, and neither is one whose records
   cannot all be read. The records are kept where the translator's own environment says, whatever a SessionStart
@@ -270,8 +283,39 @@ reused pid names.
   line too. None holds a prompt, a command line or message text.
 
 The product check in [CONTRIBUTING.md](https://github.com/torad-labs/seatd/blob/main/CONTRIBUTING.md#tests) holds
-this behavior against a stand-in `agy`. How the live `agy` confirms a cancelled subagent has not been observed: if it
-says nothing within the 2 s, a subagent's Stop shows Desktop's notice even though the cancel went through.
+this behavior against a stand-in `agy`. A release runs it on each platform it builds, against both forms
+`seatd-pipe` ships in: the `seatd-pipe-<version>-<platform>.tar.gz` archive's own file, and the full archive's
+`seatd-pipe`, the symlink to the multi-call `seatd` that an install from that archive runs.
+
+#### Known limits
+
+- **Nothing here has been observed against Desktop or the live `agy`.** The stand-in cannot settle these, so each
+  is handled whatever the answer and proven for none:
+  - *Whether `agy`'s exit ends the commands it started.* Nothing is assumed either way: a carried row is restored
+    or said to be no longer running from what the operating system says of its process, never from `agy` having
+    exited.
+  - *Which id Desktop gives a session it resumes or clears.* A resume is recognised by the session id it is
+    resumed under, and a `/clear` by the word of the launcher that ran the session before. If Desktop gives a
+    resumed session another id, or starts a new launcher at `/clear`, nothing is taken over: the command runs on,
+    its row is not shown again in the new session, and a Stop that names it is refused as unknown.
+  - *What Desktop does with its rows after `conversation_reset`.* A restored row is announced again under the id
+    it had and listed, which changes nothing if Desktop kept the row and shows it again if it did not. How Desktop
+    draws a row that leaves the list with no final status is not known either.
+  - *How the live `agy` confirms a cancelled subagent.* If it says nothing within the 2 s, a subagent's Stop shows
+    Desktop's notice even though the cancel went through.
+- **An end nobody reported has no final status.** A command seen gone with no report from `agy`, and no Stop of
+  this session's behind it, is told once as "No longer running; its outcome was not reported." and then leaves the
+  list. Desktop is never told it completed, failed or was stopped, because none of those is known.
+- **A subagent with no conversation proven its own cannot be stopped.** A cancel is sent only on the conversation
+  `agy` named on that subagent's own call. A Stop waits for that name, and is refused with nothing sent when it
+  never comes. A conversation matched to the row some other way, such as one `agy` acknowledged in the parent's
+  transcript, can end the row on its report but is never cancelled on. When two rows or two acknowledgements could
+  be meant, none is matched.
+- **One instant in which a reused pid could be signalled.** A Stop reads the shell's pid, start and group in one
+  read and signals the group in the same step, with nothing awaited between; the two are still separate system
+  calls. If, between them, the shell exits and its pid is given to a new process that leads a group of its own,
+  that group is sent the SIGTERM. A group's number is not reused while any process of the group lives, so only a
+  command that ends in that instant is exposed. No process handle is used that would close the gap.
 
 Upgrading with sessions open is covered under
 [Rollout and rollback of per-task Stop](https://github.com/torad-labs/seatd/blob/main/docs/deployment.md#upgrading-or-restarting-the-daemon-without-losing-seats).

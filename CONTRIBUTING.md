@@ -287,6 +287,33 @@ changing anything under `apps/pipe/src/acp`; `bun run check` runs it with
 every other test. The behavior it holds is described in the wiki's
 [Desktop Pipe Seats](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats#background-tasks-and-stop-with-agy).
 
+A release ships `seatd-pipe` in two forms, and `bun test` alone checks
+neither: the slim archive holds it as a file named `seatd-pipe`, and the
+full archive holds `seatd-pipe` as a symlink to the multi-call `seatd`. In
+a release both are the one multi-call program, which runs its translator
+and its launch hook again by a different path under each name. To check
+both as a release does, build the two archives, unpack them, and name each
+form's `seatd-pipe` by a label:
+
+```sh
+scripts/build-pinned.sh --archive seatd-full --pipe-archive seatd-pipe-slim
+proof="$(mktemp -d)" && mkdir "$proof/slim"
+tar -xzf dist/rig-archive/seatd-full.tar.gz -C "$proof"
+tar -xzf dist/rig-archive/seatd-pipe-slim.tar.gz -C "$proof/slim"
+".toolchain/bun-$(sh scripts/bun-pin.sh)/bin/bun" scripts/product-check.ts \
+  "slim=$proof/slim/seatd-pipe" "full=$proof/seatd-full/seatd-pipe"
+```
+
+`scripts/build-pinned.sh` fetches the pinned Bun and Rust into `.toolchain/`
+in the tree and replaces `dist/rig-archive/`.
+
+`scripts/product-check.ts` runs the same files once for each form named,
+one form after another, and prints one line for each under its label. It
+exits 1 unless, for every form, the launcher named is there, each of the
+check's files is, and exactly its 27 scenarios ran, all passing and none
+skipped. Name the full archive's `seatd-pipe` as it was unpacked: a copy or
+a renamed `seatd` is the other form.
+
 ### Parity
 
 ```sh
@@ -438,13 +465,19 @@ by their version alone. So a version names exactly one build:
   tag `v<version>` on that commit. The tag starts the release workflow.
 - The release workflow (`.github/workflows/release.yml`) runs the Desktop
   Stop product check (see [Tests](#tests)) on every platform it builds,
-  against the `seatd-pipe` unpacked from that platform's archive
-  (`SEATD_PIPE_UNDER_TEST`) and with the pinned Bun, so the launcher that
-  ships is the one checked. It runs it through `scripts/product-check.ts`,
-  which fails the release unless that launcher is there, each of the
+  with the pinned Bun, against both forms `seatd-pipe` ships in, each as
+  unpacked from that platform's archives: the slim archive's file, and the
+  full archive's symlink to the multi-call `seatd`, which the workflow
+  first checks is that symlink. So the launcher that ships is the one
+  checked, by either name an install can give it. It runs both through
+  `scripts/product-check.ts`, which reports each form under its label and
+  fails the release unless, for each, that launcher is there, each of the
   check's files is, and exactly its 27 scenarios ran, all passing and none
   skipped. A scenario added or removed changes that number in
-  `scripts/product-check-verdict.ts` with it.
+  `scripts/product-check-verdict.ts` with it. The Intel Mac archive's
+  programs run under Rosetta 2 there, as in its other checks. The check
+  runs only when a tag is pushed; before tagging, run it as
+  [Tests](#tests) shows.
 
 ## What is in scope, and what is not
 

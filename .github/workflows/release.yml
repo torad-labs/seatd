@@ -141,12 +141,22 @@ jobs:
               ;;
           esac
           env -i "$@" "$proof/slim/seatd-pipe" --help >/dev/null
-          # The launcher that ships must stop exactly one background task of a Desktop Gemini session: the product
-          # check drives this unpacked binary, not a build of its own, with the Bun the build pinned. The script
-          # fails unless that launcher is there, each of the check's files is, and exactly its scenarios ran, all
-          # passing and none skipped: a green `bun test` alone proves none of that.
-          SEATD_PIPE_UNDER_TEST="$proof/slim/seatd-pipe" \
-            "$PWD/.toolchain/bun-$(sh scripts/bun-pin.sh)/bin/bun" scripts/product-check.ts
+          for applet in seatd-daemon seatd-holder seatd-attach seatd-send seat seatd-pipe seatd-web; do
+            if [ ! -L "$proof/${full}/${applet}" ] || [ "$(readlink "$proof/${full}/${applet}")" != "seatd" ]; then
+              printf 'release: %s must be a relative symlink to seatd\n' "$applet" >&2
+              exit 1
+            fi
+          done
+          # The launcher that ships must stop exactly one background task of a Desktop Gemini session. It ships in
+          # two forms, and an install may name either: the slim archive's seatd-pipe, a file of its own, and the full
+          # archive's seatd-pipe, the symlink to the multi-call seatd checked just above, which runs its translator
+          # and its launch hook again by another path. The product check drives each as it was unpacked, never a
+          # copy, a renamed binary or a build of its own, with the Bun the build pinned, and says what became of
+          # each form under its label. The script runs both whatever became of the first and fails unless, for each
+          # form, that launcher is there, each of the check's files is, and exactly its scenarios ran, all passing
+          # and none skipped: a green `bun test` alone proves none of that.
+          "$PWD/.toolchain/bun-$(sh scripts/bun-pin.sh)/bin/bun" scripts/product-check.ts \
+            "slim=$proof/slim/seatd-pipe" "full=$proof/${full}/seatd-pipe"
           env -i BUN_BE_BUN=1 "$@" "$proof/${full}/seatd-daemon" -e '
             import { dlopen } from "bun:ffi";
             const name = process.argv.at(-1);
@@ -159,12 +169,6 @@ jobs:
             lib.symbols.sd_free(screen);
             lib.close();
           ' "$proof/${full}/libseatd_screen.${lib_suffix}"
-          for applet in seatd-daemon seatd-holder seatd-attach seatd-send seat seatd-pipe seatd-web; do
-            if [ ! -L "$proof/${full}/${applet}" ] || [ "$(readlink "$proof/${full}/${applet}")" != "seatd" ]; then
-              printf 'release: %s must be a relative symlink to seatd\n' "$applet" >&2
-              exit 1
-            fi
-          done
           for notice in "$proof/${full}/LICENSE" "$proof/${full}/THIRD_PARTY_NOTICES.md" "$proof/slim/LICENSE" "$proof/slim/THIRD_PARTY_NOTICES.md"; do
             if [ ! -f "$notice" ] || [ -L "$notice" ]; then
               printf 'release: missing notice file %s\n' "$notice" >&2
