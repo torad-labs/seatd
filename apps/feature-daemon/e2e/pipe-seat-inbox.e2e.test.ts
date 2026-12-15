@@ -79,35 +79,17 @@ async function userRecordsWithWords(path: string): Promise<number> {
   return records.filter((record) => record.type === "user" && JSON.stringify(record).includes(WORDS)).length;
 }
 
-/**
- * Sends the words under a new id until one goes in: until the seat's launcher first asks for input, a line has nowhere
- * to go and its message is refused, as the bridge would see it, and answers under an id stay that id's.
- */
-async function sendWhenTaken(scene: Scene, words: string): Promise<string> {
-  let attempt = 0;
-  return await awaitValue(
-    scene.daemon,
-    (): string | undefined => {
-      const id = `m${attempt}`;
-      const receipts = scene.inbox.receiptsOf(id);
-      if (receipts.includes("entered") || receipts.includes("held")) {
-        return id;
-      }
-      if (attempt === 0 || receipts.includes("refused")) {
-        attempt += 1;
-        scene.inbox.send({ id: `m${attempt}`, text: words, from: "chat-app" });
-      }
-      return undefined;
-    },
-    { what: "a message taken by the session" },
-  );
+function sendOnce(scene: Scene, words: string): string {
+  const id = "m1";
+  scene.inbox.send({ id, text: words, from: "chat-app" });
+  return id;
 }
 
 /** A session running a turn of Desktop's own, with the words sent and held in its queue. */
 async function heldScene(): Promise<{ readonly scene: Scene; readonly id: string }> {
   const scene = await bootScene();
   await scene.desktop.write(START_TURN);
-  const id = await sendWhenTaken(scene, WORDS);
+  const id = sendOnce(scene, WORDS);
   await untilReceipt(scene.daemon, scene.inbox, { id, receipt: "held" });
   return { scene, id };
 }
@@ -117,14 +99,16 @@ test(
   async () => {
     const scene = await bootScene();
 
-    const id = await sendWhenTaken(scene, WORDS);
+    const id = sendOnce(scene, WORDS);
     await untilReceipt(scene.daemon, scene.inbox, { id, receipt: "settled" });
 
     expect(scene.inbox.receiptsOf(id)).toEqual(["accepted", "entering", "entered", "settled"]);
     expect(scene.inbox.heard()).toContainEqual({ id, receipt: "entered", seatWasIdle: true });
     const { code, stdout } = await scene.desktop.end();
     expect(code).toBe(0);
-    const [line] = messageLines(stdout);
+    const lines = messageLines(stdout);
+    expect(lines).toHaveLength(1);
+    const [line] = lines;
     expect(line).toMatchObject({ type: "user", message: { role: "user", content: WORDS }, priority: "next" });
     expect(String(line?.uuid)).toMatch(UUID_SHAPE);
     expect(await userRecordsWithWords(scene.desktop.transcript)).toBe(1);

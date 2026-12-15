@@ -31,6 +31,7 @@ import { createWakeupCoordinator } from "./acp-wakeup.service.ts";
 const MID_TURN_CONTROLS: ReadonlySet<string> = new Set([
   "set_model",
   "apply_flag_settings",
+  "get_settings",
   "mcp_set_servers",
   "set_mcp_servers",
   "mcp_reconnect",

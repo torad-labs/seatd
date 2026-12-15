@@ -1311,23 +1311,16 @@ seatd answer SEAT [--tool-use ID] (--answers JSON [--annotations JSON] | --deny 
 Both act on a live Desktop pipe seat, named by seat name, alias or Desktop `local_…` session id, through the
 `pipeControl` verb; a daemon that does not advertise `pipe-control` is not asked, and the answer is `unsupported`.
 
-`set-model` (also `setModel`) asks Desktop itself to switch, through a sibling Desktop seat's
-`set_session_model`, so Desktop's model chip and its stored model follow (`"via":"desktop"`,
-`"persistedInDesktop":true`). A sibling that cannot be reached, or whose call Desktop does not answer in time, is
-passed over for the next. With no sibling that switched it, `seatd-pipe` switches alone (`"via":"pipe"`,
-`"persistedInDesktop":false`); Desktop then still shows, and on restart returns to, its stored model. A turn that is
-running is waited for, for at most half the switch's budget; a switch not started by then is refused unchanged. The
-whole switch is answered within four minutes, inside the client's five-minute wait for a reply.
-
-What may still happen is said in a field, never only in words. A switch that failed but may still take effect, because
-the program did not answer in time, a write to it failed part way, or a Desktop call made on the way went unanswered and
-may land later, fails with `"status":"uncertain"` and `"error":"UNCERTAIN"`: the switch was sent and not confirmed, so a
-caller says so and does not retry blindly. A switch made in the pipe while such a Desktop call may still land carries
-`"mayStillLand":true`; Desktop then switches too if that call lands. A switch the daemon refused changed nothing.
+`set-model` (also `setModel`) asks the target seat's own Desktop connection to call
+`set_session_model` for `self`. Desktop applies its normal consent rules. On success the model chip and
+stored model follow (`"via":"desktop"`, `"persistedInDesktop":true`). A launcher without Desktop control can
+switch locally instead (`"via":"pipe"`, `"persistedInDesktop":false`); Desktop still shows and restores its
+stored model. A refusal ends the operation. A switch sent but not confirmed returns `"status":"uncertain"`
+and `"error":"UNCERTAIN"`. It may still take effect: seatd never repeats it through another session or path.
 
 `answer` answers or denies the program's pending `AskUserQuestion` and closes Desktop's dialog. `--tool-use` (or
-`--tool-use-id`) picks one prompt when more than one is open, by its tool use id, or by its request id for a prompt
-that named none, as the refusal listing the open prompts gives them. `--answers` maps question text to answer text;
+`--tool-use-id`) picks one prompt when more than one is open, by a unique tool use id or request id.
+An ambiguous id answers nothing. `--answers` maps question text to answer text;
 `--annotations` maps question text to `{"notes":"…"}`. A prompt is pending until it is answered, here or in Desktop,
 the program cancels it, its turn ends, or the program is replaced; an answer is written only if its prompt is still
 pending at that moment. An answer that cannot be written within a few seconds is never written later and its prompt

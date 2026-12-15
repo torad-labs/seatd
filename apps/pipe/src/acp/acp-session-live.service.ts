@@ -1,4 +1,4 @@
-import type { AcpConnection, AcpMcpServer, AgyCommand, ParsedMcpServers } from "./acp.types.ts";
+import type { AcpConnection, AcpMcpServer, AgyCommand, JsonRecord, ParsedMcpServers } from "./acp.types.ts";
 import { upstreamModelOf } from "./acp-args.policy.ts";
 import { showCarriedRows } from "./acp-carried-launches.service.ts";
 import {
@@ -18,8 +18,9 @@ import { agyModeOf } from "./acp-permission-mode.policy.ts";
 import { resetAcpMcp, resolveAcpServers } from "./acp-session-bridge.service.ts";
 import { loadClaudeMemory } from "./acp-session-context.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
-import { drainIncomingAcp } from "./acp-session-incoming.service.ts";
+import { drainIncomingAcp, handleIncomingAcp } from "./acp-session-incoming.service.ts";
 import { type AcpSessionState, mcpViewOf } from "./acp-session-mcp.service.ts";
+import { takeOpeningCommands } from "./acp-session-notices.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
 import { mergeSlashCommands } from "./acp-skills.policy.ts";
 
@@ -165,6 +166,7 @@ async function spawnLiveAcp(
   state: AcpSessionState,
   wakeup: WakeupCoordinator,
   options: OpenedSnapshot & {
+    readonly opening: JsonRecord[];
     /** Every server the session hands the agent. */
     readonly servers: readonly AcpMcpServer[];
     /** Those of them that go over ACP. */
@@ -187,13 +189,16 @@ async function spawnLiveAcp(
       shouldSkipSystemInit: state.hasEmittedSystemInit,
       brief: () => sessionBriefTextOf(state, options.effectiveMcp),
       sessionRecord: state.sessionRecord,
-      commands: () => slashCommandsOf(state),
+      commands: (sessionId: string) => {
+        takeOpeningCommands(state, wakeup, options.opening, sessionId);
+        return slashCommandsOf(state);
+      },
       skills: () => state.discovered?.skillNames ?? [],
       onConnection: (connection: AcpConnection): void => {
         // Owned from the moment it is spawned, so an exit before it is live still ends its child.
         openedConnection = connection;
         state.openingConnections.add(connection);
-        drainIncomingAcp(state, wakeup, connection);
+        drainIncomingAcp(state, wakeup, connection, options.opening);
       },
     });
   } catch (error: unknown) {
@@ -240,7 +245,8 @@ async function openAndAdoptLiveSession(
     openedEffort: state.currentEffort,
     openedPermissionMode: state.permissionMode,
   };
-  const opened = await spawnLiveAcp(state, wakeup, { ...snapshot, servers, acpServers });
+  const opening: JsonRecord[] = [];
+  const opened = await spawnLiveAcp(state, wakeup, { ...snapshot, servers, acpServers, opening });
   if (state.isClosed) {
     opened.live?.connection.close();
     return undefined;
@@ -252,6 +258,9 @@ async function openAndAdoptLiveSession(
   state.unusableReason = opened.unusableReason;
   state.live = opened.live;
   if (opened.live !== undefined) {
+    for (const message of opening.splice(0)) {
+      handleIncomingAcp(state, wakeup, { connection: opened.live.connection, message });
+    }
     await adoptOpenedSession(state, wakeup, { live: opened.live, ...snapshot });
   }
   return state.live;

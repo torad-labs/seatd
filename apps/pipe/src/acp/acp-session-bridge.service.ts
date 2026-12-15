@@ -164,11 +164,19 @@ function settleMcpResponse(state: AcpSessionState, requestId: string, response: 
   if (mcpCall.timer !== undefined) {
     clearTimeout(mcpCall.timer);
   }
+  let message = stringField(response, "error") ?? "Desktop MCP call failed";
   if (stringField(response, "subtype") === "success") {
-    mcpCall.deferred.resolve(recordField(recordField(response, "response"), "mcp_response"));
-    return;
+    const reply = recordField(recordField(response, "response"), "mcp_response");
+    if (
+      reply !== undefined &&
+      reply.id === mcpCall.rpcId &&
+      (reply.result !== undefined || reply.error !== undefined)
+    ) {
+      mcpCall.deferred.resolve(reply);
+      return;
+    }
+    message = "Desktop returned an unmatched or incomplete MCP response";
   }
-  const message = stringField(response, "error") ?? "Desktop MCP call failed";
   if (mcpCall.rpcId !== undefined) {
     mcpCall.deferred.resolve({
       jsonrpc: "2.0",

@@ -1,4 +1,3 @@
-import { AUTHENTICATED_IDLE_TIMEOUT_MS } from "@seatd/protocol/limits";
 import type {
   PipeControlAnswerQuestionAction,
   PipeControlArguments,
@@ -11,14 +10,7 @@ import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-hand
 import type { SeatService, SeatSummary } from "./seat.service.ts";
 import { failedSwitch, type SetModelAttempt, switched } from "./seat-pipe-set-model-reply.service.ts";
 
-/*
- * `pipeControl` daemon handler: routes `setModel` preferentially through a sibling Desktop pipe seat's
- * `ccd_session_mgmt.set_session_model` MCP channel (falling over across siblings that could not be reached or did not
- * answer, never retrying an explicit Desktop refusal) and falls back to the target seat's `pipeSetModel` only when no
- * sibling switched it; the whole switch is answered within one budget under the client's wait. A Desktop call that
- * went unanswered may still land, and the answer says so in a field. Routes `answerQuestion` directly to the target
- * pipe seat.
- */
+/* A command belongs to one live seat. A Desktop refusal or lost reply never authorizes a second switch. */
 
 type PipeControlContext = VerbContext<PipeControlVerbPorts>;
 
@@ -30,118 +22,38 @@ interface PipeControlVerbs {
   readonly pipeControl: VerbHandler<PipeControlArguments, VerbReply>;
 }
 
-/** Room left for the reply to travel, and for a caller's clock that started before the daemon's. */
-const REPLY_MARGIN_MS = 60_000;
-/**
- * The whole switch is answered within this, under the client's wait for a reply (`AUTHENTICATED_IDLE_TIMEOUT_MS`,
- * its `REPLY_TIMEOUT_MS`), so a caller never gives up on an attempt that is still going.
- */
-const SET_MODEL_BUDGET_MS: number = AUTHENTICATED_IDLE_TIMEOUT_MS - REPLY_MARGIN_MS;
-
-/** Each attempt changes a live session, so none starts once the caller who asked for it is gone. */
-function isCallerGone(context: PipeControlContext): boolean {
-  return context.connectionLost?.aborted === true;
-}
-
-/** Whether another attempt of `kind` still ends in time, `reserveMs` left over for what must come after it. */
-function fitsBefore(
-  context: PipeControlContext,
-  attempt: SetModelAttempt,
-  need: { readonly kind: "desktopSetModel" | "pipeSetModel"; readonly reserveMs: number },
-): boolean {
-  const { inputs } = context.features.seats.pipes;
-  return inputs.monotonicMs() + inputs.controlWorstCaseMs(need.kind) + need.reserveMs <= attempt.deadline;
-}
-
-async function tryDesktopSiblings(
-  context: PipeControlContext,
-  attempt: SetModelAttempt,
-  route: {
-    readonly hostSession: string;
-    readonly siblings: readonly SeatSummary[];
-    readonly reserveMs: number;
-  },
-): Promise<VerbReply | undefined> {
-  const [candidate, ...rest] = route.siblings;
-  if (candidate === undefined) {
-    return undefined;
-  }
-  if (isCallerGone(context)) {
-    return failedSwitch(attempt, { reason: "the caller disconnected before the model was switched" });
-  }
-  if (!fitsBefore(context, attempt, { kind: "desktopSetModel", reserveMs: route.reserveMs })) {
-    return undefined;
-  }
-  const outcome = await context.features.seats.pipes.inputs.offerControl(candidate.seat, {
-    kind: "desktopSetModel",
-    hostSession: route.hostSession,
-    model: attempt.model,
-  });
-  if (outcome.ok) {
-    return switched(attempt, { via: "desktop", note: outcome.note });
-  }
-  if (outcome.errorKind === "uncertain") {
-    attempt.unanswered.push(candidate.seat);
-  } else if (outcome.errorKind !== "transport") {
-    return failedSwitch(attempt, { reason: outcome.reason });
-  }
-  return tryDesktopSiblings(context, attempt, { ...route, siblings: rest });
-}
-
-function siblingsOf(context: PipeControlContext, target: SeatSummary): readonly SeatSummary[] {
-  const { inputs } = context.features.seats.pipes;
-  return context.features.seats
-    .list()
-    .filter(
-      (candidate) =>
-        !candidate.hasExited &&
-        candidate.isPipe &&
-        candidate.seat !== target.seat &&
-        candidate.hostSession !== undefined &&
-        candidate.hostSession !== target.hostSession &&
-        inputs.hasCapability(candidate.seat, "desktop-set-model"),
-    );
-}
-
 async function runSetModel(
   context: PipeControlContext,
   target: SeatSummary,
   options: { readonly model: string; readonly shouldReportUncertain: true | undefined },
 ): Promise<VerbReply> {
   const { inputs } = context.features.seats.pipes;
-  const attempt: SetModelAttempt = {
-    seat: target.seat,
-    model: options.model,
-    deadline: inputs.monotonicMs() + SET_MODEL_BUDGET_MS,
-    shouldReportUncertain: options.shouldReportUncertain,
-    unanswered: [],
-  };
-  if (target.hostSession !== undefined) {
-    let reserveMs = 0;
-    if (inputs.hasCapability(target.seat, "pipe-set-model")) {
-      reserveMs = inputs.controlWorstCaseMs("pipeSetModel");
-    }
-    const viaDesktop = await tryDesktopSiblings(context, attempt, {
-      hostSession: target.hostSession,
-      siblings: siblingsOf(context, target),
-      reserveMs,
-    });
-    if (viaDesktop !== undefined) {
-      return viaDesktop;
-    }
-  }
-  if (!inputs.hasCapability(target.seat, "pipe-set-model")) {
-    const reason = `pipe seat ${target.seat} launcher does not advertise pipe-set-model and no sibling Desktop pipe seat with desktop-set-model is available`;
-    return failedSwitch(attempt, { reason, settled: "unsupported" });
-  }
-  if (isCallerGone(context)) {
+  const attempt: SetModelAttempt = { seat: target.seat, ...options };
+  if (context.connectionLost?.aborted === true) {
     return failedSwitch(attempt, { reason: "the caller disconnected before the model was switched" });
   }
-  const outcome = await inputs.offerControl(target.seat, { kind: "pipeSetModel", model: options.model });
-  if (outcome.ok) {
-    return switched(attempt, { via: "pipe", note: outcome.note });
+  if (target.hostSession !== undefined && inputs.hasCapability(target.seat, "desktop-set-model")) {
+    const outcome = await inputs.offerControl(target.seat, {
+      kind: "desktopSetModel",
+      hostSession: "self",
+      model: options.model,
+    });
+    if (!outcome.ok) {
+      return failedSwitch(attempt, outcome);
+    }
+    return switched(attempt, { via: "desktop", note: outcome.note });
   }
-  return failedSwitch(attempt, outcome);
+  if (!inputs.hasCapability(target.seat, "pipe-set-model")) {
+    return failedSwitch(attempt, {
+      reason: `pipe seat ${target.seat} launcher does not advertise model switching`,
+      settled: "unsupported",
+    });
+  }
+  const outcome = await inputs.offerControl(target.seat, { kind: "pipeSetModel", model: options.model });
+  if (!outcome.ok) {
+    return failedSwitch(attempt, outcome);
+  }
+  return switched(attempt, { via: "pipe", note: outcome.note });
 }
 
 async function runAnswerQuestion(

@@ -88,8 +88,8 @@ export interface PipeState extends PipeQueueDeps, AnsweringState {
   isDirty: boolean;
   isEnded: boolean;
   isDetached: boolean;
-  /** Restored work waits until the re-registered launcher first asks. */
-  isWaitingForLauncher: boolean;
+  /** A new or restored queue cannot hand off its first line until the launcher has asked for input. */
+  readonly launcherWaitUntil: number;
   /** Every line goes to the launcher one at a time, since it takes one line of a seat at a time. */
   writing: Promise<unknown>;
   /** Where the transcript was read to, while a message is in the session; undefined while none is. */

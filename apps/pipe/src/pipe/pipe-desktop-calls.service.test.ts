@@ -123,10 +123,10 @@ test("a line that is not an answer to one of the launcher's own calls is left fo
   expect(await pending).toBeUndefined();
 });
 
-test("an answer to an id the launcher never used is taken all the same, since the program never asked it", () => {
+test("a native answer survives even when its id shares the launcher prefix", () => {
   const scene = sceneWith();
 
-  expect(scene.calls.tryTakeAnswer(answerLine("seatd-pipe-model-never-sent", { id: 1 }))).toBe(true);
+  expect(scene.calls.tryTakeAnswer(answerLine("seatd-pipe-model-never-sent", { id: 1 }))).toBe(false);
 });
 
 test("a call Desktop does not answer in time gives nothing and reports it through onError", async () => {

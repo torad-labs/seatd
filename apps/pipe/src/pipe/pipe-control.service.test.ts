@@ -45,7 +45,7 @@ function parseSentMcp(raw: string): {
   };
 }
 
-test("desktopSetModel calls set_session_model with pickerModelIdOf even when proxy seat runs --acp", async () => {
+test("desktopSetModel calls set_session_model with pickerModelIdOf even when the seat runs --acp", async () => {
   const bridge = pipeBindings.process.desktop.startSession;
   const toDesktop: string[] = [];
   const interceptor = createDesktopCalls({
@@ -163,6 +163,7 @@ function desktopScene(options?: { readonly desktopTimeoutMs?: number; readonly r
         callOptions?: { readonly timeoutMs?: number },
       ) => interceptor.forward(serverName, message, callOptions),
     },
+    uuid: (): string => "test",
     ...(options?.relay !== undefined && { relay: options.relay }),
     ...(options?.desktopTimeoutMs !== undefined && { desktopTimeoutMs: options.desktopTimeoutMs }),
   });
@@ -184,10 +185,11 @@ test("Desktop's answer to a set_session_model call that already gave up is never
   scene.interceptor.stop();
 });
 
-test("a seat offers to call Desktop for a sibling only once Desktop's first line has gone to its program", async () => {
+test("a seat offers to call Desktop only once Desktop's first line has gone to its program", async () => {
   const relay = createRelay({ write: (): void => undefined, end: (): void => undefined });
   const scene = desktopScene({ relay });
   expect(scene.control.capabilities()).not.toContain("desktop-set-model");
+  expect(scene.control.capabilities()).not.toContain("pipe-set-model");
   const caller = Promise.withResolvers<void>();
   const pumping = relay.pump(
     (async function* callerInput(): AsyncGenerator<Uint8Array> {
@@ -214,7 +216,7 @@ test("Desktop's JSON-RPC error says why a switch was refused, and a suffix alone
   scene.interceptor.tryTakeAnswer(
     mcpReplyLine(sent.requestId, {
       jsonrpc: "2.0",
-      id: "x",
+      id: "seatd-set-model-test",
       error: { code: -32_602, message: "No such session" },
     }),
   );
@@ -234,5 +236,42 @@ test("Desktop's JSON-RPC error says why a switch was refused, and a suffix alone
     }),
   ).toMatchObject({ ok: false, errorKind: "refused" });
   expect(scene.toDesktop).toHaveLength(1);
+  scene.interceptor.stop();
+});
+
+test("an outer Desktop denial is a refusal, not an unanswered model change", async () => {
+  const scene = desktopScene();
+  const pending = scene.control.execute({
+    id: "model",
+    kind: "desktopSetModel",
+    hostSession: "self",
+    model: "opus",
+  });
+  const sent = parseSentMcp(scene.toDesktop[0] ?? "");
+  expect(sent.toolArgs?.session_id).toBe("self");
+  const response = Object.fromEntries([
+    ["request_id", sent.requestId],
+    ["subtype", "error"],
+    ["error", "User declined"],
+  ]);
+  scene.interceptor.tryTakeAnswer(JSON.stringify({ type: "control_response", response }));
+  expect(await pending).toMatchObject({ ok: false, reason: "User declined", errorKind: "refused" });
+  scene.interceptor.stop();
+});
+
+test.each([
+  { id: "wrong", result: { content: [{ type: "text", text: "Success elsewhere" }] } },
+  { id: "seatd-set-model-test", result: {} },
+])("an unconfirmed tool result cannot certify a model change: %j", async (reply) => {
+  const scene = desktopScene();
+  const pending = scene.control.execute({
+    id: "model",
+    kind: "desktopSetModel",
+    hostSession: "self",
+    model: "opus",
+  });
+  const sent = parseSentMcp(scene.toDesktop[0] ?? "");
+  scene.interceptor.tryTakeAnswer(mcpReplyLine(sent.requestId, reply));
+  expect(await pending).toMatchObject({ ok: false, errorKind: "uncertain" });
   scene.interceptor.stop();
 });

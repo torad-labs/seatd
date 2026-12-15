@@ -18,15 +18,6 @@ import {
 import { isPlainRecord, stringProperty } from "./pipe-child-seats.policy.ts";
 import { runPipe } from "./pipe-run.service.ts";
 
-/*
- * Integration tests for model-switch resilience (Astra #2, Audit #1, Audit #2):
- * - stop signal arriving mid-switch aborts replacement launch and settles cleanly;
- * - failed replacement rolls back to previous program and keeps the live session running;
- * - failed rollback settles cleanly without deadlock;
- * - post-swap stdin write failure settles cleanly without deadlock;
- * - initialize and post-init control state replay with synthetic request_ids whose responses are absorbed.
- */
-
 const SIGTERM_EXIT = 143;
 const REPLACEMENT_FAIL_EXIT = 4;
 const SECOND_LAUNCH = 2;
@@ -209,7 +200,10 @@ test("replays initialize and post-init control state with synthetic request_ids 
     first?.say(OLD_INIT);
     host.send(`${POST_INIT_CONTROLS.join("\n")}\n`);
     await until(() => first?.read?.join("").includes('"cwd-1"') === true, "post-init controls sent to first");
-
+    for (const id of ["rules", "ask", "other", "flag-1", "mcp-1", "think-1", "cwd-1"]) {
+      first?.say(controlResponse(id));
+    }
+    await until(() => desktop.seen().some((line) => line.includes("cwd-1")), "settings accepted");
     host.send(`${SET_TRANSLATOR}\n`);
     await until(() => host.started.length === SECOND_LAUNCH, "swapped to translator");
     const [, translator] = host.started;
@@ -219,18 +213,10 @@ test("replays initialize and post-init control state with synthetic request_ids 
     );
 
     const sentLines = parseSentFrames(translator?.read?.join("") ?? "");
-    expect(sentLines[1]?.request).toEqual({
-      subtype: "apply_flag_settings",
-      settings: { permissions: { deny: ["mcp__ccd_session__start_session"] } },
-    });
-    expect(sentLines[2]?.request).toEqual({
-      subtype: "apply_flag_settings",
-      settings: { permissions: { ask: ["mcp__ccd_session__start_session"] } },
-    });
-    expect(sentLines[4]?.request).toEqual({
-      subtype: "apply_flag_settings",
-      settings: { effortLevel: "high" },
-    });
+    const original = parseSentFrames([INITIALIZE, ...POST_INIT_CONTROLS].join("\n"));
+    expect(sentLines.slice(0, REPLAYED_CONTROL_COUNT).map((frame) => frame.request)).toEqual(
+      original.map((frame) => frame.request),
+    );
     const replayedIds = sentLines
       .slice(0, REPLAYED_CONTROL_COUNT)
       .map((frame) => stringProperty(frame, REQUEST_ID_KEY) ?? "");

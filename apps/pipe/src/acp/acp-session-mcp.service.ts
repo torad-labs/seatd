@@ -103,6 +103,7 @@ interface AcpSessionState {
   permissionMode: string;
   /** Ordered Desktop mode changes that must settle before admitting the next Desktop or peer prompt. */
   pendingMode?: Promise<void> | undefined;
+  pendingConfig?: Promise<void> | undefined;
   isDispatchingUser?: boolean;
   resumeSessionId: string | undefined;
   hasEmittedSystemInit: boolean;

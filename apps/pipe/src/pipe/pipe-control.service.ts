@@ -83,11 +83,12 @@ async function runDesktopSetModel(
       errorKind: "refused",
     };
   }
+  const rpcId = `seatd-set-model-${state.uuid()}`;
   const reply = await channel.forwardMcp(
     "ccd_session_mgmt",
     {
       jsonrpc: "2.0",
-      id: `seatd-set-model-${state.uuid()}`,
+      id: rpcId,
       method: "tools/call",
       params: {
         name: "set_session_model",
@@ -108,7 +109,26 @@ async function runDesktopSetModel(
       errorKind: "uncertain",
     };
   }
+  return modelOutcome(command, rpcId, reply);
+}
+
+function modelOutcome(
+  command: PipeDesktopSetModelCommand,
+  rpcId: string,
+  reply: JsonObject,
+): PipeControlOutcome {
   const answer = answerOfReply(reply);
+  if (
+    (reply.id !== undefined && reply.id !== rpcId) ||
+    (!answer.isError && (reply.id !== rpcId || answer.text.length === 0))
+  ) {
+    return {
+      id: command.id,
+      ok: false,
+      reason: "Desktop returned an unmatched or incomplete model reply; the switch may still take effect",
+      errorKind: "uncertain",
+    };
+  }
   if (answer.isError) {
     // A tool error says why in its text; a JSON-RPC error says why in `error.message`.
     const said = answer.text.trim();
@@ -142,7 +162,7 @@ function createPipeControl(options: PipeControlOptions): PipeControlRunner {
       if (options.desktopMcp !== undefined && options.relay?.hasFirstLine() === true) {
         caps.push("desktop-set-model");
       }
-      if (options.relay !== undefined && options.stdout !== undefined) {
+      if (options.desktopMcp === undefined && options.relay !== undefined && options.stdout !== undefined) {
         caps.push("pipe-set-model");
       }
       if (options.questions !== undefined && options.relay !== undefined && options.stdout !== undefined) {

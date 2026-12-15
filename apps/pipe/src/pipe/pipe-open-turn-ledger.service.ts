@@ -41,6 +41,14 @@ interface Ledger {
   readonly owed: string[];
 }
 
+/** First-line controls pass through without interception; register their receipts here too. */
+function rememberOnSuccess(ledger: Ledger, line: string, accept: () => void): void {
+  const read = seatLineOf(line);
+  if (read.kind === "request") {
+    ledger.desktopAsked.set(read.requestId, { ...read, onAccepted: accept });
+  }
+}
+
 function newLedger(): Ledger {
   return {
     isTurnStarted: false,
@@ -175,6 +183,9 @@ function readOutput(ledger: Ledger, line: string, read: SeatLine): TurnUsage["ki
   } else if (read.kind === "response") {
     const asked = ledger.desktopAsked.get(read.requestId);
     ledger.desktopAsked.delete(read.requestId);
+    if (read.isSuccess === true) {
+      asked?.onAccepted?.();
+    }
     const target = asked?.withdraws;
     if (
       read.isCancelled === true &&
@@ -264,5 +275,6 @@ export {
   openTurn,
   payOwedOf,
   readOutput,
+  rememberOnSuccess,
   settleControls,
 };

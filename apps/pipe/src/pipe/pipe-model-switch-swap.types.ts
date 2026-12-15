@@ -32,6 +32,7 @@ type SwitchOpenTurn = Pick<
   OpenTurnWatch,
   | "confirmDrained"
   | "onControlLine"
+  | "onAccepted"
   | "onUserLine"
   | "onHeldUnwritten"
   | "rejectControl"

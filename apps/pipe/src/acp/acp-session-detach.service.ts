@@ -3,6 +3,7 @@ import { permissionOutcomeOf } from "./acp-control.policy.ts";
 import { controlCancelRequest } from "./acp-control-frames.policy.ts";
 import { settleElicitationCard } from "./acp-elicitation.service.ts";
 import { describeError } from "./acp-error.policy.ts";
+import { notificationFrame } from "./acp-notifications.policy.ts";
 import { resetAcpMcp } from "./acp-session-bridge.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
 import type { PendingPermission } from "./acp-session-state.types.ts";
@@ -70,6 +71,13 @@ function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection)
   if (state.isClosed || live?.connection !== connection) {
     return;
   }
+  state.deps.writeLine(
+    notificationFrame(live.sessionId, state.deps.uuid(), {
+      subtype: "informational",
+      level: "warning",
+      content: "The connection to the agent closed unexpectedly.",
+    }),
+  );
   dropPendingPermissions(state);
   resetAcpMcp(state);
   state.wakeup?.detachLive?.();

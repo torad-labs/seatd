@@ -132,7 +132,7 @@ function running(deps: PipeSessionBridgeDeps, seat: SeatName): readonly string[]
 
 function createPipeSessionBridge(deps: PipeSessionBridgeDeps): PipeSession {
   return {
-    isReady: (seat: SeatName): boolean => deps.seats.pipes.inputs.isReady(seat),
+    isReady: (seat: SeatName): boolean => !deps.seats.pipes.inputs.isStarting(seat),
     target: (seat: SeatName): PipeTarget | undefined => deps.seats.pipes.inputs.target(seat),
     send: async (seat: SeatName, message: PipeMessageLine): Promise<PipeWrite> => {
       const inbox = inboxOf(deps, seat);

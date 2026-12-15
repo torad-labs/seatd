@@ -12,6 +12,7 @@ import {
   newLedger,
   payOwedOf,
   readOutput,
+  rememberOnSuccess,
   settleControls,
   type TurnUsage,
 } from "./pipe-open-turn-ledger.service.ts";
@@ -53,6 +54,7 @@ interface UnstartedEnding {
 interface OpenTurnWatch {
   onChildLine(line: string): void;
   onControlLine(line: string, isPassed: boolean): void;
+  onAccepted(line: string, accept: () => void): void;
   /** A user message went to the running program: its text, or as much of it as has gone, when known. */
   onUserLine(text?: string, isTranslated?: boolean): Uint8Array | undefined;
   rejectControl(line: string, reason: string): void;
@@ -115,6 +117,11 @@ interface WatchState {
   reading: Ledger;
   drained: Promise<void> | undefined;
   activeDrain: DrainTrigger | undefined;
+}
+
+function clearRequest(state: WatchState, id: string): void {
+  state.running.programAsked.delete(id);
+  state.reading.programAsked.delete(id);
 }
 
 function isWatchTurnOpen(state: WatchState): boolean {
@@ -270,17 +277,14 @@ function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions): OpenTu
     hasQueuedMessages: (): boolean => hasQueuedInput(state.running),
     waitUntilIdle: (waitOptions?: { readonly signal?: AbortSignal }): Promise<boolean> =>
       waitForIdle(state, waitOptions?.signal),
-    clearProgramRequest: (requestId: string): void => {
-      state.running.programAsked.delete(requestId);
-      state.reading.programAsked.delete(requestId);
-    },
+    clearProgramRequest: (requestId: string): void => clearRequest(state, requestId),
+    onAccepted: (line: string, accept: () => void): void => rememberOnSuccess(state.running, line, accept),
     onControlLine: (line: string, isPassed: boolean): void => {
       const read = seatLineOf(line);
       if (read.kind === "request" && isPassed) {
         state.running.desktopAsked.set(read.requestId, read);
       } else if (read.kind === "response") {
-        state.running.programAsked.delete(read.requestId);
-        state.reading.programAsked.delete(read.requestId);
+        clearRequest(state, read.requestId);
       }
     },
     attach: (child: PipeChild, attachOptions?: AttachChildOptions): void =>

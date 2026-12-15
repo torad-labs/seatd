@@ -48,6 +48,10 @@ function desktopModelsOf(
   }));
 }
 
+function commandListOf(commands: readonly AgyCommand[]): readonly JsonRecord[] {
+  return commands.map(({ name, description, hint }) => ({ name, description, argumentHint: hint }));
+}
+
 function initializedResponse(
   requestId: string,
   options: {
@@ -64,14 +68,7 @@ function initializedResponse(
   return controlOk(
     requestId,
     wireObject([
-      [
-        "commands",
-        options.commands.map((command) => ({
-          name: command.name,
-          description: command.description,
-          argumentHint: command.hint,
-        })),
-      ],
+      ["commands", commandListOf(options.commands)],
       ["agents", []],
       ["output_style", OUTPUT_STYLE],
       ["available_output_styles", [OUTPUT_STYLE]],
@@ -264,6 +261,7 @@ function backgroundTasksChangedFrame(context: FrameContext, tasks: readonly Acti
 export {
   backgroundTasksChangedFrame,
   canUseToolRequest,
+  commandListOf,
   controlCancelRequest,
   controlError,
   controlOk,

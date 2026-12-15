@@ -216,7 +216,7 @@ describe("QuestionTracker wire shape", () => {
     });
   });
 
-  test("a Desktop reply after the turn ended is no longer the tracker's to drop", async () => {
+  test("an already answered prompt cannot leak a late reply across turns", async () => {
     const scene = createScene();
     scene.tracker.onChildLine(
       askUserQuestionLine({ requestId: "req-a", toolUseId: "toolu_a", questions: [{ question: "Q" }] }),
@@ -225,6 +225,6 @@ describe("QuestionTracker wire shape", () => {
       ok: true,
     });
     scene.tracker.onChildLine(JSON.stringify({ type: "result", subtype: "success" }));
-    expect(scene.tracker.tryInterceptStdin(desktopReplyLine("req-a", "allow"))).toBe(false);
+    expect(scene.tracker.tryInterceptStdin(desktopReplyLine("req-a", "allow"))).toBe(true);
   });
 });
