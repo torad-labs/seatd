@@ -2,21 +2,18 @@ import { expect, test } from "bun:test";
 import type { ProcessFact, Read } from "@seatd/host/process-facts.port";
 import { type ProcessStart, parseProcessStart } from "@seatd/host/process-start";
 import {
-  confirmedExitOf,
-  groupMembersOf,
-  processRowsOf,
+  groupPresenceOf,
   type RecordScope,
   type WitnessedGroup,
   type WitnessedLaunch,
-  wholeTableOf,
   witnessedGroupOf,
 } from "./acp-command-stop.policy.ts";
 import type { ArrivalForm } from "./acp-launch-identity.policy.ts";
 
 /*
  * What a stop may conclude about a witnessed launch's process group, row by row: every reading of the recorded pid
- * and what it allows. Only `live` is ever signalled, and nothing here ever says a command has ended: that is the
- * process table's to say (`groupMembersOf`).
+ * and what it allows. Only `live` is ever signalled, and no reading of the pid ever says a command has ended: that
+ * is the system's to say of the group, in one answer alone (`groupPresenceOf`).
  */
 
 const PID = 4242;
@@ -178,81 +175,19 @@ test.each(ROWS)("a stop finds $label", ({ launch, fact, ownForm, scope, expected
   expect(witnessedGroupOf(launch, { fact, ownForm, scope: scope ?? "same" })).toEqual(expected);
 });
 
-test("a process table lists each process once", () => {
-  expect(processRowsOf("    1     1 Ss\n 4242  4242 S+\n\n 4300  4242 Z\n")).toEqual([
-    { pid: 1, pgid: 1, state: "Ss" },
-    { pid: PID, pgid: PID, state: "S+" },
-    { pid: 4300, pgid: PID, state: "Z" },
-  ]);
-});
-
 test.each([
-  { label: "a line that is not a row", table: "    1     1 Ss\nps: nothing\n 4300  4242 Z\n" },
-  { label: "a row cut short", table: "    1     1 Ss\n 4300  42" },
-  { label: "nothing at all", table: "" },
-  { label: "blank lines alone", table: "\n\n" },
-])("a table with $label is no table: nothing is read from part of one", ({ table }) => {
-  expect(processRowsOf(table)).toBeUndefined();
+  { label: "took the signal", refusal: undefined, says: "known" },
+  // A group it would not let be signalled is still a group it has: macOS answers so for one all of whose processes
+  // have exited and wait to be reaped.
+  { label: "would not let the group be signalled (EPERM)", refusal: "EPERM", says: "known" },
+  { label: "has no group of the number (ESRCH)", refusal: "ESRCH", says: "gone" },
+] as const)("a system that $label says the group is $says", ({ refusal, says }) => {
+  expect(groupPresenceOf(refusal)).toBe(says);
 });
 
-test.each([
-  { label: "a running member", table: " 4300 4242 S\n", members: "running" },
-  { label: "a stopped member", table: " 4300 4242 T\n", members: "running" },
-  {
-    label: "only members that exited and wait to be reaped",
-    table: " 4242 4242 Z\n 4300 4242 Z+\n",
-    members: "exited",
+test.each(["EINVAL", "ERR_INVALID_ARG_TYPE", "ENOENT", ""])(
+  "a refusal that says nothing of the group (%s) is no answer: the group is called neither known nor gone",
+  (refusal) => {
+    expect(groupPresenceOf(refusal)).toBeUndefined();
   },
-  {
-    label: "an exited leader beside a running member",
-    table: " 4242 4242 Z\n 4300 4242 R\n",
-    members: "running",
-  },
-  // Listing none of a group is no evidence that it ended: the group may be one the table left out.
-  { label: "only other groups' processes", table: " 4300 77 S\n 77 77 S\n", members: "unlisted" },
-] as const)("a group with $label is $members", ({ table, members }) => {
-  expect(groupMembersOf(processRowsOf(table) ?? [], PID)).toBe(members);
-});
-
-const SELF = 900;
-const WHOLE = "    1     1 Ss\n  900   900 S\n";
-
-test("a whole table lists the first process of the pid space, the process that asked, and each pid once", () => {
-  const listing = `${WHOLE} 4242  4242 S\n`;
-  expect(wholeTableOf(listing, SELF)).toEqual(processRowsOf(listing));
-  expect(wholeTableOf(listing, SELF)).toBeDefined();
-});
-
-test.each([
-  { label: "leaves out the process that asked for it", table: "    1     1 Ss\n 4242  4242 Z\n" },
-  { label: "leaves out the first process of the pid space", table: "  900   900 S\n 4242  4242 Z\n" },
-  { label: "lists a pid twice", table: `${WHOLE} 4242  4242 Z\n 4242  4242 S\n` },
-  { label: "has a line that is not a row", table: `${WHOLE}ps: nothing\n` },
-])("a listing that $label is no whole table", ({ table }) => {
-  expect(wholeTableOf(table, SELF)).toBeUndefined();
-});
-
-const EXITED_ONCE = processRowsOf(" 4242 4242 Z\n 4300 4242 Z\n") ?? [];
-
-test.each([
-  { label: "the same exited members", second: " 4242 4242 Z\n 4300 4242 Z\n", says: "exited" },
-  { label: "fewer of them, the rest reaped", second: " 4242 4242 Z\n 77 77 S\n", says: "exited" },
-  {
-    label: "a member that runs, which the first missed",
-    second: " 4242 4242 Z\n 4301 4242 S\n",
-    says: "running",
-  },
-  { label: "a member the first listed as exited, running", second: " 4242 4242 S\n", says: "running" },
-  {
-    label: "an exited member the first did not list",
-    second: " 4242 4242 Z\n 4301 4242 Z\n",
-    says: "unsettled",
-  },
-  { label: "none of the group", second: " 77 77 S\n", says: "unlisted" },
-] as const)("a second listing with $label says the exit is $says", ({ second, says }) => {
-  expect(confirmedExitOf({ first: EXITED_ONCE, second: processRowsOf(second), pgid: PID })).toBe(says);
-});
-
-test("a second listing that could not be read leaves the exit unsettled", () => {
-  expect(confirmedExitOf({ first: EXITED_ONCE, second: undefined, pgid: PID })).toBe("unsettled");
-});
+);

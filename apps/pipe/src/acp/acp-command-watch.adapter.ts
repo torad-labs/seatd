@@ -1,7 +1,7 @@
 import { EXACT_STOP_OBSERVE_MS } from "@seatd/host/exact-stop";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { FolderOrigin } from "./acp-carried-records.policy.ts";
-import { type GroupState, groupStateOf } from "./acp-command-group.adapter.ts";
+import { type GroupState, groupStateOf, isMemberSeenRunning } from "./acp-command-group.adapter.ts";
 import type { RecordScope } from "./acp-command-stop.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type { ArrivalForm } from "./acp-launch-identity.policy.ts";
@@ -34,7 +34,10 @@ interface StopPlace {
   readonly host: FolderOrigin;
   /** The form this host writes its own starts in; the platform's unless given. */
   readonly ownForm?: ArrivalForm | undefined;
-  /** How long a stop waits to see its group end before it answers `pending`; the exact stop's wait unless given. */
+  /**
+   * How long a stop waits to see its group end before it answers `pending`, or, having signalled nothing, before it
+   * answers that nothing could be verified; the exact stop's wait unless given.
+   */
   readonly observeMs?: number | undefined;
   /** Where a stop says why it could say nothing, by task id and pid alone. */
   log?(line: string): void;
@@ -85,9 +88,10 @@ function processReadsOf(place: StopPlace, taskId: string): ProcessFacts | undefi
 }
 
 /**
- * Watches a group until no process of it runs (`true`) or the connection closes (`false`). A look that could not read
- * the table is no look: the watch goes on, since an exit is only ever said when it was seen. The wait between two
- * looks does not keep the process from exiting.
+ * Watches a group until the system has it no longer (`true`) or the connection closes (`false`). Its end is only ever
+ * said on the system's own word that the group is gone (`acp-command-group.adapter.ts`): a group whose processes have
+ * all exited and are not yet reaped is watched on until they are. The wait between two looks does not keep the
+ * process from exiting.
  */
 function groupEnded(stops: Stops, pgid: number): Promise<boolean> {
   const seen = Promise.withResolvers<boolean>();
@@ -149,17 +153,57 @@ function watch(stops: Stops, group: LaunchGroup): Watch {
   return begun;
 }
 
-/** The answer for a group no signal was delivered to: not running when none of it runs, else nothing verified. */
+/**
+ * Whether the system has the group no longer, looked for until a stop's wait runs out or the connection closes. The
+ * looks end with the wait: nothing goes on watching once this has answered.
+ */
+function goneWithinWait(stops: Stops, pgid: number): Promise<boolean> {
+  const seen = Promise.withResolvers<boolean>();
+  const look = (wait: number, left: number): void => {
+    groupStateOf(pgid).then((state: GroupState): void => {
+      if (state === "gone") {
+        seen.resolve(true);
+        return;
+      }
+      if (left <= 0 || stops.isClosed) {
+        seen.resolve(false);
+        return;
+      }
+      const pause = Math.min(wait, left);
+      setTimeout(look, pause, Math.min(wait * 2, LONGEST_LOOK_MS), left - pause);
+    }, seen.reject);
+  };
+  look(FIRST_LOOK_MS, stops.place.observeMs ?? EXACT_STOP_OBSERVE_MS);
+  return seen.promise;
+}
+
+/**
+ * Whether a group no signal was delivered to is over. A group in which a process is seen running is answered for at
+ * once: it is not. One in which none is seen may be one whose processes have all exited and are not yet reaped, as a
+ * command's is in the moment it ends by itself: the system is given the stop's wait to reap it, and only its own
+ * word that the group is gone says so.
+ */
+async function isOverUnsignalled(stops: Stops, group: GroupOf): Promise<boolean> {
+  if ((await groupStateOf(group.pgid)) === "gone") {
+    return true;
+  }
+  const facts = processReadsOf(stops.place, group.taskId);
+  if (facts !== undefined && isMemberSeenRunning(facts, group.pgid)) {
+    return false;
+  }
+  return await goneWithinWait(stops, group.pgid);
+}
+
+/** The answer for a group no signal was delivered to: not running once the system has it no longer, else nothing verified. */
 async function unsignalledAnswer(
   stops: Stops,
   group: GroupOf & { readonly why: string },
 ): Promise<CommandStopResult> {
-  const state = await groupStateOf(group.pgid);
-  if (state === "gone") {
+  if (await isOverUnsignalled(stops, group)) {
     return { outcome: "none" };
   }
   stops.place.log?.(
-    `seatd-pipe: stop_task ${group.taskId}: nothing was signalled; ${group.why} (group ${group.pgid} is ${state})`,
+    `seatd-pipe: stop_task ${group.taskId}: nothing was signalled; ${group.why} (the system still has group ${group.pgid})`,
   );
   return { outcome: "unverified" };
 }

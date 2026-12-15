@@ -16,11 +16,10 @@ import type { ArrivalForm } from "./acp-launch-identity.policy.ts";
  * that is not there included: nothing is concluded of its group, neither that it runs nor that it is gone.
  *
  * A group is named by a number alone once its leader is not the witnessed shell. That such a group has ended is said
- * only on the process table's own evidence (`groupMembersOf`), never because the leader went.
+ * only on the system's own word that it has no group of that number (`groupPresenceOf`), never because the leader
+ * went, and never from a listing of processes: a listing can leave a process out, and two that leave out the same
+ * one agree.
  */
-
-const DEFUNCT_STATE = /^Z/u;
-const PS_ROW = /^\s*(?<pid>\d+)\s+(?<pgid>\d+)\s+(?<stat>\S+)\s*$/u;
 
 /** A launch as its witness recorded it (`acp-launch-identity.policy.ts`). */
 interface WitnessedLaunch {
@@ -88,97 +87,26 @@ function witnessedGroupOf(
   return { kind: "live", pgid: launch.pid };
 }
 
-/** One process as `ps -A -o pid=,pgid=,stat=` lists it. */
-interface ProcessRow {
-  readonly pid: number;
-  readonly pgid: number;
-  readonly state: string;
-}
-
-/** That listing as rows, every user's processes; nothing when any line of it is not a row, or it lists none. */
-function processRowsOf(text: string): readonly ProcessRow[] | undefined {
-  const rows: ProcessRow[] = [];
-  for (const line of text.split("\n")) {
-    if (line.trim().length > 0) {
-      const fields = PS_ROW.exec(line)?.groups;
-      if (fields === undefined) {
-        return undefined;
-      }
-      rows.push({ pid: Number(fields.pid), pgid: Number(fields.pgid), state: fields.stat ?? "" });
-    }
-  }
-  if (rows.length === 0) {
-    return undefined;
-  }
-  return rows;
-}
-
-/** The first process of a pid space, which every listing of all of it holds. */
-const FIRST_PID = 1;
+/** What the system says of a process group when asked: it has one of that number, or it has none. */
+type GroupPresence = "known" | "gone";
 
 /**
- * A listing of every process as a whole table: its rows, or nothing when it is not one. A whole table lists the
- * process that asked for it, so one that leaves it out was cut short, or is of another pid space. It lists the first
- * process of the pid space, which a listing of this user's processes alone does not, so one without it shows less
- * than the system has. And it lists each pid once: one that lists a pid twice contradicts itself.
- *
- * A whole table is still one moment's listing. It can be cut short after these rows, or be read while a group forks,
- * and so miss a process that runs (`confirmedExitOf`).
+ * What the system's answer to a signal that is none (`kill(-pgid, 0)`) says of the group: `refusal` is the code it
+ * refused with, or nothing when it took the signal. `gone` is said on one answer alone, that there is no such group
+ * (`ESRCH`). A group it took the signal for is one it has; so is one it would not let be signalled (`EPERM`), which
+ * is how macOS answers for a group whose processes have all exited and are not yet reaped. Either may hold no
+ * process that still runs, and neither is called gone: the group is gone when the system has forgotten it. Any other
+ * refusal is no answer about the group at all.
  */
-function wholeTableOf(text: string, ownPid: number): readonly ProcessRow[] | undefined {
-  const rows = processRowsOf(text);
-  if (rows === undefined) {
-    return undefined;
+function groupPresenceOf(refusal: string | undefined): GroupPresence | undefined {
+  if (refusal === undefined || refusal === "EPERM") {
+    return "known";
   }
-  const pids = new Set(rows.map((row) => row.pid));
-  if (pids.size !== rows.length || !pids.has(ownPid) || !pids.has(FIRST_PID)) {
-    return undefined;
+  if (refusal === "ESRCH") {
+    return "gone";
   }
-  return rows;
+  return undefined;
 }
 
-/**
- * What a listing says of a group: `running` when a member still runs; `exited` when it lists members and every one
- * has exited and waits to be reaped (state `Z`); `unlisted` when it lists no member at all, which proves nothing of a
- * group the system knows.
- */
-function groupMembersOf(rows: readonly ProcessRow[], pgid: number): "running" | "exited" | "unlisted" {
-  const members = rows.filter((row) => row.pgid === pgid);
-  if (members.length === 0) {
-    return "unlisted";
-  }
-  if (members.some((row) => !DEFUNCT_STATE.test(row.state))) {
-    return "running";
-  }
-  return "exited";
-}
-
-/**
- * What a second listing, read after the first had answered, says of a group whose every member the first listed had
- * exited. One listing that shows only exited members is not yet evidence that none runs: it may have missed one. So
- * the exit is `exited` only when the second lists nothing of the group that the first did not, and nothing running;
- * `running` when it lists a member that runs; `unlisted` when it lists none of the group, which the system must then
- * answer for; and `unsettled` when it could not be read, or lists a member the first did not have.
- */
-function confirmedExitOf(read: {
-  readonly first: readonly ProcessRow[];
-  readonly second: readonly ProcessRow[] | undefined;
-  readonly pgid: number;
-}): "running" | "exited" | "unlisted" | "unsettled" {
-  const { first, second, pgid } = read;
-  if (second === undefined) {
-    return "unsettled";
-  }
-  const members = groupMembersOf(second, pgid);
-  if (members !== "exited") {
-    return members;
-  }
-  const before = new Set(first.filter((row) => row.pgid === pgid).map((row) => row.pid));
-  if (second.some((row) => row.pgid === pgid && !before.has(row.pid))) {
-    return "unsettled";
-  }
-  return "exited";
-}
-
-export type { ProcessRow, RecordScope, WitnessedGroup, WitnessedLaunch };
-export { confirmedExitOf, groupMembersOf, processRowsOf, wholeTableOf, witnessedGroupOf };
+export type { GroupPresence, RecordScope, WitnessedGroup, WitnessedLaunch };
+export { groupPresenceOf, witnessedGroupOf };
