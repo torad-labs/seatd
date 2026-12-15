@@ -161,14 +161,15 @@ function handleUserTurnStep(
     observeInputRead(state.session, undefined);
   }
   if (step.kind === "tool_result" && live !== undefined) {
+    let origin: string | undefined;
     if (step.status === "RUNNING" && step.backgroundTaskId !== undefined) {
-      const origin = backgroundedToolOf(state.session.steer.openForegroundTools, step.backgroundDescription);
+      origin = backgroundedToolOf(state.session.steer.openForegroundTools, step.backgroundDescription);
       registerBackgroundTask(live, step, origin);
     } else {
       registerBackgroundTask(live, step);
     }
     if (isTurnRunning && step.status === "RUNNING" && step.backgroundTaskId !== undefined) {
-      observeToolBackgrounded(state.session, step);
+      observeToolBackgrounded(state.session, step, origin);
     }
   } else if (isTurnRunning && step.kind === "planner") {
     flushUserTurnPlannerStep(state, step);

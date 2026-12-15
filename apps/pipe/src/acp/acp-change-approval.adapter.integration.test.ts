@@ -55,7 +55,35 @@ test("a dismissed approval card returns the refusal and never retries", async ()
     await waitUntil(() => requests(started.emitted, "can_use_tool").length === 1);
     const [card] = requests(started.emitted, "can_use_tool");
     started.stdin.push(reply(card, { behavior: "deny", message: "Not now" }));
-    expect(await calling).toMatchObject({ result: { isError: true } });
+    expect(await calling).toMatchObject({
+      result: {
+        isError: true,
+        content: [{ type: "text", text: "Desktop declined the change: Not now" }],
+      },
+    });
+    expect(requests(started.emitted, "mcp_message")).toHaveLength(1);
+  } finally {
+    await started.close();
+  }
+});
+
+test("dontAsk refuses with the reason and never presents a card", async () => {
+  const started = await openWorld(undefined, [SERVER, SETTINGS_SERVER]);
+  try {
+    started.stdin.push(controlLine("mode-dont-ask", { subtype: "set_permission_mode", mode: "dontAsk" }));
+    await waitUntil(() => findControlReply(started.emitted, "mode-dont-ask") !== undefined);
+    const calling = started.call(SETTINGS, { server: SETTINGS_SERVER, tool: SETTINGS_TOOL });
+    await waitUntil(() => requests(started.emitted, "mcp_message").length === 1);
+    refuseMcp(started, requests(started.emitted, "mcp_message")[0], APPROVAL_REFUSAL);
+    expect(await calling).toMatchObject({
+      result: {
+        isError: true,
+        content: [
+          { type: "text", text: "This call requires Desktop approval, but dontAsk prevents a request." },
+        ],
+      },
+    });
+    expect(requests(started.emitted, "can_use_tool")).toHaveLength(0);
     expect(requests(started.emitted, "mcp_message")).toHaveLength(1);
   } finally {
     await started.close();

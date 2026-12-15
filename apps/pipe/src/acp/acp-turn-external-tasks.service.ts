@@ -27,7 +27,9 @@ interface ExternalTaskRegistration {
 function originOf(
   state: DrawerState,
   originToolUseId: string | undefined,
-): { readonly description: string; readonly command: string | undefined } | undefined {
+):
+  | { readonly description: string; readonly command: string | undefined; readonly isNativeSchedule: boolean }
+  | undefined {
   if (originToolUseId === undefined) {
     return undefined;
   }
@@ -35,7 +37,11 @@ function originOf(
   if (tracked === undefined) {
     return undefined;
   }
-  return { description: tracked.description.trim(), command: tracked.command };
+  return {
+    description: tracked.description.trim(),
+    command: tracked.command,
+    isNativeSchedule: tracked.isNativeSchedule === true,
+  };
 }
 
 function registerTrackedTask(state: DrawerState, task: ExternalTaskRegistration): void {
@@ -61,7 +67,9 @@ function registerTrackedTask(state: DrawerState, task: ExternalTaskRegistration)
   if (taskCommand !== undefined && taskCommand.length > 0) {
     command = rawCommand;
   }
-  const isNativeSchedule = isScheduleDescription(description);
+  // A schedule is what the backgrounding text says it is, or the origin card's own kind; a card's words never flip it.
+  const isNativeSchedule =
+    isScheduleDescription(task.description.trim()) || origin?.isNativeSchedule === true;
   let finalCommand = command;
   if (isNativeSchedule) {
     finalCommand = undefined;

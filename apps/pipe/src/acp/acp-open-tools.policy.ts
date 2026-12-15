@@ -80,16 +80,20 @@ function backgroundedToolOf(
   if (isScheduleDescription(wanted)) {
     return scheduledToolOf(open, wanted);
   }
-  let oldestCommand: string | undefined;
+  const commandTools: string[] = [];
   for (const [toolCallId, tool] of open) {
     if (wanted.length > 0 && firstLineOf(tool.title) === wanted) {
       return toolCallId;
     }
-    if (oldestCommand === undefined && tool.kind === COMMAND_KIND) {
-      oldestCommand = toolCallId;
+    if (tool.kind === COMMAND_KIND) {
+      commandTools.push(toolCallId);
     }
   }
-  return oldestCommand;
+  // A single open command is the only candidate, so the binding is not a guess; parallel calls make it ambiguous.
+  if (commandTools.length === 1) {
+    return commandTools[0];
+  }
+  return undefined;
 }
 
 export { backgroundedToolOf, isScheduleDescription, openToolOf };

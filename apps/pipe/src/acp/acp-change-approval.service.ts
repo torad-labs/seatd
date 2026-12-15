@@ -71,6 +71,9 @@ function requestChangeApproval(
   if (live === undefined || state.isClosed || options.signal.aborted) {
     return Promise.resolve("Session approval cancelled: the requesting session is no longer active.");
   }
+  if (state.permissionMode === "dontAsk") {
+    return Promise.resolve("This call requires Desktop approval, but dontAsk prevents a request.");
+  }
   const requestId = state.deps.uuid();
   const toolUseId = `change_${requestId}`;
   const card: ToolCard = {

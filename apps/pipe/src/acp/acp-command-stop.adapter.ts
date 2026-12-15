@@ -49,6 +49,8 @@ interface StopPlace {
   readonly rootPid: number;
   /** The launch witness's folder; none when launches are not witnessed. */
   readonly witnessDir: string | undefined;
+  /** Where a stop says why it could say nothing, when a cause should be visible. */
+  log?(line: string): void;
 }
 
 /** `ps`'s elapsed time, `[[dd-]hh:]mm:ss`, in seconds. */
@@ -116,20 +118,32 @@ function witnessedGroupOf(
   rows: readonly ProcessRow[],
   launch: { readonly rootPid: number; readonly pid: number; readonly atMs: number; readonly nowMs: number },
 ): CommandGroup {
+  const descendants = descendantsOf(rows, launch.rootPid);
   const row = rows.find((candidate) => candidate.pid === launch.pid);
-  if (
-    row === undefined ||
-    row.pgid !== row.pid ||
-    row.elapsedSeconds === undefined ||
-    !descendantsOf(rows, launch.rootPid).has(row.pid) ||
-    launch.nowMs - row.elapsedSeconds * MS_PER_SECOND > launch.atMs + LAUNCH_SLACK_MS
-  ) {
-    return { kind: "none" };
+  if (row !== undefined) {
+    if (
+      row.pgid !== row.pid ||
+      row.elapsedSeconds === undefined ||
+      !descendants.has(row.pid) ||
+      launch.nowMs - row.elapsedSeconds * MS_PER_SECOND > launch.atMs + LAUNCH_SLACK_MS
+    ) {
+      return { kind: "none" };
+    }
+    if (groupIsGone(rows, row.pgid)) {
+      return { kind: "none" };
+    }
+    return { kind: "one", pgid: row.pgid };
   }
-  if (groupIsGone(rows, row.pgid)) {
-    return { kind: "none" };
+  // The recorded shell exited but was reaped; its children keep its group. A live member of the witnessed group is
+  // enough, and the group id is the recorded pid, which no live process can still lead.
+  const members = rows.filter((candidate) => candidate.pgid === launch.pid);
+  const liveMembers = members.filter(
+    (member) => !DEFUNCT_STATE.test(member.state) && descendants.has(member.pid),
+  );
+  if (liveMembers.length > 0) {
+    return { kind: "one", pgid: launch.pid };
   }
-  return { kind: "one", pgid: row.pgid };
+  return { kind: "none" };
 }
 
 async function processRows(): Promise<readonly ProcessRow[]> {
@@ -165,8 +179,14 @@ function signalGroup(group: { readonly pgid: number }): CommandStopResult | Prom
   }
 }
 
-/** What stopping a command did: the witnessed group, or nothing when no launch of it was recorded. */
-async function stopCommandUnder(place: StopPlace, target: CommandStopTarget): Promise<CommandStopResult> {
+interface WitnessedLaunch {
+  readonly pid: number;
+  readonly atMs: number;
+  readonly names: readonly string[];
+}
+
+/** The launch the connection witnessed, or the refusal reading its record produced. */
+function witnessedLaunchOf(place: StopPlace, target: CommandStopTarget): CommandStopResult | WitnessedLaunch {
   const name = launchNameOfTask(target.taskId);
   if (name === undefined || place.witnessDir === undefined) {
     return { outcome: "unidentified" };
@@ -177,6 +197,9 @@ async function stopCommandUnder(place: StopPlace, target: CommandStopTarget): Pr
   } catch (error: unknown) {
     const code = errorCode(error);
     if (code !== undefined && PROC_READ_IGNORED.has(code)) {
+      place.log?.(
+        `seatd-pipe: the launch record for ${target.taskId} could not be read (${code}), so nothing is stopped`,
+      );
       return { outcome: "unidentified" };
     }
     throw error;
@@ -194,19 +217,34 @@ async function stopCommandUnder(place: StopPlace, target: CommandStopTarget): Pr
     }
     return { outcome: "unidentified" };
   }
+  return { pid: identity.pid, atMs: identity.atMs, names: record.names };
+}
+
+/** What stopping a command did: the witnessed group, or nothing when no launch of it was recorded. */
+async function stopCommandUnder(place: StopPlace, target: CommandStopTarget): Promise<CommandStopResult> {
+  const launch = witnessedLaunchOf(place, target);
+  if ("outcome" in launch) {
+    return launch;
+  }
+  const witness = { rootPid: place.rootPid, pid: launch.pid, atMs: launch.atMs, nowMs: Date.now() };
   const rows = await processRows();
-  const group = witnessedGroupOf(rows, {
-    rootPid: place.rootPid,
-    pid: identity.pid,
-    atMs: identity.atMs,
-    nowMs: Date.now(),
-  });
+  const group = witnessedGroupOf(rows, witness);
   if (group.kind !== "one") {
     return { outcome: group.kind };
   }
+  // Nothing signals on a stale read: the table is read again and the same group must hold as witnessed.
+  const freshRows = await processRows();
+  const revalidated = witnessedGroupOf(freshRows, { ...witness, nowMs: Date.now() });
+  if (revalidated.kind !== "one" || revalidated.pgid !== group.pgid) {
+    if (revalidated.kind === "one") {
+      // The group the witness recorded is not the group the table now shows; nothing is signalled.
+      return { outcome: "none" };
+    }
+    return { outcome: revalidated.kind };
+  }
   const result = await signalGroup(group);
   if (result.outcome === "stopped") {
-    return { ...result, knownAs: record.names };
+    return { ...result, knownAs: launch.names };
   }
   return result;
 }

@@ -82,6 +82,38 @@ function permissionDecision(
   return true;
 }
 
+/** The same check for a change card Desktop presents for the call itself: the words name the change, not a place. */
+function changeDecision(
+  response: JsonRecord,
+  expected: { readonly inputKey: string; readonly toolUseId: string },
+): true | string {
+  if (response.subtype === "error") {
+    const reason = stringField(response, "error");
+    if (reason !== undefined && reason.length > 0) {
+      return `Desktop approval failed: ${reason}`;
+    }
+    return "Desktop approval failed.";
+  }
+  const body = recordField(response, "response");
+  if (response.subtype === "success" && body?.behavior === "deny") {
+    const reason = stringField(body, "message");
+    if (reason !== undefined && reason.length > 0) {
+      return `Desktop declined the change: ${reason}`;
+    }
+    return "Desktop declined the change.";
+  }
+  if (response.subtype !== "success" || body?.behavior !== "allow") {
+    return "Desktop returned an invalid approval.";
+  }
+  if (body.toolUseID !== undefined && body.toolUseID !== expected.toolUseId) {
+    return "Desktop answered a different tool call.";
+  }
+  if (!approvedArgumentsMatch(body, expected.inputKey)) {
+    return "Desktop approved different arguments.";
+  }
+  return true;
+}
+
 function requestPlaceApproval(
   state: AcpSessionState,
   { input, inputKey, signal }: { input: JsonRecord; inputKey: string; signal: AbortSignal },
@@ -187,4 +219,4 @@ function approveStartPlace(
   return requestPlaceApproval(state, { input, inputKey: key, signal });
 }
 
-export { approveStartPlace, permissionDecision, permissionInputKey, placeKeyOfCard };
+export { approveStartPlace, changeDecision, permissionDecision, permissionInputKey, placeKeyOfCard };

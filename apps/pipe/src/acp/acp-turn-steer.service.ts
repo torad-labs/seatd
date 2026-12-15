@@ -5,7 +5,7 @@ import { recordInboxOutcome, watchInboxPrompt } from "./acp-inbox-cancel.service
 import { retireSteer, settleInboxSteer } from "./acp-inbox-steer.service.ts";
 import { stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
-import { backgroundedToolOf, openToolOf } from "./acp-open-tools.policy.ts";
+import { openToolOf } from "./acp-open-tools.policy.ts";
 import type { PeerDelivery } from "./acp-peer.types.ts";
 import { markPeerRead, takenOf } from "./acp-peer-marks.service.ts";
 import { createPromptReads } from "./acp-prompt-reads.policy.ts";
@@ -245,8 +245,8 @@ function observeTurnUpdate(state: AcpSessionState, update: JsonRecord): void {
 function observeToolBackgrounded(
   state: AcpSessionState,
   step: Extract<WakeupTranscriptStep, { readonly kind: "tool_result" }>,
+  backgrounded: string | undefined,
 ): void {
-  const backgrounded = backgroundedToolOf(state.steer.openForegroundTools, step.backgroundDescription);
   if (backgrounded !== undefined) {
     state.steer.openForegroundTools.delete(backgrounded);
     state.live?.drawer.onUpdate(toolResultUpdateOf(backgrounded, step));
