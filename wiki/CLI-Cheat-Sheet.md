@@ -44,6 +44,7 @@ literal `--`, where it is message text.
 | Process, viewers | `seatd seatInfo worker-1` |
 | Watch live (no typing) | `seatd attach worker-1 --read-only` |
 | Wait until the seat reports the target activity state | `seatd wait worker-1 --until idle --timeout 30m` |
+| Wait for a seat slot after a spawn refused `SEAT_CAPACITY_EXHAUSTED` | `seatd --json wait --capacity --timeout 30m` |
 | Event stream | `seatd --json subscribe worker-1` |
 | Memory, CPU time and tasks | `seatd seatUsage` |
 | Activity history over the last two hours | `seatd activityHistory --since 120` |

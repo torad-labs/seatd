@@ -127,8 +127,8 @@ see which socket was chosen.
 | `1` | Attach setup failed or the connection was lost while attached; uncaught program error. |
 | `2` | Usage: invalid command, flags or standard input. No command verb was sent (a connection may already have been attempted). |
 | `3` | Unknown seat (`UNKNOWN_SEAT`), unknown message id, or a `resolve` reference that names no seat. |
-| `4` | Any other refusal; no root, no token, unreachable daemon, protocol failure; failed `doctor`; any failed row in `recover`; lost `wait`/`subscribe` connection; missing inbox. |
-| `5` | `wait` timed out (`WAIT_TIMEOUT`); delivery failed, was unverifiable, or did not settle (`sendMessage --wait`); or inbox send reported `uncertain`. |
+| `4` | Any other refusal; no root, no token, unreachable daemon, protocol failure; failed `doctor`; any failed row in `recover`; lost `wait`/`subscribe` connection; `wait --capacity` against a daemon that went away (`DAEMON_LOST`) or does not offer it (`UNSUPPORTED`); missing inbox. |
+| `5` | `wait` timed out (`WAIT_TIMEOUT`), on a seat or for a slot; delivery failed, was unverifiable, or did not settle (`sendMessage --wait`); or inbox send reported `uncertain`. |
 | `255` / other | With `--remote`: SSH could not be started (255, with no JSON envelope), otherwise the remote command's exit status as SSH reports it. |
 
 Some programs keep their own conventions; they are listed in their sections (`seatd-attach`, `seatd-send`,
@@ -150,7 +150,7 @@ With `--json` placed before the command, an ordinary invocation prints one envel
   `"command":"start"`.
 - `error` is the daemon's error code (`UNKNOWN_SEAT`, `SPAWN_FAILED`, `BACKEND_DENIED`, `PRINCIPAL_DENIED`,
   `MALFORMED`, `DECLARATION_EXISTS`) or a CLI code. Examples: `USAGE`, `NO_ROOT`, `NO_TOKEN`, `TOKEN_UNREADABLE`,
-  `NAME_CONFLICT`, `UNREACHABLE`, `PROTOCOL`, `REFUSED`, `WAIT_TIMEOUT`, `DELIVERY_FAILED`, `DELIVERY_UNVERIFIABLE`,
+  `NAME_CONFLICT`, `UNREACHABLE`, `DAEMON_LOST`, `UNSUPPORTED`, `PROTOCOL`, `REFUSED`, `WAIT_TIMEOUT`, `DELIVERY_FAILED`, `DELIVERY_UNVERIFIABLE`,
   `DELIVERY_UNSETTLED`, `DOCTOR_FAILED`, `LEGACY_START_FAILED`, `LEGACY_FAILED`, and the named `resolve` and inbox
   refusals. The list is not exhaustive: read the code first and the `reason` for detail.
 - A refusal can still carry `result` (for example `doctor`'s checks, the row of a failed delivery, or the detail of a
@@ -472,6 +472,14 @@ launch request is available, omitted settings keep their prior values, except th
 and the CLI defaults `detached` to `true`. If it is unavailable, supply `argv` and the settings you need. Pipe seats
 cannot be respawned.
 
+A launch at the seat ceiling (`SEATD_MAX_SEATS`) is refused, exit 4, with `BACKEND_DENIED` and a reason that begins
+`SEAT_CAPACITY_EXHAUSTED:` and counts the slots taken. A program reads that prefix to tell the ceiling from any other
+refusal, then waits for a slot with [`wait --capacity`](#wait) rather than retrying on a timer:
+
+```json
+{"ok":false,"command":"spawn","error":"BACKEND_DENIED","reason":"SEAT_CAPACITY_EXHAUSTED: 1/1 seats occupied (1 live, 0 exited-with-pending-scope)"}
+```
+
 ```sh
 printf '%s\n' '{"seat":"job-1","argv":["/usr/bin/printf","%s\\n","literal; text"],"remainOnExit":true}' | seatd --json spawn
 printf '%s\n' '{"seat":"job-1","argv":["/usr/bin/printf","replacement\\n"]}' | seatd --json respawn
@@ -724,6 +732,7 @@ $ seatd --json subscribe worker-1
 
 ```
 seatd wait SEAT [--until STATES] [--timeout DURATION]
+seatd wait --capacity [--timeout DURATION]
 ```
 
 Blocks until the seat's activity matches one of `STATES` (default `idle,waiting,dead`; any of
@@ -741,6 +750,37 @@ Blocks until the seat's activity matches one of `STATES` (default `idle,waiting,
 
 ```sh
 seatd --json wait worker-1 --until idle --timeout 10m
+```
+
+**`wait --capacity`** names no seat. It returns once a spawn would be admitted, so a program refused
+`SEAT_CAPACITY_EXHAUSTED` waits for a slot instead of retrying on a timer. The daemon answers it by its own admission
+test: at once when a spawn would be admitted now, otherwise at the first change that frees a slot (a seat ending, a
+failed launch, a stuck seat's scope proven empty, a survivor scope of an earlier daemon ending). It is a hint, not a
+reservation: one opening answers every caller waiting, and the next spawn decides, so a refused spawn waits again. A
+caller whose connection closes is let go, and the daemon keeps nothing for it. No timeout unless given; the CLI asks
+in rounds of up to a minute, which is invisible to the caller.
+
+- Result: `{"capacity":{"state":"available","occupied":0,"survivors":0,"maxSeats":1,"waited":true}}`. `occupied` is
+  this daemon's seats that hold a slot, `survivors` an earlier daemon's seat scopes still running, `maxSeats` the
+  ceiling, and `waited` whether it was held (`false` when a slot was already free).
+- Timeout: `WAIT_TIMEOUT`, exit 5, with the count in `reason` and in `result.capacity` (`"state":"full"`).
+- A daemon that cannot be reached at the start, or that goes away while waiting: `DAEMON_LOST`, exit 4.
+- A daemon whose `hello` lacks the `capacity-wait` capability: `UNSUPPORTED`, exit 4, and nothing is sent to it.
+
+```json
+{"ok":true,"command":"wait","result":{"capacity":{"state":"available","occupied":0,"survivors":0,"maxSeats":1,"waited":true}}}
+{"ok":false,"command":"wait","error":"WAIT_TIMEOUT","reason":"no seat slot opened within 30000ms: 1/1 seats occupied","result":{"capacity":{"state":"full","occupied":1,"survivors":0,"maxSeats":1,"waited":true}}}
+{"ok":false,"command":"wait","error":"DAEMON_LOST","reason":"the connection to the daemon ended while waiting for a seat slot: ..."}
+{"ok":false,"command":"wait","error":"UNSUPPORTED","reason":"the daemon does not advertise capacity-wait; a newer daemon answers wait --capacity"}
+```
+
+```sh
+until out=$(seatd --json spawn < request.json); do
+  case "$out" in
+    *'SEAT_CAPACITY_EXHAUSTED:'*) seatd --json wait --capacity --timeout 30m || exit ;;
+    *) printf '%s\n' "$out" >&2; exit 1 ;;
+  esac
+done
 ```
 
 ### seatProcessCheck

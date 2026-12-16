@@ -53,5 +53,11 @@ const WATCH_RESIZE_VERB: VerbSpec<WatchResizeArguments, ResizeResult> = {
   readResult: readResizeResult,
 };
 
+/** The two watch verbs, as the verb table holds them. */
+const WATCH_VERBS: {
+  readonly watch: VerbSpec<AttachArguments, AttachAck>;
+  readonly watchResize: VerbSpec<WatchResizeArguments, ResizeResult>;
+} = { watch: WATCH_VERB, watchResize: WATCH_RESIZE_VERB };
+
 export type { WatchResizeArguments };
-export { WATCH_CAPABILITY, WATCH_RESIZE_VERB, WATCH_VERB };
+export { WATCH_CAPABILITY, WATCH_VERBS };

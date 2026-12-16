@@ -9,6 +9,7 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import type { TerminalStamp } from "./episode.repository.ts";
 import type { ReplyFields } from "./episode-extensions.port.ts";
 import type { EpisodeEnd, SpawnRequest } from "./seat.types.ts";
+import type { CapacityWaiter } from "./seat-capacity-wait.types.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
 import type { OutputLogSink } from "./seat-output-log.port.ts";
 import type { ExternalLaunch } from "./seat-pipe.port.ts";
@@ -123,6 +124,12 @@ export interface SeatCore {
   isSurvivorSetKnown: boolean;
   /** The scan in flight, which concurrent admissions join instead of starting another. */
   survivorScan: Promise<void> | undefined;
+  /** Callers held until a spawn would be admitted (`waitCapacity`). Each leaves the set as it is answered. */
+  readonly capacityWaiters: Set<CapacityWaiter>;
+  /** The next time the held callers' slots are asked of the host again, as a refused spawn asks; only while any wait. */
+  capacityRecheck: TimerId | undefined;
+  /** True while the held callers' question to the host is out, so a second one is not asked over it. */
+  isAskingForCapacity: boolean;
   isDraining: boolean;
   /**
    * Whether the drain under way hands the seats to the terminal holder for the next daemon instead
@@ -170,6 +177,9 @@ export function createSeatCore(deps: SeatServiceDeps): SeatCore {
     survivors: [],
     isSurvivorSetKnown: false,
     survivorScan: undefined,
+    capacityWaiters: new Set<CapacityWaiter>(),
+    capacityRecheck: undefined,
+    isAskingForCapacity: false,
     isDraining: false,
     isHandingOver: false,
     stampRetry: undefined,

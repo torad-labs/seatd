@@ -47,6 +47,31 @@ describe("wait command parsing", () => {
       command: "wait",
     });
   });
+
+  test("wait --capacity names no seat, and takes a timeout as wait does", () => {
+    expect(parseCommandLine({ argv: ["wait", "--capacity"], cwd: CWD })).toMatchObject({
+      kind: "run",
+      command: { name: "wait", isCapacity: true, timeoutMs: undefined },
+    });
+    expect(parseCommandLine({ argv: ["wait", "--capacity", "--timeout", "10m"], cwd: CWD })).toMatchObject({
+      kind: "run",
+      command: { name: "wait", isCapacity: true, timeoutMs: 600_000 },
+    });
+  });
+
+  test("a seat wait still needs one seat, and wait --capacity refuses a seat or states", () => {
+    for (const [argv, reason] of [
+      [["wait"], "missing <seat>"],
+      [["wait", "a", "b"], "unexpected argument b"],
+      [["wait", "--capacity", "a"], "unexpected argument a; wait --capacity names no seat"],
+      [
+        ["wait", "--capacity", "--until", "idle"],
+        "--until waits on a seat; wait --capacity waits for a slot",
+      ],
+    ] as const) {
+      expect(parseCommandLine({ argv: [...argv], cwd: CWD })).toMatchObject({ kind: "usage", reason });
+    }
+  });
 });
 
 describe("inline flags on logOutput, waitFor, and signalChannel", () => {

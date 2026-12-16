@@ -1,20 +1,30 @@
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
-import { type CommandTokens, operandAt } from "./command-tokens.policy.ts";
+import type { CommandTokens } from "./command-tokens.policy.ts";
 import { parseDurationMs } from "./duration.policy.ts";
 
 /*
  * `seatd wait <seat> [--until <states>] [--timeout <duration>]`: blocks on seat events until the seat reaches
  * one of the requested semantic activity/lifecycle states (`idle`, `waiting`, `working`, `dead`/`exited`).
+ * `seatd wait --capacity [--timeout <duration>]`: blocks until a spawn would be admitted, naming no seat.
  */
 
 type WaitTargetState = "idle" | "waiting" | "working" | "dead";
 
-interface WaitCommand {
+interface SeatWaitCommand {
   readonly name: "wait";
   readonly seat: string;
   readonly until: readonly WaitTargetState[];
   readonly timeoutMs: number | undefined;
 }
+
+/** `wait --capacity`: no seat, only how long to wait at most. */
+interface CapacityWaitCommand {
+  readonly name: "wait";
+  readonly isCapacity: true;
+  readonly timeoutMs: number | undefined;
+}
+
+type WaitCommand = SeatWaitCommand | CapacityWaitCommand;
 
 const DEFAULT_UNTIL: readonly WaitTargetState[] = ["idle", "waiting", "dead"];
 
@@ -49,27 +59,60 @@ function parseUntilStates(raw: string | undefined): Result<readonly WaitTargetSt
   return ok(chosen);
 }
 
-function buildWaitCommand(tokens: CommandTokens): Result<WaitCommand, string> {
+function parseTimeout(tokens: CommandTokens): Result<number | undefined, string> {
+  const rawTimeout = tokens.values.get("--timeout");
+  if (rawTimeout === undefined) {
+    return ok(undefined);
+  }
+  return parseDurationMs(rawTimeout, "--timeout");
+}
+
+/** `wait --capacity` names no seat and no states: a slot is what it waits for. */
+function buildCapacityWait(tokens: CommandTokens): Result<CapacityWaitCommand, string> {
+  const [extra] = tokens.operands;
+  if (extra !== undefined) {
+    return err(`unexpected argument ${extra}; wait --capacity names no seat`);
+  }
+  if (tokens.values.has("--until")) {
+    return err("--until waits on a seat; wait --capacity waits for a slot");
+  }
+  const timeoutMs = parseTimeout(tokens);
+  if (!timeoutMs.ok) {
+    return timeoutMs;
+  }
+  return ok({ name: "wait", isCapacity: true, timeoutMs: timeoutMs.value });
+}
+
+function buildSeatWait(tokens: CommandTokens): Result<SeatWaitCommand, string> {
+  const [seat, extra] = tokens.operands;
+  if (seat === undefined) {
+    return err("missing <seat>");
+  }
+  if (extra !== undefined) {
+    return err(`unexpected argument ${extra}`);
+  }
   const until = parseUntilStates(tokens.values.get("--until"));
   if (!until.ok) {
     return until;
   }
-  const rawTimeout = tokens.values.get("--timeout");
-  let timeoutMs: number | undefined;
-  if (rawTimeout !== undefined) {
-    const parsedTimeout = parseDurationMs(rawTimeout, "--timeout");
-    if (!parsedTimeout.ok) {
-      return parsedTimeout;
-    }
-    timeoutMs = parsedTimeout.value;
+  const timeoutMs = parseTimeout(tokens);
+  if (!timeoutMs.ok) {
+    return timeoutMs;
   }
   return ok({
     name: "wait",
-    seat: operandAt(tokens, 0),
+    seat,
     until: until.value,
-    timeoutMs,
+    timeoutMs: timeoutMs.value,
   });
 }
 
-export type { WaitCommand, WaitTargetState };
+function buildWaitCommand(tokens: CommandTokens): Result<WaitCommand, string> {
+  if (tokens.switches.has("--capacity")) {
+    return buildCapacityWait(tokens);
+  }
+  return buildSeatWait(tokens);
+}
+
+export type { CapacityWaitCommand, SeatWaitCommand, WaitCommand, WaitTargetState };
 export { buildWaitCommand };

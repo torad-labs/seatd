@@ -52,6 +52,7 @@ import type {
   SpawnFailure,
 } from "#features/seats/seat.service.ts";
 import type { SeatGone, SeatSignal, SpawnRequest } from "#features/seats/seat.types.ts";
+import type { CapacityWaitOutcome, CapacityWaitRequest } from "#features/seats/seat-capacity-wait.types.ts";
 import type { EpisodeStop } from "#features/seats/seat-control.service.ts";
 import type { SeatIsolation } from "#features/seats/seat-isolation.port.ts";
 import type { ExternalLaunch } from "#features/seats/seat-pipe.port.ts";
@@ -172,6 +173,8 @@ export interface ServerSeats {
   respawn(seat: SeatName, change: RespawnChange): Promise<Result<SpawnedSeat, RespawnFailure>>;
   /** Recorded exit facts for a seat name or `seat_<episode>` id that is no longer running. */
   exitedFacts?(target: string): ExitedSeatFacts | undefined;
+  /** Answers once a spawn would be admitted, at its deadline, or as its caller's connection closes (`waitCapacity`). */
+  waitCapacity(request: CapacityWaitRequest): Promise<CapacityWaitOutcome>;
 }
 
 /**

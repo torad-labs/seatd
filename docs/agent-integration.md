@@ -215,6 +215,7 @@ Never log the token.
 | Inspection | `list()`, `alive(seat)`, `status(seat)`, `whoami()`, `seatUsage(seats?)`, `activityHistory(request?)`, `sessionInspect`, `sessionBind`, `sessionClear` |
 | Messaging | `sendMessage(request)`, `deliveryStatus(messageId)`, `resolveSession(ref)`, `inboxStatus(seat, id)` |
 | A run's end | `done({ result, workId? })` from a seat's own token, `result({ seat, episode? })` (both need `seat-done`) |
+| A seat slot | `call("waitCapacity", { args: { timeoutMs }, read: CAPACITY_WAIT_VERB.readResult })` (needs `capacity-wait`) |
 | Groups & names | `groupSet(group, caps)`, `groupStatus(group)`, `seatRename(seat, to)` |
 | Workspaces | `workspaceList`, `workspaceGet`, `workspaceCreate`, `workspaceEdit`, `workspaceDelete` |
 | Attach tokens | `mintAttachToken(seat)`, `identify(token)` |
@@ -338,6 +339,7 @@ Treat unknown codes as a generic refusal and always keep the `reason`.
 | Workspaces & groups | `workspaceList`, `workspaceGet`, `workspaceCreate`, `workspaceEdit`, `workspaceDelete`, `groupSet`, `groupStatus` |
 | Pipe seats | `pipeSpawn`, `pipeReport`, `pipeInput` |
 | A run's end | [`done`](#a-seats-own-done), [`result`](cli-reference.md#result) (requires `seat-done`) |
+| A seat slot | [`waitCapacity`](cli-reference.md#wait) (requires `capacity-wait`) |
 | Fleet management | [`fleet`](cli-reference.md#fleet), `fleetMeter` (registered launchers only; requires `fleet-v1`) |
 | Isolated environments | [`attemptLeases`](cli-reference.md#attempt-leases) (local host only; requires `attempt-leases-v1`) |
 | Local host extension | [`taskSignals`](cli-reference.md#task-signals) (requires `task-signals-v1`) |
@@ -465,6 +467,24 @@ began as `seat_<episode>`, when the daemon advertises `seat-done`; the TypeScrip
 (with `result`, `doneAt`, `workId`), `exited` (with `end`: `reason`, `at`, `exitCode`, `signal`) or `unknown` (with
 `reason`); see the [CLI reference](cli-reference.md#result). The `exit` event and `wait` are unchanged: a Done run's
 exit reads as the stop it is, and `result` is where its Done is read.
+
+### Waiting for a seat slot
+
+A launch at the seat ceiling is refused `BACKEND_DENIED` with a reason that begins `SEAT_CAPACITY_EXHAUSTED:`. Rather
+than retrying on a timer, wait for a slot with `waitCapacity` (capability `capacity-wait`). It names no seat and takes
+only `timeoutMs`, from 0 to `MAX_WAIT_MS` (300000, the default); 0 only looks:
+
+```json
+{"verb":"waitCapacity","args":{"timeoutMs":60000}}
+{"ok":true,"result":{"state":"available","occupied":0,"survivors":0,"maxSeats":1,"survivorsKnown":true,"waited":true,"waiters":0}}
+```
+
+The daemon answers by its own admission test, at once when a spawn would be admitted now, otherwise when a slot
+opens; `state` is `full` when the deadline came first. `waited` says whether the caller was held, and `waiters` how many
+other callers were held as it answered. It is a hint, not a reservation: one opening answers every caller, and the next
+spawn decides. Ask again on `full`, as `seatd wait --capacity` does in rounds; close the connection to stop waiting, and
+the daemon keeps nothing for the caller. A daemon without the capability does not know the verb, so check `hello`
+first. See [Waiting for a seat slot](architecture.md#waiting-for-a-seat-slot) for what releases a caller.
 
 ### Attempt leases
 

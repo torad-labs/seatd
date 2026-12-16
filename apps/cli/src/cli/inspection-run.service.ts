@@ -1,4 +1,5 @@
 import { activityHistoryCommand } from "../commands/activity-history.handler.ts";
+import { capacityWaitCommand } from "../commands/capacity-wait.handler.ts";
 import { captureCommand } from "../commands/capture.handler.ts";
 import {
   readScreenCommand,
@@ -59,6 +60,9 @@ export function runInspection(command: InspectionCommand, context: CommandContex
     case "readScreen":
       return readScreenCommand(command, context);
     case "wait":
+      if ("isCapacity" in command) {
+        return capacityWaitCommand(command, context);
+      }
       return waitCommand(command, context);
     case "whoami":
       return whoamiCommand(context);

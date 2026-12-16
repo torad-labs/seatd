@@ -3,6 +3,7 @@ import { canonicalNameOf } from "./command-alias.policy.ts";
 import type { CommandName } from "./command-line.policy.ts";
 import { DONE_USAGE } from "./done-help.policy.ts";
 import { INBOX_USAGE_LINE } from "./inbox-usage.policy.ts";
+import { WAIT_USAGE } from "./wait-help.policy.ts";
 import { WORKSPACE_USAGE_LINE } from "./workspace-usage.policy.ts";
 
 /** One line per command: its arguments, then what it does. */
@@ -128,10 +129,7 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
     "subscribe <seat> [--until-stdin-closes]",
     "print one line when the daemon accepts, then one line for each event of the seat as it comes (output, screen-hash-change, exit, diverged), until stopped; the lines name what happened and carry none of the seat's text; ends when its output is closed, and exits 4 when the connection ends; with --until-stdin-closes it also ends when its standard input ends, so a caller that hands it a pipe takes it along when the caller dies",
   ],
-  wait: [
-    "wait <seat> [--until <states>] [--timeout <duration>]",
-    "subscribe and block at zero polling cost until the seat reaches one of the states (idle, waiting, working, dead/exited; default idle,waiting,dead), returning its status and latest reply",
-  ],
+  ...WAIT_USAGE,
   sendKey: ["send-key <seat> <key>", "type one named key, then Enter (Enter, Escape, Up, C-c, y, ...)"],
   sendKeys: [
     "send-keys <seat> <key...>",
