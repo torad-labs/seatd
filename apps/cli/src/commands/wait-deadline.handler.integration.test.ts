@@ -1,7 +1,14 @@
 import { expect, test } from "bun:test";
 import { EXIT_CODE } from "../cli/exit-codes.policy.ts";
-import { manualClock } from "./_wait-clock.ts";
-import { matchedOf, runWaitAgainst, settledWithin, startWaitDaemon, untilBlocked } from "./_wait-daemon.ts";
+import { type ManualClock, manualClock } from "./_wait-clock.ts";
+import {
+  matchedOf,
+  runWaitAgainst,
+  settledWithin,
+  startWaitDaemon,
+  untilBlocked,
+  type WaitRig,
+} from "./_wait-daemon.ts";
 
 /*
  * `seatd wait --timeout` is one deadline for the whole command: the subscription and every status read are inside
@@ -14,9 +21,27 @@ const SHORT_TIMEOUT_MS = 25;
 const TIMED_OUT_BY_MS = 150;
 const GENEROUS_TIMEOUT_MS = 2000;
 const ON_TIME_REPLY_MS = 10;
-const EVENT_DELAY_MS = 25;
-const EVENT_ARRIVAL_MS = 50;
 const LATE_BY_MS = 1000;
+
+function waitForIdle(rig: WaitRig, time: ManualClock): ReturnType<typeof runWaitAgainst> {
+  rig.holdStatuses();
+  return runWaitAgainst(rig, { until: ["idle"], timeoutMs: GENEROUS_TIMEOUT_MS, clock: time.clock });
+}
+
+/** Answer working before waking the subscription. Hold the next status until the test decides its timing. */
+async function parkSecondReply(rig: WaitRig, time: ManualClock): Promise<void> {
+  await untilBlocked(rig, time, 1);
+  const listening = time.nextSleep();
+  rig.releaseStatuses();
+  await listening;
+  rig.holdStatuses();
+  rig.setState("idle");
+  const coalescing = time.nextSleep();
+  rig.pushEvent("output");
+  await coalescing;
+  await time.fireNextSleep();
+  await untilBlocked(rig, time, 2);
+}
 
 function failureOf(out: readonly string[]): unknown {
   return JSON.parse(out[0] ?? "{}");
@@ -57,18 +82,8 @@ test("seatd wait deadline: a later status read is held to the deadline, and its 
   const rig = startWaitDaemon();
   const time = manualClock();
   try {
-    const waiting = runWaitAgainst(rig, {
-      until: ["idle"],
-      timeoutMs: SHORT_TIMEOUT_MS,
-      clock: time.clock,
-    });
-    await untilBlocked(rig, time, 1);
-    rig.holdStatuses();
-    rig.setState("idle");
-    rig.pushEvent("output");
-    await Bun.sleep(EVENT_ARRIVAL_MS);
-    // The burst window ends, and the status read it earns goes out and is parked; then the deadline ends the read.
-    await time.fireNextSleep();
+    const waiting = waitForIdle(rig, time);
+    await settledWithin(parkSecondReply(rig, time));
     await time.fireNextSleep();
     const result = await settledWithin(waiting);
     rig.releaseStatuses();
@@ -118,22 +133,30 @@ test("seatd wait deadline: the exchange the deadline overtook is abandoned, so i
   }
 });
 
-test("seatd wait deadline: a status that answers in time is still taken, on the first read and on a later one", async () => {
-  const rig = startWaitDaemon();
-  rig.setReplyDelay("status", ON_TIME_REPLY_MS);
-  try {
-    setTimeout(() => {
+test.each([1, 2])(
+  "seatd wait deadline: a status that answers in time is still taken on read %i",
+  async (read) => {
+    const rig = startWaitDaemon();
+    const time = manualClock();
+    try {
+      const waiting = waitForIdle(rig, time);
+      if (read === 2) {
+        await settledWithin(parkSecondReply(rig, time));
+      } else {
+        await settledWithin(untilBlocked(rig, time, 1));
+      }
+      time.advance(ON_TIME_REPLY_MS);
       rig.setState("idle", "done");
-      rig.pushEvent("output");
-    }, EVENT_DELAY_MS);
-    const { code, out } = await runWaitAgainst(rig, { until: ["idle"], timeoutMs: GENEROUS_TIMEOUT_MS });
-    expect(code).toBe(EXIT_CODE.ok);
-    expect(matchedOf(out)).toBe("idle");
-    expect(rig.statusReads()).toBe(2);
-  } finally {
-    rig.stop();
-  }
-});
+      rig.releaseStatuses();
+      const { code, out } = await settledWithin(waiting);
+      expect(code).toBe(EXIT_CODE.ok);
+      expect(matchedOf(out)).toBe("idle");
+      expect(rig.statusReads()).toBe(read);
+    } finally {
+      rig.stop();
+    }
+  },
+);
 
 test("seatd wait deadline: a wait with no timeout is not bounded by any deadline", async () => {
   const rig = startWaitDaemon();

@@ -6,6 +6,8 @@ import type { WaitClock } from "./wait-wake.service.ts";
  */
 interface ManualClock {
   readonly clock: WaitClock;
+  /** Resolves when a new sleep starts, ignoring any timer already running. */
+  nextSleep(): Promise<void>;
   /** Waits until the command sleeps, then ends that sleep. */
   fireNextSleep(): Promise<void>;
   /** Moves the clock on without ending any sleep, as a process that was not scheduled for a while sees time. */
@@ -15,6 +17,7 @@ interface ManualClock {
 
 function manualClock(): ManualClock {
   let nowMs = 0;
+  let started = Promise.withResolvers<void>();
   const sleepers = new Set<{ readonly atMs: number; wake(): void }>();
   const clock: WaitClock = {
     now: (): number => nowMs,
@@ -22,6 +25,8 @@ function manualClock(): ManualClock {
       const slept = Promise.withResolvers<undefined>();
       const sleeper = { atMs: nowMs + ms, wake: (): void => slept.resolve(undefined) };
       sleepers.add(sleeper);
+      started.resolve();
+      started = Promise.withResolvers<void>();
       return {
         done: slept.promise,
         cancel: (): void => {
@@ -44,7 +49,13 @@ function manualClock(): ManualClock {
   const advance = (ms: number): void => {
     nowMs += ms;
   };
-  return { clock, fireNextSleep, advance, sleeping: (): number => sleepers.size };
+  return {
+    clock,
+    nextSleep: (): Promise<void> => started.promise,
+    fireNextSleep,
+    advance,
+    sleeping: (): number => sleepers.size,
+  };
 }
 
 export type { ManualClock };
