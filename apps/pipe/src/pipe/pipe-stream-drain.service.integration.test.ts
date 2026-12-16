@@ -2,8 +2,9 @@ import { expect, test } from "bun:test";
 import { readStreamWithDrain } from "./pipe-stream-drain.service.ts";
 
 test("a consumer that fails closes the source, so a child still writing ends instead of blocking", async () => {
-  // Far more than a pipe holds: with the read end left open, dd would block on its next write for good.
-  const child = Bun.spawn(["/bin/dd", "if=/dev/zero", "bs=65536", "count=256"], {
+  // An endless writer: with the read end left open it blocks on a full pipe for good, so it can only end because the
+  // read end closed. A finite one could finish on its own once Bun had read ahead of the consumer.
+  const child = Bun.spawn(["/bin/dd", "if=/dev/zero", "bs=65536"], {
     stdin: "ignore",
     stdout: "pipe",
     stderr: "ignore",
