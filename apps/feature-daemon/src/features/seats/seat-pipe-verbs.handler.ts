@@ -134,7 +134,7 @@ async function runPipeSpawn(context: PipeContext, args: PipeSpawnArguments): Pro
   if (!request.ok) {
     return { kind: "refused", failure: request.error };
   }
-  const launch = await launchOf(seats.pipes, args, seat.value);
+  const launch = await launchOf(seats.pipes, args, { seat: seat.value, requester: context.principal });
   if (!launch.ok) {
     return { kind: "refused", failure: launch.error };
   }

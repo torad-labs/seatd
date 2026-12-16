@@ -10,7 +10,7 @@ import { bindIsolatedProcess, isolatedProcess } from "./seat-isolated-launch.ser
 import type { ProcessSpec, SeatProcess } from "./seat-launcher.port.ts";
 import { nativeProcess } from "./seat-native-launch.service.ts";
 import type { ExternalLaunch } from "./seat-pipe.port.ts";
-import { logRefusal } from "./seat-refusal-log.service.ts";
+import { logRefusal, refusalKindOf } from "./seat-refusal-log.service.ts";
 import type { ScopeLaunch } from "./seat-scopes.port.ts";
 import type { SpawnedSeat, SpawnFailure } from "./seat-service-deps.port.ts";
 import { errorReasonOf, failSpawnedAttempt, retryScopeStop } from "./seat-spawn-cleanup.service.ts";
@@ -188,14 +188,17 @@ function hasOwner(core: SeatCore, seat: SeatName): boolean {
   return core.spawnsInFlight.has(seat) || (owner !== undefined && owner.state.kind !== "settled");
 }
 
-/** A spawn the daemon refuses: one line in the log, rate-limited, and the failure for the caller. */
+/** A spawn the daemon refuses: a line in the log for the refusals it tells, and the failure for the caller. */
 function refused(
   core: SeatCore,
   request: SpawnRequest,
   failure: SpawnFailure,
   external: ExternalLaunch | undefined,
 ): Result<never, SpawnFailure> {
-  logRefusal(core, request, failure, external?.scope?.scope);
+  const kind = refusalKindOf(failure);
+  if (kind !== undefined) {
+    logRefusal(core, { requester: request.requester, kind, adoptedScope: external?.scope?.scope });
+  }
   return err(failure);
 }
 

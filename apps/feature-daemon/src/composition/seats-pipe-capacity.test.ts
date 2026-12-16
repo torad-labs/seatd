@@ -26,6 +26,7 @@ describe("a full fleet", () => {
   test("admits a surviving pipe seat registering its own scope again", async () => {
     const world = await fullFleet();
     const adopted = await world.seats.pipes.adopt({
+      requester: { kind: "host" },
       seat: SEAT,
       pid: CALLER_PID,
       scope: PIPE_SCOPE,
@@ -45,6 +46,7 @@ describe("a full fleet", () => {
     const before = await world.seats.spawn(spawnRequest("eli-3"));
     expect(before.ok === false && before.error.kind).toBe("capacityExhausted");
     const adopted = await world.seats.pipes.adopt({
+      requester: { kind: "host" },
       seat: SEAT,
       pid: CALLER_PID,
       scope: PIPE_SCOPE,

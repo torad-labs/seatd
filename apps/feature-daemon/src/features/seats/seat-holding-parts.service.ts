@@ -2,6 +2,7 @@ import { type AdoptedSeat, takeOverSeats } from "./seat-adoption.service.ts";
 import type { SeatCore } from "./seat-core.service.ts";
 import { drainSeats, killAllSeats, stampLiveSeats } from "./seat-drain.service.ts";
 import { type HolderReturnListener, listenToHolding, stopHeldSeats } from "./seat-handover.service.ts";
+import { flushRefusalLog } from "./seat-refusal-log.service.ts";
 
 /** How the seats drain at the daemon's stop: the deadline, and whether a terminal holder stops with the daemon. */
 interface SeatDrainOptions {
@@ -22,10 +23,22 @@ interface HoldingParts {
   onHolderReturned(listener: HolderReturnListener): void;
 }
 
+/** A drain that, whichever way it ends, tells the refusals the log still holds back. */
+async function drainTelling(
+  core: SeatCore,
+  drain: () => Promise<{ readonly unsettled: number }>,
+): Promise<{ readonly unsettled: number }> {
+  try {
+    return await drain();
+  } finally {
+    flushRefusalLog(core);
+  }
+}
+
 function inProcessParts(core: SeatCore): HoldingParts {
   return {
     takeOver: () => takeOverSeats(core),
-    drain: (options: SeatDrainOptions) => drainSeats(core, options),
+    drain: (options: SeatDrainOptions) => drainTelling(core, () => drainSeats(core, options)),
     stampLiveSeats: (reason: "faultTruncated"): void => {
       stampLiveSeats(core, reason);
     },
@@ -49,7 +62,7 @@ function holdingParts(core: SeatCore): HoldingParts {
       listening.startCheckpoints();
       return adopted;
     },
-    drain: (options: SeatDrainOptions) => stopHeldSeats(core, holding, options),
+    drain: (options: SeatDrainOptions) => drainTelling(core, () => stopHeldSeats(core, holding, options)),
     stampLiveSeats: (): void => {
       core.isDraining = true;
       core.isHandingOver = true;

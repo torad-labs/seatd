@@ -123,6 +123,7 @@ describe("an uncapped pipe seat", () => {
   test("is not registered again for a pid no process of this user has", async () => {
     const world = createSeatWorld();
     const adopted = await world.seats.pipes.adopt({
+      requester: { kind: "host" },
       seat: SEAT,
       pid: CALLER_PID,
       scope: undefined,
@@ -139,7 +140,13 @@ describe("a pipe seat registered again", () => {
     const world = createSeatWorld({ isCapping: true });
     const other = await world.spawned(spawnRequest("other-1"));
     world.scopes.seedSurvivor(scope);
-    const adopted = await world.seats.pipes.adopt({ seat: SEAT, pid: CALLER_PID, scope, token: other.token });
+    const adopted = await world.seats.pipes.adopt({
+      requester: { kind: "host" },
+      seat: SEAT,
+      pid: CALLER_PID,
+      scope,
+      token: other.token,
+    });
     expect(adopted.ok).toBe(false);
     expect(world.access.identify(other.token)).toBe(seatNamed("other-1"));
   });

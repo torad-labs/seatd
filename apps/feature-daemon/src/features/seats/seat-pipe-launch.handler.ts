@@ -1,5 +1,6 @@
 import type { WireFailure } from "@seatd/protocol/protocol-result";
 import type { PipeSpawnArguments } from "@seatd/protocol/verb-pipe-seat";
+import type { Principal } from "#kernel/principal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
@@ -54,9 +55,9 @@ function isRegisteringHeld(pipes: Pick<PipeLaunches, "holds">, args: PipeSpawnAr
 async function launchOf(
   pipes: PipeLaunches,
   args: PipeSpawnArguments,
-  seat: SeatName,
+  caller: { readonly seat: SeatName; readonly requester: Principal },
 ): Promise<Result<PipeLaunch | PipePlan, WireFailure>> {
-  const adoption = adoptionOf(args, seat);
+  const adoption = adoptionOf(args, caller.seat);
   if (!adoption.ok) {
     return adoption;
   }
@@ -70,7 +71,7 @@ async function launchOf(
     }
     return held;
   }
-  const adopted = await pipes.adopt(adoption.value);
+  const adopted = await pipes.adopt({ ...adoption.value, requester: caller.requester });
   if (!adopted.ok) {
     return err(deniedFailure(`pipeSpawn adopt refused: ${adopted.error}`));
   }

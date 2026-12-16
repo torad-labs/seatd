@@ -1,6 +1,4 @@
 import type { ContainmentMembership } from "@seatd/host/containment-membership.port";
-import type { PipeModelSwitch } from "@seatd/pipe-plan/model-switch";
-import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { Clock, TimerId } from "#kernel/clock.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
@@ -11,10 +9,18 @@ import type { SeatCredentials } from "./seat-credentials.port.ts";
 import type { ProcessSpawnFailure, ProcessSpec, SeatLauncher, SeatProcess } from "./seat-launcher.port.ts";
 import type { PidControl } from "./seat-pipe.port.ts";
 import { createPipeInputs, type PipeInputs } from "./seat-pipe-input.service.ts";
-import type { PipeAdoption, PipeEvent, PipeLaunch, PipePlan, PipeReport } from "./seat-pipe-launch.port.ts";
+import type {
+  PipeAdoption,
+  PipeAdoptRefusal,
+  PipeEvent,
+  PipeLaunch,
+  PipePlan,
+  PipeRegistration,
+  PipeReport,
+} from "./seat-pipe-launch.port.ts";
 import { isLeaderThere, type PipeLeader } from "./seat-pipe-leader.service.ts";
+import { type PipeProfileLookups, planOf } from "./seat-pipe-plan.service.ts";
 import { type RunningPipe, startPipeProcess } from "./seat-pipe-process.service.ts";
-import { pipeSeatEnvOf } from "./spawn-env.policy.ts";
 
 /*
  * Pipe seats (32-pipe-seats.md): seats whose caller starts and holds their process, while the daemon admits the
@@ -26,24 +32,20 @@ const PIPE_START_TIMEOUT_MS = 30_000;
 const PIPE_LIVENESS_POLL_MS = 2000;
 const PIPE_SCOPE_GRACE_MS = 30_000;
 
-interface PipeLaunchesDeps {
+interface PipeLaunchesDeps extends PipeProfileLookups {
   startedAtOf(seat: SeatName): number | undefined;
   readonly clock: Clock;
   readonly logger: Logger;
   readonly membership: ContainmentMembership;
   readonly pids: PidControl | undefined;
   readonly credentials: Pick<SeatCredentials, "isFree">;
-  readonly usageOf?: ((executable: AbsolutePath) => "turn" | undefined) | undefined;
-  readonly modelSwitchOf?: ((executable: AbsolutePath) => PipeModelSwitch | undefined) | undefined;
-  readonly modelSwitchesOf?:
-    | ((executable: AbsolutePath) => readonly PipeModelSwitch[] | undefined)
-    | undefined;
   readonly onProcessReplaced?: ((seat: SeatName, pid: number) => void) | undefined;
+  onAdoptRefused(refusal: PipeAdoptRefusal): void;
 }
 
 interface PipeLaunches {
   launch(): PipeLaunch;
-  adopt(adoption: PipeAdoption): Promise<Result<PipeLaunch, string>>;
+  adopt(registration: PipeRegistration): Promise<Result<PipeLaunch, string>>;
   /** Whether this daemon runs the seat's process in the scope and under the token `adoption` names: no launch. */
   holds(adoption: PipeAdoption): boolean;
   /**
@@ -109,20 +111,6 @@ function run(pipes: Pipes, leader: PipeLeader & { readonly plan: PipePlan }): Se
   return started.process;
 }
 
-function planOf(pipes: Pipes, spec: ProcessSpec): PipePlan {
-  const modelSwitches = pipes.deps.modelSwitchesOf?.(spec.executable);
-  return {
-    seat: spec.owner.seat,
-    token: spec.owner.token,
-    argv: [...(spec.scope?.argvPrefix ?? []), spec.executable, ...spec.args],
-    env: pipeSeatEnvOf(spec.env, Object.keys(spec.scope?.env ?? {})),
-    scope: spec.scope?.scope,
-    pipeUsage: pipes.deps.usageOf?.(spec.executable),
-    modelSwitch: pipes.deps.modelSwitchOf?.(spec.executable) ?? modelSwitches?.[0],
-    ...(modelSwitches !== undefined && modelSwitches.length > 0 && { modelSwitches }),
-  };
-}
-
 /** Waits for the caller's report of the process the plan starts, up to the start timeout. */
 function awaitReport(pipes: Pipes, plan: PipePlan): Promise<Result<SeatProcess, ProcessSpawnFailure>> {
   const { clock, logger } = pipes.deps;
@@ -156,7 +144,7 @@ function launchNew(pipes: Pipes): PipeLaunch {
           err({ kind: "launchFailed", reason: `a launch of pipe seat ${seat} already waits` }),
         );
       }
-      const plan = planOf(pipes, spec);
+      const plan = planOf(pipes.deps, spec);
       const reported = awaitReport(pipes, plan);
       slot.resolve(plan);
       return reported;
@@ -166,18 +154,21 @@ function launchNew(pipes: Pipes): PipeLaunch {
 }
 
 /** The launch of a process its caller already runs: the spawn takes it at once, in the scope it runs in. */
-async function adopt(pipes: Pipes, adoption: PipeAdoption): Promise<Result<PipeLaunch, string>> {
+async function adopt(pipes: Pipes, adoption: PipeRegistration): Promise<Result<PipeLaunch, string>> {
+  const { requester } = adoption;
   if (!pipes.deps.credentials.isFree(adoption.seat, adoption.token)) {
+    pipes.deps.onAdoptRefused({ requester, kind: "adoptInUse" });
     // A token the host, a role or another seat holds would be rebound to this seat, and its revoke would lock them out.
     return err("the token is held by another principal of this seatd");
   }
   if (!(await isLeaderThere(pipes.deps, adoption))) {
+    pipes.deps.onAdoptRefused({ requester, kind: "adoptNoScope" });
     return err(`process ${adoption.pid} does not run in ${adoption.scope ?? "this host"}`);
   }
   const slot = Promise.withResolvers<PipePlan>();
   const launcher: SeatLauncher = {
     spawn: (spec: ProcessSpec): Promise<Result<SeatProcess, ProcessSpawnFailure>> => {
-      const plan = planOf(pipes, spec);
+      const plan = planOf(pipes.deps, spec);
       slot.resolve(plan);
       // It was found in its scope just now, so it is gone once it leaves it.
       const leader = { pid: adoption.pid, scope: adoption.scope, plan };
@@ -286,7 +277,7 @@ function createPipeLaunches(deps: PipeLaunchesDeps): PipeLaunches {
   pipes.onEnded = inputs.onSeatEnded;
   return {
     launch: () => launchNew(pipes),
-    adopt: (adoption: PipeAdoption) => adopt(pipes, adoption),
+    adopt: (registration: PipeRegistration) => adopt(pipes, registration),
     holds: (adoption: PipeAdoption) => heldFor(pipes, adoption) !== undefined,
     again: (adoption: PipeAdoption) => again(pipes, adoption),
     report: (seat: SeatName, sent: PipeReport) => report(pipes, { ...sent, seat }),
