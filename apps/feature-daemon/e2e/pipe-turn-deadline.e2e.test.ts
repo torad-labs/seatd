@@ -20,6 +20,12 @@ const AFTER_START_MS = 1;
 /** The daemon's hold of a launcher's ask, and its window after that, on its clock (seat-pipe-input.service.ts). */
 const HOLD_MS = 4000;
 const GONE_AFTER_MS = 6000;
+/**
+ * How long, in real time, the daemon gets to read what the launcher had already sent when it was held still. A late
+ * acknowledgement of the first turn may still be in the socket; read after the clock jumps, it would be handed the next
+ * turn. Read first, it is an ask like any other and ends with the hold. Nothing the daemon shows says the socket is empty.
+ */
+const IN_TRANSIT_MS = 100;
 /** What the deadline's end may take past the deadline itself: the last send and its wait. */
 const END_SLACK_MS = 10_000;
 
@@ -58,6 +64,7 @@ test(
     expect(["actuated", "confirmed"]).toContain(await turnTo(daemon, { seat: SEAT, words: "taken" }));
 
     process.kill(desk.process.pid, "SIGSTOP");
+    await Bun.sleep(IN_TRANSIT_MS);
     daemon.root.clock.advance(HOLD_MS + 1);
     daemon.root.clock.advance(GONE_AFTER_MS + 1);
     const startedAt = performance.now();
