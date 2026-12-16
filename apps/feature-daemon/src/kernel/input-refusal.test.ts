@@ -3,8 +3,8 @@ import { type InputRefusal, type RefusalEffect, refusalEffect } from "./input-re
 
 /*
  * Whether a refused write may be sent again. Only a refusal known before anything was sent, with nothing of the
- * request typed before it, leaves the terminal untouched; every path (keys, submit, messages, queued input) reads the
- * same answer, so none resends what another would call uncertain.
+ * request typed before it, leaves the terminal untouched. The paths that read this answer (keys, submit, messages,
+ * queued input) are pinned by their own refusal tests.
  */
 
 const TABLE: readonly (readonly [reason: InputRefusal, hasTyped: boolean, effect: RefusalEffect])[] = [

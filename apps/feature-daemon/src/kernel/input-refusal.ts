@@ -2,8 +2,9 @@ import type { SeatName } from "./seat-name.ts";
 
 /*
  * Why a live seat's terminal did not take a write, and what that leaves in the terminal (20-terminal-holder.md). The
- * seats feature decides the refusal; submit, messaging and the wire answers read it. One definition keeps "nothing
- * was typed, a resend is safe" from being decided differently on each path.
+ * seats feature decides the refusal; submit, the declarations' wake turn, the wire answers and (through the
+ * composition's turn entry) messaging read it. One definition keeps "nothing was typed, a resend is safe" from being
+ * decided differently on each path.
  */
 
 /**
@@ -22,7 +23,10 @@ export type InputRefusal =
   | "terminalClosed"
   | "tooLarge";
 
-/** The seat is live but its terminal did not take the bytes, and nothing will send them later. */
+/**
+ * The seat is live but its terminal did not take the bytes, and nothing will send them later. Writes the terminal took
+ * before this one stay typed; `refusalEffect` says whether any of the request may be in the terminal.
+ */
 export interface SeatInputRefused {
   readonly kind: "inputRefused";
   readonly seat: SeatName;
