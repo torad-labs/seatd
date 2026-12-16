@@ -166,6 +166,20 @@ describe("entry past a dialog, a mode prefix and a failed Enter", () => {
   });
 });
 
+test("a refusal as typing resumes does not claim the earlier pieces were never typed", async () => {
+  const world = await bridgeWorld();
+  world.program.afterInput((): void => world.program.showDialog(true));
+  const paused = await enterText(world, LONG_TEXT);
+  expect(typedPiecesOf(paused)).toBeGreaterThan(0);
+  const prefix = world.program.box();
+  world.program.showDialog(false);
+  world.features.launcher.processes.at(-1)?.refuseInput("holderUnreachable");
+  const resumed = await enterText(world, LONG_TEXT, typedPiecesOf(paused));
+  expect(resumed).toMatchObject({ kind: "uncertain", reason: "terminal-input-refused" });
+  expect(world.program.box()).toBe(prefix);
+  expect(world.program.turns()).toEqual([]);
+});
+
 describe("a dialog that takes focus in the middle of an entry", () => {
   test("stops the typing with nothing sent into it, and the same message resumes at its next piece once it closes", async () => {
     const world = await bridgeWorld();

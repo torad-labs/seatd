@@ -109,8 +109,8 @@ function hiddenPrefixOf(turn: TurnFrame, text: string): string {
  * typed and a resend is safe: refused. After some were taken, or when the connection failed while a key was handed
  * over (`holderLost`), part of the message may sit in the box and none of it is sent again: uncertain, never replayed.
  */
-function keysRefusedAnswer(reason: string, accepted: number): TurnEntryAnswer {
-  if (accepted === 0 && reason !== "holderLost") {
+function keysRefusedAnswer(reason: string, hasTyped: boolean): TurnEntryAnswer {
+  if (!hasTyped && reason !== "holderLost") {
     return {
       kind: "refused",
       reason: "terminal-input-refused",
@@ -120,7 +120,7 @@ function keysRefusedAnswer(reason: string, accepted: number): TurnEntryAnswer {
   return {
     kind: "uncertain",
     reason: "terminal-input-refused",
-    detail: `the terminal did not take a key (${reason}) after taking ${accepted}, so part of the message may be typed`,
+    detail: `terminal input failed (${reason}); part of the message may already be typed`,
   };
 }
 
@@ -156,7 +156,7 @@ async function enterTyped(
     };
   }
   if (taken.refusal !== undefined && outcome.kind === "seatGone") {
-    return keysRefusedAnswer(taken.refusal, taken.accepted);
+    return keysRefusedAnswer(taken.refusal, request.resumeAt > 0 || taken.accepted > 0);
   }
   return settledOf(outcome, isSeatIdle);
 }
