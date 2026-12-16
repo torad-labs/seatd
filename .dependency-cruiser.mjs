@@ -9,6 +9,7 @@ const HARNESS = "^apps/feature-daemon/src/features/harnesses/";
 const PIPE_PLAN = "^packages/pipe-plan/src/";
 const PIPE_SWITCH_RESULT = "^packages/protocol/src/verb-pipe-seat-results[.]ts$";
 const TERMINAL_STYLE = "^packages/screen-engine/src/terminal-style[.]policy[.]ts$";
+const PASTE_END_MARKER = "^packages/protocol/src/paste-end-marker[.]policy[.]ts$";
 
 /** @type {import("dependency-cruiser").IConfiguration} */
 export default {
@@ -45,9 +46,9 @@ export default {
       from: { path: `${SRC}kernel/` },
       to: { pathNot: `${SRC}kernel/|^bun:test$` } },
     { name: "domain-is-pure", severity: "error",
-      comment: "Domain files import the kernel and their own feature's domain files. The shared terminal-style value module is pure and separately confined below; it keeps native and daemon pane colors identical without reaching the native engine.",
+      comment: "Domain files import the kernel and their own feature's domain files. The shared terminal-style value module is pure and separately confined below; it keeps native and daemon pane colors identical without reaching the native engine. The paste-end-marker detector is pure and confined below too; the daemon's submit policy and the CLI refuse the same marker by one definition, so a fix to the security invariant reaches both.",
       from: { path: `${SRC}(features|extensions)/([^/]+)/${DOMAIN}`, pathNot: HARNESS },
-      to: { pathNot: `${SRC}kernel/|${SRC}$1/$2/(${DOMAIN}|[^/]+[.]json$)|${TERMINAL_STYLE}` } },
+      to: { pathNot: `${SRC}kernel/|${SRC}$1/$2/(${DOMAIN}|[^/]+[.]json$)|${TERMINAL_STYLE}|${PASTE_END_MARKER}` } },
     { name: "harness-domain-is-pure", severity: "error",
       comment: "Harness policy shares only the pure pipe plan with the launcher; all other domain boundaries still apply.",
       from: { path: `${HARNESS}${DOMAIN}` },
@@ -59,6 +60,10 @@ export default {
     { name: "terminal-style-imports-only-types", severity: "error",
       from: { path: "^packages/screen-engine/src/terminal-style[.]policy[.]ts$" },
       to: { dependencyTypesNot: ["type-only"] } },
+    { name: "paste-end-marker-is-pure", severity: "error",
+      comment: "The shared paste-end-marker detector imports nothing, so domain files may use it without reaching anything else.",
+      from: { path: PASTE_END_MARKER },
+      to: {} },
     { name: "ports-are-type-only", severity: "error",
       comment: "A port or repository declares shapes. Its imports carry no runtime behavior.",
       from: { path: `${SRC}(features|extensions|kernel|server)/.+[.](port|repository)[.]ts$` },

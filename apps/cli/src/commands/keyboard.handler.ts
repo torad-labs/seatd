@@ -1,8 +1,8 @@
+import { hasPasteEndMarker } from "@seatd/protocol/paste-end-marker.policy";
 import type { CommandContext } from "../cli/command-context.types.ts";
 import type { CommandOf } from "../cli/command-line.policy.ts";
 import { usageFailure } from "../cli/exit-codes.policy.ts";
 import { keyBytes, keystrokesFor } from "../cli/key-names.policy.ts";
-import { hasPasteEndMarker } from "../cli/paste-end-marker.policy.ts";
 import { reportFailure, reportOutcome, viewOf } from "../cli/report.service.ts";
 import type { Line } from "../style/rich-line.types.ts";
 import { actionBlock, named } from "../views/action-view.policy.ts";
