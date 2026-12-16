@@ -42,7 +42,10 @@ function failureOf(refusal: SeatRenameRefusal): SeatRenameFailure {
   return refusal;
 }
 
-/** Moves the declaration of `from` to `to`, unless `to` has one of its own. Answers whether it moved. */
+/**
+ * Moves the declaration of `from` to `to`, unless `to` has one of its own, in one write, so a refused write leaves it
+ * under `from` alone. Answers whether it moved.
+ */
 function moveDeclaration(
   parts: Pick<SeatRenamesParts, "declarations" | "now">,
   rename: { readonly from: SeatName; readonly to: SeatName },
@@ -52,11 +55,7 @@ function moveDeclaration(
   if (read === undefined || !read.ok) {
     return false;
   }
-  if (!declarations.insertIfAbsent({ ...read.value, seat: rename.to, updatedAt: parts.now() })) {
-    return false;
-  }
-  declarations.remove(rename.from);
-  return true;
+  return declarations.move(rename.from, { ...read.value, seat: rename.to, updatedAt: parts.now() });
 }
 
 function savePanes(

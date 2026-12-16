@@ -79,6 +79,8 @@ function memoryStorage(now: () => number): Storage {
   const run: StartedRun = { id: undefined };
   const journal = createJournalRepositoryMemory({ now });
   const episodes = createEpisodeRepositoryMemory();
+  const declarations = createDeclarationRepositoryMemory();
+  const seatNames = createSeatNameRepositoryMemory();
   return {
     sessionBindings: createSessionBindingRepositoryMemory(),
     journal,
@@ -86,15 +88,15 @@ function memoryStorage(now: () => number): Storage {
     recovery: createSeatRecoveryRepositoryMemory(),
     episodes,
     resources: memoryResources(),
-    declarations: createDeclarationRepositoryMemory(),
+    declarations,
     deliveries: createDeliveryRepositoryMemory(),
     turnInbox: createTurnInboxRepositoryMemory(),
     workspaces: createWorkspaceRepositoryMemory(),
-    seatNames: createSeatNameRepositoryMemory(),
+    seatNames,
     results: createDoneRepositoryMemory(),
-    // Covers the episodes and the journal, so a failed run undoes their writes together, as the
-    // SQLite transaction over their one connection does.
-    seatStorage: createSeatStorageMemory({ covers: [episodes, journal] }),
+    // Covers the episodes, the journal, the stored renames and the declarations, so a failed run undoes their writes
+    // together, as the SQLite transaction over their one connection does: a rename or its fold lands whole or not at all.
+    seatStorage: createSeatStorageMemory({ covers: [episodes, journal, seatNames, declarations] }),
   };
 }
 
@@ -117,8 +119,8 @@ function sqliteStorage(seatd: SeatdDatabase, options: Pick<StorageOptions, "now"
     workspaces: createWorkspaceRepositorySqlite(seatd.database),
     seatNames: createSeatNameRepositorySqlite(seatd.database),
     results: createDoneRepositorySqlite(seatd.database),
-    // Over the same connection as the episodes and the journal, so their writes
-    // share its transaction.
+    // Over the same connection as every repository here, the episodes, the journal, the stored renames and the
+    // declarations among them, so their writes share its transaction.
     seatStorage: createSeatStorageSqlite({ database: seatd.database }),
   };
 }
@@ -140,7 +142,7 @@ export interface Storage {
   readonly seatNames: SeatNameRepository;
   /** Each run's final result and current work, which a seat's own Done records and `result` reads. */
   readonly results: DoneRepository;
-  /** The one transaction the seat service's episode and journal writes share. */
+  /** The one transaction the seat service's episode, journal and rename writes share. */
   readonly seatStorage: SeatStorage;
 }
 
