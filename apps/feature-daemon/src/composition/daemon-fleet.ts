@@ -3,6 +3,7 @@ import { createLiveSessionRegistry } from "#adapters/host-files/live-session-reg
 import { createProcessActivityReader } from "#adapters/transcripts/process-activity.adapter.ts";
 import type { SeatReader } from "#adapters/transcripts/seat-reader.types.ts";
 import { createSessionNameLines } from "#adapters/transcripts/session-name-lines.adapter.ts";
+import { fileIdentity } from "#adapters/transcripts/transcript-bytes.adapter.ts";
 import type { ActivityRecorder } from "#features/activity-history/activity-recorder.service.ts";
 import type { DeclarationRead } from "#features/declarations/declaration.types.ts";
 import {
@@ -16,6 +17,7 @@ import type { MessageChannel } from "#features/messaging/message-channel.port.ts
 import { createMessagingService, type MessagingService } from "#features/messaging/messaging.service.ts";
 import type { TranscriptPort } from "#features/messaging/transcript.port.ts";
 import type { SeatSessionNames } from "#features/names/seat-session-names.port.ts";
+import type { SessionBinding } from "#features/sessions/session-binding.repository.ts";
 import type { SessionIdentity } from "#features/sessions/session-identity.port.ts";
 import { createStatusService, type StatusService } from "#features/status/status.service.ts";
 import type { StatusReadingsPort } from "#features/status/status-readings.port.ts";
@@ -99,11 +101,31 @@ function statusOf(
   });
 }
 
+/**
+ * A binding's every field and the file now at its path, so a binding changed in any of them, or its file replaced in
+ * place, reads as another. A file that cannot be stat'ed reads as its error.
+ */
+function bindingKeyOf(binding: SessionBinding | undefined): string | undefined {
+  if (binding === undefined) {
+    return undefined;
+  }
+  let standing: string | undefined;
+  try {
+    standing = fileIdentity(binding.path);
+  } catch (error) {
+    // The lookup the mark leads to reads the file itself and says what is wrong with it.
+    standing = `unreadable: ${String(error)}`;
+  }
+  return JSON.stringify({ ...binding, standing });
+}
+
 /** Each running seat's harness session as the names that follow it read it (33-session-names.md). */
 function seatSessionsOf(deps: FleetDeps, transcripts: TranscriptLookup): SeatSessionNames {
   const { config, base, seatsGraph } = deps;
   return createSeatSessionNames({
     seats: seatsGraph.seats,
+    activityOf: seatsGraph.screens.activityOf,
+    bindingOf: (seat: SeatName): string | undefined => bindingKeyOf(base.storage.sessionBindings.get(seat)),
     harnessOf: seatsGraph.harnessOf,
     transcripts,
     envOf: (seat: SeatName): Readonly<Record<string, string>> =>
