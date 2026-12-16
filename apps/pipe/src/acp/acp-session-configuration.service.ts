@@ -25,7 +25,14 @@ async function answerByOpening(
   requestId: string,
   staged: StagedChange,
 ): Promise<void> {
-  const revived = await state.ensureLive(state.lastParsedMcp);
+  let revived: Awaited<ReturnType<AcpSessionState["ensureLive"]>>;
+  try {
+    revived = await state.ensureLive(state.lastParsedMcp);
+  } catch (error: unknown) {
+    // The caller answers the failure; the session must not keep a change Desktop is told failed.
+    staged.restore();
+    throw error;
+  }
   if (state.isClosed) {
     return;
   }
@@ -83,7 +90,7 @@ function stageEffort(state: AcpSessionState, effort: string): StagedChange {
       if (state.currentEffort === effort) {
         return undefined;
       }
-      return `agy does not offer effort ${effort} for this model; it runs at the level it has`;
+      return `agy did not take effort ${effort}: ${state.effortRefusal ?? "it runs at the level it has"}`;
     },
   };
 }

@@ -251,7 +251,8 @@ async function openAndAdoptLiveSession(
     state.currentModel = opened.currentModel;
   }
   // `agy` kept its own effort: the session stops holding, and telling Desktop, the level it did not take.
-  if (opened.isEffortRefused === true && state.currentEffort === snapshot.openedEffort) {
+  state.effortRefusal = opened.effortRefusal;
+  if (opened.effortRefusal !== undefined && state.currentEffort === snapshot.openedEffort) {
     state.currentEffort = undefined;
   }
   state.pendingHandoff = opened.pendingHandoff;

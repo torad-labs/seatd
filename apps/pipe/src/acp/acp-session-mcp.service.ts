@@ -100,6 +100,8 @@ interface AcpSessionState {
   mcpRefreshChain: Promise<void>;
   currentModel: string;
   currentEffort: string | undefined;
+  /** What `agy` said at its last open when it refused the session's effort; none when it took it. */
+  effortRefusal?: string | undefined;
   permissionMode: string;
   /** Ordered Desktop mode changes that must settle before admitting the next Desktop or peer prompt. */
   pendingMode?: Promise<void> | undefined;
