@@ -1,7 +1,8 @@
+import type { InputRefusal, SeatInputRefused } from "#kernel/input-refusal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatKeyboard } from "./seat-keyboard.port.ts";
-import type { SeatGone, SeatInputRefused } from "./submit.types.ts";
+import type { SeatGone } from "./submit.types.ts";
 
 /** A keyboard over in-memory seats. It records what each seat was sent and tells a listener, like a TUI. */
 export interface SeatKeyboardMemory extends SeatKeyboard {
@@ -15,7 +16,7 @@ export interface SeatKeyboardMemory extends SeatKeyboard {
    */
   refuseInput(
     seat: SeatName,
-    refusal: { readonly reason: string; readonly afterSends?: number } | undefined,
+    refusal: { readonly reason: InputRefusal; readonly afterSends?: number } | undefined,
   ): void;
   /** Called after each send that reached a live seat. */
   onKeys(listener: (seat: SeatName, keys: string) => void): void;
@@ -23,7 +24,7 @@ export interface SeatKeyboardMemory extends SeatKeyboard {
 
 export function createSeatKeyboardMemory(): SeatKeyboardMemory {
   const seats = new Map<SeatName, string[]>();
-  const refusals = new Map<SeatName, { readonly reason: string; takes: number }>();
+  const refusals = new Map<SeatName, { readonly reason: InputRefusal; takes: number }>();
   const decoder = new TextDecoder();
   let listener: ((seat: SeatName, keys: string) => void) | undefined;
 
@@ -54,7 +55,7 @@ export function createSeatKeyboardMemory(): SeatKeyboardMemory {
     },
     refuseInput(
       seat: SeatName,
-      refusal: { readonly reason: string; readonly afterSends?: number } | undefined,
+      refusal: { readonly reason: InputRefusal; readonly afterSends?: number } | undefined,
     ): void {
       if (refusal === undefined) {
         refusals.delete(seat);

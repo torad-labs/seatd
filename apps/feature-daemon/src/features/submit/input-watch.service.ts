@@ -1,7 +1,8 @@
 import type { Clock } from "#kernel/clock.port.ts";
+import type { SeatInputRefused } from "#kernel/input-refusal.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatKeyboard } from "./seat-keyboard.port.ts";
-import type { InputLine, SeatInputRefused } from "./submit.types.ts";
+import type { InputLine } from "./submit.types.ts";
 import type { EntryView } from "./turn-entry.types.ts";
 import type { TurnScreen } from "./turn-screen.port.ts";
 

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import type { InputRefusal, SeatInputRefused } from "#kernel/input-refusal.ts";
 import { err, type Result } from "#kernel/result.ts";
 import { cooperative, PASTE_END, PASTE_START, type Rig, rig, seat, settle } from "./_submit-world.ts";
 import type { SubmitService } from "./submit.service.ts";
-import type { SeatInputRefused } from "./submit.types.ts";
 
 /*
  * A seat that lives while its terminal takes no input (its holder is away, not reading or lost), over the real
@@ -10,7 +10,7 @@ import type { SeatInputRefused } from "./submit.types.ts";
  */
 
 describe("submit service: a seat whose terminal takes no input is not a seat that is gone", () => {
-  const refused = (reason: string): Result<never, SeatInputRefused> =>
+  const refused = (reason: InputRefusal): Result<never, SeatInputRefused> =>
     err({ kind: "inputRefused", seat, reason });
 
   test("a refusal of the first paste ends the submit as refused with the reason, and the screen is not read as gone", async () => {

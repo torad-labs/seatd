@@ -1,4 +1,5 @@
 import { DRAFT_ID_DIGITS } from "@seatd/protocol/verb-submit-draft";
+import type { SeatInputRefused } from "#kernel/input-refusal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
@@ -16,7 +17,7 @@ import {
   typeKeys,
   type Waiting,
 } from "./input-watch.service.ts";
-import type { InputLine, ScreenHash, SeatGone, SeatInputRefused, SubmitLimits } from "./submit.types.ts";
+import type { InputLine, ScreenHash, SeatGone, SubmitLimits } from "./submit.types.ts";
 
 /** What one step's effects came to: the input they produced at once, the wait now open, or the end. */
 interface EffectsRun {

@@ -1,6 +1,7 @@
+import type { SeatInputRefused } from "#kernel/input-refusal.ts";
 import type { Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { SeatGone, SeatInputRefused } from "./submit.types.ts";
+import type { SeatGone } from "./submit.types.ts";
 
 /**
  * What submit needs from seats: type into a seat's PTY at once. The root wires it to the seat service's `writeNow`,

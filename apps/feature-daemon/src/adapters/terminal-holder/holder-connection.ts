@@ -17,7 +17,7 @@ import {
   TERMINAL_WAIT_CAPABILITY,
 } from "@seatd/holder-protocol/holder-protocol";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
-import type { InputRefusal, WriteOutcome } from "#features/seats/seat-input.types.ts";
+import type { WriteOutcome } from "#features/seats/seat-input.types.ts";
 import type {
   HeldTerminal,
   HolderConnection,
@@ -25,6 +25,7 @@ import type {
   TerminalSpawn,
 } from "#features/seats/terminal-holder.port.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
+import type { InputRefusal } from "#kernel/input-refusal.ts";
 import { err } from "#kernel/result.ts";
 import {
   CONNECTION_ENDED,
