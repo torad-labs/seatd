@@ -220,12 +220,12 @@ function modelOf(process: FakeProcess | undefined): string | undefined {
 export type { AnswerScene, Fate, RunningTranslator };
 export {
   ARGON,
+  ARGON_UPSTREAM,
   answersTo,
   FORKED_ID,
   modelOf,
   NEXT,
   NEXT_WORDS,
-  NOT_OFFERED,
   onClaudeSession,
   TO_ARGON,
   TO_GEMINI,

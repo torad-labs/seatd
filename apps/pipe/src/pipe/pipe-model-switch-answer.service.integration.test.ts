@@ -4,12 +4,12 @@ import type { FakeProcess } from "./_pipe-host.ts";
 import { until } from "./_pipe-scene.ts";
 import {
   type AnswerScene,
+  ARGON_UPSTREAM,
   answersTo,
   FORKED_ID,
   modelOf,
   NEXT,
   NEXT_WORDS,
-  NOT_OFFERED,
   onClaudeSession,
   TO_ARGON,
   TO_GEMINI,
@@ -30,7 +30,10 @@ const THIRD = 3;
 const FOURTH = 4;
 const SIGTERM_EXIT = 143;
 const BRIEF = typed("Run the brief", "", "brief-1");
-const REFUSED = new RegExp(`^error .*${NOT_OFFERED}`, "u");
+/** The translator's answer when `agy` refuses the model it was opened with. */
+/** How the launcher ends the turn a switch stopped, as the turn's one result. */
+const TURN_STOPPED = "while this turn was running";
+const REFUSED = new RegExp(`^error .*refused .*${ARGON_UPSTREAM}`, "u");
 
 /** Where a switch left the session once it was answered: what Desktop was told, and the program that runs. */
 interface WhereLeft {
@@ -57,10 +60,12 @@ function resultFor(uuid: string): string {
   return `{"type":"result","subtype":"success","is_error":false,"session_id":"${FORKED_ID}","user_message_uuid":"${uuid}","result":"done"}`;
 }
 
-/** Desktop's results for the message `uuid`, as Desktop reads them. */
-function resultsFor(seen: readonly string[], uuid: string): readonly string[] {
+/** Desktop's results, as Desktop reads them: every one, or only those for the message `uuid`. */
+function resultsFor(seen: readonly string[], uuid?: string): readonly string[] {
   return seen.filter(
-    (line) => line.startsWith('{"type":"result"') && line.includes(`"user_message_uuid":"${uuid}"`),
+    (line) =>
+      line.startsWith('{"type":"result"') &&
+      (uuid === undefined || line.includes(`"user_message_uuid":"${uuid}"`)),
   );
 }
 
@@ -158,10 +163,13 @@ test("a switch refused while a turn runs ends that turn once, and the program be
       host.send(`${TO_ARGON}\n`);
       const back = await afterRefusal(scene);
       expect(back).toMatchObject(BACK_ON_FABLE);
-      expect(resultsFor(seen(), "brief-1")).toEqual([expect.stringContaining('"is_error":true')]);
+      expect(resultsFor(seen())).toEqual([expect.stringContaining(TURN_STOPPED)]);
       host.send(`${NEXT}\n`);
       expect(await nextAnsweredBy(scene, back.restarted)).toEqual(ANSWERED_BY_CLAUDE);
-      expect(resultsFor(seen(), "brief-1")).toHaveLength(1);
+      expect(resultsFor(seen())).toEqual([
+        expect.stringContaining(TURN_STOPPED),
+        ...ANSWERED_BY_CLAUDE.results,
+      ]);
       expect(await endWith(scene, back.restarted)).toBe(0);
     },
     { firstLines: [BRIEF] },
