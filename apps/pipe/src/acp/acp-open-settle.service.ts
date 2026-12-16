@@ -21,8 +21,8 @@ function effortAtOpen(
   return sessionOptions.currentEffort ?? deps.launch.effort;
 }
 
-/** The MCP folder settled, and whether `agy` opened without taking the effort asked for. */
-type ConfiguredAndSettled = McpFolderSettled & { readonly isEffortRefused: boolean };
+/** The MCP folder settled, and what `agy` said when it opened without taking the effort asked for. */
+type ConfiguredAndSettled = McpFolderSettled & { readonly effortRefusal: string | undefined };
 
 /**
  * Applies the session's model, effort and mode, then has `agy` connect the servers of its MCP folder; none when
@@ -62,7 +62,7 @@ async function configureAndSettle(
   if (settled.isEnded) {
     return undefined;
   }
-  return { ...settled, isEffortRefused: configured.isEffortRefused };
+  return { ...settled, effortRefusal: configured.effortRefusal };
 }
 
 /**
