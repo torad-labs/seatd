@@ -5,8 +5,9 @@ import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { unsupportedReplyOf } from "./acp-desktop-commands.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
-import { launchRuleChange } from "./acp-launch-rules.policy.ts";
+import { launchRuleChange, launchRuleRefusalOf } from "./acp-launch-rules.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
+import { settingsRefusalOf } from "./acp-refusal-names.policy.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 
@@ -194,12 +195,12 @@ async function handleApplyFlagSettings(
       state.deps.writeLine(controlOk(requestId));
       return;
     }
-    state.deps.writeLine(unsupportedReplyOf(requestId, "Unsupported permissions; no settings changed."));
+    state.deps.writeLine(unsupportedReplyOf(requestId, launchRuleRefusalOf(settings)));
     return;
   }
   const effort = stringField(settings, "effortLevel");
   if (effort === undefined || effort.trim().length === 0 || Object.keys(settings ?? {}).length !== 1) {
-    state.deps.writeLine(unsupportedReplyOf(requestId, "Unsupported settings; no settings changed."));
+    state.deps.writeLine(unsupportedReplyOf(requestId, settingsRefusalOf(request.settings)));
     return;
   }
   await makeChange(state, requestId, {
