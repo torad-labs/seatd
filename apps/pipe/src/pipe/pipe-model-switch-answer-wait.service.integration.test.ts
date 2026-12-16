@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { GEMINI, inputOf, PERMISSION_ANSWER, SET_FABLE } from "./_pipe-clear-scene.ts";
+import { FABLE, GEMINI, inputOf, PERMISSION_ANSWER, SET_FABLE } from "./_pipe-clear-scene.ts";
 import type { FakeProcess } from "./_pipe-host.ts";
 import { until } from "./_pipe-scene.ts";
 import {
@@ -21,8 +21,10 @@ import {
  * What a person sees while the program started for a model switch has not yet answered it (32-pipe-seats.md section
  * 2.1), through the whole launcher with the production translator, whose `agy` answers which model it opens on only
  * when the test lets it. Messages and other switches wait for the answer; Desktop's other requests and answers go on
- * to the new program meanwhile, so a Stop is answered and each message still gets one result. Desktop closing its
- * input, a stop signal, or a switch whose program before is itself a translator each leave one honest outcome.
+ * to the new program meanwhile, so a Stop is answered and each turn still gets one result. A Stop does not withdraw a
+ * message held for the answer: it runs once the switch is answered, wherever the answer leaves the session. Desktop
+ * closing its input, a stop signal, a new program that ends before it answers, or a switch whose program before is
+ * itself a translator each leave one honest outcome.
  */
 
 const SECOND = 2;
@@ -35,6 +37,9 @@ const CONTEXT_ASK =
   '{"type":"control_request","request_id":"ctx-1","request":{"subtype":"get_context_usage"}}';
 const FABLE_REFUSAL =
   '{"type":"control_response","response":{"subtype":"error","request_id":"r-fable","error":"Claude Fable is not available"}}';
+const PARTIAL = '{"type":"system","subtype":"status","status":"opening"}';
+/** Desktop's answer to a switch whose new program ended before it answered. */
+const ENDED_UNANSWERED = "stopped before it took the switch, so the model was not changed";
 const SET_MODEL_COMMAND: Readonly<Record<string, string>> = {
   id: "c-1",
   kind: "pipeSetModel",
@@ -69,7 +74,7 @@ const SWITCHES = [
 ] as const;
 
 for (const asked of SWITCHES) {
-  test(`Stop while a new program that ${asked.takes} the switch has not answered is answered once, and the waiting message gets one result`, async () => {
+  test(`Stop while a new program that ${asked.takes} the switch has not answered is answered once, and each turn gets one result`, async () => {
     const gate = Promise.withResolvers<void>();
     await onClaudeSession(
       async (scene) => {
@@ -227,4 +232,54 @@ test("a daemon set-model while the switch waits for its answer waits too, then s
     },
     { gate: gate.promise, hasSeatdLines: true, hasPipeControl: true },
   );
+});
+
+test("a new program that writes some output and ends before it answers the switch goes back as a refusal does", async () => {
+  const gate = Promise.withResolvers<void>();
+  await onClaudeSession(
+    async (scene) => {
+      const { host, seen } = scene;
+      host.send(`${TO_GEMINI}\n${NEXT}\n`);
+      const translator = await opening(scene, "to-gemini");
+      // The translator stops reading and writing before `agy` may answer; its process then says a line and ends.
+      const stopping = translator.stop();
+      gate.resolve();
+      await stopping;
+      translator.process.say(PARTIAL);
+      translator.process.end({ code: 1, signal: undefined });
+      await until(() => host.started.length === THIRD, "plain Claude started again");
+      await claudeAnswersNext(scene, host.started[2]);
+      expect(seen()).toContain(PARTIAL);
+      expect(answersTo(seen(), "to-gemini")).toEqual([expect.stringContaining(ENDED_UNANSWERED)]);
+      expect(modelOf(host.started[2])).toBe(FABLE);
+      expect(resultsFor(seen(), "next-1")).toHaveLength(1);
+      host.started[2]?.end({ code: 0, signal: undefined });
+      expect(await scene.running).toBe(0);
+    },
+    { gate: gate.promise },
+  );
+});
+
+test("a second switch whose new program ends before it answers goes back to the program the first switch started", async () => {
+  await onClaudeSession(async (scene) => {
+    const { host, seen, translators } = scene;
+    host.send(`${TO_GEMINI}\n`);
+    await until(() => answersTo(seen(), "to-gemini").length > 0, "the first switch was taken");
+    host.send(`${SET_FABLE}\n${NEXT}\n`);
+    await until(() => inputOf(host.started[2]).includes('"r-fable"'), "plain Claude read the second switch");
+    host.started[2]?.end({ code: 1, signal: undefined });
+    await until(
+      () => translators[1]?.prompts.length === 1,
+      "the next message ran on the first switch's model",
+    );
+    expect(answersTo(seen(), "to-gemini")).toEqual(["success"]);
+    expect(answersTo(seen(), "r-fable")).toEqual([expect.stringContaining(ENDED_UNANSWERED)]);
+    expect(host.started).toHaveLength(FOURTH);
+    expect(modelOf(host.started[3])).toBe(GEMINI);
+    expect(translators[1]?.prompts[0]).toContain(NEXT_WORDS);
+    expect(inputOf(host.started[2])).not.toContain(NEXT_WORDS);
+    await translators[1]?.stop();
+    host.started[3]?.end({ code: 0, signal: undefined });
+    expect(await scene.running).toBe(0);
+  });
 });
