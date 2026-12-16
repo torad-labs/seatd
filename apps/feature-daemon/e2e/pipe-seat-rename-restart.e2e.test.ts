@@ -3,12 +3,13 @@ import { AUTHENTICATED_IDLE_TIMEOUT_MS } from "@seatd/protocol/limits";
 import { pipeSpawnArgumentsOf } from "@seatd/protocol/verb-pipe-seat";
 import { readPipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import type { SeatRow } from "@seatd/protocol/verb-results-roster";
-import { awaitDelivery, awaitValue } from "./_awaits.ts";
+import { awaitValue } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { LONG_TEST_TIMEOUT_MS } from "./_cli.ts";
 import { type BootedDaemon, type DaemonHome, unwrap } from "./_harness.ts";
 import { absolute, memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
 import { type DesktopSession, desktopSession, linesRead } from "./_pipe-desktop.ts";
+import { turnTo } from "./_pipe-turn.ts";
 
 /*
  * A renamed pipe seat whose launcher loses its connection (32-pipe-seats.md section 4, 33-session-names.md section 5):
@@ -25,7 +26,6 @@ const SESSION = "5e55a0f0-0000-4000-8000-000000000001";
 /** What the launcher says once a seatd answered its registration again, and once one refused it for good. */
 const REGISTERED_AGAIN = `seat ${LAUNCHED} registered again`;
 const REFUSED_FOR_GOOD = "would not register";
-const NEVER_ASKED = "has never asked for input";
 /** One tick past adoption on the manual clock, so a turn sent after the restart is strictly after `startedAt`. */
 const AFTER_START_MS = 1;
 /** How long a wait that must not move the daemon's clock waits in real time, and how often it looks. */
@@ -80,27 +80,6 @@ function deskRow(daemon: Pick<BootedDaemon, "root" | "host">, listedAs: string):
       }
     },
     { what: `the pipe seat listed as ${listedAs}` },
-  );
-}
-
-/** A person's turn to the seat by `seat`, sent again while its launcher has not asked this daemon for input yet. */
-function turnTo(daemon: Pick<BootedDaemon, "root" | "host">, seat: string, words: string): Promise<string> {
-  return awaitValue(
-    daemon,
-    async () => {
-      const sent = unwrap(
-        await daemon.host.sendMessage({ seat, text: words, delivery: "terminal", verbatim: true }),
-      );
-      const row = await awaitDelivery(daemon, sent.messageId, {
-        states: ["actuated", "confirmed", "unverifiable", "failed"],
-      });
-      // A turn no launcher asked for failed with nothing written, so sending it again cannot write it twice.
-      if (row.state === "failed" && row.failureReason?.includes(NEVER_ASKED) === true) {
-        return;
-      }
-      return row.state;
-    },
-    { what: `the turn to ${seat} taken by its launcher` },
   );
 }
 
@@ -168,13 +147,17 @@ test(
     );
     expect(await deskRow(reconnected, RENAMED)).toMatchObject({ launchedAs: LAUNCHED, pid: before.pid });
     expect(unwrap(await host.list()).seats.map((row) => row.seat)).toEqual([RENAMED]);
-    expect(["actuated", "confirmed"]).toContain(await turnTo(reconnected, RENAMED, "after the reconnect"));
+    expect(["actuated", "confirmed"]).toContain(
+      await turnTo(reconnected, { seat: RENAMED, words: "after the reconnect" }),
+    );
 
     expect(await first.stop()).toBe(0);
     const second = await rig.bootOver(home, holder, bootOptions(home));
     expect(await deskRow(second, RENAMED)).toMatchObject({ launchedAs: LAUNCHED, pid: before.pid });
     second.root.clock.advance(AFTER_START_MS);
-    expect(["actuated", "confirmed"]).toContain(await turnTo(second, RENAMED, "after the restart"));
+    expect(["actuated", "confirmed"]).toContain(
+      await turnTo(second, { seat: RENAMED, words: "after the restart" }),
+    );
     expect(await turnsRead(desk)).toEqual(["after the reconnect", "after the restart"]);
   },
   LONG_TEST_TIMEOUT_MS,
@@ -229,7 +212,9 @@ test(
     const second = await rig.bootOver(home, holder, bootOptions(home));
     expect(await deskRow(second, RENAMED)).toMatchObject({ launchedAs: LAUNCHED, pid: before.pid });
     second.root.clock.advance(AFTER_START_MS);
-    expect(["actuated", "confirmed"]).toContain(await turnTo(second, RENAMED, "after the stop"));
+    expect(["actuated", "confirmed"]).toContain(
+      await turnTo(second, { seat: RENAMED, words: "after the stop" }),
+    );
     expect(await turnsRead(desk)).toEqual(["after the stop"]);
   },
   LONG_TEST_TIMEOUT_MS,
