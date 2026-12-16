@@ -1,10 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
 import { hostProcesses } from "../composition/platform.ts";
-import { run } from "./_acp-carried-scene.ts";
-import { stopNamed, stopsUnder, tokenNamed, watchNamed } from "./_acp-launch-stops-scene.ts";
+import { atHelperPath, begun, EARLIER_ARRIVAL, recordIn } from "./_acp-earlier-arrival-scene.ts";
+import { stopNamed, stopsUnder, watchNamed } from "./_acp-launch-stops-scene.ts";
 import {
-  announcedCommand,
-  commandCall,
   heard,
   inScene,
   isProcessRunning,
@@ -12,7 +10,7 @@ import {
   ownGroup,
   type Scene,
 } from "./_acp-launch-witness-scene.ts";
-import { endOwned, ownFolder } from "./_acp-owned-processes.ts";
+import { endOwned } from "./_acp-owned-processes.ts";
 import type { WitnessLaunches } from "./acp-command-stop.adapter.ts";
 
 /*
@@ -20,7 +18,9 @@ import type { WitnessLaunches } from "./acp-command-stop.adapter.ts";
  * path can be replaced, while the translator runs, by the build before this one, which has no such program. The
  * shim then records its arrival as that build's own shim did, `<pid> <seconds>`, and a stop takes that build's proof
  * of it: the command is stopped as that build stopped it. Where the helper answers, nothing changes: its record and
- * its proof alone are taken, and an arrival of that build's beside one of this build's is two arrivals.
+ * its proof alone are taken, and an arrival of that build's beside one of this build's is two arrivals. What a clock
+ * set back after the launch changes of that proof, which is nothing, is in a file of its own
+ * (`acp-command-stop-earlier-clock.adapter.integration.test.ts`).
  *
  * Real shims and real shells, the real process table, and jobs that say each signal they are sent. What stands at
  * the helper's path is a program of the test's own: one that is no helper, or one that answers as the helper does.
@@ -35,31 +35,8 @@ const AT_ONCE_MS = 20;
 const SETTLE_MS = 300;
 /** Says each stop signal it is sent, and goes on. */
 const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
-/** The words that run the helper in a shim, as far as the pid the shim passes it. */
-const HELPER_WORDS = /'[^'\n]*'(?: '[^'\n]*')* (?="\$\$" "\$__seatd_d")/u;
-const EARLIER_ARRIVAL = /^[1-9]\d* [1-9]\d*\n$/u;
 const SECOND_MS = 1000;
 const LONG_S = 1000;
-
-/** Puts the program `script` at the helper's path of every shim of the scene, as a file replaced there would be. */
-async function atHelperPath(scene: Scene, script: string): Promise<void> {
-  const folder = `/tmp/seatd-earlier-helper-${crypto.randomUUID()}`;
-  ownFolder(folder);
-  await Bun.write(`${folder}/seatd-pipe`, `#!/bin/sh\n${script}\n`);
-  run("chmod", "700", `${folder}/seatd-pipe`);
-  const shims = await Array.fromAsync(new Bun.Glob("*").scan({ cwd: scene.witness.binDir }));
-  await Promise.all(
-    shims.map(async (name) => {
-      const path = `${scene.witness.binDir}/${name}`;
-      const text = await Bun.file(path).text();
-      const replaced = text.replace(HELPER_WORDS, `'${folder}/seatd-pipe' `);
-      if (replaced === text) {
-        throw new Error(`the shim ${name} names no helper`);
-      }
-      await Bun.write(path, replaced);
-    }),
-  );
-}
 
 interface Counting {
   readonly child: Launched;
@@ -69,28 +46,13 @@ interface Counting {
   stops(): WitnessLaunches;
 }
 
-/**
- * One call as `agy` makes it: the hook first, then the launch. What its shim recorded is each case's to read, so
- * no record of this build's is waited for.
- */
-async function begun(
-  scene: Scene,
-  call: { readonly callId: string; readonly command: string },
-): Promise<Launched> {
-  return scene.launch(await announcedCommand(scene.witness, commandCall(call.callId, call.command)));
-}
-
 async function counting(scene: Scene, callId: string): Promise<Counting> {
   const child = await begun(scene, { callId, command: COUNTING });
   const said = heard(child);
   await said.until("ready");
   const stops = (): WitnessLaunches =>
     stopsUnder({ witnessDir: scene.witness.dir, facts: hostProcesses, observeMs: AT_ONCE_MS });
-  const token = tokenNamed(stops(), callId);
-  if (token === undefined || token === "ambiguous") {
-    throw new Error(`no one launch is bound to ${callId}`);
-  }
-  return { child, said, record: `${scene.witness.dir}/launches/${token}`, stops };
+  return { child, said, record: recordIn(scene, stops(), callId), stops };
 }
 
 /** How many stop signals the job said it was sent over its whole life; the test ends it to read that. */
@@ -200,25 +162,17 @@ test.each(BESIDE)(
   },
 );
 
-/** A second the build before's shim cannot have written for the shell the record names. */
-const NOT_ITS_SECOND = [
-  { second: "long before its process began", moved: -LONG_S },
-  { second: "this host has not reached", moved: LONG_S },
-] as const;
-
-test.each(NOT_ITS_SECOND)(
-  "an arrival as the build before wrote one that names a second $second is not that build's proof of it: the launch is of no known process, nothing is signalled, and nothing is called gone",
-  async ({ moved }) => {
-    await inScene(PLAIN, async (scene) => {
-      await atHelperPath(scene, "exit 0");
-      const job = await counting(scene, "call-another-life");
-      const [pid, second] = (await Bun.file(job.record).text()).trim().split(" ");
-      await Bun.write(job.record, `${pid} ${Number(second) + moved}\n`);
-      const stops = job.stops();
-      expect(await stopNamed(stops, "call-another-life")).toEqual({ outcome: "unversioned" });
-      expect(isProcessRunning(job.child.pid)).toBe(true);
-      expect(await signalsOf(job)).toBe(0);
-      stops.close();
-    });
-  },
-);
+test("an arrival as the build before wrote one that names a second long before its process began is not that build's proof of it: the launch is of no known process, nothing is signalled, and nothing is called gone", async () => {
+  await inScene(PLAIN, async (scene) => {
+    await atHelperPath(scene, "exit 0");
+    const job = await counting(scene, "call-another-life");
+    const [pid, second] = (await Bun.file(job.record).text()).trim().split(" ");
+    // The second another life of the pid arrived in: the process that has the pid now began long after it.
+    await Bun.write(job.record, `${pid} ${Number(second) - LONG_S}\n`);
+    const stops = job.stops();
+    expect(await stopNamed(stops, "call-another-life")).toEqual({ outcome: "unversioned" });
+    expect(isProcessRunning(job.child.pid)).toBe(true);
+    expect(await signalsOf(job)).toBe(0);
+    stops.close();
+  });
+});

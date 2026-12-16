@@ -8,12 +8,9 @@ import { stripChildCredentials } from "../child-credentials.policy.ts";
  * asked and no less: the recorded pid is still a process under this translator, leads its own group, did not begin
  * after the second the record names (three seconds of slack for `ps`'s whole seconds), and its group still has a
  * process that has not exited; or, the recorded shell having been reaped, a process under this translator still runs
- * in the group it led. The table is read twice, as that build read it, and both readings must say so.
- *
- * One thing is asked that that build had no need to ask, of the record and not of the process: the second it names
- * is one this host has reached. That build's folder held only what its own shims wrote. This build's reading of such
- * a line takes in other numbers too (an older shim's start in clock ticks reads like a second), and a second still to
- * come is none that build's shim wrote.
+ * in the group it led. The table is read twice, as that build read it, and both readings must say so. Nothing more is
+ * asked of the record: a second the clock has since been set back from is still the one its shell arrived in, and
+ * every released build's shim wrote that second and no other number.
  *
  * This is parentage and age, read from `ps`: weaker than the start a launch of this build is known by, which names
  * one life of a pid. It is never asked of a launch whose record has an arrival of this build's, and it answers only
@@ -106,10 +103,6 @@ function isWitnessedIn(
   rows: readonly ProcessRow[],
   launch: EarlierLaunch & { readonly nowMs: number },
 ): boolean {
-  if (launch.atMs > launch.nowMs + LAUNCH_SLACK_MS) {
-    // No second that build's shim wrote: it wrote the one it arrived in.
-    return false;
-  }
   const descendants = descendantsOf(rows, launch.rootPid);
   const row = rows.find((candidate) => candidate.pid === launch.pid);
   if (row === undefined) {

@@ -20,8 +20,8 @@ import { type ArrivalForm, arrivalLineOf, launchIdentityOf } from "./acp-launch-
  * What a command stop leaves alone, with its real parts: the hook, the shim, real jobs and the host's own process
  * reads. A stop that cannot show the processes are the named call's signals nothing and says which it is: a call
  * with no witnessed launch (`unidentified`), a launch whose pid another life holds (`none`), a launch an older build
- * recorded (`unversioned`), or a group nothing read of it proves to be the launch's (`unverified`). What each left
- * running is asked of the system (`isProcessRunning`).
+ * recorded that its own proof does not hold of (`unversioned`), or a group nothing read of it proves to be the
+ * launch's (`unverified`). What each left running is asked of the system (`isProcessRunning`).
  */
 
 afterAll(endOwned);
@@ -32,6 +32,9 @@ const DEAF = "trap '' TERM; echo ready; exec sleep 600";
 const AT_ONCE_MS = 20;
 const TICKS = /^\d+$/u;
 const YEAR = /\d{4}$/u;
+const SECOND_MS = 1000;
+/** Longer ago, in seconds, than any command of a test began. */
+const LONG_S = 1000;
 
 async function serving(scene: Scene, callId: string, command: string): Promise<Launched> {
   const child = await launchCall(scene, { callId, command });
@@ -178,12 +181,13 @@ test("a start recorded to the second never names its process, though that very s
   });
 });
 
-test("a record an older build wrote is of no known process: nothing is signalled, and nothing is called gone", async () => {
+test("a record an older build wrote, of a second long before the process that has its pid began, is of no known process: nothing is signalled, and nothing is called gone", async () => {
   await inScene(PLAIN, async (scene) => {
     const child = await serving(scene, "call-old", SERVE);
     const record = recordOf(scene, "call-old");
-    // The very shell, by its true pid and start, as the shim of an earlier build recorded it: with no version.
-    await Bun.write(record.path, `${child.pid} ${record.start}\n`);
+    // As the shim of an older build recorded a launch: a pid and the second it arrived in, with no version. The
+    // second is long past, so the shell that has the pid now is no process that arrived in it.
+    await Bun.write(record.path, `${child.pid} ${Math.floor(Date.now() / SECOND_MS) - LONG_S}\n`);
     const stops = stopsUnder({ witnessDir: scene.witness.dir, facts: hostProcesses });
     expect(await stopNamed(stops, "call-old")).toEqual({
       outcome: "unversioned",

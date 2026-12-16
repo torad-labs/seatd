@@ -37,6 +37,7 @@ const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; don
 const SETTLE_MS = 300;
 /** A stop given this long answers a command that does not end as still running, at once. */
 const AT_ONCE_MS = 20;
+const SECOND_MS = 1000;
 
 function carriedOf(translator: Translator): Translator["witnesses"]["carried"] {
   return translator.witnesses.carried;
@@ -119,9 +120,10 @@ test("a carried command whose launch an older build recorded is shown as unknown
     const first = world.translator({ session: SESSION });
     const witness = first.connect();
     const shell = await world.serve(witness, { callId: CALL, rowId: ROW });
-    // The very shell, by its true pid and start, as the shim of an earlier build recorded it: with no version.
-    const launch = launchFileOf(witness, CALL);
-    await Bun.write(launch.path, `${shell.pid} ${launch.start}\n`);
+    // The very shell, as the shim of an older build recorded it: its pid and the second it arrived in, with no
+    // version. That build's proof of it is taken by the connection that witnessed the launch, and by no later one.
+    const arrival = `${shell.pid} ${Math.floor(Date.now() / SECOND_MS)}\n`;
+    await Bun.write(launchFileOf(witness, CALL).path, arrival);
     first.witnesses.closeAll();
     const next = world.translator({ session: SESSION });
     await taken(next, ASKED, ROW);
