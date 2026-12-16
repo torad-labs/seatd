@@ -1,6 +1,7 @@
 import { assessedActivityState } from "@seatd/protocol/status-activity";
 import type { StatusResult } from "@seatd/protocol/verb-results-status";
 import type { CommandContext } from "../cli/command-context.types.ts";
+import type { ParsedCommand } from "../cli/command-line.policy.ts";
 import { EXIT_CODE, failureOf } from "../cli/exit-codes.policy.ts";
 import { reportFailure, reportSuccess, viewOf } from "../cli/report.service.ts";
 import type { SeatWaitCommand, WaitTargetState } from "../cli/wait-command.policy.ts";
@@ -90,7 +91,15 @@ function reportMatched(
   );
 }
 
-function reportTimeout(command: SeatWaitCommand, context: CommandContext): number {
+/** Start a seat wait before the connection opens, leaving the separate capacity wait unchanged. */
+function timedSeatWait(command: ParsedCommand): { command: SeatWaitCommand; deadlineMs: number } | undefined {
+  if (command.name !== "wait" || !("seat" in command) || command.timeoutMs === undefined) {
+    return undefined;
+  }
+  return { command, deadlineMs: SYSTEM_WAIT_CLOCK.now() + command.timeoutMs };
+}
+
+function reportTimeout(command: SeatWaitCommand, context: Pick<CommandContext, "report">): number {
   return reportFailure(context.report, {
     failure: {
       exitCode: EXIT_CODE.deliveryFailed,
@@ -125,12 +134,59 @@ function recheckMsFor(until: readonly WaitTargetState[]): typeof STATUS_RECHECK_
   return undefined;
 }
 
+/** The one budget `--timeout` gives the whole command: the clock it is read on and the instant it ends. */
+interface Budget {
+  readonly clock: WaitClock;
+  readonly deadlineMs: number | undefined;
+}
+
+type Bounded<Value> = { readonly kind: "answered"; readonly value: Value } | { readonly kind: "timedOut" };
+
+/**
+ * `work` held to the budget. A reply that comes after the deadline is never taken, even one already queued
+ * behind it, and the timer that lost is always cancelled.
+ */
+async function boundedBy<Value>(work: Promise<Value>, budget: Budget): Promise<Bounded<Value>> {
+  const { clock, deadlineMs } = budget;
+  const answered = work.then((value): Bounded<Value> => ({ kind: "answered", value }));
+  if (deadlineMs === undefined) {
+    return await answered;
+  }
+  const sleeping = clock.sleep(Math.max(0, deadlineMs - clock.now()));
+  try {
+    const raced = await Promise.race([
+      answered,
+      sleeping.done.then((): Bounded<Value> => ({ kind: "timedOut" })),
+    ]);
+    if (raced.kind === "answered" && clock.now() >= deadlineMs) {
+      return { kind: "timedOut" };
+    }
+    return raced;
+  } finally {
+    sleeping.cancel();
+  }
+}
+
+/**
+ * Gives up on an exchange the deadline overtook. Protocol 1 replies in request order, so the reply still owed
+ * would be read by the next call on this connection; closing it drops the reply and the subscription with it.
+ */
+function abandonExchange(context: CommandContext, command: SeatWaitCommand): number {
+  context.client.close();
+  return reportTimeout(command, context);
+}
+
 /** The exit code once the status settles the wait, or undefined while it does not. */
 async function settledByStatus(
   command: SeatWaitCommand,
   context: CommandContext,
+  budget: Budget,
 ): Promise<number | undefined> {
-  const current = await context.client.status(command.seat);
+  const answer = await boundedBy(context.client.status(command.seat), budget);
+  if (answer.kind === "timedOut") {
+    return abandonExchange(context, command);
+  }
+  const current = answer.value;
   if (!current.ok) {
     return reportFailure(context.report, { failure: failureOf(current.error) });
   }
@@ -146,7 +202,8 @@ async function waitLoop(
   context: CommandContext,
   wake: { readonly pump: EventPump; readonly options: WakeOptions },
 ): Promise<number> {
-  const first = await settledByStatus(command, context);
+  const budget: Budget = { clock: wake.options.clock, deadlineMs: wake.options.deadlineMs };
+  const first = await settledByStatus(command, context, budget);
   if (first !== undefined) {
     return first;
   }
@@ -157,7 +214,7 @@ async function waitLoop(
     if (signal === "closed") {
       return reportClosed(command, context, wake.pump.closedReason);
     }
-    const settled = await settledByStatus(command, context);
+    const settled = await settledByStatus(command, context, budget);
     if (settled !== undefined) {
       return settled;
     }
@@ -170,13 +227,20 @@ async function waitCommand(
   context: CommandContext,
   clock: WaitClock = SYSTEM_WAIT_CLOCK,
 ): Promise<number> {
-  const subscribed = await context.client.subscribe(command.seat);
+  let { deadlineMs } = context;
+  if (deadlineMs === undefined && command.timeoutMs !== undefined) {
+    deadlineMs = clock.now() + command.timeoutMs;
+  }
+  if (deadlineMs !== undefined && clock.now() >= deadlineMs) {
+    return reportTimeout(command, context);
+  }
+  const subscription = await boundedBy(context.client.subscribe(command.seat), { clock, deadlineMs });
+  if (subscription.kind === "timedOut") {
+    return abandonExchange(context, command);
+  }
+  const subscribed = subscription.value;
   if (!subscribed.ok) {
     return reportFailure(context.report, { failure: failureOf(subscribed.error) });
-  }
-  let deadlineMs: number | undefined;
-  if (command.timeoutMs !== undefined) {
-    deadlineMs = clock.now() + command.timeoutMs;
   }
   const pump = pumpOf(context.client.events()[Symbol.asyncIterator]());
   const options: WakeOptions = {
@@ -192,4 +256,4 @@ async function waitCommand(
   }
 }
 
-export { waitCommand };
+export { reportTimeout, timedSeatWait, waitCommand };

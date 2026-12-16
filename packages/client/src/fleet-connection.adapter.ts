@@ -4,7 +4,7 @@ import type { Environment } from "@seatd/protocol/variable-names";
 import type { ConnectionFailure, TokenUnreadable } from "./connection-failure.policy.ts";
 import { chooseTokenSource, type TokenSource } from "./fleet-root.policy.ts";
 import { fileErrorCause, isMissingFile, placeRoot } from "./root-finder.ts";
-import { createSeatdClient, type SeatdClient } from "./seatd-client.ts";
+import { createSeatdClient, HANDSHAKE_TIMEOUT_MS, type SeatdClient } from "./seatd-client.ts";
 
 /** The path of the token file that is not there: the one the source names, or the host token in the root. */
 function missingTokenPath(source: TokenSource, root: string): string {
@@ -53,6 +53,8 @@ function socketPathIn(root: string): string {
 async function connectToDaemon(input: {
   readonly env: Environment;
   readonly rootFlag: string | undefined;
+  /** Optional absolute performance.now() deadline for the command opening this connection. */
+  readonly deadlineMs?: number | undefined;
 }): Promise<Result<SeatdClient, ConnectionFailure>> {
   const placed = await placeRoot({ rootFlag: input.rootFlag, env: input.env });
   if (!placed.ok) {
@@ -72,7 +74,12 @@ async function connectToDaemon(input: {
   if (token === undefined) {
     return err({ kind: "noToken", tokenPath: missingTokenPath(source, root) });
   }
-  const connected = await createSeatdClient({ socketPath: socketPathIn(root), token });
+  let handshakeTimeoutMs = HANDSHAKE_TIMEOUT_MS;
+  if (input.deadlineMs !== undefined) {
+    const remaining = Math.ceil(input.deadlineMs - performance.now());
+    handshakeTimeoutMs = Math.min(handshakeTimeoutMs, Math.max(1, remaining));
+  }
+  const connected = await createSeatdClient({ socketPath: socketPathIn(root), token, handshakeTimeoutMs });
   if (connected.ok) {
     return ok(connected.value);
   }

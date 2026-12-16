@@ -1,38 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import { EXIT_CODE } from "../cli/exit-codes.policy.ts";
+import { manualClock } from "./_wait-clock.ts";
 import {
-  type ManualClock,
-  manualClock,
+  HANG_GUARD_MS,
+  matchedOf,
   runWaitAgainst,
+  settledWithin,
   startWaitDaemon,
-  type WaitRig,
+  untilBlocked,
 } from "./_wait-daemon.ts";
 
 const EVENT_DELAY_MS = 25;
 const TIMEOUT_TEST_MS = 35;
-const HANG_GUARD_MS = 2000;
 const QUIET_RECHECKS = 3;
 const BURST_EVENTS = 200;
 const BURST_ARRIVAL_MS = 50;
-
-/** The wait's result, or a failure naming the hang when nothing wakes it. */
-async function settledWithin<T>(pending: Promise<T>): Promise<T> {
-  const hung = Bun.sleep(HANG_GUARD_MS).then((): never => {
-    throw new Error("the wait never woke");
-  });
-  return await Promise.race([pending, hung]);
-}
-
-/** Until the wait has read the status and is asleep on the stream again. */
-async function untilBlocked(rig: WaitRig, time: ManualClock, reads: number): Promise<void> {
-  while (rig.statusReads() < reads || time.sleeping() === 0) {
-    await Bun.sleep(1);
-  }
-}
-
-function matchedOf(out: readonly string[]): unknown {
-  return JSON.parse(out[0] ?? "{}").result?.matched;
-}
 
 describe("seatd wait event-driven blocking", () => {
   test("wakes on a seat event and returns the newly matched state and assistant reply", async () => {

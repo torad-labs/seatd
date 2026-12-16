@@ -1,10 +1,12 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { placeRoot } from "@seatd/client/root-finder";
+import { startWaitDaemon } from "../commands/_wait-daemon.ts";
 import { hostPlatform } from "../composition/platform.ts";
 import type { Environment } from "./cli-environment.types.ts";
 import { startDaemonHint } from "./doctor-remediation.policy.ts";
-import type { CliFailure } from "./exit-codes.policy.ts";
+import { type CliFailure, EXIT_CODE } from "./exit-codes.policy.ts";
 import { connectToDaemon, findToken } from "./fleet-connection.adapter.ts";
+import { runSeatd } from "./seatd-run.service.ts";
 
 /**
  * The token a command connects with, read from real files in a root folder this test makes. Only a missing
@@ -34,6 +36,33 @@ async function newRoot(): Promise<string> {
   roots.push(root);
   return root;
 }
+
+test("a seat wait includes the daemon hello in its deadline", async () => {
+  const root = await newRoot();
+  await Bun.write(`${root}/host.token`, TOKEN);
+  const daemon = startWaitDaemon(`${root}/seatd.sock`);
+  const helloDelayMs = 180;
+  const out: string[] = [];
+  try {
+    daemon.setReplyDelay("hello", helloDelayMs);
+    daemon.setState("idle");
+    const code = await runSeatd({
+      argv: ["--root", root, "--json", "wait", "worker", "--until", "idle", "--timeout", "25ms"],
+      environment: {
+        cwd: root,
+        env: {},
+        isStdinTty: false,
+        readStdin: () => Promise.resolve(""),
+        output: { out: (line: string): number => out.push(line), err: (): void => undefined },
+      },
+    });
+    expect(code).toBe(EXIT_CODE.deliveryFailed);
+    expect(JSON.parse(out[0] ?? "{}")).toMatchObject({ error: "WAIT_TIMEOUT" });
+    expect(daemon.statusReads()).toBe(0);
+  } finally {
+    daemon.stop();
+  }
+});
 
 /** The failure a connection to a root gives, which is the token's, because nothing listens there. */
 async function connectionFailureAt(root: string): Promise<CliFailure> {
