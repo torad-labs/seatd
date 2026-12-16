@@ -19,6 +19,7 @@ export interface ObservedProcess {
   readonly hasTerminalInputWait: boolean;
   /** Its threads, each an opaque id: compared and counted, never read. */
   readonly tasks: readonly string[];
+  /** Its direct children; read through a seat's scope, only those inside that scope. */
   readonly children: readonly number[];
 }
 
