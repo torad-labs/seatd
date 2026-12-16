@@ -15,7 +15,7 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
   undeclare: ["undeclare <seat>", "delete the seat's declaration; a live seat keeps running"],
   rename: [
     "rename <seat> <new-name>",
-    "call the seat by a new name, its harness session too; a running seat still answers to the name its process was launched under",
+    "call the seat by a new name, its harness session too (not a pipe seat's, which its caller keeps); a running seat still answers to the name its process was launched under, and a pipe seat keeps the new name when its launcher connects again or seatd restarts",
   ],
   setModel: [
     "set-model <seat> <model>",

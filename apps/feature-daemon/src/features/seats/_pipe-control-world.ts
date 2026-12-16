@@ -82,7 +82,7 @@ function createWorld(entries: readonly FakeSeat[]): TestWorld {
     seats: {
       list: () => [...bySeat.values()].map(summaryOf),
       isAlive: (seat: SeatName): boolean => bySeat.get(seat)?.hasExited === false,
-      pipes: { launch: unusedPipe, adopt: unusedPipe, report: unusedPipe, inputs },
+      pipes: { launch: unusedPipe, adopt: unusedPipe, again: unusedPipe, report: unusedPipe, inputs },
     },
   });
   return {

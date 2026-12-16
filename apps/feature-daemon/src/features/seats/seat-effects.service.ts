@@ -3,6 +3,7 @@ import type { NewEpisode } from "./episode.repository.ts";
 import type { SeatExit, SeatRecord } from "./seat.types.ts";
 import { appendJournal, type SeatGeneration } from "./seat-core.service.ts";
 import { foldSeatName } from "./seat-names.service.ts";
+import { resumePipeSeatName } from "./seat-pipe-names.service.ts";
 import { takeWinningEnd } from "./seat-stamps.service.ts";
 import { pidOf, scopeOf } from "./seat-state-view.policy.ts";
 
@@ -59,6 +60,7 @@ export function openEpisode(generation: SeatGeneration, record: SeatRecord): Sea
     }
     return opened;
   });
+  resumePipeSeatName(core, { seat, episode, pipeOrigin: start.pipeOrigin });
   return { ...record, pid, episode, run: start.startedAt };
 }
 

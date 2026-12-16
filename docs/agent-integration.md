@@ -216,7 +216,7 @@ Never log the token.
 | Messaging | `sendMessage(request)`, `deliveryStatus(messageId)`, `resolveSession(ref)`, `inboxStatus(seat, id)` |
 | A run's end | `done({ result, workId? })` from a seat's own token, `result({ seat, episode? })` (both need `seat-done`) |
 | A seat slot | `call("waitCapacity", { args: { timeoutMs }, read: CAPACITY_WAIT_VERB.readResult })` (needs `capacity-wait`) |
-| Groups & names | `groupSet(group, caps)`, `groupStatus(group)`, `seatRename(seat, to)` |
+| Groups & names | `groupSet(group, caps)`, `groupStatus(group)`, `seatRename(seat, to)` (a running pipe seat too, with `pipe-seat-rename`) |
 | Workspaces | `workspaceList`, `workspaceGet`, `workspaceCreate`, `workspaceEdit`, `workspaceDelete` |
 | Attach tokens | `mintAttachToken(seat)`, `identify(token)` |
 | Anything else | `call(verb, { args, read })` — e.g. `capture`, `readStyledScreen`, `seatInfo`, `seatProcessCheck` |

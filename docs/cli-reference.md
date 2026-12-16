@@ -426,10 +426,21 @@ Exit 4 when `failed` is non-empty, even though `ok` is `true`.
 seatd rename SEAT TO
 ```
 
-Changes the display name. A running process keeps its launch identity (`launchedAs` in `list`). On exit, the daemon
+Changes the display name. A running process keeps its launch identity (`launchedAs` in `list`), and that name still
+reaches the seat while the process runs. On exit, the daemon
 moves the declaration to the new name unless another declaration already holds that name; in that case it keeps the
 old declaration and logs a warning. A declaration with no tracked seat moves immediately. `sessionNamed` is `true` only if naming the
 program's session succeeded. JSON result: `{"seat":"...","from":"...","launchedAs":"...","sessionNamed":true}`.
+
+A running [pipe seat](#pipe-seats-seatd-pipe) is renamed the same way (daemons whose `hello` lists
+`pipe-seat-rename`). Its launcher keeps registering under its launch name, and the seat keeps the new name when the
+launcher connects again or registers the same process with a restarted daemon; launchers of every version do. Its
+session belongs to its caller, so `sessionNamed` is `false`, and a name the caller gives that session does not rename
+the seat. A new process launched under the old name starts without the new name.
+
+A name another seat holds or answers to, or a declaration holds, is refused `DECLARATION_EXISTS`; a name no seat may
+have, `MALFORMED`; an unknown seat, `UNKNOWN_SEAT` (exit 3). Every other refusal exits 4, and a refused rename changes
+nothing. A daemon without `pipe-seat-rename` refuses a pipe seat with `BACKEND_DENIED`.
 
 ### resize
 
@@ -1558,7 +1569,8 @@ plan can wrap the command or add arguments.
 - The seated child's environment is yours minus `SEATD_*`, `TORAD_FLEET_*` and old seat-identity variables, plus the
   daemon's plan.
 - SIGTERM, SIGINT, SIGHUP and SIGQUIT are forwarded. After a daemon restart, the launcher tries to re-register a
-  still-running child; a permanent refusal ends those attempts. A queued message addressed to that
+  still-running child; a permanent refusal ends those attempts. A seat renamed with [`seatd rename`](#rename) keeps
+  its new name through a reconnect and a re-registration. A queued message addressed to that
   episode waits up to the input wait window for re-registration. Only a matching continuous session
   can receive it. A replacement with the same name cannot. Check the original receipt before deciding
   whether to send again; a message already in flight may have reached the program.

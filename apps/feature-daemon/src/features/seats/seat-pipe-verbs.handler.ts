@@ -13,7 +13,7 @@ import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-hand
 import type { FirstLaunchBypass } from "./first-launch-bypass.service.ts";
 import type { SeatService } from "./seat.service.ts";
 import type { SpawnRequest } from "./seat.types.ts";
-import type { PipeEvent, PipeLaunch, PipePlan } from "./seat-pipes.service.ts";
+import type { PipeEvent, PipeLaunch, PipePlan } from "./seat-pipe-launch.port.ts";
 import { parsePlacement } from "./seat-placement.policy.ts";
 import { spawnFailureOf, workDirFailure } from "./seat-refusals.handler.ts";
 
@@ -103,12 +103,17 @@ function requestOf(
   });
 }
 
-/** The launch for the process: a new one, or the one the caller already runs, found where it says. */
+/**
+ * The launch for the process: a new one, or the one the caller already runs, found where it says. A registration
+ * again of a process this daemon still runs as the seat, under its token and in its scope, as a launcher sends once
+ * its connection was lost and `identify` named the seat by a name a rename gave it, is the plan it runs: the seat
+ * stays as it is, under the name it is called by.
+ */
 async function launchOf(
   context: PipeContext,
   args: PipeSpawnArguments,
   seat: SeatName,
-): Promise<Result<PipeLaunch, WireFailure>> {
+): Promise<Result<PipeLaunch | PipePlan, WireFailure>> {
   const { pipes } = context.features.seats;
   const { adopt } = args;
   if (adopt === undefined) {
@@ -122,7 +127,12 @@ async function launchOf(
     }
     scope = parsed.value;
   }
-  const adopted = await pipes.adopt({ seat, pid: adopt.pid, scope, token: adopt.token });
+  const adoption = { seat, pid: adopt.pid, scope, token: adopt.token };
+  const held = pipes.again(adoption);
+  if (held !== undefined) {
+    return ok(held);
+  }
+  const adopted = await pipes.adopt(adoption);
   if (!adopted.ok) {
     return err(deniedFailure(`pipeSpawn adopt refused: ${adopted.error}`));
   }
@@ -167,6 +177,9 @@ async function runPipeSpawn(context: PipeContext, args: PipeSpawnArguments): Pro
   const launch = await launchOf(context, args, seat.value);
   if (!launch.ok) {
     return { kind: "refused", failure: launch.error };
+  }
+  if (!("external" in launch.value)) {
+    return { kind: "reply", result: planResult(launch.value, NOT_BYPASSED) };
   }
   const spawning = seats.spawn(request.value, { ...launch.value.external, hostSession: args.hostSession });
   if (args.adopt !== undefined) {

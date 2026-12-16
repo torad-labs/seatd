@@ -59,7 +59,7 @@ describe("waitCapacity's replies", () => {
   });
 
   test("capacity-wait takes the hello's place after seat-done", () => {
-    expect(VERB_ADDED_CAPABILITIES.at(-1)).toEqual({
+    expect(VERB_ADDED_CAPABILITIES.find((added) => added.capability === "capacity-wait")).toEqual({
       capability: "capacity-wait",
       place: 49,
       optIn: undefined,

@@ -13,6 +13,11 @@ export interface StoredSeatName {
   /** The name it is called now. */
   readonly name: SeatName;
   readonly episode: EpisodeId;
+  /**
+   * The seat is a pipe seat, whose caller, not the terminal holder, keeps its process across a restart of the daemon
+   * and registers it again, so the rename waits for that rather than for the holder's takeover.
+   */
+  readonly isPipe: boolean;
 }
 
 /** The renames of seats whose processes still run, one per launched name, in `seatd.db`. */
