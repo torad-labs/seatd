@@ -34,9 +34,8 @@ interface TrackedTaskMeta {
    */
   readonly isStopped?: boolean | undefined;
   /**
-   * Desktop's stop was not seen to take effect: a command signalled and not seen to end, or a subagent whose cancel
-   * was sent and whose end was not told while the stop waited. It still runs, as far as anything shows. An end `agy`
-   * then reports as anything but a success is that stop; a success is what the task did.
+   * The subagent's cancel was sent but its end was not told while the stop waited. Anything but a success
+   * reported by `agy` is then that stop. A command's signal is tracked on its invocation, not on either row.
    */
   readonly isStopPending?: boolean | undefined;
 }

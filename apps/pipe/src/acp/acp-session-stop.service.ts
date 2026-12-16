@@ -12,6 +12,7 @@ import {
   stopDiagnosticOf,
   stopReplyOf,
 } from "./acp-session-stop.policy.ts";
+import type { TaskLifecycle } from "./acp-task-lifecycle.types.ts";
 import type { StopTarget } from "./acp-turn-stop.service.ts";
 
 /*
@@ -107,6 +108,24 @@ function answer(state: AcpSessionState, ask: StopAsk | RowStop, verdict: StopVer
   note(state, ask, { event: "answered", owner: verdict.owner, outcome: verdict.outcome, reply: reply.kind });
 }
 
+/** The invocation and exact launch seen at the press, even if the call gives way to a task during the wait. */
+interface CommandStop extends RowStop {
+  readonly record: TaskLifecycle;
+  readonly token: string;
+}
+
+function noteDelivered(state: AcpSessionState, stop: CommandStop): void {
+  if (state.isClosed || state.live !== stop.live) {
+    return;
+  }
+  const { drawer } = stop.live;
+  const taskId = drawer.trackedCommandOf(stop.record, stop.token);
+  if (taskId === undefined) {
+    return;
+  }
+  drawer.noteStopPending(taskId);
+}
+
 /** Ends the task as stopped in the drawer that asked, if it is still the session's. */
 function endStopped(state: AcpSessionState, stop: RowStop): void {
   if (state.live === stop.live) {
@@ -156,16 +175,22 @@ async function stopCommandTask(
   target: Extract<StopTarget, { readonly kind: "command" }>,
 ): Promise<void> {
   const { launches } = stop.live.connection;
-  if (launches === undefined) {
+  const record = stop.live.drawer.lifecycleOfRow(stop.rowId);
+  const token = target.launch;
+  if (launches === undefined || record === undefined || token === undefined) {
     answer(state, stop, { owner: "command", outcome: "unidentified" });
     return;
   }
-  const token = target.launch;
   if (token === "ambiguous" || token === "conflict") {
     answer(state, stop, { owner: "command", outcome: "ambiguous" });
     return;
   }
-  const result = await launches.stopCommand({ taskId: target.taskId, token });
+  const command = { ...stop, record, token };
+  const result = await launches.stopCommand({
+    taskId: target.taskId,
+    token,
+    noteDelivered: (): void => noteDelivered(state, command),
+  });
   if (result.outcome === "stopped") {
     endStopped(state, stop);
     answer(state, stop, { owner: "command", outcome: "stopped" });
@@ -183,11 +208,9 @@ async function stopCommandTask(
   let how: "stopped" | "unreported" = "unreported";
   if (result.outcome === "pending") {
     how = "stopped";
-    if (state.live === stop.live) {
-      stop.live.drawer.noteStopPending(stop.taskId);
-    }
   }
-  answer(state, stop, { owner: "command", outcome: result.outcome });
+  const isRetired = stop.live.drawer.trackedCommandOf(record, token) === undefined;
+  answer(state, stop, { owner: "command", outcome: result.outcome, isRetired });
   // Not an immediate reply still under way: the request is answered, and a command may outlive the session.
   void endOnceSeen(state, stop, { ended: result.ended, how }).catch((error: unknown): void => {
     state.deps.log(

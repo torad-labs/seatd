@@ -5,7 +5,7 @@ import { type GroupState, groupStateOf, isMemberSeenRunning } from "./acp-comman
 import type { RecordScope } from "./acp-command-stop.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type { ArrivalForm } from "./acp-launch-identity.policy.ts";
-import type { CommandStopResult } from "./acp-session-deps.types.ts";
+import type { CommandStopResult, CommandStopTarget } from "./acp-session-deps.types.ts";
 
 /*
  * The watches of one connection's command stops (`acp-command-stop.adapter.ts`): one for each launch whose group's
@@ -66,7 +66,8 @@ interface GroupOf {
 }
 
 /** A launch's group as its one watch is kept: under the launch's invocation token. */
-interface LaunchGroup extends GroupOf {
+interface LaunchGroup extends CommandStopTarget {
+  readonly pgid: number;
   readonly token: string;
 }
 
@@ -121,14 +122,6 @@ async function isSeenWithinWait(stops: Stops, ended: Promise<boolean>): Promise<
   const seen = await Promise.race([ended, waited]);
   clearTimeout(timer);
   return seen === true;
-}
-
-/** What a stop answers for a signalled launch: `stopped` when its end is seen within the wait, else `pending`. */
-async function answerOf(stops: Stops, ended: Promise<boolean>): Promise<CommandStopResult> {
-  if (await isSeenWithinWait(stops, ended)) {
-    return { outcome: "stopped" };
-  }
-  return { outcome: "pending", ended };
 }
 
 /** The one watch of a launch's group, begun when none runs yet and kept under the launch's token until it settles. */
@@ -212,7 +205,11 @@ async function unsignalledAnswer(
 async function joinedAnswer(stops: Stops, group: LaunchGroup): Promise<CommandStopResult> {
   const signalled = watch(stops, group);
   signalled.isSignalled = true;
-  return await answerOf(stops, signalled.ended);
+  group.noteDelivered?.();
+  if (await isSeenWithinWait(stops, signalled.ended)) {
+    return { outcome: "stopped" };
+  }
+  return { outcome: "pending", ended: signalled.ended };
 }
 
 /**
@@ -228,5 +225,5 @@ async function uncertainAnswer(stops: Stops, group: LaunchGroup): Promise<Comman
   return { outcome: "uncertain", ended };
 }
 
-export type { StopPlace, Stops };
-export { answerOf, joinedAnswer, processReadsOf, uncertainAnswer, unsignalledAnswer, watch };
+export type { LaunchGroup, StopPlace, Stops };
+export { joinedAnswer, processReadsOf, uncertainAnswer, unsignalledAnswer, watch };

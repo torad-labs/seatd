@@ -7,8 +7,8 @@ import { type RecordScope, type WitnessedGroup, witnessedGroupOf } from "./acp-c
 import { isEarlierLaunchWitnessed } from "./acp-command-stop-earlier.adapter.ts";
 import { forgetIntent, markOf, noteIntent, noteSent } from "./acp-command-stop-markers.adapter.ts";
 import {
-  answerOf,
   joinedAnswer,
+  type LaunchGroup,
   processReadsOf,
   type StopPlace,
   type Stops,
@@ -158,27 +158,27 @@ function signalWitnessed(
 /** Signals a launch verified live and not signalled before, with what is done written before and after it. */
 async function signalOnce(
   stops: Stops,
-  launch: { readonly token: string; readonly pid: number },
-  how: { readonly taskId: string; signal(): ReturnType<typeof signalWitnessed> },
+  group: LaunchGroup,
+  signal: () => ReturnType<typeof signalWitnessed>,
 ): Promise<CommandStopResult> {
   const { place } = stops;
-  const group = { token: launch.token, pgid: launch.pid, taskId: how.taskId };
-  if (!noteIntent(place, launch.token)) {
+  const { token, taskId } = group;
+  if (!noteIntent(place, token)) {
     place.log?.(
-      `seatd-pipe: stop_task ${how.taskId}: nothing was signalled; the stop could not be recorded first`,
+      `seatd-pipe: stop_task ${taskId}: nothing was signalled; the stop could not be recorded first`,
     );
     return { outcome: "unverified" };
   }
-  const done = how.signal();
+  const done = signal();
   if (typeof done !== "string") {
-    forgetIntent(place, launch.token);
-    return await refusedAnswer(stops, { taskId: how.taskId, group: done });
+    forgetIntent(place, token);
+    return await refusedAnswer(stops, { taskId, group: done });
   }
   const next = afterSignal(done);
   if (next.mark === "sent") {
-    noteSent(place, launch.token);
+    noteSent(place, token);
   } else {
-    forgetIntent(place, launch.token);
+    forgetIntent(place, token);
   }
   if (next.answer === "joined") {
     // A watch begun for an interrupt is this stop's too: the launch is signalled once, and watched once.
@@ -202,11 +202,10 @@ async function stopCommandUnder(stops: Stops, target: CommandStopTarget): Promis
   if ("outcome" in launch) {
     return launch;
   }
-  const watched = stops.watched.get(launch.token);
-  if (watched?.isSignalled === true) {
-    return await answerOf(stops, watched.ended);
+  const marked = { ...target, token: launch.token, pgid: launch.pid };
+  if (stops.watched.get(launch.token)?.isSignalled === true) {
+    return await joinedAnswer(stops, marked);
   }
-  const marked = { token: launch.token, pgid: launch.pid, taskId: target.taskId };
   let signal = (): ReturnType<typeof signalWitnessed> => signalGroup(launch.pid);
   if (launch.form === "earlier") {
     // On the host that recorded it, and by that build's proof: otherwise it is what any older record is, unknown.
@@ -240,7 +239,7 @@ async function stopCommandUnder(stops: Stops, target: CommandStopTarget): Promis
     );
     return await uncertainAnswer(stops, marked);
   }
-  return await signalOnce(stops, launch, { taskId: target.taskId, signal });
+  return await signalOnce(stops, marked, signal);
 }
 
 /**

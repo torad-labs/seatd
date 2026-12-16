@@ -36,7 +36,7 @@ type SubagentStop = "stopped" | "pending" | "undelivered" | "unnamed" | "unsent"
 
 /** What a `stop_task` found and did, by the kind of thing that owns the task it named. */
 type StopVerdict =
-  | { readonly owner: "command"; readonly outcome: CommandStop }
+  | { readonly owner: "command"; readonly outcome: CommandStop; readonly isRetired?: boolean }
   | { readonly owner: "subagent"; readonly outcome: SubagentStop }
   | { readonly owner: "owned_schedule"; readonly outcome: "stopped" }
   | { readonly owner: "native_schedule"; readonly outcome: "uncancellable" }
@@ -106,6 +106,9 @@ function isPermanent(verdict: StopVerdict): boolean {
  */
 function refusalOf(verdict: StopVerdict, named: string): string | undefined {
   if (verdict.owner === "command") {
+    if (verdict.outcome === "pending" && verdict.isRetired === true) {
+      return "stop_task: the command was sent SIGTERM but its exit was not seen; seatd-pipe does not force it";
+    }
     return COMMAND_NOT_STOPPED[verdict.outcome];
   }
   if (verdict.owner === "subagent") {

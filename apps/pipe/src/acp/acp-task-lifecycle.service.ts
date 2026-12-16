@@ -138,6 +138,16 @@ function callOfTask(state: DrawerState, name: string): string | undefined {
   return undefined;
 }
 
+/** An alias can be adopted. Both its present name and its tracked Desktop row must still be this invocation's. */
+function isOwnRow(state: DrawerState, record: TaskLifecycle, name: string): boolean {
+  const tracked = state.trackedTasks.get(name);
+  return (
+    tracked !== undefined &&
+    lifecycleOfRow(state, tracked.rowId) === record &&
+    lifecycleOfName(state, name) === record
+  );
+}
+
 /** The invocation's other row still shown to Desktop: its task's for its call, its call's for its task. */
 function siblingRowOf(state: DrawerState, name: string): string | undefined {
   const record = lifecycleOfName(state, name);
@@ -148,7 +158,7 @@ function siblingRowOf(state: DrawerState, name: string): string | undefined {
   if (name === record.alias) {
     other = record.faceId;
   }
-  if (other !== name && state.trackedTasks.has(other)) {
+  if (other !== name && isOwnRow(state, record, other)) {
     return other;
   }
   return undefined;
@@ -181,9 +191,8 @@ function confirmedEnd(
   const row = state.trackedTasks.get(taskId);
   const sibling = state.trackedTasks.get(siblingRowOf(state, taskId) ?? "");
   const isStopped = row?.isStopped === true || sibling?.isStopped === true;
-  const isPending = row?.isStopPending === true || sibling?.isStopPending === true;
   const record = lifecycleOfName(state, taskId);
-  if (isPending && record?.owner === "launch") {
+  if (record?.signalledLaunch !== undefined && record.launch === record.signalledLaunch) {
     if (isStopped || end.status === "unreported") {
       return pendingFailures.get(record) ?? { ...end, status: "stopped" };
     }
@@ -193,7 +202,8 @@ function confirmedEnd(
       return undefined;
     }
   }
-  if (isStopped || (isPending && row?.taskType === "local_agent" && end.status !== "completed")) {
+  const isCancelPending = row?.isStopPending === true && row.taskType === "local_agent";
+  if (isStopped || (isCancelPending && end.status !== "completed")) {
     return { ...end, status: "stopped" };
   }
   return end;
@@ -292,6 +302,7 @@ export {
   confirmedEnd,
   createLifecycleLedger,
   faceOf,
+  isOwnRow,
   lifecycleOfName,
   lifecycleOfRow,
   logLifecycle,

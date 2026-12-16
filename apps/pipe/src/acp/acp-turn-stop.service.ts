@@ -13,7 +13,8 @@ import {
 import type { SubagentAcknowledgement } from "./acp-subagent-join.policy.ts";
 import { abandonAwaitedStops, awaitSubagentStop, closeEndWatches } from "./acp-subagent-stop.service.ts";
 import { type LaunchBinding, launchOf } from "./acp-task-launch.service.ts";
-import { lifecycleOfRow, siblingRowOf } from "./acp-task-lifecycle.service.ts";
+import { isOwnRow, lifecycleOfName, lifecycleOfRow, siblingRowOf } from "./acp-task-lifecycle.service.ts";
+import type { TaskLifecycle } from "./acp-task-lifecycle.types.ts";
 import type { DrawerState, SubagentStopWaiter } from "./acp-turn-drawer.types.ts";
 import { type ExternalTaskRegistration, registerTrackedTask } from "./acp-turn-external-tasks.service.ts";
 import { isUngrantedCommand } from "./acp-turn-leave.service.ts";
@@ -83,10 +84,7 @@ function stopTargetOf(state: DrawerState, rowId: string): StopTarget {
 function markStop(
   state: DrawerState,
   taskId: string,
-  mark:
-    | { readonly isStopped: true }
-    | { readonly isStopPending: true }
-    | { readonly isStopped: false; readonly isStopPending: true },
+  mark: { readonly isStopped: true } | { readonly isStopped: false; readonly isStopPending: true },
 ): void {
   for (const id of [taskId, siblingRowOf(state, taskId)]) {
     const tracked = state.trackedTasks.get(id ?? "");
@@ -96,13 +94,26 @@ function markStop(
   }
 }
 
-/**
- * A Desktop stop signalled the task's command, and the command was not seen to end. The task stays as it is: still
- * running, as far as anything shows. Its end, when `agy` or the stop's own watch reports it, is that stop unless `agy`
- * says the command succeeded, which is then what it did (`completeTrackedTask`).
- */
+/** Record delivery on the invocation, not the row that happened to be live when the signal was sent. */
 function noteStopPending(state: DrawerState, taskId: string): void {
-  markStop(state, taskId, { isStopPending: true });
+  const record = lifecycleOfName(state, taskId);
+  if (record?.owner === "launch" && record.launch !== undefined && record.launch !== "conflict") {
+    record.signalledLaunch = record.launch;
+  }
+}
+
+/** A Stop may outlive the call's row. Follow only its own launch to a row still held by the same invocation. */
+function trackedCommandOf(state: DrawerState, record: TaskLifecycle, token: string): string | undefined {
+  if (record.owner !== "launch" || record.launch !== token) {
+    return undefined;
+  }
+  if (record.alias !== undefined && isOwnRow(state, record, record.alias)) {
+    return record.alias;
+  }
+  if (record.hasCall && isOwnRow(state, record, record.faceId)) {
+    return record.faceId;
+  }
+  return undefined;
 }
 
 /**
@@ -124,7 +135,7 @@ function endStoppedTask(state: DrawerState, taskId: string): void {
 
 /**
  * The stop made on the task was not confirmed while it waited: the task still runs, as far as anything shows. From
- * here it is a stop not seen to take effect (`noteStopPending`), so a success `agy` reports later is the task's own.
+ * here a success `agy` reports later is the task's own.
  */
 function noteStopUnconfirmed(state: DrawerState, taskId: string): void {
   markStop(state, taskId, { isStopped: false, isStopPending: true });
@@ -185,6 +196,7 @@ function progressTrackedTask(state: DrawerState, taskIdOrConversationId: string,
 interface DrawerTaskMethods {
   /** What `stop_task` names; the session stops it, and completes it as stopped once its end was seen. */
   taskToStop(taskId: string): StopTarget;
+  trackedCommandOf(record: TaskLifecycle, token: string): string | undefined;
   /** The task's command was signalled and not seen to end: it stays running until an end is reported. */
   noteStopPending(taskId: string): void;
   endStoppedTask(taskId: string): void;
@@ -223,6 +235,8 @@ interface DrawerTaskMethods {
 function taskMethodsOf(state: DrawerState): DrawerTaskMethods {
   return {
     taskToStop: (taskId: string): StopTarget => stopTargetOf(state, taskId),
+    trackedCommandOf: (record: TaskLifecycle, token: string): string | undefined =>
+      trackedCommandOf(state, record, token),
     noteStopPending: (taskId: string): void => noteStopPending(state, taskId),
     endStoppedTask: (taskId: string): void => endStoppedTask(state, taskId),
     cancelSubagent: (taskId: string, cancel: SubagentCancelRequest): Promise<SubagentCancelled> =>

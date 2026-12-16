@@ -47,6 +47,8 @@ interface CommandStopTarget {
   readonly taskId: string;
   /** The token the connection's hook gave the invocation; none for an invocation no launch was bound to. */
   readonly token: string | undefined;
+  /** Stop alone: called before waiting for exit, only on delivery or joining a known delivery. */
+  noteDelivered?(): void;
 }
 
 /**

@@ -80,6 +80,8 @@ interface TaskLifecycle {
    * recorded cannot be one launch of this invocation alone, which is never undone; nothing while none is known yet.
    */
   launch: string | "conflict" | undefined;
+  /** The launch known to have received TERM, even if the call gives way to a task before Stop replies. */
+  signalledLaunch?: string;
 }
 
 /** The invocations of one connection, by each name and row they are known by. */
