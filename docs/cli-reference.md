@@ -679,6 +679,31 @@ dropped, or a replay that was cut or failed): the hash, `readScreen` and the las
 a whole replay rebuilds it, as a daemon restart does when the holder still holds the missed output. `capture` sets its `isTruncated` for this
 condition too, as well as when it clips the requested output.
 
+`pressure` follows `launch` only when something in it is set, so a quiet seat's reply is unchanged. It says whether
+the seat is under pressure now and whether its run lost input or output, without reading the terminal or the log:
+
+```json
+"pressure":{"inputBlocked":"holderBacklogged","inputRefused":{"holderBacklogged":3,"holderLost":1},"outputGaps":1}
+```
+
+- `inputBlocked`: input written now would be refused, and why: `holderBacklogged` (the holder is not reading the
+  input already queued for it), `holderUnreachable` (no connection to the holder) or `holderDetached` (the daemon's
+  connection to it is ending). Wait for it to clear, then send again: nothing refused this way was typed.
+- `inputRefused`: input written to the seat (keys, submits, messages, attach input) that its terminal refused during
+  this run, counted by reason. Every reason but `holderLost` means none of that write's bytes were typed;
+  `holderLost` means the connection failed while they were being handed over, so part may be typed: read the screen
+  before sending again. A request that writes more than once, such as a submit, says in its own refusal whether its
+  earlier writes were taken. The count includes keys queued behind a submit whose caller was told they were taken.
+  The terminal's replies to the program's own queries are not counted.
+- `outputGaps`: how often the holder dropped this seat's unread output because the daemon fell behind a flooding
+  terminal (at most once per connection to the holder). Observers and attach clients never saw those bytes. While
+  `screen.isIncomplete` is set the screen is missing them too; a daemon restart rebuilds it from the holder's replay.
+
+Each member is left out when it is zero or empty. The counts start from zero with each new run of the seat, and are
+kept in the daemon's memory, so a daemon that takes over a running seat after a restart starts them from zero too.
+`seatd status` shows the section as a `pressure` row, as a warning, only when the daemon sent it; `--json` prints it
+as sent.
+
 ### seatInfo
 
 ```
