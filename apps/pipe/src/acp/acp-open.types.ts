@@ -42,6 +42,8 @@ interface OpenedAcpResult {
   readonly currentModel: string;
   readonly pendingHandoff: Handoff | undefined;
   readonly unusableReason: string | undefined;
+  /** `agy` opened but refused the effort asked for, and runs at the level it has. */
+  readonly isEffortRefused?: boolean | undefined;
 }
 
 interface OpenSessionOptions {
@@ -61,6 +63,11 @@ interface OpenSessionOptions {
   readonly mcp: McpEvidence;
   readonly currentModel: string;
   readonly currentEffort?: string | undefined;
+  /**
+   * The session holds no effort, so the open asks `agy` for none, not the launch's either: a level `agy` refused is
+   * not asked for again at every reopen.
+   */
+  readonly hasNoEffort?: boolean | undefined;
   readonly permissionMode: string;
   readonly resumeSessionId?: string | undefined;
   readonly shouldSkipSystemInit?: boolean | undefined;

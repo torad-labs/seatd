@@ -8,21 +8,84 @@ import { launchRuleChange } from "./acp-launch-rules.policy.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 
-async function reviveAfterEndedControl(
+const AGENT_NOT_RUNNING =
+  "agy is not running, so its settings cannot be read; it starts with the next message";
+
+/** A model or effort the session now holds, for an `agy` that has yet to be started with it. */
+interface StagedChange {
+  /** Puts back what the session held before the change. */
+  restore(): void;
+  /** Why the change does not hold in an `agy` that opened; undefined when it does. */
+  refusalAfterOpen?(): string | undefined;
+}
+
+/** Starts `agy` with the change the session holds, and answers what that open found. */
+async function answerByOpening(
   state: AcpSessionState,
   requestId: string,
-  restore: () => void,
+  staged: StagedChange,
 ): Promise<void> {
   const revived = await state.ensureLive(state.lastParsedMcp);
   if (state.isClosed) {
     return;
   }
   if (revived === undefined) {
-    restore();
+    staged.restore();
     state.deps.writeLine(controlError(requestId, state.unusableReason ?? "agy is unavailable"));
     return;
   }
+  const refusal = staged.refusalAfterOpen?.();
+  if (refusal !== undefined) {
+    state.deps.writeLine(controlError(requestId, refusal));
+    return;
+  }
   state.deps.writeLine(controlOk(requestId));
+}
+
+/**
+ * A change made while no `agy` is connected. Before `initialize` it is a launch flag, kept for the open to come.
+ * After it, `agy` is started with the change at once and the reply is what that open found: a change that lets a
+ * failed open succeed is taken (a session whose `agy` ended, or never opened, is switched like any other), and one
+ * `agy` refuses again is not acknowledged and says why.
+ */
+async function applyWithoutAgent(
+  state: AcpSessionState,
+  requestId: string,
+  staged: StagedChange,
+): Promise<void> {
+  if (state.unusableReason === undefined && !state.hasEmittedSystemInit) {
+    state.deps.writeLine(controlOk(requestId));
+    return;
+  }
+  await answerByOpening(state, requestId, staged);
+}
+
+/** The session holds `model` from now; the change returned puts back the one before. */
+function stageModel(state: AcpSessionState, model: string): StagedChange {
+  const previous = state.currentModel;
+  state.currentModel = model;
+  return {
+    restore: (): void => {
+      state.currentModel = previous;
+    },
+  };
+}
+
+/** The session holds `effort` from now; an `agy` that opens without taking it leaves the session holding none. */
+function stageEffort(state: AcpSessionState, effort: string): StagedChange {
+  const previous = state.currentEffort;
+  state.currentEffort = effort;
+  return {
+    restore: (): void => {
+      state.currentEffort = previous;
+    },
+    refusalAfterOpen: (): string | undefined => {
+      if (state.currentEffort === effort) {
+        return undefined;
+      }
+      return `agy does not offer effort ${effort} for this model; it runs at the level it has`;
+    },
+  };
 }
 
 async function handleSetModelControl(
@@ -41,8 +104,7 @@ async function handleSetModelControl(
   }
   const { live } = state;
   if (live === undefined) {
-    state.currentModel = model;
-    state.deps.writeLine(controlOk(requestId));
+    await applyWithoutAgent(state, requestId, stageModel(state, model));
     return;
   }
   const upstream = upstreamModelOf(model, live.roster, state.deps.prefix);
@@ -61,11 +123,7 @@ async function handleSetModelControl(
   }
   if (answer.kind === "ended") {
     detachDeadAcpSession(state, live.connection);
-    const previous = state.currentModel;
-    state.currentModel = model;
-    await reviveAfterEndedControl(state, requestId, (): void => {
-      state.currentModel = previous;
-    });
+    await answerByOpening(state, requestId, stageModel(state, model));
     return;
   }
   if (!state.isClosed) {
@@ -98,8 +156,7 @@ async function handleApplyFlagSettings(
     return;
   }
   if (live === undefined) {
-    state.currentEffort = effort;
-    state.deps.writeLine(controlOk(requestId));
+    await applyWithoutAgent(state, requestId, stageEffort(state, effort));
     return;
   }
   const answer = await live.connection.request("session/set_config_option", {
@@ -109,11 +166,7 @@ async function handleApplyFlagSettings(
   });
   if (answer.kind === "ended") {
     detachDeadAcpSession(state, live.connection);
-    const previous = state.currentEffort;
-    state.currentEffort = effort;
-    await reviveAfterEndedControl(state, requestId, (): void => {
-      state.currentEffort = previous;
-    });
+    await answerByOpening(state, requestId, stageEffort(state, effort));
     return;
   }
   if (answer.kind !== "result") {
@@ -133,12 +186,10 @@ async function apply(state: AcpSessionState, requestId: string, request: JsonRec
     return;
   }
   const subtype = stringField(request, "subtype");
-  // Flags can be staged before initialize. An unsuccessful open is not a return to that pre-launch state.
-  if (
-    state.live === undefined &&
-    (state.unusableReason !== undefined || state.hasEmittedSystemInit || subtype === "get_settings")
-  ) {
-    state.deps.writeLine(controlError(requestId, "The agent is not available to confirm the configuration."));
+  // A read of what the agent holds needs the agent. A model or effort change does not: with none connected it is
+  // kept and `agy` is started with it (`applyWithoutAgent`).
+  if (subtype === "get_settings" && state.live === undefined) {
+    state.deps.writeLine(controlError(requestId, state.unusableReason ?? AGENT_NOT_RUNNING));
     return;
   }
   if (subtype === "set_model") {
