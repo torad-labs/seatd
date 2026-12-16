@@ -1,8 +1,17 @@
 import type { AgyModelEntry, AgyRoster, ClaudeLaunchArgs, JsonRecord } from "./acp.types.ts";
+import {
+  ADD_DIR_FLAG,
+  collectFlagValues,
+  lastNonBlank,
+  MCP_CONFIG_FLAG,
+  STAND_IN_FLAG,
+  selectorsIn,
+} from "./acp-claude-flags.policy.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 
 /*
- * Pure parsing for `seatd-pipe --acp`: Desktop's `claude` CLI flags, readable model name mapping between Claude
+ * Pure parsing for `seatd-pipe --acp`: Desktop's `claude` CLI flags (their values are collected in
+ * `acp-claude-flags.policy.ts`), readable model name mapping between Claude
  * Desktop's picker (`claude-antigravity--gem-4-neon[1m]`) and `agy`'s upstream model ids (`gemini-4-neon`),
  * ACP roster parsing, and Claude Code's project-folder slugging (Desktop 6.28899.2 `sf`).
  */
@@ -10,30 +19,15 @@ import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.p
 const DEFAULT_PERMISSION_MODE = "default";
 const DEFAULT_VERSION = "2.1.330";
 const DEFAULT_CONTEXT_WINDOW = 1_048_576;
-const ADD_DIR_FLAG = "--add-dir";
-const MCP_CONFIG_FLAG = "--mcp-config";
-const STAND_IN_FLAG = "--stands-in-for";
 const MODEL_PREFIX = "claude-antigravity--";
 const MAX_FOLDER_CHARS = 200;
 const HASH_RADIX = 36;
 const HASH_MULTIPLIER = 31;
-const FLAG_VALUE_STEP = 2;
 const PREFIX_SEPARATOR = "--";
 const SEMVER_PART = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/u;
 const STRICT_SEMVER = /^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)$/u;
 const TIER_SUFFIX = /\[\d+[km]\]$/iu;
 const NON_PROJECT_CHARS = /[^a-zA-Z0-9]/gu;
-const VALUE_FLAGS = new Set([
-  "--model",
-  "--resume",
-  "--session-id",
-  "--permission-mode",
-  "--effort",
-  MCP_CONFIG_FLAG,
-  ADD_DIR_FLAG,
-  STAND_IN_FLAG,
-]);
-const VARIADIC_FLAGS = new Set([ADD_DIR_FLAG, MCP_CONFIG_FLAG]);
 const OTHER_LAB_PATTERN =
   /ark-code|astron|command-r|deepseek|doubao|gemini|gemma|glm|gpt|grok|hermes|hy3|kimi|lfm|\bling\b|llama|longcat|mimo|minimax|mistral|mixtral|moonshot|nemotron|openai|phi-|qianfan|qwen|tc-code|\bunic\b|yi-|stepfun|step-3|seed-|bytedance|hunyuan|granite|amazon\.nova|nova-|devstral|ministral|ernie|codex|arcee|trinity|abab|phi\d|\bk2\.|\bm2\.|jamba|arctic|solar|mercury|zamba|kat-coder|\bds-|dpsk/giu;
 const CLAUDE_WORDS = ["claude", "sonnet", "opus", "haiku", "fable", "mythos", "anthropic"] as const;
@@ -59,33 +53,6 @@ const NEUTRAL_LABS: Readonly<Record<string, string>> = {
   devstral: "devst",
   ministral: "minist",
 };
-
-function takeFlagValues(args: readonly string[], at: number, list: string[]): number {
-  const arg = args[at] ?? "";
-  const eq = arg.indexOf("=");
-  if (eq !== -1) {
-    list.push(arg.slice(eq + 1));
-    return at + 1;
-  }
-  if (!VARIADIC_FLAGS.has(arg)) {
-    const next = args[at + 1];
-    if (next !== undefined) {
-      list.push(next);
-      return at + FLAG_VALUE_STEP;
-    }
-    return at + 1;
-  }
-  let cursor = at + 1;
-  while (cursor < args.length) {
-    const candidate = args[cursor] ?? "";
-    if (candidate.startsWith("-")) {
-      break;
-    }
-    list.push(candidate);
-    cursor += 1;
-  }
-  return cursor;
-}
 
 function versionFromStandIn(path: string | undefined): string | undefined {
   if (path === undefined) {
@@ -123,35 +90,6 @@ function highestSemverOf(candidates: readonly string[]): string | undefined {
   return bestVersion;
 }
 
-function lastNonBlank(values: readonly string[] | undefined): string | undefined {
-  const last = values?.at(-1);
-  if (last === undefined || last.trim().length === 0) {
-    return undefined;
-  }
-  return last;
-}
-
-function collectFlagValues(args: readonly string[]): Map<string, string[]> {
-  const collected = new Map<string, string[]>();
-  let at = 0;
-  while (at < args.length) {
-    const arg = args[at] ?? "";
-    const eq = arg.indexOf("=");
-    let name = arg;
-    if (eq !== -1) {
-      name = arg.slice(0, eq);
-    }
-    if (VALUE_FLAGS.has(name)) {
-      const list = collected.get(name) ?? [];
-      collected.set(name, list);
-      at = takeFlagValues(args, at, list);
-    } else {
-      at += 1;
-    }
-  }
-  return collected;
-}
-
 /** Extracts the semver segment from `--stands-in-for` in `args`, if present. */
 function standInVersionOf(args: readonly string[]): string | undefined {
   return versionFromStandIn(lastNonBlank(collectFlagValues(args).get(STAND_IN_FLAG)));
@@ -164,10 +102,11 @@ function parseClaudeArgs(
 ): ClaudeLaunchArgs {
   const collected = collectFlagValues(args);
   const standIn = versionFromStandIn(lastNonBlank(collected.get(STAND_IN_FLAG)));
+  const { resume, sessionId } = selectorsIn(collected, args);
   return {
     model: lastNonBlank(collected.get("--model")),
-    resume: lastNonBlank(collected.get("--resume")),
-    sessionId: lastNonBlank(collected.get("--session-id")),
+    resume,
+    sessionId,
     permissionMode: lastNonBlank(collected.get("--permission-mode")) ?? DEFAULT_PERMISSION_MODE,
     effort: lastNonBlank(collected.get("--effort")),
     addDirs: (collected.get(ADD_DIR_FLAG) ?? []).filter((dir) => dir.trim().length > 0),

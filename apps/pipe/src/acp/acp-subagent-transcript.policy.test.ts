@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { wireObject } from "./acp-json.policy.ts";
+import { isTranscriptForPrompt } from "./acp-subagent-prompt-match.policy.ts";
 import {
   conversationIdFromUpdate,
-  isTranscriptForPrompt,
   subagentConversationIdFromText,
   subagentStepFramesOf,
   subagentStepsFromChunk,

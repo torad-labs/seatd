@@ -236,6 +236,7 @@ function closeOpenCardsForHuman(state: AcpSessionState, line: JsonRecord, isBusy
       pending.resolve("Session approval cancelled by a new chat message.");
     } else {
       const denied = pickPermissionOption(pending.options, "reject");
+      state.live?.drawer.noteLeaveRefused(pending.toolUseId);
       state.live?.connection.respond(pending.agyRequestId, permissionOutcomeOf(denied));
     }
     state.deps.writeLine(controlCancelRequest(questionId));

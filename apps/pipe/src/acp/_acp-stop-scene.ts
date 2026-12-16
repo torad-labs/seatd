@@ -1,0 +1,264 @@
+import { isGroupAlive } from "./_acp-job-probe.adapter.ts";
+import { type End, endEach } from "./_acp-owned-processes.ts";
+import { openWorld, type ProductWorld, type WorldOptions } from "./_acp-product-world.adapter.ts";
+import { endsOf, replyTo, resultsIn, type StopReply, stopReplyOf } from "./_acp-stop-frames.ts";
+import type { JsonRecord } from "./acp.types.ts";
+import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
+
+/*
+ * One Desktop session on Gemini as a product test drives it (`acp-stop-product*.integration.test.ts`): Desktop's
+ * side through the packaged launcher (`_acp-product-world.adapter.ts`), `agy`'s side through the stand-in's cues,
+ * and the shell jobs the stand-in starts for the session (`_acp-stop-commands.ts`). Whether a job runs is asked of
+ * the operating system (`_acp-job-probe.adapter.ts`), never of a frame.
+ *
+ * Every frame that tells Desktop a row is over, or answers a control, is kept with what the operating system said
+ * of every job at the moment the frame was read (`_acp-stop-claims.ts` judges them). A frame read while a job still
+ * ran was written while it still ran.
+ */
+
+/** A command `agy` runs and leaves running as a task. */
+interface Job {
+  readonly name: string;
+  readonly callId: string;
+  /** The step of the call, which numbers the task `agy` makes of it. */
+  readonly step: number;
+  readonly command: string;
+  /** The task `agy` makes of the call when it leaves it running: `<conversation>/task-<step>`. */
+  readonly taskId: string;
+  /** The shell `agy` started, and the group it leads. */
+  pid: number;
+  pgid: number;
+}
+
+/** A job to start: its call is `call-<name>` and its step the session's next, unless the test says otherwise. */
+interface JobSpec {
+  readonly name: string;
+  readonly command: string;
+  readonly callId?: string;
+  readonly step?: number;
+}
+
+/** A job `agy` left running, with Desktop's row for its task. */
+interface Started {
+  readonly job: Job;
+  readonly row: string;
+}
+
+/** A frame that says a row ended or answers a control, with the groups that were alive as it was read. */
+interface Claim {
+  readonly frame: JsonRecord;
+  readonly alive: readonly number[];
+}
+
+interface Session {
+  readonly world: ProductWorld;
+  readonly ends: End[];
+  readonly jobs: Job[];
+  readonly claims: Claim[];
+  /** The `agy` conversation the session's calls are made in. */
+  conversationId: string;
+  nextCallStep: number;
+  nextReportStep: number;
+  nextRequest: number;
+}
+
+const FIRST_CALL_STEP = 7;
+const FIRST_REPORT_STEP = 1000;
+
+function userLine(text: string): JsonRecord {
+  return wireObject([
+    ["type", "user"],
+    ["uuid", crypto.randomUUID()],
+    ["session_id", ""],
+    ["parent_tool_use_id", null],
+    ["priority", "default"],
+    ["origin", { kind: "human" }],
+    ["message", { role: "user", content: text }],
+  ]);
+}
+
+function controlLine(requestId: string, request: JsonRecord): JsonRecord {
+  return wireObject([
+    ["type", "control_request"],
+    ["request_id", requestId],
+    ["request", request],
+  ]);
+}
+
+/** Desktop's control request, sent and not waited for; the request's id. */
+function requestControl(session: Session, request: JsonRecord): string {
+  session.nextRequest += 1;
+  const requestId = `desktop-${session.nextRequest}-${stringField(request, "subtype") ?? ""}`;
+  session.world.send(controlLine(requestId, request));
+  return requestId;
+}
+
+/** The answer to one of Desktop's control requests, waited for. */
+async function controlReply(session: Session, requestId: string): Promise<JsonRecord> {
+  return await session.world.frame({
+    what: `the answer to ${requestId}`,
+    wanted: (frame: JsonRecord): boolean => replyTo([frame], requestId) !== undefined,
+  });
+}
+
+/** Desktop's control request, answered. */
+async function control(session: Session, request: JsonRecord): Promise<JsonRecord> {
+  return await controlReply(session, requestControl(session, request));
+}
+
+/** What the session's `agy` says of itself now. */
+async function agyState(session: Session): Promise<JsonRecord> {
+  const agy = await session.world.agy();
+  return await agy.cue({ cue: "state" });
+}
+
+/** The prompts `agy` holds open now, but for the session's setup notice. */
+async function heldPromptsOf(session: Session): Promise<readonly string[]> {
+  return arrayField(await agyState(session), "prompts")
+    .filter(isJsonRecord)
+    .filter((prompt) => prompt.isOpen === true && prompt.isNotice !== true)
+    .flatMap((prompt) => stringField(prompt, "text") ?? []);
+}
+
+/** `agy` tells the session of something over ACP. */
+async function emit(session: Session, update: JsonRecord): Promise<void> {
+  const agy = await session.world.agy();
+  await agy.cue({ cue: "emit", update });
+}
+
+/** Waits for `agy` to hold open a prompt that has `text` in it. */
+async function held(session: Session, text: string): Promise<void> {
+  await session.world.until({
+    what: `agy holding a prompt with "${text}"`,
+    settled: async () => (await heldPromptsOf(session)).some((prompt) => prompt.includes(text)),
+  });
+}
+
+/** The person's next message, taken by `agy` as a prompt it holds open. */
+async function say(session: Session, text: string): Promise<void> {
+  session.world.send(userLine(text));
+  await held(session, text);
+}
+
+/** Waits for Desktop to be told one more turn ended than `before`. */
+async function turnEnd(session: Session, before: number): Promise<void> {
+  await session.world.until({
+    what: "the turn's end",
+    settled: () => resultsIn(session.world.frames) > before,
+  });
+}
+
+/** `agy` says `text` and ends the prompt it holds; Desktop is told the turn ended. */
+async function answer(session: Session, text: string): Promise<void> {
+  const before = resultsIn(session.world.frames);
+  await emit(session, { sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+  const agy = await session.world.agy();
+  await agy.cue({ cue: "endPrompt", stopReason: "end_turn" });
+  await turnEnd(session, before);
+}
+
+/** A whole turn of the parent session: asked, answered, ended. */
+async function turn(session: Session, text: string): Promise<void> {
+  await say(session, text);
+  await answer(session, `Answer to: ${text}`);
+}
+
+function witness(session: Session, frame: JsonRecord): void {
+  const isAnswer = frame.type === "control_response";
+  const isNotification = frame.type === "system" && frame.subtype === "task_notification";
+  if (isAnswer || isNotification) {
+    const alive = session.jobs.filter((job) => job.pgid > 0 && isGroupAlive(job.pgid)).map((job) => job.pgid);
+    session.claims.push({ frame, alive });
+  }
+}
+
+/** The conversation the session's `agy` has open now. */
+async function conversationOf(session: Session): Promise<string> {
+  return stringField(await agyState(session), "sessionId") ?? "";
+}
+
+/** Opens the session as Desktop does and gives `agy` the person's first message, which it holds. */
+async function openSession(ends: End[], options: WorldOptions = {}): Promise<Session> {
+  const world = await openWorld(ends, options);
+  const session: Session = {
+    world,
+    ends,
+    jobs: [],
+    claims: [],
+    conversationId: "",
+    nextCallStep: FIRST_CALL_STEP,
+    nextReportStep: FIRST_REPORT_STEP,
+    nextRequest: 0,
+  };
+  world.observe((frame: JsonRecord): void => witness(session, frame));
+  await control(session, { subtype: "initialize", sdkMcpServers: [], mcpServers: {} });
+  await say(session, "Start the work.");
+  session.conversationId = await conversationOf(session);
+  return session;
+}
+
+async function inSession(
+  body: (session: Session) => Promise<void>,
+  options: WorldOptions = {},
+): Promise<void> {
+  const ends: End[] = [];
+  try {
+    await body(await openSession(ends, options));
+  } finally {
+    endEach(ends);
+  }
+}
+
+/** Desktop's Stop of a row, sent and not waited for; the request's id. */
+function requestStop(session: Session, row: string): string {
+  return requestControl(
+    session,
+    wireObject([
+      ["subtype", "stop_task"],
+      ["task_id", row],
+    ]),
+  );
+}
+
+async function stopReply(session: Session, requestId: string): Promise<StopReply> {
+  return stopReplyOf(await controlReply(session, requestId));
+}
+
+/** Desktop's Stop of a row, answered. */
+async function stop(session: Session, row: string): Promise<StopReply> {
+  return await stopReply(session, requestStop(session, row));
+}
+
+/** Waits for Desktop to be told the row is over. */
+async function rowEnded(session: Session, row: string): Promise<void> {
+  await session.world.until({
+    what: `the end of ${row}`,
+    settled: () => endsOf(session.world.frames, row).length > 0,
+  });
+}
+
+/** Closes Desktop's side, so that every frame the product will ever write has been read. */
+async function closeSession(session: Session): Promise<number> {
+  return await session.world.close();
+}
+
+export type { Job, JobSpec, Session, Started };
+export {
+  agyState,
+  answer,
+  closeSession,
+  control,
+  conversationOf,
+  emit,
+  held,
+  heldPromptsOf,
+  inSession,
+  openSession,
+  requestStop,
+  rowEnded,
+  say,
+  stop,
+  stopReply,
+  turn,
+  turnEnd,
+};

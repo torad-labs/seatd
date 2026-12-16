@@ -1,8 +1,9 @@
-import type { AcpSessionDeps, JsonRecord, TranscriptStore } from "./acp.types.ts";
+import type { AcpConnection, AcpSessionDeps, JsonRecord, TranscriptStore } from "./acp.types.ts";
 import { systemInitFrame } from "./acp-frames.policy.ts";
 import { readMcpStatus } from "./acp-mcp-readback.service.ts";
 import type { McpWatch } from "./acp-mcp-status.types.ts";
 import type { OpenSessionOptions } from "./acp-open.types.ts";
+import type { CommandStopTarget } from "./acp-session-deps.types.ts";
 import { createTurnDrawer, type TurnDrawer } from "./acp-turn.service.ts";
 
 /*
@@ -54,8 +55,14 @@ function drawerOf(
     readonly transcript: TranscriptStore;
     readonly parentSessionId: string;
     readonly isResumedConversation: boolean;
+    /**
+     * The connection the drawer draws: its number names it in the log, its launch witness's bindings tie a task to
+     * its call, and its launches are watched, never signalled, for a command whose turn was interrupted.
+     */
+    readonly connection: Pick<AcpConnection, "generation" | "bindings" | "launches">;
   },
 ): TurnDrawer {
+  const { connection } = options;
   return createTurnDrawer({
     owner: {
       sessionId: options.sessionId,
@@ -65,6 +72,12 @@ function drawerOf(
     },
     transcript: options.transcript,
     newTaskRowId: () => `acp-task-${deps.uuid()}`,
+    generation: connection.generation,
+    carriedRows: () => deps.carriedLaunches?.listed() ?? [],
+    launchBindings: connection.bindings,
+    watchLaunch: (target: CommandStopTarget): Promise<boolean> | undefined =>
+      connection.launches?.watchCommand?.(target),
+    stopSettleMs: deps.stopSettleMs,
     parentSessionId: options.parentSessionId,
     subagentWatch: deps.subagentWatch,
     isResumedConversation: options.isResumedConversation,

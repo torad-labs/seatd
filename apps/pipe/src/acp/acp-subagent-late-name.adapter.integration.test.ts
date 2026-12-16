@@ -5,6 +5,7 @@ import {
   endsOf,
   openingAgy,
   resultsOf,
+  STOP_NOT_CONFIRMED,
   sessionOver,
   stopLine,
 } from "./_acp-stop-connection-scene.ts";
@@ -108,7 +109,9 @@ test("a subagent agy answered but never named is not ended when the search gives
   expect(progressOf(emitted, NAMED_STEP).map((line) => line.task_id)).toEqual([row]);
   session.ask(stopLine("stop-named", row));
   await waitUntil(() => findControlReply(emitted, "stop-named") !== undefined, "the second stop's answer");
-  expect(findControlReply(emitted, "stop-named")).toMatchObject({ response: { subtype: "success" } });
+  expect(findControlReply(emitted, "stop-named")).toMatchObject({
+    response: { subtype: "error", error: STOP_NOT_CONFIRMED },
+  });
   expect(cancelsOf(agy)).toEqual([NAMED]);
   expect(endsOf(emitted, row)).not.toContain("completed");
 
@@ -135,7 +138,9 @@ test("with reads off, a subagent agy answered but never named stays running past
   agy.emit(named());
   session.ask(stopLine("stop-named", row));
   await waitUntil(() => findControlReply(emitted, "stop-named") !== undefined, "the stop's answer");
-  expect(findControlReply(emitted, "stop-named")).toMatchObject({ response: { subtype: "success" } });
+  expect(findControlReply(emitted, "stop-named")).toMatchObject({
+    response: { subtype: "error", error: STOP_NOT_CONFIRMED },
+  });
   expect(cancelsOf(agy)).toEqual([NAMED]);
   expect(endsOf(emitted, row)).not.toContain("completed");
   await session.finish();

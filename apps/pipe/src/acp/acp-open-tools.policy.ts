@@ -4,10 +4,13 @@ import type { OpenTool } from "./acp-turn-steer.types.ts";
 
 /*
  * The `agy` tool calls still open in a step, and which of them `agy`'s transcript means when it says a call went to
- * the background. For a command the transcript names it in `Task Description:` (its first line), which is the ACP
- * call's title, so a call is found by its command, never by its age alone: `agy` sends calls of one step in parallel.
- * The native scheduler describes one-shot timers and recurring crons differently, but both are `schedule` calls.
- * The schedule arguments distinguish parallel calls; a result that cannot name one does not close a call by age.
+ * the background. The transcript gives that result no call id, only the task's name. Where the task's call is known
+ * exactly (the turn drawer's record of it, or the launch witness's, `acp-task-lifecycle.service.ts`), that call is
+ * the one, and no other. Where it is not, a command is settled only when it is the one command open, so nothing was
+ * chosen: never by its title, its description, its age or its place. `agy` sends calls of one step in parallel, and
+ * two open commands are left open until `agy` answers each itself.
+ * The native scheduler describes one-shot timers and recurring crons differently, but both are `schedule` calls, told
+ * apart by the call's own arguments; a result that names none of them closes none.
  */
 
 const COMMAND_KIND = "execute";
@@ -69,29 +72,29 @@ function scheduledToolOf(open: ReadonlyMap<string, OpenTool>, description: strin
 }
 
 /**
- * The open call that went to the background. A scheduled task can only settle a `schedule` call. A command's
- * result settles the matching command, or the oldest open command when its description does not match.
+ * The open call that went to the background. `bound` is the call the task is known to be of, when that is known:
+ * it is the answer if it is open, and nothing else is. With none known, a scheduled task can only settle a `schedule`
+ * call, and a command's result settles the one open command or none.
  */
 function backgroundedToolOf(
   open: ReadonlyMap<string, OpenTool>,
   description: string | undefined,
+  bound?: string,
 ): string | undefined {
+  if (bound !== undefined) {
+    if (open.has(bound)) {
+      return bound;
+    }
+    return undefined;
+  }
   const wanted = firstLineOf(description ?? "");
   if (isScheduleDescription(wanted)) {
     return scheduledToolOf(open, wanted);
   }
-  const commandTools: string[] = [];
-  for (const [toolCallId, tool] of open) {
-    if (wanted.length > 0 && firstLineOf(tool.title) === wanted) {
-      return toolCallId;
-    }
-    if (tool.kind === COMMAND_KIND) {
-      commandTools.push(toolCallId);
-    }
-  }
-  // A single open command is the only candidate, so the binding is not a guess; parallel calls make it ambiguous.
-  if (commandTools.length === 1) {
-    return commandTools[0];
+  const commandTools = [...open].filter(([, tool]) => tool.kind === COMMAND_KIND);
+  const [only] = commandTools;
+  if (commandTools.length === 1 && only !== undefined) {
+    return only[0];
   }
   return undefined;
 }

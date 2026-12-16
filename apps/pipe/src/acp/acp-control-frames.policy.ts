@@ -5,7 +5,7 @@ import { wireObject } from "./acp-json.policy.ts";
 import type { CanUseToolMcpMetadata } from "./acp-mcp-cards.policy.ts";
 import { mcpStatusRecordOf } from "./acp-mcp-status.policy.ts";
 import type { AppliedMcpServer } from "./acp-mcp-status.types.ts";
-import type { TrackedTaskKind } from "./acp-task.types.ts";
+import type { ActiveTaskSummary, TrackedTaskKind } from "./acp-task.types.ts";
 
 /*
  * Control-plane and task frames for `seatd-pipe --acp`: `SDKControlResponse` (`initialize`, `mcp_status`, ok/error;
@@ -15,12 +15,6 @@ import type { TrackedTaskKind } from "./acp-task.types.ts";
  */
 
 const OUTPUT_STYLE = "default";
-
-interface ActiveTaskSummary {
-  readonly taskId: string;
-  readonly taskType: TrackedTaskKind;
-  readonly description: string;
-}
 
 function controlResponse(requestId: string, body: JsonRecord): JsonRecord {
   return {
@@ -164,6 +158,12 @@ function mcpMessageRequest(
   ]);
 }
 
+/*
+ * The frames of a task's row. None of them names a process id: Desktop keeps the `shell_pid` a `task_started` gives
+ * it for its low-memory tracker, which may end that process, and which process is a command's is the launch
+ * witness's to say (`acp-launch-witness.adapter.ts`), never a row's.
+ */
+
 function taskStartedFrame(
   context: FrameContext,
   options: {
@@ -258,7 +258,6 @@ function backgroundTasksChangedFrame(context: FrameContext, tasks: readonly Acti
   ]);
 }
 
-export type { ActiveTaskSummary };
 export {
   backgroundTasksChangedFrame,
   canUseToolRequest,

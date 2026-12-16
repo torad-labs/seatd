@@ -87,7 +87,7 @@ test("a conversation Desktop resumes draws nothing from a prompt match, and the 
   await writeReview(fixture.brain, NAMED, NAMED_STEP);
   const turn = Promise.withResolvers<AcpAnswer>();
   const agy = openingAgy({ updates: [spawn()], end: turn.promise });
-  const session = sessionOver([agy], portOver(fixture.home), ["--resume=claude-session-1"]);
+  const session = sessionOver([agy], portOver(fixture.home), { argv: ["--resume=claude-session-1"] });
   const { emitted } = session.harness;
 
   session.say("Review it");
@@ -146,7 +146,7 @@ test("a conversation Desktop resumes draws no same-prompt transcript, old or wri
   await writeReview(fixture.brain, STALE, STALE_STEP);
   const turn = Promise.withResolvers<AcpAnswer>();
   const agy = openingAgy({ updates: [spawn()], end: turn.promise });
-  const session = sessionOver([agy], portOver(fixture.home), ["--resume=claude-session-1"]);
+  const session = sessionOver([agy], portOver(fixture.home), { argv: ["--resume=claude-session-1"] });
   const { emitted } = session.harness;
 
   session.say("Review it");

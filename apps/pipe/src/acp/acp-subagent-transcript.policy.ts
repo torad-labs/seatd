@@ -13,16 +13,15 @@ import { toolCardOf } from "./acp-tool-cards.policy.ts";
 
 /*
  * Pure parser for `agy` subagent transcripts (`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`):
- * extracts subagent conversation ids from ACP tool updates, matches newly spawned transcripts to their parent
- * `invoke_subagent` prompt, and turns `PLANNER_RESPONSE` lines into live Desktop `task_progress` summaries and
- * `parent_tool_use_id`-scoped tool cards.
+ * extracts subagent conversation ids from ACP tool updates and turns `PLANNER_RESPONSE` lines into live Desktop
+ * `task_progress` summaries and `parent_tool_use_id`-scoped tool cards. Which transcript quotes a spawn's prompt is
+ * `acp-subagent-prompt-match.policy.ts`.
  */
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const TIMESTAMP_HEADER_PATTERN = /^(?:Created At:[^\r\n]*\r?\n\s*)?(?:Completed At:[^\r\n]*\r?\n\s*)?/u;
 const NUMERIC_PATTERN = /^-?\d+(?:\.\d+)?$/u;
 const SUMMARY_LIMIT = 120;
-const PROMPT_MATCH_PREFIX_LEN = 80;
 
 function clipSummary(text: string): string {
   const singleLine = text.replace(/\s+/gu, " ").trim();
@@ -80,31 +79,6 @@ function conversationIdFromUpdate(update: JsonRecord): string | undefined {
     return subagentConversationIdFromText(stringField(recordField(entries[0], "content"), "text") ?? "");
   }
   return undefined;
-}
-
-/** Whether the beginning of an `agy` transcript belongs to the given `invoke_subagent` prompt. */
-function isTranscriptForPrompt(jsonlHead: string, prompt: string, parentSessionId?: string): boolean {
-  const needle = prompt.trim().slice(0, PROMPT_MATCH_PREFIX_LEN);
-  if (needle.length === 0) {
-    return false;
-  }
-  const hasParentFilter = parentSessionId !== undefined && parentSessionId.length > 0;
-  for (const rawLine of jsonlHead.split("\n")) {
-    const record = parseJsonRecordLine(rawLine);
-    const kind = stringField(record, "type");
-    if (kind === "USER_INPUT" || kind === "SYSTEM_MESSAGE") {
-      const content = stringField(record, "content") ?? "";
-      const hasSenderMismatch =
-        kind === "SYSTEM_MESSAGE" &&
-        hasParentFilter &&
-        content.includes("sender=") &&
-        !content.includes(`sender=${parentSessionId}`);
-      if (!hasSenderMismatch && content.includes(needle)) {
-        return true;
-      }
-    }
-  }
-  return false;
 }
 
 function isJsonValue(value: unknown): value is JsonValue {
@@ -300,7 +274,6 @@ function subagentStepFramesOf(
 
 export {
   conversationIdFromUpdate,
-  isTranscriptForPrompt,
   normalizeTranscriptArgs,
   subagentConversationIdFromText,
   subagentStepFramesOf,

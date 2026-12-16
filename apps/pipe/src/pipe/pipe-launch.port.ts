@@ -24,6 +24,8 @@ interface PipeCommandBindings {
   runAcp(argv: readonly string[]): Promise<number>;
   /** The hook `agy` runs before a schedule or a command (`acp/acp-launch-witness.adapter.ts`). */
   runAcpLaunchHook(argv: readonly string[]): Promise<number>;
+  /** What a launch shim asks for its own start (`acp/acp-launch-start.adapter.ts`). */
+  runAcpLaunchStart(argv: readonly string[]): number;
   runCodex(argv: readonly string[]): Promise<number>;
   runSyncAgy(argv: readonly string[]): Promise<void>;
 }
