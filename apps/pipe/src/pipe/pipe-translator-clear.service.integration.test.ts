@@ -24,7 +24,7 @@ import {
 } from "./_pipe-clear-scene.ts";
 import type { FakeProcess } from "./_pipe-host.ts";
 import { SCOPE, until } from "./_pipe-scene.ts";
-import { replayedLinesMatch } from "./_pipe-switch-scene.ts";
+import { acceptSwitch, replayedLinesMatch } from "./_pipe-switch-scene.ts";
 
 /*
  * A `/clear` typed in a Desktop session that runs on a translator (Gemini through `--acp`, GPT through `--codex`)
@@ -89,6 +89,7 @@ for (const scene of [
       await until(() => host.started.length === THIRD, "switched to plain Claude");
       const [, , plain] = host.started;
       expect(plain?.argv).toContain(`--resume=${newId}`);
+      await acceptSwitch(plain, "r-fable");
       plain?.end({ code: 0, signal: undefined });
       expect(await running).toBe(0);
     });

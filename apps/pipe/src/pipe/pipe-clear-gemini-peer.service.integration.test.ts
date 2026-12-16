@@ -17,6 +17,7 @@ import {
 import { beforeReset, control, feedThrough, type Scene } from "./_pipe-drain-scene.ts";
 import { childInput } from "./_pipe-live-codex.ts";
 import { until } from "./_pipe-scene.ts";
+import { acceptSwitch } from "./_pipe-switch-scene.ts";
 
 function backend(
   opening: PromiseWithResolvers<void>,
@@ -172,6 +173,7 @@ async function finishBothBeforeSelection(scene: Scene, gemini: Gemini): Promise<
   );
   gemini.savedA.resolve();
   await until(() => inputOf(scene.host.started[1]).includes(SET_FABLE), "model changed");
+  await acceptSwitch(scene.host.started[1], "r-fable");
 }
 
 test("a translated selection waits for both human tasks behind a native peer", async () => {

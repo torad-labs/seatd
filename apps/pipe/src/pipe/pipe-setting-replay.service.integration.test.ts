@@ -3,7 +3,7 @@ import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { answerDrain } from "./_pipe-clear-scene.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { inScene, PROGRAM, until } from "./_pipe-scene.ts";
-import { cliArgv, switchPlan, TRANSLATOR, wireHost } from "./_pipe-switch-scene.ts";
+import { acceptSwitch, cliArgv, switchPlan, TRANSLATOR, wireHost } from "./_pipe-switch-scene.ts";
 import {
   DESKTOP_SESSION,
   INITIALIZE,
@@ -26,9 +26,9 @@ const DENIAL =
   '{"type":"control_request","request_id":"rule","request":{"subtype":"apply_flag_settings","settings":{"permissions":{"deny":["mcp__ccd_session__start_session"]}}}}';
 
 test.each([
-  { program: TRANSLATOR, args: TRANSLATOR_ARGS, change: PLAIN },
-  { program: PROGRAM, args: PLAIN_ARGS, change: SET_TRANSLATOR },
-])("only settings accepted by $program survive replacement", async ({ program, args, change }) => {
+  { program: TRANSLATOR, args: TRANSLATOR_ARGS, change: PLAIN, changeId: "back" },
+  { program: PROGRAM, args: PLAIN_ARGS, change: SET_TRANSLATOR, changeId: "r1" },
+])("only settings accepted by $program survive replacement", async ({ program, args, change, changeId }) => {
   await inScene({ pipeSpawn: switchPlan(program, args) }, async ({ daemon, host, deps }) => {
     wireHost(host);
     const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
@@ -70,6 +70,7 @@ test.each([
     );
     const [, next] = host.started;
     const replayed = next?.read?.join("");
+    await acceptSwitch(next, changeId);
     next?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
     expect(replayed).toContain('"deny":["mcp__ccd_session__start_session"]');

@@ -4,6 +4,7 @@ import { BRIEF, CODEX, inputOf, launchArgsOn, onSession, SET_FABLE, typed } from
 import { beforeReset, control, feedThrough, type Scene } from "./_pipe-drain-scene.ts";
 import { attachCodex } from "./_pipe-live-codex.ts";
 import { until } from "./_pipe-scene.ts";
+import { acceptSwitch } from "./_pipe-switch-scene.ts";
 
 const BODY = 160_000;
 const SPLIT = 85_000;
@@ -109,6 +110,7 @@ for (const route of ["stock anonymous", "streamed late UUID"]) {
                 "selection reached replacement",
               );
               before = scene.seen();
+              await acceptSwitch(scene.host.started[1], "r-fable");
             } else {
               code = await exitAfterBrief(scene);
               before = scene.seen();
@@ -160,6 +162,7 @@ test("a selection can interrupt a lone running Codex turn without claiming it fi
           expect.stringContaining('"is_error":true'),
         ]);
         expect(called).toHaveLength(1);
+        await acceptSwitch(scene.host.started[1], "r-fable");
       } finally {
         edge.closeIncoming();
         await codex.stop();

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { inScene, PROGRAM, until } from "./_pipe-scene.ts";
-import { cliArgv, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
+import { acceptSwitch, cliArgv, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
 import { DESKTOP_SESSION } from "./_pipe-turn-scene.ts";
 import { runPipe } from "./pipe-run.service.ts";
 
@@ -111,6 +111,7 @@ test("a program that put itself in plan mode hands plan to its replacement, not 
     expect(translator?.argv.at(-1)).toBe("--permission-mode=plan");
     expect(translator?.argv).not.toContain("bypassPermissions");
 
+    await acceptSwitch(translator, "r1");
     translator?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });
@@ -135,6 +136,7 @@ test("the mode a program moved to after Desktop set one is the mode its replacem
     const [, translator] = host.started;
     expect(translator?.argv.at(-1)).toBe("--permission-mode=acceptEdits");
 
+    await acceptSwitch(translator, "r1");
     translator?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });
@@ -158,6 +160,7 @@ test("a mode Desktop sets after the program said one is the mode its replacement
     const [, translator] = host.started;
     expect(translator?.argv.at(-1)).toBe("--permission-mode=plan");
 
+    await acceptSwitch(translator, "r1");
     translator?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });
@@ -183,6 +186,7 @@ test("a mode the program moves to while it is being stopped for the switch is th
     const [, translator] = host.started;
     expect(translator?.argv.at(-1)).toBe("--permission-mode=plan");
 
+    await acceptSwitch(translator, "r1");
     translator?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });

@@ -140,6 +140,7 @@ test("a Desktop session whose stdout init reports a /clear beats a lagging sessi
     await until(() => host.started.length === SECOND_LAUNCH, "swapped");
     const [, translator] = host.started;
     expect(resumedBy(translator?.argv)).toEqual([`--resume=${CLEARED_ID}`]);
+    await acceptSwitch(translator, "r1");
     translator?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });
@@ -160,6 +161,7 @@ test("a Desktop session with no session record on disk still switches into the c
     await until(() => host.started.length === SECOND_LAUNCH, "swapped");
     const [, translator] = host.started;
     expect(resumedBy(translator?.argv)).toEqual([`--resume=${CLEARED_ID}`]);
+    await acceptSwitch(translator, "r1");
     translator?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });
@@ -191,6 +193,7 @@ test("multiple clears across model swaps always resume the newest conversation",
     expect(resumedBy(firstTranslator?.argv)).toEqual([`--resume=${CLEARED_ID}`]);
     expect(resumedBy(plain?.argv)).toEqual([`--resume=${CLEARED_ID}`]);
     expect(resumedBy(secondTranslator?.argv)).toEqual([`--resume=${SECOND_CLEARED_ID}`]);
+    await acceptSwitch(secondTranslator, "r3");
     secondTranslator?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });
@@ -214,6 +217,7 @@ test("a fresh Desktop session cleared before post-clear init reaches stdout stil
     await until(() => host.started.length === SECOND_LAUNCH, "swapped");
     const [, translator] = host.started;
     expect(resumedBy(translator?.argv)).toEqual([`--resume=${CLEARED_ID}`]);
+    await acceptSwitch(translator, "r1");
     translator?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });
@@ -238,6 +242,7 @@ test("a fresh Desktop session whose post-clear init reaches stdout beats a laggi
     await until(() => host.started.length === SECOND_LAUNCH, "swapped");
     const [, translator] = host.started;
     expect(resumedBy(translator?.argv)).toEqual([`--resume=${CLEARED_ID}`]);
+    await acceptSwitch(translator, "r1");
     translator?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });
