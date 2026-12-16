@@ -111,8 +111,9 @@ function reportTimeout(command: SeatWaitCommand, context: Pick<CommandContext, "
 
 function reportClosed(command: SeatWaitCommand, context: CommandContext, detail: string | undefined): number {
   let reason = `connection ended while waiting on ${command.seat}`;
-  if (detail !== undefined && detail.length > 0) {
-    reason = `${reason}: ${detail}`;
+  const cause = detail ?? context.client.failure?.reason;
+  if (cause !== undefined && cause.length > 0) {
+    reason = `${reason}: ${cause}`;
   }
   return reportFailure(context.report, {
     failure: {

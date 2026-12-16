@@ -53,6 +53,20 @@ describe("seatd wait event-driven blocking", () => {
   });
 });
 
+test("a stream ending between status reads reports the client's failure reason", async () => {
+  const rig = startWaitDaemon();
+  const time = manualClock();
+  const waiting = runWaitAgainst(rig, { until: ["idle"], timeoutMs: undefined, clock: time.clock });
+  try {
+    await settledWithin(untilBlocked(rig, time, 1));
+  } finally {
+    rig.stop();
+  }
+  const result = await settledWithin(waiting);
+  expect(result.code).toBe(EXIT_CODE.refused);
+  expect(result.out.join(" ")).toContain("the daemon closed the connection");
+});
+
 describe("seatd wait wakeups", () => {
   test("after quiet rechecks, the seat's exit still wakes the wait at once", async () => {
     const rig = startWaitDaemon();
