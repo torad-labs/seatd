@@ -86,8 +86,12 @@ function seatMarksOf(sources: MarkSources, seat: SeatName): SeatMarks {
 }
 
 /**
- * For each seat, the processes and declarations of every seat in its folder, where a neighbour that could have
- * written its transcript works. A declaration that cannot be read could be anywhere, so it counts in every folder.
+ * For each seat, the processes and declarations of every seat whose folder is written as the same string as its own:
+ * the folder the seat's program was launched in, as its row says. That is where a neighbour that could have written
+ * its transcript usually works, but contention is judged by where each process works, through symlinks. A program
+ * started in another folder than its seat's (`-C`, a folder it chose itself, a resume from elsewhere), and one folder
+ * spelled two ways (a trailing slash, a symlink), fall outside this mark and are seen by the minute look instead. A
+ * declaration that cannot be read could be anywhere, so it counts in every folder.
  */
 function folderMarksOf(
   rows: readonly Pick<SeatSummary, "seat" | "pid" | "run" | "hasExited" | "workDir">[],
@@ -96,7 +100,9 @@ function folderMarksOf(
   const byFolder = new Map<string, string[]>();
   const everywhere: string[] = [];
   const add = (folder: string, mark: string): void => {
-    byFolder.set(folder, [...(byFolder.get(folder) ?? []), mark]);
+    const marks = byFolder.get(folder) ?? [];
+    marks.push(mark);
+    byFolder.set(folder, marks);
   };
   const running = new Map(rows.map((row): [SeatName, string] => [row.seat, String(row.workDir)]));
   for (const row of rows) {
@@ -104,7 +110,8 @@ function folderMarksOf(
   }
   for (const read of declarations) {
     if (read.ok) {
-      // A running seat's declaration counts where its process works, which is how its folder is written there.
+      // A running seat's declaration counts under its row's folder string, which its declared folder may spell
+      // otherwise; a stopped seat's, under its declared folder.
       const folder = running.get(read.value.seat) ?? read.value.workDir;
       add(folder, `${read.value.seat}:${read.value.updatedAt}`);
     } else {
