@@ -27,13 +27,7 @@ const REPEATS = 3;
 /** Events before a close or a hang-up that nobody has read. */
 const UNREAD_EVENTS = 20;
 
-/** The longest a test waits for a failure to show, in milliseconds. */
-const FAILURE_WAIT_MS = 5000;
-
-/** How often it looks, in milliseconds. */
-const FAILURE_POLL_MS = 5;
-
-/** The fake daemon does not hold back what a full socket refuses, so it pauses between sends. */
+/** Yield between bursts so a healthy consumer can read while the sender is active. */
 const SMALL_EVENT_PAUSE_EVERY = 128;
 
 type FakeDaemon = ReturnType<typeof startFakeDaemon>;
@@ -80,13 +74,6 @@ async function flood(
   }
 }
 
-async function waitForFailure(client: SeatdClient): Promise<void> {
-  const deadline = Date.now() + FAILURE_WAIT_MS;
-  while (client.failure === undefined && Date.now() < deadline) {
-    await Bun.sleep(FAILURE_POLL_MS);
-  }
-}
-
 function reasonOf(client: SeatdClient): string | undefined {
   return client.failure?.reason;
 }
@@ -97,7 +84,7 @@ test("events nobody reads end the connection with an overload failure, and the a
   try {
     expect(await subscribe(client)).toBe(true);
     await flood(daemon, CLIENT_EVENT_LIMITS.maxEvents + EXTRA_EVENTS, String);
-    await waitForFailure(client);
+    expect(await subscribe(client)).toBe(false);
     expect(client.failure?.kind).toBe("transport");
     expect(reasonOf(client)).toContain("overloaded");
     expect(reasonOf(client)).toContain("skipped silently");
@@ -120,7 +107,7 @@ test("a few very large events also end the connection, by weight, long before th
   try {
     expect(await subscribe(client)).toBe(true);
     await flood(daemon, LARGE_CHUNK_COUNT, () => LARGE_CHUNK, 1);
-    await waitForFailure(client);
+    expect(await subscribe(client)).toBe(false);
     expect(reasonOf(client)).toContain("overloaded");
     const seen = await drain(client);
     expect(seen.length).toBeLessThan(LARGE_CHUNK_COUNT);
@@ -156,7 +143,7 @@ for (const [name, frameOf] of HEAVY_FRAMES) {
         daemon.send(frameOf(LARGE_CHUNK));
         await Bun.sleep(0);
       }
-      await waitForFailure(client);
+      expect(await subscribe(client)).toBe(false);
       expect(reasonOf(client)).toContain("overloaded");
       expect((await drain(client)).length).toBeLessThan(LARGE_CHUNK_COUNT);
     } finally {
@@ -211,7 +198,7 @@ test("one connection overloading leaves another consumer's connection working", 
     await flood(slowDaemon, CLIENT_EVENT_LIMITS.maxEvents + EXTRA_EVENTS, String);
     await flood(healthyDaemon, HEALTHY_EVENTS, (n) => `h${n}`);
     await reading;
-    await waitForFailure(slow);
+    expect(await subscribe(slow)).toBe(false);
     expect(slow.failure).toBeDefined();
     expect(healthy.failure).toBeUndefined();
     expect(healthyEvents).toEqual(Array.from({ length: HEALTHY_EVENTS }, (_value, n) => `h${n}`));
@@ -230,7 +217,7 @@ test("closing the client after an overload still hands over the admitted events,
   try {
     expect(await subscribe(client)).toBe(true);
     await flood(daemon, CLIENT_EVENT_LIMITS.maxEvents + EXTRA_EVENTS, String);
-    await waitForFailure(client);
+    expect(await subscribe(client)).toBe(false);
     expect(reasonOf(client)).toContain("overloaded");
     client.close();
     const seen = await drain(client);
@@ -267,7 +254,6 @@ test("closing the socket from the daemon's side still hands over the events alre
     await flood(daemon, UNREAD_EVENTS, String);
     expect(await subscribe(client)).toBe(true);
     daemon.disconnect();
-    await waitForFailure(client);
     expect(await drain(client)).toEqual(numbered(UNREAD_EVENTS));
   } finally {
     client.close();

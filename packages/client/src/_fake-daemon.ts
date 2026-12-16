@@ -2,6 +2,7 @@ import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { describeFailure } from "./client-failure.ts";
 import { createSeatdClient, type SeatdClient } from "./seatd-client.ts";
+import { drainOutbound } from "./socket-transport.ts";
 
 /**
  * The daemon the client's integration tests talk to: a real unix socket and a daemon that speaks
@@ -103,22 +104,29 @@ export function startFakeDaemon(script: DaemonScript, hooks?: FakeDaemonHooks): 
   let writeBytes: ((bytes: Uint8Array) => void) | undefined;
   let hangUp: (() => void) | undefined;
 
+  // Replies and events share one ordered stream. A short write, common on macOS, must not splice
+  // the next frame into the middle of this one or silently skip a numbered event.
+  const pending: Uint8Array[] = [];
+  const flush = (socket: Bun.Socket<undefined>): void =>
+    drainOutbound(pending, (bytes) => socket.write(bytes));
   const server = Bun.listen({
     unix: socketPath,
     socket: {
       binaryType: "uint8array",
       open(socket: Bun.Socket<undefined>): void {
         writeBytes = (bytes: Uint8Array): void => {
-          socket.write(bytes);
+          pending.push(bytes);
+          if (pending.length === 1) {
+            flush(socket);
+          }
         };
         hangUp = (): void => {
           socket.end();
         };
       },
-      data(socket: Bun.Socket<undefined>, chunk: Uint8Array): void {
-        const reply = frameWriterOf((bytes: Uint8Array): void => {
-          socket.write(bytes);
-        });
+      drain: flush,
+      data(_socket: Bun.Socket<undefined>, chunk: Uint8Array): void {
+        const reply = frameWriterOf((bytes) => writeBytes?.(bytes));
         for (const frame of decoder.push(chunk).frames) {
           if (frame.kind === "payload" && isJsonObject(frame.payload)) {
             script(frame.payload, reply);
@@ -126,6 +134,7 @@ export function startFakeDaemon(script: DaemonScript, hooks?: FakeDaemonHooks): 
         }
       },
       close(): void {
+        pending.length = 0;
         writeBytes = undefined;
         hangUp = undefined;
         hooks?.closed?.();
