@@ -34,19 +34,6 @@ function frameAbout(at: number): string {
   return `${FRAME}${String(at)}`;
 }
 
-/** The line a violation is about, and where it sits; none when it is about no line. */
-function lineAbout(
-  trace: Trace,
-  about: string | undefined,
-): { readonly at: number; readonly line: JsonRecord } | undefined {
-  const at = Number((about ?? "").slice(FRAME.length));
-  const event = trace[at];
-  if (!about?.startsWith(FRAME) || event?.kind !== "frame") {
-    return undefined;
-  }
-  return { at, line: event.line };
-}
-
 /** The running launch, and for each launch the models it took since its current turn began. */
 interface Running {
   launch: number | undefined;
@@ -194,4 +181,4 @@ function isResultShownAfterTaken(trace: Trace, replies: readonly PickerReply[]):
   );
 }
 
-export { heldShownViolations, isResultShownAfterTaken, lineAbout, shownModelsOf, takenShownViolations };
+export { heldShownViolations, isResultShownAfterTaken, takenShownViolations };

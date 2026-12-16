@@ -6,19 +6,11 @@ import { agyModeOf } from "./acp-permission-mode.policy.ts";
 import { detachDeadAcpSession, dropPendingPermissions } from "./acp-session-detach.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
 
-async function reviveAfterEndedMode(state: AcpSessionState, requestId: string, mode: string): Promise<void> {
-  state.permissionMode = mode;
-  const revived = await state.ensureLive(state.lastParsedMcp);
-  if (state.isClosed) {
-    return;
-  }
-  if (revived === undefined) {
-    throw new Error(state.unusableReason ?? "agy is unavailable");
-  }
-  state.deps.writeLine(controlOk(requestId));
-}
-
-/** Sets the mode, and the `agy` mode that goes with it (`agyModeOf`); a mode `agy` refuses is not set. */
+/**
+ * Sets the mode, and the `agy` mode that goes with it (`agyModeOf`); a mode `agy` refuses is not set. An `agy` that
+ * ends under the change leaves the session as one that ended before it: the mode is the session's, and the next open,
+ * which the next message or change makes in its turn, puts `agy` in it. No `agy` is started here, outside that turn.
+ */
 async function handleSetPermissionMode(
   state: AcpSessionState,
   requestId: string,
@@ -37,10 +29,7 @@ async function handleSetPermissionMode(
     });
     if (answer.kind === "ended") {
       detachDeadAcpSession(state, live.connection);
-      await reviveAfterEndedMode(state, requestId, mode);
-      return;
-    }
-    if (answer.kind !== "result") {
+    } else if (answer.kind !== "result") {
       throw new Error(`set_permission_mode: agy did not take mode ${agyMode}`);
     }
   }

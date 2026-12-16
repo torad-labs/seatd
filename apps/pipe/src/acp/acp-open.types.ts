@@ -62,12 +62,11 @@ interface OpenSessionOptions {
   readonly serverNames: readonly string[];
   readonly mcp: McpEvidence;
   readonly currentModel: string;
-  readonly currentEffort?: string | undefined;
   /**
-   * The session holds no effort, so the open asks `agy` for none, not the launch's either: a level `agy` refused is
-   * not asked for again at every reopen.
+   * The effort the session holds, which the open asks `agy` for; none asks for none, not the launch's either: a level
+   * `agy` refused is not asked for again at every reopen.
    */
-  readonly hasNoEffort?: boolean | undefined;
+  readonly currentEffort: string | undefined;
   readonly permissionMode: string;
   readonly resumeSessionId?: string | undefined;
   readonly shouldSkipSystemInit?: boolean | undefined;

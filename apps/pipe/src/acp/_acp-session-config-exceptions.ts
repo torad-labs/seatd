@@ -1,11 +1,6 @@
-import { type LaunchFlags, OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
+import type { LaunchFlags } from "./_acp-model-config.ts";
 import type { Trace } from "./_acp-model-trace.ts";
-import {
-  isJoinedOpenClaim,
-  isJoinedOpenShown,
-  isLaunchFlagAnswer,
-  isRefusedAtOpenFor,
-} from "./_acp-session-config-conditions.ts";
+import { isLaunchFlagAnswer } from "./_acp-session-config-conditions.ts";
 import type { Invariant } from "./_acp-session-invariants.ts";
 import type { ModelOp } from "./_acp-session-model-ops.ts";
 
@@ -28,83 +23,7 @@ interface Exception {
   readonly flags?: LaunchFlags;
 }
 
-const ARGON_NAME: string = OFFERED_MODELS[1]?.desktop ?? UNOFFERED_MODEL;
-
-const JOINED_WHY =
-  "A model or effort change sent while an open is in flight (here one a permission-mode change started when agy " +
-  "ended under it, reviveAfterEndedMode) joins that open (ensureLiveSession is single-flight). The open was " +
-  "snapshotted with the session's earlier value, so the change is asked for afterwards by the resync " +
-  "(resyncModeAndModel, resyncEffortAndMcp), which ignores agy's refusal; answerByOpening then answers success, " +
-  "and the session holds and reports the value agy refused. #104.";
-const JOINED_CITE = "answerByOpening, ensureLiveSession, resyncModeAndModel, resyncEffortAndMcp";
-const JOINED_MODEL: readonly ModelOp[] = [
-  { kind: "initialize" },
-  { kind: "user" },
-  { kind: "finish", end: "end_turn" },
-  { kind: "slow_open", isSlow: true },
-  { kind: "mode", mode: "plan" },
-  { kind: "exit", isPromptFirst: false },
-  { kind: "set_model", isOffered: false, pick: 0 },
-  { kind: "deliver" },
-];
-const JOINED_EFFORT: readonly ModelOp[] = [
-  { kind: "initialize" },
-  { kind: "user" },
-  { kind: "finish", end: "end_turn" },
-  { kind: "slow_open", isSlow: true },
-  { kind: "mode", mode: "plan" },
-  { kind: "exit", isPromptFirst: false },
-  { kind: "effort", level: "max" },
-  { kind: "deliver" },
-];
-const ARGON_FLAGS: LaunchFlags = { model: ARGON_NAME, effort: undefined };
-
-interface Shown {
-  readonly subject: string;
-  readonly minimal: readonly ModelOp[];
-  readonly flags?: LaunchFlags;
-}
-
-/** #104, one entry for each way it shows: the change's own answer, and a settings read after it. */
-const JOINED_SHOWN: readonly Shown[] = [
-  { subject: "a model answered as taken that agy does not hold", minimal: JOINED_MODEL },
-  {
-    subject: "settings naming a model agy does not hold",
-    minimal: [...JOINED_MODEL, { kind: "get_settings" }],
-  },
-  {
-    subject: "an effort answered as taken that agy does not hold",
-    minimal: JOINED_EFFORT,
-    flags: ARGON_FLAGS,
-  },
-  {
-    subject: "settings naming an effort agy does not hold",
-    minimal: [...JOINED_EFFORT, { kind: "get_settings" }],
-    flags: ARGON_FLAGS,
-  },
-];
-
-const JOINED_OPEN: readonly Exception[] = JOINED_SHOWN.map(
-  (shown): Exception => ({
-    invariant: "no answer claims a model or an effort agy refused or does not hold",
-    verdict: "defect",
-    why: JOINED_WHY,
-    cite: JOINED_CITE,
-    holdsFor: isJoinedOpenClaim,
-    ...shown,
-  }),
-);
-
 const CONFIG_EXCEPTIONS: readonly Exception[] = [
-  {
-    invariant: "what Desktop is shown names the model agy holds",
-    subject: "a line naming a model the running agy does not hold",
-    verdict: "defect",
-    why: `${JOINED_WHY} The next turn's lines name that model while agy runs on the one it kept.`,
-    cite: JOINED_CITE,
-    holdsFor: isJoinedOpenShown,
-    minimal: [...JOINED_MODEL, { kind: "user" }],
-  },
   {
     invariant: "no answer claims a model or an effort agy refused or does not hold",
     subject: "a change answered before initialize, which agy then refused",
@@ -118,21 +37,6 @@ const CONFIG_EXCEPTIONS: readonly Exception[] = [
     holdsFor: isLaunchFlagAnswer,
     minimal: [{ kind: "set_model", isOffered: false, pick: 0 }, { kind: "initialize" }],
   },
-  {
-    invariant: "a refused change's error carries agy's own reason",
-    subject: "an error leaving out agy's refusal of model at open",
-    verdict: "defect",
-    why:
-      "A change made with no agy running starts agy with what the session holds. When that open fails because agy " +
-      "refuses the model, the reply is the open's reason, built from a fixed prefix (seatd-pipe: agy refused initial " +
-      "model <id>) with agy's own words only in the log (sendInitialConfig). A running agy's refusal reaches Desktop " +
-      "in its words (unusableReasonOf). #106.",
-    cite: "sendInitialConfig, configureAndSettle, answerByOpening",
-    holdsFor: isRefusedAtOpenFor("model"),
-    minimal: [{ kind: "initialize" }, { kind: "effort", level: "medium" }],
-    flags: { model: UNOFFERED_MODEL, effort: undefined },
-  },
-  ...JOINED_OPEN,
 ];
 
 export type { Exception };

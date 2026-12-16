@@ -1,5 +1,4 @@
 import type { AcpConnection, AcpMcpServer, AgyCommand, JsonRecord, ParsedMcpServers } from "./acp.types.ts";
-import { upstreamModelOf } from "./acp-args.policy.ts";
 import {
   ensureModelIds,
   mcpFolderNamesOf,
@@ -25,8 +24,9 @@ import { mergeSlashCommands } from "./acp-skills.policy.ts";
 
 /*
  * The live `agy acp` connection of one Desktop session: opens or reopens it single-flight on demand (a failed open
- * is reported for that turn and retried on the next), re-syncs config mutated concurrently during open, and offers
- * Desktop agy's commands plus the skills on disk.
+ * is reported for that turn and retried on the next), re-syncs a permission mode or MCP servers changed during the
+ * open, and offers Desktop agy's commands plus the skills on disk. A model or effort change waits for an open in
+ * flight rather than changing what it opens (`acp-session-configuration.service.ts`).
  */
 
 interface OpenedSnapshot {
@@ -52,59 +52,37 @@ async function loadDiscoveredSkills(state: AcpSessionState): Promise<void> {
   }
 }
 
-async function resyncModeAndModel(
+/** Puts the opened `agy` in a permission mode Desktop chose while it opened; false when `agy` did not take it. */
+async function resyncMode(
   state: AcpSessionState,
   live: LiveSession,
   opened: OpenedSnapshot,
 ): Promise<boolean> {
-  if (state.permissionMode !== opened.openedPermissionMode) {
-    const agyMode = agyModeOf(state.permissionMode);
-    if (agyMode !== undefined) {
-      const answer = await live.connection.request("session/set_mode", {
-        sessionId: live.acpSessionId,
-        modeId: agyMode,
-      });
-      if (answer.kind !== "result") {
-        detachDeadAcpSession(state, live.connection);
-        state.unusableReason = `agy did not take permission mode ${agyMode}`;
-        return false;
-      }
-    }
+  if (state.permissionMode === opened.openedPermissionMode) {
+    return true;
   }
-  if (state.currentModel !== opened.openedModel && state.currentModel.startsWith(state.deps.prefix)) {
-    const upstream = upstreamModelOf(state.currentModel, live.roster, state.deps.prefix);
-    const answer = await live.connection.request("session/set_config_option", {
-      sessionId: live.acpSessionId,
-      configId: "model",
-      value: upstream,
-    });
-    if (answer.kind === "ended") {
-      detachDeadAcpSession(state, live.connection);
-      return false;
-    }
-    if (answer.kind === "result") {
-      live.drawer.setModel(state.currentModel);
-    }
+  const agyMode = agyModeOf(state.permissionMode);
+  if (agyMode === undefined) {
+    return true;
+  }
+  const answer = await live.connection.request("session/set_mode", {
+    sessionId: live.acpSessionId,
+    modeId: agyMode,
+  });
+  if (answer.kind !== "result") {
+    detachDeadAcpSession(state, live.connection);
+    state.unusableReason = `agy did not take permission mode ${agyMode}`;
+    return false;
   }
   return true;
 }
 
-async function resyncEffortAndMcp(
+/** Hands the opened `agy` the MCP servers Desktop changed while it opened; false when it is no longer the live one. */
+async function resyncMcp(
   state: AcpSessionState,
   live: LiveSession,
   opened: OpenedSnapshot,
 ): Promise<boolean> {
-  if (state.currentEffort !== opened.openedEffort && state.currentEffort !== undefined) {
-    const answer = await live.connection.request("session/set_config_option", {
-      sessionId: live.acpSessionId,
-      configId: "thought_level",
-      value: state.currentEffort,
-    });
-    if (answer.kind === "ended") {
-      detachDeadAcpSession(state, live.connection);
-      return false;
-    }
-  }
   if (state.lastParsedMcp !== opened.effectiveMcp) {
     const step = async (): Promise<void> => {
       if (state.isClosed || state.live !== live) {
@@ -146,10 +124,10 @@ async function adoptOpenedSession(
   state.resumeSessionId = live.sessionId;
   state.hasEmittedSystemInit = true;
   live.drawer.setMcpServerNames(sessionCardServerNamesOf(options.effectiveMcp, state.ownMcpServers));
-  if (!(await resyncModeAndModel(state, live, options))) {
+  if (!(await resyncMode(state, live, options))) {
     return;
   }
-  if (!(await resyncEffortAndMcp(state, live, options))) {
+  if (!(await resyncMcp(state, live, options))) {
     return;
   }
   showOwnedSchedules(state, live.drawer);
@@ -179,7 +157,6 @@ async function spawnLiveAcp(
       mcp: mcpViewOf(state),
       currentModel: options.openedModel,
       currentEffort: options.openedEffort,
-      hasNoEffort: options.openedEffort === undefined,
       permissionMode: options.openedPermissionMode,
       resumeSessionId: state.resumeSessionId,
       shouldSkipSystemInit: state.hasEmittedSystemInit,
@@ -287,6 +264,12 @@ async function ensureLiveSession(
   state.liveOpening = opening;
   try {
     return await opening;
+  } catch (error: unknown) {
+    if (state.live === undefined) {
+      // An open that threw failed as one that returned none did: the session is past its launch flags, and says why.
+      state.unusableReason = describeError(error);
+    }
+    throw error;
   } finally {
     state.liveOpening = undefined;
     if (state.live === undefined) {

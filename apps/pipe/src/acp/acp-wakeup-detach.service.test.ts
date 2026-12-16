@@ -122,6 +122,7 @@ test("detachLive closes an active unsolicited self-turn, writes idle/not-busy, a
     brief: () => undefined,
     mcp: { applied: [], toolsListedAt: () => undefined },
     currentModel: state.currentModel,
+    currentEffort: state.currentEffort,
     permissionMode: state.permissionMode,
     sessionRecord: state.sessionRecord,
     commands: () => [],
