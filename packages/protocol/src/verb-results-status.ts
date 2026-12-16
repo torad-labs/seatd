@@ -1,4 +1,4 @@
-import { isJsonObjectValue } from "./field-readers.ts";
+import { isJsonObjectValue, strictOptionalBooleanField } from "./field-readers.ts";
 import type { IsolationSummary } from "./isolation.types.ts";
 import { readIsolation } from "./isolation-summary.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
@@ -71,6 +71,15 @@ function readStatusScreen(section: JsonObject): ParseResult<StatusScreen> {
   const hash = requireString(section, "hash");
   if (!hash.ok) {
     return hash;
+  }
+  // A malformed flag is refused rather than read as a whole screen: it exists to warn, and a lenient reading
+  // would turn the warning off.
+  const isIncomplete = strictOptionalBooleanField(section, "isIncomplete");
+  if (!isIncomplete.ok) {
+    return isIncomplete;
+  }
+  if (isIncomplete.value === true) {
+    return ok({ hash: hash.value, isIncomplete: true });
   }
   return ok({ hash: hash.value });
 }
@@ -217,6 +226,11 @@ export interface StatusProcess {
 
 export interface StatusScreen {
   readonly hash: string;
+  /**
+   * Present only when the terminal produced output this screen never received (a flood the holder dropped, or a
+   * replay it cut): the frame may not show what the program drew until a whole replay rebuilds it.
+   */
+  readonly isIncomplete?: true;
 }
 
 export interface StatusEpisode {

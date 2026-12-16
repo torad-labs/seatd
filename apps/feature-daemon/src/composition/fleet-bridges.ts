@@ -113,7 +113,7 @@ export function createStatusProcessBridge(seats: Pick<SeatService, "summary">): 
   };
 }
 
-/** Status's screen section: the frame's hash, and the last line with anything on it. */
+/** Status's screen section: the frame's hash, the last line with anything on it, and whether output is missing. */
 export function createStatusScreenBridge(screens: ScreenService): StatusScreenPort {
   return {
     readHash: (seat: SeatName): ReturnType<StatusScreenPort["readHash"]> => {
@@ -130,6 +130,7 @@ export function createStatusScreenBridge(screens: ScreenService): StatusScreenPo
       }
       return contentRows(frame.value.frame).at(-1)?.trim();
     },
+    isIncomplete: (seat: SeatName): boolean => screens.isIncomplete(seat),
   };
 }
 

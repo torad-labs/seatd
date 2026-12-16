@@ -225,6 +225,8 @@ export interface ScreenService {
    * Marking a seat with no screen does nothing.
    */
   markTruncated(seat: SeatName): void;
+  /** Whether the seat's screen is marked as missing output (`markTruncated`); false for a seat with no screen. */
+  isIncomplete(seat: SeatName): boolean;
   /**
    * Bytes that redraw the seat's screen as it stands, and finish what the parser is part way through, for the
    * terminal holder's checkpoint (20-terminal-holder.md section 5). Undefined when it has no screen, holds a
@@ -309,6 +311,7 @@ export function createScreenService(deps: ScreenServiceDeps): ScreenService {
     markTruncated: (seat: SeatName): void => {
       markScreenTruncated(runtime, seat);
     },
+    isIncomplete: (seat: SeatName): boolean => runtime.screens.get(seat)?.isTruncated === true,
     checkpoint: (seat: SeatName): ScreenDrawing | undefined => drawScreen(runtime, seat),
     restore: (seat: SeatName, replay: ScreenReplay): void => {
       restoreScreen(runtime, { seat, replay });

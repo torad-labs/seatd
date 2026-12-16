@@ -28,10 +28,13 @@ function orNull<Value extends JsonValue>(value: Value | undefined): Value | null
   return value ?? null;
 }
 
-/** The screen section: its hash, or `null` where the seat has no screen yet. */
+/** The screen section: its hash and any missing-output flag, or `null` where the seat has no screen yet. */
 function screenWire(screen: StatusScreen | undefined): JsonObject | null {
   if (screen === undefined) {
     return null;
+  }
+  if (screen.isIncomplete === true) {
+    return { hash: screen.hash, isIncomplete: true };
   }
   return { hash: screen.hash };
 }

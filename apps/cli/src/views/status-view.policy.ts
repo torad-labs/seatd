@@ -20,6 +20,17 @@ function sourceTag(source: string): Piece[] {
   return ["  ", toned("dim", `[${source}]`)];
 }
 
+/** The screen: its hash, or that there is none, and a warning when output never reached it. */
+function screenValue(screen: StatusResult["screen"]): Piece[] {
+  if (screen === undefined) {
+    return ["none"];
+  }
+  if (screen.isIncomplete === true) {
+    return [screen.hash, "  ", toned("warn", "output missing; may not match the terminal")];
+  }
+  return [screen.hash];
+}
+
 /** The process: its pid, or that there is none, and whether it runs or how it ended. */
 function processValue(result: StatusResult): Piece[] {
   const section = result.process;
@@ -98,7 +109,7 @@ function statusFields(result: StatusResult, now: number | undefined): Field[] {
   }
   fields.push(
     { label: "process", value: [...processValue(result), ...sourceTag(result.processSource)] },
-    { label: "screen", value: [result.screen?.hash ?? "none", ...sourceTag(result.screenSource)] },
+    { label: "screen", value: [...screenValue(result.screen), ...sourceTag(result.screenSource)] },
     { label: "episode", value: [episodeText(result.episode), ...sourceTag(result.episodeSource)] },
     { label: "declaration", value: [declarationText(result), ...sourceTag(result.declarationSource)] },
   );
