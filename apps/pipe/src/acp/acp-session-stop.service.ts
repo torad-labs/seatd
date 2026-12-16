@@ -114,7 +114,11 @@ interface CommandStop extends RowStop {
   readonly token: string;
 }
 
-function noteDelivered(state: AcpSessionState, stop: CommandStop): void {
+function applyCommandStop(
+  state: AcpSessionState,
+  stop: CommandStop,
+  how: "delivered" | "stopped" | "unreported",
+): void {
   if (state.isClosed || state.live !== stop.live) {
     return;
   }
@@ -123,13 +127,12 @@ function noteDelivered(state: AcpSessionState, stop: CommandStop): void {
   if (taskId === undefined) {
     return;
   }
-  drawer.noteStopPending(taskId);
-}
-
-/** Ends the task as stopped in the drawer that asked, if it is still the session's. */
-function endStopped(state: AcpSessionState, stop: RowStop): void {
-  if (state.live === stop.live) {
-    stop.live.drawer.endStoppedTask(stop.taskId);
+  if (how === "delivered") {
+    drawer.noteStopPending(taskId);
+  } else if (how === "stopped") {
+    drawer.endStoppedTask(taskId);
+  } else {
+    drawer.endUnconfirmedTask(taskId);
   }
 }
 
@@ -141,7 +144,7 @@ function endStopped(state: AcpSessionState, stop: RowStop): void {
  */
 async function endOnceSeen(
   state: AcpSessionState,
-  stop: RowStop,
+  stop: CommandStop,
   late: { readonly ended: Promise<boolean>; readonly how: "stopped" | "unreported" },
 ): Promise<void> {
   const hasEnded = await late.ended;
@@ -153,16 +156,10 @@ async function endOnceSeen(
   if (!hasEnded) {
     return;
   }
-  if (late.how === "unreported") {
-    if (!state.isClosed && state.live === stop.live) {
-      stop.live.drawer.endUnconfirmedTask(stop.taskId);
-    }
-    return;
+  if (late.how === "stopped") {
+    await Bun.sleep(state.deps.stopSettleMs ?? STOP_SETTLE_MS);
   }
-  await Bun.sleep(state.deps.stopSettleMs ?? STOP_SETTLE_MS);
-  if (!state.isClosed) {
-    endStopped(state, stop);
-  }
+  applyCommandStop(state, stop, late.how);
 }
 
 /**
@@ -189,17 +186,17 @@ async function stopCommandTask(
   const result = await launches.stopCommand({
     taskId: target.taskId,
     token,
-    noteDelivered: (): void => noteDelivered(state, command),
+    noteDelivered: (): void => applyCommandStop(state, command, "delivered"),
   });
   if (result.outcome === "stopped") {
-    endStopped(state, stop);
+    applyCommandStop(state, command, "stopped");
     answer(state, stop, { owner: "command", outcome: "stopped" });
     return;
   }
   if (result.outcome !== "pending" && result.outcome !== "uncertain") {
     // Nothing was signalled. A group verified gone is the end of a command no one is left to report the end of.
-    if (result.outcome === "none" && state.live === stop.live) {
-      stop.live.drawer.endUnconfirmedTask(stop.taskId);
+    if (result.outcome === "none") {
+      applyCommandStop(state, command, "unreported");
     }
     answer(state, stop, { owner: "command", outcome: result.outcome });
     return;
@@ -212,7 +209,7 @@ async function stopCommandTask(
   const isRetired = stop.live.drawer.trackedCommandOf(record, token) === undefined;
   answer(state, stop, { owner: "command", outcome: result.outcome, isRetired });
   // Not an immediate reply still under way: the request is answered, and a command may outlive the session.
-  void endOnceSeen(state, stop, { ended: result.ended, how }).catch((error: unknown): void => {
+  void endOnceSeen(state, command, { ended: result.ended, how }).catch((error: unknown): void => {
     state.deps.log(
       `seatd-pipe: stop_task ${stop.taskId}: its late end was not drawn (${describeError(error)})`,
     );
