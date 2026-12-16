@@ -25,6 +25,8 @@ interface ProcessState {
   isDisposed: boolean;
   /** Why the terminal takes no input just now, as a holder that is away would not. */
   refusal: InputRefusal | undefined;
+  /** Who hears that output was dropped before it reached the seat, as a holder's flood isolation reports it. */
+  gapListener: (() => void) | undefined;
   resolveExit(exit: SeatExit): void;
 }
 
@@ -67,6 +69,18 @@ function emitChunk(state: ProcessState, chunk: Uint8Array): void {
   }
 }
 
+/** Where the process reports output dropped before the seat read it, and the test's hand that drops it. */
+function outputGapsOf(state: ProcessState): Pick<MemoryProcess, "onOutputGap" | "dropOutput"> {
+  return {
+    onOutputGap: (listener: () => void): void => {
+      state.gapListener = listener;
+    },
+    dropOutput: (): void => {
+      state.gapListener?.();
+    },
+  };
+}
+
 function createMemoryProcess(spec: ProcessSpec, pid: number): MemoryProcess {
   const state: ProcessState = {
     written: [],
@@ -77,6 +91,7 @@ function createMemoryProcess(spec: ProcessSpec, pid: number): MemoryProcess {
     hasExited: false,
     isDisposed: false,
     refusal: undefined,
+    gapListener: undefined,
     resolveExit: () => undefined,
   };
   const exited = new Promise<SeatExit>((resolve) => {
@@ -119,6 +134,7 @@ function createMemoryProcess(spec: ProcessSpec, pid: number): MemoryProcess {
     onData: (next: (chunk: Uint8Array) => void): void => {
       listenTo(state, next);
     },
+    ...outputGapsOf(state),
     emit: (chunk: Uint8Array): void => {
       emitChunk(state, chunk);
     },
@@ -146,6 +162,8 @@ export interface MemoryProcess extends SeatProcess {
   emit(chunk: Uint8Array): void;
   /** The terminal takes no input, for `reason`, until this is called with undefined. A refused write is not kept. */
   refuseInput(reason: InputRefusal | undefined): void;
+  /** Output the program wrote was dropped before the seat read it: the seat hears an output gap, as from a holder. */
+  dropOutput(): void;
   /** The process ends. Only the first exit counts. */
   exit(exit: SeatExit): void;
 }

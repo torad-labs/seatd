@@ -2,6 +2,7 @@ import { isolationFields } from "@seatd/protocol/isolation-summary";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
 import { writeSeatLaunchSection } from "@seatd/protocol/seat-launch";
+import { type StatusPressure, statusPressureFields } from "@seatd/protocol/status-pressure";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import type { SeatArguments } from "@seatd/protocol/verbs-seat-or-nothing";
 import { invalidSeatNameFailure, renderScreenHash, seatUnknownFailure } from "@seatd/protocol/wire-refusals";
@@ -12,6 +13,7 @@ import type { StatusService } from "./status.service.ts";
 import type {
   StatusEpisodeSnapshot,
   StatusFailure,
+  StatusPressureSnapshot,
   StatusResult,
   StatusScreenSnapshot,
   StoredDeclaration,
@@ -55,6 +57,18 @@ function declarationSectionOf(declaration: StoredDeclaration | undefined): JsonO
   };
 }
 
+/** The run's pressure as the wire carries it: only what is set, and nothing at all for a quiet seat. */
+function pressureOf(pressure: StatusPressureSnapshot | undefined): StatusPressure | undefined {
+  if (pressure === undefined) {
+    return undefined;
+  }
+  return {
+    ...(pressure.inputBlocked !== undefined && { inputBlocked: pressure.inputBlocked }),
+    inputRefused: [...pressure.inputRefused].map(([reason, count]) => ({ reason, count })),
+    outputGaps: pressure.outputGaps,
+  };
+}
+
 /**
  * One status object (§5), every section beside the source that produced it. An absent section is
  * `null` and its source says `none`. The declaration section names provider, working directory,
@@ -62,7 +76,8 @@ function declarationSectionOf(declaration: StoredDeclaration | undefined): JsonO
  * it and held to a budget: every process of this user reads it in `/proc/<pid>/cmdline` already, and a seat
  * whose program draws nothing can be told apart by nothing else. The assistant text comes from a transcript
  * tail of up to 4 MiB, so it is held to `MAX_LAST_ASSISTANT_BYTES`: its newest end is kept, led by
- * `LAST_ASSISTANT_CUT_MARKER` when anything was cut.
+ * `LAST_ASSISTANT_CUT_MARKER` when anything was cut. The run's pressure follows `launch`, last, and only when
+ * something in it is set, so a quiet seat's reply is what it was before the section existed.
  */
 function statusObjectOf(status: StatusResult): JsonObject {
   const { process, screen, episode, declaration } = status;
@@ -90,8 +105,14 @@ function statusObjectOf(status: StatusResult): JsonObject {
       source: status.lastAssistant.source,
     },
   };
+  const pressure = statusPressureFields(pressureOf(status.pressure));
   if (status.activity === undefined) {
-    return { ...result, work: status.work ?? null, launch: writeSeatLaunchSection(status.launch) };
+    return {
+      ...result,
+      work: status.work ?? null,
+      launch: writeSeatLaunchSection(status.launch),
+      ...pressure,
+    };
   }
   return {
     ...result,
@@ -116,6 +137,7 @@ function statusObjectOf(status: StatusResult): JsonObject {
     work: status.work ?? null,
     // What the seat runs and who started it, after `work` (15-fleet-commands.md §5).
     launch: writeSeatLaunchSection(status.launch),
+    ...pressure,
   };
 }
 

@@ -26,4 +26,24 @@ interface WriteOptions {
   beforeTyping?(): void;
 }
 
-export type { SeatWriteFailure, WriteOptions, WriteOutcome };
+/**
+ * What pressure cost one generation of a seat, counted from its start (`seat-pressure.service.ts`): the input its
+ * terminal refused, by reason, and how often the terminal holder dropped output it never delivered. A new generation
+ * starts from nothing, and so does every generation a restarted daemon takes over: the counts live in this daemon.
+ */
+interface SeatPressureCounts {
+  readonly inputRefused: Map<InputRefusal, number>;
+  outputGaps: number;
+}
+
+/** The pressure on a seat's generation now, and what it cost since the generation began. */
+interface SeatPressure {
+  /** Why a keystroke written now would be refused; undefined when it would be taken, or the seat is not live. */
+  readonly inputBlocked: InputRefusal | undefined;
+  /** Caller input refused since the generation began, by reason, each reason in the order it first happened. */
+  readonly inputRefused: ReadonlyMap<InputRefusal, number>;
+  /** How often the terminal holder reported dropping output this seat's screen and observers never received. */
+  readonly outputGaps: number;
+}
+
+export type { SeatPressure, SeatPressureCounts, SeatWriteFailure, WriteOptions, WriteOutcome };

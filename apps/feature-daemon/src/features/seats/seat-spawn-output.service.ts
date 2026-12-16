@@ -3,6 +3,7 @@ import type { SpawnRequest } from "./seat.types.ts";
 import type { SeatGeneration } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
+import { countOutputGap } from "./seat-pressure.service.ts";
 import type { SpawnFailure } from "./seat-service-deps.port.ts";
 
 /** Open before launch so the requested log receives the process's first output byte. */
@@ -45,6 +46,7 @@ export function listen(generation: SeatGeneration, seatProcess: SeatProcess): vo
   const { core, seat, runtime } = generation;
   const { clock, logger, screens } = core.deps;
   seatProcess.onOutputGap?.(() => {
+    countOutputGap(runtime);
     if (runtime.isFeeding) {
       logger.warn("terminal output is incomplete; waiting for a clean replay", { seat });
       screens.markTruncated(seat);

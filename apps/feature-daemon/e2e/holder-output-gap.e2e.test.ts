@@ -1,7 +1,7 @@
 import { expect, test } from "@seatd/host/_seated-tests";
 import { type CaptureResult, readCaptureResult } from "@seatd/protocol/verb-capture";
 import type { ReadScreenResult } from "@seatd/protocol/verb-results-seat-input";
-import type { StatusScreen } from "@seatd/protocol/verb-results-status";
+import type { StatusPressure, StatusScreen } from "@seatd/protocol/verb-results-status";
 import { CSI } from "@seatd/screen-engine/terminal-style";
 import type { MemoryTerminal } from "#features/seats/terminal-holder.memory.ts";
 import { createCleanups } from "./_cleanups.ts";
@@ -19,7 +19,11 @@ async function screenOf(daemon: BootedDaemon): Promise<StatusScreen | undefined>
   return unwrap(await daemon.host.status(seat)).screen;
 }
 
-test("capture and status report loss until a clean handover restores the bytes the live queue missed", async () => {
+async function pressureOf(daemon: BootedDaemon): Promise<StatusPressure | undefined> {
+  return unwrap(await daemon.host.status(seat)).pressure;
+}
+
+test("capture and status report loss until a clean handover restores the bytes the live queue missed; the run's drop stays counted until the daemon that heard it stops", async () => {
   const cleanups = createCleanups();
   try {
     const rig = memoryHolderRig(cleanups);
@@ -31,18 +35,22 @@ test("capture and status report loss until a clean handover restores the bytes t
     terminal.emit(encoder.encode("before "));
     expect((await capture(first)).isTruncated).toBe(false);
     expect(await screenOf(first)).not.toHaveProperty("isIncomplete");
+    expect(await pressureOf(first)).toBeUndefined();
     terminal.evict(encoder.encode("missing "));
     terminal.emit(encoder.encode("after"));
     const live = await capture(first);
     expect(live.isTruncated).toBe(true);
     expect(live.text).toContain("before after");
     expect(await screenOf(first)).toMatchObject({ isIncomplete: true });
+    expect(await pressureOf(first)).toEqual({ outputGaps: 1 });
     await first.stop();
     const second = await rig.bootOver(home, holder);
     const restored = await capture(second);
     expect(restored.isTruncated).toBe(false);
     expect(restored.text).toContain("before missing after");
     expect(await screenOf(second)).not.toHaveProperty("isIncomplete");
+    // The count is this daemon's: the next one starts the run it takes over from nothing.
+    expect(await pressureOf(second)).toBeUndefined();
     expect(unwrap(await second.host.list()).seats.find((row) => row.seat === seat)?.pid).toBe(pid);
   } finally {
     await cleanups.runAll();

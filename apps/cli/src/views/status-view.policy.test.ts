@@ -62,6 +62,41 @@ describe("what a person reads of a screen output never reached", () => {
   });
 });
 
+describe("what a person reads of a seat under pressure", () => {
+  test("a quiet seat has no pressure row", () => {
+    expect(rowsOf(status).some((row) => row.startsWith("pressure"))).toBe(false);
+  });
+
+  test("input refused now, what was refused this run by reason, and dropped output share one row", () => {
+    const rows = rowsOf({
+      ...status,
+      pressure: {
+        inputBlocked: "holderBacklogged",
+        inputRefused: [
+          { reason: "holderBacklogged", count: 3 },
+          { reason: "holderLost", count: 1 },
+        ],
+        outputGaps: 2,
+      },
+    });
+    expect(rows).toContain(
+      "pressure     input refused now: holder not reading; input refused this run: holder not reading 3, lost mid-send, may be typed 1; output dropped this run: 2",
+    );
+  });
+
+  test("a reason this build does not know is shown as the daemon named it", () => {
+    const rows = rowsOf({ ...status, pressure: { inputRefused: [{ reason: "holderAsleep", count: 1 }] } });
+    expect(rows).toContain("pressure     input refused this run: holderAsleep 1");
+  });
+
+  test("the row is toned as a warning", () => {
+    const colored = statusBlock({ ...status, pressure: { outputGaps: 1 } }, { ...WIDE, isColor: true }).find(
+      (line) => plainText(line).includes("output dropped"),
+    );
+    expect(colored?.some((piece) => typeof piece !== "string" && piece.tone === "warn")).toBe(true);
+  });
+});
+
 describe("what a person reads of a status", () => {
   test("every section with its source, the last text set in under the rows, and no state of the agent claimed", () => {
     expect(rowsOf(status)).toEqual([

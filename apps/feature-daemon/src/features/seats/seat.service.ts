@@ -24,8 +24,8 @@ import { recoverOpenEpisodes } from "./seat-drain.service.ts";
 import { exitedSeatFacts } from "./seat-exited.service.ts";
 import type { HolderReturnListener } from "./seat-handover.service.ts";
 import { holdingParts, type SeatDrainOptions } from "./seat-holding-parts.service.ts";
-import { replyToSeat, writeNowToSeat, writeToSeat } from "./seat-input.service.ts";
-import type { SeatWriteFailure, WriteOptions } from "./seat-input.types.ts";
+import { seatWrites } from "./seat-input.service.ts";
+import type { SeatPressure, SeatWriteFailure, WriteOptions } from "./seat-input.types.ts";
 import { isolationControls } from "./seat-isolation-controls.service.ts";
 import {
   isNameTaken,
@@ -39,6 +39,7 @@ import {
 import type { ExternalLaunch } from "./seat-pipe.port.ts";
 import type { PipeAdoptRefusal } from "./seat-pipe-launch.port.ts";
 import { createPipeLaunches, type PipeLaunches } from "./seat-pipes.service.ts";
+import { seatPressure } from "./seat-pressure.service.ts";
 import { checkSeatProcess, type SeatProcessCheck } from "./seat-process-check.service.ts";
 import {
   isSeatAlive,
@@ -179,6 +180,11 @@ export interface SeatService {
   list(): readonly SeatSummary[];
   /** The one seat's row of `list`, or undefined for a seat the daemon does not hold. */
   summary(seat: SeatName): SeatSummary | undefined;
+  /**
+   * The pressure on the seat's current generation and what it cost since it began, or undefined for a seat the
+   * daemon holds no generation of (`seat-pressure.service.ts`).
+   */
+  pressure(seat: SeatName): SeatPressure | undefined;
   isAlive(seat: SeatName): boolean;
   /** True while the seat is starting or running: alive, and not being killed. */
   isAttachable(seat: SeatName): boolean;
@@ -302,10 +308,7 @@ export function createSeatService(deps: SeatServiceDeps): SeatService {
     ...isolationControls(core),
     pipes: pipeLaunchesOf(core),
     isPipeSeat: (seat: SeatName) => core.runtimes.get(seat)?.external !== undefined,
-    write: (seat: SeatName, bytes: Uint8Array, options?: WriteOptions) =>
-      writeToSeat(core, { seat, bytes }, options),
-    writeNow: (seat: SeatName, bytes: Uint8Array) => writeNowToSeat(core, { seat, bytes }),
-    reply: (seat: SeatName, bytes: Uint8Array) => replyToSeat(core, { seat, bytes }),
+    ...seatWrites(core),
     delegateTerminalReplies: (seat: SeatName) => delegateTerminalReplies(core, seat),
     resize: (seat: SeatName, size: GridSize) => resizeSeat(core, { seat, size }),
     signal: (seat: SeatName, signal: SeatSignal) => signalSeat(core, { seat, signal }),
@@ -315,6 +318,7 @@ export function createSeatService(deps: SeatServiceDeps): SeatService {
     forgetExited: (seat: SeatName) => forgetExitedSeat(core, seat),
     list: () => listSeats(core),
     summary: (seat: SeatName) => seatSummary(core, seat),
+    pressure: (seat: SeatName) => seatPressure(core, seat),
     isAlive: (seat: SeatName) => isSeatAlive(core, seat),
     isAttachable: (seat: SeatName) => isSeatAttachable(core, seat),
     isNameHeld: (seat: SeatName) => isSeatNameHeld(core, seat),

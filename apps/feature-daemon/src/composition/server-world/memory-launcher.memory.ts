@@ -51,6 +51,8 @@ function faultingProcess(child: SeatProcess, inner: SeatLauncherMemory, faults: 
     stopExact: (clock: Clock): Promise<boolean> => child.stopExact?.(clock) ?? Promise.resolve(false),
     signal: (signal: SeatSignal) => child.signal(signal),
     onData: (listener: (chunk: Uint8Array) => void) => child.onData(listener),
+    inputRefusal: (byteLength: number) => child.inputRefusal?.(byteLength),
+    onOutputGap: (listener: () => void) => child.onOutputGap?.(listener),
     [Symbol.dispose]: () => child[Symbol.dispose](),
   };
 }

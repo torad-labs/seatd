@@ -273,3 +273,23 @@ describe("--json speaks the wire's names for whoami", () => {
     expect(JSON.stringify(whoamiWire({ seat: "host" }))).toBe('{"seat":"host"}');
   });
 });
+
+describe("--json speaks the wire's names for a seat's pressure", () => {
+  test("a seat's pressure follows launch under the daemon's keys, and a quiet seat carries none", () => {
+    const pressed = statusWire({
+      ...status,
+      pressure: {
+        inputBlocked: "holderBacklogged",
+        inputRefused: [{ reason: "holderBacklogged", count: 3 }],
+        outputGaps: 1,
+      },
+    });
+    expect(pressed.pressure).toEqual({
+      inputBlocked: "holderBacklogged",
+      inputRefused: { holderBacklogged: 3 },
+      outputGaps: 1,
+    });
+    expect(Object.keys(pressed).at(-1)).toBe("pressure");
+    expect(statusWire(status)).not.toHaveProperty("pressure");
+  });
+});
