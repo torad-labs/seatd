@@ -1,30 +1,19 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { createDeclarationRepositorySqlite } from "#adapters/sqlite/declaration.sqlite.ts";
-import { createSeatNameRepositorySqlite } from "#adapters/sqlite/seat-name.sqlite.ts";
-import { openSeatdDatabase } from "#adapters/sqlite/seatd-database.ts";
-import type { DeclarationRepository } from "#features/declarations/declaration.repository.ts";
-import type { DeclarationRead, StoredDeclaration } from "#features/declarations/declaration.types.ts";
-import type { SeatNameFold } from "#features/seats/seat.service.ts";
 import { createWorkspaceRepositoryMemory } from "#features/workspaces/workspace.repository.memory.ts";
-import type { EpisodeId } from "#kernel/episode-id.ts";
-import type { SeatName } from "#kernel/seat-name.ts";
 import {
-  createSeatWorld,
-  exitsHeard,
-  type SeatWorld,
-  seatNamed,
-  spawnRequest,
-  until,
-} from "./_seat-world.ts";
-import {
-  type DaemonConnection,
-  holdWriteLock,
-  newSeatdFile,
-  openDaemonConnection,
-  refuseWrites,
-  seatStoresOver,
-} from "./_seatd-file.ts";
-import { createSeatRenames, foldRenamedSeat } from "./seat-renames.ts";
+  type Daemon,
+  daemonOver as daemonOn,
+  declarationOf,
+  declaredAfterRestart,
+  LAUNCHED,
+  processEnds,
+  RENAMED,
+  renamedRunning,
+  renamesAfterRestart,
+} from "./_seat-renames-disk.ts";
+import { spawnRequest, until } from "./_seat-world.ts";
+import { holdWriteLock, newSeatdFile, refuseWrites } from "./_seatd-file.ts";
+import { createSeatRenames } from "./seat-renames.ts";
 
 /*
  * A seat's rename over `seatd.db` on disk, when the disk refuses a write (33-session-names.md sections 3 to 5): a
@@ -33,9 +22,6 @@ import { createSeatRenames, foldRenamedSeat } from "./seat-renames.ts";
  * the root wires them, the episodes, the journal, the stored renames and the declarations on one connection.
  */
 
-const LAUNCHED = seatNamed("eli-1");
-const RENAMED = seatNamed("seatd-dev-composer");
-const DECLARED_AT = 1000;
 /** How long a drain may take before a seat it waits on counts as unsettled. */
 const DRAIN_DEADLINE_MS = 15_000;
 
@@ -44,85 +30,8 @@ afterAll(() => {
   cleanup.dispose();
 });
 
-function declarationOf(seat: SeatName): StoredDeclaration {
-  return {
-    seat,
-    provider: "claude",
-    workDir: "/home/m/eli",
-    model: undefined,
-    effort: "high",
-    extraArgs: [],
-    harnessSessionId: undefined,
-    endpoint: undefined,
-    declaredAt: DECLARED_AT,
-    updatedAt: DECLARED_AT,
-  };
-}
-
-function seatOfRead(read: DeclarationRead): SeatName {
-  if (read.ok) {
-    return read.value.seat;
-  }
-  return read.error.seat;
-}
-
-/** The seats `seatd.db` declares, as a daemon started over the file next reads them. */
-function declaredAfterRestart(path: string): SeatName[] {
-  using next = openSeatdDatabase({ path });
-  return createDeclarationRepositorySqlite({ database: next.database }).list().map(seatOfRead);
-}
-
-/** The renames `seatd.db` keeps, as a daemon started over the file next reads them. */
-function renamesAfterRestart(path: string): [SeatName, SeatName][] {
-  using next = openSeatdDatabase({ path });
-  return createSeatNameRepositorySqlite(next.database)
-    .list()
-    .map((entry) => [entry.seat, entry.name]);
-}
-
-interface Daemon {
-  readonly seatd: DaemonConnection;
-  readonly world: SeatWorld;
-  readonly declarations: DeclarationRepository;
-}
-
-/** A daemon over the file's connection: the seat service's stores, its stored renames, and the root's fold. */
-function daemonOn(seatd: DaemonConnection): Daemon {
-  const declarations = createDeclarationRepositorySqlite({ database: seatd.database });
-  const world: SeatWorld = createSeatWorld({
-    stores: seatStoresOver(seatd),
-    seatNames: createSeatNameRepositorySqlite(seatd.database),
-    onNameFolded: (fold: SeatNameFold): void => {
-      foldRenamedSeat(
-        { declarations, episodes: world.episodes, logger: world.logger, now: () => world.clock.now() },
-        fold,
-      );
-    },
-  });
-  return { seatd, world, declarations };
-}
-
-/** A daemon started over the file. */
 function daemonOver(path: string): Daemon {
-  return daemonOn(openDaemonConnection(path, cleanup));
-}
-
-/** `eli-1` declared, spawned and renamed while it runs. Answers its episode. */
-async function renamedRunning(daemon: Daemon): Promise<EpisodeId> {
-  daemon.declarations.put(declarationOf(LAUNCHED));
-  const spawned = await daemon.world.spawned(spawnRequest("eli-1"));
-  const renamed = daemon.world.seats.rename(LAUNCHED, RENAMED);
-  if (!renamed.ok || spawned.episode === undefined) {
-    throw new Error("the running seat was not renamed");
-  }
-  return spawned.episode;
-}
-
-/** The seat's process ends, and the exit is published. */
-async function processEnds(daemon: Daemon): Promise<void> {
-  const watched = daemon.world.watch(LAUNCHED);
-  daemon.world.launcher.processes.at(-1)?.exit({ code: 0, signal: undefined });
-  await until(() => exitsHeard(watched).length === 1);
+  return daemonOn(path, cleanup);
 }
 
 describe("a declared seat that is not running, renamed while the disk refuses part of the move", () => {

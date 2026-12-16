@@ -1,9 +1,23 @@
 import type { ResourceRepository } from "./seat-isolation.repository.ts";
 import type { Resource } from "./seat-isolation.types.ts";
+import type { MemoryCheckpoints } from "./seat-storage.memory.ts";
 
-export function memoryResources(): ResourceRepository {
+/**
+ * Isolation records in memory. The memory seat storage's transaction undoes their writes through `checkpoint`, as
+ * SQLite's undoes the record a refused rename wrote.
+ */
+export function memoryResources(): ResourceRepository & MemoryCheckpoints {
   const records = new Map<string, Resource>();
   return {
+    checkpoint: (): (() => void) => {
+      const saved = new Map(records);
+      return (): void => {
+        records.clear();
+        for (const [id, record] of saved) {
+          records.set(id, record);
+        }
+      };
+    },
     reserve(record: Resource): void {
       if (records.has(record.resourceId)) {
         throw new Error("duplicate resource");

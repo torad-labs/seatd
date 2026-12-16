@@ -7,6 +7,14 @@
  * (33-session-names.md section 5).
  */
 export interface SeatStorage {
-  /** Runs `run` as one transaction: its writes commit with it, and a throw undoes them all and reaches the caller. */
+  /**
+   * Runs `run` as one transaction: its writes commit with it, and a throw undoes them all and reaches the caller.
+   * Called inside another, it is a savepoint of it, and its throw undoes only its own writes when the error is the
+   * code's own or a refused statement. A failing disk is not: SQLite may end the whole enclosing transaction on
+   * SQLITE_FULL, SQLITE_IOERR, SQLITE_BUSY or SQLITE_NOMEM, and then nothing of it commits. So a nested call's throw
+   * is never swallowed by a caller that goes on writing in the enclosing one (`isInTransaction`).
+   */
   transaction<Outcome>(run: () => Outcome): Outcome;
+  /** Whether a transaction is open now, so a call made inside one is nested. */
+  isInTransaction(): boolean;
 }

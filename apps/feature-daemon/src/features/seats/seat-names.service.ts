@@ -250,6 +250,9 @@ export function foldSeatName(core: SeatCore, seat: SeatName): void {
   }
   calling.isFolded = true;
   const fold = { seat, name: calling.name, episode: calling.episode };
+  // A fold inside a caller's transaction leaves its failure to that caller: a failing disk may have ended the
+  // caller's transaction with the fold's, and writes after a swallowed error would land outside any transaction.
+  const isNested = core.deps.storage.isInTransaction();
   // The stored rename goes with the fold, in one transaction: a fold the store refuses keeps the rename, so the next
   // daemon folds it, and never ends the seat's exit early, so the seat still settles and its waiters hear.
   try {
@@ -258,6 +261,9 @@ export function foldSeatName(core: SeatCore, seat: SeatName): void {
       core.deps.onNameFolded?.(fold);
     });
   } catch (foldError) {
+    if (isNested) {
+      throw foldError;
+    }
     core.deps.logger.warn(
       "a renamed seat could not move to its new name; its rename is kept for the next daemon",
       {
@@ -285,29 +291,4 @@ export function endedSeatCalled(core: SeatCore, name: SeatName): SeatName | unde
     return undefined;
   }
   return seat;
-}
-
-/**
- * The renames a daemon before this one made, taken up once the terminal holder's seats are adopted: a seat whose
- * episode still runs is called by its new name again, and one whose process ended meanwhile folds. A pipe seat's
- * waits for its caller (`resumePipeSeatName`).
- */
-export function restoreSeatNames(core: SeatCore): void {
-  const stored = core.deps.seatNames?.list() ?? [];
-  // No holder hands on a pipe seat: its rename waits for its caller to register the process again.
-  for (const entry of stored.filter((kept) => !kept.isPipe)) {
-    core.callings.set(entry.seat, {
-      name: entry.name,
-      episode: entry.episode,
-      earlier: [entry.seat],
-      isFolded: false,
-    });
-    const record = core.deps.registry.get(entry.seat);
-    const isRunning = record?.episode === entry.episode && isSeatAlive(core, entry.seat);
-    if (isRunning && !isNameTaken(core, entry.name)) {
-      core.keysByName.set(entry.name, entry.seat);
-    } else {
-      releaseSeatName(core, entry.seat);
-    }
-  }
 }
