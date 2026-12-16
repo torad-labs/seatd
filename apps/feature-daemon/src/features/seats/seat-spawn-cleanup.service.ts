@@ -1,6 +1,7 @@
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatRecord } from "./seat.types.ts";
+import { releaseAfterChange } from "./seat-capacity.service.ts";
 import { isCurrent, type SeatCore, type SeatGeneration } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
@@ -138,6 +139,8 @@ function reapOrphanAttempt(
       }
       core.deps.registry.remove(seat);
       core.runtimes.delete(seat);
+      // The record left without a transition, so the slot it held is announced here.
+      releaseAfterChange(core);
     }
   }
 }

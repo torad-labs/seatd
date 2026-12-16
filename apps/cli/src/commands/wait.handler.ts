@@ -1,10 +1,9 @@
 import { assessedActivityState } from "@seatd/protocol/status-activity";
 import type { StatusResult } from "@seatd/protocol/verb-results-status";
 import type { CommandContext } from "../cli/command-context.types.ts";
-import type { CommandOf } from "../cli/command-line.policy.ts";
 import { EXIT_CODE, failureOf } from "../cli/exit-codes.policy.ts";
 import { reportFailure, reportSuccess, viewOf } from "../cli/report.service.ts";
-import type { WaitTargetState } from "../cli/wait-command.policy.ts";
+import type { SeatWaitCommand, WaitTargetState } from "../cli/wait-command.policy.ts";
 import { statusWire } from "../cli/wire-json.policy.ts";
 import { markLine } from "../style/blocks.policy.ts";
 import type { Look } from "../style/look.policy.ts";
@@ -91,7 +90,7 @@ function reportMatched(
   );
 }
 
-function reportTimeout(command: CommandOf<"wait">, context: CommandContext): number {
+function reportTimeout(command: SeatWaitCommand, context: CommandContext): number {
   return reportFailure(context.report, {
     failure: {
       exitCode: EXIT_CODE.deliveryFailed,
@@ -101,11 +100,7 @@ function reportTimeout(command: CommandOf<"wait">, context: CommandContext): num
   });
 }
 
-function reportClosed(
-  command: CommandOf<"wait">,
-  context: CommandContext,
-  detail: string | undefined,
-): number {
+function reportClosed(command: SeatWaitCommand, context: CommandContext, detail: string | undefined): number {
   let reason = `connection ended while waiting on ${command.seat}`;
   if (detail !== undefined && detail.length > 0) {
     reason = `${reason}: ${detail}`;
@@ -132,7 +127,7 @@ function recheckMsFor(until: readonly WaitTargetState[]): typeof STATUS_RECHECK_
 
 /** The exit code once the status settles the wait, or undefined while it does not. */
 async function settledByStatus(
-  command: CommandOf<"wait">,
+  command: SeatWaitCommand,
   context: CommandContext,
 ): Promise<number | undefined> {
   const current = await context.client.status(command.seat);
@@ -147,7 +142,7 @@ async function settledByStatus(
 }
 
 async function waitLoop(
-  command: CommandOf<"wait">,
+  command: SeatWaitCommand,
   context: CommandContext,
   wake: { readonly pump: EventPump; readonly options: WakeOptions },
 ): Promise<number> {
@@ -171,7 +166,7 @@ async function waitLoop(
 }
 
 async function waitCommand(
-  command: CommandOf<"wait">,
+  command: SeatWaitCommand,
   context: CommandContext,
   clock: WaitClock = SYSTEM_WAIT_CLOCK,
 ): Promise<number> {
