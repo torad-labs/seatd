@@ -88,7 +88,7 @@ test("a program replaced while its turn runs leaves Desktop a turn that ended, a
   const [init, assistant, ended, idle, ...afterSwitch] = seat.lines();
   expect([init, assistant]).toEqual([INIT_LINE, ASSISTANT_LINE]);
   expect(ended).toStartWith('{"type":"result","subtype":"error_during_execution","is_error":true');
-  expect(ended).toContain("The model was changed while this turn was running");
+  expect(ended).toContain("This turn was stopped to switch models.");
   expect(ended).toContain('"session_id":"s-1"');
   expect(idle).toStartWith('{"type":"system","subtype":"session_state_changed","state":"idle"');
   expect(afterSwitch).toEqual([INIT_LINE]);

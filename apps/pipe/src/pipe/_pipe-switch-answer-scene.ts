@@ -11,12 +11,14 @@ import { runAcpSession } from "../acp/acp-session.service.ts";
 import { FABLE, GEMINI, initOf, inputOf, launchArgsOn, onSession, typed } from "./_pipe-clear-scene.ts";
 import type { FakeProcess, Host } from "./_pipe-host.ts";
 import { SCOPE, until } from "./_pipe-scene.ts";
+import type { StandIn } from "./_pipe-stand-in.ts";
 
 /*
- * A Desktop session on plain Claude whose model the person switches to an `agy` model (32-pipe-seats.md section 2.1),
- * driven through the whole launcher with the production ACP translator as the replacement and only `agy` scripted.
- * `agy` takes one of its models and refuses the other, as an account without it does. Plain Claude is the test's
- * hand: it says what the test has it say.
+ * A Desktop session, on plain Claude unless the test says otherwise, whose model the person switches
+ * (32-pipe-seats.md section 2.1), driven through the whole launcher with the production ACP translator for every `agy`
+ * model and only `agy` scripted. `agy` takes one of its models and refuses the other, as an account without it does,
+ * and answers which model it opens on only once the test lets it. Plain Claude is the test's hand: it says what the
+ * test has it say.
  */
 
 const ARGON = "claude-antigravity--gem-4-argon";
@@ -41,15 +43,14 @@ interface RunningTranslator {
   stop(): Promise<void>;
 }
 
-/** An `agy` that opens on any model but argon, and answers a prompt with one line of text. */
-function scriptedAgy(prompts: string[]): ReturnType<typeof createFakeAgy> {
-  return createFakeAgy((method, params, self): AcpAnswer => {
-    if (
-      method === "session/set_config_option" &&
-      params.configId === "model" &&
-      params.value === ARGON_UPSTREAM
-    ) {
-      return { kind: "refused", code: REFUSED_CODE, message: NOT_OFFERED };
+/** An `agy` that opens on any model but argon once `gate` opens, and answers a prompt with one line of text. */
+function scriptedAgy(prompts: string[], gate: Promise<void>): ReturnType<typeof createFakeAgy> {
+  return createFakeAgy(async (method, params, self): Promise<AcpAnswer> => {
+    if (method === "session/set_config_option" && params.configId === "model") {
+      await gate;
+      if (params.value === ARGON_UPSTREAM) {
+        return { kind: "refused", code: REFUSED_CODE, message: NOT_OFFERED };
+      }
     }
     if (method === "session/new" || method === "session/resume") {
       return { kind: "result", result: ROSTER_RESULT };
@@ -83,11 +84,14 @@ async function readInput(
   await readInput(process, into, isOver);
 }
 
-function runTranslatorAs(process: FakeProcess): RunningTranslator {
+function runTranslatorAs(process: FakeProcess, gate: Promise<void>): RunningTranslator {
   const prompts: string[] = [];
   const stdin = createLineStream();
   const shutdown = Promise.withResolvers<void>();
-  const harness = createSessionHarness({ argv: translatorArgsOf(process.argv), agy: scriptedAgy(prompts) });
+  const harness = createSessionHarness({
+    argv: translatorArgsOf(process.argv),
+    agy: scriptedAgy(prompts, gate),
+  });
   let isOver = false;
   const session = runAcpSession(
     {
@@ -129,17 +133,32 @@ function runTranslatorAs(process: FakeProcess): RunningTranslator {
   };
 }
 
-/** A running session, its programs in the order started, and the translators among them. */
+/** A running session, its programs in the order started, the translators among them, and the daemon. */
 interface AnswerScene {
   readonly host: Host;
+  readonly daemon: StandIn;
   readonly running: Promise<number>;
   readonly native: FakeProcess | undefined;
   readonly translators: readonly RunningTranslator[];
   seen(): readonly string[];
+  /** Delivers `signal` to the launcher, as the system does. */
+  signal(name: string): void;
 }
 
 /** How a program the launcher starts fares: it runs as asked, or ends at once, as one that cannot run does. */
 type Fate = "runs" | "endsAtOnce";
+
+/** The session's launch and its programs: see `onClaudeSession`. */
+interface SceneOptions {
+  readonly firstLines?: readonly string[];
+  readonly fates?: readonly Fate[];
+  /** The model Desktop launched the session on; plain Claude Fable unless said. */
+  readonly on?: string;
+  /** Opens when `agy` may answer which model it opens on; open from the start unless given. */
+  readonly gate?: Promise<void>;
+  readonly hasSeatdLines?: boolean;
+  readonly hasPipeControl?: boolean;
+}
 
 /** A program ends on the first signal the launcher sends it; a translator stops reading and writing first. */
 function endOnSignal(host: Host, translators: readonly RunningTranslator[]): void {
@@ -159,28 +178,39 @@ function endOnSignal(host: Host, translators: readonly RunningTranslator[]): voi
 }
 
 /**
- * Runs `body` on a session Desktop launched on plain Claude, its first program up and on its own conversation. Every
- * program started for an `agy` model is the production translator; `fates` says, by start order, which end at once.
+ * Runs `body` on a session Desktop launched on `on`, its first program up and on its own conversation. Every program
+ * started for an `agy` model is the production translator; `fates` says, by start order, which end at once.
  */
 async function onClaudeSession(
   body: (scene: AnswerScene) => Promise<void>,
-  options?: { readonly firstLines?: readonly string[]; readonly fates?: readonly Fate[] },
+  options?: SceneOptions,
 ): Promise<void> {
   const translators: RunningTranslator[] = [];
+  const gate = options?.gate ?? Promise.resolve();
+  const on = options?.on ?? FABLE;
+  let deliver: (signal: string) => void = (): void => undefined;
   await onSession(
-    launchArgsOn(FABLE),
-    async ({ host, running, first, seen }) => {
+    launchArgsOn(on),
+    async ({ host, daemon, running, first, seen }) => {
       endOnSignal(host, translators);
-      first?.say(initOf(FORKED_ID, FABLE));
-      await until(() => seen().length > 0, "plain Claude said which conversation it is on");
+      if (first?.argv.includes("--acp") !== true) {
+        first?.say(initOf(FORKED_ID, on));
+      }
+      await until(() => seen().length > 0, "the first program said which conversation it is on");
+      const signal = (name: string): void => deliver(name);
       try {
-        await body({ host, running, native: first, translators, seen });
+        await body({ host, daemon, running, native: first, translators, seen, signal });
       } finally {
         await Promise.all(translators.map((each) => each.stop()));
       }
     },
     {
       ...(options?.firstLines !== undefined && { firstLines: options.firstLines }),
+      ...(options?.hasSeatdLines === true && { hasSeatdLines: true }),
+      ...(options?.hasPipeControl === true && { hasPipeControl: true }),
+      onSignal: (forward: (signal: string) => void): void => {
+        deliver = forward;
+      },
       onStart: (process: FakeProcess, index: number): void => {
         if (options?.fates?.[index] === "endsAtOnce") {
           process.end({ code: 1, signal: undefined });
@@ -188,7 +218,7 @@ async function onClaudeSession(
         }
         process.moveTo(SCOPE);
         if (process.argv.includes("--acp")) {
-          translators.push(runTranslatorAs(process));
+          translators.push(runTranslatorAs(process, gate));
         }
       },
     },
@@ -201,6 +231,25 @@ function answersTo(seen: readonly string[], requestId: string): readonly string[
     .map((line) => recordField(parseJsonRecordLine(line), "response"))
     .filter((response) => stringField(response, "request_id") === requestId)
     .map((response) => [stringField(response, "subtype"), stringField(response, "error")].join(" ").trim());
+}
+
+/** Plain Claude's echo of the message `uuid`, on its own conversation. */
+function echoOf(uuid: string): string {
+  return `{"type":"user","uuid":"${uuid}","isReplay":true,"session_id":"${FORKED_ID}","message":{"role":"user","content":"${uuid}"}}`;
+}
+
+/** Plain Claude's result for the message `uuid`. */
+function resultFor(uuid: string): string {
+  return `{"type":"result","subtype":"success","is_error":false,"session_id":"${FORKED_ID}","user_message_uuid":"${uuid}","result":"done"}`;
+}
+
+/** Desktop's results, as Desktop reads them: every one, or only those for the message `uuid`. */
+function resultsFor(seen: readonly string[], uuid?: string): readonly string[] {
+  return seen.filter(
+    (line) =>
+      line.startsWith('{"type":"result"') &&
+      (uuid === undefined || line.includes(`"user_message_uuid":"${uuid}"`)),
+  );
 }
 
 /** The model a started program was given, whichever way its flag is spelled. */
@@ -222,11 +271,14 @@ export {
   ARGON,
   ARGON_UPSTREAM,
   answersTo,
+  echoOf,
   FORKED_ID,
   modelOf,
   NEXT,
   NEXT_WORDS,
   onClaudeSession,
+  resultFor,
+  resultsFor,
   TO_ARGON,
   TO_GEMINI,
 };

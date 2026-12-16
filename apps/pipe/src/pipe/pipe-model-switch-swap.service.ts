@@ -3,8 +3,13 @@ import type { PipeModelSwitch } from "@seatd/protocol/verb-pipe-seat-results";
 import { stopAbandonedChild, stopOutgoingChild } from "./pipe-child-stop.service.ts";
 import { replacementArgvOf, rollbackArgvOf, withLauncherFlags } from "./pipe-model-launch.policy.ts";
 import { awaitAnswer } from "./pipe-model-switch-answer.service.ts";
-import { abortIfSignalled, inSwap, tellDaemon } from "./pipe-model-switch-span.service.ts";
-import type { PreviousProgram, SwapRequest, SwitchState } from "./pipe-model-switch-swap.types.ts";
+import { abortIfSignalled, inSwap, isFreshSessionFor, tellDaemon } from "./pipe-model-switch-span.service.ts";
+import type {
+  AnswerWait,
+  PreviousProgram,
+  SwapRequest,
+  SwitchState,
+} from "./pipe-model-switch-swap.types.ts";
 import type { ReplacedBy } from "./pipe-open-turn-words.policy.ts";
 import type { RelaySink, SwapResult } from "./pipe-relay.types.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
@@ -14,9 +19,12 @@ import { arrivalIn } from "./pipe-scope.service.ts";
 /*
  * Child lifecycle mechanics for `pipe-model-switch.service.ts`: stops the outgoing program, preserves
  * stop signals arriving mid-swap (aborting replacement and rollback cleanly), attempts rollback to the
- * previous program on replacement failure or once the replacement refuses the switch, kills any
+ * previous program on replacement failure or once the replacement does not take the switch, kills any
  * partially-started child on post-spawn error, and ensures `isSwitching` and `spawningChild` always reset cleanly.
  */
+
+/** How the launcher ends when neither a switch's replacement nor the program before it can go on. */
+const NEITHER_EXIT = { code: 1, signal: undefined } as const;
 
 interface StartSuccess {
   readonly child: PipeChild;
@@ -96,17 +104,6 @@ async function tryStartChild(
   }
 }
 
-async function isFreshSessionFor(
-  state: SwitchState,
-  targetSwitch: PipeModelSwitch | undefined,
-): Promise<boolean> {
-  return (
-    targetSwitch === undefined &&
-    state.sessionId !== undefined &&
-    (await state.deps.hasTranscript?.(state.sessionId, state.env)) === false
-  );
-}
-
 async function commitChild(
   state: SwitchState,
   committed: {
@@ -121,8 +118,8 @@ async function commitChild(
     readonly owed?: readonly string[] | undefined;
     watch(child: PipeChild): void;
     onTakenOver?(): void;
-    /** Takes the seat back to the program before, should the replacement refuse `line`. */
-    goBack?(): Promise<SwapResult>;
+    /** How the seat waits for the replacement to take `line`, and goes back should it not. */
+    readonly answering?: AnswerWait | undefined;
   },
 ): Promise<SwapResult> {
   await abortIfSignalled(state, committed.started.child);
@@ -147,7 +144,7 @@ async function commitChild(
     ...(committed.owed !== undefined && { owed: committed.owed }),
   });
   if (!committed.isRolledBack) {
-    if (committed.goBack === undefined || !awaitAnswer(state, committed.line, committed.goBack)) {
+    if (committed.answering === undefined || !awaitAnswer(state, committed.line, committed.answering)) {
       state.openTurn?.onControlLine(committed.line, true);
     }
     committed.onTakenOver?.();
@@ -194,7 +191,9 @@ async function replaceOrRollback(
       owed: request.openingLines?.owed,
       watch,
       ...(request.onTakenOver !== undefined && { onTakenOver: request.onTakenOver }),
-      ...(request.cause === "modelChange" && { goBack: () => goBack(state, request, previous) }),
+      ...(request.cause === "modelChange" && {
+        answering: { model, goBack: (): Promise<SwapResult> => goBack(state, request, previous) },
+      }),
     });
   }
   state.deps.err(`seatd-pipe: the program for ${model} could not be started: ${launched.error.reason}`);
@@ -252,7 +251,10 @@ async function rollBack(
   throw new Error(failed.reason);
 }
 
-/** Starts the program a switch replaced again, once the replacement refused the line it was started for. */
+/**
+ * Starts the program a switch replaced again, once the replacement refused the line it was started for or ended
+ * before it answered; Desktop was told already. When that program cannot start either, the launcher ends as neither.
+ */
 async function goBack(
   state: SwitchState,
   request: SwapRequest,
@@ -261,10 +263,14 @@ async function goBack(
   return await inSwap(state, async () => {
     await abortIfSignalled(state);
     await tellDaemon(state, { kind: "replacing" });
-    const exit = await stopOutgoingChild(state.deps, state.current);
-    const reason = `the program for ${request.model} refused the switch`;
+    await stopOutgoingChild(state.deps, state.current);
+    const reason = `the program for ${request.model} did not take the switch`;
     state.deps.err(`seatd-pipe: ${reason}; starting the program it replaced again`);
-    return await rollBack(state, request, { previous, failed: { reason, exit }, isAnswered: true });
+    return await rollBack(state, request, {
+      previous,
+      failed: { reason, exit: NEITHER_EXIT },
+      isAnswered: true,
+    });
   });
 }
 

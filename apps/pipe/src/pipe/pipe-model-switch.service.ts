@@ -17,6 +17,8 @@ import {
 import {
   decideAnswered,
   finishUnlessUnanswered,
+  forgetAnswer,
+  goBackOnEnd,
   settleHeldUnwritten,
   untilAnswered,
 } from "./pipe-model-switch-answer.service.ts";
@@ -77,9 +79,16 @@ function newCancelScope(
 function watchChild(state: SwitchState, child: PipeChild): void {
   void child.exited.then(
     (exit) => {
-      if (child === state.current && !state.isSwitching) {
-        state.onTerminal?.();
-        state.finished.resolve(exit);
+      const isRunning = (): boolean => child === state.current && !state.isSwitching;
+      const end = (): void => {
+        if (isRunning()) {
+          state.onTerminal?.();
+          state.finished.resolve(exit);
+        }
+      };
+      // A replacement that ends before it answers its switch is taken as refusing it.
+      if (isRunning() && !goBackOnEnd(state, end)) {
+        end();
       }
     },
     (error: unknown) => {
@@ -174,6 +183,7 @@ function switchDecision(
       ),
     untilAnswered: () => untilAnswered(state, line),
     onFailed: (): void => {
+      forgetAnswer(state, line);
       void settleFailedSwap(state, line, { model, by: "modelChange", hasTakenOver }).catch(
         (error: unknown) => {
           state.deps.err(`seatd-pipe: failed to settle failed swap for ${model}: ${describeError(error)}`);

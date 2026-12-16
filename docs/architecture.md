@@ -63,8 +63,10 @@ flowchart LR
   Desktop, the private receipt never does, and neither can start another program. Caller stdin EOF
   closes only input; the current program can still speak. Plain Claude handles its own clear.
   A model switch stands once the program started for it accepts the switch. Until it answers, messages
-  and other switches wait; a refusal starts the program it replaced again, as when the replacement
-  cannot start, so Desktop and the running program agree. No holder or screen parser is involved.
+  and other switches wait while Desktop's other requests and answers go on to it. A refusal, or the
+  program ending before it answers, starts the program it replaced again, as when the replacement
+  cannot start, so Desktop and the running program agree. If that program cannot start either, the
+  launcher tells Desktop the session ended and exits 1. No holder or screen parser is involved.
 
 [Harness profiles](harness-profiles.md) provide program-specific behavior as data, not code.
 See the [CLI reference](cli-reference.md) for the commands that operate on seats.

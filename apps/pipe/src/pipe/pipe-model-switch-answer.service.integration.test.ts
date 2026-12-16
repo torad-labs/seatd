@@ -6,11 +6,14 @@ import {
   type AnswerScene,
   ARGON_UPSTREAM,
   answersTo,
+  echoOf,
   FORKED_ID,
   modelOf,
   NEXT,
   NEXT_WORDS,
   onClaudeSession,
+  resultFor,
+  resultsFor,
   TO_ARGON,
   TO_GEMINI,
 } from "./_pipe-switch-answer-scene.ts";
@@ -18,22 +21,26 @@ import {
 /*
  * What a person sees when they switch a Desktop session's model and the program started for the new model answers
  * the switch (32-pipe-seats.md section 2.1), through the whole launcher with the production translator. A switch it
- * accepts stands: Desktop is told so and the next message runs on the new model. A switch it refuses leaves the
- * session on the program it replaced, as a replacement that cannot start does: Desktop is told why, the program that
- * runs is the one Desktop says, and the next message, even one sent before the answer came, reaches that program in
- * its own conversation. When that program cannot be started again either, the session ends and says so; it never
- * goes on with the program Desktop was told it is not using.
+ * accepts stands: Desktop is told so and the next message runs on the new model. A switch it refuses, or whose program
+ * ends before it answers, leaves the session on the program it replaced, as a replacement that cannot start does:
+ * Desktop is told why, the program that runs is the one Desktop says, and the next message, even one sent before the
+ * answer came, reaches that program in its own conversation. When that program cannot be started again either, the
+ * session ends and says so; it never goes on with the program Desktop was told it is not using.
  */
 
 const SECOND = 2;
 const THIRD = 3;
 const FOURTH = 4;
-const SIGTERM_EXIT = 143;
 const BRIEF = typed("Run the brief", "", "brief-1");
-/** The translator's answer when `agy` refuses the model it was opened with. */
 /** How the launcher ends the turn a switch stopped, as the turn's one result. */
-const TURN_STOPPED = "while this turn was running";
+const TURN_STOPPED = "This turn was stopped to switch models.";
+/** The translator's answer when `agy` refuses the model it was opened with: it says so and names the model. */
 const REFUSED = new RegExp(`^error .*refused .*${ARGON_UPSTREAM}`, "u");
+/** How the launcher ends when neither the switch's program nor the one before it can go on, and what it says. */
+const NEITHER_EXIT = 1;
+const NEITHER = "The session ended because neither the program for";
+/** Desktop's answer to a switch whose program ended before it answered. */
+const ENDED_UNANSWERED = `error The program for ${GEMINI} stopped before it took the switch, so the model was not changed.`;
 
 /** Where a switch left the session once it was answered: what Desktop was told, and the program that runs. */
 interface WhereLeft {
@@ -52,34 +59,17 @@ interface NextSeen {
   readonly prompts: number;
 }
 
-function echoOf(uuid: string): string {
-  return `{"type":"user","uuid":"${uuid}","isReplay":true,"session_id":"${FORKED_ID}","message":{"role":"user","content":"${uuid}"}}`;
-}
-
-function resultFor(uuid: string): string {
-  return `{"type":"result","subtype":"success","is_error":false,"session_id":"${FORKED_ID}","user_message_uuid":"${uuid}","result":"done"}`;
-}
-
-/** Desktop's results, as Desktop reads them: every one, or only those for the message `uuid`. */
-function resultsFor(seen: readonly string[], uuid?: string): readonly string[] {
-  return seen.filter(
-    (line) =>
-      line.startsWith('{"type":"result"') &&
-      (uuid === undefined || line.includes(`"user_message_uuid":"${uuid}"`)),
-  );
-}
-
-/** Once the switch to argon is answered and a third program started: what Desktop was told, and what runs. */
-async function afterRefusal(scene: AnswerScene): Promise<WhereLeft> {
+/** Once the switch `requestId` is answered and a third program started: what Desktop was told, and what runs. */
+async function afterRefusal(scene: AnswerScene, requestId = "to-argon"): Promise<WhereLeft> {
   const { host, seen } = scene;
-  await until(() => answersTo(seen(), "to-argon").length > 0, "Desktop heard the switch's answer");
+  await until(() => answersTo(seen(), requestId).length > 0, "Desktop heard the switch's answer");
   await until(() => host.started.length === THIRD, "the program the switch replaced started again");
   const [, translator, restarted] = host.started;
   if (restarted === undefined) {
     throw new Error("no third program");
   }
   return {
-    answers: answersTo(seen(), "to-argon"),
+    answers: answersTo(seen(), requestId),
     isReplacementStopped: translator?.signals.includes("SIGTERM") === true,
     model: modelOf(restarted),
     isTranslator: restarted.argv.includes("--acp"),
@@ -193,18 +183,44 @@ test("after a refused switch, a switch the replacement accepts still takes the s
   });
 });
 
-test("a refused switch whose replaced program cannot start again ends the session, and the waiting message is said unsent", async () => {
+test("a refused switch whose replaced program cannot start again ends the session, says so once, and the waiting message is said unsent", async () => {
   await onClaudeSession(
     async (scene) => {
       const { host, seen, running } = scene;
       host.send(`${TO_ARGON}\n${NEXT}\n`);
-      expect(await running).toBe(SIGTERM_EXIT);
+      expect(await running).toBe(NEITHER_EXIT);
       expect(host.started).toHaveLength(THIRD);
       expect(answersTo(seen(), "to-argon")).toEqual([expect.stringMatching(REFUSED)]);
+      expect(resultsFor(seen()).filter((line) => line.includes(NEITHER))).toHaveLength(1);
       expect(host.started.some((started) => inputOf(started).includes(NEXT_WORDS))).toBe(false);
       expect(resultsFor(seen(), "next-1")).toEqual([expect.stringContaining('"is_error":true')]);
       expect(resultsFor(seen(), "next-1")[0]).toContain("was not sent to a program");
     },
     { fates: ["runs", "runs", "endsAtOnce"] },
+  );
+});
+
+test("a switch whose new program ends before it answers goes back to the program it replaced, Desktop told once it failed", async () => {
+  const gate = Promise.withResolvers<void>();
+  await onClaudeSession(
+    async (scene) => {
+      const { host, translators } = scene;
+      host.send(`${TO_GEMINI}\n${NEXT}\n`);
+      await until(
+        () => inputOf(translators[0]?.process).includes('"to-gemini"'),
+        "the new program read the switch",
+      );
+      // The translator stops reading and writing before `agy` may answer, so it never answers the switch.
+      const stopping = translators[0]?.stop();
+      gate.resolve();
+      await stopping;
+      translators[0]?.process.end({ code: 1, signal: undefined });
+      const back = await afterRefusal(scene, "to-gemini");
+      expect(back).toMatchObject({ ...BACK_ON_FABLE, answers: [ENDED_UNANSWERED] });
+      expect(await nextAnsweredBy(scene, back.restarted)).toEqual(ANSWERED_BY_CLAUDE);
+      expect(host.started).toHaveLength(THIRD);
+      expect(await endWith(scene, back.restarted)).toBe(0);
+    },
+    { gate: gate.promise },
   );
 });

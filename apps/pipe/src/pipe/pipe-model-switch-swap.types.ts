@@ -42,16 +42,30 @@ type SwitchOpenTurn = Pick<
   | "hasQueuedMessages"
   | "waitUntilIdle"
   | "payOwed"
+  | "untilOutputRead"
 >;
 
-/** A model switch whose replacement runs in the seat but has not answered the line it was started for. */
-interface UnansweredSwitch {
-  readonly line: string;
-  /** Settles once the replacement answers `line`, either way. */
-  readonly answered: Promise<void>;
-  isRefused: boolean;
+/** What a switch's replacement made of the line it was started for; ending before it answered is refusing it. */
+type SwitchFate = "unanswered" | "accepted" | "refused";
+
+/** How the seat waits for a switch's replacement to answer: the model it was started for, and the way back. */
+interface AnswerWait {
+  readonly model: string;
   /** Starts the program the replacement replaced again. */
   goBack(): Promise<SwapResult>;
+}
+
+/** A model switch whose replacement runs in the seat but has not answered the line it was started for. */
+interface UnansweredSwitch extends AnswerWait {
+  readonly line: string;
+  readonly requestId: string;
+  fate: SwitchFate;
+  /** Settles once `fate` is known. */
+  readonly answered: Promise<void>;
+  /** The replacement's answer, or its end: the first one decides. */
+  settle(fate: Exclude<SwitchFate, "unanswered">): void;
+  /** Ends the session, once the replacement has ended, should the line be dropped before the seat goes back. */
+  endIfDropped?: (() => void) | undefined;
 }
 
 interface SwitchState {
@@ -120,6 +134,7 @@ interface PreviousProgram {
 }
 
 export type {
+  AnswerWait,
   ChildStartedOptions,
   OpeningLines,
   PreviousProgram,

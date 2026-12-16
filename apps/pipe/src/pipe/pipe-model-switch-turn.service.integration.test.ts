@@ -83,7 +83,7 @@ test("a switch while a turn runs ends that turn once, between the stopped progra
     expect(seen.slice(0, TURN_LINES.length)).toEqual([...TURN_LINES]);
     const [ended, idle, ...after] = seen.slice(TURN_LINES.length);
     expect(summaryOf(ended)).toBe(`result error_during_execution ${SESSION_ID}`);
-    expect(ended).toContain("The model was changed while this turn was running");
+    expect(ended).toContain("This turn was stopped to switch models.");
     expect(summaryOf(idle)).toBe(`system session_state_changed idle ${SESSION_ID}`);
     expect(after).toEqual([NEW_INIT, answer("r1")]);
     expect(replayedLinesMatch(desktopInputOf(translator), INITIALIZE, [SET_TRANSLATOR, NEXT])).toBe(true);
@@ -133,8 +133,9 @@ test("what the stopped program left open is closed: Desktop's asks answered, its
       `result error_during_execution ${SESSION_ID}`,
       `system session_state_changed idle ${SESSION_ID}`,
     ]);
-    expect(closed[1]).toContain("The model was changed before the program answered");
+    expect(closed[1]).toContain("The session was switching models before the program answered");
 
+    await acceptSwitch(translator, "r1");
     translator?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });
@@ -271,6 +272,7 @@ test("a second switch waits for the replacement to answer the first, and Desktop
         .filter((line) => line.includes('"r1"'))
         .map(summaryOf),
     ).toEqual(["control_response success r1"]);
+    await acceptSwitch(host.started[2], "r2");
     host.started[2]?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });

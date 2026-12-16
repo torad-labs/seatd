@@ -1,7 +1,8 @@
 import type { PipeReportEvent } from "@seatd/protocol/verb-pipe-seat";
+import type { PipeModelSwitch } from "@seatd/protocol/verb-pipe-seat-results";
 import { stopOutgoingChild } from "./pipe-child-stop.service.ts";
 import type { SwitchState } from "./pipe-model-switch-swap.types.ts";
-import type { UnstartedEnding } from "./pipe-open-turn.service.ts";
+import type { UnstartedEnding } from "./pipe-open-turn-words.policy.ts";
 import { EXIT_REPORT_MS, report } from "./pipe-registration.service.ts";
 import type { SwapResult } from "./pipe-relay.types.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
@@ -33,6 +34,18 @@ async function abortIfSignalled(state: SwitchState, spawned?: PipeChild): Promis
   state.isAbortedBySignal = true;
   state.failedExit = { code: undefined, signal };
   throw new Error(`model switch aborted by ${signal}`);
+}
+
+/** Whether a program started for `targetSwitch` begins a conversation of its own: native, on a session never saved. */
+async function isFreshSessionFor(
+  state: SwitchState,
+  targetSwitch: PipeModelSwitch | undefined,
+): Promise<boolean> {
+  return (
+    targetSwitch === undefined &&
+    state.sessionId !== undefined &&
+    (await state.deps.hasTranscript?.(state.sessionId, state.env)) === false
+  );
 }
 
 /** Runs `swap` as the seat's one swap: switching until it is over, however it ends. */
@@ -72,4 +85,4 @@ async function settleFailedSwap(state: SwitchState, line: string, ending: Unstar
   state.finished.resolve(exit);
 }
 
-export { abortIfSignalled, inSwap, settleFailedSwap, tellDaemon };
+export { abortIfSignalled, inSwap, isFreshSessionFor, settleFailedSwap, tellDaemon };

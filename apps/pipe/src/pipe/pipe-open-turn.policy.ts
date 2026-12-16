@@ -246,9 +246,18 @@ function anonymousEchoOf(line: string, pending: ReadonlySet<InputKey>): Anonymou
   return undefined;
 }
 
+/** A program no longer owes Desktop an answer to its request `line`: the request leaves `asked`. */
+function forgetAsked(asked: { delete(requestId: string): boolean }, line: string): void {
+  const read = seatLineOf(line);
+  if (read.kind === "request") {
+    asked.delete(read.requestId);
+  }
+}
+
 export type { DesktopRequest, InputKey, RequestAnswer, SeatLine };
 export {
   anonymousEchoOf,
+  forgetAsked,
   inputKeyOf,
   parsed as parsedSeatLine,
   recordOf,
