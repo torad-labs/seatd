@@ -32,6 +32,14 @@ interface DesktopRequest {
   readonly subtype: string;
   readonly withdraws?: string | undefined;
   onAccepted?(): void;
+  /** The program answered the request with an error. */
+  onRefused?(): void;
+}
+
+/** What is done once the program answers a request of Desktop's: on success, and on an error. */
+interface RequestAnswer {
+  accept(): void;
+  refuse?(): void;
 }
 
 type SeatLine =
@@ -238,9 +246,18 @@ function anonymousEchoOf(line: string, pending: ReadonlySet<InputKey>): Anonymou
   return undefined;
 }
 
-export type { DesktopRequest, InputKey, SeatLine };
+/** A program no longer owes Desktop an answer to its request `line`: the request leaves `asked`. */
+function forgetAsked(asked: { delete(requestId: string): boolean }, line: string): void {
+  const read = seatLineOf(line);
+  if (read.kind === "request") {
+    asked.delete(read.requestId);
+  }
+}
+
+export type { DesktopRequest, InputKey, RequestAnswer, SeatLine };
 export {
   anonymousEchoOf,
+  forgetAsked,
   inputKeyOf,
   parsed as parsedSeatLine,
   recordOf,

@@ -24,8 +24,7 @@ import { EXIT_REPORT_MS } from "./pipe-registration.service.ts";
  * could be started, the typed message is answered that the conversation was not cleared, not that a model was kept.
  * A fresh translator that took over is the clear done, even when it dies at once or seatd never hears of it: Desktop is
  * given what the clear owes it, once, and nothing that says it was not cleared. A model switch whose program took over
- * and died at once changed the model, and Desktop is told so, and that the session ended before its request was
- * answered.
+ * and died at once never had the switch taken, so Desktop is told the model was not changed and the session ended.
  */
 
 const CONTEXT_ASK =
@@ -172,7 +171,7 @@ test("a fresh translator that took over before seatd could be told of it leaves 
   );
 });
 
-test("a model switch whose program took over and died at once tells Desktop the model was changed and the session ended", async () => {
+test("a model switch whose program took over and died at once tells Desktop the model was not changed and the session ended", async () => {
   await onSession(
     launchArgsOn(GEMINI),
     async ({ host, running, first, seen }) => {
@@ -182,9 +181,9 @@ test("a model switch whose program took over and died at once tells Desktop the 
       await answerDrain(first);
       expect(await running).not.toBe(0);
       const answered = wordsOf(seen().find((line) => line.includes('"r-fable"')));
-      expect(answered).toContain(`The model was changed to ${FABLE}`);
-      expect(answered).toContain("session ended");
-      expect(answered).not.toContain("not changed");
+      expect(answered).toContain(`The program for ${FABLE} stopped as soon as it started`);
+      expect(answered).toContain("the model was not changed and the session ended");
+      expect(answered).not.toContain("model was changed to");
       expect(answered).not.toContain("not done");
     },
     {

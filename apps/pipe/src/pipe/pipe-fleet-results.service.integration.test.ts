@@ -23,7 +23,7 @@ import {
   reading,
 } from "./_pipe-meter-scene.ts";
 import { inScene, PROGRAM, until } from "./_pipe-scene.ts";
-import { cliArgv, switchPlan } from "./_pipe-switch-scene.ts";
+import { acceptSwitch, cliArgv, switchPlan } from "./_pipe-switch-scene.ts";
 import { BRIEF, INITIALIZE, PLAIN_ARGS, SET_TRANSLATOR } from "./_pipe-turn-scene.ts";
 
 const IDLE_MS = 25;
@@ -236,6 +236,7 @@ test("switching back to native requires a new cost baseline even for the same se
     await until(() => latest()?.costUsd === 1, "first proven delta");
     host.send(`${SET_TRANSLATOR}\n`);
     await until(() => latest()?.isMetered === false, "translator");
+    await acceptSwitch(host.started.at(-1), "r1");
     const plain =
       '{"type":"control_request","request_id":"r2","request":{"subtype":"set_model","model":"claude-fable-5-2"}}';
     host.send(`${plain}\n`);

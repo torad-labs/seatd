@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { inScene, PROGRAM, SCOPE, until } from "./_pipe-scene.ts";
-import { cliArgv, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
+import { acceptSwitch, cliArgv, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
 import {
   BRIEF,
   DESKTOP_SESSION,
@@ -51,6 +51,7 @@ test("a swap before the program echoed the user line still ends that turn, befor
     const seen = desktop.seen();
     expect(seen.map(summaryOf).slice(1, -1)).toEqual([ENDED, IDLE]);
     expect([seen[0], seen.at(-1)]).toEqual([OLD_INIT, NEW_INIT]);
+    await acceptSwitch(translator, "r1");
     translator?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });
@@ -78,6 +79,7 @@ test("a line seatd put in opens the turn too, so a swap before the program shows
     await until(() => desktop.seen().includes(NEW_INIT), "the translator's own output");
 
     expect(desktop.seen().map(summaryOf).slice(1, -1)).toEqual([ENDED, IDLE]);
+    await acceptSwitch(translator, "r1");
     translator?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });

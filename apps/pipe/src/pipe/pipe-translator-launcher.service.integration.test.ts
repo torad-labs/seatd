@@ -14,6 +14,7 @@ import {
 } from "./_pipe-clear-scene.ts";
 import type { FakeProcess } from "./_pipe-host.ts";
 import { SCOPE, until } from "./_pipe-scene.ts";
+import { acceptSwitch } from "./_pipe-switch-scene.ts";
 
 /*
  * What a launcher says to the translators it starts (`acp/acp-launcher-identity.policy.ts`). An ACP translator is
@@ -72,6 +73,7 @@ test("an ACP translator is told its launcher right after its mode flag, and at a
       const [, , plain] = host.started;
       expect(plain?.argv).toContain(`--model=${FABLE}`);
       expect(saidTo(plain).flags).toEqual([]);
+      await acceptSwitch(plain, "r-fable");
       plain?.end({ code: 0, signal: undefined });
       expect(await running).toBe(0);
     },

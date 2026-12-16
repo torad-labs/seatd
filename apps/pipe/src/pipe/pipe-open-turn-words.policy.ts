@@ -1,7 +1,9 @@
 /*
  * What Desktop is told when the launcher closes what a stopped program left open (`pipe-open-turn.service.ts`), worded
  * by what stopped it, so that each says what happened: a model change, a clear, a restart of the program the session
- * was on after its replacement could not be started, or a replacement that took over and stopped at once.
+ * was on after its replacement could not be started or did not take the switch, a replacement that took over and
+ * stopped at once, or a session left with neither. A model change is worded so it holds whether or not the program
+ * started for it then takes the switch.
  */
 
 /** What replaced a program under the seat: a model change, a clear, or the program before them, started again. */
@@ -29,8 +31,8 @@ function replacedWords(by: ReplacedBy): ClosingWords {
     };
   }
   return {
-    turn: "The model was changed while this turn was running, so the turn was stopped.",
-    unanswered: "The model was changed before the program answered, so it was not done.",
+    turn: "This turn was stopped to switch models.",
+    unanswered: "The session was switching models before the program answered, so this was not done.",
   };
 }
 
@@ -48,20 +50,56 @@ function unstartedWords(model: string, by: Exclude<ReplacedBy, "restart">): Clos
 }
 
 /**
- * The words when a replacement took over, so the change it was started for was made, and then stopped at once: a
- * model change made is not called undone, and what the program never answered ended with the session.
+ * The words when a replacement took over and then stopped at once. A clear it took over was made, and is not called
+ * undone. A model change stands only once the program takes the switch, which this one never did, so the model is
+ * said unchanged. What the program never answered ended with the session.
  */
 function stoppedAtOnceWords(model: string, by: Exclude<ReplacedBy, "restart">): ClosingWords {
-  let made = `The model was changed to ${model}`;
   if (by === "clear") {
-    made = `The conversation was cleared on a new program for ${model}`;
+    const stopped = `The conversation was cleared on a new program for ${model}, but that program stopped taking input as soon as it started`;
+    return {
+      turn: `${stopped}, so this turn was stopped and the session ended.`,
+      unanswered: `${stopped}, so the session ended before this was answered.`,
+    };
   }
-  const stopped = `${made}, but that program stopped taking input as soon as it started`;
+  const stopped = `The program for ${model} stopped as soon as it started`;
   return {
-    turn: `${stopped}, so this turn was stopped and the session ended.`,
-    unanswered: `${stopped}, so the session ended before this was answered.`,
+    turn: `${stopped}, so this turn was stopped, the model was not changed and the session ended.`,
+    unanswered: `${stopped}, so the model was not changed and the session ended.`,
   };
 }
 
-export type { ClosingWords, ReplacedBy };
-export { replacedWords, stoppedAtOnceWords, unstartedWords };
+/** How a seat that could start no program after stopping its own ends: why it stopped it, and what `line` is told. */
+interface UnstartedEnding {
+  readonly model: string;
+  readonly by: Exclude<ReplacedBy, "restart">;
+  /** Lines that answer `line` once what the stopped program left is closed, when it is no request to answer. */
+  readonly answer?: readonly string[] | undefined;
+  /** Whether the replacement took over before it stopped, so the change was made: it is then not said undone. */
+  readonly hasTakenOver?: boolean | undefined;
+  /**
+   * Whether the program started for `model` did not take the switch and the program before it could not be started
+   * again: `line` was answered already, and Desktop is told the session ended.
+   */
+  readonly hasNoWayBack?: boolean | undefined;
+}
+
+/** The words a seat that ends as `ending` says leaves Desktop with. */
+function endingWords(ending: UnstartedEnding): ClosingWords {
+  if (ending.hasNoWayBack === true) {
+    const ended = `The session ended because neither the program for ${ending.model} nor the program before it could continue`;
+    return { turn: `${ended}.`, unanswered: `${ended}, so this was not done.` };
+  }
+  if (ending.hasTakenOver === true) {
+    return stoppedAtOnceWords(ending.model, ending.by);
+  }
+  return unstartedWords(ending.model, ending.by);
+}
+
+/** What Desktop's switch to `model` is answered when the program started for it ended before it answered. */
+function endedUnansweredWords(model: string): string {
+  return `The program for ${model} stopped before it took the switch, so the model was not changed.`;
+}
+
+export type { ClosingWords, ReplacedBy, UnstartedEnding };
+export { endedUnansweredWords, endingWords, replacedWords, unstartedWords };

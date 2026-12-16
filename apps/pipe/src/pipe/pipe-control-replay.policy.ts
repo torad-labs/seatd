@@ -34,7 +34,7 @@ interface ReplayStore {
 interface ReplayHooks {
   isInitLine?(line: string): boolean;
   replayStateKeyOf?(line: string): string | undefined;
-  afterAcceptance?(): ((line: string, accept: () => void) => void) | undefined;
+  afterAcceptance?(): ((line: string, answer: { accept(): void }) => void) | undefined;
   prepareReplayLine?(line: string): string;
 }
 
@@ -155,7 +155,7 @@ function recordReplayableLine(store: ReplayStore, hooks: ReplayHooks, text: stri
       remember();
       return;
     }
-    afterAcceptance(text, remember);
+    afterAcceptance(text, { accept: remember });
   }
 }
 
