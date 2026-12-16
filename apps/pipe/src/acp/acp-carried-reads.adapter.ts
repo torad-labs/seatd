@@ -86,7 +86,10 @@ function rowOfRead(read: RowRead): CarriedRowRecord | undefined {
  */
 interface RowsRead {
   readonly rows: readonly CarriedRowRecord[];
-  /** The rows whose records are there and are not known, by the ids they lie under. */
+  /**
+   * The rows the folder listed that did not read as rows, by the ids they were listed under: a record that is there
+   * and is not known, and one that was listed and is not there to read any more. Neither is a row that ended.
+   */
   readonly unread: readonly string[];
   readonly isComplete: boolean;
 }
@@ -94,7 +97,8 @@ interface RowsRead {
 /**
  * Every row a folder records, read a bounded batch at a time with the event loop turning between batches. The rows
  * are listed once and read over the turns after, so the two are held to each other: a row that was listed and is not
- * there to read is not a row the folder never recorded, and what the folder records is then not known whole.
+ * there to read is not a row the folder never recorded, and what the folder records is then not known whole. Its id
+ * is kept with the ids of the records that could not be read: which row it is stays known, though nothing else is.
  */
 async function rowsInTurns(folder: RecordedFolder): Promise<RowsRead> {
   const listed = listRowIdsSync(folder.dir);
@@ -105,7 +109,8 @@ async function rowsInTurns(folder: RecordedFolder): Promise<RowsRead> {
       const read = rowIn(folder, rowId);
       if (read.kind === "row") {
         rows.push(read.row);
-      } else if (read.kind === "unknown") {
+      } else {
+        // Not known, or gone since it was listed: the listing's word that the row was there still stands.
         unread.push(rowId);
       }
     }

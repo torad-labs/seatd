@@ -98,16 +98,21 @@ async function askedFor(world: CarriedWorld, isDropped: boolean): Promise<Asked>
   return { witness, shell, next, later };
 }
 
-test("a folder that holds a row fewer when a take-over reads its rows than when it listed them is held as unresolved: its owner record is not advanced, and nothing is done through its rows", async () => {
+test("a folder that holds a row fewer when a take-over reads its rows than when it listed them is held as unresolved, the row that is gone among its rows: its owner record is not advanced, and nothing is done through its rows", async () => {
   await inCarriedWorld(async (world) => {
     const { witness, shell, next, later } = await askedFor(world, true);
     const { carried } = next.witnesses;
     expect(later).toBeDefined();
-    expect(rowsOf(next)).not.toContain(later ?? "");
+    const gone = later ?? "";
     // The owner record still names the launcher that ran the session before: it was not advanced.
     expect((await ownerIn(witness))?.session).toEqual(SESSION);
     expect(await carried.stateOf(ROW)).toMatchObject({ kind: "unresolved" });
     expect(await carried.stop(ROW)).toEqual({ outcome: "unverified" });
+    // The row that was listed and is gone is held too, by its id, as one whose state is not known.
+    expect(rowsOf(next)).toContain(gone);
+    expect(carried.listed().map((row) => row.taskId)).toContain(gone);
+    expect(await carried.stateOf(gone)).toMatchObject({ kind: "unresolved" });
+    expect(await carried.stop(gone)).toEqual({ outcome: "unverified" });
     await Bun.sleep(SETTLE_MS);
     expect(isProcessRunning(shell.pid)).toBe(true);
     expect(next.lines.filter((line) => line.includes("kept as unresolved"))).toHaveLength(1);

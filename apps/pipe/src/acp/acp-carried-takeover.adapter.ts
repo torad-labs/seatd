@@ -58,9 +58,11 @@ interface Taking {
 }
 
 /**
- * Holds the rows of a folder taken over whose records are there and could not be read. Desktop was shown each by the
- * translator that recorded it, and nothing says it ended: it is listed, by its id alone, as a row whose state is not
- * known, and is of no launch, for as long as this translator runs.
+ * Holds the rows a folder taken over listed that did not read as rows: those whose records are there and could not be
+ * read, and those that were listed and were not there to read. Desktop was shown each by the translator that recorded
+ * it, and nothing says it ended: it is listed, by its id alone, as a row whose state is not known, and is of no
+ * launch, for as long as this translator runs. A Stop of it is answered as one that could not be verified, and never
+ * as a task that is not running.
  */
 function keepUnread(
   runtime: Runtime,
