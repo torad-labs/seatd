@@ -31,10 +31,10 @@ const INVARIANTS = [
   "a message agy was lost holding is given again only if none of its turn's work reached Desktop",
   "every text agy streams reaches Desktop once, in order",
   "a model agy's roster offers is taken whenever agy can be started",
+  "what Desktop is shown names the model agy holds",
   "once a model is taken, what Desktop is shown names it",
   "no answer claims a model or an effort agy refused or does not hold",
   "a refused change's error carries agy's own reason",
-  "an effort agy refused never keeps a message from running",
 ] as const;
 type Invariant = (typeof INVARIANTS)[number];
 

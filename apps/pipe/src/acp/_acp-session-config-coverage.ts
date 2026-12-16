@@ -1,6 +1,8 @@
 import { isOfferedDesktopModel } from "./_acp-model-config.ts";
 import type { Trace } from "./_acp-model-trace.ts";
 import { type AgentStand, pickerRepliesOf } from "./_acp-session-config-ledger.ts";
+import { openConfigsOf } from "./_acp-session-config-opens.ts";
+import { isResultShownAfterTaken } from "./_acp-session-config-shown.ts";
 
 /*
  * The model picker's situations the generated model must reach, each read from a run's trace: a model `agy` offers and
@@ -25,6 +27,7 @@ const CONFIG_SITUATIONS = [
   "an effort Desktop launched with, refused at the first open",
   "settings read while agy runs",
   "settings read with no agy running",
+  "a turn's result after a model was taken",
 ] as const;
 type ConfigSituation = (typeof CONFIG_SITUATIONS)[number];
 
@@ -43,7 +46,11 @@ function isSituation(text: string): text is ConfigSituation {
 }
 
 function requestSituations(trace: Trace, reached: Set<ConfigSituation>): void {
-  for (const reply of pickerRepliesOf(trace)) {
+  const replies = pickerRepliesOf(trace);
+  if (isResultShownAfterTaken(trace, replies)) {
+    reached.add("a turn's result after a model was taken");
+  }
+  for (const reply of replies) {
     const stand = STANDS.get(reply.stand) ?? "";
     let text = "";
     if (reply.subtype === "set_model" && isOfferedDesktopModel(reply.value)) {
@@ -72,20 +79,12 @@ function isLaunchEffort(trace: Trace, at: number, launch: number): boolean {
 }
 
 /**
- * Whether the config event at `at` is a launch's first for its option and was refused: for `model`, the open failing
- * on the model it was opened with (`applyInitialConfig`), which Desktop sees as `agy` not starting.
+ * Whether the config event at `at` is an open's own request, refused: for `model`, the open failing on the model it
+ * asked for (`applyInitialConfig`), which Desktop sees as `agy` not starting.
  */
 function isRefusedAtOpen(trace: Trace, at: number): boolean {
   const event = trace[at];
-  if (event?.kind !== "config" || event.refusal === undefined) {
-    return false;
-  }
-  return !trace
-    .slice(0, at)
-    .some(
-      (earlier) =>
-        earlier.kind === "config" && earlier.launch === event.launch && earlier.option === event.option,
-    );
+  return event?.kind === "config" && event.refusal !== undefined && openConfigsOf(trace).has(at);
 }
 
 /** The situation a refusal reaches, by what was refused, where, and whether `agy` then ran a message. */

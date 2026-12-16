@@ -1,15 +1,14 @@
 import { desktopOf, isOfferedDesktopModel } from "./_acp-model-config.ts";
 import { START_FAILURE } from "./_acp-model-launch.ts";
-import { resultOf, type Trace, typeOf, withdrawnOf } from "./_acp-model-trace.ts";
+import type { Trace } from "./_acp-model-trace.ts";
 import {
   isRefusedWhenAsked,
   type PickerReply,
   pickerRepliesOf,
   type Refusal,
-  startFailureCounter,
 } from "./_acp-session-config-ledger.ts";
+import { heldShownViolations, takenShownViolations } from "./_acp-session-config-shown.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
-import type { JsonRecord } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
@@ -18,8 +17,8 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * - a model `agy`'s roster offers is taken whenever `agy` can be started: its `set_model` is answered success, from
  *   every state of the session (before `initialize`, during an open, a turn running, `agy` exited, an open that
  *   failed), unless `agy` failed to start, or exited while opening, between the request and its reply;
- * - once a model is taken, what Desktop is shown names it: the session's init and each turn's result name it, until
- *   Desktop asks for another;
+ * - what Desktop is shown names the model: the one the running `agy` holds, and once Desktop's choice is taken, that
+ *   one until Desktop asks for another (`_acp-session-config-shown.ts`);
  * - no answer claims what `agy` refused or does not hold: a `set_model` or effort change answered success is what
  *   the running `agy` holds when the reply is written, and `get_settings` names the model and effort it holds. A
  *   change answered while no `agy` holds settings (before `initialize`, when it is a launch flag, or while an open is
@@ -27,20 +26,9 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  *   what `agy` refused (see the exceptions);
  * - a refused change's error carries `agy`'s own reason: the words of `agy`'s last refusal, between the request and
  *   its reply, of the option changed (or of any, when the open the change started failed on another), or why `agy`
- *   could not start, never a fixed sentence that hides it. An `agy` that exited while opening gave no reason;
- * - an effort `agy` refused never keeps a message from running: every message sent after such a refusal reaches
- *   `agy`, unless Desktop withdrew it or `agy` could not be started since it was sent.
+ *   could not start, never a fixed sentence that hides it. An `agy` that exited while opening gave no reason.
+ * A message an effort refusal keeps from running is the flow invariants' case (`_acp-session-flow-checks.ts`).
  */
-
-function shownModelsOf(line: JsonRecord): readonly string[] {
-  if (typeOf(line) === "system" && stringField(line, "subtype") === "init") {
-    return [stringField(line, "model") ?? ""];
-  }
-  if (resultOf(line) !== undefined) {
-    return Object.keys(recordField(line, "modelUsage") ?? {});
-  }
-  return [];
-}
 
 function appliedOf(reply: PickerReply): {
   readonly model: string | undefined;
@@ -64,61 +52,6 @@ function takenViolations(replies: readonly PickerReply[]): readonly Violation[] 
       invariant: "a model agy's roster offers is taken whenever agy can be started",
       subject: `a model agy offers, refused ${reply.stand}`,
       about: reply.id,
-    }));
-}
-
-/** The trace span over which a taken model must be the one shown: up to Desktop's next model request or reply. */
-function shownSpanOf(trace: Trace, replies: readonly PickerReply[], taken: PickerReply): number | undefined {
-  const models = replies.filter((reply) => reply.subtype === "set_model" && reply !== taken);
-  const sentBefore = trace
-    .slice(0, taken.at)
-    .filter(
-      (event) => event.kind === "control" && stringField(event.request, "subtype") === "set_model",
-    ).length;
-  const answeredBefore = models.filter((other) => other.at < taken.at).length;
-  // Another model change still pending when this one was answered: what follows may be either's.
-  if (sentBefore - 1 > answeredBefore) {
-    return undefined;
-  }
-  const nextRequest = trace.findIndex(
-    (event, at) =>
-      at > taken.at && event.kind === "control" && stringField(event.request, "subtype") === "set_model",
-  );
-  const ends = [trace.length, ...models.filter((other) => other.at > taken.at).map((other) => other.at)];
-  if (nextRequest >= 0) {
-    ends.push(nextRequest);
-  }
-  return Math.min(...ends);
-}
-
-/** Whether something Desktop was shown after model `taken` was answered, and before it asked again, names another. */
-function isOtherShown(trace: Trace, replies: readonly PickerReply[], taken: PickerReply): boolean {
-  const end = shownSpanOf(trace, replies, taken);
-  if (end === undefined) {
-    return false;
-  }
-  const shown = trace.slice(taken.at + 1, end).flatMap((event) => {
-    if (event.kind !== "frame") {
-      return [];
-    }
-    return shownModelsOf(event.line);
-  });
-  const settings = replies.filter(
-    (reply) => reply.subtype === "get_settings" && reply.at > taken.at && reply.at < end,
-  );
-  shown.push(...settings.flatMap((reply) => appliedOf(reply).model ?? []));
-  return shown.some((model) => model !== taken.value);
-}
-
-function shownViolations(trace: Trace, replies: readonly PickerReply[]): readonly Violation[] {
-  return replies
-    .filter(
-      (reply) => reply.subtype === "set_model" && reply.isSuccess && isOtherShown(trace, replies, reply),
-    )
-    .map((taken) => ({
-      invariant: "once a model is taken, what Desktop is shown names it",
-      subject: "a frame naming another model than the one taken",
-      about: taken.id,
     }));
 }
 
@@ -229,49 +162,16 @@ function reasonViolations(replies: readonly PickerReply[]): readonly Violation[]
     });
 }
 
-/** Messages sent after `agy` refused an effort that never reached it, though `agy` could be started since. */
-function blockedMessages(trace: Trace): readonly string[] {
-  const after = new Map<string, number>();
-  const reached = new Set<string>();
-  const countStartFailures = startFailureCounter();
-  let startFailures = 0;
-  let hasEffortRefusal = false;
-  for (const event of trace) {
-    startFailures = countStartFailures(event);
-    if (event.kind === "config") {
-      hasEffortRefusal ||= event.option === "thought_level" && event.refusal !== undefined;
-    } else if (event.kind === "user" && hasEffortRefusal) {
-      after.set(event.uuid, startFailures);
-    } else if (event.kind === "prompt") {
-      reached.add(event.message ?? "");
-    } else if (event.kind === "frame") {
-      reached.add(withdrawnOf(event.line) ?? "");
-    }
-  }
-  return [...after]
-    .filter(([uuid, failures]) => !reached.has(uuid) && failures === startFailures)
-    .map(([uuid]) => uuid);
-}
-
-/** The model picker's invariants over `trace`; the one about messages only once the run is over. */
-function configViolations(trace: Trace, options: { readonly isEnd: boolean }): readonly Violation[] {
+/** The model picker's invariants over `trace`. */
+function configViolations(trace: Trace): readonly Violation[] {
   const replies = pickerRepliesOf(trace);
-  const found = [
+  return [
     ...takenViolations(replies),
-    ...shownViolations(trace, replies),
+    ...heldShownViolations(trace),
+    ...takenShownViolations(trace, replies),
     ...claimViolations(trace, replies),
     ...reasonViolations(replies),
   ];
-  if (options.isEnd) {
-    for (const uuid of blockedMessages(trace)) {
-      found.push({
-        invariant: "an effort agy refused never keeps a message from running",
-        subject: "a message that never reached agy after it refused an effort",
-        about: uuid,
-      });
-    }
-  }
-  return found;
 }
 
 export { configViolations };

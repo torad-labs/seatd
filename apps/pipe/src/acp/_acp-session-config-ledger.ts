@@ -1,5 +1,6 @@
 import { desktopOf, type Held, startingHeld } from "./_acp-model-config.ts";
 import { answeredIdOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
+import { openConfigTracker } from "./_acp-session-config-opens.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
@@ -25,7 +26,7 @@ interface Refusal {
   readonly option: string;
   readonly value: string;
   readonly words: string;
-  /** The launch's first request for this option: the open's, which a later one is not. */
+  /** An open's own request (`_acp-session-config-opens.ts`), which one made of a running `agy` is not. */
   readonly isAtOpen: boolean;
 }
 
@@ -35,7 +36,10 @@ interface PickerRequest {
   /** The model or level asked for. */
   readonly value: string | undefined;
   readonly sentAt: number;
-  /** Sent before Desktop's first `initialize` and before any `agy` was started: a launch flag, with none to ask. */
+  /**
+   * Sent, and for a reply also answered, before Desktop's first `initialize` and before any `agy` was started: a
+   * launch flag, with none to ask.
+   */
   readonly isLaunchFlag: boolean;
   readonly stand: AgentStand;
   readonly refusals: Refusal[];
@@ -58,7 +62,7 @@ interface Walk {
   readonly pending: Map<string, PickerRequest[]>;
   readonly replies: PickerReply[];
   readonly held: Map<number, Held>;
-  readonly asked: Set<string>;
+  isOpens(event: TraceEvent): boolean;
   readonly gone: Set<number>;
   readonly exited: Set<number>;
   /** Launches whose open failed on the model they were opened with. */
@@ -104,7 +108,9 @@ function standOf(walk: Walk): AgentStand {
   if (walk.last !== undefined && walk.exited.has(walk.last)) {
     return "agy exited";
   }
-  if (walk.hasStartFailedSinceLast || (walk.last !== undefined && walk.refusedOpen.has(walk.last))) {
+  // A launch the session closed while it still ran is one whose open failed: the session closes no other.
+  const isLastGone = walk.last !== undefined && (walk.gone.has(walk.last) || walk.refusedOpen.has(walk.last));
+  if (walk.hasStartFailedSinceLast || isLastGone) {
     return "open failed";
   }
   return "agy running";
@@ -133,15 +139,21 @@ function allPending(walk: Walk): readonly PickerRequest[] {
   return [...walk.pending.values()].flat();
 }
 
-function onConfig(walk: Walk, event: Extract<TraceEvent, { readonly kind: "config" }>): void {
+/** Launch `launch` was started: it is the session's latest, and no start has failed since. */
+function onLaunch(walk: Walk, launch: number): void {
   walk.hasLaunched = true;
-  if (walk.last === undefined || event.launch > walk.last) {
-    walk.last = event.launch;
+  if (walk.last === undefined || launch > walk.last) {
+    walk.last = launch;
     walk.hasStartFailedSinceLast = false;
   }
-  const key = [event.launch, event.option].join(":");
-  const isAtOpen = !walk.asked.has(key);
-  walk.asked.add(key);
+}
+
+function onConfig(
+  walk: Walk,
+  event: Extract<TraceEvent, { readonly kind: "config" }>,
+  isAtOpen: boolean,
+): void {
+  onLaunch(walk, event.launch);
   const held = walk.held.get(event.launch) ?? startingHeld();
   walk.held.set(event.launch, held);
   if (event.refusal === undefined) {
@@ -181,6 +193,7 @@ function onFrame(walk: Walk, line: JsonRecord, at: number): void {
   const response = recordField(line, "response");
   walk.replies.push({
     ...request,
+    isLaunchFlag: request.isLaunchFlag && !(walk.hasInitialized || walk.hasLaunched),
     at,
     isSuccess: stringField(response, "subtype") === "success",
     error: stringField(response, "error") ?? "",
@@ -203,10 +216,11 @@ function onGone(walk: Walk, event: Extract<TraceEvent, { readonly kind: "exited"
 }
 
 function onEvent(walk: Walk, event: TraceEvent, at: number): void {
+  const isAtOpen = walk.isOpens(event);
   if (event.kind === "control") {
     onControl(walk, event, at);
   } else if (event.kind === "config") {
-    onConfig(walk, event);
+    onConfig(walk, event, isAtOpen);
   } else if (event.kind === "frame") {
     onFrame(walk, event.line, at);
   } else if (event.kind === "start_failed") {
@@ -216,7 +230,9 @@ function onEvent(walk: Walk, event: TraceEvent, at: number): void {
     }
   } else if (event.kind === "open_held") {
     walk.opening.add(event.launch);
-    walk.hasLaunched = true;
+    onLaunch(walk, event.launch);
+  } else if (event.kind === "opened") {
+    onLaunch(walk, event.launch);
   } else if (event.kind === "open_released") {
     walk.opening.delete(event.launch);
   } else if (event.kind === "exited" || event.kind === "closed") {
@@ -234,7 +250,7 @@ function pickerRepliesOf(trace: Trace): readonly PickerReply[] {
     pending: new Map(),
     replies: [],
     held: new Map(),
-    asked: new Set(),
+    isOpens: openConfigTracker(),
     gone: new Set(),
     exited: new Set(),
     refusedOpen: new Set(),
@@ -249,29 +265,6 @@ function pickerRepliesOf(trace: Trace): readonly PickerReply[] {
     onEvent(walk, event, at);
   }
   return walk.replies;
-}
-
-/**
- * Counts, event by event, the times `agy` could not be started as Desktop sees it: a start that failed, an open that
- * failed on the model it was opened with, and an `agy` that exited before answering its open.
- */
-function startFailureCounter(): (event: TraceEvent) => number {
-  const askedModel = new Set<number>();
-  const opening = new Set<number>();
-  let count = 0;
-  return (event: TraceEvent): number => {
-    if (event.kind === "start_failed" || (event.kind === "exited" && opening.has(event.launch))) {
-      count += 1;
-    } else if (event.kind === "config" && event.option === "model") {
-      count += Number(event.refusal !== undefined && !askedModel.has(event.launch));
-      askedModel.add(event.launch);
-    } else if (event.kind === "open_held") {
-      opening.add(event.launch);
-    } else if (event.kind === "open_released") {
-      opening.delete(event.launch);
-    }
-    return count;
-  };
 }
 
 /** `agy` refused the value a change asked for the next time it was asked for it, from the request on. */
@@ -291,4 +284,4 @@ function isRefusedWhenAsked(trace: Trace, reply: PickerReply): boolean {
 }
 
 export type { AgentStand, PickerReply, PickerSubtype, Refusal };
-export { isRefusedWhenAsked, pickerRepliesOf, startFailureCounter };
+export { isRefusedWhenAsked, pickerRepliesOf };

@@ -21,7 +21,8 @@ import type { AcpAnswer, AcpConnection, AcpSessionDeps, JsonRecord, JsonValue } 
  * says, and a session opened or resumed answers with that roster. While the model holds `agy` slow, its answer to an
  * open or to a change of model or level waits, as a real one takes a while, until the model delivers what `agy`
  * wrote, so Desktop and `agy` can act while one is in flight; a change of mode waits as well, once `agy` has run a
- * prompt (the changes an open makes are part of the open, answered with it). A change is decided when it arrives. `agy` takes every mode: those Desktop's modes map to are all agy's own (agy 1.5.15).
+ * prompt (the changes an open makes are part of the open, answered with it). A change is decided when it arrives.
+ * `agy` takes every mode: those Desktop's modes map to are all agy's own (agy 1.5.15).
  * Every other request is answered at once.
  */
 
@@ -100,6 +101,7 @@ function endOpens(launch: Launch): void {
 function deliver(world: Pick<LaunchWorld, "trace">, launch: Launch): void {
   for (const open of launch.opening.splice(0)) {
     world.trace.push({ kind: "open_released", launch: launch.index });
+    world.trace.push({ kind: "opened", launch: launch.index });
     open.resolve({ kind: "result", result: MODEL_ROSTER });
   }
   for (const { done, answer } of launch.changing.splice(0)) {
@@ -162,6 +164,7 @@ function takePrompt(world: LaunchWorld, launch: Launch, params: JsonRecord): Pro
 
 function openAnswer(world: LaunchWorld, launch: Launch): Promise<AcpAnswer> | AcpAnswer {
   if (!world.isOpenSlow) {
+    world.trace.push({ kind: "opened", launch: launch.index });
     return { kind: "result", result: MODEL_ROSTER };
   }
   const open = Promise.withResolvers<AcpAnswer>();

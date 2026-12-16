@@ -176,7 +176,7 @@ function violationsOf(trace: Trace, options: { readonly isEnd: boolean }): reado
     ...frameViolations(trace),
     ...settleViolations(trace, options.isEnd),
     ...flowViolations(trace, options),
-    ...configViolations(trace, options),
+    ...configViolations(trace),
   ];
 }
 

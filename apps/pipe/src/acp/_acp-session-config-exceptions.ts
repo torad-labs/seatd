@@ -2,6 +2,7 @@ import { type LaunchFlags, OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-
 import type { Trace } from "./_acp-model-trace.ts";
 import {
   isJoinedOpenClaim,
+  isJoinedOpenShown,
   isLaunchFlagAnswer,
   isRefusedAtOpenFor,
 } from "./_acp-session-config-conditions.ts";
@@ -95,6 +96,15 @@ const JOINED_OPEN: readonly Exception[] = JOINED_SHOWN.map(
 );
 
 const CONFIG_EXCEPTIONS: readonly Exception[] = [
+  {
+    invariant: "what Desktop is shown names the model agy holds",
+    subject: "a line naming a model the running agy does not hold",
+    verdict: "defect",
+    why: `${JOINED_WHY} The next turn's lines name that model while agy runs on the one it kept.`,
+    cite: JOINED_CITE,
+    holdsFor: isJoinedOpenShown,
+    minimal: [...JOINED_MODEL, { kind: "user" }],
+  },
   {
     invariant: "no answer claims a model or an effort agy refused or does not hold",
     subject: "a change answered before initialize, which agy then refused",

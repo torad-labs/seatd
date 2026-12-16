@@ -302,10 +302,13 @@ Linux, launchd on macOS.
   model and level as `_acp-model-config.ts` says, in agy's words for a level.
   The picker's invariants (`_acp-session-config-checks.ts`) hold that a model
   the roster offers is taken whenever `agy` can be started, that what Desktop
-  is shown afterwards names it, that no answer claims a model or effort `agy`
-  refused or does not hold, that a refused change's error carries `agy`'s own
-  reason, and that an effort `agy` refused never keeps a message from running.
-  An `agy` that refuses the model it was opened with counts as not started. A
+  is shown names the model the running `agy` holds (read from the agent's side
+  of the trace) and, once Desktop's choice is taken, that one, that no answer
+  claims a model or effort `agy` refused or does not hold, and that a refused
+  change's error carries `agy`'s own reason. A request counts as an open's
+  when it comes right after `agy` answers the open, as the open's first for
+  its option (`_acp-session-config-opens.ts`); an `agy` that refuses the model
+  its open asked for counts as not started. A
   second test counts, over a fixed seed, how many runs reach each interleaving
   the model names (`_acp-session-model-coverage.ts`), and fails if one is never
   reached.
@@ -329,7 +332,8 @@ test fails if it checks fewer than 1,000.
 **A violation.** Decide from the code whether it is intended. Either fix the
 translator, or add the violation to `EXCEPTIONS` in
 `_acp-session-model-exceptions.ts` with its condition
-(`_acp-session-model-conditions.ts`): the state of the run that produces it,
+(`_acp-session-model-conditions.ts`, `_acp-session-drain-conditions.ts`, or
+`_acp-session-config-conditions.ts` for the picker's): the state of the run that produces it,
 read from the trace for the one request or message the violation is about, so
 the same violation about anything else, or anywhere else, still fails. Give a
 verdict (`intended`, with the reason the code or the protocol gives, or
@@ -363,7 +367,7 @@ updates from the same examples.
 | Model, `agy` exits during a turn with a steered message (#87) | The turn's opening message is sent to the next `agy`, a second time if `agy` had answered it; the steered message is dropped. |
 | Model, `agy` refuses a turn's opening message after a message was steered into it (#89) | The opening message is neither given again nor reported, and the turn ends with the steered message's success. The model's `agy` refuses only at the door, as the real one does; a generated run reaches it when the opening message's open is held while `agy` ends and comes back, so its refusal arrives after the translator steered. |
 | Model, a turn `agy` ends as `cancelled` (#90) | The result is a success with `stop_reason: "cancelled"`, where Claude Code writes an `error_during_execution` error (the recorded session's interrupted turn). |
-| Model, a model or effort change that joins an open already in flight (#104) | It is answered success although `agy` refused it: the open asks for it afterwards in its resync (`resyncModeAndModel`, `resyncEffortAndMcp`), which ignores a refusal, and `get_settings` then names the refused value. |
+| Model, a model or effort change that joins an open already in flight (#104) | It is answered success although `agy` refused it: the open asks for it afterwards in its resync (`resyncModeAndModel`, `resyncEffortAndMcp`), which ignores a refusal; `get_settings` and the next turn's lines then name the refused value. |
 | Model, a permission-mode change in flight when `agy` ends (#107) | The change brings `agy` back itself (`reviveAfterEndedMode`). When that open fails, because `agy` refuses a model change staged for it or ends while opening, the change is answered with the open's error, and later messages are failed with that same reason without being given to the `agy` that opened after it. |
 | Model, a model refused at the open a change started (#106) | The error leaves out `agy`'s words: it is answered `seatd-pipe: agy refused initial model <id>`. |
 

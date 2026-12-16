@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
 import { answer, card, drawn, frame, result, withdrawal } from "./_acp-model-trace-lines.ts";
-import { CONFIG_BROKEN, CONFIG_COMPANIONS } from "./_acp-session-config-broken.ts";
+import { CONFIG_BROKEN } from "./_acp-session-config-broken.ts";
 import { INVARIANTS, type Invariant } from "./_acp-session-invariants.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
 import { EXCEPTIONS, isExcepted } from "./_acp-session-model-exceptions.ts";
@@ -146,11 +146,10 @@ test("a clean session's trace breaks no invariant", () => {
   expect(brokenBy(CLEAN)).toEqual([]);
 });
 
-test("every invariant has a trace that breaks it alone, or with the one companion it names", () => {
+test("every invariant has a trace that breaks it alone", () => {
   expect([...BROKEN.keys()].toSorted()).toEqual([...INVARIANTS].toSorted());
   for (const [invariant, trace] of BROKEN) {
-    const expected = [invariant, ...(CONFIG_COMPANIONS.get(invariant) ?? [])].toSorted();
-    expect({ invariant, broken: brokenBy(trace).toSorted() }).toEqual({ invariant, broken: expected });
+    expect({ invariant, broken: brokenBy(trace) }).toEqual({ invariant, broken: [invariant] });
   }
 });
 

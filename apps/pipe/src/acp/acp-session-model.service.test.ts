@@ -5,15 +5,16 @@ import { EXCEPTIONS, nameOf, runModel, unexcused } from "./_acp-session-model-ex
 import { launchFlagsArb, type ModelOp, modelOpArb } from "./_acp-session-model-ops.ts";
 
 /*
- * The generated session model: random orderings of what Desktop and `agy` can do, from a drawn launch, driven through the real
- * `runAcpSession` with every edge in memory, the invariants of `_acp-session-invariants.ts` checked over the run's
- * trace after every operation and again once Desktop's input closes. They cover the protocol (every request answered
- * once, every frame in the contract, a clean close) and the data flow: every Desktop message reaches `agy` once and
- * in order unless Desktop withdrew it or could not run it, every Desktop turn ends with one result naming its message
- * and saying whether `agy` did its messages, and every text `agy` streams reaches Desktop once, in order. A failure is
- * shrunk to its shortest sequence and printed with the command that replays it (CONTRIBUTING.md, "The session
- * model"). The seed is in the property's name, which the runner prints whether the test passes, fails or times out:
- * a unit test may not write output of its own (noConsole, and no `process` or Bun stdio in a unit test).
+ * The generated session model: random orderings of what Desktop and `agy` can do, from a drawn launch, driven
+ * through the real `runAcpSession` with every edge in memory, the invariants of `_acp-session-invariants.ts`
+ * checked over the run's trace after every operation and again once Desktop's input closes. They cover the
+ * protocol (every request answered once, every frame in the contract, a clean close) and the data flow: every
+ * Desktop message reaches `agy` once and in order unless Desktop withdrew it or could not run it, every
+ * Desktop turn ends with one result naming its message and saying whether `agy` did its messages, and every
+ * text `agy` streams reaches Desktop once, in order. A failure is shrunk to its shortest sequence and printed
+ * with the command that replays it (CONTRIBUTING.md, "The session model"). The seed is in the property's
+ * name, which the runner prints whether the test passes, fails or times out: a unit test may not write output
+ * of its own (noConsole, and no `process` or Bun stdio in a unit test).
  *
  * Not generated, because what follows them needs real time to pass and the translator has no timer port to step:
  * - an unsolicited reply ended by quiet (`armAcpIdleTimer`, `unsolicitedIdleMs`);

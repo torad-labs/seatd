@@ -53,6 +53,8 @@ type TraceEvent =
   /** `agy` holds its answer to the session's open, as a slow open does, and later gives it. */
   | { readonly kind: "open_held"; readonly launch: number }
   | { readonly kind: "open_released"; readonly launch: number }
+  /** `agy` answered the session's open (`session/new` or `session/resume`): what the open asks next is the open's. */
+  | { readonly kind: "opened"; readonly launch: number }
   /** The session closed this launch's connection. */
   | { readonly kind: "closed"; readonly launch: number }
   /** The session tried to start `agy`, and it could not start. */

@@ -6,7 +6,7 @@ import {
   type TraceEvent,
   withdrawnOf,
 } from "./_acp-model-trace.ts";
-import { startFailureCounter } from "./_acp-session-config-ledger.ts";
+import { startFailureCounter } from "./_acp-session-config-opens.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import { outcomeViolations, type Turn } from "./_acp-session-outcome-checks.ts";
 import { textViolations } from "./_acp-session-text-checks.ts";
