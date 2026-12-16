@@ -1,6 +1,7 @@
 import type { DeclarationRepository } from "#features/declarations/declaration.repository.ts";
+import type { DeclarationRead } from "#features/declarations/declaration.types.ts";
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
-import type { SeatService } from "#features/seats/seat.service.ts";
+import type { SeatService, SeatSummary } from "#features/seats/seat.service.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
 /*
@@ -12,14 +13,18 @@ import type { SeatName } from "#kernel/seat-name.ts";
  * A seat's session changes only through what the daemon sees first: a new process (a restart, a resume, a model
  * switch), a new screen, the program drawing (a person working in it, a program starting late, an in-program resume
  * or clear), an operator's binding or declaration, a reload of the profile that says where its transcripts are, or
- * another seat starting or ending, which can decide which seat a transcript in a shared folder belongs to. A program
- * writes the files that name its session as it draws, so a lookup made a settling time after the seat last drew has
- * seen them; one made sooner is made again at the next period. The names a session's file holds are still read every
- * period, from the file's size, so a rename written to it from anywhere shows as promptly as before.
+ * another seat starting, ending or having its session recorded, which can decide which seat a transcript in a shared
+ * folder belongs to. A program writes the files that name its session as it draws: while the seat drew within the
+ * settling time its session is looked up every period, then once when that time has passed, and once more a late
+ * while after, so files written after the program last drew, with nothing drawn since, are found within that while
+ * rather than never. The names a session's file holds are still read every period, from the file's size, so a rename
+ * written to it from anywhere shows as promptly as before.
  */
 
 /** How long after a seat last drew its program's session files are written: a lookup after this saw them. */
 const SETTLE_MS = 2000;
+/** When the one late lookup after a seat last drew is made, for files written since with nothing drawn. */
+const LATE_MS = 60_000;
 
 /** What the daemon already holds about a seat that any change to the session it runs shows in first. */
 interface SeatMarks {
@@ -28,7 +33,7 @@ interface SeatMarks {
   readonly pid: number | undefined;
   /** When the seat's open episode began, which a new generation changes. */
   readonly run: number | undefined;
-  /** The binding an operator chose for the seat, and when its declaration last changed. */
+  /** The binding an operator chose for the seat with its file's identity, and when its declaration last changed. */
   readonly binding: string | undefined;
   readonly declared: number | string | undefined;
   /** When the seat's screen was opened, and when its program last drew; both undefined with no screen. */
@@ -58,7 +63,7 @@ interface SessionLookups<Found> {
   of(seat: SeatName): Found;
   /**
    * A new watch period over these running seats, a seat no longer among them forgotten. `fleet` names every seat's
-   * process; when it changes, each seat is looked up again once.
+   * process and declaration; when it changes, each seat is looked up again once.
    */
   beginPeriod(options: { readonly running: readonly SeatName[]; readonly fleet: string }): void;
 }
@@ -113,10 +118,46 @@ function isSameMarks(left: SeatMarks, right: SeatMarks): boolean {
   );
 }
 
-/** Whether a lookup was made long enough after the seat last drew, or its screen opened, to have seen its files. */
-function isSettled(looked: Looked<unknown>): boolean {
-  const drewAt = looked.marks.lastOutputAt ?? looked.marks.openedAt;
-  return drewAt !== undefined && looked.lookedAt - drewAt >= SETTLE_MS;
+/** How long after the seat last drew, or its screen opened, a moment is. A seat with no screen is always recent. */
+type Stage = "recent" | "settled" | "late";
+
+function stageAt(marks: SeatMarks, at: number): Stage {
+  const drewAt = marks.lastOutputAt ?? marks.openedAt;
+  if (drewAt === undefined || at - drewAt < SETTLE_MS) {
+    return "recent";
+  }
+  if (at - drewAt < LATE_MS) {
+    return "settled";
+  }
+  return "late";
+}
+
+/** Whether the last lookup still stands: made in the stage this moment is in, past the recent one. */
+function isCurrent(last: Looked<unknown>, at: number): boolean {
+  const stage = stageAt(last.marks, at);
+  return stage !== "recent" && stageAt(last.marks, last.lookedAt) === stage;
+}
+
+/** Which seat a declaration is and when it last changed, or why it cannot be read. */
+function changedAt(read: DeclarationRead): string {
+  if (!read.ok) {
+    return read.error.reason;
+  }
+  return `${read.value.seat}:${read.value.updatedAt}`;
+}
+
+/**
+ * Every seat's process and declaration as the daemon holds them: another seat starting, ending or having its session
+ * recorded changes it.
+ */
+function fleetMarkOf(
+  rows: readonly Pick<SeatSummary, "seat" | "pid" | "run" | "hasExited">[],
+  declarations: readonly DeclarationRead[],
+): string {
+  return [
+    ...rows.map((row) => `${row.seat}:${row.pid}:${row.run}:${row.hasExited}`),
+    ...declarations.map(changedAt),
+  ].join(" ");
 }
 
 function createSessionLookups<Found>(deps: SessionLookupsDeps<Found>): SessionLookups<Found> {
@@ -131,12 +172,17 @@ function createSessionLookups<Found>(deps: SessionLookupsDeps<Found>): SessionLo
         return last.found;
       }
       const marks = deps.marksOf(seat);
-      if (last !== undefined && last.fleet === fleet && isSameMarks(last.marks, marks) && isSettled(last)) {
+      // Dated before it reads, so what it read is never taken for later than it is.
+      const lookedAt = deps.now();
+      if (
+        last !== undefined &&
+        last.fleet === fleet &&
+        isSameMarks(last.marks, marks) &&
+        isCurrent(last, lookedAt)
+      ) {
         looks.set(seat, { ...last, checked: period });
         return last.found;
       }
-      // Dated before it reads, so what it read is never taken for later than it is.
-      const lookedAt = deps.now();
       const found = deps.look(seat);
       looks.set(seat, { marks, fleet, found, lookedAt, checked: period });
       return found;
@@ -155,4 +201,4 @@ function createSessionLookups<Found>(deps: SessionLookupsDeps<Found>): SessionLo
 }
 
 export type { SeatMarks, SessionLookups };
-export { createSessionLookups, seatMarksOf };
+export { createSessionLookups, fleetMarkOf, seatMarksOf };

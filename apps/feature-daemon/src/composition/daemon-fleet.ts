@@ -3,6 +3,7 @@ import { createLiveSessionRegistry } from "#adapters/host-files/live-session-reg
 import { createProcessActivityReader } from "#adapters/transcripts/process-activity.adapter.ts";
 import type { SeatReader } from "#adapters/transcripts/seat-reader.types.ts";
 import { createSessionNameLines } from "#adapters/transcripts/session-name-lines.adapter.ts";
+import { fileIdentity } from "#adapters/transcripts/transcript-bytes.adapter.ts";
 import type { ActivityRecorder } from "#features/activity-history/activity-recorder.service.ts";
 import type { DeclarationRead } from "#features/declarations/declaration.types.ts";
 import {
@@ -100,12 +101,22 @@ function statusOf(
   });
 }
 
-/** A binding's every field, so a binding changed in any of them reads as another. */
+/**
+ * A binding's every field and the file now at its path, so a binding changed in any of them, or its file replaced in
+ * place, reads as another. A file that cannot be stat'ed reads as its error.
+ */
 function bindingKeyOf(binding: SessionBinding | undefined): string | undefined {
   if (binding === undefined) {
     return undefined;
   }
-  return JSON.stringify(binding);
+  let standing: string | undefined;
+  try {
+    standing = fileIdentity(binding.path);
+  } catch (error) {
+    // The lookup the mark leads to reads the file itself and says what is wrong with it.
+    standing = `unreadable: ${String(error)}`;
+  }
+  return JSON.stringify({ ...binding, standing });
 }
 
 /** Each running seat's harness session as the names that follow it read it (33-session-names.md). */

@@ -8,7 +8,13 @@ import type { SeatSessionNames } from "#features/names/seat-session-names.port.t
 import type { SessionNameLines } from "#features/names/session-name-lines.port.ts";
 import type { SeatService } from "#features/seats/seat.service.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
-import { createSessionLookups, type SeatMarks, type SessionLookups, seatMarksOf } from "./session-lookups.ts";
+import {
+  createSessionLookups,
+  fleetMarkOf,
+  type SeatMarks,
+  type SessionLookups,
+  seatMarksOf,
+} from "./session-lookups.ts";
 
 /*
  * Each running seat's harness session as the names that follow it read it (33-session-names.md sections 2 to 4):
@@ -248,8 +254,7 @@ function namedSeats(state: NamesState): readonly SeatName[] {
     .map((row) => row.seat)
     .filter((seat) => harnessOf(seat)?.sessionNaming !== undefined);
   // The watch reads the seats once each period, so each reading begins one.
-  const fleet = rows.map((row) => `${row.seat}:${row.pid}:${row.run}:${row.hasExited}`).join(" ");
-  state.lookups.beginPeriod({ running, fleet });
+  state.lookups.beginPeriod({ running, fleet: fleetMarkOf(rows, state.parts.declarations.list()) });
   return running;
 }
 

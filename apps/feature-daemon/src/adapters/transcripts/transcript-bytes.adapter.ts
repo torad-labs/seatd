@@ -33,6 +33,25 @@ export function byteSize(path: string): number | undefined {
   }
 }
 
+/**
+ * Which file stands at the path, as its device and inode, so a file replaced in place reads as another; undefined when
+ * no regular file is there. One that cannot be stat'ed throws.
+ */
+export function fileIdentity(path: string): string | undefined {
+  try {
+    const stat = statSync(path, { bigint: true });
+    if (stat.isFile()) {
+      return `${stat.dev}:${stat.ino}`;
+    }
+    return undefined;
+  } catch (error) {
+    if (isAbsent(error)) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
 /** Raised when a transcript path opens something other than a regular file (e.g. a FIFO or directory). */
 export class NotRegularFileError extends Error {
   constructor() {
