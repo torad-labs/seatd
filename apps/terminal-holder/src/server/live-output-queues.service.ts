@@ -163,25 +163,16 @@ function _dropTerminal(state: LiveQueuesState, terminalId: number): number {
   return droppedBytes;
 }
 
-/**
- * Takes a terminal's unread frames out of the live queues, in order, when they are a healthy tail: at most
- * `maxTailBytes`, from a terminal that is not flooding. Undefined, with the frames kept, when they are not.
- */
-function _takeTail(
-  state: LiveQueuesState,
-  terminalId: number,
-  maxTailBytes: number,
-): Uint8Array[] | undefined {
-  const queue = state.queues.get(terminalId);
-  if (queue === undefined) {
-    return [];
+/** Keep a healthy tail in the fair ring. One final exit frame may follow it without evicting any data. */
+function _appendExit(state: LiveQueuesState, id: number, frame: Uint8Array): boolean {
+  const queue = state.queues.get(id);
+  if (queue === undefined || state.floodEpisodes.has(id)) {
+    return false;
   }
-  if (state.floodEpisodes.has(terminalId) || queue.unsentBytes > maxTailBytes) {
-    return undefined;
-  }
-  const tail = queue.frames.slice(queue.head);
-  _dropTerminal(state, terminalId);
-  return tail;
+  queue.frames.push(frame);
+  queue.unsentBytes += frame.byteLength;
+  state.totalUnsentBytes += frame.byteLength;
+  return true;
 }
 
 /** Default unread live output cap per terminal: 2 MiB. */
@@ -210,7 +201,7 @@ export interface LiveOutputQueues {
   enqueue(terminalId: number, frame: Uint8Array): void;
   pumpTurn(transport: Transport): LiveTurnOutcome;
   dropTerminal(terminalId: number): number;
-  takeTail(terminalId: number, maxTailBytes: number): Uint8Array[] | undefined;
+  appendExit(id: number, frame: Uint8Array): boolean;
   clear(): void;
   unsentBytes(): number;
   terminalUnsentBytes(terminalId: number): number;
@@ -232,8 +223,7 @@ export function createLiveOutputQueues(options: LiveOutputQueuesOptions = {}): L
     enqueue: (terminalId: number, frame: Uint8Array): void => _enqueue(state, terminalId, frame),
     pumpTurn: (transport: Transport): LiveTurnOutcome => _pumpOneTurn(state, transport),
     dropTerminal: (terminalId: number): number => _dropTerminal(state, terminalId),
-    takeTail: (terminalId: number, maxTailBytes: number): Uint8Array[] | undefined =>
-      _takeTail(state, terminalId, maxTailBytes),
+    appendExit: (id: number, frame: Uint8Array): boolean => _appendExit(state, id, frame),
     clear: (): void => {
       state.queues.clear();
       state.activeTerminals.clear();

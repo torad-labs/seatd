@@ -3,6 +3,7 @@ import type { Clock } from "#kernel/clock.port.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { Result } from "#kernel/result.ts";
 import type { SeatExit, SeatSignal } from "./seat.types.ts";
+import type { InputRefusal, WriteOutcome } from "./seat-input.types.ts";
 import type { ScopeLaunch } from "./seat-scopes.port.ts";
 import type { SeatOwner } from "./seat-tag.policy.ts";
 
@@ -43,11 +44,19 @@ export interface SeatProcess extends Disposable {
   readonly holderInstance?: string | undefined;
   readonly holderTerminalId?: number;
   readonly pid: number;
-  write(bytes: Uint8Array, origin: WriteOrigin): void;
+  /** Says whether the terminal took the bytes in order. A refusal means none were sent, and none will be. */
+  write(bytes: Uint8Array, origin: WriteOrigin): WriteOutcome;
+  /**
+   * Why a write of this many bytes would be refused now, or undefined when it would be taken. Sends nothing, so a
+   * caller may check before it queues keys or records that it wrote them. A process that cannot say leaves it out.
+   */
+  inputRefusal?(byteLength: number): InputRefusal | undefined;
   resize(size: GridSize): void;
   signal(signal: SeatSignal): void;
   /** Requests SIGKILL through this invocation's own handle. False means delivery is not confirmed. */
   stopExact?(clock: Clock): Promise<boolean>;
+  /** The independent holder evicted unread output from this process. */
+  onOutputGap?(listener: () => void): void;
   /** Exactly one listener, handed each chunk as delivered, with no copy. */
   onData(listener: (chunk: Uint8Array) => void): void;
   readonly exited: Promise<ProcessExit>;

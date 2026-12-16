@@ -38,6 +38,13 @@ function submitFailureOf(failure: SubmitFailure, seat: string): WireFailure {
   if (failure.kind === "seatGone") {
     return { code: "UNKNOWN_SEAT", reason: `no screen for seat: ${seat}` };
   }
+  if (failure.kind === "inputRefused") {
+    // Keys the terminal took before this write stay typed, so the reply never says nothing was sent.
+    return {
+      code: "BACKEND_DENIED",
+      reason: `submit refused: the terminal of seat ${seat} did not take input (${failure.reason}); keys sent before this one may already be in its input`,
+    };
+  }
   // `submit/ClosedLoop.kt`: the `require` falls through to `errorCodeFor`, which maps it to
   // `SPAWN_FAILED`. This contradicts the earlier MALFORMED note; kept as the code does.
   return {

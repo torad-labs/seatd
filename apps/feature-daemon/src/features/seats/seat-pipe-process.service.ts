@@ -183,7 +183,7 @@ function startPipeProcess(
       get pid(): number {
         return slot.currentPid;
       },
-      write: (): void => {
+      write: (): never => {
         throw new Error(pipeInputRefusal(leader.seat));
       },
       resize: (): void => undefined,

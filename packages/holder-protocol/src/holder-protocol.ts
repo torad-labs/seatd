@@ -38,6 +38,9 @@
  * |     24 | `stopExact`    | controller | `{ request, id }` (exact-stop-v1)                                        |
  * |     25 | `stopAnswered` | holder     | `{ request, id, delivered }`                                             |
  *
+ * Kind 26, `outputGap` (holder to controller, output-gap-v1): `{ id }` precedes the remaining output
+ * or exit when this controller missed bytes from that terminal. Only a new hand-over restores continuity.
+ *
  * Kind 0 is never a frame. `exit` in a `terminal` frame is `{ code, signal }` as in `exited`, and is left out while
  * the process runs.
  */
@@ -68,6 +71,7 @@ const FRAME_KINDS = {
   waitObserved: 23,
   stopExact: 24,
   stopAnswered: 25,
+  outputGap: 26,
 } as const;
 
 const SIGNALS = [
@@ -110,6 +114,7 @@ export function holderFrameKindName(kind: number): HolderFrameKindName | undefin
 /** The one holder protocol version there is. `hello` and `welcome` carry it, and a holder refuses any other. */
 export const HOLDER_PROTOCOL_VERSION = 1;
 
+export const OUTPUT_GAP_CAPABILITY = "output-gap-v1";
 export const TERMINAL_WAIT_CAPABILITY = "terminal-wait-v1";
 /**
  * `stopExact` and its answer. A holder offers it when its terminals can kill the very process they hold, through the
@@ -120,6 +125,7 @@ export const EXACT_STOP_CAPABILITY = "exact-stop-v1";
 export const HOLDER_CAPABILITIES: readonly string[] = Object.freeze([
   TERMINAL_WAIT_CAPABILITY,
   EXACT_STOP_CAPABILITY,
+  OUTPUT_GAP_CAPABILITY,
 ]);
 
 /**

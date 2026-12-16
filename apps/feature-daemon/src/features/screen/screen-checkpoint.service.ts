@@ -2,7 +2,6 @@ import { CSI } from "@seatd/screen-engine/terminal-style";
 import { replayEndSize } from "#kernel/grid-size.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { ScreenDrawing, ScreenReplay } from "./screen.types.ts";
-import { MAX_CAPTURE_LINES } from "./screen-capture.policy.ts";
 import { renderCheckpoint } from "./screen-checkpoint.policy.ts";
 import {
   armSyncDeadline,
@@ -88,39 +87,64 @@ function openedEntry(runtime: ScreenRuntime, seat: SeatName, replay: ScreenRepla
     syncTimer: undefined,
     waiters: new Set(),
     revisionListeners: new Set(),
+    isTruncated: false,
   };
   runtime.screens.set(seat, entry);
   return entry;
 }
 
 /**
- * A drawing of the screen for a checkpoint, between chunks. A screen holding a synchronized update
- * gives none, since bytes it was fed are not drawn yet: the next checkpoint takes it.
+ * Bytes that leave the screen's retained scrollback in the scrollback of a blank screen of the same size, and the
+ * cursor at its first row. Each history row is printed and the screen then scrolled blank, so the rows go into
+ * history as the program's output sent them. Clearing the printed rows with `CSI 2 J` instead would push them into
+ * history too, and repeat the visible rows in it. The rows are the engine's own bounded history, not a clipped
+ * public capture, so a capture of the rebuilt screen is as truncated as the original's. Only the text survives:
+ * history keeps no styles.
+ */
+function scrollbackOf(history: readonly string[], rows: number): string {
+  if (history.length === 0) {
+    return "";
+  }
+  const scrolled = history.map((line) => `${line}\r\n`).join("");
+  return `${scrolled}${"\r\n".repeat(rows - 1)}${CSI}H`;
+}
+
+/**
+ * A drawing of the screen for a checkpoint, between chunks, or undefined when none is true to the screen. A screen
+ * holding a synchronized update gives none, since bytes it was fed are not drawn yet; one that lost output gives
+ * none, since it would claim a fidelity it lacks; one the parser is inside a string of, or holding a character
+ * set or tab stops no redraw can say, gives none, since the next bytes would act differently on the rebuilt
+ * screen. The holder then keeps the raw replay, and the next checkpoint tries again. A sequence or character
+ * the parser is part way through is drawn after the screen, so the output that follows finishes it.
  */
 export function drawScreen(runtime: ScreenRuntime, seat: SeatName): ScreenDrawing | undefined {
   const entry = runtime.screens.get(seat);
-  if (entry === undefined || entry.engine.syncDeadlineMs() !== undefined) {
+  if (entry === undefined || entry.isTruncated || entry.engine.syncDeadlineMs() !== undefined) {
     return undefined;
   }
-  const drawing = renderCheckpoint({
-    frame: entry.engine.frame(),
-    cells: entry.engine.cells(),
-    grid: entry.size,
-    cursor: entry.engine.cursor(),
-    modes: entry.engine.modes(),
-  });
-  let screen = drawing;
-  if (!entry.engine.modes().isAlternateScreen) {
-    const captured = entry.engine.capture(MAX_CAPTURE_LINES).text;
-    const history = captured.slice(0, -1).replaceAll("\n", "\r\n");
-    // Render retained text first, then clear only the visible display before painting styled cells.
-    // CSI 2 J preserves the scrollback just reconstructed; CSI 3 J would erase it.
-    screen = `${history}${CSI}2J${CSI}H${drawing}`;
+  const state = entry.engine.checkpointState();
+  if (!state.isRedrawable) {
+    return undefined;
   }
+  const modes = entry.engine.modes();
+  const drawing = renderCheckpoint(
+    {
+      frame: entry.engine.frame(),
+      cells: entry.engine.cells(),
+      grid: entry.size,
+      cursor: state.cursor,
+      modes,
+    },
+    state,
+  );
+  const screen = `${scrollbackOf(state.history, entry.size.rows)}${drawing}`;
+  const redraw = encoder.encode(screen + entry.engine.inputModes());
+  const bytes = new Uint8Array(redraw.length + state.pending.length);
+  bytes.set(redraw);
+  bytes.set(state.pending, redraw.length);
   return {
-    screen: encoder.encode(screen + entry.engine.inputModes()),
+    screen: bytes,
     size: { ...entry.size },
-    pen: entry.engine.pen(),
     revision: entry.revision,
   };
 }
@@ -128,7 +152,8 @@ export function drawScreen(runtime: ScreenRuntime, seat: SeatName): ScreenDrawin
 /**
  * Opens the seat's screen rebuilt from a replay, or rebuilds the one open in place, so its watchers
  * and waiters stay. Nothing of the replay reaches the seat's observers as output: they hear the new
- * frame's hash and revision, as after any change. If feeding the replay throws, logs and falls back
+ * frame's hash and revision, as after any change. A replay the holder cut (`isTruncated`) builds a screen that
+ * reads as truncated and draws no checkpoint. If feeding the replay throws, logs and falls back
  * to a clean screen at the size the replay ends at, its last resize's else `replay.size`, which is the
  * terminal's size, so one corrupt replay never crashes startup or handover.
  */
@@ -144,6 +169,8 @@ export function restoreScreen(
   } else {
     entry = replacedEngine(runtime, open, replay);
   }
+  // Only a whole replay makes the screen whole: one the holder cut, or one that fails below, leaves it incomplete.
+  entry.isTruncated = replay.isTruncated === true;
   try {
     feedReplay(entry, replay);
   } catch (error) {
@@ -152,6 +179,7 @@ export function restoreScreen(
       error: String(error),
     });
     replaceWithFreshEngine(runtime, entry, replayEndSize(replay));
+    entry.isTruncated = true;
   }
   armSyncDeadline(runtime, entry);
   markRevisionDirty(runtime, seat);

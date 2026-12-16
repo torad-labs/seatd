@@ -9,6 +9,7 @@ import { attemptOf, transitionSubmit } from "./submit.machine.ts";
 import type {
   ScreenHash,
   SeatGone,
+  SeatInputRefused,
   SubmitEffect,
   SubmitInput,
   SubmitLimits,
@@ -40,10 +41,14 @@ interface EffectsRun {
 
 const encoder = new TextEncoder();
 
-function send(deps: SubmitServiceDeps, seat: SeatName, keys: string): SentInput {
+/** The keyboard's answer: the machine's input, or a refusal that ends the loop before the machine hears of it. */
+function send(deps: SubmitServiceDeps, seat: SeatName, keys: string): SentInput | SeatInputRefused {
   const sent = deps.keyboard.sendBytes(seat, encoder.encode(keys));
   if (sent.ok) {
     return { kind: "bytesSent" };
+  }
+  if (sent.error.kind === "inputRefused") {
+    return sent.error;
   }
   return { kind: "seatGone" };
 }
@@ -118,10 +123,16 @@ function runEffects(
   let next: SubmitInput | undefined;
   for (const effect of effects) {
     switch (effect.kind) {
-      case "sendKeys":
+      case "sendKeys": {
         waiting = undefined;
-        next = send(deps, seat, effect.keys);
+        const sent = send(deps, seat, effect.keys);
+        if (sent.kind === "inputRefused") {
+          // The seat lives: the machine's seatGone would say it does not. The loop ends with the refusal itself.
+          return { waiting, next, concluded: err(sent) };
+        }
+        next = sent;
         break;
+      }
       case "awaitInput":
         waiting = startWaiting(deps, effect);
         break;
@@ -197,10 +208,34 @@ async function runLoop(
 }
 
 /** A held turn can lose its screen or throw after writing. Neither proves the program missed the input. */
-type HeldTurnResult = Result<
-  SubmitReceipt,
-  SubmitFailure | { readonly kind: "actuationUncertain"; readonly attempts: number; readonly cause?: unknown }
->;
+type HeldTurnFailure =
+  | Exclude<SubmitFailure, SeatInputRefused>
+  /** The terminal took no key and the seat lives: nothing was typed, so a resend is safe. */
+  | { readonly kind: "inputNotTaken"; readonly reason: string }
+  | { readonly kind: "actuationUncertain"; readonly attempts: number; readonly cause?: unknown };
+
+type HeldTurnResult = Result<SubmitReceipt, HeldTurnFailure>;
+
+/**
+ * What a failed held turn tells its caller. `attempts` is set once the terminal took a write, which is typed for good.
+ * A refusal before any write, for a reason known before anything was sent, typed nothing. `holderLost` is not known,
+ * even on the first paste, and a refusal after a taken write leaves that write typed: both are uncertain.
+ */
+function heldFailureOf(failure: SubmitFailure, attempts: number | undefined): HeldTurnFailure {
+  if (failure.kind === "inputRefused") {
+    if (attempts === undefined && failure.reason !== "holderLost") {
+      return {
+        kind: "inputNotTaken",
+        reason: `the terminal took no key (${failure.reason}), so nothing was typed`,
+      };
+    }
+    return { kind: "actuationUncertain", attempts: attempts ?? 0 };
+  }
+  if (attempts === undefined) {
+    return failure;
+  }
+  return { kind: "actuationUncertain", attempts };
+}
 
 export interface SubmitServiceDeps {
   /** Types without taking the seat's input turn: the loop holds that turn already, or its caller does. */
@@ -225,8 +260,11 @@ export interface SubmitReceipt {
   readonly screenHash: ScreenHash;
 }
 
-/** The outcomes that are not a submit reply: the seat is gone, or the text would break out of paste mode. */
-export type SubmitFailure = SeatGone | { readonly kind: "pasteMarkerInText" };
+/**
+ * The outcomes that are not a submit reply: the seat is gone, its terminal refused a write while the seat lives (keys
+ * taken before that stay typed), or the text would break out of paste mode.
+ */
+export type SubmitFailure = SeatGone | SeatInputRefused | { readonly kind: "pasteMarkerInText" };
 
 export interface SubmitService {
   /** The closed loop in the seat's input turn: it starts once every earlier writer is done, and none types into it. */
@@ -261,10 +299,10 @@ export function createSubmitService(deps: SubmitServiceDeps): SubmitService {
       const turn: HeldTurn = { target };
       try {
         const result = await runLoop(deps, seat, text, turn);
-        if (result.ok || turn.attempts === undefined) {
+        if (result.ok) {
           return result;
         }
-        return err({ kind: "actuationUncertain", attempts: turn.attempts });
+        return err(heldFailureOf(result.error, turn.attempts));
       } catch (cause) {
         if (turn.attempts === undefined) {
           throw cause;

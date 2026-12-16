@@ -5,6 +5,7 @@ import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { Output } from "../cli/cli-environment.types.ts";
 import type { CommandContext } from "../cli/command-context.types.ts";
 import { PLAIN_LOOKS } from "../style/look.policy.ts";
+import type { ManualClock } from "./_wait-clock.ts";
 import { waitCommand } from "./wait.handler.ts";
 import type { WaitClock } from "./wait-wake.service.ts";
 
@@ -84,8 +85,14 @@ function statusFrame(options: {
 
 interface WaitRig {
   readonly socketPath: string;
-  /** How many status reads the daemon has answered. */
+  /** How many status reads the daemon has received. */
   statusReads(): number;
+  /** Holds each reply to a verb back by this long, as a slow daemon would. */
+  setReplyDelay(verb: "hello" | "status" | "subscribe", delayMs: number): void;
+  /** Parks every status reply from now until `releaseStatuses`, as a daemon that is answering late would. */
+  holdStatuses(): void;
+  /** Sends the parked status replies, each as the state of this moment. */
+  releaseStatuses(): void;
   pushEvent(event: string): void;
   setState(next: SeatState, reply?: string): void;
   /** The assessed state beside the legacy one, as a daemon with activity evidence sends it; undefined as an older one sends none. */
@@ -93,24 +100,63 @@ interface WaitRig {
   stop(): void;
 }
 
-function startWaitDaemon(): WaitRig {
-  const socketPath = `${Bun.env.TMPDIR ?? "/tmp"}/seatd-wait-${crypto.randomUUID().slice(0, SHORT_ID_LEN)}.sock`;
-  const decoder = new FrameDecoder();
-  let state: SeatState = "working";
-  let evidence: SeatEvidence | undefined;
-  let reply = "";
-  let statusCount = 0;
-  let subscriber: Bun.Socket<undefined> | undefined;
-  const answer = (socket: Bun.Socket<undefined>, request: JsonObject): void => {
-    if (typeof request.token === "string") {
-      sendFrame(socket, HELLO_REPLY);
-    } else if (request.verb === "subscribe") {
-      subscriber = socket;
+/** What the stand-in daemon is saying at the moment, and what it owes. */
+interface Scene {
+  state: SeatState;
+  evidence: SeatEvidence | undefined;
+  reply: string;
+  statusCount: number;
+  subscriber: Bun.Socket<undefined> | undefined;
+  readonly delays: { hello: number; status: number; subscribe: number };
+  isHoldingStatuses: boolean;
+  readonly parkedStatuses: Bun.Socket<undefined>[];
+}
+
+function sendStatus(scene: Scene, socket: Bun.Socket<undefined>): void {
+  const { state, evidence, reply } = scene;
+  sendFrame(socket, { ok: true, result: statusFrame({ state, evidence, replyText: reply }) });
+}
+
+/** Sends now, or after the verb's delay; replies keep their request order because the delay is per verb. */
+function replyAfter(delayMs: number, send: () => void): void {
+  if (delayMs > 0) {
+    setTimeout(send, delayMs);
+  } else {
+    send();
+  }
+}
+
+function answerRequest(scene: Scene, socket: Bun.Socket<undefined>, request: JsonObject): void {
+  if (typeof request.token === "string") {
+    replyAfter(scene.delays.hello, () => sendFrame(socket, HELLO_REPLY));
+  } else if (request.verb === "subscribe") {
+    scene.subscriber = socket;
+    replyAfter(scene.delays.subscribe, () => {
       sendFrame(socket, { ok: true, result: { subscribed: true, seat: "worker" } });
-    } else if (request.verb === "status") {
-      statusCount += 1;
-      sendFrame(socket, { ok: true, result: statusFrame({ state, evidence, replyText: reply }) });
+    });
+  } else if (request.verb === "status") {
+    scene.statusCount += 1;
+    if (scene.isHoldingStatuses) {
+      scene.parkedStatuses.push(socket);
+    } else {
+      replyAfter(scene.delays.status, () => sendStatus(scene, socket));
     }
+  }
+}
+
+function startWaitDaemon(
+  socketPath = `${Bun.env.TMPDIR ?? "/tmp"}/seatd-wait-${crypto.randomUUID().slice(0, SHORT_ID_LEN)}.sock`,
+): WaitRig {
+  const decoder = new FrameDecoder();
+  const scene: Scene = {
+    state: "working",
+    evidence: undefined,
+    reply: "",
+    statusCount: 0,
+    subscriber: undefined,
+    delays: { hello: 0, status: 0, subscribe: 0 },
+    isHoldingStatuses: false,
+    parkedStatuses: [],
   };
   const listener = Bun.listen({
     unix: socketPath,
@@ -119,7 +165,7 @@ function startWaitDaemon(): WaitRig {
       data(socket: Bun.Socket<undefined>, chunk: Uint8Array): void {
         for (const frame of decoder.push(chunk).frames) {
           if (frame.kind === "payload" && isJsonObjectValue(frame.payload)) {
-            answer(socket, frame.payload);
+            answerRequest(scene, socket, frame.payload);
           }
         }
       },
@@ -127,18 +173,30 @@ function startWaitDaemon(): WaitRig {
   });
   return {
     socketPath,
-    statusReads: () => statusCount,
+    statusReads: () => scene.statusCount,
+    setReplyDelay: (verb: "hello" | "status" | "subscribe", delayMs: number): void => {
+      scene.delays[verb] = delayMs;
+    },
+    holdStatuses: (): void => {
+      scene.isHoldingStatuses = true;
+    },
+    releaseStatuses: (): void => {
+      scene.isHoldingStatuses = false;
+      for (const socket of scene.parkedStatuses.splice(0)) {
+        sendStatus(scene, socket);
+      }
+    },
     pushEvent: (event: string): void => {
-      if (subscriber !== undefined) {
-        sendFrame(subscriber, { type: "event", event, seat: "worker" });
+      if (scene.subscriber !== undefined) {
+        sendFrame(scene.subscriber, { type: "event", event, seat: "worker" });
       }
     },
     setState: (next: SeatState, nextReply = ""): void => {
-      state = next;
-      reply = nextReply;
+      scene.state = next;
+      scene.reply = nextReply;
     },
     setEvidence: (next: SeatEvidence | undefined): void => {
-      evidence = next;
+      scene.evidence = next;
     },
     stop: (): void => {
       listener.stop(true);
@@ -153,7 +211,7 @@ async function runWaitAgainst(
     readonly timeoutMs: number | undefined;
     readonly clock?: WaitClock;
   },
-): Promise<{ readonly code: number; readonly out: string[] }> {
+): Promise<{ readonly code: number; readonly out: string[]; readonly isClientOpen: boolean }> {
   const connected = await createSeatdClient({ socketPath: rig.socketPath, token: TOKEN });
   if (!connected.ok) {
     throw new Error(connected.error.reason);
@@ -179,53 +237,32 @@ async function runWaitAgainst(
       timeoutMs: options.timeoutMs,
     } as const;
     const code = await waitCommand(command, context, options.clock);
-    return { code, out };
+    return { code, out, isClientOpen: client.isOpen };
   } finally {
     client.close();
   }
 }
 
-/**
- * A clock that moves only when the test fires its next sleep, so a recheck or a burst window ends exactly when the
- * test says and never by itself.
- */
-interface ManualClock {
-  readonly clock: WaitClock;
-  /** Waits until the command sleeps, then ends that sleep. */
-  fireNextSleep(): Promise<void>;
-  sleeping(): number;
+const HANG_GUARD_MS = 2000;
+
+/** The wait's result, or a failure naming the hang when nothing wakes it. */
+async function settledWithin<Result>(pending: Promise<Result>): Promise<Result> {
+  const hung = Bun.sleep(HANG_GUARD_MS).then((): never => {
+    throw new Error("the wait never woke");
+  });
+  return await Promise.race([pending, hung]);
 }
 
-function manualClock(): ManualClock {
-  let nowMs = 0;
-  const sleepers = new Set<{ readonly atMs: number; wake(): void }>();
-  const clock: WaitClock = {
-    now: (): number => nowMs,
-    sleep: (ms: number): { readonly done: Promise<void>; cancel(): void } => {
-      const slept = Promise.withResolvers<undefined>();
-      const sleeper = { atMs: nowMs + ms, wake: (): void => slept.resolve(undefined) };
-      sleepers.add(sleeper);
-      return {
-        done: slept.promise,
-        cancel: (): void => {
-          sleepers.delete(sleeper);
-        },
-      };
-    },
-  };
-  const fireNextSleep = async (): Promise<void> => {
-    while (sleepers.size === 0) {
-      await Bun.sleep(1);
-    }
-    const [next] = [...sleepers].sort((left, right) => left.atMs - right.atMs);
-    if (next !== undefined) {
-      sleepers.delete(next);
-      nowMs = Math.max(nowMs, next.atMs);
-      next.wake();
-    }
-  };
-  return { clock, fireNextSleep, sleeping: (): number => sleepers.size };
+/** Until the wait has read the status and is asleep on the stream again. */
+async function untilBlocked(rig: WaitRig, time: ManualClock, reads: number): Promise<void> {
+  while (rig.statusReads() < reads || time.sleeping() === 0) {
+    await Bun.sleep(1);
+  }
 }
 
-export type { ManualClock, SeatEvidence, SeatState, WaitRig };
-export { manualClock, runWaitAgainst, startWaitDaemon };
+function matchedOf(out: readonly string[]): unknown {
+  return JSON.parse(out[0] ?? "{}").result?.matched;
+}
+
+export type { SeatEvidence, SeatState, WaitRig };
+export { HANG_GUARD_MS, matchedOf, runWaitAgainst, settledWithin, startWaitDaemon, untilBlocked };

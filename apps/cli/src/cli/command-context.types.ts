@@ -7,4 +7,6 @@ export interface CommandContext {
   readonly client: SeatdClient;
   readonly report: ReportContext;
   readonly environment: CliEnvironment;
+  /** A seat wait starts its budget before connecting. */
+  readonly deadlineMs?: number | undefined;
 }

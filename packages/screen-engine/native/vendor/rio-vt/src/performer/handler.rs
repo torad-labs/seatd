@@ -595,6 +595,12 @@ impl Processor {
         &self.state.sync_state.timeout
     }
 
+    /// seatd patch: what the parser has taken in and not yet acted on. Bytes a synchronized
+    /// update holds back are not in the parser yet; `sync_bytes_count` counts them.
+    pub fn pending(&self) -> super::parser::Pending {
+        self.parser.pending()
+    }
+
     /// Process a new byte from the PTY.
     #[inline]
     pub fn advance<H>(&mut self, handler: &mut H, bytes: &[u8])
@@ -669,6 +675,11 @@ impl Processor {
                 self.state.sync_state.buffer.clear();
             }
         }
+    }
+
+    /// seatd patch: the bytes a synchronized update holds back, which the parser has not seen.
+    pub fn sync_bytes(&self) -> &[u8] {
+        &self.state.sync_state.buffer
     }
 
     /// Number of bytes in the synchronization buffer.

@@ -1,6 +1,7 @@
 import type { GridSize } from "#kernel/grid-size.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatExit, SeatSignal } from "./seat.types.ts";
+import type { InputRefusal, WriteOutcome } from "./seat-input.types.ts";
 import type {
   ProcessSpawnFailure,
   ProcessSpec,
@@ -21,6 +22,8 @@ interface ProcessState {
   listener: ((chunk: Uint8Array) => void) | undefined;
   hasExited: boolean;
   isDisposed: boolean;
+  /** Why the terminal takes no input just now, as a holder that is away would not. */
+  refusal: InputRefusal | undefined;
   resolveExit(exit: SeatExit): void;
 }
 
@@ -32,11 +35,15 @@ function endProcess(state: ProcessState, value: SeatExit): void {
   state.resolveExit(value);
 }
 
-function writeBytes(state: ProcessState, bytes: Uint8Array, origin: WriteOrigin): void {
+function writeBytes(state: ProcessState, bytes: Uint8Array, origin: WriteOrigin): WriteOutcome {
+  if (state.refusal !== undefined) {
+    return err(state.refusal);
+  }
   state.written.push(bytes);
   if (origin === "terminalReply") {
     state.replies.push(bytes);
   }
+  return ok();
 }
 
 function signalProcess(state: ProcessState, signal: SeatSignal): void {
@@ -68,6 +75,7 @@ function createMemoryProcess(spec: ProcessSpec, pid: number): MemoryProcess {
     listener: undefined,
     hasExited: false,
     isDisposed: false,
+    refusal: undefined,
     resolveExit: () => undefined,
   };
   const exited = new Promise<SeatExit>((resolve) => {
@@ -89,8 +97,10 @@ function createMemoryProcess(spec: ProcessSpec, pid: number): MemoryProcess {
     get isDisposed(): boolean {
       return state.isDisposed;
     },
-    write: (bytes: Uint8Array, origin: WriteOrigin): void => {
-      writeBytes(state, bytes, origin);
+    write: (bytes: Uint8Array, origin: WriteOrigin): WriteOutcome => writeBytes(state, bytes, origin),
+    inputRefusal: (): InputRefusal | undefined => state.refusal,
+    refuseInput: (reason: InputRefusal | undefined): void => {
+      state.refusal = reason;
     },
     resize: (next: GridSize): void => {
       state.size = next;
@@ -133,6 +143,8 @@ export interface MemoryProcess extends SeatProcess {
   readonly isDisposed: boolean;
   /** The process writes `chunk` to its terminal. Ignored once it has exited. */
   emit(chunk: Uint8Array): void;
+  /** The terminal takes no input, for `reason`, until this is called with undefined. A refused write is not kept. */
+  refuseInput(reason: InputRefusal | undefined): void;
   /** The process ends. Only the first exit counts. */
   exit(exit: SeatExit): void;
 }

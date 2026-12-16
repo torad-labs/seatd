@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   encodeData,
   encodeHeldEnd,
+  encodeHolderMessage,
   encodeRefused,
   encodeReplayData,
   encodeReplayEnd,
@@ -9,7 +10,7 @@ import {
   encodeSpawnFailed,
   encodeTerminal,
 } from "@seatd/holder-protocol/holder-encoders";
-import { MAX_HOLDER_FRAME_BYTES } from "@seatd/holder-protocol/holder-protocol";
+import { MAX_HOLDER_FRAME_BYTES, OUTPUT_GAP_CAPABILITY } from "@seatd/holder-protocol/holder-protocol";
 import type { TerminalSpawn } from "#features/seats/terminal-holder.port.ts";
 import { type SessionPeerRig, sessionPeerRig } from "./_holder-session-peer.ts";
 import { waitFor } from "./_holder-wait-peer.ts";
@@ -55,6 +56,53 @@ function spawnRequest(rig: SessionPeerRig): TerminalSpawn {
     tag: { fixture: true },
   };
 }
+
+test("a legacy holder that cannot report gaps keeps its raw replay", async () => {
+  await using rig = await sessionPeerRig();
+  const connecting = connect(rig);
+  const peer = await rig.peer();
+  peer.handOver();
+  const connected = await connecting;
+  if (!connected.ok) {
+    throw new Error(connected.error.reason);
+  }
+  const bytes = new TextEncoder().encode("x");
+  connected.value.checkpoint(1, { offset: 1, size: { cols: 80, rows: 24 }, screen: bytes });
+  connected.value.write(1, bytes);
+  await waitFor(() => peer.messages.find((frame) => frame.kind === "write"));
+  expect(peer.messages.map((frame) => frame.kind)).toEqual(["hello", "write"]);
+  connected.value.detach();
+});
+
+test("a negotiated gap is heard before the surviving bytes for that terminal", async () => {
+  await using rig = await sessionPeerRig();
+  const heard: string[] = [];
+  const connecting = openSession({
+    ...rig,
+    deadline: rig.clock.monotonicMs() + HANDOVER_MS,
+    events: {
+      ...rig.events,
+      outputGap: (id: number): number => heard.push(`gap ${id}`),
+      output: (id: number, bytes: Uint8Array): number =>
+        heard.push(`${id} ${new TextDecoder().decode(bytes)}`),
+    },
+  });
+  const peer = await rig.peer();
+  expect(peer.messages.find((frame) => frame.kind === "hello")?.capabilities).toContain(
+    OUTPUT_GAP_CAPABILITY,
+  );
+  peer.welcome(1, [OUTPUT_GAP_CAPABILITY]);
+  peer.send(encodeHeldEnd());
+  const connected = await connecting;
+  if (!connected.ok) {
+    throw new Error(connected.error.reason);
+  }
+  peer.send(encodeHolderMessage({ kind: "outputGap", id: 1 }));
+  peer.send(encodeData({ id: 1, bytes: new TextEncoder().encode("tail") }));
+  await waitFor(() => heard[1]);
+  expect(heard).toEqual(["gap 1", "1 tail"]);
+  connected.value.detach();
+});
 
 test("an oversized accumulated environment is refused, and later valid spawns still settle", async () => {
   await using rig = await sessionPeerRig();

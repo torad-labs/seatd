@@ -45,6 +45,10 @@ function notifyingScreens(inner: SeatScreens, changed: (seat: SeatName) => void)
       inner.reset(seat);
       changed(seat);
     },
+    markTruncated: (seat: SeatName): void => {
+      inner.markTruncated(seat);
+      changed(seat);
+    },
     close: (seat: SeatName): void => {
       inner.close(seat);
       changed(seat);
@@ -110,6 +114,7 @@ export function seatScreensOf(screens: ScreenService): SeatScreens {
     feed: screens.feed,
     resize: screens.resize,
     reset: screens.reset,
+    markTruncated: screens.markTruncated,
     close: screens.close,
     checkpoint: screens.checkpoint,
     restore: screens.restore,

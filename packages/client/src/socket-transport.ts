@@ -158,3 +158,5 @@ export async function openSocketTransport(
     return err(transportFailure(reasonOf(error)));
   }
 }
+
+export { drainOutbound };

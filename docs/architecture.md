@@ -425,6 +425,33 @@ owns it: `seat-capacity.service.ts` counts and releases, `seat-capacity-wait.ser
   not accepting new frames`) at once, one still asking the host is answered so when the host answers, and none is
   answered `available` after it. The CLI prints that as `QUIESCED`, exit 4.
 
+## When a terminal falls behind
+
+Live output has a separate bounded queue per terminal, drained in round-robin turns. The holder keeps an
+independent replay. If a controller misses live bytes, its count of delivered bytes is no longer a valid replay
+offset. The holder ignores that controller's checkpoints for the affected terminal, including from old daemons.
+A new controller can checkpoint after a complete handover, but a truncated replay cannot certify itself complete.
+With an older holder that cannot report gaps, the daemon relies on bounded raw replay instead of sending
+potentially wrong checkpoints. Upgrade the holder when its PTYs can be stopped, not during live sessions.
+
+When both ends advertise `output-gap-v1` on the private holder socket, the holder also sends `outputGap`
+(kind 26, `{ id }`) before the remaining output or exit. The daemon marks that terminal's captures incomplete.
+No placeholder bytes are inserted into PTY output. A healthy terminal's already bounded backlog goes before
+its exit in the same round-robin queue, without a second, smaller tail limit. Flooding still affects only
+that terminal's live queue.
+
+A screen checkpoint must also preserve how the next bytes will be parsed. The native engine reports
+unfinished UTF-8 or control input and cursor, wrap, scrolling and alternate-screen state. If the daemon
+cannot represent that state it skips the drawing and relies on the holder's bounded replay instead.
+The checkpoint retains bounded plain-text history, not an archive of terminal output. Raw attach paints
+the current display directly, even if parser state prevents a checkpoint. Deploy the daemon with its matching
+native library. The holder still treats the drawing as opaque bytes.
+
+The reverse direction has a 4 MiB pending frame budget per holder connection. Input that does not fit is
+refused, and a skipped checkpoint leaves the previous replay intact. Small control frames have 64 KiB of
+additional headroom. Exhausting that reserve ends the connection; the daemon reconnects without replaying
+keystrokes whose delivery is uncertain.
+
 ## Wire protocol 1 at a glance
 
 The client socket carries UTF-8 JSON, prefixed with a 4-byte big-endian body length. Frame

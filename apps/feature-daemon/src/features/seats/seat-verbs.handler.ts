@@ -18,6 +18,7 @@ import { runList, type SeatListPorts } from "./seat-list.handler.ts";
 import { parsePlacement } from "./seat-placement.policy.ts";
 import {
   initialGridOf,
+  inputRefusedFailure,
   pipeSeatFailure,
   spawnFailureOf,
   unknownSignalFailure,
@@ -34,12 +35,12 @@ type SpawnAnswer =
   | { readonly kind: "spawned"; readonly result: JsonValue; readonly episode: EpisodeId | undefined };
 
 /**
- * A human attach write is attributed before the bytes reach the seat: the mint identity and the
- * decoded byte count, never the keystrokes (`server/Dispatch.kt:718-736,755-771`;
- * 08-repositories-and-storage.md, `attach_write`). Only an attach principal is a human — host,
- * gym, orchestrator and the seat itself journal nothing. A seat with no live labeled episode has
- * nothing to attribute against and is skipped. The journal call may throw: the write is then
- * refused through the connection's failure mapping and no bytes reach the seat.
+ * Attribute a human attach write after checking for a known refusal and before queueing or sending it.
+ * This records admission, not delivery: the mint identity and the decoded byte count, never the keystrokes
+ * (`server/Dispatch.kt:718-736,755-771`; 08-repositories-and-storage.md, `attach_write`). Only an attach principal
+ * is a human — host, gym, orchestrator and the seat itself journal nothing. A seat with no live labeled episode has
+ * nothing to attribute against and is skipped. The journal call may throw: the write is then refused through the
+ * connection's failure mapping and no bytes reach the seat.
  */
 function attributeHumanWrite(
   context: SeatContext,
@@ -106,9 +107,18 @@ function runWrite(context: SeatContext, args: WriteArguments): Promise<VerbReply
   if (features.seats.isPipeSeat(seat.value)) {
     return Promise.resolve({ kind: "refused", failure: pipeSeatFailure(seat.value) });
   }
-  attributeHumanWrite(context, { seat: seat.value, byteCount: decoded.value.byteLength });
-  const written = features.seats.write(seat.value, decoded.value);
+  const written = features.seats.write(seat.value, decoded.value, {
+    beforeTyping: (): void => {
+      attributeHumanWrite(context, { seat: seat.value, byteCount: decoded.value.byteLength });
+    },
+  });
   if (!written.ok) {
+    if (written.error.kind === "inputRefused") {
+      return Promise.resolve({
+        kind: "refused",
+        failure: inputRefusedFailure(seat.value, written.error.reason),
+      });
+    }
     return Promise.resolve({
       kind: "refused",
       failure: seatUnknownFailure(args.seat),

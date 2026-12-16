@@ -3,6 +3,8 @@ import type {
   RioScreenCell,
   RioScreenCellRow,
   RioScreenCellStyle,
+  RioScreenCheckpoint,
+  RioScreenCheckpointCursor,
   RioScreenColorKind,
 } from "./rio-screen.types.ts";
 
@@ -119,6 +121,19 @@ function readCell(reader: CellReader): RioScreenCell {
   return { text, width, style: readStyle(reader) };
 }
 
+// sd_checkpoint's flag bits, and the sizes of the fixed parts of its layout.
+const FLAG_AUTOWRAP = 1;
+const FLAG_ORIGIN_MODE = 2;
+const FLAG_INSERT_MODE = 4;
+const FLAG_ALTERNATE_SCREEN = 8;
+
+function readCursor(reader: CellReader): RioScreenCheckpointCursor {
+  const x = readU16(reader);
+  const y = readU16(reader);
+  const isWrapPending = readU8(reader) === 1;
+  return { x, y, isWrapPending, pen: readStyle(reader) };
+}
+
 /** Decodes sd_pen's one exact style record. */
 export function decodePen(bytes: Uint8Array): RioScreenCellStyle {
   const reader: CellReader = {
@@ -151,4 +166,54 @@ export function decodeCells(bytes: Uint8Array): RioScreenCellRow[] {
     grid.push(cells);
   }
   return grid;
+}
+
+/** Decodes an sd_checkpoint report. A short or mistyped buffer throws. */
+export function decodeCheckpoint(bytes: Uint8Array): RioScreenCheckpoint {
+  const reader: CellReader = {
+    bytes,
+    view: new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+    offset: 0,
+  };
+  const isRedrawable = readU8(reader) === 1;
+  const flags = readU8(reader);
+  const top = readU16(reader);
+  const bottom = readU16(reader);
+  const cursor = readCursor(reader);
+  const savedCursor = readCursor(reader);
+  const pendingLength = readU16(reader);
+  const pending = bytes.slice(reader.offset, reader.offset + pendingLength);
+  reader.offset += pendingLength;
+  const historyCount = readU32(reader);
+  const historyLength = readU32(reader);
+  const historyText = decoder.decode(bytes.subarray(reader.offset, reader.offset + historyLength));
+  reader.offset += historyLength;
+  let history: string[] = [];
+  if (historyCount > 0) {
+    history = historyText.slice(0, -1).split("\n");
+  }
+  if (history.length !== historyCount && historyCount > 0) {
+    throw new Error(`the screen engine sent ${history.length} history rows, expected ${historyCount}`);
+  }
+  let primary: RioScreenCheckpoint["primary"];
+  if ((flags & FLAG_ALTERNATE_SCREEN) !== 0) {
+    const primaryCursor = readCursor(reader);
+    primary = { cursor: primaryCursor, cells: decodeCells(bytes.subarray(reader.offset)) };
+    reader.offset = bytes.byteLength;
+  }
+  if (reader.offset !== bytes.byteLength) {
+    throw new Error(`the screen engine sent ${bytes.byteLength} checkpoint bytes, expected ${reader.offset}`);
+  }
+  return {
+    isRedrawable,
+    isAutowrap: (flags & FLAG_AUTOWRAP) !== 0,
+    isOriginMode: (flags & FLAG_ORIGIN_MODE) !== 0,
+    isInsertMode: (flags & FLAG_INSERT_MODE) !== 0,
+    scrollRegion: { top, bottom },
+    cursor,
+    savedCursor,
+    pending,
+    history,
+    primary,
+  };
 }

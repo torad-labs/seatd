@@ -442,7 +442,11 @@ the remote host through SSH. Attach uses a TTY; other commands use pipes. The ro
 are the remote host's, and SSH handles authentication and host keys.
 
 **In a browser.** `seatd-web` is an optional gateway that serves a terminal page. It listens on `127.0.0.1:8789` by
-default. Install it like the other units:
+default. A slow browser can reconnect the same pane after an output overflow. Only writes accepted by
+the terminal count against its pending limit; reconnecting neither charges rejected chunks nor forgets
+writes the terminal is still processing.
+
+Install it like the other units:
 
 ```sh
 install -m 0644 seatd-web.service ~/.config/systemd/user/

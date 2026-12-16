@@ -18,6 +18,7 @@ import {
 import { EventQueue } from "./event-queue.ts";
 import {
   abandon,
+  CLIENT_EVENT_LIMITS,
   type ConnectionState,
   exchange,
   failConnection,
@@ -240,7 +241,7 @@ export async function openSeatdConnection(
 ): Promise<Result<SeatdConnection, ClientFailure>> {
   const state: ConnectionState = {
     waitingForReply: [],
-    eventQueue: new EventQueue<ClientEvent>(),
+    eventQueue: new EventQueue<ClientEvent>(CLIENT_EVENT_LIMITS),
     replyTimeoutMs: options.replyTimeoutMs,
     transport: undefined,
     failure: undefined,

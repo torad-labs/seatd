@@ -6,8 +6,7 @@ edition = "2024"
 [dependencies]
 rio-vt = { version = "0.5.28", default-features = false }
 
-# rio-vt's own SGR table has no overline (53/55), so the crate is vendored with that one patch:
-# vendor/rio-vt/PATCHES.md lists the edits to reapply on a version move.
+# vendor/rio-vt/PATCHES.md lists the local changes to reapply on a version move.
 [patch.crates-io]
 rio-vt = { path = "vendor/rio-vt" }
 

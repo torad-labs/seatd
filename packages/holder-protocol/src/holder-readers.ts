@@ -224,6 +224,8 @@ const HOLDER_READERS: KindReaders<HolderMessage> = Object.freeze({
       id: terminalId(scope),
       ...exitOf(scope),
     })),
+  outputGap: (frame: RawFrame) =>
+    _jsonMessage(frame, (scope: FieldScope) => ({ kind: "outputGap" as const, id: terminalId(scope) })),
   stopping: (frame: RawFrame) =>
     _jsonMessage(frame, (scope: FieldScope) => ({
       kind: "stopping" as const,

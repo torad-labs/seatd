@@ -20,3 +20,23 @@ export function boundedCapture(rows: readonly string[], lines: number): ScreenCa
   }
   return { text: new TextDecoder().decode(bytes.subarray(start)), isTruncated };
 }
+
+/**
+ * The scrollback a checkpoint carries: the newest `MAX_CAPTURE_LINES` of `rows`, oldest first, stopping once the
+ * rows alone reach the byte bound, the last of them whole. A capture of the rebuilt screen, with its visible rows
+ * after them, then truncates exactly when the original's does.
+ */
+export function boundedHistory(rows: readonly string[]): readonly string[] {
+  const kept: string[] = [];
+  let bytes = 0;
+  const encoder = new TextEncoder();
+  for (let index = rows.length - 1; index >= 0 && kept.length < MAX_CAPTURE_LINES; index -= 1) {
+    const row = rows[index] ?? "";
+    kept.push(row);
+    bytes += encoder.encode(row).length + 1;
+    if (bytes >= MAX_CAPTURE_BYTES) {
+      break;
+    }
+  }
+  return kept.reverse();
+}

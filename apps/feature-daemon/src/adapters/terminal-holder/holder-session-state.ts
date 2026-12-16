@@ -6,7 +6,9 @@ import type {
   TerminalFields,
   WelcomeFields,
 } from "@seatd/holder-protocol/holder-messages.types";
+import { MAX_FRAME_DATA_BYTES, MAX_HOLDER_FRAME_BYTES } from "@seatd/holder-protocol/holder-protocol";
 import type { SeatExit } from "#features/seats/seat.types.ts";
+import type { InputRefusal } from "#features/seats/seat-input.types.ts";
 import type {
   HeldTerminal,
   HolderConnection,
@@ -18,7 +20,8 @@ import type {
 import type { Clock } from "#kernel/clock.port.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { Logger } from "#kernel/logger.port.ts";
-import { err, type Result } from "#kernel/result.ts";
+import { err, ok, type Result } from "#kernel/result.ts";
+import { type Admission, isOverLimit, MAX_UNSENT_BYTES } from "./holder-session-limits.ts";
 import type { HolderWaits } from "./holder-waits.ts";
 
 /*
@@ -39,6 +42,66 @@ function flushSocketSafely(session: Session): void {
   } catch (error) {
     session.logger.warn("flushing the terminal holder socket on detach failed", { error: String(error) });
   }
+}
+
+/** Whether a frame was queued for the holder in order, or why it was not: nothing was queued then. */
+type Sent = Result<void, InputRefusal>;
+
+/** What a byte-carrying frame adds to its bytes: the length prefix, the kind and the terminal id. */
+const FRAME_OVERHEAD_BYTES: number = MAX_HOLDER_FRAME_BYTES - MAX_FRAME_DATA_BYTES;
+
+function hasEnded(session: Session): boolean {
+  return session.phase.kind === "ended";
+}
+
+function warnBacklog(session: Session, byteLength: number): void {
+  if (session.isBacklogWarned) {
+    return;
+  }
+  session.isBacklogWarned = true;
+  session.logger.warn("the terminal holder is not taking frames: new input is refused until it reads", {
+    queuedFrames: session.unsent.length,
+    queuedBytes: session.unsentBytes,
+    refusedBytes: byteLength,
+    limit: MAX_UNSENT_BYTES,
+  });
+}
+
+/** A frame to queue, and how it meets the limit. */
+interface Queuing {
+  readonly frame: EncodedFrame;
+  readonly admission: Admission;
+}
+
+function enqueue(session: Session, queuing: Queuing): Sent {
+  const { frame, admission } = queuing;
+  if (session.phase.kind === "ended" || session.isDetaching) {
+    return err("holderDetached");
+  }
+  if (!frame.ok) {
+    session.logger.error("a frame for the terminal holder is too large to send", {
+      byteLength: frame.error.byteLength,
+    });
+    return err("tooLarge");
+  }
+  const { byteLength } = frame.value;
+  if (isOverLimit(session.unsentBytes, { byteLength, admission })) {
+    if (admission === "bounded") {
+      warnBacklog(session, byteLength);
+      return err("holderBacklogged");
+    }
+    end(session, `the terminal holder is not reading: ${session.unsentBytes} bytes wait for its socket`);
+    return err("holderDetached");
+  }
+  session.unsent.push(frame.value);
+  session.unsentBytes += byteLength;
+  flush(session);
+  // A socket that failed while handing frames over ended the session: this frame may have been partly written, so it
+  // is neither taken nor known unsent, and is never sent again.
+  if (hasEnded(session)) {
+    return err("holderLost");
+  }
+  return ok();
 }
 
 /** Why a spawn in flight failed when its connection ended before the holder answered it. */
@@ -71,6 +134,10 @@ export interface Session {
   readonly spawns: Map<number, (answer: SpawnAnswer) => void>;
   /** Bytes the socket did not take yet, sent in order once it drains. */
   readonly unsent: Uint8Array[];
+  /** The bytes `unsent` holds, kept beside it so a bound reads in one step. */
+  unsentBytes: number;
+  /** True from the first refusal of a stall until the queue empties, so a stall is logged once and not per write. */
+  isBacklogWarned: boolean;
   readonly handing: Map<number, Handing>;
   phase: Phase;
   nextRequest: number;
@@ -98,6 +165,8 @@ export function createSession(options: {
     stops: new Map(),
     spawns: new Map(),
     unsent: [],
+    unsentBytes: 0,
+    isBacklogWarned: false,
     handing: new Map(),
     phase: { kind: "greeting" },
     nextRequest: 0,
@@ -145,10 +214,13 @@ export function flush(session: Session): void {
     }
     if (written < next.byteLength) {
       session.unsent[0] = next.subarray(written);
+      session.unsentBytes -= written;
       return;
     }
+    session.unsentBytes -= next.byteLength;
     session.unsent.shift();
   }
+  session.isBacklogWarned = false;
   if (session.isDetaching && session.phase.kind !== "ended") {
     finishDetach(session);
   }
@@ -160,19 +232,40 @@ export function finishDetach(session: Session): void {
   end(session, "this daemon detached");
 }
 
-/** Queues a frame and writes what the socket takes. Nothing goes after the detach frame, which is the last. */
-export function send(session: Session, frame: EncodedFrame): void {
+/** Why a write of `byteLength` bytes would be refused right now, or undefined when it would be queued. */
+export function writeRefusalNow(
+  session: Session,
+  byteLength: number,
+): "holderDetached" | "tooLarge" | "holderBacklogged" | undefined {
   if (session.phase.kind === "ended" || session.isDetaching) {
-    return;
+    return "holderDetached";
   }
-  if (!frame.ok) {
-    session.logger.error("a frame for the terminal holder is too large to send", {
-      byteLength: frame.error.byteLength,
-    });
-    return;
+  if (byteLength > MAX_FRAME_DATA_BYTES) {
+    return "tooLarge";
   }
-  session.unsent.push(frame.value);
-  flush(session);
+  // The queue counts whole frames, so the check counts the frame this write would be: its bytes and its header.
+  const frame = { byteLength: byteLength + FRAME_OVERHEAD_BYTES, admission: "bounded" } as const;
+  if (isOverLimit(session.unsentBytes, frame)) {
+    return "holderBacklogged";
+  }
+  return undefined;
+}
+
+/**
+ * Queues a frame that carries the terminals' bytes or can be done without (input, a checkpoint, a spawn, a wait) and
+ * writes what the socket takes, and says whether the frame is queued: over the limit it is refused. Nothing goes after
+ * the detach frame, which is the last. Queued means in order behind every earlier frame and never sent again.
+ */
+export function send(session: Session, frame: EncodedFrame): Sent {
+  return enqueue(session, { frame, admission: "bounded" });
+}
+
+/**
+ * Queues a small frame that must not be lost (a resize, a signal, a release, a stop, the goodbye). It passes the limit
+ * by a little, and a holder that lets more than that pile up is not reading, so the connection ends as lost.
+ */
+export function sendControl(session: Session, frame: EncodedFrame): Sent {
+  return enqueue(session, { frame, admission: "control" });
 }
 
 /** Ends the session once: a spawn in flight fails, and the controller hears why unless it detached. */
@@ -182,7 +275,18 @@ export function end(session: Session, reason: string): void {
     return;
   }
   session.phase = { kind: "ended" };
+  if (session.unsent.length > 0) {
+    session.logger.warn(
+      "the terminal holder connection ended with frames it never took; they are not sent again",
+      {
+        frames: session.unsent.length,
+        bytes: session.unsentBytes,
+        reason,
+      },
+    );
+  }
   session.unsent.length = 0;
+  session.unsentBytes = 0;
   const { drained } = session;
   session.drained = undefined;
   session.waits?.close();

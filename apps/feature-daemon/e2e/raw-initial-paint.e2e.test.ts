@@ -33,6 +33,31 @@ function nativeScreens(): ScreenService {
   });
 }
 
+test("a raw attach paints the alternate screen even when a custom tab stop prevents checkpointing", () => {
+  const screens = nativeScreens();
+  screens.open(seat, GRID);
+  try {
+    screens.feed(seat, encoder.encode(`shell${CSI}?1049h${CSI}Hmenu${ESC}H`));
+    expect(screens.checkpoint(seat)).toBeUndefined();
+    const paint = rawInitialPaint(
+      { features: { screens } },
+      {
+        stream: { seat, label: seat, flavor: { kind: "raw" }, decoder: new TextDecoder() },
+        retained: [],
+        inputModes: undefined,
+      },
+    );
+    using receiver = createRioScreenEngineFactory({ libraryPath: undefined, scrollback: undefined }).create(
+      GRID,
+    );
+    receiver.feed(encoder.encode(paint));
+    expect(receiver.modes().isAlternateScreen).toBe(true);
+    expect(receiver.frame()).toContain("menu");
+  } finally {
+    screens.close(seat);
+  }
+});
+
 test("a raw repaint restores the native current pen after its SGR setter fell out of replay without changing a saved cursor", () => {
   const screens = nativeScreens();
   screens.open(seat, GRID);

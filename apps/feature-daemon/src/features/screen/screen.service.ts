@@ -5,6 +5,7 @@ import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type {
   NoScreen,
+  RawPaintState,
   ScreenCapture,
   ScreenDrawing,
   ScreenHash,
@@ -49,6 +50,7 @@ function openScreen(runtime: ScreenRuntime, seat: SeatName, size: GridSize): voi
     syncTimer: undefined,
     waiters: new Set(),
     revisionListeners: new Set(),
+    isTruncated: false,
   });
 }
 
@@ -119,7 +121,19 @@ function captureScreen(
   if (entry === undefined) {
     return err({ kind: "noScreen", seat });
   }
-  return ok(entry.engine.capture(lines));
+  const captured = entry.engine.capture(lines);
+  if (entry.isTruncated) {
+    return ok({ text: captured.text, isTruncated: true });
+  }
+  return ok(captured);
+}
+
+function markScreenTruncated(runtime: ScreenRuntime, seat: SeatName): void {
+  const entry = runtime.screens.get(seat);
+  if (entry === undefined) {
+    return;
+  }
+  entry.isTruncated = true;
 }
 
 function paintScreen(
@@ -188,6 +202,7 @@ export interface ScreenServiceDeps {
 export interface ScreenService {
   /** Query-free input state for raw attach after its bounded replay. */
   inputModes(seat: SeatName): string | undefined;
+  rawPaintState(seat: SeatName): RawPaintState | undefined;
   capture(seat: SeatName, lines?: number): Result<ScreenCapture, NoScreen>;
   /** A copy of the canonical grid, without flushing, painting or resizing the screen. */
   sizeOf(seat: SeatName): GridSize | undefined;
@@ -205,13 +220,21 @@ export interface ScreenService {
   /** Closes and disposes a seat's screen. Closing an absent one does nothing. */
   close(seat: SeatName): void;
   /**
-   * Bytes that redraw the seat's screen as it stands, for the terminal holder's checkpoint
-   * (20-terminal-holder.md section 5), or undefined when it has no screen or holds a synchronized update.
+   * Says the terminal produced output this screen never received. Its captures read as truncated and it draws
+   * no checkpoint, which would claim a fidelity it lacks, until a whole replay rebuilds it (`restore`).
+   * Marking a seat with no screen does nothing.
+   */
+  markTruncated(seat: SeatName): void;
+  /**
+   * Bytes that redraw the seat's screen as it stands, and finish what the parser is part way through, for the
+   * terminal holder's checkpoint (20-terminal-holder.md section 5). Undefined when it has no screen, holds a
+   * synchronized update, lost output, or is in a state no redraw can say; the holder then keeps the raw replay.
    */
   checkpoint(seat: SeatName): ScreenDrawing | undefined;
   /**
    * Opens the seat's screen rebuilt from a replay, or rebuilds the open one in place. The engine's
-   * replies to queries inside the replay are dropped, and none of it is published as output.
+   * replies to queries inside the replay are dropped, and none of it is published as output. A replay
+   * marked truncated builds a screen marked truncated; a whole one clears the mark.
    */
   restore(seat: SeatName, replay: ScreenReplay): void;
   /**
@@ -244,6 +267,14 @@ export function createScreenService(deps: ScreenServiceDeps): ScreenService {
   const runtime = createScreenRuntime(deps);
   return {
     inputModes: (seat: SeatName): string | undefined => runtime.screens.get(seat)?.engine.inputModes(),
+    rawPaintState: (seat: SeatName): RawPaintState | undefined => {
+      const entry = runtime.screens.get(seat);
+      if (entry === undefined || entry.engine.syncDeadlineMs() !== undefined) {
+        return undefined;
+      }
+      const { engine, size } = entry;
+      return { size: { ...size }, pen: engine.pen(), isAlternateScreen: engine.modes().isAlternateScreen };
+    },
     sizeOf: (seat: SeatName): GridSize | undefined => {
       const entry = runtime.screens.get(seat);
       if (entry === undefined) {
@@ -274,6 +305,9 @@ export function createScreenService(deps: ScreenServiceDeps): ScreenService {
     },
     close: (seat: SeatName): void => {
       closeScreen(runtime, seat);
+    },
+    markTruncated: (seat: SeatName): void => {
+      markScreenTruncated(runtime, seat);
     },
     checkpoint: (seat: SeatName): ScreenDrawing | undefined => drawScreen(runtime, seat),
     restore: (seat: SeatName, replay: ScreenReplay): void => {

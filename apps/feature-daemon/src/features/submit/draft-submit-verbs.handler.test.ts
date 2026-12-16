@@ -139,6 +139,19 @@ describe("refusals, each with nothing sent", () => {
   });
 });
 
+describe("a seat whose terminal takes no Enter", () => {
+  test("is BACKEND_DENIED with the reason, not an unknown seat, and the box is untouched", async () => {
+    const world = draftWorld({ box: DRAFT });
+    world.keyboard.refuseInput(seat, { reason: "holderLost" });
+    const reply = await pressOn(world, idOf(DRAFT));
+    expect(reply).toMatchObject({ kind: "refused", failure: { code: "BACKEND_DENIED" } });
+    expect(JSON.stringify(reply)).toContain("holderLost");
+    expect(JSON.stringify(reply)).not.toContain("nothing was");
+    expect(world.received()).toEqual([]);
+    expect(world.box()).toBe(DRAFT);
+  });
+});
+
 describe("the seat's input turn", () => {
   test("a press reads the box only once the writer before it is done, so it sees what that writer left", async () => {
     const world = draftWorld({ box: DRAFT });

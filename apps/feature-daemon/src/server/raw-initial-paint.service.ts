@@ -37,7 +37,6 @@ const CANCEL_SEQUENCE = String.fromCharCode(CANCEL);
 const ALTERNATE_SCREEN_ON = `${CONTROL_SEQUENCE}?1049h`;
 const ALTERNATE_SCREEN_OFF = `${CONTROL_SEQUENCE}?1049l`;
 const CLEAR_SCREEN = `${CONTROL_SEQUENCE}2J${CONTROL_SEQUENCE}H`;
-const decoder = new TextDecoder();
 
 type ParserState = "plain" | "escape" | "csi" | "osc" | "dcs" | "stringEscape";
 type StringState = Extract<ParserState, "osc" | "dcs">;
@@ -242,7 +241,7 @@ export function rawInitialPaint(
   if (stream.flavor.kind !== "raw") {
     return undefined;
   }
-  const drawing = ctx.features.screens.checkpoint(stream.seat);
+  const drawing = ctx.features.screens.rawPaintState(stream.seat);
   if (drawing === undefined) {
     return undefined;
   }
@@ -250,7 +249,6 @@ export function rawInitialPaint(
   if (!painted.ok) {
     return undefined;
   }
-  const isAlternateScreen = decoder.decode(drawing.screen).startsWith(ALTERNATE_SCREEN_ON);
   const bytes = retainedOutput(retained);
   const suffix = unfinishedTerminalSuffix(bytes);
   const replayDecoder = new TextDecoder();
@@ -260,7 +258,7 @@ export function rawInitialPaint(
   // without saving or restoring a terminal cursor: SGR changes no cursor, including the saved one.
   const paint = `${inputModes ?? ""}${replay}${completeRawPaint(
     `${painted.value.bytes}${sgrFor(drawing.pen)}`,
-    isAlternateScreen,
+    drawing.isAlternateScreen,
   )}${continuation}`;
   const framed = encodeOutputFrames(stream.label, paint);
   if (

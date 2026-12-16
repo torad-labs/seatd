@@ -10,12 +10,14 @@ import {
   DEFAULT_CELL_STYLE,
   type FeedOutcome,
   type ScreenCapture,
+  type ScreenCheckpointCursor,
+  type ScreenCheckpointState,
   type ScreenHash,
   type SnapshotRow,
   type TerminalModes,
   type TickOutcome,
 } from "./screen.types.ts";
-import { boundedCapture } from "./screen-capture.policy.ts";
+import { boundedCapture, boundedHistory } from "./screen-capture.policy.ts";
 import type { ScreenEngine, ScreenEngineFactory } from "./screen-engine-factory.port.ts";
 
 const NOTHING_FLUSHED: TickOutcome = { isFlushed: false, isDamaged: false };
@@ -81,12 +83,48 @@ function flushHeldUpdate(state: ScreenState): TickOutcome {
   return { isFlushed: true, isDamaged: takeDamage(state) };
 }
 
+/**
+ * What this double knows of the state a redraw needs: a cursor past the last column is a wrap pending, the
+ * text of an unfinished escape is what the parser is part way through, and it holds no saved cursor, scroll
+ * region, pen or primary screen under the alternate one, so a redraw of those is as plain as the double is.
+ */
+function checkpointStateOf(state: ScreenState): ScreenCheckpointState {
+  const isWrapPending = state.cursor.col >= state.cols;
+  const cursor: ScreenCheckpointCursor = {
+    col: Math.min(state.cursor.col, state.cols - 1),
+    row: state.cursor.row,
+    isWrapPending,
+    pen: { ...DEFAULT_CELL_STYLE },
+  };
+  return {
+    isRedrawable: true,
+    isAutowrap: true,
+    isOriginMode: false,
+    isInsertMode: false,
+    scrollRegion: { top: 0, bottom: state.rows },
+    cursor,
+    savedCursor: { ...cursor, col: 0, row: 0, isWrapPending: false },
+    pending: encoder.encode(state.pendingEscape),
+    history: boundedHistory(state.history),
+    primary: undefined,
+  };
+}
+
 /** The reads: each checks the screen is live, then answers from the state. */
 function readsOf(
   state: ScreenState,
 ): Pick<
   ScreenEngine,
-  "hash" | "frame" | "capture" | "cells" | "pen" | "cursor" | "modes" | "inputModes" | "syncDeadlineMs"
+  | "hash"
+  | "frame"
+  | "capture"
+  | "cells"
+  | "pen"
+  | "cursor"
+  | "modes"
+  | "inputModes"
+  | "checkpointState"
+  | "syncDeadlineMs"
 > {
   return {
     capture: (lines: number): ScreenCapture => {
@@ -124,6 +162,10 @@ function readsOf(
     inputModes: (): string => {
       assertLive(state);
       return renderInputModes(state.inputModes);
+    },
+    checkpointState: (): ScreenCheckpointState => {
+      assertLive(state);
+      return checkpointStateOf(state);
     },
     syncDeadlineMs: (): number | undefined => {
       assertLive(state);

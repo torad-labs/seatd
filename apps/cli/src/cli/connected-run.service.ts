@@ -32,6 +32,7 @@ import { submitDraftCommand } from "../commands/submit-draft.handler.ts";
 import { subscribeCommand } from "../commands/subscribe.handler.ts";
 import { taskSignalsCommand } from "../commands/task-signals.handler.ts";
 import { terminalToolsCommand } from "../commands/terminal-tools.handler.ts";
+import { reportTimeout, timedSeatWait } from "../commands/wait.handler.ts";
 import type { CliEnvironment } from "./cli-environment.types.ts";
 import type { CommandContext } from "./command-context.types.ts";
 import type { GlobalOptions, ParsedCommand } from "./command-line.policy.ts";
@@ -258,21 +259,26 @@ async function runOnConnection(input: {
       failure: { error: "PRINCIPAL_DENIED", reason: refusal, exitCode: EXIT_CODE.refused },
     });
   }
+  const wait = timedSeatWait(command);
+  const deadlineMs = wait?.deadlineMs;
   // Pin the initial root so a following watch reconnects to the same fleet.
   const root = await placeRoot({ env: environment.env, rootFlag: options.root });
   if (!root.ok) {
     return reportFailure(report, { failure: rootFailureOf(root.error) });
   }
-  const connected = await connectToDaemon({ env: environment.env, rootFlag: root.value });
+  const connected = await connectToDaemon({ env: environment.env, rootFlag: root.value, deadlineMs });
   if (!connected.ok && "isCapacity" in command) {
     return reportFailure(report, { failure: daemonLostAtStart(connected.error) });
   }
   if (!connected.ok) {
+    if (wait !== undefined && performance.now() >= wait.deadlineMs) {
+      return reportTimeout(wait.command, { report });
+    }
     return reportFailure(report, { failure: connected.error });
   }
   const client = connected.value;
   try {
-    const code = await runConnected(command, { client, report, environment, root: root.value });
+    const code = await runConnected(command, { client, report, environment, root: root.value, deadlineMs });
     if (command.name !== "start" || command.attach === undefined || code !== EXIT_CODE.ok) {
       return code;
     }

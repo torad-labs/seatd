@@ -15,6 +15,7 @@ import {
 import type { ExecutableLookup } from "#features/seats/executable-lookup.port.ts";
 import type { SeatService } from "#features/seats/seat.service.ts";
 import type { SpawnRequest } from "#features/seats/seat.types.ts";
+import type { SeatWriteFailure } from "#features/seats/seat-input.types.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { NO_LABELS } from "#kernel/label-map.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
@@ -174,6 +175,6 @@ export function createSeatControlBridge(deps: SeatControlBridgeDeps): SeatContro
     isNameHeld: (seat: SeatName): boolean => seats.isNameHeld(seat),
     pidOf: (seat: SeatName): number | undefined => seats.summary(seat)?.pid,
     isShellSeat: (seat: SeatName): boolean => seats.isShellSeat(seat),
-    write: (seat: SeatName, bytes: Uint8Array): Result<void, SeatGone> => seats.write(seat, bytes),
+    write: (seat: SeatName, bytes: Uint8Array): Result<void, SeatWriteFailure> => seats.write(seat, bytes),
   };
 }

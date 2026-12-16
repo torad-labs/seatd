@@ -1,8 +1,10 @@
 import type { Clock, TimerId } from "#kernel/clock.port.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { Logger } from "#kernel/logger.port.ts";
+import { err } from "#kernel/result.ts";
 import type { SeatExit, SeatSignal } from "./seat.types.ts";
 import type { HoldingListener } from "./seat-holding.port.ts";
+import type { InputRefusal, WriteOutcome } from "./seat-input.types.ts";
 import type { SeatProcess, WriteOrigin } from "./seat-launcher.port.ts";
 import type { HolderConnection, TerminalHolder } from "./terminal-holder.port.ts";
 
@@ -58,7 +60,9 @@ interface HoldingState {
 }
 
 function deliver(entry: Entry, chunk: Uint8Array): void {
-  entry.offset += chunk.byteLength;
+  if (entry.offset !== undefined) {
+    entry.offset += chunk.byteLength;
+  }
   entry.listener?.(chunk);
 }
 
@@ -68,23 +72,38 @@ function dropWrite(holding: Holding, entry: Entry): void {
     return;
   }
   outage.loggedWrites.add(entry.id);
-  holding.deps.logger.warn("a write to a seat was dropped: the terminal holder is unreachable", {
+  holding.deps.logger.warn("a write to a seat was refused: the terminal holder is unreachable", {
     terminal: entry.id,
     pid: entry.process.pid,
   });
 }
 
-/** Runs `send` on the live connection, or drops it while there is none. */
-function whileConnected(holding: Holding, entry: Entry, send: (connection: HolderConnection) => void): void {
+/** Why a write of `byteLength` bytes would be refused now; nothing is sent or logged. */
+function inputRefusalNow(holding: Holding, byteLength: number): InputRefusal | undefined {
   const { connection, isDetached } = holding.state;
   if (isDetached) {
-    return;
+    return "holderDetached";
+  }
+  if (connection === undefined) {
+    return "holderUnreachable";
+  }
+  return connection.inputRefusal?.(byteLength);
+}
+
+/**
+ * Bytes for the terminal, taken in order by the live connection or refused. With the holder away (or let go of)
+ * nothing is sent, now or at the reconnect, and the caller is told so: it is never told the terminal has them.
+ */
+function writeThrough(holding: Holding, entry: Entry, bytes: Uint8Array): WriteOutcome {
+  const { connection, isDetached } = holding.state;
+  if (isDetached) {
+    return err("holderDetached");
   }
   if (connection === undefined) {
     dropWrite(holding, entry);
-    return;
+    return err("holderUnreachable");
   }
-  send(connection);
+  return connection.write(entry.id, bytes);
 }
 
 function resizeOrQueue(holding: Holding, entry: Entry, size: GridSize): void {
@@ -129,6 +148,7 @@ function queueSignal(pending: SeatSignal[], signal: SeatSignal): void {
 /** What the holder said about a terminal before the spawn that started it was answered here. */
 export interface Unclaimed {
   readonly chunks: Uint8Array[];
+  hasGap?: boolean;
   exit: SeatExit | undefined;
 }
 
@@ -137,7 +157,8 @@ export interface Entry {
   readonly id: number;
   readonly process: SeatProcess;
   /** The bytes the terminal had read when the last chunk reached the listener, so a checkpoint's offset. */
-  offset: number;
+  offset: number | undefined;
+  gapListener?(): void;
   listener: ChunkListener | undefined;
   /** Chunks that came before the listener did, in order. */
   readonly waiting: Uint8Array[];
@@ -222,8 +243,8 @@ export function createEntry(
       holderTerminalId: terminal.id,
       pid: terminal.pid,
       exited: exit.promise,
-      write: (bytes: Uint8Array, _origin: WriteOrigin): void =>
-        whileConnected(holding, entry, (connection) => connection.write(entry.id, bytes)),
+      write: (bytes: Uint8Array, _origin: WriteOrigin): WriteOutcome => writeThrough(holding, entry, bytes),
+      inputRefusal: (byteLength: number): InputRefusal | undefined => inputRefusalNow(holding, byteLength),
       resize: (size: GridSize): void => resizeOrQueue(holding, entry, size),
       stopExact: (): Promise<boolean> => {
         if (entry.hasExited || holding.state.entries.get(entry.id) !== entry) {
@@ -232,6 +253,12 @@ export function createEntry(
         return holding.state.connection?.stopExact?.(entry.id) ?? Promise.resolve(false);
       },
       signal: (signal: SeatSignal): void => signalOrQueue(holding, entry, signal),
+      onOutputGap: (listener: () => void): void => {
+        entry.gapListener = listener;
+        if (entry.offset === undefined) {
+          listener();
+        }
+      },
       onData: (listener: ChunkListener): void => {
         if (entry.listener !== undefined) {
           throw new Error("a seat process takes exactly one data listener");

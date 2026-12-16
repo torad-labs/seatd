@@ -17,6 +17,15 @@ describe("submit failures", () => {
       reason: "no screen for seat: ghost",
     });
   });
+  test("a refused terminal is BACKEND_DENIED, never an unknown seat, and does not claim nothing was sent", () => {
+    const failure = submitFailureOf(
+      { kind: "inputRefused", seat: seatNamed("eli-1"), reason: "holderLost" },
+      "eli-1",
+    );
+    expect(failure.code).toBe("BACKEND_DENIED");
+    expect(failure.reason).toContain("holderLost");
+    expect(failure.reason).not.toContain("nothing was");
+  });
   test("a paste marker fails the spawn code with the legacy text", () => {
     expect(submitFailureOf({ kind: "pasteMarkerInText" }, "ghost")).toEqual({
       code: "SPAWN_FAILED",

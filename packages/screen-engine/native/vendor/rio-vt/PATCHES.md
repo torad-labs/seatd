@@ -1,6 +1,6 @@
 # seatd's patches to rio-vt 0.5.28
 
-This is the crates.io rio-vt 0.5.28 source with four seatd patches, wired in through
+This is the crates.io rio-vt 0.5.28 source with five seatd patches, wired in through
 `[patch.crates-io]` in `../../Cargo.toml`. Reapply these edits when the rio-vt version moves.
 
 **Overline (SGR 53/55).** rio-vt's SGR table has no 53/55, so the attribute the legacy screen
@@ -33,6 +33,14 @@ reports before an attach began had them lost from the attach's input-mode checkp
   `unset_private_mode` handle `PrivateMode::Unknown(1015)`, setting it clears UTF-8 and SGR, and setting
   either of those clears it, so the three encodings are one choice as in xterm; `report_private_mode`
   answers it.
+
+**Checkpoint state.** Read-only accessors let seatd distinguish complete terminal input from an
+unfinished character or escape sequence and redraw the primary grid when the alternate grid is visible.
+
+- `src/performer/parser/mod.rs` and `src/performer/handler.rs`: expose pending input state, including
+  the bytes of an incomplete UTF-8 character.
+- `src/crosswords/mod.rs`: expose the inactive grid, scroll region, active character set and whether
+  tab stops are still at their defaults.
 
 **Headless resource bounds and graphics exclusion.** `seatd-daemon` parses untrusted terminal output
 headlessly with no GPU or window, so graphics protocols and unbounded string accumulators are disabled

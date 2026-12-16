@@ -83,6 +83,7 @@ export const HOLDER_FIXTURES: readonly HolderMessage[] = [
   { kind: "spawnFailed", request: 8, reason: "no such file or directory: /nope" },
   { kind: "data", id: 0xff_ff_ff_ff, bytes: EVERY_BYTE },
   { kind: "exited", id: 3, code: 0, signal: undefined },
+  { kind: "outputGap", id: 3 },
   { kind: "stopping", deadlineMs: 10_000 },
   {
     kind: "waitObserved",

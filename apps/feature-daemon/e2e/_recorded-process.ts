@@ -1,4 +1,5 @@
 import type { SeatSignal } from "#features/seats/seat.types.ts";
+import type { WriteOutcome } from "#features/seats/seat-input.types.ts";
 import type {
   ProcessSpec,
   SeatLauncher,
@@ -39,9 +40,9 @@ function recordProcess(sink: RecordingSink, seat: string, process: SeatProcess):
   return {
     pid: process.pid,
     exited: process.exited,
-    write: (bytes: Uint8Array, origin: WriteOrigin): void => {
+    write: (bytes: Uint8Array, origin: WriteOrigin): WriteOutcome => {
       writtenListFor(sink, seat, origin).push(decoder.decode(bytes));
-      process.write(bytes, origin);
+      return process.write(bytes, origin);
     },
     resize: (size: GridSize): void => {
       sink.resizesOf(seat).push({ cols: size.cols, rows: size.rows });

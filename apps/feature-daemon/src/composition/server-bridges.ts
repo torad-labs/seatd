@@ -12,8 +12,8 @@ import type { SeatRenaming } from "#features/names/seat-renaming.port.ts";
 import type { ScreenService } from "#features/screen/screen.service.ts";
 import type {
   NoScreen,
+  RawPaintState,
   ScreenCapture,
-  ScreenDrawing,
   ScreenPaintOptions,
   ScreenText,
   SnapshotRow,
@@ -62,7 +62,7 @@ import { sessionResolveSeatsOf } from "./session-resolve-bridge.ts";
 function createServerScreens(screens: ScreenService): ServerScreens {
   return {
     inputModes: (seat: SeatName): string | undefined => screens.inputModes(seat),
-    checkpoint: (seat: SeatName): ScreenDrawing | undefined => screens.checkpoint(seat),
+    rawPaintState: (seat: SeatName): RawPaintState | undefined => screens.rawPaintState(seat),
     sizeOf: (seat: SeatName): GridSize | undefined => screens.sizeOf(seat),
     capture: (seat: SeatName, lines: number): Result<ScreenCapture, NoScreen> => screens.capture(seat, lines),
     readFrame: (seat: SeatName): Result<ScreenText, NoScreen> => screens.readFrame(seat),

@@ -10,7 +10,7 @@ import {
   refusedFailure,
   transportFailure,
 } from "./client-failure.ts";
-import type { EventQueue } from "./event-queue.ts";
+import type { EventQueue, EventQueueLimits } from "./event-queue.ts";
 import type { ClientEvent, LocalViewport } from "./seatd-client.types.ts";
 import type { SocketTransport } from "./socket-transport.ts";
 
@@ -90,6 +90,66 @@ function awaitReply(
   });
 }
 
+/** Bytes in a mebibyte, the unit the overload failure reports weight in. */
+const BYTES_PER_MEBIBYTE: number = 1_048_576;
+
+/** What an event costs besides its text: the object, its seat name, and the queue's own record. */
+const EVENT_BASE_WEIGHT = 256;
+
+/** The bytes a JavaScript string character may take. */
+const STRING_CHARACTER_WEIGHT = 2;
+
+/** Most events a connection holds for a consumer that is not reading. */
+const MAX_HELD_EVENTS = 8192;
+
+/** Most memory, in estimated bytes, those events may take: 16 MiB. */
+const MAX_HELD_MEBIBYTES = 16;
+const MAX_HELD_WEIGHT: number = MAX_HELD_MEBIBYTES * BYTES_PER_MEBIBYTE;
+
+/** What the failure says when the consumer let events pile up past what a connection holds. */
+function overloadFailure(): ClientFailure {
+  return transportFailure(
+    `overloaded: the events were not read fast enough, and more than ${MAX_HELD_EVENTS} events or ${MAX_HELD_MEBIBYTES} MiB were waiting; the connection was closed so no event is skipped silently`,
+  );
+}
+
+/** What holding a number, a boolean or a null costs: a value slot in the parsed object. */
+const SCALAR_WEIGHT = 8;
+
+/** What holding an object or an array costs besides what is in it. */
+const CONTAINER_WEIGHT = 32;
+
+/** What a text costs to hold in memory, in bytes: its characters, or the object's key that names it. */
+function textWeightOf(text: string): number {
+  return STRING_CHARACTER_WEIGHT * text.length;
+}
+
+/**
+ * An estimate of what holding `event` costs, read off every field it carries: the seat's name, the
+ * output text, an exit's labels and omitted names, the viewport metadata, whatever a field holds. Nothing
+ * is serialized again, and a field this build does not know yet is still counted, because the walk reads
+ * the event itself and not a list of its fields.
+ */
+function eventWeightOf(event: ClientEvent): number {
+  let weight = EVENT_BASE_WEIGHT;
+  const pending: unknown[] = [event];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (typeof value === "string") {
+      weight += textWeightOf(value);
+    } else if (typeof value === "object" && value !== null) {
+      weight += CONTAINER_WEIGHT;
+      for (const [key, inner] of Object.entries(value)) {
+        weight += textWeightOf(key);
+        pending.push(inner);
+      }
+    } else {
+      weight += SCALAR_WEIGHT;
+    }
+  }
+  return weight;
+}
+
 /** How long one reply may take, and what the failure says it was waiting for when the time runs out. */
 export interface ExchangeOptions {
   readonly label: string;
@@ -128,7 +188,19 @@ export function abandon(state: ConnectionState, reason: ClientFailure): void {
   state.transport?.close();
 }
 
+/**
+ * What a connection holds for a consumer that is not reading: 8192 events or 16 MiB, whichever comes
+ * first. The weight of an event is an estimate of its memory, not its bytes on the wire.
+ */
+export const CLIENT_EVENT_LIMITS: EventQueueLimits = {
+  maxEvents: MAX_HELD_EVENTS,
+  maxWeight: MAX_HELD_WEIGHT,
+};
+
 export function handleFrame(state: ConnectionState, frame: DecodedFrame): void {
+  if (state.failure !== undefined) {
+    return;
+  }
   if (frame.kind === "malformed") {
     abandon(state, protocolFailure("seatd sent a malformed frame"));
     return;
@@ -144,7 +216,9 @@ export function handleFrame(state: ConnectionState, frame: DecodedFrame): void {
     if (localViewport !== undefined) {
       event = { ...event, localViewport };
     }
-    state.eventQueue.push(event);
+    if (state.eventQueue.push(event, eventWeightOf(event)) === "overflow") {
+      abandon(state, overloadFailure());
+    }
     return;
   }
   const resolve = state.waitingForReply.shift();

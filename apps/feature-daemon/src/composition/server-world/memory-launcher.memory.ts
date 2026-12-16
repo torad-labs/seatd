@@ -1,4 +1,5 @@
 import type { SeatSignal } from "#features/seats/seat.types.ts";
+import type { WriteOutcome } from "#features/seats/seat-input.types.ts";
 import type { MemoryProcess, SeatLauncherMemory } from "#features/seats/seat-launcher.memory.ts";
 import type {
   ProcessSpawnFailure,
@@ -31,14 +32,15 @@ function faultingProcess(child: SeatProcess, inner: SeatLauncherMemory, faults: 
   return {
     pid: child.pid,
     exited: child.exited,
-    write: (bytes: Uint8Array, origin: WriteOrigin): void => {
+    write: (bytes: Uint8Array, origin: WriteOrigin): WriteOutcome => {
       if (faults.brokenWrites.has(child.pid)) {
         throw new Error("memory: the terminal refused the write");
       }
-      child.write(bytes, origin);
-      if (origin !== "terminalReply") {
+      const written = child.write(bytes, origin);
+      if (written.ok && origin !== "terminalReply") {
         faults.programs.get(child.pid)?.(bytes);
       }
+      return written;
     },
     resize: (size: GridSize): void => {
       if (faults.brokenResizes.has(child.pid)) {
