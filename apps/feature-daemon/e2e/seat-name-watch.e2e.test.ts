@@ -35,6 +35,9 @@ const SEATS = 3;
 const IDLE_PERIODS = 10;
 const SETTLE_PERIODS = 3;
 const OTHER_SESSION = "c1a2b3d4-0000-4000-8000-0000000000ff";
+/** Past the first minute after a seat last drew, and a minute and two reads: what anything unmarked is seen within. */
+const PAST_A_MINUTE_MS = 70_000;
+const WITHIN_A_MINUTE_MS = 64_000;
 const PIPE_ENTRY = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 /** Owner may read, write and run it; the rest may read and run it. */
 const EXECUTABLE = "755";
@@ -165,5 +168,24 @@ describe("what a followed seat still shows", () => {
     );
     await advance(daemon, WATCH_MS);
     expect(await isListedSoon(daemon, "work-late-start")).toBe(true);
+  });
+});
+
+describe("what an idle seat follows after a lookup that could not tell", () => {
+  test("a lookup made while the host could not read the seat's process heals within a minute, though the seat draws nothing", async () => {
+    const watched = await bootWatched(cleanups);
+    const { daemon, counted } = watched;
+    const sessionId = `${SESSION_PREFIX}40`;
+    const pid = await claudeSeat(watched, "steady", { sessionId, isBegun: true });
+    await advance(daemon, PAST_A_MINUTE_MS);
+    // The host cannot read the seat's process while another seat starts in its folder, which has every seat there
+    // looked up again: that lookup can tell nothing.
+    counted.unreadable.add(pid);
+    unwrap(await daemon.host.spawn({ seat: "neighbour", provider: "/bin/cat", workDir: watched.workDir }));
+    await advance(daemon, 2 * WATCH_MS);
+    counted.unreadable.delete(pid);
+    await appendTo(transcriptOf(watched, sessionId), customTitle("Healed name", sessionId));
+    await advance(daemon, WITHIN_A_MINUTE_MS);
+    expect(await isListedSoon(daemon, "work-healed-name")).toBe(true);
   });
 });

@@ -11,9 +11,9 @@ import {
 /*
  * The name watch over a seat an operator binds to one of the sessions its program holds open (33-session-names.md
  * section 4, 15-fleet-commands.md): the binding is what says which session is the seat's, so the watch follows the
- * bound session from the bind on, and stops following it when the bound file is no longer the one bound. The seat runs
- * a real program under a real holder, which holds two Codex rollouts open; Codex's session index is a file the test
- * writes where Codex does.
+ * bound session from the bind on, across a daemon restart, and stops following it when the binding is cleared or the
+ * bound file is no longer the one bound. The seat runs a real program under a real holder, which holds two Codex
+ * rollouts open; Codex's session index is a file the test writes where Codex does.
  */
 
 const TEST_TIMEOUT_MS = 60_000;
@@ -105,6 +105,27 @@ async function bindChosen(rig: SessionIdentityRig): Promise<void> {
   );
 }
 
+/** The seat's name once it ends with `suffix`, as a rename after its session's name makes it. */
+function renamedTo(rig: SessionIdentityRig, suffix: string): Promise<string> {
+  return awaitValue(
+    rig.daemon,
+    async () => {
+      const seat = await listedSeat(rig);
+      if (seat?.endsWith(suffix) === true) {
+        return seat;
+      }
+    },
+    { what: `the seat renamed to end with ${suffix}` },
+  );
+}
+
+/** Gives the chosen session a name a person chose, and answers what the seat is called a few reads later. */
+async function seatAfterRename(rig: SessionIdentityRig, name: string): Promise<string | undefined> {
+  await appendIndex(rig, { id: CHOSEN, name });
+  await advance(rig, QUIET_PERIODS * WATCH_MS);
+  return listedSeat(rig);
+}
+
 test("a session an operator binds an idle seat to is named after the seat, and a person's name for it renames the seat", async () => {
   await using rig = await sessionIdentityRig();
   await startWriter(rig);
@@ -114,17 +135,37 @@ test("a session an operator binds an idle seat to is named after the seat, and a
 
   await bindChosen(rig);
   await appendIndex(rig, { id: CHOSEN, name: "Bound rename" });
-  const renamed = await awaitValue(
-    rig.daemon,
-    async () => {
-      const seat = await listedSeat(rig);
-      if (seat?.endsWith("bound-rename") === true) {
-        return seat;
-      }
-    },
-    { what: "the seat renamed after its bound session" },
-  );
-  expect(renamed.endsWith("bound-rename")).toBe(true);
+  expect((await renamedTo(rig, "bound-rename")).endsWith("bound-rename")).toBe(true);
+});
+
+test("a bound seat is still followed after the daemon restarts with nothing kept", async () => {
+  await using rig = await sessionIdentityRig();
+  await startWriter(rig);
+  await bindChosen(rig);
+  await rig.restart();
+  await appendIndex(rig, { id: CHOSEN, name: "After restart" });
+  expect((await renamedTo(rig, "after-restart")).endsWith("after-restart")).toBe(true);
+});
+
+test("once the binding is cleared, a name given the session no longer renames the seat", async () => {
+  await using rig = await sessionIdentityRig();
+  await startWriter(rig);
+  await bindChosen(rig);
+  const bound = unwrap(await rig.daemon.host.sessionInspect(SEAT));
+  unwrap(await rig.daemon.host.sessionClear({ seat: SEAT, selection: bound.selection ?? "" }));
+  await advance(rig, WATCH_MS);
+  expect(await seatAfterRename(rig, "Cleared rename")).toBe(SEAT);
+});
+
+test("once the bound session's file is deleted and another made at its path, a name given that session no longer renames the seat", async () => {
+  await using rig = await sessionIdentityRig();
+  await startWriter(rig);
+  await bindChosen(rig);
+  await Bun.file(rig.secondPath).delete();
+  await advance(rig, 2 * WATCH_MS);
+  await Bun.write(rig.secondPath, `${JSON.stringify({ type: "session_meta", payload: { id: CHOSEN } })}\n`);
+  await advance(rig, WATCH_MS);
+  expect(await seatAfterRename(rig, "Recreated rename")).toBe(SEAT);
 });
 
 test("once the bound session's file is replaced in place, a name given that session no longer renames the seat", async () => {
@@ -135,7 +176,5 @@ test("once the bound session's file is replaced in place, a name given that sess
   await Bun.file(rig.secondPath).delete();
   await Bun.write(rig.secondPath, `${JSON.stringify({ type: "session_meta", payload: { id: CHOSEN } })}\n`);
   await advance(rig, WATCH_MS);
-  await appendIndex(rig, { id: CHOSEN, name: "Foreign rename" });
-  await advance(rig, QUIET_PERIODS * WATCH_MS);
-  expect(await listedSeat(rig)).toBe(SEAT);
+  expect(await seatAfterRename(rig, "Foreign rename")).toBe(SEAT);
 });

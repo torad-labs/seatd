@@ -6,11 +6,12 @@ import { advance, EARLIER_SESSION, LATER_SESSION, replyIn } from "./_codex-probe
 
 /*
  * What the names that follow Codex seats still see while an idle seat's session is not looked up again
- * (33-session-names.md sections 3 and 4, 15-fleet-commands.md section 8). A rollout filed with nothing drawn is found
- * by one late look; and a rollout begun in the window of two seats in one checkout, refused to one while the other
- * could have begun it, is found by the next read of the names once the other's session is, though nothing about that
- * seat itself changed. Only the PTY, systemd and the clock are fakes; the rollouts and the index are files the test
- * writes where Codex does.
+ * (33-session-names.md sections 3 and 4, 15-fleet-commands.md section 8). A rollout begun in the window of two seats in
+ * one checkout, refused to one while the other could have begun it, is found once the other's session is, though
+ * nothing about that seat itself changed: at the next read when the other's session is recorded in its declaration,
+ * and within a minute when the other has none. A rollout filed with nothing drawn, or found only after the profiles
+ * are reloaded, is found too. Only the PTY, systemd and the clock are fakes; the rollouts, the index and the profiles
+ * are files the test writes where Codex and the operator do.
  */
 
 const TEST_TIMEOUT_MS = 120_000;
@@ -28,6 +29,10 @@ const SECOND_STARTS_AFTER_MS = 7000;
 const ROLLOUT_STAMP_LENGTH = 19;
 /** How long after a seat started a rollout it filed with nothing drawn is found: a minute after its last draw, and a read or two. */
 const LATE_FOUND_MS = 64_000;
+/** Past the first minute after a seat last drew, so the next lookup of it is one the minute made. */
+const PAST_A_MINUTE_MS = 70_000;
+/** Where a moved Codex keeps its rollouts, which only a reloaded profile names. */
+const MOVED_SESSIONS = ".codex-moved/sessions";
 const FIRST = "beside-first";
 const NAMED = "beside-named";
 
@@ -67,13 +72,13 @@ async function indexNamesOf(daemon: CodexDaemon, id: string): Promise<readonly s
  */
 async function begin(
   daemon: CodexDaemon,
-  rollout: { readonly sessionId: string; readonly beganAt: number },
+  rollout: { readonly sessionId: string; readonly beganAt: number; readonly sessionsDir?: string },
 ): Promise<void> {
-  const { sessionId } = rollout;
+  const { sessionId, sessionsDir = ".codex/sessions" } = rollout;
   const iso = new Date(rollout.beganAt).toISOString();
   const day = iso.slice(0, 10).replaceAll("-", "/");
   const stamp = iso.slice(0, ROLLOUT_STAMP_LENGTH).replaceAll(":", "-");
-  const path = `${daemon.folders.harnessHome}/.codex/sessions/${day}/rollout-${stamp}-${sessionId}.jsonl`;
+  const path = `${daemon.folders.harnessHome}/${sessionsDir}/${day}/rollout-${stamp}-${sessionId}.jsonl`;
   const meta = {
     timestamp: iso,
     type: "session_meta",
@@ -128,5 +133,53 @@ test("a Codex rollout filed seconds after the seat last drew, with nothing drawn
   await advance(daemon, SETTLED_MS);
   await begin(daemon, { sessionId: LATER_SESSION, beganAt: daemon.root.clock.now() });
   await advance(daemon, LATE_FOUND_MS - (daemon.root.clock.now() - startedAt));
+  expect(await indexNamesOf(daemon, LATER_SESSION)).toContain(NAMED);
+});
+
+test("a Codex seat beside another with no declaration is named within a minute of the other's session being found", async () => {
+  await using daemon = await bootCodexDaemon({ scriptFor: drawsWhenWritten });
+  const { declared } = daemon.folders;
+  await Bun.write(indexPathOf(daemon), "");
+  // Raw launches: neither seat has a declaration to record a session in.
+  unwrap(await daemon.host.spawn({ seat: FIRST, provider: "codex", workDir: declared }));
+  const firstBegan = daemon.root.clock.now() + FIRST_SESSION_AFTER_MS;
+  await advance(daemon, SECOND_STARTS_AFTER_MS);
+  unwrap(await daemon.host.spawn({ seat: NAMED, provider: "codex", workDir: declared }));
+  await advance(daemon, SETTLED_MS);
+  await begin(daemon, { sessionId: LATER_SESSION, beganAt: daemon.root.clock.now() });
+  unwrap(await daemon.host.write({ seat: NAMED, bytes: "go\r" }));
+  // Refused while the first seat could have begun it, past the second seat's first minute.
+  await advance(daemon, PAST_A_MINUTE_MS);
+  expect(await indexNamesOf(daemon, LATER_SESSION)).toEqual(["Codex 6"]);
+
+  unwrap(await daemon.host.write({ seat: FIRST, bytes: "go\r" }));
+  await begin(daemon, { sessionId: EARLIER_SESSION, beganAt: firstBegan });
+  await advance(daemon, FOLLOWED_TICKS * NAME_TICK_MS);
+  expect(await indexNamesOf(daemon, EARLIER_SESSION)).toContain(FIRST);
+  await advance(daemon, LATE_FOUND_MS);
+  expect(await indexNamesOf(daemon, LATER_SESSION)).toContain(NAMED);
+});
+
+test("a Codex rollout only a reloaded profile says where to find is named after the seat at the next read", async () => {
+  await using daemon = await bootCodexDaemon({ scriptFor: drawsWhenWritten });
+  const { declared, harnessHome } = daemon.folders;
+  await Bun.write(indexPathOf(daemon), "");
+  unwrap(await daemon.host.declare({ seat: NAMED, provider: "codex", workDir: declared }));
+  unwrap(await drive(daemon.root, daemon.host.start({ seat: NAMED })));
+  await begin(daemon, {
+    sessionId: LATER_SESSION,
+    beganAt: daemon.root.clock.now(),
+    sessionsDir: MOVED_SESSIONS,
+  });
+  unwrap(await daemon.host.write({ seat: NAMED, bytes: "go\r" }));
+  await advance(daemon, SETTLED_MS);
+  expect(await indexNamesOf(daemon, LATER_SESSION)).toEqual(["Codex 6"]);
+
+  const profiles = [
+    { provider: "codex", transcripts: { format: "dayFolders", roots: [`${harnessHome}/${MOVED_SESSIONS}`] } },
+  ];
+  await Bun.write(daemon.root.config.harnessProfilesPath, JSON.stringify(profiles));
+  await daemon.root.signals.reload();
+  await advance(daemon, FOLLOWED_TICKS * NAME_TICK_MS);
   expect(await indexNamesOf(daemon, LATER_SESSION)).toContain(NAMED);
 });

@@ -34,10 +34,14 @@ const SESSION_PREFIX = "c1a2b3d4-0000-4000-8000-0000000000";
 
 type Cleanups = ReturnType<typeof createCleanups>;
 
-/** The process table, its reads counted by the pid each names. */
+/**
+ * The process table, its reads counted by the pid each names. A pid made unreadable answers every read of it as a
+ * host does that cannot read the process for a moment, as under load.
+ */
 interface CountedTable {
   readonly facts: ProcessFacts;
   readonly table: ProcessFactsMemory;
+  readonly unreadable: Set<number>;
   readsOf(pids: readonly number[]): number;
   reset(): void;
 }
@@ -45,25 +49,33 @@ interface CountedTable {
 function countedTable(): CountedTable {
   const table = createProcessFactsMemory();
   const reads = new Map<number, number>();
+  const unreadable = new Set<number>();
   const counted = <Value>(pid: number, read: () => Value): Value => {
     reads.set(pid, (reads.get(pid) ?? 0) + 1);
     return read();
   };
+  const readable = <Value>(pid: number, read: () => Read<Value>): Read<Value> =>
+    counted(pid, (): Read<Value> => {
+      if (unreadable.has(pid)) {
+        return { kind: "unreadable", reason: "the host could not read the process" };
+      }
+      return read();
+    });
   const facts: ProcessFacts = {
     isReadByThread: table.isReadByThread,
-    fact: (pid: number): Read<ProcessFact> => counted(pid, () => table.fact(pid)),
-    identity: (pid: number): Read<ProcessIdentity> => counted(pid, () => table.identity(pid)),
-    threads: (pid: number): Read<readonly string[]> => counted(pid, () => table.threads(pid)),
-    children: (pid: number): Read<readonly number[]> => counted(pid, () => table.children(pid)),
+    fact: (pid: number): Read<ProcessFact> => readable(pid, () => table.fact(pid)),
+    identity: (pid: number): Read<ProcessIdentity> => readable(pid, () => table.identity(pid)),
+    threads: (pid: number): Read<readonly string[]> => readable(pid, () => table.threads(pid)),
+    children: (pid: number): Read<readonly number[]> => readable(pid, () => table.children(pid)),
     hasTerminalInputWait: (fact: ProcessFact): boolean =>
       counted(fact.pid, () => table.hasTerminalInputWait(fact)),
     openFiles: (pid: number, limit: number): Read<OpenFiles> =>
-      counted(pid, () => table.openFiles(pid, limit)),
+      readable(pid, () => table.openFiles(pid, limit)),
     openPaths: (pid: number, limit: number): Read<readonly string[]> =>
-      counted(pid, () => table.openPaths(pid, limit)),
+      readable(pid, () => table.openPaths(pid, limit)),
     environment: (pid: number, names: readonly string[]): Read<ReadonlyMap<string, string | undefined>> =>
-      counted(pid, () => table.environment(pid, names)),
-    use: (pid: number): Read<ProcessUse> => counted(pid, () => table.use(pid)),
+      readable(pid, () => table.environment(pid, names)),
+    use: (pid: number): Read<ProcessUse> => readable(pid, () => table.use(pid)),
     onTerminal: (device: number): Read<readonly number[]> => table.onTerminal(device),
     ofUser: (): Read<readonly number[]> => table.ofUser(),
     startAs: (start: ProcessStart, form: StartForm): string | undefined => table.startAs(start, form),
@@ -71,6 +83,7 @@ function countedTable(): CountedTable {
   return {
     facts,
     table,
+    unreadable,
     readsOf: (pids: readonly number[]): number =>
       pids.reduce((total, pid) => total + (reads.get(pid) ?? 0), 0),
     reset: (): void => reads.clear(),
