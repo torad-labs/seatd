@@ -199,7 +199,10 @@ export interface DispatcherDeps {
 
 export interface Dispatcher {
   execute(request: DispatchRequest): Promise<DispatchOutcome>;
-  /** Closes the quiesce gate, and ends every waiting call with the quiesce's refusal, so none holds the drain. */
+  /**
+   * Closes the quiesce gate, and ends every waiting call, an extension's or a caller waiting for a seat slot, with the
+   * quiesce's refusal, so none holds the drain.
+   */
   refuseVerbs(): void;
   closeAdmission(): void;
   inFlightSettled(): Promise<void>;
@@ -229,6 +232,7 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
       for (const session of [...runtime.sessions]) {
         session.end("quiesced");
       }
+      runtime.features.seats.endCapacityWaits();
     },
     closeAdmission: (): void => {
       runtime.gates.isAdmissionClosed = true;

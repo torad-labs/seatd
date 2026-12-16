@@ -63,10 +63,10 @@ export function readingOf(count: CapacityCount, waiters: number): CapacityReadin
 
 /**
  * Whether a spawn asked now would pass admission's capacity gate: the admission test itself, on a daemon still taking
- * spawns. A draining daemon refuses every spawn, so no slot it frees is one a waiter could take.
+ * spawns. A draining or quiesced daemon refuses every spawn, so no slot it frees is one a waiter could take.
  */
 export function isAdmissibleNow(core: SeatCore, count: CapacityCount): boolean {
-  return !core.isDraining && isCapacityOpen(count);
+  return !(core.isDraining || core.isCapacityWaitClosed) && isCapacityOpen(count);
 }
 
 /**
@@ -85,8 +85,9 @@ export function releaseCapacityWaiters(core: SeatCore): void {
 
 /**
  * After a change that can free a slot (a seat settled or removed, a stuck scope proven empty): answers every held
- * caller once the admission test passes. While survivors or a stuck seat hold it shut, a spawn refused now would ask
- * the host first, and so the held callers do, since the last scan may count a scope that just ended.
+ * caller once the admission test passes. While survivors, a stuck seat or an unknown survivor set hold it shut, a
+ * spawn refused now would ask the host first, and so the held callers do, since the last scan may count a scope that
+ * just ended, or may not have answered at all.
  */
 export function releaseAfterChange(core: SeatCore): void {
   const [first] = core.capacityWaiters;
@@ -98,7 +99,11 @@ export function releaseAfterChange(core: SeatCore): void {
     answerAll(core, count);
     return;
   }
-  if (count.survivors.length > 0 || count.occupied.some((state) => state.kind === "stuck")) {
+  if (
+    count.isSurvivorSetKnown === false ||
+    count.survivors.length > 0 ||
+    count.occupied.some((state) => state.kind === "stuck")
+  ) {
     first.askAgain();
   }
 }

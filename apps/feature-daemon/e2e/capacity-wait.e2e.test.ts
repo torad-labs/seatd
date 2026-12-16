@@ -12,7 +12,7 @@ import {
   seatdDriven,
 } from "./_cli.ts";
 import { createFleetWorld, type FleetDaemon, SLOW_TEST_TIMEOUT_MS } from "./_fleet.ts";
-import { scriptOf, unwrap } from "./_harness.ts";
+import { drive, scriptOf, unwrap } from "./_harness.ts";
 import { standInDaemon } from "./_roster-rig.ts";
 import { declareAndStart, SEAT, stopSeat } from "./_seat-done.ts";
 
@@ -31,6 +31,15 @@ const WAIT_CAPACITY = ["--json", "wait", "--capacity"] as const;
 /** How long a poll that does not move the daemon's clock sleeps between looks, and how many looks it takes. */
 const POLL_MS = 20;
 const POLL_TURNS = 500;
+
+/** How long a quiesce waits for the verbs in flight before it reports itself forced. */
+const QUIESCE_DEADLINE_MS = 5000;
+/** The `--timeout` a caller that gets no slot gives, which it counts on its own clock. */
+const TIMEOUT_MS = 2000;
+
+/** The line a caller prints when the daemon quiesced for a restart, held or arriving after it. */
+const QUIESCED_LINE =
+  '{"ok":false,"command":"wait","error":"QUIESCED","reason":"the daemon quiesced for a restart and takes no spawn; ask the next daemon once it serves"}';
 
 /** The line a caller released at a ceiling of one prints once the one seat ended. */
 const RELEASED_LINE =
@@ -115,8 +124,11 @@ describe("a caller at the ceiling", () => {
   );
 
   test(
-    "two callers miss no opening: one held and one arriving as the seat ends are both told a slot is open",
+    "two callers, one held and one started as the seat is stopped, are both told a slot is open",
     async () => {
+      // Two processes, so the second's arrival and the seat's end interleave as they happen to: this proves both
+      // callers are answered, not which turn the end fell in. That a seat ending in any turn of an arrival is never
+      // missed is proven turn by turn in `seats-capacity-wait.test.ts`, "a seat that ends while a caller arrives".
       const { daemon } = await fullDaemon();
       const first = startCli(daemon, WAIT_CAPACITY);
       await untilHeld(daemon, 1);
@@ -155,10 +167,14 @@ describe("a caller at the ceiling that does not get a slot", () => {
   );
 
   test(
-    "with --timeout ends 5 when no slot opens in time, and says how many seats were occupied",
+    "with --timeout ends 5 when no slot opens in time on its own clock, though the daemon's runs ahead, and says how many seats were occupied",
     async () => {
       const { daemon } = await fullDaemon();
-      const timedOut = await seatdDriven(daemon, [...WAIT_CAPACITY, "--timeout", "2s"]);
+      const startedAt = performance.now();
+      // The daemon's clock is driven many times faster than this one, so its rounds end early: only the caller's own
+      // clock says when the timeout has passed.
+      const timedOut = await seatdDriven(daemon, [...WAIT_CAPACITY, "--timeout", `${TIMEOUT_MS}ms`]);
+      expect(performance.now() - startedAt).toBeGreaterThanOrEqual(TIMEOUT_MS);
       expect({ code: timedOut.exitCode, out: timedOut.stdout.trim() }).toEqual({
         code: EXIT_NOT_CONFIRMED,
         out: '{"ok":false,"command":"wait","error":"WAIT_TIMEOUT","reason":"no seat slot opened within 2000ms: 1/1 seats occupied","result":{"capacity":{"state":"full","occupied":1,"survivors":0,"maxSeats":1,"waited":true}}}',
@@ -208,6 +224,32 @@ describe("a daemon that cannot answer", () => {
       const gone = await seatdAt(daemon.home.rootDir, [...WAIT_CAPACITY]);
       expect(gone.exitCode).toBe(EXIT_FAILED);
       expect(JSON.parse(gone.stdout)).toMatchObject({ ok: false, command: "wait", error: "DAEMON_LOST" });
+    },
+    SLOW_TEST_TIMEOUT_MS,
+  );
+});
+
+describe("a caller at the ceiling when the daemon quiesces", () => {
+  test(
+    "is answered QUIESCED at once, does not hold the quiesce, and a caller after it is answered QUIESCED too",
+    async () => {
+      const { daemon } = await fullDaemon();
+      const waiting = startCli(daemon, WAIT_CAPACITY);
+      await untilHeld(daemon, 1);
+      const startedAt = daemon.root.clock.now();
+      const quiet = unwrap(await drive(daemon.root, daemon.host.quiesce()));
+      expect(quiet.isForced).not.toBe(true);
+      expect(daemon.root.clock.now() - startedAt).toBeLessThan(QUIESCE_DEADLINE_MS);
+      const held = await waiting.run;
+      expect({ code: held.exitCode, out: held.stdout.trim() }).toEqual({
+        code: EXIT_FAILED,
+        out: QUIESCED_LINE,
+      });
+      const after = await seatd(daemon, WAIT_CAPACITY);
+      expect({ code: after.exitCode, out: after.stdout.trim() }).toEqual({
+        code: EXIT_FAILED,
+        out: QUIESCED_LINE,
+      });
     },
     SLOW_TEST_TIMEOUT_MS,
   );

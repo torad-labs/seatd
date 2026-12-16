@@ -155,7 +155,7 @@ describe("one opening", () => {
       released({ waiters: 1 }),
       released({ waiters: 1 }),
     ]);
-    expect(world.clock.pendingTimers).toBeLessThanOrEqual(timersBefore);
+    expect(world.clock.pendingTimers).toBe(timersBefore);
     await world.spawned(spawnRequest("eli-2"));
     const refused = await world.seats.spawn(spawnRequest("eli-3"));
     expect(refused.ok === false && refused.error.kind).toBe("capacityExhausted");

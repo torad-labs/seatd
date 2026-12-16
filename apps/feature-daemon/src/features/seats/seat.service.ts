@@ -7,7 +7,7 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatGone, SeatSignal, SpawnRequest } from "./seat.types.ts";
 import type { AdoptedSeat } from "./seat-adoption.service.ts";
 import { capacityCount } from "./seat-capacity.service.ts";
-import { waitCapacity } from "./seat-capacity-wait.service.ts";
+import { endCapacityWaits, waitCapacity } from "./seat-capacity-wait.service.ts";
 import type { CapacityWaitOutcome, CapacityWaitRequest } from "./seat-capacity-wait.types.ts";
 import {
   delegateTerminalReplies,
@@ -240,6 +240,8 @@ export interface SeatService {
    * and held in one turn. A hint, not a reservation; a caller whose connection closes is let go.
    */
   waitCapacity(request: CapacityWaitRequest): Promise<CapacityWaitOutcome>;
+  /** The quiesce: answers every caller waiting for a slot `quiesced`, now and from now on. */
+  endCapacityWaits(): void;
   /**
    * The daemon's `EmergencyStop`: stamps every unsettled seat's open episode, first-stamp-wins. With a
    * terminal holder the seats outlive the crash and the next daemon takes them over, so it stamps none.
@@ -325,6 +327,7 @@ export function createSeatService(deps: SeatServiceDeps): SeatService {
     liveCount: () => capacityCount(core).occupied.length,
     scanForeignScopes: () => scanSurvivors(core),
     waitCapacity: (request: CapacityWaitRequest) => waitCapacity(core, request),
+    endCapacityWaits: () => endCapacityWaits(core),
     rename: (seat: SeatName, to: SeatName) => renameLiveSeat(core, { seat, to }),
     seatOf: (name: SeatName) => seatKeyOf(core, name),
     nameOf: (seat: SeatName) => seatNameOf(core, seat),

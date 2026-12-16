@@ -406,14 +406,24 @@ owns it: `seat-capacity.service.ts` counts and releases, `seat-capacity-wait.ser
   proves each one. A launch reaped without a transition, when its registry write failed, releases them as it goes. A
   survivor scan that answers releases them too, since it can make an unknown set known or find that a previous
   run's scope ended. When a change frees a slot but survivors or a stuck seat keep the test shut, the held callers
-  ask the host at once, as a spawn refused then would, since the last scan may still list a scope that just ended.
-  A survivor scope that ends, or a leader that leaves its scope, announces itself to no one, so while any caller
-  waits the service also asks every five seconds, and stops once no one waits.
+  ask the host at once, as a spawn refused then would, since the last scan may still list a scope that just ended;
+  so they do when the survivor set is unknown. A survivor scope that ends, or a leader that leaves its scope,
+  announces itself to no one, so while any caller waits the service also asks every five seconds, and stops once no
+  one waits. A caller's deadline answers by the same test, so `full` is never said of an open slot.
+- **The host asked once, however many wait.** One question is out at a time. A change that asks while it is out
+  has one more asked once it answers, so the answer it gets is never older than the change. A caller arriving
+  within five seconds of the last answer reuses it rather than asking again, so a crowd of callers, or the CLI's
+  next round, costs the host one question per period. A spawn's own admission still asks as it always did.
 - **A hint, not a reservation.** One opening answers every caller held, and the next spawn decides. There is no
   queue and no fairness promise, and admission itself is unchanged.
 - **Nothing kept for a caller that is gone.** A caller is held at most until its deadline (at most `MAX_WAIT_MS`, so
   the CLI asks in rounds). It is let go when its connection closes: its deadline timer and listener are removed, and
   the recheck stops with the last caller. A draining daemon releases no one; its callers see the connection end.
+- **Ended at the quiesce.** `waitCapacity` is a core verb counted in flight, so a held caller would hold the quiesce
+  to its deadline. The dispatcher's `refuseVerbs` calls the seats' `endCapacityWaits`, as it ends extensions'
+  waiting calls: every held caller is answered the quiesce's own refusal (`BACKEND_DENIED`, `server is quiesced —
+  not accepting new frames`) at once, one still asking the host is answered so when the host answers, and none is
+  answered `available` after it. The CLI prints that as `QUIESCED`, exit 4.
 
 ## Wire protocol 1 at a glance
 

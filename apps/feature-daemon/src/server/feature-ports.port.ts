@@ -175,6 +175,8 @@ export interface ServerSeats {
   exitedFacts?(target: string): ExitedSeatFacts | undefined;
   /** Answers once a spawn would be admitted, at its deadline, or as its caller's connection closes (`waitCapacity`). */
   waitCapacity(request: CapacityWaitRequest): Promise<CapacityWaitOutcome>;
+  /** Answers every caller waiting for a slot `quiesced`, now and from now on, so none holds the quiesce. */
+  endCapacityWaits(): void;
 }
 
 /**

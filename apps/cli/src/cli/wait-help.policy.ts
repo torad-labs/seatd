@@ -22,7 +22,8 @@ export const WAIT_NOTE =
   "wait watches the seat's assessed activity (idle, waiting, working, dead), not its output. " +
   "Use subscribe for output events, or read-screen and capture for text. " +
   "wait --capacity answers when a spawn refused SEAT_CAPACITY_EXHAUSTED would be admitted; " +
-  "a daemon without the capacity-wait capability is refused UNSUPPORTED, and one that goes away DAEMON_LOST.";
+  "a daemon without the capacity-wait capability is refused UNSUPPORTED, one that goes away DAEMON_LOST, " +
+  "and one that quiesced for a restart QUIESCED.";
 
 export const WAIT_TIMEOUT_LABEL =
   "the seat did not reach the states, or no seat slot opened, before --timeout (WAIT_TIMEOUT)";

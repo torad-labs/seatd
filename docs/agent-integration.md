@@ -484,7 +484,8 @@ opens; `state` is `full` when the deadline came first. `waited` says whether the
 other callers were held as it answered. It is a hint, not a reservation: one opening answers every caller, and the next
 spawn decides. Ask again on `full`, as `seatd wait --capacity` does in rounds; close the connection to stop waiting, and
 the daemon keeps nothing for the caller. A daemon without the capability does not know the verb, so check `hello`
-first. See [Waiting for a seat slot](architecture.md#waiting-for-a-seat-slot) for what releases a caller.
+first. At a quiesce for a restart every held caller is refused `BACKEND_DENIED`, `server is quiesced — not accepting
+new frames`, as any verb after it is; ask the next daemon once it serves. See [Waiting for a seat slot](architecture.md#waiting-for-a-seat-slot) for what releases a caller.
 
 ### Attempt leases
 

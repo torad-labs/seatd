@@ -83,6 +83,13 @@ interface SeatScopesMemory extends SeatScopes {
   loseLeader(scope: ScopeName): void;
   /** The scope holds its leader again. */
   takeLeader(scope: ScopeName): void;
+  /**
+   * The next survivor scan lists the scopes running as it is asked, and answers only once `answer` is called, as a
+   * slow user bus does: a scope that ends meanwhile is still in its answer.
+   */
+  holdNextScan(): { answer(): void };
+  /** How often the host was asked: survivor scans, and reads of who is in a scope. */
+  readonly asked: { readonly scans: number; readonly memberships: number };
 }
 
 /** One running scope: its id, the mark that tells it from an earlier one of that id, and who is beside its leader. */
@@ -97,6 +104,7 @@ interface Table {
   readonly running: Map<string, Held>;
   readonly leaderless: Set<string>;
   made: number;
+  readonly asked: { scans: number; memberships: number };
 }
 
 function start(table: Table, scope: ScopeName): void {
@@ -135,6 +143,7 @@ function membershipOf(table: Table, canLeave: boolean): ContainmentMembership {
       return { kind: "known", value: { mark: held.mark, pids } };
     },
     membership: (containment: ContainmentKey, pid: number): Membership => {
+      table.asked.memberships += 1;
       if (pid !== containment.leader) {
         return besideLeader(table, containment, pid);
       }
@@ -151,6 +160,29 @@ interface Failures {
   stops: number;
   scans: number;
   prepare: string | undefined;
+  /** What the next scan waits on before it answers, if it is held. */
+  heldScan: Promise<void> | undefined;
+}
+
+/** What a survivor scan finds as it is asked: unknown while scans are set to fail, else every running scope. */
+function scanNow(table: Table, failures: Failures): SurvivorScan {
+  if (failures.scans > 0) {
+    failures.scans -= 1;
+    return { kind: "unknown" };
+  }
+  return { kind: "known", scopes: [...table.running.values()].map((held) => held.scope) };
+}
+
+/** A survivor scan: what is running as it is asked, answered at once unless the scan was held. */
+function listSurvivors(table: Table, failures: Failures): Promise<SurvivorScan> {
+  table.asked.scans += 1;
+  const scan = scanNow(table, failures);
+  const { heldScan } = failures;
+  failures.heldScan = undefined;
+  if (heldScan === undefined) {
+    return Promise.resolve(scan);
+  }
+  return heldScan.then(() => scan);
 }
 
 /** The test-only controls, over the table. */
@@ -159,7 +191,7 @@ function controlsOf(
   failures: Failures,
 ): Omit<
   SeatScopesMemory,
-  keyof SeatScopes | "running" | "stops" | "stopLeaders" | "limitsPrepared" | "membership"
+  keyof SeatScopes | "running" | "stops" | "stopLeaders" | "limitsPrepared" | "membership" | "asked"
 > {
   return {
     failNextPrepare: (message: string): void => {
@@ -185,6 +217,11 @@ function controlsOf(
     takeLeader: (scope: ScopeName): void => {
       table.leaderless.delete(scope);
     },
+    holdNextScan: (): { answer(): void } => {
+      const held = Promise.withResolvers<void>();
+      failures.heldScan = held.promise;
+      return { answer: (): void => held.resolve() };
+    },
   };
 }
 
@@ -203,11 +240,16 @@ function createSeatScopesMemory(options: {
   readonly variables?: readonly string[];
 }): SeatScopesMemory {
   const capabilities = options.capabilities ?? EVERY_CAP_HELD;
-  const table: Table = { running: new Map(), leaderless: new Set(), made: 0 };
+  const table: Table = {
+    running: new Map(),
+    leaderless: new Set(),
+    made: 0,
+    asked: { scans: 0, memberships: 0 },
+  };
   const stops: ScopeName[] = [];
   const stopLeaders: (number | undefined)[] = [];
   const limitsPrepared: ScopeLimits[] = [];
-  const failures: Failures = { stops: 0, scans: 0, prepare: undefined };
+  const failures: Failures = { stops: 0, scans: 0, prepare: undefined, heldScan: undefined };
   let prepared = 0;
   const envOf = options.envOf ?? ((): Readonly<Record<string, string>> => ({}));
   return {
@@ -219,6 +261,7 @@ function createSeatScopesMemory(options: {
     stops,
     stopLeaders,
     limitsPrepared,
+    asked: table.asked,
     membership: membershipOf(table, capabilities.canLeave),
     ...controlsOf(table, failures),
     prepare: (seat: SeatName, limits: ScopeLimits): ScopeLaunch | undefined => {
@@ -249,16 +292,7 @@ function createSeatScopesMemory(options: {
       return Promise.resolve<ScopeStopOutcome>("gone");
     },
     reclaimCommandOf: (scopes: readonly ScopeName[]): string => `seatd-memory-scope stop ${scopes.join(" ")}`,
-    listSurvivors: (): Promise<SurvivorScan> => {
-      if (failures.scans > 0) {
-        failures.scans -= 1;
-        return Promise.resolve<SurvivorScan>({ kind: "unknown" });
-      }
-      return Promise.resolve<SurvivorScan>({
-        kind: "known",
-        scopes: [...table.running.values()].map((held) => held.scope),
-      });
-    },
+    listSurvivors: (): Promise<SurvivorScan> => listSurvivors(table, failures),
   };
 }
 

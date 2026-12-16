@@ -19,7 +19,7 @@ async function lookUntil(
   wanted: { readonly count: number; readonly turnsLeft: number },
 ): Promise<void> {
   const seen = await world.seats.waitCapacity({ timeoutMs: 0 });
-  if (seen.kind !== "dropped" && seen.reading.waiters === wanted.count) {
+  if ((seen.kind === "available" || seen.kind === "full") && seen.reading.waiters === wanted.count) {
     return;
   }
   if (wanted.turnsLeft === 0) {

@@ -1,3 +1,4 @@
+import { REFUSAL_REASON } from "@seatd/protocol/error-codes";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { CapacityWaitArguments } from "@seatd/protocol/verb-capacity-wait";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
@@ -42,6 +43,10 @@ async function runWaitCapacity(
   if (outcome.kind === "dropped") {
     // The caller's connection closed: no one hears this, and nothing is kept for it.
     return { kind: "refused", failure: { code: "BACKEND_DENIED", reason: "the waiter's connection closed" } };
+  }
+  if (outcome.kind === "quiesced") {
+    // The quiesce's own refusal, which a caller arriving after it gets from the gate: the next daemon answers.
+    return { kind: "refused", failure: { code: "BACKEND_DENIED", reason: REFUSAL_REASON.quiesced } };
   }
   return { kind: "reply", result: resultOf(outcome) };
 }
