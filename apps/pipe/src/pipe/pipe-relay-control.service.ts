@@ -79,6 +79,15 @@ function unwrapSwap(swapped: Exclude<SwapResult, undefined>): {
   return { sink: swapped, isRolledBack: false };
 }
 
+/** Sends a swap's line on to the replacement, held to be decided again once its answer comes, when one is awaited. */
+async function sendSwapLine(host: RelayControlHost, decision: SwapDecision, line: Uint8Array): Promise<void> {
+  await host.send(line);
+  const answered = decision.untilAnswered?.();
+  if (answered !== undefined) {
+    host.holdUntil(line, answered);
+  }
+}
+
 async function runSwapDecision(
   host: RelayControlHost,
   options: RelayOptions,
@@ -113,7 +122,7 @@ async function runSwapDecision(
     host.sink = sink;
     await sendEach(host, collectReplayLines(host, options), 0);
     if (!(host.isClosed() || isRolledBack) && decision.shouldSendLine !== false) {
-      await host.send(line);
+      await sendSwapLine(host, decision, line);
     }
   } catch (error) {
     host.close();

@@ -1,5 +1,5 @@
 import type { DesktopTurnFrames } from "./pipe-desktop.port.ts";
-import { seatLineOf } from "./pipe-open-turn.policy.ts";
+import { type RequestAnswer, seatLineOf } from "./pipe-open-turn.policy.ts";
 import { admitInput } from "./pipe-open-turn-admission.service.ts";
 import { settleAccepted, settleUnwritten } from "./pipe-open-turn-exit.service.ts";
 import {
@@ -12,6 +12,7 @@ import {
   newLedger,
   payOwedOf,
   readOutput,
+  refuseRequest,
   rememberOnSuccess,
   settleControls,
   type TurnUsage,
@@ -54,7 +55,8 @@ interface UnstartedEnding {
 interface OpenTurnWatch {
   onChildLine(line: string): void;
   onControlLine(line: string, isPassed: boolean): void;
-  onAccepted(line: string, accept: () => void): void;
+  /** Desktop's request `line` went to the program; `answer` says what is done once the program answers it. */
+  onAccepted(line: string, answer: RequestAnswer): void;
   /** A user message went to the running program: its text, or as much of it as has gone, when known. */
   onUserLine(text?: string, isTranslated?: boolean): Uint8Array | undefined;
   rejectControl(line: string, reason: string): void;
@@ -261,12 +263,7 @@ function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions): OpenTu
       options.onTurn?.(true);
       return receipt;
     },
-    rejectControl: (line: string, reason: string): void => {
-      const asked = seatLineOf(line);
-      if (asked.kind === "request") {
-        stdout.insertLine(JSON.stringify(state.frames.controlError(asked.requestId, reason)));
-      }
-    },
+    rejectControl: (line: string, reason: string): void => refuseRequest(stdout, state.frames, line, reason),
     onHeldUnwritten: (line: string, isTerminal: boolean): void => settleUnwritten(state, line, isTerminal),
     confirmDrained: (): void => {
       endTurn(state.running);
@@ -278,7 +275,7 @@ function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions): OpenTu
     waitUntilIdle: (waitOptions?: { readonly signal?: AbortSignal }): Promise<boolean> =>
       waitForIdle(state, waitOptions?.signal),
     clearProgramRequest: (requestId: string): void => clearRequest(state, requestId),
-    onAccepted: (line: string, accept: () => void): void => rememberOnSuccess(state.running, line, accept),
+    onAccepted: (line: string, answer: RequestAnswer): void => rememberOnSuccess(state.running, line, answer),
     onControlLine: (line: string, isPassed: boolean): void => {
       const read = seatLineOf(line);
       if (read.kind === "request" && isPassed) {

@@ -1,0 +1,75 @@
+import type { PipeReportEvent } from "@seatd/protocol/verb-pipe-seat";
+import { stopOutgoingChild } from "./pipe-child-stop.service.ts";
+import type { SwitchState } from "./pipe-model-switch-swap.types.ts";
+import type { UnstartedEnding } from "./pipe-open-turn.service.ts";
+import { EXIT_REPORT_MS, report } from "./pipe-registration.service.ts";
+import type { SwapResult } from "./pipe-relay.types.ts";
+import { describeError } from "./pipe-relay-framing.policy.ts";
+import type { PipeChild } from "./pipe-run.types.ts";
+
+/*
+ * The span of one program swap under a pipe seat (`pipe-model-switch-swap.service.ts`): while it runs the seat is
+ * switching, so the program it stops does not end the session, and the daemon can wait for it; what the daemon is told
+ * of it; a stop signal that arrives meanwhile, which ends it; and how the seat ends when a swap leaves it no program.
+ */
+
+async function tellDaemon(state: SwitchState, event: PipeReportEvent): Promise<void> {
+  const { client } = state.registration;
+  if (client !== undefined && client.failure === undefined) {
+    await Promise.race([report(client, state.registration.plan, event), state.deps.sleep(EXIT_REPORT_MS)]);
+  }
+}
+
+async function abortIfSignalled(state: SwitchState, spawned?: PipeChild): Promise<void> {
+  if (state.pendingSignal === undefined) {
+    return;
+  }
+  const signal = state.pendingSignal;
+  if (spawned !== undefined) {
+    spawned.abandonOutput?.();
+    spawned.signal(signal);
+    await stopOutgoingChild(state.deps, spawned);
+  }
+  state.isAbortedBySignal = true;
+  state.failedExit = { code: undefined, signal };
+  throw new Error(`model switch aborted by ${signal}`);
+}
+
+/** Runs `swap` as the seat's one swap: switching until it is over, however it ends. */
+async function inSwap(state: SwitchState, swap: () => Promise<SwapResult>): Promise<SwapResult> {
+  state.isSwitching = true;
+  state.failedExit = undefined;
+  state.isAbortedBySignal = false;
+  const swapDone = Promise.withResolvers<void>();
+  state.registration.swapInFlight = swapDone.promise;
+  try {
+    return await swap();
+  } finally {
+    state.isSwitching = false;
+    state.spawningChild = undefined;
+    state.registration.swapInFlight = undefined;
+    swapDone.resolve();
+  }
+}
+
+async function settleFailedSwap(state: SwitchState, line: string, ending: UnstartedEnding): Promise<void> {
+  if (state.isAbortedBySignal && state.failedExit !== undefined) {
+    state.finished.resolve(state.failedExit);
+    return;
+  }
+  let exit = state.failedExit;
+  // This path owns the exit it requests: the child watcher must not finish the session before Desktop
+  // is told that the replacement took over but could not receive its input.
+  if (exit === undefined) {
+    state.isSwitching = true;
+    exit = await stopOutgoingChild(state.deps, state.current);
+  }
+  try {
+    await state.openTurn?.endUnstarted(line, ending);
+  } catch (error: unknown) {
+    state.deps.err(`seatd-pipe: failed to close unstarted turn for ${ending.model}: ${describeError(error)}`);
+  }
+  state.finished.resolve(exit);
+}
+
+export { abortIfSignalled, inSwap, settleFailedSwap, tellDaemon };

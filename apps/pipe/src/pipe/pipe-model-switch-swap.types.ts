@@ -3,6 +3,7 @@ import type { Boundary } from "../translator-drain.policy.ts";
 import type { InitialProgram } from "./pipe-model-switch.policy.ts";
 import type { AttachChildOptions, OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import type { ReplacedBy } from "./pipe-open-turn-words.policy.ts";
+import type { SwapResult } from "./pipe-relay.types.ts";
 import type { ChildExit, ModelSwitchDeps, PipeChild, Registration } from "./pipe-run.types.ts";
 import type { SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
 
@@ -42,6 +43,16 @@ type SwitchOpenTurn = Pick<
   | "waitUntilIdle"
   | "payOwed"
 >;
+
+/** A model switch whose replacement runs in the seat but has not answered the line it was started for. */
+interface UnansweredSwitch {
+  readonly line: string;
+  /** Settles once the replacement answers `line`, either way. */
+  readonly answered: Promise<void>;
+  isRefused: boolean;
+  /** Starts the program the replacement replaced again. */
+  goBack(): Promise<SwapResult>;
+}
 
 interface SwitchState {
   readonly deps: ModelSwitchDeps;
@@ -83,6 +94,7 @@ interface SwitchState {
         readonly drain?: { boundary: Boundary; cancel(): void };
       }
     | undefined;
+  unanswered?: UnansweredSwitch | undefined;
 }
 
 interface SwapRequest {
@@ -107,4 +119,12 @@ interface PreviousProgram {
   readonly oldExit: ChildExit;
 }
 
-export type { ChildStartedOptions, OpeningLines, PreviousProgram, SwapRequest, SwitchOpenTurn, SwitchState };
+export type {
+  ChildStartedOptions,
+  OpeningLines,
+  PreviousProgram,
+  SwapRequest,
+  SwitchOpenTurn,
+  SwitchState,
+  UnansweredSwitch,
+};

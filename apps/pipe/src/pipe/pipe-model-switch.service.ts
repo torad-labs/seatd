@@ -1,6 +1,5 @@
 import { switchForModel } from "@seatd/pipe-plan/model-switch";
 import { modelSwitchesOf, type PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
-import { stopOutgoingChild } from "./pipe-child-stop.service.ts";
 import { replayedControlSubtypeOf, withSyntheticRequestId } from "./pipe-control-replay.policy.ts";
 import { fixedChildController } from "./pipe-intercept-only.service.ts";
 import { usesAcpMode, wrapperOf } from "./pipe-model-launch.policy.ts";
@@ -16,15 +15,22 @@ import {
   sessionIdOf,
 } from "./pipe-model-switch.policy.ts";
 import {
+  decideAnswered,
+  finishUnlessUnanswered,
+  settleHeldUnwritten,
+  untilAnswered,
+} from "./pipe-model-switch-answer.service.ts";
+import {
   type ClearEnding,
   type ClearHooks,
   decideTypedClear,
   payOnInitialize,
 } from "./pipe-model-switch-clear.service.ts";
+import { settleFailedSwap } from "./pipe-model-switch-span.service.ts";
 import { executeModelSwap } from "./pipe-model-switch-swap.service.ts";
 import type { ChildStartedOptions, SwitchOpenTurn, SwitchState } from "./pipe-model-switch-swap.types.ts";
-import { afterQueuedTurns, behindSwap, finishSwapWait } from "./pipe-model-switch-wait.service.ts";
-import { type UnstartedEnding, USER_LINE_PREFIX } from "./pipe-open-turn.service.ts";
+import { afterQueuedTurns, behindSwap } from "./pipe-model-switch-wait.service.ts";
+import { USER_LINE_PREFIX } from "./pipe-open-turn.service.ts";
 import type { ControlDecision, RelayOptions, SwapResult } from "./pipe-relay.types.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
 import type {
@@ -124,26 +130,6 @@ async function performSwap(
   });
 }
 
-async function settleFailedSwap(state: SwitchState, line: string, ending: UnstartedEnding): Promise<void> {
-  if (state.isAbortedBySignal && state.failedExit !== undefined) {
-    state.finished.resolve(state.failedExit);
-    return;
-  }
-  let exit = state.failedExit;
-  // This path owns the exit it requests: the child watcher must not finish the session before Desktop
-  // is told that the replacement took over but could not receive its input.
-  if (exit === undefined) {
-    state.isSwitching = true;
-    exit = await stopOutgoingChild(state.deps, state.current);
-  }
-  try {
-    await state.openTurn?.endUnstarted(line, ending);
-  } catch (error: unknown) {
-    state.deps.err(`seatd-pipe: failed to close unstarted turn for ${ending.model}: ${describeError(error)}`);
-  }
-  state.finished.resolve(exit);
-}
-
 function decideControl(state: SwitchState, line: string): ControlDecision {
   const said = state.stdoutRelay?.takeModeSaid();
   state.permissionMode = permissionModeOfControlLine(line) ?? said ?? state.permissionMode;
@@ -183,7 +169,10 @@ function switchDecision(
   return {
     prepare: () => prepareSwap(state),
     swap: () =>
-      performSwap(state, model, nextSwitch, { line, onTakenOver }).finally(() => finishSwapWait(state, line)),
+      performSwap(state, model, nextSwitch, { line, onTakenOver }).finally(() =>
+        finishUnlessUnanswered(state, line),
+      ),
+    untilAnswered: () => untilAnswered(state, line),
     onFailed: (): void => {
       void settleFailedSwap(state, line, { model, by: "modelChange", hasTakenOver }).catch(
         (error: unknown) => {
@@ -208,7 +197,8 @@ function prepareReplayLine(state: SwitchState, line: string): string {
 function relayOptionsOf(state: SwitchState): RelayOptions {
   return {
     controlPrefixes: CONTROL_PREFIXES,
-    onControlLine: (line: string): ControlDecision => decideControl(state, line),
+    onControlLine: (line: string): ControlDecision =>
+      decideAnswered(state, line) ?? decideControl(state, line),
     onError: state.deps.err,
     isInitLine: isInitializeControlLine,
     replayStateKeyOf: (line: string) => replayedControlSubtypeOf(line, state.activeSwitch !== undefined),
@@ -217,10 +207,8 @@ function relayOptionsOf(state: SwitchState): RelayOptions {
     userPrefix: USER_LINE_PREFIX,
     onUserLine: (text?: string) => state.openTurn?.onUserLine(text, state.activeSwitch !== undefined),
     decideUserLine: (line: string): ControlDecision => decideTypedClear(state, line, clearHooksOf(state)),
-    onHeldUnwritten: (line: string, isTerminal: boolean): void => {
-      finishSwapWait(state, line);
-      state.openTurn?.onHeldUnwritten(line, isTerminal);
-    },
+    onHeldUnwritten: (line: string, isTerminal: boolean): void =>
+      settleHeldUnwritten(state, line, isTerminal),
     whyUserLinesWait: (): string | undefined => state.waitingSwap?.reason,
   };
 }
