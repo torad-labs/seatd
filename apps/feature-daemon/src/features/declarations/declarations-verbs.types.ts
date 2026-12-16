@@ -53,6 +53,8 @@ export interface RecoveredSeat {
   readonly seat: SeatName;
   readonly pid: number;
   readonly isWakeSent: boolean;
+  /** What its start warned of, as `start`'s warnings; absent when it warned of nothing. */
+  readonly warnings?: readonly string[] | undefined;
 }
 
 export interface RecoverResult {

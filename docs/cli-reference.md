@@ -418,7 +418,9 @@ Tries fresh launches for declarations that aren't live. JSON result:
 {"ok":true,"command":"recover","result":{"recovered":[{"seat":"build","pid":5120,"wakeSent":false}],"failed":[{"seat":"worker-2","reason":"..."}]}}
 ```
 
-Exit 4 when `failed` is non-empty, even though `ok` is `true`.
+Exit 4 when `failed` is non-empty, even though `ok` is `true`. A recovered row carries `warnings`, as `start`'s
+result does, only when its start warned: `sessionNotRecordedWarning` means the seat runs but its declaration still
+names the session it ran before, so a later `resume` continues that one.
 
 ### rename
 

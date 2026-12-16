@@ -108,3 +108,27 @@ describe("a declared seat started while the disk refuses its session's record", 
     expect(row?.ok === true && row.value.harnessSessionId).toBeString();
   });
 });
+
+describe("a declared seat recovered while the disk refuses its session's record", () => {
+  test("is recovered, with a warning that its session was not recorded", async () => {
+    const rig = rigged();
+
+    const recovered = await (async (): ReturnType<DeclarationsService["recover"]> => {
+      using _locked = holdWriteLock(rig.path);
+      return await rig.declarations.recover();
+    })();
+
+    expect(recovered.failed).toEqual([]);
+    expect(recovered.recovered).toMatchObject([{ seat: SEAT, warnings: ["sessionNotRecordedWarning"] }]);
+    expect(rig.world.seats.isAlive(SEAT)).toBe(true);
+  });
+
+  test("recovered with the disk taking the write, answers no warnings key", async () => {
+    const rig = rigged();
+
+    const recovered = await rig.declarations.recover();
+
+    expect(recovered.recovered).toHaveLength(1);
+    expect(recovered.recovered[0]).not.toHaveProperty("warnings");
+  });
+});

@@ -172,6 +172,25 @@ describe("--json speaks the wire's names for a recovery", () => {
       failed: [{ seat: "d", reason: "spawn failed" }],
     });
   });
+
+  test("a recovered seat whose start warned carries its warnings, and one that did not carries no key", () => {
+    const recovered: RecoverResult = {
+      recovered: [
+        { seat: "a", pid: 10, isWakeSent: true, warnings: ["sessionNotRecordedWarning"] },
+        { seat: "b", pid: 11, isWakeSent: false },
+      ],
+      failed: [],
+    };
+    const wire = recoverWire(recovered);
+    expect(wire).toEqual({
+      recovered: [
+        { seat: "a", pid: 10, wakeSent: true, warnings: ["sessionNotRecordedWarning"] },
+        { seat: "b", pid: 11, wakeSent: false },
+      ],
+      failed: [],
+    });
+    expect(JSON.stringify(wire)).not.toContain('"pid":11,"wakeSent":false,"warnings"');
+  });
 });
 
 /** A status from the daemon with nothing for its screen or episode. */
