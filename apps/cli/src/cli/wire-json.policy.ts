@@ -68,6 +68,14 @@ function namedOrNull(value: string): string | null {
   return value;
 }
 
+/** A recovered row's warnings, as the daemon sent them: only for a seat whose start warned. */
+function warningsField(warnings: readonly string[] | undefined): JsonObject {
+  if (warnings === undefined) {
+    return {};
+  }
+  return { warnings: [...warnings] };
+}
+
 export function declareWire(result: DeclareResult): JsonObject {
   return { seat: result.seat, updated: result.isUpdated };
 }
@@ -111,6 +119,7 @@ export function recoverWire(result: RecoverResult): JsonObject {
       seat: row.seat,
       pid: row.pid,
       wakeSent: row.isWakeSent,
+      ...warningsField(row.warnings),
     })),
     failed: result.failed.map((row) => ({ seat: row.seat, reason: row.reason })),
   };

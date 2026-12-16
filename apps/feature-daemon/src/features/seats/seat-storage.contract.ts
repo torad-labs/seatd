@@ -136,6 +136,26 @@ function recoveryAndNestingTests(create: () => SeatStores): void {
   });
 }
 
+function openTransactionTests(create: () => SeatStores): void {
+  test("says a transaction is open inside a run, nested or not, and none once it ends, thrown or not", () => {
+    const stores = create();
+    const seen: boolean[] = [stores.storage.isInTransaction()];
+    stores.storage.transaction(() => {
+      seen.push(stores.storage.isInTransaction());
+      thrownBy(stores, () => {
+        seen.push(stores.storage.isInTransaction());
+        throw new Error("inner");
+      });
+      seen.push(stores.storage.isInTransaction());
+    });
+    thrownBy(stores, () => {
+      throw new Error("outer");
+    });
+    seen.push(stores.storage.isInTransaction());
+    expect(seen).toEqual([false, true, true, true, false]);
+  });
+}
+
 /** The stores the seat service writes, and the one transaction they share. */
 export interface SeatStores {
   readonly storage: SeatStorage;
@@ -151,5 +171,6 @@ export function runSeatStorageContract(name: string, create: () => SeatStores): 
   describe(`${name} satisfies the seat storage contract`, () => {
     commitAndRollbackTests(create);
     recoveryAndNestingTests(create);
+    openTransactionTests(create);
   });
 }

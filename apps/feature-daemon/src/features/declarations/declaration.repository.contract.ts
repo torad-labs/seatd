@@ -112,6 +112,31 @@ function defineInsertIfAbsentTests(create: CreateRepository): void {
   });
 }
 
+function defineMoveTests(create: CreateRepository): void {
+  test("a move stores the declaration under its new seat and leaves none under the old one", () => {
+    const repository = create();
+    repository.put(declarationFor("builder-a", { workDir: "/moved" }));
+    const moved = declarationFor("builder-b", { workDir: "/moved", updatedAt: 2000 });
+
+    expect(repository.move(seatNamed("builder-a"), moved)).toBe(true);
+
+    expect(repository.has(seatNamed("builder-a"))).toBe(false);
+    expect(repository.list().map(whole)).toEqual([moved]);
+  });
+
+  test("a move onto a seat that is declared already changes neither row", () => {
+    const repository = create();
+    const from = declarationFor("builder-a", { workDir: "/from" });
+    const taken = declarationFor("builder-b", { workDir: "/taken" });
+    repository.put(from);
+    repository.put(taken);
+
+    expect(repository.move(seatNamed("builder-a"), { ...from, seat: seatNamed("builder-b") })).toBe(false);
+
+    expect(repository.list().map(whole)).toEqual([from, taken]);
+  });
+}
+
 function defineOptionalFieldTests(create: CreateRepository): void {
   test("launch environment overrides survive storage and replacing them can clear the map", () => {
     const repository = create();
@@ -266,6 +291,7 @@ export function runDeclarationRepositoryContract(name: string, create: CreateRep
   describe(`${name} satisfies the declaration repository contract`, () => {
     defineStoredRowTests(create);
     defineInsertIfAbsentTests(create);
+    defineMoveTests(create);
     defineOptionalFieldTests(create);
     defineGroupTests(create);
     defineAuthorityTests(create);

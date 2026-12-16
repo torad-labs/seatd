@@ -1,41 +1,34 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { createDaemonRunRepositorySqlite } from "#adapters/sqlite/daemon-run.sqlite.ts";
 import { createEpisodeRepositorySqlite } from "#adapters/sqlite/episode.sqlite.ts";
-import { createJournalRepositorySqlite } from "#adapters/sqlite/journal.sqlite.ts";
-import { createSeatStorageSqlite } from "#adapters/sqlite/seat-storage.sqlite.ts";
 import { openSeatdDatabase, type SeatdDatabase } from "#adapters/sqlite/seatd-database.ts";
-import type { Clock } from "#kernel/clock.port.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
+import { createSeatWorld, exitsHeard, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
 import {
-  createSeatWorld,
-  exitsHeard,
-  type SeatWorld,
-  type SeatWorldStores,
-  spawnRequest,
-  until,
-} from "./_seat-world.ts";
+  type DaemonConnection,
+  holdWriteLock,
+  newSeatdFile,
+  openDaemonConnection,
+  seatStoresOver,
+} from "./_seatd-file.ts";
 
 /*
  * The seat service over `seatd.db`, the stores the daemon root builds in production: the episodes and
  * the journal on one SQLite connection, sharing its transaction. The disk's failure is
  * SQLite's own: a trigger makes the database refuse every journal insert, as a full or broken disk
- * refuses a write, so the stamp's UPDATE that ran before it is undone by the real rollback.
+ * refuses a write, so the stamp's UPDATE that ran before it is undone by the real rollback, or, with the
+ * database a file, another process holds its write lock, so the stamp itself is refused SQLITE_BUSY.
  */
 
-/** The pid the daemon run each world's stores record is started with. */
-const DAEMON_PID = 4242;
+/** How long a drain may take before a seat it waits on counts as unsettled. */
+const DRAIN_DEADLINE_MS = 15_000;
+/** A pid no daemon run in these tests was recorded with, for reading the file back. */
+const READER_PID = 1;
 
-/** One run's stores over the database, as the root builds them, each run recording its own row. */
-function sqliteStores(seatd: SeatdDatabase): (clock: Pick<Clock, "now">) => SeatWorldStores {
-  return (clock: Pick<Clock, "now">): SeatWorldStores => {
-    const run = createDaemonRunRepositorySqlite({ database: seatd.database }).start(clock.now(), DAEMON_PID);
-    return {
-      episodes: createEpisodeRepositorySqlite({ database: seatd.database, daemonRun: () => run }),
-      journal: createJournalRepositorySqlite({ database: seatd.database, now: () => clock.now() }),
-      storage: createSeatStorageSqlite({ database: seatd.database }),
-    };
-  };
-}
+const cleanup = new DisposableStack();
+afterAll(() => {
+  cleanup.dispose();
+});
 
 function refuseJournalInserts(seatd: SeatdDatabase): void {
   seatd.database.run(
@@ -63,7 +56,7 @@ async function killedWhileRefused(world: SeatWorld, seatd: SeatdDatabase): Promi
 describe("the seat service over seatd.db, when the disk refuses a stamp's journal line", () => {
   test("a stamp whose journal line the database refuses leaves neither the stamp nor the line, and lands at drain once it is taken", async () => {
     using seatd = openSeatdDatabase({ path: ":memory:" });
-    const world = createSeatWorld({ stores: sqliteStores(seatd) });
+    const world = createSeatWorld({ stores: seatStoresOver(seatd) });
     const episode = await killedWhileRefused(world, seatd);
     expect(seatd.database.inTransaction).toBe(false);
     expect(world.stampOf(episode)).toBeUndefined();
@@ -84,7 +77,7 @@ describe("the seat service over seatd.db, when the disk refuses a stamp's journa
 
   test("a stamp the database still refuses at drain is counted unsettled, and the next run recovers its episode", async () => {
     using seatd = openSeatdDatabase({ path: ":memory:" });
-    const stores = sqliteStores(seatd);
+    const stores = seatStoresOver(seatd);
     const world = createSeatWorld({ stores });
     const episode = await killedWhileRefused(world, seatd);
     expect(await world.seats.drain({ deadlineMs: 15_000 })).toEqual({ unsettled: 1 });
@@ -104,7 +97,7 @@ describe("the seat service over seatd.db, when the disk refuses a stamp's journa
 describe("the seat service over seatd.db, when the disk refuses a spawn's labels line", () => {
   test("a labeled spawn whose labels line the database refuses opens no episode and fails as a launch", async () => {
     using seatd = openSeatdDatabase({ path: ":memory:" });
-    const world = createSeatWorld({ stores: sqliteStores(seatd) });
+    const world = createSeatWorld({ stores: seatStoresOver(seatd) });
     refuseJournalInserts(seatd);
     const spawned = await world.seats.spawn(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
     if (spawned.ok) {
@@ -116,5 +109,44 @@ describe("the seat service over seatd.db, when the disk refuses a spawn's labels
     expect(world.episodes.listOpen()).toEqual([]);
     acceptJournalInserts(seatd);
     expect(world.journalKinds()).toEqual([]);
+  });
+});
+
+/** The seat service over `seatd.db` on disk at `path`, and the daemon's connection to it. */
+function worldOnDisk(path: string): { readonly seatd: DaemonConnection; readonly world: SeatWorld } {
+  const seatd = openDaemonConnection(path, cleanup);
+  return { seatd, world: createSeatWorld({ stores: seatStoresOver(seatd) }) };
+}
+
+describe("the seat service over seatd.db on disk, while another process holds its write lock", () => {
+  test("a stamp the lock refuses stays pending, lands at drain once the lock is free, and a restart reads it", async () => {
+    const path = newSeatdFile(cleanup);
+    const { seatd, world } = worldOnDisk(path);
+    const seat = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
+    const { episode } = seat;
+    if (episode === undefined) {
+      throw new Error("the spawn opened no episode");
+    }
+
+    {
+      using _locked = holdWriteLock(path);
+      const watched = world.watch(seat.seat);
+      await world.seats.kill(seat.seat);
+      await until(() => exitsHeard(watched).length === 1);
+      expect(seatd.database.inTransaction).toBe(false);
+      expect(world.stampOf(episode)).toBeUndefined();
+    }
+
+    expect(await world.seats.drain({ deadlineMs: DRAIN_DEADLINE_MS })).toEqual({ unsettled: 0 });
+    expect(world.stampOf(episode)).toMatchObject({ reason: "killed" });
+    using next = openSeatdDatabase({ path });
+    const run = createDaemonRunRepositorySqlite({ database: next.database }).start(
+      world.clock.now(),
+      READER_PID,
+    );
+    const reread = createEpisodeRepositorySqlite({ database: next.database, daemonRun: () => run }).get(
+      episode,
+    );
+    expect(reread?.terminal).toMatchObject({ reason: "killed" });
   });
 });
