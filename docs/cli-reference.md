@@ -707,7 +707,8 @@ the seat is under pressure now and whether its run lost input or output, without
     no restart rebuilds it, and the screen reads `isIncomplete`.
 
 Each member is left out when it is zero or empty. The counts start from zero with each new run of the seat, and are
-kept in the daemon's memory, so a daemon that takes over a running seat after a restart starts them from zero too.
+kept in the daemon's memory, so a daemon that takes over a running seat after a restart starts them from zero
+too, except `outputGaps`, which starts at 1 when that takeover finds the replay cut.
 `seatd status` shows the section as a `pressure` row, as a warning, only when the daemon sent it; `--json` prints it
 as sent.
 
