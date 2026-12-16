@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
-import type { ConnectionHooks } from "#server/socket-listener.port.ts";
+import { err, type Result } from "#kernel/result.ts";
+import type { ConnectionHooks, ListenRefusal } from "#server/socket-listener.port.ts";
 import { createUnixSocketListener } from "./socket-listener.adapter.ts";
 
 /** What the adapter reads of a peer: it writes, ends and terminates, and nothing else. */
@@ -40,6 +41,8 @@ const UNOPENED_PEER_CHUNK = new TextEncoder().encode("from a peer never opened")
 const LATE_CHUNK = new TextEncoder().encode("after the close");
 
 let captured: PeerHandlers | undefined;
+/** What stopping the fake listener throws, when a test wants its stop to fail. */
+let stopFailure: Error | undefined;
 
 /** A `Bun.listen` that binds nothing and keeps the callbacks it was given. */
 function fakeListen(options: Bun.TCPSocketListenOptions<undefined>): Bun.TCPSocketListener<undefined>;
@@ -52,7 +55,11 @@ function fakeListen(
   }
   captured = options.socket;
   return {
-    stop: (): void => undefined,
+    stop: (): void => {
+      if (stopFailure !== undefined) {
+        throw stopFailure;
+      }
+    },
     ref: (): void => undefined,
     unref: (): void => undefined,
     reload: (): void => undefined,
@@ -68,6 +75,7 @@ function useFakeListen(): void {
   beforeEach(() => {
     originalListen = Bun.listen;
     captured = undefined;
+    stopFailure = undefined;
     Bun.listen = fakeListen;
   });
   afterEach(() => {
@@ -214,5 +222,22 @@ describe("unix socket listener live callbacks", () => {
     expect(counts.closed).toBe(1);
     socket.close(peer);
     expect(counts.closed).toBe(1);
+  });
+});
+
+describe("unix socket listener refused seal", () => {
+  useFakeListen();
+
+  test("a refused seal whose socket then fails to stop refuses the listen with both reasons", async () => {
+    stopFailure = new Error("the unsealed socket would not stop");
+    const refusingSeal = (): Result<void, ListenRefusal> => err({ reason: "cannot seal the socket" });
+    const refused = await createUnixSocketListener({ seal: refusingSeal }).listen({
+      socketPath: absoluteSocketPath(),
+      handler: { opened: (): ConnectionHooks => countingHooks({ received: 0, drained: 0, closed: 0 }) },
+    });
+    expect(refused.ok).toBe(false);
+    expect(refused.ok === false && refused.error.reason).toBe(
+      "cannot seal the socket (stopping unsealed socket failed: the unsealed socket would not stop)",
+    );
   });
 });
