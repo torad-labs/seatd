@@ -124,7 +124,9 @@ test("each named exception still happens, so the table never outlives the behavi
 test.each(REGRESSIONS.map((regression) => [regression.name, regression] as const))(
   "%s: the sequence that showed it holds every invariant",
   async (_name, regression) => {
-    expect(unexcused(await runModel(regression.ops, regression.flags))).toEqual([]);
+    // No exception may excuse what these show: every invariant holds, not only the ones nothing excuses.
+    const { violations } = await runModel(regression.ops, regression.flags);
+    expect(violations.map(nameOf)).toEqual([]);
   },
 );
 
