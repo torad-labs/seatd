@@ -1,4 +1,5 @@
 import type { PipeModelSwitch } from "@seatd/pipe-plan/model-switch";
+import type { Principal } from "#kernel/principal.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatExit } from "./seat.types.ts";
@@ -39,6 +40,17 @@ interface PipeAdoption {
   readonly token: string;
 }
 
+/** A process its caller registers again, with who asked, for the log line that tells a refusal. */
+interface PipeRegistration extends PipeAdoption {
+  readonly requester: Principal;
+}
+
+/** A registration again that was refused, and why, told to the log. */
+interface PipeAdoptRefusal {
+  readonly requester: Principal;
+  readonly kind: "adoptInUse" | "adoptNoScope";
+}
+
 type PipeEvent =
   | { readonly kind: "started"; readonly pid: number }
   | { readonly kind: "failed"; readonly reason: string }
@@ -54,4 +66,4 @@ interface PipeReport {
   readonly event: PipeEvent;
 }
 
-export type { PipeAdoption, PipeEvent, PipeLaunch, PipePlan, PipeReport };
+export type { PipeAdoption, PipeAdoptRefusal, PipeEvent, PipeLaunch, PipePlan, PipeRegistration, PipeReport };

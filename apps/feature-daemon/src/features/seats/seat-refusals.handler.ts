@@ -2,10 +2,10 @@ import type { WireFailure } from "@seatd/protocol/protocol-result";
 import type { RawInitialGrid } from "@seatd/protocol/spawn-options";
 import { launchRefusalOf } from "@seatd/protocol/wire-refusals";
 import { type GridSize, parseGridSize } from "#kernel/grid-size.ts";
+import type { InputRefusal } from "#kernel/input-refusal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { newSeatNameRefusalReason, type SeatName } from "#kernel/seat-name.ts";
 import type { SpawnFailure } from "./seat.service.ts";
-import type { InputRefusal } from "./seat-input.types.ts";
 import { pipeInputRefusal } from "./seat-pipe-process.service.ts";
 
 /*

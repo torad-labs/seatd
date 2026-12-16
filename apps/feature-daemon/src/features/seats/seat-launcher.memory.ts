@@ -1,7 +1,8 @@
 import type { GridSize } from "#kernel/grid-size.ts";
+import type { InputRefusal } from "#kernel/input-refusal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatExit, SeatSignal } from "./seat.types.ts";
-import type { InputRefusal, WriteOutcome } from "./seat-input.types.ts";
+import type { WriteOutcome } from "./seat-input.types.ts";
 import type {
   ProcessSpawnFailure,
   ProcessSpec,

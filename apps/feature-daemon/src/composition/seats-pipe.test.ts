@@ -194,7 +194,13 @@ describe("a pipe seat a Claude Desktop session started", () => {
     const world = createSeatWorld({ isCapping: true });
     const scope = scopeNamed("seatd-spawn-desk-1-0abc.scope");
     world.scopes.seedSurvivor(scope);
-    const adopted = await world.seats.pipes.adopt({ seat: SEAT, pid: CALLER_PID, scope, token: KEPT_TOKEN });
+    const adopted = await world.seats.pipes.adopt({
+      requester: { kind: "host" },
+      seat: SEAT,
+      pid: CALLER_PID,
+      scope,
+      token: KEPT_TOKEN,
+    });
     if (!adopted.ok) {
       throw new Error(adopted.error);
     }
@@ -212,6 +218,7 @@ describe("a pipe seat registered again", () => {
     const world = createSeatWorld({ isCapping: true });
     world.scopes.seedSurvivor(scope);
     const adopted = await world.seats.pipes.adopt({
+      requester: { kind: "host" },
       seat: SEAT,
       pid: CALLER_PID,
       scope,
@@ -233,7 +240,13 @@ describe("a pipe seat registered again", () => {
 
   test("is refused when its process does not run in the scope it names", async () => {
     const world = createSeatWorld({ isCapping: true });
-    const adopted = await world.seats.pipes.adopt({ seat: SEAT, pid: CALLER_PID, scope, token: KEPT_TOKEN });
+    const adopted = await world.seats.pipes.adopt({
+      requester: { kind: "host" },
+      seat: SEAT,
+      pid: CALLER_PID,
+      scope,
+      token: KEPT_TOKEN,
+    });
     expect(adopted.ok).toBe(false);
   });
 });

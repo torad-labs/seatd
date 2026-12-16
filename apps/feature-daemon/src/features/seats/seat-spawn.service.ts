@@ -10,6 +10,7 @@ import { bindIsolatedProcess, isolatedProcess } from "./seat-isolated-launch.ser
 import type { ProcessSpec, SeatProcess } from "./seat-launcher.port.ts";
 import { nativeProcess } from "./seat-native-launch.service.ts";
 import type { ExternalLaunch } from "./seat-pipe.port.ts";
+import { logRefusal, refusalKindOf } from "./seat-refusal-log.service.ts";
 import type { ScopeLaunch } from "./seat-scopes.port.ts";
 import type { SpawnedSeat, SpawnFailure } from "./seat-service-deps.port.ts";
 import { errorReasonOf, failSpawnedAttempt, retryScopeStop } from "./seat-spawn-cleanup.service.ts";
@@ -187,32 +188,46 @@ function hasOwner(core: SeatCore, seat: SeatName): boolean {
   return core.spawnsInFlight.has(seat) || (owner !== undefined && owner.state.kind !== "settled");
 }
 
+/** A spawn the daemon refuses: a line in the log for the refusals it tells, and the failure for the caller. */
+function refused(
+  core: SeatCore,
+  request: SpawnRequest,
+  failure: SpawnFailure,
+  external: ExternalLaunch | undefined,
+): Result<never, SpawnFailure> {
+  const kind = refusalKindOf(failure);
+  if (kind !== undefined) {
+    logRefusal(core, { requester: request.requester, kind, adoptedScope: external?.scope?.scope });
+  }
+  return err(failure);
+}
+
 async function spawnOnce(
   core: SeatCore,
   request: SpawnRequest,
   external: ExternalLaunch | undefined,
 ): Promise<Result<SpawnedSeat, SpawnFailure>> {
   if (core.isDraining) {
-    return err({ kind: "shuttingDown" });
+    return refused(core, request, { kind: "shuttingDown" }, external);
   }
   // A losing isolated launch must not make stop wait on a survivor scan for the incumbent.
   if (request.isolation !== undefined && hasOwner(core, request.seat)) {
-    return err({ kind: "alreadyLive", seat: request.seat });
+    return refused(core, request, { kind: "alreadyLive", seat: request.seat }, external);
   }
   // Every launch passes here, a declared start's too, so no live seat has a name a new seat may not.
   const refusal = newSeatNameRefusal(request.seat, core.deps.limits.nameMaxBytes);
   if (refusal !== undefined) {
-    return err({ kind: "nameRefused", refusal });
+    return refused(core, request, { kind: "nameRefused", refusal }, external);
   }
   // A seat's caps are judged before anything is minted, so a refused spawn leaves no trace.
   const capRefusal = capRefusalOf(request, core.deps);
   if (capRefusal !== undefined) {
-    return err(capRefusal);
+    return refused(core, request, capRefusal, external);
   }
   await prepareAdmission(core, request.seat, { adoptedScope: external?.scope?.scope });
   const admitted = admit(core, request, { external });
   if (!admitted.ok) {
-    return admitted;
+    return refused(core, request, admitted.error, external);
   }
   return launch(core, request, admitted.value.runtime);
 }

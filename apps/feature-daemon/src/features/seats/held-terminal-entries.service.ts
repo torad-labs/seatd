@@ -1,10 +1,11 @@
 import type { Clock, TimerId } from "#kernel/clock.port.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
+import type { InputRefusal } from "#kernel/input-refusal.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import { err } from "#kernel/result.ts";
 import type { SeatExit, SeatSignal } from "./seat.types.ts";
 import type { HoldingListener } from "./seat-holding.port.ts";
-import type { InputRefusal, WriteOutcome } from "./seat-input.types.ts";
+import type { WriteOutcome } from "./seat-input.types.ts";
 import type { SeatProcess, WriteOrigin } from "./seat-launcher.port.ts";
 import type { HolderConnection, TerminalHolder } from "./terminal-holder.port.ts";
 

@@ -37,6 +37,7 @@ import {
   seatNameOf,
 } from "./seat-names.service.ts";
 import type { ExternalLaunch } from "./seat-pipe.port.ts";
+import type { PipeAdoptRefusal } from "./seat-pipe-launch.port.ts";
 import { createPipeLaunches, type PipeLaunches } from "./seat-pipes.service.ts";
 import { checkSeatProcess, type SeatProcessCheck } from "./seat-process-check.service.ts";
 import {
@@ -49,6 +50,7 @@ import {
   seatOfScope,
   seatSummary,
 } from "./seat-queries.service.ts";
+import { logRefusal } from "./seat-refusal-log.service.ts";
 import type {
   ExitedSeatFacts,
   SeatServiceDeps,
@@ -87,6 +89,9 @@ function pipeLaunchesOf(core: SeatCore): PipeLaunches {
     usageOf: deps.pipeUsageOf,
     modelSwitchOf: deps.pipeModelSwitchOf,
     modelSwitchesOf: deps.pipeModelSwitchesOf,
+    onAdoptRefused: (refusal: PipeAdoptRefusal): void => {
+      logRefusal(core, refusal);
+    },
     onProcessReplaced: (seat: SeatName, pid: number): void => {
       const runtime = core.runtimes.get(seat);
       if (runtime !== undefined) {

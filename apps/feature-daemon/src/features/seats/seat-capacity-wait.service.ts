@@ -43,12 +43,32 @@ function isAnswerFresh(core: SeatCore): boolean {
   return answeredAt !== undefined && core.deps.clock.monotonicMs() - answeredAt < CAPACITY_RECHECK_MS;
 }
 
-/** Asks the host once and releases the held callers by its answer; then asks once more if a change asked meanwhile. */
-async function askOnce(core: SeatCore): Promise<void> {
+/**
+ * Whether the scan that was in flight as a question began has answered since. A scan that began before the question
+ * may have listed a scope that ended after, so a question that read its answer asks once more. Only an answered scan
+ * counts, not one merely out: each further question then needs a scan another path started and the host answered, so
+ * questions cannot repeat without the host being heard.
+ */
+function hasAnsweredSince(core: SeatCore, inFlight: Promise<void> | undefined): boolean {
+  return inFlight !== undefined && core.survivorScan !== inFlight;
+}
+
+/**
+ * Asks the host once and releases the held callers by its answer; then asks once more if a change asked meanwhile, or
+ * if a scan that another path had in flight as the question began has answered meanwhile (`hasAnsweredSince`). Says
+ * whether that scan answered, so a caller who joined this question knows the answer may be older than its arrival.
+ */
+async function askOnce(core: SeatCore): Promise<boolean> {
+  const inFlight = core.survivorScan;
+  let isStale = false;
   try {
     await prepareCapacity(core);
     core.capacityAnsweredAtMs = core.deps.clock.monotonicMs();
     releaseCapacityWaiters(core);
+    isStale = hasAnsweredSince(core, inFlight);
+    if (isStale) {
+      core.isCapacityAskDue = true;
+    }
   } finally {
     core.capacityAsk = undefined;
     if (core.isCapacityAskDue) {
@@ -56,9 +76,10 @@ async function askOnce(core: SeatCore): Promise<void> {
       askHostNow(core);
     }
   }
+  return isStale;
 }
 
-function startAsk(core: SeatCore): Promise<void> {
+function startAsk(core: SeatCore): Promise<boolean> {
   const asked = askOnce(core);
   core.capacityAsk = asked;
   return asked;
@@ -83,12 +104,19 @@ function askHostNow(core: SeatCore): void {
   });
 }
 
-/** An arriving caller's question: the host's last answer while it is fresh, else the question out, else a new one. */
+/**
+ * An arriving caller's question: the host's last answer while it is fresh, else the question out, else a new one. A
+ * caller is not held until it is judged, so a question that waited on a scan another path began before the caller
+ * arrived, and that has answered since, is asked once more here, since no held caller's ask would be.
+ */
 async function askForArrival(core: SeatCore): Promise<void> {
   if (isAnswerFresh(core)) {
     return;
   }
-  await (core.capacityAsk ?? startAsk(core));
+  const isStale = await (core.capacityAsk ?? startAsk(core));
+  if (isStale) {
+    await (core.capacityAsk ?? startAsk(core));
+  }
 }
 
 function armRecheck(core: SeatCore): void {
