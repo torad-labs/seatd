@@ -1,4 +1,5 @@
 import type { Clock } from "#kernel/clock.port.ts";
+import { refusalEffect, type SeatInputRefused } from "#kernel/input-refusal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
@@ -9,7 +10,6 @@ import { attemptOf, transitionSubmit } from "./submit.machine.ts";
 import type {
   ScreenHash,
   SeatGone,
-  SeatInputRefused,
   SubmitEffect,
   SubmitInput,
   SubmitLimits,
@@ -223,7 +223,7 @@ type HeldTurnResult = Result<SubmitReceipt, HeldTurnFailure>;
  */
 function heldFailureOf(failure: SubmitFailure, attempts: number | undefined): HeldTurnFailure {
   if (failure.kind === "inputRefused") {
-    if (attempts === undefined && failure.reason !== "holderLost") {
+    if (refusalEffect(failure.reason, attempts !== undefined) === "untyped") {
       return {
         kind: "inputNotTaken",
         reason: `the terminal took no key (${failure.reason}), so nothing was typed`,

@@ -2,6 +2,7 @@ import type { TurnEntryRequest, TurnErase, TurnInterrupt } from "#features/messa
 import type { SeatKeyboard } from "#features/submit/seat-keyboard.port.ts";
 import { createTurnEntryService, type TurnEntryService } from "#features/submit/turn-entry.service.ts";
 import { splitTurnText, squeezed } from "#features/submit/turn-pieces.policy.ts";
+import { type InputRefusal, refusalEffect } from "#kernel/input-refusal.ts";
 import { err } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { Bridge } from "./turn-bridge-state.ts";
@@ -31,7 +32,7 @@ function eraseTarget(turn: TurnFrame, of: EraseOf): string {
 /** What the terminal did with the keys of one entry: how many writes it took, and why it refused one, if it did. */
 interface KeysTaken {
   accepted: number;
-  refusal: string | undefined;
+  refusal: InputRefusal | undefined;
 }
 
 /**
@@ -67,8 +68,11 @@ function serviceFor(
   return { service, taken };
 }
 
-function refusalReason(reason: string, accepted = 0): "terminal-input-uncertain" | "terminal-input-refused" {
-  if (reason === "holderLost" || accepted > 0) {
+function refusalReason(
+  reason: InputRefusal,
+  accepted = 0,
+): "terminal-input-uncertain" | "terminal-input-refused" {
+  if (refusalEffect(reason, accepted > 0) === "uncertain") {
     return "terminal-input-uncertain";
   }
   return "terminal-input-refused";

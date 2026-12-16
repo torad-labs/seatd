@@ -8,6 +8,7 @@ import type {
   TurnInterrupt,
   TurnLook,
 } from "#features/messaging/turn-entry.port.ts";
+import { type InputRefusal, refusalEffect } from "#kernel/input-refusal.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { Bridge, TurnEntryBridgeDeps } from "./turn-bridge-state.ts";
 import { eraseExact, interruptNow, serviceFor } from "./turn-entry-actions.ts";
@@ -109,8 +110,8 @@ function hiddenPrefixOf(turn: TurnFrame, text: string): string {
  * typed and a resend is safe: refused. After some were taken, or when the connection failed while a key was handed
  * over (`holderLost`), part of the message may sit in the box and none of it is sent again: uncertain, never replayed.
  */
-function keysRefusedAnswer(reason: string, hasTyped: boolean): TurnEntryAnswer {
-  if (!hasTyped && reason !== "holderLost") {
+function keysRefusedAnswer(reason: InputRefusal, hasTyped: boolean): TurnEntryAnswer {
+  if (refusalEffect(reason, hasTyped) === "untyped") {
     return {
       kind: "refused",
       reason: "terminal-input-refused",

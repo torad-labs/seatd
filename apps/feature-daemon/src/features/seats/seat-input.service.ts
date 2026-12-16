@@ -1,3 +1,4 @@
+import { refusalEffect } from "#kernel/input-refusal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatCore, SeatRuntime } from "./seat-core.service.ts";
@@ -65,7 +66,7 @@ function typeIfStillLive(core: SeatCore, target: SeatBytes, runtime: SeatRuntime
 function logQueuedRefusal(core: SeatCore, target: SeatBytes, outcome: WriteOutcome | undefined): void {
   if (outcome?.ok === false) {
     let message = "keys queued behind a submit were refused by the terminal and not sent";
-    if (outcome.error === "holderLost") {
+    if (refusalEffect(outcome.error, false) === "uncertain") {
       message = "delivery of keys queued behind a submit is uncertain; not retrying";
     }
     core.deps.logger.warn(message, {

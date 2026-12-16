@@ -8,7 +8,6 @@ import type {
 } from "@seatd/holder-protocol/holder-messages.types";
 import { MAX_FRAME_DATA_BYTES, MAX_HOLDER_FRAME_BYTES } from "@seatd/holder-protocol/holder-protocol";
 import type { SeatExit } from "#features/seats/seat.types.ts";
-import type { InputRefusal } from "#features/seats/seat-input.types.ts";
 import type {
   HeldTerminal,
   HolderConnection,
@@ -19,6 +18,7 @@ import type {
 } from "#features/seats/terminal-holder.port.ts";
 import type { Clock } from "#kernel/clock.port.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
+import type { InputRefusal } from "#kernel/input-refusal.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { type Admission, isOverLimit, MAX_UNSENT_BYTES } from "./holder-session-limits.ts";
