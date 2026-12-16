@@ -6,6 +6,7 @@ import { createProcessObserver } from "./process-observation.adapter.ts";
 import type {
   ObservedProcess,
   OwnedEnvironment,
+  OwnedHarnessEvidence,
   ProcessObserver,
   ProcessOwner,
 } from "./process-observation.types.ts";
@@ -46,6 +47,8 @@ interface WrittenProcess {
   readonly threads: number;
   /** The group its cgroup record names, below the slice; the scope's own unless it strayed. */
   readonly group: string;
+  /** It ended after its stat was read: its threads are gone, as they go first when a process is reaped. */
+  readonly hasEnded?: boolean;
 }
 
 const folders: string[] = [];
@@ -67,13 +70,15 @@ async function writeProcess(
   await Bun.write(`${folder}/stat`, statLine(process));
   await Bun.write(`${folder}/cgroup`, `0::/${SLICE}/${process.group}\n`);
   await Bun.write(`${folder}/environ`, `CLAUDE_CONFIG_DIR=${CONFIG_DIR}\0HOME=/home/someone\0`);
+  if (process.hasEnded === true) {
+    return;
+  }
   for (let place = 0; place < process.threads; place += 1) {
-    // The process's first thread started every child, as a single-threaded fork would.
-    let listed = "";
-    if (place === 0 && children.length > 0) {
-      listed = `${children.join(" ")} `;
-    }
-    await Bun.write(`${folder}/task/${process.pid * THREAD_ID_SCALE + place}/children`, listed);
+    // Each child was started by its own thread where there are enough, so no one thread's list names them all.
+    const listed = children
+      .filter((_child, index) => index % process.threads === place)
+      .map((child) => `${child} `);
+    await Bun.write(`${folder}/task/${process.pid * THREAD_ID_SCALE + place}/children`, listed.join(""));
   }
 }
 
@@ -191,6 +196,24 @@ test("resolving a scoped harness's environment reads as much for 48 threads a pr
   const threaded = measured(() => environmentOf(many));
   expect(configDirOf(threaded.answer)).toBe(CONFIG_DIR);
   expect(threaded.reads).toBeLessThan(lean.reads + READ_SLACK);
+});
+
+test("a harness child that ended while its scope was read is not named, so the other child is chosen", async () => {
+  const [leader, first, second] = harnessTree(MANY_THREADS);
+  if (leader === undefined || first === undefined || second === undefined) {
+    throw new Error("the harness tree lost a process");
+  }
+  const observer = await writtenSeat([leader, first, { ...second, hasEnded: true }]);
+  // The leader holds no evidence, so the harness is looked for among the children it names.
+  const evidence: OwnedHarnessEvidence = {
+    isCandidate: (): boolean => true,
+    matches: (process: ObservedProcess): boolean => process.pid === FIRST_CHILD,
+  };
+  const answer = observer.resolveOwnedEnvironment?.(owner, {
+    requested: ["CLAUDE_CONFIG_DIR"],
+    evidence: (): OwnedHarnessEvidence => evidence,
+  });
+  expect(answer?.kind).toBe("resolved");
 });
 
 test("a harness whose scope holds more processes than a scan reads still resolves its environment", async () => {

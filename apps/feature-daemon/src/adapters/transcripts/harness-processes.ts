@@ -106,7 +106,12 @@ function memberHarness(
     }
     return [knownValue(own)];
   });
-  return withChildrenAmong([knownValue(ownReadFrom(host.facts, leader)), ...children], scope);
+  const kept = [knownValue(ownReadFrom(host.facts, leader)), ...children];
+  // Parentage among what was kept: a child that ended between its stat and its threads is neither held nor named.
+  return withChildrenAmong(
+    kept,
+    kept.map((own) => ({ pid: own.process.pid, parent: own.parent })),
+  );
 }
 
 function reasonOf(error: unknown, otherwise: string): string {

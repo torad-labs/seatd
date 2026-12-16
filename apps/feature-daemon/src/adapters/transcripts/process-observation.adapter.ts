@@ -57,7 +57,8 @@ function isSameLife(
   if (before.identity !== after.identity) {
     return false;
   }
-  // Threads bound what was read only where children and descriptors are read thread by thread (ProcessFacts).
+  // Where facts are read thread by thread (ProcessFacts), the threads bound what was read of them: each one's
+  // terminal-input wait and descriptors, and in a tree its children list. A scope's children come from its members.
   return !facts.isReadByThread || sameIds(before.tasks, after.tasks);
 }
 
