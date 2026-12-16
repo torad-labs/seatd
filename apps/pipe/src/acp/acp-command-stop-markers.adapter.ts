@@ -23,6 +23,10 @@ import { describeError } from "./acp-error.policy.ts";
  * when that stop's signal was verifiably never delivered. So a launch has one of the two. One with neither has lost
  * what was done to it, whether that was nothing or a signal: a stop of it is `uncertain`, and sends nothing.
  *
+ * The record is gone before any signal is sent (`noteIntent`), so no stop leaves a mark that says its signal was
+ * sent beside the record that none was begun. A folder that holds both says two things of one launch, and which of
+ * them is so nothing tells: a stop of it is `uncertain` too. It sends nothing, and no signal is claimed for it.
+ *
  * That holds for a launch announced with the record made, which its token says (`launch-token.adapter.ts`). A launch
  * announced with none, by a hook older than the record or in a folder with no place for one, never had it to lose:
  * with no mark it is one no stop was begun on, as every launch was before there was such a record.
@@ -41,7 +45,9 @@ interface MarkPlace {
  * What a stop did to the launch before, on this connection or one before it: `none` only when the folder positively
  * says no stop was begun on it, by the record its announcement made, or the launch was announced with no such record.
  * A mark that cannot be read is `uncertain`, as an intent with no completion is, and so is a launch announced with
- * the record that has neither it nor a mark: what is missing is not known never to have been.
+ * the record that has neither it nor a mark: what is missing is not known never to have been. `sent` only when the
+ * mark says so and the record that no stop was begun is gone, as the stop that sent it left them: a completed mark
+ * beside that record is `uncertain`.
  */
 function markOf(place: MarkPlace, token: string): "none" | "sent" | "uncertain" {
   if (place.witnessDir === undefined) {
@@ -50,6 +56,12 @@ function markOf(place: MarkPlace, token: string): "none" | "sent" | "uncertain" 
   try {
     const mark = readStopMarkSync(place.witnessDir, token);
     if (mark === SENT) {
+      if (isUnsignalledSync(place.witnessDir, token)) {
+        place.log?.(
+          "seatd-pipe: a launch has both a stop's mark that its signal was sent and its record that no stop was begun: what was done to it is not known",
+        );
+        return "uncertain";
+      }
       return "sent";
     }
     if (mark !== undefined) {

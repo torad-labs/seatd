@@ -20,7 +20,8 @@ import { forgetIntent, markOf, noteIntent } from "./acp-command-stop-markers.ada
  * read from the launch's own folder. A stop of which the folder does not say that its signal was sent is uncertain:
  * it is neither sent again nor claimed. And that no stop was begun is read from the folder too, by the record the
  * launch's announcement made: a launch whose mark is missing, and which has no such record, has lost what was done
- * to it, and is sent nothing. Real jobs that say each signal they are sent, and the real process table.
+ * to it, and is sent nothing. So has one whose mark says a signal was sent while that record is still there: no stop
+ * leaves the two together. Real jobs that say each signal they are sent, and the real process table.
  */
 
 afterAll(endOwned);
@@ -218,6 +219,52 @@ test("an intent taken back, for a signal that was verifiably never delivered, le
     expect((await stopNamed(stops, "call-taken-back")).outcome).toBe("pending");
     expect(await signalsOf(stopping)).toBe(1);
     stops.close();
+  });
+});
+
+test("a mark that says a signal was sent, beside the record that no stop was begun, says two things of one launch: a stop of it sends nothing and claims no signal, on any asking", async () => {
+  await inScene(PLAIN, async (scene) => {
+    const stopping = await counting(scene, "call-both");
+    const mark = `${scene.witness.dir}/signalled/${stopping.token}`;
+    const record = `${scene.witness.dir}/unsignalled/${stopping.token}`;
+    // No stop was asked of it: its record is where its announcement put it, and the mark is one no stop left.
+    run("mkdir", "-p", "-m", "700", `${scene.witness.dir}/signalled`);
+    await Bun.write(mark, "sent\n");
+    run("chmod", OWNER_ONLY, mark);
+    const lines: string[] = [];
+    const stops = stopping.stops(lines);
+    const asked = (await stopNamed(stops, "call-both")).outcome;
+    const again = (await stopNamed(stops, "call-both")).outcome;
+    const another = stopping.stops();
+    const elsewhere = (await stopNamed(another, "call-both")).outcome;
+    const left = { mark: await Bun.file(mark).text(), isRecorded: await Bun.file(record).exists() };
+    // A stop that joined one already sent would answer `pending`, and the command's later end would be that stop's.
+    expect({ asked, again, elsewhere, signals: await signalsOf(stopping) }).toEqual({
+      asked: "uncertain",
+      again: "uncertain",
+      elsewhere: "uncertain",
+      signals: 0,
+    });
+    expect(left).toEqual({ mark: "sent\n", isRecorded: true });
+    expect(lines.join("\n")).toContain("both a stop's mark that its signal was sent and its record");
+    stops.close();
+    another.close();
+  });
+});
+
+test("a launch announced with no record that no stop was begun has, once stopped, its mark alone: another connection of the folder reads it as a signal sent, joins that stop and sends nothing more", async () => {
+  await inScene(PLAIN, async (scene) => {
+    await Bun.$`rmdir ${scene.witness.dir}/unsignalled`.quiet();
+    const stopping = await counting(scene, "call-earlier-token");
+    const first = stopping.stops();
+    expect((await stopNamed(first, "call-earlier-token")).outcome).toBe("pending");
+    first.close();
+    expect(await Bun.file(`${scene.witness.dir}/signalled/${stopping.token}`).text()).toBe("sent\n");
+    expect(await Bun.file(`${scene.witness.dir}/unsignalled/${stopping.token}`).exists()).toBe(false);
+    const second = stopping.stops();
+    expect((await stopNamed(second, "call-earlier-token")).outcome).toBe("pending");
+    expect(await signalsOf(stopping)).toBe(1);
+    second.close();
   });
 });
 
