@@ -1,9 +1,23 @@
 import { expect, test } from "bun:test";
+import { createJsonRpcChild } from "../_jsonrpc-child.ts";
+import { jsonRpcChannelContract } from "../jsonrpc-channel.contract.ts";
 import { createCodexChannel } from "./codex-channel.adapter.ts";
 
 const FAST_TIMEOUT_MS = 25;
 const ERROR_CODE_REFUSED = -32_601;
 const SAMPLE_NUMERIC_RESULT = 42;
+
+jsonRpcChannelContract("Codex", (options: { readonly requestTimeoutMs: number }) => {
+  const child = createJsonRpcChild();
+  const connection = createCodexChannel({
+    stdin: child.stdin,
+    stdout: child.stdout,
+    stderr: child.stderr,
+    requestTimeoutMs: options.requestTimeoutMs,
+    close: (): void => child.stop(),
+  });
+  return { connection, child };
+});
 
 interface ChannelFixture {
   readonly connection: ReturnType<typeof createCodexChannel>;
