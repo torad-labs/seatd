@@ -217,3 +217,27 @@ test("a turn's result shown after a model was taken is a situation the coverage 
   ];
   expect(configSituationsOf(trace).has("a turn's result after a model was taken")).toBe(true);
 });
+
+test("a result naming the launch model while the agy that was asked for none holds the roster's is caught", () => {
+  const openedWithoutModel: Trace = [
+    INITIALIZE,
+    { kind: "opened", launch: 0 },
+    answer("d-1"),
+    { kind: "user", uuid: "user-1" },
+    { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
+    { kind: "prompt_end", prompt: 1, ending: "done" },
+    frame(
+      wireObject([
+        ["type", "result"],
+        ["subtype", "success"],
+        ["user_message_uuid", "user-1"],
+        ["is_error", false],
+        ["modelUsage", { [ARGON_NAME]: {} }],
+      ]),
+    ),
+    SETTLED,
+  ];
+  expect(verdictsOf(openedWithoutModel)).toEqual([
+    ["a line naming a model the running agy does not hold", "frame 6", false],
+  ]);
+});

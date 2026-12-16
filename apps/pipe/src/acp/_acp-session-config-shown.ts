@@ -1,4 +1,4 @@
-import { desktopOf } from "./_acp-model-config.ts";
+import { desktopOf, startingHeld } from "./_acp-model-config.ts";
 import { resultOf, type Trace, typeOf } from "./_acp-model-trace.ts";
 import type { PickerReply } from "./_acp-session-config-ledger.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
@@ -56,12 +56,16 @@ interface Running {
   readonly prompts: Map<number, number>;
 }
 
-/** A prompt given while its launch ran none begins a turn: what that launch took before is the earlier turn's. */
+/**
+ * A prompt given while its launch ran none begins a turn: what that launch took before is the earlier turn's. A
+ * launch whose open asked for no model runs on the one `agy` starts with, so its turn is held to that. Not at the
+ * open: an init line written before the open's model request is not yet judged.
+ */
 function onPrompt(running: Running, launch: number, prompt: number): void {
   const isTurnStart = ![...running.prompts.values()].includes(launch);
   running.prompts.set(prompt, launch);
-  const taken = running.taken.get(launch);
-  if (isTurnStart && taken !== undefined) {
+  const taken = running.taken.get(launch) ?? [desktopOf(startingHeld().model)];
+  if (isTurnStart) {
     running.taken.set(launch, taken.slice(-1));
   }
 }
