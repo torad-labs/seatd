@@ -10,7 +10,9 @@ import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts"
  *   `currentEffort` falls back to `launch.effort`.
  * - If `agy` exits (`{ kind: "ended" }`) during any initial config RPC (`model`, `thought_level`, `session/set_mode`),
  *   the open fails cleanly, closes the dead connection, skips remaining config calls, and never emits `system init`.
- * - Config refusals (`{ kind: "refused" }`) log clearly without failing the open.
+ * - A refused initial model or permission mode fails the open: the session would run something other than what was
+ *   chosen. A refused initial effort does not: `agy` opens at the level it has, and the open says the effort was not
+ *   taken.
  */
 
 const REFUSED_CODE = -32_602;
@@ -164,9 +166,30 @@ test("fails open cleanly without emitting system init when agy dies during model
   }
 });
 
+test("a refused initial effort leaves agy open at the level it has, and the open says the effort was not taken", async () => {
+  const attempt = await openWithFake({
+    argv: [],
+    currentModel: "claude-antigravity--gem-4-neon",
+    currentEffort: "max",
+    permissionMode: "plan",
+    responder: (method: string, params: JsonRecord): AcpAnswer => {
+      if (method === "session/set_config_option" && params.configId === "thought_level") {
+        return { kind: "refused", code: REFUSED_CODE, message: "effort max unsupported" };
+      }
+      return okResponder(method);
+    },
+  });
+  expect(attempt.result.live).toBeDefined();
+  expect(attempt.result.unusableReason).toBeUndefined();
+  expect(attempt.result.isEffortRefused).toBe(true);
+  expect(attempt.isClosed()).toBe(false);
+  expect(attempt.logs.some((line) => line.includes("effort max unsupported"))).toBe(true);
+  expect(attempt.calls.some((call) => call.method === "session/set_mode")).toBe(true);
+  expect(attempt.emitted.some((line) => line.type === "system" && line.subtype === "init")).toBe(true);
+});
+
 test.each([
   ["model", "initial model"],
-  ["thought_level", "initial effort"],
   ["mode", "permission mode plan"],
 ])("a refused initial %s cannot appear to Desktop as an applied configuration", async (option, reason) => {
   const attempt = await openWithFake({

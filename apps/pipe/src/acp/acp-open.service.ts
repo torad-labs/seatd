@@ -110,6 +110,7 @@ async function buildLiveSession(deps: AcpSessionDeps, options: Handshaken): Prom
     currentModel: nextModel,
     pendingHandoff: pendingHandoffOf(existingTranscript, options),
     unusableReason: undefined,
+    isEffortRefused: settled.isEffortRefused,
   };
 }
 
