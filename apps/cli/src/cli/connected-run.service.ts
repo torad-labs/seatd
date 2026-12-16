@@ -2,6 +2,7 @@ import { placeRoot } from "@seatd/client/root-finder";
 import { answerCommand } from "../commands/answer.handler.ts";
 import { runAttach } from "../commands/attach.handler.ts";
 import { attemptLeasesCommand } from "../commands/attempt-leases.handler.ts";
+import { daemonLostAtStart } from "../commands/capacity-wait.handler.ts";
 import { doneCommand, resultCommand } from "../commands/done.handler.ts";
 import { bypassOnFirstLaunchCommand } from "../commands/first-launch-bypass.handler.ts";
 import { fleetCommand } from "../commands/fleet.handler.ts";
@@ -263,6 +264,9 @@ async function runOnConnection(input: {
     return reportFailure(report, { failure: rootFailureOf(root.error) });
   }
   const connected = await connectToDaemon({ env: environment.env, rootFlag: root.value });
+  if (!connected.ok && "isCapacity" in command) {
+    return reportFailure(report, { failure: daemonLostAtStart(connected.error) });
+  }
   if (!connected.ok) {
     return reportFailure(report, { failure: connected.error });
   }

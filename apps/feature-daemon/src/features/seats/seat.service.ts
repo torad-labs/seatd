@@ -6,6 +6,9 @@ import type { Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatGone, SeatSignal, SpawnRequest } from "./seat.types.ts";
 import type { AdoptedSeat } from "./seat-adoption.service.ts";
+import { capacityCount } from "./seat-capacity.service.ts";
+import { endCapacityWaits, waitCapacity } from "./seat-capacity-wait.service.ts";
+import type { CapacityWaitOutcome, CapacityWaitRequest } from "./seat-capacity-wait.types.ts";
 import {
   delegateTerminalReplies,
   type EpisodeStop,
@@ -57,7 +60,7 @@ import type {
 import { awaitSpawns, startSpawn } from "./seat-spawn.service.ts";
 import { reportUnheldDefaults } from "./seat-spawn-scope.service.ts";
 import { stampOwnershipLost } from "./seat-stamps.service.ts";
-import { capacityCount, scanSurvivors } from "./seat-survivors.service.ts";
+import { scanSurvivors } from "./seat-survivors.service.ts";
 import {
   type OutputLogRefusal,
   type RespawnChange,
@@ -232,6 +235,14 @@ export interface SeatService {
   /** The daemon's `ForeignScopes` scan: refresh the survivor scopes admission counts against. */
   scanForeignScopes(): Promise<void>;
   /**
+   * Answers once a spawn would be admitted (`waitCapacity`): at once when one would be now, else at the first seat
+   * transition or survivor scan after which one would be, or at the deadline. The test is admission's own, checked
+   * and held in one turn. A hint, not a reservation; a caller whose connection closes is let go.
+   */
+  waitCapacity(request: CapacityWaitRequest): Promise<CapacityWaitOutcome>;
+  /** The quiesce: answers every caller waiting for a slot `quiesced`, now and from now on. */
+  endCapacityWaits(): void;
+  /**
    * The daemon's `EmergencyStop`: stamps every unsettled seat's open episode, first-stamp-wins. With a
    * terminal holder the seats outlive the crash and the next daemon takes them over, so it stamps none.
    */
@@ -315,6 +326,8 @@ export function createSeatService(deps: SeatServiceDeps): SeatService {
       recoverOpenEpisodes(core, options),
     liveCount: () => capacityCount(core).occupied.length,
     scanForeignScopes: () => scanSurvivors(core),
+    waitCapacity: (request: CapacityWaitRequest) => waitCapacity(core, request),
+    endCapacityWaits: () => endCapacityWaits(core),
     rename: (seat: SeatName, to: SeatName) => renameLiveSeat(core, { seat, to }),
     seatOf: (name: SeatName) => seatKeyOf(core, name),
     nameOf: (seat: SeatName) => seatNameOf(core, seat),

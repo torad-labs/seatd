@@ -386,6 +386,45 @@ declaration would hold a slot it never frees. If the stop fails while the run is
 until it says `done` again or its owner stops it. A run is read under the name the seat is called by, as the episode
 store keeps it across a rename.
 
+## Waiting for a seat slot
+
+A spawn at the seat ceiling is refused `SEAT_CAPACITY_EXHAUSTED`. `waitCapacity` (capability `capacity-wait`, the CLI's
+`seatd wait --capacity`) lets the refused program wait for a slot instead of retrying on a timer. The seats feature
+owns it: `seat-capacity.service.ts` counts and releases, `seat-capacity-wait.service.ts` holds the callers.
+
+- **The admission test itself.** A caller first asks the host what a refused spawn asks (`prepareCapacity`, the
+  scan and the reconciliation `prepareAdmission` runs at the ceiling), then is judged by `isCapacityOpen` over the
+  same count admission uses, on a daemon still taking spawns. An unknown survivor set is never open. There is no
+  second predicate.
+- **Checked and held in one turn.** The test and the registration of the held caller run with nothing awaited
+  between them, so a slot that opens after the test is one the release then sees. Two callers can never both miss
+  an opening between their registrations.
+- **Released only by what frees a slot.** Every lifecycle transition ends in `afterStateChange`, which releases the
+  held callers once the test passes. Those that free a slot leave a slot-holding state for one that holds none:
+  `live`, `killing` or `exitedAwaitingScope` to `settled`, `spawning` or `stuck` to `removed`.
+  `seats-capacity-wait.test.ts` derives that list from the machine's table, and `seats-capacity-release.test.ts`
+  proves each one. A launch reaped without a transition, when its registry write failed, releases them as it goes. A
+  survivor scan that answers releases them too, since it can make an unknown set known or find that a previous
+  run's scope ended. When a change frees a slot but survivors or a stuck seat keep the test shut, the held callers
+  ask the host at once, as a spawn refused then would, since the last scan may still list a scope that just ended;
+  so they do when the survivor set is unknown. A survivor scope that ends, or a leader that leaves its scope,
+  announces itself to no one, so while any caller waits the service also asks every five seconds, and stops once no
+  one waits. A caller's deadline answers by the same test, so `full` is never said of an open slot.
+- **The host asked once, however many wait.** One question is out at a time. A change that asks while it is out
+  has one more asked once it answers, so the answer it gets is never older than the change. A caller arriving
+  within five seconds of the last answer reuses it rather than asking again, so a crowd of callers, or the CLI's
+  next round, costs the host one question per period. A spawn's own admission still asks as it always did.
+- **A hint, not a reservation.** One opening answers every caller held, and the next spawn decides. There is no
+  queue and no fairness promise, and admission itself is unchanged.
+- **Nothing kept for a caller that is gone.** A caller is held at most until its deadline (at most `MAX_WAIT_MS`, so
+  the CLI asks in rounds). It is let go when its connection closes: its deadline timer and listener are removed, and
+  the recheck stops with the last caller. A draining daemon releases no one; its callers see the connection end.
+- **Ended at the quiesce.** `waitCapacity` is a core verb counted in flight, so a held caller would hold the quiesce
+  to its deadline. The dispatcher's `refuseVerbs` calls the seats' `endCapacityWaits`, as it ends extensions'
+  waiting calls: every held caller is answered the quiesce's own refusal (`BACKEND_DENIED`, `server is quiesced —
+  not accepting new frames`) at once, one still asking the host is answered so when the host answers, and none is
+  answered `available` after it. The CLI prints that as `QUIESCED`, exit 4.
+
 ## Wire protocol 1 at a glance
 
 The client socket carries UTF-8 JSON, prefixed with a 4-byte big-endian body length. Frame

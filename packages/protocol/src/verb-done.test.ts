@@ -55,6 +55,6 @@ describe("result's arguments and replies", () => {
   });
 
   test("seat-done takes the hello's place after isolated-seats-v1", () => {
-    expect(VERB_ADDED_CAPABILITIES.at(-1)).toEqual({ capability: "seat-done", place: 48, optIn: undefined });
+    expect(VERB_ADDED_CAPABILITIES).toContainEqual({ capability: "seat-done", place: 48, optIn: undefined });
   });
 });

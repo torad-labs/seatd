@@ -2,6 +2,7 @@ import type { CommandName } from "./command-spec.policy.ts";
 import { DONE_SUMMARIES } from "./done-help.policy.ts";
 import { EXIT_CODE } from "./exit-codes.policy.ts";
 import { HELP_GROUPS, type HelpTopic } from "./usage.policy.ts";
+import { WAIT_NOTE, WAIT_TIMEOUT_LABEL } from "./wait-help.policy.ts";
 
 /*
  * The words of the help system that are not the synopses: the one-line summary the top-level page
@@ -74,7 +75,7 @@ const SHORT_SUMMARIES: Readonly<Record<HelpTopic, string>> = {
   readScreen: "print a seat's current screen",
   capture: "print scrollback and screen text",
   subscribe: "print a seat's events as they come",
-  wait: "block until a seat is idle or done",
+  wait: "block until a seat is idle or done, or a slot opens",
   sendKey: "type one key, then Enter",
   sendKeys: "type keys in order",
   type: "type raw text into a seat",
@@ -133,9 +134,7 @@ const COMMAND_NOTES: Partial<Record<CommandName, string>> = {
   type:
     "type sends raw input now, which is what a plain shell understands. " +
     "To queue a turn for an agent seat and follow its delivery, use send-message.",
-  wait:
-    "wait watches the seat's assessed activity (idle, waiting, working, dead), not its output. " +
-    "Use subscribe for output events, or read-screen and capture for text.",
+  wait: WAIT_NOTE,
   waitFor: "wait-for waits on a channel another caller signals. To wait for a seat to go idle, use wait.",
   sendKey: "send-key types one key and then Enter. For keys with nothing after them, use send-keys.",
   sendKeys: "send-keys types the keys and nothing after them. For one key followed by Enter, use send-key.",
@@ -227,7 +226,7 @@ const UNKNOWN_EXIT_COMMANDS: ReadonlySet<CommandName> = new Set([
 /** What exit 5 means on each command that can end with it: the outcome it waited for did not come. */
 const AWAITED_FAILURE_LABELS: Partial<Record<CommandName, string>> = {
   sendMessage: "the message failed, was unverifiable or did not settle under --wait",
-  wait: "the seat did not reach the states before --timeout (WAIT_TIMEOUT)",
+  wait: WAIT_TIMEOUT_LABEL,
   submitDraft:
     "the draft was not submitted, or a look found none: NOT_CLEARED or SEAT_ENDED (Enter pressed once), or no key sent: DRAFT_CHANGED, DIALOG_OPEN, INPUT_HIDDEN, NO_DRAFT",
 };
