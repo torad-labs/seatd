@@ -14,14 +14,15 @@ import type { SpawnFailure } from "./seat-service-deps.port.ts";
  * nothing held is forgotten. Drain says what is still held. The lines carry the kind, the requester as the daemon
  * names it, the occupancy of a capacity refusal and the counts, and nothing the spawn asked to run.
  *
- * A conflict the caller is answered with and retries on purpose, a name or label already taken, is no refusal here,
- * and a launch that failed after admission is not one either.
+ * A conflict the caller is answered with and retries on purpose, a name or label already taken, is no refusal here.
+ * A launch that failed after admission, by the holder or by a pipe launcher's report, is told by its kind alone: its
+ * reason can name what the spawn asked to run.
  */
 
 /** How long a refusal's line holds back the same requester's later lines of the same kind. */
 const REFUSAL_LOG_WINDOW_MS = 60_000;
 
-/** What the log says was refused: a spawn's refusals by their failure kind, and a pipe launcher's adoption. */
+/** What the log says was refused or failed: a spawn's refusals by their failure kind, a launch that failed, and a pipe launcher's adoption. */
 type RefusalKind =
   | "capacityExhausted"
   | "providerUntrusted"
@@ -29,6 +30,7 @@ type RefusalKind =
   | "capNotHeld"
   | "nameRefused"
   | "shuttingDown"
+  | "launchFailed"
   | "adoptInUse"
   | "adoptNoScope";
 
@@ -59,7 +61,7 @@ function windowsOf(core: SeatCore): Map<string, RefusalWindow> {
   return fresh;
 }
 
-/** The spawn refusals the log tells, and nothing for the conflicts and the launch failures. */
+/** The spawn refusals the log tells, and nothing for the conflicts; a launch failure is told where the launch ends. */
 function refusalKindOf(failure: SpawnFailure): RefusalKind | undefined {
   switch (failure.kind) {
     case "capacityExhausted":
