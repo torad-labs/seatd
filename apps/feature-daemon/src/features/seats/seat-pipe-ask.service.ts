@@ -4,7 +4,11 @@ import { ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { PipeAsk, PipeTakeResult } from "./seat-pipe-input.types.ts";
 
-/* Holds one waiting long-poll and the last-ask liveness record per pipe seat. */
+/*
+ * Holds one waiting long-poll and the last-ask liveness record per pipe seat, and when each seat's last ask was
+ * answered on a connection still open: a launcher asks again at once after each answer, so one answered moments ago
+ * is still there, unless its connection was lost.
+ */
 
 const EMPTY_INPUT: PipeTakeResult = { next: undefined };
 
@@ -20,8 +24,16 @@ interface Asked {
   readonly target: PipeTarget | undefined;
 }
 
+/** Who presence is asked of: the token the seat's process runs under, if any, and how long an answered ask counts. */
+interface PresenceAsk {
+  readonly token: string | undefined;
+  readonly slackMs: number;
+}
+
 interface AskWaiters {
   has(seat: SeatName): boolean;
+  /** Whether the launcher holds an ask under `token` now, or had one answered within `slackMs`, connection open. */
+  isPresent(seat: SeatName, options: PresenceAsk): boolean;
   tokenOf(seat: SeatName): string | undefined;
   recordAsk(seat: SeatName, ask: PipeAsk): void;
   targetOf(seat: SeatName, token: string | undefined): PipeTarget | undefined;
@@ -45,10 +57,17 @@ function targetFromAsk(ask: PipeAsk): PipeTarget | undefined {
   return { childId: ask.childId, cancelScope: ask.cancelScope };
 }
 
+/** An ask answered on a connection still open: its token, and when. */
+interface Answered {
+  readonly token: string;
+  readonly at: number;
+}
+
 interface WaitContext {
   readonly clock: Pick<Clock, "monotonicMs" | "setTimer" | "clearTimer">;
   readonly asking: Map<SeatName, Asking>;
   readonly askedAt: Map<SeatName, Asked>;
+  readonly answeredAt: Map<SeatName, Answered>;
   wake(seat: SeatName, reply: PipeTakeResult): boolean;
 }
 
@@ -65,6 +84,9 @@ function waitForAsk(
       resolve(ok(reply));
     };
     const onLost = (): void => {
+      if (ctx.answeredAt.get(seat)?.token === options.token) {
+        ctx.answeredAt.delete(seat);
+      }
       if (timer !== undefined && ctx.asking.get(seat)?.timer === timer) {
         ctx.asking.delete(seat);
         ctx.clock.clearTimer(timer);
@@ -78,6 +100,7 @@ function waitForAsk(
         if (asked !== undefined) {
           ctx.askedAt.set(seat, { ...asked, at: ctx.clock.monotonicMs() });
         }
+        ctx.answeredAt.set(seat, { token: options.token, at: ctx.clock.monotonicMs() });
         answer(EMPTY_INPUT);
       }
     });
@@ -86,22 +109,46 @@ function waitForAsk(
   });
 }
 
+/** Answers the seat's held ask with `reply`, noting it answered on an open connection; false when none is held. */
+function wakeIn(ctx: WaitContext, seat: SeatName, reply: PipeTakeResult): boolean {
+  const entry = ctx.asking.get(seat);
+  if (entry === undefined) {
+    return false;
+  }
+  ctx.asking.delete(seat);
+  ctx.clock.clearTimer(entry.timer);
+  ctx.answeredAt.set(seat, { token: entry.token, at: ctx.clock.monotonicMs() });
+  entry.answer(reply);
+  return true;
+}
+
+function isPresentIn(ctx: WaitContext, seat: SeatName, options: PresenceAsk): boolean {
+  const { token, slackMs } = options;
+  if (token === undefined) {
+    return false;
+  }
+  if (ctx.asking.get(seat)?.token === token) {
+    return true;
+  }
+  const answered = ctx.answeredAt.get(seat);
+  return answered?.token === token && ctx.clock.monotonicMs() - answered.at < slackMs;
+}
+
 function createAskWaiters(clock: Pick<Clock, "monotonicMs" | "setTimer" | "clearTimer">): AskWaiters {
   const asking = new Map<SeatName, Asking>();
   const askedAt = new Map<SeatName, Asked>();
-  const wake = (seat: SeatName, reply: PipeTakeResult): boolean => {
-    const entry = asking.get(seat);
-    if (entry === undefined) {
-      return false;
-    }
-    asking.delete(seat);
-    clock.clearTimer(entry.timer);
-    entry.answer(reply);
-    return true;
+  const answeredAt = new Map<SeatName, Answered>();
+  const ctx: WaitContext = {
+    clock,
+    asking,
+    askedAt,
+    answeredAt,
+    wake: (seat: SeatName, reply: PipeTakeResult): boolean => wakeIn(ctx, seat, reply),
   };
-  const ctx: WaitContext = { clock, asking, askedAt, wake };
+  const { wake } = ctx;
   return {
     has: (seat: SeatName): boolean => asking.has(seat),
+    isPresent: (seat: SeatName, options: PresenceAsk): boolean => isPresentIn(ctx, seat, options),
     tokenOf: (seat: SeatName): string | undefined => asking.get(seat)?.token,
     recordAsk: (seat: SeatName, ask: PipeAsk): void => {
       askedAt.set(seat, { at: clock.monotonicMs(), token: ask.token, target: targetFromAsk(ask) });

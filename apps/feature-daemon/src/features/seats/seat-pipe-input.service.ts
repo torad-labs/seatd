@@ -279,6 +279,10 @@ function createPipeInputs(deps: PipeInputsDeps): PipeInputs {
       const running = lanes.deps.runningOf(seat);
       return running !== undefined && !lanes.waiters.hasAsked(seat, running.token);
     },
+    isLauncherPresent: (seat: SeatName): boolean => {
+      const token = lanes.deps.runningOf(seat)?.token;
+      return lanes.waiters.isPresent(seat, { token, slackMs: PIPE_RECONNECT_SLACK_MS });
+    },
     hasCapability: (seat: SeatName, capability: PipeControlCapabilityName): boolean => {
       const running = lanes.deps.runningOf(seat);
       return (
