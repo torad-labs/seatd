@@ -12,6 +12,11 @@ interface CodexChannelEdges {
   readonly stdin: Pick<Bun.FileSink, "write" | "flush">;
   readonly stdout: ReadableStream<Uint8Array>;
   readonly stderr: ReadableStream<Uint8Array>;
+  /**
+   * Settles when the child exits. Its stdout may outlive it, held open by something it started, so the channel ends a
+   * short grace after the exit, by which time a reply the child printed before it went has been read.
+   */
+  readonly exited: Promise<unknown>;
   readonly requestTimeoutMs?: number | undefined;
   close(): void;
   onError?(line: string): void;
@@ -23,6 +28,7 @@ interface PendingRequest {
 }
 
 const STDERR_TAIL_LIMIT = 4096;
+const EXIT_DRAIN_GRACE_MS = 250;
 const CLOSED_PIPE_CODES: ReadonlySet<string> = new Set([
   "EPIPE",
   "ERR_STREAM_DESTROYED",
@@ -58,6 +64,7 @@ interface CodexChannel {
   readonly queue: JsonRecord[];
   readonly requestTimeoutMs: number;
   writeChain: Promise<void>;
+  exitGraceTimer: ReturnType<typeof setTimeout> | undefined;
   waiter: PromiseWithResolvers<IteratorResult<JsonRecord>> | undefined;
   isEnded: boolean;
   isClosed: boolean;
@@ -70,6 +77,10 @@ function finishChannel(channel: CodexChannel): void {
     return;
   }
   channel.isEnded = true;
+  if (channel.exitGraceTimer !== undefined) {
+    clearTimeout(channel.exitGraceTimer);
+    channel.exitGraceTimer = undefined;
+  }
   for (const entry of channel.pending.values()) {
     if (entry.timer !== undefined) {
       clearTimeout(entry.timer);
@@ -174,7 +185,27 @@ function handleCodexLine(channel: CodexChannel, line: string): void {
   channel.queue.push(parsed);
 }
 
+function watchExit(channel: CodexChannel): void {
+  void channel.edges.exited.then(
+    () => {
+      if (channel.isEnded) {
+        return;
+      }
+      channel.exitGraceTimer = setTimeout(() => {
+        channel.exitGraceTimer = undefined;
+        finishChannel(channel);
+      }, EXIT_DRAIN_GRACE_MS);
+      channel.exitGraceTimer.unref();
+    },
+    (error: unknown) => {
+      reportChannelMessage(channel, `seatd-pipe --codex: child exit watch failed: ${describeError(error)}`);
+      finishChannel(channel);
+    },
+  );
+}
+
 function startDrains(channel: CodexChannel): void {
+  watchExit(channel);
   void (async (): Promise<void> => {
     try {
       for await (const line of linesOfBytes(bytesOfReadable(channel.edges.stdout))) {

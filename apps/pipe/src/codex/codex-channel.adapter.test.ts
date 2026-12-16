@@ -13,6 +13,7 @@ jsonRpcChannelContract("Codex", (options: { readonly requestTimeoutMs: number })
     stdin: child.stdin,
     stdout: child.stdout,
     stderr: child.stderr,
+    exited: child.exited,
     requestTimeoutMs: options.requestTimeoutMs,
     close: (): void => child.stop(),
   });
@@ -41,6 +42,7 @@ function openChannel(options: {
     stderr: new ReadableStream<Uint8Array>({
       start: (controller: ReadableStreamDefaultController<Uint8Array>): void => controller.close(),
     }),
+    exited: Promise.withResolvers<number>().promise,
     requestTimeoutMs: options.requestTimeoutMs,
     close: (): void => {
       counts.closed += 1;

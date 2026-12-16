@@ -172,6 +172,18 @@ function heldWriteAndExitTests(open: OpenChannel): void {
     expect(await settled(connection.request("after/ask", {}), "after/ask")).toEqual(ENDED);
     connection.close();
   });
+
+  test("a child that exits while something it started holds its stdout open still ends what is outstanding", async () => {
+    const { connection, child } = opened(open);
+    const pending = connection.request("orphaned/ask", {});
+    await childHasRead(child, 1);
+    const waitingIncoming = nextIncoming(connection);
+    child.exit({ isStdoutHeldOpen: true });
+
+    expect(await settled(pending, "orphaned/ask")).toEqual(ENDED);
+    expect((await waitingIncoming).done).toBe(true);
+    connection.close();
+  });
 }
 
 function exitTests(open: OpenChannel): void {

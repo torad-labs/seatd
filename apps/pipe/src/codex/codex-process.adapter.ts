@@ -77,6 +77,7 @@ function startCodexProcess(
     stdin: proc.stdin,
     stdout: proc.stdout,
     stderr: proc.stderr,
+    exited: proc.exited,
     requestTimeoutMs: options.requestTimeoutMs,
     close: (): void => closeCodexProcess(proc, { killGraceMs: options.closeKillGraceMs }),
     onError: writeCodexStderr,

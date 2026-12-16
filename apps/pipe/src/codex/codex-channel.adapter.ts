@@ -104,6 +104,7 @@ function createCodexChannel(edges: CodexChannelEdges): AcpConnection {
     queue: [],
     requestTimeoutMs: edges.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
     writeChain: Promise.resolve(),
+    exitGraceTimer: undefined,
     waiter: undefined,
     isEnded: false,
     isClosed: false,
