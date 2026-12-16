@@ -197,7 +197,12 @@ at admission, not a global lock against another process starting later.
 `status` describes activity, not just how the current frame looks. `working`, `waiting`, and
 `idle` are arrays of patterns (or regex strings, compiled with `iu`). `idleAfterMs` is the
 recent-output window in milliseconds (default `2000` in a status section); silence beyond
-that window is **not** proof of idleness. `transcript` reads activity records from the seat's
+that window is **not** proof of idleness. On the screen, a `working` match wins, then an `idle`
+match, and `waiting` patterns are tested only on the frame's last eight content rows, where a
+program draws a question: a program hides its busy line and its empty prompt while it asks one,
+and a question's words printed higher up (code, a diff, a quoted message) are only text. So a
+`working` pattern names a line the program shows only while it works, such as a spinner or an
+interrupt hint. `transcript` reads activity records from the seat's
 JSONL transcript and `record` reads the validated live process record. Each has a `timestamp`
 field name and a `rules` array of `{ "state": "...", "match": { ... } }` objects. States are
 `working`, `idle` and `waiting`; `match` compares literal top-level string fields, not text

@@ -56,7 +56,7 @@ describe("observable seat activity", () => {
 
   test("a prompt requires a kernel input read before a profile can establish idle", () => {
     const profiled = { ...observation, lastOutputAt: undefined, processes: quietProcesses, patterns };
-    expect(activityOf(false, { ...profiled, frame: "processing\nresponse required" })).toMatchObject({
+    expect(activityOf(false, { ...profiled, frame: "response required" })).toMatchObject({
       state: "unknown",
       source: "process",
     });
@@ -131,6 +131,23 @@ describe("live process state", () => {
       state: "dead",
       source: "process",
     });
+  });
+
+  test("a question's words are only text while the working line or the empty prompt shows, or above the bottom rows", () => {
+    const active = { ...observation, patterns, processes: { ...quietProcesses, cpuDeltaTicks: 4 } };
+    const working = { state: "working", at: 2000 } as const;
+    for (const frame of [
+      "response required\nprocessing",
+      "processing\nresponse required",
+      "response required\nready",
+    ]) {
+      expect(activityOf(false, { ...active, frame, program: working }).state).toBe("working");
+    }
+    const above = ["response required", ...Array.from({ length: 8 }, () => "output")].join("\n");
+    expect(activityOf(false, { ...active, frame: above, program: working }).state).toBe("working");
+    expect(
+      activityOf(false, { ...active, frame: `${above}\nresponse required\n\n`, program: working }).state,
+    ).toBe("waiting");
   });
 });
 
