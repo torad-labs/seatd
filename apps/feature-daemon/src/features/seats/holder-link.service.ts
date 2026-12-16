@@ -1,4 +1,10 @@
-import { isTracked, releaseUntracked, unclaimedOf } from "./held-terminal-claims.service.ts";
+import {
+  isTracked,
+  markGap,
+  releaseUntracked,
+  replayOffset,
+  unclaimedOf,
+} from "./held-terminal-claims.service.ts";
 import {
   type Entry,
   endEveryProcess,
@@ -49,7 +55,7 @@ function resumeEntry(
     // terminal go, and the release reaches the holder now that it answers.
     return;
   }
-  entry.offset = terminal.offset;
+  entry.offset = replayOffset(terminal);
   entry.waiting.length = 0;
   holding.state.listener?.rebuilt(entry.process, terminal.replay);
   if (terminal.exit !== undefined) {
@@ -260,6 +266,7 @@ export function openLink(holding: Holding): { readonly link: Link; readonly even
   const link: Link = { isBound: false, early: [] };
   holding.state.link = link;
   const events: HolderEvents = {
+    outputGap: (id: number): void => hear(holding, link, () => markGap(holding, id)),
     output: (id: number, chunk: Uint8Array): void =>
       hear(holding, link, () => {
         const entry = holding.state.entries.get(id);

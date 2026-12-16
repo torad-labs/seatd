@@ -1,4 +1,5 @@
 import type { SeatExit, SeatSignal } from "#features/seats/seat.types.ts";
+import type { WriteOutcome } from "#features/seats/seat-input.types.ts";
 import type {
   ProcessSpawnFailure,
   ProcessSpec,
@@ -101,10 +102,11 @@ function createReplayProcess(options: { replay: ReplayCast; pid: number }): Seat
     // A replay does not let the caller change what the recording shows: a write of the caller's
     // advances playback by exactly one recorded output event (`ReplayBackend.kt:149-159`). A terminal
     // reply answers a query in the recording's own output, so it plays nothing.
-    write: (_bytes: Uint8Array, origin: WriteOrigin): void => {
+    write: (_bytes: Uint8Array, origin: WriteOrigin): WriteOutcome => {
       if (!latch.hasExited() && origin === "caller") {
         playback.emitNext();
       }
+      return ok();
     },
     resize: (): void => undefined,
     // SIGKILL ends a replay seat, as the kernel ends any process and as the seat service's kill sends

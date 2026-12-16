@@ -1,7 +1,7 @@
 import type { Clock } from "#kernel/clock.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatKeyboard } from "./seat-keyboard.port.ts";
-import type { InputLine } from "./submit.types.ts";
+import type { InputLine, SeatInputRefused } from "./submit.types.ts";
 import type { EntryView } from "./turn-entry.types.ts";
 import type { TurnScreen } from "./turn-screen.port.ts";
 
@@ -45,15 +45,37 @@ export type ObservedInput =
   | { readonly kind: "deadline"; readonly inputLine: InputLine; readonly view: EntryView }
   | { readonly kind: "seatGone" };
 
-export function sendKeys(
+/**
+ * Types and says what the terminal did: took the keys, the seat is gone, or the seat lives and its terminal refused
+ * them. A loop that must tell the last two apart to its caller uses this.
+ */
+export function typeKeys(
   deps: InputWatchDeps,
   to: { readonly seat: SeatName; readonly keys: string },
-): SentInput {
+): SentInput | SeatInputRefused {
   const sent = deps.keyboard.sendBytes(to.seat, encoder.encode(to.keys));
   if (sent.ok) {
     return { kind: "bytesSent" };
   }
+  if (sent.error.kind === "inputRefused") {
+    return sent.error;
+  }
   return { kind: "seatGone" };
+}
+
+/**
+ * Types for a machine that knows only that the keys went or the seat is gone, so a refusal reads as gone to it. The
+ * turn entry's caller wraps its keyboard to see refusals itself (`turn-entry-bridge.ts`).
+ */
+export function sendKeys(
+  deps: InputWatchDeps,
+  to: { readonly seat: SeatName; readonly keys: string },
+): SentInput {
+  const typed = typeKeys(deps, to);
+  if (typed.kind === "inputRefused") {
+    return { kind: "seatGone" };
+  }
+  return typed;
 }
 
 export function startWaiting(

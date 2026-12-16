@@ -97,6 +97,12 @@ export interface SeatControl {
   /** The pid of the seat's current generation, once its process exists; undefined before and for no seat. */
   pidOf(seat: SeatName): number | undefined;
   isShellSeat(seat: SeatName): boolean;
-  /** Writes bytes into the live seat's terminal, as `ServerSeats.write` does. */
-  write(seat: SeatName, bytes: Uint8Array): Result<void, SeatGone>;
+  /** As for `ServerSeats.write`, a holderLost failure does not establish whether the bytes arrived. */
+  write(
+    seat: SeatName,
+    bytes: Uint8Array,
+  ): Result<
+    void,
+    SeatGone | { readonly kind: "inputRefused"; readonly seat: SeatName; readonly reason: string }
+  >;
 }

@@ -44,6 +44,12 @@ export function copyToLog(generation: SeatGeneration, chunk: Uint8Array): void {
 export function listen(generation: SeatGeneration, seatProcess: SeatProcess): void {
   const { core, seat, runtime } = generation;
   const { clock, logger, screens } = core.deps;
+  seatProcess.onOutputGap?.(() => {
+    if (runtime.isFeeding) {
+      logger.warn("terminal output is incomplete; waiting for a clean replay", { seat });
+      screens.markTruncated(seat);
+    }
+  });
   seatProcess.onData((chunk) => {
     copyToLog(generation, chunk);
     if (!runtime.isFeeding) {

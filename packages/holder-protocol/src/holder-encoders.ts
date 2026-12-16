@@ -237,6 +237,8 @@ export function encodeHolderMessage(message: HolderMessage): EncodedFrame {
       return encodeData(message);
     case "exited":
       return encodeExited(message);
+    case "outputGap":
+      return jsonFrame(HOLDER_FRAME_KIND.outputGap, { id: message.id });
     case "stopping":
       return encodeStopping(message);
     case "waitObserved":

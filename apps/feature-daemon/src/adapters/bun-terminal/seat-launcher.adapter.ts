@@ -1,5 +1,6 @@
 import { killProcessExactly } from "@seatd/host/exact-stop";
 import type { SeatExit, SeatSignal } from "#features/seats/seat.types.ts";
+import type { WriteOutcome } from "#features/seats/seat-input.types.ts";
 import type {
   ProcessExit,
   ProcessSpawnFailure,
@@ -115,9 +116,9 @@ function createSeatProcess(options: {
   return {
     pid: subprocess.pid,
     // A real terminal takes the caller's keys and the screen's replies alike: both are bytes on the PTY.
-    write: (bytes: Uint8Array): void => {
+    write: (bytes: Uint8Array): WriteOutcome => {
       if (isClosed || hasExited) {
-        return;
+        return err("terminalClosed");
       }
       try {
         terminal.write(bytes);
@@ -125,7 +126,9 @@ function createSeatProcess(options: {
         if (!isExpectedPtyRace(error)) {
           throw error;
         }
+        return err("terminalClosed");
       }
+      return ok();
     },
     resize: (size: GridSize): void => {
       if (isClosed || hasExited) {

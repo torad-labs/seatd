@@ -3,26 +3,12 @@ import type { GridSize } from "#kernel/grid-size.ts";
 import { ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatExit, SeatGone, SeatSignal } from "./seat.types.ts";
-import type { SeatCore, SeatGeneration, SeatRuntime } from "./seat-core.service.ts";
+import type { SeatCore, SeatGeneration } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
+import { liveRuntime } from "./seat-input.service.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
 import type { ScopeStopOutcome } from "./seat-scopes.port.ts";
 import { seatGone } from "./seat-state-view.policy.ts";
-
-/** Bytes for one seat. */
-interface SeatBytes {
-  readonly seat: SeatName;
-  readonly bytes: Uint8Array;
-}
-
-/** The runtime of a seat that is live, which holds the process keys can reach. */
-function liveRuntime(core: SeatCore, seat: SeatName): SeatRuntime | undefined {
-  const record = core.deps.registry.get(seat);
-  if (record?.state.kind !== "live") {
-    return undefined;
-  }
-  return core.runtimes.get(seat);
-}
 
 /** Runs `use` on the seat's live process, or answers that the seat is gone. */
 function withLiveProcess(
@@ -36,21 +22,6 @@ function withLiveProcess(
   }
   use(runtime.process);
   return ok();
-}
-
-/**
- * Types keys whose turn has come, into the process they were written for. A seat that ended while they
- * waited, or was replaced by a new process under its name, gets nothing; the keys are counted, never logged.
- */
-function typeIfStillLive(core: SeatCore, target: SeatBytes, seatProcess: SeatProcess): void {
-  if (liveRuntime(core, target.seat)?.process !== seatProcess) {
-    core.deps.logger.info("keys queued behind a submit were dropped: the seat ended first", {
-      seat: target.seat,
-      bytes: target.bytes.byteLength,
-    });
-    return;
-  }
-  seatProcess.write(target.bytes, "caller");
 }
 
 /** Deliver to the captured runtime. Lifecycle dispatch and scope retries keep that generation, not its name. */
@@ -125,31 +96,6 @@ async function stopBoundProcess(generation: SeatGeneration, child: SeatProcess):
   return { isStopped: true, exit: await exitSeenWithin(generation, child) };
 }
 
-/** Keys to a live seat, typed in the seat's input turn. */
-export function writeToSeat(core: SeatCore, target: SeatBytes): Result<void, SeatGone> {
-  const { seat } = target;
-  return withLiveProcess(core, seat, (seatProcess) => {
-    const landed = core.deps.seatInput.typeInTurn(seat, () => {
-      typeIfStillLive(core, target, seatProcess);
-    });
-    if (landed.kind === "queued") {
-      void landed.typed.catch((error: unknown) => {
-        core.deps.logger.warn("keys queued behind a submit failed to reach the seat", {
-          seat,
-          error: String(error),
-        });
-      });
-    }
-  });
-}
-
-/** Bytes to a live seat at once, outside the input turn. */
-export function writeNowToSeat(core: SeatCore, target: SeatBytes): Result<void, SeatGone> {
-  return withLiveProcess(core, target.seat, (seatProcess) => {
-    seatProcess.write(target.bytes, "caller");
-  });
-}
-
 /** Delegates query replies to this raw terminal until its stream ends, for this generation only. */
 export function delegateTerminalReplies(core: SeatCore, seat: SeatName): (() => void) | undefined {
   const runtime = core.runtimes.get(seat);
@@ -163,16 +109,6 @@ export function delegateTerminalReplies(core: SeatCore, seat: SeatName): (() => 
   return (): void => {
     terminals.delete(attachment);
   };
-}
-
-/** The screen's answers to the program's own queries: terminal replies, never input. */
-export function replyToSeat(core: SeatCore, target: SeatBytes): Result<void, SeatGone> {
-  if ((liveRuntime(core, target.seat)?.rawTerminals?.size ?? 0) > 0) {
-    return ok();
-  }
-  return withLiveProcess(core, target.seat, (seatProcess) => {
-    seatProcess.write(target.bytes, "terminalReply");
-  });
 }
 
 export function resizeSeat(

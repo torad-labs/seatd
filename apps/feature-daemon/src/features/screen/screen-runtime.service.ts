@@ -263,6 +263,12 @@ export interface ScreenEntry {
   syncTimer: TimerId | undefined;
   readonly waiters: Set<Waiter>;
   readonly revisionListeners: Set<(revision: number) => void>;
+  /**
+   * Output the terminal produced never reached this screen, or the replay that built it was cut. It reads as
+   * truncated and draws no checkpoint until a whole replay rebuilds it, since a checkpoint would claim a
+   * fidelity the screen no longer has.
+   */
+  isTruncated: boolean;
 }
 
 /** What the screen service works from: its ports, every open screen, and the seats written this turn. */

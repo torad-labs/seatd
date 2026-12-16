@@ -688,7 +688,9 @@ seatd capture SEAT [--lines COUNT]
 ```
 
 Plain text of scrollback plus screen, the latest 1000 rows by default (`--lines` 1–10000), bounded to 128 KiB.
-JSON result: `{"text":"...","isTruncated":false}`.
+JSON result: `{"text":"...","isTruncated":false}`. The flag is true when the requested output was clipped or
+the daemon knows the screen is missing terminal output. A complete replay can restore the missing bytes
+if the holder still has them. Live gap detection requires a holder and daemon supporting `output-gap-v1`.
 
 ### screenState
 
@@ -737,7 +739,8 @@ seatd wait --capacity [--timeout DURATION]
 
 Blocks until the seat's activity matches one of `STATES` (default `idle,waiting,dead`; any of
 `idle,waiting,working,dead`, with `exited` as an alias for `dead`). No timeout unless given. Event-driven, with a
-2.5-second status recheck while waiting for a live state.
+2.5-second status recheck while waiting for a live state. The timeout covers the daemon handshake, subscription,
+waiting for events and all status reads together. A status arriving after the deadline cannot turn a timeout into a match.
 
 - `DURATION`: a positive integer with optional `ms`, `s`, `m` or `h` (bare number = milliseconds), up to `24h`.
 - Result: `{"seat":"worker-1","matched":"idle","status":{...}}`, where `status` is the [`status`](#status) summary

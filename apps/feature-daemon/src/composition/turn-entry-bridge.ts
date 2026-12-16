@@ -8,12 +8,9 @@ import type {
   TurnInterrupt,
   TurnLook,
 } from "#features/messaging/turn-entry.port.ts";
-import type { SeatKeyboard } from "#features/submit/seat-keyboard.port.ts";
-import { createTurnEntryService, type TurnEntryService } from "#features/submit/turn-entry.service.ts";
-import { err } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { Bridge, TurnEntryBridgeDeps } from "./turn-bridge-state.ts";
-import { eraseExact, interruptNow } from "./turn-entry-actions.ts";
+import { eraseExact, interruptNow, serviceFor } from "./turn-entry-actions.ts";
 import { settledOf } from "./turn-entry-outcome.ts";
 import {
   activityOf,
@@ -108,25 +105,23 @@ function hiddenPrefixOf(turn: TurnFrame, text: string): string {
 }
 
 /**
- * The entry service for one request: its keyboard refuses every key once the request's queue has closed, so an entry
- * that waited behind the input gate while its queue ended types nothing when the gate frees, and one under way
- * sends no further key, Enter included.
+ * The terminal refused a key while the seat lived on (its holder is away or not reading). With no key taken nothing is
+ * typed and a resend is safe: refused. After some were taken, or when the connection failed while a key was handed
+ * over (`holderLost`), part of the message may sit in the box and none of it is sent again: uncertain, never replayed.
  */
-function serviceFor(bridge: Bridge, request: TurnEntryRequest): TurnEntryService {
-  const { deps } = bridge;
-  return createTurnEntryService({
-    keyboard: {
-      sendBytes: (seat: SeatName, bytes: Uint8Array): ReturnType<SeatKeyboard["sendBytes"]> => {
-        if (request.signal.aborted || request.isCurrent?.() === false) {
-          return err({ kind: "seatGone", seat });
-        }
-        return deps.seats.writeNow(seat, bytes);
-      },
-    },
-    screen: bridge.screen,
-    clock: deps.clock,
-    limits: deps.limits,
-  });
+function keysRefusedAnswer(reason: string, accepted: number): TurnEntryAnswer {
+  if (accepted === 0 && reason !== "holderLost") {
+    return {
+      kind: "refused",
+      reason: "terminal-input-refused",
+      detail: `the terminal took no key (${reason}), so nothing was typed`,
+    };
+  }
+  return {
+    kind: "uncertain",
+    reason: "terminal-input-refused",
+    detail: `the terminal did not take a key (${reason}) after taking ${accepted}, so part of the message may be typed`,
+  };
 }
 
 async function enterTyped(
@@ -143,7 +138,8 @@ async function enterTyped(
     return stopped ?? { kind: "refused", reason: "no-input-box" };
   }
   const isSeatIdle = !isWorking(turn);
-  const outcome = await serviceFor(bridge, request).enterInHeldTurn(seat, {
+  const { service, taken } = serviceFor(bridge, request);
+  const outcome = await service.enterInHeldTurn(seat, {
     text: request.text,
     fold: ruleOf(turn),
     settleMs: turn.box.pasteFold?.settleMs ?? 0,
@@ -158,6 +154,9 @@ async function enterTyped(
       reason: "screen-too-small",
       detail: `a message with line breaks needs a screen of at least ${rowsNeededOf(turn.box)} rows`,
     };
+  }
+  if (taken.refusal !== undefined && outcome.kind === "seatGone") {
+    return keysRefusedAnswer(taken.refusal, taken.accepted);
   }
   return settledOf(outcome, isSeatIdle);
 }
@@ -184,12 +183,6 @@ function createTurnEntryBridge(deps: TurnEntryBridgeDeps): TurnEntry {
   const screen = createTurnScreenBridge({ screens: deps.screens, harnessOf: deps.harnessOf });
   const bridge: Bridge = {
     deps,
-    service: createTurnEntryService({
-      keyboard: { sendBytes: (seat: SeatName, bytes: Uint8Array) => deps.seats.writeNow(seat, bytes) },
-      screen,
-      clock: deps.clock,
-      limits: deps.limits,
-    }),
     screen,
     memory: { boxSeenOf: new Map() },
   };

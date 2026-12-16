@@ -95,7 +95,7 @@ export function endTerminal(
 
 export function emitOutput(
   state: HolderState,
-  read: { readonly terminal: TerminalState; readonly chunk: Uint8Array },
+  read: { readonly terminal: TerminalState; readonly chunk: Uint8Array; readonly isEvicted?: boolean },
 ): void {
   const { terminal, chunk } = read;
   if (terminal.exit !== undefined || !terminal.isOpen || chunk.byteLength === 0) {
@@ -106,7 +106,11 @@ export function emitOutput(
   replay.entries.push({ kind: "output", bytes: chunk, endOffset: replay.endOffset });
   replay.heldBytes += chunk.byteLength;
   trimToCap(replay, state.options.replayBytes);
-  live(state)?.events.output(terminal.id, chunk);
+  if (read.isEvicted === true) {
+    live(state)?.events.outputGap?.(terminal.id);
+  } else {
+    live(state)?.events.output(terminal.id, chunk);
+  }
 }
 
 export function resizeTerminal(terminal: TerminalState, size: GridSize): void {

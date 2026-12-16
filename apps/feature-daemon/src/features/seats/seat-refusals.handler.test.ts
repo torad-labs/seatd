@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import {
+  inputRefusedFailure,
   spawnFailureOf,
   unknownSignalFailure,
   workDirFailure,
@@ -128,5 +129,29 @@ describe("wire encodings", () => {
     expect(signalNumberOf("SIG65")).toBe(0);
     expect(signalNumberOf("SIG0")).toBe(0);
     expect(signalNumberOf(undefined)).toBe(0);
+  });
+});
+
+describe("input the terminal did not take", () => {
+  test("each reason is a refusal that says nothing was sent, never an unknown seat", () => {
+    const seat = seatNamed("eli-1");
+
+    expect(inputRefusedFailure(seat, "holderUnreachable")).toEqual({
+      code: "BACKEND_DENIED",
+      reason: "input to eli-1 was not sent: the terminal holder is unreachable",
+    });
+    expect(inputRefusedFailure(seat, "holderBacklogged").code).toBe("BACKEND_DENIED");
+    expect(inputRefusedFailure(seat, "holderDetached").code).toBe("BACKEND_DENIED");
+    expect(inputRefusedFailure(seat, "terminalClosed").code).toBe("BACKEND_DENIED");
+    expect(inputRefusedFailure(seat, "tooLarge").code).toBe("MALFORMED");
+    for (const reason of [
+      "holderUnreachable",
+      "holderBacklogged",
+      "holderDetached",
+      "terminalClosed",
+      "tooLarge",
+    ] as const) {
+      expect(inputRefusedFailure(seat, reason).reason).toContain("was not sent");
+    }
   });
 });

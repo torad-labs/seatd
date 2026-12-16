@@ -285,4 +285,5 @@ export type HolderMessage =
   | ExitedMessage
   | WaitObservedMessage
   | StopAnsweredMessage
+  | { readonly kind: "outputGap"; readonly id: number }
   | StoppingMessage;

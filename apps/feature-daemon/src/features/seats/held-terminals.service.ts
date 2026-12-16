@@ -1,6 +1,6 @@
 import { err, ok, type Result } from "#kernel/result.ts";
 import { SEAT_TERMINAL_NAME, seatTerminalEnv } from "#kernel/seat-terminal-env.ts";
-import { claim, dropUnclaimed } from "./held-terminal-claims.service.ts";
+import { claim, dropUnclaimed, replayOffset } from "./held-terminal-claims.service.ts";
 import {
   clearRetry,
   createEntry,
@@ -48,7 +48,7 @@ function terminalSpawnOf(spec: ProcessSpec): TerminalSpawn {
 
 function takenOf(holding: Holding, terminal: HeldTerminal): TakenTerminal {
   const entry = createEntry(holding, terminal);
-  entry.offset = terminal.offset;
+  entry.offset = replayOffset(terminal);
   if (terminal.exit !== undefined) {
     finish(entry, terminal.exit);
   }
@@ -126,7 +126,7 @@ async function spawn(holding: Holding, spec: ProcessSpec): Promise<Result<SeatPr
 function checkpoint(holding: Holding, process: SeatProcess, drawing: ScreenDrawing): void {
   const entry = holding.state.byProcess.get(process);
   const { connection, isDetached } = holding.state;
-  if (entry === undefined || connection === undefined || isDetached || entry.hasExited) {
+  if (entry?.offset === undefined || connection === undefined || isDetached || entry.hasExited) {
     return;
   }
   connection.checkpoint(entry.id, { offset: entry.offset, size: drawing.size, screen: drawing.screen });

@@ -4,6 +4,7 @@ import type {
   CursorPosition,
   FeedOutcome,
   ScreenCapture,
+  ScreenCheckpointState,
   ScreenHash,
   SnapshotRow,
   TerminalModes,
@@ -47,6 +48,12 @@ export interface ScreenEngine extends Disposable {
   modes(): TerminalModes;
   /** Query-free setters for the current keyboard, mouse, focus and paste input state. */
   inputModes(): string;
+  /**
+   * The state a redraw of this screen needs that the cells, modes and pen do not carry, and the bytes
+   * the parser is part way through. Reading changes nothing. A checkpoint built from it, and then fed
+   * what follows the bytes this screen has parsed, must match this screen parsing them straight.
+   */
+  checkpointState(): ScreenCheckpointState;
   /**
    * Milliseconds until a buffered synchronized update is due to flush, 0 once it is due, and
    * `undefined` when none is buffered. A program that opens a synchronized update and then goes

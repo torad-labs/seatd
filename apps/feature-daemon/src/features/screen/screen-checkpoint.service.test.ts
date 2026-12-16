@@ -209,3 +209,87 @@ describe("a replay that fails after it resized", () => {
     expect(harness.screens.sizeOf(seat)).toEqual({ cols: 16, rows: 4 });
   });
 });
+
+describe("a checkpoint taken where the parser is part way through something", () => {
+  test("an escape sequence cut after ESC and [ is finished by the output that follows the checkpoint", () => {
+    const harness = createHarness(seat);
+    harness.screens.open(seat, { cols: 8, rows: 2 });
+    harness.feed(`abcd${CSI}`);
+    const drawing = harness.screens.checkpoint(seat);
+    if (drawing === undefined) {
+      throw new Error("the open screen gave no checkpoint");
+    }
+
+    harness.feed("2JX");
+    harness.screens.restore(rebuilt, {
+      size: drawing.size,
+      steps: [{ kind: "output", bytes: drawing.screen }, output("2JX")],
+    });
+
+    expect(harness.frameOf()).toBe("    X\n\n");
+    expect(harness.frameOf(rebuilt)).toBe(harness.frameOf(seat));
+  });
+
+  test("a full row leaves the next character to wrap, as the screen that kept parsing does", () => {
+    const harness = createHarness(seat);
+    harness.screens.open(seat, { cols: 4, rows: 3 });
+    harness.feed("abcd");
+    const drawing = harness.screens.checkpoint(seat);
+    if (drawing === undefined) {
+      throw new Error("the open screen gave no checkpoint");
+    }
+
+    harness.feed("Z");
+    harness.screens.restore(rebuilt, {
+      size: drawing.size,
+      steps: [{ kind: "output", bytes: drawing.screen }, output("Z")],
+    });
+
+    expect(harness.frameOf()).toBe("abcd\nZ\n\n");
+    expect(harness.frameOf(rebuilt)).toBe(harness.frameOf(seat));
+  });
+});
+
+describe("a screen that lost output", () => {
+  test("reads as truncated, draws no checkpoint, and a whole replay makes it whole again", () => {
+    const harness = createHarness(seat);
+    harness.screens.open(seat, CANONICAL);
+    harness.feed("kept");
+    expect(harness.screens.capture(seat)).toEqual({
+      ok: true,
+      value: { text: "kept\n\n\n\n", isTruncated: false },
+    });
+
+    harness.screens.markTruncated(seat);
+
+    expect(harness.screens.capture(seat)).toEqual({
+      ok: true,
+      value: { text: "kept\n\n\n\n", isTruncated: true },
+    });
+    expect(harness.screens.checkpoint(seat)).toBeUndefined();
+
+    harness.screens.restore(seat, { size: CANONICAL, steps: [output("whole")] });
+
+    expect(harness.screens.capture(seat)).toMatchObject({ ok: true, value: { isTruncated: false } });
+    expect(harness.screens.checkpoint(seat)).toBeDefined();
+  });
+
+  test("a replay the holder cut builds a screen that reads as truncated and draws no checkpoint", () => {
+    const harness = createHarness(seat);
+
+    harness.screens.restore(seat, { size: CANONICAL, steps: [output("tail")], isTruncated: true });
+
+    expect(harness.frameOf()).toBe("tail\n\n\n\n");
+    expect(harness.screens.capture(seat)).toMatchObject({ ok: true, value: { isTruncated: true } });
+    expect(harness.screens.checkpoint(seat)).toBeUndefined();
+  });
+
+  test("marking a seat with no screen does nothing, and a new screen for the seat starts whole", () => {
+    const harness = createHarness(seat);
+    harness.screens.markTruncated(seat);
+    harness.screens.open(seat, CANONICAL);
+
+    expect(harness.screens.capture(seat)).toMatchObject({ ok: true, value: { isTruncated: false } });
+    expect(harness.screens.checkpoint(seat)).toBeDefined();
+  });
+});

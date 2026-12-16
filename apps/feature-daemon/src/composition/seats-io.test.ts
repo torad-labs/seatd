@@ -1,15 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { MemoryProcess } from "#features/seats/seat-launcher.memory.ts";
-import type { SeatName } from "#kernel/seat-name.ts";
-import {
-  createSeatWorld,
-  exitsHeard,
-  outputHeard,
-  type SeatWorld,
-  seatNamed,
-  spawnRequest,
-  until,
-} from "./_seat-world.ts";
+import { holdTurn, textOf, typedInto } from "./_seat-input-turn.ts";
+import { createSeatWorld, exitsHeard, outputHeard, seatNamed, spawnRequest, until } from "./_seat-world.ts";
 import { bytes, exitNaturally, frameOf, RESIZED_COLS, RESIZED_ROWS, screenSize } from "./_seats-fixtures.ts";
 
 /*
@@ -18,39 +9,12 @@ import { bytes, exitNaturally, frameOf, RESIZED_COLS, RESIZED_ROWS, screenSize }
  * to the program, and the keys, resizes and signals sent to it, with the seat's input turn held.
  */
 
-const decoder = new TextDecoder();
-
 /** A cursor-position query. The memory screen engine answers it with where its cursor stands. */
 const DSR = "\u001b[6n";
 const HOME_CURSOR_REPLY = "\u001b[1;1R";
 
 /** How many writes reach the process when the held turn's key and the two queued ones all land. */
 const KEYS_TYPED = 3;
-
-function textOf(chunks: readonly Uint8Array[]): string[] {
-  return chunks.map((chunk) => decoder.decode(chunk));
-}
-
-function typedInto(seatProcess: MemoryProcess): string[] {
-  return textOf(seatProcess.written);
-}
-
-/** A seat's input turn that is held, as a closed-loop submit holds it, from once it started until `release`. */
-interface HeldTurn {
-  release(): void;
-  readonly ended: Promise<void>;
-}
-
-async function holdTurn(world: SeatWorld, seat: SeatName): Promise<HeldTurn> {
-  const gate = Promise.withResolvers<void>();
-  let hasStarted = false;
-  const ended = world.seatInput.exclusive(seat, () => {
-    hasStarted = true;
-    return gate.promise;
-  });
-  await until(() => hasStarted);
-  return { release: () => gate.resolve(), ended };
-}
 
 describe("output", () => {
   test("flows to the seat's screen and its observers, and the screen's replies flow back as terminal replies", async () => {

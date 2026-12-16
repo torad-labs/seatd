@@ -33,7 +33,7 @@ function stepText(step: ReplayStep): string {
 }
 
 describe("a lost connection to the same holder", () => {
-  test("within the window the process lives on, its screen is rebuilt, and writes meanwhile were dropped and logged once", async () => {
+  test("within the window the process lives on, its screen is rebuilt, and writes meanwhile were refused, never sent later, and logged once", async () => {
     const world = await connected();
     const { process, read } = await spawned(world, "eli-1");
     const terminal = terminalOf(world, process.pid);
@@ -42,13 +42,16 @@ describe("a lost connection to the same holder", () => {
     world.holder.dropConnection();
     await settle();
 
-    process.write(encoder.encode("lost one"), "caller");
-    process.write(encoder.encode("lost two"), "caller");
+    const refused = ["lost one", "lost two"].map((text) => process.write(encoder.encode(text), "caller"));
     terminal.emit(encoder.encode("during"));
     world.holder.isReachable = true;
     await retry(world, DEFAULT_HOLDING_LIMITS.retryMs);
 
-    expect(warnings(world.logger, "a write to a seat was dropped: the terminal holder is unreachable")).toBe(
+    expect(refused.map((outcome) => !outcome.ok && outcome.error)).toEqual([
+      "holderUnreachable",
+      "holderUnreachable",
+    ]);
+    expect(warnings(world.logger, "a write to a seat was refused: the terminal holder is unreachable")).toBe(
       1,
     );
     expect(terminal.written).toEqual([]);
@@ -60,7 +63,7 @@ describe("a lost connection to the same holder", () => {
     expect(steps.map(stepText)).toEqual(["before ", "during"]);
 
     terminal.emit(encoder.encode("after"));
-    process.write(encoder.encode("typed"), "caller");
+    expect(process.write(encoder.encode("typed"), "caller")).toEqual({ ok: true, value: undefined });
     expect(read).toEqual(["before ", "after"]);
     expect(terminal.written.map((bytes) => decoder.decode(bytes))).toEqual(["typed"]);
   });

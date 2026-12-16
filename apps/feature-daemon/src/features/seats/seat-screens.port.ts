@@ -18,6 +18,7 @@ export interface SeatScreens {
   resize(seat: SeatName, size: GridSize): void;
   /** Replaces the seat's screen engine in place at its current size, preserving watchers and waiters. */
   reset(seat: SeatName): void;
+  markTruncated(seat: SeatName): void;
   close(seat: SeatName): void;
   /** The seat's screen as it stands, or undefined when it has none or holds a synchronized update. */
   checkpoint(seat: SeatName): ScreenDrawing | undefined;

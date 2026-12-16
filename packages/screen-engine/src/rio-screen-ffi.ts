@@ -17,6 +17,7 @@ const SD_RESIZE = "sd_resize";
 const SD_CURSOR = "sd_cursor";
 const SD_MODE = "sd_mode";
 const SD_INPUT_MODES = "sd_input_modes";
+const SD_CHECKPOINT = "sd_checkpoint";
 const SD_SYNC_DEADLINE_MS = "sd_sync_deadline_ms";
 const SD_TICK = "sd_tick";
 
@@ -35,6 +36,7 @@ const SYMBOLS = {
   [SD_CURSOR]: { args: ["ptr"], returns: "u32" },
   [SD_MODE]: { args: ["ptr"], returns: "u32" },
   [SD_INPUT_MODES]: { args: ["ptr", "ptr", "u64"], returns: "u64" },
+  [SD_CHECKPOINT]: { args: ["ptr", "ptr", "u64"], returns: "u64" },
   [SD_SYNC_DEADLINE_MS]: { args: ["ptr"], returns: "i32" },
   [SD_TICK]: { args: ["ptr"], returns: "u32" },
 } as const;
@@ -97,6 +99,7 @@ interface NativeScreenApi {
   cursor(screen: Pointer): number;
   mode(screen: Pointer): number;
   inputModes(screen: Pointer, buffer: Uint8Array): number;
+  checkpoint(screen: Pointer, buffer: Uint8Array): number;
   syncDeadlineMs(screen: Pointer): number;
   tick(screen: Pointer): number;
 }
@@ -152,6 +155,8 @@ const loadApi = (path: string): NativeScreenApi => {
       readNativeU32(symbols.sd_mode(screen), "the screen engine panicked during mode"),
     inputModes: (screen: Pointer, buffer: Uint8Array): number =>
       readNativeLength(symbols.sd_input_modes(screen, ptr(buffer), buffer.length), "inputModes"),
+    checkpoint: (screen: Pointer, buffer: Uint8Array): number =>
+      readNativeLength(symbols.sd_checkpoint(screen, ptr(buffer), buffer.length), "checkpoint"),
     syncDeadlineMs: (screen: Pointer): number => readNativeDeadline(symbols.sd_sync_deadline_ms(screen)),
     tick: (screen: Pointer): number =>
       readNativeU32(symbols.sd_tick(screen), "the screen engine panicked while flushing output"),

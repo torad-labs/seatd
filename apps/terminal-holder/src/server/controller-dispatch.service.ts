@@ -152,6 +152,10 @@ function _order(context: DispatchContext, message: TableOrder): void {
       _logRefusal(context, message.kind, table.signal(message.id, message.signal));
       return;
     case "checkpoint":
+      // This also protects older controllers that count only the bytes they received.
+      if (context.incomplete.has(message.id)) {
+        return;
+      }
       _logRefusal(
         context,
         message.kind,
@@ -216,6 +220,7 @@ export interface DispatchContext {
   readonly holderInstance: string;
   readonly canObserveWait: boolean;
   readonly canStopExact: boolean;
+  readonly incomplete: ReadonlySet<number>;
   readonly table: TerminalTable;
   readonly logger: Logger;
   answer(frame: EncodedFrame): void;

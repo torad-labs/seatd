@@ -31,8 +31,8 @@ import type { TurnInboxRepository } from "#features/messaging/turn-inbox.reposit
 import type { SeatRenaming } from "#features/names/seat-renaming.port.ts";
 import type {
   NoScreen,
+  RawPaintState,
   ScreenCapture,
-  ScreenDrawing,
   ScreenPaintOptions,
   ScreenText,
   SnapshotRow,
@@ -54,6 +54,7 @@ import type {
 import type { SeatGone, SeatSignal, SpawnRequest } from "#features/seats/seat.types.ts";
 import type { CapacityWaitOutcome, CapacityWaitRequest } from "#features/seats/seat-capacity-wait.types.ts";
 import type { EpisodeStop } from "#features/seats/seat-control.service.ts";
+import type { SeatWriteFailure, WriteOptions } from "#features/seats/seat-input.types.ts";
 import type { SeatIsolation } from "#features/seats/seat-isolation.port.ts";
 import type { ExternalLaunch } from "#features/seats/seat-pipe.port.ts";
 import type { PipeLaunches } from "#features/seats/seat-pipes.service.ts";
@@ -121,7 +122,8 @@ export interface ServerSeats {
   readonly pipes: PipeLaunches;
   /** Whether the seat is a pipe seat, whose input is its caller's: write and submit refuse it. */
   isPipeSeat(seat: SeatName): boolean;
-  write(seat: SeatName, bytes: Uint8Array): Result<void, SeatGone>;
+  /** `options.beforeTyping` runs once the terminal is known to take the bytes, and before they go (`SeatService.write`). */
+  write(seat: SeatName, bytes: Uint8Array, options?: WriteOptions): Result<void, SeatWriteFailure>;
   resize(seat: SeatName, size: GridSize): Result<void, SeatGone>;
   signal(seat: SeatName, signal: SeatSignal): Result<void, SeatGone>;
   /** With `episodeLabel`, only a seat whose current generation was spawned under it (`SeatService.kill`). */
@@ -189,8 +191,8 @@ export interface ServerSeats {
  */
 export interface ServerScreens {
   inputModes(seat: SeatName): string | undefined;
-  /** A complete terminal drawing at the canonical grid, or none while the engine holds a synchronized update. */
-  checkpoint(seat: SeatName): ScreenDrawing | undefined;
+  /** The raw display state, or none while the engine holds a synchronized update. */
+  rawPaintState(seat: SeatName): RawPaintState | undefined;
   sizeOf(seat: SeatName): GridSize | undefined;
   capture(seat: SeatName, lines: number): Result<ScreenCapture, NoScreen>;
   readFrame(seat: SeatName): Result<ScreenText, NoScreen>;

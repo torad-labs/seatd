@@ -15,11 +15,8 @@ import {
   forgetExitedSeat,
   killEpisode,
   killSeat,
-  replyToSeat,
   resizeSeat,
   signalSeat,
-  writeNowToSeat,
-  writeToSeat,
 } from "./seat-control.service.ts";
 import { createSeatCore, type SeatCore } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
@@ -27,6 +24,8 @@ import { recoverOpenEpisodes } from "./seat-drain.service.ts";
 import { exitedSeatFacts } from "./seat-exited.service.ts";
 import type { HolderReturnListener } from "./seat-handover.service.ts";
 import { holdingParts, type SeatDrainOptions } from "./seat-holding-parts.service.ts";
+import { replyToSeat, writeNowToSeat, writeToSeat } from "./seat-input.service.ts";
+import type { SeatWriteFailure, WriteOptions } from "./seat-input.types.ts";
 import { isolationControls } from "./seat-isolation-controls.service.ts";
 import {
   isNameTaken,
@@ -126,20 +125,24 @@ export interface SeatService {
    * Keys to a live seat, typed in the seat's input turn: at once when no closed-loop submit holds or waits for
    * the seat, otherwise right after the submits already asked for, so they never land inside one. It answers for
    * the seat as it is now; keys queued for a seat that ends before their turn are dropped, never typed into a
-   * later seat of the same name. The write and sendKey verbs and the wake turn type through this.
+   * later seat of the same name. The write and sendKey verbs and the wake turn type through this. Typed at once, an
+   * `inputRefused` answer means no bytes were sent unless its reason is `holderLost`, when delivery is uncertain.
+   * Queued behind a submit, the keys are admitted and a later failure is logged, never retried. A terminal that is
+   * known to refuse them now refuses before they queue. `options.beforeTyping` runs after that check and before the
+   * bytes go: a throw from it refuses the write with none sent.
    */
-  write(seat: SeatName, bytes: Uint8Array): Result<void, SeatGone>;
+  write(seat: SeatName, bytes: Uint8Array, options?: WriteOptions): Result<void, SeatWriteFailure>;
   /**
    * Bytes to a live seat at once, outside the input turn. Only the closed-loop submit may, since it holds the
    * turn already. The submit feature's `SeatKeyboard` is this.
    */
-  writeNow(seat: SeatName, bytes: Uint8Array): Result<void, SeatGone>;
+  writeNow(seat: SeatName, bytes: Uint8Array): Result<void, SeatWriteFailure>;
   /**
    * The screen's answers to the program's own queries, at once and outside the input turn, since they never wait
    * behind keys. They reach the process as terminal replies, never as input, so a scripted seat does not play a
    * turn for them. The screen's `SeatReplies` is this, for the replies a deadline flush releases.
    */
-  reply(seat: SeatName, bytes: Uint8Array): Result<void, SeatGone>;
+  reply(seat: SeatName, bytes: Uint8Array): Result<void, SeatWriteFailure>;
   delegateTerminalReplies(seat: SeatName): (() => void) | undefined;
   resize(seat: SeatName, size: GridSize): Result<void, SeatGone>;
   signal(seat: SeatName, signal: SeatSignal): Result<void, SeatGone>;
@@ -294,7 +297,8 @@ export function createSeatService(deps: SeatServiceDeps): SeatService {
     ...isolationControls(core),
     pipes: pipeLaunchesOf(core),
     isPipeSeat: (seat: SeatName) => core.runtimes.get(seat)?.external !== undefined,
-    write: (seat: SeatName, bytes: Uint8Array) => writeToSeat(core, { seat, bytes }),
+    write: (seat: SeatName, bytes: Uint8Array, options?: WriteOptions) =>
+      writeToSeat(core, { seat, bytes }, options),
     writeNow: (seat: SeatName, bytes: Uint8Array) => writeNowToSeat(core, { seat, bytes }),
     reply: (seat: SeatName, bytes: Uint8Array) => replyToSeat(core, { seat, bytes }),
     delegateTerminalReplies: (seat: SeatName) => delegateTerminalReplies(core, seat),

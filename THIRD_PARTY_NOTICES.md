@@ -51,10 +51,11 @@ by the notes below are in the appendix.
   with default features off. The copies of the README, examples, benchmarks
   and tests from the crates.io package were not kept; `src/` and the
   manifest were, plus seatd's `PATCHES.md`.
-- **seatd's changes:** three patches, listed in
+- **seatd's changes:** five patches, listed in
   `packages/screen-engine/native/vendor/rio-vt/PATCHES.md` and marked
   `seatd patch` in the source: overline (SGR 53/55), alternate scroll off by
-  default, and urxvt mouse coordinates (mode 1015). seatd's changes are
+  default, urxvt mouse coordinates (mode 1015), headless resource limits and graphics exclusion,
+  and read-only checkpoint state. seatd's changes are
   under seatd's own MIT License.
 - **License:** MIT, declared in the vendored `Cargo.toml`
   (`license = "MIT"`). The crates.io package contains no `LICENSE` file;

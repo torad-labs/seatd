@@ -13,9 +13,11 @@ import type { WelcomeFields } from "@seatd/holder-protocol/holder-messages.types
 import {
   EXACT_STOP_CAPABILITY,
   isHolderSignal,
+  OUTPUT_GAP_CAPABILITY,
   TERMINAL_WAIT_CAPABILITY,
 } from "@seatd/holder-protocol/holder-protocol";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
+import type { InputRefusal, WriteOutcome } from "#features/seats/seat-input.types.ts";
 import type {
   HeldTerminal,
   HolderConnection,
@@ -31,6 +33,8 @@ import {
   type Session,
   type SpawnAnswer,
   send,
+  sendControl,
+  writeRefusalNow,
 } from "./holder-session-state.ts";
 import { createHolderWaits } from "./holder-waits.ts";
 
@@ -53,7 +57,7 @@ function beginDetach(session: Session): Promise<void> | undefined {
   session.isDetached = true;
   if (!session.isDetaching) {
     // The detach frame is the last one queued: once it is, `send` takes no more.
-    send(session, encodeDetach());
+    sendControl(session, encodeDetach());
     session.isDetaching = true;
   }
   if (isSessionEnded(session)) {
@@ -119,7 +123,13 @@ function spawn(session: Session, request: TerminalSpawn): Promise<SpawnAnswer> {
   }
   const answered = Promise.withResolvers<SpawnAnswer>();
   session.spawns.set(number, answered.resolve);
-  send(session, frame);
+  const sent = send(session, frame);
+  if (!sent.ok) {
+    session.spawns.delete(number);
+    return Promise.resolve(
+      err({ reason: `the terminal holder is not taking frames (${sent.error}): the spawn was not sent` }),
+    );
+  }
   return answered.promise;
 }
 
@@ -132,7 +142,7 @@ function signal(session: Session, id: number, name: SeatSignal): void {
     });
     return;
   }
-  send(session, encodeSignal({ id, signal: name }));
+  sendControl(session, encodeSignal({ id, signal: name }));
 }
 
 function stopExact(session: Session, id: number): Promise<boolean> {
@@ -144,7 +154,11 @@ function stopExact(session: Session, id: number): Promise<boolean> {
   const request = session.nextRequest;
   const answer = Promise.withResolvers<boolean>();
   session.stops.set(request, { id, answer: answer.resolve });
-  send(session, encodeStopExact({ request, id }));
+  const sent = sendControl(session, encodeStopExact({ request, id }));
+  if (!sent.ok) {
+    session.stops.delete(request);
+    return Promise.resolve(false);
+  }
   return answer.promise;
 }
 
@@ -153,6 +167,12 @@ export function connectionOf(
   handed: { readonly welcome: WelcomeFields; readonly held: readonly HeldTerminal[] },
 ): HolderConnection {
   const { welcome, held } = handed;
+  const canCheckpoint = welcome.capabilities.includes(OUTPUT_GAP_CAPABILITY);
+  if (!canCheckpoint) {
+    session.logger.warn(
+      "the holder cannot report output gaps; keeping its raw replay instead of checkpoints",
+    );
+  }
   const waits = createHolderWaits({
     holderInstance: welcome.holder.instance,
     isSupported: welcome.capabilities.includes(TERMINAL_WAIT_CAPABILITY),
@@ -173,19 +193,24 @@ export function connectionOf(
     },
     held,
     spawn: (request: TerminalSpawn) => spawn(session, request),
-    write: (id: number, bytes: Uint8Array): void => {
+    inputRefusal: (byteLength: number): InputRefusal | undefined => writeRefusalNow(session, byteLength),
+    write: (id: number, bytes: Uint8Array): WriteOutcome => {
       waits.invalidate(id);
-      send(session, encodeWrite({ id, bytes }));
+      return send(session, encodeWrite({ id, bytes }));
     },
     resize: (id: number, size: GridSize): void => {
       waits.invalidate(id);
-      send(session, encodeResize({ id, ...size }));
+      sendControl(session, encodeResize({ id, ...size }));
     },
     signal: (id: number, name: SeatSignal): void => signal(session, id, name),
-    checkpoint: (id: number, drawn: ScreenCheckpoint): void => checkpoint(session, id, drawn),
+    checkpoint: (id: number, drawn: ScreenCheckpoint): void => {
+      if (canCheckpoint) {
+        checkpoint(session, id, drawn);
+      }
+    },
     release: (id: number): void => {
       waits.invalidate(id);
-      send(session, encodeRelease({ id }));
+      sendControl(session, encodeRelease({ id }));
     },
     detach: (): void => {
       void detachWithDeadline(session, DEFAULT_DETACH_DRAIN_MS).catch((error: unknown) => {

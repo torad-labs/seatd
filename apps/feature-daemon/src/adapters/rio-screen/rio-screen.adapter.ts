@@ -1,11 +1,17 @@
 import { findScreenLibrary, RioScreen } from "@seatd/screen-engine";
-import type { RioScreenCell, RioScreenCellStyle } from "@seatd/screen-engine/rio-screen.types";
+import type {
+  RioScreenCell,
+  RioScreenCellStyle,
+  RioScreenCheckpointCursor,
+} from "@seatd/screen-engine/rio-screen.types";
 import { screenLibraryLookupOf } from "@seatd/screen-engine/rio-screen-library";
 import type {
   CellStyle,
   CursorPosition,
   FeedOutcome,
   ScreenCapture,
+  ScreenCheckpointCursor,
+  ScreenCheckpointState,
   ScreenHash,
   SnapshotCell,
   SnapshotRow,
@@ -17,6 +23,37 @@ import type { GridSize } from "#kernel/grid-size.ts";
 
 function toCellStyle(style: RioScreenCellStyle): CellStyle {
   return { ...style };
+}
+
+function toCheckpointCursor(cursor: RioScreenCheckpointCursor): ScreenCheckpointCursor {
+  return { col: cursor.x, row: cursor.y, isWrapPending: cursor.isWrapPending, pen: toCellStyle(cursor.pen) };
+}
+
+function toSnapshotRows(rows: readonly (readonly RioScreenCell[])[]): SnapshotRow[] {
+  return rows.map((row) => row.map((cell): SnapshotCell => toSnapshotCell(cell)));
+}
+
+function toCheckpointState(screen: RioScreen): ScreenCheckpointState {
+  const report = screen.checkpoint();
+  let primary: ScreenCheckpointState["primary"];
+  if (report.primary !== undefined) {
+    primary = {
+      cursor: toCheckpointCursor(report.primary.cursor),
+      cells: toSnapshotRows(report.primary.cells),
+    };
+  }
+  return {
+    isRedrawable: report.isRedrawable,
+    isAutowrap: report.isAutowrap,
+    isOriginMode: report.isOriginMode,
+    isInsertMode: report.isInsertMode,
+    scrollRegion: report.scrollRegion,
+    cursor: toCheckpointCursor(report.cursor),
+    savedCursor: toCheckpointCursor(report.savedCursor),
+    pending: report.pending,
+    history: report.history,
+    primary,
+  };
 }
 
 function toSnapshotCell(cell: RioScreenCell): SnapshotCell {
@@ -77,8 +114,7 @@ export function createRioScreenEngineFactory(options: RioScreenFactoryOptions): 
         hash: (): ScreenHash => screen.hash(),
         frame: (): string => screen.frame(),
         capture: (lines: number): ScreenCapture => screen.capture(lines),
-        cells: (): SnapshotRow[] =>
-          screen.cells().map((row) => row.map((cell): SnapshotCell => toSnapshotCell(cell))),
+        cells: (): SnapshotRow[] => toSnapshotRows(screen.cells()),
         pen: (): CellStyle => toCellStyle(screen.pen()),
         takeReplies: (): Uint8Array => screen.takeReplies(),
         resize: (next: GridSize): void => {
@@ -90,6 +126,7 @@ export function createRioScreenEngineFactory(options: RioScreenFactoryOptions): 
         },
         modes: (): TerminalModes => screen.mode(),
         inputModes: (): string => screen.inputModes(),
+        checkpointState: (): ScreenCheckpointState => toCheckpointState(screen),
         syncDeadlineMs: (): number | undefined => screen.syncDeadlineMs(),
         tick: (): TickOutcome => screen.tick(),
         [Symbol.dispose]: (): void => {

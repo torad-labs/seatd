@@ -221,7 +221,10 @@ Never log the token.
 | Attach tokens | `mintAttachToken(seat)`, `identify(token)` |
 | Anything else | `call(verb, { args, read })` — e.g. `capture`, `readStyledScreen`, `seatInfo`, `seatProcessCheck` |
 
-`events()` has a single consumer and ends when the socket closes. For blocking verbs such as `waitFor`, use the free
+`events()` has a single consumer and ends when the socket closes. Drain it while subscribed. If more than
+8,192 events or an estimated 16 MiB would accumulate, the Bun client closes that connection rather than
+skipping events. Check `client.failure` after the stream ends. After overload, reconnect and read current
+state before continuing. For blocking verbs such as `waitFor`, use the free
 function `callWaiting({ socketPath, token, handshakeTimeoutMs? }, { verb, args?, timeoutMs, read, signal?, replySlackMs? })`.
 It uses a dedicated connection and adds `timeoutMs` to the wire arguments. For `waitFor`, pass `args: { channel }` and
 `read: readWaitForResult` from `@seatd/protocol/verb-channels`.
@@ -308,6 +311,11 @@ attach output frame carries `data`, a JSON string containing decoded terminal ou
 TypeScript client calls it `chunk`). An attach exit carries `exitCode` and `signal`.
 
 `write` takes `{"seat","bytes"}` as UTF-8 text, or `"enc":"latin1"` / `"enc":"base64"` for raw bytes.
+Success acknowledges admission, not that the application read the bytes. An unavailable or backlogged
+holder can refuse input with `BACKEND_DENIED` before it is sent. If the connection fails during a write,
+the same error code can carry a warning that delivery is uncertain. A lost reply also does not prove
+refusal. Inspect the seat before deciding whether to send input again. Keys admitted behind an active
+submit wait their turn; if delivery later fails the daemon logs it and does not replay the keys.
 
 Error codes: `MALFORMED`, `PRINCIPAL_DENIED`, `UNKNOWN_SEAT`, `SPAWN_FAILED`, `BACKEND_DENIED`, `DECLARATION_EXISTS`.
 Treat unknown codes as a generic refusal and always keep the `reason`.
@@ -454,7 +462,7 @@ typed but unconfirmed. A retry of an accepted message by its idempotency key ans
 work, also while the seat is closing, and a key a `workId` message was accepted under answers that message across the
 seat's runs: the sender decides whether to send the work again. A `sendMessage` to a run that has recorded its Done is refused
 `BACKEND_DENIED` `seat-closing`, and a new turn-inbox message to it is refused with `reason` `seat-closing`. Raw
-`write` and attach input are terminal writes and are not refused.
+`write` and attach input are terminal writes and are not refused merely because the seat recorded Done.
 
 `spawn`, `respawn`, `spawnIsolated`, `start`, `resume` and `restart` replies carry `episode`, the run the launch
 began as `seat_<episode>`, when the daemon advertises `seat-done`; the TypeScript client reads it as

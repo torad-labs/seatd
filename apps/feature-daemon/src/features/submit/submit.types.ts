@@ -26,6 +26,18 @@ export interface SeatGone {
   readonly seat: SeatName;
 }
 
+/**
+ * The seat is live but its terminal did not take this write: the holder is away, not reading, or lost. Every reason
+ * but `holderLost` is known before the write was sent, so none of its bytes reached the terminal; `holderLost` is
+ * not known, and they may have. Writes the terminal took before this one stay typed.
+ */
+export interface SeatInputRefused {
+  readonly kind: "inputRefused";
+  readonly seat: SeatName;
+  /** Why, in the seats feature's words: `holderUnreachable`, `holderBacklogged`, `holderDetached`, `holderLost`, `terminalClosed` or `tooLarge`. */
+  readonly reason: string;
+}
+
 /** A frame's hash, a u32 inside the daemon; the protocol codec renders it as hex (05-ports.md, Screen). */
 export type ScreenHash = number;
 

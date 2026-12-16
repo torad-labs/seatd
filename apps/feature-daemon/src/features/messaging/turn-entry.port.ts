@@ -101,5 +101,5 @@ export type TurnErase =
   | { readonly kind: "notErased"; readonly detail: string }
   | { readonly kind: "seatGone" };
 
-/** `sent`, or a refusal by name: `question-open`, `not-working`, `no-interrupt` or `seat-gone`. */
+/** A refused interrupt may report terminal-input-uncertain when the connection failed during handoff. */
 export type TurnInterrupt = { readonly kind: "sent" } | { readonly kind: "refused"; readonly reason: string };

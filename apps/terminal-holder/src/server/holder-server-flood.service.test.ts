@@ -1,12 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { encodeHello, encodeSpawn } from "@seatd/holder-protocol/holder-encoders";
+import {
+  type EncodedFrame,
+  encodeCheckpoint,
+  encodeHello,
+  encodeSpawn,
+} from "@seatd/holder-protocol/holder-encoders";
 import type { HolderMessage } from "@seatd/holder-protocol/holder-messages.types";
-import { HOLDER_PROTOCOL_VERSION } from "@seatd/holder-protocol/holder-protocol";
+import { HOLDER_PROTOCOL_VERSION, OUTPUT_GAP_CAPABILITY } from "@seatd/holder-protocol/holder-protocol";
 import {
   controller,
   type HolderWorld,
   holderWorld,
   nextTurn,
+  REPLAY_BYTES,
   SPAWN,
   spawnThrough,
   TOKEN,
@@ -36,15 +42,6 @@ function liveDataOf(messages: readonly HolderMessage[], id: number): string {
     .join("");
 }
 
-function liveDataBytesOf(messages: readonly HolderMessage[], id: number): number {
-  return messages
-    .filter(
-      (message: HolderMessage): message is Extract<HolderMessage, { readonly kind: "data" }> =>
-        message.kind === "data" && message.id === id,
-    )
-    .reduce((total: number, message): number => total + message.bytes.byteLength, 0);
-}
-
 function floodPayload(index: number): string {
   const label = `chunk-${String(index).padStart(2, "0")}:`;
   return label.padEnd(FLOOD_PAYLOAD_BYTES, "x");
@@ -62,6 +59,64 @@ function connectBackpressuredAfterHandover(world: HolderWorld): {
   peer.say(encodeHello({ protocol: HOLDER_PROTOCOL_VERSION, token: TOKEN, capabilities: [] }));
   return { peer, handoverCount };
 }
+
+function replay(peer: MemoryPeer): string {
+  return peer
+    .messages()
+    .filter((message) => message.kind === "replayData")
+    .map((message) => textDecoder.decode(message.bytes))
+    .join("");
+}
+
+function checkpoint(text: string): EncodedFrame {
+  return encodeCheckpoint({
+    id: 1,
+    offset: text.length,
+    cols: 80,
+    rows: 24,
+    screen: new TextEncoder().encode(text.toUpperCase()),
+  });
+}
+
+test.each([
+  { capabilities: [], expected: ["data"] },
+  { capabilities: [OUTPUT_GAP_CAPABILITY], expected: ["outputGap", "data"] },
+])(
+  "a controller missing output cannot replace the intact replay ($capabilities)",
+  async ({ capabilities, expected }) => {
+    const world = holderWorld({ maxTerminalUnsentBytes: SMALL_QUANTUM_BYTES });
+    const term = await spawnThrough(world, controller(world));
+    const stalled = connectPeer(world.server, 0);
+    stalled.say(encodeHello({ protocol: HOLDER_PROTOCOL_VERSION, token: TOKEN, capabilities }));
+    const chunks = ["a", "b", "c", "d"].map((value) => value.repeat(FLOOD_PAYLOAD_BYTES));
+    for (const chunk of chunks) {
+      term.emit(chunk);
+    }
+    stalled.makeRoom(UNLIMITED_ROOM);
+    const received = liveDataOf(stalled.messages(), 1);
+    expect(received).toBe("d".repeat(FLOOD_PAYLOAD_BYTES));
+    const kinds = stalled.messages().map((message) => message.kind);
+    expect(kinds.slice(kinds.indexOf("heldEnd") + 1)).toEqual([...expected]);
+    stalled.say(checkpoint(received));
+    const next = controller(world);
+    expect(replay(next)).toBe(chunks.join(""));
+    next.say(checkpoint(chunks.join("")));
+    expect(replay(controller(world))).toBe(chunks.join("").toUpperCase());
+  },
+);
+
+test("a truncated handover cannot be certified complete by checkpointing its surviving suffix", async () => {
+  const world = holderWorld();
+  const term = await spawnThrough(world, controller(world));
+  const text = "r".repeat(REPLAY_BYTES + 1);
+  term.emit(text);
+  const next = controller(world);
+  expect(replay(next)).toHaveLength(REPLAY_BYTES);
+  next.say(checkpoint(text));
+  const last = controller(world);
+  expect(last.messages().find((message) => message.kind === "terminal")?.replay.isTruncated).toBe(true);
+  expect(replay(last)).toBe(text.slice(1));
+});
 
 describe("per-terminal flood isolation", () => {
   test("drops only the flooding terminal's oldest unread bytes while keeping newest output and the connection up", async () => {
@@ -94,7 +149,7 @@ describe("per-terminal flood isolation", () => {
     const deliveredFlood = liveDataOf(messages, 1);
     expect(deliveredFlood).not.toContain("chunk-00:");
     expect(deliveredFlood).toContain(`chunk-${FLOOD_CHUNK_COUNT - 1}:`);
-    expect(liveDataBytesOf(messages, 1)).toBeLessThanOrEqual(SMALL_TERMINAL_CAP_BYTES);
+    expect(new TextEncoder().encode(deliveredFlood).byteLength).toBeLessThanOrEqual(SMALL_TERMINAL_CAP_BYTES);
   });
 });
 
@@ -156,7 +211,10 @@ describe("cleanup on terminal exit and controller disconnect", () => {
     });
     const setup = controller(world);
     const flooding = await spawnThrough(world, setup, { request: 1 });
-    const { peer: stalled, handoverCount } = connectBackpressuredAfterHandover(world);
+    const stalled = connectPeer(world.server, 0);
+    stalled.say(
+      encodeHello({ protocol: HOLDER_PROTOCOL_VERSION, token: TOKEN, capabilities: [OUTPUT_GAP_CAPABILITY] }),
+    );
 
     for (let index = 0; index < FLOOD_CHUNK_COUNT; index += 1) {
       flooding.emit(floodPayload(index));
@@ -166,7 +224,10 @@ describe("cleanup on terminal exit and controller disconnect", () => {
     await nextTurn();
 
     stalled.makeRoom(UNLIMITED_ROOM);
-    expect(stalled.messages().slice(handoverCount)).toEqual([
+    const frames = stalled.messages();
+    const after = frames.findIndex((frame) => frame.kind === "heldEnd") + 1;
+    expect(frames.slice(after)).toEqual([
+      { kind: "outputGap", id: 1 },
       { kind: "exited", id: 1, code: 0, signal: undefined },
     ]);
   });
@@ -191,6 +252,29 @@ describe("cleanup on terminal exit and controller disconnect", () => {
 });
 
 describe("a healthy terminal that exits under backpressure", () => {
+  test("a retained 80 KiB tail is not discarded at the old 64 KiB threshold", async () => {
+    const world = holderWorld();
+    const setup = controller(world);
+    const term = await spawnThrough(world, setup);
+    const other = await spawnThrough(world, setup, { request: SECOND_REQUEST });
+    const { peer, handoverCount } = connectBackpressuredAfterHandover(world);
+    const chunkBytes = 16_384;
+    const chunks = ["a", "b", "c", "d", "e"].map((value) => value.repeat(chunkBytes));
+    for (const chunk of chunks) {
+      term.emit(chunk);
+    }
+    other.emit("interactive");
+    term.exit(EXITED_ZERO);
+    term.endOutput();
+    await nextTurn();
+    peer.makeRoom(UNLIMITED_ROOM);
+    const tail = peer.messages().slice(handoverCount);
+    expect(liveDataOf(tail, 1) === chunks.join("")).toBe(true);
+    const ping = tail.findIndex((frame) => frame.kind === "data" && frame.id === 2);
+    expect(ping).toBeGreaterThan(0);
+    expect(ping).toBeLessThan(chunks.length);
+    expect(tail.at(-1)?.kind).toBe("exited");
+  });
   test("a healthy terminal's last output, still unsent under backpressure when it exits, goes ahead of exited", async () => {
     const world = holderWorld({
       maxTerminalUnsentBytes: SMALL_TERMINAL_CAP_BYTES,

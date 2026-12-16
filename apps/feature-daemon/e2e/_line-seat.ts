@@ -1,4 +1,5 @@
 import type { SeatExit, SeatSignal } from "#features/seats/seat.types.ts";
+import type { WriteOutcome } from "#features/seats/seat-input.types.ts";
 import type { ProcessSpawnFailure, ProcessSpec, SeatProcess } from "#features/seats/seat-launcher.port.ts";
 import { ok, type Result } from "#kernel/result.ts";
 import type { BootOptions } from "./_harness.ts";
@@ -64,11 +65,12 @@ function createLineSeat(pid: number): { readonly controls: LineSeat; readonly se
     seatProcess: {
       pid,
       exited,
-      write: (bytes: Uint8Array): void => {
+      write: (bytes: Uint8Array): WriteOutcome => {
         const keys = decoder.decode(bytes);
         typed.push(keys);
         edit(keys);
         redraw();
+        return ok();
       },
       resize: () => undefined,
       signal: (signal: SeatSignal): void => {

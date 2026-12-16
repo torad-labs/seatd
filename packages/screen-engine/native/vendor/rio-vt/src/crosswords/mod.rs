@@ -1100,6 +1100,31 @@ impl<U: EventListener> Crosswords<U> {
         pos
     }
 
+    /// seatd patch: the grid a program is not drawing on: the primary one while the alternate
+    /// screen is active, the alternate one otherwise.
+    pub fn inactive_grid(&self) -> &Grid<Square> {
+        &self.inactive_grid
+    }
+
+    /// seatd patch: the rows DECSTBM confines scrolling to, the first row and one past the last.
+    pub fn scroll_region(&self) -> Range<Line> {
+        self.scroll_region.clone()
+    }
+
+    /// seatd patch: the character set (G0 to G3) that printing now reads through.
+    pub fn active_charset(&self) -> CharsetIndex {
+        self.active_charset
+    }
+
+    /// seatd patch: whether the tab stops are the eight-column defaults.
+    pub fn has_default_tab_stops(&self) -> bool {
+        self.tabs
+            .tabs
+            .iter()
+            .enumerate()
+            .all(|(column, is_stop)| *is_stop == (column % INITIAL_TABSTOPS == 0))
+    }
+
     #[inline]
     pub fn semantic_escape_chars(&self) -> &str {
         &self.semantic_escape_chars

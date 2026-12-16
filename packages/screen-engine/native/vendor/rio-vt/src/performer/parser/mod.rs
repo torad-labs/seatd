@@ -154,10 +154,49 @@ impl OscBuffer {
     }
 }
 
+/// seatd patch: what the parser has taken in and not yet acted on, for a screen checkpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pending {
+    /// Between sequences, with no part of a character waiting.
+    None,
+    /// Between sequences, inside a UTF-8 character: the bytes of it received so far.
+    Utf8 { bytes: [u8; 4], len: usize },
+    /// Inside an escape, CSI or OSC sequence, none of which acts until its final byte.
+    Sequence,
+    /// Inside a DCS, APC, SOS or PM string, whose parts have already been acted on or dropped.
+    String,
+}
+
 impl Parser {
     /// Create a new parser in the ground state.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// seatd patch: what this parser has taken in and not yet acted on.
+    pub fn pending(&self) -> Pending {
+        match self.state {
+            State::Ground if self.partial_utf8_len == 0 => Pending::None,
+            State::Ground => Pending::Utf8 {
+                bytes: self.partial_utf8,
+                len: self.partial_utf8_len,
+            },
+            State::CsiEntry
+            | State::CsiIgnore
+            | State::CsiIntermediate
+            | State::CsiParam
+            | State::Escape
+            | State::EscapeIntermediate
+            | State::OscString => Pending::Sequence,
+            State::DcsEntry
+            | State::DcsIgnore
+            | State::DcsIntermediate
+            | State::DcsParam
+            | State::DcsPassthrough
+            | State::SosString
+            | State::ApcString
+            | State::PmString => Pending::String,
+        }
     }
 
     #[inline]

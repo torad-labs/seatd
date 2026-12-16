@@ -4,13 +4,14 @@ import type {
   RioScreenCapture,
   RioScreenCellRow,
   RioScreenCellStyle,
+  RioScreenCheckpoint,
   RioScreenOptions,
   RioScreenTick,
   ScreenCursor,
   ScreenLibraryLookup,
   ScreenMode,
 } from "./rio-screen.types.ts";
-import { decodeCells, decodePen } from "./rio-screen-cells.ts";
+import { decodeCells, decodeCheckpoint, decodePen } from "./rio-screen-cells.ts";
 import { type NativeScreenApi, NativeScreenPanicError, openLibrary } from "./rio-screen-ffi.ts";
 import { screenLibraryLookupOf } from "./rio-screen-library.ts";
 
@@ -36,6 +37,7 @@ const INITIAL_BUFFER_BYTES = 65_536;
 const CAPTURE_BUFFER_BYTES = 131_073;
 const MAX_CAPTURE_LINES = 10_000;
 const DEFAULT_SCROLLBACK_LINES = 10_000;
+const CHECKPOINT_BUFFER_HEADROOM = 1.25;
 const NO_BYTES = new Uint8Array(0);
 const decoder = new TextDecoder();
 const requireGridSide = (label: string, value: number): void => {
@@ -204,6 +206,19 @@ export class RioScreen implements Disposable {
     return this.#call((screen) =>
       decoder.decode(this.#buffer.subarray(0, this.#native.inputModes(screen, this.#buffer))),
     );
+  }
+
+  /** The state a redraw cannot read from cells, cursor, modes or pen, and the bytes the parser is part way through. */
+  checkpoint(): RioScreenCheckpoint {
+    return this.#call((screen) => {
+      let length = this.#native.checkpoint(screen, this.#buffer);
+      if (length > this.#buffer.length) {
+        // History grows between reads, so keep room for it: a second read costs as much as the first.
+        this.#buffer = new Uint8Array(Math.ceil(length * CHECKPOINT_BUFFER_HEADROOM));
+        length = this.#native.checkpoint(screen, this.#buffer);
+      }
+      return decodeCheckpoint(this.#buffer.subarray(0, length));
+    });
   }
 
   /** Milliseconds (rounded up) until a buffered DECSET 2026 update is due, 0 when due, undefined when none.

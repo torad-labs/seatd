@@ -1,104 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { encodeCheckpoint } from "@seatd/holder-protocol/holder-encoders";
-import { createHolderFrameDecoder } from "@seatd/holder-protocol/holder-frames";
-import { EXACT_STOP_CAPABILITY } from "@seatd/holder-protocol/holder-protocol";
-import type {
-  HolderConnection,
-  HolderDisconnect,
-  HolderRefusal,
-  TerminalSpawn,
-} from "#features/seats/terminal-holder.port.ts";
-import { parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
-import type { Result } from "#kernel/result.ts";
+import { EXACT_STOP_CAPABILITY, OUTPUT_GAP_CAPABILITY } from "@seatd/holder-protocol/holder-protocol";
+import { CHECKPOINT_GRID, createFakeSocket, liveSession, SPAWN_REQUEST } from "./_holder-session-world.ts";
 import { connectionOf } from "./holder-connection.ts";
-import { createSession, flush, type Session, type SessionSocket, send } from "./holder-session-state.ts";
+import { flush, send } from "./holder-session-state.ts";
 
 const encoder = new TextEncoder();
 const DETACH_DRAIN_MS = 500;
-const CHECKPOINT_GRID = { cols: 80, rows: 24 };
-const ROOT = parseAbsolutePath("/");
-if (!ROOT.ok) {
-  throw new Error("/ is not an absolute path");
-}
-const SPAWN_REQUEST: TerminalSpawn = {
-  argv: ["/usr/bin/true"],
-  cwd: ROOT.value,
-  env: {},
-  size: CHECKPOINT_GRID,
-  terminalName: "xterm-256color",
-  tag: { seat: "eli-1" },
-};
-
-interface FakeSocket {
-  readonly socket: SessionSocket;
-  readonly written: Uint8Array[];
-  endCount: number;
-  flushCount: number;
-  writeBehavior: "full" | "prefix" | "backpressured" | "minus-one" | "throw";
-}
-
-function createFakeSocket(): FakeSocket {
-  const written: Uint8Array[] = [];
-  const fake: FakeSocket = {
-    written,
-    endCount: 0,
-    flushCount: 0,
-    writeBehavior: "full",
-    socket: {
-      write: (bytes: Uint8Array): number => {
-        if (fake.writeBehavior === "minus-one") {
-          return -1;
-        }
-        if (fake.writeBehavior === "throw") {
-          throw new Error("EPIPE");
-        }
-        if (fake.writeBehavior === "backpressured") {
-          return 0;
-        }
-        if (fake.writeBehavior === "prefix") {
-          written.push(bytes.slice(0, 1));
-          return 1;
-        }
-        written.push(Uint8Array.from(bytes));
-        return bytes.byteLength;
-      },
-      flush: (): void => {
-        fake.flushCount += 1;
-      },
-      end: (): void => {
-        fake.endCount += 1;
-      },
-    },
-  };
-  return fake;
-}
-
-function liveSession(fake: FakeSocket): {
-  readonly session: Session;
-  readonly disconnected: HolderDisconnect[];
-} {
-  const disconnected: HolderDisconnect[] = [];
-  const answer = Promise.withResolvers<Result<HolderConnection, HolderRefusal>>();
-  const session = createSession({
-    logger: createMemoryLogger(),
-    clock: createManualClock(),
-    events: {
-      output: (): void => undefined,
-      exited: (): void => undefined,
-      stopping: (): void => undefined,
-      disconnected: (cause: HolderDisconnect): void => {
-        disconnected.push(cause);
-      },
-    },
-    socket: fake.socket,
-    decoder: createHolderFrameDecoder(),
-    answer,
-  });
-  session.phase = { kind: "live" };
-  return { session, disconnected };
-}
 
 describe("holder session socket write failure", () => {
   test("socket.write() returning -1 ends the session as a connection failure instead of looping", () => {
@@ -160,7 +68,7 @@ describe("holder session detach drain", () => {
       welcome: {
         protocol: 1,
         holder: { pid: 100, instance: "i1", startedAt: 1 },
-        capabilities: [],
+        capabilities: [OUTPUT_GAP_CAPABILITY],
         replayBytes: 1024,
       },
       held: [],
@@ -184,7 +92,7 @@ describe("holder session detach drain", () => {
 });
 
 describe("holder session after its detach frame", () => {
-  test("nothing is sent after the detach frame: later writes are dropped and a later spawn fails at once", async () => {
+  test("nothing is sent after the detach frame: later writes are refused and a later spawn fails at once", async () => {
     const fake = createFakeSocket();
     fake.writeBehavior = "backpressured";
     const { session } = liveSession(fake);
@@ -192,7 +100,7 @@ describe("holder session after its detach frame", () => {
       welcome: {
         protocol: 1,
         holder: { pid: 100, instance: "i1", startedAt: 1 },
-        capabilities: [],
+        capabilities: [OUTPUT_GAP_CAPABILITY],
         replayBytes: 1024,
       },
       held: [],
@@ -200,7 +108,7 @@ describe("holder session after its detach frame", () => {
 
     const draining = connection.detachAndDrain?.(DETACH_DRAIN_MS);
     expect(session.unsent).toHaveLength(1);
-    connection.write(1, encoder.encode("late"));
+    expect(connection.write(1, encoder.encode("late"))).toEqual({ ok: false, error: "holderDetached" });
     connection.checkpoint(1, { offset: 0, size: CHECKPOINT_GRID, screen: encoder.encode("ABC") });
     expect(session.unsent).toHaveLength(1);
     expect(await connection.spawn(SPAWN_REQUEST)).toMatchObject({ ok: false });

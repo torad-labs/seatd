@@ -8,12 +8,14 @@ use std::rc::Rc;
 use rio_vt::ansi::CursorShape;
 use rio_vt::config::colors::{AnsiColor, ColorRgb, NamedColor};
 use rio_vt::crosswords::pos::{Column, Line, Pos};
-use rio_vt::crosswords::grid::Dimensions;
-use rio_vt::crosswords::square::Wide;
+use rio_vt::crosswords::grid::{Dimensions, Grid};
+use rio_vt::crosswords::pos::{CharsetIndex, Charsets, Cursor};
+use rio_vt::crosswords::square::{Square, Wide};
 use rio_vt::crosswords::style::{Style, StyleFlags, UnderlineKind};
 use rio_vt::crosswords::{Crosswords, CrosswordsSize, Mode};
 use rio_vt::event::{EventListener, RioEvent, WindowId, WindowSize};
 use rio_vt::performer::handler::Processor;
+use rio_vt::performer::parser::Pending;
 use rio_vt::time::Instant;
 
 mod input_modes;
@@ -24,6 +26,15 @@ const QUERYABLE_COLORS: usize = NamedColor::Cursor as usize + 1;
 /// Hard ceiling on pending PTY replies accumulated before `sd_take_replies` drains them, preventing
 /// terminal query amplification from exhausting daemon memory or flooding the PTY.
 const MAX_REPLY_BYTES: usize = 1_048_576;
+/// Most bytes kept of a sequence the parser is inside of, so a checkpoint can carry them. A longer one is
+/// not carried, and the checkpoint says it cannot be redrawn.
+const MAX_PENDING_BYTES: usize = 4096;
+/// Most history rows a checkpoint carries, and the byte count at which it stops adding them: the bounds of
+/// `sd_capture`'s public reads, so a screen rebuilt from the rows truncates a capture exactly when this one does.
+const MAX_HISTORY_ROWS: usize = 10_000;
+const MAX_HISTORY_BYTES: usize = 131_072;
+/// More history bytes than a checkpoint may carry. Reaching this means a row too long to keep, and it is not redrawable.
+const MAX_HISTORY_REPORT_BYTES: usize = 262_144;
 /// Sentinel returned by `sd_feed`, `sd_tick`, and `sd_resize` when a panic occurs or a screen is already poisoned.
 const NATIVE_ERROR_U32: u32 = u32::MAX;
 /// Sentinel returned by `sd_sync_deadline_ms` when a panic occurs or a screen is already poisoned.
@@ -168,6 +179,11 @@ pub struct Screen {
     term: Crosswords<Replies>,
     parser: Processor,
     replies: Replies,
+    /// The bytes of the sequence or character the parser is inside of, from its first byte: what a
+    /// checkpoint must carry because the redraw cannot say it. Empty between sequences.
+    pending: Vec<u8>,
+    /// The sequence the parser is inside of is longer than `MAX_PENDING_BYTES` or began out of sight.
+    pending_lost: bool,
     text_dirty: bool,
     poisoned: bool,
     frame: String,
@@ -192,6 +208,8 @@ impl Screen {
             term,
             parser: Processor::default(),
             replies,
+            pending: Vec::new(),
+            pending_lost: false,
             text_dirty: true,
             poisoned: false,
             frame: String::new(),
@@ -207,6 +225,58 @@ impl Screen {
     /// scanning or buffering happens here.
     fn feed(&mut self, data: &[u8]) {
         self.parser.advance(&mut self.term, data);
+        self.track_pending(data);
+    }
+
+    /// Keeps the bytes of what the parser is inside of after `data`. An ESC restarts the parser from
+    /// every state, so the sequence it is inside of begins at the last ESC in `data`, or goes on from
+    /// the bytes already kept when `data` has none. Bytes a synchronized update holds back are not
+    /// the parser's yet, and are left out.
+    fn track_pending(&mut self, data: &[u8]) {
+        match self.parser.pending() {
+            Pending::None => {
+                self.pending.clear();
+                self.pending_lost = false;
+            }
+            Pending::Utf8 { bytes, len } => {
+                self.pending.clear();
+                self.pending_lost = false;
+                self.pending.extend_from_slice(&bytes[..len]);
+            }
+            Pending::Sequence | Pending::String => {
+                match data.iter().rposition(|byte| *byte == 0x1b) {
+                    Some(start) => {
+                        self.pending.clear();
+                        self.pending_lost = false;
+                        self.keep_pending(&data[start..]);
+                    }
+                    None if self.pending.is_empty() => self.pending_lost = true,
+                    None => self.keep_pending(data),
+                }
+            }
+        }
+    }
+
+    /// The bytes from the last ESC of `held`, cut just past the most a checkpoint keeps, which is all
+    /// `track_pending` needs of bytes the parser is about to take.
+    fn pending_tail(&self, held: &[u8]) -> Vec<u8> {
+        let Some(start) = held.iter().rposition(|byte| *byte == 0x1b) else {
+            return Vec::new();
+        };
+        let tail = &held[start..];
+        tail[..tail.len().min(MAX_PENDING_BYTES + 1)].to_vec()
+    }
+
+    fn keep_pending(&mut self, bytes: &[u8]) {
+        if self.pending_lost {
+            return;
+        }
+        if self.pending.len() + bytes.len() > MAX_PENDING_BYTES {
+            self.pending.clear();
+            self.pending_lost = true;
+            return;
+        }
+        self.pending.extend_from_slice(bytes);
     }
 
     /// Rebuild the plain frame exactly like the legacy model: each visible row
@@ -254,27 +324,6 @@ impl Screen {
         }
     }
 
-    /// One physical row as plain text, including combining marks and excluding wide spacers.
-    fn plain_row(&self, line: i32) -> String {
-        let grid = &self.term.grid;
-        let row = &grid[Line(line)];
-        let mut text = String::new();
-        for x in 0..self.term.columns() {
-            let sq = row[Column(x)];
-            if matches!(sq.wide(), Wide::Spacer | Wide::LeadingSpacer) {
-                continue;
-            }
-            let c = sq.c();
-            text.push(if c == '\0' { ' ' } else { c });
-            if let Some(extras) = sq.extras_id_checked().and_then(|id| grid.extras_table.get(id)) {
-                text.extend(&extras.zerowidth);
-            }
-        }
-        text.truncate(text.trim_end_matches(' ').len());
-        text.push('\n');
-        text
-    }
-
     /// Latest physical rows in chronological order. Work and allocation are bounded by the
     /// requested line count and byte budget, regardless of the history the terminal has retained.
     fn capture(&self, lines: usize, cap: usize) -> (String, bool) {
@@ -285,7 +334,7 @@ impl Screen {
         let mut used = 0;
         for offset in 0..count {
             let line = self.term.screen_lines() as i32 - 1 - offset as i32;
-            let row = self.plain_row(line);
+            let row = plain_row(&self.term.grid, line);
             if used + row.len() > cap {
                 let mut start = row.len().saturating_sub(cap - used);
                 while start < row.len() && !row.is_char_boundary(start) {
@@ -333,35 +382,87 @@ impl Screen {
     }
 
     fn cell_snapshot(&self) -> Vec<u8> {
-        let rows = self.term.screen_lines();
-        let cols = self.term.columns();
-        let grid = &self.term.grid;
-        let mut out = Vec::with_capacity(8 + rows * cols * 24);
-        out.extend_from_slice(&(cols as u32).to_le_bytes());
-        out.extend_from_slice(&(rows as u32).to_le_bytes());
-        for y in 0..rows {
-            let line = Line(y as i32);
-            let row = &grid[line];
-            for x in 0..cols {
-                let column = Column(x);
-                let sq = row[column];
-                let width = match sq.wide() {
-                    Wide::Wide => 2,
-                    Wide::Narrow => 1,
-                    Wide::Spacer | Wide::LeadingSpacer => 0,
-                };
-                // A continuation owns no glyph; the crop blanks it at an edge and skips it inside.
-                let text: String = if width == 0 {
-                    String::new()
-                } else {
-                    grid.cell_text(Pos::new(line, column)).filter(|c| *c != '\0').collect()
-                };
-                let text_bytes = text.as_bytes();
-                out.extend_from_slice(&(text_bytes.len() as u32).to_le_bytes());
-                out.extend_from_slice(text_bytes);
-                out.push(width);
-                append_style(&mut out, grid.style_of(&sq));
+        grid_cells(&self.term.grid)
+    }
+
+    /// Which of the bytes the parser is inside of a checkpoint can carry, or none at all when the
+    /// sequence cannot be said again: a string already acted on, one too long to keep, or one a
+    /// control byte inside it has already acted on.
+    fn carried_pending(&self) -> Option<&[u8]> {
+        match self.parser.pending() {
+            Pending::None => return Some(&[]),
+            Pending::String => return None,
+            Pending::Utf8 { .. } => {}
+            Pending::Sequence => {
+                if self.pending.iter().skip(1).any(|byte| *byte < 0x20) {
+                    return None;
+                }
             }
+        }
+        if self.pending_lost {
+            return None;
+        }
+        Some(&self.pending)
+    }
+
+    /// True when nothing the redraw cannot say changes what the next bytes do: every character set is
+    /// ASCII with the first selected, and the tab stops are the defaults.
+    fn is_state_redrawable(&self) -> bool {
+        let term = &self.term;
+        let plain = Charsets::default();
+        term.active_charset() == CharsetIndex::default()
+            && term.has_default_tab_stops()
+            && term.grid.cursor.charsets == plain
+            && term.grid.saved_cursor.charsets == plain
+            && term.inactive_grid().cursor.charsets == plain
+    }
+
+    /// Everything a redraw needs beyond the visible cells and the modes `sd_mode` reports. Layout,
+    /// little-endian: u8 redrawable; u8 flags (bit 0 autowrap, 1 origin mode, 2 insert mode,
+    /// 3 alternate screen active); u16 first scroll row and u16 one past the last; the active cursor
+    /// and its saved cursor, each u16 column, u16 row, u8 wrap pending, the 19-byte style; u16 count
+    /// and the bytes the parser is inside of; u32 count and u32 length of the primary screen's newest
+    /// history rows, oldest first, as their text with each row's newline (`history_rows`); and, only on the
+    /// alternate screen, the primary screen's cursor and then its cells in the `sd_cells` layout.
+    fn checkpoint_report(&self) -> Vec<u8> {
+        let term = &self.term;
+        let mode = term.mode();
+        let carried = self.carried_pending();
+        let is_alt = mode.contains(Mode::ALT_SCREEN);
+        let mut flags = 0u8;
+        if mode.contains(Mode::LINE_WRAP) {
+            flags |= 1;
+        }
+        if mode.contains(Mode::ORIGIN) {
+            flags |= 2;
+        }
+        if mode.contains(Mode::INSERT) {
+            flags |= 4;
+        }
+        if is_alt {
+            flags |= 8;
+        }
+        let region = term.scroll_region();
+        // The primary screen keeps the history, whichever screen the program is drawing on.
+        let primary = if is_alt { term.inactive_grid() } else { &term.grid };
+        let (history, is_history_whole) = history_rows(primary);
+        let mut out = Vec::with_capacity(96);
+        out.push(u8::from(carried.is_some() && is_history_whole && self.is_state_redrawable()));
+        out.push(flags);
+        out.extend_from_slice(&(region.start.0.max(0) as u16).to_le_bytes());
+        out.extend_from_slice(&(region.end.0.max(0) as u16).to_le_bytes());
+        append_cursor(&mut out, &term.grid.cursor);
+        append_cursor(&mut out, &term.grid.saved_cursor);
+        let carried = carried.unwrap_or(&[]);
+        out.extend_from_slice(&(carried.len() as u16).to_le_bytes());
+        out.extend_from_slice(carried);
+        out.extend_from_slice(&(history.len() as u32).to_le_bytes());
+        let text = history.concat();
+        out.extend_from_slice(&(text.len() as u32).to_le_bytes());
+        out.extend_from_slice(text.as_bytes());
+        if is_alt {
+            append_cursor(&mut out, &term.inactive_grid().cursor);
+            out.extend_from_slice(&grid_cells(term.inactive_grid()));
         }
         out
     }
@@ -378,6 +479,86 @@ impl Screen {
         }
         changed
     }
+}
+
+/// One physical row of `grid` as plain text, including combining marks and excluding wide spacers.
+fn plain_row(grid: &Grid<Square>, line: i32) -> String {
+    let row = &grid[Line(line)];
+    let mut text = String::new();
+    for x in 0..grid.columns() {
+        let sq = row[Column(x)];
+        if matches!(sq.wide(), Wide::Spacer | Wide::LeadingSpacer) {
+            continue;
+        }
+        let c = sq.c();
+        text.push(if c == '\0' { ' ' } else { c });
+        if let Some(extras) = sq.extras_id_checked().and_then(|id| grid.extras_table.get(id)) {
+            text.extend(&extras.zerowidth);
+        }
+    }
+    text.truncate(text.trim_end_matches(' ').len());
+    text.push('\n');
+    text
+}
+
+/// The newest complete history rows of `grid`, oldest first, each with its newline, and false when they are
+/// too long to carry. It takes at most `MAX_HISTORY_ROWS`, and stops once the rows alone reach
+/// `MAX_HISTORY_BYTES`, the last of them whole, so the visible rows after them push a capture past its bound.
+fn history_rows(grid: &Grid<Square>) -> (Vec<String>, bool) {
+    let mut rows = Vec::new();
+    let mut bytes = 0;
+    for age in 1..=grid.history_size().min(MAX_HISTORY_ROWS) {
+        let row = plain_row(grid, -(age as i32));
+        bytes += row.len();
+        rows.push(row);
+        if bytes >= MAX_HISTORY_BYTES {
+            break;
+        }
+    }
+    rows.reverse();
+    (rows, bytes <= MAX_HISTORY_REPORT_BYTES)
+}
+
+/// The cells of one grid in the `sd_cells` layout: every visible cell with its text, width and style.
+fn grid_cells(grid: &Grid<Square>) -> Vec<u8> {
+    let rows = grid.screen_lines();
+    let cols = grid.columns();
+    let mut out = Vec::with_capacity(8 + rows * cols * 24);
+    out.extend_from_slice(&(cols as u32).to_le_bytes());
+    out.extend_from_slice(&(rows as u32).to_le_bytes());
+    for y in 0..rows {
+        let line = Line(y as i32);
+        let row = &grid[line];
+        for x in 0..cols {
+            let column = Column(x);
+            let sq = row[column];
+            let width = match sq.wide() {
+                Wide::Wide => 2,
+                Wide::Narrow => 1,
+                Wide::Spacer | Wide::LeadingSpacer => 0,
+            };
+            // A continuation owns no glyph; the crop blanks it at an edge and skips it inside.
+            let text: String = if width == 0 {
+                String::new()
+            } else {
+                grid.cell_text(Pos::new(line, column)).filter(|c| *c != '\0').collect()
+            };
+            let text_bytes = text.as_bytes();
+            out.extend_from_slice(&(text_bytes.len() as u32).to_le_bytes());
+            out.extend_from_slice(text_bytes);
+            out.push(width);
+            append_style(&mut out, grid.style_of(&sq));
+        }
+    }
+    out
+}
+
+/// One cursor of a checkpoint: column, row, whether the next character wraps first, and its pen.
+fn append_cursor(out: &mut Vec<u8>, cursor: &Cursor<Square>) {
+    out.extend_from_slice(&(cursor.pos.col.0 as u16).to_le_bytes());
+    out.extend_from_slice(&(cursor.pos.row.0.max(0) as u16).to_le_bytes());
+    out.push(u8::from(cursor.should_wrap));
+    append_style(out, cursor.pending_style);
 }
 
 /// Appends the style layout shared by the cell snapshot and the current SGR pen: foreground and
@@ -585,7 +766,10 @@ pub unsafe extern "C" fn sd_tick(s: *mut Screen) -> u32 {
             return 0;
         }
         let held_bytes = s.parser.sync_bytes_count();
+        // The held bytes reach the parser only now, so what it is left inside of begins in them.
+        let held_tail = s.pending_tail(s.parser.sync_bytes());
         s.parser.stop_sync(&mut s.term);
+        s.track_pending(&held_tail);
         let is_damaged = s.take_damage();
         if held_bytes == 0 {
             return 0;
@@ -938,6 +1122,37 @@ pub unsafe extern "C" fn sd_input_modes(s: *mut Screen, out: *mut u8, cap: usize
     }
 }
 
+/// Copy what a redraw needs beyond `sd_cells`, `sd_cursor`, `sd_mode` and `sd_pen` (see `checkpoint_report`).
+/// Returns its full length; if it exceeds `cap`, nothing is written, as for `sd_frame`. Reading changes no
+/// state. Returns `usize::MAX` on null/poisoned screen or panic.
+/// # Safety
+/// `s` must be live and `out` must point to `cap` writable bytes when `cap > 0`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sd_checkpoint(s: *mut Screen, out: *mut u8, cap: usize) -> usize {
+    if s.is_null() {
+        return NATIVE_ERROR_USIZE;
+    }
+    // SAFETY: the caller guarantees `s` is live.
+    let s = unsafe { &mut *s };
+    if s.poisoned {
+        return NATIVE_ERROR_USIZE;
+    }
+    match catch_unwind(AssertUnwindSafe(|| {
+        let bytes = s.checkpoint_report();
+        if !bytes.is_empty() && bytes.len() <= cap && !out.is_null() {
+            // SAFETY: `out` is non-null with room for `cap` bytes and buffers are distinct.
+            unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len()) };
+        }
+        bytes.len()
+    })) {
+        Ok(len) => len,
+        Err(_) => {
+            s.poisoned = true;
+            NATIVE_ERROR_USIZE
+        }
+    }
+}
+
 #[cfg(test)]
 mod ffi_safety_tests {
     use super::*;
@@ -980,6 +1195,75 @@ mod ffi_safety_tests {
             assert!(drained.ends_with(b"R"));
             sd_free(screen);
         }
+    }
+
+    #[test]
+    fn checkpoint_carries_what_the_parser_is_part_way_through_and_nothing_longer_than_it_keeps() {
+        let mut screen = Screen::new(8, 3, 10);
+        let report = |screen: &Screen| screen.carried_pending().map(|bytes| bytes.to_vec());
+        screen.feed(b"abc");
+        assert_eq!(report(&screen), Some(vec![]));
+        // A character cut after two of its four bytes, then an escape, a CSI cut after its parameters.
+        screen.feed(&"\u{1F30E}".as_bytes()[..2]);
+        assert_eq!(report(&screen), Some("\u{1F30E}".as_bytes()[..2].to_vec()));
+        screen.feed(&"\u{1F30E}".as_bytes()[2..]);
+        screen.feed(b"x\x1b[3");
+        screen.feed(b"1;");
+        assert_eq!(report(&screen), Some(b"\x1b[31;".to_vec()));
+        screen.feed(b"mz");
+        assert_eq!(report(&screen), Some(vec![]));
+        // A DCS string has acted on its parts; an OSC longer than the bound is not kept.
+        screen.feed(b"\x1bP1$r");
+        assert_eq!(report(&screen), None);
+        screen.feed(b"\x1b\\");
+        screen.feed(b"\x1b]0;");
+        screen.feed(&vec![b't'; MAX_PENDING_BYTES]);
+        assert_eq!(report(&screen), None);
+        screen.feed(b"\x07");
+        assert_eq!(report(&screen), Some(vec![]));
+    }
+
+    #[test]
+    fn checkpoint_carries_what_a_flushed_synchronized_update_left_the_parser_inside_of() {
+        let mut screen = Screen::new(8, 3, 10);
+        screen.feed(b"\x1b[?2026h");
+        screen.feed(b"ab\x1b[3");
+        assert!(screen.parser.sync_bytes_count() > 0);
+        let tail = screen.pending_tail(screen.parser.sync_bytes());
+        screen.parser.stop_sync(&mut screen.term);
+        screen.track_pending(&tail);
+        assert_eq!(screen.carried_pending().map(|bytes| bytes.to_vec()), Some(b"\x1b[3".to_vec()));
+        screen.feed(b"1mX");
+        assert_eq!(screen.carried_pending().map(|bytes| bytes.to_vec()), Some(vec![]));
+    }
+
+    #[test]
+    fn checkpoint_history_stops_at_the_capture_bounds_with_the_last_row_whole() {
+        // Past the byte bound: 1,500 rows of 120 characters is about 181 KB of history.
+        let mut wide = Screen::new(200, 3, 10_000);
+        for index in 0..1_500 {
+            wide.feed(format!("{index:04}{}\r\n", "x".repeat(116)).as_bytes());
+        }
+        let (rows, is_whole) = history_rows(&wide.term.grid);
+        let bytes: usize = rows.iter().map(String::len).sum();
+        assert!(is_whole);
+        assert!(bytes >= MAX_HISTORY_BYTES && bytes < MAX_HISTORY_BYTES + 121);
+        assert!(rows.iter().all(|row| row.len() == 121));
+        assert!(rows.last().unwrap().starts_with("1497"));
+        // Past the row bound: short rows, 10,500 of them, keep the newest 10,000 history rows.
+        let mut tall = Screen::new(8, 3, 20_000);
+        for index in 0..10_500 {
+            tall.feed(format!("{index}\r\n").as_bytes());
+        }
+        let (rows, is_whole) = history_rows(&tall.term.grid);
+        assert!(is_whole);
+        assert_eq!(rows.len(), MAX_HISTORY_ROWS);
+        assert_eq!(rows.last().map(String::as_str), Some("10498\n"));
+        // Nothing is kept short of a bound, and the primary screen's rows are kept under the alternate one.
+        let mut short = Screen::new(8, 2, 100);
+        short.feed(b"one\r\ntwo\r\nthree\x1b[?1049hmenu");
+        let (rows, _) = history_rows(short.term.inactive_grid());
+        assert_eq!(rows, vec!["one\n".to_owned()]);
     }
 
     #[test]
@@ -1078,6 +1362,7 @@ mod ffi_safety_tests {
             assert_eq!(sd_cursor(screen), NATIVE_ERROR_U32);
             assert_eq!(sd_mode(screen), NATIVE_ERROR_U32);
             assert_eq!(sd_input_modes(screen, out.as_mut_ptr(), out.len()), NATIVE_ERROR_USIZE);
+            assert_eq!(sd_checkpoint(screen, out.as_mut_ptr(), out.len()), NATIVE_ERROR_USIZE);
             assert_eq!(sd_sync_deadline_ms(screen), NATIVE_ERROR_I32);
             assert_eq!(sd_tick(screen), NATIVE_ERROR_U32);
             sd_free(screen);
