@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
-import { AUTHENTICATED_IDLE_TIMEOUT_MS } from "@seatd/protocol/limits";
 import type { SeatRow } from "@seatd/protocol/verb-results-roster";
 import { awaitValue } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
@@ -10,9 +9,9 @@ import { memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
 /*
  * `seatd rename` on a running pipe seat (33-session-names.md section 5, 32-pipe-seats.md section 4): a real
  * `seatd-pipe` runs a program as seat `desk`, as Claude Desktop starts one, and a caller gives it a name of its own.
- * The seat is listed by that name, still answers to the one its launcher registered, and keeps the new one when its
- * launcher loses its connection and registers the same process again, and when the daemon restarts under it. A name
- * another seat or a declaration holds, and one no seat may have, are refused, and change nothing.
+ * The seat is listed by that name and still answers to the one its launcher registered. A name another seat or a
+ * declaration holds, and one no seat may have, are refused, and change nothing. How the seat keeps its new name across
+ * its launcher's reconnect, a stop of seatd and a restart is in pipe-seat-rename-restart.e2e.test.ts.
  */
 
 const PIPE_ENTRY = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
@@ -20,21 +19,13 @@ const PROGRAM = ["/bin/sh", "-c", 'while read line; do echo "got $line"; done'];
 const LAUNCHED = "desk";
 const RENAMED = "desk-reviews";
 const EXIT_REFUSED = 4;
-/** What the launcher says once it registered its process again with a seatd that answered. */
-const REGISTERED_AGAIN = `seat ${LAUNCHED} registered again`;
 
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
 const rig = memoryHolderRig(cleanups);
 
-interface Desk {
-  readonly launcher: Bun.Subprocess<"pipe", "pipe", "pipe">;
-  /** Everything the launcher wrote to its standard error so far. */
-  stderr(): string;
-}
-
-/** `seatd-pipe --name desk` running the program, its standard error read as it comes. */
-async function launchDesk(home: DaemonHome): Promise<Desk> {
+/** `seatd-pipe --name desk` running the program, its standard error drained as it comes. */
+async function launchDesk(home: DaemonHome): Promise<void> {
   const workDir = `${home.dir}/work`;
   await Bun.spawn(["mkdir", "-p", workDir]).exited;
   const launcher = Bun.spawn([process.execPath, PIPE_ENTRY, "--name", LAUNCHED, "--", ...PROGRAM], {
@@ -44,18 +35,11 @@ async function launchDesk(home: DaemonHome): Promise<Desk> {
     stdout: "pipe",
     stderr: "pipe",
   });
-  let written = "";
-  const decoder = new TextDecoder();
-  const reading = (async (): Promise<void> => {
-    for await (const chunk of launcher.stderr) {
-      written += decoder.decode(chunk, { stream: true });
-    }
-  })();
+  const draining = new Response(launcher.stderr).text();
   cleanups.add(async () => {
     launcher.kill();
-    await reading;
+    await draining;
   });
-  return { launcher, stderr: () => written };
 }
 
 /** One `seatd` run against the daemon, as a person types it. */
@@ -129,46 +113,6 @@ test(
     }
     expect((await namesListed(daemon)).toSorted()).toEqual([RENAMED, "eli-1"]);
     expect(await deskRow(daemon, RENAMED)).toMatchObject({ launchedAs: LAUNCHED, pid: before.pid });
-  },
-  LONG_TEST_TIMEOUT_MS,
-);
-
-test(
-  "a renamed pipe seat keeps its name when its launcher loses its connection, and across a restart of seatd",
-  async () => {
-    const home = await rig.freshHome();
-    const holder = memoryHolder();
-    const first = await rig.bootOver(home, holder);
-    const desk = await launchDesk(home);
-    const before = await deskRow(first, LAUNCHED);
-    unwrap(await first.host.seatRename(LAUNCHED, RENAMED));
-
-    // Every connection idle past its lease is closed, the launcher's held one among them, so it connects again and,
-    // asking `identify`, hears the seat's new name: it registers the same process under the one it launched.
-    first.root.clock.advance(AUTHENTICATED_IDLE_TIMEOUT_MS + 1);
-    const host = await first.connect(first.hostToken);
-    cleanups.add(() => host.close());
-    const reconnected = { root: first.root, host };
-    await awaitValue(reconnected, () => desk.stderr().includes(REGISTERED_AGAIN) || undefined, {
-      what: "the launcher registering its seat again after its connection closed",
-    });
-    expect(desk.stderr()).not.toContain("would not register");
-    expect(await deskRow(reconnected, RENAMED)).toMatchObject({ launchedAs: LAUNCHED, pid: before.pid });
-    expect(await namesListed(reconnected)).toEqual([RENAMED]);
-
-    expect(await first.stop()).toBe(0);
-    const second = await rig.bootOver(home, holder);
-    expect(await deskRow(second, RENAMED)).toMatchObject({ launchedAs: LAUNCHED, pid: before.pid });
-    expect(await namesListed(second)).toEqual([RENAMED]);
-    expect(unwrap(await second.host.status(LAUNCHED)).process.pid).toBe(before.pid);
-
-    desk.launcher.stdin.write("hello\n");
-    await desk.launcher.stdin.end();
-    const [code, stdout] = await Promise.all([
-      desk.launcher.exited,
-      new Response(desk.launcher.stdout).text(),
-    ]);
-    expect({ code, stdout }).toEqual({ code: 0, stdout: "got hello\n" });
   },
   LONG_TEST_TIMEOUT_MS,
 );

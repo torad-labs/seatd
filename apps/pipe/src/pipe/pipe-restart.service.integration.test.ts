@@ -12,7 +12,7 @@ import { runPipe } from "./pipe-run.service.ts";
  * (`_pipe-stand-in.ts`); the program is the host's process table (`_pipe-host.ts`).
  */
 
-const REGISTERED_AGAIN = `seatd-pipe: seat ${SEAT} registered again after seatd restarted`;
+const REGISTERED_AGAIN = `seatd-pipe: seat ${SEAT} registered again with seatd`;
 const DESKTOP_FIRST = '{"type":"control_request","request_id":"d-1","request":{"subtype":"initialize"}}\n';
 const HIS_TURN = '{"type":"user","message":{"role":"user","content":"before the restart"}}';
 /** The asks seatd hears by the end: the one handed the old daemon's line, then two to the next daemon. */

@@ -44,12 +44,13 @@ interface PipeLaunchesDeps {
 interface PipeLaunches {
   launch(): PipeLaunch;
   adopt(adoption: PipeAdoption): Promise<Result<PipeLaunch, string>>;
+  /** Whether this daemon runs the seat's process in the scope and under the token `adoption` names: no launch. */
+  holds(adoption: PipeAdoption): boolean;
   /**
-   * A registration again of a process this daemon still runs under the seat, in the scope and under the token it
-   * names, as its caller sends one after losing its connection: the plan it runs, with the pid it names taken as its
-   * program's now. Undefined when no such process runs, for `adopt` to answer.
+   * Answers a registration again of a process `holds` names with its plan. A new pid, as after a switch while the
+   * caller had no connection, is the program's once found in the seat's scope; refused otherwise, keeping the pid.
    */
-  again(adoption: PipeAdoption): PipePlan | undefined;
+  again(adoption: PipeAdoption): Promise<Result<PipePlan, string>>;
   report(seat: SeatName, sent: PipeReport): Result<void, string>;
   readonly inputs: PipeInputs;
 }
@@ -231,18 +232,27 @@ function reportReplaced(
   return ok();
 }
 
-/** A process this daemon still runs, registered again by its caller; a pid it names anew is its program's now. */
-function again(pipes: Pipes, adoption: PipeAdoption): PipePlan | undefined {
-  const { seat, token, pid } = adoption;
-  const running = pipes.running.get(seat);
-  if (running === undefined || running.token !== token || running.scope !== adoption.scope) {
+function heldFor(pipes: Pipes, adoption: PipeAdoption): Running | undefined {
+  const running = pipes.running.get(adoption.seat);
+  if (running === undefined || running.token !== adoption.token || running.scope !== adoption.scope) {
     return undefined;
   }
+  return running;
+}
+
+async function again(pipes: Pipes, adoption: PipeAdoption): Promise<Result<PipePlan, string>> {
+  const { seat, token, pid } = adoption;
+  const running = heldFor(pipes, adoption);
+  if (running === undefined) {
+    return err(`no process of pipe seat ${seat} runs under that token in that scope`);
+  }
   if (running.pid !== pid) {
-    // A switch of the program while the caller had no connection left this daemon with the old pid.
+    if (!(await isLeaderThere(pipes.deps, adoption))) {
+      return err(`process ${pid} does not run in ${adoption.scope ?? "this host"}`);
+    }
     reportReplaced(pipes, { seat, token, event: { kind: "replaced", pid } });
   }
-  return running.plan;
+  return ok(running.plan);
 }
 
 function report(pipes: Pipes, sent: PipeReport & { readonly seat: SeatName }): Result<void, string> {
@@ -277,6 +287,7 @@ function createPipeLaunches(deps: PipeLaunchesDeps): PipeLaunches {
   return {
     launch: () => launchNew(pipes),
     adopt: (adoption: PipeAdoption) => adopt(pipes, adoption),
+    holds: (adoption: PipeAdoption) => heldFor(pipes, adoption) !== undefined,
     again: (adoption: PipeAdoption) => again(pipes, adoption),
     report: (seat: SeatName, sent: PipeReport) => report(pipes, { ...sent, seat }),
     inputs,

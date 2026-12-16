@@ -1,11 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { createDeclarationRepositoryMemory } from "#features/declarations/declaration.repository.memory.ts";
-import type { PipeAdoption } from "#features/seats/seat-pipe-launch.port.ts";
 import { createWorkspaceRepositoryMemory } from "#features/workspaces/workspace.repository.memory.ts";
 import {
   CALLER_PID,
   HOLDING,
-  type Planned,
+  nextWorldOver,
   RESTART,
   registerAgain,
   registeredWith,
@@ -41,11 +40,6 @@ function rows(world: SeatWorld): readonly (readonly [string, string])[] {
   return world.seats.list().map((row) => [row.seat, row.name] as const);
 }
 
-/** The registration again a launcher sends for the seat's process, as `pipeSpawn` with `adopt` carries it. */
-function adoptionOf(seat: Planned, pid: number): PipeAdoption {
-  return { seat: seat.plan.seat, pid, scope: seat.scope, token: seat.plan.token };
-}
-
 describe("a running pipe seat renamed", () => {
   test("is listed by its new name and reached by both, its process keeping the name it was launched under", async () => {
     const world = createSeatWorld({ isCapping: true });
@@ -71,33 +65,6 @@ describe("a running pipe seat renamed", () => {
   });
 });
 
-describe("a renamed pipe seat its caller registers again while this daemon holds it", () => {
-  test("stays the one seat it was, under its new name, and its caller is answered with the plan it runs", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const seat = await renamedPipe(world);
-    expect(world.seats.pipes.again(adoptionOf(seat, CALLER_PID))).toEqual(seat.plan);
-    expect(rows(world)).toEqual([[SEAT, RENAMED]]);
-    expect(world.seats.summary(SEAT)?.pid).toBe(CALLER_PID);
-  });
-
-  test("takes a pid it names anew as its program's now, as after a switch while the caller had no connection", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const seat = await renamedPipe(world);
-    world.pids.run(LATER_PID);
-    expect(world.seats.pipes.again(adoptionOf(seat, LATER_PID))).toEqual(seat.plan);
-    expect(world.seats.summary(SEAT)?.pid).toBe(LATER_PID);
-  });
-
-  test("is not answered for a token or a scope other than its own", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const seat = await renamedPipe(world);
-    const other = { ...adoptionOf(seat, CALLER_PID), token: "f".repeat(seat.plan.token.length) };
-    expect(world.seats.pipes.again(other)).toBeUndefined();
-    expect(world.seats.pipes.again({ ...adoptionOf(seat, CALLER_PID), scope: undefined })).toBeUndefined();
-    expect(rows(world)).toEqual([[SEAT, RENAMED]]);
-  });
-});
-
 describe("a renamed pipe seat across a restart of the daemon", () => {
   test("is called by its new name again once its caller registers the same process, through each restart", async () => {
     const first = createSeatWorld({ isCapping: true, holding: HOLDING });
@@ -116,12 +83,8 @@ describe("a renamed pipe seat across a restart of the daemon", () => {
   test("is called by its new name again after a crash, once recovery ended its episode and its caller registers it", async () => {
     const first = createSeatWorld({ isCapping: true, holding: HOLDING });
     const seat = await renamedPipe(first);
-    const next = createSeatWorld({
-      isCapping: true,
-      holding: HOLDING,
-      stores: () => first.stores,
-      seatNames: first.seatNames,
-    });
+    const next = nextWorldOver(first);
+    next.scopes.seedSurvivor(seat.scope);
     await next.seats.takeOver();
     next.seats.recoverOpenEpisodes({ isPreviousRunGraceful: false });
     const again = await registeredWith(next, { ...seat, pid: CALLER_PID });
@@ -135,7 +98,7 @@ describe("a renamed pipe seat's name after a restart, before its caller register
     // Both worlds mint tokens by the same count: a seat first here keeps the next world's first token off the pipe's.
     await first.spawned(spawnRequest("eli-2"));
     const seat = await renamedPipe(first);
-    const next = await restartedOver(first, RESTART);
+    const next = await restartedOver(first, RESTART, [seat.scope]);
     expect(next.seats.isNameTaken(RENAMED)).toBe(false);
     await next.spawned(spawnRequest(RENAMED));
     await registeredWith(next, { ...seat, pid: CALLER_PID });
@@ -151,12 +114,22 @@ describe("a renamed pipe seat's name after a restart, before its caller register
 
   test("goes when its caller launches a new process under the name it was launched under", async () => {
     const first = createSeatWorld({ isCapping: true, holding: HOLDING });
-    await renamedPipe(first);
-    const next = await restartedOver(first, RESTART);
+    const seat = await renamedPipe(first);
+    const next = await restartedOver(first, RESTART, [seat.scope]);
+    expect(next.seatNames.list()).toMatchObject([{ seat: SEAT, name: RENAMED }]);
     await started(next, { pid: LATER_PID });
     expect(rows(next)).toEqual([[SEAT, SEAT]]);
     expect(next.seats.isNameTaken(RENAMED)).toBe(false);
     expect(next.seatNames.list()).toEqual([]);
+  });
+
+  test("goes at the start of a daemon that finds its process gone, its name free", async () => {
+    const first = createSeatWorld({ isCapping: true, holding: HOLDING });
+    await renamedPipe(first);
+    const next = await restartedOver(first, RESTART);
+    expect(next.seatNames.list()).toEqual([]);
+    expect(next.seats.isNameTaken(RENAMED)).toBe(false);
+    expect(rows(next)).toEqual([]);
   });
 });
 

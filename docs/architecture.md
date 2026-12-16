@@ -46,11 +46,13 @@ flowchart LR
   stream-JSON events. The wrapper can re-register a live child after daemon restart.
   A caller may rename the seat while it runs (capability `pipe-seat-rename`). The wrapper still registers and
   reports under the launch name, which stays the seat's key: a re-registration of a process the daemon still holds,
-  under its token and scope, is answered with the plan it runs (`PipeLaunches.again`), so a wrapper whose
-  `identify` hears the new name after a lost connection keeps the seat as it is. The stored rename is marked as a
-  pipe seat's: the next daemon's takeover leaves it waiting, and the episode a re-registration opens takes it up
-  again when it continues the renamed process (`seat-pipe-names.service.ts`); any other episode under the launch
-  name drops it.
+  under its token and scope, is answered with the plan it runs (`PipeLaunches.again`, which checks a new pid in the
+  seat's scope), so a wrapper whose `identify` hears the new name after a lost connection keeps the seat as it is.
+  Such a re-registration launches nothing, so the admission a stopping daemon closes does not refuse it (a verb's
+  `launchesSeat` judges each call). The stored rename is marked as a pipe seat's: the next daemon's takeover leaves
+  it waiting while the process still runs where its episode says, and drops it otherwise; the episode a
+  re-registration opens takes it up again when it continues the renamed process (`seat-pipe-names.service.ts`); any
+  other episode under the launch name drops it.
   For a typed clear on a translator, the wrapper sends a private drain request at the clear's
   position on stdin. The translator acknowledges only after its action queue has finished. A peer's
   replay, a withdrawal, or a single turn result is not that acknowledgement. Permission answers

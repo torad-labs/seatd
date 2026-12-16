@@ -93,20 +93,33 @@ interface RegisteredAgain {
 
 /**
  * The daemon `world` runs `ranMs` more and stops as planned, handing its seats on; the next one starts over the same
- * disk `downMs` after and takes over what the holder kept, which is no pipe seat (32-pipe-seats.md section 4).
+ * disk `downMs` after and takes over what the holder kept, which is no pipe seat (32-pipe-seats.md section 4). The
+ * scopes in `survivors` outlived the daemon, as a pipe seat's does while its caller keeps the process.
  */
-async function restartedOver(world: SeatWorld, times: Restart): Promise<SeatWorld> {
+async function restartedOver(
+  world: SeatWorld,
+  times: Restart,
+  survivors: readonly ScopeName[] = [],
+): Promise<SeatWorld> {
   world.clock.advance(times.ranMs);
   await world.seats.drain({ deadlineMs: HANDOVER_DEADLINE_MS });
-  const next = createSeatWorld({
+  const next = nextWorldOver(world);
+  next.clock.advance(world.clock.now() + times.downMs - next.clock.now());
+  for (const scope of survivors) {
+    next.scopes.seedSurvivor(scope);
+  }
+  await next.seats.takeOver();
+  return next;
+}
+
+/** The world a next daemon runs in over `world`'s disk and stored renames, before it takes anything over. */
+function nextWorldOver(world: SeatWorld): SeatWorld {
+  return createSeatWorld({
     isCapping: true,
     holding: HOLDING,
     stores: () => world.stores,
     seatNames: world.seatNames,
   });
-  next.clock.advance(world.clock.now() + times.downMs - next.clock.now());
-  await next.seats.takeOver();
-  return next;
 }
 
 /**
@@ -140,7 +153,7 @@ async function registeredWith(
  */
 async function registerAgain(world: SeatWorld, seat: Planned, times: Restart): Promise<RegisteredAgain> {
   const pid = world.seats.summary(seat.plan.seat)?.pid ?? CALLER_PID;
-  const next = await restartedOver(world, times);
+  const next = await restartedOver(world, times, [seat.scope]);
   return await registeredWith(next, { ...seat, pid });
 }
 
@@ -185,6 +198,7 @@ export {
   HANDOVER_DEADLINE_MS,
   HOLDING,
   lookOnce,
+  nextWorldOver,
   planned,
   RESTART,
   registerAgain,

@@ -10,6 +10,7 @@ import { dispatch } from "./seat-dispatch.service.ts";
 import type { SeatHolding, TakenTerminal } from "./seat-holding.port.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
 import { restoreSeatNames } from "./seat-names.service.ts";
+import { forgetEndedPipeSeatNames } from "./seat-pipe-names.service.ts";
 import { listen } from "./seat-spawn-output.service.ts";
 import { readSeatTag, type SeatTag } from "./seat-tag.policy.ts";
 
@@ -231,6 +232,7 @@ export async function takeOverSeats(core: SeatCore): Promise<readonly AdoptedSea
   const { holding, logger } = core.deps;
   if (holding === undefined) {
     restoreSeatNames(core);
+    await forgetEndedPipeSeatNames(core);
     return [];
   }
   const taken = await holding.takeOver();
@@ -246,6 +248,7 @@ export async function takeOverSeats(core: SeatCore): Promise<readonly AdoptedSea
   }
   // A seat renamed under an earlier daemon is called by its new name again before anything can address it.
   restoreSeatNames(core);
+  await forgetEndedPipeSeatNames(core);
   await Promise.all(adopted.map((seat) => cancelInterruptedRecovery(core, seat)));
   await core.deps.cleanupCancelledRecoveryScopes?.();
   logger.info("took over the seats the terminal holder held", {

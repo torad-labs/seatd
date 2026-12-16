@@ -90,9 +90,10 @@ function isTransientIdentifyFailure(failure: ClientFailure): boolean {
 }
 
 /**
- * Whether `pipeSpawn` failed transiently while seatd is restarting, writing host.token, or scanning scopes. Of the
- * capacity refusals only the one an unanswered survivor scan gives clears by itself: a full fleet stays full, and
- * asking again each second only makes seatd scan its scopes each second.
+ * Whether `pipeSpawn` failed transiently while seatd is restarting, stopping, writing host.token, or scanning scopes.
+ * A stopping seatd's closed admission passes once the next one serves. Of the capacity refusals only the one an
+ * unanswered survivor scan gives clears by itself: a full fleet stays full, and asking again each second only makes
+ * seatd scan its scopes each second.
  */
 function isTransientAdoptFailure(failure: ClientFailure): boolean {
   if (isTransientIdentifyFailure(failure)) {
@@ -102,6 +103,9 @@ function isTransientAdoptFailure(failure: ClientFailure): boolean {
     return true;
   }
   if (failure.error === ERROR_CODE.principalDenied && failure.reason === REFUSAL_REASON.invalidToken) {
+    return true;
+  }
+  if (failure.error === ERROR_CODE.backendDenied && failure.reason === REFUSAL_REASON.spawnAdmissionClosed) {
     return true;
   }
   return (
@@ -155,7 +159,7 @@ async function adoptAgain(
     read: readPipeSpawnResult,
   });
   if (adopted.ok) {
-    deps.err(`seatd-pipe: seat ${plan.seat} registered again after seatd restarted`);
+    deps.err(`seatd-pipe: seat ${plan.seat} registered again with seatd`);
     return "adopted";
   }
   if (isTransientAdoptFailure(adopted.error)) {

@@ -434,9 +434,10 @@ program's session succeeded. JSON result: `{"seat":"...","from":"...","launchedA
 
 A running [pipe seat](#pipe-seats-seatd-pipe) is renamed the same way (daemons whose `hello` lists
 `pipe-seat-rename`). Its launcher keeps registering under its launch name, and the seat keeps the new name when the
-launcher connects again or registers the same process with a restarted daemon; launchers of every version do. Its
-session belongs to its caller, so `sessionNamed` is `false`, and a name the caller gives that session does not rename
-the seat. A new process launched under the old name starts without the new name.
+launcher connects again, including while seatd is stopping, or registers the same process with a restarted daemon;
+launchers of every version do. Its session belongs to its caller, so `sessionNamed` is `false`, and a name the caller
+gives that session does not rename the seat. A new process launched under the old name starts without the new name,
+and a daemon that starts after the process ended forgets the rename.
 
 A name another seat holds or answers to, or a declaration holds, is refused `DECLARATION_EXISTS`; a name no seat may
 have, `MALFORMED`; an unknown seat, `UNKNOWN_SEAT` (exit 3). Every other refusal exits 4, and a refused rename changes

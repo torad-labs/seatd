@@ -58,7 +58,7 @@ export function quiesceGateFailure(): WireFailure {
 
 /** Spawns once the daemon closed admission. The port's text. */
 export function spawnAdmissionFailure(): WireFailure {
-  return { code: "BACKEND_DENIED", reason: "spawn admission is closed" };
+  return { code: "BACKEND_DENIED", reason: REFUSAL_REASON.spawnAdmissionClosed };
 }
 
 /** The `quiesce` verb when the daemon was not serving. The port's text. */
