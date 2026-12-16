@@ -114,8 +114,9 @@ test("a rejected replacement releases its unread stdout before rollback", async 
 test("a broken output consumer closes the source instead of stranding a writer", async () => {
   const path = `${await realPathOf("/tmp")}/pipe-write-${crypto.randomUUID()}`;
   const observation = openPipeObservation(path, new Map([["SIGTERM", SIGTERM]]));
-  // Larger than a pipe buffer. An abandoned source without cancellation would block the next write.
-  const child = observation.start(["/bin/dd", "if=/dev/zero", "bs=65536", "count=256"], {
+  // An endless writer: an abandoned source without cancellation blocks it on a full pipe for good (the test times out),
+  // so it can only end because the read end closed. A finite one could finish once Bun had read ahead.
+  const child = observation.start(["/bin/dd", "if=/dev/zero", "bs=65536"], {
     cwd: "/tmp",
     env: {},
     isRelayed: true,
