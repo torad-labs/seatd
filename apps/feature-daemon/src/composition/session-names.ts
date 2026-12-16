@@ -8,11 +8,13 @@ import type { SeatSessionNames } from "#features/names/seat-session-names.port.t
 import type { SessionNameLines } from "#features/names/session-name-lines.port.ts";
 import type { SeatService } from "#features/seats/seat.service.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { createSessionLookups, type SeatMarks, type SessionLookups, seatMarksOf } from "./session-lookups.ts";
 
 /*
  * Each running seat's harness session as the names that follow it read it (33-session-names.md sections 2 to 4):
  * the session the seat's process runs, as its transcript lookup binds it (26-session-identity.md), the file its
  * harness keeps its names in, as its profile's `sessions.name` says, and the names that file holds, read as it grows.
+ * The watch's reads look a seat's session up again only when the seat changed (session-lookups.ts).
  */
 
 const KIBIBYTE = 1024;
@@ -35,6 +37,12 @@ interface NamedSession {
 
 interface SeatSessionNamesParts {
   readonly seats: SeatService;
+  /** When each seat's screen was opened and its program last drew, as the screens keep them. */
+  activityOf(
+    seat: SeatName,
+  ): { readonly openedAt: number; readonly lastOutputAt: number | undefined } | undefined;
+  /** The session an operator bound the seat to, as its binding row says it, if any. */
+  bindingOf(seat: SeatName): string | undefined;
   /** A seat's harness, as its executable is (16-provider-profiles.md). */
   harnessOf(seat: SeatName): HarnessProfile | undefined;
   readonly transcripts: {
@@ -45,7 +53,7 @@ interface SeatSessionNamesParts {
   envOf(seat: SeatName): Readonly<Record<string, string>>;
   readonly homeDir: string;
   readonly lines: SessionNameLines;
-  readonly declarations: Pick<DeclarationRepository, "list">;
+  readonly declarations: Pick<DeclarationRepository, "list" | "get">;
   now(): number;
 }
 
@@ -57,10 +65,12 @@ interface NamesState {
   readonly written: Map<SeatName, Set<string>>;
   /** The sessions seatd found named, or named itself, by seat: each is named once. */
   readonly named: Map<SeatName, string>;
+  /** Each running seat's session as the watch last looked it up. */
+  readonly lookups: SessionLookups<NamedSession | undefined>;
 }
 
-function sessionOf(state: NamesState, seat: SeatName): NamedSession | undefined {
-  const { parts } = state;
+/** The seat's session, looked up in full: its process, its transcript and where its names are kept. */
+function lookSession(parts: SeatSessionNamesParts, seat: SeatName): NamedSession | undefined {
   const naming = parts.harnessOf(seat)?.sessionNaming;
   if (naming === undefined) {
     return undefined;
@@ -84,6 +94,11 @@ function sessionOf(state: NamesState, seat: SeatName): NamedSession | undefined 
   // A processRecords transcript is the file `<session>.jsonl` (16-provider-profiles.md, Transcripts).
   const sessionId = running ?? path.slice(path.lastIndexOf("/") + 1).replace(TRANSCRIPT_SUFFIX, "");
   return { naming, sessionId, file: path };
+}
+
+/** The seat's session, as the watch last looked it up unless the seat changed since. */
+function sessionOf(state: NamesState, seat: SeatName): NamedSession | undefined {
+  return state.lookups.of(seat);
 }
 
 /** The names the session's file holds for it, oldest first, the file read as far as it has grown. */
@@ -133,8 +148,13 @@ function personNameOfSeat(state: NamesState, seat: SeatName): string | undefined
   return person;
 }
 
-function nameSession(state: NamesState, seat: SeatName, name: SeatName): boolean {
-  const session = sessionOf(state, seat);
+/** Writes `name` as the session's newest, in its file, as the seat's own. */
+function nameSession(
+  state: NamesState,
+  seat: SeatName,
+  options: { readonly session: NamedSession | undefined; readonly name: SeatName },
+): boolean {
+  const { session, name } = options;
   if (session === undefined) {
     return false;
   }
@@ -181,7 +201,7 @@ function nameNewSession(state: NamesState, seat: SeatName): void {
     state.named.set(seat, session.sessionId);
     return;
   }
-  nameSession(state, seat, state.parts.seats.nameOf(seat));
+  nameSession(state, seat, { session, name: state.parts.seats.nameOf(seat) });
 }
 
 /** Every name a seat other than `seat` holds or answers to, and every declared one, which a new name counts past. */
@@ -222,20 +242,31 @@ async function seatNameFor(
 /** The running seats whose harness names sessions: a seat on a terminal, not ended, with `sessions.name`. */
 function namedSeats(state: NamesState): readonly SeatName[] {
   const { seats, harnessOf } = state.parts;
-  return seats
-    .list()
+  const rows = seats.list();
+  const running = rows
     .filter((row) => !(row.hasExited || row.isPipe) && seats.isAlive(row.seat))
     .map((row) => row.seat)
     .filter((seat) => harnessOf(seat)?.sessionNaming !== undefined);
+  // The watch reads the seats once each period, so each reading begins one.
+  const fleet = rows.map((row) => `${row.seat}:${row.pid}:${row.run}:${row.hasExited}`).join(" ");
+  state.lookups.beginPeriod({ running, fleet });
+  return running;
 }
 
 /** The sessions of running seats, and their names, as the names that follow them read them. */
 function createSeatSessionNames(parts: SeatSessionNamesParts): SeatSessionNames {
-  const state: NamesState = { parts, names: new Map(), written: new Map(), named: new Map() };
+  const lookups = createSessionLookups({
+    marksOf: (seat: SeatName): SeatMarks => seatMarksOf(parts, seat),
+    look: (seat: SeatName): NamedSession | undefined => lookSession(parts, seat),
+    now: (): number => parts.now(),
+  });
+  const state: NamesState = { parts, names: new Map(), written: new Map(), named: new Map(), lookups };
   return {
     seats: (): readonly SeatName[] => namedSeats(state),
     personNameOf: (seat: SeatName): string | undefined => personNameOfSeat(state, seat),
-    nameSession: (seat: SeatName, name: SeatName): boolean => nameSession(state, seat, name),
+    // A rename is rare and writes to the session's file, so it looks the session up afresh.
+    nameSession: (seat: SeatName, name: SeatName): boolean =>
+      nameSession(state, seat, { session: lookSession(parts, seat), name }),
     nameNewSession: (seat: SeatName): void => {
       nameNewSession(state, seat);
     },

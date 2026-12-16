@@ -6,7 +6,11 @@ import type { SeatName } from "#kernel/seat-name.ts";
  * harness keeps its names in.
  */
 export interface SeatSessionNames {
-  /** The running seats whose harness names its sessions, by the names their processes were launched under. */
+  /**
+   * The running seats whose harness names its sessions, by the names their processes were launched under. Each call
+   * begins one reading of them: within it a seat's session is looked up at most once, and not at all while nothing
+   * about the seat has changed since it was last looked up.
+   */
   seats(): readonly SeatName[];
   /**
    * The newest name a person gave the seat's session, never one its harness made up nor one seatd gave it; undefined

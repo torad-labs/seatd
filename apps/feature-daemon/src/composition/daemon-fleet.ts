@@ -16,6 +16,7 @@ import type { MessageChannel } from "#features/messaging/message-channel.port.ts
 import { createMessagingService, type MessagingService } from "#features/messaging/messaging.service.ts";
 import type { TranscriptPort } from "#features/messaging/transcript.port.ts";
 import type { SeatSessionNames } from "#features/names/seat-session-names.port.ts";
+import type { SessionBinding } from "#features/sessions/session-binding.repository.ts";
 import type { SessionIdentity } from "#features/sessions/session-identity.port.ts";
 import { createStatusService, type StatusService } from "#features/status/status.service.ts";
 import type { StatusReadingsPort } from "#features/status/status-readings.port.ts";
@@ -99,11 +100,21 @@ function statusOf(
   });
 }
 
+/** A binding's every field, so a binding changed in any of them reads as another. */
+function bindingKeyOf(binding: SessionBinding | undefined): string | undefined {
+  if (binding === undefined) {
+    return undefined;
+  }
+  return JSON.stringify(binding);
+}
+
 /** Each running seat's harness session as the names that follow it read it (33-session-names.md). */
 function seatSessionsOf(deps: FleetDeps, transcripts: TranscriptLookup): SeatSessionNames {
   const { config, base, seatsGraph } = deps;
   return createSeatSessionNames({
     seats: seatsGraph.seats,
+    activityOf: seatsGraph.screens.activityOf,
+    bindingOf: (seat: SeatName): string | undefined => bindingKeyOf(base.storage.sessionBindings.get(seat)),
     harnessOf: seatsGraph.harnessOf,
     transcripts,
     envOf: (seat: SeatName): Readonly<Record<string, string>> =>
