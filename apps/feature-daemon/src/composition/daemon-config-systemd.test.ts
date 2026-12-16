@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { load, loadFinding } from "./_daemon-config-rig.ts";
+import { load, loadFinding, loadManaged } from "./_daemon-config-rig.ts";
 
 /** The width of the unsigned integer systemd's size parser wraps at. */
 const SIZE_BITS = 64n;
@@ -173,5 +173,29 @@ describe("reaching the user's systemd, with a variable set", () => {
       undefined,
       undefined,
     ]);
+  });
+});
+
+describe("reaching the user's systemd from a daemon a service manager runs", () => {
+  test("systemd's commands keep the daemon's environment but none of the variables the manager set for it alone", () => {
+    const systemd = { isManaged: true, ownVariables: ["NOTIFY_SOCKET", "WATCHDOG_USEC", "INVOCATION_ID"] };
+    const config = loadManaged(
+      systemd,
+      ["HOME", "/h"],
+      ["PATH", "/usr/bin"],
+      ["XDG_RUNTIME_DIR", "/run/user/7"],
+      ["NOTIFY_SOCKET", "/run/user/7/systemd/notify"],
+      ["WATCHDOG_USEC", "60000000"],
+      ["INVOCATION_ID", "0123"],
+    );
+
+    expect(config.userBus).toEqual({ xdgRuntimeDir: "/run/user/7", dbusSessionBusAddress: undefined });
+    expect(config.systemdCommandEnv).toEqual(
+      Object.fromEntries([
+        ["HOME", "/h"],
+        ["PATH", "/usr/bin"],
+        ["XDG_RUNTIME_DIR", "/run/user/7"],
+      ]),
+    );
   });
 });
