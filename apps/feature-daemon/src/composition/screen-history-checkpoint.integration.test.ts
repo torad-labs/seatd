@@ -121,13 +121,11 @@ describe("a busy screen's scrollback survives a checkpoint with its truncation b
 
   test("the primary screen's history is kept under the alternate screen, and is there when the program leaves it", () => {
     const script = `${Array.from({ length: MANY_ROWS }, (_row, index) => `row ${index}\r\n`).join("")}shell${CSI}?1049hmenu`;
-    const trips = capturesRoundTrip({ size: SMALL, script, after: `${CSI}?1049lback` });
+    const trips = capturesRoundTrip({ size: SMALL, script, after: `${CSI}?1049lyo` });
 
     expect(trips.rebuilt).toEqual(trips.live);
     expect(trips.rebuiltAfter).toEqual(trips.liveAfter);
     expect(trips.liveAfter.find((capture) => capture.lines === MAX_CAPTURE_LINES)?.isTruncated).toBe(true);
-    expect(trips.liveAfter.find((capture) => capture.lines === MAX_CAPTURE_LINES)?.text).toContain(
-      "shellback",
-    );
+    expect(trips.liveAfter.find((capture) => capture.lines === MAX_CAPTURE_LINES)?.text).toContain("shellyo");
   });
 });

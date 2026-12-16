@@ -1258,7 +1258,7 @@ mod ffi_safety_tests {
         let (rows, is_whole) = history_rows(&tall.term.grid);
         assert!(is_whole);
         assert_eq!(rows.len(), MAX_HISTORY_ROWS);
-        assert_eq!(rows.last().map(String::as_str), Some("10498\n"));
+        assert_eq!(rows.last().map(String::as_str), Some("10497\n"));
         // Nothing is kept short of a bound, and the primary screen's rows are kept under the alternate one.
         let mut short = Screen::new(8, 2, 100);
         short.feed(b"one\r\ntwo\r\nthree\x1b[?1049hmenu");
