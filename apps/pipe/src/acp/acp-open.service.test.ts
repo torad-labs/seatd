@@ -213,3 +213,18 @@ test.each([
   expect(attempt.isClosed()).toBe(true);
   expect(attempt.emitted.filter((line) => line.type === "system")).toHaveLength(0);
 });
+
+// The channel reads a `result: null` reply as a success with an empty result, so this is what a null reply opens with.
+test("an agy whose session/new reply names no session fails the open saying so, not asking for a sign-in", async () => {
+  const attempt = await openWithFake({
+    argv: [],
+    currentModel: "claude-antigravity--gem-4-neon",
+    permissionMode: "default",
+    responder: (): AcpAnswer => ({ kind: "result", result: {} }),
+  });
+  expect(attempt.result.live).toBeUndefined();
+  expect(attempt.result.unusableReason).toContain("without a session id");
+  expect(attempt.result.unusableReason).not.toContain("signed in");
+  expect(attempt.isClosed()).toBe(true);
+  expect(attempt.emitted.filter((line) => line.type === "system")).toHaveLength(0);
+});
