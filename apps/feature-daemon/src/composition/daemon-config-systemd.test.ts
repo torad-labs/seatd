@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { load, loadFinding, loadManaged } from "./_daemon-config-rig.ts";
+import type { ServiceManager } from "@seatd/host/host-service.port";
+import { systemdManagerOf } from "@seatd/host/linux/sd-notify.adapter";
+import { type EnvEntry, load, loadFinding, loadWith } from "./_daemon-config-rig.ts";
+import type { DaemonConfig } from "./daemon-config.ts";
 
 /** The width of the unsigned integer systemd's size parser wraps at. */
 const SIZE_BITS = 64n;
@@ -176,20 +179,19 @@ describe("reaching the user's systemd, with a variable set", () => {
   });
 });
 
-describe("reaching the user's systemd from a daemon a service manager runs", () => {
-  test("systemd's commands keep the daemon's environment but none of the variables the manager set for it alone", () => {
-    const systemd = { isManaged: true, ownVariables: ["NOTIFY_SOCKET", "WATCHDOG_USEC", "INVOCATION_ID"] };
-    const config = loadManaged(
-      systemd,
+describe("what systemd's commands inherit from the daemon", () => {
+  test("a daemon systemd runs gives them its environment without what systemd set for the daemon alone", () => {
+    const env: readonly EnvEntry[] = [
       ["HOME", "/h"],
       ["PATH", "/usr/bin"],
-      ["XDG_RUNTIME_DIR", "/run/user/7"],
       ["NOTIFY_SOCKET", "/run/user/7/systemd/notify"],
       ["WATCHDOG_USEC", "60000000"],
       ["INVOCATION_ID", "0123"],
-    );
+    ];
+    const systemd = systemdManagerOf(Object.fromEntries(env));
+    const { config, looks } = withRuntime(env, { found: "/run/user/7", serviceManager: systemd });
 
-    expect(config.userBus).toEqual({ xdgRuntimeDir: "/run/user/7", dbusSessionBusAddress: undefined });
+    expect([systemd.isManaged, looks]).toEqual([true, 1]);
     expect(config.systemdCommandEnv).toEqual(
       Object.fromEntries([
         ["HOME", "/h"],
@@ -198,4 +200,32 @@ describe("reaching the user's systemd from a daemon a service manager runs", () 
       ]),
     );
   });
+
+  test("a daemon started by hand inside another unit withholds that unit's variables too", () => {
+    const env: readonly EnvEntry[] = [
+      ["HOME", "/h"],
+      ["XDG_RUNTIME_DIR", "/run/user/7"],
+      ["NOTIFY_SOCKET", "/run/user/7/systemd/notify"],
+    ];
+    const systemd = systemdManagerOf(Object.fromEntries(env));
+    const { config } = withRuntime(env, { found: undefined, serviceManager: systemd });
+
+    expect(systemd.isManaged).toBe(false);
+    expect(config.systemdCommandEnv).toEqual(
+      Object.fromEntries([
+        ["HOME", "/h"],
+        ["XDG_RUNTIME_DIR", "/run/user/7"],
+      ]),
+    );
+  });
 });
+
+/** The config over `env` with the runtime folder and manager given, and how often the folder was looked for. */
+function withRuntime(
+  env: readonly EnvEntry[],
+  runtime: { readonly found: string | undefined; readonly serviceManager: ServiceManager },
+): { readonly config: DaemonConfig; readonly looks: number } {
+  const looks = { count: 0 };
+  const config = loadWith({ finding: { kind: "none" } }, env, { ...runtime, looks });
+  return { config, looks: looks.count };
+}
