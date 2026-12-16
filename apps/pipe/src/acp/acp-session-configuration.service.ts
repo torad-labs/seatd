@@ -1,10 +1,12 @@
-import type { JsonRecord } from "./acp.types.ts";
+import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { upstreamModelOf } from "./acp-args.policy.ts";
 import { unusableReasonOf } from "./acp-control.policy.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { unsupportedReplyOf } from "./acp-desktop-commands.policy.ts";
+import { describeError } from "./acp-error.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import { launchRuleChange } from "./acp-launch-rules.policy.ts";
+import type { LiveSession } from "./acp-open.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 
@@ -53,7 +55,8 @@ async function answerByOpening(
 }
 
 /**
- * A change made while no `agy` is connected. Before `initialize` it is a launch flag, kept for the open to come.
+ * A change made while no `agy` is connected. Before `initialize` it is a launch flag, kept for the open to come: no
+ * `agy` has opened, and no open has failed, whether it returned none or threw (`ensureLiveSession` keeps its reason).
  * After it, `agy` is started with the change at once and the reply is what that open found: a change that lets a
  * failed open succeed is taken (a session whose `agy` ended, or never opened, is switched like any other), and one
  * `agy` refuses again is not acknowledged and says why.
@@ -98,6 +101,55 @@ function stageEffort(state: AcpSessionState, effort: string): StagedChange {
   };
 }
 
+/** A model or effort change: how a running `agy` is asked for it, and what the session holds once `agy` takes it. */
+interface Change {
+  ask(live: LiveSession): Promise<AcpAnswer>;
+  take(live: LiveSession): void;
+  stage(): StagedChange;
+}
+
+/**
+ * Makes `change` of the running `agy`, which answers it itself. A change sent while `agy` opens waits for that open
+ * and is made of the `agy` it opened: joining the open would leave it to an `agy` asked for what the session held
+ * before. With no `agy` connected, or one that ends under the change, it is kept and `agy` started with it
+ * (`applyWithoutAgent`).
+ */
+async function makeChange(state: AcpSessionState, requestId: string, change: Change): Promise<void> {
+  const opening = state.liveOpening;
+  if (state.isClosed) {
+    return;
+  }
+  if (state.live === undefined && opening !== undefined) {
+    await opening.catch((error: unknown): void => {
+      // The open's own callers answer its failure; this change is then made of whatever the open left.
+      state.deps.log(`seatd-pipe: a change waited for an open of agy that failed: ${describeError(error)}`);
+    });
+    await makeChange(state, requestId, change);
+    return;
+  }
+  const { live } = state;
+  if (live === undefined) {
+    await applyWithoutAgent(state, requestId, change.stage());
+    return;
+  }
+  const answer = await change.ask(live);
+  if (answer.kind === "ended") {
+    detachDeadAcpSession(state, live.connection);
+    await makeChange(state, requestId, change);
+    return;
+  }
+  if (answer.kind === "result") {
+    change.take(live);
+    if (!state.isClosed) {
+      state.deps.writeLine(controlOk(requestId));
+    }
+    return;
+  }
+  if (!state.isClosed) {
+    state.deps.writeLine(controlError(requestId, unusableReasonOf(answer, live.connection.lastWords())));
+  }
+}
+
 async function handleSetModelControl(
   state: AcpSessionState,
   requestId: string,
@@ -112,33 +164,19 @@ async function handleSetModelControl(
     state.deps.writeLine(controlError(requestId, `model ${model} is not served by this ACP session`));
     return;
   }
-  const { live } = state;
-  if (live === undefined) {
-    await applyWithoutAgent(state, requestId, stageModel(state, model));
-    return;
-  }
-  const upstream = upstreamModelOf(model, live.roster, state.deps.prefix);
-  const answer = await live.connection.request("session/set_config_option", {
-    sessionId: live.acpSessionId,
-    configId: "model",
-    value: upstream,
+  await makeChange(state, requestId, {
+    ask: (live: LiveSession): Promise<AcpAnswer> =>
+      live.connection.request("session/set_config_option", {
+        sessionId: live.acpSessionId,
+        configId: "model",
+        value: upstreamModelOf(model, live.roster, state.deps.prefix),
+      }),
+    take: (live: LiveSession): void => {
+      state.currentModel = model;
+      live.drawer.setModel(model);
+    },
+    stage: (): StagedChange => stageModel(state, model),
   });
-  if (answer.kind === "result") {
-    state.currentModel = model;
-    live.drawer.setModel(model);
-    if (!state.isClosed) {
-      state.deps.writeLine(controlOk(requestId));
-    }
-    return;
-  }
-  if (answer.kind === "ended") {
-    detachDeadAcpSession(state, live.connection);
-    await answerByOpening(state, requestId, stageModel(state, model));
-    return;
-  }
-  if (!state.isClosed) {
-    state.deps.writeLine(controlError(requestId, unusableReasonOf(answer, live.connection.lastWords())));
-  }
 }
 
 async function handleApplyFlagSettings(
@@ -160,36 +198,23 @@ async function handleApplyFlagSettings(
     return;
   }
   const effort = stringField(settings, "effortLevel");
-  const { live } = state;
   if (effort === undefined || effort.trim().length === 0 || Object.keys(settings ?? {}).length !== 1) {
     state.deps.writeLine(unsupportedReplyOf(requestId, "Unsupported settings; no settings changed."));
     return;
   }
-  if (live === undefined) {
-    await applyWithoutAgent(state, requestId, stageEffort(state, effort));
-    return;
-  }
-  const answer = await live.connection.request("session/set_config_option", {
-    sessionId: live.acpSessionId,
-    configId: "thought_level",
-    value: effort,
+  await makeChange(state, requestId, {
+    ask: (live: LiveSession): Promise<AcpAnswer> =>
+      live.connection.request("session/set_config_option", {
+        sessionId: live.acpSessionId,
+        configId: "thought_level",
+        value: effort,
+      }),
+    take: (): void => {
+      state.currentEffort = effort;
+      state.effortRefusal = undefined;
+    },
+    stage: (): StagedChange => stageEffort(state, effort),
   });
-  if (answer.kind === "ended") {
-    detachDeadAcpSession(state, live.connection);
-    await answerByOpening(state, requestId, stageEffort(state, effort));
-    return;
-  }
-  if (answer.kind !== "result") {
-    if (!state.isClosed) {
-      state.deps.writeLine(controlError(requestId, unusableReasonOf(answer, live.connection.lastWords())));
-    }
-    return;
-  }
-  state.currentEffort = effort;
-  state.effortRefusal = undefined;
-  if (!state.isClosed) {
-    state.deps.writeLine(controlOk(requestId));
-  }
 }
 
 async function apply(state: AcpSessionState, requestId: string, request: JsonRecord): Promise<void> {

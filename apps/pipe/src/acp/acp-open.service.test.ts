@@ -6,8 +6,8 @@ import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts"
 
 /*
  * Behavioral tests for `openLiveAcpSession` + `applyInitialConfig`:
- * - `currentEffort` overrides `launch.effort` so runtime effort changes survive `agy` reopens, while omitting
- *   `currentEffort` falls back to `launch.effort`.
+ * - The open asks `agy` for the effort the session holds (`currentEffort`), so runtime effort changes survive `agy`
+ *   reopens, and for none when the session holds none, not the launch's.
  * - If `agy` exits (`{ kind: "ended" }`) during any initial config RPC (`model`, `thought_level`, `session/set_mode`),
  *   the open fails cleanly, closes the dead connection, skips remaining config calls, and never emits `system init`.
  * - A refused initial model or permission mode fails the open: the session would run something other than what was
@@ -93,7 +93,7 @@ function okResponder(method: string): AcpAnswer {
   return { kind: "result", result: {} };
 }
 
-test("applies currentEffort over launch.effort on reopen, and defaults to launch.effort when omitted", async () => {
+test("an open asks agy for the effort the session holds, over the launch's, and for none when it holds none", async () => {
   const overridden = await openWithFake({
     argv: ["--effort=low"],
     currentModel: "claude-antigravity--gem-4-neon",
@@ -108,18 +108,19 @@ test("applies currentEffort over launch.effort on reopen, and defaults to launch
     )?.params,
   ).toMatchObject({ configId: "thought_level", value: "high" });
 
-  const fallback = await openWithFake({
+  // A session that holds no effort (agy refused the one it had) is not asked for the launch's again at a reopen.
+  const holdingNone = await openWithFake({
     argv: ["--effort=low"],
     currentModel: "claude-antigravity--gem-4-neon",
     permissionMode: "default",
     responder: okResponder,
   });
-  expect(fallback.result.live).toBeDefined();
+  expect(holdingNone.result.live).toBeDefined();
   expect(
-    fallback.calls.find(
+    holdingNone.calls.filter(
       (call) => call.method === "session/set_config_option" && call.params.configId === "thought_level",
-    )?.params,
-  ).toMatchObject({ configId: "thought_level", value: "low" });
+    ),
+  ).toEqual([]);
 });
 
 test("fails open cleanly without emitting system init when agy dies during model, effort, or mode config", async () => {

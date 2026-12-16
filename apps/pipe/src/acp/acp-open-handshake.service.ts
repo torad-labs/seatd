@@ -106,8 +106,10 @@ async function sendInitialConfig(
     return answer;
   }
   if (answer.kind === "refused") {
-    deps.log(`${options.refusalPrefix}: ${answer.message}`);
-    return { kind: "refused", reason: options.refusalPrefix, message: answer.message };
+    // The reason a failed open gives Desktop: what was refused, in agy's own words.
+    const reason = `${options.refusalPrefix}: ${answer.message}`;
+    deps.log(reason);
+    return { kind: "refused", reason, message: answer.message };
   }
   return { kind: "ok" };
 }

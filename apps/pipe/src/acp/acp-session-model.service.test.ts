@@ -3,6 +3,7 @@ import fc from "fast-check";
 import { SITUATIONS, type Situation, situationsOf } from "./_acp-session-model-coverage.ts";
 import { EXCEPTIONS, nameOf, runModel, unexcused } from "./_acp-session-model-exceptions.ts";
 import { launchFlagsArb, type ModelOp, modelOpArb } from "./_acp-session-model-ops.ts";
+import { REGRESSIONS } from "./_acp-session-model-regressions.ts";
 
 /*
  * The generated session model: random orderings of what Desktop and `agy` can do, from a drawn launch, driven
@@ -119,6 +120,15 @@ test("each named exception still happens, so the table never outlives the behavi
   }
   expect(shown).toEqual(EXCEPTIONS.map(nameOf));
 });
+
+test.each(REGRESSIONS.map((regression) => [regression.name, regression] as const))(
+  "%s: the sequence that showed it holds every invariant",
+  async (_name, regression) => {
+    // No exception may excuse what these show: every invariant holds, not only the ones nothing excuses.
+    const { violations } = await runModel(regression.ops, regression.flags);
+    expect(violations.map(nameOf)).toEqual([]);
+  },
+);
 
 test(
   "over a fixed draw, the generator reaches every interleaving the model names",

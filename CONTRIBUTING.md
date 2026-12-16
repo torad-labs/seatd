@@ -340,7 +340,9 @@ verdict (`intended`, with the reason the code or the protocol gives, or
 `defect`, with its issue), the translator functions that decide it, and the
 minimal sequence.
 A test checks that every exception still happens in its state, so the table
-never outlives the behavior it excuses.
+never outlives the behavior it excuses. When a defect is fixed, its exception
+goes, and the sequences that showed it move to
+`_acp-session-model-regressions.ts`, which the model runs on every check.
 
 **Adding an operation.** Add a variant to `ModelOp` and its arbitrary in
 `_acp-session-model-ops.ts`. Then apply it in `_acp-session-model.ts`, logging
@@ -367,9 +369,6 @@ updates from the same examples.
 | Model, `agy` exits during a turn with a steered message (#87) | The turn's opening message is sent to the next `agy`, a second time if `agy` had answered it; the steered message is dropped. |
 | Model, `agy` refuses a turn's opening message after a message was steered into it (#89) | The opening message is neither given again nor reported, and the turn ends with the steered message's success. The model's `agy` refuses only at the door, as the real one does; a generated run reaches it when the opening message's open is held while `agy` ends and comes back, so its refusal arrives after the translator steered. |
 | Model, a turn `agy` ends as `cancelled` (#90) | The result is a success with `stop_reason: "cancelled"`, where Claude Code writes an `error_during_execution` error (the recorded session's interrupted turn). |
-| Model, a model or effort change that joins an open already in flight (#104) | It is answered success although `agy` refused it: the open asks for it afterwards in its resync (`resyncModeAndModel`, `resyncEffortAndMcp`), which ignores a refusal; `get_settings` and the next turn's lines then name the refused value. |
-| Model, a permission-mode change in flight when `agy` ends (#107) | The change brings `agy` back itself (`reviveAfterEndedMode`). When that open fails, because `agy` refuses a model change staged for it or ends while opening, the change is answered with the open's error, and later messages are failed with that same reason without being given to the `agy` that opened after it. |
-| Model, a model refused at the open a change started (#106) | The error leaves out `agy`'s words: it is answered `seatd-pipe: agy refused initial model <id>`. |
 
 What the model picker's checks do not cover: a permission mode `agy` refuses
 (every Desktop mode maps to one of `agy`'s own, and no refusal has been

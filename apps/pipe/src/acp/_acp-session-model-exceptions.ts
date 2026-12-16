@@ -7,7 +7,6 @@ import { applyOp, startModelRun } from "./_acp-session-model.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
 import {
   isCancelledAsSuccess,
-  isFailedAfterModeRevive,
   isOpenerRefusedAfterSteer,
   isOpenerResentOverSteer,
   isSteerLostToRelaunch,
@@ -24,13 +23,6 @@ import type { ModelOp } from "./_acp-session-model-ops.ts";
  */
 
 const REVIVE_CITE = "executePromptTurn, canReviveEndedPrompt, reviveAndResendPrompt, submitSteer";
-
-const MODE_REVIVE_WHY =
-  "A permission-mode change in flight when agy ends brings agy back itself (reviveAfterEndedMode), outside the " +
-  "queue the messages wait in. When that open fails (agy refuses a model change staged for it, or ends while " +
-  "opening), the change is answered with the open's error, and later messages are failed with that same reason " +
-  "although a later agy opened and still runs, without ever being given to it. #107.";
-const MODE_REVIVE_CITE = "reviveAfterEndedMode, ensureLiveSession, executePromptTurn";
 
 const EXCEPTIONS: readonly Exception[] = [
   {
@@ -125,24 +117,6 @@ const EXCEPTIONS: readonly Exception[] = [
       { kind: "user" },
       { kind: "ask", method: "session/request_permission", isIdReused: false },
       { kind: "finish", end: "end_turn" },
-      { kind: "user" },
-    ],
-  },
-  {
-    invariant: "Desktop is told a message could not run only when agy could not start",
-    subject: "an error result for a message agy did not hold, though agy never failed to start",
-    verdict: "defect",
-    why: MODE_REVIVE_WHY,
-    cite: MODE_REVIVE_CITE,
-    holdsFor: isFailedAfterModeRevive,
-    minimal: [
-      { kind: "user" },
-      { kind: "slow_open", isSlow: true },
-      { kind: "set_model", isOffered: false, pick: 0 },
-      { kind: "mode", mode: "default" },
-      { kind: "slow_open", isSlow: false },
-      { kind: "user" },
-      { kind: "exit", isPromptFirst: false },
       { kind: "user" },
     ],
   },

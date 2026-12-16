@@ -10,17 +10,6 @@ import { applyInitialConfig } from "./acp-open-handshake.service.ts";
  * effort and mode, the connecting of the MCP folder's servers, and how each server is watched from here.
  */
 
-/** The effort an open asks `agy` for: the session's, or the launch's, and none for a session that holds none. */
-function effortAtOpen(
-  deps: AcpSessionDeps,
-  sessionOptions: Handshaken["sessionOptions"],
-): string | undefined {
-  if (sessionOptions.hasNoEffort === true) {
-    return undefined;
-  }
-  return sessionOptions.currentEffort ?? deps.launch.effort;
-}
-
 /** The MCP folder settled, and what `agy` said when it opened without taking the effort asked for. */
 type ConfiguredAndSettled = McpFolderSettled & { readonly effortRefusal: string | undefined };
 
@@ -39,7 +28,7 @@ async function configureAndSettle(
     roster: chosen.roster,
     deps,
     model: chosen.model,
-    effort: effortAtOpen(deps, sessionOptions),
+    effort: sessionOptions.currentEffort,
     permissionMode: sessionOptions.permissionMode,
   });
   if (configured.kind === "refused") {

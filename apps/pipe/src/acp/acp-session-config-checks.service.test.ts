@@ -9,7 +9,9 @@ import { wireObject } from "./acp-json.policy.ts";
 
 /*
  * The model picker's checks and their exceptions, on hand-built traces: a change judged against what `agy` holds and
- * refused, and each known violation excused only in the state that produces it, for the one request it concerns.
+ * refused, and each known violation excused only in the state that produces it, for the one request it concerns. A
+ * change answered for an open in flight, and a model refused at an open, are excused nowhere: their defects (#104,
+ * #106) are fixed, and these traces show the checks catch them coming back.
  */
 
 const NEON_ID: string = OFFERED_MODELS[0]?.upstream ?? "";
@@ -53,12 +55,12 @@ test("a change agy refused, answered with agy's own words, breaks nothing", () =
   expect(verdictsOf(trace)).toEqual([]);
 });
 
-test("a model claimed while agy runs is not excused as a change that joined an open", () => {
+test("a model claimed while agy runs that agy does not hold is caught", () => {
   const trace: Trace = [...OPENED, setModel("d-2", ARGON_NAME), answer("d-2"), SETTLED];
   expect(verdictsOf(trace)).toEqual([["a model answered as taken that agy does not hold", "d-2", false]]);
 });
 
-test("a change that joined an open in flight is excused, and only that change", () => {
+test("a change sent while agy opens, answered as taken though the agy that opened refused it, is caught", () => {
   const trace: Trace = [
     ...OPENED,
     { kind: "exited", launch: 0 },
@@ -74,7 +76,7 @@ test("a change that joined an open in flight is excused, and only that change", 
     SETTLED,
   ];
   expect(verdictsOf(trace)).toEqual([
-    ["a model answered as taken that agy does not hold", "d-2", true],
+    ["a model answered as taken that agy does not hold", "d-2", false],
     ["a model answered as taken that agy does not hold", "d-3", false],
   ]);
 });
@@ -98,7 +100,7 @@ test("a launch flag sent before initialize, which agy then refused, is excused a
   ]);
 });
 
-test("a running agy's refusal left out of an error is not excused as one at an open", () => {
+test("a running agy's refusal left out of an error is caught", () => {
   const trace: Trace = [
     ...OPENED,
     setModel("d-2", UNOFFERED_MODEL),
@@ -108,6 +110,22 @@ test("a running agy's refusal left out of an error is not excused as one at an o
   ];
   expect(verdictsOf(trace)).toEqual([
     ["an error leaving out agy's refusal of model while running", "d-2", false],
+  ]);
+});
+
+test("a model refused at the open a change started, answered without agy's words, is caught", () => {
+  const trace: Trace = [
+    ...OPENED,
+    { kind: "exited", launch: 0 },
+    setModel("d-2", UNOFFERED_MODEL),
+    { kind: "opened", launch: 1 },
+    { kind: "config", launch: 1, option: "model", value: XENON_ID, refusal: XENON_REFUSED },
+    { kind: "closed", launch: 1 },
+    refusal("d-2", `seatd-pipe: agy refused initial model ${XENON_ID}`),
+    SETTLED,
+  ];
+  expect(aboutOf(trace, "d-2")).toEqual([
+    ["an error leaving out agy's refusal of model at open", "d-2", false],
   ]);
 });
 
@@ -170,7 +188,7 @@ test("a running agy's first refusal of a model, after an open that asked for non
   ]);
 });
 
-test("a settings read after agy took another model is not excused as naming a change that joined an open", () => {
+test("a settings read naming a model agy refused, after agy took another, is caught", () => {
   const trace: Trace = [
     ...OPENED,
     { kind: "exited", launch: 0 },
