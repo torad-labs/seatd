@@ -83,6 +83,12 @@ export interface DecidedStamp {
   readonly terminal: TerminalStamp;
 }
 
+/** A refusal line's rate limit for one requester and kind: when its line was written, and the spawns held back since. */
+export interface RefusalLogEntry {
+  readonly writtenAtMs: number;
+  held: number;
+}
+
 /**
  * What the seat service keeps between calls: its ports and the state its closures held before the
  * service was split by concern. Every field is the service's alone, and the service is one turn at a
@@ -97,6 +103,8 @@ export interface SeatCore {
    */
   readonly tombstones: Set<SeatName>;
   readonly rejectionMarkers: Set<string>;
+  /** When each requester's line for each refusal kind was last written, and how many it has held back since. */
+  readonly refusalLogs: Map<string, RefusalLogEntry>;
   readonly settleWaiters: Set<() => void>;
   /**
    * Terminal stamps decided but not yet written, by episode, oldest first. A stamp's transaction that
@@ -176,6 +184,7 @@ export function createSeatCore(deps: SeatServiceDeps): SeatCore {
     runtimes: new Map<SeatName, SeatRuntime>(),
     tombstones: new Set<SeatName>(),
     rejectionMarkers: new Set<string>(),
+    refusalLogs: new Map<string, RefusalLogEntry>(),
     settleWaiters: new Set<() => void>(),
     pendingStamps: new Map<EpisodeId, DecidedStamp>(),
     winningEnds: new Map<EpisodeId, EpisodeEnd>(),
