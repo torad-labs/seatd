@@ -4,6 +4,7 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatCore, SeatRuntime } from "./seat-core.service.ts";
 import type { SeatWriteFailure, WriteOptions, WriteOutcome } from "./seat-input.types.ts";
 import type { WriteOrigin } from "./seat-launcher.port.ts";
+import { countInputRefused } from "./seat-pressure.service.ts";
 import { seatGone } from "./seat-state-view.policy.ts";
 
 /*
@@ -26,6 +27,13 @@ function liveRuntime(core: SeatCore, seat: SeatName): SeatRuntime | undefined {
   return core.runtimes.get(seat);
 }
 
+/** Counts a refused write of caller input against the generation; a taken write costs nothing more. */
+function countIfRefused(runtime: SeatRuntime, outcome: WriteOutcome | undefined): void {
+  if (outcome?.ok === false) {
+    countInputRefused(runtime, outcome.error);
+  }
+}
+
 /** Preserve the reason, including uncertainty when the holder connection failed during handoff. */
 function takenOrRefused(seat: SeatName, outcome: WriteOutcome | undefined): Result<void, SeatWriteFailure> {
   if (outcome === undefined) {
@@ -37,13 +45,17 @@ function takenOrRefused(seat: SeatName, outcome: WriteOutcome | undefined): Resu
   return err({ kind: "inputRefused", seat, reason: outcome.error });
 }
 
-/** Writes through the seat's live process, or answers that the seat is gone. */
+/** Writes through the seat's live process, or answers that the seat is gone. Only caller input's refusals count. */
 function writeLive(core: SeatCore, target: SeatBytes, origin: WriteOrigin): Result<void, SeatWriteFailure> {
   const runtime = liveRuntime(core, target.seat);
   if (runtime?.process === undefined) {
     return seatGone(target.seat);
   }
-  return takenOrRefused(target.seat, runtime.process.write(target.bytes, origin));
+  const outcome = runtime.process.write(target.bytes, origin);
+  if (origin === "caller") {
+    countIfRefused(runtime, outcome);
+  }
+  return takenOrRefused(target.seat, outcome);
 }
 
 /**
@@ -94,6 +106,7 @@ function writeToSeat(
   }
   const known = runtime.process.inputRefusal?.(target.bytes.byteLength);
   if (known !== undefined) {
+    countInputRefused(runtime, known);
     return err({ kind: "inputRefused", seat, reason: known });
   }
   options?.beforeTyping?.();
@@ -102,10 +115,15 @@ function writeToSeat(
     typed = typeIfStillLive(core, target, runtime);
   });
   if (landed.kind === "typed") {
+    countIfRefused(runtime, typed);
     return takenOrRefused(seat, typed);
   }
+  // The caller was told queued keys were taken, so a later refusal is counted as well as logged: status shows it.
   landed.typed
-    .then(() => logQueuedRefusal(core, target, typed))
+    .then(() => {
+      countIfRefused(runtime, typed);
+      logQueuedRefusal(core, target, typed);
+    })
     .catch((error: unknown) => {
       core.deps.logger.warn("keys queued behind a submit failed to reach the seat", {
         seat,
@@ -128,4 +146,18 @@ function replyToSeat(core: SeatCore, target: SeatBytes): Result<void, SeatWriteF
   return writeLive(core, target, "terminalReply");
 }
 
-export { liveRuntime, replyToSeat, writeNowToSeat, writeToSeat };
+/** The seat service's writes over `core`: keys in the seat's input turn, keys at once, and the screen's replies. */
+function seatWrites(core: SeatCore): {
+  write(seat: SeatName, bytes: Uint8Array, options?: WriteOptions): Result<void, SeatWriteFailure>;
+  writeNow(seat: SeatName, bytes: Uint8Array): Result<void, SeatWriteFailure>;
+  reply(seat: SeatName, bytes: Uint8Array): Result<void, SeatWriteFailure>;
+} {
+  return {
+    write: (seat: SeatName, bytes: Uint8Array, options?: WriteOptions) =>
+      writeToSeat(core, { seat, bytes }, options),
+    writeNow: (seat: SeatName, bytes: Uint8Array) => writeNowToSeat(core, { seat, bytes }),
+    reply: (seat: SeatName, bytes: Uint8Array) => replyToSeat(core, { seat, bytes }),
+  };
+}
+
+export { liveRuntime, seatWrites };

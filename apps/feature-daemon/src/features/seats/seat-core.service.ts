@@ -10,6 +10,7 @@ import type { TerminalStamp } from "./episode.repository.ts";
 import type { ReplyFields } from "./episode-extensions.port.ts";
 import type { EpisodeEnd, SpawnRequest } from "./seat.types.ts";
 import type { CapacityWaiter } from "./seat-capacity-wait.types.ts";
+import type { SeatPressureCounts } from "./seat-input.types.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
 import type { OutputLogSink } from "./seat-output-log.port.ts";
 import type { ExternalLaunch } from "./seat-pipe.port.ts";
@@ -72,6 +73,8 @@ export interface SeatRuntime {
    * (32-pipe-seats.md). Undefined for a seat on a terminal.
    */
   readonly external?: ExternalLaunch | undefined;
+  /** What pressure cost this generation since it began: refused input and dropped output (`seat-pressure.service.ts`). */
+  readonly pressure: SeatPressureCounts;
 }
 
 export type Admission = Result<{ readonly runtime: SeatRuntime }, SpawnFailure>;

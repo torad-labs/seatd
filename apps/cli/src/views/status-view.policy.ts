@@ -1,5 +1,10 @@
 import { assessedActivityState } from "@seatd/protocol/status-activity";
-import type { StatusActivity, StatusEpisode, StatusResult } from "@seatd/protocol/verb-results-status";
+import type {
+  StatusActivity,
+  StatusEpisode,
+  StatusPressure,
+  StatusResult,
+} from "@seatd/protocol/verb-results-status";
 import { type Field, fieldLines, panel } from "../style/blocks.policy.ts";
 import { glyphsOf } from "../style/glyphs.policy.ts";
 import type { Look } from "../style/look.policy.ts";
@@ -29,6 +34,45 @@ function screenValue(screen: StatusResult["screen"]): Piece[] {
     return [screen.hash, "  ", toned("warn", "output missing; may not match the terminal")];
   }
   return [screen.hash];
+}
+
+/**
+ * What a person reads for each input refusal the daemon names. `holderLost` is the one that may have typed part of
+ * the input, so it says so: the reader looks at the terminal before sending again. A reason this build does not know
+ * is shown as the daemon named it.
+ */
+const REFUSAL_WORDS: ReadonlyMap<string, string> = new Map([
+  ["holderBacklogged", "holder not reading"],
+  ["holderUnreachable", "holder unreachable"],
+  ["holderDetached", "holder connection ending"],
+  ["holderLost", "lost mid-send, may be typed"],
+  ["terminalClosed", "terminal closed"],
+  ["tooLarge", "too large"],
+]);
+
+function refusalWords(reason: string): string {
+  return REFUSAL_WORDS.get(reason) ?? reason;
+}
+
+/**
+ * The pressure on the seat's run, as a warning: input refused now and why, input refused since the run began by
+ * reason, and how often the holder dropped its output. Each part only when the daemon reported it.
+ */
+function pressureText(pressure: StatusPressure): string {
+  const parts: string[] = [];
+  if (pressure.inputBlocked !== undefined) {
+    parts.push(`input refused now: ${refusalWords(pressure.inputBlocked)}`);
+  }
+  if (pressure.inputRefused !== undefined) {
+    const counts = pressure.inputRefused
+      .map((entry) => `${refusalWords(entry.reason)} ${entry.count}`)
+      .join(", ");
+    parts.push(`input refused this run: ${counts}`);
+  }
+  if (pressure.outputGaps !== undefined) {
+    parts.push(`output dropped this run: ${pressure.outputGaps}`);
+  }
+  return parts.join("; ");
 }
 
 /** The process: its pid, or that there is none, and whether it runs or how it ended. */
@@ -110,6 +154,11 @@ function statusFields(result: StatusResult, now: number | undefined): Field[] {
   fields.push(
     { label: "process", value: [...processValue(result), ...sourceTag(result.processSource)] },
     { label: "screen", value: [...screenValue(result.screen), ...sourceTag(result.screenSource)] },
+  );
+  if (result.pressure !== undefined) {
+    fields.push({ label: "pressure", value: [toned("warn", pressureText(result.pressure))] });
+  }
+  fields.push(
     { label: "episode", value: [episodeText(result.episode), ...sourceTag(result.episodeSource)] },
     { label: "declaration", value: [declarationText(result), ...sourceTag(result.declarationSource)] },
   );
