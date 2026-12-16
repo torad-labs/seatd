@@ -4,8 +4,18 @@ import { readBoundedJsonRecord } from "./bounded-record.ts";
 
 const RECORD_CAP = 64;
 const RECORD_TEXT = '{"pid":4242,"sessionId":"s-1"}';
+/** How a missing file's error reads, when it reaches the caller. */
+const MISSING_FILE = /ENOENT/u;
 
 const folders: string[] = [];
+
+/** A caller that takes a missing record, or a link in its place, as no record. */
+const MISSING_OR_LINKED = {
+  isExpectedFsError: (error: unknown): boolean =>
+    error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ELOOP"),
+};
+/** A caller that expects no file-system error at all. */
+const EXPECTS_NONE = { isExpectedFsError: (): boolean => false };
 
 // The tests of an integration file run at once (bunfig.toml, concurrentTestGlob), so the folders go when all
 // of them are done.
@@ -26,7 +36,10 @@ describe("a bounded JSON record read", () => {
     const path = recordPathInNewFolder("4242.json");
     writeFileSync(path, RECORD_TEXT);
 
-    expect(readBoundedJsonRecord(path, RECORD_CAP)).toEqual({ pid: 4242, sessionId: "s-1" });
+    expect(readBoundedJsonRecord(path, RECORD_CAP, MISSING_OR_LINKED)).toEqual({
+      pid: 4242,
+      sessionId: "s-1",
+    });
   });
 
   test("a link in the record's place is refused, though its target is a sound record", () => {
@@ -35,28 +48,45 @@ describe("a bounded JSON record read", () => {
     const link = `${target}.link.json`;
     symlinkSync(target, link);
 
-    expect(readBoundedJsonRecord(link, RECORD_CAP)).toBeUndefined();
-    expect(readBoundedJsonRecord(target, RECORD_CAP)).toEqual({ pid: 4242, sessionId: "s-1" });
+    expect(readBoundedJsonRecord(link, RECORD_CAP, MISSING_OR_LINKED)).toBeUndefined();
+    expect(readBoundedJsonRecord(target, RECORD_CAP, MISSING_OR_LINKED)).toEqual({
+      pid: 4242,
+      sessionId: "s-1",
+    });
   });
 
   test("a record past the cap is refused, though it parses", () => {
     const path = recordPathInNewFolder("4242.json");
     writeFileSync(path, RECORD_TEXT);
 
-    expect(readBoundedJsonRecord(path, RECORD_TEXT.length - 1)).toBeUndefined();
+    expect(readBoundedJsonRecord(path, RECORD_TEXT.length - 1, MISSING_OR_LINKED)).toBeUndefined();
   });
 
   test("a FIFO in the record's place is refused at once, with no writer ever coming", () => {
     const path = recordPathInNewFolder("4242.json");
     expect(Bun.spawnSync(["mkfifo", path]).exitCode).toBe(0);
 
-    expect(readBoundedJsonRecord(path, RECORD_CAP)).toBeUndefined();
+    expect(readBoundedJsonRecord(path, RECORD_CAP, MISSING_OR_LINKED)).toBeUndefined();
   });
 
   test("a record that opens with a byte-order mark is no record, as a plain read of it never parsed", () => {
     const path = recordPathInNewFolder("4242.json");
     writeFileSync(path, `\uFEFF${RECORD_TEXT}`);
 
-    expect(readBoundedJsonRecord(path, RECORD_CAP)).toBeUndefined();
+    expect(readBoundedJsonRecord(path, RECORD_CAP, MISSING_OR_LINKED)).toBeUndefined();
+  });
+
+  test("a missing record is no record to a caller that expects it, and its error reaches one that does not", () => {
+    const path = recordPathInNewFolder("missing.json");
+
+    expect(readBoundedJsonRecord(path, RECORD_CAP, MISSING_OR_LINKED)).toBeUndefined();
+    expect(() => readBoundedJsonRecord(path, RECORD_CAP, EXPECTS_NONE)).toThrow(MISSING_FILE);
+  });
+
+  test("a record that does not parse is no record, whatever file-system errors the caller expects", () => {
+    const path = recordPathInNewFolder("4242.json");
+    writeFileSync(path, '{"pid":');
+
+    expect(readBoundedJsonRecord(path, RECORD_CAP, EXPECTS_NONE)).toBeUndefined();
   });
 });

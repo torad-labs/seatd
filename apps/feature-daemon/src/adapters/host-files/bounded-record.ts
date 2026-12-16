@@ -10,25 +10,9 @@ const DECODER: TextDecoder = new TextDecoder();
 /** UTF-8's byte-order mark, which the decoder drops and `readFileSync`'s text kept. */
 const BYTE_ORDER_MARK: Uint8Array = new TextEncoder().encode("\uFEFF");
 
-const EXPECTED_RECORD_CODES: ReadonlySet<string> = new Set([
-  "ENOENT",
-  "ELOOP",
-  "ENOTDIR",
-  "EISDIR",
-  "EACCES",
-  "EPERM",
-  "ENXIO",
-  "ENAMETOOLONG",
-]);
-
-function isExpectedRecordError(error: unknown): boolean {
-  if (error instanceof SyntaxError) {
-    return true;
-  }
-  if (error instanceof Error && "code" in error && typeof error.code === "string") {
-    return EXPECTED_RECORD_CODES.has(error.code);
-  }
-  return false;
+/** Which file-system errors a caller takes as no record; any other error is thrown to it. */
+interface BoundedRecordOptions {
+  isExpectedFsError(error: unknown): boolean;
 }
 
 function opensWithByteOrderMark(bytes: Uint8Array): boolean {
@@ -41,12 +25,13 @@ function opensWithByteOrderMark(bytes: Uint8Array): boolean {
  * One small JSON record file another program wrote, read through its descriptor: a link in the file's place is
  * refused at the open, so what the stat judged is what the read returns. The file must be a regular file of
  * this user, no larger than `maxBytes`; anything else, and anything that does not parse to an object, is no
- * record. The transcripts adapters keep their own copy of this read, since one adapter group never reaches
- * another (.dependency-cruiser.mjs).
+ * record, and so is an error the caller expects. This is the one read of such a record for the host-files and
+ * transcripts adapters alike, which .dependency-cruiser.mjs lets both groups import.
  */
 function readBoundedJsonRecord(
   path: string,
   maxBytes: number,
+  options: BoundedRecordOptions,
 ): Readonly<Record<string, unknown>> | undefined {
   let descriptor: number | undefined;
   try {
@@ -74,7 +59,7 @@ function readBoundedJsonRecord(
       return raw;
     }
   } catch (error) {
-    if (!isExpectedRecordError(error)) {
+    if (!(error instanceof SyntaxError || options.isExpectedFsError(error))) {
       throw error;
     }
     /* Missing, linked, unreadable or malformed JSON is no record, never an empty one. */

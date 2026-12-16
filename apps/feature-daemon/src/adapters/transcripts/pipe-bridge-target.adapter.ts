@@ -5,7 +5,7 @@ import {
   parseProcessStart,
   type StartForm,
 } from "@seatd/host/process-start";
-import { readBoundedJsonRecord } from "./bounded-record.ts";
+import { readBoundedJsonRecord } from "#adapters/host-files/bounded-record.ts";
 import type { PeerLookup } from "./claude-peer-target.adapter.ts";
 import { peerRouteOf } from "./peer-route.policy.ts";
 import type { ObservedProcess, ProcessObserver } from "./process-observation.types.ts";
@@ -71,7 +71,7 @@ function recordedStartOf(
 }
 
 function pipeBridgeRecordOf(path: string, pidDomain: string | undefined): PipeBridgeRecord | undefined {
-  const row = readBoundedJsonRecord(path, MAX_RECORD_BYTES);
+  const row = readBoundedJsonRecord(path, MAX_RECORD_BYTES, { isExpectedFsError });
   if (row === undefined || !path.endsWith(`/${row.pid}.json`) || peerRouteOf(row) !== "pipe") {
     return undefined;
   }

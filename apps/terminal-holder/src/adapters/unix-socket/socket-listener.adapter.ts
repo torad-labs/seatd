@@ -130,10 +130,18 @@ function bind(
   } catch (error) {
     return err({ reason: `cannot listen on ${request.socketPath}: ${readMessage(error)}` });
   }
-  const sealed = options.seal?.(request.socketPath) ?? ok();
-  if (!sealed.ok) {
-    bound.stop();
-    return sealed;
+  if (options.seal !== undefined) {
+    const sealed = options.seal(request.socketPath);
+    if (!sealed.ok) {
+      try {
+        bound.stop();
+      } catch (stopError) {
+        return err({
+          reason: `${sealed.error.reason} (stopping unsealed socket failed: ${readMessage(stopError)})`,
+        });
+      }
+      return sealed;
+    }
   }
   return ok({ socketPath: request.socketPath, stop: (): Promise<void> => stopBound(bound) });
 }
