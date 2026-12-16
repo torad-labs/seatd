@@ -81,8 +81,24 @@ describe("status service: the process and the screen", () => {
     const result = await harness.service.status(builder);
     expect(result.ok).toBe(true);
     const status = statusValue(result);
-    expect(status.screen).toEqual({ hash: SCREEN_HASH });
+    expect(status.screen).toEqual({ hash: SCREEN_HASH, isIncomplete: false });
     expect(status.screenSource).toBe("screen");
+  });
+
+  test("a screen that output never reached says so, and stops saying so once it is whole again", async () => {
+    const harness = createHarness();
+    harness.processMemory.set(builder, { ...LIVE_PROCESS, pid: 100 });
+    harness.screenMemory.setHash(builder, SCREEN_HASH);
+    harness.screenMemory.setIncomplete(builder, true);
+    expect(statusValue(await harness.service.status(builder)).screen).toEqual({
+      hash: SCREEN_HASH,
+      isIncomplete: true,
+    });
+    harness.screenMemory.setIncomplete(builder, false);
+    expect(statusValue(await harness.service.status(builder)).screen).toEqual({
+      hash: SCREEN_HASH,
+      isIncomplete: false,
+    });
   });
 
   test("screen absent reports screen none", async () => {

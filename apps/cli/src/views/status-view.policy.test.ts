@@ -48,6 +48,13 @@ function rowsOf(result: StatusResult, look: Look = WIDE): string[] {
     .map((line) => line.slice(2, -2).trimEnd());
 }
 
+describe("what a person reads of a screen output never reached", () => {
+  test("it is flagged beside its hash", () => {
+    const rows = rowsOf({ ...status, screen: { hash: "9f2c", isIncomplete: true } });
+    expect(rows).toContain("screen       9f2c  output missing; may not match the terminal  [screen]");
+  });
+});
+
 describe("what a person reads of a status", () => {
   test("every section with its source, the last text set in under the rows, and no state of the agent claimed", () => {
     expect(rowsOf(status)).toEqual([

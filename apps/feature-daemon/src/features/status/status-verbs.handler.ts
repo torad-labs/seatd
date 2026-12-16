@@ -30,6 +30,9 @@ function screenSectionOf(screen: StatusScreenSnapshot | undefined): JsonObject |
   if (screen === undefined) {
     return null;
   }
+  if (screen.isIncomplete) {
+    return { hash: renderScreenHash(screen.hash), isIncomplete: true };
+  }
   return { hash: renderScreenHash(screen.hash) };
 }
 

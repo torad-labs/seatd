@@ -41,7 +41,7 @@ function readScreen(
 ): Reading<StatusScreenSnapshot, StatusResult["screenSource"]> {
   const hashResult = screen.readHash(seat);
   if (hashResult.ok) {
-    return { value: { hash: hashResult.value }, source: "screen" };
+    return { value: { hash: hashResult.value, isIncomplete: screen.isIncomplete(seat) }, source: "screen" };
   }
   return { value: undefined, source: "none" };
 }

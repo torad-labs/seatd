@@ -53,6 +53,8 @@ export interface StatusProcessSnapshot {
 
 export interface StatusScreenSnapshot {
   readonly hash: ScreenHash;
+  /** Output the terminal produced never reached this screen; true until a whole replay rebuilds it. */
+  readonly isIncomplete: boolean;
 }
 
 export interface StatusEpisodeSnapshot {

@@ -1,6 +1,7 @@
 import { expect, test } from "@seatd/host/_seated-tests";
 import { type CaptureResult, readCaptureResult } from "@seatd/protocol/verb-capture";
 import type { ReadScreenResult } from "@seatd/protocol/verb-results-seat-input";
+import type { StatusScreen } from "@seatd/protocol/verb-results-status";
 import { CSI } from "@seatd/screen-engine/terminal-style";
 import type { MemoryTerminal } from "#features/seats/terminal-holder.memory.ts";
 import { createCleanups } from "./_cleanups.ts";
@@ -14,7 +15,11 @@ async function capture(daemon: BootedDaemon): Promise<CaptureResult> {
   return unwrap(await daemon.host.call("capture", { args: { seat }, read: readCaptureResult }));
 }
 
-test("capture reports loss until a clean handover restores the bytes the live queue missed", async () => {
+async function screenOf(daemon: BootedDaemon): Promise<StatusScreen | undefined> {
+  return unwrap(await daemon.host.status(seat)).screen;
+}
+
+test("capture and status report loss until a clean handover restores the bytes the live queue missed", async () => {
   const cleanups = createCleanups();
   try {
     const rig = memoryHolderRig(cleanups);
@@ -25,16 +30,19 @@ test("capture reports loss until a clean handover restores the bytes the live qu
     const terminal = terminalOf(holder, pid);
     terminal.emit(encoder.encode("before "));
     expect((await capture(first)).isTruncated).toBe(false);
+    expect(await screenOf(first)).not.toHaveProperty("isIncomplete");
     terminal.evict(encoder.encode("missing "));
     terminal.emit(encoder.encode("after"));
     const live = await capture(first);
     expect(live.isTruncated).toBe(true);
     expect(live.text).toContain("before after");
+    expect(await screenOf(first)).toMatchObject({ isIncomplete: true });
     await first.stop();
     const second = await rig.bootOver(home, holder);
     const restored = await capture(second);
     expect(restored.isTruncated).toBe(false);
     expect(restored.text).toContain("before missing after");
+    expect(await screenOf(second)).not.toHaveProperty("isIncomplete");
     expect(unwrap(await second.host.list()).seats.find((row) => row.seat === seat)?.pid).toBe(pid);
   } finally {
     await cleanups.runAll();

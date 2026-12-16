@@ -4,6 +4,7 @@ import { readIsolation } from "./isolation-summary.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import {
+  booleanOrUndefined,
   isNumber,
   isString,
   type OrUnknown,
@@ -71,6 +72,9 @@ function readStatusScreen(section: JsonObject): ParseResult<StatusScreen> {
   const hash = requireString(section, "hash");
   if (!hash.ok) {
     return hash;
+  }
+  if (booleanOrUndefined(section, "isIncomplete") === true) {
+    return ok({ hash: hash.value, isIncomplete: true });
   }
   return ok({ hash: hash.value });
 }
@@ -217,6 +221,11 @@ export interface StatusProcess {
 
 export interface StatusScreen {
   readonly hash: string;
+  /**
+   * Present only when the terminal produced output this screen never received (a flood the holder dropped, or a
+   * replay it cut): the frame may not show what the program drew until a whole replay rebuilds it.
+   */
+  readonly isIncomplete?: true;
 }
 
 export interface StatusEpisode {
