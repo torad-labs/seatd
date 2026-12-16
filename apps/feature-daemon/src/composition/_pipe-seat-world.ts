@@ -1,6 +1,7 @@
 import type { SpawnedSeat, SpawnFailure } from "#features/seats/seat.service.ts";
 import type { SeatHolding } from "#features/seats/seat-holding.port.ts";
-import { PIPE_LIVENESS_POLL_MS, type PipePlan } from "#features/seats/seat-pipes.service.ts";
+import type { PipePlan } from "#features/seats/seat-pipe-launch.port.ts";
+import { PIPE_LIVENESS_POLL_MS } from "#features/seats/seat-pipes.service.ts";
 import { ok, type Result } from "#kernel/result.ts";
 import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
@@ -92,19 +93,47 @@ interface RegisteredAgain {
 
 /**
  * The daemon `world` runs `ranMs` more and stops as planned, handing its seats on; the next one starts over the same
- * disk `downMs` after, and the seat's launcher registers the same process with it again, in the scope it runs in and
- * under the token it carries (32-pipe-seats.md section 4). The next daemon hands its seats on as this one did.
+ * disk `downMs` after and takes over what the holder kept, which is no pipe seat (32-pipe-seats.md section 4). The
+ * scopes in `survivors` outlived the daemon, as a pipe seat's does while its caller keeps the process.
  */
-async function registerAgain(world: SeatWorld, seat: Planned, times: Restart): Promise<RegisteredAgain> {
+async function restartedOver(
+  world: SeatWorld,
+  times: Restart,
+  survivors: readonly ScopeName[] = [],
+): Promise<SeatWorld> {
   world.clock.advance(times.ranMs);
   await world.seats.drain({ deadlineMs: HANDOVER_DEADLINE_MS });
-  const next = createSeatWorld({ isCapping: true, holding: HOLDING, stores: () => world.stores });
+  const next = nextWorldOver(world);
   next.clock.advance(world.clock.now() + times.downMs - next.clock.now());
+  for (const scope of survivors) {
+    next.scopes.seedSurvivor(scope);
+  }
+  await next.seats.takeOver();
+  return next;
+}
+
+/** The world a next daemon runs in over `world`'s disk and stored renames, before it takes anything over. */
+function nextWorldOver(world: SeatWorld): SeatWorld {
+  return createSeatWorld({
+    isCapping: true,
+    holding: HOLDING,
+    stores: () => world.stores,
+    seatNames: world.seatNames,
+  });
+}
+
+/**
+ * The seat's launcher registers the same process with the daemon `next` again, in the scope it runs in and under the
+ * token it carries, with the pid the daemon before it last had for it (32-pipe-seats.md section 4).
+ */
+async function registeredWith(
+  next: SeatWorld,
+  seat: Planned & { readonly pid: number },
+): Promise<RegisteredAgain> {
   next.scopes.seedSurvivor(seat.scope);
-  const pid = world.seats.summary(seat.plan.seat)?.pid ?? CALLER_PID;
   const adopted = await next.seats.pipes.adopt({
     seat: seat.plan.seat,
-    pid,
+    pid: seat.pid,
     scope: seat.scope,
     token: seat.plan.token,
   });
@@ -116,6 +145,16 @@ async function registerAgain(world: SeatWorld, seat: Planned, times: Restart): P
     throw new Error("the pipe seat was not registered again");
   }
   return { next, spawned: answer.value };
+}
+
+/**
+ * The daemon `world` stops as planned and the next one starts (`restartedOver`), and the seat's launcher registers the
+ * same process with it again (`registeredWith`). The next daemon hands its seats on as this one did.
+ */
+async function registerAgain(world: SeatWorld, seat: Planned, times: Restart): Promise<RegisteredAgain> {
+  const pid = world.seats.summary(seat.plan.seat)?.pid ?? CALLER_PID;
+  const next = await restartedOver(world, times, [seat.scope]);
+  return await registeredWith(next, { ...seat, pid });
 }
 
 /** When the episode the spawn answered with opened, as the world's disk holds it; throws when it opened none. */
@@ -159,9 +198,12 @@ export {
   HANDOVER_DEADLINE_MS,
   HOLDING,
   lookOnce,
+  nextWorldOver,
   planned,
   RESTART,
   registerAgain,
+  registeredWith,
+  restartedOver,
   SEAT,
   scopeNamed,
   settle,

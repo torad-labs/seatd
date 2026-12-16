@@ -72,7 +72,7 @@ describe("a seatd that restarts while the program runs", () => {
         adopt: { pid: seated?.pid ?? 0, scope: SCOPE, token: SEAT_TOKEN },
       });
       // The launcher says so once the daemon's answer to the registration comes back, a moment after it was sent.
-      const said = `seatd-pipe: seat ${SEAT} registered again after seatd restarted`;
+      const said = `seatd-pipe: seat ${SEAT} registered again with seatd`;
       await until(() => lines.includes(said), "the registration answered");
       seated?.end({ code: 0, signal: undefined });
       expect(await running).toBe(0);
@@ -98,12 +98,13 @@ describe("a seatd that restarts while the program runs", () => {
 });
 
 describe("a restarting seatd that transiently refuses registration", () => {
-  test("keeps retrying across quiesced and startup capacity refusals until registered again", async () => {
+  test("keeps retrying across quiesced, stopping and startup capacity refusals until registered again", async () => {
     const quiescing: JsonValue = {
       ok: false,
       error: "BACKEND_DENIED",
       reason: "server is quiesced — not accepting new frames",
     };
+    const stopping: JsonValue = { ok: false, error: "BACKEND_DENIED", reason: "spawn admission is closed" };
     const busyCapacity: JsonValue = {
       ok: false,
       error: "BACKEND_DENIED",
@@ -122,10 +123,15 @@ describe("a restarting seatd that transiently refuses registration", () => {
       daemon.restart({ pipeSpawn: busyCapacity, identify: UNKNOWN_TOKEN });
       await until(() => daemon.sent("pipeSpawn").length >= 2, "transient capacity refusal");
 
+      daemon.restart({ pipeSpawn: stopping, identify: UNKNOWN_TOKEN });
+      const beforeStopping = daemon.sent("pipeSpawn").length;
+      await until(() => daemon.sent("pipeSpawn").length > beforeStopping, "transient closed admission");
+
       daemon.restart({ pipeSpawn: PLAN, identify: UNKNOWN_TOKEN });
-      const said = `seatd-pipe: seat ${SEAT} registered again after seatd restarted`;
+      const said = `seatd-pipe: seat ${SEAT} registered again with seatd`;
       await until(() => lines.includes(said), "recovered registration after transient refusals");
 
+      expect(lines.some((line) => line.includes("would not register"))).toBe(false);
       host.started[0]?.end({ code: 0, signal: undefined });
       expect(await running).toBe(0);
     });

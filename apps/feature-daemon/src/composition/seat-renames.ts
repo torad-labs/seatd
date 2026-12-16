@@ -118,6 +118,11 @@ function renameRunning(
   rename: { readonly seat: SeatName; readonly to: SeatName; readonly cause: RenameCause },
 ): Result<SeatRenameOutcome, SeatRenameFailure> {
   const { seat, to, cause } = rename;
+  // A pipe seat's session is its caller's, so the caller's name for it moves no seat, and a rename writes nothing to it.
+  const isPipe = parts.seats.isPipeSeat(seat);
+  if (isPipe && cause === "session") {
+    return err({ kind: "pipeSeat", seat });
+  }
   const isOwnName = to === seat || to === parts.seats.nameOf(seat);
   if (!isOwnName && parts.declarations.has(to)) {
     return err({ kind: "nameTaken", name: to });
@@ -134,7 +139,7 @@ function renameRunning(
   renamePanes(parts, { from, to });
   // A rename the session asked for keeps the person's own wording in the session (section 4).
   let isSessionNamed = false;
-  if (cause === "caller") {
+  if (cause === "caller" && !isPipe) {
     isSessionNamed = parts.sessions?.nameSession(seat, to) === true;
   }
   return ok({ seat, from, to, isSessionNamed });

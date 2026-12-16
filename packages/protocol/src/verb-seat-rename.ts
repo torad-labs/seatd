@@ -26,6 +26,13 @@ const DECLARED_TARGET_VERBS: ReadonlySet<string> = new Set([
   "restart",
 ]);
 const SEAT_RENAME_CAPABILITY = "seat-rename";
+/** Its place in the hello, after `capacity-wait`. */
+const PIPE_SEAT_RENAME_PLACE = 50;
+/**
+ * This daemon renames a running pipe seat too, and keeps the name while its launcher registers the same process again,
+ * after a lost connection or a restart of the daemon. A daemon without it refuses a pipe seat's rename.
+ */
+const PIPE_SEAT_RENAME_CAPABILITY = "pipe-seat-rename";
 
 /**
  * `seatRename`, a running seat called by a new name while its process runs, as `tmux rename-window` renames a window
@@ -93,10 +100,19 @@ const SEAT_RENAME_VERB: VerbSpec<SeatRenameArguments, SeatRenameResult> = {
   verbClass: "reserved",
   targetArgument: "seat",
   capability: SEAT_RENAME_CAPABILITY,
-  addedCapabilities: [{ capability: SEAT_RENAME_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],
+  addedCapabilities: [
+    { capability: SEAT_RENAME_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined },
+    { capability: PIPE_SEAT_RENAME_CAPABILITY, place: PIPE_SEAT_RENAME_PLACE, optIn: undefined },
+  ],
   parseArguments: parseSeatRename,
   readResult: readSeatRenameResult,
 };
 
 export type { SeatRenameArguments, SeatRenameResult };
-export { DECLARED_TARGET_VERBS, readSeatRenameResult, SEAT_RENAME_CAPABILITY, SEAT_RENAME_VERB };
+export {
+  DECLARED_TARGET_VERBS,
+  PIPE_SEAT_RENAME_CAPABILITY,
+  readSeatRenameResult,
+  SEAT_RENAME_CAPABILITY,
+  SEAT_RENAME_VERB,
+};

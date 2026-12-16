@@ -39,9 +39,6 @@ function refusalOf(
   if (record.state.kind !== "live" || record.isKillRequested || record.episode === undefined) {
     return { kind: "notRunning", seat, state: record.state.kind };
   }
-  if (core.runtimes.get(seat)?.external !== undefined) {
-    return { kind: "pipeSeat", seat };
-  }
   if (
     core.runtimes.get(seat)?.request?.isolation !== undefined &&
     core.deps.isolation?.declared(to) === true
@@ -123,8 +120,6 @@ export type SeatRenameRefusal =
   | { readonly kind: "seatGone"; readonly seat: SeatName }
   /** The seat is starting, ending or ended: only a running process is renamed while it runs. */
   | { readonly kind: "notRunning"; readonly seat: SeatName; readonly state: string }
-  /** A pipe seat's process is its caller's; it is named by its caller. */
-  | { readonly kind: "pipeSeat"; readonly seat: SeatName }
   | { readonly kind: "nameTaken"; readonly name: SeatName }
   | { readonly kind: "nameRefused"; readonly refusal: NewSeatNameRefusal };
 
@@ -198,8 +193,9 @@ export function isNameTaken(core: SeatCore, name: SeatName): boolean {
 
 /**
  * Calls the running seat named `seat`, by either of its names, `to` from now on. Its process keeps the name it was
- * launched under, which still reaches it; a rename back to that name ends the alias. Refused for a seat that is not
- * running steadily, a pipe seat, and a name another seat holds or answers to, or no new seat may have.
+ * launched under, which still reaches it; a rename back to that name ends the alias. A pipe seat's rename is kept for
+ * its caller's registration of the same process again (`seat-pipe-names.service.ts`). Refused for a seat that is not
+ * running steadily, and a name another seat holds or answers to, or no new seat may have.
  */
 export function renameLiveSeat(
   core: SeatCore,
@@ -223,7 +219,8 @@ export function renameLiveSeat(
   } else {
     core.callings.set(seat, { name: to, episode, earlier: [...earlier], isFolded: false });
     core.keysByName.set(to, seat);
-    core.deps.seatNames?.put({ seat, name: to, episode });
+    const isPipe = core.runtimes.get(seat)?.external !== undefined;
+    core.deps.seatNames?.put({ seat, name: to, episode, isPipe });
   }
   const identity = core.runtimes.get(seat)?.request?.isolation;
   if (identity !== undefined) {
@@ -276,11 +273,13 @@ export function endedSeatCalled(core: SeatCore, name: SeatName): SeatName | unde
 
 /**
  * The renames a daemon before this one made, taken up once the terminal holder's seats are adopted: a seat whose
- * episode still runs is called by its new name again, and one whose process ended meanwhile folds.
+ * episode still runs is called by its new name again, and one whose process ended meanwhile folds. A pipe seat's
+ * waits for its caller (`resumePipeSeatName`).
  */
 export function restoreSeatNames(core: SeatCore): void {
   const stored = core.deps.seatNames?.list() ?? [];
-  for (const entry of stored) {
+  // No holder hands on a pipe seat: its rename waits for its caller to register the process again.
+  for (const entry of stored.filter((kept) => !kept.isPipe)) {
     core.callings.set(entry.seat, {
       name: entry.name,
       episode: entry.episode,

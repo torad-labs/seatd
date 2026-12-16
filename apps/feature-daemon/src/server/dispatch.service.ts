@@ -92,13 +92,16 @@ async function runQuiesce(features: FeaturePorts): Promise<DispatchOutcome> {
   return { kind: "reply", result };
 }
 
-/** The refusal a closed gate answers a verb with, or undefined when the verb may go on. */
-function gateRefusalOf(runtime: DispatchRuntime, verb: VerbName): WireFailure | undefined {
+/** The refusal a closed gate answers a call with, or undefined when the call may go on. */
+function gateRefusalOf(
+  runtime: DispatchRuntime,
+  call: { readonly verb: VerbName; readonly isSeatLaunch: boolean },
+): WireFailure | undefined {
   const { features, gates } = runtime;
-  if (verb !== "quiesce" && (gates.isVerbRefused || features.daemon.isQuiesced())) {
+  if (call.verb !== "quiesce" && (gates.isVerbRefused || features.daemon.isQuiesced())) {
     return quiesceGateFailure();
   }
-  if (features.verbs[verb].isSeatLaunch && gates.isAdmissionClosed) {
+  if (call.isSeatLaunch && gates.isAdmissionClosed) {
     return spawnAdmissionFailure();
   }
   return undefined;
@@ -152,7 +155,8 @@ async function executeCoreVerb<Name extends VerbName>(
   if (!parsed.ok) {
     return { kind: "refused", failure: parsed.error };
   }
-  const gateRefusal = gateRefusalOf(runtime, verb);
+  const isSeatLaunch = features.verbs[verb].launchesSeat(parsed.value);
+  const gateRefusal = gateRefusalOf(runtime, { verb, isSeatLaunch });
   if (gateRefusal !== undefined) {
     return { kind: "refused", failure: gateRefusal };
   }
