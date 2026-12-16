@@ -42,8 +42,8 @@ interface OpenedAcpResult {
   readonly currentModel: string;
   readonly pendingHandoff: Handoff | undefined;
   readonly unusableReason: string | undefined;
-  /** `agy` opened but refused the effort asked for, and runs at the level it has. */
-  readonly isEffortRefused?: boolean | undefined;
+  /** What `agy` said when it opened but refused the effort asked for; it runs at the level it has. */
+  readonly effortRefusal?: string | undefined;
 }
 
 interface OpenSessionOptions {
