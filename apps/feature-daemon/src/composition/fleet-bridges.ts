@@ -191,8 +191,8 @@ export function createStatusEpisodesBridge(episodes: EpisodeRepository): StatusE
   return {
     openFor: (seat: SeatName): ReturnType<StatusEpisodesPort["openFor"]> => {
       const open = episodes
-        .listOpen()
-        .filter((episode) => episode.seat === seat && episode.label !== undefined)
+        .openOf(seat)
+        .filter((episode) => episode.label !== undefined)
         .at(-1);
       if (open === undefined) {
         return undefined;
@@ -261,14 +261,19 @@ export function createSeatProcessReader(deps: {
     if (row === undefined || row.hasExited || pid === undefined) {
       return undefined;
     }
+    // Only this seat's open episodes: the seat table asks this of every seat on every lookup.
     const opened = episodes
-      .listOpen()
-      .filter((open) => open.seat === seat && episodes.get(open.id)?.pid === pid)
+      .openOf(seat)
+      .filter((open) => open.pid === pid)
       .at(-1);
     if (opened === undefined) {
       return undefined;
     }
-    const scope = episodes.get(opened.id)?.scope;
-    return dated(seat, { pid, startedAtMs: opened.startedAt, scope, episode: String(opened.id) });
+    return dated(seat, {
+      pid,
+      startedAtMs: opened.startedAt,
+      scope: opened.scope,
+      episode: String(opened.id),
+    });
   };
 }

@@ -52,6 +52,8 @@ export interface EpisodeRepository {
   /** First stamp wins. Returns false when the episode was already terminal. */
   stampTerminal(id: EpisodeId, stamp: TerminalStamp): boolean;
   listOpen(): readonly OpenEpisode[];
+  /** The seat's open episodes, oldest first: what one seat's reads need, without reading every seat's. */
+  openOf(seat: SeatName): readonly StoredEpisode[];
   /** Whether an open episode holds this label. A label is free again once its episode is stamped. */
   hasLabel(label: string): boolean;
   get(id: EpisodeId): StoredEpisode | undefined;

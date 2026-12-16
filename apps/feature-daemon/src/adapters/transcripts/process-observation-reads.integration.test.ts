@@ -1,0 +1,205 @@
+import { readFileSync } from "node:fs";
+import { afterAll, expect, test } from "@seatd/host/_linux-tests";
+import { createCgroupMembership } from "@seatd/host/linux/cgroup-membership.adapter";
+import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
+import { createProcessObserver } from "./process-observation.adapter.ts";
+import type {
+  ObservedProcess,
+  OwnedEnvironment,
+  ProcessObserver,
+  ProcessOwner,
+} from "./process-observation.types.ts";
+
+/*
+ * What reading a scoped seat costs the host: its processes are read one by one, never thread by thread. A seat's
+ * harness runs dozens of threads, and a thread's own `children` file is the only place that thread's children are
+ * listed (proc(5)), so a walk by children reads one file per thread; the scope already lists every process in it, each
+ * naming its parent. A /proc and a cgroup tree are written as files, and the read syscalls this process makes while the
+ * observer reads them (`syscr`, proc(5)) are what is measured.
+ */
+
+const SLICE = "user.slice/user-1000.slice/user@1000.service/app.slice";
+const SCOPE = "seatd-spawn-reads-1.scope";
+const LEADER = 4100;
+const FIRST_CHILD = 4200;
+const SECOND_CHILD = 4300;
+const GRANDCHILD = 4400;
+const OUTSIDER = 4500;
+/** Thread ids are the pid times this, plus the thread's place. */
+const THREAD_ID_SCALE = 100;
+const FEW_THREADS = 1;
+const MANY_THREADS = 48;
+/** A scope holding more processes than one scan reads, all children of its leader. */
+const CROWD = 70;
+const CROWD_FIRST = 5000;
+/** Reads another thread of this process may make while one is measured: the runner's own, rounded up. */
+const READ_SLACK = 4;
+/** How many times each read is measured; the fewest reads it took is its cost, as other reads only add to it. */
+const MEASUREMENTS = 5;
+const START = 123_456;
+const CONFIG_DIR = "/configured/claude";
+const IO_COUNT = /^syscr: (?<count>\d+)$/mu;
+
+interface WrittenProcess {
+  readonly pid: number;
+  readonly parent: number;
+  readonly threads: number;
+  /** The group its cgroup record names, below the slice; the scope's own unless it strayed. */
+  readonly group: string;
+}
+
+const folders: string[] = [];
+
+afterAll(async () => {
+  await Bun.spawn(["rm", "-rf", "--", ...folders]).exited;
+});
+
+function statLine(process: WrittenProcess): string {
+  return `${process.pid} (harness) S ${process.parent} ${process.pid} ${process.pid} 0 -1 0 0 0 0 0 1 2 0 0 20 0 ${process.threads} 0 ${START} 0 0\n`;
+}
+
+async function writeProcess(
+  procRoot: string,
+  process: WrittenProcess,
+  children: readonly number[],
+): Promise<void> {
+  const folder = `${procRoot}/${process.pid}`;
+  await Bun.write(`${folder}/stat`, statLine(process));
+  await Bun.write(`${folder}/cgroup`, `0::/${SLICE}/${process.group}\n`);
+  await Bun.write(`${folder}/environ`, `CLAUDE_CONFIG_DIR=${CONFIG_DIR}\0HOME=/home/someone\0`);
+  for (let place = 0; place < process.threads; place += 1) {
+    // The process's first thread started every child, as a single-threaded fork would.
+    let listed = "";
+    if (place === 0 && children.length > 0) {
+      listed = `${children.join(" ")} `;
+    }
+    await Bun.write(`${folder}/task/${process.pid * THREAD_ID_SCALE + place}/children`, listed);
+  }
+}
+
+/** A /proc and a cgroup tree holding `processes`, and an observer over them; the scope lists all but strays. */
+async function writtenSeat(processes: readonly WrittenProcess[]): Promise<ProcessObserver> {
+  const folder = `/tmp/seatd-observation-reads-${crypto.randomUUID()}`;
+  folders.push(folder);
+  const procRoot = `${folder}/proc`;
+  const cgroupRoot = `${folder}/cgroup`;
+  await Bun.write(`${procRoot}/self/stat`, statLine({ pid: 1, parent: 0, threads: 1, group: SCOPE }));
+  for (const process of processes) {
+    const children = processes.filter((other) => other.parent === process.pid).map((other) => other.pid);
+    await writeProcess(procRoot, process, children);
+  }
+  const members = processes.filter((process) => process.group === SCOPE).map((process) => `${process.pid}\n`);
+  await Bun.write(`${cgroupRoot}/${SLICE}/${SCOPE}/cgroup.procs`, members.join(""));
+  return createProcessObserver({
+    facts: createLinuxProcessFacts({ procRoot }),
+    membership: createCgroupMembership({ procRoot, cgroupRoot }),
+  });
+}
+
+/** A harness with two children in its scope, one of them with a child of its own, and one child that strayed. */
+function harnessTree(threads: number): readonly WrittenProcess[] {
+  return [
+    { pid: LEADER, parent: 1, threads, group: SCOPE },
+    { pid: FIRST_CHILD, parent: LEADER, threads, group: SCOPE },
+    { pid: SECOND_CHILD, parent: LEADER, threads, group: SCOPE },
+    { pid: GRANDCHILD, parent: FIRST_CHILD, threads, group: SCOPE },
+    { pid: OUTSIDER, parent: LEADER, threads, group: "elsewhere.scope" },
+  ];
+}
+
+const owner: ProcessOwner = { pid: LEADER, scope: SCOPE };
+
+/** The read syscalls this process has made so far, read without yielding to anything else that reads. */
+function readsSoFar(): number {
+  const count = IO_COUNT.exec(readFileSync("/proc/self/io", "utf8"))?.groups?.count;
+  if (count === undefined) {
+    throw new Error("/proc/self/io names no read count");
+  }
+  return Number(count);
+}
+
+/** The answer `read` gives, and the fewest read syscalls it took in `MEASUREMENTS` runs. */
+function measured<Answer>(read: () => Answer): { readonly answer: Answer; readonly reads: number } {
+  let answer = read();
+  let reads = Number.POSITIVE_INFINITY;
+  for (let run = 0; run < MEASUREMENTS; run += 1) {
+    const before = readsSoFar();
+    answer = read();
+    reads = Math.min(reads, readsSoFar() - before);
+  }
+  return { answer, reads };
+}
+
+/** The leader's harness environment, as the transcript lookup asks for it (transcript-layout.adapter.ts). */
+function environmentOf(observer: ProcessObserver): OwnedEnvironment {
+  return (
+    observer.resolveOwnedEnvironment?.(owner, { requested: ["CLAUDE_CONFIG_DIR"] }) ?? { kind: "unavailable" }
+  );
+}
+
+function configDirOf(answer: OwnedEnvironment): string | undefined {
+  if (answer.kind !== "resolved") {
+    return undefined;
+  }
+  return answer.values.get("CLAUDE_CONFIG_DIR");
+}
+
+function childrenByProcess(processes: readonly ObservedProcess[]): Record<number, readonly number[]> {
+  return Object.fromEntries(processes.map((process) => [process.pid, process.children]));
+}
+
+test("observing a scoped seat reads as much for 48 threads a process as for one", async () => {
+  const few = await writtenSeat(harnessTree(FEW_THREADS));
+  const many = await writtenSeat(harnessTree(MANY_THREADS));
+  const lean = measured(() => few.observe(owner, { isFresh: true }));
+  const threaded = measured(() => many.observe(owner, { isFresh: true }));
+  expect(threaded.answer.kind).toBe("known");
+  expect(threaded.reads).toBeLessThan(lean.reads + READ_SLACK);
+});
+
+test("a scoped seat's processes name only their children in the scope", async () => {
+  const observer = await writtenSeat(harnessTree(MANY_THREADS));
+  const observation = observer.observe(owner, { isFresh: true });
+  if (observation.kind !== "known") {
+    throw new Error(observation.reason);
+  }
+  expect(observation.coverage).toBe("scope");
+  expect(observation.processes.map((process) => process.pid)).toEqual([
+    LEADER,
+    FIRST_CHILD,
+    SECOND_CHILD,
+    GRANDCHILD,
+  ]);
+  expect(observation.processes.map((process) => process.tasks.length)).toEqual([
+    MANY_THREADS,
+    MANY_THREADS,
+    MANY_THREADS,
+    MANY_THREADS,
+  ]);
+  expect(childrenByProcess(observation.processes)).toEqual({
+    [LEADER]: [FIRST_CHILD, SECOND_CHILD],
+    [FIRST_CHILD]: [GRANDCHILD],
+    [SECOND_CHILD]: [],
+    [GRANDCHILD]: [],
+  });
+});
+
+test("resolving a scoped harness's environment reads as much for 48 threads a process as for one", async () => {
+  const few = await writtenSeat(harnessTree(FEW_THREADS));
+  const many = await writtenSeat(harnessTree(MANY_THREADS));
+  const lean = measured(() => environmentOf(few));
+  const threaded = measured(() => environmentOf(many));
+  expect(configDirOf(threaded.answer)).toBe(CONFIG_DIR);
+  expect(threaded.reads).toBeLessThan(lean.reads + READ_SLACK);
+});
+
+test("a harness whose scope holds more processes than a scan reads still resolves its environment", async () => {
+  const crowd = Array.from({ length: CROWD }, (_unused, index) => ({
+    pid: CROWD_FIRST + index,
+    parent: LEADER,
+    threads: FEW_THREADS,
+    group: SCOPE,
+  }));
+  const observer = await writtenSeat([...harnessTree(MANY_THREADS), ...crowd]);
+  expect(configDirOf(environmentOf(observer))).toBe(CONFIG_DIR);
+});
