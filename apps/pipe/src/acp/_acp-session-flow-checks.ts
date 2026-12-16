@@ -6,6 +6,7 @@ import {
   type TraceEvent,
   withdrawnOf,
 } from "./_acp-model-trace.ts";
+import { startFailureCounter } from "./_acp-session-config-opens.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import { outcomeViolations, type Turn } from "./_acp-session-outcome-checks.ts";
 import { textViolations } from "./_acp-session-text-checks.ts";
@@ -17,7 +18,9 @@ import { textViolations } from "./_acp-session-text-checks.ts";
  *   `cancelled: true`) or was told by an error result that it could not run, and a withdrawn one never does;
  * - messages first reach `agy` in the order Desktop sent them, and every prompt carries a message Desktop sent;
  * - Desktop is told a message could not run, by an error result of its own outside a turn, only when `agy` could not
- *   be started since the message was sent;
+ *   be started since the message was sent. An `agy` that refused the model it was opened with did not start: the open
+ *   fails on it (`applyInitialConfig`), as it would on a missing binary, and neither did one that exited before
+ *   answering its open;
  * - a turn's result comes only once `agy` has answered every prompt of the turn: a person is not shown a finished
  *   turn while `agy` still holds one of its messages. Production has one exception, a turn ended at `agy`'s reply
  *   while background work holds its prompt (`endTurnAtReply`); it needs `agy`'s transcript, which the model does not
@@ -51,6 +54,8 @@ interface FlowState {
   /** How many times `agy` had failed to start when each message was sent. */
   readonly failuresAtSend: Map<string, number>;
   startFailures: number;
+  /** Counts the times `agy` could not be started, as Desktop sees it (`startFailureCounter`). */
+  countStartFailures(event: TraceEvent): number;
   readonly turns: Turn[];
   readonly turnOfPrompt: Map<number, Turn>;
   /** Prompts `agy` was lost holding after their turn's work had reached Desktop. */
@@ -195,11 +200,10 @@ function onResult(
 }
 
 function onEvent(state: FlowState, event: TraceEvent): void {
+  state.startFailures = state.countStartFailures(event);
   if (event.kind === "user") {
     state.sent.push(event.uuid);
     state.failuresAtSend.set(event.uuid, state.startFailures);
-  } else if (event.kind === "start_failed") {
-    state.startFailures += 1;
   } else if (event.kind === "prompt") {
     onPrompt(state, event);
   } else if (event.kind === "prompt_end") {
@@ -251,6 +255,7 @@ function flowViolations(trace: Trace, options: { readonly isEnd: boolean }): rea
     reported: new Set(),
     failuresAtSend: new Map(),
     startFailures: 0,
+    countStartFailures: startFailureCounter(),
     turns: [],
     turnOfPrompt: new Map(),
     lostAfterWork: new Set(),

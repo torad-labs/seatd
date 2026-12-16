@@ -1,14 +1,25 @@
 import fc from "fast-check";
 import contract from "../../../../fixtures/desktop-cli-protocol/protocol-contract.json" with { type: "json" };
 import { SESSION_UPDATES } from "./_acp-agent-surface-rows.ts";
+import {
+  type LaunchFlags,
+  LEVELS,
+  type Level,
+  OFFERED_MODELS,
+  UNOFFERED_MODEL,
+} from "./_acp-model-config.ts";
 
 /*
  * The operations the session model draws from, each something Desktop or `agy` can do at any moment of a session:
  * Desktop's control requests (every subtype the contract lists, those only the translator names, and one nobody
  * does), a request sent again under an id it already used, the launcher's drain with and without leave to interrupt,
- * messages, answers to question cards, junk lines, interrupts and closing its input; `agy`'s updates of every kind,
+ * messages, answers to question cards, junk lines, interrupts and closing its input; the model picker's requests
+ * (a model the roster offers or one it does not, a thinking level, which the model then holding may not offer, and a
+ * read of the settings); `agy`'s updates of every kind,
  * its requests (some under an id it already used), ending the prompt it runs, the translator reading what `agy` wrote,
- * exiting on its own, and failing to start when the session next starts it.
+ * exiting on its own, failing to start when the session next starts it, and being slow to answer an open or a change
+ * of settings. Each run also draws what Desktop launched
+ * the session with: a model the roster offers or not, and no effort or one the model may not offer.
  */
 
 /** Control subtypes the translator handles by name though the Desktop contract does not list them. */
@@ -33,6 +44,11 @@ type ModelOp =
   /** Desktop sends a request it sent before again, under the same id. */
   | { readonly kind: "control_again"; readonly pick: number }
   | { readonly kind: "mode"; readonly mode: string }
+  /** The model picker: a model the roster offers (`pick` chooses which) or one it does not. */
+  | { readonly kind: "set_model"; readonly isOffered: boolean; readonly pick: number }
+  /** The effort picker, as `apply_flag_settings` with only `effortLevel`. */
+  | { readonly kind: "effort"; readonly level: Level }
+  | { readonly kind: "get_settings" }
   | { readonly kind: "user" }
   /** Desktop withdraws a message it sent, picked from those it sent, as Desktop's cancel button does. */
   | { readonly kind: "cancel_message"; readonly pick: number }
@@ -49,9 +65,15 @@ type ModelOp =
   | { readonly kind: "finish"; readonly end: PromptEnd }
   /** The translator reads the answers `agy` wrote and it has not read yet: refusals at the door and steered-into prompts. */
   | { readonly kind: "deliver" }
-  | { readonly kind: "exit" }
+  /**
+   * `agy` exits on its own. A real exit ends every request it held at once, in no order the translator can rely on:
+   * `isPromptFirst` ends the running prompt before a change of settings in flight, so either can revive `agy` first.
+   */
+  | { readonly kind: "exit"; readonly isPromptFirst?: boolean }
   /** From now on, each time the session starts `agy` it starts, or fails to, as with a binary gone missing. */
-  | { readonly kind: "start"; readonly canStart: boolean };
+  | { readonly kind: "start"; readonly canStart: boolean }
+  /** From now on, `agy` answers an open or a change of settings at once, or only once the model delivers it. */
+  | { readonly kind: "slow_open"; readonly isSlow: boolean };
 
 /** Messages, answers and agent work make a session's middle, so they come up most. */
 const OFTEN = 4;
@@ -87,6 +109,19 @@ const modelOpArb: fc.Arbitrary<ModelOp> = fc.oneof(
     weight: 1,
     arbitrary: fc.record({ kind: fc.constant("mode" as const), mode: fc.constantFrom(...MODES) }),
   },
+  {
+    weight: SOMETIMES,
+    arbitrary: fc.record({
+      kind: fc.constant("set_model" as const),
+      isOffered: fc.boolean(),
+      pick: fc.nat(),
+    }),
+  },
+  {
+    weight: SOMETIMES,
+    arbitrary: fc.record({ kind: fc.constant("effort" as const), level: fc.constantFrom(...LEVELS) }),
+  },
+  { weight: 1, arbitrary: plain("get_settings") },
   { weight: OFTEN, arbitrary: plain("user") },
   { weight: 1, arbitrary: fc.record({ kind: fc.constant("cancel_message" as const), pick: fc.nat() }) },
   {
@@ -121,9 +156,25 @@ const modelOpArb: fc.Arbitrary<ModelOp> = fc.oneof(
     arbitrary: fc.record({ kind: fc.constant("finish" as const), end: fc.constantFrom(...PROMPT_ENDS) }),
   },
   { weight: SOMETIMES, arbitrary: plain("deliver") },
-  { weight: 1, arbitrary: plain("exit") },
+  {
+    weight: 1,
+    arbitrary: fc.record({ kind: fc.constant("exit" as const), isPromptFirst: fc.boolean() }),
+  },
   { weight: 1, arbitrary: fc.record({ kind: fc.constant("start" as const), canStart: fc.boolean() }) },
+  { weight: 1, arbitrary: fc.record({ kind: fc.constant("slow_open" as const), isSlow: fc.boolean() }) },
 );
 
+/** A model the roster does not offer is rare at launch, as one withdrawn since Desktop listed it. */
+const launchFlagsArb: fc.Arbitrary<LaunchFlags> = fc.record({
+  model: fc.oneof(
+    { weight: OFTEN, arbitrary: fc.constantFrom(...OFFERED_MODELS.map((model) => model.desktop)) },
+    { weight: 1, arbitrary: fc.constant(UNOFFERED_MODEL) },
+  ),
+  effort: fc.oneof(
+    { weight: SOMETIMES, arbitrary: fc.constant(undefined) },
+    { weight: SOMETIMES, arbitrary: fc.constantFrom(...LEVELS) },
+  ),
+});
+
 export type { AgentRequestMethod, ModelOp, PromptEnd };
-export { modelOpArb };
+export { launchFlagsArb, modelOpArb };

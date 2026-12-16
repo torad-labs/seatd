@@ -1,12 +1,14 @@
 import type { Trace } from "./_acp-model-trace.ts";
 import { closeAndSettle, settle } from "./_acp-model-world.ts";
-import type { Invariant, Violation } from "./_acp-session-invariants.ts";
+import { CONFIG_EXCEPTIONS, type Exception } from "./_acp-session-config-exceptions.ts";
+import { isDrainHeldAtClose, isDrainHeldAtExit } from "./_acp-session-drain-conditions.ts";
+import type { Violation } from "./_acp-session-invariants.ts";
 import { applyOp, startModelRun } from "./_acp-session-model.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
 import {
   isCancelledAsSuccess,
-  isDrainHeldAtClose,
-  isDrainHeldAtExit,
+  isFailedAfterModeRevive,
+  isOpenerRefusedAfterSteer,
   isOpenerResentOverSteer,
   isSteerLostToRelaunch,
 } from "./_acp-session-model-conditions.ts";
@@ -15,25 +17,20 @@ import type { ModelOp } from "./_acp-session-model-ops.ts";
 /*
  * Runs one sequence of operations through the session and names the violations it shows, and the violations known
  * and judged. An exception excuses its violation only for the request or message the violation is about, in the
- * state its condition names (`_acp-session-model-conditions.ts`); the same violation about anything else still fails.
+ * state its condition names (`_acp-session-model-conditions.ts`, `_acp-session-drain-conditions.ts`); the same
+ * violation about anything else still fails.
  * Its verdict is `intended` with the reason the code or the protocol gives, or `defect`: a known fault with its issue,
  * excused here only so the model can keep checking everything else.
  */
 
-interface Exception {
-  readonly invariant: Invariant;
-  readonly subject: string;
-  readonly verdict: "intended" | "defect";
-  readonly why: string;
-  /** The translator's functions that decide it. */
-  readonly cite: string;
-  /** Whether, in this run, the violation about this request or message is the known one. */
-  holdsFor(trace: Trace, about: string | undefined): boolean;
-  /** The shortest sequence that shows it; a test checks it still does. */
-  readonly minimal: readonly ModelOp[];
-}
-
 const REVIVE_CITE = "executePromptTurn, canReviveEndedPrompt, reviveAndResendPrompt, submitSteer";
+
+const MODE_REVIVE_WHY =
+  "A permission-mode change in flight when agy ends brings agy back itself (reviveAfterEndedMode), outside the " +
+  "queue the messages wait in. When that open fails (agy refuses a model change staged for it, or ends while " +
+  "opening), the change is answered with the open's error, and later messages are failed with that same reason " +
+  "although a later agy opened and still runs, without ever being given to it. #107.";
+const MODE_REVIVE_CITE = "reviveAfterEndedMode, ensureLiveSession, executePromptTurn";
 
 const EXCEPTIONS: readonly Exception[] = [
   {
@@ -108,6 +105,48 @@ const EXCEPTIONS: readonly Exception[] = [
     holdsFor: isCancelledAsSuccess,
     minimal: [{ kind: "user" }, { kind: "interrupt" }, { kind: "finish", end: "cancelled" }],
   },
+  {
+    invariant: "a message agy refused or lost is given to it again, or its turn's result is an error",
+    subject: "the opening message agy refused, in a turn that ended as a success",
+    verdict: "defect",
+    why:
+      "agy refuses a turn's opening message at the door, but its refusal reaches the translator only after a message " +
+      "was steered into the turn (here the open was held while agy ended and came back). The opening message is " +
+      "neither given again nor reported, and the turn ends with the steered message's success. #89.",
+    cite: "executePromptTurn, submitSteer, endPromptTurn",
+    holdsFor: isOpenerRefusedAfterSteer,
+    minimal: [
+      { kind: "user" },
+      { kind: "slow_open", isSlow: true },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "effort", level: "low" },
+      { kind: "finish", end: "end_turn" },
+      { kind: "finish", end: "end_turn" },
+      { kind: "user" },
+      { kind: "ask", method: "session/request_permission", isIdReused: false },
+      { kind: "finish", end: "end_turn" },
+      { kind: "user" },
+    ],
+  },
+  {
+    invariant: "Desktop is told a message could not run only when agy could not start",
+    subject: "an error result for a message agy did not hold, though agy never failed to start",
+    verdict: "defect",
+    why: MODE_REVIVE_WHY,
+    cite: MODE_REVIVE_CITE,
+    holdsFor: isFailedAfterModeRevive,
+    minimal: [
+      { kind: "user" },
+      { kind: "slow_open", isSlow: true },
+      { kind: "set_model", isOffered: false, pick: 0 },
+      { kind: "mode", mode: "default" },
+      { kind: "slow_open", isSlow: false },
+      { kind: "user" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "user" },
+    ],
+  },
+  ...CONFIG_EXCEPTIONS,
 ];
 
 function nameOf(violation: Pick<Violation, "invariant" | "subject">): string {
@@ -122,8 +161,9 @@ function fullNameOf(violation: Violation): string {
 /** Every violation over `ops`, once each, after every operation and at the end, with the run's trace. */
 async function runModel(
   ops: readonly ModelOp[],
+  flags?: Exception["flags"],
 ): Promise<{ readonly violations: readonly Violation[]; readonly trace: Trace }> {
-  const run = startModelRun();
+  const run = startModelRun(flags);
   const seen = new Map<string, Violation>();
   const note = (found: readonly Violation[]): void => {
     for (const violation of found) {
@@ -155,5 +195,4 @@ function unexcused(found: { readonly violations: readonly Violation[]; readonly 
   return found.violations.filter((violation) => !isExcepted(violation, found.trace)).map(fullNameOf);
 }
 
-export type { Exception };
 export { EXCEPTIONS, isExcepted, nameOf, runModel, unexcused };

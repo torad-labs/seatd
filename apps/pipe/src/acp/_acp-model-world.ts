@@ -8,10 +8,12 @@ import {
   type LineStream,
   type SessionHarness,
 } from "./_acp-fake.ts";
+import { argvOf, DEFAULT_FLAGS, type LaunchFlags } from "./_acp-model-config.ts";
 import {
   deliver,
   END_TURN,
   ENDED,
+  endOpens,
   endPrompt,
   finishRunning,
   type Launch,
@@ -30,7 +32,6 @@ import { runAcpSession } from "./acp-session.service.ts";
  * `settle` waits for quiescence without a clock: it yields to the event loop until nothing observable changes.
  */
 
-const MODEL_ARG = "--model=claude-antigravity--gem-4-neon";
 /** No timer of the translator may fire inside a run: a run lasts milliseconds, and an hour is far past it. */
 const NEVER_MS = 3_600_000;
 /** Turns of the event loop that must pass with nothing new before the session counts as settled. */
@@ -67,12 +68,13 @@ function sessionEndOf(
   return { end, session };
 }
 
-function startModelSession(): ModelWorld {
-  const core: LaunchWorld = { launches: [], trace: [], promptCount: 0, canStart: true };
+/** A session Desktop launched with `flags`. */
+function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS): ModelWorld {
+  const core: LaunchWorld = { launches: [], trace: [], promptCount: 0, canStart: true, isOpenSlow: false };
   const logs: string[] = [];
   // The harness's own `agy` is never launched: each launch below is an `agy` of its own, as a relaunch is.
   const harness = createSessionHarness({
-    argv: [MODEL_ARG],
+    argv: argvOf(flags),
     agy: createFakeAgy((): AcpAnswer => ENDED),
     unsolicitedIdleMs: NEVER_MS,
     readSettleMs: 0,
@@ -120,18 +122,32 @@ function liveAgent(world: ModelWorld): FakeAgy | undefined {
   return liveLaunch(world)?.agent;
 }
 
-/** `agy` exits on its own: what it wrote is read, the prompt it was running ends, and its channel closes. */
-function exitAgent(world: ModelWorld): void {
+/**
+ * `agy` exits on its own: an open or a change it had not answered never is, what it wrote is read, and the prompt it
+ * was running ends, before or after the change (`isPromptFirst`); then its channel closes.
+ */
+function exitAgent(world: ModelWorld, isPromptFirst = false): void {
   const launch = liveLaunch(world);
   if (launch === undefined) {
     return;
   }
   launch.hasExited = true;
   world.trace.push({ kind: "exited", launch: launch.index });
+  const changes = launch.changing.splice(0);
+  endOpens(launch);
+  const endHeldChanges = (): void => {
+    for (const { done } of changes.splice(0)) {
+      done.resolve(ENDED);
+    }
+  };
+  if (!isPromptFirst) {
+    endHeldChanges();
+  }
   deliver(world, launch);
   for (const open of launch.running.splice(0)) {
     endPrompt(world, open, ENDED);
   }
+  endHeldChanges();
   launch.agent.closeIncoming();
 }
 
@@ -186,7 +202,10 @@ function deliverAnswers(world: ModelWorld): void {
 
 function isHolding(world: ModelWorld): boolean {
   const launch = liveLaunch(world);
-  return launch !== undefined && launch.running.length + launch.written.length > 0;
+  if (launch === undefined) {
+    return false;
+  }
+  return launch.running.length + launch.written.length + launch.opening.length + launch.changing.length > 0;
 }
 
 function closeInput(world: ModelWorld): void {

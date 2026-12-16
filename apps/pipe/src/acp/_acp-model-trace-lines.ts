@@ -17,6 +17,15 @@ function answer(id: string, body: JsonRecord = {}): TraceEvent {
   return frame({ type: "control_response", response });
 }
 
+function refusal(id: string, error: string): TraceEvent {
+  const response = wireObject([
+    ["subtype", "error"],
+    ["request_id", id],
+    ["error", error],
+  ]);
+  return frame({ type: "control_response", response });
+}
+
 function result(uuid: string | null, isError = false): TraceEvent {
   return frame(
     wireObject([
@@ -57,4 +66,4 @@ function withdrawal(id: string, uuid: string): readonly TraceEvent[] {
   return [{ kind: "control", id, request }, answer(id, body)];
 }
 
-export { answer, card, drawn, frame, result, withdrawal };
+export { answer, card, drawn, frame, refusal, result, withdrawal };
