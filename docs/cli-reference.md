@@ -418,7 +418,9 @@ Tries fresh launches for declarations that aren't live. JSON result:
 {"ok":true,"command":"recover","result":{"recovered":[{"seat":"build","pid":5120,"wakeSent":false}],"failed":[{"seat":"worker-2","reason":"..."}]}}
 ```
 
-Exit 4 when `failed` is non-empty, even though `ok` is `true`.
+Exit 4 when `failed` is non-empty, even though `ok` is `true`. A recovered row carries `warnings`, as `start`'s
+result does, only when its start warned: `sessionNotRecordedWarning` means the seat runs but its declaration still
+names the session it ran before, so a later `resume` continues that one.
 
 ### rename
 
@@ -672,6 +674,43 @@ source (`process`, `profile` or `output`) and, when available, `evidence`. An un
 `working` for compatibility, with `unknown` retained in `activity.evidence.state`. Timestamps are milliseconds since
 the epoch. `lastAssistant` is the latest assistant text from the transcript, the last non-blank screen line, or a
 placeholder; its `source` is `transcript`, `screen` or `none`. Program profiles improve activity detection; see [harness-profiles.md](harness-profiles.md).
+`screen` gains `"isIncomplete":true` while output the terminal produced has not reached the screen (a flood the holder
+dropped, or a replay that was cut or failed): the hash, `readScreen` and the last screen line may not match what the program drew until
+a whole replay rebuilds it, as a daemon restart does when the holder still holds the missed output. `capture` sets its `isTruncated` for this
+condition too, as well as when it clips the requested output.
+
+`pressure` follows `launch` only when something in it is set, so a quiet seat's reply is unchanged. It says whether
+the seat is under pressure now and whether its run lost input or output, without reading the terminal or the log:
+
+```json
+"pressure":{"inputBlocked":"holderBacklogged","inputRefused":{"holderBacklogged":3,"holderLost":1},"outputGaps":1}
+```
+
+- `inputBlocked`: a keystroke written now would be refused, and why. It answers for a keystroke only: while the
+  holder's queue is near its limit, larger input can be refused when this is absent. `holderBacklogged` (the holder
+  is not reading the input already queued for it) and `holderUnreachable` (no connection to the holder) clear by
+  themselves: wait, then send again. `holderDetached` (this daemon's connection to the holder is ending, as it stops
+  or hands over) clears only once the next daemon takes the seat over. Nothing refused this way was typed.
+- `inputRefused`: input written to the seat (keys, submits, messages, attach input) that its terminal refused during
+  this run, counted by reason. Every reason but `holderLost` means none of that write's bytes were typed;
+  `holderLost` means the connection failed while they were being handed over, so part may be typed: read the screen
+  before sending again. A request that writes more than once, such as a submit, says in its own refusal whether its
+  earlier writes were taken. The count includes keys queued behind a submit whose caller was told they were taken.
+  The terminal's replies to the program's own queries are not counted.
+- `outputGaps`: how often output never reached the daemon, for either of two reasons:
+  - the holder dropped this seat's unread output because the daemon fell behind a flooding terminal (at most once per
+    connection to the holder). Observers and attach clients never saw those bytes. The screen is missing them too
+    while `screen.isIncomplete` is set, and a daemon restart rebuilds it from the holder's replay if that replay still
+    holds them;
+  - a daemon taking the seat over, after a restart, found the holder's replay cut: more output arrived since the last
+    checkpoint than the holder keeps, as when a seat floods while the daemon is down. The dropped output is gone, so
+    no restart rebuilds it, and the screen reads `isIncomplete`.
+
+Each member is left out when it is zero or empty. The counts start from zero with each new run of the seat, and are
+kept in the daemon's memory, so a daemon that takes over a running seat after a restart starts them from zero
+too, except `outputGaps`, which starts at 1 when that takeover finds the replay cut.
+`seatd status` shows the section as a `pressure` row, as a warning, only when the daemon sent it; `--json` prints it
+as sent.
 
 ### seatInfo
 

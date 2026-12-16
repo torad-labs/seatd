@@ -259,6 +259,14 @@ export function createDeclarationRepositorySqlite(options: {
     "INSERT INTO seat_declarations (seat, provider, work_dir, model, effort, extra_args, harness_session_id, endpoint, declared_at, updated_at, env, seat_group, work_label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(seat) DO NOTHING",
   );
   const del = database.query<Record<string, never>, [string]>("DELETE FROM seat_declarations WHERE seat = ?");
+  // A throw from either statement rolls both back; inside a caller's transaction this is a savepoint of it.
+  const moveRow = database.transaction((from: string, params: DeclarationParams): boolean => {
+    if (insertOnly.run(...params).changes !== 1) {
+      return false;
+    }
+    del.run(from);
+    return true;
+  });
 
   return {
     get: (seat: SeatName): DeclarationRead | undefined => {
@@ -274,6 +282,8 @@ export function createDeclarationRepositorySqlite(options: {
     },
     insertIfAbsent: (declaration: StoredDeclaration): boolean =>
       insertOnly.run(...declarationParams(declaration)).changes === 1,
+    move: (from: SeatName, declaration: StoredDeclaration): boolean =>
+      moveRow(from, declarationParams(declaration)),
     remove: (seat: SeatName): boolean => del.run(seat).changes === 1,
     has: (seat: SeatName): boolean => selectExists.get(seat) !== null,
   };

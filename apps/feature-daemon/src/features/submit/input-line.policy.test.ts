@@ -3,13 +3,7 @@ import type { InputBox } from "#kernel/input-box.ts";
 import claudeTyping from "../../../../../fixtures/screen-corpus/frames/claude-typing.json" with {
   type: "json",
 };
-import {
-  hasEchoed,
-  hasPasteEndMarker,
-  INPUT_UNAVAILABLE,
-  isInputEmpty,
-  readInputLine,
-} from "./input-line.policy.ts";
+import { hasEchoed, INPUT_UNAVAILABLE, isInputEmpty, readInputLine } from "./input-line.policy.ts";
 import type { InputCell, InputCells } from "./submit.types.ts";
 
 /** Claude Code 2.1.302 at 80 by 24, a sentence typed into its input box and erased, never submitted. */
@@ -24,10 +18,6 @@ const DOUBLE_RULE_COLUMNS = 40;
 const DOUBLE_RULE = "═".repeat(DOUBLE_RULE_COLUMNS);
 /** The shape of the text Claude Code's box shows when it is empty. */
 const PLACEHOLDER_SHAPE = /^Try ".*"$/u;
-const PASTE_END = "\u001b[201~";
-const PASTE_END_C1 = "\u009b201~";
-const PASTE_END_ZERO = "\u001b[0201~";
-const PASTE_END_C1_ZERO = "\u009b00201~";
 const LABELED_RULE = /^={3,}(?: .+ =+)?$/u;
 const ANY_LINE = /.*/u;
 
@@ -278,24 +268,5 @@ describe("judging the input line", () => {
     expect(isInputEmpty("")).toBe(true);
     expect(isInputEmpty(" ")).toBe(false);
     expect(isInputEmpty("> ")).toBe(false);
-  });
-
-  test("text holding the bracketed-paste end marker is caught, other escapes are not", () => {
-    const esc = "\u001b";
-    const del = "\u007f";
-    const nul = "\u0000";
-    const can = "\u0018";
-    expect(hasPasteEndMarker(`before${PASTE_END}after`)).toBe(true);
-    expect(hasPasteEndMarker(`before${PASTE_END_C1}after`)).toBe(true);
-    expect(hasPasteEndMarker(`before${PASTE_END_ZERO}after`)).toBe(true);
-    expect(hasPasteEndMarker(`before${PASTE_END_C1_ZERO}after`)).toBe(true);
-    expect(hasPasteEndMarker(`embedded del ${esc}[${del}201~`)).toBe(true);
-    expect(hasPasteEndMarker(`embedded nul ${esc}[2${nul}01~`)).toBe(true);
-    expect(hasPasteEndMarker(`embedded non-ascii ${esc}\u200b[201\u00a0~`)).toBe(true);
-    expect(hasPasteEndMarker(`subparams ${esc}[201;1~`)).toBe(true);
-    expect(hasPasteEndMarker(`colon subparams ${esc}[201:0~`)).toBe(true);
-    expect(hasPasteEndMarker(`cancelled ${esc}[${can}201~`)).toBe(false);
-    expect(hasPasteEndMarker("\u001b[200~ only the start")).toBe(false);
-    expect(hasPasteEndMarker("plain text")).toBe(false);
   });
 });

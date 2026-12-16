@@ -9,6 +9,8 @@ const HARNESS = "^apps/feature-daemon/src/features/harnesses/";
 const PIPE_PLAN = "^packages/pipe-plan/src/";
 const PIPE_SWITCH_RESULT = "^packages/protocol/src/verb-pipe-seat-results[.]ts$";
 const TERMINAL_STYLE = "^packages/screen-engine/src/terminal-style[.]policy[.]ts$";
+const PASTE_END_MARKER = "^packages/protocol/src/paste-end-marker[.]policy[.]ts$";
+const BOUNDED_RECORD = "^apps/feature-daemon/src/adapters/host-files/bounded-record[.]ts$";
 
 /** @type {import("dependency-cruiser").IConfiguration} */
 export default {
@@ -45,9 +47,9 @@ export default {
       from: { path: `${SRC}kernel/` },
       to: { pathNot: `${SRC}kernel/|^bun:test$` } },
     { name: "domain-is-pure", severity: "error",
-      comment: "Domain files import the kernel and their own feature's domain files. The shared terminal-style value module is pure and separately confined below; it keeps native and daemon pane colors identical without reaching the native engine.",
+      comment: "Domain files import the kernel and their own feature's domain files. The shared terminal-style value module is pure and separately confined below; it keeps native and daemon pane colors identical without reaching the native engine. The paste-end-marker detector is pure and confined below too; the daemon's submit policy and the CLI refuse the same marker by one definition, so a fix to the security invariant reaches both.",
       from: { path: `${SRC}(features|extensions)/([^/]+)/${DOMAIN}`, pathNot: HARNESS },
-      to: { pathNot: `${SRC}kernel/|${SRC}$1/$2/(${DOMAIN}|[^/]+[.]json$)|${TERMINAL_STYLE}` } },
+      to: { pathNot: `${SRC}kernel/|${SRC}$1/$2/(${DOMAIN}|[^/]+[.]json$)|${TERMINAL_STYLE}|${PASTE_END_MARKER}` } },
     { name: "harness-domain-is-pure", severity: "error",
       comment: "Harness policy shares only the pure pipe plan with the launcher; all other domain boundaries still apply.",
       from: { path: `${HARNESS}${DOMAIN}` },
@@ -59,6 +61,10 @@ export default {
     { name: "terminal-style-imports-only-types", severity: "error",
       from: { path: "^packages/screen-engine/src/terminal-style[.]policy[.]ts$" },
       to: { dependencyTypesNot: ["type-only"] } },
+    { name: "paste-end-marker-is-pure", severity: "error",
+      comment: "The shared paste-end-marker detector imports nothing, so domain files may use it without reaching anything else.",
+      from: { path: PASTE_END_MARKER },
+      to: {} },
     { name: "ports-are-type-only", severity: "error",
       comment: "A port or repository declares shapes. Its imports carry no runtime behavior.",
       from: { path: `${SRC}(features|extensions|kernel|server)/.+[.](port|repository)[.]ts$` },
@@ -107,10 +113,14 @@ export default {
       from: { path: `${SRC}server/` },
       to: { path: `${SRC}(adapters|composition)/` } },
     { name: "adapter-to-outside-its-ports", severity: "error",
-      comment: "An adapter implements ports. It never reaches services, the root or another adapter, as types either.",
+      comment: "An adapter implements ports. It never reaches services, the root or another adapter, as types either. The one exception is the bounded JSON record read in host-files, which the transcripts adapters share rather than keep a copy that drifts; it is an I/O helper, not an adapter, and both groups are the excepted node:fs readers below.",
       from: { path: `${SRC}adapters/([^/]+)/` },
       to: { path: `${SRC}composition/|${SRC}adapters/|${SRC}(features|extensions)/.+[.]service[.]ts$`,
-            pathNot: `${SRC}adapters/$1/` } },
+            pathNot: `${SRC}adapters/$1/|${BOUNDED_RECORD}` } },
+    { name: "bounded-record-for-file-adapters-only", severity: "error",
+      comment: "Only the transcripts adapters may reach the host-files bounded record read from outside host-files.",
+      from: { path: `${SRC}adapters/`, pathNot: `${SRC}adapters/(host-files|transcripts)/` },
+      to: { path: BOUNDED_RECORD } },
     { name: "adapter-to-server-ports-only", severity: "error",
       comment: "A port declared in server/ may be imported as types, as features ports are. Nothing else in server/ may be reached.",
       from: { path: `${SRC}adapters/` },

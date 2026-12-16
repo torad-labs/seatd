@@ -195,7 +195,8 @@ export function isNameTaken(core: SeatCore, name: SeatName): boolean {
  * Calls the running seat named `seat`, by either of its names, `to` from now on. Its process keeps the name it was
  * launched under, which still reaches it; a rename back to that name ends the alias. A pipe seat's rename is kept for
  * its caller's registration of the same process again (`seat-pipe-names.service.ts`). Refused for a seat that is not
- * running steadily, and a name another seat holds or answers to, or no new seat may have.
+ * running steadily, and a name another seat holds or answers to, or no new seat may have. A rename the store refuses
+ * throws, and the seat keeps the name it had, in memory and in the store.
  */
 export function renameLiveSeat(
   core: SeatCore,
@@ -213,27 +214,34 @@ export function renameLiveSeat(
     return ok({ seat, from, to });
   }
   const earlier = namesOfSeat(core, seat);
+  const isPipe = core.runtimes.get(seat)?.external !== undefined;
+  const identity = core.runtimes.get(seat)?.request?.isolation;
+  // Stored first, with its journal line, in one transaction: a write the store refuses throws before the seat is
+  // called anything new, so memory and the store keep the name it had.
+  core.deps.storage.transaction(() => {
+    if (to === seat) {
+      core.deps.seatNames?.remove(seat);
+    } else {
+      core.deps.seatNames?.put({ seat, name: to, episode, isPipe });
+    }
+    if (identity !== undefined) {
+      core.deps.isolation?.rename(identity.resourceId, to);
+    }
+    appendJournal(core, "seat_renamed", { seat, episode, body: { from, to } });
+  });
   forget(core, seat);
-  if (to === seat) {
-    core.deps.seatNames?.remove(seat);
-  } else {
+  if (to !== seat) {
     core.callings.set(seat, { name: to, episode, earlier: [...earlier], isFolded: false });
     core.keysByName.set(to, seat);
-    const isPipe = core.runtimes.get(seat)?.external !== undefined;
-    core.deps.seatNames?.put({ seat, name: to, episode, isPipe });
   }
-  const identity = core.runtimes.get(seat)?.request?.isolation;
-  if (identity !== undefined) {
-    core.deps.isolation?.rename(identity.resourceId, to);
-  }
-  appendJournal(core, "seat_renamed", { seat, episode, body: { from, to } });
   core.deps.logger.info("a seat was renamed while its process runs", { seat, from, to });
   return ok({ seat, from, to });
 }
 
 /**
  * The seat's process ended, so what it is declared as moves to the name it is called by, and every later episode
- * runs under that name. The alias stays while the seat's record does, so its kept screen still reads by either name.
+ * runs under that name. The move and the stored rename's removal land together or not at all. The alias stays while
+ * the seat's record does, so its kept screen still reads by either name.
  */
 export function foldSeatName(core: SeatCore, seat: SeatName): void {
   const calling = core.callings.get(seat);
@@ -241,15 +249,29 @@ export function foldSeatName(core: SeatCore, seat: SeatName): void {
     return;
   }
   calling.isFolded = true;
-  core.deps.seatNames?.remove(seat);
+  const fold = { seat, name: calling.name, episode: calling.episode };
+  // A fold inside a caller's transaction leaves its failure to that caller: a failing disk may have ended the
+  // caller's transaction with the fold's, and writes after a swallowed error would land outside any transaction.
+  const isNested = core.deps.storage.isInTransaction();
+  // The stored rename goes with the fold, in one transaction: a fold the store refuses keeps the rename, so the next
+  // daemon folds it, and never ends the seat's exit early, so the seat still settles and its waiters hear.
   try {
-    core.deps.onNameFolded?.({ seat, name: calling.name, episode: calling.episode });
-  } catch (foldError) {
-    core.deps.logger.warn("what a renamed seat is declared as could not move to its new name", {
-      seat,
-      name: calling.name,
-      error: foldError,
+    core.deps.storage.transaction(() => {
+      core.deps.seatNames?.remove(seat);
+      core.deps.onNameFolded?.(fold);
     });
+  } catch (foldError) {
+    if (isNested) {
+      throw foldError;
+    }
+    core.deps.logger.warn(
+      "a renamed seat could not move to its new name; its rename is kept for the next daemon",
+      {
+        seat,
+        name: calling.name,
+        error: foldError,
+      },
+    );
   }
 }
 
@@ -269,29 +291,4 @@ export function endedSeatCalled(core: SeatCore, name: SeatName): SeatName | unde
     return undefined;
   }
   return seat;
-}
-
-/**
- * The renames a daemon before this one made, taken up once the terminal holder's seats are adopted: a seat whose
- * episode still runs is called by its new name again, and one whose process ended meanwhile folds. A pipe seat's
- * waits for its caller (`resumePipeSeatName`).
- */
-export function restoreSeatNames(core: SeatCore): void {
-  const stored = core.deps.seatNames?.list() ?? [];
-  // No holder hands on a pipe seat: its rename waits for its caller to register the process again.
-  for (const entry of stored.filter((kept) => !kept.isPipe)) {
-    core.callings.set(entry.seat, {
-      name: entry.name,
-      episode: entry.episode,
-      earlier: [entry.seat],
-      isFolded: false,
-    });
-    const record = core.deps.registry.get(entry.seat);
-    const isRunning = record?.episode === entry.episode && isSeatAlive(core, entry.seat);
-    if (isRunning && !isNameTaken(core, entry.name)) {
-      core.keysByName.set(entry.name, entry.seat);
-    } else {
-      releaseSeatName(core, entry.seat);
-    }
-  }
 }

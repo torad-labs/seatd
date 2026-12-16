@@ -9,8 +9,9 @@ import type { SeatCore, SeatGeneration, SeatRuntime } from "./seat-core.service.
 import { dispatch } from "./seat-dispatch.service.ts";
 import type { SeatHolding, TakenTerminal } from "./seat-holding.port.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
-import { restoreSeatNames } from "./seat-names.service.ts";
+import { restoreSeatNames } from "./seat-names-restore.service.ts";
 import { forgetEndedPipeSeatNames } from "./seat-pipe-names.service.ts";
+import { noPressure } from "./seat-pressure.service.ts";
 import { listen } from "./seat-spawn-output.service.ts";
 import { readSeatTag, type SeatTag } from "./seat-tag.policy.ts";
 
@@ -99,6 +100,7 @@ function runtimeOf(
     workDir: tag.cwd,
     isRetainedOnExit: tag.launch?.shouldRemainOnExit === true,
     outputLog: reopenedLog(core, tag),
+    pressure: noPressure(),
   };
 }
 

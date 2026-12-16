@@ -1,7 +1,7 @@
 import type { SessionRecordStore, UserSessionTitle } from "../acp/acp.types.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
 import { linesOfBytes } from "../acp/acp-files.adapter.ts";
-import { isClosedPipeError } from "./codex-channel.adapter.ts";
+import { isClosedPipeError } from "./codex-channel-io.adapter.ts";
 
 /*
  * Subprocess stdio, stdin-reader disposal, and serialized session-record helpers for `codex-process.adapter.ts`.

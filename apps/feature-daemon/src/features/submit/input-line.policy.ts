@@ -1,5 +1,5 @@
+import { hasPasteEndMarker as protocolHasPasteEndMarker } from "@seatd/protocol/paste-end-marker.policy";
 import type { InputBox, InputComposer } from "#kernel/input-box.ts";
-import { hasPasteEndMarker as kernelHasPasteEndMarker } from "#kernel/paste-end-marker.ts";
 import { readComposer } from "./composer-line.policy.ts";
 import { cellsSpelling, countDimGlyphs } from "./input-cells.policy.ts";
 import type { InputCell, InputCells, InputLine } from "./submit.types.ts";
@@ -301,5 +301,5 @@ export function hasEchoed(
 }
 
 export function hasPasteEndMarker(text: string): boolean {
-  return kernelHasPasteEndMarker(text);
+  return protocolHasPasteEndMarker(text);
 }

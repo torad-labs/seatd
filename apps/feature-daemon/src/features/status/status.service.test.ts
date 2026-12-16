@@ -81,8 +81,24 @@ describe("status service: the process and the screen", () => {
     const result = await harness.service.status(builder);
     expect(result.ok).toBe(true);
     const status = statusValue(result);
-    expect(status.screen).toEqual({ hash: SCREEN_HASH });
+    expect(status.screen).toEqual({ hash: SCREEN_HASH, isIncomplete: false });
     expect(status.screenSource).toBe("screen");
+  });
+
+  test("a screen that output never reached says so, and stops saying so once it is whole again", async () => {
+    const harness = createHarness();
+    harness.processMemory.set(builder, { ...LIVE_PROCESS, pid: 100 });
+    harness.screenMemory.setHash(builder, SCREEN_HASH);
+    harness.screenMemory.setIncomplete(builder, true);
+    expect(statusValue(await harness.service.status(builder)).screen).toEqual({
+      hash: SCREEN_HASH,
+      isIncomplete: true,
+    });
+    harness.screenMemory.setIncomplete(builder, false);
+    expect(statusValue(await harness.service.status(builder)).screen).toEqual({
+      hash: SCREEN_HASH,
+      isIncomplete: false,
+    });
   });
 
   test("screen absent reports screen none", async () => {
@@ -205,5 +221,20 @@ describe("status service: every section names its source", () => {
     expect(result.ok && result.value.episodeSource).toBe("none");
     expect(result.ok && result.value.declarationSource).toBe("none");
     expect(result.ok && result.value.screenSource).toBe("none");
+  });
+});
+
+describe("status service: the pressure on the run", () => {
+  test("the pressure on the seat's run is answered as the seats service read it, and none where it read none", async () => {
+    const harness = createHarness();
+    harness.processMemory.set(builder, { ...LIVE_PROCESS, pid: 100 });
+    expect(statusValue(await harness.service.status(builder)).pressure).toBeUndefined();
+    const pressure = {
+      inputBlocked: "holderBacklogged" as const,
+      inputRefused: new Map([["holderBacklogged" as const, 2]]),
+      outputGaps: 1,
+    };
+    harness.processMemory.setPressure(builder, pressure);
+    expect(statusValue(await harness.service.status(builder)).pressure).toEqual(pressure);
   });
 });

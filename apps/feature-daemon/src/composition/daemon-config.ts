@@ -27,8 +27,6 @@ import {
   seatEnvOf,
   seatLimitsOf,
   setting,
-  type UserBus,
-  userRuntimeOf,
 } from "./daemon-environment.ts";
 import { rootFolderOf } from "./daemon-root-folder.ts";
 import { harnessCatalogFrom } from "./harness-profile-config.ts";
@@ -39,6 +37,7 @@ import {
   executionPolicyOf,
   homeDirOf,
 } from "./runtime-settings.ts";
+import { type UserBus, userRuntimeOf } from "./user-runtime.ts";
 
 /** The longest name a new seat may have under `rootDir`: what its inbox socket leaves, never past 64 bytes. */
 function nameMaxBytesOf(rootDir: string, socketPathBytes: number | undefined): number | undefined {
@@ -316,7 +315,10 @@ export function loadDaemonConfig(options: DaemonConfigOptions): DaemonConfig {
   const { catalog: harnesses, variable: harnessProfilesVariable } = harnessCatalogOf(env, envDenylist);
   const localHarnessBin = localHarnessBinOf(env, harnesses.localHarnessBasename);
   const providerBinDir = providerBinDirOf(env);
-  const runtime = userRuntimeOf(env, (): string | undefined => options.findUserRuntimeDir());
+  const runtime = userRuntimeOf(env, {
+    findUserRuntimeDir: (): string | undefined => options.findUserRuntimeDir(),
+    managerVariables: serviceManager.ownVariables,
+  });
   refuseExtensions(env);
   const { hostMemoryBytes } = options;
   const seatBase = seatLimitsOf(env, { cwd });

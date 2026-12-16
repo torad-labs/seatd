@@ -1,4 +1,4 @@
-import { isJsonObjectValue } from "./field-readers.ts";
+import { isJsonObjectValue, strictOptionalBooleanField } from "./field-readers.ts";
 import type { IsolationSummary } from "./isolation.types.ts";
 import { readIsolation } from "./isolation-summary.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
@@ -17,6 +17,13 @@ import {
 } from "./result-field-readers.ts";
 import { readSeatLaunchSection, type SeatLaunchSection } from "./seat-launch.ts";
 import { readStatusActivity, type StatusActivity } from "./status-activity.ts";
+import {
+  readStatusDeclaration,
+  STATUS_DECLARATION_SOURCES,
+  type StatusDeclaration,
+  type StatusDeclarationSource,
+} from "./status-declaration.ts";
+import { readStatusPressure, type StatusPressure } from "./status-pressure.ts";
 
 const STATUS_ACTIVITY_STATES = ["working", "idle", "waiting", "dead"] as const;
 const STATUS_ACTIVITY_SOURCES = ["process", "profile", "output"] as const;
@@ -72,6 +79,15 @@ function readStatusScreen(section: JsonObject): ParseResult<StatusScreen> {
   if (!hash.ok) {
     return hash;
   }
+  // A malformed flag is refused rather than read as a whole screen: it exists to warn, and a lenient reading
+  // would turn the warning off.
+  const isIncomplete = strictOptionalBooleanField(section, "isIncomplete");
+  if (!isIncomplete.ok) {
+    return isIncomplete;
+  }
+  if (isIncomplete.value === true) {
+    return ok({ hash: hash.value, isIncomplete: true });
+  }
   return ok({ hash: hash.value });
 }
 
@@ -85,26 +101,6 @@ function readStatusEpisode(section: JsonObject): ParseResult<StatusEpisode> {
     return startedAt;
   }
   return ok({ label: label.value, startedAt: startedAt.value });
-}
-
-function readStatusDeclaration(section: JsonObject): ParseResult<StatusDeclaration> {
-  const provider = requireString(section, "provider");
-  if (!provider.ok) {
-    return provider;
-  }
-  const workDir = requireString(section, "workDir");
-  if (!workDir.ok) {
-    return workDir;
-  }
-  const model = requireNullable(section, "model", { isValue: isString });
-  if (!model.ok) {
-    return model;
-  }
-  const effort = requireString(section, "effort");
-  if (!effort.ok) {
-    return effort;
-  }
-  return ok({ provider: provider.value, workDir: workDir.value, model: model.value, effort: effort.value });
 }
 
 function readStatusAssistant(section: JsonObject): ParseResult<StatusAssistant> {
@@ -130,13 +126,28 @@ function requireStatusAssistant(result: JsonObject): ParseResult<StatusAssistant
   return ok(section.value);
 }
 
-/** The fields appended after the sourced sections, each read as a daemon that predates it leaves it out. */
-function appendedFieldsOf(result: JsonObject): Pick<StatusResult, "work" | "launch" | "isolation"> {
-  return {
+/**
+ * The fields appended after the sourced sections, each read as a daemon that predates it leaves it out. Activity and
+ * pressure are refused when malformed, the others read leniently.
+ */
+function appendedFieldsOf(
+  result: JsonObject,
+): ParseResult<Pick<StatusResult, "activity" | "work" | "launch" | "isolation" | "pressure">> {
+  const activity = readStatusActivity(result, STATUS_ACTIVITY_MEMBERS);
+  if (!activity.ok) {
+    return activity;
+  }
+  const pressure = readStatusPressure(result);
+  if (!pressure.ok) {
+    return pressure;
+  }
+  return ok({
+    ...activity.value,
     isolation: readIsolation(result.isolation),
     work: stringOrUndefined(result, "work"),
     launch: readSeatLaunchSection(result),
-  };
+    ...pressure.value,
+  });
 }
 
 function readStatusFields(result: JsonObject): ParseResult<StatusResult> {
@@ -187,14 +198,13 @@ function readStatusFields(result: JsonObject): ParseResult<StatusResult> {
   if (!lastAssistant.ok) {
     return lastAssistant;
   }
-  const activity = readStatusActivity(result, STATUS_ACTIVITY_MEMBERS);
-  if (!activity.ok) {
-    return activity;
+  const appended = appendedFieldsOf(result);
+  if (!appended.ok) {
+    return appended;
   }
   return ok({
-    ...activity.value,
     seat: seat.value,
-    ...appendedFieldsOf(result),
+    ...appended.value,
     process: process.value,
     processSource: processSource.value,
     screen: screen.value,
@@ -217,32 +227,17 @@ export interface StatusProcess {
 
 export interface StatusScreen {
   readonly hash: string;
+  /**
+   * Present only when the terminal produced output this screen never received (a flood the holder dropped, or a
+   * replay it cut): the frame may not show what the program drew until a whole replay rebuilds it.
+   */
+  readonly isIncomplete?: true;
 }
 
 export interface StatusEpisode {
   readonly label: string | undefined;
   readonly startedAt: number;
 }
-
-/**
- * The part of the stored declaration `status` shows (§5). The extra arguments and the harness session never
- * leave the daemon through it, because a seat may call `status` on itself.
- */
-export interface StatusDeclaration {
-  readonly provider: string;
-  readonly workDir: string;
-  readonly model: string | undefined;
-  readonly effort: string;
-}
-
-/**
- * Where the declaration section came from: the stored row, no row at all, or a row the daemon holds but
- * cannot read, which it names rather than passing off as none.
- */
-export const STATUS_DECLARATION_SOURCES = ["declaration", "none", "damaged"] as const;
-
-/** One of the three, or `"unknown"` for a source a newer daemon added. */
-export type StatusDeclarationSource = OrUnknown<(typeof STATUS_DECLARATION_SOURCES)[number]>;
 
 /** Where the newest assistant text came from, tried in this order and degrading one step at a time. */
 export const STATUS_ASSISTANT_SOURCES = ["transcript", "screen", "none"] as const;
@@ -284,6 +279,8 @@ export interface StatusResult {
    * daemon that predates it and for a seat it has no launch for.
    */
   readonly launch?: SeatLaunchSection | undefined;
+  /** The pressure on the seat's run, after `launch`; absent when nothing in it is set (`status-pressure.ts`). */
+  readonly pressure?: StatusPressure | undefined;
 }
 
 export function readStatusResult(result: JsonValue): ParseResult<StatusResult> {
@@ -295,5 +292,7 @@ export function readStatusResult(result: JsonValue): ParseResult<StatusResult> {
 }
 
 export type { StatusActivity } from "./status-activity.ts";
+export type { StatusDeclaration, StatusDeclarationSource } from "./status-declaration.ts";
+export type { StatusPressure, StatusRefusedInput } from "./status-pressure.ts";
 
 export { STATUS_ACTIVITY_SOURCES, STATUS_ACTIVITY_STATES };

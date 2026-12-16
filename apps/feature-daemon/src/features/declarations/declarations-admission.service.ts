@@ -1,6 +1,7 @@
 import type { Clock } from "#kernel/clock.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
+import { SESSION_NOT_RECORDED_WARNING } from "./declaration.types.ts";
 import { corruptFailure, type DeclarationsFailure, type Undeclared } from "./declarations-failure.service.ts";
 import {
   type DeclarationsState,
@@ -52,6 +53,28 @@ function nextLaunch(
     return ok(current);
   }
   return options.launchFrom(read.value);
+}
+
+/**
+ * Records the session a seat that started runs onto its declaration, and answers the warnings its start carries. The
+ * seat is running whatever the store does, so a write the store refuses is logged and carried as a warning, never
+ * answered as a failed start, which would invite a second start of a seat that is up.
+ */
+function recordedWarnings(
+  state: DeclarationsState,
+  started: { readonly launch: Launch; readonly process: { readonly pid: number } },
+): readonly string[] {
+  const { launch, process } = started;
+  try {
+    recordLaunchedSession(state, launch, process);
+  } catch (recordError) {
+    state.logger.warn("a started seat's session could not be recorded in its declaration", {
+      seat: launch.declaration.seat,
+      error: recordError,
+    });
+    return [...launch.warnings, SESSION_NOT_RECORDED_WARNING];
+  }
+  return launch.warnings;
 }
 
 /**
@@ -113,7 +136,8 @@ export function sendWake(
  * attempt is built from the row as it stands just before it: a row removed by then is
  * `undeclared`, a damaged one is refused, and `launchFrom` says what a changed one starts. An
  * attempt is built again only when the row changed, so a wait keeps one session pin. Once the seat
- * is up, its session is recorded onto the declaration it was launched from, and onto no other.
+ * is up, its session is recorded onto the declaration it was launched from, and onto no other; a record the store
+ * refuses leaves the start a success with `SESSION_NOT_RECORDED_WARNING`.
  */
 export async function startWhenSettled(
   state: DeclarationsState,
@@ -129,8 +153,8 @@ export async function startWhenSettled(
     launch = next.value;
     const result = await state.seats.start(launch.request);
     if (result.ok) {
-      recordLaunchedSession(state, launch, result.value);
-      return ok({ outcome: result.value, declaration: launch.declaration, warnings: launch.warnings });
+      const warnings = recordedWarnings(state, { launch, process: result.value });
+      return ok({ outcome: result.value, declaration: launch.declaration, warnings });
     }
     if (result.error.kind !== "alreadyLive" || state.seats.isNameHeld(seat)) {
       return result;

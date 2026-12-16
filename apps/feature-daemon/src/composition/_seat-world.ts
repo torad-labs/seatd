@@ -115,6 +115,8 @@ export interface SeatWorldOptions extends WorldScopeOptions {
   readonly episodeExtensions?: EpisodeExtensions;
   readonly seatNames?: SeatNameRepository;
   readonly pipeModelSwitchOf?: SeatServiceDeps["pipeModelSwitchOf"];
+  /** What the root does with a fold, run after the world records it; absent, the fold is only recorded. */
+  onNameFolded?(fold: SeatNameFold): void;
 }
 
 /** The journal on disk, with a switch that refuses appends as a disk that went away does. */
@@ -234,7 +236,10 @@ export function createSeatWorld(options: SeatWorldOptions = {}): SeatWorld {
     extensions: options.episodeExtensions,
     names: {
       seatNames,
-      onNameFolded: folds.push.bind(folds),
+      onNameFolded: (fold: SeatNameFold): void => {
+        folds.push(fold);
+        options.onNameFolded?.(fold);
+      },
       pids,
       pipeModelSwitchOf: options.pipeModelSwitchOf,
     },

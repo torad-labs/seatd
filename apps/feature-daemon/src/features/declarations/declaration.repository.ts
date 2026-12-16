@@ -19,6 +19,12 @@ export interface DeclarationRepository {
   put(declaration: StoredDeclaration): void;
   /** Inserts only when no row, healthy or damaged, already names the seat, its environment stored as `put` stores it. */
   insertIfAbsent(declaration: StoredDeclaration): boolean;
+  /**
+   * Stores `declaration` under its seat, as `insertIfAbsent` does, and deletes the row of `from`, in one write: both
+   * land or neither does, so no failure leaves the seat declared under both names or under neither. When a row,
+   * healthy or damaged, already names `declaration.seat`, nothing changes and the answer is false.
+   */
+  move(from: SeatName, declaration: StoredDeclaration): boolean;
   /** Deletes the row, damaged or not. Returns true when a row was present. */
   remove(seat: SeatName): boolean;
   has(seat: SeatName): boolean;

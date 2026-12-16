@@ -28,6 +28,11 @@ export interface DeclarationRepositoryMemory extends DeclarationRepository {
    * authority included, which a put no longer stores. It reads back as written until a write of the row replaces it.
    */
   putAsWritten(declaration: StoredDeclaration): void;
+  /**
+   * Notes the rows as they stand and returns the function that puts them back there, order included, so the memory
+   * storage's transaction undoes a fold that did not land whole, as SQLite's does.
+   */
+  checkpoint(): () => void;
 }
 
 /** Declarations in memory, for tests and the memory storage branch. */
@@ -36,6 +41,15 @@ export function createDeclarationRepositoryMemory(): DeclarationRepositoryMemory
   const rows = new Map<SeatName, DeclarationRead>();
 
   return {
+    checkpoint: (): (() => void) => {
+      const saved = new Map(rows);
+      return (): void => {
+        rows.clear();
+        for (const [seat, read] of saved) {
+          rows.set(seat, read);
+        }
+      };
+    },
     get: (seat: SeatName): DeclarationRead | undefined => rows.get(seat),
     list: (): readonly DeclarationRead[] => [...rows.values()],
     put: (declaration: StoredDeclaration): void => {
@@ -46,6 +60,14 @@ export function createDeclarationRepositoryMemory(): DeclarationRepositoryMemory
         return false;
       }
       rows.set(declaration.seat, storedRead(declaration));
+      return true;
+    },
+    move: (from: SeatName, declaration: StoredDeclaration): boolean => {
+      if (rows.has(declaration.seat)) {
+        return false;
+      }
+      rows.set(declaration.seat, storedRead(declaration));
+      rows.delete(from);
       return true;
     },
     putAsWritten: (declaration: StoredDeclaration): void => {

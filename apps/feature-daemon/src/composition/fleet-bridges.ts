@@ -99,9 +99,12 @@ export function declaredHarnessesOf(harnesses: HarnessCatalog): HarnessRules {
   };
 }
 
-/** Status's process section: the seats service's own row for the seat, tombstones included. */
-export function createStatusProcessBridge(seats: Pick<SeatService, "summary">): StatusProcessPort {
+/** Status's process section: the seats service's own row for the seat, tombstones included, and its run's pressure. */
+export function createStatusProcessBridge(
+  seats: Pick<SeatService, "summary" | "pressure">,
+): StatusProcessPort {
   return {
+    pressure: (seat: SeatName): ReturnType<StatusProcessPort["pressure"]> => seats.pressure(seat),
     describe: (seat: SeatName): ReturnType<StatusProcessPort["describe"]> => {
       const row = seats.summary(seat);
       if (row === undefined) {
@@ -113,7 +116,7 @@ export function createStatusProcessBridge(seats: Pick<SeatService, "summary">): 
   };
 }
 
-/** Status's screen section: the frame's hash, and the last line with anything on it. */
+/** Status's screen section: the frame's hash, the last line with anything on it, and whether output is missing. */
 export function createStatusScreenBridge(screens: ScreenService): StatusScreenPort {
   return {
     readHash: (seat: SeatName): ReturnType<StatusScreenPort["readHash"]> => {
@@ -130,6 +133,7 @@ export function createStatusScreenBridge(screens: ScreenService): StatusScreenPo
       }
       return contentRows(frame.value.frame).at(-1)?.trim();
     },
+    isIncomplete: (seat: SeatName): boolean => screens.isIncomplete(seat),
   };
 }
 

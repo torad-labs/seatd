@@ -1,7 +1,10 @@
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { StatusLaunchSnapshot } from "./status.types.ts";
+import type { StatusLaunchSnapshot, StatusPressureSnapshot } from "./status.types.ts";
 
-/** The seat's row as the seats service holds it: its process, the work its caller labelled it with, and its launch. */
+/**
+ * The seat's row as the seats service holds it: its process, the work its caller labelled it with, its launch, and the
+ * pressure on its run.
+ */
 export interface StatusProcessPort {
   describe(seat: SeatName):
     | {
@@ -14,4 +17,9 @@ export interface StatusProcessPort {
         readonly launch?: StatusLaunchSnapshot | undefined;
       }
     | undefined;
+  /**
+   * The pressure on the seat's current run and what it cost since the run began; undefined for a seat with no run of
+   * its own. Read only by `status`, never by `list`.
+   */
+  pressure(seat: SeatName): StatusPressureSnapshot | undefined;
 }

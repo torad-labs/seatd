@@ -35,7 +35,15 @@ function readRecoveredSeat(row: JsonValue): ParseResult<RecoveredSeat> {
   if (!isWakeSent.ok) {
     return isWakeSent;
   }
-  return ok({ seat: seat.value, pid: pid.value, isWakeSent: isWakeSent.value });
+  // A daemon sends `warnings` only for a seat whose start warned, and one before it never does.
+  if (!("warnings" in shape.value)) {
+    return ok({ seat: seat.value, pid: pid.value, isWakeSent: isWakeSent.value });
+  }
+  const warnings = requireStringArray(shape.value, "warnings");
+  if (!warnings.ok) {
+    return warnings;
+  }
+  return ok({ seat: seat.value, pid: pid.value, isWakeSent: isWakeSent.value, warnings: warnings.value });
 }
 
 function readRecoverFailure(row: JsonValue): ParseResult<RecoverFailure> {
@@ -82,6 +90,8 @@ export interface RecoveredSeat {
   readonly pid: number;
   /** As `start`'s: false when the wake could not be written, and for a shell seat (§3.3). */
   readonly isWakeSent: boolean;
+  /** As `start`'s warnings, sent only for a seat whose start warned; absent from an older daemon's reply. */
+  readonly warnings?: readonly string[];
 }
 
 export interface RecoverFailure {

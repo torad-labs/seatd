@@ -225,6 +225,28 @@ describe("recover", () => {
       }),
     },
     {
+      name: "a recovered seat whose start warned carries its warnings, beside one with none",
+      result: {
+        recovered: [
+          { seat: "builder-a", pid: 10, wakeSent: true, warnings: ["sessionNotRecordedWarning"] },
+          { seat: "builder-b", pid: 11, wakeSent: true },
+        ],
+        failed: [],
+      },
+      expected: accepts({
+        recovered: [
+          { seat: "builder-a", pid: 10, isWakeSent: true, warnings: ["sessionNotRecordedWarning"] },
+          { seat: "builder-b", pid: 11, isWakeSent: true },
+        ],
+        failed: [],
+      }),
+    },
+    {
+      name: "a recovered row whose warnings are not strings",
+      result: { recovered: [{ seat: "builder-a", pid: 10, wakeSent: true, warnings: [1] }], failed: [] },
+      expected: refusal("reply warnings holds a non-string"),
+    },
+    {
       name: "a recovered row that does not say whether its wake was sent, which the daemon always does",
       result: { recovered: [{ seat: "older", pid: 12 }], failed: [] },
       expected: refusal("reply has no wakeSent"),
