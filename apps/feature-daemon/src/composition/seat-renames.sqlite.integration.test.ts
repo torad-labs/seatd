@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { createDeclarationRepositorySqlite } from "#adapters/sqlite/declaration.sqlite.ts";
 import { createSeatNameRepositorySqlite } from "#adapters/sqlite/seat-name.sqlite.ts";
-import { openSeatdDatabase, type SeatdDatabase } from "#adapters/sqlite/seatd-database.ts";
+import { openSeatdDatabase } from "#adapters/sqlite/seatd-database.ts";
 import type { DeclarationRepository } from "#features/declarations/declaration.repository.ts";
 import type { DeclarationRead, StoredDeclaration } from "#features/declarations/declaration.types.ts";
 import type { SeatNameFold } from "#features/seats/seat.service.ts";
@@ -17,6 +17,7 @@ import {
   until,
 } from "./_seat-world.ts";
 import {
+  type DaemonConnection,
   holdWriteLock,
   newSeatdFile,
   openDaemonConnection,
@@ -80,13 +81,13 @@ function renamesAfterRestart(path: string): [SeatName, SeatName][] {
 }
 
 interface Daemon {
-  readonly seatd: SeatdDatabase;
+  readonly seatd: DaemonConnection;
   readonly world: SeatWorld;
   readonly declarations: DeclarationRepository;
 }
 
 /** A daemon over the file's connection: the seat service's stores, its stored renames, and the root's fold. */
-function daemonOn(seatd: SeatdDatabase): Daemon {
+function daemonOn(seatd: DaemonConnection): Daemon {
   const declarations = createDeclarationRepositorySqlite({ database: seatd.database });
   const world: SeatWorld = createSeatWorld({
     stores: seatStoresOver(seatd),

@@ -24,6 +24,9 @@ const DAEMON_PID = 4242;
  */
 const TEST_BUSY_TIMEOUT_MS = 20;
 
+/** SQLite's own ceiling on a database's pages, which `max_page_count` returns to once the disk has room again. */
+const PAGE_CEILING = 4_294_967_294;
+
 /**
  * A new folder for one test's `seatd.db`, removed when `stack` is disposed. Answers the database's path. The tests of
  * an integration file run at once (bunfig.toml, concurrentTestGlob), so each has a folder of its own.
@@ -37,14 +40,20 @@ function newSeatdFile(stack: DisposableStack): string {
   return `${folder}/seatd.db`;
 }
 
+/** The daemon's connection to the file, which the stack that opened it closes. */
+type DaemonConnection = Pick<SeatdDatabase, "database">;
+
 /** The connection with a short wait on a held lock, as `openDaemonConnection` answers it. */
-function waitingBriefly(seatd: SeatdDatabase): SeatdDatabase {
+function waitingBriefly(seatd: SeatdDatabase): DaemonConnection {
   seatd.database.run(`PRAGMA busy_timeout = ${TEST_BUSY_TIMEOUT_MS}`);
-  return seatd;
+  return { database: seatd.database };
 }
 
-/** The daemon's connection to the file, as the root opens it, waiting `TEST_BUSY_TIMEOUT_MS` on a held lock. */
-function openDaemonConnection(path: string, stack: DisposableStack): SeatdDatabase {
+/**
+ * The daemon's connection to the file, as the root opens it, waiting `TEST_BUSY_TIMEOUT_MS` on a held lock. `stack`
+ * closes it.
+ */
+function openDaemonConnection(path: string, stack: DisposableStack): DaemonConnection {
   return waitingBriefly(stack.use(openSeatdDatabase({ path })));
 }
 
@@ -67,6 +76,19 @@ function holdWriteLock(path: string): Disposable {
   return lockedBy(openSeatdDatabase({ path }));
 }
 
+/** The disk is full: a write that needs one more page than the file has is refused SQLITE_FULL until disposed. */
+function fillDisk(seatd: DaemonConnection): Disposable {
+  const pages = seatd.database
+    .query<{ count: number }, []>("SELECT page_count AS count FROM pragma_page_count")
+    .get();
+  seatd.database.run(`PRAGMA max_page_count = ${pages?.count ?? 1}`);
+  return {
+    [Symbol.dispose]: (): void => {
+      seatd.database.run(`PRAGMA max_page_count = ${PAGE_CEILING}`);
+    },
+  };
+}
+
 /** Which statement on which table the database refuses. */
 interface RefusedWrite {
   readonly statement: "INSERT" | "UPDATE" | "DELETE";
@@ -78,7 +100,7 @@ interface RefusedWrite {
  * write, until disposed. The statement throws and changes nothing; a transaction it is part of is undone by the
  * caller's rollback, or, outside one, the statements before it stand.
  */
-function refuseWrites(seatd: SeatdDatabase, write: RefusedWrite): Disposable {
+function refuseWrites(seatd: DaemonConnection, write: RefusedWrite): Disposable {
   const trigger = `refuse_${write.statement.toLowerCase()}_${write.table}`;
   seatd.database.run(
     `CREATE TEMP TRIGGER ${trigger} BEFORE ${write.statement} ON main.${write.table} BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`,
@@ -91,7 +113,7 @@ function refuseWrites(seatd: SeatdDatabase, write: RefusedWrite): Disposable {
 }
 
 /** One daemon run's seat stores over the file's connection, as the root builds them, the run recorded with them. */
-function seatStoresOver(seatd: SeatdDatabase): (clock: Pick<Clock, "now">) => SeatWorldStores {
+function seatStoresOver(seatd: DaemonConnection): (clock: Pick<Clock, "now">) => SeatWorldStores {
   return (clock: Pick<Clock, "now">): SeatWorldStores => {
     const run = createDaemonRunRepositorySqlite({ database: seatd.database }).start(clock.now(), DAEMON_PID);
     return {
@@ -102,5 +124,5 @@ function seatStoresOver(seatd: SeatdDatabase): (clock: Pick<Clock, "now">) => Se
   };
 }
 
-export type { RefusedWrite };
-export { holdWriteLock, newSeatdFile, openDaemonConnection, refuseWrites, seatStoresOver };
+export type { DaemonConnection, RefusedWrite };
+export { fillDisk, holdWriteLock, newSeatdFile, openDaemonConnection, refuseWrites, seatStoresOver };
