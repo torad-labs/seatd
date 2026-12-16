@@ -53,6 +53,13 @@ describe("what a person reads of a screen output never reached", () => {
     const rows = rowsOf({ ...status, screen: { hash: "9f2c", isIncomplete: true } });
     expect(rows).toContain("screen       9f2c  output missing; may not match the terminal  [screen]");
   });
+
+  test("on a narrow terminal the flagged row still fits", () => {
+    const flagged = { ...status, screen: { hash: "9f2c", isIncomplete: true as const } };
+    const lines = statusBlock(flagged, { ...WIDE, width: NARROW_CELLS }).map(plainText);
+    expect(lines.every((line) => Bun.stringWidth(line) <= NARROW_CELLS)).toBe(true);
+    expect(lines.join("\n")).toContain("output missing");
+  });
 });
 
 describe("what a person reads of a status", () => {

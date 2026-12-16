@@ -1,10 +1,9 @@
-import { isJsonObjectValue } from "./field-readers.ts";
+import { isJsonObjectValue, strictOptionalBooleanField } from "./field-readers.ts";
 import type { IsolationSummary } from "./isolation.types.ts";
 import { readIsolation } from "./isolation-summary.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import {
-  booleanOrUndefined,
   isNumber,
   isString,
   type OrUnknown,
@@ -73,7 +72,13 @@ function readStatusScreen(section: JsonObject): ParseResult<StatusScreen> {
   if (!hash.ok) {
     return hash;
   }
-  if (booleanOrUndefined(section, "isIncomplete") === true) {
+  // A malformed flag is refused rather than read as a whole screen: it exists to warn, and a lenient reading
+  // would turn the warning off.
+  const isIncomplete = strictOptionalBooleanField(section, "isIncomplete");
+  if (!isIncomplete.ok) {
+    return isIncomplete;
+  }
+  if (isIncomplete.value === true) {
     return ok({ hash: hash.value, isIncomplete: true });
   }
   return ok({ hash: hash.value });

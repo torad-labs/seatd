@@ -206,6 +206,14 @@ describe("--json speaks the wire's names for a status", () => {
     });
   });
 
+  test("a screen missing output keeps its flag under the daemon's key, and a whole screen carries none", () => {
+    expect(statusWire({ ...status, screen: { hash: "9f2c", isIncomplete: true } }).screen).toEqual({
+      hash: "9f2c",
+      isIncomplete: true,
+    });
+    expect(statusWire({ ...status, screen: { hash: "9f2c" } }).screen).toEqual({ hash: "9f2c" });
+  });
+
   test("a seat's work label follows every older field, and what it runs follows that, last", () => {
     const launch = {
       argv: ["/usr/bin/claude", "--print"],
