@@ -10,6 +10,7 @@ import { runAcpSession } from "./acp-session.service.ts";
  * What Desktop's model and effort pickers are told is what `agy` did with the change, at every point of the session:
  * - a change sent while `agy` opens (here an `agy` an MCP reconnect started, after the one before ended under it) is
  *   answered with what the `agy` that opens says to it, and a settings read after it names what that `agy` holds;
+ *   when that open fails, the change starts the next `agy` with it, and is answered by that one;
  * - a model `agy` refuses is answered with `agy`'s own words, whether `agy` was running or was started for the change;
  * - a change sent after an `initialize` whose open failed with an error is not kept as a launch flag: `agy` is started
  *   for it, and the answer is what `agy` said.
@@ -21,6 +22,7 @@ const NO_ARGON = "Model gemini-4-argon is not available to this account";
 const NO_MAX = 'Thinking level "max" is not offered for model "Gemini 4 Neon"';
 const TO_ARGON: JsonRecord = { subtype: "set_model", model: ARGON };
 const TO_MAX: JsonRecord = { subtype: "apply_flag_settings", settings: { effortLevel: "max" } };
+const STORE_LOCKED = "the session store is locked";
 
 /** Refuses the Argon model and the `max` level, in `agy`'s words. */
 function refusingArgonAndMax(
@@ -136,4 +138,45 @@ test("a model chosen after an initialize whose open failed with an error starts 
 
   expect(findControlReply(harness.emitted, "init-1")).toMatchObject({ response: { subtype: "error" } });
   expect(findControlReply(harness.emitted, "model-1")).toMatchObject(refusedWith(NO_ARGON));
+});
+
+test("a change sent while an open that then fails is in flight starts the next agy with it, and is answered by that one", async () => {
+  const opened = Promise.withResolvers<void>();
+  const first = scriptedAgy();
+  const failing = scriptedAgy({
+    refuse: (method: string): typeof STORE_LOCKED | undefined => {
+      if (method === "session/new" || method === "session/resume") {
+        return STORE_LOCKED;
+      }
+      return undefined;
+    },
+    openHeld: opened.promise,
+  });
+  const third = scriptedAgy();
+  const harness = createSessionHarness({ argv: [`--model=${NEON}`], agy: first });
+  const stdin = createLineStream();
+  const running = runAcpSession(startingInTurn(harness, [first, failing, third]), stdin.iterable);
+
+  stdin.push(controlLine("init-1", { subtype: "initialize" }));
+  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
+  first.endAt("session/resume");
+  stdin.push(controlLine("reconnect-1", { subtype: "mcp_reconnect" }));
+  await waitUntil(
+    () => failing.calls.some((call) => call.method === "session/resume"),
+    "the next agy's open",
+  );
+  stdin.push(controlLine("model-1", TO_ARGON));
+  await letSessionRun();
+  opened.resolve();
+  await waitUntil(() => findControlReply(harness.emitted, "model-1") !== undefined, "the change's answer");
+  stdin.end();
+  await running;
+
+  expect(findControlReply(harness.emitted, "reconnect-1")).toMatchObject(refusedWith(STORE_LOCKED));
+  expect(findControlReply(harness.emitted, "model-1")).toMatchObject({ response: { subtype: "success" } });
+  expect(
+    third.calls
+      .filter((call) => call.method === "session/set_config_option" && call.params.configId === "model")
+      .map((call) => call.params.value),
+  ).toEqual(["gemini-4-argon"]);
 });
