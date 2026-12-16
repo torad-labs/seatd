@@ -128,9 +128,15 @@ export interface SeatCore {
   readonly capacityWaiters: Set<CapacityWaiter>;
   /** The next time the held callers' slots are asked of the host again, as a refused spawn asks; only while any wait. */
   capacityRecheck: TimerId | undefined;
-  /** The held callers' question to the host while it is out, which arriving callers join instead of asking again. */
-  capacityAsk: Promise<void> | undefined;
-  /** Whether a change asked while the question was out, so one more is asked once it is answered. */
+  /**
+   * The held callers' question to the host while it is out, which arriving callers join instead of asking again. It
+   * answers whether a scan another path had in flight as it began has answered since.
+   */
+  capacityAsk: Promise<boolean> | undefined;
+  /**
+   * Whether a change asked while the question was out, or a scan in flight as the question began has answered since,
+   * so one more is asked once it is answered.
+   */
   isCapacityAskDue: boolean;
   /** When the host last answered the callers' question, on the monotonic clock; an arrival within a period reuses it. */
   capacityAnsweredAtMs: number | undefined;

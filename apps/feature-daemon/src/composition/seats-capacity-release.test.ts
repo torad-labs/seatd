@@ -83,6 +83,36 @@ describe("a seat's process ending frees its slot", () => {
   });
 });
 
+describe("a scan already in flight when a slot frees", () => {
+  test("is not the answer the held callers get: they ask once more when it answers, and are released at once", async () => {
+    const world = createSeatWorld({ isCapping: true, maxSeats: 1 });
+    world.scopes.failNextStops(STOP_ATTEMPT_LIMIT);
+    const seat = await world.spawned(spawnRequest("eli-1"));
+    const watched = world.watch(seat.seat);
+    world.processOf(seat).exit(NATURAL_EXIT);
+    await until(() => world.scopes.stops.length === 1);
+    await runStopRetries(world, STOP_ATTEMPT_LIMIT);
+    await until(() => exitsHeard(watched).length === 1);
+    world.clock.advance(HOLD_AFTER_STUCK_MS);
+    const held = await holdOne(world);
+    // The last scan lists the wedged scope, and no period of asking the host falls between here and the heal.
+    world.clock.advance(STUCK_SCOPE_HEAL_MS - HOLD_AFTER_STUCK_MS - 1);
+    expect((await look(world)).kind).toBe("full");
+    // A spawn refused at the ceiling scans, and its slow answer lists the scope as it runs.
+    const scan = world.scopes.holdNextScan();
+    const scansBefore = world.scopes.asked.scans;
+    const refused = world.seats.spawn(spawnRequest("eli-2"));
+    await until(() => world.scopes.asked.scans === scansBefore + 1);
+    // The heal ends the seat and the scope with it; the callers' question joins the scan that still lists the scope.
+    world.clock.advance(1);
+    await until(() => world.seats.liveCount() === 0);
+    scan.answer();
+    await refused;
+    await until(() => held.answer() !== undefined);
+    expect(held.answer()).toEqual(released());
+  });
+});
+
 describe("a kill or a failed launch frees its slot", () => {
   test("killing to settled: a kill's SIGKILL ends a seat with no scope", async () => {
     const world = createSeatWorld({ maxSeats: 1 });
