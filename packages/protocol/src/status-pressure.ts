@@ -7,7 +7,8 @@ import { malformed, ok, type ParseResult } from "./protocol-result.ts";
  * refused and how often the terminal holder dropped its output, counted since the seat's run began in this daemon.
  * The daemon sends it after every older field, and only when something in it is set, so a client built before it
  * reads the reply as it always did. Every member is left out when it has nothing to say. A malformed member is
- * refused rather than read as nothing: the section exists to warn, and a lenient reading would silence it.
+ * refused rather than read as nothing, and so fails the whole status parse, deliberately: the section exists to warn,
+ * and a lenient reading would silence it.
  */
 
 /** Input refused for one reason, and how many writes it refused. */

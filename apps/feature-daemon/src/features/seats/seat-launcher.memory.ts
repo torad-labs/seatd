@@ -114,6 +114,8 @@ function createMemoryProcess(spec: ProcessSpec, pid: number): MemoryProcess {
       return state.isDisposed;
     },
     write: (bytes: Uint8Array, origin: WriteOrigin): WriteOutcome => writeBytes(state, bytes, origin),
+    // Answers whatever the test set, holderLost included, though the real probe never does: a probe sends nothing,
+    // so it cannot lose bytes mid-send.
     inputRefusal: (): InputRefusal | undefined => state.refusal,
     refuseInput: (reason: InputRefusal | undefined): void => {
       state.refusal = reason;

@@ -27,39 +27,35 @@ function liveRuntime(core: SeatCore, seat: SeatName): SeatRuntime | undefined {
   return core.runtimes.get(seat);
 }
 
-/** What a generation's terminal answered a write with, and who wrote it: only caller input's refusals are counted. */
-interface Answered {
-  readonly runtime: SeatRuntime;
-  readonly origin: WriteOrigin;
-  readonly outcome: WriteOutcome | undefined;
+/** Counts a refused write of caller input against the generation; a taken write costs nothing more. */
+function countIfRefused(runtime: SeatRuntime, outcome: WriteOutcome | undefined): void {
+  if (outcome?.ok === false) {
+    countInputRefused(runtime, outcome.error);
+  }
 }
 
 /** Preserve the reason, including uncertainty when the holder connection failed during handoff. */
-function takenOrRefused(seat: SeatName, answered: Answered): Result<void, SeatWriteFailure> {
-  const { outcome } = answered;
+function takenOrRefused(seat: SeatName, outcome: WriteOutcome | undefined): Result<void, SeatWriteFailure> {
   if (outcome === undefined) {
     return seatGone(seat);
   }
   if (outcome.ok) {
     return ok();
   }
-  if (answered.origin === "caller") {
-    countInputRefused(answered.runtime, outcome.error);
-  }
   return err({ kind: "inputRefused", seat, reason: outcome.error });
 }
 
-/** Writes through the seat's live process, or answers that the seat is gone. */
+/** Writes through the seat's live process, or answers that the seat is gone. Only caller input's refusals count. */
 function writeLive(core: SeatCore, target: SeatBytes, origin: WriteOrigin): Result<void, SeatWriteFailure> {
   const runtime = liveRuntime(core, target.seat);
   if (runtime?.process === undefined) {
     return seatGone(target.seat);
   }
-  return takenOrRefused(target.seat, {
-    runtime,
-    origin,
-    outcome: runtime.process.write(target.bytes, origin),
-  });
+  const outcome = runtime.process.write(target.bytes, origin);
+  if (origin === "caller") {
+    countIfRefused(runtime, outcome);
+  }
+  return takenOrRefused(target.seat, outcome);
 }
 
 /**
@@ -78,18 +74,9 @@ function typeIfStillLive(core: SeatCore, target: SeatBytes, runtime: SeatRuntime
   return runtime.process.write(target.bytes, "caller");
 }
 
-/**
- * A failed handoff may have delivered some bytes; do not replay or claim they never arrived. The caller was told the
- * keys were taken, so the refusal is counted against the generation as well as logged: status is where it shows.
- */
-function logQueuedRefusal(
-  core: SeatCore,
-  target: SeatBytes,
-  queued: { readonly runtime: SeatRuntime; readonly outcome: WriteOutcome | undefined },
-): void {
-  const { outcome } = queued;
+/** A failed handoff may have delivered some bytes; do not replay or claim they never arrived. */
+function logQueuedRefusal(core: SeatCore, target: SeatBytes, outcome: WriteOutcome | undefined): void {
   if (outcome?.ok === false) {
-    countInputRefused(queued.runtime, outcome.error);
     let message = "keys queued behind a submit were refused by the terminal and not sent";
     if (refusalEffect(outcome.error, false) === "uncertain") {
       message = "delivery of keys queued behind a submit is uncertain; not retrying";
@@ -128,10 +115,15 @@ function writeToSeat(
     typed = typeIfStillLive(core, target, runtime);
   });
   if (landed.kind === "typed") {
-    return takenOrRefused(seat, { runtime, origin: "caller", outcome: typed });
+    countIfRefused(runtime, typed);
+    return takenOrRefused(seat, typed);
   }
+  // The caller was told queued keys were taken, so a later refusal is counted as well as logged: status shows it.
   landed.typed
-    .then(() => logQueuedRefusal(core, target, { runtime, outcome: typed }))
+    .then(() => {
+      countIfRefused(runtime, typed);
+      logQueuedRefusal(core, target, typed);
+    })
     .catch((error: unknown) => {
       core.deps.logger.warn("keys queued behind a submit failed to reach the seat", {
         seat,

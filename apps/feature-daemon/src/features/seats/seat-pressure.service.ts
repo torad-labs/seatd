@@ -5,13 +5,17 @@ import type { SeatPressure, SeatPressureCounts } from "./seat-input.types.ts";
 
 /*
  * What pressure cost a seat's generation, counted where the daemon already decides it: a write its terminal refused
- * (seat-input.service.ts) and a drop of unread output the terminal holder reported (seat-spawn-output.service.ts).
+ * (seat-input.service.ts) and output that never reached the seat (seat-spawn-output.service.ts): a drop of unread
+ * output the terminal holder reported, or a replay the holder had cut when this daemon took the seat over.
  * Nothing samples, nothing reads terminal content, and a count is one map update beside a refusal that was already
  * being answered or logged. `status` reads it (`seatPressure`), so an operator can tell a seat under pressure, or one
  * that lost input or output, without the daemon's log.
  */
 
-/** The byte count a keystroke written now would carry, which is what `inputBlocked` asks the terminal about. */
+/**
+ * The byte count a keystroke written now would carry, which is what `inputBlocked` asks the terminal about. A clear
+ * answer is for a keystroke: larger input can still be refused while the holder's queue is near its limit.
+ */
 const KEYSTROKE_BYTES = 1;
 
 /** Why a keystroke written to the live seat now would be refused, asked of its terminal without sending anything. */

@@ -42,7 +42,10 @@ interface SeatPressure {
   readonly inputBlocked: InputRefusal | undefined;
   /** Caller input refused since the generation began, by reason, each reason in the order it first happened. */
   readonly inputRefused: ReadonlyMap<InputRefusal, number>;
-  /** How often the terminal holder reported dropping output this seat's screen and observers never received. */
+  /**
+   * How often output never reached this daemon: the holder dropped unread output, or the replay a takeover found was
+   * cut.
+   */
   readonly outputGaps: number;
 }
 

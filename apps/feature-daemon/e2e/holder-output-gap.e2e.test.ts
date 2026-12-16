@@ -57,6 +57,30 @@ test("capture and status report loss until a clean handover restores the bytes t
   }
 });
 
+/** What the memory holder's replay keeps (`memoryHolder`). */
+const REPLAY_KEEPS_BYTES = 1_048_576;
+/** Output past that, so the replay a takeover finds is cut. */
+const OVERFLOW_BYTES = 65_536;
+const PAST_THE_REPLAY_BYTES: number = REPLAY_KEEPS_BYTES + OVERFLOW_BYTES;
+
+test("a daemon that takes over a seat whose replay the holder cut counts the loss at once", async () => {
+  const cleanups = createCleanups();
+  try {
+    const rig = memoryHolderRig(cleanups);
+    const home = await rig.freshHome();
+    const holder = memoryHolder();
+    const first = await rig.bootOver(home, holder);
+    const { pid } = unwrap(await first.host.spawn({ seat, provider: "/bin/cat" }));
+    await first.stop();
+    terminalOf(holder, pid).emit(encoder.encode("x".repeat(PAST_THE_REPLAY_BYTES)));
+    const second = await rig.bootOver(home, holder);
+    expect(await screenOf(second)).toMatchObject({ isIncomplete: true });
+    expect(await pressureOf(second)).toEqual({ outputGaps: 1 });
+  } finally {
+    await cleanups.runAll();
+  }
+});
+
 const globe = encoder.encode("🌎");
 const splitAt = 2;
 const cuts = [
