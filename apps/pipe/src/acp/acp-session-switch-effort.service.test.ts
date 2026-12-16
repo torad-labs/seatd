@@ -24,6 +24,8 @@ import { runAcpSession } from "./acp-session.service.ts";
  * - A model or effort chosen while no `agy` is connected (its last open failed, or it ended while idle) starts `agy`
  *   with it: the change is accepted when `agy` opens with it, and the next message runs on it. An effort that `agy`
  *   refuses is not acknowledged, the reply carries what `agy` said, and the session goes on at the level `agy` has.
+ * - A model chosen while `agy` cannot be started at all is not acknowledged either, and the session keeps the model
+ *   it had: the next message runs on that one.
  */
 
 const REFUSED_CODE = -32_602;
@@ -70,22 +72,24 @@ function answeringAgy(refuse: (method: string, params: JsonRecord) => string | u
   });
 }
 
-/** The session's deps over two `agy` processes: the first one started, then the second for every later start. */
+/** An `agy` to start, or the error its start fails with. */
+type AgyStart = FakeAgy | Error;
+
+/** The session's deps over the starts given, in order; the last one serves every later start. */
 function startingInTurn(
   harness: SessionHarness,
-  agents: readonly [FakeAgy, FakeAgy],
+  starts: readonly [AgyStart, ...AgyStart[]],
 ): SessionHarness["deps"] {
-  const [first, later] = agents;
   let spawns = 0;
   return {
     ...harness.deps,
     startAgy: (): Promise<{ readonly connection: AcpConnection; readonly reason: string }> => {
+      const start = starts[Math.min(spawns, starts.length - 1)];
       spawns += 1;
-      let target = later;
-      if (spawns === 1) {
-        target = first;
+      if (start === undefined || start instanceof Error) {
+        return Promise.reject(start ?? new Error("no agy to start"));
       }
-      return Promise.resolve({ connection: target.connection, reason: "" });
+      return Promise.resolve({ connection: start.connection, reason: "" });
     },
   };
 }
@@ -215,4 +219,29 @@ test("an effort agy refuses when it is started for it is not acknowledged, says 
   });
   expect(turnResults(harness.emitted)).toEqual(["success"]);
   expect(askedOf(second, "thought_level")).toEqual(["max"]);
+});
+
+test("a model chosen while agy cannot be started is not acknowledged, and the next message runs on the model the session had", async () => {
+  const first = answeringAgy(() => undefined);
+  const later = answeringAgy(() => undefined);
+  const harness = createSessionHarness({ argv: [`--model=${NEON}`], agy: first });
+  const stdin = createLineStream();
+  const starts = [first, new Error("agy could not be started"), later] as const;
+  const running = runAcpSession(startingInTurn(harness, starts), stdin.iterable);
+
+  stdin.push(controlLine("init-1", { subtype: "initialize" }));
+  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
+  await endAgy(harness, first);
+  stdin.push(controlLine("model-1", { subtype: "set_model", model: ARGON }));
+  await waitUntil(() => findControlReply(harness.emitted, "model-1") !== undefined);
+  stdin.push(userLine("u-1"));
+  await waitUntil(() => turnResults(harness.emitted).length > 0);
+  stdin.end();
+  await running;
+
+  expect(findControlReply(harness.emitted, "model-1")).toMatchObject({
+    response: { subtype: "error", error: expect.stringContaining("agy could not be started") },
+  });
+  expect(turnResults(harness.emitted)).toEqual(["success"]);
+  expect(askedOf(later, "model")).toEqual(["gemini-4-neon"]);
 });
