@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { updateEnvelope } from "./_acp-fake.ts";
+import { type FakeAgy, updateEnvelope } from "./_acp-fake.ts";
 import {
   BACKGROUND_TASK,
   createSteerableAgy,
@@ -28,6 +28,17 @@ const OWN_TURN_IDLE_MS = 20;
 const THREE_TURNS = 3;
 /** The turns ended before the next message was read: the first and `agy`'s own. */
 const TURNS_BEFORE_READ = 2;
+/** Calls `agy` makes in one step. The command the suite's task is of is the second: the first has its title. */
+const PARALLEL_CALLS = [
+  ["read-1", "README.md", "read"],
+  ["cmd-a", "mac suite", "execute"],
+  ["cmd-b", "bun test", "execute"],
+] as const;
+/** What `agy` answers itself while the task runs on. */
+const PARALLEL_ANSWERS = [
+  ["cmd-a", "12 pass"],
+  ["read-1", "# seatd"],
+] as const;
 
 function resultsOf(world: SteerWorld): readonly JsonRecord[] {
   return world.harness.emitted.filter((line) => line.type === "result");
@@ -216,44 +227,58 @@ test("while agy holds a prompt open, its own step read first from the transcript
   expect(sessionStates(world)).toEqual(["running", "idle", "running", "idle"]);
 });
 
-test("of parallel calls, the one the transcript names goes to the background, and the others keep their own results", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => ({ kind: "result", result: { stopReason: "end_turn" } }));
+/** `agy` as its launch witness saw it: the task the suite became was announced for `callId`. */
+function witnessedFor(agy: FakeAgy, callId: string): FakeAgy {
+  const announced = new Map([[BACKGROUND_TASK, callId]]);
+  return {
+    ...agy,
+    connection: { ...agy.connection, bindings: { callOf: (name: string) => announced.get(name) } },
+  };
+}
+
+/** A read and two commands open at once; the transcript says a task began, then `agy` answers the first two. */
+async function runParallelCalls(
+  agy: FakeAgy,
+  firstPrompt: PromiseWithResolvers<AcpAnswer>,
+): Promise<SteerWorld> {
   const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
-  agy.emit(
-    updateEnvelope({ sessionUpdate: "tool_call", toolCallId: "read-1", title: "README.md", kind: "read" }),
-  );
-  agy.emit(
-    updateEnvelope({ sessionUpdate: "tool_call", toolCallId: "cmd-a", title: "bun test", kind: "execute" }),
-  );
-  agy.emit(
-    updateEnvelope({ sessionUpdate: "tool_call", toolCallId: "cmd-b", title: "mac suite", kind: "execute" }),
-  );
+  for (const [toolCallId, title, kind] of PARALLEL_CALLS) {
+    agy.emit(updateEnvelope({ sessionUpdate: "tool_call", toolCallId, title, kind }));
+  }
   await waitUntil(() => wasDrawn(world, "cmd-b"));
   sendSuiteToBackground(world);
-  agy.emit(
-    updateEnvelope({
-      sessionUpdate: "tool_call_update",
-      toolCallId: "cmd-a",
-      status: "completed",
-      rawOutput: "12 pass",
-    }),
-  );
-  agy.emit(
-    updateEnvelope({
-      sessionUpdate: "tool_call_update",
-      toolCallId: "read-1",
-      status: "completed",
-      rawOutput: "# seatd",
-    }),
-  );
+  for (const [toolCallId, rawOutput] of PARALLEL_ANSWERS) {
+    agy.emit(
+      updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId, status: "completed", rawOutput }),
+    );
+  }
   await waitUntil(() => answersTo(world, "read-1").length === 1);
   firstPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
   await waitUntil(() => resultsOf(world).length === 1);
   await finish(world);
+  return world;
+}
+
+test("of parallel calls, the one the task was announced for goes to the background, and the others keep their own results", async () => {
+  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const agy = createSteerableAgy(firstPrompt, () => ({ kind: "result", result: { stopReason: "end_turn" } }));
+  // The suite's title is the first command's here: the task is the second command's by its launch, not by words.
+  const world = await runParallelCalls(witnessedFor(agy, "cmd-b"), firstPrompt);
 
   expect(JSON.stringify(answersTo(world, "cmd-b"))).toContain("running as a background task");
   expect(JSON.stringify(answersTo(world, "cmd-a"))).toContain("12 pass");
   expect(JSON.stringify(answersTo(world, "read-1"))).toContain("# seatd");
   expect(answersTo(world, "cmd-a")).toHaveLength(1);
+});
+
+test("of parallel commands none of which the task can be tied to, none is answered as the one in the background", async () => {
+  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const agy = createSteerableAgy(firstPrompt, () => ({ kind: "result", result: { stopReason: "end_turn" } }));
+  const world = await runParallelCalls(agy, firstPrompt);
+
+  expect(JSON.stringify(answersTo(world, "cmd-a"))).toContain("12 pass");
+  expect(answersTo(world, "cmd-a")).toHaveLength(1);
+  expect(JSON.stringify(answersTo(world, "cmd-b"))).not.toContain("running as a background task");
+  // The task is still shown, as a row of its own.
+  expect(world.harness.emitted.filter((line) => line.tool_use_id === BACKGROUND_TASK)).toHaveLength(1);
 });

@@ -13,7 +13,7 @@ import {
 } from "./_acp-fake.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer } from "./acp.types.ts";
-import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 import { parseAgyTranscriptUsage } from "./acp-transcript.policy.ts";
 
@@ -167,11 +167,28 @@ async function runTasksAndUsageScenario(): Promise<SessionHarness> {
   return harness;
 }
 
-test("answers get_context_usage from fallback agy transcript usage and handles background_tasks", async () => {
+test("answers get_context_usage from fallback agy transcript usage, and background_tasks by what is so", async () => {
   const harness = await runTasksAndUsageScenario();
-  expect(findControlReply(harness.emitted, "bg-1")).toMatchObject({
-    response: { subtype: "success", response: { backgrounded: true } },
-  });
+  // The command is still agy's foreground call: nothing was released, and Desktop is told so in as many words.
+  const answer = recordField(findControlReply(harness.emitted, "bg-1"), "response");
+  expect(answer?.subtype).toBe("success");
+  const said = recordField(answer, "response");
+  expect(said?.backgrounded).toBe(false);
+  expect(said?.error_code).toBe("unsupported_request");
+  expect(stringField(said, "reason")).toContain("agy offers no way");
+  const row = harness.emitted.find(
+    (line) => line.subtype === "task_started" && line.tool_use_id === "bash-1",
+  );
+  expect(row?.is_backgrounded).toBe(false);
+  // `agy` then ended the turn over the command with no word of its end, so it may still run: Desktop is sent the
+  // list that names its row before the turn's result, at which it takes every row not in the background for stopped.
+  const listAt = harness.emitted.findIndex((line) => line.subtype === "background_tasks_changed");
+  expect(listAt).toBeGreaterThan(-1);
+  expect(listAt).toBeLessThan(harness.emitted.findIndex((line) => line.type === "result"));
+  const listed = arrayField(harness.emitted[listAt], "tasks")
+    .filter(isJsonRecord)
+    .map((task) => task.task_id);
+  expect(listed).toEqual([row?.task_id]);
   expect(harness.emitted).toContainEqual(
     expect.objectContaining({ type: "system", subtype: "thinking_tokens" }),
   );

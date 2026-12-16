@@ -165,6 +165,7 @@ function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): P
       recordsDir !== undefined && { startRecords: createStartRecordStore(recordsDir, err) }),
     cwd,
     self: (): SelfCommand => ownSelfCommand(host.linuxLauncherPid),
+    launcher: host.launcher,
     err,
     connect: async (root: string | undefined): Promise<Result<SeatdClient, string>> => {
       const connected = await bindings.connectToDaemon({ env, rootFlag: root });

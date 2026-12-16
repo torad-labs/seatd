@@ -33,6 +33,8 @@ function cancelPendingPermission(
     pending.resolve(reason);
     return;
   }
+  // The card is withdrawn, and `agy` is told so: it was never told it may run the call.
+  state.live?.drawer.noteLeaveRefused(pending.toolUseId);
   state.live?.connection.respond(pending.agyRequestId, permissionOutcomeOf(undefined));
 }
 

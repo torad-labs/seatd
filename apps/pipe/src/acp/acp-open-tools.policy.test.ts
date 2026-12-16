@@ -56,3 +56,32 @@ test("the only outstanding scheduler can settle when agy rewords the task descri
   const open = new Map([["only", cronTool("0 3 * * *", "Check A")]]);
   expect(backgroundedToolOf(open, "Cron: 0 3 * * *, Prompt: Check A (once)")).toBe("only");
 });
+
+test("two open commands are both left open, whatever the task is described as", () => {
+  const open: Map<string, OpenTool> = new Map([
+    ["first", COMMAND],
+    ["second", { ...COMMAND, title: "sleep 300" }],
+  ]);
+  // The description is the second call's title to the letter, and still chooses nothing.
+  expect(backgroundedToolOf(open, "sleep 300")).toBeUndefined();
+  expect(backgroundedToolOf(open, undefined)).toBeUndefined();
+});
+
+test("the one open command is settled, since nothing was chosen", () => {
+  const open: Map<string, OpenTool> = new Map([
+    ["search", SEARCH],
+    ["only", COMMAND],
+  ]);
+  expect(backgroundedToolOf(open, "a description that matches no title")).toBe("only");
+});
+
+test("the call the task is known to be of is the answer when it is open, and nothing else ever is", () => {
+  const open: Map<string, OpenTool> = new Map([
+    ["first", COMMAND],
+    ["second", COMMAND],
+  ]);
+  expect(backgroundedToolOf(open, "bun test", "second")).toBe("second");
+  // The task's own call is no longer open: the one command left is not taken for it.
+  open.delete("second");
+  expect(backgroundedToolOf(open, "bun test", "second")).toBeUndefined();
+});

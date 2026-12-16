@@ -29,6 +29,8 @@ interface AgyChannel {
   readonly encoder: TextEncoder;
   readonly pending: Map<number, PendingRequest>;
   readonly queue: JsonRecord[];
+  /** Settled when the channel ends: a write still waiting on a child that reads nothing waits no longer. */
+  readonly ended: PromiseWithResolvers<false>;
   readonly controlTimeoutMs: number;
   waiter: PromiseWithResolvers<IteratorResult<JsonRecord>> | undefined;
   exitGraceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -48,6 +50,7 @@ function finishChannel(channel: AgyChannel): void {
     return;
   }
   channel.isEnded = true;
+  channel.ended.resolve(false);
   if (channel.exitGraceTimer !== undefined) {
     clearTimeout(channel.exitGraceTimer);
     channel.exitGraceTimer = undefined;
@@ -135,13 +138,15 @@ function sendChannelJson(channel: AgyChannel, payload: JsonRecord): boolean | Pr
     if (typeof flushed === "number") {
       return true;
     }
-    return flushed.then(
+    const delivered = flushed.then(
       () => true,
       (error: unknown) => {
         noteWriteFailure(channel, error);
         return false;
       },
     );
+    // A child that reads nothing never takes the write: the wait ends with the channel, as a request's does.
+    return Promise.race([delivered, channel.ended.promise]);
   } catch (error: unknown) {
     noteWriteFailure(channel, error);
     return false;

@@ -3,7 +3,7 @@
   "workspaces": {
     ".": {
       "entry": [
-        "scripts/{check,build,build-native,parity,bench-screen,bench-fleet,freeze-corpus,bump-version}.ts",
+        "scripts/{check,build,build-native,parity,bench-screen,bench-fleet,freeze-corpus,bump-version,product-check}.ts",
         "scripts/seatd-multicall.ts",
         "scripts/lint-scope/biome-scope.ts",
         "scripts/systemd-acceptance/accept-systemd-scopes.ts",
