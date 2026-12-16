@@ -4,8 +4,8 @@ import {
   parseProcessStart,
   type StartForm,
 } from "@seatd/host/process-start";
+import { readBoundedJsonRecord } from "#adapters/host-files/bounded-record.ts";
 import type { TranscriptLayout } from "#features/harnesses/harness.types.ts";
-import { readBoundedJsonRecord } from "./bounded-record.ts";
 import { type LayoutContext, pathTemplateKeys, templatePathOf } from "./path-template.policy.ts";
 import type {
   ObservedProcess,
@@ -17,7 +17,7 @@ import type {
 import { isStampedStart, isStreamJsonRecord } from "./process-reads.policy.ts";
 import { sessionRootsOf, sessionsRootOf } from "./rollout-days.ts";
 import { isSessionFilesCandidate } from "./session-files-layout.adapter.ts";
-import { resolveFolder } from "./transcript-files.ts";
+import { isExpectedFsError, resolveFolder } from "./transcript-files.ts";
 
 const DAY_ROLLOUT = /\/\d{4}\/\d{2}\/\d{2}\/rollout-[^/]+\.jsonl$/u;
 const MAX_PROCESS_RECORD_BYTES = 32_768;
@@ -127,7 +127,9 @@ function hasCurrentProcessRecord(
   ) {
     return false;
   }
-  const raw = readBoundedJsonRecord(`${layout.recordsDir}/${candidate.pid}.json`, MAX_PROCESS_RECORD_BYTES);
+  const raw = readBoundedJsonRecord(`${layout.recordsDir}/${candidate.pid}.json`, MAX_PROCESS_RECORD_BYTES, {
+    isExpectedFsError,
+  });
   return (
     raw !== undefined &&
     raw[layout.pidField] === candidate.pid &&

@@ -10,6 +10,7 @@ const PIPE_PLAN = "^packages/pipe-plan/src/";
 const PIPE_SWITCH_RESULT = "^packages/protocol/src/verb-pipe-seat-results[.]ts$";
 const TERMINAL_STYLE = "^packages/screen-engine/src/terminal-style[.]policy[.]ts$";
 const PASTE_END_MARKER = "^packages/protocol/src/paste-end-marker[.]policy[.]ts$";
+const BOUNDED_RECORD = "^apps/feature-daemon/src/adapters/host-files/bounded-record[.]ts$";
 
 /** @type {import("dependency-cruiser").IConfiguration} */
 export default {
@@ -112,10 +113,14 @@ export default {
       from: { path: `${SRC}server/` },
       to: { path: `${SRC}(adapters|composition)/` } },
     { name: "adapter-to-outside-its-ports", severity: "error",
-      comment: "An adapter implements ports. It never reaches services, the root or another adapter, as types either.",
+      comment: "An adapter implements ports. It never reaches services, the root or another adapter, as types either. The one exception is the bounded JSON record read in host-files, which the transcripts adapters share rather than keep a copy that drifts; it is an I/O helper, not an adapter, and both groups are the excepted node:fs readers below.",
       from: { path: `${SRC}adapters/([^/]+)/` },
       to: { path: `${SRC}composition/|${SRC}adapters/|${SRC}(features|extensions)/.+[.]service[.]ts$`,
-            pathNot: `${SRC}adapters/$1/` } },
+            pathNot: `${SRC}adapters/$1/|${BOUNDED_RECORD}` } },
+    { name: "bounded-record-for-file-adapters-only", severity: "error",
+      comment: "Only the transcripts adapters may reach the host-files bounded record read from outside host-files.",
+      from: { path: `${SRC}adapters/`, pathNot: `${SRC}adapters/(host-files|transcripts)/` },
+      to: { path: BOUNDED_RECORD } },
     { name: "adapter-to-server-ports-only", severity: "error",
       comment: "A port declared in server/ may be imported as types, as features ports are. Nothing else in server/ may be reached.",
       from: { path: `${SRC}adapters/` },
