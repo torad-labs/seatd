@@ -193,18 +193,26 @@ function replyTests(open: OpenChannel): void {
     connection.close();
   });
 
-  test("a success reply whose result is null or not an object is a success, not a refusal", async () => {
+  // JSON-RPC forbids a reply carrying both; both channels take its error, so a malformed reply is never a success.
+  test("a reply whose result is null or not an object is a success, and one that also carries an error is not", async () => {
     const { connection, child } = opened(open);
-    const methods = ["null/ask", "number/ask", "object/ask"];
+    const methods = ["null/ask", "number/ask", "object/ask", "both/ask"];
     const answers = methods.map((method) => settled(connection.request(method, {}), method));
     await childHasRead(child, methods.length);
     child.answer("null/ask", null);
     child.answer("number/ask", 1);
     child.answer("object/ask", { shape: "object" });
+    child.print({
+      jsonrpc: "2.0",
+      id: child.idOf("both/ask"),
+      result: {},
+      error: { code: -1, message: "both" },
+    });
     expect(await Promise.all(answers)).toEqual([
       { kind: "result", result: {} },
       { kind: "result", result: {} },
       { kind: "result", result: { shape: "object" } },
+      { kind: "refused", code: -1, message: "both" },
     ]);
     connection.close();
   });

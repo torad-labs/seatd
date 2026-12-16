@@ -1,4 +1,5 @@
 import type { AcpAnswer, JsonRecord } from "../acp/acp.types.ts";
+import { EXIT_DRAIN_GRACE_MS } from "../acp/acp-channel-io.adapter.ts";
 import { describeError, errorCode } from "../acp/acp-error.policy.ts";
 import { bytesOfReadable, linesOfBytes } from "../acp/acp-files.adapter.ts";
 import { isJsonRecord, numberField, recordField, stringField } from "../acp/acp-json.policy.ts";
@@ -28,7 +29,6 @@ interface PendingRequest {
 }
 
 const STDERR_TAIL_LIMIT = 4096;
-const EXIT_DRAIN_GRACE_MS = 250;
 const CLOSED_PIPE_CODES: ReadonlySet<string> = new Set([
   "EPIPE",
   "ERR_STREAM_DESTROYED",

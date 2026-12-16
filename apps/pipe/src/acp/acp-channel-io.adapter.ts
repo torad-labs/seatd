@@ -9,6 +9,7 @@ import { isJsonRecord, numberField, recordField, stringField } from "./acp-json.
  */
 
 const STDERR_TAIL_LIMIT = 4096;
+/** How long a channel still reads its child's stdout after the child exits; the Codex channel waits the same. */
 const EXIT_DRAIN_GRACE_MS = 250;
 const CLOSE_KILL_GRACE_MS = 3000;
 const EXPECTED_PIPE_CLOSE = new Set(["EPIPE", "EBADF", "ERR_STREAM_DESTROYED"]);
@@ -257,4 +258,4 @@ function startChannelDrains(channel: AgyChannel): void {
 }
 
 export type { AgyChannel };
-export { closeChannel, sendChannelJson, startChannelDrains, writeChannelJson };
+export { closeChannel, EXIT_DRAIN_GRACE_MS, sendChannelJson, startChannelDrains, writeChannelJson };
