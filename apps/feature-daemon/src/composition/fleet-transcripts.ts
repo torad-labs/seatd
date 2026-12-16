@@ -15,6 +15,7 @@ import type { DaemonConfig } from "./daemon-config.ts";
 import type { SeatsGraph } from "./daemon-seats.ts";
 import { createSeatProcessReader, type TranscriptLookup } from "./fleet-bridges.ts";
 import { buildSeatReader } from "./seat-reading.ts";
+import { createTableReads, type TableReads } from "./seat-table-reads.ts";
 
 /*
  * The fleet's transcripts: the deps its transcript lookup is built over, the lookup messaging confirms against, and
@@ -61,8 +62,8 @@ function declarationRowOf(read: DeclarationRead | undefined): DeclarationRows {
 }
 
 /** A raw spawn still has immutable launch metadata, even when no resume template was declared. */
-function launchedRowOf(base: RootBase, seat: SeatName): DeclarationRows {
-  const known = base.seatProcesses.list().findLast((entry) => entry.seat === seat && entry.isRunning);
+function launchedRowOf(reads: TableReads, seat: SeatName): DeclarationRows {
+  const known = reads.knownProcesses().findLast((entry) => entry.seat === seat && entry.isRunning);
   const provider = known?.place?.provider;
   const workDir = known?.place?.workDir;
   if (known === undefined || provider === undefined || workDir === undefined) {
@@ -80,11 +81,11 @@ function launchedRowOf(base: RootBase, seat: SeatName): DeclarationRows {
  * (32-pipe-seats.md), or a process an earlier run of the daemon started. The seat service knows its program and
  * folder, so its transcript is still found where its profile says, and its deliveries are confirmed against it.
  */
-function runningRowOf(deps: TranscriptSources, seat: SeatName): DeclarationRows {
+function runningRowOf(deps: TranscriptSources, reads: TableReads, seat: SeatName): DeclarationRows {
   const { seats } = deps.seatsGraph;
   const provider = seats.executableOf(seat);
   const workDir = seats.summary(seat)?.workDir;
-  const process = createSeatProcessReader({ seats, episodes: deps.base.seatProcesses.episodes })(seat);
+  const process = createSeatProcessReader({ seats, episodes: reads.episodes })(seat);
   if (provider === undefined || workDir === undefined || process === undefined) {
     return undefined;
   }
@@ -120,10 +121,10 @@ function recorderOf(declarations: DeclarationsService, logger: Logger): Recorder
 function transcriptDepsOf(
   deps: TranscriptSources,
   readDeclaration: ReadDeclaration,
-  record: Recorder,
+  options: { readonly record: Recorder; readonly reads: TableReads },
 ): TranscriptAdapterDeps {
   const { config, base, seatsGraph } = deps;
-  const { episodes } = base.seatProcesses;
+  const { episodes } = options.reads;
   const openedProcessOf = createSeatProcessReader({ seats: seatsGraph.seats, episodes });
   const datedProcessOf = createSeatProcessReader({
     seats: seatsGraph.seats,
@@ -158,7 +159,7 @@ function transcriptDepsOf(
       if (read !== undefined) {
         return declarationRowOf(read);
       }
-      return launchedRowOf(base, seat) ?? runningRowOf(deps, seat);
+      return launchedRowOf(options.reads, seat) ?? runningRowOf(deps, options.reads, seat);
     },
     getLaunchEnv: (seat: SeatName): Readonly<Record<string, string>> => {
       const actual = base.seatProcesses.environmentOf(seat);
@@ -173,7 +174,7 @@ function transcriptDepsOf(
     },
     getProcess: datedProcessOf,
     listSeatProcesses: () =>
-      base.seatProcesses.list().map((known) => {
+      options.reads.knownProcesses().map((known) => {
         // The log knows a process by its episode's start; the lookup dates it by the kernel's where that is earlier.
         const current = openedProcessOf(known.seat);
         if (current?.pid === known.process.pid && current.startedAtMs === known.process.startedAtMs) {
@@ -181,7 +182,7 @@ function transcriptDepsOf(
         }
         return known;
       }),
-    recordRunningSession: record,
+    recordRunningSession: options.record,
     logger: base.logger,
   };
 }
@@ -199,15 +200,17 @@ function fleetTranscriptsOf(
   options: { readonly readDeclaration: ReadDeclaration; readonly record: Recorder },
 ): { readonly lookup: TranscriptLookup; readonly reader: SeatReader } {
   const { base, seatsGraph } = sources;
-  const deps = transcriptDepsOf(sources, options.readDeclaration, options.record);
+  const reads = createTableReads(base.seatProcesses);
+  const deps = transcriptDepsOf(sources, options.readDeclaration, { record: options.record, reads });
   const reader = buildSeatReader(
     {
       logger: base.logger,
       transcripts: deps,
       seats: (): SeatName[] => [
         ...seatsGraph.seats.list().map((row) => row.seat),
-        ...base.seatProcesses.list().map((known) => known.seat),
+        ...reads.knownProcesses().map((known) => known.seat),
       ],
+      inOneRead: reads.once,
       managerVariables: sources.config.managerVariables,
       containment: readerContainmentOf(base.host.membership.canLeave),
     },

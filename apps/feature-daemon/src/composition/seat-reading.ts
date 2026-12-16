@@ -81,6 +81,8 @@ function buildSeatReader(
     readonly managerVariables: readonly string[];
     /** Containment membership mode matching the daemon's own membership. */
     readonly containment?: SeatReaderContainment | undefined;
+    /** Builds each table from one read of the stores its rows ask (seat-table-reads.ts). */
+    inOneRead(build: () => SeatTable): SeatTable;
   },
   stack: AsyncDisposableStack,
 ): SeatReader {
@@ -90,7 +92,7 @@ function buildSeatReader(
     homeDir: transcripts.homeDir,
     containment: deps.containment,
     logger: deps.logger,
-    tableOf: () => seatTableOf(transcripts, deps.seats),
+    tableOf: () => deps.inOneRead(() => seatTableOf(transcripts, deps.seats)),
     recordRunningSession: (
       seat: SeatName,
       sessionId: string,
