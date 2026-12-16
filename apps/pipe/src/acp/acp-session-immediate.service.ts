@@ -18,6 +18,7 @@ import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
 import { scheduleMode } from "./acp-session-mode.service.ts";
 import { handleStopTaskControl } from "./acp-session-stop.service.ts";
+import { stopUnsentMessages } from "./acp-stop-unsent.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 /*
@@ -97,6 +98,7 @@ async function cancelQueuedMessage(
     return;
   }
   const [cancelled] = state.queuedActions.splice(matchIndex, 1);
+  state.stoppedMessages?.delete(messageUuid);
   if (cancelled?.kind === "user" && cancelled.peerDelivery !== undefined) {
     cancelled.peerDelivery.drop("message cancelled");
   } else {
@@ -224,6 +226,7 @@ function handleImmediateControl(state: AcpSessionState, requestId: string, reque
   }
   const subtype = stringField(request, "subtype");
   if (subtype === "interrupt") {
+    stopUnsentMessages(state);
     interruptAcpTurn(state);
     state.deps.writeLine(controlOk(requestId));
     return true;

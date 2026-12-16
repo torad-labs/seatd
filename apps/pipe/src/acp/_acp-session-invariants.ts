@@ -20,6 +20,8 @@ const INVARIANTS = [
   "every prompt agy is given carries a message Desktop sent",
   "every Desktop message reaches agy, unless Desktop withdrew it",
   "a withdrawn message never reaches agy",
+  "a message a Stop reached before agy was given it never reaches agy",
+  "a message a Stop reached while agy opened gets one result saying it was stopped",
   "a message reaches agy again only after agy refused or lost it",
   "messages first reach agy in the order Desktop sent them",
   "each Desktop turn ends with one result, naming the message that opened it",

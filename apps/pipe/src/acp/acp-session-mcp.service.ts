@@ -106,7 +106,10 @@ interface AcpSessionState {
   /** Ordered Desktop mode changes that must settle before admitting the next Desktop or peer prompt. */
   pendingMode?: Promise<void> | undefined;
   pendingConfig?: Promise<void> | undefined;
-  isDispatchingUser?: boolean;
+  /** The message the action runner has taken, until it is done with it; `isGiven` once `agy` has been given it. */
+  dispatching?: { readonly entry: QueuedUserAction; isGiven: boolean } | undefined;
+  /** The person's messages a Stop reached before `agy` was given them, by uuid (`acp-stop-unsent.service.ts`). */
+  stoppedMessages?: Set<string>;
   resumeSessionId: string | undefined;
   hasEmittedSystemInit: boolean;
   /**

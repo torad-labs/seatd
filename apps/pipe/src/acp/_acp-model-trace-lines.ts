@@ -37,6 +37,24 @@ function result(uuid: string | null, isError = false): TraceEvent {
   );
 }
 
+/** The result of a message a Stop reached before `agy` was given it, as the translator ends a stopped turn. */
+function stoppedResult(uuid: string): TraceEvent {
+  return frame(
+    wireObject([
+      ["type", "result"],
+      ["subtype", "success"],
+      ["user_message_uuid", uuid],
+      ["is_error", false],
+      ["stop_reason", "cancelled"],
+    ]),
+  );
+}
+
+/** Desktop's Stop, under request id `id`, and its answer. */
+function stop(id: string): readonly TraceEvent[] {
+  return [{ kind: "control", id, request: { subtype: "interrupt" } }, answer(id)];
+}
+
 function drawn(text: string): TraceEvent {
   return frame({
     type: "stream_event",
@@ -66,4 +84,4 @@ function withdrawal(id: string, uuid: string): readonly TraceEvent[] {
   return [{ kind: "control", id, request }, answer(id, body)];
 }
 
-export { answer, card, drawn, frame, refusal, result, withdrawal };
+export { answer, card, drawn, frame, refusal, result, stop, stoppedResult, withdrawal };

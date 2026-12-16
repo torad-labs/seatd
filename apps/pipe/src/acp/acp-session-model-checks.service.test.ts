@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
-import { answer, card, drawn, frame, result, withdrawal } from "./_acp-model-trace-lines.ts";
+import { answer, card, drawn, frame, result, stop, withdrawal } from "./_acp-model-trace-lines.ts";
 import { CONFIG_BROKEN } from "./_acp-session-config-broken.ts";
 import { INVARIANTS, type Invariant } from "./_acp-session-invariants.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
@@ -63,6 +63,21 @@ const BROKEN: ReadonlyMap<Invariant, Trace> = new Map<Invariant, Trace>([
       result("user-1"),
       SETTLED,
     ],
+  ],
+  [
+    "a message a Stop reached before agy was given it never reaches agy",
+    [
+      USER_1,
+      ...stop("d-2"),
+      PROMPT_1,
+      { kind: "prompt_end", prompt: 1, ending: "done" },
+      result("user-1"),
+      SETTLED,
+    ],
+  ],
+  [
+    "a message a Stop reached while agy opened gets one result saying it was stopped",
+    [USER_1, ...stop("d-2"), SETTLED],
   ],
   [
     "a message reaches agy again only after agy refused or lost it",

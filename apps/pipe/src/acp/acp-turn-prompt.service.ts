@@ -106,6 +106,11 @@ function promptForUserMessage(
   return prompt;
 }
 
+/** Whether Desktop was shown `entry` and the transcript holds it, which happens once however often it is queued. */
+function wasPresented(entry: QueuedUserAction): boolean {
+  return entry.isReplayed === true || replayedUserEntries.has(entry);
+}
+
 /** Shows Desktop the message it is about to run and returns its `message` record. */
 async function presentUserEntry(
   state: AcpSessionState,
@@ -113,7 +118,7 @@ async function presentUserEntry(
   entry: QueuedUserAction,
 ): Promise<void> {
   const message = recordField(entry.line, "message") ?? { role: "user", content: "" };
-  if (entry.isReplayed === true || replayedUserEntries.has(entry)) {
+  if (wasPresented(entry)) {
     return;
   }
   if (entry.isQueued && !isInboxEntry(entry)) {
@@ -156,6 +161,9 @@ function sendUserPrompt(
   entry: QueuedUserAction,
 ): Promise<AcpAnswer> {
   const prompt = promptForUserMessage(state, live, entry);
+  if (state.dispatching?.entry === entry) {
+    state.dispatching.isGiven = true;
+  }
   // Before it goes: `agy` may write that it read the prompt at any moment after.
   notePromptSent(state, entry.uuid, prompt);
   const answered = live.connection.request("session/prompt", { sessionId: live.acpSessionId, prompt });
@@ -254,4 +262,5 @@ export {
   submitPeerPrompt,
   takeUnshownSteer,
   waitForRosterSettle,
+  wasPresented,
 };

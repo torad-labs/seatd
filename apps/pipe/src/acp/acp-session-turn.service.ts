@@ -33,6 +33,7 @@ import {
   savedPromptContextOf,
   writeTurnSessionState,
 } from "./acp-session-turn-finish.service.ts";
+import { isAnsweredAsStopped, sendNowBarrierOf } from "./acp-stop-unsent.service.ts";
 import { isPromptHeld, turnAnswer } from "./acp-turn-end.service.ts";
 import {
   presentUserEntry,
@@ -77,11 +78,13 @@ async function resolveLiveAfterCancel(
   state: AcpSessionState,
   options: { readonly entry: QueuedUserAction; readonly pending: InboxPrompt | undefined },
 ): Promise<LiveSession | undefined> {
+  const { entry, pending } = options;
   await waitForCancellingPrompt(state);
   if (
     state.isClosed ||
-    !stillAdmitted(state, options.pending) ||
-    yieldToWaitingNow(state, options.entry, options.pending)
+    !stillAdmitted(state, pending) ||
+    isAnsweredAsStopped(state, entry) ||
+    yieldToWaitingNow(state, entry, pending)
   ) {
     return undefined;
   }
@@ -89,27 +92,26 @@ async function resolveLiveAfterCancel(
     return state.live;
   }
   const revived = await state.ensureLive(state.lastParsedMcp);
-  if (state.isClosed || !stillAdmitted(state, options.pending)) {
+  if (state.isClosed || !stillAdmitted(state, pending) || isAnsweredAsStopped(state, entry)) {
     return undefined;
   }
   if (revived === undefined) {
-    await reportUnavailableTurn(state, options.entry, { pending: options.pending });
+    await reportUnavailableTurn(state, entry, { pending });
     return undefined;
   }
   return revived;
+}
+
+interface SentTurnPrompt {
+  readonly answered: Promise<AcpAnswer>;
+  readonly inboxAnswered: PromiseWithResolvers<AcpAnswer> | undefined;
 }
 
 async function dispatchTurnPrompt(
   state: AcpSessionState,
   live: LiveSession,
   options: { readonly entry: QueuedUserAction; readonly pending: InboxPrompt | undefined },
-): Promise<
-  | {
-      readonly answered: Promise<AcpAnswer>;
-      readonly inboxAnswered: PromiseWithResolvers<AcpAnswer> | undefined;
-    }
-  | undefined
-> {
+): Promise<SentTurnPrompt | undefined> {
   const { entry, pending } = options;
   // In line with the session's MCP server changes: a brief built while one is applied would name half of it.
   await enqueueMcpMutation(state, () => prepareTurnDelivery(state, live));
@@ -131,7 +133,7 @@ async function dispatchTurnPrompt(
     });
   }
   await waitForRosterSettle(state, live, entry);
-  if (state.isClosed || !stillAdmitted(state, pending)) {
+  if (state.isClosed || !stillAdmitted(state, pending) || isAnsweredAsStopped(state, entry)) {
     return undefined;
   }
   // What `agy` began on its own while the message waited ends here: from now on `agy` works on the person's turn.
@@ -216,17 +218,18 @@ async function executePromptTurn(
 }
 
 async function runUserTurn(state: AcpSessionState, entry: QueuedUserAction): Promise<void> {
-  if (entry.peerDelivery?.isDropped() === true) {
+  if (entry.peerDelivery?.isDropped() === true || isAnsweredAsStopped(state, entry)) {
     return;
   }
   const pending = watchInboxPrompt(state, entry);
+  const isCancelled = (): boolean => !stillAdmitted(state, pending) || isAnsweredAsStopped(state, entry);
   const verdict = await admittedVerdictOf(state, entry);
-  if (entry.peerDelivery?.isDropped() === true || !stillAdmitted(state, pending)) {
+  if (entry.peerDelivery?.isDropped() === true || isCancelled()) {
     return;
   }
   // A mode change may have replaced the connection while the prompt waited.
   const live = await state.ensureLive(state.lastParsedMcp);
-  if (state.isClosed || !stillAdmitted(state, pending)) {
+  if (state.isClosed || isCancelled()) {
     return;
   }
   if (live === undefined) {
@@ -243,10 +246,7 @@ async function runUserTurn(state: AcpSessionState, entry: QueuedUserAction): Pro
 }
 
 function enqueuePriorityNow(state: AcpSessionState, entry: QueuedUserAction, isBusy: boolean): void {
-  // A Send Now can jump other messages, never the mode change it waits for.
-  const barrier = state.queuedActions.findLastIndex(
-    (action) => action.kind === "control" && action.beginMode !== undefined,
-  );
+  const barrier = sendNowBarrierOf(state);
   let at = barrier + 1;
   if (!isBusy && barrier < 0) {
     at = state.queuedActions.findIndex((action) => action.kind === "user");
