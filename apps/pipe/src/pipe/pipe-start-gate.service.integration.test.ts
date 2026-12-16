@@ -25,6 +25,7 @@ import {
   TITLE,
 } from "./_pipe-start-scene.ts";
 import { answersRead, callsOn } from "./_pipe-start-seen.ts";
+import { acceptSwitch } from "./_pipe-switch-scene.ts";
 
 /*
  * What a session's launcher does with its program's `start_session` call before Claude Desktop reads it
@@ -125,6 +126,7 @@ test("a call refused here is not left open: a later model switch withdraws nothi
     host.started[1]?.say('{"type":"system","subtype":"init"}');
     await until(() => seen().some((line) => line.includes('"subtype":"init"')), "the translator's output");
 
+    await acceptSwitch(host.started[1], "switch-1");
     expect(seen().filter((line) => line.includes("ask-1"))).toEqual([]);
   });
 });

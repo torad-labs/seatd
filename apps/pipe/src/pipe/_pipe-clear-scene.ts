@@ -1,4 +1,5 @@
 import type { JsonValue } from "@seatd/protocol/json-value.types";
+import type { LauncherIdentity } from "../acp/acp-launcher-identity.policy.ts";
 import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import type { FakeProcess, Host } from "./_pipe-host.ts";
@@ -138,8 +139,9 @@ interface ClearSession {
 
 /**
  * Runs `body` on a session Desktop launched with `args`, after Desktop's `initialize` and then `firstLines`; with
- * `hasSeatdLines`, the daemon is one that hands seatd's own lines over, each when the test offers it; with `sleep`, the
- * launcher's waits go through it, given the scene's own.
+ * `hasSeatdLines`, the daemon is one that hands seatd's own lines over, each when the test offers it, and with
+ * `hasPipeControl` its control commands too; with `sleep`, the launcher's waits go through it, given the scene's own;
+ * with `onSignal`, the test is handed what delivers a signal to the launcher.
  */
 async function onSession(
   args: readonly string[],
@@ -147,13 +149,21 @@ async function onSession(
   options?: {
     readonly firstLines?: readonly string[];
     readonly hasSeatdLines?: boolean;
+    readonly hasPipeControl?: boolean;
     beforeRecordRead?(): Promise<void>;
     beforeOutput?(bytes: Uint8Array): Promise<void> | undefined;
     onStart?(started: FakeProcess, index: number): void;
     sleep?(ms: number, scene: (ms: number) => Promise<void>): Promise<void>;
+    /** Which process the launcher is, as its host answers it; a launcher with none tells its translators nothing. */
+    readonly launcher?: LauncherIdentity;
+    onSignal?(forward: (signal: string) => void): void;
   },
 ): Promise<void> {
-  const script = { pipeSpawn: planFor(args), ...(options?.hasSeatdLines === true && { pipeInput: [] }) };
+  const script = {
+    pipeSpawn: planFor(args),
+    ...(options?.hasSeatdLines === true && { pipeInput: [] }),
+    ...(options?.hasPipeControl === true && { hasPipeControl: true }),
+  };
   await inScene(script, async ({ daemon, host, deps, lines }) => {
     wireHost(host);
     if (options?.onStart !== undefined) {
@@ -186,7 +196,13 @@ async function onSession(
         },
       };
     }
-    const { sleep } = options ?? {};
+    const { sleep, launcher, onSignal } = options ?? {};
+    if (launcher !== undefined) {
+      launched = { ...launched, launcher };
+    }
+    if (onSignal !== undefined) {
+      launched = { ...launched, onSignal };
+    }
     if (sleep !== undefined) {
       launched = { ...launched, sleep: (ms: number): Promise<void> => sleep(ms, desktop.deps.sleep) };
     }

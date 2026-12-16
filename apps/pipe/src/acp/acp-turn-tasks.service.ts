@@ -5,6 +5,18 @@ import { stringField } from "./acp-json.policy.ts";
 import { clearSubagentBindings, resolveTrackedTaskId } from "./acp-subagent-bindings.service.ts";
 import { abandonAwaitedStops } from "./acp-subagent-stop.service.ts";
 import { subagentStepFramesOf } from "./acp-subagent-transcript.policy.ts";
+import type { TrackedTaskMeta } from "./acp-task.types.ts";
+import { noteRow } from "./acp-task-launch.service.ts";
+import {
+  confirmedEnd,
+  type ExternalTaskCompletion,
+  lifecycleOfName,
+  noteRowEnded,
+  siblingRowOf,
+  type TaskEnd,
+  type TaskOutcome,
+} from "./acp-task-lifecycle.service.ts";
+import { backgroundingOf } from "./acp-task-release.service.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 import { emitBackgroundTasksSnapshot } from "./acp-turn-stream.service.ts";
 
@@ -12,8 +24,6 @@ import { emitBackgroundTasksSnapshot } from "./acp-turn-stream.service.ts";
  * Tracked task lifecycle helpers for `acp-turn.service.ts`: registers, updates, backgrounds, stops, and
  * completes Desktop `local_agent` and `local_bash` tasks and their subagent transcript watchers.
  */
-
-type TaskOutcome = "completed" | "failed" | "stopped";
 
 function emitSubagentStep(state: DrawerState, taskId: string, step: SubagentStepEvent): void {
   const tracked = state.trackedTasks.get(taskId);
@@ -74,6 +84,7 @@ function startTrackedToolTask(state: DrawerState, toolCallId: string, card: Tool
   }
   const rowId = state.deps.newTaskRowId?.() ?? toolCallId;
   state.trackedTasks.set(toolCallId, { ...card.trackedTask, rowId });
+  noteRow(state, toolCallId, { rowId, isTask: false });
   state.deps.writeLine(
     taskStartedFrame(state.frameContext, { taskId: rowId, toolUseId: toolCallId, ...card.trackedTask }),
   );
@@ -114,10 +125,44 @@ function emitTaskProgress(state: DrawerState, toolCallId: string, update: JsonRe
   }
 }
 
-interface ExternalTaskCompletion {
-  readonly status: TaskOutcome;
-  readonly summary: string;
-  readonly shouldRetire?: boolean | undefined;
+/** The one line a row is told its end by: its terminal status, or, of an unreported end, that it no longer runs. */
+function endFrameOf(
+  state: DrawerState,
+  named: { readonly taskId: string; readonly tracked: TrackedTaskMeta & { readonly rowId: string } },
+  end: { readonly status: TaskEnd; readonly summary: string },
+): JsonRecord {
+  const { tracked } = named;
+  const row = {
+    taskId: tracked.rowId,
+    toolUseId: named.taskId,
+    taskType: tracked.taskType,
+    isBackgrounded: tracked.isBackgrounded,
+    summary: end.summary,
+  };
+  if (end.status === "unreported") {
+    return taskProgressFrame(state.frameContext, { ...row, description: tracked.description });
+  }
+  return taskNotificationFrame(state.frameContext, { ...row, status: end.status });
+}
+
+/** Retires the row here and in the launch witness, whether or not Desktop needs a separate end frame. */
+function retireTrackedTask(
+  state: DrawerState,
+  taskId: string,
+  shouldRetire = true,
+): (TrackedTaskMeta & { readonly rowId: string }) | undefined {
+  const tracked = state.trackedTasks.get(taskId);
+  if (tracked === undefined) {
+    return undefined;
+  }
+  stopSubagentWatcher(state, taskId);
+  abandonAwaitedStops(state, taskId);
+  state.trackedTasks.delete(taskId);
+  clearSubagentBindings(state, taskId, { shouldRetire });
+  state.completedTools.add(taskId);
+  noteRowEnded(state, taskId);
+  state.deps.launchBindings?.noteRowEnded?.(tracked.rowId);
+  return tracked;
 }
 
 function completeTrackedTask(
@@ -129,35 +174,38 @@ function completeTrackedTask(
   if (taskId === undefined) {
     return false;
   }
-  const tracked = state.trackedTasks.get(taskId);
+  const end = confirmedEnd(state, taskId, completion);
+  if (end === undefined) {
+    // Desktop infers a foreground row stopped at result. Keep the command visible and its Stop live instead.
+    const current = state.trackedTasks.get(taskId);
+    if (current !== undefined && !current.isBackgrounded) {
+      state.trackedTasks.set(taskId, { ...current, isBackgrounded: true });
+      noteRow(state, taskId, { rowId: current.rowId, isTask: false });
+    }
+    emitBackgroundTasksSnapshot(state);
+    return true;
+  }
+  const sibling = siblingRowOf(state, taskId);
+  const tracked = retireTrackedTask(state, taskId, end.shouldRetire);
   if (tracked === undefined) {
     return false;
   }
-  stopSubagentWatcher(state, taskId);
-  abandonAwaitedStops(state, taskId);
-  state.trackedTasks.delete(taskId);
-  let { status } = completion;
-  if (tracked.isStopped === true) {
-    status = "stopped";
-  }
-  clearSubagentBindings(state, taskId, { shouldRetire: completion.shouldRetire ?? true });
-  state.completedTools.add(taskId);
-  let text = completion.summary.trim();
+  const { status } = end;
+  let text = end.summary.trim();
   if (text.length === 0) {
     text = tracked.description;
   }
-  state.deps.writeLine(
-    taskNotificationFrame(state.frameContext, {
-      taskId: tracked.rowId,
-      toolUseId: taskId,
-      taskType: tracked.taskType,
-      isBackgrounded: tracked.isBackgrounded,
-      status,
-      summary: text,
-    }),
-  );
-  if (tracked.taskType === "local_agent" || tracked.isBackgrounded) {
+  state.deps.writeLine(endFrameOf(state, { taskId, tracked }, { status, summary: text }));
+  if (status === "unreported" || tracked.taskType === "local_agent" || tracked.isBackgrounded) {
     emitBackgroundTasksSnapshot(state);
+  }
+  // The call was stopped and seen to end: the task `agy` left of it has no result to wait for, and ends with it.
+  if (
+    tracked.isStopped === true &&
+    sibling !== undefined &&
+    sibling === lifecycleOfName(state, taskId)?.alias
+  ) {
+    completeTrackedTask(state, sibling, { status: "stopped", summary: "Stopped" });
   }
   return true;
 }
@@ -185,9 +233,14 @@ function completeKilledSubagents(state: DrawerState, toolCallId: string, status:
   }
 }
 
+/**
+ * True while work `agy` released still runs. A command whose turn was interrupted from under it is listed, but is not
+ * such work: nothing shows it still runs, so it never ends a later turn at its reply.
+ */
 function hasBackgroundTasks(state: DrawerState): boolean {
-  for (const tracked of state.trackedTasks.values()) {
-    if (tracked.taskType === "local_agent" || tracked.isBackgrounded) {
+  for (const [name, tracked] of state.trackedTasks) {
+    const isUnconfirmed = lifecycleOfName(state, name)?.phase === "unconfirmed";
+    if (tracked.taskType === "local_agent" || (tracked.isBackgrounded && !isUnconfirmed)) {
       return true;
     }
   }
@@ -195,20 +248,7 @@ function hasBackgroundTasks(state: DrawerState): boolean {
 }
 
 function backgroundTrackedTasks(state: DrawerState, toolUseId: string | undefined): boolean {
-  if (toolUseId !== undefined) {
-    const tracked = state.trackedTasks.get(toolUseId);
-    if (tracked === undefined) {
-      return false;
-    }
-    state.trackedTasks.set(toolUseId, { ...tracked, isBackgrounded: true });
-    emitBackgroundTasksSnapshot(state);
-    return true;
-  }
-  for (const [taskId, tracked] of state.trackedTasks.entries()) {
-    state.trackedTasks.set(taskId, { ...tracked, isBackgrounded: true });
-  }
-  emitBackgroundTasksSnapshot(state);
-  return state.trackedTasks.size > 0;
+  return backgroundingOf(state, { toolUseId }).isReleased;
 }
 
 /** Stops every subagent transcript watcher and forgets what each was bound to. */
@@ -241,7 +281,7 @@ function isTerminalToolStatus(status: string | undefined): status is "completed"
   return status === "completed" || status === "failed" || status === "cancelled";
 }
 
-export type { ExternalTaskCompletion, TaskOutcome };
+export type { ExternalTaskCompletion } from "./acp-task-lifecycle.service.ts";
 export {
   backgroundTrackedTasks,
   closeSubagentWatchers,
@@ -250,6 +290,7 @@ export {
   emitTaskProgress,
   hasBackgroundTasks,
   isTerminalToolStatus,
+  retireTrackedTask,
   startTrackedToolTask,
   stopSubagentWatcher,
   taskStatusOf,

@@ -15,11 +15,12 @@ import type {
   SessionRecordStore,
   TurnUsage,
 } from "./acp.types.ts";
+import { processAgyChildren } from "./acp-agy-children.adapter.ts";
 import { type AgyRegistration, createAgyRegistration } from "./acp-agy-registration.adapter.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { parseClaudeArgs } from "./acp-args.policy.ts";
 import { type AcpBridgeConfig, parseAcpBridgeConfig } from "./acp-bridge-config.policy.ts";
-import { type ConnectionWitnesses, createConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
+import type { ConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
 import {
   createContextBaselineStore,
   readAgyCatalog,
@@ -43,9 +44,11 @@ import { readClaudeMemory } from "./acp-memory.adapter.ts";
 import { desktopModelIdsOf } from "./acp-model-ids.policy.ts";
 import { readOwnMcpServers } from "./acp-own-mcp.adapter.ts";
 import { ownedScheduleClock } from "./acp-owned-schedules.service.ts";
+import { edgesBehind, type LauncherWatch, launcherWatchOf } from "./acp-parent-watch.adapter.ts";
 import type { PeerEnv, PeerInbox, PeerInboxOptions } from "./acp-peer.types.ts";
 import { openAcpPeerInbox } from "./acp-peer-inbox.service.ts";
 import { canNamePeerSocket } from "./acp-peer-record.policy.ts";
+import { readLauncherIdentity, startedWitnessesOf } from "./acp-process-witnesses.adapter.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 import { createSessionRecordStore } from "./acp-session-record.adapter.ts";
 import { type AcpShutdownSignals, acpShutdownSignals } from "./acp-shutdown-signals.adapter.ts";
@@ -204,6 +207,7 @@ async function createAcpProcessDeps(options: AcpProcessOptions): Promise<AcpSess
       process.stdout.write(`${JSON.stringify(line)}\n`);
     },
     log,
+    carriedLaunches: options.witnesses?.carried,
     ...(await ownSetupOf(options, files)),
     startSdkBridge: startSdkMcpBridge,
     openTranscript,
@@ -244,29 +248,26 @@ function shutdownBoundOf(bridge: AcpBridgeConfig): number | undefined {
   return undefined;
 }
 
-async function runAcpProcess(bridge: AcpBridgeConfig, signals: AcpShutdownSignals): Promise<void> {
+async function runAcpProcess(
+  bridge: AcpBridgeConfig,
+  signals: AcpShutdownSignals,
+  launcher: LauncherWatch,
+): Promise<void> {
   const launch = parseClaudeArgs(bridge.restArgv, {
     fallbackVersion: await resolveFallbackClaudeVersion(bridge.restArgv, Bun.env),
   });
   const cwd = process.cwd();
   const agy = createTranslatorAgyState(Bun.env.HOME, bridge.agyReads);
-  let witnesses: ConnectionWitnesses | undefined;
-  if (bridge.hasLaunchWitness === true) {
-    witnesses = createConnectionWitnesses({
-      env: Bun.env,
-      isScheduleDenied: bridge.isScheduleOwner === true,
-      log,
-    });
-    signals.cleanup.add((): void => witnesses?.closeAll());
-  }
+  const witnesses = startedWitnessesOf(bridge, { launch, log });
+  signals.cleanup.add((): void => witnesses.closeAll());
   let registration: AgyRegistration | undefined;
   if (bridge.hasMcpFolder === true) {
     registration = createAgyRegistration({ env: Bun.env });
     signals.cleanup.add((): void => registration?.close());
   }
   const deps = await createAcpProcessDeps({ bridge, launch, cwd, agy, witnesses, registration });
-  await runAcpSession(deps, linesOfBytes(process.stdin), {
-    shutdown: signals.requested,
+  await runAcpSession(edgesBehind(deps, launcher), linesOfBytes(process.stdin), {
+    shutdown: Promise.race([signals.requested, launcher.closing]),
     onPart: signals.cleanup.add,
   });
 }
@@ -275,8 +276,21 @@ async function runAcpProcess(bridge: AcpBridgeConfig, signals: AcpShutdownSignal
 async function runAcp(argv: readonly string[]): Promise<number> {
   const bridge = parseAcpBridgeConfig(argv, Bun.env.HOME);
   const signals = acpShutdownSignals(shutdownBoundOf(bridge));
+  // Read before anything waits: the launcher is the process it said it is, or this process's parent as it is now.
+  const launcher = launcherWatchOf({
+    boundMs: shutdownBoundOf(bridge),
+    endWithin: signals.endWithin,
+    endChildren: (): void => processAgyChildren.endAll(),
+    log,
+    launcher: bridge.launcher,
+    identity: readLauncherIdentity,
+  });
+  // An end forced past its bound waits for nothing: no `agy` this process started is left behind it.
+  signals.cleanup.add((): void => processAgyChildren.endAll());
   try {
-    await runAcpProcess(bridge, signals);
+    await runAcpProcess(bridge, signals, launcher);
+    // Each `agy` was asked to end: the process stays until each is seen gone, and kills one that outstays the grace.
+    await processAgyChildren.settle();
     return signals.exitStatus();
   } finally {
     // Whatever a step still waiting at the end made (a SessionStart hook's env file among them) goes with the process.

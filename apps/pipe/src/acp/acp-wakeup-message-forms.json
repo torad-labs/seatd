@@ -1,0 +1,15 @@
+{
+  "sender": "\\[Message\\][^\\n]*?\\bsender=(?<sender>[^\\s]+)",
+  "taskName": "^[\\w-]+/task-\\d+$",
+  "taskExits": {
+    "completed": "^Task id \"(?<taskId>[^\"]+)\" finished(?: with result:|\\.)",
+    "failed": "^Task id \"(?<taskId>[^\"]+)\" failed(?: with result:|\\.)",
+    "stopped": "^Task id \"(?<taskId>[^\"]+)\" was cancell?ed(?: with result:|\\.)"
+  },
+  "taskExitCode": "Command exited with code (?<exitCode>\\d+)",
+  "oneShotTimer": "^Timer:[^\\n]*?, Prompt:",
+  "failureMarks": {
+    "header": "\\[Message\\][^\\n]*?\\bstatus=(?:FAILED|ERROR)\\b",
+    "content": "^(?:error:|failed:|encountered error in step execution\\b|subagent\\b[^\\n]*?\\b(?:failed|errored|crashed|terminated with error)\\b)"
+  }
+}

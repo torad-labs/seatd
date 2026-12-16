@@ -45,6 +45,8 @@ function createForcedCleanup(): AcpShutdownSignals["cleanup"] {
 interface AcpShutdownSignals {
   readonly requested: Promise<void>;
   readonly cleanup: { add(withdraw: () => void): void; runSync(): void };
+  /** Bounds an end that no signal asked for: after `ms` the process ends at once, as it does past a signal's bound. */
+  endWithin(ms: number): void;
   exitStatus(): number;
   dispose(): void;
 }
@@ -84,6 +86,10 @@ function acpShutdownSignals(boundMs: number | undefined): AcpShutdownSignals {
   return {
     requested: shutdown.promise,
     cleanup,
+    endWithin: (ms: number): void => {
+      // Unref'd, so an end that comes sooner is never held for it.
+      setTimeout(endAtOnce, ms).unref();
+    },
     // A shutdown that ran its course exits cleanly; only a forced end exits with the signal's status.
     exitStatus: (): number => 0,
     dispose: (): void => {

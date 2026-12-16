@@ -62,7 +62,11 @@ flowchart LR
   A terminal child exit closes input before its remaining stdout is drained: real replies still reach
   Desktop, the private receipt never does, and neither can start another program. Caller stdin EOF
   closes only input; the current program can still speak. Plain Claude handles its own clear.
-  No holder or screen parser is involved.
+  A model switch stands once the program started for it accepts the switch. Until it answers, messages
+  and other switches wait while Desktop's other requests and answers go on to it. A refusal, or the
+  program ending before it answers, starts the program it replaced again, as when the replacement
+  cannot start, so Desktop and the running program agree. If that program cannot start either, the
+  launcher tells Desktop the session ended and exits 1. No holder or screen parser is involved.
 
 [Harness profiles](harness-profiles.md) provide program-specific behavior as data, not code.
 See the [CLI reference](cli-reference.md) for the commands that operate on seats.
@@ -197,7 +201,12 @@ For `apply_flag_settings`, the bridge accepts rule-only updates to `permissions.
 `permissions.deny` containing the exact name `mcp__ccd_session__start_session`. Deny wins;
 ask also covers suggestions that have no location. An empty list clears the corresponding
 restriction. A model switch keeps these updates separate from effort changes. Other permission
-writes, including mixed writes, return `unsupported_request` without a partial update.
+writes, including mixed writes, return `unsupported_request` without a partial update. So
+does a settings write that is not exactly `{ effortLevel }`. A refusal names what it did not
+apply: the write's top-level keys, the permission kinds, and whether a kind or a rule inside
+an accepted kind was refused. It gives names only, sorted, cut and capped; stripping can make
+two keys print alike, so the list is not a count of distinct keys. No rule text, folder or
+setting value is in the reply, because Desktop logs it.
 The bridge does not implement Claude's general file, shell or managed rules. It does not turn
 a suggestion into a saved rule or choose a standing ACP grant for a single approval.
 

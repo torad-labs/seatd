@@ -245,11 +245,11 @@ function observeTurnUpdate(state: AcpSessionState, update: JsonRecord): void {
 function observeToolBackgrounded(
   state: AcpSessionState,
   step: Extract<WakeupTranscriptStep, { readonly kind: "tool_result" }>,
-  backgrounded: string | undefined,
+  chosen: string | undefined,
 ): void {
-  if (backgrounded !== undefined) {
-    state.steer.openForegroundTools.delete(backgrounded);
-    state.live?.drawer.onUpdate(toolResultUpdateOf(backgrounded, step));
+  const taskCall = state.live?.drawer.callOfTask(step.backgroundTaskId ?? "") ?? chosen;
+  if (taskCall !== undefined && state.steer.openForegroundTools.delete(taskCall)) {
+    state.live?.drawer.onUpdate(toolResultUpdateOf(taskCall, step));
   }
   showSteered(state);
   if (state.steer.openForegroundTools.size === 0) {

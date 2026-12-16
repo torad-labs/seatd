@@ -14,7 +14,12 @@ import {
 /*
  * Which conversation's transcript the bridge is watching, and which of its steps are new. Both belong to one `agy`
  * conversation: another one counts its steps from the start again and holds none of the prompts given before it.
+ * A step is also read for one connection, the one whose `agy` wrote it, so what a step says of that connection's
+ * rows is told with the conversation and connection it was read for (`observeStepRead`).
  */
+
+/** The connection each coordinator's transcript is watched for, by its own name (`AcpConnection.generation`). */
+const watchedGenerations = new WeakMap<WakeupState, string | undefined>();
 
 /** Watches the live conversation's transcript in place of whichever one was watched before. */
 function watchConversation(
@@ -28,6 +33,7 @@ function watchConversation(
     state.lastSeenStepIndex = undefined;
     state.watchedConversation = live.acpSessionId;
   }
+  watchedGenerations.set(state, live.connection.generation);
   // A prompt given to an `agy` that is gone will not be read: only this conversation's prompts can be.
   state.session.steer.reads = createPromptReads();
   state.watcher = state.session.deps.wakeupWatch?.watch({ agySessionId: live.acpSessionId, onStep });
@@ -67,14 +73,24 @@ function detachLiveWakeup(state: WakeupState): void {
   state.watcher = undefined;
 }
 
-/** Records prompt reads and parent-transcript subagent spawn ids observed on any transcript step. */
+/**
+ * Records prompt reads and parent-transcript subagent spawns observed on any transcript step. A spawn's
+ * acknowledgement goes to the drawer with the whole of where it was read: the conversation whose transcript holds
+ * it, the connection that transcript was watched for, and its step. The drawer binds on nothing less
+ * (`acp-subagent-join.policy.ts`).
+ */
 function observeStepRead(state: WakeupState, step: WakeupTranscriptStep): string | undefined {
   let readPrompt: string | undefined;
   if (step.kind === "user_input") {
     readPrompt = observePromptRead(state.session, step);
   } else if (step.kind === "tool_result") {
     if (step.subagentConversationId !== undefined) {
-      state.session.live?.drawer.bindTranscriptSubagent(step.subagentConversationId);
+      state.session.live?.drawer.bindTranscriptSubagent({
+        parentConversationId: state.watchedConversation,
+        generation: watchedGenerations.get(state),
+        stepIndex: step.stepIndex,
+        conversationId: step.subagentConversationId,
+      });
     }
     const chatRead = chatQuestionReadOf(step);
     if (chatRead !== undefined) {

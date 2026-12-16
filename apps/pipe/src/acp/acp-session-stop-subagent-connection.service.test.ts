@@ -8,6 +8,7 @@ import {
   type Replaced,
   repliesTo,
   resultsOf,
+  STOP_NOT_CONFIRMED,
   sessionOver,
   stopLine,
 } from "./_acp-stop-connection-scene.ts";
@@ -261,8 +262,9 @@ test("after reconnect only the new row can stop a subagent whose ACP call id was
 
     session.ask(stopLine("fresh", fresh));
     await waitUntil(() => findControlReply(emitted, "fresh") !== undefined);
+    // The cancel was sent to the new connection alone, and is not an end: `agy` has told none.
     expect(findControlReply(emitted, "fresh")).toMatchObject({
-      response: { subtype: "success", response: { message: "Subagent cancellation requested." } },
+      response: { subtype: "error", error: STOP_NOT_CONFIRMED },
     });
     expect(cancelsOf(old)).toEqual([]);
     expect(cancelsOf(resumed)).toEqual([SUBAGENT_CONVERSATION]);
@@ -271,7 +273,8 @@ test("after reconnect only the new row can stop a subagent whose ACP call id was
       updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId: SUBAGENT_CALL, status: "failed" }),
     );
     await waitUntil(() => endsOf(emitted, fresh).length > 0);
-    expect(endsOf(emitted, fresh)).toEqual(["failed"]);
+    // The end `agy` tells after the cancel, short of a success, is that stop.
+    expect(endsOf(emitted, fresh)).toEqual(["stopped"]);
   } finally {
     firstTurn.resolve({ kind: "ended" });
     secondTurn.resolve({ kind: "result", result: { stopReason: "end_turn" } });

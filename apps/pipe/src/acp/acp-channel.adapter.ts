@@ -1,5 +1,7 @@
 import { stripChildCredentials } from "../child-credentials.policy.ts";
+import { hostBootId, hostPidDomain, hostProcesses } from "../composition/platform.ts";
 import type { AcpAnswer, AcpConnection, ClaudeLaunchArgs, JsonRecord, JsonValue } from "./acp.types.ts";
+import { type AgyChildren, processAgyChildren } from "./acp-agy-children.adapter.ts";
 import type { AcpBridgeConfig } from "./acp-bridge-config.policy.ts";
 import {
   type AgyChannel,
@@ -8,9 +10,12 @@ import {
   startChannelDrains,
   writeChannelJson,
 } from "./acp-channel-io.adapter.ts";
-import { unwitnessedCommandStops, witnessLaunchesOf } from "./acp-command-stop.adapter.ts";
-import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
-import type { ConnectionLaunches } from "./acp-session-deps.types.ts";
+import {
+  unwitnessedCommandStops,
+  type WitnessLaunches,
+  witnessLaunchesOf,
+} from "./acp-command-stop.adapter.ts";
+import { type LaunchWitness, processGenerations } from "./acp-launch-witness.adapter.ts";
 
 /*
  * Stdio JSON-RPC subprocess channel for `seatd-pipe --acp`: spawns an ACP-speaking binary, bounds non-prompt
@@ -55,7 +60,10 @@ function requestOnChannel(channel: AgyChannel, method: string, params: JsonRecor
 }
 
 function connectionOfChannel(channel: AgyChannel, witness: LaunchWitness | undefined): AcpConnection {
+  const launches = launchesOf(witness, logToStderr);
   return {
+    // The witness was made for this connection and names it; a connection with none takes the process's next.
+    generation: witness?.generation ?? processGenerations.next(),
     request: (method: string, params: JsonRecord): Promise<AcpAnswer> =>
       requestOnChannel(channel, method, params),
     post: (method: string, params: JsonRecord): number | undefined => {
@@ -95,10 +103,17 @@ function connectionOfChannel(channel: AgyChannel, witness: LaunchWitness | undef
       }),
     }),
     lastWords: (): string => channel.stderrTail,
-    launches: launchesOf(witness, logToStderr),
+    launches,
+    kill: (): void => {
+      // The handle is the child this channel spawned. A command the agent runs leads a group of its own.
+      channel.proc.kill("SIGKILL");
+    },
     close: (): void => {
       closeChannel(channel);
-      // The agent's shells that outlive it read no folder then: a shim that finds none runs its shell as it is.
+      // A stop still watching a command it signalled watches no longer through this connection.
+      launches.close();
+      // The agent's shells that outlive it find no hook or shim then: a shim that finds none runs its shell as it
+      // is. The records of a command Desktop is still shown a row for are kept by the process's witnesses.
       witness?.close();
     },
   };
@@ -110,11 +125,17 @@ function logToStderr(line: string): void {
 }
 
 /** The witness of this connection bounds what a stop may signal; no witness at all refuses rather than guesses. */
-function launchesOf(witness: LaunchWitness | undefined, log: (line: string) => void): ConnectionLaunches {
+function launchesOf(witness: LaunchWitness | undefined, log: (line: string) => void): WitnessLaunches {
   if (witness === undefined) {
     return unwitnessedCommandStops;
   }
-  return witnessLaunchesOf({ rootPid: process.pid, witnessDir: witness.dir, log });
+  return witnessLaunchesOf({
+    witnessDir: witness.dir,
+    facts: hostProcesses,
+    origin: witness.origin,
+    host: { pidDomain: hostPidDomain(), bootId: hostBootId() },
+    log,
+  });
 }
 
 function createBunAcpConnection(
@@ -131,9 +152,17 @@ function createBunAcpConnection(
     readonly witness?: LaunchWitness | undefined;
     /** The folder the agent reads the session's MCP servers from, for an agent that takes folders. */
     readonly mcpFolder?: string | undefined;
+    /** Where the agent is held until its exit is seen; this process's own children unless given. */
+    readonly children?: AgyChildren | undefined;
   },
 ): { readonly connection: AcpConnection | undefined; readonly reason: string } {
   const { bridge } = options;
+  const children = options.children ?? processAgyChildren;
+  if (!children.mayStart()) {
+    // The launcher is gone and every agent was ended with it: nobody is left to read what another would say.
+    options.witness?.close();
+    return { connection: undefined, reason: `${bridge.binary} was not started: the launcher is gone` };
+  }
   let { env } = options;
   const cmd: string[] = [Bun.which(bridge.binary) ?? bridge.binary, ...bridge.binaryArgs];
   if (bridge.addDirFlag !== undefined) {
@@ -167,6 +196,8 @@ function createBunAcpConnection(
     options.witness?.close();
     return { connection: undefined, reason: `${bridge.binary} could not be started (${String(error)})` };
   }
+  // Held from here, whatever becomes of its connection, until its exit is seen.
+  children.own(proc);
   return { connection: createAcpChannel(proc, options.controlTimeoutMs, options.witness), reason: "" };
 }
 
@@ -180,6 +211,7 @@ function createAcpChannel(
     encoder: new TextEncoder(),
     pending: new Map(),
     queue: [],
+    ended: Promise.withResolvers<false>(),
     controlTimeoutMs: controlTimeoutMs ?? DEFAULT_CONTROL_TIMEOUT_MS,
     waiter: undefined,
     exitGraceTimer: undefined,

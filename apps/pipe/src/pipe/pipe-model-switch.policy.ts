@@ -1,4 +1,5 @@
 import { type PipeModelSwitch, switchForModel } from "@seatd/pipe-plan/model-switch";
+import { sessionSelectorsOf } from "../acp/acp-claude-flags.policy.ts";
 import { topLevelStringOf } from "./pipe-json-field.policy.ts";
 
 /*
@@ -22,7 +23,6 @@ const CONTROL_PREFIXES = [
 const MODEL_FLAG = "--model";
 const RESUME_FLAG = "--resume";
 const SESSION_ID_FLAG = "--session-id";
-const SESSION_FLAGS = [RESUME_FLAG, SESSION_ID_FLAG] as const;
 /** Flags that only mean something beside a resume: a fresh conversation drops them. */
 const RESUME_ONLY_FLAGS: ReadonlySet<string> = new Set(["--fork-session", "--continue"]);
 const FLAG_AND_VALUE_LEN = 2;
@@ -177,17 +177,14 @@ function modelOfArgs(args: readonly string[]): string | undefined {
   return undefined;
 }
 
-/** The session the launch runs, from its `--resume` or `--session-id` value in either spelling. */
+/**
+ * The session the launch runs: the one its `--resume` names, or else its `--session-id`, in either spelling. They are
+ * read as the translator this launcher starts reads them (`sessionSelectorsOf`), a flag given twice included, so the
+ * session the launcher hands on at a clear is the very one its translator recorded its commands for.
+ */
 function sessionIdOf(args: readonly string[]): string | undefined {
-  for (let index = 0; index < args.length; index += 1) {
-    for (const flag of SESSION_FLAGS) {
-      const value = flagValueAt(args, index, flag);
-      if (value !== undefined) {
-        return value;
-      }
-    }
-  }
-  return undefined;
+  const selectors = sessionSelectorsOf(args);
+  return selectors.resume ?? selectors.sessionId;
 }
 
 function withSessionFlag(args: readonly string[], flag: string, session: string): string[] {

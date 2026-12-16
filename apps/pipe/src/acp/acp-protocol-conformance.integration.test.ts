@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import type { RecordedProtocolLine } from "@seatd/protocol/pipe-recording";
 import { checkCorpusContract } from "../pipe/pipe-protocol-conformance.policy.ts";
 import {
@@ -11,9 +11,9 @@ import {
   appFramesOf,
   buildReplayAgy,
   lifecycleMilestonesOf,
-  requestBodyForSubtype,
   requireFrame,
 } from "./_acp-conformance-helpers.ts";
+import { runAcpTierSweep, SYNTHETIC_PID } from "./_acp-conformance-sweep.ts";
 import {
   actualSubtypeTierOf,
   EXPECTED_MILESTONES,
@@ -22,16 +22,12 @@ import {
   type RunnerTierSets,
 } from "./_acp-conformance-tiers.ts";
 import {
-  controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
   findControlReply,
-  ROSTER_RESULT,
   type SessionHarness,
-  taskRowId,
-  updateEnvelope,
 } from "./_acp-fake.ts";
+import { endOwned } from "./_acp-owned-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonRecord, SdkMessageForwarder } from "./acp.types.ts";
 import { NOTHING_TO_DO } from "./acp-desktop-commands.policy.ts";
@@ -44,12 +40,18 @@ import { runAcpSession } from "./acp-session.service.ts";
  *   (`supported`, `rewind_files` partial, `noop`, `unsupported_request`) and verifies both response
  *   shapes and real side effects;
  * - replays the recorded corpus lifecycle with a clean structural frame diff.
+ *
+ * The sweep's `stop_task` is the real one (`_acp-conformance-sweep.ts`): a real shell runs the swept task's command
+ * as `agy` would start it, the connection's own stop finds and signals it, and what the sweep holds is what the system
+ * then says of that shell.
  */
+
+// A scene whose test Bun timed out never reached its `finally`: the file's own scope ends what it left.
+afterAll(endOwned);
 
 const CONTRACT_PATH = "fixtures/desktop-cli-protocol/protocol-contract.json";
 const CORPUS_PATH = "fixtures/desktop-cli-protocol/desktop-session.corpus.jsonl";
 const EXPECTED_APP_SUBTYPES = 62;
-const SYNTHETIC_PID = 4242;
 const EXPECTED_RESULT_COUNT = 2;
 
 const ACP_TIERS: RunnerTierSets = {
@@ -84,109 +86,6 @@ const ACP_TIERS: RunnerTierSets = {
     "message_rated",
   ]),
 };
-
-function createSweepHarness(stoppedCommands: string[]): {
-  readonly agy: ReturnType<typeof createFakeAgy>;
-  readonly harness: SessionHarness;
-  readonly stdin: ReturnType<typeof createLineStream>;
-  readonly session: Promise<void>;
-} {
-  const agy = createFakeAgy(
-    (method: string): AcpAnswer => {
-      if (method === "initialize") {
-        return { kind: "result", result: { agentCapabilities: {} } };
-      }
-      if (method === "session/new") {
-        return { kind: "result", result: ROSTER_RESULT };
-      }
-      return { kind: "result", result: {} };
-    },
-    {
-      stopCommand: (target: { readonly command: string | undefined }): Promise<{ outcome: "stopped" }> => {
-        stoppedCommands.push(target.command ?? "");
-        return Promise.resolve({ outcome: "stopped" });
-      },
-    },
-  );
-  const harness = createSessionHarness({
-    argv: ["--model", "claude-antigravity--gem-4-neon", "--output-format", "stream-json"],
-    agy,
-  });
-  const stdin = createLineStream();
-  const session = runAcpSession(
-    {
-      ...harness.deps,
-      pid: SYNTHETIC_PID,
-    },
-    stdin.iterable,
-  );
-  return { agy, harness, stdin, session };
-}
-
-async function runAcpTierSweep(subtypes: readonly string[]): Promise<{
-  readonly initPayload: JsonRecord | undefined;
-  readonly emitted: readonly JsonRecord[];
-  readonly transcriptLines: readonly string[];
-  readonly stoppedCommands: readonly string[];
-  readonly agyMethods: readonly string[];
-  readonly invalidWaitingReply: JsonRecord | undefined;
-  readonly sent: readonly { readonly id: string; readonly subtype: string }[];
-}> {
-  const stoppedCommands: string[] = [];
-  const { agy, harness, stdin, session } = createSweepHarness(stoppedCommands);
-  const initId = "conformance-0-initialize";
-  const intId = "conformance-1-interrupt";
-  stdin.push(controlLine(initId, requestBodyForSubtype("initialize")));
-  await waitUntil(() => findControlReply(harness.emitted, initId) !== undefined);
-  stdin.push(controlLine(intId, requestBodyForSubtype("interrupt")));
-  await waitUntil(() => findControlReply(harness.emitted, intId) !== undefined);
-
-  agy.emit(
-    updateEnvelope({
-      sessionUpdate: "tool_call",
-      toolCallId: "task-live-1",
-      name: "run_command",
-      title: "run_command",
-      kind: "execute",
-      rawInput: wireObject([["CommandLine", "sleep 30"]]),
-    }),
-  );
-  await waitUntil(() =>
-    harness.emitted.some((line) => line.subtype === "task_started" && line.tool_use_id === "task-live-1"),
-  );
-  const taskId = taskRowId(harness.emitted, "task-live-1");
-
-  const others = [
-    ...subtypes.filter((subtype) => subtype !== "initialize" && subtype !== "interrupt"),
-    "future_desktop_control",
-  ];
-  const sent = [
-    { id: initId, subtype: "initialize" },
-    { id: intId, subtype: "interrupt" },
-  ];
-  for (const [index, subtype] of others.entries()) {
-    const id = `conformance-${index + 2}-${subtype}`;
-    sent.push({ id, subtype });
-    stdin.push(controlLine(id, requestBodyForSubtype(subtype, { taskId })));
-  }
-  stdin.push(controlLine("invalid-waiting", { subtype: "set_message_waiting" }));
-  await waitUntil(
-    () =>
-      sent.every((entry) => findControlReply(harness.emitted, entry.id) !== undefined) &&
-      findControlReply(harness.emitted, "invalid-waiting") !== undefined,
-  );
-  stdin.end();
-  await session;
-  return {
-    initPayload: recordField(recordField(findControlReply(harness.emitted, initId), "response"), "response"),
-    emitted: harness.emitted,
-    transcriptLines: harness.transcriptLines,
-    stoppedCommands,
-    agyMethods: agy.calls.map((call) => `${call.method}:${stringField(call.params, "configId") ?? ""}`),
-    invalidWaitingReply: findControlReply(harness.emitted, "invalid-waiting"),
-    sent,
-  };
-}
 
 async function replayCorpusThroughAcp(
   corpus: readonly RecordedProtocolLine[],
@@ -269,7 +168,8 @@ test("ACP classifies all 62 contract subtypes into exact support tiers with veri
     tier: expectedSubtypeTierOf(entry.subtype, ACP_TIERS),
   }));
   expect(actual).toEqual(expected);
-  expect(sweep.stoppedCommands).toEqual(["sleep 30"]);
+  // `stop_task` answered success (its tier above) of this: the task's own shell ended by the stop's signal, alone.
+  expect(sweep.stopped).toEqual({ signal: "SIGTERM", isNeighbourRunning: true });
   expect(sweep.agyMethods).toContain("session/set_config_option:model");
   expect(sweep.agyMethods).toContain("session/set_config_option:thought_level");
   expect(sweep.agyMethods).toContain("session/set_mode:");
