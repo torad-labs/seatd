@@ -150,6 +150,17 @@ function unusableReasonOf(answer: AcpAnswer, lastWords: string): string {
   return AGY_SIGN_IN_HINT;
 }
 
+/**
+ * Why `session/new` or `session/resume` left no session to open. A success whose reply named no session is a
+ * malformed reply, not a sign-in, and says so.
+ */
+function unopenedReasonOf(answer: AcpAnswer, lastWords: string): string {
+  if (answer.kind === "result") {
+    return "agy answered session/new without a session id, so there is no session to open.";
+  }
+  return unusableReasonOf(answer, lastWords);
+}
+
 /** Whether `answer` indicates `agy` is signed out rather than missing the resumed session id. */
 function isAuthRequired(answer: AcpAnswer): boolean {
   return answer.kind === "refused" && answer.code === AUTH_REQUIRED_CODE;
@@ -200,6 +211,7 @@ export {
   pickPermissionOption,
   stopReasonOf,
   toolResultTextOf,
+  unopenedReasonOf,
   unusableReasonOf,
   usageOfPromptResult,
   usageOfSessionUpdate,

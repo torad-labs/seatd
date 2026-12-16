@@ -223,3 +223,18 @@ describe("status service: every section names its source", () => {
     expect(result.ok && result.value.screenSource).toBe("none");
   });
 });
+
+describe("status service: the pressure on the run", () => {
+  test("the pressure on the seat's run is answered as the seats service read it, and none where it read none", async () => {
+    const harness = createHarness();
+    harness.processMemory.set(builder, { ...LIVE_PROCESS, pid: 100 });
+    expect(statusValue(await harness.service.status(builder)).pressure).toBeUndefined();
+    const pressure = {
+      inputBlocked: "holderBacklogged" as const,
+      inputRefused: new Map([["holderBacklogged" as const, 2]]),
+      outputGaps: 1,
+    };
+    harness.processMemory.setPressure(builder, pressure);
+    expect(statusValue(await harness.service.status(builder)).pressure).toEqual(pressure);
+  });
+});

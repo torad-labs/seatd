@@ -11,7 +11,6 @@ import {
 import type { AcpAnswer, AcpConnection, JsonRecord, SubagentWatchPort } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
-import type { ConnectionLaunches } from "./acp-session-deps.types.ts";
 
 /*
  * The scene of the stop cases where a connection is replaced (`acp-session-stop-connection.service.test.ts`,
@@ -20,6 +19,12 @@ import type { ConnectionLaunches } from "./acp-session-deps.types.ts";
  */
 
 const ARGV = ["--model=claude-antigravity--gem-4-neon"];
+/** A subagent stop given this long answers a subagent `agy` has not ended as not confirmed, at once. */
+const UNCONFIRMED_AT_ONCE_MS = 20;
+/** What a subagent stop says once its cancel was sent and `agy` has not told the subagent's end. */
+const STOP_NOT_CONFIRMED =
+  "stop_task: the subagent's cancellation was requested and agy has not confirmed its end yet, " +
+  "so it stays listed until it ends";
 
 function stopLine(requestId: string, taskId: string): JsonRecord {
   return controlLine(
@@ -47,8 +52,8 @@ interface Turn {
   readonly end: Promise<AcpAnswer>;
 }
 
-/** An `agy` that opens each prompt with its updates and leaves the turn to `end`; `launches` answers command stops. */
-function openingAgy(turn: Turn, launches?: ConnectionLaunches): FakeAgy {
+/** An `agy` that opens each prompt with its updates and leaves the turn to `end`. It witnesses no launch. */
+function openingAgy(turn: Turn): FakeAgy {
   return createFakeAgy(async (method, _params, self) => {
     if (method === "session/new" || method === "session/resume") {
       return { kind: "result", result: ROSTER_RESULT };
@@ -60,7 +65,7 @@ function openingAgy(turn: Turn, launches?: ConnectionLaunches): FakeAgy {
       return await turn.end;
     }
     return { kind: "result", result: {} };
-  }, launches);
+  });
 }
 
 interface Replaced {
@@ -82,23 +87,28 @@ function harnessOver(
   return createSessionHarness({ argv, agy, subagentWatch });
 }
 
-/**
- * A session whose connections are `agents` in the order it starts them, as when its `agy` dies and it resumes;
- * `argv` is Desktop's launch (`--resume=<id>` opens a conversation that is not new).
- */
+interface SessionOptions {
+  /** Desktop's launch (`--resume=<id>` opens a conversation that is not new). */
+  readonly argv?: readonly string[];
+  /** How long a subagent stop waits for `agy` to tell the subagent's end; no time to speak of, unless given. */
+  readonly stopConfirmMs?: number;
+}
+
+/** A session whose connections are `agents` in the order it starts them, as when its `agy` dies and it resumes. */
 function sessionOver(
   agents: readonly FakeAgy[],
   subagentWatch?: SubagentWatchPort,
-  argv: readonly string[] = ARGV,
+  options: SessionOptions = {},
 ): Replaced {
   const [first] = agents;
   if (first === undefined) {
     throw new Error("a session needs an agent");
   }
-  const harness = harnessOver(first, { subagentWatch, argv });
+  const harness = harnessOver(first, { subagentWatch, argv: options.argv ?? ARGV });
   let started = 0;
   const deps = {
     ...harness.deps,
+    stopConfirmMs: options.stopConfirmMs ?? UNCONFIRMED_AT_ONCE_MS,
     startAgy: (): Promise<{ readonly connection: AcpConnection | undefined; readonly reason: string }> => {
       const agent = agents[Math.min(started, agents.length - 1)];
       started += 1;
@@ -132,4 +142,14 @@ function cancelsOf(agent: FakeAgy): readonly unknown[] {
 }
 
 export type { Replaced, Turn };
-export { cancelsOf, endsOf, openingAgy, repliesTo, resultsOf, sessionOver, stopLine };
+export {
+  cancelsOf,
+  endsOf,
+  openingAgy,
+  repliesTo,
+  resultsOf,
+  STOP_NOT_CONFIRMED,
+  sessionOver,
+  stopLine,
+  UNCONFIRMED_AT_ONCE_MS,
+};

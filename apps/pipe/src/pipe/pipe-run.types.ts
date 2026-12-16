@@ -4,6 +4,7 @@ import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
 import type { Result } from "@seatd/protocol/protocol-result";
 import type { Environment } from "@seatd/protocol/variable-names";
 import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
+import type { LauncherIdentity } from "../acp/acp-launcher-identity.policy.ts";
 import type { DesktopOutput } from "./pipe-desktop.port.ts";
 import type { RelayOptions, RelaySink } from "./pipe-relay.service.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
@@ -46,6 +47,7 @@ export type ModelSwitchDeps = Pick<
   | "sleep"
   | "start"
   | "hasTranscript"
+  | "launcher"
   | "membershipOf"
   | "releaseScope"
   | "sessionIdOfPid"
@@ -57,6 +59,11 @@ export interface PipeRunDeps {
   readonly cwd: string;
   /** The running launcher's own translator command, resolved when taking a local plan. */
   self(): SelfCommand;
+  /**
+   * This launcher as the host knows it, read once at its start: its pid and the start the host keeps for it, which
+   * it tells each ACP translator it starts (`acp/acp-launcher-identity.policy.ts`). None where the host has no reads.
+   */
+  readonly launcher?: LauncherIdentity | undefined;
   /** A line for standard error, which the caller logs. Standard output is the program's alone. */
   err(line: string): void;
   /** A connection to seatd, or why there is none. */
@@ -112,7 +119,7 @@ export interface PipeRunDeps {
 }
 
 /** What the launcher asks of the host it runs on, chosen for its platform once, at its start. */
-export interface PipeHost extends Pick<PipeRunDeps, "membershipOf" | "signals"> {
+export interface PipeHost extends Pick<PipeRunDeps, "launcher" | "membershipOf" | "signals"> {
   readonly linuxLauncherPid?: number;
 }
 

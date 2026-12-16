@@ -17,6 +17,10 @@ import {
 } from "./acp-turn-reply.service.ts";
 import { observeInputRead, observeToolBackgrounded } from "./acp-turn-steer.service.ts";
 import { isChatQuestionStep, plannerUpdatesOf, toolResultUpdateOf } from "./acp-wakeup.policy.ts";
+import { noteBackgroundTask, type ToolResultStep } from "./acp-wakeup-background.service.ts";
+import type { WakeupMessageStep } from "./acp-wakeup-message.policy.ts";
+import { isQuarantinedResult, noteReport } from "./acp-wakeup-quarantine.service.ts";
+import { beginReportGeneration, createTaskReports, type TaskReports } from "./acp-wakeup-reports.service.ts";
 import {
   armAcpIdleTimer,
   clearAcpIdleTimer,
@@ -26,7 +30,6 @@ import {
   isDuplicateRecentPlanner,
   openSelfTurn,
   recordRecentTurnDedup,
-  registerBackgroundTask,
   settleOpenAcpTool,
   trackAcpUpdateState,
   type WakeupState,
@@ -42,15 +45,21 @@ import {
 /* Coordinates reactive between-turn wakeups and transcript reconciliation for `seatd-pipe --acp`. */
 
 const SELF_TURN_TRIGGERS = new Set(["agent_message_chunk", "agent_thought_chunk", "tool_call"]);
-function handleAcpTranscriptStep(state: WakeupState, step: WakeupTranscriptStep): void {
+
+function handleAcpTranscriptStep(state: WakeupState, reports: TaskReports, step: WakeupTranscriptStep): void {
   const { live } = state.session;
   if (live === undefined) {
     return;
   }
   if (step.kind === "tool_result") {
     if (step.status === "RUNNING" && step.backgroundTaskId !== undefined) {
-      const backgrounded = backgroundedToolOf(state.openAcpTools, step.backgroundDescription);
-      registerBackgroundTask(live, step, backgrounded);
+      // The call the task is known to be of settles, and no other; with none known, the one open command.
+      const backgrounded = backgroundedToolOf(
+        state.openAcpTools,
+        step.backgroundDescription,
+        live.drawer.callOfTask(step.backgroundTaskId),
+      );
+      noteBackgroundTask(reports, live, { step, origin: backgrounded });
       if (backgrounded !== undefined) {
         settleOpenAcpTool(state, live, backgrounded, step);
         armAcpIdleTimer(state);
@@ -97,48 +106,35 @@ function handleTranscriptPlanner(
   }
 }
 
-function handleTranscriptToolResult(
-  state: WakeupState,
-  step: Extract<WakeupTranscriptStep, { readonly kind: "tool_result" }>,
-): void {
+function handleTranscriptToolResult(state: WakeupState, reports: TaskReports, step: ToolResultStep): void {
   const { live } = state.session;
   if (live === undefined || state.selfTurnSource !== "transcript") {
     return;
   }
   const toolCallId = state.pendingTranscriptTools.shift();
   // The paired card still holds its task until `onUpdate` ends it, which is what the background task inherits.
-  registerBackgroundTask(live, step, toolCallId);
+  noteBackgroundTask(reports, live, { step, origin: toolCallId });
   if (toolCallId !== undefined) {
     live.drawer.onUpdate(toolResultUpdateOf(toolCallId, step));
   }
 }
 
-type WakeupMessageStep = Extract<WakeupTranscriptStep, { readonly kind: "wakeup_message" }>;
-
-/** The task the message reports on shows its progress or its end. */
-function noteTaskReport(state: WakeupState, step: WakeupMessageStep): void {
-  const targetId = step.taskId ?? step.sender;
-  if (targetId === undefined) {
-    return;
-  }
-  if (step.status === "running") {
-    state.session.live?.drawer.progressExternalTask(targetId, step.summary);
-    return;
-  }
-  state.session.live?.drawer.completeExternalTask(targetId, { status: step.status, summary: step.summary });
-}
-
 /**
  * The message that wakes `agy`: a task of its reported, or a schedule fired. Read outside the person's turn, it
  * begins a turn of `agy`'s own, which works from this step on, though `agy` may say nothing for seconds yet. `agy`
- * does not always answer, so the turn ends if it stays silent as long as it is given to try again.
+ * does not always answer, so the turn ends if it stays silent as long as it is given to try again. Whose the message
+ * is is decided first: one set aside (`acp-wakeup-quarantine.service.ts`) is no word of this connection's work. It
+ * begins no turn and holds back no reply. What `agy` then says of its own accord begins a turn as it always does.
  */
-function handleWakeupMessage(state: WakeupState, step: WakeupMessageStep): void {
+function handleWakeupMessage(state: WakeupState, reports: TaskReports, step: WakeupMessageStep): void {
+  if (noteReport(state.session, reports, step) === "quarantined") {
+    return;
+  }
+  clearReplySettleTimer(state);
   const isAtRest = !(state.session.isTurnRunning || state.isResumingTurn);
   if (isAtRest) {
     state.recentTurnDedup = undefined;
   }
-  noteTaskReport(state, step);
   const isWaking = state.selfTurnSource === "none" || state.selfTurnSource === "wakeup";
   // While `agy` cancels a prompt nothing it says is drawn, so a turn opened then could only wait out its silence.
   const canWake = isAtRest && isWaking && state.session.steer.cancellingPrompt === undefined;
@@ -149,9 +145,10 @@ function handleWakeupMessage(state: WakeupState, step: WakeupMessageStep): void 
 
 function handleUserTurnStep(
   state: WakeupState,
-  step: WakeupTranscriptStep,
-  readPrompt: string | undefined,
+  reports: TaskReports,
+  options: { readonly step: WakeupTranscriptStep; readonly readPrompt: string | undefined },
 ): void {
+  const { step, readPrompt } = options;
   const { live, isTurnRunning } = state.session;
   if (readPrompt !== undefined) {
     clearReplySettleTimer(state);
@@ -160,14 +157,16 @@ function handleUserTurnStep(
     clearReplySettleTimer(state);
     observeInputRead(state.session, undefined);
   }
-  if (step.kind === "tool_result" && live !== undefined) {
+  if (step.kind === "tool_result" && live !== undefined && !isQuarantinedResult(state.session, step)) {
     let origin: string | undefined;
     if (step.status === "RUNNING" && step.backgroundTaskId !== undefined) {
-      origin = backgroundedToolOf(state.session.steer.openForegroundTools, step.backgroundDescription);
-      registerBackgroundTask(live, step, origin);
-    } else {
-      registerBackgroundTask(live, step);
+      origin = backgroundedToolOf(
+        state.session.steer.openForegroundTools,
+        step.backgroundDescription,
+        live.drawer.callOfTask(step.backgroundTaskId),
+      );
     }
+    noteBackgroundTask(reports, live, { step, origin });
     if (isTurnRunning && step.status === "RUNNING" && step.backgroundTaskId !== undefined) {
       observeToolBackgrounded(state.session, step, origin);
     }
@@ -179,11 +178,11 @@ function handleUserTurnStep(
 /** A step that is no part of a turn's exchange: a task's report, a compaction, or `agy` saying it tries again. */
 function readNoteStep(
   state: WakeupState,
+  reports: TaskReports,
   step: Extract<WakeupTranscriptStep, { readonly kind: "wakeup_message" | "checkpoint" | "retry_note" }>,
 ): void {
   if (step.kind === "wakeup_message") {
-    clearReplySettleTimer(state);
-    handleWakeupMessage(state, step);
+    handleWakeupMessage(state, reports, step);
   } else if (step.kind === "checkpoint") {
     forgetContextSize(state.session);
     state.session.live?.drawer.compact(step);
@@ -192,21 +191,21 @@ function readNoteStep(
   }
 }
 
-function handleTranscriptStep(state: WakeupState, step: WakeupTranscriptStep): void {
+function handleTranscriptStep(state: WakeupState, reports: TaskReports, step: WakeupTranscriptStep): void {
   if (state.session.isClosed || isStaleStepIndex(state, step.stepIndex)) {
     return;
   }
   const readPrompt = observeStepRead(state, step);
   if (step.kind === "wakeup_message" || step.kind === "checkpoint" || step.kind === "retry_note") {
-    readNoteStep(state, step);
+    readNoteStep(state, reports, step);
     return;
   }
   if (state.session.isTurnRunning || state.isResumingTurn) {
-    handleUserTurnStep(state, step, readPrompt);
+    handleUserTurnStep(state, reports, { step, readPrompt });
     return;
   }
   if (state.selfTurnSource === "acp") {
-    handleAcpTranscriptStep(state, step);
+    handleAcpTranscriptStep(state, reports, step);
     return;
   }
   if (step.kind === "user_input") {
@@ -214,7 +213,7 @@ function handleTranscriptStep(state: WakeupState, step: WakeupTranscriptStep): v
   } else if (step.kind === "planner") {
     handleTranscriptPlanner(state, step);
   } else {
-    handleTranscriptToolResult(state, step);
+    handleTranscriptToolResult(state, reports, step);
   }
 }
 
@@ -245,9 +244,14 @@ function handleUnsolicitedAcpUpdate(state: WakeupState, update: JsonRecord): voi
 
 function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
   const state = createWakeupState(session);
+  const reports = createTaskReports();
   return {
-    attachLive: (live: LiveSession): void =>
-      watchConversation(state, live, (step: WakeupTranscriptStep): void => handleTranscriptStep(state, step)),
+    attachLive: (live: LiveSession): void => {
+      beginReportGeneration(reports, live.connection.generation);
+      watchConversation(state, live, (step: WakeupTranscriptStep): void =>
+        handleTranscriptStep(state, reports, step),
+      );
+    },
     detachLive: (): void => detachLiveWakeup(state),
     beforeUserTurn: (): void => {
       clearReplySettleTimer(state);

@@ -46,7 +46,13 @@ async function runLocalPlan(
     executable,
     options: { args },
   } = input;
-  const argv = initialLaunchArgvOf(plan, { executable, args, extraSuffix: [] });
+  const argv = initialLaunchArgvOf(plan, {
+    executable,
+    args,
+    extraSuffix: [],
+    self: deps.self(),
+    launcher: deps.launcher,
+  });
   let child: PipeChild;
   try {
     child = deps.start(argv, {

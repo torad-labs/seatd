@@ -99,9 +99,12 @@ export function declaredHarnessesOf(harnesses: HarnessCatalog): HarnessRules {
   };
 }
 
-/** Status's process section: the seats service's own row for the seat, tombstones included. */
-export function createStatusProcessBridge(seats: Pick<SeatService, "summary">): StatusProcessPort {
+/** Status's process section: the seats service's own row for the seat, tombstones included, and its run's pressure. */
+export function createStatusProcessBridge(
+  seats: Pick<SeatService, "summary" | "pressure">,
+): StatusProcessPort {
   return {
+    pressure: (seat: SeatName): ReturnType<StatusProcessPort["pressure"]> => seats.pressure(seat),
     describe: (seat: SeatName): ReturnType<StatusProcessPort["describe"]> => {
       const row = seats.summary(seat);
       if (row === undefined) {

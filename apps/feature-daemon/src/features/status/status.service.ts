@@ -170,6 +170,7 @@ export function createStatusService(deps: StatusServiceDeps): StatusService {
       declaration: declarationResult.value,
       declarationSource: declarationResult.source,
       lastAssistant: lastAssistantOf(transcriptText, screen, seat),
+      pressure: deps.process.pressure(seat),
     });
   }
 

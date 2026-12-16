@@ -19,6 +19,7 @@ import { dispatch, runAdmissionEffects } from "./seat-dispatch.service.ts";
 import { transitionSeat } from "./seat-lifecycle.machine.ts";
 import { endedSeatCalled, isCalledByAnotherSeat } from "./seat-names.service.ts";
 import type { ExternalLaunch } from "./seat-pipe.port.ts";
+import { noPressure } from "./seat-pressure.service.ts";
 import type { SpawnFailure } from "./seat-service-deps.port.ts";
 import { retryPendingStamps } from "./seat-stamps.service.ts";
 import { scanSurvivors } from "./seat-survivors.service.ts";
@@ -192,6 +193,7 @@ function registerAdmitted(
     isRetainedOnExit: request.shouldRemainOnExit === true,
     outputLog: undefined,
     external: admitted.external,
+    pressure: noPressure(),
   };
   const record: SeatRecord = {
     seat,

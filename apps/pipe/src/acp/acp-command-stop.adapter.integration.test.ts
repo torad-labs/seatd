@@ -1,14 +1,11 @@
 import { expect, test } from "bun:test";
-import { unwitnessedCommandStops, witnessLaunchesOf } from "./acp-command-stop.adapter.ts";
+import { hostProcesses } from "../composition/platform.ts";
+import { stopsUnder } from "./_acp-launch-stops-scene.ts";
+import { unwitnessedCommandStops } from "./acp-command-stop.adapter.ts";
 
 test.each(["unrecorded", "conv/task-7"])("no witness gives no authority to stop %s", async (taskId) => {
-  expect(await unwitnessedCommandStops.stopCommand({ taskId, command: ":" })).toEqual({
-    outcome: "unidentified",
-  });
-  expect(
-    await witnessLaunchesOf({ rootPid: process.pid, witnessDir: undefined }).stopCommand({
-      taskId,
-      command: ":",
-    }),
-  ).toEqual({ outcome: "unidentified" });
+  const token = crypto.randomUUID();
+  expect(await unwitnessedCommandStops.stopCommand({ taskId, token })).toEqual({ outcome: "unidentified" });
+  const unplaced = stopsUnder({ witnessDir: undefined, facts: hostProcesses });
+  expect(await unplaced.stopCommand({ taskId, token })).toEqual({ outcome: "unidentified" });
 });

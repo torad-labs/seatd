@@ -9,6 +9,7 @@ import { isJsonRecord, numberField, recordField, stringField } from "./acp-json.
  */
 
 const STDERR_TAIL_LIMIT = 4096;
+/** How long a channel still reads its child's stdout after the child exits; the Codex channel waits the same. */
 const EXIT_DRAIN_GRACE_MS = 250;
 const CLOSE_KILL_GRACE_MS = 3000;
 const EXPECTED_PIPE_CLOSE = new Set(["EPIPE", "EBADF", "ERR_STREAM_DESTROYED"]);
@@ -28,6 +29,8 @@ interface AgyChannel {
   readonly encoder: TextEncoder;
   readonly pending: Map<number, PendingRequest>;
   readonly queue: JsonRecord[];
+  /** Settled when the channel ends: a write still waiting on a child that reads nothing waits no longer. */
+  readonly ended: PromiseWithResolvers<false>;
   readonly controlTimeoutMs: number;
   waiter: PromiseWithResolvers<IteratorResult<JsonRecord>> | undefined;
   exitGraceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -47,6 +50,7 @@ function finishChannel(channel: AgyChannel): void {
     return;
   }
   channel.isEnded = true;
+  channel.ended.resolve(false);
   if (channel.exitGraceTimer !== undefined) {
     clearTimeout(channel.exitGraceTimer);
     channel.exitGraceTimer = undefined;
@@ -134,13 +138,15 @@ function sendChannelJson(channel: AgyChannel, payload: JsonRecord): boolean | Pr
     if (typeof flushed === "number") {
       return true;
     }
-    return flushed.then(
+    const delivered = flushed.then(
       () => true,
       (error: unknown) => {
         noteWriteFailure(channel, error);
         return false;
       },
     );
+    // A child that reads nothing never takes the write: the wait ends with the channel, as a request's does.
+    return Promise.race([delivered, channel.ended.promise]);
   } catch (error: unknown) {
     noteWriteFailure(channel, error);
     return false;
@@ -160,12 +166,12 @@ function resolvePending(channel: AgyChannel, id: number, parsed: JsonRecord): vo
   if (entry.timer !== undefined) {
     clearTimeout(entry.timer);
   }
-  const result = recordField(parsed, "result");
-  if (result !== undefined) {
-    entry.deferred.resolve({ kind: "result", result });
+  const errorRecord = recordField(parsed, "error");
+  // JSON-RPC's success carries any result, null included, as an agent whose handler returns nothing sends it.
+  if (errorRecord === undefined && "result" in parsed) {
+    entry.deferred.resolve({ kind: "result", result: recordField(parsed, "result") ?? {} });
     return;
   }
-  const errorRecord = recordField(parsed, "error");
   entry.deferred.resolve({
     kind: "refused",
     code: numberField(errorRecord, "code") ?? 0,
@@ -257,4 +263,4 @@ function startChannelDrains(channel: AgyChannel): void {
 }
 
 export type { AgyChannel };
-export { closeChannel, sendChannelJson, startChannelDrains, writeChannelJson };
+export { closeChannel, EXIT_DRAIN_GRACE_MS, sendChannelJson, startChannelDrains, writeChannelJson };

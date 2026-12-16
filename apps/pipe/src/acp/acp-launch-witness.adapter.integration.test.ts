@@ -1,10 +1,13 @@
 import { afterAll, expect, test } from "bun:test";
+import { hostProcesses, hostStartForm } from "../composition/platform.ts";
+import { stopNamed, stopsUnder } from "./_acp-launch-stops-scene.ts";
 import {
   announcedCommand,
   CONVERSATION,
   commandCall,
   inScene,
   isRunning,
+  launchCall,
   runHook,
   runHookOn,
   type SceneOptions,
@@ -12,7 +15,6 @@ import {
   waitReady,
 } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
-import { witnessLaunchesOf } from "./acp-command-stop.adapter.ts";
 import { recordedLaunchOf } from "./acp-launch-witness.adapter.ts";
 import type { CommandStop } from "./acp-session-deps.types.ts";
 
@@ -27,9 +29,8 @@ afterAll(endOwned);
 const PLAIN: SceneOptions = { isScheduleDenied: false };
 const DENYING: SceneOptions = { isScheduleDenied: true };
 
-async function stop(witnessDir: string, taskId: string, command: string | undefined): Promise<CommandStop> {
-  const launches = witnessLaunchesOf({ rootPid: process.pid, witnessDir });
-  const stopped = await launches.stopCommand({ taskId, command });
+async function stop(witnessDir: string, taskId: string): Promise<CommandStop> {
+  const stopped = await stopNamed(stopsUnder({ witnessDir, facts: hostProcesses }), taskId);
   return stopped.outcome;
 }
 
@@ -82,6 +83,25 @@ test("two identical commands arriving in reverse order each report their own cal
   });
 });
 
+test("the shim records its shell's start as the host itself reads it, so one life of a pid is told from another", async () => {
+  await inScene(PLAIN, async (scene) => {
+    const child = await launchCall(scene, { callId: "call_start", command: "printf r; exec sleep 600" });
+    await waitReady(child);
+    const identity = recordedLaunchOf(scene.witness.dir, "call_start")?.identity;
+    const facts = hostProcesses();
+    const read = facts?.identity(child.pid);
+    if (identity?.kind !== "one" || facts === undefined || read?.kind !== "known") {
+      throw new Error("the launch was not recorded, or the host could not read its shell");
+    }
+    expect(identity.pid).toBe(child.pid);
+    // The host's own form and the very start it reads: a stop compares them as text and computes nothing.
+    const own: string | undefined = hostStartForm();
+    expect(own).toBeDefined();
+    expect(identity.form === own).toBe(true);
+    expect(identity.start).toBe(read.value.start);
+  });
+});
+
 test("a command executed twice under the same binding is ambiguous without affecting a later call", async () => {
   await inScene(PLAIN, async ({ witness, launch }) => {
     const command = "printf ready";
@@ -105,7 +125,7 @@ test("a command no launch was recorded for is answered as not identified while i
     const cmd = "exec sh -c 'printf r; exec sleep 600'";
     const child = launch(cmd);
     await waitReady(child);
-    expect(await stop(witness.dir, "call_unseen", cmd)).toBe("unidentified");
+    expect(await stop(witness.dir, "call_unseen")).toBe("unidentified");
     expect(isRunning(child)).toBe(true);
   });
 });
