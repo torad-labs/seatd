@@ -1,8 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import {
+  childHasRead,
+  nextIncoming,
+  notification,
+  readNotifications,
+  seqOf,
+  settled,
+} from "./_jsonrpc-channel-waits.ts";
 import type { JsonRpcChild } from "./_jsonrpc-child.ts";
 import type { AcpAnswer, AcpConnection } from "./acp/acp.types.ts";
-import { numberField, recordField } from "./acp/acp-json.policy.ts";
-import type { JsonRecord } from "./acp/acp-json.types.ts";
 
 /*
  * What every JSON-RPC stdio channel of seatd-pipe promises the session above it, stated once and run against each:
@@ -15,9 +21,6 @@ import type { JsonRecord } from "./acp/acp-json.types.ts";
 const NO_TIMEOUT_MS = 60_000;
 /** A request's timeout when the case is. */
 const SHORT_TIMEOUT_MS = 30;
-/** How long a channel may take to settle what is outstanding once its child can no longer answer. */
-const SETTLE_MS = 2000;
-const POLL_MS = 2;
 /** How long a slow reader is left unread, and how long after its exit is reported the child's last reply comes. */
 const PAUSE_MS = 20;
 const CONCURRENT = 5;
@@ -35,75 +38,12 @@ type OpenChannel = (options: { readonly requestTimeoutMs: number }) => ChannelWo
 
 const ENDED: AcpAnswer = { kind: "ended" };
 
-function reply(id: number, result: JsonRecord): JsonRecord {
-  return { jsonrpc: "2.0", id, result };
-}
-
-function notification(seq: number): JsonRecord {
-  return { jsonrpc: "2.0", method: "progress", params: { seq } };
-}
-
-function seqOf(frame: JsonRecord | undefined): number | undefined {
-  return numberField(recordField(frame, "params"), "seq");
-}
-
 function sequence(length: number): number[] {
   return Array.from({ length }, (_, seq) => seq);
 }
 
 function opened(open: OpenChannel): ChannelWorld {
   return open({ requestTimeoutMs: NO_TIMEOUT_MS });
-}
-
-/** Waits until the condition holds, failing with what was awaited once the settle budget is spent. */
-async function until(condition: () => boolean, awaited: string): Promise<void> {
-  const deadline = Date.now() + SETTLE_MS;
-  while (!condition()) {
-    if (Date.now() > deadline) {
-      throw new Error(`still waiting for ${awaited}`);
-    }
-    await Bun.sleep(POLL_MS);
-  }
-}
-
-/** Waits until the child has read this many frames. */
-function childHasRead(child: JsonRpcChild, count: number): Promise<void> {
-  return until(() => child.received().length === count, `the child to read ${count} frames`);
-}
-
-/** What the promise settles to, or a failure saying what hung if it is still pending past the settle budget. */
-async function withinSettle<T>(pending: Promise<T>, hung: string): Promise<T> {
-  const budget = Promise.withResolvers<T>();
-  const budgetTimer = setTimeout(() => budget.reject(new Error(`${hung} past ${SETTLE_MS}ms`)), SETTLE_MS);
-  try {
-    return await Promise.race([pending, budget.promise]);
-  } finally {
-    clearTimeout(budgetTimer);
-  }
-}
-
-function settled(answer: Promise<AcpAnswer>, request: string): Promise<AcpAnswer> {
-  return withinSettle(answer, `request "${request}" never settled`);
-}
-
-function nextIncoming(connection: AcpConnection): Promise<IteratorResult<JsonRecord>> {
-  return withinSettle(
-    connection.incoming()[Symbol.asyncIterator]().next(),
-    "the incoming stream never moved",
-  );
-}
-
-/** Reads the incoming stream as a session does, until it has seen `count` notifications or the stream ends. */
-async function readNotifications(connection: AcpConnection, count: number): Promise<number[]> {
-  const seen: number[] = [];
-  while (seen.length < count) {
-    const next = await nextIncoming(connection);
-    if (next.done === true) {
-      return seen;
-    }
-    seen.push(seqOf(next.value) ?? -1);
-  }
-  return seen;
 }
 
 function writeTests(open: OpenChannel): void {
@@ -123,8 +63,8 @@ function writeTests(open: OpenChannel): void {
       "between/tell",
       "second/ask",
     ]);
-    child.print(reply(child.idOf("second/ask"), { n: 2 }));
-    child.print(reply(child.idOf("first/ask"), { n: 1 }));
+    child.answer("second/ask", { n: 2 });
+    child.answer("first/ask", { n: 1 });
     expect(await settled(first, "first/ask")).toEqual({ kind: "result", result: { n: 1 } });
     expect(await settled(second, "second/ask")).toEqual({ kind: "result", result: { n: 2 } });
     connection.close();
@@ -162,7 +102,7 @@ function heldWriteAndExitTests(open: OpenChannel): void {
     const answered = connection.request("answered/ask", {});
     const unanswered = connection.request("unanswered/ask", {});
     await childHasRead(child, 2);
-    child.print(reply(child.idOf("answered/ask"), { done: true }));
+    child.answer("answered/ask", { done: true });
     child.exit({ isStdoutHeldOpen: false });
 
     expect(await settled(answered, "answered/ask")).toEqual({ kind: "result", result: { done: true } });
@@ -193,7 +133,7 @@ function exitTests(open: OpenChannel): void {
     await childHasRead(child, 1);
     child.exit({ isStdoutHeldOpen: true });
     await Bun.sleep(PAUSE_MS);
-    child.print(reply(child.idOf("final/ask"), { last: true }));
+    child.answer("final/ask", { last: true });
     child.stop();
     expect(await settled(answer, "final/ask")).toEqual({ kind: "result", result: { last: true } });
     connection.close();
@@ -228,7 +168,7 @@ function replyTests(open: OpenChannel): void {
     const answers = methods.map((method) => settled(connection.request(method, {}), method));
     await childHasRead(child, CONCURRENT);
     for (const method of methods.toReversed()) {
-      child.print(reply(child.idOf(method), { method }));
+      child.answer(method, { method });
     }
     expect(await Promise.all(answers)).toEqual(
       methods.map((method) => ({ kind: "result", result: { method } })),
@@ -240,13 +180,32 @@ function replyTests(open: OpenChannel): void {
     const { connection, child } = opened(open);
     const answer = connection.request("split/ask", {});
     await childHasRead(child, 1);
-    const frames = [notification(1), reply(child.idOf("split/ask"), { whole: true })];
+    const frames = [
+      notification(1),
+      { jsonrpc: "2.0", id: child.idOf("split/ask"), result: { whole: true } },
+    ];
     const text = frames.map((frame) => `${JSON.stringify(frame)}\n`).join("");
     const cut = Math.floor(text.length / 2);
     child.printText(text.slice(0, cut));
     child.printText(text.slice(cut));
     expect(await settled(answer, "split/ask")).toEqual({ kind: "result", result: { whole: true } });
     expect(seqOf((await nextIncoming(connection)).value)).toBe(1);
+    connection.close();
+  });
+
+  test("a success reply whose result is null or not an object is a success, not a refusal", async () => {
+    const { connection, child } = opened(open);
+    const methods = ["null/ask", "number/ask", "object/ask"];
+    const answers = methods.map((method) => settled(connection.request(method, {}), method));
+    await childHasRead(child, methods.length);
+    child.answer("null/ask", null);
+    child.answer("number/ask", 1);
+    child.answer("object/ask", { shape: "object" });
+    expect(await Promise.all(answers)).toEqual([
+      { kind: "result", result: {} },
+      { kind: "result", result: {} },
+      { kind: "result", result: { shape: "object" } },
+    ]);
     connection.close();
   });
 }
@@ -260,7 +219,7 @@ function floodTests(open: OpenChannel): void {
     for (const seq of sequence(FLOOD)) {
       child.print(notification(seq));
     }
-    child.print(reply(child.idOf("waiting/ask"), { after: FLOOD }));
+    child.answer("waiting/ask", { after: FLOOD });
     expect(await settled(answer, "waiting/ask")).toEqual({ kind: "result", result: { after: FLOOD } });
     expect(await reading).toEqual(sequence(FLOOD));
     connection.close();
@@ -276,7 +235,7 @@ function floodTests(open: OpenChannel): void {
     for (const seq of sequence(UNREAD_FLOOD)) {
       child.print(notification(seq));
     }
-    child.print(reply(child.idOf("behind/ask"), { kept: true }));
+    child.answer("behind/ask", { kept: true });
     expect(await settled(answer, "behind/ask")).toEqual({ kind: "result", result: { kept: true } });
     child.exit({ isStdoutHeldOpen: false });
     expect(await readNotifications(connection, UNREAD_FLOOD + 1)).toEqual(sequence(UNREAD_FLOOD));

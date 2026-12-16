@@ -1,5 +1,5 @@
 import { isJsonRecord, numberField, stringField } from "./acp/acp-json.policy.ts";
-import type { JsonRecord } from "./acp/acp-json.types.ts";
+import type { JsonRecord, JsonValue } from "./acp/acp-json.types.ts";
 
 /*
  * The child process at the far end of a JSON-RPC stdio channel, faked at the pipe: what the channel writes reaches
@@ -38,6 +38,8 @@ interface JsonRpcChild {
   /** Writes text to the child's stdout as it is, so a frame may be split or several may share one read. */
   printText(text: string): void;
   print(frame: JsonRecord): void;
+  /** Prints the reply to the one request the child read with this method. */
+  answer(method: string, result: JsonValue): void;
   /** From now on the child reads nothing until it drains: every flush waits. */
   readSlowly(): void;
   /** Reads everything written so far and reads promptly from then on. */
@@ -225,6 +227,13 @@ function createJsonRpcChild(): JsonRpcChild {
     ...stdinControlsOf(stdinSide),
     printText: (text: string): void => printTo(stdoutSide, encoder.encode(text)),
     print: (frame: JsonRecord): void => printTo(stdoutSide, encoder.encode(`${JSON.stringify(frame)}\n`)),
+    answer: (method: string, result: JsonValue): void =>
+      printTo(
+        stdoutSide,
+        encoder.encode(
+          `${JSON.stringify({ jsonrpc: "2.0", id: idIn(framesOf(stdinSide.readText), method), result })}\n`,
+        ),
+      ),
     exit,
     isStopped: (): boolean => life.isStopped,
     stop,

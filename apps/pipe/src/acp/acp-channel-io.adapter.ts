@@ -160,12 +160,12 @@ function resolvePending(channel: AgyChannel, id: number, parsed: JsonRecord): vo
   if (entry.timer !== undefined) {
     clearTimeout(entry.timer);
   }
-  const result = recordField(parsed, "result");
-  if (result !== undefined) {
-    entry.deferred.resolve({ kind: "result", result });
+  const errorRecord = recordField(parsed, "error");
+  // JSON-RPC's success carries any result, null included, as an agent whose handler returns nothing sends it.
+  if (errorRecord === undefined && "result" in parsed) {
+    entry.deferred.resolve({ kind: "result", result: recordField(parsed, "result") ?? {} });
     return;
   }
-  const errorRecord = recordField(parsed, "error");
   entry.deferred.resolve({
     kind: "refused",
     code: numberField(errorRecord, "code") ?? 0,
