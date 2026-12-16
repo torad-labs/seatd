@@ -25,7 +25,17 @@ async function answerByOpening(
   requestId: string,
   staged: StagedChange,
 ): Promise<void> {
-  const revived = await state.ensureLive(state.lastParsedMcp);
+  let revived: Awaited<ReturnType<AcpSessionState["ensureLive"]>>;
+  try {
+    revived = await state.ensureLive(state.lastParsedMcp);
+  } catch (error: unknown) {
+    // The caller answers the failure. With no `agy` adopted the session must not keep a change Desktop is told
+    // failed; one that was adopted before the throw runs with the change, and the session keeps saying so.
+    if (state.live === undefined) {
+      staged.restore();
+    }
+    throw error;
+  }
   if (state.isClosed) {
     return;
   }
@@ -83,7 +93,7 @@ function stageEffort(state: AcpSessionState, effort: string): StagedChange {
       if (state.currentEffort === effort) {
         return undefined;
       }
-      return `agy does not offer effort ${effort} for this model; it runs at the level it has`;
+      return `agy did not take effort ${effort}: ${state.effortRefusal ?? "it runs at the level it has"}`;
     },
   };
 }
@@ -176,6 +186,7 @@ async function handleApplyFlagSettings(
     return;
   }
   state.currentEffort = effort;
+  state.effortRefusal = undefined;
   if (!state.isClosed) {
     state.deps.writeLine(controlOk(requestId));
   }

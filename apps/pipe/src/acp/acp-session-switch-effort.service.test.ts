@@ -7,10 +7,11 @@ import {
   type FakeAgy,
   findControlReply,
   ROSTER_RESULT,
+  type SessionHarness,
   updateEnvelope,
 } from "./_acp-fake.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AcpAnswer, AcpConnection, JsonRecord } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -22,13 +23,34 @@ import { runAcpSession } from "./acp-session.service.ts";
  *   next message runs.
  * - A model or effort chosen while no `agy` is connected (its last open failed, or it ended while idle) starts `agy`
  *   with it: the change is accepted when `agy` opens with it, and the next message runs on it. An effort that `agy`
- *   refuses is not acknowledged, and the session goes on at the level `agy` has.
+ *   refuses is not acknowledged, the reply carries what `agy` said, and the session goes on at the level `agy` has.
+ * - A model chosen while `agy` cannot be started at all is not acknowledged either, and the session keeps the model
+ *   it had: the next message runs on that one.
  */
 
 const REFUSED_CODE = -32_602;
 const ARGON = "claude-antigravity--gem-4-argon";
 const NEON = "claude-antigravity--gem-4-neon";
 const SUCCESS = { response: { subtype: "success" } };
+const NO_MAX = 'Thinking level "max" is not offered for this model';
+const EFFORT_MEDIUM = { subtype: "apply_flag_settings", settings: { effortLevel: "medium" } };
+const EFFORT_MAX = { subtype: "apply_flag_settings", settings: { effortLevel: "max" } };
+
+/** Refuses the `max` thinking level, as a model that does not offer it does. */
+function refusingMax(method: string, params: JsonRecord): typeof NO_MAX | undefined {
+  if (
+    method === "session/set_config_option" &&
+    params.configId === "thought_level" &&
+    params.value === "max"
+  ) {
+    return NO_MAX;
+  }
+  return undefined;
+}
+
+function userLine(uuid: string): JsonRecord {
+  return { type: "user", uuid, message: { role: "user", content: "Say hello" } };
+}
 
 /** An `agy` that answers a prompt with one line of text and ends the turn; `refuse` names what it does not take. */
 function answeringAgy(refuse: (method: string, params: JsonRecord) => string | undefined): FakeAgy {
@@ -50,6 +72,36 @@ function answeringAgy(refuse: (method: string, params: JsonRecord) => string | u
   });
 }
 
+/** An `agy` to start, or the error its start fails with. */
+type AgyStart = FakeAgy | Error;
+
+/** The session's deps over the starts given, in order; the last one serves every later start. */
+function startingInTurn(
+  harness: SessionHarness,
+  starts: readonly [AgyStart, ...AgyStart[]],
+): SessionHarness["deps"] {
+  let spawns = 0;
+  return {
+    ...harness.deps,
+    startAgy: (): Promise<{ readonly connection: AcpConnection; readonly reason: string }> => {
+      const start = starts[Math.min(spawns, starts.length - 1)];
+      spawns += 1;
+      if (start === undefined || start instanceof Error) {
+        return Promise.reject(start ?? new Error("no agy to start"));
+      }
+      return Promise.resolve({ connection: start.connection, reason: "" });
+    },
+  };
+}
+
+/** Ends the `agy` now connected and waits until the session has told Desktop it lost it. */
+async function endAgy(harness: SessionHarness, agy: FakeAgy): Promise<void> {
+  agy.closeIncoming();
+  await waitUntil(() =>
+    harness.emitted.some((line) => stringField(line, "content")?.includes("closed unexpectedly") === true),
+  );
+}
+
 /** What `agy` was asked to set for one option, in order. */
 function askedOf(agy: FakeAgy, configId: string): unknown[] {
   return agy.calls
@@ -61,26 +113,22 @@ function turnResults(emitted: readonly JsonRecord[]): (string | undefined)[] {
   return emitted.filter((line) => line.type === "result").map((line) => stringField(line, "subtype"));
 }
 
-test("a session at an effort the chosen model does not offer still opens, takes the switch and runs its next message", async () => {
-  const agy = answeringAgy((method, params) => {
-    if (
-      method === "session/set_config_option" &&
-      params.configId === "thought_level" &&
-      params.value === "max"
-    ) {
-      return 'Thinking level "max" is not offered for model "Gemini 4 Argon"';
-    }
-  });
-  const harness = createSessionHarness({ argv: [`--model=${ARGON}`, "--effort=max"], agy });
+test("a session at an effort the chosen model does not offer opens, takes the switch, runs, and is not asked for that effort again", async () => {
+  const first = answeringAgy(refusingMax);
+  const second = answeringAgy(refusingMax);
+  const harness = createSessionHarness({ argv: [`--model=${ARGON}`, "--effort=max"], agy: first });
   const stdin = createLineStream();
-  const running = runAcpSession(harness.deps, stdin.iterable);
+  const running = runAcpSession(startingInTurn(harness, [first, second]), stdin.iterable);
 
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   stdin.push(controlLine("model-1", { subtype: "set_model", model: ARGON }));
   stdin.push(controlLine("settings-1", { subtype: "get_settings" }));
   await waitUntil(() => findControlReply(harness.emitted, "settings-1") !== undefined);
-  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Say hello" } });
-  await waitUntil(() => turnResults(harness.emitted).length > 0);
+  stdin.push(userLine("u-1"));
+  await waitUntil(() => turnResults(harness.emitted).length === 1);
+  await endAgy(harness, first);
+  stdin.push(userLine("u-2"));
+  await waitUntil(() => turnResults(harness.emitted).length === 2);
   stdin.end();
   await running;
 
@@ -91,11 +139,12 @@ test("a session at an effort the chosen model does not offer still opens, takes 
     "response",
   );
   expect(recordField(settings, "effective")).toEqual({ model: ARGON });
-  expect(turnResults(harness.emitted)).toEqual(["success"]);
-  expect(askedOf(agy, "thought_level")).toEqual(["max"]);
+  expect(turnResults(harness.emitted)).toEqual(["success", "success"]);
+  expect(askedOf(first, "thought_level")).toEqual(["max"]);
+  expect(askedOf(second, "thought_level")).toEqual([]);
 });
 
-test("a model and an effort chosen after an open failed are accepted, and the next message starts agy with them", async () => {
+test("a model and an effort chosen after an open failed start agy with them, and are accepted", async () => {
   const agy = answeringAgy((method, params) => {
     if (method === "session/set_config_option" && params.value === "gemini-4-neon") {
       return "model gemini-4-neon is not available";
@@ -107,11 +156,9 @@ test("a model and an effort chosen after an open failed are accepted, and the ne
 
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   stdin.push(controlLine("model-1", { subtype: "set_model", model: ARGON }));
-  stdin.push(
-    controlLine("effort-1", { subtype: "apply_flag_settings", settings: { effortLevel: "medium" } }),
-  );
+  stdin.push(controlLine("effort-1", EFFORT_MEDIUM));
   await waitUntil(() => findControlReply(harness.emitted, "effort-1") !== undefined);
-  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Say hello" } });
+  stdin.push(userLine("u-1"));
   await waitUntil(() => turnResults(harness.emitted).length > 0);
   stdin.end();
   await running;
@@ -123,87 +170,100 @@ test("a model and an effort chosen after an open failed are accepted, and the ne
   expect(askedOf(agy, "thought_level")).toEqual(["medium"]);
 });
 
-test("a model and an effort chosen after agy ended while idle are accepted, and the next message starts agy with them", async () => {
+test("an effort and a model chosen after agy ended while idle start agy with them, and are accepted", async () => {
   const first = answeringAgy(() => undefined);
   const second = answeringAgy(() => undefined);
   const harness = createSessionHarness({ argv: [`--model=${NEON}`], agy: first });
-  let spawns = 0;
-  const deps = {
-    ...harness.deps,
-    startAgy: () => {
-      spawns += 1;
-      let target = second;
-      if (spawns === 1) {
-        target = first;
-      }
-      return Promise.resolve({ connection: target.connection, reason: "" });
-    },
-  };
   const stdin = createLineStream();
-  const running = runAcpSession(deps, stdin.iterable);
+  const running = runAcpSession(startingInTurn(harness, [first, second]), stdin.iterable);
 
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
-  first.closeIncoming();
-  await waitUntil(() =>
-    harness.emitted.some((line) => stringField(line, "content")?.includes("closed unexpectedly") === true),
-  );
-  stdin.push(controlLine("model-1", { subtype: "set_model", model: ARGON }));
-  stdin.push(
-    controlLine("effort-1", { subtype: "apply_flag_settings", settings: { effortLevel: "medium" } }),
-  );
+  await endAgy(harness, first);
+  stdin.push(controlLine("effort-1", EFFORT_MEDIUM));
   await waitUntil(() => findControlReply(harness.emitted, "effort-1") !== undefined);
-  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Say hello" } });
+  const askedAtOpen = askedOf(second, "thought_level");
+  stdin.push(controlLine("model-1", { subtype: "set_model", model: ARGON }));
+  await waitUntil(() => findControlReply(harness.emitted, "model-1") !== undefined);
+  stdin.push(userLine("u-1"));
+  await waitUntil(() => turnResults(harness.emitted).length > 0);
+  stdin.end();
+  await running;
+
+  expect(findControlReply(harness.emitted, "effort-1")).toMatchObject(SUCCESS);
+  expect(askedAtOpen).toEqual(["medium"]);
+  expect(findControlReply(harness.emitted, "model-1")).toMatchObject(SUCCESS);
+  expect(turnResults(harness.emitted)).toEqual(["success"]);
+  expect(askedOf(second, "model").at(-1)).toBe("gemini-4-argon");
+});
+
+test("a model chosen after agy ended while idle starts agy with it, and is accepted", async () => {
+  const first = answeringAgy(() => undefined);
+  const second = answeringAgy(() => undefined);
+  const harness = createSessionHarness({ argv: [`--model=${NEON}`], agy: first });
+  const stdin = createLineStream();
+  const running = runAcpSession(startingInTurn(harness, [first, second]), stdin.iterable);
+
+  stdin.push(controlLine("init-1", { subtype: "initialize" }));
+  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
+  await endAgy(harness, first);
+  stdin.push(controlLine("model-1", { subtype: "set_model", model: ARGON }));
+  await waitUntil(() => findControlReply(harness.emitted, "model-1") !== undefined);
+  stdin.push(userLine("u-1"));
   await waitUntil(() => turnResults(harness.emitted).length > 0);
   stdin.end();
   await running;
 
   expect(findControlReply(harness.emitted, "model-1")).toMatchObject(SUCCESS);
-  expect(findControlReply(harness.emitted, "effort-1")).toMatchObject(SUCCESS);
   expect(turnResults(harness.emitted)).toEqual(["success"]);
   expect(askedOf(second, "model")).toEqual(["gemini-4-argon"]);
-  expect(askedOf(second, "thought_level")).toEqual(["medium"]);
 });
 
-test("an effort agy refuses when it is started for it is not acknowledged, and the session still runs", async () => {
+test("an effort agy refuses when it is started for it is not acknowledged, says what agy said, and the session still runs", async () => {
   const first = answeringAgy(() => undefined);
-  const second = answeringAgy((method, params) => {
-    if (method === "session/set_config_option" && params.value === "max") {
-      return 'Thinking level "max" is not offered for model "Gemini 4 Neon"';
-    }
-  });
+  const second = answeringAgy(refusingMax);
   const harness = createSessionHarness({ argv: [`--model=${NEON}`], agy: first });
-  let spawns = 0;
-  const deps = {
-    ...harness.deps,
-    startAgy: () => {
-      spawns += 1;
-      let target = second;
-      if (spawns === 1) {
-        target = first;
-      }
-      return Promise.resolve({ connection: target.connection, reason: "" });
-    },
-  };
   const stdin = createLineStream();
-  const running = runAcpSession(deps, stdin.iterable);
+  const running = runAcpSession(startingInTurn(harness, [first, second]), stdin.iterable);
 
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
-  first.closeIncoming();
-  await waitUntil(() =>
-    harness.emitted.some((line) => stringField(line, "content")?.includes("closed unexpectedly") === true),
-  );
-  stdin.push(controlLine("effort-1", { subtype: "apply_flag_settings", settings: { effortLevel: "max" } }));
+  await endAgy(harness, first);
+  stdin.push(controlLine("effort-1", EFFORT_MAX));
   await waitUntil(() => findControlReply(harness.emitted, "effort-1") !== undefined);
-  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Say hello" } });
+  stdin.push(userLine("u-1"));
   await waitUntil(() => turnResults(harness.emitted).length > 0);
   stdin.end();
   await running;
 
   expect(findControlReply(harness.emitted, "effort-1")).toMatchObject({
-    response: { subtype: "error", error: expect.stringContaining("effort max") },
+    response: { subtype: "error", error: expect.stringContaining(NO_MAX) },
   });
   expect(turnResults(harness.emitted)).toEqual(["success"]);
   expect(askedOf(second, "thought_level")).toEqual(["max"]);
+});
+
+test("a model chosen while agy cannot be started is not acknowledged, and the next message runs on the model the session had", async () => {
+  const first = answeringAgy(() => undefined);
+  const later = answeringAgy(() => undefined);
+  const harness = createSessionHarness({ argv: [`--model=${NEON}`], agy: first });
+  const stdin = createLineStream();
+  const starts = [first, new Error("agy could not be started"), later] as const;
+  const running = runAcpSession(startingInTurn(harness, starts), stdin.iterable);
+
+  stdin.push(controlLine("init-1", { subtype: "initialize" }));
+  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
+  await endAgy(harness, first);
+  stdin.push(controlLine("model-1", { subtype: "set_model", model: ARGON }));
+  await waitUntil(() => findControlReply(harness.emitted, "model-1") !== undefined);
+  stdin.push(userLine("u-1"));
+  await waitUntil(() => turnResults(harness.emitted).length > 0);
+  stdin.end();
+  await running;
+
+  expect(findControlReply(harness.emitted, "model-1")).toMatchObject({
+    response: { subtype: "error", error: expect.stringContaining("agy could not be started") },
+  });
+  expect(turnResults(harness.emitted)).toEqual(["success"]);
+  expect(askedOf(later, "model")).toEqual(["gemini-4-neon"]);
 });

@@ -89,12 +89,12 @@ async function openOrResumeAcp(
 type SentConfig =
   | { readonly kind: "ok" }
   | { readonly kind: "ended" }
-  | { readonly kind: "refused"; readonly reason: string };
+  | { readonly kind: "refused"; readonly reason: string; readonly message: string };
 
-/** How the initial configuration went; `isEffortRefused` when `agy` opened without taking the effort asked for. */
+/** How the initial configuration went; `effortRefusal` is what `agy` said when it opened without the effort asked for. */
 type InitialConfigResult =
   | Exclude<SentConfig, { kind: "ok" }>
-  | { readonly kind: "ok"; readonly isEffortRefused: boolean };
+  | { readonly kind: "ok"; readonly effortRefusal: string | undefined };
 
 async function sendInitialConfig(
   connection: AcpConnection,
@@ -107,7 +107,7 @@ async function sendInitialConfig(
   }
   if (answer.kind === "refused") {
     deps.log(`${options.refusalPrefix}: ${answer.message}`);
-    return { kind: "refused", reason: options.refusalPrefix };
+    return { kind: "refused", reason: options.refusalPrefix, message: answer.message };
   }
   return { kind: "ok" };
 }
@@ -143,7 +143,7 @@ async function applyInitialConfig(
       return modelResult;
     }
   }
-  let isEffortRefused = false;
+  let effortRefusal: string | undefined;
   if (options.effort !== undefined) {
     const effortResult = await sendInitialConfig(connection, options.deps, {
       method: "session/set_config_option",
@@ -153,7 +153,9 @@ async function applyInitialConfig(
     if (effortResult.kind === "ended") {
       return effortResult;
     }
-    isEffortRefused = effortResult.kind === "refused";
+    if (effortResult.kind === "refused") {
+      effortRefusal = effortResult.message;
+    }
   }
   const mode = agyModeOf(options.permissionMode);
   if (mode !== undefined) {
@@ -166,7 +168,7 @@ async function applyInitialConfig(
       return modeResult;
     }
   }
-  return { kind: "ok", isEffortRefused };
+  return { kind: "ok", effortRefusal };
 }
 
 function resolveInitialModel(
