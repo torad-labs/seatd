@@ -197,6 +197,28 @@ test("an effort and a model chosen after agy ended while idle start agy with the
   expect(askedOf(second, "model").at(-1)).toBe("gemini-4-argon");
 });
 
+test("a model chosen after agy ended while idle starts agy with it, and is accepted", async () => {
+  const first = answeringAgy(() => undefined);
+  const second = answeringAgy(() => undefined);
+  const harness = createSessionHarness({ argv: [`--model=${NEON}`], agy: first });
+  const stdin = createLineStream();
+  const running = runAcpSession(startingInTurn(harness, [first, second]), stdin.iterable);
+
+  stdin.push(controlLine("init-1", { subtype: "initialize" }));
+  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
+  await endAgy(harness, first);
+  stdin.push(controlLine("model-1", { subtype: "set_model", model: ARGON }));
+  await waitUntil(() => findControlReply(harness.emitted, "model-1") !== undefined);
+  stdin.push(userLine("u-1"));
+  await waitUntil(() => turnResults(harness.emitted).length > 0);
+  stdin.end();
+  await running;
+
+  expect(findControlReply(harness.emitted, "model-1")).toMatchObject(SUCCESS);
+  expect(turnResults(harness.emitted)).toEqual(["success"]);
+  expect(askedOf(second, "model")).toEqual(["gemini-4-argon"]);
+});
+
 test("an effort agy refuses when it is started for it is not acknowledged, says what agy said, and the session still runs", async () => {
   const first = answeringAgy(() => undefined);
   const second = answeringAgy(refusingMax);

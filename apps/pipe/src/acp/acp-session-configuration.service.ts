@@ -29,8 +29,11 @@ async function answerByOpening(
   try {
     revived = await state.ensureLive(state.lastParsedMcp);
   } catch (error: unknown) {
-    // The caller answers the failure; the session must not keep a change Desktop is told failed.
-    staged.restore();
+    // The caller answers the failure. With no `agy` adopted the session must not keep a change Desktop is told
+    // failed; one that was adopted before the throw runs with the change, and the session keeps saying so.
+    if (state.live === undefined) {
+      staged.restore();
+    }
     throw error;
   }
   if (state.isClosed) {
@@ -183,6 +186,7 @@ async function handleApplyFlagSettings(
     return;
   }
   state.currentEffort = effort;
+  state.effortRefusal = undefined;
   if (!state.isClosed) {
     state.deps.writeLine(controlOk(requestId));
   }
