@@ -1,7 +1,8 @@
 /*
  * The invariants the session model checks over a run's trace: the protocol ones (`_acp-session-model-checks.ts`)
  * and the data-flow ones, from Desktop to `agy` and back (`_acp-session-flow-checks.ts`,
- * `_acp-session-outcome-checks.ts`, `_acp-session-text-checks.ts`). A violation names its invariant, a subject (the
+ * `_acp-session-outcome-checks.ts`, `_acp-session-text-checks.ts`), and the model picker's
+ * (`_acp-session-config-checks.ts`). A violation names its invariant, a subject (the
  * Desktop subtype, agent method, frame or kind of message it concerns) and what it is about (the request id, message
  * uuid or text), so a known one can be excused for the one request or message it concerns and any other still fails.
  */
@@ -29,6 +30,11 @@ const INVARIANTS = [
   "a turn's result comes only once agy has answered every prompt of the turn",
   "a message agy was lost holding is given again only if none of its turn's work reached Desktop",
   "every text agy streams reaches Desktop once, in order",
+  "a model agy's roster offers is taken whenever agy can be started",
+  "once a model is taken, what Desktop is shown names it",
+  "no answer claims a model or an effort agy refused or does not hold",
+  "a refused change's error carries agy's own reason",
+  "an effort agy refused never keeps a message from running",
 ] as const;
 type Invariant = (typeof INVARIANTS)[number];
 

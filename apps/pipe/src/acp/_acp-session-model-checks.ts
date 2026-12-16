@@ -1,6 +1,7 @@
 import contract from "../../../../fixtures/desktop-cli-protocol/protocol-contract.json" with { type: "json" };
 import { cliFrameKeyOf } from "../pipe/pipe-protocol-corpus.policy.ts";
 import { answeredIdOf, frameKeyOf, framesOf, type Trace } from "./_acp-model-trace.ts";
+import { configViolations } from "./_acp-session-config-checks.ts";
 import { flowViolations } from "./_acp-session-flow-checks.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import type { JsonRecord, JsonValue } from "./acp.types.ts";
@@ -175,6 +176,7 @@ function violationsOf(trace: Trace, options: { readonly isEnd: boolean }): reado
     ...frameViolations(trace),
     ...settleViolations(trace, options.isEnd),
     ...flowViolations(trace, options),
+    ...configViolations(trace, options),
   ];
 }
 

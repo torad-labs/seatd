@@ -1,6 +1,7 @@
 import { TRANSLATOR_DRAIN } from "../translator-drain.policy.ts";
 import { resultOf, type Trace } from "./_acp-model-trace.ts";
-import { stringField } from "./acp-json.policy.ts";
+import type { JsonRecord } from "./acp.types.ts";
+import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
  * The conditions under which a known violation is the known one, each read from a run's trace for the one request or
@@ -159,10 +160,97 @@ function isCancelledAsSuccess(trace: Trace, uuid: string | undefined): boolean {
   );
 }
 
+/** Where the result naming message `uuid` sits, and whether it is an error; none when no result names it. */
+function messageResultOf(
+  trace: Trace,
+  uuid: string | undefined,
+): { readonly at: number; readonly isError: boolean } | undefined {
+  for (const [at, event] of trace.entries()) {
+    if (event.kind === "frame") {
+      const result = resultOf(event.line);
+      if (result !== undefined && result.uuid === uuid) {
+        return { at, isError: result.isError };
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Message `uuid` opened a turn whose prompt `agy` refused at the door, a refusal the translator read only after it had
+ * steered another message into the turn, and the turn ended as a success (#89).
+ */
+function isOpenerRefusedAfterSteer(trace: Trace, uuid: string | undefined): boolean {
+  const given = trace.findIndex((event) => event.kind === "prompt" && event.message === uuid);
+  const opener = trace[given];
+  if (opener?.kind !== "prompt") {
+    return false;
+  }
+  const refusedAt = trace.findIndex(
+    (event) => event.kind === "prompt_end" && event.prompt === opener.prompt && event.ending === "refused",
+  );
+  const isSteeredBefore = trace
+    .slice(given + 1, refusedAt)
+    .some((event) => event.kind === "prompt" && event.launch === opener.launch && event.message !== uuid);
+  return refusedAt > given && isSteeredBefore && messageResultOf(trace, uuid)?.isError === false;
+}
+
+/** The errors Desktop's permission-mode changes were answered with, each where its answer sits in the trace. */
+function modeErrorsOf(trace: Trace): readonly { readonly at: number; readonly error: string }[] {
+  const modeIds = new Set<string>();
+  const errors: { readonly at: number; readonly error: string }[] = [];
+  for (const [at, event] of trace.entries()) {
+    if (event.kind === "control" && stringField(event.request, "subtype") === "set_permission_mode") {
+      modeIds.add(event.id);
+    }
+    if (event.kind === "frame") {
+      const answered = answeredErrorOf(event.line);
+      if (answered !== undefined && modeIds.has(answered.id)) {
+        errors.push({ at, error: answered.error });
+      }
+    }
+  }
+  return errors;
+}
+
+/**
+ * Message `uuid` was failed with the error a permission-mode change was answered with, though an `agy` took its model
+ * after that answer and before the message's result: the mode change's failed revive, not `agy`, failed the message.
+ */
+function isFailedAfterModeRevive(trace: Trace, uuid: string | undefined): boolean {
+  const result = messageResultOf(trace, uuid);
+  const closing = trace[result?.at ?? -1];
+  if (result?.isError !== true || closing?.kind !== "frame") {
+    return false;
+  }
+  const said = stringField(closing.line, "result") ?? "";
+  return modeErrorsOf(trace).some(
+    (mode) =>
+      mode.at < result.at &&
+      said.includes(mode.error) &&
+      trace
+        .slice(mode.at, result.at)
+        .some((event) => event.kind === "config" && event.option === "model" && event.refusal === undefined),
+  );
+}
+
+/** The request a `control_response` frame answered with an error, and that error. */
+function answeredErrorOf(line: JsonRecord): { readonly id: string; readonly error: string } | undefined {
+  const response = recordField(line, "response");
+  const id = stringField(response, "request_id");
+  const error = stringField(response, "error");
+  if (stringField(response, "subtype") !== "error" || id === undefined || error === undefined) {
+    return undefined;
+  }
+  return { id, error };
+}
+
 export {
   isCancelledAsSuccess,
   isDrainHeldAtClose,
   isDrainHeldAtExit,
+  isFailedAfterModeRevive,
+  isOpenerRefusedAfterSteer,
   isOpenerResentOverSteer,
   isSteerLostToRelaunch,
 };

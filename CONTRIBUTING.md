@@ -292,7 +292,20 @@ Linux, launchd on macOS.
   if none of its turn's work reached Desktop, and every text `agy` streams
   reaches Desktop once, in order). The headers of
   `_acp-session-flow-checks.ts` and `_acp-session-outcome-checks.ts` say which
-  rules come from Desktop's side and which two restate the translator. A
+  rules come from Desktop's side and which two restate the translator.
+  Each run is launched with a drawn `--model` and `--effort`, and Desktop's
+  model and effort pickers act at any point: before `initialize`, during an
+  open (the model's `agy` can be slow to answer one), mid-turn, after `agy`
+  exited and after an open failed, with `set_model` to a model the roster
+  offers or one it does not, `apply_flag_settings` with an `effortLevel` the
+  model may not offer, and `get_settings`. Its `agy` takes or refuses each
+  model and level as `_acp-model-config.ts` says, in agy's words for a level.
+  The picker's invariants (`_acp-session-config-checks.ts`) hold that a model
+  the roster offers is taken whenever `agy` can be started, that what Desktop
+  is shown afterwards names it, that no answer claims a model or effort `agy`
+  refused or does not hold, that a refused change's error carries `agy`'s own
+  reason, and that an effort `agy` refused never keeps a message from running.
+  An `agy` that refuses the model it was opened with counts as not started. A
   second test counts, over a fixed seed, how many runs reach each interleaving
   the model names (`_acp-session-model-coverage.ts`), and fails if one is never
   reached.
@@ -348,8 +361,19 @@ updates from the same examples.
 | Model, drain held by a turn `agy` began itself, at close (#86) | `closeAcpSession` never answers or refuses the held `seatd_drain_before_replace`. |
 | Model, drain held by a turn `agy` began itself, when `agy` exits (#86) | The turn ends without the action runner running again, so the drain stays held. |
 | Model, `agy` exits during a turn with a steered message (#87) | The turn's opening message is sent to the next `agy`, a second time if `agy` had answered it; the steered message is dropped. |
-| `agy` refuses a turn's opening message after a message was steered into it (#89) | The opening message is neither given again nor reported, and the turn ends with the steered message's success. Found by an earlier model whose `agy` could refuse a prompt late; the model's `agy` now refuses only at the door, as the real one does, so the refusal must reach the translator after it steered, and no generated run has shown that yet. |
+| Model, `agy` refuses a turn's opening message after a message was steered into it (#89) | The opening message is neither given again nor reported, and the turn ends with the steered message's success. The model's `agy` refuses only at the door, as the real one does; a generated run reaches it when the opening message's open is held while `agy` ends and comes back, so its refusal arrives after the translator steered. |
 | Model, a turn `agy` ends as `cancelled` (#90) | The result is a success with `stop_reason: "cancelled"`, where Claude Code writes an `error_during_execution` error (the recorded session's interrupted turn). |
+| Model, a model or effort change that joins an open already in flight (M1) | It is answered success although `agy` refused it: the open asks for it afterwards in its resync (`resyncModeAndModel`, `resyncEffortAndMcp`), which ignores a refusal, and `get_settings` then names the refused value. |
+| Model, a permission-mode change in flight when `agy` ends (#TBD-3) | The change brings `agy` back itself (`reviveAfterEndedMode`). When that open fails, because `agy` refuses a model change staged for it or ends while opening, the change is answered with the open's error, and later messages are failed with that same reason without being given to the `agy` that opened after it. |
+| Model, a change refused at the open it started (#TBD-1, #TBD-2) | The error leaves out `agy`'s words: a refused model is answered `seatd-pipe: agy refused initial model <id>`, and a refused effort with a sentence of the translator's own that names a cause `agy` never gave. |
+
+What the model picker's checks do not cover: a permission mode `agy` refuses
+(every Desktop mode maps to one of `agy`'s own, and no refusal has been
+measured), `agy`'s words for a model it does not offer (not measured; the
+checks need only that they reach Desktop), what `agy` does to its level when
+its model changes (the model's `agy` keeps it), and a change answered before
+`initialize` that the open then has `agy` refuse, which is answered success as a
+launch flag (an `intended` exception, the owner's call).
 
 ### Parity
 

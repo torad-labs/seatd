@@ -2,6 +2,7 @@ import { TRANSLATOR_DRAIN } from "../translator-drain.policy.ts";
 import { ELICITATION_PARAMS, PERMISSION_PARAMS, updateParams } from "./_acp-agent-surface-rows.ts";
 import { requestBodyForSubtype } from "./_acp-conformance-helpers.ts";
 import { controlLine } from "./_acp-fake.ts";
+import { type LaunchFlags, OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
 import { END_TURN } from "./_acp-model-launch.ts";
 import { cardIdOf, framesOf, messageText } from "./_acp-model-trace.ts";
 import {
@@ -44,8 +45,8 @@ interface ModelRun {
   serial: number;
 }
 
-function startModelRun(): ModelRun {
-  return { world: startModelSession(), messages: [], controls: [], lastAgentId: undefined, serial: 0 };
+function startModelRun(flags?: LaunchFlags): ModelRun {
+  return { world: startModelSession(flags), messages: [], controls: [], lastAgentId: undefined, serial: 0 };
 }
 
 function nextSerial(run: ModelRun): number {
@@ -144,6 +145,28 @@ function drainRequest(canInterrupt: boolean): JsonRecord {
   return { subtype: TRANSLATOR_DRAIN };
 }
 
+/** The model a picker operation names: one of the roster's, or one it does not offer. */
+function pickedModel(op: Extract<ModelOp, { readonly kind: "set_model" }>): string {
+  if (!op.isOffered) {
+    return UNOFFERED_MODEL;
+  }
+  return OFFERED_MODELS[op.pick % OFFERED_MODELS.length]?.desktop ?? UNOFFERED_MODEL;
+}
+
+/** The model and effort pickers, and the settings read; false for any other operation. */
+function applyPicker(run: ModelRun, op: ModelOp): boolean {
+  if (op.kind === "set_model") {
+    sendControl(run, { subtype: "set_model", model: pickedModel(op) });
+  } else if (op.kind === "effort") {
+    sendControl(run, { subtype: "apply_flag_settings", settings: { effortLevel: op.level } });
+  } else if (op.kind === "get_settings") {
+    sendControl(run, { subtype: "get_settings" });
+  } else {
+    return false;
+  }
+  return true;
+}
+
 /** The operations that are a control request of Desktop's; false for any other. */
 function applyControl(run: ModelRun, op: ModelOp): boolean {
   if (op.kind === "initialize") {
@@ -162,7 +185,7 @@ function applyControl(run: ModelRun, op: ModelOp): boolean {
   } else if (op.kind === "interrupt") {
     sendControl(run, { subtype: "interrupt" });
   } else {
-    return false;
+    return applyPicker(run, op);
   }
   return true;
 }
@@ -214,16 +237,27 @@ function updateOf(run: ModelRun, launch: number, kind: string): JsonRecord {
   return { ...params, update: { ...recordField(params, "update"), content: { type: "text", text } } };
 }
 
-function applyAgent(run: ModelRun, op: ModelOp): void {
+/** The launch of `agy` that can speak: a live one whose open was answered, as there is no session before that. */
+function speakingLaunch(run: ModelRun): ReturnType<typeof liveLaunch> {
   const launch = liveLaunch(run.world);
+  if (launch === undefined || launch.opening.length > 0) {
+    return undefined;
+  }
+  return launch;
+}
+
+function applyAgent(run: ModelRun, op: ModelOp): void {
+  const launch = speakingLaunch(run);
   if (op.kind === "finish") {
     finishPrompt(run.world, PROMPT_ANSWERS.get(op.end) ?? END_TURN);
   } else if (op.kind === "exit") {
-    exitAgent(run.world);
+    exitAgent(run.world, op.isPromptFirst);
   } else if (op.kind === "deliver") {
     deliverAnswers(run.world);
   } else if (op.kind === "start") {
     run.world.canStart = op.canStart;
+  } else if (op.kind === "slow_open") {
+    run.world.isOpenSlow = op.isSlow;
   } else if (launch !== undefined && op.kind === "update") {
     const params = updateOf(run, launch.index, op.update);
     launch.agent.emit({ jsonrpc: "2.0", method: "session/update", params });
@@ -245,6 +279,7 @@ const AGENT_OPS: ReadonlySet<ModelOp["kind"]> = new Set([
   "deliver",
   "exit",
   "start",
+  "slow_open",
 ]);
 
 /** Desktop can do nothing once its input is closed; `agy` can act as long as it is live. */

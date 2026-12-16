@@ -2,10 +2,10 @@ import { expect, test } from "bun:test";
 import fc from "fast-check";
 import { SITUATIONS, type Situation, situationsOf } from "./_acp-session-model-coverage.ts";
 import { EXCEPTIONS, nameOf, runModel, unexcused } from "./_acp-session-model-exceptions.ts";
-import { type ModelOp, modelOpArb } from "./_acp-session-model-ops.ts";
+import { launchFlagsArb, type ModelOp, modelOpArb } from "./_acp-session-model-ops.ts";
 
 /*
- * The generated session model: random orderings of what Desktop and `agy` can do, driven through the real
+ * The generated session model: random orderings of what Desktop and `agy` can do, from a drawn launch, driven through the real
  * `runAcpSession` with every edge in memory, the invariants of `_acp-session-invariants.ts` checked over the run's
  * trace after every operation and again once Desktop's input closes. They cover the protocol (every request answered
  * once, every frame in the contract, a clean close) and the data flow: every Desktop message reaches `agy` once and
@@ -80,8 +80,8 @@ test(
   `over any ordering of Desktop and agent operations, every invariant holds (ACP_MODEL_SEED=${SEED})`,
   async () => {
     const details = await fc.check(
-      fc.asyncProperty(sequenceArb, async (ops) => {
-        expect(unexcused(await runModel(ops))).toEqual([]);
+      fc.asyncProperty(launchFlagsArb, sequenceArb, async (flags, ops) => {
+        expect(unexcused(await runModel(ops, flags))).toEqual([]);
       }),
       {
         numRuns: RUNS,
@@ -107,7 +107,7 @@ test(
 test("each named exception still happens, so the table never outlives the behavior it excuses", async () => {
   const shown: string[] = [];
   for (const exception of EXCEPTIONS) {
-    const found = await runModel(exception.minimal);
+    const found = await runModel(exception.minimal, exception.flags);
     const isShown = found.violations.some(
       (violation) =>
         nameOf(violation) === nameOf(exception) && exception.holdsFor(found.trace, violation.about),
@@ -123,8 +123,12 @@ test(
   "over a fixed draw, the generator reaches every interleaving the model names",
   async () => {
     const reached = new Map<Situation, number>();
-    for (const ops of fc.sample(sequenceArb, { seed: COVERAGE_SEED, numRuns: COVERAGE_RUNS })) {
-      const { trace } = await runModel(ops);
+    const draws = fc.sample(fc.tuple(launchFlagsArb, sequenceArb), {
+      seed: COVERAGE_SEED,
+      numRuns: COVERAGE_RUNS,
+    });
+    for (const [flags, ops] of draws) {
+      const { trace } = await runModel(ops, flags);
       for (const situation of situationsOf(trace)) {
         reached.set(situation, (reached.get(situation) ?? 0) + 1);
       }
