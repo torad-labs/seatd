@@ -132,6 +132,7 @@ async function registeredWith(
 ): Promise<RegisteredAgain> {
   next.scopes.seedSurvivor(seat.scope);
   const adopted = await next.seats.pipes.adopt({
+    requester: { kind: "host" },
     seat: seat.plan.seat,
     pid: seat.pid,
     scope: seat.scope,
