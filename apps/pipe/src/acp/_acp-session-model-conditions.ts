@@ -32,37 +32,78 @@ const SELF_TURN_UPDATES: ReadonlySet<string> = new Set([
   "tool_call",
 ]);
 
+/** Where the frame answering Desktop's control `id` sits; none while it is unanswered. */
+function answeredAt(trace: Trace, id: string): number | undefined {
+  const at = trace.findIndex(
+    (event) =>
+      event.kind === "frame" &&
+      event.line.type === "control_response" &&
+      stringField(recordField(event.line, "response"), "request_id") === id,
+  );
+  if (at < 0) {
+    return undefined;
+  }
+  return at;
+}
+
+/** Whether another Desktop control than `id`, sent before `at`, was still unanswered there: work a drain waits on. */
+function isOtherControlPending(trace: Trace, id: string | undefined, at: number): boolean {
+  return trace
+    .slice(0, at)
+    .some(
+      (event) =>
+        event.kind === "control" && event.id !== id && (answeredAt(trace, event.id) ?? trace.length) > at,
+    );
+}
+
 /**
- * The launcher's drain `id` was sent while the turn `agy` began itself, whose result sits at `resultAt`, was open:
- * after the first update that could begin it since the result before it.
+ * Where the turn `agy` began itself, whose result sits at `resultAt`, began: the first update that could begin it since
+ * the result before it; -1 when none did.
  */
-function isDrainOfSelfTurn(trace: Trace, id: string | undefined, resultAt: number): boolean {
+function selfTurnBegunAt(trace: Trace, resultAt: number): number {
   const before = trace.slice(0, resultAt);
   const previousResult = before.findLastIndex(
     (event) => event.kind === "frame" && resultOf(event.line) !== undefined,
   );
-  const begunAt = before.findIndex(
+  return before.findIndex(
     (event, at) => at > previousResult && event.kind === "update" && SELF_TURN_UPDATES.has(event.update),
   );
-  return (
-    begunAt >= 0 &&
-    before.some(
-      (event, at) =>
-        at > begunAt &&
-        event.kind === "control" &&
-        event.id === id &&
-        stringField(event.request, "subtype") === TRANSLATOR_DRAIN,
-    )
-  );
+}
+
+/**
+ * The launcher's drain `id` was held by the turn `agy` began itself, whose result sits at `resultAt`: sent while that
+ * turn was open, or sent earlier and still waiting when the turn began, on another Desktop control not yet answered.
+ */
+function isDrainOfSelfTurn(trace: Trace, id: string | undefined, resultAt: number): boolean {
+  const begunAt = selfTurnBegunAt(trace, resultAt);
+  const sent: number[] = [];
+  for (const [at, event] of trace.slice(0, resultAt).entries()) {
+    if (
+      event.kind === "control" &&
+      event.id === id &&
+      stringField(event.request, "subtype") === TRANSLATOR_DRAIN
+    ) {
+      sent.push(at);
+    }
+  }
+  if (begunAt < 0 || sent.length === 0) {
+    return false;
+  }
+  return sent.some((at) => at > begunAt) || isOtherControlPending(trace, id, begunAt);
 }
 
 /** What Desktop or `agy` does that would end a turn `agy` began itself, or start another. */
 const ACTS: ReadonlySet<string> = new Set(["user", "control", "card_answer", "said", "ask", "prompt"]);
 
+/** What could end or replace a turn `agy` began itself once Desktop's input closed, other than the session's close. */
+const CLOSE_RIVALS: ReadonlySet<string> = new Set(["exited", "user", "control", "card_answer", "prompt"]);
+
 /**
- * Drain `id` was held by a turn `agy` began itself, which was still open when Desktop's input closed, and the
- * session's own close ended it: the last result Desktop got names no message, came after the input closed, and nothing
- * acted in between.
+ * Drain `id` was held by a turn `agy` began itself, which was open after Desktop's input closed, and the session's
+ * own close ended it: the last result Desktop got names no message, came after the input closed, and from the later
+ * of the close and the turn's start nothing but `agy`'s own work in that turn came before it. A change still held when
+ * the input closed keeps the session open, and `agy` may finish a turn, begin its own, speak or ask meanwhile; none of
+ * that ends its own turn.
  */
 function isDrainHeldAtClose(trace: Trace, id: string | undefined): boolean {
   const closedAt = trace.findIndex((event) => event.kind === "input_closed");
@@ -70,14 +111,16 @@ function isDrainHeldAtClose(trace: Trace, id: string | undefined): boolean {
   if (closedAt < 0 || resultAt === undefined || resultAt < closedAt) {
     return false;
   }
-  const isQuiet = !trace
-    .slice(closedAt, resultAt)
-    .some((event) => event.kind === "exited" || ACTS.has(event.kind));
+  const quietFrom = Math.max(closedAt, selfTurnBegunAt(trace, resultAt));
+  const isQuiet = !trace.slice(quietFrom, resultAt).some((event) => CLOSE_RIVALS.has(event.kind));
   return isQuiet && isDrainOfSelfTurn(trace, id, resultAt);
 }
 
-/** What starts a turn: Desktop's message, or `agy` at work. Controls are left out (see below). */
-const TURN_STARTS: ReadonlySet<string> = new Set(["user", "said", "ask", "prompt"]);
+/**
+ * What starts a turn: Desktop's message, or `agy` at work. Controls are left out (see below), and so is a permission
+ * ask of `agy`'s: outside a turn it opens none (only an update does, `handleUnsolicitedAcpUpdate`) and runs no action.
+ */
+const TURN_STARTS: ReadonlySet<string> = new Set(["user", "said", "prompt"]);
 
 /**
  * Drain `id` was held by a turn `agy` began itself, which `agy` exiting ended, and no turn ran after it: the last
@@ -178,10 +221,11 @@ function messageResultOf(
 
 /**
  * Message `uuid` opened a turn whose prompt `agy` refused at the door, a refusal the translator read only after it had
- * steered another message into the turn, and the turn ended as a success (#89).
+ * steered another message into the turn, and the turn ended as a success (#89). The prompt judged is the message's
+ * last, the one that opened the turn its result ends; an earlier one may have been refused and given again.
  */
 function isOpenerRefusedAfterSteer(trace: Trace, uuid: string | undefined): boolean {
-  const given = trace.findIndex((event) => event.kind === "prompt" && event.message === uuid);
+  const given = trace.findLastIndex((event) => event.kind === "prompt" && event.message === uuid);
   const opener = trace[given];
   if (opener?.kind !== "prompt") {
     return false;

@@ -34,7 +34,7 @@ const JOINED_WHY =
   "ended under it, reviveAfterEndedMode) joins that open (ensureLiveSession is single-flight). The open was " +
   "snapshotted with the session's earlier value, so the change is asked for afterwards by the resync " +
   "(resyncModeAndModel, resyncEffortAndMcp), which ignores agy's refusal; answerByOpening then answers success, " +
-  "and the session holds and reports the value agy refused. Review item M1, unfixed.";
+  "and the session holds and reports the value agy refused. #104.";
 const JOINED_CITE = "answerByOpening, ensureLiveSession, resyncModeAndModel, resyncEffortAndMcp";
 const JOINED_MODEL: readonly ModelOp[] = [
   { kind: "initialize" },
@@ -64,7 +64,7 @@ interface Shown {
   readonly flags?: LaunchFlags;
 }
 
-/** M1, one entry for each way it shows: the change's own answer, and a settings read after it. */
+/** #104, one entry for each way it shows: the change's own answer, and a settings read after it. */
 const JOINED_SHOWN: readonly Shown[] = [
   { subject: "a model answered as taken that agy does not hold", minimal: JOINED_MODEL },
   {
@@ -116,24 +116,11 @@ const CONFIG_EXCEPTIONS: readonly Exception[] = [
       "A change made with no agy running starts agy with what the session holds. When that open fails because agy " +
       "refuses the model, the reply is the open's reason, built from a fixed prefix (seatd-pipe: agy refused initial " +
       "model <id>) with agy's own words only in the log (sendInitialConfig). A running agy's refusal reaches Desktop " +
-      "in its words (unusableReasonOf). #TBD-1.",
+      "in its words (unusableReasonOf). #106.",
     cite: "sendInitialConfig, configureAndSettle, answerByOpening",
     holdsFor: isRefusedAtOpenFor("model"),
     minimal: [{ kind: "initialize" }, { kind: "effort", level: "medium" }],
     flags: { model: UNOFFERED_MODEL, effort: undefined },
-  },
-  {
-    invariant: "a refused change's error carries agy's own reason",
-    subject: "an error leaving out agy's refusal of thought_level at open",
-    verdict: "defect",
-    why:
-      "An effort chosen with no agy running starts agy with it. When agy opens but refuses the level, the reply is a " +
-      "sentence of the translator's (agy does not offer effort <level> for this model), which asserts a cause agy " +
-      "never gave, whatever agy's refusal said; agy's words are only in the log (stageEffort, refusalAfterOpen). A " +
-      "running agy's refusal reaches Desktop in its words. #TBD-2.",
-    cite: "stageEffort, answerByOpening, applyInitialConfig",
-    holdsFor: isRefusedAtOpenFor("thought_level"),
-    minimal: [{ kind: "initialize" }, { kind: "exit" }, { kind: "effort", level: "low" }],
   },
   ...JOINED_OPEN,
 ];
