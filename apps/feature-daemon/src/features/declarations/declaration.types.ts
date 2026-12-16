@@ -9,6 +9,12 @@ import type { WorkLabel } from "#kernel/work-label.ts";
  */
 export const DISCARDED_SESSION_ID_WARNING = "discardedSessionIdWarning";
 
+/**
+ * The warning a start, resume or restart answers with when the seat started and runs, but the store refused the
+ * session it runs onto its declaration: the seat is up, and a later resume continues the session the row still names.
+ */
+export const SESSION_NOT_RECORDED_WARNING = "sessionNotRecordedWarning";
+
 /** A stored seat declaration, one row of `seat_declarations` (§2.1). */
 export interface StoredDeclaration {
   readonly seat: SeatName;

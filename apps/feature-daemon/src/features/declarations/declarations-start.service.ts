@@ -162,13 +162,18 @@ function prepareStart(
 
 /**
  * A fresh start never resumes, for any provider: a session id given to it is dropped, and the answer
- * says so rather than leaving the caller to think that conversation was picked up.
+ * says so rather than leaving the caller to think that conversation was picked up. A session the store
+ * refused to record onto the declaration is said too.
  */
-function warningsOfStart(outcome: SeatStartOutcome, resumeSessionId: string | undefined): readonly string[] {
+function warningsOfStart(
+  launched: { readonly outcome: SeatStartOutcome; readonly warnings: readonly string[] },
+  resumeSessionId: string | undefined,
+): readonly string[] {
+  const warnings = [...launched.outcome.warnings, ...launched.warnings];
   if (isGivenSessionId(resumeSessionId)) {
-    return [...outcome.warnings, DISCARDED_SESSION_ID_WARNING];
+    return [...warnings, DISCARDED_SESSION_ID_WARNING];
   }
-  return outcome.warnings;
+  return warnings;
 }
 
 export async function start(
@@ -201,6 +206,6 @@ export async function start(
     return err(admissionFailure(result.error, { seat, name: "start" }));
   }
   const { outcome, declaration: launched } = result.value;
-  const warnings = warningsOfStart(outcome, input.resumeSessionId);
+  const warnings = warningsOfStart(result.value, input.resumeSessionId);
   return ok({ ...outcome, isWakeSent: sendWake(state, { seat, provider: launched.provider }), warnings });
 }
