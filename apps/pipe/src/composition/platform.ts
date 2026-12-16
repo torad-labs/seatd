@@ -1,13 +1,18 @@
 import type { ContainmentMembership, Membership } from "@seatd/host/containment-membership.port";
+import { createFlockPathLease } from "@seatd/host/darwin/flock-path-lease.adapter";
 import { createDarwinHostFacts } from "@seatd/host/darwin/host-facts.adapter";
 import { createDarwinProcessFacts } from "@seatd/host/darwin/process-facts.adapter";
 import { type HostPlatform, hostPlatformOf } from "@seatd/host/host-platform";
+import { createAbstractPathLease } from "@seatd/host/linux/abstract-path-lease.adapter";
 import { createCgroupMembership } from "@seatd/host/linux/cgroup-membership.adapter";
 import { createLinuxHostFacts } from "@seatd/host/linux/host-facts.adapter";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
+import type { PathLease } from "@seatd/host/path-lease.port";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { createSessionMembership } from "@seatd/host/session-membership";
 import { signalNumbersOf } from "@seatd/host/signal-numbers";
+import { type ArrivalForm, ownFormOf } from "../acp/acp-launch-identity.policy.ts";
+import type { LauncherIdentity } from "../acp/acp-launcher-identity.policy.ts";
 import { createPipeEscapeDeps } from "../pipe/pipe-escape.adapter.ts";
 import { createPipeEscape, type PipeEscape } from "../pipe/pipe-escape.service.ts";
 import type { PipeHost } from "../pipe/pipe-run.types.ts";
@@ -58,6 +63,7 @@ function pipeHost(): PipeHost {
     membershipOf: (scope: string, pid: number): Membership =>
       membership.membership({ id: scope, leader: pid }, pid),
     signals: signalNumbersOf(platform),
+    launcher: ownIdentity(),
     ...(platform === "linux" && { linuxLauncherPid: process.pid }),
   };
 }
@@ -80,6 +86,26 @@ function hostProcessFacts(): { readonly platform: HostPlatform; readonly facts: 
   return cachedProcessFacts ?? undefined;
 }
 
+/**
+ * This process as the host knows it: its pid and the start the host keeps for it, which name this life of the pid
+ * and no other. None where the host does not answer for it.
+ */
+function ownIdentity(): LauncherIdentity | undefined {
+  const read = hostProcessFacts()?.facts.identity(process.pid);
+  if (read?.kind !== "known") {
+    return undefined;
+  }
+  return { pid: process.pid, start: read.value.start };
+}
+
+/**
+ * The host's process reads, for a caller that must know which life of a pid a process is before it acts on it (a
+ * command stop, `acp-command-stop.adapter.ts`); none on a platform seatd does not run on, where nothing is verified.
+ */
+function hostProcesses(): ProcessFacts | undefined {
+  return hostProcessFacts()?.facts;
+}
+
 /** Returns the host's PID namespace domain (`HostFacts.pidDomain`) for Claude session records. */
 function hostPidDomain(): string | undefined {
   if (cachedPidDomain !== undefined) {
@@ -96,6 +122,45 @@ function hostPidDomain(): string | undefined {
   return cachedPidDomain ?? undefined;
 }
 
+/**
+ * The identity of this boot of the machine (`HostFacts.bootId`), which tells a process start counted from one boot
+ * from the same count after another; none where the host does not say.
+ */
+function hostBootId(): string | undefined {
+  const platform = hostPlatformOf(process.platform);
+  if (platform === "linux") {
+    return createLinuxHostFacts().bootId();
+  }
+  if (platform === "darwin") {
+    return createDarwinHostFacts().bootId();
+  }
+  return undefined;
+}
+
+/** The abstract name a launch witness folder's lease is held under on Linux, before the digest of its path. */
+const FOLDER_LEASE_PREFIX = "seatd-pipe-folder-";
+
+/**
+ * The lease one translator holds on a launch witness's folder for as long as it may write to it
+ * (`acp-carried-folders.adapter.ts`), given back by the host when the translator ends; none on a platform seatd does
+ * not run on, where no folder outlives its connection.
+ */
+function hostFolderLease(): PathLease | undefined {
+  const platform = hostPlatformOf(process.platform);
+  if (platform === "linux") {
+    return createAbstractPathLease({ prefix: FOLDER_LEASE_PREFIX });
+  }
+  if (platform === "darwin") {
+    return createFlockPathLease();
+  }
+  return undefined;
+}
+
+/** The form this host writes a process's start in (`ownFormOf`); none on a platform seatd does not run on. */
+function hostStartForm(): ArrivalForm | undefined {
+  return ownFormOf(hostPlatformOf(process.platform) ?? "");
+}
+
 /** Reads `pid`'s recorded process start in Claude Code's platform format (Linux ticks, macOS UTC ctime). */
 function readProcStart(pid: number): Promise<string | undefined> {
   const host = hostProcessFacts();
@@ -109,4 +174,13 @@ function readProcStart(pid: number): Promise<string | undefined> {
   return Promise.resolve(identity.value.start);
 }
 
-export { hostPidDomain, pipeEscape, pipeHost, readProcStart };
+export {
+  hostBootId,
+  hostFolderLease,
+  hostPidDomain,
+  hostProcesses,
+  hostStartForm,
+  pipeEscape,
+  pipeHost,
+  readProcStart,
+};

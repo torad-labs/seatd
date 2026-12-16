@@ -25,6 +25,7 @@ import { runAcpSession } from "./acp-session.service.ts";
 
 const MCP_TOOL_CALL_ID = 7;
 const SUBAGENT_CONV_ID = "e4dc6e80-9057-4747-8077-a50771ba0b00";
+const SPAWN_NAMED = `Created the following subagent:\n{"conversationId":"${SUBAGENT_CONV_ID}"}`;
 
 function subagentCall(
   toolCallId: string,
@@ -67,7 +68,7 @@ function createDelegationAgy(): FakeAgy {
     }
     if (method === "session/prompt") {
       self.emit(subagentCall("sub-in-turn", { prompt: "Read pipe code", role: "Codebase Researcher" }));
-      self.emit(subagentDone("sub-in-turn", ""));
+      self.emit(subagentDone("sub-in-turn", SPAWN_NAMED));
       self.emit(subagentCall("sub-after-turn", { prompt: "Audit tests", role: "Test Auditor" }));
       await Promise.resolve();
       await Promise.resolve();
@@ -99,7 +100,6 @@ async function runDelegationScenario(): Promise<{
   await waitUntil(() => harness.emitted.some((line) => line.type === "result"));
   const resultsBeforePost = harness.emitted.filter((line) => line.type === "result").length;
   const isStoppedBeforeWakeup = subWatch.isStopped("sub-in-turn");
-  subWatch.discover("sub-in-turn", SUBAGENT_CONV_ID);
   subWatch.step("sub-in-turn", { summary: "Inspecting acp-turn.service.ts", toolCards: [] });
   wakeup.emit({
     kind: "wakeup_message",

@@ -24,7 +24,7 @@ import {
 } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
-import { recordField, wireObject } from "./acp-json.policy.ts";
+import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
@@ -32,7 +32,7 @@ import { runAcpSession } from "./acp-session.service.ts";
  * 1. An interrupt disarms early reply-end so Send now waits for `session/cancel` instead of hitting stopping refusal.
  * 2. A refused peer steer never jumps ahead of a queued `priority: "now"` interrupt, and out-of-order peer refusals
  *    preserve send order.
- * 3. `background_tasks` during a cancel returns false and cancelling clears unfinished `local_bash` tracked tasks.
+ * 3. `background_tasks` during a cancel answers false, and the cancel tells the open command's row no end.
  * 4. A `priority: "now"` arriving while a normal turn is opening runs first, and waiting prompts get `enqueue` marks.
  * 5. An active unsolicited `selfTurn` runs human `next` messages immediately while `priority: "now"` cancels `heldPrompt`.
  */
@@ -42,6 +42,8 @@ const CANCELLED: AcpAnswer = { kind: "result", result: { stopReason: "cancelled"
 const SECOND = 2;
 const THIRD = 3;
 const FIFTH = 5;
+/** A command `agy` holds in the foreground. */
+const OPEN_COMMAND = { name: "run_command", title: "sleep 12", kind: "execute" };
 
 function replyOf(emitted: readonly JsonRecord[], requestId: string): JsonRecord | undefined {
   return recordField(recordField(findControlReply(emitted, requestId), "response"), "response");
@@ -134,20 +136,16 @@ test("a refused peer steer never jumps ahead of priority now, and out-of-order p
   expect(afterCancel[2]).toContain("Peer second");
 });
 
-test("background_tasks during cancel returns false and cancelling clears unfinished local_bash tracked tasks", async () => {
+/** A command is open when Desktop interrupts the turn and asks, during the cancel, to move it to the background. */
+async function interruptOpenCommand(): Promise<{
+  readonly emitted: readonly JsonRecord[];
+  readonly resultsBeforeSecondEnd: number;
+}> {
   const firstPrompt = Promise.withResolvers<AcpAnswer>();
   const secondPrompt = Promise.withResolvers<AcpAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => secondPrompt.promise);
   const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
-  agy.emit(
-    updateEnvelope({
-      sessionUpdate: "tool_call",
-      toolCallId: "bash-1",
-      name: "run_command",
-      title: "sleep 12",
-      kind: "execute",
-    }),
-  );
+  agy.emit(updateEnvelope({ sessionUpdate: "tool_call", toolCallId: "bash-1", ...OPEN_COMMAND }));
   await waitUntil(() => world.harness.emitted.some((line) => line.subtype === "task_started"));
   world.stdin.push({
     type: "user",
@@ -169,7 +167,7 @@ test("background_tasks during cancel returns false and cancelling clears unfinis
   firstPrompt.resolve(CANCELLED);
   await waitUntil(() => promptCalls(agy).length === SECOND);
   agyReads(world, SECOND);
-  // Turn 2 has no background work: a planner step must not end Turn 2 early due to a ghost bash-1 task.
+  // The interrupted command is not known to run: a planner step must not end Turn 2 early on its account.
   await emitReply(world, "Still working.");
   await Bun.sleep(UNSTEERED_WAIT_MS);
   const resultsBeforeSecondEnd = countOf(world.harness.emitted, (line) => line.type === "result");
@@ -177,15 +175,27 @@ test("background_tasks during cancel returns false and cancelling clears unfinis
   await waitUntil(() => countOf(world.harness.emitted, (line) => line.type === "result") === SECOND);
   world.stdin.end();
   await world.running;
+  return { emitted: world.harness.emitted, resultsBeforeSecondEnd };
+}
 
-  expect(replyOf(world.harness.emitted, "bg-during-cancel")).toEqual({ backgrounded: false });
+test("background_tasks during a cancel answers false, and the cancel tells the open command's row no end", async () => {
+  const { emitted, resultsBeforeSecondEnd } = await interruptOpenCommand();
+
+  const reply = replyOf(emitted, "bg-during-cancel");
+  expect(reply?.backgrounded).toBe(false);
+  expect(reply?.error_code).toBe("unsupported_request");
   expect(resultsBeforeSecondEnd).toBe(1);
-  expect(
-    world.harness.emitted.some(
-      (line) =>
-        line.subtype === "task_notification" && line.tool_use_id === "bash-1" && line.status === "stopped",
-    ),
-  ).toBe(true);
+  // No exit of the command was seen: its row is told no end, is listed, and says its end is not known.
+  const ofCommand = emitted.filter((line) => line.tool_use_id === "bash-1");
+  const row = ofCommand.find((line) => line.subtype === "task_started");
+  expect(ofCommand.some((line) => line.subtype === "task_notification")).toBe(false);
+  const listed = arrayField(
+    emitted.findLast((line) => line.subtype === "background_tasks_changed"),
+    "tasks",
+  );
+  expect(listed.filter(isJsonRecord).map((task) => task.task_id)).toEqual([row?.task_id]);
+  const said = ofCommand.findLast((line) => line.subtype === "task_progress");
+  expect(stringField(said, "summary")).toContain("not seen to end");
 });
 
 test("priority now arriving while a normal prompt is opening preempts it and writes its enqueue record", async () => {

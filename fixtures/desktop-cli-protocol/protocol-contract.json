@@ -149,6 +149,7 @@
     "system/task_progress",
     "system/task_notification",
     "system/task_updated",
+    "system/background_tasks_changed",
     "system/memory_recall",
     "system/memory_saved",
     "system/file_snapshot",

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { probeChildEnv } from "../_child-env-probe.ts";
+import { createAgyChildren } from "./acp-agy-children.adapter.ts";
 import { parseClaudeArgs } from "./acp-args.policy.ts";
 import { parseAcpBridgeConfig } from "./acp-bridge-config.policy.ts";
 import { createBunAcpConnection } from "./acp-channel.adapter.ts";
@@ -177,4 +178,43 @@ test("close settles pending RPCs immediately even when the child traps SIGTERM",
   expect(await pending).toEqual({ kind: "ended" });
   expect(Date.now() - closedAt).toBeLessThan(MAX_FAST_SETTLE_MS);
   expect((await iterator.next()).done).toBe(true);
+});
+
+/** More than a pipe holds: a write of it to a child that reads nothing cannot be taken whole. */
+const MORE_THAN_A_PIPE = 4_194_304;
+/** An agent that reads nothing of what it is sent, and does not end when it is asked to. */
+const DEAF_AGENT = "trap '' TERM; while :; do sleep 1; done";
+
+test("a write the agent never takes waits no longer once the connection is closed, though the agent still runs", async () => {
+  const children = createAgyChildren((): void => undefined);
+  const started = createBunAcpConnection(parseClaudeArgs([]), {
+    bridge: parseAcpBridgeConfig(["--acp-bin=/bin/sh", "--acp-arg=-c", `--acp-arg=${DEAF_AGENT}`]),
+    cwd: "/tmp",
+    env: shellEnv(),
+    children,
+  });
+  const { connection } = started;
+  try {
+    const stalled = connection?.notifyFlushed?.("session/cancel", {
+      sessionId: "s".repeat(MORE_THAN_A_PIPE),
+    });
+    let isSettled = false;
+    const settled = stalled?.then((isSent): boolean => {
+      isSettled = true;
+      return isSent;
+    });
+    await Bun.sleep(CLOSED_STDIN_SETTLE_MS);
+    // The agent reads nothing, so the write is still waiting; a request made now waits behind it.
+    expect(isSettled).toBe(false);
+    const answer = connection?.request("session/prompt", { sessionId: "s", prompt: [] });
+
+    connection?.close();
+    // Each wait ends once, with the connection: the write as not delivered, the request as ended.
+    expect(await settled).toBe(false);
+    expect(await answer).toEqual({ kind: "ended" });
+    // It was the connection's end that settled them, not the agent's: the agent ignored its signal and still runs.
+    expect(children.held()).toBe(1);
+  } finally {
+    children.endAll();
+  }
 });

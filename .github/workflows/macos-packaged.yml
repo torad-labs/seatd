@@ -1,0 +1,279 @@
+# Checks the two forms seatd-pipe ships in for macOS on GitHub's runner, before any tag is pushed. For each macOS
+# archive a release builds (darwin-arm64, and darwin-x86_64 run under Rosetta 2) it runs the build release.yml runs:
+# scripts/build-pinned.sh with its bun .tool-versions pin and Rust rust-toolchain.toml pin, packing through
+# scripts/pack-release.sh. It unpacks the two archives and runs the Desktop Stop product check
+# (scripts/product-check.ts) against the slim archive's seatd-pipe and the full archive's seatd-pipe, the symlink to
+# the multi-call seatd. It publishes nothing: its token can only read the repository, and a run leaves its logs and
+# the archives it checked as artifacts. These are check builds, named by the commit they were built from; a release's
+# own archives are named by version and come from release.yml.
+#
+# A pull request's run builds the pull request's head commit, not GitHub's merge of it into the base, so the commit a
+# reviewer holds is the one the log names. The first step prints both and fails when another commit was checked out.
+#
+#   gh workflow run macos-packaged.yml --ref <branch>
+#
+# The runner is pinned to macos-15, the image release.yml builds the macOS archives on. It is Apple silicon: the
+# darwin-x86_64 programs are built for the Intel target there and can only run through Rosetta 2. No Intel Mac runs
+# anything here.
+name: macOS packaged check
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read # the checkout; nothing is written or published
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  packaged:
+    name: Packaged (${{ matrix.label }})
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: darwin-arm64
+            label: darwin-arm64
+          - platform: darwin-x86_64
+            label: darwin-x86_64, Rosetta
+    defaults:
+      run:
+        shell: bash
+    env:
+      NO_COLOR: "1"
+      PLATFORM: ${{ matrix.platform }}
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      # Every line a reviewer audits is printed by `say`, which also keeps it in audit.log for the logs artifact.
+      - name: Name the commit and the host
+        id: commit
+        env:
+          PULL_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          logs="$RUNNER_TEMP/macos-packaged-logs"
+          mkdir -p "$logs"
+          say() { printf '%s\n' "$*" | tee -a "$logs/audit.log"; }
+          fail() {
+            printf 'macos-packaged: %s\n' "$*" >&2
+            exit 1
+          }
+          commit="$(git rev-parse HEAD)"
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          expected="${PULL_HEAD:-$GITHUB_SHA}"
+          say "github.sha=$GITHUB_SHA"
+          say "github.event_name=$GITHUB_EVENT_NAME github.ref=$GITHUB_REF"
+          say "pull request head=${PULL_HEAD:-none}"
+          say "checked out=$commit tree=$tree"
+          if [ "$commit" != "$expected" ]; then
+            fail "checked out $commit, where this run is of $expected"
+          fi
+          os="$(sw_vers -productName) $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
+          machine="$(uname -m)"
+          translated="$(sysctl -n sysctl.proc_translated)"
+          say "platform=$PLATFORM runner=$os"
+          say "uname -m: $machine"
+          say "sysctl -n sysctl.proc_translated: $translated"
+          # The cross-target build and the Rosetta proof below are both defined for an Apple silicon host whose own
+          # shell runs natively: on any other, neither "ran natively" nor "ran under Rosetta" could be read off.
+          if [ "$machine" != "arm64" ] || [ "$translated" != "0" ]; then
+            fail "this check needs an Apple silicon runner whose shell is not translated"
+          fi
+          printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure Rosetta 2 for Intel macOS smoke
+        if: ${{ matrix.platform == 'darwin-x86_64' }}
+        shell: bash
+        run: |
+          if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+            sudo softwareupdate --install-rosetta --agree-to-license
+          fi
+
+      # The build of release.yml's "Build and verify release archives" step, with the commit where that step has the
+      # version: the same script, flags and environment, and the Intel target built the same way.
+      - name: Build and pack the archives
+        env:
+          COMMIT: ${{ steps.commit.outputs.commit }}
+        run: |
+          set -euo pipefail
+          logs="$RUNNER_TEMP/macos-packaged-logs"
+          full="seatd-${COMMIT:0:7}-${PLATFORM}"
+          slim="seatd-pipe-${COMMIT:0:7}-${PLATFORM}"
+          if [ "$PLATFORM" = "darwin-x86_64" ]; then
+            SEATD_RELEASE_COMMIT="$COMMIT" CARGO_BUILD_JOBS=4 \
+              scripts/build-pinned.sh --arch darwin-x86_64 --archive "$full" --pipe-archive "$slim" \
+              2>&1 | tee "$logs/build.log"
+          else
+            SEATD_RELEASE_COMMIT="$COMMIT" CARGO_BUILD_JOBS=4 \
+              scripts/build-pinned.sh --archive "$full" --pipe-archive "$slim" \
+              2>&1 | tee "$logs/build.log"
+          fi
+
+      # Each form is unpacked as an install would have it and named as it will be to the check: never a copy, a
+      # renamed binary or a build of its own. What each program is built for is read from the file (lipo, file), and
+      # what it runs as is asked of the program itself, started under the name the check will start it by: on this
+      # Apple silicon host an x86_64 program that says it is translated ran under Rosetta 2, and an arm64 one that
+      # says it is not ran natively.
+      - name: Unpack the archives and identify the programs under test
+        id: programs
+        env:
+          COMMIT: ${{ steps.commit.outputs.commit }}
+        run: |
+          set -euo pipefail
+          logs="$RUNNER_TEMP/macos-packaged-logs"
+          say() { printf '%s\n' "$*" | tee -a "$logs/audit.log"; }
+          fail() {
+            printf 'macos-packaged: %s\n' "$*" >&2
+            exit 1
+          }
+          full="seatd-${COMMIT:0:7}-${PLATFORM}"
+          slim="seatd-pipe-${COMMIT:0:7}-${PLATFORM}"
+          for archive in "dist/rig-archive/${slim}.tar.gz" "dist/rig-archive/${full}.tar.gz"; do
+            sum="$(shasum -a 256 "$archive" | cut -d' ' -f1)"
+            say "archive: $PWD/$archive sha256=$sum"
+          done
+          proof="$(mktemp -d "${RUNNER_TEMP}/seatd-proof.XXXXXX")"
+          mkdir -p "$proof/slim"
+          tar -xzf "dist/rig-archive/${full}.tar.gz" -C "$proof"
+          tar -xzf "dist/rig-archive/${slim}.tar.gz" -C "$proof/slim"
+          slim_launcher="$proof/slim/seatd-pipe"
+          full_launcher="$proof/${full}/seatd-pipe"
+          multicall="$proof/${full}/seatd"
+          if [ ! -f "$slim_launcher" ] || [ -L "$slim_launcher" ] || [ ! -x "$slim_launcher" ]; then
+            fail "the slim archive's seatd-pipe must be an executable file of its own"
+          fi
+          if [ ! -L "$full_launcher" ] || [ "$(readlink "$full_launcher")" != "seatd" ]; then
+            fail "the full archive's seatd-pipe must be a relative symlink to seatd"
+          fi
+          if [ ! -f "$multicall" ] || [ -L "$multicall" ] || [ ! -x "$multicall" ]; then
+            fail "the full archive's seatd must be an executable file"
+          fi
+          say "slim: $slim_launcher (a file of its own)"
+          say "full: $full_launcher -> $(readlink "$full_launcher") (the multi-call seatd)"
+          case "$PLATFORM" in
+            darwin-x86_64)
+              want_archs="x86_64"
+              want_ran="arch=x64 translated=1"
+              rosetta_machine="$(arch -x86_64 /usr/bin/uname -m)"
+              rosetta_translated="$(arch -x86_64 /usr/sbin/sysctl -n sysctl.proc_translated)"
+              say "arch -x86_64 uname -m: $rosetta_machine"
+              say "arch -x86_64 sysctl -n sysctl.proc_translated: $rosetta_translated"
+              if [ "$rosetta_machine" != "x86_64" ] || [ "$rosetta_translated" != "1" ]; then
+                fail "Rosetta 2 does not translate an x86_64 process on this runner"
+              fi
+              ;;
+            darwin-arm64)
+              want_archs="arm64"
+              want_ran="arch=arm64 translated=0"
+              ;;
+            *)
+              fail "no such platform: $PLATFORM"
+              ;;
+          esac
+          # A program built by Bun runs as Bun under BUN_BE_BUN, as release.yml uses it to load the screen engine.
+          # The sysctl it starts is a universal program, which runs as its parent does.
+          probe='
+            const read = Bun.spawnSync(["/usr/sbin/sysctl", "-n", "sysctl.proc_translated"]);
+            console.log("arch=" + process.arch + " translated=" + read.stdout.toString().trim());
+          '
+          identify() {
+            label="$1"
+            launcher="$2"
+            program="$3"
+            archs="$(lipo -archs "$program" | tr -d '[:space:]')"
+            kind="$(file -b "$program")"
+            ran="$(env -i BUN_BE_BUN=1 "$launcher" -e "$probe")"
+            say "$label: lipo -archs $program: $archs"
+            say "$label: file: $kind"
+            say "$label: started as $launcher, it runs as: $ran"
+            if [ "$archs" != "$want_archs" ]; then
+              fail "the $label form is built for $archs, where $PLATFORM is $want_archs alone"
+            fi
+            if [ "$ran" != "$want_ran" ]; then
+              fail "the $label form runs as '$ran', where $PLATFORM on this runner is '$want_ran'"
+            fi
+          }
+          identify slim "$slim_launcher" "$slim_launcher"
+          identify full "$full_launcher" "$multicall"
+          {
+            printf 'slim=%s\n' "$slim_launcher"
+            printf 'full=%s\n' "$full_launcher"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload the archives
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-packaged-archives-${{ matrix.platform }}
+          path: dist/rig-archive/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+      # scripts/product-check.ts runs all five acp-stop-product files against each form, one form after the other
+      # whatever became of the first, and exits 1 unless, for each, the launcher is there, each file ran, and exactly
+      # the check's scenarios ran, all passing and none skipped (scripts/product-check-verdict.ts). The scenarios run
+      # on the Bun the build pinned, which is this host's own; each starts the form's seatd-pipe as it was unpacked.
+      - name: Packaged product check, slim and full
+        env:
+          SLIM_LAUNCHER: ${{ steps.programs.outputs.slim }}
+          FULL_LAUNCHER: ${{ steps.programs.outputs.full }}
+        run: |
+          set -euo pipefail
+          logs="$RUNNER_TEMP/macos-packaged-logs"
+          say() { printf '%s\n' "$*" | tee -a "$logs/audit.log"; }
+          fail() {
+            printf 'macos-packaged: %s\n' "$*" >&2
+            exit 1
+          }
+          if [ -z "$SLIM_LAUNCHER" ] || [ -z "$FULL_LAUNCHER" ]; then
+            fail "a form names no seatd-pipe: slim='$SLIM_LAUNCHER' full='$FULL_LAUNCHER'"
+          fi
+          pin="$(sh scripts/bun-pin.sh)"
+          bun="$PWD/.toolchain/bun-${pin}/bin/bun"
+          bun_version="$("$bun" --version)"
+          bun_archs="$(lipo -archs "$bun" | tr -d '[:space:]')"
+          say "harness: $bun (bun $bun_version, lipo -archs: $bun_archs)"
+          "$bun" scripts/product-check.ts "slim=$SLIM_LAUNCHER" "full=$FULL_LAUNCHER" \
+            2>&1 | tee "$logs/product-check.log"
+          # The script's exit above is the verdict. Its line for each form is what a reviewer reads, so a run in
+          # which it is not there, passing, fails too, and the line is kept with the rest of the audit.
+          counts='\([0-9]+ scenarios: [0-9]+ passed, 0 failed, 0 left out\)'
+          for form in slim full; do
+            passed="^product check \\[${form}\\]: passed ${counts} against "
+            line="$(grep -E "$passed" "$logs/product-check.log" || true)"
+            if [ -z "$line" ]; then
+              fail "the product check printed no passing line for the ${form} form"
+            fi
+            say "$line"
+          done
+
+      - name: Summarize what was checked
+        if: ${{ !cancelled() }}
+        run: |
+          audit="$RUNNER_TEMP/macos-packaged-logs/audit.log"
+          if [ -f "$audit" ]; then
+            {
+              printf '```\n'
+              cat "$audit"
+              printf '```\n'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload the logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-packaged-logs-${{ matrix.platform }}
+          path: ${{ runner.temp }}/macos-packaged-logs
+          if-no-files-found: warn
+          retention-days: 7

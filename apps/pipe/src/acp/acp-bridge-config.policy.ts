@@ -1,5 +1,6 @@
 import type { AgyReadMode } from "../adapters/agy-state/agy-paths.policy.ts";
 import { MODEL_PREFIX } from "./acp-args.policy.ts";
+import { LAUNCHER_FLAGS, type LauncherSaid, launcherSaidOf } from "./acp-launcher-identity.policy.ts";
 import type { PeerSocketMode } from "./acp-peer-record.policy.ts";
 
 /*
@@ -24,8 +25,11 @@ const WHOLE_TOKENS = /^\d+$/u;
 const AGY_READS = "--agy-reads";
 const EXTRA_SETTINGS = "--extra-settings";
 const PEER_SOCKET = "--peer-socket";
-/** Flags whose value is a word: written bare they take none, so the value reader refuses them by name. */
-const WORD_FLAGS = new Set([AGY_READS, PEER_SOCKET]);
+/**
+ * Flags whose value is a word: written bare they take none, so the value reader refuses them by name. A launcher's
+ * flags are among them: one written bare was still given, and is read as said in no usable way, never as not said.
+ */
+const WORD_FLAGS = new Set([AGY_READS, PEER_SOCKET, ...LAUNCHER_FLAGS]);
 
 const ACP_FLAGS = new Set([
   AGY_READS,
@@ -41,11 +45,13 @@ const ACP_FLAGS = new Set([
   "--acp-schedule-owner",
   "--acp-launch-witness",
   "--acp-mcp-folder",
+  ...LAUNCHER_FLAGS,
   EXTRA_SETTINGS,
 ]);
 const CODEX_FLAGS = new Set([AGY_READS, "--codex-bin", "--codex-prefix"]);
 
-interface AcpBridgeConfig {
+/** What the launcher that started the translator said of itself (`acp-launcher-identity.policy.ts`) is part of it. */
+interface AcpBridgeConfig extends Partial<LauncherSaid> {
   readonly prefix: string;
   readonly binary: string;
   readonly binaryArgs: readonly string[];
@@ -270,6 +276,7 @@ function parseAcpBridgeConfig(argv: readonly string[], homeDir?: string | undefi
       .map((path) => expandHomePath(path, homeDir)),
     // Only the boundary the translator's own flags end at: past `--`, a `--stands-in-for` is an operand's text.
     isLaunched: isStandInFlag(boundary),
+    ...launcherSaidOf(values),
     restArgv,
   };
 }

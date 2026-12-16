@@ -57,4 +57,4 @@ async function writeReview(brain: string, id: string, ...steps: string[]): Promi
   );
 }
 
-export { POLL_MS, spawnForReview, subagentFixture, waitFor, writeReview };
+export { POLL_MS, REVIEW_PROMPT, spawnForReview, subagentFixture, waitFor, writeReview };
