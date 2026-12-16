@@ -15,7 +15,8 @@ import { createSessionLookups, folderMarksOf, type SessionLookups, seatMarksOf }
  * Each running seat's harness session as the names that follow it read it (33-session-names.md sections 2 to 4):
  * the session the seat's process runs, as its transcript lookup binds it (26-session-identity.md), the file its
  * harness keeps its names in, as its profile's `sessions.name` says, and the names that file holds, read as it grows.
- * The watch's reads look a seat's session up again only when the seat changed (session-lookups.ts).
+ * The watch's reads look a seat's session up again when the seat or its folder changed, and once a minute
+ * (session-lookups.ts).
  */
 
 const KIBIBYTE = 1024;

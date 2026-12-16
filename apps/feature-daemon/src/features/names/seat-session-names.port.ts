@@ -8,8 +8,8 @@ import type { SeatName } from "#kernel/seat-name.ts";
 export interface SeatSessionNames {
   /**
    * The running seats whose harness names its sessions, by the names their processes were launched under. Each call
-   * begins one reading of them: within it a seat's session is looked up at most once, and not at all while nothing
-   * about the seat has changed since it was last looked up.
+   * begins one reading of them: within it a seat's session is looked up at most once, and while nothing about the
+   * seat or its folder has changed, at most once a minute.
    */
   seats(): readonly SeatName[];
   /**

@@ -22,8 +22,9 @@ import {
 
 /*
  * What following each running seat's session name costs, and what it still sees (33-session-names.md section 4). An
- * idle seat's session is not looked up again while nothing about the seat has changed: a change shows first in its
- * process, its screen, its binding, its declaration or its profile. The process table is the edge every lookup reads,
+ * idle seat's session is looked up again only when something about the seat has changed, which shows first in its
+ * process, its screen, its binding, its declaration, its profile or its folder, and once a minute for what none of
+ * those show, such as a lookup that could not tell. The process table is the edge every lookup reads,
  * so its reads are what is counted, against seats of a program that has no session name to follow. Only the PTY (sim
  * seats), the process table and the clock are fakes; the transcripts are files the test writes where Claude Code does.
  */
