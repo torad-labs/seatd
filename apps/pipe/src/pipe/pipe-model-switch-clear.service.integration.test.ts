@@ -3,7 +3,7 @@ import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { answerDrain } from "./_pipe-clear-scene.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { inScene, PROGRAM, SCOPE, until } from "./_pipe-scene.ts";
-import { cliArgv, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
+import { acceptSwitch, cliArgv, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
 import { DESKTOP_SESSION, INITIALIZE, PLAIN_ARGS, SESSION_ID, SET_TRANSLATOR } from "./_pipe-turn-scene.ts";
 import { runPipe } from "./pipe-run.service.ts";
 
@@ -177,11 +177,13 @@ test("multiple clears across model swaps always resume the newest conversation",
 
     host.send(`${SET_TRANSLATOR}\n`);
     await until(() => host.started.length === SECOND_LAUNCH, "first swap to translator");
+    await acceptSwitch(host.started[1], "r1");
     host.send(`${SET_PLAIN}\n`);
     await answerDrain(host.started[1]);
     await until(() => host.started.length === THIRD_LAUNCH, "swap back to plain Claude");
     host.started[2]?.say(initFrame(SECOND_CLEARED_ID));
     await until(() => desktop.seen().some((line) => line.includes(SECOND_CLEARED_ID)), "second clear init");
+    await acceptSwitch(host.started[2], "r2");
 
     host.send(`${SET_TRANSLATOR_AGAIN}\n`);
     await until(() => host.started.length === FOURTH_LAUNCH, "second swap to translator");

@@ -19,6 +19,7 @@ import {
   queueMessage,
   resultFor,
 } from "./_pipe-switch-queued-scene.ts";
+import { acceptSwitch } from "./_pipe-switch-scene.ts";
 
 test("a clear behind a queued switch to native Claude goes to the replacement, not the retiring translator", async () => {
   await onSession(
@@ -39,6 +40,8 @@ test("a clear behind a queued switch to native Claude goes to the replacement, n
       first?.say(echoOf(MESSAGE));
       first?.say(resultFor(MESSAGE));
       await answerDrain(first);
+      await until(() => host.started.length === 2, "the replacement started");
+      await acceptSwitch(host.started[1], "r-fable");
       await until(() => inputOf(host.started[1]).includes(later), "the replacement received all held input");
       const [, native] = host.started;
       expect(

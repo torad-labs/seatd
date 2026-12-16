@@ -43,11 +43,12 @@ test("a model switch lets the queued message finish once in the original program
       await oldProgramAnswers(scene, "during-M");
       first?.say(resultFor(MESSAGE));
       await answerDrain(first);
-      await until(() => inputOf(host.started[1]).includes(LATER), "later message reached the replacement");
+      await until(() => inputOf(host.started[1]).includes(SET_FABLE), "the replacement read the switch");
       const [, fresh] = host.started;
       const answer = '{"type":"control_response","response":{"subtype":"success","request_id":"r-fable"}}';
       fresh?.say(answer);
       await until(() => seen().includes(answer), "Desktop received the model selection answer");
+      await until(() => inputOf(fresh).includes(LATER), "later message reached the replacement");
       expect(seen().filter((line) => line.includes('"type":"result"'))).toEqual([
         resultFor("brief-1"),
         resultFor(MESSAGE),
