@@ -43,12 +43,20 @@ function isAnswerFresh(core: SeatCore): boolean {
   return answeredAt !== undefined && core.deps.clock.monotonicMs() - answeredAt < CAPACITY_RECHECK_MS;
 }
 
-/** Asks the host once and releases the held callers by its answer; then asks once more if a change asked meanwhile. */
+/**
+ * Asks the host once and releases the held callers by its answer; then asks once more if a change asked meanwhile, or
+ * if a scan was already in flight as the question was asked: that scan began before the question, so it may still list
+ * a scope that ended since, and joining it is no answer to what a spawn asked now would learn.
+ */
 async function askOnce(core: SeatCore): Promise<void> {
+  const joinsScanInFlight = core.survivorScan !== undefined;
   try {
     await prepareCapacity(core);
     core.capacityAnsweredAtMs = core.deps.clock.monotonicMs();
     releaseCapacityWaiters(core);
+    if (joinsScanInFlight) {
+      core.isCapacityAskDue = true;
+    }
   } finally {
     core.capacityAsk = undefined;
     if (core.isCapacityAskDue) {

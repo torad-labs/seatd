@@ -411,9 +411,11 @@ owns it: `seat-capacity.service.ts` counts and releases, `seat-capacity-wait.ser
   announces itself to no one, so while any caller waits the service also asks every five seconds, and stops once no
   one waits. A caller's deadline answers by the same test, so `full` is never said of an open slot.
 - **The host asked once, however many wait.** One question is out at a time. A change that asks while it is out
-  has one more asked once it answers, so the answer it gets is never older than the change. A caller arriving
-  within five seconds of the last answer reuses it rather than asking again, so a crowd of callers, or the CLI's
-  next round, costs the host one question per period. A spawn's own admission still asks as it always did.
+  has one more asked once it answers, and so does a question that joins a scan already in flight, since that scan
+  began before the question and may still list a scope that ended since: the answer it gets is never older than the
+  change. A caller arriving within five seconds of the last answer reuses it rather than asking again, so a crowd
+  of callers, or the CLI's next round, costs the host one question per period. A spawn's own admission still asks
+  as it always did.
 - **A hint, not a reservation.** One opening answers every caller held, and the next spawn decides. There is no
   queue and no fairness promise, and admission itself is unchanged.
 - **Nothing kept for a caller that is gone.** A caller is held at most until its deadline (at most `MAX_WAIT_MS`, so

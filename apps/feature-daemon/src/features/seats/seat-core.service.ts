@@ -130,7 +130,10 @@ export interface SeatCore {
   capacityRecheck: TimerId | undefined;
   /** The held callers' question to the host while it is out, which arriving callers join instead of asking again. */
   capacityAsk: Promise<void> | undefined;
-  /** Whether a change asked while the question was out, so one more is asked once it is answered. */
+  /**
+   * Whether a change asked while the question was out, or the question joined a scan already in flight, so one more
+   * is asked once it is answered.
+   */
   isCapacityAskDue: boolean;
   /** When the host last answered the callers' question, on the monotonic clock; an arrival within a period reuses it. */
   capacityAnsweredAtMs: number | undefined;
