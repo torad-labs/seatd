@@ -13,7 +13,8 @@ const PERMISSIONS_REFUSAL = "Unsupported permissions; no settings changed.";
 
 /** What a permissions write held that the session does not take. Names only; rules and folders never travel here. */
 interface RuleRefusal {
-  readonly hasObject: boolean;
+  /** Where the write stopped being an object: the settings, or `permissions` inside them. Undefined when neither. */
+  readonly notObject: "settings" | "permissions" | undefined;
   /** Top-level settings keys that came beside `permissions`. */
   readonly otherKeys: readonly string[];
   /** Permission kinds that are neither `ask` nor `deny`. */
@@ -36,7 +37,7 @@ function inspectLaunchRules(settings: unknown): RuleInspection {
   if (!isJsonRecord(settings)) {
     return {
       change: undefined,
-      refusal: { hasObject: false, otherKeys: [], refusedKinds: [], refusedRuleKinds: [] },
+      refusal: { notObject: "settings", otherKeys: [], refusedKinds: [], refusedRuleKinds: [] },
     };
   }
   const otherKeys = Object.keys(settings).filter((key) => key !== PERMISSIONS);
@@ -44,7 +45,7 @@ function inspectLaunchRules(settings: unknown): RuleInspection {
   if (rules === undefined) {
     return {
       change: undefined,
-      refusal: { hasObject: false, otherKeys, refusedKinds: [], refusedRuleKinds: [] },
+      refusal: { notObject: "permissions", otherKeys, refusedKinds: [], refusedRuleKinds: [] },
     };
   }
   const change: { shouldAsk?: boolean; isDenied?: boolean } = {};
@@ -62,7 +63,10 @@ function inspectLaunchRules(settings: unknown): RuleInspection {
     }
   }
   if (otherKeys.length > 0 || refusedKinds.length > 0 || refusedRuleKinds.length > 0) {
-    return { change: undefined, refusal: { hasObject: true, otherKeys, refusedKinds, refusedRuleKinds } };
+    return {
+      change: undefined,
+      refusal: { notObject: undefined, otherKeys, refusedKinds, refusedRuleKinds },
+    };
   }
   return { change, refusal: undefined };
 }
@@ -79,7 +83,10 @@ function launchRuleRefusalOf(settings: unknown): string {
   if (refusal === undefined) {
     return parts.join(" ");
   }
-  if (!refusal.hasObject) {
+  if (refusal.notObject === "settings") {
+    parts.push("The write's settings were not an object.");
+  }
+  if (refusal.notObject === "permissions") {
     parts.push("permissions was not an object.");
   }
   if (refusal.refusedKinds.length > 0) {

@@ -4,7 +4,8 @@ import { isJsonRecord } from "./acp-json.policy.ts";
  * What a refused settings write says about itself. Desktop writes the refusal into its own log, so the text names
  * what was not applied (the keys of the write) and never a value: a rule text, a folder or any setting can be
  * private. Key names come from the other side, so the list is capped, each name is cut and stripped to a plain
- * name, and the list is sorted so the same write always reads the same.
+ * name, and the list is sorted so the same write always reads the same. Stripping can make two different keys print
+ * alike, so a list is never an exact count of distinct keys.
  */
 
 const MAX_LISTED_NAMES = 8;
@@ -67,7 +68,7 @@ function settingsRefusalOf(settings: unknown): string {
     parts.push(`${EFFORT_KEY} needs a non-empty text value.`);
   } else if (keys.includes(EFFORT_KEY)) {
     parts.push(
-      `${NOTHING_APPLIED}, ${EFFORT_KEY} included; agy takes ${EFFORT_KEY} only as the write's sole key.`,
+      `${NOTHING_APPLIED}, ${EFFORT_KEY} included; this translator passes ${EFFORT_KEY} to agy only when it is the write's sole key.`,
     );
   } else {
     parts.push(`${NOTHING_APPLIED}.`);

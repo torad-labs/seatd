@@ -155,6 +155,22 @@ test("a failure after approval reaches the caller without becoming an approval f
 
 const START = "mcp__ccd_session__start_session";
 
+test("a deny rule the session took is in force: the launch is refused without asking Desktop", async () => {
+  const world = await openWorld();
+  try {
+    world.stdin.push(
+      controlLine("deny-1", { subtype: "apply_flag_settings", settings: { permissions: { deny: [START] } } }),
+    );
+    await waitUntil(() => findControlReply(world.emitted, "deny-1") !== undefined);
+    expect(recordField(findControlReply(world.emitted, "deny-1"), "response")?.subtype).toBe("success");
+    expect(await world.call()).toMatchObject({ result: { isError: true } });
+    expect(requests(world.emitted, "can_use_tool")).toHaveLength(0);
+    expect(requests(world.emitted, "mcp_message")).toHaveLength(0);
+  } finally {
+    await world.close();
+  }
+});
+
 test("a launch rule governs suggested sessions too, and a deny supersedes an outstanding ask", async () => {
   const world = await openWorld();
   try {

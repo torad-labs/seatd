@@ -34,3 +34,12 @@ test("a permissions write the session takes has no refusal to name, and one it r
   expect(launchRuleChange({ permissions: { allow: [] } })).toBeUndefined();
   expect(launchRuleRefusalOf({ permissions: { allow: [] } })).toContain("Permission kinds refused: allow.");
 });
+
+test("each way a permissions write is not an object has its own sentence", () => {
+  const ofSettings = launchRuleRefusalOf("x");
+  expect(ofSettings).toContain("The write's settings were not an object.");
+  expect(ofSettings).not.toContain("permissions was not an object");
+  const ofPermissions = launchRuleRefusalOf({ permissions: "x" });
+  expect(ofPermissions).toContain("permissions was not an object.");
+  expect(ofPermissions).not.toContain("settings were not an object");
+});
