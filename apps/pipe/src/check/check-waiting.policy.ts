@@ -1,5 +1,6 @@
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
+import { stepsOf, stepsRunningAt } from "./check-steps.policy.ts";
 import type { Observation, SentMessage } from "./check-timeline.types.ts";
 
 /*
@@ -10,7 +11,6 @@ import type { Observation, SentMessage } from "./check-timeline.types.ts";
  */
 
 const MS_PER_SECOND = 1000;
-const ENDED_STATUSES: ReadonlySet<string> = new Set(["completed", "failed", "cancelled"]);
 
 function seconds(milliseconds: number): string {
   return `${(milliseconds / MS_PER_SECOND).toFixed(1)} s`;
@@ -66,21 +66,8 @@ function unansweredPrompts(
 
 /** Commands the agent said it started and had not said ended by then. */
 function runningCommands(seen: readonly Observation[], at: number): readonly string[] {
-  const started = new Map<string, { title: string; at: number }>();
-  for (const line of seen.filter((entry) => entry.source === "fromAgent")) {
-    const update = recordField(recordField(line.record, "params"), "update");
-    const id = stringField(update, "toolCallId");
-    const kind = stringField(update, "sessionUpdate");
-    const status = stringField(update, "status") ?? "";
-    if (id !== undefined && kind === "tool_call") {
-      started.set(id, { title: stringField(update, "title") ?? "a command", at: line.at });
-    }
-    if (id !== undefined && ENDED_STATUSES.has(status)) {
-      started.delete(id);
-    }
-  }
-  return [...started.values()].map(
-    (command) => `the agent's ${JSON.stringify(command.title)}, running for ${seconds(at - command.at)}`,
+  return stepsRunningAt(stepsOf(seen), at).map(
+    (step) => `the agent's ${JSON.stringify(step.title)}, running for ${seconds(at - step.startAt)}`,
   );
 }
 

@@ -177,6 +177,7 @@ function timesAndBoundsOf(reader: FieldReader): Pick<AgentCheck, "times" | "boun
       turnEndMs: millisecondsOf(bounds, "turnEndMs"),
       givenMs: millisecondsOf(bounds, "givenMs"),
       readMs: millisecondsOf(bounds, "readMs"),
+      afterStepMs: millisecondsOf(bounds, "afterStepMs"),
       answerMs: millisecondsOf(bounds, "answerMs"),
     },
   };

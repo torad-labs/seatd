@@ -228,8 +228,12 @@ test("a measure the check stopped watching before its bound is unanswered, not f
   });
 
   expect(answer.verdict).toBe("unanswered");
-  expect(answer.measures.map((measure) => [measure.name, measure.verdict])).toEqual([
-    ["given to the agent", "passed"],
-    ["read by the agent", "unanswered"],
+  expect(answer.measures.map((measure) => [measure.name, measure.verdict, measure.isInformation])).toEqual([
+    ["given to the agent", "passed", false],
+    ['read after the agent\'s "sleep 45" ended', "unanswered", false],
+    ["read by the agent", "passed", true],
   ]);
+  expect(answer.measures[1]?.note).toBe(
+    'the agent\'s "sleep 45" had not ended when the check stopped watching',
+  );
 });

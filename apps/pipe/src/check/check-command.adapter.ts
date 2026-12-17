@@ -1,7 +1,9 @@
 import { placeRoot } from "@seatd/client/root-finder";
 import { readTextSync, removeFolderSync } from "../adapters/host-files/check-files.adapter.ts";
 import { writePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
+import { answerKeptRun } from "./check-answer.adapter.ts";
 import { type CheckArgs, parseCheckArgs } from "./check-args.policy.ts";
+import type { AgentChecks } from "./check-data.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
 import {
   agentFileOn,
@@ -12,9 +14,10 @@ import {
   writeAttempt,
 } from "./check-host.adapter.ts";
 import { loadChecks, selectedChecks } from "./check-load.adapter.ts";
+import { verdictOf } from "./check-measure.policy.ts";
 import { runOne } from "./check-one.adapter.ts";
 import type { CheckOutcome } from "./check-record.types.ts";
-import { reportJson, reportLines } from "./check-report.policy.ts";
+import { answeredAgainLines, reportJson, reportLines } from "./check-report.policy.ts";
 import { agentCheckLine, pipeBuildsLine, type StatusLine } from "./check-status.policy.ts";
 import { dueAt } from "./check-trigger.policy.ts";
 
@@ -163,6 +166,21 @@ async function runChecks(
   return Math.max(code, after);
 }
 
+/** A kept run's questions answered again; the exit is as a run's would be. */
+function answerAgain(
+  folder: string,
+  input: { readonly args: CheckArgs; readonly checks: AgentChecks["checks"] },
+): number {
+  const answered = answerKeptRun(folder, input.checks);
+  if (answered.problem !== undefined) {
+    process.stderr.write(`seatd-pipe --check --answer: ${answered.problem}\n`);
+    return USAGE_EXIT;
+  }
+  answeredAgainLines({ folder, questions: answered.questions, isJson: input.args.isJson }).forEach(write);
+  const outcome = verdictOf(answered.questions.map((question) => question.verdict));
+  return EXITS[outcome];
+}
+
 async function runCheckCommand(argv: readonly string[]): Promise<number> {
   const parsed = parseCheckArgs(argv);
   if (!parsed.ok) {
@@ -178,6 +196,9 @@ async function runCheckCommand(argv: readonly string[]): Promise<number> {
   const loaded = loadChecks(placed.value);
   for (const problem of loaded.problems) {
     process.stderr.write(`seatd-pipe --check: ${problem}\n`);
+  }
+  if (args.answer !== undefined) {
+    return answerAgain(args.answer, { args, checks: loaded.checks });
   }
   const checks = selectedChecks(loaded, args.target);
   if (args.isStatus) {

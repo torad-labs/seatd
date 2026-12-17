@@ -1,6 +1,7 @@
 import type { AgentCheck, ScenarioName } from "./check-data.types.ts";
 import { type Driving, playScenario, sendRequest } from "./check-driver.service.ts";
 import { resultAt, sentAt } from "./check-events.policy.ts";
+import { unanswered } from "./check-measure.policy.ts";
 import { answerQuestion, QUESTIONS } from "./check-questions.policy.ts";
 import type { QuestionResult, ScenarioRun } from "./check-result.types.ts";
 import type { CheckSession } from "./check-session.port.ts";
@@ -26,6 +27,8 @@ interface RunResult {
   readonly questions: readonly QuestionResult[];
   /** Why the agent could not be run, when no scenario was played. */
   readonly notRun: string | undefined;
+  /** What each scenario sent, which a kept run keeps so its questions can be answered again. */
+  readonly runs: readonly ScenarioRun[];
 }
 
 /** Waits for the agent to come to rest after a scenario; says why it did not, when it did not. */
@@ -74,16 +77,12 @@ async function playFrom(
 
 function notPlayed(name: ScenarioName, reason: string): QuestionResult {
   const { id, asks } = QUESTIONS[name];
-  const measure = {
-    name: "not played",
-    ms: undefined,
-    isEndSeen: false,
-    boundMs: 0,
-    verdict: "unanswered" as const,
-    note: reason,
-    waitingBehind: [],
+  return {
+    id,
+    asks,
+    verdict: "unanswered",
+    measures: [unanswered("not played", { boundMs: 0, note: reason })],
   };
-  return { id, asks, verdict: "unanswered", measures: [measure] };
 }
 
 /** Runs every scenario in `names` over the open session and answers each question from what was seen. */
@@ -105,7 +104,7 @@ async function runScenarios(
   });
   if (conversation === undefined) {
     const notRun = `${check.agent} opened no conversation within ${check.times.startMs / MS_PER_SECOND} s`;
-    return { questions: [], notRun };
+    return { questions: [], notRun, runs: [] };
   }
   const runs: ScenarioRun[] = [];
   const stopped = await playFrom(driving, { names: input.names, index: 0, runs });
@@ -117,7 +116,7 @@ async function runScenarios(
     }
     return answerQuestion(timeline, { check, run });
   });
-  return { questions, notRun: undefined };
+  return { questions, notRun: undefined, runs };
 }
 
 export type { OpenSession, RunResult };

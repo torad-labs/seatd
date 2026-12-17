@@ -27,7 +27,13 @@
     "backgroundCommand": "sleep 45",
     "backgroundMs": 45000,
     "times": { "startMs": 90000, "scenarioMs": 300000, "quietMs": 5000 },
-    "bounds": { "turnEndMs": 10000, "givenMs": 5000, "readMs": 30000, "answerMs": 3000 },
+    "bounds": {
+      "turnEndMs": 10000,
+      "givenMs": 5000,
+      "readMs": 30000,
+      "afterStepMs": 30000,
+      "answerMs": 3000
+    },
     "next": { "text": "Seatd check {marker}. Reply right now with exactly the word PONG.", "reply": "PONG" },
     "steer": {
       "text": "Seatd check {marker}. Also include the word ALPHA in your final reply.",

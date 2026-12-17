@@ -4,11 +4,13 @@ import {
   removeFolderSync,
 } from "../adapters/host-files/check-files.adapter.ts";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
+import { writePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import { SCENARIO_NAMES } from "./check-data.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
 import { agentFileOn, appendRecord, thisBuild } from "./check-host.adapter.ts";
+import { KEPT_RUNS_FILE, keptRunsText } from "./check-kept.policy.ts";
+import { verdictOf } from "./check-measure.policy.ts";
 import type { ProcessRow } from "./check-processes.policy.ts";
-import { verdictOf } from "./check-questions.policy.ts";
 import type { CheckOutcome, CheckRecord, CheckTrigger } from "./check-record.types.ts";
 import type { ReportFacts } from "./check-report.policy.ts";
 import type { QuestionResult } from "./check-result.types.ts";
@@ -124,7 +126,7 @@ async function runOne(run: OneRun, realAgent: string): Promise<ReportFacts> {
   });
   const close = closerOf(session);
   const release = onStopSignals(close, { path: folder, isKept: run.keep !== undefined });
-  let result: RunResult = { questions: [], notRun: "the run ended before it began" };
+  let result: RunResult = { questions: [], notRun: "the run ended before it began", runs: [] };
   let left: readonly ProcessRow[] = [];
   try {
     result = await runScenarios(session, {
@@ -138,6 +140,9 @@ async function runOne(run: OneRun, realAgent: string): Promise<ReportFacts> {
     release();
     if (run.keep === undefined) {
       removeFolderSync(folder);
+    } else {
+      const runs = keptRunsText({ harness: run.check.harness, runs: result.runs });
+      writePrivateFileSync(`${folder}/${KEPT_RUNS_FILE}`, new TextEncoder().encode(runs));
     }
   }
   const record = recordOf(run, { result, version: session.agentVersion(), at });

@@ -44,6 +44,7 @@ test("an override changes only the fields it names", () => {
     turnEndMs: 10_000,
     givenMs: 1500,
     readMs: 30_000,
+    afterStepMs: 30_000,
     answerMs: 3000,
   });
 });

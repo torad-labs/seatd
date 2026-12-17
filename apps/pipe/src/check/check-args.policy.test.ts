@@ -17,6 +17,7 @@ test("a bare check is the person's own run of every check", () => {
       target: undefined,
       keep: undefined,
       root: undefined,
+      answer: undefined,
       trigger: "command",
     },
   });
@@ -33,6 +34,7 @@ test("a named check, JSON, a kept run and a root, each value written either way"
       target: "agy",
       keep: "/tmp/run",
       root: "/tmp/root",
+      answer: undefined,
       trigger: "command",
     },
   });
@@ -43,6 +45,13 @@ test("an installer's and a session's starts are named by --trigger", () => {
   expect(parseCheckArgs(["--trigger=agentChange"])).toMatchObject({
     ok: true,
     args: { trigger: "agentChange" },
+  });
+});
+
+test("a kept run is answered again by --answer, without running a check", () => {
+  expect(parseCheckArgs(["--answer", "/tmp/run/kept", "--json"])).toMatchObject({
+    ok: true,
+    args: { isStatus: false, isJson: true, answer: "/tmp/run/kept" },
   });
 });
 

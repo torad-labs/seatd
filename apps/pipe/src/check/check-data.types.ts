@@ -46,8 +46,13 @@ interface CheckBounds {
   readonly turnEndMs: number;
   /** From Desktop sending a message to the translator giving it to the agent. */
   readonly givenMs: number;
-  /** From Desktop sending a message to the agent recording that it read it. */
+  /** After a turn, from Desktop sending a message to the agent recording that it read it. */
   readonly readMs: number;
+  /**
+   * Mid-turn, from the end of the step the agent was in when the message reached it (or from its arrival, when the
+   * agent was in none) to the agent recording that it read it. The agent's own step length is never judged.
+   */
+  readonly afterStepMs: number;
   /** From Desktop's control request to its answer. */
   readonly answerMs: number;
 }

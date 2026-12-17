@@ -29,7 +29,10 @@ interface Measure {
   /** The time measured; when the end was never seen, how long the check watched for it. */
   readonly ms: number | undefined;
   readonly isEndSeen: boolean;
-  readonly boundMs: number;
+  /** The bound it is judged against; none for a time shown for information. */
+  readonly boundMs: number | undefined;
+  /** Shown beside the judged times and never judged: it changes no verdict. */
+  readonly isInformation: boolean;
   readonly verdict: Verdict;
   /** Why the measure could not be taken, when it could not. */
   readonly note: string | undefined;

@@ -7,10 +7,11 @@ import type { CheckTrigger } from "./check-record.types.ts";
 
 const CHECK_USAGE =
   "usage: seatd-pipe --check [HARNESS|AGENT] [--json] [--keep DIR] [--root DIR]\n" +
-  "       seatd-pipe --check --status [--json] [--root DIR]";
+  "       seatd-pipe --check --status [--json] [--root DIR]\n" +
+  "       seatd-pipe --check --answer KEPT_RUN [--json] [--root DIR]";
 /** A flag and its value written as one word, `--flag=value`: the first `=` splits them. */
 const INLINE_VALUE = /[=](?<value>.*)/su;
-const VALUE_FLAGS: ReadonlySet<string> = new Set(["--keep", "--root", "--trigger"]);
+const VALUE_FLAGS: ReadonlySet<string> = new Set(["--keep", "--root", "--trigger", "--answer"]);
 const TRIGGERS: ReadonlyMap<string, CheckTrigger> = new Map<string, CheckTrigger>([
   ["command", "command"],
   ["install", "install"],
@@ -22,6 +23,8 @@ interface CheckArgs {
   readonly isJson: boolean;
   /** A harness id or an agent name; undefined means every check. */
   readonly target: string | undefined;
+  /** A kept run to answer again with the check data in force now, instead of running the agent. */
+  readonly answer: string | undefined;
   /** Where to keep the run's record; undefined removes it when the run ends. */
   readonly keep: string | undefined;
   readonly root: string | undefined;
@@ -79,6 +82,7 @@ function parseCheckArgs(args: readonly string[]): ParsedArgs {
       isStatus: flags.includes("--status"),
       isJson: flags.includes("--json"),
       target: targets[0],
+      answer: split.values.get("--answer"),
       keep: split.values.get("--keep"),
       root: split.values.get("--root"),
       trigger,

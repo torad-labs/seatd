@@ -28,7 +28,10 @@ function secondsOf(ms: number): string {
 }
 
 function measureText(measure: Measure): string {
-  const bound = `bound ${secondsOf(measure.boundMs)}`;
+  let bound = "information, not judged";
+  if (measure.boundMs !== undefined) {
+    bound = `bound ${secondsOf(measure.boundMs)}`;
+  }
   if (measure.ms === undefined) {
     return `${measure.name}: not measured, ${measure.note ?? "no reason recorded"}`;
   }
@@ -83,11 +86,37 @@ function measureJson(measure: Measure): JsonRecord {
     name: measure.name,
     ms: measure.ms ?? null,
     isEndSeen: measure.isEndSeen,
-    boundMs: measure.boundMs,
+    boundMs: measure.boundMs ?? null,
+    isInformation: measure.isInformation,
     verdict: measure.verdict,
     note: measure.note ?? null,
     waitingBehind: [...measure.waitingBehind],
   };
+}
+
+function questionJson(question: QuestionResult): JsonRecord {
+  return {
+    id: question.id,
+    asks: question.asks,
+    verdict: question.verdict,
+    measures: question.measures.map(measureJson),
+  };
+}
+
+/** A kept run answered again: one line per question and a closing line, or the same as one JSON line. */
+function answeredAgainLines(input: {
+  readonly folder: string;
+  readonly questions: readonly QuestionResult[];
+  readonly isJson: boolean;
+}): readonly string[] {
+  if (input.isJson) {
+    return [JSON.stringify({ answeredAgain: input.folder, questions: input.questions.map(questionJson) })];
+  }
+  const passed = input.questions.filter((question) => question.verdict === "passed").length;
+  return [
+    ...input.questions.map(questionLine),
+    `${passed} of ${input.questions.length} passed; answered again from ${input.folder} with the check data in force now`,
+  ];
 }
 
 function reportJson(facts: ReportFacts): string {
@@ -105,12 +134,7 @@ function reportJson(facts: ReportFacts): string {
     outcome: record.outcome,
     reason: record.reason ?? null,
     conversation: facts.conversation ?? null,
-    questions: facts.questions.map((question) => ({
-      id: question.id,
-      asks: question.asks,
-      verdict: question.verdict,
-      measures: question.measures.map(measureJson),
-    })),
+    questions: facts.questions.map(questionJson),
     left: facts.left.map((entry) => entry.pid),
     recordFile: facts.recordFile ?? null,
     kept: facts.kept ?? null,
@@ -119,4 +143,4 @@ function reportJson(facts: ReportFacts): string {
 }
 
 export type { ReportFacts };
-export { reportJson, reportLines };
+export { answeredAgainLines, reportJson, reportLines };
