@@ -1,23 +1,13 @@
 import type { APIResponse, Page, Route, WebSocketRoute } from "playwright";
+import { Observed } from "./_browser-observed.adapter.ts";
+import { RosterHold } from "./_browser-roster-hold.adapter.ts";
 
 type WireMessage = Parameters<WebSocketRoute["send"]>[0];
 const FRAME_HEADER_BYTES = 4;
-const WAIT_MS = 15_000;
-const POLL_MS = 20;
 const PAIR_URL = "**/api/pair";
 const HTTP_OK = 200;
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
-
-async function until(read: () => boolean, description: string): Promise<void> {
-  const deadline = Date.now() + WAIT_MS;
-  while (!read() && Date.now() < deadline) {
-    await Bun.sleep(POLL_MS);
-  }
-  if (!read()) {
-    throw new Error(`No ${description} observed through the browser transport.`);
-  }
-}
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -69,6 +59,7 @@ class HeldExchange {
   readonly #server: WireMessage[] = [];
   readonly #reader = wireReader();
   readonly replies: unknown[] = [];
+  readonly #observed = new Observed();
   #browser: WebSocketRoute | undefined;
   #upstream: WebSocketRoute | undefined;
   #isRequestHeld: boolean;
@@ -88,6 +79,7 @@ class HeldExchange {
   bind(browser: WebSocketRoute, upstream: WebSocketRoute): void {
     this.#browser = browser;
     this.#upstream = upstream;
+    this.#observed.changed();
   }
 
   send(message: WireMessage): void {
@@ -104,18 +96,16 @@ class HeldExchange {
     }
     this.#server.push(message);
     this.replies.push(...this.#reader.read(message));
+    this.#observed.changed();
     return true;
   }
 
   waitForRequest(): Promise<void> {
-    return until(() => this.#browser !== undefined, `${this.#verb} request for ${this.#seat}`);
+    return this.#observed.when(() => this.#browser !== undefined);
   }
 
   waitForReply(): Promise<void> {
-    return until(
-      () => this.replies.some((reply) => typeof objectOf(reply)?.ok === "boolean"),
-      "a real reply",
-    );
+    return this.#observed.when(() => this.replies.some((reply) => typeof objectOf(reply)?.ok === "boolean"));
   }
 
   sendRequest(): void {
@@ -132,6 +122,24 @@ class HeldExchange {
       this.#browser?.send(message);
     }
   }
+}
+
+function verbsOf(values: readonly unknown[]): string[] {
+  return values.flatMap((value) => {
+    const verb = objectOf(value)?.verb;
+    if (typeof verb === "string") {
+      return [verb];
+    }
+    return [];
+  });
+}
+
+function isRosterPoll(value: unknown): boolean {
+  return objectOf(value)?.verb === "list";
+}
+
+function claims(held: HeldExchange | undefined, values: readonly unknown[]): held is HeldExchange {
+  return held !== undefined && values.some((value) => held.matches(value));
 }
 
 function acknowledgeReplies(
@@ -151,6 +159,7 @@ function acknowledgeReplies(
 
 async function terminalReceipts(page: Page): Promise<{
   hold(options: { verb: string; seat: string; shouldPauseRequest?: boolean }): HeldExchange;
+  holdRoster(): void;
   count(verb: string): number;
   accepted(verb: string): number;
   disconnect(): Promise<void>;
@@ -159,6 +168,7 @@ async function terminalReceipts(page: Page): Promise<{
   const accepted: string[] = [];
   const upstreams: WebSocketRoute[] = [];
   let next: HeldExchange | undefined;
+  const roster = new RosterHold();
   await page.routeWebSocket("**/api/terminal", (browser) => {
     const upstream = browser.connectToServer();
     upstreams.push(upstream);
@@ -169,13 +179,11 @@ async function terminalReceipts(page: Page): Promise<{
     browser.onMessage((message) => {
       const values = reader.read(message);
       requests.push(...values);
-      for (const value of values) {
-        const verb = objectOf(value)?.verb;
-        if (typeof verb === "string") {
-          pending.push(verb);
-        }
+      pending.push(...verbsOf(values));
+      if (roster.waits(browser, values.some(isRosterPoll))) {
+        return;
       }
-      if (next !== undefined && values.some((value) => next?.matches(value) === true)) {
+      if (claims(next, values)) {
         exchange = next;
         next = undefined;
         exchange.bind(browser, upstream);
@@ -197,6 +205,9 @@ async function terminalReceipts(page: Page): Promise<{
     hold(options: { verb: string; seat: string; shouldPauseRequest?: boolean }): HeldExchange {
       next = new HeldExchange({ ...options, shouldPauseRequest: options.shouldPauseRequest === true });
       return next;
+    },
+    holdRoster(): void {
+      roster.hold();
     },
     count: (verb: string): number => requests.filter((value) => objectOf(value)?.verb === verb).length,
     accepted: (verb: string): number => accepted.filter((candidate) => candidate === verb).length,
@@ -228,6 +239,7 @@ async function delayPairing(page: Page): Promise<{
 }> {
   const statuses: number[] = [];
   const held: { route: Route; response: APIResponse }[] = [];
+  const observed = new Observed();
   let requested = 0;
   let isHolding = true;
   const interceptPair = async (route: Route): Promise<void> => {
@@ -236,6 +248,7 @@ async function delayPairing(page: Page): Promise<{
     statuses.push(response.status());
     if (isHolding && response.status() === HTTP_OK) {
       held.push({ route, response });
+      observed.changed();
     } else {
       await deliverPair(route, response);
     }
@@ -248,7 +261,7 @@ async function delayPairing(page: Page): Promise<{
   return {
     statuses: () => [...statuses],
     requests: () => requested,
-    waitForGrant: () => until(() => held.length > 0, "a consumed invitation's successful grant"),
+    waitForGrant: () => observed.when(() => held.length > 0),
     release,
     async stop(): Promise<void> {
       await release();
