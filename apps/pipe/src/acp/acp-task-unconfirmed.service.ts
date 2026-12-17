@@ -3,7 +3,7 @@ import { GONE_SUMMARY } from "./acp-carried-launches.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { STOP_SETTLE_MS } from "./acp-session-stop.policy.ts";
 import { launchOf } from "./acp-task-launch.service.ts";
-import { lifecycleOfName, logLifecycle } from "./acp-task-lifecycle.service.ts";
+import { lifecycleOfName, logLifecycle, siblingRowOf } from "./acp-task-lifecycle.service.ts";
 import type { TurnEnding } from "./acp-task-lifecycle.types.ts";
 import { keepUnfinishedCommand } from "./acp-task-release.service.ts";
 import { endReportedLate, keepUnreportedEnd } from "./acp-task-unreported.service.ts";
@@ -11,6 +11,7 @@ import type { DrawerState } from "./acp-turn-drawer.types.ts";
 import { isUngrantedCommand } from "./acp-turn-leave.service.ts";
 import { isDrawerClosed } from "./acp-turn-stop.service.ts";
 import { completeTrackedTask, retireTrackedTask, taskStatusOf } from "./acp-turn-tasks.service.ts";
+import { backgroundTaskFromText } from "./acp-wakeup.policy.ts";
 
 /*
  * The end of a command whose turn ended from under it, at an interrupt or by itself (`keepUnfinishedCommand`,
@@ -173,8 +174,11 @@ function settleUnfinishedCall(
 }
 
 /**
- * `agy`'s word on a call whose command's row ended here with its outcome unreported, as an interrupted command's
- * does: the command's own outcome, told as that row's one end (`acp-task-unreported.service.ts`).
+ * `agy`'s word on a call whose row has already ended: the command's own outcome. Where the row ended here with its
+ * outcome unreported, as an interrupted command's does, it is told as that row's one end
+ * (`acp-task-unreported.service.ts`). Where `agy` left the command running as a task, the task's row ends with it
+ * now, whatever `agy`'s step is still doing: `agy`'s own notice of the task comes only once that step has ended. A
+ * word that only says again that the call was left running ends nothing.
  */
 function endCallLate(
   state: DrawerState,
@@ -184,7 +188,13 @@ function endCallLate(
     readonly text: string;
   },
 ): void {
-  endReportedLate(state, word.toolCallId, { status: taskStatusOf(word.status), summary: word.text });
+  const end = { status: taskStatusOf(word.status), summary: word.text };
+  endReportedLate(state, word.toolCallId, end);
+  const task = lifecycleOfName(state, word.toolCallId)?.alias;
+  const isTaskShown = task !== undefined && siblingRowOf(state, word.toolCallId) === task;
+  if (isTaskShown && backgroundTaskFromText(word.text) === undefined) {
+    completeTrackedTask(state, task, end);
+  }
 }
 
 export { endCallLate, endUnconfirmedCommand, settleUnfinishedCall };
