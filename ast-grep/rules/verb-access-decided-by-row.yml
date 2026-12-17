@@ -1,0 +1,54 @@
+# Who may call a verb is decided once, on the verb's row of the protocol's table (`access` in
+# packages/protocol/src/verb-spec.ts), and an extension's verb carries its own `access`. The files that decide it,
+# the daemon's access feature and the browser gateway's forwarding policy, therefore only pass a verb's name on:
+# they look it up in the table, pass it on in a request, or write it into a reason. This rule refuses, anywhere in
+# those files, every other use of a value named as a verb (`verb`, `verbName`, `wireName`, or a property of those
+# names): comparing it with `===`, `!==`, `==` or `!=`, switching on it, testing it with `in`, using it as an index,
+# and handing it to a method (`.includes`, `.has`, `.get`, `.test`, `Object.hasOwn`), the table's own lookups
+# `isVerbName` and `verbSpecOf` excepted. So a list, a set, a map, a `switch`, a chain of comparisons, `.some` or a
+# regular expression over verb names does not pass, in a helper whose parameter keeps one of those names as in
+# `authorize` itself, and in a file whose name starts with `_`.
+#
+# What it does not catch: a verb's name held under another name (`op`, `wire`) before it is tested, a decision
+# placed in a file outside these, and a test of a verb inside a template string. The types are the guarantee
+# (`VerbAccess` is required on every row, `CallAccess` is judged by switches that do not compile while a value goes
+# unjudged, the gateway switches on the row's `web`); this rule keeps the files that decide from growing a second
+# place to decide by the verb's name.
+id: verb-access-decided-by-row
+language: TypeScript
+severity: error
+message: Who may call a verb is its row's `access` in the verb table; read `verbSpecOf(verb).access` instead of deciding by the verb's name.
+note: >-
+  In the files that decide who may call a verb, a verb's name is only looked up in the table (`isVerbName`,
+  `verbSpecOf`), passed on in a request or to a helper, or written into a reason.
+files:
+  - "apps/feature-daemon/src/features/access/**/*.ts"
+  - "apps/web/src/server/watch-access.policy.ts"
+ignores: ["**/*.test.ts"]
+utils:
+  verb-name:
+    any:
+      - { kind: identifier, regex: "^(verb|verbName|wireName)$" }
+      - kind: member_expression
+        has: { field: property, kind: property_identifier, regex: "^(verb|verbName|wireName)$" }
+rule:
+  any:
+    - kind: binary_expression
+      has:
+        field: operator
+        regex: "^(===|!==|==|!=|in)$"
+      any:
+        - has: { field: left, matches: verb-name }
+        - has: { field: right, matches: verb-name }
+    - kind: switch_statement
+      has:
+        field: value
+        has: { matches: verb-name }
+    - kind: subscript_expression
+      has: { field: index, matches: verb-name }
+    - kind: call_expression
+      all:
+        - has: { field: function, kind: member_expression }
+        - has:
+            field: arguments
+            has: { matches: verb-name }
