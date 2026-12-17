@@ -226,19 +226,67 @@ rule:
 id: private-file-opens-only-temporaries
 language: TypeScript
 severity: error
-message: In the private-file module, a file is opened to be written only at its temporary name (`openSync(temporaryOf(...), CREATE_NEW, ...)`); the target takes its name by link or rename.
+message: In the private-file module, `openSync` is only called, to create a temporary named by `temporaryOf` in the call (`openSync(temporaryOf(...), CREATE_NEW, ...)`) or to open the folder (`OPEN_FOLDER`); the target takes its name by link or rename.
 note: >-
   A file opened at its own name to be written is there, empty or in part, until its last byte, for a reader to find
-  and for a crash or a power cut to leave behind for good. So every open in the module is one of two: an exclusive
-  create whose name is derived, in the call itself, by `temporaryOf`, which always adds a unique part and `.tmp`; or
-  the folder, opened read-only to sync it. A new file then takes its name by link(2), a replacement by rename(2), each
-  once the temporary is whole and synced.
+  and for a crash or a power cut to leave behind for good. So every use of `openSync` in the module is one of two
+  calls: an exclusive create whose name is derived, in the call itself, by `temporaryOf`, which always adds a unique
+  part and `.tmp`; or the folder, opened read-only to sync it. `openSync` is never passed along or bound to another
+  name, and private-file-fs-names pins how it is imported. A new file then takes its name by link(2), a replacement by
+  rename(2), each once the temporary is whole and synced.
 files: ["packages/host/src/files/private-file.ts"]
 rule:
-  all:
-    - kind: call_expression
-    - pattern: openSync($$$)
-    - not:
-        any:
-          - pattern: openSync(temporaryOf($$$), CREATE_NEW, $$$)
-          - pattern: openSync($FOLDER, OPEN_FOLDER)
+  kind: identifier
+  regex: ^openSync$
+  not:
+    any:
+      - inside: { kind: import_specifier }
+      - inside:
+          kind: call_expression
+          any:
+            - pattern: openSync(temporaryOf($$$), CREATE_NEW, $$$)
+            - pattern: openSync($FOLDER, OPEN_FOLDER)
+---
+id: private-file-fs-names
+language: TypeScript
+severity: error
+message: The private-file module imports from `node:fs` only the names it uses, by their own names, and reaches no Bun API, so no other way to write a file hides in it.
+note: >-
+  The module is the one exception to one-atomic-replace, so what it may write with is held here: from `node:fs` it
+  imports exactly closeSync, constants, fchmodSync, fsyncSync, linkSync, openSync, renameSync, unlinkSync and
+  writeSync, none under another name; never `node:fs` as a namespace or a default, nor `node:fs/promises`, nor a
+  re-export; and no `Bun` (`Bun.write`, `Bun.file`). A name the module comes to need is added here, openly, with what
+  it writes.
+files: ["packages/host/src/files/private-file.ts"]
+utils:
+  from-fs:
+    inside:
+      kind: import_statement
+      stopBy: end
+      has:
+        field: source
+        regex: ^["'](node:)?fs(/promises)?["']$
+rule:
+  any:
+    - kind: import_specifier
+      matches: from-fs
+      any:
+        - has: { field: alias, kind: identifier }
+        - not:
+            has:
+              field: name
+              regex: ^(closeSync|constants|fchmodSync|fsyncSync|linkSync|openSync|renameSync|unlinkSync|writeSync)$
+        - inside:
+            kind: import_statement
+            stopBy: end
+            has: { field: source, regex: '^["''](node:)?fs/promises["'']$' }
+    - kind: namespace_import
+      matches: from-fs
+    - kind: identifier
+      inside: { kind: import_clause }
+      not: { inside: { kind: import_specifier } }
+      matches: from-fs
+    - kind: export_statement
+      has: { field: source, regex: '^["''](node:)?fs(/promises)?["'']$' }
+    - kind: identifier
+      regex: ^Bun$

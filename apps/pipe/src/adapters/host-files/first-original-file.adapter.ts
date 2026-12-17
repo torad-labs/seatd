@@ -9,6 +9,7 @@ import {
   rmSync,
 } from "node:fs";
 import { writePrivateFile } from "@seatd/host/files/private-file";
+import { noteWritten } from "./replace-file.adapter.ts";
 
 /*
  * Confined `node:fs` for keeping the first original of something seatd-pipe is about to change in another program's
@@ -94,6 +95,7 @@ function keepFirstOriginalSync(dir: string, name: string, bytes: Uint8Array): Fi
   if (written.value.folderSync === "unconfirmed") {
     throw written.value.cause;
   }
+  noteWritten(place, written.value);
   return { kind: "saved" };
 }
 

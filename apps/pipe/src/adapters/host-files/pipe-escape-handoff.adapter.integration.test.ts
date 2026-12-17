@@ -10,6 +10,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { testsOn } from "@seatd/host/_platform-tests";
 import {
   claimHandoffSync,
   createHandoffDirSync,
@@ -36,6 +37,8 @@ const PERMISSION_BITS = 0o777;
 const CONTENTS = '{"SECRET_KEY":"a key value"}';
 const CHILD_PID = 4321;
 const OTHER_PID = 9999;
+/** What a test that makes, mounts and removes a disk image of its own may take, under a loaded machine's disk. */
+const MAKING_A_DRIVE_MS = 60_000;
 
 const scratchDirs: string[] = [];
 
@@ -184,4 +187,24 @@ test("removing the folder takes everything in it, and says nothing when it is go
   removeHandoffDirSync(dir);
   expect(existsSync(dir)).toBe(false);
   removeHandoffDirSync(dir);
+});
+
+testsOn("darwin", () => {
+  test(
+    "on a drive without hard links the hand-off is not written, so the launch stays in place",
+    async () => {
+      const root = scratchDirOf();
+      const drive = `${root}/drive`;
+      mkdirSync(drive);
+      await Bun.$`hdiutil create -quiet -size 8m -fs ${"MS-DOS"} -volname SEATDFAT ${root}/fat`.quiet();
+      await Bun.$`hdiutil attach -quiet -nobrowse -mountpoint ${drive} ${root}/fat.dmg`.quiet();
+      try {
+        expect(writeHandoffSync(`${drive}/env.json`, CONTENTS)).toBe(false);
+        expect(readdirSync(drive).filter((name) => !name.startsWith("."))).toEqual([]);
+      } finally {
+        await Bun.$`hdiutil detach -quiet ${drive}`.quiet();
+      }
+    },
+    MAKING_A_DRIVE_MS,
+  );
 });

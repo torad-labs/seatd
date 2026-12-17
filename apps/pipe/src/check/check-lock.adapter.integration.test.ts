@@ -12,11 +12,20 @@ import { releaseLock, takeLock } from "./check-lock.adapter.ts";
  * One run of a check at a time, over real files. This protects that a live run's lock refuses a second run, naming
  * it; that a lock whose holder died is taken over; that while another run is taking over that lock this one refuses
  * instead of running beside it; that neither a taker that died part way nor a lock left holding no holder refuses
- * every later run until a person removes it; that a draft whose writer died before linking it is removed by the next
- * run while a live writer's is left; and that a run gives back only a lock it still holds.
+ * every later run until a person removes it; that a temporary or draft whose writer died before linking it is removed
+ * by the next run while a live writer's is left; and that a run gives back only a lock it still holds.
  */
 
 const HARNESS = "antigravity";
+const WRITER = `${import.meta.dir}/_check-lock-writer.adapter.ts`;
+/** Text long enough that a writer of it can be killed before its lock is linked. */
+const LONG_TEXT = 67_108_864;
+/** Looks at most this many times for a writer's first file before killing it anyway: a count, not a clock. */
+const MOST_LOOKS = 1_000_000;
+/** Writers killed at most, one after another, until one is killed before it linked its lock. */
+const MOST_KILLS = 20;
+/** What a writer killed before linking its lock leaves: its temporary, named for its pid. */
+const KILLED_WRITERS_TEMPORARY = /^antigravity\.lock\.\d+\.dead-run\.[0-9a-f-]{36}\.tmp$/u;
 /**
  * Runs `body` against a root of its own with an `agent-checks` folder, removed when it ends. Each test removes only
  * its own: integration tests run concurrently, so a shared list emptied after each test would remove a root another
@@ -37,6 +46,29 @@ async function deadPid(): Promise<number> {
   const ended = Bun.spawn(["true"], { stdout: "ignore", stderr: "ignore" });
   await ended.exited;
   return ended.pid;
+}
+
+/**
+ * Starts a real writer of the lock at `lock` and kills it outright the moment its first file appears, as a crash
+ * would, until one is killed before it linked the lock, at most `kills` of them: whether one was. A writer that
+ * finished first has its lock removed, so the next starts as the first did.
+ */
+async function killLockWriter(lock: string, kills = MOST_KILLS): Promise<boolean> {
+  const folder = lock.slice(0, lock.lastIndexOf("/"));
+  const writer = Bun.spawn([process.execPath, WRITER, lock, `${LONG_TEXT}`], { stdin: "ignore" });
+  for (let looks = 0; looks < MOST_LOOKS && folderNamesSync(folder)?.length === 0; looks += 1) {
+    // Looking again at once is the point: the writer is killed as near the start of its lock as can be.
+  }
+  writer.kill("SIGKILL");
+  await writer.exited;
+  if (writer.signalCode === "SIGKILL" && readTextSync(lock) === undefined) {
+    return true;
+  }
+  removeFolderSync(lock);
+  if (kills <= 1) {
+    return false;
+  }
+  return await killLockWriter(lock, kills - 1);
 }
 
 test("a live run's lock refuses a second run, naming its pid, and is given back by its holder only", () =>
@@ -96,9 +128,13 @@ test("a lock that holds no holder is taken over as one whose holder died", () =>
     expect(readTextSync(lock)).toBe(`${String(process.pid)} next-run`);
   }));
 
-test("a draft whose writer died before linking it is removed by the next run, and a live writer's is left", () =>
+test("a killed writer's unlinked temporary is removed by the next run, and a live writer's draft is left", () =>
   inRoot(async (root) => {
     const lock = `${root}/agent-checks/${HARNESS}.lock`;
+    expect(await killLockWriter(lock)).toBe(true);
+    const killed = expect.stringMatching(KILLED_WRITERS_TEMPORARY);
+    expect(folderNamesSync(`${root}/agent-checks`)).toContainEqual(killed);
+    // The drafts a build before the one whole-file write left, by name, beside it.
     const dead = String(await deadPid());
     const live = String(process.pid);
     const deadDrafts = [`${lock}.${dead}.dead-run.draft`, `${lock}.taking-old-run.${dead}.dead-run.draft`];

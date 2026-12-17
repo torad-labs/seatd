@@ -280,20 +280,17 @@ describe("a write that fails part way", () => {
     expect(readdirSync(dir)).toEqual(["ready"]);
   });
 
-  test("a new file whose writer dies part way is not there, and the next write makes it whole", async () => {
+  test("a writer cut part way leaves nothing at a new file's name, never part of it, and the next write makes it", async () => {
     const dir = scratchFolder();
-    const path = `${dir}/ready`;
-    const writer = Bun.spawn([process.execPath, CHILD, path, `${LARGE}`, "new"], { stdin: "pipe" });
-    const cutter = Bun.spawn([process.execPath, CHILD, dir, `${writer.pid}`, "cut"], WATCHING);
-    expect(await watchingOf(cutter)).toBe("watching\n");
-    await writer.stdin.end();
-    await writer.exited;
-    cutter.kill();
-    await cutter.exited;
+    const cutter = Bun.spawn([process.execPath, CHILD, `${dir}/ready`, `${LARGE}`, "cut"], WATCHING);
+    const [said] = await Promise.all([new Response(cutter.stdout).text(), cutter.exited]);
+    const { atNames, last }: { atNames: string[]; last: { dir: string; isPartWay: boolean } } =
+      JSON.parse(said);
+    const path = `${last.dir}/ready`;
 
-    expect(writer.signalCode).toBe("SIGKILL");
-    expect(readdirSync(dir)).toEqual([expect.stringMatching(READY_TEMPORARY)]);
-    expect(lstatSync(path, { throwIfNoEntry: false })).toBeUndefined();
+    expect(atNames.filter((found) => found !== "nothing" && found !== "whole")).toEqual([]);
+    expect([last.isPartWay, atNames.at(-1)]).toEqual([true, "nothing"]);
+    expect(readdirSync(last.dir)).toEqual([expect.stringMatching(READY_TEMPORARY)]);
     expect(writePrivateFile(path, encoder.encode("whole"), OWN).ok).toBe(true);
     expect(readFileSync(path, "utf8")).toBe("whole");
   });

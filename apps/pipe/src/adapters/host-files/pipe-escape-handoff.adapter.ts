@@ -40,12 +40,17 @@ const decoder = new TextDecoder();
 /** Read a file without following a link and without blocking on a FIFO put in its place. */
 const READ_ONLY_NO_FOLLOW: number = constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK;
 
+/**
+ * A file system without hard links refuses the link that puts a new file at its name: Linux's vfat with EPERM, and
+ * macOS's FAT and ExFAT with ENOTSUP.
+ */
 const HANDOFF_WRITE_FAILURE_CODES: ReadonlySet<string> = new Set([
   "EEXIST",
   "ENOENT",
   "ENOTDIR",
   "EACCES",
   "EPERM",
+  "ENOTSUP",
   "EROFS",
   "ENOSPC",
   "EISDIR",

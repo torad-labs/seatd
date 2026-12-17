@@ -90,7 +90,10 @@ function commonFolder(repo: string): string {
   return realpathSync(folder);
 }
 
-/** Writes a file of the scratch reader this call just made; throws when it cannot. */
+/**
+ * Writes a file of the scratch reader this call just made; throws when it cannot. A temporary of it that could not be
+ * removed is said once, as every caller of the one whole-file write says it.
+ */
 function writeNew(path: string, text: string): void {
   const written = writePrivateFile(path, new TextEncoder().encode(text), {
     mode: OWNER_ONLY,
@@ -98,6 +101,9 @@ function writeNew(path: string, text: string): void {
   });
   if (!written.ok) {
     throw written.error.cause;
+  }
+  if (written.value.leftover !== undefined) {
+    process.stderr.write(`seatd: ${path} is written, but its temporary is left: ${written.value.leftover}\n`);
   }
 }
 
