@@ -17,39 +17,40 @@ test("a leader outside its scope does not prove process exit even when the scope
 });
 
 /**
- * A killed seat whose leader vanished with no exit seen, whether a stop emptied its scope and whether the leader's
- * recorded life is proven ended, and what its resources' retirement is told.
+ * A killed seat whose leader vanished with no exit seen, after its scope's stop answered `stopped` or `gone`, whether
+ * the leader's recorded life is proven ended, and what its resources' retirement is told.
  */
 function evidenceOfUnseenEnd(proof: {
-  readonly isScopeEmptied: boolean;
+  readonly answer: "stopped" | "gone";
   readonly isLifeEnded: boolean;
 }): RetirementEvidence {
-  const { isScopeEmptied, isLifeEnded } = proof;
+  const { answer, isLifeEnded } = proof;
   const event: SeatLifecycleEvent = { kind: "leaderVanished", cause: HOLDER_ENDED_CAUSE, isLifeEnded };
-  const killed = killing({
-    scope: SCOPE,
-    attempts: 1,
-    isConfirmed: true,
-    isStamped: isScopeEmptied,
-    isScopeEmptied,
-  });
-  const { state } = transitionSeat(killed, event);
+  const isStamped = answer === "stopped";
+  const { state } = transitionSeat(
+    killing({ scope: SCOPE, attempts: 1, isConfirmed: true, isStamped }),
+    event,
+  );
   if (state.kind !== "settled") {
     throw new Error("expected a settled episode");
   }
   return retirementEvidence(state);
 }
 
-test("a killed seat whose lost holder's leader is proven dead and whose stop emptied its scope has its resources cleaned", () => {
-  expect(evidenceOfUnseenEnd({ isScopeEmptied: true, isLifeEnded: true })).toBe("confirmed");
+test("a killed seat whose stop emptied its scope and whose leader's life is proven ended has its resources cleaned", () => {
+  expect(evidenceOfUnseenEnd({ answer: "stopped", isLifeEnded: true })).toBe("confirmed");
 });
 
-test("a killed seat whose lost holder's leader is dead but whose scope no stop emptied keeps its resources quarantined", () => {
-  expect(evidenceOfUnseenEnd({ isScopeEmptied: false, isLifeEnded: true })).toBe("exit_unconfirmed");
+test("a killed seat whose stop found no unit and whose leader's life is proven ended has its resources cleaned", () => {
+  expect(evidenceOfUnseenEnd({ answer: "gone", isLifeEnded: true })).toBe("confirmed");
 });
 
 test("a killed seat whose stop emptied its scope but whose leader's life is not proven ended keeps its resources quarantined", () => {
-  expect(evidenceOfUnseenEnd({ isScopeEmptied: true, isLifeEnded: false })).toBe("exit_unconfirmed");
+  expect(evidenceOfUnseenEnd({ answer: "stopped", isLifeEnded: false })).toBe("exit_unconfirmed");
+});
+
+test("a killed seat whose stop found no unit but whose leader's life is not proven ended keeps its resources quarantined", () => {
+  expect(evidenceOfUnseenEnd({ answer: "gone", isLifeEnded: false })).toBe("exit_unconfirmed");
 });
 
 const states: readonly IsolationState[] = [
