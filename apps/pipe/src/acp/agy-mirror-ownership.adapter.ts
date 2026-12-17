@@ -1,4 +1,4 @@
-import { readProcStart } from "../composition/platform.ts";
+import { hostSignals, readProcStart } from "../composition/platform.ts";
 import type { AcpSessionMapStore } from "./acp.types.ts";
 import { describeError, errorCode } from "./acp-error.policy.ts";
 import { isJsonRecord, numberField, stringField } from "./acp-json.policy.ts";
@@ -12,25 +12,13 @@ const PID_FILE_PATTERN = /^\d+\.json$/u;
 const ACP_MAP_PREFIX = "acp-map-";
 const JSON_SUFFIX = ".json";
 
-function isPidAlive(pid: number): boolean {
-  if (!Number.isSafeInteger(pid) || pid <= 0) {
-    return false;
-  }
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error: unknown) {
-    const code = errorCode(error);
-    // ESRCH means the process exited; EPERM means another user owns a reused PID (never our own Desktop session).
-    if (code === "ESRCH" || code === "EPERM") {
-      return false;
-    }
-    throw error;
-  }
-}
-
+/**
+ * Whether a `<pid>.json` session record may still be its process's: not once the host says no process has the pid,
+ * nor once the pid's life has another start than the record's. Where the host cannot say, or the record carries no
+ * start to compare, the record is kept as live: a session that may be in use is never taken for one that ended.
+ */
 async function isLiveSessionRecord(pid: number, expectedProcStart: string | undefined): Promise<boolean> {
-  if (!isPidAlive(pid)) {
+  if (hostSignals().presenceOf({ pid }) === "gone") {
     return false;
   }
   if (expectedProcStart === undefined || expectedProcStart.length === 0) {

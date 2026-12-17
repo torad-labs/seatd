@@ -8,8 +8,19 @@ import type {
   Read,
 } from "../process-facts.port.ts";
 import { MAX_ENVIRONMENT_BYTES, variablesAt } from "./environment.ts";
+import { foreignTableOf } from "./foreign-table.ts";
 import { openFilesOf, openPathsOf } from "./open-files.ts";
-import { boundedRead, codeOf, failedRead, identityOf, type ProcRoot, unreadable } from "./proc-root.ts";
+import {
+  boundedRead,
+  codeOf,
+  failedRead,
+  identityOf,
+  isIgnorableProcError,
+  POSITIVE_ID,
+  type ProcRoot,
+  unreadable,
+} from "./proc-root.ts";
+import { factAt, groupMembersOf, isOfUser, isOnTerminal, listed } from "./process-lists.ts";
 import { linuxStartsAs } from "./start-forms.ts";
 import { factOf, ticksOf, USEC_PER_TICK } from "./stat-line.ts";
 import { readSyscallsOf } from "./terminal-syscall.policy.ts";
@@ -23,22 +34,6 @@ const BYTES_PER_KIB = 1024;
 /** The proportional share of memory a process holds, in smaps_rollup (proc(5)). */
 const PSS_ROW = /^Pss:\s+(?<kib>\d+) kB$/mu;
 const WHITESPACE = /\s+/u;
-const POSITIVE_ID = /^[1-9]\d*$/u;
-/** Expected /proc read errors when a process exits mid-scan or is restricted by permissions. */
-const IGNORABLE_PROC_CODES: ReadonlySet<string> = new Set([
-  "ENOENT",
-  "ESRCH",
-  "EACCES",
-  "EPERM",
-  "ENOTDIR",
-  "ELOOP",
-]);
-
-function isIgnorableProcError(error: unknown): boolean {
-  const code = codeOf(error);
-  return code !== undefined && IGNORABLE_PROC_CODES.has(code);
-}
-
 /** The pids a `children` file lists, sorted; anything else in it is no list this reader trusts. */
 function processIds(contents: string): number[] {
   const trimmed = contents.trim();
@@ -176,67 +171,6 @@ function useOf(proc: ProcRoot, pid: number): Read<ProcessUse> {
   };
 }
 
-/** Every pid the process table lists, in order, or why it cannot be listed. */
-function pidsOf(proc: ProcRoot): Read<readonly number[]> {
-  let entries: string[];
-  try {
-    entries = readdirSync(proc.root);
-  } catch (error) {
-    return unreadable(`${proc.root} cannot be listed: ${codeOf(error) ?? String(error)}`);
-  }
-  if (proc.identity === undefined || identityOf(proc.root) !== proc.identity) {
-    return unreadable(`${proc.root} is no longer the process table it was`);
-  }
-  const pids = entries.filter((entry) => POSITIVE_ID.test(entry)).map(Number);
-  return { kind: "known", value: pids.sort((left, right) => left - right) };
-}
-
-/** The listed pids whose own entry passes `isListed`; one that ended while the table was read is left out. */
-function listed(proc: ProcRoot, isListed: (pid: number) => boolean): Read<readonly number[]> {
-  const pids = pidsOf(proc);
-  if (pids.kind !== "known") {
-    return pids;
-  }
-  return { kind: "known", value: pids.value.filter(isListed) };
-}
-
-/** Whether `pid` lives on the terminal `device`, by its stat line. */
-function isOnTerminal(proc: ProcRoot, request: { readonly pid: number; readonly device: number }): boolean {
-  try {
-    const fact = factOf(request.pid, boundedRead(`${proc.root}/${request.pid}/stat`));
-    return fact.kind === "known" && fact.value.terminal === request.device;
-  } catch (error) {
-    if (isIgnorableProcError(error)) {
-      return false;
-    }
-    throw error;
-  }
-}
-
-/** Whether `pid` runs as `user`, by the owner of its /proc entry, which is the process's effective user. */
-function isOfUser(proc: ProcRoot, request: { readonly pid: number; readonly user: number }): boolean {
-  try {
-    return statSync(`${proc.root}/${request.pid}`).uid === request.user;
-  } catch (error) {
-    if (isIgnorableProcError(error)) {
-      return false;
-    }
-    throw error;
-  }
-}
-
-/** `pid`'s fact, from its stat line. */
-function factAt(proc: ProcRoot, pid: number): Read<ProcessFact> {
-  const path = `${proc.root}/${pid}/stat`;
-  let line: string;
-  try {
-    line = boundedRead(path);
-  } catch (error) {
-    return failedRead(error, { proc, path });
-  }
-  return factOf(pid, line);
-}
-
 /** `pid`'s identity, from the same stat line: Linux shows every user's, so it reads as the fact does. */
 function identityAt(proc: ProcRoot, pid: number): Read<ProcessIdentity> {
   const fact = factAt(proc, pid);
@@ -250,6 +184,10 @@ function identityAt(proc: ProcRoot, pid: number): Read<ProcessIdentity> {
 /** ProcessFacts over `procRoot`, which is /proc but for this adapter's own tests. */
 export function createLinuxProcessFacts(options: { readonly procRoot?: string } = {}): ProcessFacts {
   const root = options.procRoot ?? "/proc";
+  const foreign = foreignTableOf(root);
+  if (foreign !== undefined) {
+    return foreign;
+  }
   const proc: ProcRoot = { root, identity: identityOf(root) };
   return {
     // proc(5): task/<tid>/children is each thread's own, and a thread made without CLONE_FILES has its own table.
@@ -286,6 +224,7 @@ export function createLinuxProcessFacts(options: { readonly procRoot?: string } 
       }
       return listed(proc, (pid) => isOfUser(proc, { pid, user }));
     },
+    inGroup: (pgid: number): Read<readonly number[]> => groupMembersOf(proc, pgid),
     // Linux's start is clock ticks since boot, as proc(5) writes it, and that is the form Claude Code records; its
     // second as UTC ctime dates it on the wall clock, as ps prints it.
     startAs: linuxStartsAs(root),

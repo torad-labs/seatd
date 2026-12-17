@@ -3,6 +3,7 @@ import {
   readHookEnvFileSync,
   removeHookEnvFileSync,
 } from "../adapters/host-files/hook-env-file.adapter.ts";
+import { hostSignals } from "../composition/platform.ts";
 import { describeError, errorCode } from "./acp-error.policy.ts";
 import type { HookEnvFile, HookRunInput, HookRunner, HookRunOutcome } from "./acp-hook-edge.types.ts";
 import { type ChildEnv, childEnvWith, hookExportsOf } from "./acp-hook-env.policy.ts";
@@ -31,15 +32,23 @@ const EXIT_DRAIN_GRACE_MS = 100;
 const MAX_HOOK_OUTPUT_BYTES = 1_048_576;
 const TRAILING_SLASHES = /\/+$/u;
 
-/** Kills the hook's process group; a group already gone is fine. */
-function killGroup(pid: number): void {
-  try {
-    process.kill(-pid, "SIGKILL");
-  } catch (error: unknown) {
-    // The hook and its children already exited.
-    if (errorCode(error) !== "ESRCH") {
-      process.stderr.write(`seatd-pipe: could not kill hook process group ${pid}: ${describeError(error)}\n`);
-    }
+/** The hook's shell, which leads its process group in a session of its own: Bun's child, reaped once it has exited. */
+type HookChild = Pick<Bun.Subprocess, "pid" | "exitCode" | "signalCode">;
+
+/**
+ * Kills the hook's process group through any process still in it: its shell, or, once the shell has exited and been
+ * reaped, the children it left in the group; a group already gone is fine.
+ */
+function killGroup(child: HookChild): void {
+  const isReaped = child.exitCode !== null || child.signalCode !== null;
+  const delivery = hostSignals().signalGroup(
+    { pgid: child.pid, leader: { kind: "child", isReaped } },
+    "SIGKILL",
+  );
+  if (delivery === "refused" || delivery === "unknown") {
+    process.stderr.write(
+      `seatd-pipe: could not kill hook process group ${child.pid}: the system answered ${delivery}\n`,
+    );
   }
 }
 
@@ -137,7 +146,7 @@ function runEndOf(
   const timer = setTimeout(() => deadline.resolve("timeout"), options.timeoutMs);
   // The session ended or its end ran out of time: the hook's group is killed now, before the process may exit.
   const onSessionEnd = (): void => {
-    killGroup(child.pid);
+    killGroup(child);
     deadline.resolve("timeout");
   };
   options.signal?.addEventListener("abort", onSessionEnd, { once: true });
@@ -160,7 +169,7 @@ function runEndOf(
 
 /** What a forced end must reach at once: every hook group still running, and every env file not yet removed. */
 interface LiveHookParts {
-  readonly groups: Set<number>;
+  readonly groups: Set<HookChild>;
   readonly envFiles: Set<string>;
 }
 
@@ -182,20 +191,20 @@ async function runHookCommand(
   } catch (error) {
     return { exitCode: undefined, stdout: "", stderr: String(error), isTimedOut: false };
   }
-  options.live.groups.add(child.pid);
+  options.live.groups.add(child);
   let exitCode: number | undefined;
   void child.exited.then(
     (code: number) => {
       exitCode = code;
-      options.live.groups.delete(child.pid);
+      options.live.groups.delete(child);
     },
     (error: unknown) => {
-      options.live.groups.delete(child.pid);
+      options.live.groups.delete(child);
       process.stderr.write(`seatd-pipe: hook child exit watch failed: ${describeError(error)}\n`);
     },
   );
   if (input.signal?.aborted === true) {
-    killGroup(child.pid);
+    killGroup(child);
   }
   const stdout = captureOf(child.stdout);
   const stderr = captureOf(child.stderr);
@@ -204,7 +213,7 @@ async function runHookCommand(
   end.cancel();
   const isTimedOut = how === "timeout" && exitCode === undefined;
   if (isTimedOut) {
-    killGroup(child.pid);
+    killGroup(child);
   }
   // Whatever still holds a pipe (a child that left the hook's group) never holds the run.
   stdout.stop();
@@ -254,8 +263,8 @@ function openPrivateEnvFile(
 
 /** Kills every hook group still running and removes every env file still there, at once, before a forced exit. */
 function stopLiveHooksSync(live: LiveHookParts): void {
-  for (const pid of live.groups) {
-    killGroup(pid);
+  for (const child of live.groups) {
+    killGroup(child);
   }
   live.groups.clear();
   for (const path of live.envFiles) {

@@ -1,3 +1,4 @@
+import { hostSignals } from "../composition/platform.ts";
 import { type CheckEnv, variablesOf } from "./check-env.policy.ts";
 
 /*
@@ -76,16 +77,18 @@ function captureOf(stream: ReadableStream<Uint8Array>): Capture {
   };
 }
 
-/** Kills the command's process group; a group already gone is fine. */
-function killGroup(pid: number): void {
-  try {
-    process.kill(-pid, "SIGKILL");
-  } catch (error: unknown) {
-    if (codeOf(error) !== "ESRCH") {
-      process.stderr.write(
-        `seatd-pipe --check: could not end process group ${String(pid)}: ${String(error)}\n`,
-      );
-    }
+/**
+ * Kills the command's process group, led by the check's own child: reached through any process of it still running,
+ * and never once the child is reaped and its number may be another's. A group already gone is fine.
+ */
+function killGroup(child: Bun.Subprocess<"ignore", "pipe", "pipe">): void {
+  const isReaped = child.exitCode !== null || child.signalCode !== null;
+  const group = { pgid: child.pid, leader: { kind: "child", isReaped } } as const;
+  const delivery = hostSignals().signalGroup(group, "SIGKILL");
+  if (delivery === "refused" || delivery === "unknown") {
+    process.stderr.write(
+      `seatd-pipe --check: could not end process group ${String(child.pid)}: the signal was ${delivery}\n`,
+    );
   }
 }
 
@@ -97,7 +100,7 @@ async function firstEnd(
   const cut = Promise.withResolvers<ChildEnd["how"]>();
   const timer = setTimeout(() => cut.resolve("timedOut"), input.limitMs);
   const onStop = (): void => {
-    killGroup(child.pid);
+    killGroup(child);
     cut.resolve("stopped");
   };
   input.stop.addEventListener("abort", onStop, { once: true });
@@ -144,7 +147,7 @@ async function runChild(
     code = await child.exited;
     await Promise.race([Promise.all(pipes.map((pipe) => pipe.ended)), Bun.sleep(DRAIN_MS)]);
   } else {
-    killGroup(child.pid);
+    killGroup(child);
   }
   for (const pipe of pipes) {
     pipe.stop();

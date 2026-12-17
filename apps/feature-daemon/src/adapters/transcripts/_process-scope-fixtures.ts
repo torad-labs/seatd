@@ -107,6 +107,7 @@ function alteredFacts(facts: ProcessFacts): AlteredFacts {
     use: (pid: number): Read<ProcessUse> => facts.use(pid),
     onTerminal: (device: number): Read<readonly number[]> => facts.onTerminal(device),
     ofUser: (): Read<readonly number[]> => facts.ofUser(),
+    inGroup: (pgid: number): Read<readonly number[]> => facts.inGroup(pgid),
     restart: (pid: number, options: { readonly afterReads?: number } = {}): void => {
       restarted.set(pid, readsOf(pid) + (options.afterReads ?? 0));
     },

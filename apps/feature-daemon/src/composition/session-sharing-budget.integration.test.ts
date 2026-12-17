@@ -44,6 +44,7 @@ function takingAnHourEach(facts: ProcessFacts): ProcessFacts {
     use: (pid: number): Read<ProcessUse> => later(() => facts.use(pid)),
     onTerminal: (device: number): Read<readonly number[]> => later(() => facts.onTerminal(device)),
     ofUser: (): Read<readonly number[]> => later(() => facts.ofUser()),
+    inGroup: (pgid: number): Read<readonly number[]> => later(() => facts.inGroup(pgid)),
     startAs: (start: ProcessStart, form: StartForm): string | undefined => facts.startAs(start, form),
   };
 }

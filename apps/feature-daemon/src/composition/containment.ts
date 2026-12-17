@@ -5,6 +5,7 @@ import type {
   Membership,
 } from "@seatd/host/containment-membership.port";
 import type { HostPlatform } from "@seatd/host/host-platform";
+import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import type { ProcessFacts, Read } from "@seatd/host/process-facts.port";
 import { createSessionMembership } from "@seatd/host/session-membership";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
@@ -191,7 +192,7 @@ function sessionContainment(config: DaemonConfig, deps: ContainmentDeps): Contai
       parts.scopes ??
       createSessionScopes({
         facts: host.facts,
-        pids: createPidControl({ facts: host.facts }),
+        pids: createPidControl({ signals: createProcessSignals({ facts: host.facts }) }),
         ids: deps.ids,
         logger: deps.logger,
         root: scopeRootOf(config),
