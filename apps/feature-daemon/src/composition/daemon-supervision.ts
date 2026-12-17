@@ -16,6 +16,7 @@ import type { TaskStore } from "../extensions/fleet/task-store.port.ts";
 import { createTaskSignals } from "../extensions/task-signals/task-signals.service.ts";
 import type { RootBase } from "./daemon-base.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
+import { adoptStep } from "./disposal-steps.ts";
 
 interface DaemonExtensions {
   readonly verbs: readonly VerbExtensionFactory[];
@@ -35,7 +36,9 @@ function compiledExtensions(
 ): DaemonExtensions {
   const { config, parts, stack } = options;
   const attempts = ({ seats, seatChanges }: FeatureServices): VerbExtension =>
-    stack.use(
+    adoptStep(
+      stack,
+      "the attempt leases",
       createAttemptLeases({
         clock: base.clock,
         ids: base.ids,
@@ -93,7 +96,7 @@ function ledgerOf(options: SupervisionOptions): {
       if (!isMemory) {
         sealDatabaseFile(path);
       }
-      opened = stack.use(openFleetStore(path));
+      opened = adoptStep(stack, "the fleet task store", openFleetStore(path));
       hasLedger = true;
     }
     return opened;

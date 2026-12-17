@@ -20,8 +20,9 @@ import {
   type LaunchWorld,
   startAgyIn,
 } from "./_acp-model-launch.ts";
+import { readQuestions } from "./_acp-model-questions.ts";
 import type { TraceEvent } from "./_acp-model-trace.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AcpAnswer, AcpSessionDeps, JsonRecord } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -38,6 +39,24 @@ const NEVER_MS = 3_600_000;
 const QUIET_TURNS = 3;
 /** Past this many turns the session is busy forever, and the run says so instead of spinning. */
 const MAX_SETTLE_TURNS = 5000;
+
+/**
+ * What a run may add to the session: `agy`'s transcript, the clock its turns wait on and the time it reads, how long a
+ * reply settles, how long ACP's quiet takes to end a turn `agy` began over ACP, Desktop's SDK bridge, and the Send now
+ * table, as its own test gives it.
+ */
+type SessionExtras = Partial<
+  Pick<
+    AcpSessionDeps,
+    | "wakeupWatch"
+    | "turnTimer"
+    | "now"
+    | "replySettleMs"
+    | "unsolicitedIdleMs"
+    | "startSdkBridge"
+    | "sendNowRows"
+  >
+>;
 
 interface SessionEnd {
   isSettled: boolean;
@@ -68,8 +87,8 @@ function sessionEndOf(
   return { end, session };
 }
 
-/** A session Desktop launched with `flags`. */
-function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS): ModelWorld {
+/** A session Desktop launched with `flags`, with `extras` added to what the session is given. */
+function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS, extras: SessionExtras = {}): ModelWorld {
   const core: LaunchWorld = { launches: [], trace: [], promptCount: 0, canStart: true, isOpenSlow: false };
   const logs: string[] = [];
   // The harness's own `agy` is never launched: each launch below is an `agy` of its own, as a relaunch is.
@@ -96,6 +115,7 @@ function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS): ModelWorld {
       retryWaitMs: NEVER_MS,
       cancelTimeoutMs: NEVER_MS,
       mcpCallTimeoutMs: NEVER_MS,
+      ...extras,
     },
     stdin.iterable,
   );
@@ -205,10 +225,16 @@ function isHolding(world: ModelWorld): boolean {
   if (launch === undefined) {
     return false;
   }
-  return launch.running.length + launch.written.length + launch.opening.length + launch.changing.length > 0;
+  const { running, written, unread, opening, changing } = launch;
+  return running.length + written.length + unread.length + opening.length + changing.length > 0;
 }
 
+/** Desktop closes its input; the translator has read what the live `agy` asked before then. */
 function closeInput(world: ModelWorld): void {
+  const launch = liveLaunch(world);
+  if (launch !== undefined) {
+    readQuestions(launch);
+  }
   if (!world.isInputClosed) {
     world.isInputClosed = true;
     world.trace.push({ kind: "input_closed" });
@@ -233,7 +259,7 @@ function initialize(world: ModelWorld, requestId: string): void {
   world.stdin.push(controlLine(requestId, { subtype: "initialize" }));
 }
 
-export type { ModelWorld };
+export type { ModelWorld, SessionExtras };
 export {
   agentReplies,
   closeAndSettle,
@@ -242,6 +268,7 @@ export {
   exitAgent,
   finishPrompt,
   initialize,
+  isHolding,
   liveAgent,
   liveLaunch,
   settle,

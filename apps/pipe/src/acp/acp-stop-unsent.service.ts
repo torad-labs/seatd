@@ -1,10 +1,11 @@
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
 import { resultFrame } from "./acp-frames.policy.ts";
 import { isInboxEntry, recordWithdrawal } from "./acp-inbox-cancel.service.ts";
+import { isSettingsChange } from "./acp-request-decisions.policy.ts";
 import { contextWindowOf } from "./acp-session-context.service.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
 import { STOPPED_REASON } from "./acp-stop-reason.policy.ts";
-import { isPromptHeld } from "./acp-turn-end.service.ts";
+import { isTurnInProgress } from "./acp-turn-progress.service.ts";
 import { wasPresented } from "./acp-turn-prompt.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 import { isTypedTurn } from "./acp-typed-turn.policy.ts";
@@ -27,23 +28,9 @@ function isPersonsMessage(entry: QueuedUserAction): boolean {
   return entry.peerDelivery === undefined && !isInboxEntry(entry) && isTypedTurn(entry);
 }
 
-/**
- * Whether a Stop now is a running turn's: Desktop's, one `agy` began itself, a prompt it still holds, or the message
- * the runner gave `agy` until Desktop has its result (ending it, or giving it again to an `agy` opened in place of one
- * that was lost holding it).
- */
-function isTurnBusy(state: AcpSessionState): boolean {
-  return (
-    state.isTurnRunning ||
-    state.wakeup?.isSelfTurnActive() === true ||
-    isPromptHeld(state) ||
-    state.dispatching?.phase === "given"
-  );
-}
-
 /** Desktop's `interrupt` while no turn runs: marks the person's messages `agy` has not been given as stopped. */
 function stopUnsentMessages(state: AcpSessionState): void {
-  if (isTurnBusy(state)) {
+  if (isTurnInProgress(state)) {
     return;
   }
   const waiting: QueuedUserAction[] = [];
@@ -104,21 +91,64 @@ function forgetStop(state: AcpSessionState, entry: QueuedUserAction): void {
   }
 }
 
-/** A queued action no message at priority "now" goes past: a mode change, or a message a Stop reached. */
+/**
+ * A queued action no message at priority "now" goes past: a mode change, a change of model or effort that waits its
+ * turn in the queue, or a message a Stop reached. A change already on its way to `agy` (`serving`) goes there whatever
+ * waits behind it, so it is no barrier: it moves ahead with the message instead (`carryServedChanges`).
+ */
 function isSendNowBarrier(state: AcpSessionState, action: QueuedAction): boolean {
-  return (
-    (action.kind === "control" && action.beginMode !== undefined) ||
-    (action.kind === "user" && state.stoppedMessages?.has(action.uuid) === true)
-  );
+  if (action.kind === "control") {
+    const isWaitingChange =
+      action.isRepeat !== true && isSettingsChange(action.request) && action.serving === undefined;
+    return action.beginMode !== undefined || isWaitingChange;
+  }
+  return state.stoppedMessages?.has(action.uuid) === true;
 }
 
 /**
  * How far forward a message at priority "now" sent at `sentAt` in the queue may go, -1 for all the way: never past
- * the mode change it waits for, nor past a message a Stop reached, whose result comes first. Only what was queued
- * before it counts: a mode change sent after the message is not one the message waits for.
+ * a change of mode, model or effort it was written for that still waits its turn, nor past a message a Stop reached,
+ * whose result comes first. Only what was queued before it counts: a change sent after the message is not one the
+ * message was written for.
  */
 function sendNowBarrierOf(state: AcpSessionState, sentAt: number): number {
   return state.queuedActions.slice(0, sentAt).findLastIndex((action) => isSendNowBarrier(state, action));
 }
 
-export { forgetStop, isAnsweredAsStopped, isPersonsMessage, sendNowBarrierOf, stopUnsentMessages };
+/**
+ * Where in the queue a message at priority "now" sent at `sentAt` goes: right behind its barrier (`sendNowBarrierOf`),
+ * or, with none while nothing runs, ahead of the first message waiting, behind the requests before it.
+ */
+function priorityNowPlaceOf(state: AcpSessionState, isBusy: boolean, sentAt: number): number {
+  const barrier = sendNowBarrierOf(state, sentAt);
+  if (isBusy || barrier >= 0) {
+    return barrier + 1;
+  }
+  const first = state.queuedActions.findIndex((action) => action.kind === "user");
+  if (first < 0 || first > sentAt) {
+    return sentAt;
+  }
+  return first;
+}
+
+/** Whether a message that will still run waits in the queue ahead of `place`: one no Stop and no withdrawal reached. */
+function isMessageAhead(state: AcpSessionState, place: number): boolean {
+  return state.queuedActions
+    .slice(0, place)
+    .some(
+      (action) =>
+        action.kind === "user" &&
+        state.stoppedMessages?.has(action.uuid) !== true &&
+        !state.cancellingMessageUuids.has(action.uuid),
+    );
+}
+
+export {
+  forgetStop,
+  isAnsweredAsStopped,
+  isMessageAhead,
+  isPersonsMessage,
+  priorityNowPlaceOf,
+  sendNowBarrierOf,
+  stopUnsentMessages,
+};

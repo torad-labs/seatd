@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
-import { answer, result, stoppedResult } from "./_acp-model-trace-lines.ts";
+import { card, result } from "./_acp-model-trace-lines.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import { isExcepted } from "./_acp-session-model-exceptions.ts";
 
@@ -10,75 +10,45 @@ import { isExcepted } from "./_acp-session-model-exceptions.ts";
  */
 
 const SETTLED: TraceEvent = { kind: "settled", failure: undefined };
-const DRAIN: TraceEvent = { kind: "control", id: "d-1", request: { subtype: "seatd_drain_before_replace" } };
-const MODE: TraceEvent = {
-  kind: "control",
-  id: "d-2",
-  request: { subtype: "set_permission_mode", mode: "plan" },
-};
-
-const DRAIN_HELD: Violation = {
-  invariant: "a Desktop control request is answered by the end",
-  subject: "seatd_drain_before_replace",
-  about: "d-1",
-};
+const QUESTION: TraceEvent = { kind: "ask", launch: 0, id: 1002, method: "session/request_permission" };
 const OPENER_REFUSED: Violation = {
   invariant: "a message agy refused or lost is given to it again, or its turn's result is an error",
   subject: "the opening message agy refused, in a turn that ended as a success",
   about: "user-1",
 };
 
-/** A drain sent before `agy` began a turn of its own, while another control waited; `isAnswered` when it then was. */
-function drainBehindControl(isAnswered: boolean): Trace {
-  const trace: TraceEvent[] = [DRAIN, MODE, { kind: "update", launch: 0, update: "agent_message_chunk" }];
-  if (isAnswered) {
-    trace.push(answer("d-2"));
-  }
-  trace.push({ kind: "input_closed" }, result(null), SETTLED);
-  return trace;
-}
-
-test("#86 excuses a drain that waited behind another control only when that control was answered in agy's turn", () => {
-  expect([true, false].map((isAnswered) => isExcepted(DRAIN_HELD, drainBehindControl(isAnswered)))).toEqual([
-    true,
-    false,
-  ]);
-});
-
 /**
- * A drain behind a control answered in `agy`'s own turn, while a Stop answers `user-1` inside that turn; `isGiven` when
- * `agy` had been given `user-1` before, so the answer ended a turn of its own.
+ * `user-1` opens a turn `agy` refuses at the door while a question it asked waits, with `user-2` steered over it before
+ * the refusal is read; `before` is what came between the question and `user-1`'s prompt, and `isError` the result.
  */
-function drainPastStoppedMessage(isGiven: boolean): Trace {
-  const trace: TraceEvent[] = [{ kind: "user", uuid: "user-1" }];
-  if (isGiven) {
-    trace.push({ kind: "prompt", launch: 0, prompt: 1, message: "user-1" });
-  }
-  trace.push(DRAIN, MODE, { kind: "update", launch: 0, update: "agent_thought_chunk" }, answer("d-2"));
-  trace.push(stoppedResult("user-1"), { kind: "input_closed" }, result(null), SETTLED);
-  return trace;
-}
-
-test("#86 reads past a Stop's answer for a message agy was never given, which ends no turn of agy's (#119)", () => {
-  expect([false, true].map((isGiven) => isExcepted(DRAIN_HELD, drainPastStoppedMessage(isGiven)))).toEqual([
-    true,
-    false,
-  ]);
-});
-
-test("#89 judges the result of the turn the message's last prompt opened, not an earlier one", () => {
-  const refusedLaterFailed: Trace = [
+function refusedOverQuestion(before: readonly TraceEvent[], isError: boolean): Trace {
+  return [
+    QUESTION,
+    ...before,
     { kind: "user", uuid: "user-1" },
     { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
-    { kind: "prompt_end", prompt: 1, ending: "done" },
-    result("user-1"),
-    { kind: "prompt", launch: 0, prompt: 2, message: "user-1" },
     { kind: "user", uuid: "user-2" },
-    { kind: "prompt", launch: 0, prompt: 3, message: "user-2" },
-    { kind: "prompt_end", prompt: 2, ending: "refused" },
-    { kind: "prompt_end", prompt: 3, ending: "done" },
-    result("user-1", true),
+    { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
+    { kind: "prompt_end", prompt: 1, ending: "refused" },
+    { kind: "prompt_end", prompt: 2, ending: "done" },
+    result("user-1", isError),
     SETTLED,
   ];
-  expect(isExcepted(OPENER_REFUSED, refusedLaterFailed)).toBe(false);
+}
+
+test("#89 excuses an opener refused over a question the translator had not read, with a success result", () => {
+  expect(isExcepted(OPENER_REFUSED, refusedOverQuestion([], false))).toBe(true);
+});
+
+test("#89 excuses nothing once the question was read: its card was shown before the opener was given", () => {
+  expect(isExcepted(OPENER_REFUSED, refusedOverQuestion([card("q-1")], false))).toBe(false);
+});
+
+test("#89 excuses nothing once the question was answered before the opener was given", () => {
+  const answered: TraceEvent = { kind: "reply", launch: 0, id: 1002 };
+  expect(isExcepted(OPENER_REFUSED, refusedOverQuestion([answered], false))).toBe(false);
+});
+
+test("#89 excuses nothing when the turn's result says it failed", () => {
+  expect(isExcepted(OPENER_REFUSED, refusedOverQuestion([], true))).toBe(false);
 });

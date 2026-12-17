@@ -25,11 +25,15 @@ const SOCKET_WAIT_MS = 5000;
 const POLL_MS = 25;
 const SOCKET_PATH_BYTES = 108;
 
-/** Programs whose `systemd-run` waits until `gate` exists, and whose `systemctl` makes `stopRan` after a stop. */
+/**
+ * Programs whose `systemd-run` writes its arguments to `runArgv`, one to a line, and waits until `gate` exists, and
+ * whose `systemctl` makes `stopRan` after a stop.
+ */
 interface GatedSystemd {
   readonly folder: string;
   readonly gate: string;
   readonly stopRan: string;
+  readonly runArgv: string;
 }
 
 /**
@@ -59,6 +63,7 @@ function afterStop(paths: { readonly folder: string; readonly stopRan: string },
 /** Gated programs in the empty `folder`, opened as `opens` says. */
 async function gatedSystemd(folder: string, opens: GateOpening): Promise<GatedSystemd> {
   const stopRan = `${folder}/stop-ran`;
+  const runArgv = `${folder}/run-argv`;
   let gate = stopRan;
   let hangup = "";
   if (opens === "byTest" || opens === "lasting") {
@@ -76,9 +81,9 @@ async function gatedSystemd(folder: string, opens: GateOpening): Promise<GatedSy
   );
   await installScript(
     `${folder}/systemd-run`,
-    `#!${shell}\n${hangup}echo $$ > "${folder}/leader-pid"\nwhile [ ! -e "${gate}" ]; do sleep 0.02; done\nexec "${realProgram("systemd-run")}" "$@"\n`,
+    `#!${shell}\n${hangup}echo $$ > "${folder}/leader-pid"\nprintf '%s\\n' "$@" > "${runArgv}"\nwhile [ ! -e "${gate}" ]; do sleep 0.02; done\nexec "${realProgram("systemd-run")}" "$@"\n`,
   );
-  return { folder, gate, stopRan };
+  return { folder, gate, stopRan, runArgv };
 }
 
 /** The variables that reach this user's systemd, as this test's own process has them. */

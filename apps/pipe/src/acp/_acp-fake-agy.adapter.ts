@@ -1,5 +1,5 @@
 import { appendTranscript, ask, endPrompts, takeLine } from "./_acp-fake-agy-acp.ts";
-import { announce, launch } from "./_acp-fake-agy-jobs.ts";
+import { announce, startJob } from "./_acp-fake-agy-jobs.ts";
 import { isObject, type JsonObject, objectOf, textOf } from "./_acp-fake-agy-json.ts";
 import { callMcp } from "./_acp-fake-agy-mcp.ts";
 import { runSubagentCue, subagentsOf } from "./_acp-fake-agy-subagents.ts";
@@ -85,7 +85,7 @@ async function runCue(world: World, cue: JsonObject): Promise<JsonObject> {
   }
   if (kind === "launch") {
     const callId = textOf(cue, "callId") ?? "";
-    return launch(world, { callId, isUnmarked: cue.isUnmarked === true, shell: textOf(cue, "shell") });
+    return startJob(world, { callId, isUnmarked: cue.isUnmarked === true, shell: textOf(cue, "shell") });
   }
   if (kind === "mcp") {
     const server = textOf(cue, "server") ?? "";

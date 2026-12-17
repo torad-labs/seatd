@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { testsOn } from "../_platform-tests.ts";
-import type { ProcessFacts, Read } from "../process-facts.port.ts";
-import type { ProcessStart } from "../process-start.ts";
+import type { ProcessFacts } from "../process-facts.port.ts";
 import { writeOwnSelf } from "./_own-proc.ts";
 import { createLinuxProcessFacts } from "./process-facts.adapter.ts";
 
@@ -29,10 +28,10 @@ function statLine(pid: number, options: { readonly state: string; readonly threa
 }
 
 /** What `read` answers over a folder laid out as /proc with these stat lines, or no table where undefined. */
-async function readFrom<Value>(
+async function readFrom(
   stats: Readonly<Record<number, string>> | undefined,
-  read: (facts: ProcessFacts) => Read<Value>,
-): Promise<Read<Value>> {
+  read: (facts: ProcessFacts) => boolean,
+): Promise<boolean> {
   const root = `/tmp/seatd-proc-root-${crypto.randomUUID()}`;
   try {
     await Bun.write(`${root}/.keep`, "");
@@ -46,37 +45,32 @@ async function readFrom<Value>(
   }
 }
 
-/** The exited row a reader shows for `pid`: one that shows none, as another namespace's table, proves nothing. */
-function exitedOf(pid: number): (facts: ProcessFacts) => Read<ProcessStart> {
-  return (facts: ProcessFacts): Read<ProcessStart> => {
-    if (facts.exited === undefined) {
-      return { kind: "unreadable", reason: "this reader shows no exited rows" };
-    }
-    return facts.exited(pid);
-  };
+/** Whether a reader shows `pid`'s row exited: one that shows none, as another namespace's table, proves nothing. */
+function isExitedOf(pid: number): (facts: ProcessFacts) => boolean {
+  return (facts: ProcessFacts): boolean => facts.isExitedUnreaped?.(pid) === true;
 }
 
 describe("an exited row in Linux's /proc", () => {
-  test("a zombie whose every thread has ended shows the start of the life that exited", async () => {
-    const read = await readFrom({ [EXITED]: statLine(EXITED, { state: "Z", threads: 1 }) }, exitedOf(EXITED));
-    expect<unknown>(read).toEqual({ kind: "known", value: WRITTEN_START });
+  test("a zombie whose every thread has ended shows its row exited", async () => {
+    const lines = { [EXITED]: statLine(EXITED, { state: "Z", threads: 1 }) };
+    expect(await readFrom(lines, isExitedOf(EXITED))).toBe(true);
   });
 
   test("a zombie row with a thread still running is a process whose first thread exited, and shows no exited row", async () => {
     const lines = { [THREAD_LEFT]: statLine(THREAD_LEFT, { state: "Z", threads: 2 }) };
-    expect((await readFrom(lines, exitedOf(THREAD_LEFT))).kind).toBe("absent");
+    expect(await readFrom(lines, isExitedOf(THREAD_LEFT))).toBe(false);
   });
 
   test("a live process shows no exited row, nor does a pid the table has no process of", async () => {
     const lines = { [SLEEPER]: statLine(SLEEPER, { state: "S", threads: 1 }) };
-    expect((await readFrom(lines, exitedOf(SLEEPER))).kind).toBe("absent");
-    expect((await readFrom({}, exitedOf(NOBODY))).kind).toBe("absent");
+    expect(await readFrom(lines, isExitedOf(SLEEPER))).toBe(false);
+    expect(await readFrom({}, isExitedOf(NOBODY))).toBe(false);
   });
 
   test("a line cut short, and a table that cannot be read, prove nothing", async () => {
     const lines = { [CUT_SHORT]: `${CUT_SHORT} (prog) Z 1` };
-    expect((await readFrom(lines, exitedOf(CUT_SHORT))).kind).toBe("unreadable");
-    expect((await readFrom(undefined, exitedOf(EXITED))).kind).toBe("unreadable");
+    expect(await readFrom(lines, isExitedOf(CUT_SHORT))).toBe(false);
+    expect(await readFrom(undefined, isExitedOf(EXITED))).toBe(false);
   });
 });
 
@@ -117,7 +111,7 @@ const FIRST_THREAD_LEAVES = [
 ].join("\n");
 
 testsOn("linux", () => {
-  test("the running kernel shows a zombie's exited row with the start its life had", async () => {
+  test("the running kernel shows a zombie's row exited", async () => {
     const facts = createLinuxProcessFacts();
     const unreaped = await started(["perl", "-e", UNREAPED_CHILD]);
     try {
@@ -127,7 +121,7 @@ testsOn("linux", () => {
       }
       await settled(() => facts.identity(unreaped.pid).kind === "absent");
       expect(facts.identity(unreaped.pid).kind).toBe("absent");
-      expect<unknown>(exitedOf(unreaped.pid)(facts)).toEqual({ kind: "known", value: lived.value.start });
+      expect(isExitedOf(unreaped.pid)(facts)).toBe(true);
     } finally {
       unreaped.program.kill("SIGKILL");
       await unreaped.program.exited;
@@ -140,7 +134,7 @@ testsOn("linux", () => {
     try {
       await settled(() => facts.identity(leaving.pid).kind === "absent");
       expect(facts.identity(leaving.pid).kind).toBe("absent");
-      expect(exitedOf(leaving.pid)(facts).kind).toBe("absent");
+      expect(isExitedOf(leaving.pid)(facts)).toBe(false);
     } finally {
       leaving.program.kill("SIGKILL");
       await leaving.program.exited;

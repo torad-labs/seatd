@@ -1,7 +1,7 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
+import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
 import { promptVerdictOf } from "./acp-hook-admission.policy.ts";
 import { userPromptPayload } from "./acp-hook-payload.policy.ts";
 import { hooksOf, runCommands } from "./acp-hook-runs.service.ts";
@@ -64,6 +64,28 @@ function isStillQueued(state: AcpSessionState, line: JsonRecord): boolean {
   return state.queuedActions.some((action) => action.kind === "user" && action.line === line);
 }
 
+/** Runs `line`'s UserPromptSubmit `commands`, under `mode` when one sent now runs them ahead of its mode change. */
+async function runPromptHooks(
+  state: AcpSessionState,
+  options: {
+    readonly found: ReturnType<typeof hooksOf>;
+    readonly commands: ReturnType<typeof commandsFor>;
+    readonly line: JsonRecord;
+    readonly mode: string | undefined;
+  },
+): Promise<PromptVerdict> {
+  const { found, commands, line, mode } = options;
+  if (found === undefined || commands.length === 0) {
+    return ALLOWED;
+  }
+  await runSessionStart(state);
+  const prompt = messageTextOf(recordField(line, "message")) ?? "";
+  const base = payloadBaseOf(state, found.hooks);
+  const stdin = userPromptPayload({ ...base, permissionMode: mode ?? base.permissionMode }, prompt);
+  const env = hookEnvOf(state);
+  return promptVerdictOf(await runCommands(state, { commands, stdin, env, isContextEvent: true }));
+}
+
 /** Every input waits for its mode, but only typed messages run UserPromptSubmit. */
 function admitTypedLine(
   state: AcpSessionState,
@@ -80,24 +102,14 @@ function admitTypedLine(
     return;
   }
   const stopMode = queuedStopMode(state, line);
-  const submit = async (): Promise<PromptVerdict> => {
-    if (found === undefined || commands.length === 0) {
-      return ALLOWED;
-    }
-    await runSessionStart(state);
-    const prompt = messageTextOf(recordField(line, "message")) ?? "";
-    const base = payloadBaseOf(state, found.hooks);
-    const stdin = userPromptPayload(
-      { ...base, permissionMode: stopMode?.mode ?? base.permissionMode },
-      prompt,
-    );
-    const env = hookEnvOf(state);
-    return promptVerdictOf(await runCommands(state, { commands, stdin, env, isContextEvent: true }));
-  };
+  const submit = (): Promise<PromptVerdict> =>
+    runPromptHooks(state, { found, commands, line, mode: stopMode?.mode });
   // Only ready prompts join the hook chain. Send Now can stop the turn that keeps the mode queued.
+  const progress = { isAwaitingMode: pendingMode !== undefined && stopMode === undefined };
   const settled = (async (): Promise<PromptVerdict> => {
     if (pendingMode !== undefined && stopMode === undefined) {
       const failure = await waitForMode(pendingMode);
+      progress.isAwaitingMode = false;
       if (failure !== undefined) {
         return failure;
       }
@@ -117,7 +129,12 @@ function admitTypedLine(
     }
     return (await waitForMode(pendingMode)) ?? verdict;
   })();
-  const admission: PromptAdmission = { verdict: undefined, settled };
+  const admission: PromptAdmission = {
+    verdict: undefined,
+    settled,
+    hasPromptHooks: commands.length > 0,
+    progress,
+  };
   session.admissions.set(line, admission);
   const notified = settled.then((verdict: PromptVerdict): void => {
     admission.verdict = verdict;
@@ -146,7 +163,6 @@ async function answerBlockedPrompt(
   live: LiveSession,
   blocked: { readonly entry: QueuedUserAction; readonly reason: string; readonly error?: string },
 ): Promise<void> {
-  const context = { sessionId: live.sessionId, uuid: (): string => state.deps.uuid() };
   if (isInboxEntry(blocked.entry)) {
     live.drawer.recordQueueOperation({
       operation: "remove",
@@ -157,7 +173,9 @@ async function answerBlockedPrompt(
   } else {
     await presentUserEntry(state, live, blocked.entry);
   }
-  state.deps.writeLine(sessionStateChangedFrame(context, "running"));
+  // The blocked message's turn is drawn whole, at once: it runs only between these two lines.
+  state.isTurnRunning = true;
+  tellSessionState(state, live);
   live.drawer.beginTurn({ model: state.currentModel, isSilent: false });
   live.drawer.onUpdate({
     sessionUpdate: "agent_message_chunk",
@@ -172,7 +190,8 @@ async function answerBlockedPrompt(
     model: state.currentModel,
     window: state.contextWindowOverride ?? live.roster.contextWindow,
   });
-  state.deps.writeLine(sessionStateChangedFrame(context, "idle"));
+  state.isTurnRunning = false;
+  tellSessionState(state, live);
   await state.wakeup?.afterUserTurn();
 }
 

@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { endOwned, owning } from "./_acp-owned-processes.ts";
 import { nameOf, oldRecordOf, PREFIX, startTokenOf } from "./_acp-product-build-folder.adapter.ts";
 import {
   claimer,
@@ -24,6 +25,7 @@ import { waitUntil } from "./_acp-wait.ts";
  * case sweeps in a root of its own, so no other test's folders are in it.
  */
 afterAll(removeMadeFolders);
+afterAll(endOwned);
 
 /** A zone no machine of ours sits in: a run there reads a live process's start as other text than a run here. */
 const OTHER_ZONE = "Pacific/Kiritimati";
@@ -42,7 +44,7 @@ async function deadProcess(): Promise<{
   readonly token: string;
   readonly text: string;
 }> {
-  const dead = Bun.spawn({ cmd: ["sleep", "60"], stdout: "ignore", stderr: "ignore" });
+  const dead = owning(Bun.spawn({ cmd: ["sleep", "60"], stdout: "ignore", stderr: "ignore" }));
   const gone = { pid: dead.pid, token: startTokenOf(dead.pid), text: startTextOf(dead.pid) };
   dead.kill("SIGKILL");
   await dead.exited;

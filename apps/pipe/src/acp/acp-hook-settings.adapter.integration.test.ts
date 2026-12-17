@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { agyFixturePathOf } from "../adapters/agy-state/_agy-state-fixture.ts";
 import { controlLine } from "./_acp-fake.ts";
+import { endOwned, ownChild } from "./_acp-owned-processes.ts";
 import { readHookTable } from "./acp-hook-settings.adapter.ts";
 import { commandsFor } from "./acp-hook-settings.policy.ts";
 import { parseJsonRecordLine } from "./acp-json.policy.ts";
@@ -15,6 +16,7 @@ import { parseJsonRecordLine } from "./acp-json.policy.ts";
 const ROOT = `/tmp/seatd-acp-hook-settings-${crypto.randomUUID()}`;
 const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 
+afterAll(endOwned);
 afterAll(async () => {
   await Bun.$`rm -rf ${ROOT}`.quiet();
 });
@@ -193,6 +195,7 @@ test("a SessionStart hook's exports reach the agent, and the agent still gets no
     stdout: "pipe",
     stderr: "pipe",
   });
+  const end = ownChild(child);
   child.stdin.write(`${JSON.stringify(controlLine("init-1", { subtype: "initialize" }))}\n`);
   await child.stdin.end();
   let output: readonly [string, string, number];
@@ -203,8 +206,8 @@ test("a SessionStart hook's exports reach the agent, and the agent still gets no
       child.exited,
     ]);
   } finally {
-    // A test that ends early, a timeout among them, never leaves the translator running for the tests after it.
-    child.kill("SIGKILL");
+    // The test ends the translator itself; a test that times out has it ended with the file (`endOwned`).
+    end();
   }
   const [stdout, stderr, code] = output;
   expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
@@ -228,13 +231,14 @@ async function initializedOnce(home: string, project: string, flags: readonly st
     stdout: "ignore",
     stderr: "ignore",
   });
+  const end = ownChild(child);
   child.stdin.write(`${JSON.stringify(controlLine("init-1", { subtype: "initialize" }))}\n`);
   await child.stdin.end();
   try {
     return await child.exited;
   } finally {
-    // A test that ends early, a timeout among them, never leaves the translator running for the tests after it.
-    child.kill("SIGKILL");
+    // The test ends the translator itself; a test that times out has it ended with the file (`endOwned`).
+    end();
   }
 }
 

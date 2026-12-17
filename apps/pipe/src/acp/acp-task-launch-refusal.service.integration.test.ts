@@ -11,7 +11,8 @@ import {
   STEP,
   waitReady,
 } from "./_acp-launch-witness-scene.ts";
-import { type End, endEach, endOwned, ownChild } from "./_acp-owned-processes.ts";
+import { startShell } from "./_acp-owned-groups.ts";
+import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import {
   beginCommand,
   rowsOf,
@@ -100,18 +101,13 @@ function endingOf(witness: LaunchWitness): Ending {
 /** The call run as `agy` runs it: the hook is asked, then a real shell is started through the connection's shim. */
 async function launched(witness: LaunchWitness, started: End[], callId: string): Promise<Launched> {
   const line = await announcedCommand(witness, commandCall(callId, SERVE));
-  const shell = Bun.spawn(["bash", "-c", line], {
+  const shell = startShell(started, ["bash", "-c", line], {
     env: {
       ...Bun.env,
       [PATH_VARIABLE]: `${witness.binDir}:${Bun.env.PATH ?? ""}`,
       [CONVERSATION_VARIABLE]: CONVERSATION,
     },
-    detached: true,
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
   });
-  started.push(ownChild(shell));
   await waitReady(shell);
   await recorded(witness, callId);
   return shell;

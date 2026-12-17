@@ -11,9 +11,9 @@ import { isLeaderLifeEnded } from "./seat-leader-life.service.ts";
 
 /**
  * Ends a killed seat whose stop has answered, once its exit can no longer be reported as it happens and its leader's
- * recorded life has ended: it ended because its holder did, and nobody saw how. Whether a stop also emptied its scope
- * is the machine's to weigh. A seat not being killed, one whose stop has not answered, a process whose exit is
- * reported, and a leader not proven dead are each left to the exit.
+ * recorded life has ended: it ended because its holder did, and nobody saw how. Its stop answered, so no unit is left,
+ * and with the life ended no leader is left to make one. A seat not being killed, one whose stop has not answered, a
+ * process whose exit is reported, and a leader not proven dead are each left to the exit.
  */
 function endUnreportedKill(generation: SeatGeneration, onEvent: (event: SeatLifecycleEvent) => void): void {
   const state = generation.core.deps.registry.get(generation.seat)?.state;

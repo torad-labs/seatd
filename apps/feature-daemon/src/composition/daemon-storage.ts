@@ -41,6 +41,7 @@ import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import { createJournalRepositoryMemory } from "#kernel/journal.repository.memory.ts";
 import type { JournalRepository } from "#kernel/journal.repository.ts";
 import type { Logger } from "#kernel/logger.port.ts";
+import { adoptStep } from "./disposal-steps.ts";
 
 /** What SQLite takes in place of a file path to keep a database in process memory, as a test root opens it. */
 const IN_MEMORY_DATABASE = ":memory:";
@@ -172,7 +173,10 @@ export function openStorage(options: StorageOptions, stack: AsyncDisposableStack
   if (isFile) {
     sealDatabaseFile(path);
   }
-  const storage = sqliteStorage(stack.use(openSeatdDatabase({ path })), { now, logger: options.logger });
+  const storage = sqliteStorage(adoptStep(stack, "the database", openSeatdDatabase({ path })), {
+    now,
+    logger: options.logger,
+  });
   if (isFile) {
     sealDatabaseCompanions(path);
   }

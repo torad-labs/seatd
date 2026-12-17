@@ -34,6 +34,7 @@ import { err, ok, type Result } from "#kernel/result.ts";
 import { createDaemonAccess, createRevocationPost, type RevocationPost } from "./daemon-access.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
 import { openStorage, type Storage } from "./daemon-storage.ts";
+import { deferStep } from "./disposal-steps.ts";
 import { holderLaunch } from "./own-build.ts";
 import { droppedEnvironmentDenylistDefaultsOf } from "./runtime-settings.ts";
 import { createSeatProcessLog, type SeatProcessLog } from "./seat-process-log.ts";
@@ -151,7 +152,7 @@ function idempotentLease(inner: HeldLease): HeldLease {
 function createPreAcquiredLease(held: HeldLease, stack: AsyncDisposableStack): SocketLease {
   const box = { lease: idempotentLease(held) };
   let isHandedOver = false;
-  stack.defer(async (): Promise<void> => {
+  deferStep(stack, "the single-instance lease", async (): Promise<void> => {
     await box.lease[Symbol.asyncDispose]();
   });
   return {

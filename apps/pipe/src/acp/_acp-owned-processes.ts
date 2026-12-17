@@ -116,6 +116,12 @@ function ownChild(child: OwnedChild): End {
   });
 }
 
+/** Registers `child` as `ownChild` does and answers it, so that a spawn reads `const child = owning(Bun.spawn(...))`. */
+function owning<T extends OwnedChild>(child: T): T {
+  ownChild(child);
+  return child;
+}
+
 /** Makes a folder (mode 700, a name no one else has), failing when it exists: it is someone else's. */
 function makeFolder(root: string): void {
   const made = Bun.spawnSync(["/bin/mkdir", "-m", "700", root], { stdout: "ignore", stderr: "pipe" });
@@ -173,4 +179,4 @@ async function waitFor(
 }
 
 export type { End, Killer };
-export { endEach, endOwned, makeSharedFolder, own, ownChild, ownFolder, runningFile, waitFor };
+export { endEach, endOwned, makeSharedFolder, own, ownChild, ownFolder, owning, runningFile, waitFor };

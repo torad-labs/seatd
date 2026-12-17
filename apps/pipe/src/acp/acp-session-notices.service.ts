@@ -60,16 +60,24 @@ function handleSessionUpdate(state: AcpSessionState, wakeup: WakeupCoordinator, 
   }
   observeToolUpdate(state, update);
   if (state.isTurnRunning) {
-    if (isDrawnTurnUpdate(update)) {
-      state.hasTurnDrawnOutput = true;
-    }
-    wakeup.onTurnAcpUpdate(update);
-    state.live.drawer.onUpdate(update, "acp");
-    observeTurnUpdate(state, update);
-    observeTurnText(state, update);
+    drawTurnUpdate(state, wakeup, update);
     return;
   }
   wakeup.onUnsolicitedAcpUpdate(update);
+}
+
+/** A line ACP sends in a person's turn is drawn in it. */
+function drawTurnUpdate(state: AcpSessionState, wakeup: WakeupCoordinator, update: JsonRecord): void {
+  if (state.live === undefined) {
+    return;
+  }
+  if (isDrawnTurnUpdate(update)) {
+    state.hasTurnDrawnOutput = true;
+  }
+  wakeup.onTurnAcpUpdate(update);
+  state.live.drawer.onUpdate(update, "acp");
+  observeTurnUpdate(state, update);
+  observeTurnText(state, update);
 }
 
 function isTurnUpdate(kind: string | undefined): boolean {

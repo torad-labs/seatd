@@ -3,9 +3,9 @@ import { holdDrain } from "./acp-action-drain.service.ts";
 import { desktopPromptOf } from "./acp-brief.policy.ts";
 import { initializedResponse } from "./acp-control-frames.policy.ts";
 import { brokenLineReplyOf, unservedReplyOf } from "./acp-desktop-commands.policy.ts";
+import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { settleElicitationResponse } from "./acp-elicitation.service.ts";
 import { namingEvery, readerOf } from "./acp-every-name.policy.ts";
-import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import {
   parseInitializeMcpRequest,
@@ -23,6 +23,7 @@ import { appliedListOf } from "./acp-mcp-status.policy.ts";
 import { writeMcpStatus } from "./acp-mcp-status.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { isQueued, isServedOn, type QueuedRequest, requestNameOf } from "./acp-request-decisions.policy.ts";
+import { isHeldWhileServed, serveQueuedControl } from "./acp-served-change.service.ts";
 import { settleMcpResponse } from "./acp-session-bridge.service.ts";
 import { renameSession } from "./acp-session-commands.service.ts";
 import { configureSession } from "./acp-session-configuration.service.ts";
@@ -30,7 +31,13 @@ import { writeContextUsage } from "./acp-session-context.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import { type Asked, serveAtOnce } from "./acp-session-immediate.service.ts";
 import { slashCommandsOf } from "./acp-session-live.service.ts";
-import { type AcpSessionState, storeManifests, trackImmediate } from "./acp-session-mcp.service.ts";
+import {
+  type AcpSessionState,
+  type QueuedControlAction,
+  queuedControlOf,
+  storeManifests,
+  trackImmediate,
+} from "./acp-session-mcp.service.ts";
 import { settleToolPermission } from "./acp-session-settle.service.ts";
 import { steerQueuedUser } from "./acp-turn-steer.service.ts";
 
@@ -126,11 +133,10 @@ function handleControlResponse(state: AcpSessionState, line: JsonRecord): void {
     settleToolPermission(state, permission, response);
   }
   if (state.live !== undefined && state.pendingPermissions.size === 0) {
-    state.deps.writeLine(
-      sessionStateChangedFrame({ sessionId: state.live.sessionId, uuid: () => state.deps.uuid() }, "running"),
-    );
+    tellSessionState(state);
     steerQueuedUser(state);
     state.wakeup?.onTurnReadyToEnd();
+    state.kickActions();
   }
 }
 
@@ -240,14 +246,36 @@ function dispatchControlRequest(state: AcpSessionState, line: JsonRecord, sealIn
   }
 }
 
+/**
+ * Where `asked` waits in the queue: at its end, or, sent again under the id of one still waiting, right behind that one,
+ * as the same request, so it is served with it and holds nothing the first one's answer frees.
+ */
+function queuedPlaceOf(state: AcpSessionState, asked: Asked): number {
+  const sent = JSON.stringify(asked.request);
+  const first = state.queuedActions.findLastIndex(
+    (action) =>
+      action.kind === "control" &&
+      action.requestId === asked.requestId &&
+      JSON.stringify(action.request) === sent,
+  );
+  if (first < 0) {
+    return state.queuedActions.length;
+  }
+  return first + 1;
+}
+
 /** Serves a request the table serves from the queue: at once when its route allows, else in its turn. */
 function serveQueued(state: AcpSessionState, name: QueuedRequest, asked: Asked): void {
-  if (canServeNow(state, name)) {
-    trackImmediate(state, FROM_QUEUE(name)(state, asked), { requestId: asked.requestId });
+  const action = queuedControlOf(state, asked.requestId, asked.request);
+  if (!canServeNow(state, name) || isHeldWhileServed(action)) {
+    state.queuedActions.splice(queuedPlaceOf(state, asked), 0, action);
+  }
+  if (!canServeNow(state, name)) {
+    state.kickActions();
     return;
   }
-  state.queuedActions.push({ kind: "control", requestId: asked.requestId, request: asked.request });
-  state.kickActions();
+  const serve = (): Promise<void> => FROM_QUEUE(name)(state, asked);
+  trackImmediate(state, serveQueuedControl(state, action, serve), asked);
 }
 
 /** Serves a request the queue reached; only requests the table serves from the queue are queued by name. */
@@ -264,4 +292,19 @@ async function handleQueuedControl(
   await FROM_QUEUE(name)(state, { requestId, request });
 }
 
-export { dispatchControlRequest, handleControlResponse, handleQueuedControl };
+/**
+ * Serves `action`, queued while its route could not serve it (a change made while `agy` opened), once the route can:
+ * the same handler, answered the same way, as a request that came now. False while it must still wait its turn.
+ */
+function serveReadyControl(state: AcpSessionState, action: QueuedControlAction): boolean {
+  const name = requestNameOf(action.request);
+  if (name === undefined || !isQueued(name) || !canServeNow(state, name)) {
+    return false;
+  }
+  const asked: Asked = { requestId: action.requestId, request: action.request };
+  const serve = (): Promise<void> => FROM_QUEUE(name)(state, asked);
+  trackImmediate(state, serveQueuedControl(state, action, serve), asked);
+  return true;
+}
+
+export { dispatchControlRequest, handleControlResponse, handleQueuedControl, serveReadyControl };

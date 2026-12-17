@@ -76,7 +76,8 @@ function stampEffects(stamp: DeferredStamp | undefined): readonly SeatEffect[] {
  * a landed stop turns into `killed`, and keeps its name blocked until it does, as the legacy keeps the handle
  * (`pty/Lifecycle.kt:1098-1102`). A vanished leader ends a killed seat the way an exit does; the legacy reconciles a
  * killed handle the same (`pty/Lifecycle.kt:1508-1531`, `removeKilledHandleIfSafe`). Its end is proven, though no one
- * saw it, only where its recorded life has ended and a stop emptied its scope; a leader placed outside proves neither.
+ * saw it, only where its recorded life has ended and a stop answered for its scope, `stopped` or `gone`: no unit and
+ * no leader left to make one. A leader placed outside proves nothing.
  */
 function exitFromKilling(
   state: StateOf<"killing">,
@@ -85,7 +86,7 @@ function exitFromKilling(
   let exit = UNOBSERVED_EXIT;
   if (event.kind === "processExited") {
     ({ exit } = event);
-  } else if (event.isLifeEnded === true && state.isScopeEmptied === true) {
+  } else if (event.isLifeEnded === true && state.isScopeStopConfirmed) {
     exit = PROVEN_UNSEEN_EXIT;
   }
   let end: DeferredStamp | undefined;
@@ -113,23 +114,19 @@ function exitFromKilling(
 
 /**
  * A stop answered for a kill. One that ended the scope proves the kill landed, so `killed` is stamped now, since the
- * exit may never be observed, and the scope is known empty. One that found nothing to stop (`gone`) delivered nothing,
- * and the exit's own evidence decides when it comes.
+ * exit may never be observed. One that found nothing to stop (`gone`) delivered nothing, and the exit's own evidence
+ * decides when it comes.
  */
 function stopAnsweredFor(
   state: StateOf<"killing">,
   event: Extract<SeatLifecycleEvent, { readonly kind: "scopeStopped" }>,
 ): SeatTransition {
-  const isEmptied = event.outcome === "stopped";
-  const isProved = isEmptied && !state.isStamped;
-  let confirmed: StateOf<"killing"> = {
+  const isProved = event.outcome === "stopped" && !state.isStamped;
+  const confirmed: StateOf<"killing"> = {
     ...state,
     isScopeStopConfirmed: true,
     isStamped: state.isStamped || isProved,
   };
-  if (isEmptied) {
-    confirmed = { ...confirmed, isScopeEmptied: true };
-  }
   if (isProved) {
     return { state: confirmed, effects: [KILLED_STAMP] };
   }

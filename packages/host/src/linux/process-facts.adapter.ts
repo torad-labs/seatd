@@ -7,7 +7,6 @@ import type {
   ProcessUse,
   Read,
 } from "../process-facts.port.ts";
-import type { ProcessStart } from "../process-start.ts";
 import { MAX_ENVIRONMENT_BYTES, variablesAt } from "./environment.ts";
 import { foreignTableOf } from "./foreign-table.ts";
 import { openFilesOf, openPathsOf } from "./open-files.ts";
@@ -23,7 +22,7 @@ import {
 } from "./proc-root.ts";
 import { factAt, groupMembersOf, isOfUser, isOnTerminal, listed } from "./process-lists.ts";
 import { linuxStartsAs } from "./start-forms.ts";
-import { exitedOf, factOf, ticksOf, USEC_PER_TICK } from "./stat-line.ts";
+import { factOf, isExitedLine, ticksOf, USEC_PER_TICK } from "./stat-line.ts";
 import { readSyscallsOf } from "./terminal-syscall.policy.ts";
 
 /*
@@ -183,18 +182,18 @@ function identityAt(proc: ProcRoot, pid: number): Read<ProcessIdentity> {
 }
 
 /**
- * `pid`'s start where its stat line shows it exited and unreaped, every thread of it ended. A stat file the table no
- * longer has is absent, as for a fact; any other failed read proves nothing.
+ * Whether `pid`'s stat line shows it exited and unreaped, every thread of it ended. A read the system refused, for any
+ * reason, proves nothing; anything else thrown is no read at all.
  */
-function exitedAt(proc: ProcRoot, pid: number): Read<ProcessStart> {
-  const path = `${proc.root}/${pid}/stat`;
-  let line: string;
+function isExitedAt(proc: ProcRoot, pid: number): boolean {
   try {
-    line = boundedRead(path);
+    return isExitedLine(boundedRead(`${proc.root}/${pid}/stat`));
   } catch (error) {
-    return failedRead(error, { proc, path });
+    if (codeOf(error) !== undefined) {
+      return false;
+    }
+    throw error;
   }
-  return exitedOf(line);
 }
 
 /** ProcessFacts over `procRoot`, which is /proc but for this adapter's own tests. */
@@ -210,7 +209,7 @@ export function createLinuxProcessFacts(options: { readonly procRoot?: string } 
     isReadByThread: true,
     fact: (pid: number): Read<ProcessFact> => factAt(proc, pid),
     identity: (pid: number): Read<ProcessIdentity> => identityAt(proc, pid),
-    exited: (pid: number): Read<ProcessStart> => exitedAt(proc, pid),
+    isExitedUnreaped: (pid: number): boolean => isExitedAt(proc, pid),
     threads: (pid: number): Read<readonly string[]> => {
       const path = `${root}/${pid}/task`;
       try {

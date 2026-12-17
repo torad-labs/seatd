@@ -1,0 +1,28 @@
+id: scene-file-ends-what-it-owns
+language: TypeScript
+severity: error
+message: A test file that registers what it starts with an owner (own, ownChild, ownFolder, startShell, openOwnedConnection, inScene, ranOver) ends it with the file's scope, by afterAll(endOwned).
+note: >-
+  Bun runs no test's finally once the test outlasts its timeout. What a test registers with the owner registry
+  (_acp-owned-processes.ts) is ended by the runner's scope for the file, afterAll(endOwned), after every test of the
+  file has finished or timed out; a file that registers and forgets that line leaves what a timed-out test started
+  running until a later file's start sweeps it, and for good in the last file of a worker. Bun 1.4.5 offers no hook a
+  test can register itself (onTestFinished is refused inside a concurrent test, which every integration test of the
+  folder is, bunfig.toml), so the file says it once. The rule reads the file's own imports, so a file that reaches
+  the registry only through another helper's import is not held.
+files:
+  - apps/pipe/src/acp/**/*.test.ts
+rule:
+  kind: program
+  has:
+    stopBy: end
+    kind: import_specifier
+    has:
+      field: name
+      regex: ^(own|ownChild|ownFolder|ownGroup|startShell|openOwnedConnection|inScene|ranOver|neverReapingShell)$
+  not:
+    has:
+      stopBy: end
+      any:
+        - pattern: afterAll(endOwned)
+        - pattern: endOwned()

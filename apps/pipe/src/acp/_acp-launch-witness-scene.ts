@@ -1,7 +1,6 @@
+import { endGroup, type Leader, startShell } from "./_acp-owned-groups.ts";
 import { type End, endEach, type Killer, own, ownChild, waitFor } from "./_acp-owned-processes.ts";
-import { hasNoneRunning } from "./_acp-unreaped-processes.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { errorCode } from "./acp-error.policy.ts";
 import { parseJsonRecordLine, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { createLaunchWitness, type LaunchWitness, recordedLaunchOf } from "./acp-launch-witness.adapter.ts";
 
@@ -49,21 +48,15 @@ async function inScene(options: SceneOptions, body: (scene: Scene) => Promise<vo
   }
   // Ended last: the folder goes after every process the scene started.
   const ends: End[] = [own(() => witness.close())];
-  const launch = (command: string, how: LaunchOptions = {}): Launched => {
-    const child = Bun.spawn([how.shell ?? "bash", "-c", command, ...(how.args ?? [])], {
+  const launch = (command: string, how: LaunchOptions = {}): Launched =>
+    startShell(ends, [how.shell ?? "bash", "-c", command, ...(how.args ?? [])], {
       env: {
         ...Bun.env,
         [PATH_VARIABLE]: `${witness.binDir}:${Bun.env.PATH ?? ""}`,
         [CONVERSATION_VARIABLE]: how.conversationId ?? CONVERSATION,
       },
-      detached: how.isUngrouped !== true,
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
+      isUngrouped: how.isUngrouped,
     });
-    ends.push(ownChild(child));
-    return child;
-  };
   try {
     await body({ witness, launch });
   } finally {
@@ -160,10 +153,7 @@ function launchesIn(witness: LaunchWitness, ...names: readonly string[]): readon
   return names.filter((name) => recordedLaunchOf(witness.dir, name)?.identity.kind === "one").toSorted();
 }
 
-/** A group's leader as its end reads it: its pid, and whether the runtime has seen it end. */
-type Leader = Pick<Launched, "pid" | "exitCode" | "signalCode">;
-
-function isRunning(child: Leader): boolean {
+function isRunning(child: Pick<Leader, "exitCode" | "signalCode">): boolean {
   return child.exitCode === null && child.signalCode === null;
 }
 
@@ -181,43 +171,19 @@ function isProcessRunning(pid: number): boolean {
 }
 
 /**
- * Registers the whole process group a detached launch leads to be ended while its shell still runs: the shell's
- * children are the test's own too, and ending the shell alone would leave them. Once the shell has been reaped its
- * number names the group no longer, and nothing is signalled: a job whose members outlive its shell ends them itself
- * (a file of the test's they run only as long as it exists).
+ * Registers the whole process group a leader leads to be ended by KILL (`_acp-owned-groups.ts`): the shell's children
+ * are the test's own too, and ending the shell alone would leave them, as would a job its shell left behind when it
+ * ended. A group whose leader has ended is reached through a member that still runs, never by its number alone, so a
+ * number given to a stranger since is never signalled.
  */
-function ownGroup(host: Killer, child: Leader): End {
-  return own(() => {
-    if (!isRunning(child)) {
-      return;
-    }
-    try {
-      host.kill(-child.pid, "SIGKILL");
-    } catch (error: unknown) {
-      if (!isNothingLeftToEnd(error, child.pid)) {
-        throw error;
-      }
-    }
-  });
-}
-
-/**
- * Whether a signal a group would not take leaves nothing of the group to end. No such group (`ESRCH`) is a job that
- * already ended whole. A group the system will not let be signalled (`EPERM`) is one only when the process table
- * shows no process of it that still runs: macOS refuses a signal to a group whose processes have all exited and are
- * not yet reaped, as a leader killed a moment ago is before the runtime has seen it end, where Linux takes the
- * signal. Any other failure, and that refusal with a process of the group still running, is a group not ended: it is
- * thrown as it came, since a process a test could not end is a leak.
- */
-function isNothingLeftToEnd(error: unknown, pgid: number): boolean {
-  const code = errorCode(error);
-  return code === "ESRCH" || (code === "EPERM" && hasNoneRunning(pgid));
+function ownGroup(host: Killer, leader: Leader): End {
+  return own(() => endGroup(host, leader));
 }
 
 /** What a launched job prints, read as it comes. */
 interface Heard {
-  /** Everything said so far, once that holds `wanted`. */
-  until(wanted: string): Promise<string>;
+  /** Everything said so far, once that holds `wanted` (a text, or a reading of everything said so far that is true). */
+  until(wanted: string | ((said: string) => boolean)): Promise<string>;
   /** Everything said, once no process of the job holds its output open any more. */
   rest(): Promise<string>;
 }
@@ -235,10 +201,16 @@ function heard(child: Launched): Heard {
     return true;
   };
   return {
-    until: async (wanted: string): Promise<string> => {
-      while (!text.includes(wanted)) {
+    until: async (wanted: string | ((said: string) => boolean)): Promise<string> => {
+      const holds = (said: string): boolean => {
+        if (typeof wanted === "string") {
+          return said.includes(wanted);
+        }
+        return wanted(said);
+      };
+      while (!holds(text)) {
         if (!(await hasMore())) {
-          throw new Error(`the job ended before it said ${wanted}`);
+          throw new Error(`the job ended before it said ${String(wanted)}`);
         }
       }
       return text;

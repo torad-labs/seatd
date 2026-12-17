@@ -7,6 +7,8 @@ import { parseJsonRecordLine, recordField, stringField } from "./acp-json.policy
 
 afterAll(endOwned);
 const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
+/** The translator's notice when a person's turn ends and no step of `agy`'s transcript was ever read. */
+const UNREAD = "transcript has not been read";
 
 // Only the ACP peer is scripted. Its last notifications arrive between prompts, not as a prompt result.
 const AGENT = `#!/usr/bin/env bun
@@ -37,6 +39,27 @@ for await (const line of console) {
 }
 `;
 
+/** Reads on until a whole line passes `isLast`, or the stream ends, and returns what it read. */
+async function readUntil(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  isLast: (line: string) => boolean,
+): Promise<string> {
+  const decoder = new TextDecoder();
+  let text = "";
+  while (!text.split("\n").some(isLast)) {
+    const { done, value } = await reader.read();
+    if (done) {
+      return text;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return text;
+}
+
+/**
+ * Desktop's lines: a message, and once its turn's result is in, a model switch, an effort, a refused write and a
+ * settings read, so the switch's notifications come while the process is idle.
+ */
 async function fromTranslator(root: string, ends: End[]): Promise<readonly JsonRecord[]> {
   const agent = `${root}/agent`;
   await Bun.write(agent, AGENT);
@@ -50,25 +73,31 @@ async function fromTranslator(root: string, ends: End[]): Promise<readonly JsonR
     stderr: "pipe",
   });
   ends.push(ownChild(child));
-  const lines = [
+  const write = (lines: readonly JsonRecord[]): void => {
+    child.stdin.write(`${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+  };
+  write([
     controlLine("init", { subtype: "initialize" }),
     { type: "user", message: { role: "user", content: "Run this" } },
+  ]);
+  const reader = child.stdout.getReader();
+  const turn = await readUntil(reader, (line) => parseJsonRecordLine(line)?.type === "result");
+  write([
     controlLine("switch", { subtype: "set_model", model: "claude-antigravity--next" }),
     controlLine("effort", { subtype: "apply_flag_settings", settings: { effortLevel: "high" } }),
     controlLine("bad", { subtype: "apply_flag_settings", settings: { effortLevel: "low", unknown: true } }),
     controlLine("read", { subtype: "get_settings" }),
-  ];
-  child.stdin.write(`${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+  ]);
   await child.stdin.end();
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
+  const [rest, stderr, code] = await Promise.all([
+    readUntil(reader, () => false),
     new Response(child.stderr).text(),
     child.exited,
   ]);
   if (code !== 0) {
     throw new Error(`translator exited ${code}: ${stderr}`);
   }
-  return stdout
+  return `${turn}${rest}`
     .trim()
     .split("\n")
     .map((line) => {
@@ -107,7 +136,11 @@ test("Desktop receives only its process's notifications across open, prompt and 
         frame.type === "system" &&
         ["session_title_changed", "commands_changed", "informational"].includes(String(frame.subtype)),
     );
-    expect(events.map((frame) => frame.title ?? frame.content ?? frame.subtype)).toEqual([
+    // The one notice of the translator's own: no step of agy's transcript was read when the turn ended.
+    const unread = events.filter((frame) => String(frame.content).includes(UNREAD));
+    expect(unread).toHaveLength(1);
+    const agentEvents = events.filter((frame) => !unread.includes(frame));
+    expect(agentEvents.map((frame) => frame.title ?? frame.content ?? frame.subtype)).toEqual([
       "Opening",
       "Working",
       "After prompt",
@@ -150,8 +183,11 @@ test("an idle process loss reaches Desktop after the last notification, without 
       "connection loss",
       scene.isOver,
     );
+    const notices = scene.emitted.filter((frame) => frame.subtype === "informational");
+    // Besides the translator's own notice, told once at the turn's end since no transcript step was read.
+    expect(notices.filter((frame) => String(frame.content).includes(UNREAD))).toHaveLength(1);
     expect(
-      scene.emitted.filter((frame) => frame.subtype === "informational").map((frame) => frame.content),
+      notices.filter((frame) => !String(frame.content).includes(UNREAD)).map((frame) => frame.content),
     ).toEqual(["Last update", "The connection to the agent closed unexpectedly."]);
     expect(scene.emitted.filter((frame) => frame.type === "result")).toHaveLength(1);
   });

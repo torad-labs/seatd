@@ -84,7 +84,7 @@ async function announce(world: World, call: JsonObject): Promise<HookAnswer> {
 }
 
 /** Starts an announced call's command as `agy` does and reaps it; it is never signalled from here. */
-function launch(world: World, cue: LaunchCue): JsonObject {
+function startJob(world: World, cue: LaunchCue): JsonObject {
   const call = world.announced.get(cue.callId);
   const shellPath = Bun.which(cue.shell ?? "bash");
   if (call === undefined || shellPath === null) {
@@ -117,4 +117,4 @@ function launch(world: World, cue: LaunchCue): JsonObject {
   return { pid: child.pid };
 }
 
-export { announce, launch };
+export { announce, startJob };

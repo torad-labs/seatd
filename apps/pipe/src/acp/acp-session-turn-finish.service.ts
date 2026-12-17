@@ -1,12 +1,13 @@
 import type { AcpAnswer } from "./acp.types.ts";
+import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { errorResultFrame, sessionStateChangedFrame } from "./acp-frames.policy.ts";
+import { errorResultFrame } from "./acp-frames.policy.ts";
 import { observeStop } from "./acp-hook-tools.service.ts";
 import { persistInboxDrop, recordInboxOutcome } from "./acp-inbox-cancel.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { settlePeerHandoff } from "./acp-peer-marks.service.ts";
 import { keepFirstTurnBaseline } from "./acp-session-context.service.ts";
-import { detachDeadAcpSession, dropPendingPermissions } from "./acp-session-detach.service.ts";
+import { detachDeadAcpSession, dropCards, dropPendingPermissions } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { endPromptTurn } from "./acp-session-turn-result.service.ts";
 import { turnAnswer } from "./acp-turn-end.service.ts";
@@ -27,17 +28,9 @@ interface SavedPromptContext {
   readonly hookPendingContext: string | undefined;
 }
 
-function writeTurnSessionState(state: AcpSessionState, live: LiveSession, value: "running" | "idle"): void {
-  state.deps.writeLine(
-    sessionStateChangedFrame({ sessionId: live.sessionId, uuid: () => state.deps.uuid() }, value),
-  );
-}
-
-/** Desktop is told the session rests, unless a turn `agy` began on its own is still open: that turn's end says so. */
+/** Desktop is told the state the session is in once the person's turn ended (`acp-desktop-state.service.ts`). */
 function tellDesktopTurnEnded(state: AcpSessionState, live: LiveSession): void {
-  if (state.wakeup?.isSelfTurnActive() !== true) {
-    writeTurnSessionState(state, live, "idle");
-  }
+  tellSessionState(state, live);
 }
 
 async function finishPromptTurn(
@@ -56,6 +49,8 @@ async function finishPromptTurn(
   let hasClearedBusy = false;
   try {
     const settlement = settlePeerHandoff(state, live, { answer, original, uuid, handoff });
+    // Cards close while the turn is still open: Desktop is told it runs until the turn's result says it ended.
+    dropCards(state);
     endSteerableTurn(state);
     state.isTurnRunning = false;
     await settlement;
@@ -67,6 +62,7 @@ async function finishPromptTurn(
     if (!state.isClosed) {
       tellDesktopTurnEnded(state, live);
       hasWrittenIdle = true;
+      state.wakeup?.onUserTurnEnded();
     }
     await live.drawer.flushTranscript();
     await state.deps.sessionMap?.write(live.sessionId, {
@@ -172,9 +168,10 @@ async function reviveAndResendPrompt(
   | { readonly live: LiveSession; readonly answered: Promise<AcpAnswer>; readonly answer: AcpAnswer }
   | undefined
 > {
+  // The turn is still the person's while `agy` is reopened to be given its prompt again: Desktop is told so.
+  dropCards(state);
   endSteerableTurn(state);
   state.isTurnRunning = false;
-  dropPendingPermissions(state);
   detachDeadAcpSession(state, deadLive.connection);
   const revived = await reopenUnlessStopped(state, options.entry);
   restorePromptContext(state, options.saved);
@@ -294,5 +291,4 @@ export {
   reviveAndResendPrompt,
   savedPromptContextOf,
   stoppedAnswerOf,
-  writeTurnSessionState,
 };

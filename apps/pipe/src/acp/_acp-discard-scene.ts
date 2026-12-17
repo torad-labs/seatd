@@ -98,6 +98,19 @@ const MODEL_ERROR = "API error (attempt 8): RESOURCE_EXHAUSTED (code 429)";
 const STOOD = "One\nTwo\nThree";
 const REPLY_THAT_STOOD = replyStep(REPLY_STEP, "DONE", [["content", STOOD]]);
 
+/** The report of a background task of `agy`'s that wakes it, as its transcript writes it. */
+const WAKE = wireObject([
+  ["step_index", ATTEMPT_STEP - 1],
+  ["source", "SYSTEM"],
+  ["type", "SYSTEM_MESSAGE"],
+  ["status", "DONE"],
+  [
+    "content",
+    "<SYSTEM_MESSAGE>\n[Message] sender=agy-sess-1/task-5 priority=MESSAGE_PRIORITY_HIGH " +
+      'content=Task id "agy-sess-1/task-5" finished with result:\nCommand exited with code 0.\n</SYSTEM_MESSAGE>',
+  ],
+]);
+
 /** `agy` writes the records to its transcript, and the bridge reads them. */
 function agyWrites(world: SteerWorld, records: readonly JsonRecord[]): void {
   const chunk = records.map((record) => JSON.stringify(record)).join("\n");
@@ -151,6 +164,8 @@ async function startOwnTurn(retryWaitMs?: number): Promise<SteerWorld> {
   const world = await startWorld(retryWaitMs);
   world.firstPrompt.resolve(END_TURN);
   await waitUntil(() => resultsOf(world).length === 1);
+  // A task of `agy`'s reports back, and `agy` begins on it: the wake opens the turn, as ACP alone does not.
+  agyWrites(world, [WAKE]);
   await agyStreams(world, "agent_thought_chunk", "The build reported; reading it.");
   return world;
 }

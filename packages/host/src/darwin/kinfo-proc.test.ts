@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { parseProcessStart } from "../process-start.ts";
-import { exitedIn, identityIn, KINFO_PROC_BYTES, kinfoRefusal, type OwnIdentity } from "./kinfo-proc.ts";
+import { identityIn, isExitedIn, KINFO_PROC_BYTES, kinfoRefusal, type OwnIdentity } from "./kinfo-proc.ts";
 
 /*
  * The identity a `kinfo_proc` says and its layout canary, over bytes this test writes at the offsets the SDK's header
@@ -73,22 +73,15 @@ describe("a kinfo_proc's identity", () => {
 });
 
 describe("a kinfo_proc's exited row", () => {
-  test("a zombie shows the start of the life that exited", () => {
-    expect(exitedIn(PID, { bytes: written({ status: ZOMBIE }), length: KINFO_PROC_BYTES })).toEqual({
-      kind: "known",
-      value: WRITTEN_START,
-    });
+  test("a zombie shows its row exited", () => {
+    expect(isExitedIn(PID, { bytes: written({ status: ZOMBIE }), length: KINFO_PROC_BYTES })).toBe(true);
   });
 
-  test("a live process, and a pid no process has, show no exited row", () => {
-    expect(exitedIn(PID, { bytes: written(), length: KINFO_PROC_BYTES }).kind).toBe("absent");
-    expect(exitedIn(PID, { bytes: written({ status: ZOMBIE }), length: 0 }).kind).toBe("absent");
-  });
-
-  test("a structure of another size, or one naming another pid, proves nothing", () => {
-    expect(exitedIn(PID, { bytes: written({ status: ZOMBIE }), length: SHORTER }).kind).toBe("unreadable");
-    const another = exitedIn(PID + 1, { bytes: written({ status: ZOMBIE }), length: KINFO_PROC_BYTES });
-    expect(another.kind).toBe("unreadable");
+  test("a live process, a pid no process has, a structure of another size or one naming another pid show none", () => {
+    expect(isExitedIn(PID, { bytes: written(), length: KINFO_PROC_BYTES })).toBe(false);
+    expect(isExitedIn(PID, { bytes: written({ status: ZOMBIE }), length: 0 })).toBe(false);
+    expect(isExitedIn(PID, { bytes: written({ status: ZOMBIE }), length: SHORTER })).toBe(false);
+    expect(isExitedIn(PID + 1, { bytes: written({ status: ZOMBIE }), length: KINFO_PROC_BYTES })).toBe(false);
   });
 });
 

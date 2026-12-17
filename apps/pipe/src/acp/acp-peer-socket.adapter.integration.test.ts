@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
-
+import { endOwned, ownChild } from "./_acp-owned-processes.ts";
 import {
   inboxKeyPath,
   peerFolder,
@@ -24,6 +24,7 @@ const TOKEN_CHARS = 32;
 const OVERSIZED_UTF8_COUNT = 16_385;
 
 afterAll(async () => {
+  endOwned();
   await Promise.all(roots.map((root) => Bun.$`rm -rf ${root}`.quiet()));
 });
 
@@ -233,15 +234,15 @@ const HOLD_SOCKET = 'Bun.listen({unix:Bun.argv.at(-1),socket:{data(){}}});consol
 
 async function leaveStaleSocket(path: string): Promise<void> {
   const child = Bun.spawn({ cmd: [process.execPath, "-e", HOLD_SOCKET, path], stdout: "pipe" });
+  const end = ownChild(child);
   const reader = child.stdout.getReader();
   try {
-    const greeting = await reader.read();
-    if (new TextDecoder().decode(greeting.value).trim() !== "ready") {
+    if (new TextDecoder().decode((await reader.read()).value).trim() !== "ready") {
       throw new Error("fixture did not bind its socket");
     }
   } finally {
     reader.releaseLock();
-    child.kill("SIGKILL");
+    end();
     await child.exited;
   }
 }

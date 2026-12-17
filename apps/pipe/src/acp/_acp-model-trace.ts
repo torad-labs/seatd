@@ -15,8 +15,11 @@ type PromptEnding = "done" | "cancelled" | "refused" | "ended";
 type TraceEvent =
   /** Desktop sent a control request. */
   | { readonly kind: "control"; readonly id: string; readonly request: JsonRecord }
-  /** Desktop sent a message, which a prompt carries as the text `message <uuid>`. */
-  | { readonly kind: "user"; readonly uuid: string }
+  /**
+   * Desktop sent a message, which a prompt carries as the text `message <uuid>`, at its default priority or "later",
+   * which waits for the running turn's end.
+   */
+  | { readonly kind: "user"; readonly uuid: string; readonly priority?: "later" | undefined }
   /** Desktop answered a question card. */
   | { readonly kind: "card_answer"; readonly id: string }
   | { readonly kind: "input_closed" }
@@ -48,6 +51,8 @@ type TraceEvent =
       readonly value: string;
       readonly refusal: string | undefined;
     }
+  /** `agy` was asked to set its mode to `mode`. */
+  | { readonly kind: "mode_set"; readonly launch: number; readonly mode: string }
   /** `agy` exited on its own. */
   | { readonly kind: "exited"; readonly launch: number }
   /** `agy` holds its answer to the session's open, as a slow open does, and later gives it. */
@@ -57,6 +62,13 @@ type TraceEvent =
   | { readonly kind: "opened"; readonly launch: number }
   /** The session closed this launch's connection. */
   | { readonly kind: "closed"; readonly launch: number }
+  /**
+   * A message's UserPromptSubmit hooks began deciding whether it may run, or finished. The generated model runs no
+   * hooks and records none; a hand-built trace states them for the Send now check.
+   */
+  | { readonly kind: "hooks"; readonly uuid: string; readonly isDeciding: boolean }
+  /** The translator sent launch `launch` of `agy` a `session/cancel` while it ran a prompt. */
+  | { readonly kind: "cancel"; readonly launch: number }
   /** The session tried to start `agy`, and it could not start. */
   | { readonly kind: "start_failed" }
   /** The session's promise settled; `failure` when it rejected. */
