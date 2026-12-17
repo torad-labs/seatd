@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   childHasRead,
+  endsPromptly,
+  incomingEndsPromptly,
   nextIncoming,
   notification,
   readNotifications,
@@ -74,13 +76,13 @@ function writeTests(open: OpenChannel): void {
     const { connection, child } = opened(open);
     const earlier = connection.request("earlier/ask", {});
     await childHasRead(child, 1);
-    const waitingIncoming = nextIncoming(connection);
+    const waitingIncoming = incomingEndsPromptly(connection);
     child.closeStdin();
 
-    expect(await settled(connection.request("refused/ask", {}), "refused/ask")).toEqual(ENDED);
-    expect(await settled(earlier, "earlier/ask")).toEqual(ENDED);
+    expect(await endsPromptly(connection.request("refused/ask", {}), "refused/ask")).toEqual(ENDED);
+    expect(await endsPromptly(earlier, "earlier/ask")).toEqual(ENDED);
     expect((await waitingIncoming).done).toBe(true);
-    expect(await settled(connection.request("later/ask", {}), "later/ask")).toEqual(ENDED);
+    expect(await endsPromptly(connection.request("later/ask", {}), "later/ask")).toEqual(ENDED);
     connection.close();
   });
 }
@@ -92,8 +94,8 @@ function heldWriteAndExitTests(open: OpenChannel): void {
     const held = connection.request("held/ask", {});
     await Bun.sleep(PAUSE_MS);
     child.closeStdin();
-    expect(await settled(held, "held/ask")).toEqual(ENDED);
-    expect((await nextIncoming(connection)).done).toBe(true);
+    expect(await endsPromptly(held, "held/ask")).toEqual(ENDED);
+    expect((await incomingEndsPromptly(connection)).done).toBe(true);
     connection.close();
   });
 
@@ -106,10 +108,10 @@ function heldWriteAndExitTests(open: OpenChannel): void {
     child.exit({ isStdoutHeldOpen: false });
 
     expect(await settled(answered, "answered/ask")).toEqual({ kind: "result", result: { done: true } });
-    expect(await settled(unanswered, "unanswered/ask")).toEqual(ENDED);
-    expect((await nextIncoming(connection)).done).toBe(true);
+    expect(await endsPromptly(unanswered, "unanswered/ask")).toEqual(ENDED);
+    expect((await incomingEndsPromptly(connection)).done).toBe(true);
     expect(connection.notify("after/tell", {})).toBe(false);
-    expect(await settled(connection.request("after/ask", {}), "after/ask")).toEqual(ENDED);
+    expect(await endsPromptly(connection.request("after/ask", {}), "after/ask")).toEqual(ENDED);
     connection.close();
   });
 
@@ -117,10 +119,10 @@ function heldWriteAndExitTests(open: OpenChannel): void {
     const { connection, child } = opened(open);
     const pending = connection.request("orphaned/ask", {});
     await childHasRead(child, 1);
-    const waitingIncoming = nextIncoming(connection);
+    const waitingIncoming = incomingEndsPromptly(connection);
     child.exit({ isStdoutHeldOpen: true });
 
-    expect(await settled(pending, "orphaned/ask")).toEqual(ENDED);
+    expect(await endsPromptly(pending, "orphaned/ask")).toEqual(ENDED);
     expect((await waitingIncoming).done).toBe(true);
     connection.close();
   });
@@ -142,20 +144,20 @@ function exitTests(open: OpenChannel): void {
   test("closing ends a pending request and the incoming stream at once, stops the child, and refuses what follows", async () => {
     const { connection, child } = opened(open);
     const pending = connection.request("pending/ask", {});
-    const waitingIncoming = nextIncoming(connection);
+    const waitingIncoming = incomingEndsPromptly(connection);
     connection.close();
     connection.close();
 
-    expect(await settled(pending, "pending/ask")).toEqual(ENDED);
+    expect(await endsPromptly(pending, "pending/ask")).toEqual(ENDED);
     expect((await waitingIncoming).done).toBe(true);
     expect(child.isStopped()).toBe(true);
     expect(connection.notify("after/tell", {})).toBe(false);
-    expect(await settled(connection.request("after/ask", {}), "after/ask")).toEqual(ENDED);
+    expect(await endsPromptly(connection.request("after/ask", {}), "after/ask")).toEqual(ENDED);
   });
 
   test("a request left unanswered past its timeout ends and stops the child", async () => {
     const { connection, child } = open({ requestTimeoutMs: SHORT_TIMEOUT_MS });
-    expect(await settled(connection.request("wedged/ask", {}), "wedged/ask")).toEqual(ENDED);
+    expect(await endsPromptly(connection.request("wedged/ask", {}), "wedged/ask")).toEqual(ENDED);
     expect(child.isStopped()).toBe(true);
     connection.close();
   });

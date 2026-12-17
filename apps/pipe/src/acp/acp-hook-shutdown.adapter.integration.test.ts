@@ -1,9 +1,10 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
 import { controlLine } from "./_acp-fake.ts";
-import { inboxKeyPath, readyWithin } from "./_acp-peer-scene.ts";
-import { waitUntil } from "./_acp-wait.ts";
-import { claudeProjectFolderOf } from "./acp-args.policy.ts";
+import { heard, heldTurnTranslator, stallTranscript } from "./_acp-hook-shutdown-scene.ts";
+import { endOwned, ownChild } from "./_acp-owned-processes.ts";
+import { inboxKeyPath } from "./_acp-peer-scene.ts";
+import { endingOf, waitUntil } from "./_acp-wait.ts";
 import { isPidAliveOnError } from "./acp-error.policy.ts";
 
 /*
@@ -16,6 +17,9 @@ import { isPidAliveOnError } from "./acp-error.policy.ts";
  */
 
 const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
+// Ends the translators a test the runner gave up on left, which its own `finally` never reached.
+afterAll(endOwned);
+
 const HOOK_SLEEP_S = 30;
 /** Well under the hook's 30 s sleep, and over the 1.5 s SessionEnd gets with no `timeout` of its own. */
 const BOUND_MS = 6000;
@@ -47,7 +51,7 @@ async function startedTranslator(
   root: string,
   options: { readonly sessionEndTimeoutS?: number; readonly settings?: string },
 ): Promise<{
-  readonly child: Bun.Subprocess<"pipe", "ignore", "ignore">;
+  readonly child: Bun.Subprocess<"pipe", "ignore", "pipe">;
   readonly record: string;
   readonly ended: string;
 }> {
@@ -78,19 +82,18 @@ async function startedTranslator(
     ]),
     stdin: "pipe",
     stdout: "ignore",
-    stderr: "ignore",
+    stderr: "pipe",
   });
+  ownChild(child);
   child.stdin.write(`${JSON.stringify(controlLine("init-1", { subtype: "initialize" }))}\n`);
   const record = `${root}/.claude/sessions/${child.pid}.json`;
   try {
-    await readyWithin(
-      () => peerPathExists(opened) && peerPathExists(record),
-      "the agent open and the record",
-    );
+    await waitUntil(() => peerPathExists(opened) && peerPathExists(record), "the agent open and the record", {
+      ending: endingOf(child),
+    });
   } catch (error) {
     // The caller never gets the child to stop, so it is stopped here.
-    child.kill("SIGKILL");
-    await child.exited;
+    await stopped(child, root);
     throw error;
   }
   return { child, record, ended };
@@ -220,6 +223,7 @@ test("a second signal during SessionStart removes its private CLAUDE_ENV_FILE an
     stdout: "ignore",
     stderr: "ignore",
   });
+  ownChild(child);
   try {
     child.stdin.write(`${JSON.stringify(controlLine("init-1", { subtype: "initialize" }))}\n`);
     await waitUntil(() => peerPathExists(started));
@@ -234,43 +238,6 @@ test("a second signal during SessionStart removes its private CLAUDE_ENV_FILE an
     await stopped(child, root);
   }
 });
-
-/** A translator on an agent that never answers a prompt, so a turn stays open while its transcript is written. */
-function heldTurnTranslator(root: string, session: string): Bun.Subprocess<"pipe", "pipe", "ignore"> {
-  return Bun.spawn({
-    cmd: [process.execPath, PIPE, "--acp", `--acp-bin=${root}/agent.sh`, `--session-id=${session}`],
-    cwd: `${root}/project`,
-    env: Object.fromEntries([
-      ["HOME", root],
-      ["XDG_RUNTIME_DIR", root],
-      ["PATH", Bun.env.PATH ?? "/usr/bin:/bin"],
-    ]),
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "ignore",
-  });
-}
-
-/** Everything `child` writes to stdout, as it comes. */
-function heard(child: Bun.Subprocess<"pipe", "pipe", "ignore">): { text(): string } {
-  const said: string[] = [];
-  void (async (): Promise<void> => {
-    for await (const chunk of child.stdout) {
-      said.push(new TextDecoder().decode(chunk));
-    }
-  })().catch((error: unknown) => {
-    reportError(error);
-  });
-  return { text: (): string => said.join("") };
-}
-
-/** Puts a FIFO no one opens to read at the session's transcript, its folder's links resolved as the bridge does. */
-async function stallTranscript(root: string, session: string): Promise<void> {
-  const project = (await Bun.$`/bin/sh -c ${'cd "$1" && pwd -P'} sh ${`${root}/project`}`.text()).trim();
-  const transcript = `${root}/.claude/projects/${claudeProjectFolderOf(project)}/${session}.jsonl`;
-  const folder = transcript.slice(0, transcript.lastIndexOf("/"));
-  await Bun.$`mkdir -p ${folder} && rm -f ${transcript} && mkfifo ${transcript}`.quiet();
-}
 
 test("a transcript in a FIFO's place holds no shutdown: the socket, key and record still go at once", async () => {
   const root = `/tmp/seatd-acp-stalled-${crypto.randomUUID()}`;
