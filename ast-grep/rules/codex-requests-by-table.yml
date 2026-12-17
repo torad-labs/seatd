@@ -1,0 +1,49 @@
+id: codex-requests-by-table
+language: TypeScript
+severity: error
+message: A Codex session decides Desktop's control requests only through its decision table (codex-request-decisions.policy.ts), never by comparing or switching on a request's name.
+note: >-
+  The Gemini translator lost a person's message four times, each by a new cause, while its requests were decided by a
+  ladder of `subtype === ...` tests whose default queued whatever no rung named. The Codex translator had the same
+  ladder. Its requests are now read once, as the name union every Desktop request belongs to
+  (codexRequestNameOf), and decided by tables that must name every member: the decision table, and one handler table
+  per route. A queued control carries a name the table serves from the queue (QueuedCodexAction), so nothing reaches
+  the queue undecided. This rule refuses the ladder coming back: in the Codex translator's source, a request's name
+  (`subtype`, `name`, `requestName`, read as a variable, a property, an index or `stringField(_, "subtype")`) is never
+  compared with a string or switched on. A control response's outcome ("success") and a transcript record's
+  subtype ("compact_boundary") are not requests and may be compared. A name that is not a request's is named for
+  what it is.
+files: ["apps/pipe/src/codex/**/*.ts"]
+ignores: ["apps/pipe/src/codex/**/*.test.ts", "apps/pipe/src/codex/**/_*.ts"]
+utils:
+  request-name-read:
+    any:
+      - { kind: identifier, regex: "^(subtype|name|requestName)$" }
+      - kind: member_expression
+        has: { field: property, kind: property_identifier, regex: "^(subtype|name|requestName)$" }
+      - kind: subscript_expression
+        has: { field: index, kind: string, regex: "^[\"'](subtype|name|requestName)[\"']$" }
+      - kind: call_expression
+        all:
+          - has: { field: function, kind: identifier, regex: "^stringField$" }
+          - has: { field: arguments, has: { kind: string, regex: "^[\"']subtype[\"']$" } }
+  not-a-request:
+    kind: string
+    regex: "^[\"'](success|compact_boundary)[\"']$"
+  name-literal:
+    any:
+      - kind: template_string
+      - kind: string
+        not: { matches: not-a-request }
+rule:
+  any:
+    - all:
+        - any:
+            - pattern: $LEFT === $RIGHT
+            - pattern: $LEFT !== $RIGHT
+            - pattern: $LEFT == $RIGHT
+            - pattern: $LEFT != $RIGHT
+        - has: { matches: request-name-read }
+        - has: { matches: name-literal }
+    - kind: switch_statement
+      has: { field: value, has: { matches: request-name-read } }

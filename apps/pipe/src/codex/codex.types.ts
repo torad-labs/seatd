@@ -19,6 +19,7 @@ import type { AppliedMcpServer } from "../acp/acp-mcp-status.types.ts";
 import type { TurnDrawer } from "../acp/acp-turn.service.ts";
 import type { CodexCompactionLog } from "./codex-compaction.types.ts";
 import type { CodexSandboxMode } from "./codex-permission.policy.ts";
+import type { CodexQueuedRequest } from "./codex-request-decisions.policy.ts";
 
 /*
  * Edge ports, session dependencies, and shared runtime state shapes for `seatd-pipe --codex`.
@@ -79,8 +80,18 @@ interface LiveCodex {
   sandbox: CodexSandboxMode;
 }
 
+/** A Desktop control request as it was read: its id and its body. */
+interface CodexAsked {
+  readonly requestId: string;
+  readonly request: JsonRecord;
+}
+
+/**
+ * What waits in Codex's queue, in Desktop's order. A control request is queued only by a name the decision table
+ * serves from the queue (`codex-request-decisions.policy.ts`), so no request reaches the queue undecided.
+ */
 type QueuedCodexAction =
-  | { readonly kind: "control"; readonly requestId: string; readonly request: JsonRecord }
+  | ({ readonly kind: "control"; readonly name: CodexQueuedRequest } & CodexAsked)
   | { readonly kind: "user"; readonly line: JsonRecord; readonly uuid: string; readonly isQueued: boolean };
 
 interface CodexState {
@@ -125,6 +136,7 @@ interface CodexState {
 }
 
 export type {
+  CodexAsked,
   CodexSessionDeps,
   CodexStartOptions,
   CodexState,

@@ -238,6 +238,17 @@ table's test fails when a recorded name has no decision, when a table name is in
 or when a declared feature is not one Desktop reads; record a new Desktop version with the script
 before changing the table.
 
+The Codex translator decides the same names in a table of its own
+(`codex-request-decisions.policy.ts`), so a name Desktop gains does not build until both
+translators decide it. A request is served at once (Stop, Send now, withdrawal, tasks, mode,
+usage, version, checkpoints), at once once `initialize` is answered (context, MCP status, model,
+effort), in its place in the queue (`initialize`, rename) or by the drain; anything else is refused
+at once or answered done. Codex runs one message at a time, so a message sent during a turn waits
+for that turn; a request waits only when it is queued, and then holds the messages sent after it
+until it is answered. Send now on a message Codex has not been given stops the running turn and
+gives Codex that message next. The ast-grep rule `codex-requests-by-table` refuses a request's name
+compared or switched on anywhere in `apps/pipe/src/codex/`.
+
 Desktop owns its SDK servers. An explicit session location requires Desktop's approval even in
 bypass mode. Approval is for the exact arguments shown, once. An edited or mismatched reply
 does not run the original call. A cancellation, timeout or failed approval is not a user denial.
