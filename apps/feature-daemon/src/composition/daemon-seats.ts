@@ -104,6 +104,15 @@ function seatNamingOf(
   };
 }
 
+/**
+ * The host's process signals as the seat service asks them: a pipe seat's process signalled by its life, and which
+ * life each seat's leader is.
+ */
+function processControlsOf(base: RootBase): Pick<SeatServiceDeps, "pids" | "lives"> {
+  const signals = createProcessSignals({ facts: base.processFacts });
+  return { pids: createPidControl({ signals }), lives: signals };
+}
+
 function createSeats(parts: SeatServiceParts): SeatService {
   const { config, base, events, screens, seatChanges } = parts;
   return createSeatService({
@@ -115,7 +124,7 @@ function createSeats(parts: SeatServiceParts): SeatService {
       observer: base.processObserver,
       facts: base.processFacts,
     }),
-    pids: createPidControl({ signals: createProcessSignals({ facts: base.processFacts }) }),
+    ...processControlsOf(base),
     pipeUsageOf: (executable: AbsolutePath): "turn" | undefined =>
       config.harnesses.profileOfLaunch({ executable, isShell: false })?.pipeUsage,
     pipeModelSwitchOf: (executable: AbsolutePath): PipeModelSwitch | undefined =>
