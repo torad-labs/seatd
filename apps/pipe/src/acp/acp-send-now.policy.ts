@@ -25,7 +25,8 @@ import type {
  *   has its result; or, for Send now on a message waiting in the queue, the runner has taken another for `agy` (a
  *   message no Stop or withdrawal reached, while `agy` opens or the runner waits for it), whose turn is about to run.
  * Positions of the named message, once moved ahead of the messages waiting before it, never past a barrier
- * (`sendNowBarrierOf`: a mode change it waits for, a message a Stop reached):
+ * (`sendNowBarrierOf`: a mode change it waits for, a change of model or effort still waiting its turn, a message a
+ * Stop reached; a change already on its way to `agy` moves ahead with it):
  * - `free`: it is the next message `agy` is given, and nothing holds it;
  * - `behind-mode`: it is the next message, held only by a mode change the session itself is waiting on;
  * - `behind-waiting-mode-then-hooks`: it is the next message, held by a mode change still waiting in the queue for the
