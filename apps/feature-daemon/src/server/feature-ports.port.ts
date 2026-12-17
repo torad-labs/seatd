@@ -1,5 +1,5 @@
 import type { DaemonBuilds } from "@seatd/protocol/verb-builds";
-import type { VerbArgumentMap, VerbName } from "@seatd/protocol/verb-set.types";
+import type { VerbArgumentMap, VerbName, WaitingVerbName } from "@seatd/protocol/verb-set.types";
 import type { AttachMintCommand, AuthenticationFailure } from "#features/access/access.service.ts";
 import type { MintedToken, MintRefusal } from "#features/access/attach-token.types.ts";
 import type { AuthorizationDecision, AuthorizationRequest } from "#features/access/authorization.types.ts";
@@ -77,7 +77,7 @@ import type { GridSize } from "#kernel/grid-size.ts";
 import type { Principal } from "#kernel/principal.ts";
 import type { Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { VerbContext, VerbHandler } from "#kernel/verb-handler.ts";
+import type { VerbContext, VerbHandler, WaitingVerbHandler } from "#kernel/verb-handler.ts";
 import type { ServerAttribution } from "./attribution.port.ts";
 import type { DispatchOutcome } from "./dispatch-outcome.types.ts";
 import type { VerbExtension } from "./verb-extension.port.ts";
@@ -95,9 +95,8 @@ import type { VerbExtension } from "./verb-extension.port.ts";
  */
 export interface ServerAccess {
   authenticate(token: string): Result<Principal, AuthenticationFailure>;
+  /** Whether a principal may call a core verb or a running extension's verb, by the access its row gives it. */
   authorize(request: AuthorizationRequest): AuthorizationDecision;
-  /** Whether a principal may call a running extension's verb, by the class the extension declares. */
-  authorizeExtension(request: AuthorizationRequest): AuthorizationDecision;
   /** The live seat a token names, without spending it, or undefined (17-evaluation-layer.md section 3). */
   identify(token: string): SeatName | undefined;
   mintAttachToken(command: AttachMintCommand): Result<MintedToken, MintRefusal>;
@@ -341,13 +340,19 @@ export interface FeatureServices {
   readonly turnInbox: Pick<TurnInboxRepository, "find">;
 }
 
+/** Every core verb's handler as the dispatch runs it, keyed by the protocol table's verb names. */
+export type CoreVerbRunners = {
+  readonly [Name in VerbName]: VerbHandler<VerbArgumentMap[Name], DispatchOutcome>;
+};
+
 /**
  * The daemon's record of core verbs, keyed by the protocol table's verb names and typed over every verb's
  * own arguments: a verb added to the table is not built until a block hands it a handler, and each
- * handler reads the shape its parser produces (04-dependency-injection.md, Blocks).
+ * handler reads the shape its parser produces (04-dependency-injection.md, Blocks). A waiting verb's
+ * handler is a waiting one, so its body is given the lifetime of the connection it answers.
  */
-export type CoreVerbHandlers = {
-  readonly [Name in VerbName]: VerbHandler<VerbArgumentMap[Name], DispatchOutcome>;
+export type CoreVerbHandlers = CoreVerbRunners & {
+  readonly [Name in WaitingVerbName]: WaitingVerbHandler<VerbArgumentMap[Name], DispatchOutcome>;
 };
 
 /**

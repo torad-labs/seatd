@@ -92,9 +92,9 @@ describe("a spawn's labels through the frame guard (17-evaluation-layer.md secti
 });
 
 /** One extension verb, which notes the text it is given and answers it. */
-function noteVerb(verbClass: ExtensionVerb["verbClass"], effects: string[]): ExtensionVerb {
+function noteVerb(effects: string[]): ExtensionVerb {
   return {
-    verbClass,
+    access: { callers: "everyone", attach: "never" },
     targetOf: () => undefined,
     parse: (args: JsonObject | undefined): Result<ExtensionCall, string> => {
       const given = args?.text;
@@ -120,8 +120,8 @@ function probeExtension(): { readonly extension: VerbExtension; readonly effects
     extension: {
       capabilities: ["probe-notes", "write-enc", "probe-audits"],
       verbs: new Map([
-        ["note", noteVerb("ordinary", effects)],
-        ["audit", noteVerb("reserved", effects)],
+        ["note", noteVerb(effects)],
+        ["audit", noteVerb(effects)],
       ]),
     },
   };
@@ -134,7 +134,7 @@ function probeExtension(): { readonly extension: VerbExtension; readonly effects
 function orderingExtension(): { readonly extension: VerbExtension; release(): void } {
   const released = Promise.withResolvers<void>();
   const held: ExtensionVerb = {
-    verbClass: "ordinary",
+    access: { callers: "everyone", attach: "never" },
     targetOf: () => undefined,
     parse: (): Result<ExtensionCall, string> =>
       ok({
@@ -145,7 +145,7 @@ function orderingExtension(): { readonly extension: VerbExtension; release(): vo
       }),
   };
   const broken: ExtensionVerb = {
-    verbClass: "ordinary",
+    access: { callers: "everyone", attach: "never" },
     targetOf: () => undefined,
     parse: (): never => {
       throw new Error("the extension's parser broke");

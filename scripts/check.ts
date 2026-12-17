@@ -9,9 +9,7 @@ import { isOnPinnedBun, RUNNING_BUN, UNPINNED_EXIT } from "./bun-pin.ts";
 import { TEMP_FOLDER, withVariable } from "./environment.ts";
 import { BIOME_FLAGS, noneLinted } from "./lint-scope/biome-run.ts";
 import { drawnScope } from "./lint-scope/drawn-scope.ts";
-import { describeFailed, describeSkipped, failedTests, skippedTests } from "./skipped-tests.ts";
-import { describeSlowest, fileTimes } from "./test-file-times.ts";
-import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
+import { testCommand, testReportVerdict } from "./test-command.ts";
 import { toolCommand } from "./tool-command.ts";
 
 interface Step {
@@ -27,6 +25,10 @@ interface Step {
 type StepPlan = Step | (() => Promise<Step>);
 
 const root = Bun.fileURLToPath(new URL("..", import.meta.url));
+// A check proves only what it ran on, so it runs on the pinned Bun or not at all, and every step runs that Bun.
+if (!(await isOnPinnedBun(root, "check"))) {
+  process.exit(UNPINNED_EXIT);
+}
 
 function errorCodeOf(error: unknown): string | undefined {
   if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
@@ -65,8 +67,11 @@ const ARGUMENT_BYTE_LIMIT = 1_048_576;
 const ARGUMENT_POINTER_BYTES = 8;
 /** The NUL that ends each argument and each variable. */
 const NUL_BYTES = 1;
-/** How many of the slowest test files a run names, with what each took. */
-const SLOWEST_FILES = 12;
+/**
+ * How many steps run at once between the install and the tests: the native build and the static checks, two at a
+ * time. The check machine holds 4 GiB, and tsc, knip and the native compile each take much of it.
+ */
+const STATIC_STEPS_AT_ONCE = 2;
 const MS_PER_SECOND = 1000;
 const BYTES_PER_MIB = 1_048_576;
 /** The environment every step runs in. */
@@ -130,8 +135,18 @@ const hasTests = async (): Promise<boolean> => {
 
 // The tools come from node_modules, and a fresh checkout has none.
 // Installing first keeps Bun from auto-installing underneath a tool that is already running.
-const steps: StepPlan[] = [
-  { name: "install", command: [RUNNING_BUN, "install", "--frozen-lockfile", "--ignore-scripts"] },
+const install: Step = {
+  name: "install",
+  command: [RUNNING_BUN, "install", "--frozen-lockfile", "--ignore-scripts"],
+};
+
+// Between the install and the tests, the native build and the static checks run two at a time, the build first. The
+// integration tests and parity load the screen engine's native library, so the build is done before they run.
+const independent: StepPlan[] = [];
+if (await Bun.file(`${root}packages/screen-engine/native/Cargo.toml`).exists()) {
+  independent.push({ name: "build-native", command: [RUNNING_BUN, "scripts/build-native.ts"] });
+}
+independent.push(
   biomeStep,
   {
     name: "dependency-cruiser",
@@ -149,54 +164,20 @@ const steps: StepPlan[] = [
     name: "tsc, the packages' isolated declarations",
     command: toolCommand("tsc", "--noEmit", "-p", "packages/tsconfig.json"),
   },
-];
+);
 
-// The integration tests and parity load the screen engine's native library, so it is built before they run.
-if (await Bun.file(`${root}packages/screen-engine/native/Cargo.toml`).exists()) {
-  steps.push({ name: "build-native", command: [RUNNING_BUN, "scripts/build-native.ts"] });
-}
-// bun test exits 0 when a test is skipped or marked todo, and a test that did not run checks nothing.
-// Its JUnit report names each one, so the step fails on them as it fails on a failing test. Each failed test's
-// error is printed from it too, after bun test's own output, where a reader of the output's tail finds it.
+// The tests run alone, on their own workers, so what they hold adds to nothing else's.
+const testsThenParity: StepPlan[] = [];
 const testReport = `${TEMP_FOLDER}/seatd-check-tests-${crypto.randomUUID()}.xml`;
 if (await hasTests()) {
-  steps.push({
+  testsThenParity.push({
     name: "bun test",
-    command: [
-      RUNNING_BUN,
-      "test",
-      `--timeout=${TEST_TIMEOUT_MS}`,
-      "--reporter=junit",
-      `--reporter-outfile=${testReport}`,
-    ],
-    async afterwards(): Promise<string | undefined> {
-      const report = Bun.file(testReport);
-      if (!(await report.exists())) {
-        return "bun test wrote no report, so the tests it left out are unknown";
-      }
-      const text = await report.text();
-      await report.delete();
-      console.log(`slowest test files: ${describeSlowest(fileTimes(text), SLOWEST_FILES)}`);
-      const reasons: string[] = [];
-      const failures = failedTests(text);
-      if (failures.length > 0) {
-        reasons.push(`bun test failed ${failures.length} test(s):\n\n${describeFailed(failures)}`);
-      }
-      const skipped = skippedTests(text);
-      if (skipped.length > 0) {
-        reasons.push(
-          `bun test left ${skipped.length} test(s) out, and a test that does not run checks nothing:\n${describeSkipped(skipped)}`,
-        );
-      }
-      if (reasons.length === 0) {
-        return;
-      }
-      return reasons.join("\n\n");
-    },
+    command: testCommand(testReport),
+    afterwards: (): Promise<string | undefined> => testReportVerdict(testReport),
   });
 }
 if (await Bun.file(`${root}scripts/parity.ts`).exists()) {
-  steps.push({ name: "parity", command: [RUNNING_BUN, "scripts/parity.ts"] });
+  testsThenParity.push({ name: "parity", command: [RUNNING_BUN, "scripts/parity.ts"] });
 }
 
 const clean = (text: string): string =>
@@ -222,32 +203,37 @@ const largestProcessOf = (usage: Bun.ResourceUsage | undefined): string => {
 /** Runs one step, or the one its output puts in its place, printing its result, and answers the name of one that failed. */
 async function runStep(step: Step): Promise<string | undefined> {
   const started = performance.now();
-  const run = Bun.spawnSync([...step.command], {
+  const run = Bun.spawn([...step.command], {
     cwd: root,
     stdout: "pipe",
     stderr: "pipe",
     env: STEP_ENV,
   });
-  const output = clean(`${run.stdout.toString()}\n${run.stderr.toString()}`);
-  if (run.exitCode === 0) {
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(run.stdout).text(),
+    new Response(run.stderr).text(),
+    run.exited,
+  ]);
+  const output = clean(`${stdout}\n${stderr}`);
+  if (exitCode === 0) {
     const replacement = step.replacedBy?.(output);
     if (replacement !== undefined) {
       return await runStep(replacement);
     }
   }
   const leftOver = await step.afterwards?.();
-  const took = `${Math.round((performance.now() - started) / MS_PER_SECOND)}s${largestProcessOf(run.resourceUsage)}`;
-  if (run.exitCode === 0 && leftOver === undefined) {
+  const took = `${Math.round((performance.now() - started) / MS_PER_SECOND)}s${largestProcessOf(run.resourceUsage())}`;
+  if (exitCode === 0 && leftOver === undefined) {
     console.log(`ok    ${step.name}  ${took}`);
     return undefined;
   }
   // Both are printed when both failed, so neither the command's findings nor the step's reason is lost.
   const reasons: string[] = [];
-  if (run.exitCode !== 0) {
+  if (exitCode !== 0) {
     reasons.push(output);
   }
   // A signal comes from outside the command, as the out-of-memory killer's, so the step names it beside its output.
-  if (run.signalCode !== undefined) {
+  if (run.signalCode !== null) {
     reasons.push(`the command was ended by ${String(run.signalCode)}`);
   }
   if (leftOver !== undefined) {
@@ -264,26 +250,35 @@ async function stepOf(planned: StepPlan): Promise<Step> {
   return planned;
 }
 
-/** Runs every step, reporting each, and says whether the check passed. */
-async function runSteps(): Promise<void> {
-  const failed: string[] = [];
-  for (const planned of steps) {
-    const failure = await runStep(await stepOf(planned));
-    if (failure !== undefined) {
-      failed.push(failure);
+/**
+ * Runs the plans, `width` at a time, and answers the name of each that failed, in the plans' order. A step's result
+ * is printed whole when it finishes, so steps running together never mix their lines.
+ */
+async function runPlans(plans: readonly StepPlan[], width: number): Promise<(string | undefined)[]> {
+  const failures: (string | undefined)[] = [];
+  const waiting = plans.entries();
+  const worker = async (): Promise<void> => {
+    for (const [index, planned] of waiting) {
+      failures[index] = await runStep(await stepOf(planned));
     }
-  }
-  if (failed.length === 0) {
-    console.log("\ncheck passed");
-  } else {
-    console.log(`\ncheck failed: ${failed.join(", ")}`);
-    process.exitCode = 1;
-  }
+  };
+  await Promise.all(Array.from({ length: Math.min(width, plans.length) }, worker));
+  return failures;
 }
 
-// A check proves only what it ran on, so it runs on the pinned Bun or not at all, and every step runs that Bun.
-if (await isOnPinnedBun(root, "check")) {
-  await runSteps();
+// A failed step never stops the ones after it, so the check names every failure at its end.
+const failed: string[] = [];
+for (const [plans, width] of [
+  [[install], 1],
+  [independent, STATIC_STEPS_AT_ONCE],
+  [testsThenParity, 1],
+] as const) {
+  failed.push(...(await runPlans(plans, width)).filter((name) => name !== undefined));
+}
+
+if (failed.length === 0) {
+  console.log("\ncheck passed");
 } else {
-  process.exitCode = UNPINNED_EXIT;
+  console.log(`\ncheck failed: ${failed.join(", ")}`);
+  process.exitCode = 1;
 }

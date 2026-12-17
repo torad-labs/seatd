@@ -67,6 +67,26 @@ async function sandboxMoveOf(
   return sandboxPolicyOf(sandbox, workspace);
 }
 
+/**
+ * The message being given to Codex starts its own turn (a silent handoff is not its own): Send now asked while it was
+ * prepared stops it as soon as Codex names the turn, never the handoff before it.
+ */
+function startOwnTurn(state: CodexState, isSilent: boolean): CodexState["inFlight"] {
+  const { inFlight } = state;
+  if (isSilent || inFlight === undefined) {
+    return undefined;
+  }
+  inFlight.stage = "turn";
+  state.isInterruptAsked ||= inFlight.shouldStopOnStart;
+  return inFlight;
+}
+
+function endOwnTurn(ownTurn: CodexState["inFlight"]): void {
+  if (ownTurn !== undefined) {
+    ownTurn.stage = "after-turn";
+  }
+}
+
 async function runTurnOnCodex(
   state: CodexState,
   live: LiveCodex,
@@ -78,6 +98,7 @@ async function runTurnOnCodex(
   const done = Promise.withResolvers<TurnOutcome>();
   state.activeTurnDone = done;
   state.isTurnRunning = true;
+  const ownTurn = startOwnTurn(state, options.isSilent);
   try {
     live.drawer.beginTurn({ model: options.turnModel, isSilent: options.isSilent });
     // A permission mode set since the thread's last turn moves the thread to that mode's sandbox, from this turn on.
@@ -116,6 +137,7 @@ async function runTurnOnCodex(
       state.isInterruptAsked = false;
     }
     state.isTurnRunning = false;
+    endOwnTurn(ownTurn);
   }
 }
 

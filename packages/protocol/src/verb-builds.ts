@@ -63,9 +63,13 @@ function readBuildsResult(result: JsonValue): ParseResult<BuildsResult> {
   return ok({ daemon, holder: holderOf(shape.value.holder) });
 }
 
-/** The host, a role or a seat may ask; it names no seat and changes nothing. */
+/**
+ * The host, a role or a seat may ask; it names no seat and changes nothing. An attach token may not, and the browser
+ * gateway forwards it only under a control grant, as it does `harnessProfilesCheck`: a viewer needs no build.
+ */
 const BUILDS_VERB: VerbSpec<NoArguments, BuildsResult> = {
-  verbClass: "reserved",
+  access: { callers: "everyone", attach: "never", web: "control" },
+  waits: false,
   targetArgument: undefined,
   capability: BUILDS_CAPABILITY,
   addedCapabilities: [{ capability: BUILDS_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],

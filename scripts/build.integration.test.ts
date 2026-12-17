@@ -169,7 +169,7 @@ describe("the single-file build's daemon", () => {
       const doctor = await doctorOfCleanStart();
 
       // A clean environment names no locale, so the CLI marks its verdict in ASCII.
-      expect(doctor.stdout).toContain("+ all 7 checks passed");
+      expect(doctor.stdout).toContain("+ all 8 checks passed");
       expect(doctor.exitCode).toBe(0);
     });
   });

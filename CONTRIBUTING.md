@@ -191,12 +191,11 @@ being fetched at an unpinned version.
 bun run check
 ```
 
-`scripts/check.ts` runs, in order: `bun install --frozen-lockfile
---ignore-scripts`, Biome, dependency-cruiser, knip, ast-grep, `tsc --noEmit`
-over the whole tree, `tsc --noEmit` over the packages alone (for
-`isolatedDeclarations`), the native build, `bun test` over every test, and
-the tmux parity corpus. It reports every failure rather than stopping at the
-first. Run it before opening a pull request.
+Run this before opening a pull request. After the frozen install,
+`scripts/check.ts` overlaps independent checks: Biome, dependency-cruiser,
+knip, ast-grep, the workspace and package declaration type checks, and the
+native build. The full test suite and tmux parity corpus use the native
+library. The check reports failures together rather than stopping at the first.
 
 The check and `bun run build` run only on the Bun `.tool-versions` pins: on
 any other they stop before doing anything and name both versions, since a
@@ -204,13 +203,10 @@ check proves only what it ran on and a compiled program carries the Bun that
 compiled it. Every bun they start is the one running them, never another
 found on `PATH`.
 
-CI (`.github/workflows/ci.yml`) does not invoke `bun run check` itself. It
-runs the same tools as named steps on `ubuntu-latest` and `macos-latest`:
-the install, the native build, Biome in CI mode over the whole tree,
-ast-grep, dependency-cruiser, knip, both type checks, the full test suite
-(followed by the same skipped-test check), and parity. `bun run check` is
-the closest single local equivalent, and CI must be green on both systems
-before a change merges.
+CI (`.github/workflows/ci.yml`) runs the same gates on Linux and macOS,
+with whole-tree Biome on both. Each platform splits the suite across runners.
+Every shard checks its own JUnit report for skipped and todo tests. Both
+platform checks must pass before merging.
 
 The macOS packaged check (`.github/workflows/macos-packaged.yml`) also runs
 on every pull request, and by hand. On `macos-15` it builds the
@@ -266,6 +262,20 @@ bun --bun x --no-install tsc --noEmit -p packages/tsconfig.json
 ```
 
 ### Tests
+
+After installing dependencies and building the native library, run the
+whole suite without repeating the static checks:
+
+```sh
+bun run test
+```
+
+The local check and test commands run four Bun workers. Each worker shares
+its module registry across files, as the serial runner does. CI uses two
+workers per shard. `scripts/test-timings.json` helps Bun start long files
+early and balance the shards. Its values are scheduling hints in milliseconds,
+not a list of tests to run. New files participate through normal discovery.
+For a serial comparison, use `bun test --timeout=30000` instead.
 
 Run the test files that cover your change by naming them:
 

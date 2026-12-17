@@ -10,6 +10,9 @@ import { pipeVerbs } from "#features/seats/seat-pipe-verbs.handler.ts";
 import { CALLER_PID, planned, SEAT } from "./_pipe-seat-world.ts";
 import { createSeatWorld, type SeatWorld, seatNamed } from "./_seat-world.ts";
 
+/** The connection every call here comes on, which the test never drops. */
+const KEPT_CONNECTION: AbortSignal = new AbortController().signal;
+
 /*
  * A pipe launch that matches a session's one-shot bypass (32-pipe-seats.md section 3): the plan the verb
  * answers carries `firstLaunchBypass`, the fact is spent at the plan, and no other launch carries it. The
@@ -42,6 +45,7 @@ async function planOf(world: SeatWorld, bypass: FirstLaunchBypass, ask: PipeAsk)
   const { seat, extraArgs, hostSession } = ask;
   const verb = pipeVerbs({ seats: world.seats, firstLaunchBypass: bypass }).pipeSpawn;
   const answer = await verb.run({
+    connectionLost: KEPT_CONNECTION,
     principal: { kind: "host" },
     args: {
       seat,

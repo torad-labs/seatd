@@ -13,6 +13,9 @@ import type { InputLine, ScreenHash, SeatGone, SubmitLimits } from "./submit.typ
 import type { EntryView } from "./turn-entry.types.ts";
 import type { TurnScreen } from "./turn-screen.port.ts";
 
+/** The connection every call here comes on, which the test never drops. */
+const KEPT_CONNECTION: AbortSignal = new AbortController().signal;
+
 /*
  * One seat drawing an input box, its program answering Enter as the test says, under a manual clock: what the draft
  * submit's tests drive. The screen and the keyboard are the in-memory ports at full strength; the seat's program, the
@@ -282,13 +285,24 @@ function draftWorld(options: DraftWorldOptions = {}): DraftWorld {
 function lookAt(world: DraftWorld, target: SeatName = seat): Promise<VerbReply> {
   return settle(
     world.clock,
-    world.verbs.submitDraft.run({ principal: HOST, args: { seat: target, draft: undefined } }),
+    world.verbs.submitDraft.run({
+      connectionLost: KEPT_CONNECTION,
+      principal: HOST,
+      args: { seat: target, draft: undefined },
+    }),
   );
 }
 
 /** A press on the draft whose id the caller saw. */
 function pressOn(world: DraftWorld, draft: string, target: SeatName = seat): Promise<VerbReply> {
-  return settle(world.clock, world.verbs.submitDraft.run({ principal: HOST, args: { seat: target, draft } }));
+  return settle(
+    world.clock,
+    world.verbs.submitDraft.run({
+      connectionLost: KEPT_CONNECTION,
+      principal: HOST,
+      args: { seat: target, draft },
+    }),
+  );
 }
 
 export type { DraftWorld, DraftWorldOptions };

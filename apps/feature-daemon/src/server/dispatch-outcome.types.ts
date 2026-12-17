@@ -3,16 +3,20 @@ import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { Principal } from "#kernel/principal.ts";
+import type { HandedReply } from "#kernel/reply-handover.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
 /**
  * What `execute` answers. A `reply` is the verb's wire result, wrapped in `ok: true` by the
  * connection. A `refused` is answered `ok: false` with its code and reason. The two stream kinds
  * are descriptors: the connection subscribes through events, writes the ack, and only then
- * releases held replay and paints the viewport snapshot, so the ack precedes every stream frame.
+ * releases held replay and paints the viewport snapshot, so the ack precedes every stream frame. A
+ * `handedReply` is a reply whose result carries a handover: the connection delivers it when the frame is written
+ * whole and returns it when the frame never will be.
  */
 export type DispatchOutcome =
   | VerbReply
+  | HandedReply<JsonObject>
   | {
       readonly kind: "spawned";
       readonly result: JsonValue;
@@ -43,8 +47,9 @@ export interface DispatchRequest {
   readonly verb: string;
   readonly args: JsonObject | undefined;
   /**
-   * Aborts when the connection the call came on is released, which ends a waiting extension call
-   * (09-wire-protocol.md, Waiting verbs). A call made with none, as a test makes, never drops.
+   * Aborts when the connection the call came on is released, which ends a waiting call, a core verb's or an
+   * extension's (09-wire-protocol.md, Waiting verbs). Every call carries one: a call made off the wire, as a test
+   * makes one, gives its own.
    */
-  readonly connectionLost?: AbortSignal;
+  readonly connectionLost: AbortSignal;
 }

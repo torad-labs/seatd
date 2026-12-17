@@ -203,7 +203,8 @@ function readResources(result: JsonValue): ParseResult<JsonObject> {
 }
 
 const hostOnly = {
-  verbClass: "reserved",
+  access: { callers: "hostOnly", attach: "never", web: "never" },
+  waits: false,
   targetArgument: undefined,
   capability: ISOLATED_SEATS_CAPABILITY,
 } as const;
@@ -234,22 +235,11 @@ const ISOLATION_RECONCILE: VerbSpec<IsolationQuery, JsonObject> = {
   parseArguments: parseReconcile,
   readResult: readResources,
 };
-/** The three isolated-seat verbs, as the verb table holds them. */
-const ISOLATION_VERBS: {
-  readonly spawnIsolated: VerbSpec<IsolatedLaunch, JsonObject>;
-  readonly isolationStatus: VerbSpec<IsolationQuery, JsonObject>;
-  readonly isolationReconcile: VerbSpec<IsolationQuery, JsonObject>;
-} = {
-  spawnIsolated: ISOLATED_SPAWN,
-  isolationStatus: ISOLATION_STATUS,
-  isolationReconcile: ISOLATION_RECONCILE,
-};
 
 export {
   ISOLATED_SPAWN,
   ISOLATION_RECONCILE,
   ISOLATION_STATUS,
-  ISOLATION_VERBS,
   isIsolatedEnvKey,
   parseIsolationQuery,
   parseReconcile,

@@ -170,19 +170,19 @@ test("--extra-settings names settings files whose hooks run too, each one kept, 
   expect(parseCodexBridgeConfig(["--extra-settings=/x.json"]).restArgv).toEqual(["--extra-settings=/x.json"]);
 });
 
-test.each([parseAcpBridgeConfig, parseCodexBridgeConfig])(
-  "each translator keeps agy reads in its own arguments (#%#)",
-  (parse) => {
-    expect(parse([]).agyReads).toBe("session");
-    expect(parse(["--agy-reads=off"]).agyReads).toBe("off");
-    expect(parse(["--agy-reads", "off"]).agyReads).toBe("off");
-    expect(parse(["--agy-reads=session"]).agyReads).toBe("session");
-    expect(parse(["--", "--agy-reads=off"]).restArgv).toEqual(["--", "--agy-reads=off"]);
-    expect(parse(["--stands-in-for=x", "--agy-reads=off"]).agyReads).toBe("session");
-    expect(() => parse(["--agy-reads=all"])).toThrow("--agy-reads must be session or off");
-    expect(() => parse(["--agy-reads", "--"])).toThrow("--agy-reads must be session or off");
-  },
-);
+test.each([
+  { translator: "ACP", parse: parseAcpBridgeConfig },
+  { translator: "Codex", parse: parseCodexBridgeConfig },
+])("the $translator translator keeps agy reads in its own arguments", ({ parse }) => {
+  expect(parse([]).agyReads).toBe("session");
+  expect(parse(["--agy-reads=off"]).agyReads).toBe("off");
+  expect(parse(["--agy-reads", "off"]).agyReads).toBe("off");
+  expect(parse(["--agy-reads=session"]).agyReads).toBe("session");
+  expect(parse(["--", "--agy-reads=off"]).restArgv).toEqual(["--", "--agy-reads=off"]);
+  expect(parse(["--stands-in-for=x", "--agy-reads=off"]).agyReads).toBe("session");
+  expect(() => parse(["--agy-reads=all"])).toThrow("--agy-reads must be session or off");
+  expect(() => parse(["--agy-reads", "--"])).toThrow("--agy-reads must be session or off");
+});
 
 /** What Desktop gave `claude`, after the translator's own flags: passed on as given, whatever the launcher said. */
 const CLAUDE_ARGS = ["--stands-in-for", "claude", "--resume", "session-a"];

@@ -19,9 +19,8 @@ const VALID_REPLY = {
 } as const;
 
 describe("seatProcessCheck", () => {
-  test("is an ordinary seat query behind its own capability", () => {
+  test("is a seat query behind its own capability", () => {
     expect(verbSpecOf("seatProcessCheck")).toMatchObject({
-      verbClass: "ordinary",
       targetArgument: "seat",
       capability: SEAT_PROCESS_CHECK_CAPABILITY,
     });

@@ -181,7 +181,8 @@ function inboxStatusJson(result: InboxStatusResult): JsonObject {
 }
 
 const INBOX_STATUS_VERB: VerbSpec<InboxStatusArguments, InboxStatusResult> = {
-  verbClass: "reserved",
+  access: { callers: "everyone", attach: "never", web: "control" },
+  waits: false,
   targetArgument: undefined,
   capability: DURABLE_INBOX_CAPABILITY,
   parseArguments: parseInboxStatus,
