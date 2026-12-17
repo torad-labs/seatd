@@ -1,3 +1,4 @@
+import type { ExactProcess } from "@seatd/host/process-signals.port";
 import {
   folderNamesSync,
   linkTargetSync,
@@ -5,6 +6,7 @@ import {
   realPathSync,
 } from "../adapters/host-files/check-files.adapter.ts";
 import { stripChildCredentials } from "../child-credentials.policy.ts";
+import { hostSignals } from "../composition/platform.ts";
 import { CHECK_RECORD_FLAG } from "./check-launch.policy.ts";
 import {
   descendantsOf,
@@ -25,7 +27,9 @@ import {
  * Nothing is ended that was not seen under the translator or carrying the run's mark. Nor is a process of the
  * agent's own program that the run's recorder did not start: an agent may start a server of its own that other
  * sessions then share, which carries the mark and may sit under the translator while it starts, and ending it would
- * end it under them. The run's own agent is known while its recorder is its parent, before the run ends.
+ * end it under them. The run's own agent is known while its recorder is its parent, before the run ends. Each process is
+ * signalled as the life it was when the run first saw it, by its pid and start, so a pid the system has since given to
+ * another process is never signalled.
  */
 
 const SWEEP_MS = 2000;
@@ -77,14 +81,23 @@ function markedPids(mark: string): ReadonlySet<number> {
   return markedOnLinux(mark);
 }
 
-function signal(pid: number, name: string): void {
-  try {
-    process.kill(pid, name);
-  } catch (error: unknown) {
-    // Already gone between the reading and the signal: nothing is left to end.
-    if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
-      throw error;
-    }
+/** The life of `pid` now, read once when the run first sees it; none when it has ended or cannot be read. */
+function lifeNow(pid: number): ExactProcess | undefined {
+  const life = hostSignals().lifeOf(pid);
+  if (life.kind === "known") {
+    return life.value;
+  }
+  return undefined;
+}
+
+/** Sends `name` to one life. One already gone has nothing left to end; any other refusal is said. */
+function signal(life: ExactProcess | undefined, name: string): void {
+  if (life === undefined) {
+    return;
+  }
+  const delivery = hostSignals().signal(life, name);
+  if (delivery === "refused" || delivery === "unknown") {
+    process.stderr.write(`seatd-pipe --check: ${name} to pid ${String(life.pid)} was ${delivery}\n`);
   }
 }
 
@@ -113,6 +126,9 @@ function watchProcesses(
   input: { readonly mark: string; readonly agent: string },
 ): ProcessWatch {
   const known = new Map<number, ProcessRow>();
+  /** The life of each process seen, by its key, read when it was first seen. */
+  const lives = new Map<string, ExactProcess | undefined>();
+  const rootLife = lifeNow(rootPid);
   const runAgents = new Set<string>();
   const isAgent = (row: ProcessRow): boolean => isProgram(row, input.agent);
   const sweep = async (): Promise<readonly ProcessRow[]> => {
@@ -120,6 +136,9 @@ function watchProcesses(
     const marked = markedPids(input.mark);
     for (const row of [...descendantsOf(rows, rootPid), ...rows.filter((one) => marked.has(one.pid))]) {
       known.set(row.pid, row);
+      if (!lives.has(keyOf(row))) {
+        lives.set(keyOf(row), lifeNow(row.pid));
+      }
     }
     for (const row of runAgentsOf(rows, { recorderWord: CHECK_RECORD_FLAG, isAgent })) {
       runAgents.add(keyOf(row));
@@ -137,18 +156,18 @@ function watchProcesses(
   const endAll = async (exited: Promise<unknown>): Promise<readonly ProcessRow[]> => {
     clearInterval(timer);
     await sweep();
-    signal(rootPid, "SIGTERM");
+    signal(rootLife, "SIGTERM");
     const ended = await Promise.race([
       exited.then(() => "exited"),
       Bun.sleep(TERM_GRACE_MS).then(() => "late"),
     ]);
     if (ended === "late") {
-      signal(rootPid, "SIGKILL");
+      signal(rootLife, "SIGKILL");
     }
     const rows = await sweep();
     const ours = [...known.values()].filter(isRuns);
     for (const row of stillRunning(rows, ours)) {
-      signal(row.pid, "SIGKILL");
+      signal(lives.get(keyOf(row)), "SIGKILL");
     }
     await Bun.sleep(KILL_SETTLE_MS);
     return stillRunning(await processTable(), ours);

@@ -4,6 +4,7 @@ import {
   readTextSync,
   removeFolderSync,
 } from "../adapters/host-files/check-files.adapter.ts";
+import { hostSignals } from "../composition/platform.ts";
 
 /*
  * One run of a check at a time per root. The lock is a file put in place only if none is there, already holding its
@@ -44,16 +45,16 @@ function holderOf(path: string): LockHolder | undefined {
   return { pid: holder, token: token ?? String(holder) };
 }
 
+/**
+ * Whether the holder named by `pid` may still run. The lock names its holder by pid alone, so the host says it is gone
+ * when it has no process of the number, and never that it is alive. Anything but gone, alive or not known, keeps the
+ * lock: a lock is taken over, and a draft removed, only when its writer is gone.
+ */
 function isRunning(pid: number): boolean {
   if (pid <= 0) {
     return false;
   }
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error: unknown) {
-    return !(error instanceof Error && "code" in error && error.code === "ESRCH");
-  }
+  return hostSignals().presenceOf({ pid }) !== "gone";
 }
 
 /** Writes under a draft named `<path>.<pid>.<token>.draft`, so a later run can tell whether its writer still runs. */
