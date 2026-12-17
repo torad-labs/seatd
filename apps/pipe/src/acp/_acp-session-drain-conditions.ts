@@ -1,5 +1,5 @@
 import { TRANSLATOR_DRAIN } from "../translator-drain.policy.ts";
-import { resultOf, type Trace } from "./_acp-model-trace.ts";
+import { resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
@@ -64,15 +64,26 @@ function isOtherControlPending(
   });
 }
 
+/** Whether the frame is a result that ends a turn: not a Stop's answer for a message `agy` was never given (#119). */
+function isTurnResult(trace: Trace, event: TraceEvent): boolean {
+  if (event.kind !== "frame") {
+    return false;
+  }
+  const result = resultOf(event.line);
+  if (result === undefined) {
+    return false;
+  }
+  const isGiven = trace.some((seen) => seen.kind === "prompt" && seen.message === result.uuid);
+  return isGiven || !result.isStopped;
+}
+
 /**
  * Where the turn `agy` began itself, whose result sits at `resultAt`, began: the first update that could begin it since
  * the result before it; -1 when none did.
  */
 function selfTurnBegunAt(trace: Trace, resultAt: number): number {
   const before = trace.slice(0, resultAt);
-  const previousResult = before.findLastIndex(
-    (event) => event.kind === "frame" && resultOf(event.line) !== undefined,
-  );
+  const previousResult = before.findLastIndex((event) => isTurnResult(trace, event));
   return before.findIndex(
     (event, at) => at > previousResult && event.kind === "update" && SELF_TURN_UPDATES.has(event.update),
   );

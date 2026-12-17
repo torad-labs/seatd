@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
-import { result, stop, stoppedResult } from "./_acp-model-trace-lines.ts";
+import { frame, result, stop, stoppedResult } from "./_acp-model-trace-lines.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
 
 /*
@@ -82,4 +82,18 @@ test("a Stop while agy has not answered a prompt whose turn ended allows the sto
     { kind: "prompt_end", prompt: 1, ending: "cancelled" },
   ];
   expect(bothWays(held).map((broken) => broken.filter((rule) => rule.includes("Stop")))).toEqual([[], []]);
+});
+
+/** Desktop is shown the session in `state`, as the translator says it (`session_state_changed`). */
+function shown(state: string): TraceEvent {
+  return frame({ type: "system", subtype: "session_state_changed", state });
+}
+
+test("a Stop while Desktop is shown the session running is that turn's and owes none; once shown idle, it owes", () => {
+  const whileRunning = bothWays([OPENED, USER_1, shown("running"), ...stop("d-2")]);
+  const onceIdle = bothWays([OPENED, USER_1, shown("running"), shown("idle"), ...stop("d-2")]);
+  expect([whileRunning, onceIdle]).toEqual([
+    [[], []],
+    [[], ["a message a Stop reached before agy was given it never reaches agy"]],
+  ]);
 });
