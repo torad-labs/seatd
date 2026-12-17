@@ -4,6 +4,7 @@ import { withdrawReadSteer } from "./acp-inbox-steer.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { createPromptReads } from "./acp-prompt-reads.policy.ts";
 import { chatQuestionReadOf } from "./acp-wakeup.policy.ts";
+import { drawHeldAcp, forgetHeldAcp } from "./acp-wakeup-held-acp.service.ts";
 import {
   clearAcpIdleTimer,
   clearReplySettleTimer,
@@ -68,6 +69,9 @@ function detachLiveWakeup(state: WakeupState): void {
   state.recentTurnDedup = undefined;
   state.lateReplyTail = "";
   state.hasReadLateReply = false;
+  // What `agy` said that no step confirmed is the last of it: it is shown, in a turn that ends here.
+  drawHeldAcp(state);
+  forgetHeldAcp(state);
   closeSelfTurn(state, "end_turn", { shouldKick: false });
   state.watcher?.stop();
   state.watcher = undefined;

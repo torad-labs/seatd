@@ -289,7 +289,7 @@ function flowViolations(trace: Trace, options: { readonly isEnd: boolean }): rea
   for (const event of trace) {
     onEvent(state, event);
   }
-  const found = [...state.found, ...state.stops.found, ...textViolations(trace)];
+  const found = [...state.found, ...state.stops.found, ...textViolations(trace, options.isEnd)];
   if (options.isEnd) {
     found.push(...endViolations(state));
   }

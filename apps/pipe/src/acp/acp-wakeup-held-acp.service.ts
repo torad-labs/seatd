@@ -12,7 +12,10 @@ import { armAcpIdleTimer, openSelfTurn, type WakeupState } from "./acp-wakeup-st
  * transcript's reply ends it. A step the transcript wrote before ACP said anything of it lets ACP's next line open the
  * turn at once. A wake (`agy` reading a task's report) read late is drawn from them: they were its first words. A
  * person's message draws them in a turn of `agy`'s own that the message ends at once, so nothing `agy` said is lost
- * and nothing is left running. A Stop forgets them.
+ * and nothing is left running; so does a Stop, which ends that turn as stopped, `agy`'s loss or the session's close.
+ * Where no transcript can be read (`--agy-reads=off`, no home, a store `agy` does not keep where it is looked for),
+ * this is all there is: what `agy` does on its own is shown when the person next writes, stops it, or `agy` or the
+ * session ends, never as a turn nothing would end.
  */
 
 /** The updates with which `agy` begins saying something of its own. */
@@ -37,12 +40,9 @@ function isHeldLine(state: WakeupState, kind: string, update: JsonRecord): boole
   );
 }
 
-/**
- * Holds an ACP line said while no turn is open; true when it was one to hold. With no transcript watched, ACP is all
- * there is of `agy`, and nothing is held.
- */
+/** Holds an ACP line said while no turn is open; true when it was one to hold. */
 function holdAcpLine(state: WakeupState, kind: string, update: JsonRecord): boolean {
-  if (state.watcher === undefined || state.isTranscriptAhead || !isHeldLine(state, kind, update)) {
+  if (state.isTranscriptAhead || !isHeldLine(state, kind, update)) {
     return false;
   }
   if (state.heldAcp.length < MAX_HELD_LINES) {

@@ -410,8 +410,8 @@ test fails if it checks fewer than 1,000.
 **A violation.** Decide from the code whether it is intended. Either fix the
 translator, or add the violation to `EXCEPTIONS` in
 `_acp-session-model-exceptions.ts` with its condition
-(`_acp-session-model-conditions.ts`, `_acp-session-drain-conditions.ts`, or
-`_acp-session-config-conditions.ts` for the picker's): the state of the run that produces it,
+(`_acp-session-model-conditions.ts`, or `_acp-session-config-conditions.ts`
+for the picker's): the state of the run that produces it,
 read from the trace for the one request or message the violation is about, so
 the same violation about anything else, or anywhere else, still fails. Give a
 verdict (`intended`, with the reason the code or the protocol gives, or
@@ -442,8 +442,7 @@ updates from the same examples.
 | --- | --- |
 | Sweep, `auth/status_update` | `agy`'s sign-in state never reaches Desktop. |
 | Sweep, `$/cancel_request` withdrawing a pending permission request | Desktop's card stays open, and `agy` is answered only when the person answers or the session ends. |
-| Model, drain held by a turn `agy` began itself, at close (#86) | `closeAcpSession` never answers or refuses the held `seatd_drain_before_replace`. |
-| Model, drain held by a turn `agy` began itself, when `agy` exits (#86) | The turn ends without the action runner running again, so the drain stays held. |
+| Code, drain held by a turn `agy` began itself (#86) | At close, `closeAcpSession` never answers or refuses the held `seatd_drain_before_replace`; when `agy` exits, the turn ends without the action runner running again, so the drain stays held. Only a turn `agy`'s transcript opened can hold one now, and the session model's `agy` keeps no transcript, so the model no longer reaches it. |
 | Model, `agy` exits during a turn with a steered message (#87) | The turn's opening message is sent to the next `agy`, a second time if `agy` had answered it; the steered message is dropped. |
 | Model, `agy` refuses a turn's opening message after a message was steered into it (#89) | The opening message is neither given again nor reported, and the turn ends with the steered message's success. The model's `agy` refuses only at the door, as the real one does; a generated run reaches it when the opening message's open is held while `agy` ends and comes back, so its refusal arrives after the translator steered. |
 | Model, a turn `agy` ends as `cancelled` (#90) | The result is a success with `stop_reason: "cancelled"`, where Claude Code writes an `error_during_execution` error (the recorded session's interrupted turn). |

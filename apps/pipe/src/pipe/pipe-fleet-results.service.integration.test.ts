@@ -7,7 +7,8 @@ import {
   ROSTER_RESULT,
   updateEnvelope,
 } from "../acp/_acp-fake.ts";
-import { waitUntil } from "../acp/_acp-wait.ts";
+import { createFakeWakeupWatch } from "../acp/_acp-fake-stores.ts";
+import { linesRead, waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { runAcpSession } from "../acp/acp-session.service.ts";
 import { answerDrain, PERMISSION_ASK } from "./_pipe-clear-scene.ts";
@@ -42,13 +43,18 @@ test("an unsolicited ACP turn without a fresh reading cannot bill a directly lau
     }
     return { kind: "result", result: {} };
   });
+  const transcript = createFakeWakeupWatch();
   const harness = createSessionHarness({
     argv: ["--model=claude-antigravity--gem-4-neon"],
     agy,
     unsolicitedIdleMs: IDLE_MS,
+    wakeupWatch: transcript.port,
   });
   const stdin = createLineStream();
-  const running = runAcpSession({ ...harness.deps, uuid: (): string => crypto.randomUUID() }, stdin.iterable);
+  const running = runAcpSession(
+    { ...harness.deps, replySettleMs: IDLE_MS, uuid: (): string => crypto.randomUUID() },
+    stdin.iterable,
+  );
   stdin.push(controlLine("init", { subtype: "initialize" }));
   stdin.push({ type: "user", uuid: "first", message: { role: "user", content: "hello" } });
   const results = (): readonly JsonRecord[] => harness.emitted.filter((line) => line.type === "result");
@@ -59,6 +65,15 @@ test("an unsolicited ACP turn without a fresh reading cannot bill a directly lau
       content: { type: "text", text: "Scheduled reply." },
     }),
   );
+  // agy's transcript then says it went on by itself, and its reply ends that turn.
+  await linesRead();
+  transcript.emit({
+    kind: "planner",
+    thinking: "",
+    content: "Scheduled reply.",
+    toolCalls: [],
+    usage: undefined,
+  });
   await waitUntil(() => results().length === 2);
   stdin.end();
   await running;

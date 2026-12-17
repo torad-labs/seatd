@@ -128,6 +128,7 @@ async function closeAcpSession(
   options: { readonly wakeup: WakeupCoordinator; readonly inbox: PeerInbox | undefined },
 ): Promise<void> {
   const { log } = state.deps;
+  runCloseStep(log, "wakeup before close", (): void => options.wakeup.beforeClose?.());
   state.isClosed = true;
   runCloseStep(log, "inbox beginShutdown", (): void => options.inbox?.beginShutdown());
   runCloseStep(log, "wakeup close", (): void => options.wakeup.close());

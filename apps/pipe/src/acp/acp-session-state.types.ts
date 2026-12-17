@@ -68,6 +68,8 @@ interface WakeupCoordinator extends WakeupHooks {
   detachLive?(): void;
   onTurnAcpUpdate(update: JsonRecord): void;
   onUnsolicitedAcpUpdate(update: JsonRecord): void;
+  /** The session is about to close: what `agy` said on its own that no step confirmed is shown before it does. */
+  beforeClose?(): void;
   close(): void;
 }
 

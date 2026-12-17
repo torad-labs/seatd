@@ -164,6 +164,15 @@ function handleUnsolicitedAcpUpdate(state: WakeupState, update: JsonRecord): voi
   drawAcpLine(state, kind, update);
 }
 
+/** Desktop's Stop: what `agy` said on its own before it is shown, in the turn the Stop ends. */
+function stopSelfTurn(state: WakeupState): void {
+  clearReplySettleTimer(state);
+  drawHeldAcp(state);
+  forgetHeldAcp(state);
+  state.recentTurnDedup = undefined;
+  closeSelfTurn(state, "cancelled");
+}
+
 function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
   const state = createWakeupState(session);
   const reports = createTaskReports();
@@ -213,11 +222,9 @@ function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
     },
     onUnsolicitedAcpUpdate: (update: JsonRecord): void => handleUnsolicitedAcpUpdate(state, update),
     reconcileNow: (): Promise<void> => state.watcher?.pollNow?.() ?? Promise.resolve(),
-    onInterrupt: (): void => {
-      clearReplySettleTimer(state);
-      forgetHeldAcp(state);
-      state.recentTurnDedup = undefined;
-      closeSelfTurn(state, "cancelled");
+    onInterrupt: (): void => stopSelfTurn(state),
+    beforeClose: (): void => {
+      drawHeldAcp(state);
     },
     close: (): void => detachLiveWakeup(state),
   };
