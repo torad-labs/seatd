@@ -143,8 +143,8 @@ async function delayResizeAndPaint(page: Page): Promise<{
       shouldHoldResize = true;
       shouldHoldPaint = true;
     },
-    waitForOldPaint: () => observed.when(() => output.length > 0),
-    waitForResize: () => observed.when(() => requests.length > 0),
+    waitForOldPaint: () => observed.when(() => output.length > 0, "queued old-grid paint"),
+    waitForResize: () => observed.when(() => requests.length > 0, "delayed resize request"),
     releasePaint(): void {
       shouldHoldPaint = false;
       isOutputHeld = false;
