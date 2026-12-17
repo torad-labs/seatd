@@ -151,6 +151,7 @@ export interface DoneResult {
 /** A seat's own Done. Any principal but an attach one reaches the verb; the daemon refuses any but a seat. */
 export const DONE_VERB: VerbSpec<DoneArguments, DoneResult> = {
   access: { callers: "everyone", attach: "never", web: "control" },
+  waits: false,
   targetArgument: undefined,
   capability: SEAT_DONE_CAPABILITY,
   addedCapabilities: [{ capability: SEAT_DONE_CAPABILITY, place: SEAT_DONE_PLACE, optIn: undefined }],
