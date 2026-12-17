@@ -39,7 +39,14 @@ test("times out", async () => {
   await new Promise(() => {});
 }, 200);
 `;
+/** A process that claims its folder and ends at once, so its folder is left to vanish while others sweep. */
+const CLAIMS_AND_ENDS = `
+import { claimBuildFolder } from "${ADAPTER}";
+await claimBuildFolder();
+`;
 const BUILDER_COUNT = 2;
+const SWEEPER_COUNT = 6;
+const CLAIMS_EACH = 15;
 const NO_FILE = "/tmp/seatd-acp-no-such-pipe";
 
 interface Claimer {
@@ -154,6 +161,24 @@ test("a folder whose owner is gone is removed by the next build, and one whose o
     () => !exists(elsewhere.folder),
     "the folder of the run in another zone to be removed after it ended",
   );
+});
+
+/** What went wrong in each of `CLAIMS_EACH` claims made one after another, the earlier ones' folders vanishing meanwhile. */
+async function claimsInTurn(): Promise<string[]> {
+  const wrong: string[] = [];
+  for (let claim = 0; claim < CLAIMS_EACH; claim += 1) {
+    const child = run(CLAIMS_AND_ENDS);
+    const [said, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+    if (code !== 0 || said.length > 0) {
+      wrong.push(`exit ${code}: ${said.trim()}`);
+    }
+  }
+  return wrong;
+}
+
+test("claims made while other runs' folders vanish all succeed, and none says anything on stderr", async () => {
+  const wrong = (await Promise.all(Array.from({ length: SWEEPER_COUNT }, claimsInTurn))).flat();
+  expect(wrong).toEqual([]);
 });
 
 test("a build that failed is said once, with its cause, and the tests after it are told it failed", async () => {
