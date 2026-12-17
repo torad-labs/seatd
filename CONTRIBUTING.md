@@ -480,7 +480,6 @@ updates from the same examples.
 | --- | --- |
 | Sweep, `auth/status_update` | `agy`'s sign-in state never reaches Desktop. |
 | Model, `agy` exits during a turn with a steered message (#87) | The turn's opening message is sent to the next `agy`, a second time if `agy` had answered it; the steered message is dropped. |
-| Model, `agy` refuses a turn's opening message because of a question the translator had not read, after a message was steered into it (#89) | As on main: the opening message is neither given again nor reported, and the turn ends with the steered message's success. With the question read, no message starts a turn while its card is open. |
 | Model, a turn `agy` ends as `cancelled` (#90) | The result is a success with `stop_reason: "cancelled"`, where Claude Code writes an `error_during_execution` error (the recorded session's interrupted turn). |
 
 What the model picker's checks do not cover: a permission mode `agy` refuses
