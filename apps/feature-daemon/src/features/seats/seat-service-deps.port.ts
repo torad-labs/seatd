@@ -80,10 +80,11 @@ export interface SeatServiceDeps {
   /** Who is in a seat's scope, which tells a leader that left it (@seatd/host). */
   readonly membership: ContainmentMembership;
   /**
-   * Which life of its pid a seat's leader is, read as it becomes the seat's, and whether that life is still there
-   * (@seatd/host). Absent, a leader is known by its pid alone.
+   * Which life of its pid a seat's leader is, read as it becomes the seat's, whether that life is still there, and the
+   * kill sent to that life alone when the holder that held it is lost (@seatd/host). Absent, a leader is known by its
+   * pid alone.
    */
-  readonly lives?: Pick<ProcessSignals, "lifeOf" | "presenceOf"> | undefined;
+  readonly lives?: Pick<ProcessSignals, "lifeOf" | "presenceOf" | "signal"> | undefined;
   readonly registry: SeatRepository;
   readonly episodes: EpisodeRepository;
   readonly journal: JournalRepository;

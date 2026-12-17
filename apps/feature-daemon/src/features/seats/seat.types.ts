@@ -34,6 +34,13 @@ export interface SeatExit {
  */
 export const UNOBSERVED_EXIT: SeatExit = { code: undefined, signal: undefined };
 
+/**
+ * The exit of a killed seat whose end no one saw but which is proven: its leader's life ended and a stop emptied its
+ * scope, as when its holder was lost after the kill. It claims no code and no signal, as `UNOBSERVED_EXIT`, but it
+ * is not that one, so what the seat held is released as after any exit.
+ */
+export const PROVEN_UNSEEN_EXIT: SeatExit = { code: undefined, signal: undefined };
+
 /** The cause an episode is stamped `faultTruncated` with when its leader left the scope with no exit delivered. */
 export const LEADER_VANISHED_CAUSE = "leader vanished without an observed process exit";
 
@@ -91,7 +98,8 @@ export type SeatState =
    * A kill was issued. `scopeStopAttempts` is 0 when the seat has no scope and was sent SIGKILL. A request to kill is
    * not a kill that landed, so the episode is stamped only on proof: `isStamped` is whether it already has its end,
    * because a stop that ended the scope, a SIGKILL exit or a Stop its process's own handle confirmed proved the kill, or
-   * because a hard cap truncated it. `isScopeStopConfirmed` is whether a stop answered `stopped` or `gone`.
+   * because a hard cap truncated it. `isScopeStopConfirmed` is whether a stop answered `stopped` or `gone`, and
+   * `isScopeEmptied` whether it answered `stopped`, which emptied the scope.
    */
   | {
       readonly kind: "killing";
@@ -101,6 +109,7 @@ export type SeatState =
       readonly scopeStopAttempts: number;
       readonly isScopeStopConfirmed: boolean;
       readonly isStamped: boolean;
+      readonly isScopeEmptied?: boolean;
       readonly scopeStops: ScopeStopLimits;
     }
   /**
@@ -172,8 +181,11 @@ export type SeatLifecycleEvent =
    * changes.
    */
   | { readonly kind: "leaderReplaced"; readonly pid: number }
-  /** The leader pid is gone, or outside its scope, and no exit was delivered (`pty/Lifecycle.kt:1508-1531`). */
-  | { readonly kind: "leaderVanished" }
+  /**
+   * The leader pid is gone, or outside its scope, and no exit was delivered (`pty/Lifecycle.kt:1508-1531`). `cause`
+   * says why none was, where that is known; `isLifeEnded` that the leader's recorded life is proven ended.
+   */
+  | { readonly kind: "leaderVanished"; readonly cause?: string; readonly isLifeEnded?: boolean }
   /**
    * The screen engine refused a chunk (`events/SeatAttach.kt:652-667`). The name is the legacy's, whose hard cap
    * on unparsed output is gone here: nothing waits ahead of the parser (06-state-machines.md, section 4).

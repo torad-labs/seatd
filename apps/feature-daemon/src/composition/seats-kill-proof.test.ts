@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
 import { EXIT_EVIDENCE_WAIT_MS } from "#features/seats/seat-control.service.ts";
 import { createSeatWorld, exitsHeard, spawnRequest, until } from "./_seat-world.ts";
 import {
   episodeOf,
+  KILL_EXIT,
   NATURAL_EXIT,
   runStopRetries,
   STOP_ATTEMPT_LIMIT,
@@ -72,10 +74,12 @@ describe("a kill of a scoped seat", () => {
 });
 
 describe("a kill of a scoped seat whose scope held nothing", () => {
-  test("whose scope was already empty ends as its exit shows, since nothing was delivered", async () => {
-    const world = createSeatWorld({ isCapping: true });
+  test("whose leader had already ended ends as its exit shows, since nothing was delivered", async () => {
+    const lives = createProcessSignalsMemory();
+    const world = createSeatWorld({ isCapping: true, lives });
     const seat = await world.spawned(spawnRequest("eli-1"));
     const watched = world.watch(seat.seat);
+    lives.end(seat.pid);
     await world.scopes.stop(scopeOf(world, seat));
 
     await world.seats.kill(seat.seat);
@@ -86,10 +90,12 @@ describe("a kill of a scoped seat whose scope held nothing", () => {
     expect(world.stampOf(seat.episode)?.reason).toBe("natural");
   });
 
-  test("whose leader never reports ends faultTruncated, with no exit claimed", async () => {
-    const world = createSeatWorld({ isCapping: true });
+  test("whose leader ended and never reports ends faultTruncated, with no exit claimed", async () => {
+    const lives = createProcessSignalsMemory();
+    const world = createSeatWorld({ isCapping: true, lives });
     const seat = await world.spawned(spawnRequest("eli-1"));
     const watched = world.watch(seat.seat);
+    lives.end(seat.pid);
     await world.scopes.stop(scopeOf(world, seat));
     world.scopes.loseLeader(scopeOf(world, seat));
 
@@ -98,6 +104,19 @@ describe("a kill of a scoped seat whose scope held nothing", () => {
 
     expect(exitsHeard(watched)).toEqual([UNOBSERVED_EXIT]);
     expect(world.stampOf(seat.episode)?.reason).toBe("faultTruncated");
+  });
+
+  test("whose leader may still run, its life never read, is ended through its own handle and stamped killed", async () => {
+    const world = createSeatWorld({ isCapping: true });
+    const seat = await world.spawned(spawnRequest("eli-1"));
+    const watched = world.watch(seat.seat);
+    await world.scopes.stop(scopeOf(world, seat));
+    world.scopes.loseLeader(scopeOf(world, seat));
+
+    await world.seats.kill(seat.seat);
+
+    expect(exitsHeard(watched)).toEqual([KILL_EXIT]);
+    expect(world.stampOf(seat.episode)?.reason).toBe("killed");
   });
 });
 

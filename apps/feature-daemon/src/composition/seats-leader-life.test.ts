@@ -10,7 +10,7 @@ import {
   spawnRequest,
   until,
 } from "./_seat-world.ts";
-import { scopeOf } from "./_seats-fixtures.ts";
+import { KILL_EXIT, scopeOf } from "./_seats-fixtures.ts";
 
 /*
  * A seat's leader asked about by its life, over the real seat service wired as the daemon root wires it
@@ -72,10 +72,54 @@ describe("a seat whose leader ended unheard and whose pid another process now ha
   });
 });
 
+describe("a seat whose leader exited and is left unreaped, its exit unheard", () => {
+  test("is ended where a spawn would be refused, its life being over", async () => {
+    const { world, lives, seat } = await seatAtCeiling();
+    const watched = world.watch(seat.seat);
+    lives.exit(seat.pid);
+
+    await world.seats.spawn(spawnRequest("eli-2"));
+    await until(() => exitsHeard(watched).length === 1);
+
+    expect(world.seats.isAlive(seatNamed("eli-1"))).toBe(false);
+    expect(world.stampOf(seat.episode)?.reason).toBe("faultTruncated");
+  });
+
+  test("answers a kill while the holder that has not reaped it takes the kill and never answers", async () => {
+    const { world, lives, seat } = await seatAtCeiling();
+    const scope = scopeOf(world, seat);
+    lives.exit(seat.pid);
+    // The exited leader left its scope, which systemd then collected, so the stop finds no unit.
+    world.scopes.loseLeader(scope);
+    await world.scopes.stop(scope);
+    world.processOf(seat).stopExact = (): Promise<boolean> => Promise.withResolvers<boolean>().promise;
+
+    let isAnswered = false;
+    const killed = world.seats.kill(seat.seat).then(() => {
+      isAnswered = true;
+    });
+    await until(() => isAnswered);
+    await killed;
+
+    expect(isAnswered).toBe(true);
+  });
+});
+
 describe("a seat whose leader's life is not proven ended", () => {
   test("while it runs, still entering its scope, is kept where a spawn is refused", async () => {
     const { world, seat } = await seatAtCeiling();
     world.scopes.holdLeaderEntering(scopeOf(world, seat));
+
+    const refused = await world.seats.spawn(spawnRequest("eli-2"));
+
+    expect(refused.ok === false && refused.error.kind).toBe("capacityExhausted");
+    expect(world.seats.isAlive(seatNamed("eli-1"))).toBe(true);
+  });
+
+  test("while something holds its pid that the host shows no row of, live or exited, is kept", async () => {
+    const { world, lives, seat } = await seatAtCeiling();
+    lives.hide(seat.pid);
+    world.scopes.loseLeader(scopeOf(world, seat));
 
     const refused = await world.seats.spawn(spawnRequest("eli-2"));
 
@@ -92,5 +136,21 @@ describe("a seat whose leader's life is not proven ended", () => {
 
     expect(refused.ok === false && refused.error.kind).toBe("capacityExhausted");
     expect(world.seats.isAlive(seatNamed("eli-1"))).toBe(true);
+  });
+});
+
+describe("a kill whose scope's stop finds no unit while its leader's life still runs", () => {
+  test("outside its scope, ends that leader through its own handle, and the seat at its exit, never on where it is", async () => {
+    const { world, seat } = await seatAtCeiling();
+    const scope = scopeOf(world, seat);
+    const watched = world.watch(seat.seat);
+    world.scopes.loseLeader(scope);
+    await world.scopes.stop(scope);
+
+    await world.seats.kill(seat.seat);
+
+    expect(world.processOf(seat).hasExited).toBe(true);
+    expect(exitsHeard(watched)).toEqual([KILL_EXIT]);
+    expect(world.seats.list()).toEqual([]);
   });
 });

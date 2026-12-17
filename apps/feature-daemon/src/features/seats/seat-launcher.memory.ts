@@ -27,8 +27,10 @@ interface ProcessState {
   refusal: InputRefusal | undefined;
   /** Who hears that output was dropped before it reached the seat, as a holder's flood isolation reports it. */
   gapListener: (() => void) | undefined;
-  /** Whether its exit is no longer reported, nor any signal delivered, as when the holder that holds it is lost. */
+  /** Whether its exit is no longer reported as it happens, as when the holder that holds it stops answering. */
   isUnreportable: boolean;
+  /** Who hears that its exit stopped being reportable. */
+  readonly unreportable: Set<() => void>;
   resolveExit(exit: SeatExit): void;
 }
 
@@ -74,6 +76,27 @@ function emitChunk(state: ProcessState, chunk: Uint8Array): void {
   }
 }
 
+/** Whether its exit is reported as it happens, who hears that it stopped being, and the test's hand that stops it. */
+function reportsOf(
+  state: ProcessState,
+): Pick<MemoryProcess, "isReportable" | "onUnreportable" | "loseReports"> {
+  return {
+    isReportable: (): boolean => !state.isUnreportable,
+    onUnreportable: (listener: () => void): (() => void) => {
+      state.unreportable.add(listener);
+      return (): void => {
+        state.unreportable.delete(listener);
+      };
+    },
+    loseReports: (): void => {
+      state.isUnreportable = true;
+      for (const listener of [...state.unreportable]) {
+        listener();
+      }
+    },
+  };
+}
+
 /** Where the process reports output dropped before the seat read it, and the test's hand that drops it. */
 function outputGapsOf(state: ProcessState): Pick<MemoryProcess, "onOutputGap" | "dropOutput"> {
   return {
@@ -98,6 +121,7 @@ function startingState(spec: ProcessSpec): ProcessState {
     refusal: undefined,
     gapListener: undefined,
     isUnreportable: false,
+    unreportable: new Set(),
     resolveExit: () => undefined,
   };
 }
@@ -147,9 +171,7 @@ function createMemoryProcess(spec: ProcessSpec, pid: number): MemoryProcess {
       listenTo(state, next);
     },
     ...outputGapsOf(state),
-    loseReports: (): void => {
-      state.isUnreportable = true;
-    },
+    ...reportsOf(state),
     emit: (chunk: Uint8Array): void => {
       emitChunk(state, chunk);
     },
@@ -181,7 +203,10 @@ export interface MemoryProcess extends SeatProcess {
   dropOutput(): void;
   /** The process ends. Only the first exit counts. */
   exit(exit: SeatExit): void;
-  /** Its exit is no longer reported, nor any signal delivered, as when the holder that holds it is lost. */
+  /**
+   * Its exit is no longer reported as it happens, nor any signal delivered, as when the holder that holds it stops
+   * answering: whoever listens hears it at once.
+   */
   loseReports(): void;
 }
 

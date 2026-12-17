@@ -16,6 +16,12 @@ const FOREGROUND_GROUP = 5;
 const USER_TICKS = 11;
 const SYSTEM_TICKS = 12;
 const START = 19;
+/** The number of threads the process has, after the command (proc(5)). */
+const THREADS = 17;
+/** The state of a process that has exited and is left unreaped (proc(5)). */
+const ZOMBIE = "Z";
+/** The one thread an unreaped process keeps once every other has ended: its first, which the parent reaps. */
+const LAST_THREAD = 1;
 /** proc(5) prints the terminal's device number signed; a device past 2^31 reads negative, and is this much more. */
 const UNSIGNED_DEVICE_RANGE = 4_294_967_296;
 /** Linux's user clock runs at 100 Hz, so one tick of CPU time is this many microseconds. */
@@ -84,8 +90,8 @@ function liveFact(
   };
 }
 
-/** The fact a stat line writes for `pid`, or why it writes none. */
-function factOf(pid: number, line: string): Read<ProcessFact> {
+/** The fields a stat line writes after its command, its state first, and the command, or why it writes none. */
+function fieldsOf(line: string): Read<{ readonly command: string; readonly fields: readonly string[] }> {
   if (!line.endsWith("\n")) {
     return unreadable(`its stat line is longer than ${MAX_STAT_BYTES} bytes, or cut short`);
   }
@@ -98,14 +104,49 @@ function factOf(pid: number, line: string): Read<ProcessFact> {
     .slice(close + 2)
     .trim()
     .split(WHITESPACE);
-  const run = RUN_STATES.get(fields[0] ?? "");
-  if (run === undefined) {
+  if (!RUN_STATES.has(fields[0] ?? "")) {
     return unreadable(`its state ${JSON.stringify(fields[0])} is not one proc(5) names`);
   }
-  if (run === "gone") {
+  return { kind: "known", value: { command: line.slice(open + 1, close), fields } };
+}
+
+/** The fact a stat line writes for `pid`, or why it writes none. */
+function factOf(pid: number, line: string): Read<ProcessFact> {
+  const read = fieldsOf(line);
+  if (read.kind !== "known") {
+    return read;
+  }
+  const { command, fields } = read.value;
+  const run = RUN_STATES.get(fields[0] ?? "");
+  if (run === undefined || run === "gone") {
     return { kind: "absent" };
   }
-  return liveFact({ pid, command: line.slice(open + 1, close), run }, fields);
+  return liveFact({ pid, command, run }, fields);
+}
+
+/**
+ * The start a stat line writes for a process that has exited and is left unreaped, every thread of it ended: state
+ * `Z` and one thread. A `Z` row with more threads is a process whose first thread exited while another runs, which is
+ * alive, so it is absent here, as a live row is.
+ */
+function exitedOf(line: string): Read<ProcessStart> {
+  const read = fieldsOf(line);
+  if (read.kind !== "known") {
+    return read;
+  }
+  const { fields } = read.value;
+  if (fields[0] !== ZOMBIE) {
+    return { kind: "absent" };
+  }
+  const [threads] = numbersAt(fields, [THREADS]) ?? [];
+  const start = parseProcessStart(fields[START] ?? "");
+  if (threads === undefined || start === undefined) {
+    return unreadable("its stat line's fields are not the numbers proc(5) gives");
+  }
+  if (threads !== LAST_THREAD) {
+    return { kind: "absent" };
+  }
+  return { kind: "known", value: start };
 }
 
 /** The ticks of user and system CPU time a stat line names, or undefined when it names none. */
@@ -121,4 +162,4 @@ function ticksOf(line: string): { readonly user: number; readonly system: number
   return { user, system };
 }
 
-export { factOf, MAX_STAT_BYTES, ticksOf, USEC_PER_TICK };
+export { exitedOf, factOf, MAX_STAT_BYTES, ticksOf, USEC_PER_TICK };
