@@ -8,13 +8,19 @@ import type {
 } from "../containment-membership.port.ts";
 import type { Read } from "../process-facts.port.ts";
 import { scopeCgroupPathOf } from "./cgroup-path.ts";
-import { codeOf } from "./proc-root.ts";
+import { boundedRead, codeOf } from "./proc-root.ts";
+import { factOf } from "./stat-line.ts";
 
 /*
  * ContainmentMembership on Linux, where a seat's containment is a systemd scope's cgroup (cgroups(7)). A process is in
  * it when its own `/proc/<pid>/cgroup` names the scope at the place the leader's does. Reads are synchronous, as the
  * scan reads a scope twice and compares, and node:fs is the one way Bun reads a file synchronously
  * (11-bun-native-policy.md).
+ *
+ * A seat's leader is the `systemd-run` that starts its scope: it starts where its parent is, asks systemd for the
+ * scope, and is moved into it only once systemd has made it, then becomes the program. Until then its record names its
+ * parent's cgroup, which is no proof it left: such a leader is `entering`, and only one proven somewhere else is
+ * `outside`.
  */
 
 /** The nested cgroups one read of a scope walks at most. */
@@ -59,15 +65,20 @@ function memberPids(folder: string, budget: MemberBudget): number[] {
   return [...pids].sort((left, right) => left - right);
 }
 
+/** The unified hierarchy's line of a process's record, or undefined where it has none. */
+function unifiedOf(records: string): string | undefined {
+  return records
+    .trim()
+    .split("\n")
+    .find((line) => line.startsWith(UNIFIED_RECORD));
+}
+
 /**
  * Whether a process's own record proves it elsewhere than scope `id`: a unified record that climbs with no `..` and has
  * no segment of the scope's name. Anything else, as the scope's name at another place, proves neither.
  */
 function isProvenElsewhere(records: string, id: string): boolean {
-  const unified = records
-    .trim()
-    .split("\n")
-    .find((line) => line.startsWith(UNIFIED_RECORD));
+  const unified = unifiedOf(records);
   if (unified === undefined) {
     return false;
   }
@@ -110,7 +121,43 @@ function optionalRecordsAt(procRoot: string, pid: number): string | undefined {
   }
 }
 
-function memberPlacement(procRoot: string, containment: ContainmentKey, pid: number): Membership {
+/** The process that is `pid`'s parent now, from its stat line, or undefined where that cannot be read. */
+function parentAt(procRoot: string, pid: number): number | undefined {
+  let line: string;
+  try {
+    line = boundedRead(`${procRoot}/${pid}/stat`);
+  } catch (error) {
+    if (isUnreadableCgroup(error)) {
+      return undefined;
+    }
+    throw error;
+  }
+  const fact = factOf(pid, line);
+  if (fact.kind !== "known") {
+    return undefined;
+  }
+  return fact.value.parent;
+}
+
+/**
+ * Whether `pid`, whose record is `records`, is still in the cgroup it was started in: its parent's, as a process
+ * starts where its parent is. A parent that cannot be read, or that is elsewhere, does not show that.
+ */
+function isWhereItStarted(procRoot: string, pid: number, records: string): boolean {
+  const parent = parentAt(procRoot, pid);
+  if (parent === undefined) {
+    return false;
+  }
+  const parentRecords = optionalRecordsAt(procRoot, parent);
+  const own = unifiedOf(records);
+  return parentRecords !== undefined && own !== undefined && own === unifiedOf(parentRecords);
+}
+
+function memberPlacement(
+  procRoot: string,
+  containment: ContainmentKey,
+  pid: number,
+): Exclude<Membership, "entering"> {
   const { id } = containment;
   const leaderRecords = optionalRecordsAt(procRoot, containment.leader);
   if (leaderRecords === undefined) {
@@ -153,8 +200,9 @@ export function createCgroupMembership(
     return `${cgroupRoot}${path.value}`;
   };
   /**
-   * The leader's own placement, from its own record: inside where it names the scope, outside where it proves another
-   * group or the process has ended, and unknown for a pid that names no process or a record that proves neither.
+   * The leader's own placement, from its own record: inside where it names the scope, entering where it is still in
+   * the cgroup it was started in, outside where it proves another group or the process has ended, and unknown for a
+   * pid that names no process or a record that proves neither.
    */
   const leaderPlacement = (id: string, pid: number): Membership => {
     if (pid <= 0) {
@@ -172,10 +220,13 @@ export function createCgroupMembership(
     if (scopeCgroupPathOf(records, id).ok) {
       return "inside";
     }
-    if (isProvenElsewhere(records, id)) {
-      return "outside";
+    if (!isProvenElsewhere(records, id)) {
+      return "unknown";
     }
-    return "unknown";
+    if (isWhereItStarted(procRoot, pid, records)) {
+      return "entering";
+    }
+    return "outside";
   };
   return {
     canLeave: false,

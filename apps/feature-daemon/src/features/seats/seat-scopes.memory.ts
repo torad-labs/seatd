@@ -79,8 +79,10 @@ interface SeatScopesMemory extends SeatScopes {
   seedSurvivor(scope: ScopeName): void;
   /** Places processes in a running scope beside its leader, as a program started in it places its children. */
   enter(scope: ScopeName, pids: readonly number[]): void;
-  /** The scope's leader left it, or has not reached it yet, so it is outside until `takeLeader`. */
+  /** The scope's leader left it, so it is outside until `takeLeader`. */
   loseLeader(scope: ScopeName): void;
+  /** The scope's leader is still where it was started, not moved into the scope yet: entering until `takeLeader`. */
+  holdLeaderEntering(scope: ScopeName): void;
   /** The scope holds its leader again. */
   takeLeader(scope: ScopeName): void;
   /**
@@ -99,10 +101,10 @@ interface Held {
   readonly pids: Set<number>;
 }
 
-/** What the scopes hold: every running scope by its id, and those whose leader is not in them. */
+/** What the scopes hold: every running scope by its id, and those whose leader is not in them, with its answer. */
 interface Table {
   readonly running: Map<string, Held>;
-  readonly leaderless: Set<string>;
+  readonly leaderless: Map<string, "outside" | "entering">;
   made: number;
   readonly asked: { scans: number; memberships: number };
 }
@@ -117,7 +119,11 @@ function holdsLeader(table: Table, scope: string): boolean {
 }
 
 /** A non-leader's membership: placed beside a held leader is inside, not placed is outside, no leader is unknown. */
-function besideLeader(table: Table, containment: ContainmentKey, pid: number): Membership {
+function besideLeader(
+  table: Table,
+  containment: ContainmentKey,
+  pid: number,
+): Exclude<Membership, "entering"> {
   if (!holdsLeader(table, containment.id)) {
     return "unknown";
   }
@@ -150,7 +156,7 @@ function membershipOf(table: Table, canLeave: boolean): ContainmentMembership {
       if (holdsLeader(table, containment.id)) {
         return "inside";
       }
-      return "outside";
+      return table.leaderless.get(containment.id) ?? "outside";
     },
   };
 }
@@ -212,7 +218,10 @@ function controlsOf(
       }
     },
     loseLeader: (scope: ScopeName): void => {
-      table.leaderless.add(scope);
+      table.leaderless.set(scope, "outside");
+    },
+    holdLeaderEntering: (scope: ScopeName): void => {
+      table.leaderless.set(scope, "entering");
     },
     takeLeader: (scope: ScopeName): void => {
       table.leaderless.delete(scope);
@@ -242,7 +251,7 @@ function createSeatScopesMemory(options: {
   const capabilities = options.capabilities ?? EVERY_CAP_HELD;
   const table: Table = {
     running: new Map(),
-    leaderless: new Set(),
+    leaderless: new Map(),
     made: 0,
     asked: { scans: 0, memberships: 0 },
   };

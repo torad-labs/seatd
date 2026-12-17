@@ -39,7 +39,7 @@ export function createContainmentMembershipMemory(
       const pids = [...containment.pids].sort((left, right) => left - right);
       return { kind: "known", value: { mark: containment.mark, pids } };
     },
-    membership: ({ id, leader }: ContainmentKey, pid: number): Membership => {
+    membership: ({ id, leader }: ContainmentKey, pid: number): Exclude<Membership, "entering"> => {
       const containment = table.get(id);
       if (pid === leader && containment?.pids.has(leader) !== true) {
         return "outside";

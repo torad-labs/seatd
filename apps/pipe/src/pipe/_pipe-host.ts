@@ -76,7 +76,7 @@ interface Host {
 function membershipIn(
   units: ReadonlyMap<number, string | undefined>,
   asked: { readonly scope: string; readonly pid: number },
-): Membership {
+): Exclude<Membership, "entering"> {
   if (!units.has(asked.pid)) {
     return "outside";
   }

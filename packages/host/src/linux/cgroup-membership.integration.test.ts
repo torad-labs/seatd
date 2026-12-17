@@ -24,6 +24,11 @@ const SLICE = "user.slice";
 /** The scope and leader whose own record the leader's cases write. */
 const OWN_SCOPE = "seatd-spawn-own-1.scope";
 const OWN_LEADER = 7100;
+/** The process that started the leader, its parent, and the group it runs in. */
+const LAUNCHER = 7050;
+/** Room enough for one read of a written scope's members. */
+const ROOMY = { processes: 8, waitMs: 5000 } as const;
+const LAUNCHER_GROUP = `0::/${SLICE}/user-1000.slice/user@1000.service/app.slice/seatd-holder.service\n`;
 
 async function run(command: readonly string[]): Promise<void> {
   await Bun.spawn([...command], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).exited;
@@ -161,6 +166,56 @@ describe("Linux's membership of a leader, read from the leader's own record", ()
     const membership = createCgroupMembership({ procRoot: "/nonexistent", cgroupRoot: "/nonexistent" });
     expect(membership.membership({ id: OWN_SCOPE, leader: 0 }, 0)).toBe("unknown");
     expect(membership.membership({ id: OWN_SCOPE, leader: -1 }, -1)).toBe("unknown");
+  });
+});
+
+/** The stat line of a leader whose parent is `parent`, as proc(5) writes it. */
+function leaderStat(parent: number): string {
+  return `${OWN_LEADER} (systemd-run) S ${parent} ${OWN_LEADER} ${OWN_LEADER} 0 -1 4194560 0 0 0 0 7 3 0 0 20 0 1 0 98765 0 0\n`;
+}
+
+/**
+ * A /proc where the leader, a child of the launcher, has the record `record` and the launcher `LAUNCHER_GROUP`, and
+ * what Linux's membership answers of that leader over it, and of the members of its scope.
+ */
+async function startedLeaderOver(
+  record: string,
+): Promise<{ readonly answer: string; readonly members: string; end(): Promise<void> }> {
+  const folder = `/tmp/seatd-cgroup-own-${crypto.randomUUID()}`;
+  await Promise.all([
+    Bun.write(`${folder}/proc/${OWN_LEADER}/cgroup`, record),
+    Bun.write(`${folder}/proc/${OWN_LEADER}/stat`, leaderStat(LAUNCHER)),
+    Bun.write(`${folder}/proc/${LAUNCHER}/cgroup`, LAUNCHER_GROUP),
+  ]);
+  const membership = createCgroupMembership({ procRoot: `${folder}/proc`, cgroupRoot: `${folder}/cgroup` });
+  const containment = { id: OWN_SCOPE, leader: OWN_LEADER };
+  return {
+    answer: membership.membership(containment, OWN_LEADER),
+    members: membership.members(containment, { processes: ROOMY.processes, until: Date.now() + ROOMY.waitMs })
+      .kind,
+    end: () => run(["rm", "-rf", "--", folder]),
+  };
+}
+
+describe("Linux's membership of a leader not yet moved into its scope", () => {
+  test("a leader still in the group of the process that started it is entering, never outside, and its scope lists no one", async () => {
+    // What `systemd-run --scope` is until systemd has made the scope and moved it in.
+    const read = await startedLeaderOver(LAUNCHER_GROUP);
+    await read.end();
+    expect(read.answer).toBe("entering");
+    expect(read.members).toBe("unreadable");
+  });
+
+  test("a leader in a group neither its scope nor the process that started it is in has left, and is outside", async () => {
+    const read = await startedLeaderOver(`0::/${SLICE}/app.slice/elsewhere.scope\n`);
+    await read.end();
+    expect(read.answer).toBe("outside");
+  });
+
+  test("a leader moved into its scope is inside, whatever group the process that started it is in", async () => {
+    const read = await startedLeaderOver(`0::/${SLICE}/app.slice/${OWN_SCOPE}\n`);
+    await read.end();
+    expect(read.answer).toBe("inside");
   });
 });
 

@@ -139,19 +139,26 @@ async function lookUntilInside(look: () => Membership, until: number): Promise<M
 /** What the pipe launcher asks, its first caller: whether the process it started is in its containment yet. */
 function launchTests(makeWorld: () => ContainmentWorld): void {
   test(
-    "places a process started through its own launch inside within 20 s, and at the first look with no wrapper",
+    "places a process started through its own launch inside within 20 s, at the first look with no wrapper, and never outside while it runs, from its first look on",
     () =>
       inWorld(makeWorld, async (world: ContainmentWorld) => {
         const launched = await world.launch();
-        const look = (): Membership =>
-          world.membership.membership({ id: launched.id, leader: launched.pid }, launched.pid);
-        // With no wrapper there is nothing to wait for: the first look finds the process inside.
+        const answers: Membership[] = [];
+        const look = (): Membership => {
+          const answer = world.membership.membership({ id: launched.id, leader: launched.pid }, launched.pid);
+          answers.push(answer);
+          return answer;
+        };
+        // With no wrapper there is nothing to wait for: the first look finds the process inside. A wrapper is looked
+        // at at once too: until it has moved itself in, it is entering, never proof that it left.
+        const firstLook = look();
         let unwrappedFirstLook: Membership = "inside";
         if (!launched.hasWrapper) {
-          unwrappedFirstLook = look();
+          unwrappedFirstLook = firstLook;
         }
         expect(unwrappedFirstLook).toBe("inside");
         expect(await lookUntilInside(look, Date.now() + ARRIVAL_MS)).toBe("inside");
+        expect(answers).not.toContain("outside");
       }),
     LAUNCH_TEST_MS,
   );
