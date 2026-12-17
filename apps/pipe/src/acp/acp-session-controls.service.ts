@@ -245,13 +245,32 @@ function dispatchControlRequest(state: AcpSessionState, line: JsonRecord, sealIn
   }
 }
 
+/**
+ * Where `asked` waits in the queue: at its end, or, sent again under the id of one still waiting, right behind that one,
+ * as the same request, so it is served with it and holds nothing the first one's answer frees.
+ */
+function queuedPlaceOf(state: AcpSessionState, asked: Asked): number {
+  const sent = JSON.stringify(asked.request);
+  const first = state.queuedActions.findLastIndex(
+    (action) =>
+      action.kind === "control" &&
+      action.requestId === asked.requestId &&
+      JSON.stringify(action.request) === sent,
+  );
+  if (first < 0) {
+    return state.queuedActions.length;
+  }
+  return first + 1;
+}
+
 /** Serves a request the table serves from the queue: at once when its route allows, else in its turn. */
 function serveQueued(state: AcpSessionState, name: QueuedRequest, asked: Asked): void {
   if (canServeNow(state, name)) {
     trackImmediate(state, FROM_QUEUE(name)(state, asked), { requestId: asked.requestId });
     return;
   }
-  state.queuedActions.push({ kind: "control", requestId: asked.requestId, request: asked.request });
+  const action: QueuedControlAction = { kind: "control", requestId: asked.requestId, request: asked.request };
+  state.queuedActions.splice(queuedPlaceOf(state, asked), 0, action);
   state.kickActions();
 }
 

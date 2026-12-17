@@ -203,6 +203,21 @@ const REGRESSIONS: readonly Regression[] = [
     ],
     flags: { model: NEON_NAME, effort: undefined },
   },
+  {
+    name: "an effort change Desktop sent again under its id while agy opened holds no message past its first answer",
+    ops: [
+      SLOW_OPEN,
+      { kind: "user" },
+      { kind: "effort", level: "high" },
+      { kind: "initialize" },
+      // The effort change again, under its own id (the first request Desktop sent), behind `initialize`.
+      { kind: "control_again", pick: 0 },
+      { kind: "slow_open", isSlow: false },
+      { kind: "deliver" },
+      { kind: "user" },
+    ],
+    flags: { model: NEON_NAME, effort: undefined },
+  },
 ];
 
 /**
