@@ -6,22 +6,24 @@ import { SEATD_BUILD_DEFINE, SEATD_VARIABLE } from "../packages/protocol/src/sea
 import { printedLine, programRun } from "./program-run.ts";
 
 const SOURCE_COMMIT = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u;
-const SHORT_COMMIT_LENGTH = 7;
 const BUILD_ID_LENGTH = 12;
 
 /** This build's id, drawn once for the whole run. */
 const BUILD_ID = crypto.randomUUID().replaceAll("-", "").slice(0, BUILD_ID_LENGTH);
 
-/** The commit compiled: the release's, named by SEATD_RELEASE_COMMIT, else the tree's HEAD, or null with no git. */
+/**
+ * The full commit compiled: the release's, named by SEATD_RELEASE_COMMIT, else the tree's HEAD, or null with no git.
+ * Whole, so a release and a local build of one commit spell it alike; it is shortened only where it is shown.
+ */
 function commitOf(cwd: string): string | null {
   const release = Bun.env[SEATD_VARIABLE.releaseCommit.current];
   if (release !== undefined) {
     if (!SOURCE_COMMIT.test(release)) {
       throw new Error(`${SEATD_VARIABLE.releaseCommit.current} must be a full Git object ID`);
     }
-    return release.slice(0, SHORT_COMMIT_LENGTH);
+    return release;
   }
-  const git = programRun(["git", "rev-parse", "--short", "HEAD"], { cwd, env: Bun.env });
+  const git = programRun(["git", "rev-parse", "HEAD"], { cwd, env: Bun.env });
   const commit = printedLine(git);
   if (!git.hasSucceeded || commit === "") {
     return null;

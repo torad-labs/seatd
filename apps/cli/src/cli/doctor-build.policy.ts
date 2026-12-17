@@ -15,12 +15,19 @@ import type { DoctorCheck } from "./doctor.policy.ts";
  * that one at its welcome (holder-session.ts), so the holder a daemon names always serves it. Nothing here fails doctor.
  */
 
-/** The builds a daemon's `builds` reply named: none from a daemon older than build identities, and its holder's. */
-interface HeardBuilds {
-  readonly daemon: BuildIdentity | undefined;
-  /** Null when the holder names no build, undefined when the daemon has no holder or names none. */
-  readonly holder: BuildIdentity | null | undefined;
-}
+/**
+ * What a daemon said of its builds: those its `builds` reply named, none from a daemon whose hello does not list
+ * `builds` (older than build identities), or nothing known when it lists `builds` and the answer did not come.
+ */
+type HeardBuilds =
+  | {
+      readonly kind: "named";
+      readonly daemon: BuildIdentity;
+      /** Null when the holder names no build, undefined when the daemon has no holder. */
+      readonly holder: BuildIdentity | null | undefined;
+    }
+  | { readonly kind: "older" }
+  | { readonly kind: "unasked"; readonly reason: string };
 
 /** What this part of the check found: its words, and its next step when the two builds differ. */
 interface Finding {
@@ -57,14 +64,11 @@ function daemonFinding(own: BuildIdentity, daemon: BuildIdentity | undefined, re
  * The holder against the daemon, said and never warned of: a holder of another build is one an upgrade left running,
  * by design. Nothing where the daemon names no holder or the two are one build.
  */
-function holderFinding(
-  daemon: BuildIdentity | undefined,
-  holder: BuildIdentity | null | undefined,
-): Finding[] {
+function holderFinding(daemon: BuildIdentity, holder: BuildIdentity | null | undefined): Finding[] {
   if (holder === undefined) {
     return [];
   }
-  if (holder === null || daemon === undefined || compareBuilds(daemon, holder).kind === "different") {
+  if (holder === null || compareBuilds(daemon, holder).kind === "different") {
     return [
       {
         detail: `its holder is ${describePeerBuild(holder)}, kept across daemon upgrades by design, which is no fault`,
@@ -76,7 +80,8 @@ function holderFinding(
 }
 
 /**
- * The build check, given this seatd's build and the builds the daemon named, or undefined where no hello was had.
+ * The build check, given this seatd's build and what the daemon said of its builds, or undefined where no hello was
+ * had. A daemon that could not be asked is skipped, never taken for an older one.
  * `restart` is the command that restarts the daemon on this host.
  */
 export function buildCheck(input: {
@@ -84,11 +89,24 @@ export function buildCheck(input: {
   readonly builds: HeardBuilds | undefined;
   readonly restart: string;
 }): DoctorCheck {
-  if (input.builds === undefined) {
+  const { builds } = input;
+  if (builds === undefined) {
     return { name: "build", status: "skipped", detail: "needs the hello" };
   }
-  const { daemon, holder } = input.builds;
-  const findings = [daemonFinding(input.own, daemon, input.restart), ...holderFinding(daemon, holder)];
+  if (builds.kind === "unasked") {
+    return {
+      name: "build",
+      status: "skipped",
+      detail: `could not ask the daemon its build: ${builds.reason}`,
+    };
+  }
+  let findings = [daemonFinding(input.own, undefined, input.restart)];
+  if (builds.kind === "named") {
+    findings = [
+      daemonFinding(input.own, builds.daemon, input.restart),
+      ...holderFinding(builds.daemon, builds.holder),
+    ];
+  }
   const steps = findings.flatMap((finding) => finding.step ?? []);
   const detail = findings.map((finding) => finding.detail).join("; ");
   if (steps.length === 0) {

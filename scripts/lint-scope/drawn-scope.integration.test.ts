@@ -23,7 +23,7 @@ const NO_TYPESCRIPT = /^the lint scope exited 1: .*Cannot find package 'typescri
 
 const LINT_SCOPE = Bun.fileURLToPath(new URL(".", import.meta.url));
 const SCRIPTS = Bun.fileURLToPath(new URL("..", import.meta.url));
-const SHARED_SCRIPTS: readonly string[] = ["bun-pin.ts", "environment.ts", "program-run.ts"];
+const SHARED_SCRIPTS: readonly string[] = ["environment.ts", "program-run.ts"];
 
 /** The lint-scope scripts and the shared script helpers they import, by the paths they have in a tree. */
 async function scriptCopies(): Promise<Record<string, string>> {
@@ -66,7 +66,7 @@ function inOrder(scope: DrawnScope): DrawnScope {
 
 /**
  * This process's environment, with the Bun running the tests first on PATH, and each of `added` set in it. The scope
- * itself runs the Bun that runs drawnScope, as in a real check; its git and its tools come from this PATH.
+ * itself runs the bun its PATH names, as in a real check.
  */
 function envWith(added: readonly (readonly [string, string])[] = []): Environment {
   return added.reduce<Environment>((env, variable) => withVariable(env, variable), RUNNING_BUN_ENV);

@@ -1,4 +1,3 @@
-import { ownBuildIdentity, starterBuildEntry } from "@seatd/protocol/build-identity";
 import { stripChildCredentials } from "../child-credentials.policy.ts";
 import { hostBootId, hostPidDomain, hostProcesses } from "../composition/platform.ts";
 import type { AcpAnswer, AcpConnection, ClaudeLaunchArgs, JsonRecord, JsonValue } from "./acp.types.ts";
@@ -27,10 +26,6 @@ const BYPASS_MODE = "bypassPermissions";
 const DEFAULT_CONTROL_TIMEOUT_MS = 60_000;
 const PROMPT_METHOD = "session/prompt";
 const PATH_VARIABLE = "PATH";
-/** This translator's build, which the agent passes on to the launch hook it runs (build-identity.ts). */
-const STARTER_ENV: Readonly<Record<string, string>> = Object.fromEntries([
-  starterBuildEntry(ownBuildIdentity(Bun.version)),
-]);
 
 function requestOnChannel(channel: AgyChannel, method: string, params: JsonRecord): Promise<AcpAnswer> {
   if (channel.isEnded) {
@@ -192,8 +187,7 @@ function createBunAcpConnection(
     proc = Bun.spawn({
       cmd,
       cwd: options.cwd,
-      // agy runs this build's launch hook, which says when it is another build than this translator.
-      env: { ...stripChildCredentials(env), ...STARTER_ENV },
+      env: stripChildCredentials(env),
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",

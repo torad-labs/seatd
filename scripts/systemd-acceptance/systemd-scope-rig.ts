@@ -80,7 +80,7 @@ function program(options: ScopeProofOptions, name: "seatd-daemon" | "seatd-holde
     "seatd-holder": "apps/terminal-holder/src/main.ts",
     seatd: "apps/cli/src/cli/seatd-entry.ts",
   };
-  return [process.execPath, `${ROOT}/${entries[name]}`];
+  return ["/usr/bin/env", "bun", `${ROOT}/${entries[name]}`];
 }
 
 async function startService(rig: ScopeProofRig, name: "seatd-daemon" | "seatd-holder"): Promise<void> {

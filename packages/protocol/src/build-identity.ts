@@ -24,7 +24,7 @@ interface BuiltIdentity {
   readonly kind: "built";
   /** The release version it was built as: apps/cli/package.json's. */
   readonly version: string;
-  /** The short commit it was compiled from, or null where the tree had no git. */
+  /** The full commit it was compiled from, or null where the tree had no git; `shortCommit` is how it is shown. */
   readonly commit: string | null;
   /** Whether the tree had changes the commit does not hold, or null where git could not say. */
   readonly dirty: boolean | null;
@@ -143,12 +143,23 @@ function compareBuilds(left: BuildIdentity, right: BuildIdentity): BuildComparis
   return { kind: "different", differences: ["build"] };
 }
 
+/** How many characters of a commit are shown: the abbreviation every display of one uses. */
+const SHORT_COMMIT_LENGTH = 7;
+
+/** A commit as it is shown. Builds compare whole commits; this is for display alone. */
+function shortCommit(commit: string): string {
+  return commit.slice(0, SHORT_COMMIT_LENGTH);
+}
+
 /** The identity in words, as `--version` and doctor print it: `0.2.0 (a054e54, Bun 1.4.5, build 3f9c2a1b04de)`. */
 function describeBuild(identity: BuildIdentity): string {
   if (identity.kind === "source") {
     return `from source (Bun ${identity.bun})`;
   }
-  let commit = identity.commit ?? "no commit";
+  let commit = "no commit";
+  if (identity.commit !== null) {
+    commit = shortCommit(identity.commit);
+  }
   if (identity.dirty === true) {
     commit = `${commit} with uncommitted changes`;
   }
@@ -187,8 +198,8 @@ function versionText(identity: BuildIdentity, manifestVersion: string | undefine
 
 /**
  * The entry a seatd program of build `own` sets in the environment of each program it starts
- * (`SEATD_VARIABLE.starterBuild`): its own build. A program of seatd that another starts (a translator its launcher
- * starts, the hook `agy` runs for a translator, the daemon's seat reader) compares it with its own, since an install replaces the file a running program will start next, not the program. A variable, not an
+ * (`SEATD_VARIABLE.starterBuild`): its own build. A program of seatd that another starts once (a translator its
+ * launcher starts, the daemon's seat reader) compares it with its own, since an install replaces the file a running program will start next, not the program. A variable, not an
  * argument: a program of a build that knows nothing of it ignores it, where an argument it does not know is refused.
  * Each seatd program that starts another sets it again, so it names the nearest seatd program above.
  */
@@ -236,6 +247,7 @@ export {
   isVersionAsked,
   ownBuildIdentity,
   readBuildIdentity,
+  shortCommit,
   starterBuildEntry,
   starterMismatch,
   versionText,

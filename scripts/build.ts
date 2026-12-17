@@ -271,11 +271,12 @@ const build = async (request: BuildRequest): Promise<boolean> => {
 };
 
 const main = async (): Promise<number> => {
-  if (!(await isOnPinnedBun(ROOT, "build"))) {
+  const args = Bun.argv.slice(2);
+  if (!(await isOnPinnedBun(ROOT, "build", args))) {
     return UNPINNED_EXIT;
   }
   const programs = executables();
-  const request = buildRequestOf(Bun.argv.slice(2), { defaultOut: DEFAULT_OUT, programs });
+  const request = buildRequestOf(args, { defaultOut: DEFAULT_OUT, programs });
   if (request === undefined) {
     console.error(USAGE);
     const names = programs.map((executable) => executable.name);

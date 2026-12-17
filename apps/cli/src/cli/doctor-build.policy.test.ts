@@ -38,51 +38,58 @@ const CASES: readonly Case[] = [
   },
   {
     what: "the daemon and its holder are this seatd's build",
-    builds: { daemon: OWN, holder: OWN },
+    builds: { kind: "named", daemon: OWN, holder: OWN },
     status: "ok",
     detail: `the daemon and this seatd are one build, ${OWN_WORDS}`,
     steps: [],
   },
   {
     what: "a daemon with no holder is this seatd's build",
-    builds: { daemon: OWN, holder: undefined },
+    builds: { kind: "named", daemon: OWN, holder: undefined },
     status: "ok",
     detail: `the daemon and this seatd are one build, ${OWN_WORDS}`,
     steps: [],
   },
   {
     what: "a daemon a restart missed after an install",
-    builds: { daemon: OLD, holder: OLD },
+    builds: { kind: "named", daemon: OLD, holder: OLD },
     status: "warn",
     detail: `the daemon is ${OLD_WORDS}, and this seatd is ${OWN_WORDS} (they differ in version, commit)`,
     steps: [DAEMON_STEP],
   },
   {
     what: "a daemon from before build identities",
-    builds: { daemon: undefined, holder: undefined },
+    builds: { kind: "older" },
     status: "warn",
     detail: `the daemon is an older build, which names none, and this seatd is ${OWN_WORDS}`,
     steps: [DAEMON_STEP],
   },
   {
     what: "a holder kept from an earlier release is said as kept by design, and is not warned of",
-    builds: { daemon: OWN, holder: OLD },
+    builds: { kind: "named", daemon: OWN, holder: OLD },
     status: "ok",
     detail: `the daemon and this seatd are one build, ${OWN_WORDS}; its holder is ${OLD_WORDS}, ${KEPT}`,
     steps: [],
   },
   {
     what: "a holder from before build identities is said as kept by design, and is not warned of",
-    builds: { daemon: OWN, holder: null },
+    builds: { kind: "named", daemon: OWN, holder: null },
     status: "ok",
     detail: `the daemon and this seatd are one build, ${OWN_WORDS}; its holder is an older build, which names none, ${KEPT}`,
     steps: [],
   },
   {
     what: "a daemon run from source: nothing to compare",
-    builds: { daemon: SOURCE, holder: SOURCE },
+    builds: { kind: "named", daemon: SOURCE, holder: SOURCE },
     status: "ok",
     detail: `nothing to compare, as one runs from source: the daemon is from source (Bun 1.4.5), this seatd ${OWN_WORDS}`,
+    steps: [],
+  },
+  {
+    what: "a daemon that lists builds but could not be asked: skipped with the reason, never taken for an older one",
+    builds: { kind: "unasked", reason: "the connection closed" },
+    status: "skipped",
+    detail: "could not ask the daemon its build: the connection closed",
     steps: [],
   },
 ];
@@ -101,7 +108,11 @@ describe("the build check names a mixed pair, warns only of what a restart that 
   }
 
   test("a daemon a restart missed, over a kept holder, gives the daemon's step alone, never one that ends seats", () => {
-    const found = buildCheck({ own: OWN, builds: { daemon: OLD, holder: null }, restart: RESTART });
+    const found = buildCheck({
+      own: OWN,
+      builds: { kind: "named", daemon: OLD, holder: null },
+      restart: RESTART,
+    });
 
     expect(found.status).toBe("warn");
     expect(found.detail).toContain(KEPT);

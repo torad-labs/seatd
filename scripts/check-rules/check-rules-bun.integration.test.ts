@@ -12,7 +12,8 @@ import {
  * The build runs only on the pinned Bun (scripts/bun-pin.ts), and that holds only when every bun it starts is the one
  * it was let run on. A command that names "bun" takes whichever PATH finds first, so the rule refuses it in the build's
  * own scripts, and lets a test file, whose children run with the running Bun first on PATH, and a list of programs to
- * link, keep the name. The check runner is not covered yet: its pin lands in its own change.
+ * link, keep the name. Only the build's scripts are held to it (scripts/build.ts, scripts/build-*.ts, bun-pin.ts): the
+ * check runner and the tools it runs are not covered yet, and its pin lands in its own change.
  */
 
 setDefaultTimeout(TEST_TIMEOUT_MS);

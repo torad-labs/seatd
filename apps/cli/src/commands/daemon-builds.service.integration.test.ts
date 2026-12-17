@@ -34,7 +34,7 @@ describe("the builds a client hears from a daemon", () => {
     try {
       const client = await connectTo(daemon);
       try {
-        expect(await daemonBuildsOf(client)).toEqual({ daemon: undefined, holder: undefined });
+        expect(await daemonBuildsOf(client)).toEqual({ kind: "older" });
         expect(seen).toEqual([]);
       } finally {
         client.close();
@@ -50,8 +50,25 @@ describe("the builds a client hears from a daemon", () => {
     try {
       const client = await connectTo(daemon);
       try {
-        expect(await daemonBuildsOf(client)).toEqual({ daemon: DAEMON_BUILD, holder: null });
+        expect(await daemonBuildsOf(client)).toEqual({ kind: "named", daemon: DAEMON_BUILD, holder: null });
         expect(seen.map((frame) => frame.verb)).toEqual(["builds"]);
+      } finally {
+        client.close();
+      }
+    } finally {
+      daemon.stop();
+    }
+  });
+
+  test("a daemon whose hello lists builds but whose answer fails could not be asked, and is not an older one", async () => {
+    const refusal = { ok: false, error: "INTERNAL", reason: "the store is closed" };
+    const { daemon } = startRecordingDaemon([refusal], BUILDS_HELLO);
+    try {
+      const client = await connectTo(daemon);
+      try {
+        const heard = await daemonBuildsOf(client);
+        expect(heard.kind).toBe("unasked");
+        expect(heard.kind === "unasked" && heard.reason).toContain("the store is closed");
       } finally {
         client.close();
       }

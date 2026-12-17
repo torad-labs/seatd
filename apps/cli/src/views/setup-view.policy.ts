@@ -5,6 +5,7 @@ import {
   describePeerBuild,
 } from "@seatd/protocol/build-identity";
 import type { DoctorCheck } from "../cli/doctor.policy.ts";
+import type { HeardBuilds } from "../cli/doctor-build.policy.ts";
 import { type Field, fieldLines, markLine } from "../style/blocks.policy.ts";
 import { cellsOf, padToCells } from "../style/cells.policy.ts";
 import { glyphsOf } from "../style/glyphs.policy.ts";
@@ -54,34 +55,53 @@ function passedVerdict(checks: readonly DoctorCheck[]): string {
   return `all ${checks.length} checks passed, ${warned} with a warning`;
 }
 
+/** A note on a build, set apart from it so the two read apart without colour. */
+function noteOf(look: Look, tone: "warn" | "dim", text: string): Piece[] {
+  return [` ${glyphsOf(look).dot} `, toned(tone, text)];
+}
+
 /** How the daemon's build compares with this seatd's, said only when they are two builds. */
-function daemonBuildNote(own: BuildIdentity, daemon: BuildIdentity | undefined): Piece[] {
+function daemonBuildNote(own: BuildIdentity, daemon: BuildIdentity | undefined, look: Look): Piece[] {
   if (daemon !== undefined && compareBuilds(own, daemon).kind !== "different") {
     return [];
   }
-  return [" ", toned("warn", "another build than this seatd")];
+  return noteOf(look, "warn", "another build than this seatd");
 }
 
 /** How the holder's build compares with the daemon's: a holder keeps its build across daemon upgrades by design. */
-function holderBuildNote(daemon: BuildIdentity | undefined, holder: BuildIdentity | null): Piece[] {
-  if (daemon !== undefined && holder !== null && compareBuilds(daemon, holder).kind !== "different") {
+function holderBuildNote(daemon: BuildIdentity, holder: BuildIdentity | null, look: Look): Piece[] {
+  if (holder !== null && compareBuilds(daemon, holder).kind !== "different") {
     return [];
   }
-  return [" ", toned("dim", "kept across daemon upgrades by design")];
+  return noteOf(look, "dim", "kept across daemon upgrades by design");
 }
 
-/** The daemon's and its holder's builds, each against the one it must match; no holder line where none is named. */
-function buildFields(own: BuildIdentity, daemon: ReachableDaemon): Field[] {
+/**
+ * The daemon's and its holder's builds, each against the one it must match; no holder line where none is named, and
+ * what went wrong where the daemon lists `builds` but could not be asked.
+ */
+function buildFields(own: BuildIdentity, builds: HeardBuilds, look: Look): Field[] {
+  if (builds.kind === "unasked") {
+    return [{ label: "daemon build", value: [toned("bad", "could not ask"), `: ${builds.reason}`] }];
+  }
+  if (builds.kind === "older") {
+    return [
+      {
+        label: "daemon build",
+        value: [describePeerBuild(undefined), ...daemonBuildNote(own, undefined, look)],
+      },
+    ];
+  }
   const fields: Field[] = [
     {
       label: "daemon build",
-      value: [describePeerBuild(daemon.build), ...daemonBuildNote(own, daemon.build)],
+      value: [describeBuild(builds.daemon), ...daemonBuildNote(own, builds.daemon, look)],
     },
   ];
-  if (daemon.holderBuild !== undefined) {
+  if (builds.holder !== undefined) {
     fields.push({
       label: "holder build",
-      value: [describePeerBuild(daemon.holderBuild), ...holderBuildNote(daemon.build, daemon.holderBuild)],
+      value: [describePeerBuild(builds.holder), ...holderBuildNote(builds.daemon, builds.holder, look)],
     });
   }
   return fields;
@@ -92,9 +112,7 @@ interface ReachableDaemon {
   readonly reachable: true;
   readonly protocolVersion: number;
   readonly capabilities: readonly string[];
-  readonly build: BuildIdentity | undefined;
-  /** Its holder's build; null when the holder names none, undefined when the daemon has no holder or names none. */
-  readonly holderBuild: BuildIdentity | null | undefined;
+  readonly builds: HeardBuilds;
 }
 
 /** `doctor`: each check on a line with its mark and what it found, and one verdict line last. */
@@ -141,6 +159,9 @@ export function versionBlock(input: {
   ];
   return [
     head,
-    ...fieldLines([build, { label: "daemon", value }, ...buildFields(input.build, daemon)], "  "),
+    ...fieldLines(
+      [build, { label: "daemon", value }, ...buildFields(input.build, daemon.builds, input.look)],
+      "  ",
+    ),
   ];
 }

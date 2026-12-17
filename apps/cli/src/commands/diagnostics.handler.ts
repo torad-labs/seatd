@@ -7,6 +7,7 @@ import { screenLibraryState } from "../adapters/screen-library/screen-library.ad
 import type { CliEnvironment, Environment } from "../cli/cli-environment.types.ts";
 import { buildCommit, CLI_BUILD, CLI_VERSION } from "../cli/cli-version.ts";
 import { type DoctorCheck, doctorWire, failedChecks } from "../cli/doctor.policy.ts";
+import type { HeardBuilds } from "../cli/doctor-build.policy.ts";
 import { type CliFailure, EXIT_CODE } from "../cli/exit-codes.policy.ts";
 import { connectToDaemon } from "../cli/fleet-connection.adapter.ts";
 import { printOut, type ReportContext, reportFailure, reportSuccess } from "../cli/report.service.ts";
@@ -48,8 +49,7 @@ type DaemonSection =
       readonly reachable: true;
       readonly protocolVersion: number;
       readonly capabilities: readonly string[];
-      readonly build: BuildIdentity | undefined;
-      readonly holderBuild: BuildIdentity | null | undefined;
+      readonly builds: HeardBuilds;
     };
 
 async function daemonSection(input: {
@@ -62,13 +62,11 @@ async function daemonSection(input: {
   }
   const client = connected.value;
   try {
-    const builds = await daemonBuildsOf(client);
     return {
       reachable: true,
       protocolVersion: client.hello.protocolVersion,
       capabilities: [...client.hello.capabilities],
-      build: builds.daemon,
-      holderBuild: builds.holder,
+      builds: await daemonBuildsOf(client),
     };
   } finally {
     client.close();
@@ -93,7 +91,7 @@ function daemonVersionOf(build: BuildIdentity | undefined): string | null {
 
 /**
  * `version --json`'s daemon object: the human view's fields, with `protocol` and `version` beside them. `build` is
- * null for a daemon that names none, and `holderBuild` also where it has no holder.
+ * null for a daemon that names none or could not be asked, and `holderBuild` also where it has no holder.
  */
 function daemonWire(daemon: DaemonSection): JsonObject {
   if (!daemon.reachable) {
@@ -107,14 +105,21 @@ function daemonWire(daemon: DaemonSection): JsonObject {
       holderBuild: null,
     };
   }
+  const { builds } = daemon;
+  let build: BuildIdentity | undefined;
+  let holderBuild: BuildIdentity | null | undefined;
+  if (builds.kind === "named") {
+    build = builds.daemon;
+    holderBuild = builds.holder;
+  }
   return {
     reachable: true,
     protocolVersion: daemon.protocolVersion,
     capabilities: [...daemon.capabilities],
-    version: daemonVersionOf(daemon.build),
+    version: daemonVersionOf(build),
     protocol: daemon.protocolVersion,
-    build: buildWire(daemon.build),
-    holderBuild: buildWire(daemon.holderBuild),
+    build: buildWire(build),
+    holderBuild: buildWire(holderBuild),
   };
 }
 

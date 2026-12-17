@@ -9,6 +9,7 @@ import {
   isVersionAsked,
   ownBuildIdentity,
   readBuildIdentity,
+  shortCommit,
   starterBuildEntry,
   starterMismatch,
   versionText,
@@ -29,6 +30,10 @@ const BUILT: BuiltIdentity = {
   id: "one",
 };
 const SOURCE: BuildIdentity = { kind: "source", bun: "1.4.5" };
+/** The hex digits of a whole SHA-1 commit. */
+const SHA1_HEX_LENGTH = 40;
+/** A whole commit, as a release and a local build both write one. */
+const WHOLE_COMMIT = "a054e54".padEnd(SHA1_HEX_LENGTH, "0");
 
 /** What a peer may send in a build's place, none of which is one. */
 const UNREADABLE: readonly [string, Parameters<typeof readBuildIdentity>[0]][] = [
@@ -116,6 +121,19 @@ describe("comparing two builds", () => {
 });
 
 describe("a build in words", () => {
+  test("shows the first seven characters of its commit, and two builds of one clean commit compare whole", () => {
+    const release: BuiltIdentity = { ...BUILT, commit: WHOLE_COMMIT, id: "release" };
+    const local: BuiltIdentity = { ...BUILT, commit: WHOLE_COMMIT, id: "local" };
+
+    expect(shortCommit(WHOLE_COMMIT)).toBe("a054e54");
+    expect(describeBuild(release)).toBe("0.2.0 (a054e54, Bun 1.4.5, build release)");
+    expect(compareBuilds(release, local)).toEqual({ kind: "same" });
+    expect(compareBuilds(release, { ...local, commit: `${WHOLE_COMMIT.slice(0, -1)}1` })).toEqual({
+      kind: "different",
+      differences: ["commit"],
+    });
+  });
+
   test("names the version, the commit and any changes beyond it, the Bun and the build", () => {
     expect(describeBuild(BUILT)).toBe("0.2.0 (a054e54, Bun 1.4.5, build one)");
     expect(describeBuild({ ...BUILT, dirty: true })).toBe(

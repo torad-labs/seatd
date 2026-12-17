@@ -76,8 +76,7 @@ describe("version", () => {
       reachable: true,
       protocolVersion: PROTOCOL,
       capabilities: ["a", "b", "c"],
-      build: BUILT,
-      holderBuild: BUILT,
+      builds: { kind: "named", daemon: BUILT, holder: BUILT },
     } as const;
     expect(versionBlock({ version: "0.2.0", build: BUILT, daemon, look: WIDE }).map(plainText)).toEqual([
       "seatd 0.2.0",
@@ -93,15 +92,18 @@ describe("version", () => {
       reachable: true,
       protocolVersion: PROTOCOL,
       capabilities: [],
-      build: { ...BUILT, id: "000000000002", commit: "b1c2d3e", dirty: true },
-      holderBuild: null,
+      builds: {
+        kind: "named",
+        daemon: { ...BUILT, id: "000000000002", commit: "b1c2d3e", dirty: true },
+        holder: null,
+      },
     } as const;
     expect(versionBlock({ version: "0.2.0", build: BUILT, daemon, look: WIDE }).map(plainText)).toEqual([
       "seatd 0.2.0",
       `  build         ${BUILT_WORDS}`,
       "  daemon        reachable · protocol 1 · 0 capabilities",
-      "  daemon build  0.2.0 (b1c2d3e with uncommitted changes, Bun 1.4.5, build 000000000002) another build than this seatd",
-      "  holder build  an older build, which names none kept across daemon upgrades by design",
+      "  daemon build  0.2.0 (b1c2d3e with uncommitted changes, Bun 1.4.5, build 000000000002) · another build than this seatd",
+      "  holder build  an older build, which names none · kept across daemon upgrades by design",
     ]);
   });
 });
@@ -112,14 +114,28 @@ describe("version, against an older daemon or none", () => {
       reachable: true,
       protocolVersion: PROTOCOL,
       capabilities: [],
-      build: undefined,
-      holderBuild: undefined,
+      builds: { kind: "older" },
     } as const;
     expect(versionBlock({ version: "0.2.0", build: BUILT, daemon, look: WIDE }).map(plainText)).toEqual([
       "seatd 0.2.0",
       `  build         ${BUILT_WORDS}`,
       "  daemon        reachable · protocol 1 · 0 capabilities",
-      "  daemon build  an older build, which names none another build than this seatd",
+      "  daemon build  an older build, which names none · another build than this seatd",
+    ]);
+  });
+
+  test("says it could not ask a daemon that lists builds, and why, and never calls it an older one", () => {
+    const daemon = {
+      reachable: true,
+      protocolVersion: PROTOCOL,
+      capabilities: ["builds"],
+      builds: { kind: "unasked", reason: "the connection closed" },
+    } as const;
+    expect(versionBlock({ version: "0.2.0", build: BUILT, daemon, look: WIDE }).map(plainText)).toEqual([
+      "seatd 0.2.0",
+      `  build         ${BUILT_WORDS}`,
+      "  daemon        reachable · protocol 1 · 1 capabilities",
+      "  daemon build  could not ask: the connection closed",
     ]);
   });
 

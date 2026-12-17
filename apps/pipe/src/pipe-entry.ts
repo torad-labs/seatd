@@ -1,4 +1,4 @@
-import { ownBuildIdentity, starterMismatch } from "@seatd/protocol/build-identity";
+import { ownBuildIdentity } from "@seatd/protocol/build-identity";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { runCheckCommand } from "./check/check-command.adapter.ts";
 import { CHECK_RECORD_FLAG } from "./check/check-launch.policy.ts";
@@ -13,38 +13,23 @@ import {
 } from "./pipe/pipe-model-launch.policy.ts";
 import { createPipeProcessDeps } from "./pipe/pipe-process.adapter.ts";
 import { runPipe } from "./pipe/pipe-run.service.ts";
+import { CODEX_MODE_FLAG, starterMismatchLine } from "./pipe/pipe-starter-build.policy.ts";
 import { subscribeToPipe } from "./pipe/pipe-subscribe.adapter.ts";
 
 const SUBSCRIBE_ARGUMENTS = 2;
 const USAGE_EXIT = 2;
-const CODEX_MODE_FLAG = "--codex";
 const SYNC_AGY_FLAG = "--sync-agy";
 const CHECK_FLAG = "--check";
 
-/** The modes another seatd program starts `seatd-pipe` in: a translator, and the hook and start an agent runs. */
-const STARTED_MODES: ReadonlySet<string> = new Set([
-  ACP_LAUNCH_HOOK_FLAG,
-  ACP_LAUNCH_START_FLAG,
-  ACP_MODE_FLAG,
-  CODEX_MODE_FLAG,
-]);
-
-/**
- * Says, on standard error, when the seatd program that started this one is another build: an install replaces the
- * file a running launcher starts its translator from, not the launcher (build-identity.ts).
- */
+/** Says, on standard error, when the seatd program that started this translator is another build. */
 async function sayStarterMismatch(args: readonly string[]): Promise<void> {
-  const [mode] = args;
-  if (mode === undefined || !STARTED_MODES.has(mode)) {
-    return;
-  }
-  const mismatch = starterMismatch({
-    program: `seatd-pipe ${mode}`,
+  const line = starterMismatchLine({
+    args,
     own: ownBuildIdentity(Bun.version),
     given: Bun.env[SEATD_VARIABLE.starterBuild.current],
   });
-  if (mismatch !== undefined) {
-    await Bun.stderr.write(`seatd-pipe: ${mismatch}\n`);
+  if (line !== undefined) {
+    await Bun.stderr.write(line);
   }
 }
 

@@ -6,6 +6,8 @@
 
 const COMMENT = /#.*/u;
 const BLANKS = /[ \t]+/u;
+/** A word a shell reads back as it is. */
+const PLAIN_WORD = /^[\w@%+=:,./-]+$/u;
 
 /** The first version on the bun line of `text`, a .tool-versions file, or undefined when it names none. */
 function bunPinOf(text: string): string | undefined {
@@ -18,22 +20,36 @@ function bunPinOf(text: string): string | undefined {
   return undefined;
 }
 
+/** A word as a shell reads it back: as it is when it holds nothing a shell treats specially, else single-quoted. */
+function shellWord(word: string): string {
+  if (PLAIN_WORD.test(word)) {
+    return word;
+  }
+  return `'${word.replaceAll("'", `'\\''`)}'`;
+}
+
 /**
- * What carries a person from a refusal to a run on the pinned Bun: the command that installs it, as CONTRIBUTING.md
- * gives it, and the command that runs `script` with it, where that installer puts it.
+ * What carries a person from a refusal to a run on the pinned Bun, without touching the Bun they have: the pin is the
+ * bun line of `file`, which mise and asdf read, so their version manager installs it and puts it first on PATH in this
+ * tree; then the same command, with every argument they gave it.
  */
-function pinnedStepsOf(pin: string, script: string): string {
+function pinnedStepsOf(input: {
+  readonly pin: string;
+  readonly file: string;
+  readonly command: readonly string[];
+}): string {
   return (
-    `\n  install Bun ${pin}: curl -fsSL https://bun.sh/install | bash -s "bun-v${pin}"` +
-    `\n  then run it on that Bun: ~/.bun/bin/bun ${script}`
+    `\n  the pin is the bun line of ${input.file}: install Bun ${input.pin} with the version manager that reads it` +
+    ` (mise install, or asdf install bun ${input.pin})` +
+    `\n  then run the same command on it: bun ${input.command.map(shellWord).join(" ")}`
   );
 }
 
 /**
- * Why the Bun running `script` may not build or check the tree at `root` (ending in a slash), with the steps to the
- * pinned one, or undefined when it is the Bun the tree pins.
+ * Why the Bun running `command` (the script and its arguments) may not run on the tree at `root` (ending in a slash),
+ * with the steps to the pinned one, or undefined when it is the Bun the tree pins.
  */
-async function unpinnedBunOf(root: string, script: string): Promise<string | undefined> {
+async function unpinnedBunOf(root: string, command: readonly string[]): Promise<string | undefined> {
   const file = `${root}.tool-versions`;
   const source = Bun.file(file);
   if (!(await source.exists())) {
@@ -46,15 +62,15 @@ async function unpinnedBunOf(root: string, script: string): Promise<string | und
   if (pin === Bun.version) {
     return undefined;
   }
-  return `this is Bun ${Bun.version} (${process.execPath}), and ${file} pins Bun ${pin}${pinnedStepsOf(pin, script)}`;
+  return `this is Bun ${Bun.version} (${process.execPath}), and ${file} pins Bun ${pin}${pinnedStepsOf({ pin, file, command })}`;
 }
 
 /**
  * Whether this is the pinned Bun for the tree at `root`; when it is not, says why `what` (as `build`, run as
- * `scripts/<what>.ts`) refuses to run, and how to run it on the pinned Bun.
+ * `scripts/<what>.ts` with `args`) refuses to run, and how to run the same command on the pinned Bun.
  */
-async function isOnPinnedBun(root: string, what: string): Promise<boolean> {
-  const unpinned = await unpinnedBunOf(root, `scripts/${what}.ts`);
+async function isOnPinnedBun(root: string, what: string, args: readonly string[]): Promise<boolean> {
+  const unpinned = await unpinnedBunOf(root, [`scripts/${what}.ts`, ...args]);
   if (unpinned !== undefined) {
     console.error(`${what} refused: ${unpinned}`);
   }
