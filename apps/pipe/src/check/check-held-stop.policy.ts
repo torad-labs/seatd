@@ -1,0 +1,153 @@
+import { recordField, stringField } from "../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../acp/acp-json.types.ts";
+import { firstSeen, isRuleRecord } from "./check-events.policy.ts";
+import { type Judging, sentOf, unanswered } from "./check-measure.policy.ts";
+import type { Measure, Verdict } from "./check-result.types.ts";
+import type { Observation, SentMessage } from "./check-timeline.types.ts";
+
+/*
+ * Two messages the person sends while the agent thinks, given to it at once, and a Stop before it reads them. The
+ * agent keeps a prompt it took and had not read through a Stop, and reads it with its next prompt without acting on it
+ * (agy 1.5.32), so the translator gives both again as one prompt. What is judged is what the person sees come of
+ * them, by count and never by time:
+ * - each message's command, which holds its marker, was started by the agent exactly once;
+ * - Desktop was shown each message as taken in (its echo) exactly once;
+ * - the turn they make has one result, naming the first of them, neither an error nor empty.
+ * Counts are taken over the whole run, so a command the agent ran twice, or an echo shown twice, is seen however late.
+ * A Stop the agent had read the messages before asks nothing.
+ */
+
+const RESULT = "one result for the held messages";
+
+/** A measure judged by a count, not a time: what was counted is its note. */
+function counted(name: string, fields: { readonly verdict: Verdict; readonly note: string }): Measure {
+  return {
+    name,
+    ms: undefined,
+    isEndSeen: true,
+    boundMs: undefined,
+    isInformation: false,
+    verdict: fields.verdict,
+    note: fields.note,
+    waitingBehind: [],
+  };
+}
+
+function seenCount(timeline: readonly Observation[], look: (seen: Observation) => boolean): number {
+  return timeline.filter(look).length;
+}
+
+/** Exactly once passes; never or more than once fails, saying how many. */
+function onceMeasure(name: string, count: number): Measure {
+  if (count === 1) {
+    return counted(name, { verdict: "passed", note: "once" });
+  }
+  if (count === 0) {
+    return counted(name, { verdict: "failed", note: "never" });
+  }
+  return counted(name, { verdict: "failed", note: `${count} times` });
+}
+
+function heldMeasures(judging: Judging, message: SentMessage): readonly Measure[] {
+  const { timeline, check } = judging;
+  const commands = seenCount(
+    timeline,
+    (seen) => seen.source === "fromAgent" && isRuleRecord(seen.record, check.commandStarted, message.marker),
+  );
+  const echoes = seenCount(
+    timeline,
+    (seen) =>
+      seen.source === "desktopOut" &&
+      seen.record.type === "user" &&
+      seen.record.isReplay === true &&
+      seen.record.uuid === message.uuid,
+  );
+  return [
+    onceMeasure(`${message.label}'s command started`, commands),
+    onceMeasure(`${message.label} shown to Desktop as taken in`, echoes),
+  ];
+}
+
+function namedResults(timeline: readonly Observation[], held: readonly SentMessage[]): readonly JsonRecord[] {
+  return timeline
+    .filter(
+      (seen) =>
+        seen.source === "desktopOut" &&
+        seen.record.type === "result" &&
+        held.some((message) => message.uuid === seen.record.user_message_uuid),
+    )
+    .map((seen) => seen.record);
+}
+
+/** The held messages' turn ends once, with a result naming the first of them that is neither an error nor empty. */
+function oneResult(judging: Judging, held: readonly [SentMessage, SentMessage]): Measure {
+  const results = namedResults(judging.timeline, held);
+  const [result] = results;
+  if (result === undefined) {
+    return counted(RESULT, { verdict: "failed", note: "no result named either held message" });
+  }
+  if (results.length > 1) {
+    return counted(RESULT, { verdict: "failed", note: `${results.length} results named the held messages` });
+  }
+  if (result.user_message_uuid !== held[0].uuid) {
+    return counted(RESULT, {
+      verdict: "failed",
+      note: "the result named the second held message, not the first",
+    });
+  }
+  if (result.is_error === true) {
+    return counted(RESULT, { verdict: "failed", note: "the result was an error" });
+  }
+  if ((stringField(result, "result") ?? "").trim() === "") {
+    return counted(RESULT, { verdict: "failed", note: "the result was empty" });
+  }
+  return counted(RESULT, { verdict: "passed", note: "naming the first, with its reply" });
+}
+
+/** When the check, as Desktop, sent Stop after `after`. */
+function stopSentAt(timeline: readonly Observation[], after: number): number | undefined {
+  return firstSeen(timeline, {
+    source: "desktopIn",
+    after,
+    where: (record: JsonRecord): boolean =>
+      record.type === "control_request" &&
+      stringField(recordField(record, "request"), "subtype") === "interrupt",
+  })?.at;
+}
+
+/** Whether the agent read either held message before the Stop, when the Stop held nothing unread. */
+function isReadBeforeStop(judging: Judging, held: readonly SentMessage[], stopAt: number): boolean {
+  return held.some((message) =>
+    judging.timeline.some(
+      (seen) =>
+        seen.source === "transcript" &&
+        seen.at < stopAt &&
+        isRuleRecord(seen.record, judging.check.read, message.marker),
+    ),
+  );
+}
+
+/** The two messages held at a Stop: each run once and shown once, and one result for both. */
+function heldAtStopMeasures(judging: Judging): readonly Measure[] {
+  const { steered, later, stopped } = judging.run;
+  const sent = sentOf(judging.timeline, steered);
+  if (steered === undefined || later === undefined || sent === undefined) {
+    const note = stopped ?? "the held messages were never sent";
+    return [unanswered(RESULT, { boundMs: 0, note })];
+  }
+  const stopAt = stopSentAt(judging.timeline, sent);
+  if (stopAt === undefined) {
+    return [unanswered(RESULT, { boundMs: 0, note: stopped ?? "Stop was never sent" })];
+  }
+  if (isReadBeforeStop(judging, [steered, later], stopAt)) {
+    const note = "the agent read a held message before the Stop, so nothing was held at it";
+    return [unanswered(RESULT, { boundMs: 0, note })];
+  }
+  return [
+    ...heldMeasures(judging, steered),
+    ...heldMeasures(judging, later),
+    oneResult(judging, [steered, later]),
+  ];
+}
+
+export { heldAtStopMeasures };

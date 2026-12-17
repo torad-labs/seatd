@@ -1699,6 +1699,7 @@ them. The questions, for `antigravity` (`agy`):
 | `mid-turn-background` | The same while a background command runs. |
 | `mid-turn-waiting` | Is a message sent while the agent thinks given to it at once, read at its next step, and shown to Desktop only when the agent reads it? |
 | `send-now` | Is Send now on a message already handed over answered at once, and is a later message given without waiting for the turn to end? |
+| `held-at-stop` | When the person presses Stop while the agent holds two messages it has not read, does each run once and show once, with one result for both? |
 
 Each question prints one line: `PASS`, `FAIL` or `UNANSWERED` (the agent did not do what the scenario needed, so the
 question asked nothing), then each measure with its time and bound; a failed measure ends with what the message was
@@ -1725,7 +1726,14 @@ as the step after the one it was in, with no step it started after the handover 
 message as taken in (its echo) no earlier than the read and within `echoMs` after it. The time from the
 send to the read is printed as information, with the step it waited behind.
 
-A run takes one agent conversation, about eleven prompts and ten minutes; the agent runs only `sleep` commands. It
+`held-at-stop` sends two messages 4 s into the same thought, each asking the agent to run `echo` with the message's own
+marker, and presses Stop 2 s later, before the agent reads them. It is judged by counts over the whole run, never by
+time: each message's command started exactly once, Desktop shown each message as taken in exactly once, and one result
+for the turn they make, naming the first of them, neither an error nor empty. A run in which the agent read either
+message before the Stop asks nothing and is unanswered.
+
+A run takes one agent conversation, about fourteen prompts and twelve minutes; the agent runs only `sleep` and `echo`
+commands. It
 runs in a private folder of its own, with its own Claude config folder. When it ends, that folder, its lock and every
 process it started are removed, unless `--keep DIR` keeps the folder: the timeline, the recorder's wire record, the
 translator's stderr and the scenario runs (`runs.json`). Every line is scrubbed of credentials as it is written (a

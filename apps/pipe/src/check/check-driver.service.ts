@@ -236,12 +236,52 @@ async function playSendNow(driving: Driving): Promise<ScenarioRun> {
   return runOf(driving, { name, first, steered, later, sendNow, anchorAt });
 }
 
+/**
+ * Two messages sent while the agent thinks, then Stop before it reads them, as the person's Stop took: each asks the
+ * agent to run a command of its own, and the check waits for the result of the turn they make.
+ */
+async function playHeldAtStop(driving: Driving): Promise<ScenarioRun> {
+  const name: ScenarioName = "heldAtStop";
+  const { session, check } = driving;
+  const timeline = session.timeline();
+  const first = firstOf(driving, name);
+  const anchorAt = await anchorOf(driving, { name, first });
+  if (anchorAt === undefined) {
+    const stopped = `the agent showed no ${AWAITED.backgroundThought} within ${seconds(check.times.scenarioMs)}`;
+    return runOf(driving, { name, first, stopped });
+  }
+  await pause(anchorAt + check.scenarios.heldAtStop.delayMs - session.now());
+  sendRequest(driving, {
+    label: "message waiting",
+    request: { subtype: "set_message_waiting", waiting: true },
+  });
+  await pause(WAITING_LEAD_MS);
+  const steered = sendMessage(driving, { label: "the first held message", words: check.act });
+  const later = sendMessage(driving, { label: "the second held message", words: check.act });
+  await pause(check.scenarios.heldAtStop.holdMs);
+  sendRequest(driving, { label: "Stop", request: { subtype: "interrupt" } });
+  await waitFor(session, {
+    ms: check.times.scenarioMs,
+    find: () =>
+      timeline.find(
+        (seen) =>
+          seen.source === "desktopOut" &&
+          seen.record.type === "result" &&
+          seen.record.user_message_uuid === steered.uuid,
+      )?.at,
+  });
+  return runOf(driving, { name, first, steered, later, anchorAt });
+}
+
 function playScenario(driving: Driving, name: ScenarioName): Promise<ScenarioRun> {
   if (name === "replyEndsTurn" || name === "parallelCommands") {
     return playReplyTurn(driving, name);
   }
   if (name === "sendNow") {
     return playSendNow(driving);
+  }
+  if (name === "heldAtStop") {
+    return playHeldAtStop(driving);
   }
   return playMidTurn(driving, name);
 }

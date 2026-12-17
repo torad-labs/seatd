@@ -1,5 +1,6 @@
 import type { AgentCheck, ScenarioName } from "./check-data.types.ts";
 import { answeredAt, repliedAt, resultAt } from "./check-events.policy.ts";
+import { heldAtStopMeasures } from "./check-held-stop.policy.ts";
 import { laterMessage, midTurnLater } from "./check-later.policy.ts";
 import { type Judging, judgedVerdictOf, measured, sentOf, unanswered } from "./check-measure.policy.ts";
 import type { Measure, QuestionId, QuestionResult, ScenarioRun } from "./check-result.types.ts";
@@ -37,6 +38,10 @@ const QUESTIONS: Readonly<Record<ScenarioName, { readonly id: QuestionId; readon
   sendNow: {
     id: "send-now",
     asks: "Is Send now on a message already handed over answered at once, and is a later message given to the agent without waiting for the turn to end?",
+  },
+  heldAtStop: {
+    id: "held-at-stop",
+    asks: "When the person presses Stop while the agent holds two messages it has not read, does each run once and show once, with one result for both?",
   },
 };
 
@@ -118,6 +123,14 @@ function sendNowMeasures(judging: Judging): readonly Measure[] {
   return [sendNowAnswer(judging, run.sendNow), ...midTurnLater(judging, run.later).slice(0, 1)];
 }
 
+/** Stop while the agent holds messages it has not read (`check-held-stop.policy.ts`). */
+function heldMeasures(judging: Judging): readonly Measure[] {
+  if (isTurnOverFirst(judging)) {
+    return midTurnMeasures(judging);
+  }
+  return heldAtStopMeasures(judging);
+}
+
 /** What each scenario's question is held to. */
 const MEASURES: Readonly<Record<ScenarioName, (judging: Judging) => readonly Measure[]>> = {
   replyEndsTurn: (judging: Judging): readonly Measure[] => [
@@ -129,6 +142,7 @@ const MEASURES: Readonly<Record<ScenarioName, (judging: Judging) => readonly Mea
   midTurnBackground: midTurnMeasures,
   midTurnWaiting: waitingMeasures,
   sendNow: sendNowMeasures,
+  heldAtStop: heldMeasures,
 };
 
 /** The question a scenario run asks, answered from the timeline. */

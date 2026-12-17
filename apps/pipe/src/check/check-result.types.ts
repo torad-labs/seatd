@@ -46,7 +46,8 @@ type QuestionId =
   | "mid-turn-foreground"
   | "mid-turn-background"
   | "mid-turn-waiting"
-  | "send-now";
+  | "send-now"
+  | "held-at-stop";
 
 interface QuestionResult {
   readonly id: QuestionId;

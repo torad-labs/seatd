@@ -38,6 +38,7 @@ const SCENARIO_NAMES: readonly ScenarioName[] = [
   "midTurnBackground",
   "midTurnWaiting",
   "sendNow",
+  "heldAtStop",
 ];
 const ANCHORS: readonly Anchor[] = ["firstCommand", "background", "backgroundThought"];
 const UNSAFE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
@@ -178,6 +179,7 @@ function scenariosOf(reader: FieldReader): Readonly<Record<ScenarioName, Scenari
     midTurnBackground: scenarioOf(nested, "midTurnBackground"),
     midTurnWaiting: scenarioOf(nested, "midTurnWaiting"),
     sendNow: scenarioOf(nested, "sendNow"),
+    heldAtStop: scenarioOf(nested, "heldAtStop"),
   };
 }
 
@@ -236,6 +238,7 @@ function readAgentCheck(
     ...timesAndBoundsOf(reader),
     next: messageOf(reader, "next"),
     steer: messageOf(reader, "steer"),
+    act: messageOf(reader, "act"),
     scenarios: scenariosOf(reader),
   };
   if (!check.transcript.includes("{session}")) {

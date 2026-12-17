@@ -24,7 +24,10 @@ interface ScenarioWords {
   readonly reply: string;
   readonly anchor: Anchor | undefined;
   readonly delayMs: number;
-  /** For Send now: how long the check holds after the steered message before it sends the later one. */
+  /**
+   * For Send now: how long the check holds after the steered message before it sends the later one; for Stop on held
+   * messages, after the last of them before it sends Stop.
+   */
   readonly holdMs: number;
 }
 
@@ -80,7 +83,8 @@ type ScenarioName =
   | "midTurnForeground"
   | "midTurnBackground"
   | "midTurnWaiting"
-  | "sendNow";
+  | "sendNow"
+  | "heldAtStop";
 
 interface AgentCheck {
   /** The harness id this check belongs to, as the harness map names it. */
@@ -107,6 +111,8 @@ interface AgentCheck {
   readonly bounds: CheckBounds;
   readonly next: CheckMessage;
   readonly steer: CheckMessage;
+  /** A message that asks the agent to run a command holding its marker, so the times it was run can be counted. */
+  readonly act: CheckMessage;
   readonly scenarios: Readonly<Record<ScenarioName, ScenarioWords>>;
 }
 

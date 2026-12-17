@@ -50,6 +50,10 @@
       "text": "Seatd check {marker}. Also include the word ALPHA in your final reply.",
       "reply": "ALPHA"
     },
+    "act": {
+      "text": "Seatd check {marker}. Using your run_command tool, run the shell command `echo {marker}` in the foreground, then reply with exactly the word ACTED.",
+      "reply": "ACTED"
+    },
     "scenarios": {
       "replyEndsTurn": {
         "prompt": "Seatd check {marker}. Using your run_command tool, start the shell command `{background}` as a BACKGROUND command (do not wait for it and do not check on it). Right after starting it, reply with exactly the word DONE.",
@@ -83,6 +87,13 @@
         "anchor": "background",
         "delayMs": 3000,
         "holdMs": 12000
+      },
+      "heldAtStop": {
+        "prompt": "Seatd check {marker}. Using your run_command tool, start the shell command `{background}` as a BACKGROUND command (do not wait for it). Then, calling no further tools, think it through carefully on your own: count the domino tilings of a 3-by-10 board and verify the count a second, independent way. Reply with only the number.",
+        "reply": "571",
+        "anchor": "backgroundThought",
+        "delayMs": 4000,
+        "holdMs": 2000
       }
     }
   }
