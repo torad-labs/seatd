@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { PIPE_EVENT_CHUNK_BYTES, type PipeEvent, type PipeEventStream } from "@seatd/protocol/pipe-events";
 
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
+import { DEFAULT_DRAIN_GRACE_MS } from "./pipe-open-turn.service.ts";
 
 const ENTRY = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 const PROGRAM = 'printf "ready\\n"; cat; printf "error without newline" >&2; exit 7';
@@ -152,14 +153,19 @@ test("a descendant that floods stderr is cut off, not followed to its end", asyn
 });
 
 const CHUNK_BYTES = 512;
-// Bun drains a child's stdout as it arrives, so the caller that reads late has to be another
-// process. It reads nothing for long enough that the child has filled the pipes and exited, and
-// the launcher's wait on an idle stream has passed.
-const LATE_READER = '"$0" "$@" | (sleep 5; cat)';
+const MS_PER_SECOND = 1000;
+const SEE_DEATH_MS = 500;
+// Past the launcher's grace for a silent stream, with room for the launcher to see the child die.
+const LATE_SECONDS: number = (DEFAULT_DRAIN_GRACE_MS + SEE_DEATH_MS) / MS_PER_SECOND;
+// Bun drains a child's stdout as it arrives, so the caller that reads late has to be another process.
+// It reads nothing until the child has filled the pipes and left, then waits out the launcher's grace.
+function lateReader(done: string): string {
+  return `"$0" "$@" | (while [ ! -e "${done}" ]; do sleep 0.05; done; sleep ${LATE_SECONDS}; cat)`;
+}
 /** Fills every pipe between the child and a caller that is not reading, counting whole chunks in
  * `count`, then exits while the last of them still wait in the child's own pipe. One chunk is at
- * most PIPE_BUF, so a write is whole or absent. */
-function fillProgram(count: string): string {
+ * most PIPE_BUF, so a write is whole or absent. Its last act, just before it exits, is to create `done`. */
+function fillProgram(count: string, done: string): string {
   return `
 (
   trap 'stop=1' USR1
@@ -175,6 +181,7 @@ while :; do
   prev=$cur
 done
 kill -USR1 "$w"; sleep 0.2; kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
+: > "${done}"
 exit 0
 `;
 }
@@ -182,13 +189,15 @@ exit 0
 test("a caller that reads late receives every byte the child wrote before it exited", async () => {
   const path = `${await realPathOf("/tmp")}/pipe-late-${crypto.randomUUID()}`;
   const count = Bun.file(`${path}-count`);
+  const doneAt = `${path}-done`;
+  const done = Bun.file(doneAt);
   const env: Record<string, string> = {};
   env.PATH = "/usr/bin:/bin";
   const launcher = Bun.spawn(
     [
       "/bin/sh",
       "-c",
-      LATE_READER,
+      lateReader(doneAt),
       process.execPath,
       ENTRY,
       "--root",
@@ -198,7 +207,7 @@ test("a caller that reads late receives every byte the child wrote before it exi
       "--",
       "/bin/sh",
       "-c",
-      fillProgram(`${path}-count`),
+      fillProgram(`${path}-count`, doneAt),
     ],
     { env, stdin: "ignore", stdout: "pipe", stderr: "ignore" },
   );
@@ -210,8 +219,10 @@ test("a caller that reads late receives every byte the child wrote before it exi
     expect(stdout.byteLength).toBe(chunks * CHUNK_BYTES);
   } finally {
     launcher.kill();
-    if (await count.exists()) {
-      await count.delete();
+    for (const file of [count, done]) {
+      if (await file.exists()) {
+        await file.delete();
+      }
     }
   }
 });
