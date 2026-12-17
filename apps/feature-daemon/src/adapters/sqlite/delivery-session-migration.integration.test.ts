@@ -55,6 +55,14 @@ function previousSchema(): Database {
       "INSERT INTO message_outbox (message_id, sender, recipient, recipient_episode, text, normalized_hash, state, enqueued_at, updated_at, delivery) VALUES ('pinned', 'host', 'desk', ?, 'host: hi', 'host: hi', 'queued', ?, ?, 'terminal')",
     )
     .run(DESK_AGAIN, STEPPED_BACK_AT, STEPPED_BACK_AT);
+  // Rows an earlier daemon left `actuating`: two held for a modal or an inbox, which the next daemon drives again,
+  // pinned and not, and one left between its intent and its outcome, which it settles and never offers.
+  const left = database.query(
+    "INSERT INTO message_outbox (message_id, sender, recipient, recipient_episode, text, normalized_hash, state, enqueued_at, updated_at, held_at, delivery) VALUES (?, 'host', 'desk', ?, 'host: hi', 'host: hi', 'actuating', ?, ?, ?, 'channel')",
+  );
+  left.run("held-pinned", DESK_AGAIN, STEPPED_BACK_AT, SENT_AT, SENT_AT);
+  left.run("held", null, SENT_AT, SENT_AT, SENT_AT);
+  left.run("interrupted", null, SENT_AT, SENT_AT, null);
   return database;
 }
 
@@ -72,4 +80,13 @@ test("a row pinned to a process at the upgrade takes that process's session, wha
   database.run(DELIVERY_SESSION_MIGRATION_SQL);
   const repository = createDeliveryRepositorySqlite({ database });
   expect(repository.get("pinned")?.recipientSession).toBe(parseSeatId("seat_1"));
+});
+
+test("a row held at the upgrade, which the next daemon drives again, takes its session as a queued row does", () => {
+  using database = previousSchema();
+  database.run(DELIVERY_SESSION_MIGRATION_SQL);
+  const repository = createDeliveryRepositorySqlite({ database });
+  expect(repository.get("held-pinned")?.recipientSession).toBe(parseSeatId("seat_1"));
+  expect(repository.get("held")?.recipientSession).toBe(parseSeatId("seat_1"));
+  expect(repository.get("interrupted")?.recipientSession).toBeUndefined();
 });
