@@ -12,6 +12,8 @@ import { waitUntil } from "./_acp-wait.ts";
 const HERE: string = import.meta.dir;
 const ADAPTER = `${HERE}/_acp-product-build-folder.adapter.ts`;
 const BUILD_ADAPTER = `${HERE}/_acp-product-build.adapter.ts`;
+/** A zone no machine of ours sits in: a run there reads a live process's start as other text than a run here. */
+const OTHER_ZONE = "Pacific/Kiritimati";
 const RUNTIME: string = Bun.argv[0] ?? "bun";
 /** The folder is claimed, said on a line, and the process then waits for its input to close. */
 const CLAIMS = `
@@ -75,8 +77,8 @@ function run(
   });
 }
 
-async function claimer(): Promise<Claimer> {
-  const child = run(CLAIMS);
+async function claimer(env: Readonly<Record<string, string>> = {}): Promise<Claimer> {
+  const child = run(CLAIMS, env);
   return { process: child, folder: await firstLine(child.stdout) };
 }
 
@@ -85,8 +87,16 @@ async function stopped(claimed: Claimer): Promise<number> {
   return await claimed.process.exited;
 }
 
+/** The start as the adapter records it: read in UTC and the C locale. */
 function startOf(pid: number): string {
   const looked = Bun.spawnSync(["ps", "-o", "lstart=", "-p", String(pid)], {
+    env: {
+      ...Bun.env,
+      ...Object.fromEntries([
+        ["TZ", "UTC"],
+        ["LC_ALL", "C"],
+      ]),
+    },
     stdout: "pipe",
     stderr: "ignore",
   });
@@ -120,7 +130,7 @@ test("a process killed outright has its folder removed afterwards", async () => 
   await waitUntil(() => !exists(claimed.folder), "the killed process's folder to be removed");
 });
 
-test("a folder whose owner is gone is removed by the next build, and one whose owner is there or cannot be read is not", async () => {
+test("a folder whose owner is gone is removed by the next build, and one whose owner is there (in any time zone) or cannot be read is not", async () => {
   const dead = Bun.spawn({ cmd: ["sleep", "60"], stdout: "ignore", stderr: "ignore" });
   const deadStart = startOf(dead.pid);
   dead.kill("SIGKILL");
@@ -130,14 +140,20 @@ test("a folder whose owner is gone is removed by the next build, and one whose o
   const ownerThere = await leftFolder("there", `${process.pid} ${startOf(process.pid)}`);
   const noRecord = await leftFolder("unrecorded", undefined);
   const garbled = await leftFolder("garbled", "not an owner");
+  const elsewhere = await claimer(Object.fromEntries([["TZ", OTHER_ZONE]]));
   const next = await claimer();
   try {
     expect([ownerGone, reusedNumber].map(exists)).toEqual([false, false]);
-    expect([ownerThere, noRecord, garbled].map(exists)).toEqual([true, true, true]);
+    expect([ownerThere, noRecord, garbled, elsewhere.folder].map(exists)).toEqual([true, true, true, true]);
   } finally {
     await stopped(next);
     await Bun.$`rm -rf ${ownerThere} ${noRecord} ${garbled}`.quiet();
   }
+  await stopped(elsewhere);
+  await waitUntil(
+    () => !exists(elsewhere.folder),
+    "the folder of the run in another zone to be removed after it ended",
+  );
 });
 
 test("a build that failed is said once, with its cause, and the tests after it are told it failed", async () => {

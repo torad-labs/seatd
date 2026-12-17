@@ -12,7 +12,8 @@ import { makeSharedFolder } from "./_acp-owned-processes.ts";
  * than the pipe does.
  *
  * Were the helper itself killed, the folder stays, and the next build of any process of this user removes it: the folder
- * records its owner's process number and start time, and one whose owner is no longer that process is removed. A folder
+ * records its owner's process number and start time (read from `ps` in one fixed zone and locale, so the text is the
+ * same whoever reads it), and one whose owner is no longer that process is removed. A folder
  * whose owner cannot be read is never removed.
  */
 
@@ -45,10 +46,20 @@ type Start =
   | { readonly kind: "none" }
   | { readonly kind: "unknown" };
 
-/** When process `pid` started, as the system says; `none` when it says there is no such process. */
+/** `ps` prints a start as local time: both sides read it in this zone and locale, whatever the reader's own. */
+const PS_ENVIRONMENT: Readonly<Record<string, string | undefined>> = {
+  ...Bun.env,
+  ...Object.fromEntries([
+    ["TZ", "UTC"],
+    ["LC_ALL", "C"],
+  ]),
+};
+
+/** When process `pid` started, the same text for every reader; `none` when the system says there is no such process. */
 function startOf(pid: number): Start {
   try {
     const looked = Bun.spawnSync(["ps", "-o", "lstart=", "-p", String(pid)], {
+      env: PS_ENVIRONMENT,
       stdout: "pipe",
       stderr: "ignore",
     });
