@@ -7,7 +7,6 @@ import {
   findControlReply,
   ROSTER_RESULT,
 } from "../acp/_acp-fake.ts";
-import { readyWithin } from "../acp/_acp-peer-scene.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { AcpAnswer, JsonRecord, TranscriptStore } from "../acp/acp.types.ts";
 import { createTranscriptStore } from "../acp/acp-files.adapter.ts";
@@ -168,14 +167,14 @@ test.each(["agy", "codex"] as const)(
         uuid: "title-test-turn",
         message: { role: "user", content: "Run a turn" },
       });
-      await readyWithin(async () => (await recordOf(session)).status === "busy", "the busy record");
+      await waitUntil(async () => (await recordOf(session)).status === "busy", "the busy record");
       expect(await recordOf(session)).toMatchObject({
         status: "busy",
         name: "After open",
         nameSince: named.nameSince,
       });
       session.finishTurn();
-      await readyWithin(async () => (await recordOf(session)).status === "idle", "the idle record");
+      await waitUntil(async () => (await recordOf(session)).status === "idle", "the idle record");
       expect(await recordOf(session)).toMatchObject({ name: "After open", nameSince: named.nameSince });
       await session.close();
 

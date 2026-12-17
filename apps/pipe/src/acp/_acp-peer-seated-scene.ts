@@ -1,7 +1,8 @@
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
 import { controlLine } from "./_acp-fake.ts";
 import { agentOf } from "./_acp-peer-crash-agent.ts";
-import { peerFolder, readyWithin } from "./_acp-peer-scene.ts";
+import { peerFolder } from "./_acp-peer-scene.ts";
+import { type Ending, endingOf, waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { isJsonRecord, numberField, parseJsonRecordLine, stringField } from "./acp-json.policy.ts";
 
@@ -82,8 +83,10 @@ const SIGNED_OUT_AGENT: string = [
 
 interface Bridge {
   readonly root: string;
-  readonly child: Bun.Subprocess<"pipe", "pipe", "ignore">;
+  readonly child: Bun.Subprocess<"pipe", "pipe", "pipe">;
   readonly recordPath: string;
+  /** The bridge having exited, which ends any wait on what it would have done. */
+  readonly ending: Ending;
   /** Everything the bridge wrote to Desktop so far. */
   said(): string;
   /** Every `session/prompt` the scripted agent was given so far. */
@@ -143,7 +146,7 @@ async function startBridge(options: {
     ]),
     stdin: "pipe",
     stdout: "pipe",
-    stderr: "ignore",
+    stderr: "pipe",
   });
   const chunks: string[] = [];
   void (async (): Promise<void> => {
@@ -158,6 +161,7 @@ async function startBridge(options: {
     root,
     child,
     recordPath,
+    ending: endingOf(child),
     said: (): string => chunks.join(""),
     prompts: async (): Promise<string> => {
       const file = Bun.file(`${root}/prompts`);
@@ -168,7 +172,9 @@ async function startBridge(options: {
     },
   };
   try {
-    await readyWithin(() => peerPathExists(recordPath), "the bridge's session record");
+    await waitUntil(() => peerPathExists(recordPath), "the bridge's session record", {
+      ending: bridge.ending,
+    });
     child.stdin.write(`${JSON.stringify(controlLine("init-1", { subtype: "initialize" }))}\n`);
     return bridge;
   } catch (error) {

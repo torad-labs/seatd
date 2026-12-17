@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { waitUntil } from "../../acp/_acp-wait.ts";
 import { createStartRecordStore } from "./pipe-start-records.adapter.ts";
 
 /*
@@ -20,9 +21,9 @@ const OWNER_ALL = 0o700;
 const OPEN_FOLDER = 0o755;
 const TOO_BIG_RECORD_BYTES = 70_000;
 const WATCH_SETTLE_STEPS = 5;
-const EVENT_WAIT_MS = 3000;
 const POLL_STEP_MS = 20;
-const REWRITE_EVERY_TICKS = 5;
+/** How often the record is written again until the watch is live: a cadence, not a deadline. */
+const REWRITE_EVERY_MS = 100;
 const INTENT = "n.local_aaa.one.json";
 const CLAIM = "c.local_aaa.local_bbb.json";
 const scratchDirs: string[] = [];
@@ -196,15 +197,19 @@ test("a watcher is called back after a record is written, and no more once it is
   expect(unwatch).toBeDefined();
 
   // macOS FSEvents registers asynchronously after `fs.watch` returns, so the write is repeated until the stream attaches.
-  const deadline = Date.now() + EVENT_WAIT_MS;
-  let tick = 0;
-  while (seen.count === 0 && Date.now() < deadline) {
-    if (tick % REWRITE_EVERY_TICKS === 0) {
-      store.write(INTENT, `write ${tick}`);
+  let wroteAt = Number.NEGATIVE_INFINITY;
+  let writes = 0;
+  await waitUntil(() => {
+    if (seen.count > 0) {
+      return true;
     }
-    tick += 1;
-    await Bun.sleep(POLL_STEP_MS);
-  }
+    if (Date.now() - wroteAt >= REWRITE_EVERY_MS) {
+      wroteAt = Date.now();
+      store.write(INTENT, `write ${writes}`);
+      writes += 1;
+    }
+    return false;
+  }, "the start-record watch to call back");
   expect(seen.count).toBeGreaterThan(0);
 
   unwatch?.();

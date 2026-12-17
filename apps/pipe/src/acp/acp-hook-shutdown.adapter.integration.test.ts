@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
 import { controlLine } from "./_acp-fake.ts";
-import { inboxKeyPath, readyWithin } from "./_acp-peer-scene.ts";
-import { waitUntil } from "./_acp-wait.ts";
+import { inboxKeyPath } from "./_acp-peer-scene.ts";
+import { endingOf, waitUntil } from "./_acp-wait.ts";
 import { claudeProjectFolderOf } from "./acp-args.policy.ts";
 import { isPidAliveOnError } from "./acp-error.policy.ts";
 
@@ -47,7 +47,7 @@ async function startedTranslator(
   root: string,
   options: { readonly sessionEndTimeoutS?: number; readonly settings?: string },
 ): Promise<{
-  readonly child: Bun.Subprocess<"pipe", "ignore", "ignore">;
+  readonly child: Bun.Subprocess<"pipe", "ignore", "pipe">;
   readonly record: string;
   readonly ended: string;
 }> {
@@ -78,15 +78,14 @@ async function startedTranslator(
     ]),
     stdin: "pipe",
     stdout: "ignore",
-    stderr: "ignore",
+    stderr: "pipe",
   });
   child.stdin.write(`${JSON.stringify(controlLine("init-1", { subtype: "initialize" }))}\n`);
   const record = `${root}/.claude/sessions/${child.pid}.json`;
   try {
-    await readyWithin(
-      () => peerPathExists(opened) && peerPathExists(record),
-      "the agent open and the record",
-    );
+    await waitUntil(() => peerPathExists(opened) && peerPathExists(record), "the agent open and the record", {
+      ending: endingOf(child),
+    });
   } catch (error) {
     // The caller never gets the child to stop, so it is stopped here.
     child.kill("SIGKILL");

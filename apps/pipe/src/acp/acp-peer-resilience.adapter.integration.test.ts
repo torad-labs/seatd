@@ -6,7 +6,7 @@ import {
   writePeerKey,
 } from "../adapters/host-files/peer-files.adapter.ts";
 import { peerMessage, sendPeerLines, validPeerAuth } from "./_acp-peer-scene.ts";
-import { waitUntil } from "./_acp-wait.ts";
+import { awaiting, waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { isJsonRecord } from "./acp-json.policy.ts";
 import { peerSocketHash, returnPeerReceipt } from "./acp-peer-return.adapter.ts";
@@ -22,7 +22,6 @@ import { reapExistingPeerSocket } from "./acp-peer-stale.adapter.ts";
 
 const PROBE_TIMEOUT_MS = 100;
 const KEY_DELAY_MS = 10;
-const RECEIPT_BOUND_MS = 10_000;
 const SHORT_ID_CHARS = 8;
 const PID_STALE = 999_001;
 const PID_SOCKET = 999_002;
@@ -68,13 +67,12 @@ function listenReceipt(root: string): { readonly receipt: Promise<JsonRecord>; c
     },
   });
   sealPeerSocket(path);
-  const receipt = Promise.race([
-    first.promise,
-    Bun.sleep(RECEIPT_BOUND_MS).then((): never => {
-      throw new Error(`no peer receipt within ${RECEIPT_BOUND_MS} ms`);
-    }),
-  ]);
-  return { receipt, close: (): void => listener.stop(true) };
+  return {
+    get receipt(): Promise<JsonRecord> {
+      return awaiting(first.promise, "the peer's receipt");
+    },
+    close: (): void => listener.stop(true),
+  };
 }
 
 test("reapExistingPeerSocket refuses a live socket and reaps a stale socket after its listener closes", async () => {
