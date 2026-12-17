@@ -21,7 +21,8 @@ import {
  * running, each message the person sent before the Stop gets one result saying it was stopped (stop reason
  * `cancelled`), in the order sent, and no program is given it, whether the switch is then taken or refused. The Stop
  * still goes on to the new program. A message sent after the Stop, a turn running when it comes, and a message the
- * person did not type each leave the held messages to run.
+ * person did not type each leave the held messages to run; more such cases are in
+ * `pipe-stop-held-switch-guards.service.integration.test.ts`.
  */
 
 const THIRD = 3;
@@ -172,7 +173,7 @@ test("a message sent with Send Now after the Stop waits for the answer and runs;
   );
 });
 
-test("a Stop while a turn runs is that turn's: the message held behind the switch runs once the switch is taken", async () => {
+test("a Stop while the switch waits for running turns is the running turn's: the message held behind the switch runs once the switch is taken", async () => {
   await onClaudeSession(async (scene) => {
     const { host, native, seen } = scene;
     host.send(`${FIRST}\n`);

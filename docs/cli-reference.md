@@ -1359,9 +1359,11 @@ when the input box or turn state allows. It uses filesystem permissions, not a t
   ahead of the running turn after acceptance; it can be refused while leaving the item queued.
 - **pending**: `count` counts non-final items; `messages` holds receipt records and can contain more entries.
 - **cancel** an item, request promotion with **now**, or ask the running turn to stop with **stop** (an interrupt
-  through the inbox; the seat keeps running). On a pipe seat on an `agy` model with no turn running, **stop** is a
-  Desktop Stop: each message the person sent that `agy` has not been given yet gets one result saying it was stopped
-  and does not run; inbox and peer messages still run. Cancelling a returned PTY item leaves its words in the input box.
+  through the inbox; the seat keeps running). On a pipe seat on an `agy` model with no turn running, **stop** also
+  reaches each message the person sent that the translator holds and has not given `agy` yet: it gets one result saying
+  it was stopped and does not run. Inbox and peer messages still run, and so do messages the launcher holds while a
+  model switch waits for its answer, which only Desktop's Stop reaches. Cancelling a returned PTY item leaves its words
+  in the input box.
   Control replies use `done` or `refused`.
 
 ```json
