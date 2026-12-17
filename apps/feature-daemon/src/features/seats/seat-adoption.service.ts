@@ -37,15 +37,15 @@ function openEpisodeOf(core: SeatCore, seat: SeatName, pid: number): StoredEpiso
 }
 
 /**
- * A terminal no open episode accounts for: no seat can own it now, so its process is ended on proof and its terminal
- * released (`seat-unowned-end.service.ts`). A hang-up alone would leave a process that ignores it running unowned.
+ * A terminal no open episode accounts for: no seat can own it now, so it is released, a hang-up, and its run's scope is
+ * then stopped as a seat's stop stops it (`seat-unowned-end.service.ts`), so a program that ignores the hang-up ends too.
  */
 function releaseUnowned(
   core: SeatCore,
   taken: TakenTerminal,
   unowned: { readonly seat: SeatName; readonly why: string },
 ): void {
-  core.deps.logger.warn(`a held terminal is ended and released: ${unowned.why}`, {
+  core.deps.logger.warn(`a held terminal is released and its scope stopped: ${unowned.why}`, {
     terminal: taken.terminal.id,
     pid: taken.terminal.pid,
   });
@@ -200,7 +200,10 @@ function adoptTerminal(core: SeatCore, holding: SeatHolding, taken: TakenTermina
     return undefined;
   }
   if (episode === undefined) {
-    // A cancelled automatic restoration whose episode never opened lands here too, and ends the same way.
+    const { recoveryAttempt } = tag.value;
+    if (recoveryAttempt !== undefined && core.deps.isRecoveryCancelled?.(seat, recoveryAttempt) === true) {
+      taken.process.signal("SIGKILL");
+    }
     releaseUnowned(core, taken, {
       seat,
       why: `seat ${seat} has no open episode for pid ${taken.terminal.pid}`,
