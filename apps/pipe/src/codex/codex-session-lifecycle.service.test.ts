@@ -1,11 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  type FakeAgy,
-  parsedRecord,
-} from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream, type FakeAgy, parsedRecord } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type {
   AcpAnswer,
@@ -15,6 +9,7 @@ import type {
   SdkBridgeOptions,
 } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
+import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
@@ -115,7 +110,7 @@ function createCodexWorld(options: {
 }
 
 function codexServer(onTurn: (input: string, self: FakeAgy) => AcpAnswer | Promise<AcpAnswer>): FakeAgy {
-  return createFakeAgy((method, params, self) => {
+  return createFakeCodex((method, params, self) => {
     if (method === "thread/start" || method === "thread/resume") {
       return { kind: "result", result: { thread: { id: "thread-1" } } };
     }
@@ -151,7 +146,7 @@ test("writes <pid>.json at startup and removes it at EOF though codex never star
 });
 
 test("a failed start closes the child it started, and the next turn starts codex again", async () => {
-  const broken = createFakeAgy((method) => {
+  const broken = createFakeCodex((method) => {
     if (method === "initialize") {
       return { kind: "refused", code: -32_603, message: "busy" };
     }

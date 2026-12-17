@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { controlLine, createFakeAgy, createLineStream, type FakeAgy } from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream, type FakeAgy } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { AcpAnswer, AcpConnection, JsonRecord, SdkBridgeOptions } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { stringField } from "../acp/acp-json.policy.ts";
+import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
 import { JSON_RPC_INTERNAL_ERROR } from "./codex-events.service.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
@@ -93,7 +94,7 @@ function trackClose(codex: FakeAgy): { readonly connection: AcpConnection; close
 }
 
 test("rollout I/O error during compaction detaches the dead session and always closes its connection", async () => {
-  const firstCodex = createFakeAgy((method) => {
+  const firstCodex = createFakeCodex((method) => {
     if (method === "thread/start") {
       return { kind: "result", result: { thread: { id: "thread-1" } } };
     }
@@ -106,7 +107,7 @@ test("rollout I/O error during compaction detaches the dead session and always c
     return { kind: "result", result: {} };
   });
   const trackedFirst = trackClose(firstCodex);
-  const secondCodex = createFakeAgy((method, _params, self) => {
+  const secondCodex = createFakeCodex((method, _params, self) => {
     if (method === "thread/start" || method === "thread/resume") {
       return { kind: "result", result: { thread: { id: "thread-2" } } };
     }
@@ -151,7 +152,7 @@ test("rollout I/O error during compaction detaches the dead session and always c
 });
 
 test("ignores stale turn/completed events whose turnId does not match the active turn", async () => {
-  const codex = createFakeAgy((method) => {
+  const codex = createFakeCodex((method) => {
     if (method === "thread/start") {
       return { kind: "result", result: { thread: { id: "thread-1" } } };
     }
@@ -192,7 +193,7 @@ test("ignores stale turn/completed events whose turnId does not match the active
 });
 
 test("pendingMcp calls time out with a JSON-RPC error instead of hanging Codex forever", async () => {
-  const codex = createFakeAgy((method) => {
+  const codex = createFakeCodex((method) => {
     if (method === "thread/start") {
       return { kind: "result", result: { thread: { id: "thread-1" } } };
     }
@@ -225,7 +226,7 @@ test("pendingMcp calls time out with a JSON-RPC error instead of hanging Codex f
 });
 
 test("logs turn/interrupt refusals cleanly instead of ignoring them", async () => {
-  const codex = createFakeAgy((method): AcpAnswer => {
+  const codex = createFakeCodex((method): AcpAnswer => {
     if (method === "thread/start") {
       return { kind: "result", result: { thread: { id: "thread-1" } } };
     }
