@@ -29,11 +29,9 @@ afterAll(endOwned);
 const PLAIN = { isScheduleDenied: false };
 /** A stop given this long answers a command that does not end as still running, at once. */
 const AT_ONCE_MS = 20;
-/** Long enough for a signal that was sent to have been said by the job. */
-const SETTLE_MS = 300;
 const OWNER_ONLY = "600";
-/** Says each stop signal it is sent, and goes on. */
-const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
+/** Says each stop signal it is sent, and goes on, saying a round of its loop each time it has gone round. */
+const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; echo tick; done";
 
 interface Stopping {
   readonly child: Launched;
@@ -64,11 +62,11 @@ async function counting(scene: Scene, callId: string): Promise<Stopping> {
 }
 
 /**
- * How many stop signals the job said it was sent, over its whole life: any still on its way is left time to arrive,
- * the job is then ended by the test, and everything it said is read to its end.
+ * How many stop signals the job said it was sent, over its whole life: once it has gone round its loop twice more,
+ * any still on its way has been taken; the job is then ended by the test, and everything it said is read to its end.
  */
 async function signalsOf(stopping: Stopping): Promise<number> {
-  await Bun.sleep(SETTLE_MS);
+  await stopping.said.settled();
   ownGroup(process, stopping.child)();
   return (await stopping.said.rest()).split("\n").filter((line) => line === "term").length;
 }

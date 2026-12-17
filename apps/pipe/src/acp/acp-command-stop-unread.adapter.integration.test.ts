@@ -17,12 +17,10 @@ const PLAIN = { isScheduleDenied: false };
 const CALL = "call-unread-record";
 /** A stop given this long answers a command that does not end as still running, at once. */
 const AT_ONCE_MS = 20;
-/** Long enough for a signal that was sent to have been said by the job. */
-const SETTLE_MS = 300;
 const OWNER_ONLY = "600";
 const GROUP_READABLE = "640";
-/** Says each stop signal it is sent, and goes on. */
-const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
+/** Says each stop signal it is sent, and goes on, saying a round of its loop each time it has gone round. */
+const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; echo tick; done";
 
 /** What stands where a launch's record is read, in place of the record as it was written. */
 interface StandIn {
@@ -82,7 +80,7 @@ test.each(STAND_INS)(
       const watched = watchNamed(stops, CALL);
       await standIn.restore(record, aside);
       const asked = await stopNamed(stops, CALL);
-      await Bun.sleep(SETTLE_MS);
+      await said.settled();
       const isRunning = isProcessRunning(child.pid);
       ownGroup(process, child)();
       const signals = (await said.rest()).split("\n").filter((line) => line === "term").length;

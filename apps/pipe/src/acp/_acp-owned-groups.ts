@@ -1,7 +1,7 @@
 import type { ProcessGroup } from "@seatd/host/process-signals.port";
 import type { ProcessStart } from "@seatd/host/process-start";
 import { hostSignals } from "../composition/platform.ts";
-import type { Killer } from "./_acp-owned-processes.ts";
+import { type End, endEach, type Killer, own, ownChild } from "./_acp-owned-processes.ts";
 import { hasNoneRunning } from "./_acp-unreaped-processes.ts";
 import { errorCode } from "./acp-error.policy.ts";
 
@@ -82,5 +82,39 @@ function endGroup(host: Killer, leader: Leader): void {
   endLeftGroup(leader);
 }
 
-export type { Leader };
-export { endGroup, endLeftGroup };
+/** A command started as `agy` starts one: its output read, nothing written to it. */
+type Shell = Bun.Subprocess<"ignore", "pipe", "pipe">;
+
+/** The environment and shape of a shell: `isUngrouped` starts it in the runner's own group, which it then does not lead. */
+interface ShellOptions {
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly isUngrouped?: boolean | undefined;
+}
+
+/**
+ * Starts `argv` as `agy` starts a command, leading a group of its own, and registers it in the same statement: ended
+ * with the test, the group first and the shell after, so that whatever the command left in the background goes with
+ * it. `ends` is the scene's own list, for the end it returns to be run by the scene's close (and by the file's, when a
+ * timed-out test never reached it). A shell started in the runner's group leads none, and only the shell is ended.
+ */
+function startShell(ends: End[], argv: readonly string[], options: ShellOptions): Shell {
+  const isLeader = options.isUngrouped !== true;
+  const child = Bun.spawn([...argv], {
+    env: { ...options.env },
+    detached: isLeader,
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const endChild = ownChild(child);
+  if (!isLeader) {
+    ends.push(endChild);
+    return child;
+  }
+  const endLed = own(() => endLeftGroup(child));
+  ends.push((): void => endEach([endChild, endLed]));
+  return child;
+}
+
+export type { Leader, Shell };
+export { endGroup, endLeftGroup, startShell };

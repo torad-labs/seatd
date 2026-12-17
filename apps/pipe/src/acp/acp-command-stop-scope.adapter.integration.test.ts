@@ -16,12 +16,10 @@ import type { FolderOrigin } from "./acp-carried-records.policy.ts";
 afterAll(endOwned);
 
 const PLAIN = { isScheduleDenied: false };
-/** Says each stop signal it is sent, and goes on. */
-const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
+/** Says each stop signal it is sent, and goes on, saying a round of its loop each time it has gone round. */
+const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; echo tick; done";
 /** Says the stop signal it is sent, and ends. */
 const YIELDING = "trap 'echo term; exit 0' TERM; echo ready; while :; do sleep 0.05; done";
-/** Long enough for a signal that was sent to have been said by the job. */
-const SETTLE_MS = 300;
 const HERE = here();
 
 const UNANSWERABLE: readonly {
@@ -95,7 +93,7 @@ test.each(UNANSWERABLE)(
       const token = tokenNamed(stops, "call-a");
       expect(typeof token).toBe("string");
       expect(await Bun.file(`${scene.witness.dir}/signalled/${token}`).exists()).toBe(false);
-      await Bun.sleep(SETTLE_MS);
+      await said.settled();
       expect(isProcessRunning(shell.pid)).toBe(true);
       // Ended by the test, and everything it said read to its end: it was sent no signal.
       ownGroup(process, shell)();

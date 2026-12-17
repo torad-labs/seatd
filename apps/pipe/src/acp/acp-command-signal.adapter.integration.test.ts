@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { hostProcesses, hostSignals } from "../composition/platform.ts";
 import { inCarriedWorld, servingIn } from "./_acp-carried-scene.ts";
 import { stopNamed, stopsUnder } from "./_acp-launch-stops-scene.ts";
+import { startShell } from "./_acp-owned-groups.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
 
 /*
@@ -15,7 +16,7 @@ afterAll(endOwned);
 const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
 
 test("the host's refusal of a signal to a group that has ended is read as a command that is gone", async () => {
-  const child = Bun.spawn(["true"], { detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  const child = startShell([], ["true"], { env: Bun.env });
   await child.exited;
   // The null signal: the host is asked whether it would deliver one, and nothing is sent.
   expect(hostSignals().groupPresenceOf(child.pid)).toBe("gone");

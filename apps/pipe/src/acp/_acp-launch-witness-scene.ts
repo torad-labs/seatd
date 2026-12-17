@@ -1,4 +1,4 @@
-import { endGroup, endLeftGroup, type Leader } from "./_acp-owned-groups.ts";
+import { endGroup, type Leader, startShell } from "./_acp-owned-groups.ts";
 import { type End, endEach, type Killer, own, ownChild, waitFor } from "./_acp-owned-processes.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { parseJsonRecordLine, recordField, stringField, wireObject } from "./acp-json.policy.ts";
@@ -48,21 +48,15 @@ async function inScene(options: SceneOptions, body: (scene: Scene) => Promise<vo
   }
   // Ended last: the folder goes after every process the scene started.
   const ends: End[] = [own(() => witness.close())];
-  const launch = (command: string, how: LaunchOptions = {}): Launched => {
-    const child = Bun.spawn([how.shell ?? "bash", "-c", command, ...(how.args ?? [])], {
+  const launch = (command: string, how: LaunchOptions = {}): Launched =>
+    startShell(ends, [how.shell ?? "bash", "-c", command, ...(how.args ?? [])], {
       env: {
         ...Bun.env,
         [PATH_VARIABLE]: `${witness.binDir}:${Bun.env.PATH ?? ""}`,
         [CONVERSATION_VARIABLE]: how.conversationId ?? CONVERSATION,
       },
-      detached: how.isUngrouped !== true,
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
+      isUngrouped: how.isUngrouped,
     });
-    ends.push(ownLaunched(child, how.isUngrouped !== true));
-    return child;
-  };
   try {
     await body({ witness, launch });
   } finally {
@@ -186,20 +180,6 @@ function ownGroup(host: Killer, leader: Leader): End {
   return own(() => endGroup(host, leader));
 }
 
-/**
- * Registers a shell started detached, which leads a group of its own: its end ends the group and then the shell, so
- * whatever the command left in the background goes with the scene. A shell started in the runner's own group leads
- * none, and only the shell is ended.
- */
-function ownLaunched(child: Launched, isLeader: boolean): End {
-  const endChild = ownChild(child);
-  if (!isLeader) {
-    return endChild;
-  }
-  const endLed = own(() => endLeftGroup(child));
-  return (): void => endEach([endChild, endLed]);
-}
-
 /** What a launched job prints, read as it comes. */
 interface Heard {
   /** Everything said so far, once that holds `wanted`. */
@@ -284,7 +264,6 @@ export {
   launchCall,
   launchesIn,
   ownGroup,
-  ownLaunched,
   recorded,
   runHook,
   runHookOn,

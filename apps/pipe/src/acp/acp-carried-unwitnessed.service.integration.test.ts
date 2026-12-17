@@ -10,7 +10,8 @@ import {
   TASK,
 } from "./_acp-carried-rows-scene.ts";
 import { taskRowId } from "./_acp-fake.ts";
-import { isProcessRunning, ownLaunched, waitReady } from "./_acp-launch-witness-scene.ts";
+import { isProcessRunning, waitReady } from "./_acp-launch-witness-scene.ts";
+import { startShell } from "./_acp-owned-groups.ts";
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { COMMAND, inReconnectScene, OPEN_CALL, type ReconnectScene } from "./_acp-reconnect-scene.ts";
 import type { Launched } from "./_acp-reconnect-shells.ts";
@@ -44,14 +45,7 @@ function errorOf(reply: JsonRecord | undefined): unknown {
 
 /** The command, run by a real shell of the test's own: no hook announced it and no shim saw it start. */
 function served(started: End[]): Launched {
-  const child = Bun.spawn(["bash", "-c", COMMAND], {
-    detached: true,
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  started.push(ownLaunched(child, true));
-  return child;
+  return startShell(started, ["bash", "-c", COMMAND], { env: Bun.env });
 }
 
 /** The first connection, which has no witness, leaves a command running as a task, and its `agy` dies. */

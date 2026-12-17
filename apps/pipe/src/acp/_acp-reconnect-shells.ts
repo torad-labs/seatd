@@ -1,4 +1,4 @@
-import { ownLaunched } from "./_acp-launch-witness-scene.ts";
+import { startShell } from "./_acp-owned-groups.ts";
 import type { End } from "./_acp-owned-processes.ts";
 import { CONVERSATION } from "./_acp-reconnect-scene.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
@@ -21,7 +21,7 @@ function startedUnder(
     // The shell has loaded its original shim, even though its old connection's directory is gone.
     argv = ["/bin/sh", "-c", shell.loadedShim, "bash", "-c", shell.command];
   }
-  const child = Bun.spawn(argv, {
+  return startShell(started, argv, {
     env: {
       ...Bun.env,
       ...Object.fromEntries([
@@ -29,13 +29,7 @@ function startedUnder(
         ["ANTIGRAVITY_CONVERSATION_ID", CONVERSATION],
       ]),
     },
-    detached: true,
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
   });
-  started.push(ownLaunched(child, true));
-  return child;
 }
 
 export type { Launched };

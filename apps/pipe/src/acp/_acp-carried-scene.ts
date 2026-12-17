@@ -8,10 +8,10 @@ import {
   CONVERSATION,
   commandCall,
   type Launched,
-  ownLaunched,
   recorded,
   waitReady,
 } from "./_acp-launch-witness-scene.ts";
+import { startShell } from "./_acp-owned-groups.ts";
 import { type End, endEach, own, ownFolder, waitFor } from "./_acp-owned-processes.ts";
 import { runtimeEnvOf } from "./_acp-reconnect-scene.ts";
 import type { SweepBounds } from "./acp-carried-folders.adapter.ts";
@@ -134,18 +134,13 @@ function boundLaunchOf(witness: LaunchWitness, served: Served): string | undefin
 async function serve(ends: End[], witness: LaunchWitness, served: Served): Promise<Launched> {
   const command = served.command ?? SERVE;
   const line = await announcedCommand(witness, commandCall(served.callId, command));
-  const child = Bun.spawn(["bash", "-c", line], {
+  const child = startShell(ends, ["bash", "-c", line], {
     env: {
       ...Bun.env,
       [PATH_VARIABLE]: `${witness.binDir}:${Bun.env.PATH ?? ""}`,
       [CONVERSATION_VARIABLE]: CONVERSATION,
     },
-    detached: true,
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
   });
-  ends.push(ownLaunched(child, true));
   await waitReady(child);
   await recorded(witness, served.callId);
   witness.noteRow?.({

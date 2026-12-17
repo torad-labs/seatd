@@ -6,9 +6,9 @@ import {
   commandCall,
   isProcessRunning,
   type Launched,
-  ownLaunched,
   recorded,
 } from "./_acp-launch-witness-scene.ts";
+import { startShell } from "./_acp-owned-groups.ts";
 import { endOwned, own } from "./_acp-owned-processes.ts";
 import { parseClaudeArgs } from "./acp-args.policy.ts";
 import { parseAcpBridgeConfig } from "./acp-bridge-config.policy.ts";
@@ -68,18 +68,13 @@ function launchesOf(world: World): ConnectionLaunches {
 /** One call as `agy` makes it: the hook binds it, and the shim on PATH records the shell that runs it. */
 async function launchRecorded(world: World, callId: string): Promise<Launched> {
   const command = await announcedCommand(world.witness, commandCall(callId, COMMAND));
-  const child = Bun.spawn(["bash", "-c", command], {
+  const child = startShell([], ["bash", "-c", command], {
     env: {
       ...Bun.env,
       [PATH_VARIABLE]: `${world.witness.binDir}:${Bun.env.PATH ?? ""}`,
       [CONVERSATION_VARIABLE]: CONVERSATION,
     },
-    detached: true,
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
   });
-  ownLaunched(child, true);
   await recorded(world.witness, callId);
   return child;
 }

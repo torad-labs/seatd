@@ -1,0 +1,42 @@
+id: scene-shell-is-owned
+language: TypeScript
+severity: error
+message: A test scene starts a detached command through startShell (_acp-owned-groups.ts), never with its own Bun.spawn and detached, so that the group the command leads is ended with the test.
+note: >-
+  A detached command leads a group of its own. Ending the shell alone leaves whatever the command left in that group:
+  a loop that ignores TERM, a background sleep. Bun does not run a test's finally once it times out, so a scene that
+  spawns its own detached shell and ends it there, or by its handle alone, leaves them running for good (on a shared
+  machine, for hours). startShell registers the shell and the group it leads in the statement that starts it, ended
+  when the test ends, by the life of the leader, so a number given to a stranger since is never signalled; an agent
+  behind a real connection is started through openOwnedConnection (_acp-owned-connection.ts). The rule holds a
+  spawn and spawn call whose options say detached, in the test files and test helpers of apps/pipe/src/acp. The
+  owners it leaves out are the helper itself, the stand-in agy's own job launcher (it runs in a process of its own
+  and its group is ended by the test through the job probe, _acp-job-probe.adapter.ts), the packaged launcher's world
+  (the same probe) and the build folder's remover (tied to its owner by a pipe, whatever ended it). The rule holds the
+  spelling Bun.spawn or spawn, not a spawn reached under another name.
+files:
+  - apps/pipe/src/acp/**/*.test.ts
+  - apps/pipe/src/acp/_*.ts
+ignores:
+  - apps/pipe/src/acp/_acp-owned-groups.ts
+  - apps/pipe/src/acp/_acp-fake-agy-jobs.ts
+  - apps/pipe/src/acp/_acp-product-world.adapter.ts
+  - apps/pipe/src/acp/_acp-product-build-folder.adapter.ts
+rule:
+  kind: pair
+  has:
+    field: key
+    kind: property_identifier
+    regex: ^detached$
+  not:
+    has:
+      field: value
+      regex: ^false$
+  inside:
+    stopBy: end
+    kind: call_expression
+    has:
+      field: function
+      any:
+        - pattern: Bun.spawn
+        - pattern: spawn
