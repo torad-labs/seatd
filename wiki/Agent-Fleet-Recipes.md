@@ -225,7 +225,7 @@ seatd inbox stop worker-1             # interrupt the running turn (the seat kee
 
 On a pipe seat on an `agy` model with no turn running, `inbox stop` also reaches the person's messages the translator
 holds and has not given `agy` yet: each is answered as stopped and does not run. Inbox and peer messages still run, and
-so do messages held while a model switch waits for its answer, which only Desktop's Stop reaches.
+so do messages held while a model switch is in progress, which only Desktop's Stop reaches.
 
 `inbox now` can itself be refused; the message stays queued. `--wait` waits until the turn is entered, not until
 the agent replies. Use a turn-specific completion signal if you need to know when that prompt finished. Programs can

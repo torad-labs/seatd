@@ -4,8 +4,8 @@ import { isTypedTurn, queuedOriginOf } from "../acp/acp-typed-turn.policy.ts";
 import { seatLineOf } from "./pipe-open-turn.policy.ts";
 
 /*
- * Stop for a message the launcher holds while a model switch waits for its answer (#119,
- * `pipe-model-switch-answer.service.ts`). The pure part: which line is a Stop, which held line is a message the person
+ * Stop for a message the launcher holds while a model switch is in progress (#119,
+ * `pipe-model-switch-wait.service.ts`). The pure part: which line is a Stop, which held line is a message the person
  * typed, and the result Desktop is given for it, as the translator gives one for a message `agy` was never given
  * (`acp-stop-unsent.service.ts`): a success result whose stop reason says it was stopped, with no usage, since no
  * program ran it, in the shape the launcher's own results take (`pipe-clear.policy.ts`).

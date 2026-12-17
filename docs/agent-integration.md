@@ -702,7 +702,7 @@ seatd inbox stop worker-1              # interrupt the running turn (the seat ke
 
 On a pipe seat on an `agy` model with no turn running, `inbox stop` also reaches each message the person sent that the
 translator holds and has not given `agy` yet: it gets one result saying it was stopped and does not run. Inbox and peer
-messages still run, and so do messages the launcher holds while a model switch waits for its answer, which only
+messages still run, and so do messages the launcher holds while a model switch is in progress, which only
 Desktop's Stop reaches.
 
 The inbox socket speaks **one JSON object per line** (LF-terminated; not protocol-1 framing). The entire request,

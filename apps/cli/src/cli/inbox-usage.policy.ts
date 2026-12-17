@@ -24,7 +24,7 @@ const INBOX_ACTIONS: readonly (readonly [synopsis: string, summary: string])[] =
   ["now <seat> <id>", "promote a waiting message ahead of the seat's running turn"],
   [
     "stop <seat>",
-    "interrupt the seat's running turn through its turn inbox; on an agy pipe seat with no turn running, also stop the person's messages the translator holds that agy has not been given, not those held for a model switch's answer",
+    "interrupt the seat's running turn through its turn inbox; on an agy pipe seat with no turn running, also stop the person's messages the translator holds that agy has not been given, not those held while a model switch is in progress",
   ],
 ];
 

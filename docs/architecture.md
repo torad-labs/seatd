@@ -63,10 +63,12 @@ flowchart LR
   Desktop, the private receipt never does, and neither can start another program. Caller stdin EOF
   closes only input; the current program can still speak. Plain Claude handles its own clear.
   A model switch stands once the program started for it accepts the switch. Until it answers, messages
-  and other switches wait while Desktop's other requests and answers go on to it. A Stop meanwhile, while
-  no turn runs, answers each message the person sent that waits there with one result saying it was
-  stopped, in the order sent, and no program is given it; the Stop still goes on to the new program,
-  and a message sent after it waits and runs. A refusal, or the
+  and other switches wait while Desktop's other requests and answers go on to it. A Stop while a switch
+  is in progress, waiting for the program before it to finish its queued work or for the new program's
+  answer, and no turn runs, answers each message the person sent that waits behind the switch with one
+  result saying it was stopped, in the order sent, and no program is given it; the Stop still goes on
+  to the program that takes input, and a message sent after it waits and runs. A Stop while a turn runs
+  is that turn's, and the held messages run after it. A refusal, or the
   program ending before it answers, starts the program it replaced again, as when the replacement
   cannot start, so Desktop and the running program agree. If that program cannot start either, the
   launcher tells Desktop the session ended and exits 1. No holder or screen parser is involved.

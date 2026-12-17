@@ -21,8 +21,8 @@ import {
  * running, each message the person sent before the Stop gets one result saying it was stopped (stop reason
  * `cancelled`), in the order sent, and no program is given it, whether the switch is then taken or refused. The Stop
  * still goes on to the new program. A message sent after the Stop, a turn running when it comes, and a message the
- * person did not type each leave the held messages to run; more such cases are in
- * `pipe-stop-held-switch-guards.service.integration.test.ts`.
+ * person did not type each leave the held messages to run. The switch's wait for the program before it, and the turn
+ * and clear cases around it, are in `pipe-stop-held-switch-guards.service.integration.test.ts`.
  */
 
 const THIRD = 3;
