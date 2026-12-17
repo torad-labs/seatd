@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { fixtureBrainOf } from "../adapters/agy-state/_agy-state-fixture.ts";
+import { waitUntil } from "./_acp-wait.ts";
 import type { WakeupTranscriptStep } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { createWakeupWatchPort } from "./acp-wakeup-watch.adapter.ts";
@@ -18,44 +19,41 @@ import { createWakeupWatchPort } from "./acp-wakeup-watch.adapter.ts";
  */
 
 const LONG_POLL_MS = 60_000;
-const WAIT_MS = 2000;
 const SLEEP_MS = 20;
-/** How long a line written while the watch may not be live yet waits for it before another is written. */
+/** How long a line written while the watch may not be live yet waits for it before another is written: a cadence. */
 const LIVE_RETRY_MS = 200;
 
 async function removeTempDir(dir: string): Promise<void> {
   await Bun.$`rm -rf ${dir}`.quiet();
 }
 
-async function waitFor(predicate: () => boolean): Promise<void> {
-  const deadline = Date.now() + WAIT_MS;
-  while (!predicate() && Date.now() < deadline) {
-    await Bun.sleep(SLEEP_MS);
-  }
-}
-
 /**
  * Appends a line to the transcript, again each `LIVE_RETRY_MS`, until the watch delivers one, and answers the
- * transcript as it then stands. With the fallback poll a minute away, only the watch can deliver it.
+ * transcript as it then stands. With the fallback poll a minute away, only the watch can deliver it. There is no
+ * deadline in it: a watch that never delivers is ended by the test's own timeout, which names this wait first.
  */
 async function untilWatchDelivers(
   path: string,
   content: string,
   steps: readonly WakeupTranscriptStep[],
 ): Promise<string> {
-  const deadline = Date.now() + WAIT_MS;
   let written = content;
-  while (steps.length === 0 && Date.now() < deadline) {
-    written = `${written}${JSON.stringify({ type: "PLANNER_RESPONSE", content: "Is the watch live?" })}\n`;
-    await Bun.write(path, written);
-    const retry = Date.now() + LIVE_RETRY_MS;
-    while (steps.length === 0 && Date.now() < retry) {
-      await Bun.sleep(SLEEP_MS);
-    }
-  }
-  if (steps.length === 0) {
-    throw new Error(`the watch delivered nothing in ${WAIT_MS} ms`);
-  }
+  let wroteAt = Number.NEGATIVE_INFINITY;
+  await waitUntil(
+    async () => {
+      if (steps.length > 0) {
+        return true;
+      }
+      if (Date.now() - wroteAt >= LIVE_RETRY_MS) {
+        written = `${written}${JSON.stringify({ type: "PLANNER_RESPONSE", content: "Is the watch live?" })}\n`;
+        await Bun.write(path, written);
+        wroteAt = Date.now();
+      }
+      return false;
+    },
+    "the watch to deliver a line",
+    { pollMs: SLEEP_MS },
+  );
   return written;
 }
 
@@ -83,7 +81,9 @@ test("delivers appended and atomically replaced lines via fs.watch without waiti
       transcriptPath,
       `${written}${JSON.stringify({ type: "PLANNER_RESPONSE", content: "Pushed via fs.watch" })}\n`,
     );
-    await waitFor(() => steps.length === seen + 1);
+    await waitUntil(() => steps.length === seen + 1, "the line appended to the transcript", {
+      pollMs: SLEEP_MS,
+    });
     expect(steps[seen]).toMatchObject({ kind: "planner", content: "Pushed via fs.watch" });
 
     const tmpPath = `${dir}/transcript.jsonl.tmp`;
@@ -92,7 +92,9 @@ test("delivers appended and atomically replaced lines via fs.watch without waiti
       `${JSON.stringify({ type: "PLANNER_RESPONSE", content: "After atomic rename" })}\n`,
     );
     await Bun.$`mv -f ${tmpPath} ${transcriptPath}`.quiet();
-    await waitFor(() => steps.length === seen + 2);
+    await waitUntil(() => steps.length === seen + 2, "the line of the atomic rename", {
+      pollMs: SLEEP_MS,
+    });
     expect(steps[seen + 1]).toMatchObject({ kind: "planner", content: "After atomic rename" });
   } finally {
     watcher.stop();
