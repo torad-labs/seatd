@@ -165,7 +165,7 @@ async function reviveAndResendPrompt(
     readonly answered: Promise<AcpAnswer>;
     beginTurn(
       live: LiveSession,
-      prompt: { readonly answered: Promise<AcpAnswer>; readonly uuid: string },
+      prompt: { readonly answered: Promise<AcpAnswer>; readonly uuid: string; readonly isResent: boolean },
     ): void;
   },
 ): Promise<
@@ -198,7 +198,7 @@ async function reviveAndResendPrompt(
     return { live: revived, answered: options.answered, answer: CANCELLED_ANSWER };
   }
   const answered = sendUserPrompt(state, revived, options.entry);
-  options.beginTurn(revived, { answered, uuid: options.entry.uuid });
+  options.beginTurn(revived, { answered, uuid: options.entry.uuid, isResent: true });
   const answer = await turnAnswer(state);
   return { live: revived, answered, answer };
 }

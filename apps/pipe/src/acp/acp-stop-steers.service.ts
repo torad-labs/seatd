@@ -37,7 +37,9 @@ function stopRefusedSteers(state: AcpSessionState): void {
   if (turn === undefined || dispatching?.phase !== "given" || dispatching.entry.uuid !== turn.uuid) {
     return;
   }
-  turn.steersUntil ??= state.steer.steerCount;
+  // Every Stop covers what was steered up to it. None is steered after the first: the interrupt ends steering
+  // (`interruptAcpTurn`), and a stopped turn is not given again.
+  turn.steersUntil = state.steer.steerCount;
   for (const action of state.queuedActions) {
     if (action.kind === "user" && isStoppedSteer(turn, action)) {
       markStopped(state, action);

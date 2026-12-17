@@ -116,8 +116,9 @@ interface AcpSessionState {
   /**
    * The prompt of the last Desktop turn `agy` was given, and whether an interrupt came for it since
    * (`interruptAcpTurn`): the turn ends as stopped, not given again, if the `agy` holding it is lost
-   * (`stoppedAnswerOf`). The turn's steers are numbered after `steersFrom`; Desktop's Stop sets `steersUntil` to the
-   * last steered before it, and those `agy` refused are stopped with the turn (`acp-stop-steers.service.ts`).
+   * (`stoppedAnswerOf`). Kept when the prompt is given again to an `agy` opened in place of a lost one. The turn's
+   * steers are numbered after `steersFrom`; Desktop's Stop sets `steersUntil` to the last steered before it, and those
+   * `agy` refused are stopped with the turn (`acp-stop-steers.service.ts`).
    */
   promptStop?:
     | {

@@ -12,12 +12,13 @@ import { beginSteerableTurn, steerQueuedUser } from "./acp-turn-steer.service.ts
 function beginPromptTurn(
   state: AcpSessionState,
   live: LiveSession,
-  prompt: { readonly answered: Promise<AcpAnswer>; readonly uuid: string },
+  prompt: { readonly answered: Promise<AcpAnswer>; readonly uuid: string; readonly isResent: boolean },
 ): void {
   state.isTurnRunning = true;
   state.hasTurnDrawnOutput = false;
-  // The same message given again to an `agy` opened in place of a lost one is the same turn, its steers kept.
-  if (state.promptStop?.uuid !== prompt.uuid) {
+  // A message given again to an `agy` opened in place of a lost one (`reviveAndResendPrompt`) is the same turn: its
+  // Stop and the steers it already had are kept. Any other is a turn of its own.
+  if (!prompt.isResent) {
     const steersFrom = state.steer.steerCount;
     state.promptStop = { uuid: prompt.uuid, isStopped: false, steersFrom, steersUntil: undefined };
   }
