@@ -112,9 +112,14 @@ function leaderReach(kernel: SignalKernel, group: ProcessGroup): Reach {
 
 /**
  * Whether the group still has a live member: `gone` only when every process of this user was read and none is in it.
- * A process this user cannot read may be one, so a table read only in part is never `gone`.
+ * A process this user cannot read may be one, so a table read only in part is never `gone`. A leader that runs in its
+ * group is such a member, read first, so that the common stop reads one process and not the whole table.
  */
 function memberReach(kernel: SignalKernel, pgid: number): Reach {
+  const leader = kernel.facts.fact(pgid);
+  if (leader.kind === "known" && leader.value.group === pgid) {
+    return "ours";
+  }
   const listed = kernel.facts.ofUser();
   if (listed.kind !== "known") {
     return "unknown";
