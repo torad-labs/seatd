@@ -110,7 +110,7 @@ function thoughtUntil(lastThought: number): readonly Observation[] {
 
 function answerOf(timeline: readonly Observation[]): QuestionResult {
   const run: ScenarioRun = {
-    name: "midTurnWaiting",
+    name: "midTurnThinking",
     first: FIRST,
     steered: undefined,
     later: LATER,

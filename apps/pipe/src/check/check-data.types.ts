@@ -83,8 +83,10 @@ type ScenarioName =
   | "midTurnForeground"
   | "midTurnBackground"
   | "midTurnWaiting"
+  | "midTurnThinking"
   | "sendNow"
-  | "heldAtStop";
+  | "heldAtStop"
+  | "exitHolding";
 
 interface AgentCheck {
   /** The harness id this check belongs to, as the harness map names it. */

@@ -37,8 +37,10 @@ const SCENARIO_NAMES: readonly ScenarioName[] = [
   "midTurnForeground",
   "midTurnBackground",
   "midTurnWaiting",
+  "midTurnThinking",
   "sendNow",
   "heldAtStop",
+  "exitHolding",
 ];
 const ANCHORS: readonly Anchor[] = ["firstCommand", "background", "backgroundThought"];
 const UNSAFE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
@@ -178,8 +180,10 @@ function scenariosOf(reader: FieldReader): Readonly<Record<ScenarioName, Scenari
     midTurnForeground: scenarioOf(nested, "midTurnForeground"),
     midTurnBackground: scenarioOf(nested, "midTurnBackground"),
     midTurnWaiting: scenarioOf(nested, "midTurnWaiting"),
+    midTurnThinking: scenarioOf(nested, "midTurnThinking"),
     sendNow: scenarioOf(nested, "sendNow"),
     heldAtStop: scenarioOf(nested, "heldAtStop"),
+    exitHolding: scenarioOf(nested, "exitHolding"),
   };
 }
 

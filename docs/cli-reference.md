@@ -1697,9 +1697,11 @@ them. The questions, for `antigravity` (`agy`):
 | `parallel-commands` | With several commands started in one step, one in the background, does the turn end at the reply? |
 | `mid-turn-foreground` | Is a message sent mid-turn given to the agent and read promptly, with no background command? |
 | `mid-turn-background` | The same while a background command runs. |
-| `mid-turn-waiting` | Is a message sent while the agent thinks given to it at once, read at its next step, and shown to Desktop only when the agent reads it? |
+| `mid-turn-waiting` | The same while the agent waits on its background command. |
+| `mid-turn-thinking` | Is a message sent while the agent thinks given to it at once, read at its next step, and shown to Desktop only when the agent reads it? |
 | `send-now` | Is Send now on a message already handed over answered at once, and is a later message given without waiting for the turn to end? |
 | `held-at-stop` | When the person presses Stop while the agent holds two messages it has not read, does each run once and show once, with one result for both? |
+| `exit-holding` | When the agent ends while it holds a message it has not read, and is started again, does the message run once and show once, with one result for it? |
 
 Each question prints one line: `PASS`, `FAIL` or `UNANSWERED` (the agent did not do what the scenario needed, so the
 question asked nothing), then each measure with its time and bound; a failed measure ends with what the message was
@@ -1719,7 +1721,7 @@ of a second later, so there the transcript cannot tell the two apart. There what
 comes after the reply or the turn's end passes only when the later message's answer was shown before the turn's
 result, that is, within the turn.
 
-`mid-turn-waiting` sends its message 4 s into the thought the agent starts after its background command, and holds
+`mid-turn-thinking` sends its message 4 s into the thought the agent starts after its background command, and holds
 the order, never the thought's length: the message is given within `givenMs`; the agent's transcript shows it read
 as the step after the one it was in, with no step it started after the handover before it; the read comes within
 `readAfterUpdateMs` of the last thought, text or command the agent streamed before it; and Desktop is shown the
@@ -1733,7 +1735,15 @@ for the turn they make, naming the first of them, not an error, with the agent's
 run in which the agent read either message before the Stop asks nothing and is unanswered. This question has not yet
 been run on a real agent.
 
-A run takes one agent conversation, about fourteen prompts and twelve minutes; the agent runs only `sleep` and `echo`
+`exit-holding` sends one such message 4 s into the same thought and, 2 s later, before the agent reads it, ends the
+agent as a person's kill would: a stop signal to the recorder, which passes it on. The translator starts the agent
+again on the conversation and gives it the message again. It is judged as `held-at-stop` is, by counts: the message's
+command started exactly once, Desktop shown it as taken in exactly once, and one result naming it, not an error, with
+the agent's answer shown before it. A run in which the agent read the message before it ended asks nothing. Whether an
+agent started again also reads the copy the one before it kept is not known, so it is not judged. This question has
+not yet been run on a real agent.
+
+A run takes one agent conversation, about eighteen prompts and sixteen minutes; the agent runs only `sleep` and `echo`
 commands. It
 runs in a private folder of its own, with its own Claude config folder. When it ends, its lock is given back and every
 process it started is ended, and that folder is removed unless `--keep DIR` keeps it or a process of the run outlived its

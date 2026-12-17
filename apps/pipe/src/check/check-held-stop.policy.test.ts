@@ -12,13 +12,15 @@ import type { Observation, ObservationSource, SentMessage } from "./check-timeli
  * Stop while the agent holds two messages it has not read. This protects what the person sees come of them: each one's
  * command run once, each shown once, and one result for both, not an error, after the agent's answer was shown. A
  * message run twice or never, shown twice, or answered twice or with nothing shown fails; a Stop the agent had read them
- * before asks nothing.
+ * before asks nothing. The same of one message held as the agent ends and is started again.
  */
 
 const CHECK: AgentCheck = readCheck(readAgentChecks({ builtIn, profiles: undefined }).checks.antigravity);
 const FIRST: SentMessage = { label: "the first message", uuid: "u-first", marker: "m-first", reply: "571" };
 const ONE: SentMessage = { label: "the first held message", uuid: "u-one", marker: "m-one", reply: "ACTED" };
 const TWO: SentMessage = { label: "the second held message", uuid: "u-two", marker: "m-two", reply: "ACTED" };
+/** The one message held as the agent ends, as the check names it. */
+const HELD: SentMessage = { ...ONE, label: "the held message" };
 const AT = {
   anchor: 6000,
   oneSent: 10_000,
@@ -113,12 +115,19 @@ function clean(): Observation[] {
   ];
 }
 
-function answerOf(timeline: readonly Observation[]): QuestionResult {
-  const run: ScenarioRun = {
+/** The question asked of `timeline`: Stop with two messages held, or, with `isExit`, the agent ending with one. */
+function answerOf(timeline: readonly Observation[], isExit = false): QuestionResult {
+  let held: Pick<ScenarioRun, "name" | "steered" | "later"> = {
     name: "heldAtStop",
-    first: FIRST,
     steered: ONE,
     later: TWO,
+  };
+  if (isExit) {
+    held = { name: "exitHolding", steered: HELD, later: undefined };
+  }
+  const run: ScenarioRun = {
+    ...held,
+    first: FIRST,
     sendNow: undefined,
     anchorAt: AT.anchor,
     endAt: AT.end,
@@ -194,5 +203,61 @@ test("a Stop that came after the agent read a held message asks nothing", () => 
   expect(answer.verdict).toBe("unanswered");
   expect(answer.measures.map((measure) => measure.note)).toEqual([
     "the agent read a held message before the Stop, so nothing was held at it",
+  ]);
+});
+
+/** The agent started again by the translator after the one holding the message ended. */
+function restarted(at: number): Observation {
+  return seen(at, "toAgent", { jsonrpc: "2.0", id: 0, method: "initialize", params: {} });
+}
+
+/** One held as the agent ends, given to the agent started again, read, run and shown once, and one result. */
+function cleanExit(): Observation[] {
+  return [
+    sent(0, FIRST),
+    sent(AT.oneSent, HELD),
+    result(AT.stopped, { uuid: FIRST.uuid, isError: true }),
+    restarted(AT.stopped + 1),
+    read(AT.read, HELD),
+    echo(AT.oneShown, HELD),
+    command(AT.oneRan, HELD),
+    answerShown(AT.answered, "ACTED"),
+    result(AT.result, { uuid: HELD.uuid }),
+  ];
+}
+
+test("a message held as the agent ends, run once and shown once by the agent started again, with one result, passes", () => {
+  const answer = answerOf(cleanExit(), true);
+
+  expect(answer.id).toBe("exit-holding");
+  expect(answer.verdict).toBe("passed");
+  expect(answer.measures.map((measure) => [measure.name, measure.note])).toEqual([
+    ["the held message's command started", "once"],
+    ["the held message shown to Desktop as taken in", "once"],
+    ["one result for the held message", "naming it, with its reply"],
+  ]);
+});
+
+test("a message held as the agent ends that runs twice, or gets no result, fails", () => {
+  const doubled = [...cleanExit(), command(AT.late, HELD)];
+  const unanswered = cleanExit().filter((one) => one.record.user_message_uuid !== HELD.uuid);
+
+  expect(failures(answerOf(doubled, true))).toEqual([["the held message's command started", "2 times"]]);
+  expect(failures(answerOf(unanswered, true))).toEqual([
+    ["one result for the held message", "no result named a held message"],
+  ]);
+});
+
+test("an agent that read the held message before it ended, or was never started again, asks nothing", () => {
+  const readFirst = answerOf([...cleanExit(), read(AT.readEarly, HELD)], true);
+  const never = answerOf(
+    cleanExit().filter((one) => one.source !== "toAgent"),
+    true,
+  );
+
+  expect([readFirst.verdict, never.verdict]).toEqual(["unanswered", "unanswered"]);
+  expect([...readFirst.measures, ...never.measures].map((measure) => measure.note)).toEqual([
+    "the agent read the held message before it ended, so nothing was held",
+    "the agent was never started again",
   ]);
 });

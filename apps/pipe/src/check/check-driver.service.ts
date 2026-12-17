@@ -13,7 +13,7 @@ import {
 } from "./check-events.policy.ts";
 import type { ScenarioRun } from "./check-result.types.ts";
 import type { CheckSession } from "./check-session.port.ts";
-import type { SentMessage, SentRequest } from "./check-timeline.types.ts";
+import type { Observation, SentMessage, SentRequest } from "./check-timeline.types.ts";
 import { pause, waitFor } from "./check-waits.service.ts";
 
 /*
@@ -25,6 +25,8 @@ import { pause, waitFor } from "./check-waits.service.ts";
 /** How long Desktop leaves between saying a message waits and sending it, as the probe of Desktop saw. */
 const WAITING_LEAD_MS = 300;
 const MS_PER_SECOND = 1000;
+/** What the first message held is called, in each scenario that holds messages. */
+const HELD_LABEL = { heldAtStop: "the first held message", exitHolding: "the held message" } as const;
 /** What each anchor waits for, in the person's words. */
 const AWAITED: Readonly<Record<Anchor, string>> = {
   firstCommand: "command",
@@ -237,11 +239,11 @@ async function playSendNow(driving: Driving): Promise<ScenarioRun> {
 }
 
 /**
- * Two messages sent while the agent thinks, then Stop before it reads them, as the person's Stop took: each asks the
- * agent to run a command of its own, and the check waits for the result of the turn they make.
+ * Messages sent while the agent thinks, each asking it to run a command of its own, then, before it reads them, what
+ * the person's own case took: Stop with two held (`heldAtStop`), or the agent ending with one held (`exitHolding`).
+ * The check waits for the result of the turn they make.
  */
-async function playHeldAtStop(driving: Driving): Promise<ScenarioRun> {
-  const name: ScenarioName = "heldAtStop";
+async function playHeld(driving: Driving, name: "heldAtStop" | "exitHolding"): Promise<ScenarioRun> {
   const { session, check } = driving;
   const timeline = session.timeline();
   const first = firstOf(driving, name);
@@ -250,26 +252,31 @@ async function playHeldAtStop(driving: Driving): Promise<ScenarioRun> {
     const stopped = `the agent showed no ${AWAITED.backgroundThought} within ${seconds(check.times.scenarioMs)}`;
     return runOf(driving, { name, first, stopped });
   }
-  await pause(anchorAt + check.scenarios.heldAtStop.delayMs - session.now());
+  await pause(anchorAt + check.scenarios[name].delayMs - session.now());
   sendRequest(driving, {
     label: "message waiting",
     request: { subtype: "set_message_waiting", waiting: true },
   });
   await pause(WAITING_LEAD_MS);
-  const steered = sendMessage(driving, { label: "the first held message", words: check.act });
-  const later = sendMessage(driving, { label: "the second held message", words: check.act });
-  await pause(check.scenarios.heldAtStop.holdMs);
-  sendRequest(driving, { label: "Stop", request: { subtype: "interrupt" } });
-  await waitFor(session, {
-    ms: check.times.scenarioMs,
-    find: () =>
-      timeline.find(
-        (seen) =>
-          seen.source === "desktopOut" &&
-          seen.record.type === "result" &&
-          seen.record.user_message_uuid === steered.uuid,
-      )?.at,
-  });
+  const steered = sendMessage(driving, { label: HELD_LABEL[name], words: check.act });
+  let later: SentMessage | undefined;
+  if (name === "heldAtStop") {
+    later = sendMessage(driving, { label: "the second held message", words: check.act });
+  }
+  await pause(check.scenarios[name].holdMs);
+  if (name === "heldAtStop") {
+    sendRequest(driving, { label: "Stop", request: { subtype: "interrupt" } });
+  } else {
+    const ended = session.endAgent();
+    if (ended !== "sent") {
+      return runOf(driving, { name, first, steered, anchorAt, stopped: `the agent was not ended: ${ended}` });
+    }
+  }
+  const isResultOf = (seen: Observation): boolean =>
+    seen.source === "desktopOut" &&
+    seen.record.type === "result" &&
+    seen.record.user_message_uuid === steered.uuid;
+  await waitFor(session, { ms: check.times.scenarioMs, find: () => timeline.find(isResultOf)?.at });
   return runOf(driving, { name, first, steered, later, anchorAt });
 }
 
@@ -280,8 +287,8 @@ function playScenario(driving: Driving, name: ScenarioName): Promise<ScenarioRun
   if (name === "sendNow") {
     return playSendNow(driving);
   }
-  if (name === "heldAtStop") {
-    return playHeldAtStop(driving);
+  if (name === "heldAtStop" || name === "exitHolding") {
+    return playHeld(driving, name);
   }
   return playMidTurn(driving, name);
 }
