@@ -9,7 +9,8 @@ import { stringField } from "./acp-json.policy.ts";
  * - a Desktop turn is open and the prompt `agy` was last given in it is still running, on an `agy` that has not
  *   exited or been closed;
  * - Desktop has not stopped that turn (a Stop is the turn's end), and `agy` is not waiting on a question it asked;
- * - every message Desktop sent before it has reached `agy`, so it goes in the order sent;
+ * - every message Desktop sent before it has reached `agy`, so it goes in the order sent: a steer `agy` refused at the
+ *   door has not, and waits to be given again, as the translator holds it until `agy` can take it;
  * - no change the person made before writing it is still unanswered: of model, effort, permission mode or MCP servers,
  *   which a message written after it is written for;
  * - it was not sent "later", which waits for the turn's end.
@@ -41,6 +42,8 @@ interface JoinWalk {
   open: OpenTurn | undefined;
   readonly sent: string[];
   readonly given: Set<string>;
+  /** The message each prompt carried, and the opener of the turn it was given in. */
+  readonly carried: Map<number, { readonly message: string; readonly opener: string }>;
   readonly ended: Set<number>;
   readonly gone: Set<number>;
   /** Questions `agy` asked and the translator has not answered, by launch and id. */
@@ -67,10 +70,28 @@ function onPrompt(walk: JoinWalk, event: Extract<TraceEvent, { readonly kind: "p
   walk.given.add(event.message);
   if (walk.open === undefined) {
     walk.open = { opener: event.message, lastPrompt: event.prompt, launch: event.launch, isStopped: false };
+  } else {
+    walk.open.lastPrompt = event.prompt;
+    walk.open.launch = event.launch;
+  }
+  walk.carried.set(event.prompt, { message: event.message, opener: walk.open.opener });
+}
+
+/**
+ * A steer `agy` refused at the door waits again, unless it was given again since: the messages sent after it wait
+ * behind it.
+ */
+function onRefusedSteer(walk: JoinWalk, event: Extract<TraceEvent, { readonly kind: "prompt_end" }>): void {
+  const carried = walk.carried.get(event.prompt);
+  if (event.ending !== "refused" || carried === undefined || carried.message === carried.opener) {
     return;
   }
-  walk.open.lastPrompt = event.prompt;
-  walk.open.launch = event.launch;
+  const isGivenSince = [...walk.carried].some(
+    ([prompt, later]) => prompt > event.prompt && later.message === carried.message,
+  );
+  if (!isGivenSince) {
+    walk.given.delete(carried.message);
+  }
 }
 
 function onControl(walk: JoinWalk, event: Extract<TraceEvent, { readonly kind: "control" }>): void {
@@ -111,6 +132,7 @@ function onEvent(walk: JoinWalk, event: TraceEvent, at: number): void {
     onPrompt(walk, event);
   } else if (event.kind === "prompt_end") {
     walk.ended.add(event.prompt);
+    onRefusedSteer(walk, event);
   } else if (event.kind === "exited" || event.kind === "closed") {
     walk.gone.add(event.launch);
   } else if (event.kind === "ask" && QUESTIONS.has(event.method)) {
@@ -140,6 +162,7 @@ function joinViolations(trace: Trace): readonly Violation[] {
     open: undefined,
     sent: [],
     given: new Set(),
+    carried: new Map(),
     ended: new Set(),
     gone: new Set(),
     questions: [],

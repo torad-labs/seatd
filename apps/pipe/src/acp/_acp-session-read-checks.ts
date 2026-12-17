@@ -1,7 +1,6 @@
-import { type PromptEnding, resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
+import { echoedOf, type PromptEnding, resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { stringField } from "./acp-json.policy.ts";
 
 /*
  * From Desktop's side: a person's message given to `agy` while a turn runs is shown as taken in (its echo, the
@@ -42,13 +41,6 @@ interface ReadWalk {
   readonly echoed: Set<string>;
   open: OpenTurn | undefined;
   readonly found: Violation[];
-}
-
-function echoOf(line: JsonRecord): string | undefined {
-  if (line.type !== "user" || line.isReplay !== true) {
-    return undefined;
-  }
-  return stringField(line, "uuid");
 }
 
 /** Whether `agy` took a prompt carrying `message`: one it did not turn away at the door. */
@@ -136,7 +128,7 @@ function onPrompt(walk: ReadWalk, event: Extract<TraceEvent, { readonly kind: "p
 }
 
 function onFrame(walk: ReadWalk, line: JsonRecord): void {
-  const echoed = echoOf(line);
+  const echoed = echoedOf(line);
   if (echoed !== undefined) {
     onEcho(walk, echoed);
   }

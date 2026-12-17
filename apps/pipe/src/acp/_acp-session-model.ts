@@ -4,6 +4,7 @@ import { requestBodyForSubtype } from "./_acp-conformance-helpers.ts";
 import { controlLine } from "./_acp-fake.ts";
 import { type LaunchFlags, OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
 import { END_TURN } from "./_acp-model-launch.ts";
+import { writeQuestion } from "./_acp-model-questions.ts";
 import { readNext } from "./_acp-model-reads.ts";
 import { cardIdOf, framesOf, messageText } from "./_acp-model-trace.ts";
 import {
@@ -11,8 +12,8 @@ import {
   deliverAnswers,
   exitAgent,
   finishPrompt,
-  liveLaunch,
   type ModelWorld,
+  speakingLaunch,
   startModelSession,
 } from "./_acp-model-world.ts";
 import type { AgentRequestMethod, ModelOp, PromptEnd } from "./_acp-session-model-ops.ts";
@@ -46,9 +47,9 @@ interface ModelRun {
   serial: number;
 }
 
-function startModelRun(flags?: LaunchFlags, decide?: AcpSessionDeps["sendNowDecisionOf"]): ModelRun {
+function startModelRun(flags?: LaunchFlags, sendNowRows?: AcpSessionDeps["sendNowRows"]): ModelRun {
   return {
-    world: startModelSession(flags, decide),
+    world: startModelSession(flags, { sendNowRows }),
     messages: [],
     controls: [],
     lastAgentId: undefined,
@@ -245,17 +246,8 @@ function updateOf(run: ModelRun, launch: number, kind: string): JsonRecord {
   return { ...params, update: { ...recordField(params, "update"), content: { type: "text", text } } };
 }
 
-/** The launch of `agy` that can speak: a live one whose open was answered, as there is no session before that. */
-function speakingLaunch(run: ModelRun): ReturnType<typeof liveLaunch> {
-  const launch = liveLaunch(run.world);
-  if (launch === undefined || launch.opening.length > 0) {
-    return undefined;
-  }
-  return launch;
-}
-
 function applyAgent(run: ModelRun, op: ModelOp): void {
-  const launch = speakingLaunch(run);
+  const launch = speakingLaunch(run.world);
   if (op.kind === "finish") {
     finishPrompt(run.world, PROMPT_ANSWERS.get(op.end) ?? END_TURN);
   } else if (op.kind === "exit") {
@@ -277,8 +269,8 @@ function applyAgent(run: ModelRun, op: ModelOp): void {
       id = run.lastAgentId;
     }
     run.lastAgentId = id;
-    run.world.trace.push({ kind: "ask", launch: launch.index, id, method: op.method });
-    launch.agent.emit({ jsonrpc: "2.0", id, method: op.method, params: requestParams(op.method, id) });
+    const params = requestParams(op.method, id);
+    writeQuestion(run.world.trace, launch, { id, method: op.method, params, isUnread: op.isUnread });
   }
 }
 
@@ -303,4 +295,4 @@ function applyOp(run: ModelRun, op: ModelOp): void {
 }
 
 export type { ModelRun };
-export { applyOp, startModelRun };
+export { applyOp, openCards, startModelRun };

@@ -1,7 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { hostProcesses } from "../composition/platform.ts";
-import { endOwned, ownChild, waitFor } from "./_acp-owned-processes.ts";
+import { startShell } from "./_acp-owned-groups.ts";
+import { type End, endEach, endOwned, ownChild, waitFor } from "./_acp-owned-processes.ts";
 import {
   isExitedUnreaped,
   isOver,
@@ -26,7 +27,6 @@ import {
 
 afterAll(endOwned);
 
-const QUIET = { stdin: "ignore", stdout: "ignore", stderr: "ignore" } as const;
 const ASKED_AGAIN = 3;
 
 /** The host's own process reads, which every platform seatd runs on has. */
@@ -39,8 +39,8 @@ function hostReads(): ProcessFacts {
 }
 
 test("a group with a process that runs is known, and gone once that process has ended and been reaped", async () => {
-  const child = Bun.spawn(["sleep", "600"], { ...QUIET, detached: true });
-  const end = ownChild(child);
+  const ends: End[] = [];
+  const child = startShell(ends, ["sleep", "600"], { env: Bun.env });
   try {
     const pass = groupReadsOfOnePass();
     expect(await groupStateOf(child.pid)).toBe("known");
@@ -53,7 +53,7 @@ test("a group with a process that runs is known, and gone once that process has 
     // The pass made while it ran is asked again, and answers for now: nothing it said before is kept.
     expect(await groupStateFrom(child.pid, pass)).toBe("gone");
   } finally {
-    end();
+    endEach(ends);
   }
 });
 
@@ -96,13 +96,13 @@ test("a group whose every process has exited and is not yet reaped is known howe
 });
 
 test("a number the system has no group of is gone", async () => {
-  const child = Bun.spawn(["true"], { ...QUIET, detached: true });
-  const end = ownChild(child);
+  const ends: End[] = [];
+  const child = startShell(ends, ["true"], { env: Bun.env });
   try {
     await child.exited;
     expect(await groupStateOf(child.pid)).toBe("gone");
     expect(await groupStateFrom(child.pid, groupReadsOfOnePass())).toBe("gone");
   } finally {
-    end();
+    endEach(ends);
   }
 });

@@ -4,6 +4,7 @@ import { type DaemonSlot, isDaemonReady, type RootBase } from "./daemon-base.ts"
 import type { DaemonConfig } from "./daemon-config.ts";
 import type { FleetGraph } from "./daemon-fleet.ts";
 import type { SeatsGraph } from "./daemon-seats.ts";
+import { deferStep } from "./disposal-steps.ts";
 import { createDrainedSeatsResume, type ResumeDrained } from "./drained-seats.ts";
 import { hasRecordedDone } from "./seat-done.ts";
 
@@ -58,7 +59,7 @@ export function buildRecovery(deps: RecoveryWiringDeps, stack: AsyncDisposableSt
   const stop = (): void => resume.stop?.();
   deps.signals.onShutdown(stop);
   deps.signals.onFatal(stop);
-  stack.defer(stop);
+  deferStep(stack, "the drained-seat recovery", stop);
   resumeAfterHolderStops(deps, resume);
   return resume;
 }

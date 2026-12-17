@@ -17,6 +17,7 @@ import type { MessageChannel } from "./message-channel.port.ts";
 import { channelRoute } from "./messaging-channel.service.ts";
 import { currentView, pumpConfirmation } from "./messaging-confirmation.service.ts";
 import { pumpActuation, type RunningLanes } from "./messaging-lanes.service.ts";
+import { type EnqueueInput, queuedRow } from "./messaging-queued-row.service.ts";
 import { createClaimStore, type MessagingState } from "./messaging-state.service.ts";
 import { type Baseline, isTooShortToMatch, readBaseline } from "./messaging-transcript.service.ts";
 import type { SubmitPort } from "./submit.port.ts";
@@ -48,22 +49,6 @@ interface Placed {
 /** A pinned send whose key an old row holds for a worker the outbox cannot place: nothing is enqueued. */
 type Enqueued = Placed | { readonly kind: "uncertain"; readonly messageId: string };
 
-interface EnqueueInput extends DeliveryTargetOptions {
-  readonly recipient: SeatName;
-  readonly sender: string;
-  readonly stamped: string;
-  readonly delivery: "terminal" | "channel";
-  readonly idempotencyKey: string | undefined;
-}
-
-/** What a new row is made from besides the message: its id, its match text, its baseline and the time. */
-interface RowSeed {
-  readonly messageId: string;
-  readonly normalized: string;
-  readonly baseline: Baseline | undefined;
-  readonly now: number;
-}
-
 /** The row another writer already took for this message's idempotency key; undefined when it has no key or none took it. */
 function existingOf(state: MessagingState, input: EnqueueInput): StoredDelivery | undefined {
   if (input.idempotencyKey === undefined) {
@@ -85,29 +70,6 @@ function baselineAtSend(
     return undefined;
   }
   return readBaseline(state, { seat: input.recipient, normalized, isNative: input.delivery === "channel" });
-}
-
-function queuedRow(input: EnqueueInput, seed: RowSeed): StoredDelivery {
-  return {
-    messageId: seed.messageId,
-    sender: input.sender,
-    recipient: input.recipient,
-    recipientEpisode: input.recipientEpisode,
-    ...(input.isManaged === true && { isManaged: true }),
-    text: input.stamped,
-    delivery: input.delivery,
-    normalizedHash: seed.normalized,
-    idempotencyKey: input.idempotencyKey,
-    state: "queued",
-    attempts: 0,
-    failureReason: undefined,
-    baselineBytes: seed.baseline?.baselineBytes,
-    priorMatches: seed.baseline?.priorMatches ?? 0,
-    enqueuedAt: seed.now,
-    updatedAt: seed.now,
-    screenHash: undefined,
-    actuatedAt: undefined,
-  };
 }
 
 /**
@@ -137,7 +99,9 @@ function enqueue(state: MessagingState, ids: IdSource, input: EnqueueInput): Enq
     normalized = messageId;
   }
   const baseline = baselineAtSend(state, input, normalized);
-  const delivery = queuedRow(input, { messageId, normalized, baseline, now: state.clock.now() });
+  // The session the message is sent to is fixed as the daemon takes it: its pinned episode's, or its recipient's.
+  const session = state.submit.sessionOf?.(input.recipient, input.recipientEpisode);
+  const delivery = queuedRow(input, { messageId, normalized, baseline, now: state.clock.now(), session });
 
   try {
     state.repository.insert(delivery);

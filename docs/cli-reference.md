@@ -1734,7 +1734,8 @@ run in which the agent read either message before the Stop asks nothing and is u
 been run on a real agent.
 
 A run takes one agent conversation, about fourteen prompts and twelve minutes; the agent runs only `sleep` and `echo`
-commands. It runs in a private folder of its own, with its own Claude config folder. When it ends, its lock is given back and every
+commands. It
+runs in a private folder of its own, with its own Claude config folder. When it ends, its lock is given back and every
 process it started is ended, and that folder is removed unless `--keep DIR` keeps it or a process of the run outlived its
 end. The first stop signal is acknowledged on stderr, and the run ends as usual. A second stop signal ends the run at once: it kills every process of the run it has seen (each as it was seen, by
 pid and command line), gives them up to a second to go, removes the folder and exits 130, without asking the agent's

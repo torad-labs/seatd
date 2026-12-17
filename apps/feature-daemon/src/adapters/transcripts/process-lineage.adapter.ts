@@ -6,7 +6,7 @@ import type {
   ProcessLineage,
   ProcessOwner,
 } from "./process-observation.types.ts";
-import { seatScopeOf } from "./process-reads.policy.ts";
+import { LEADER_NOT_IN_SCOPE, seatScopeOf } from "./process-reads.policy.ts";
 
 /** Parents a member may stand below its leader. A harness runs a handful deep; past this the scope answers. */
 const MAX_DEPTH = 32;
@@ -67,6 +67,18 @@ function isInside(host: Host, request: LineageRequest, pid: number): boolean {
   return membership === "inside";
 }
 
+/** Throws why the leader is not in the seat's scope, where the host keeps the grouping and says it is not. */
+function requireLeaderInside(host: Host, request: LineageRequest): void {
+  const { containment, owner } = request;
+  if (containment === undefined || host.membership.canLeave) {
+    return;
+  }
+  const placed = host.membership.membership(containment, owner.pid);
+  if (placed !== "inside") {
+    throw new Error(LEADER_NOT_IN_SCOPE[placed]);
+  }
+}
+
 type Climb =
   | { readonly kind: "leader" }
   | { readonly kind: "outside" }
@@ -103,9 +115,7 @@ function climb(host: Host, request: LineageRequest, chain: LineageProcess[]): Cl
 function walk(host: Host, request: LineageRequest, sampledAt: number): WalkAnswer {
   const { owner, member } = request;
   const leader = requiredStep(host.facts, owner.pid);
-  if (!isInside(host, request, owner.pid)) {
-    throw new Error("the leader is outside its authoritative seat scope");
-  }
+  requireLeaderInside(host, request);
   const first = stepOf(host.facts, member.pid);
   if (first === undefined || first.identity !== member.procStart) {
     return { kind: "outside", sampledAt, leader, chain: [] };

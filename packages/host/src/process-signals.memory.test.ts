@@ -79,6 +79,15 @@ describe("what only the memory host can stage", () => {
     expect(host.sent).toEqual([]);
   });
 
+  test("a running process the table shows no row of, live or exited, is unknown, never gone, and is sent nothing", () => {
+    const host = createProcessSignalsMemory();
+    const life = host.run(FIRST_PID);
+    host.hide(FIRST_PID);
+    expect(host.presenceOf(life)).toBe("unknown");
+    expect(host.signal(life, "SIGKILL")).toBe("unknown");
+    expect(host.sent).toEqual([]);
+  });
+
   test("a reaped child's group whose live member's group cannot be read is sent the signal, never called gone", () => {
     const host = createProcessSignalsMemory();
     host.run(FIRST_PID);

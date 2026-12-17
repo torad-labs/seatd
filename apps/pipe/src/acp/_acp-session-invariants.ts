@@ -28,6 +28,7 @@ const INVARIANTS = [
   "a message agy let go of unread is given to agy again",
   "messages first reach agy in the order Desktop sent them",
   "a person's message that can join the running turn is given to agy before that turn ends",
+  "a message sent after a change of model, effort or mode reaches agy only once agy was given that change",
   "a Send now answered applied takes effect in the turn it was pressed in",
   "each Desktop turn ends with one result, naming the message that opened it",
   "Desktop is told a message could not run only when agy could not start",

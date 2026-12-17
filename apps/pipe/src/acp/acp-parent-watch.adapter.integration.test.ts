@@ -2,7 +2,8 @@ import { afterAll, expect, test } from "bun:test";
 import type { ProcessIdentity, Read } from "@seatd/host/process-facts.port";
 import { hostProcesses } from "../composition/platform.ts";
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
-import { type End, endEach, endOwned, ownChild } from "./_acp-owned-processes.ts";
+import { startShell } from "./_acp-owned-groups.ts";
+import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { type AgyChild, createAgyChildren } from "./acp-agy-children.adapter.ts";
 import type { LauncherIdentity } from "./acp-launcher-identity.policy.ts";
 import { launcherWatchOf, watchParent } from "./acp-parent-watch.adapter.ts";
@@ -29,14 +30,7 @@ const UNREADABLE: Read<ProcessIdentity> = { kind: "unreadable", reason: "the hos
 const DEAF_AGENT = ["sh", "-c", "trap '' TERM; while :; do sleep 0.1; done"];
 
 function started(ends: End[], cmd: readonly string[], isDetached = false): Bun.Subprocess {
-  const child = Bun.spawn([...cmd], {
-    detached: isDetached,
-    stdin: "ignore",
-    stdout: "ignore",
-    stderr: "ignore",
-  });
-  ends.push(ownChild(child));
-  return child;
+  return startShell(ends, cmd, { env: Bun.env, isUngrouped: !isDetached });
 }
 
 /** Which life of its pid a process of the test's own is, as the host says it. */

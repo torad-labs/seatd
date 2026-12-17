@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { hostProcesses } from "../composition/platform.ts";
+import { countingCommand, probeOf, signalsHeard } from "./_acp-counting-job.ts";
 import { stopNamed, stopsUnder, tokenNamed, watchNamed } from "./_acp-launch-stops-scene.ts";
 import { heard, inScene, isProcessRunning, launchCall, ownGroup } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
@@ -17,12 +18,8 @@ const PLAIN = { isScheduleDenied: false };
 const CALL = "call-unread-record";
 /** A stop given this long answers a command that does not end as still running, at once. */
 const AT_ONCE_MS = 20;
-/** Long enough for a signal that was sent to have been said by the job. */
-const SETTLE_MS = 300;
 const OWNER_ONLY = "600";
 const GROUP_READABLE = "640";
-/** Says each stop signal it is sent, and goes on. */
-const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
 
 /** What stands where a launch's record is read, in place of the record as it was written. */
 interface StandIn {
@@ -58,7 +55,7 @@ test.each(STAND_INS)(
   "a Stop of a command whose launch record $label is answered that the command is not identified, starts no watch and sends nothing; with the record as written again, it signals the command once",
   async (standIn) => {
     await inScene(PLAIN, async (scene) => {
-      const child = await launchCall(scene, { callId: CALL, command: COUNTING });
+      const child = await launchCall(scene, { callId: CALL, command: countingCommand(probeOf(scene)) });
       const said = heard(child);
       await said.until("ready");
       const lines: string[] = [];
@@ -82,10 +79,9 @@ test.each(STAND_INS)(
       const watched = watchNamed(stops, CALL);
       await standIn.restore(record, aside);
       const asked = await stopNamed(stops, CALL);
-      await Bun.sleep(SETTLE_MS);
       const isRunning = isProcessRunning(child.pid);
+      const signals = await signalsHeard(said, probeOf(scene));
       ownGroup(process, child)();
-      const signals = (await said.rest()).split("\n").filter((line) => line === "term").length;
       stops.close();
 
       // Two stops were asked and one signal was sent: the one asked while the record could not be read sent none.

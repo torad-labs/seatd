@@ -1,6 +1,6 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { controlOk } from "./acp-control-frames.policy.ts";
-import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
+import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { agyModeOf } from "./acp-permission-mode.policy.ts";
 import { detachDeadAcpSession, dropPendingPermissions } from "./acp-session-detach.service.ts";
@@ -38,9 +38,7 @@ async function handleSetPermissionMode(
   if (mode === "dontAsk" && state.pendingPermissions.size > 0) {
     dropPendingPermissions(state, true);
     if (state.pendingPermissions.size === 0 && live !== undefined && !state.isClosed) {
-      state.deps.writeLine(
-        sessionStateChangedFrame({ sessionId: live.sessionId, uuid: state.deps.uuid }, "running"),
-      );
+      tellSessionState(state);
       state.wakeup?.onTurnReadyToEnd();
     }
   }

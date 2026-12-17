@@ -1,9 +1,9 @@
 import type { AcpConnection, JsonRecord, JsonValue } from "./acp.types.ts";
 import { permissionOutcomeOf, pickPermissionOption } from "./acp-control.policy.ts";
 import { canUseToolRequest } from "./acp-control-frames.policy.ts";
+import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { handleElicitationRequest } from "./acp-elicitation.service.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
 import { arrayField, recordField, stringField } from "./acp-json.policy.ts";
 import { START_SESSION } from "./acp-launch-rules.policy.ts";
 import { canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
@@ -107,9 +107,7 @@ function handlePermissionRequest(
     toolUseId,
     placeKey,
   });
-  state.deps.writeLine(
-    sessionStateChangedFrame({ sessionId: live.sessionId, uuid: () => state.deps.uuid() }, "requires_action"),
-  );
+  tellSessionState(state, live);
   // In bypass ACP would allow this call, but the place still needs Desktop's decision.
   let origin: "desktop" | "acp" = "acp";
   if (unprompted === "allow" && placeKey !== undefined) {

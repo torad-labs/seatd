@@ -1,8 +1,10 @@
 import { createFakeAgy, type FakeAgy } from "./_acp-fake.ts";
 import { answerConfig, type Held, MODEL_ROSTER, startingHeld } from "./_acp-model-config.ts";
-import { forgetPrompts, forgetUnread, keepUnread, type ModelReads, noteTaken } from "./_acp-model-reads.ts";
-import { endingOf, promptMessagesOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
+import { isAsking, readQuestions } from "./_acp-model-questions.ts";
+import { keepUnread, type ModelReads, noteTaken, settleReads } from "./_acp-model-reads.ts";
+import { endingOf, promptMessagesOf, type TraceEvent } from "./_acp-model-trace.ts";
 import type { AcpAnswer, AcpConnection, AcpSessionDeps, JsonRecord, JsonValue } from "./acp.types.ts";
+import { stringField } from "./acp-json.policy.ts";
 
 /*
  * Each launch of `agy` in the session model, which handles prompts as agy 1.5.17 was seen to:
@@ -14,7 +16,8 @@ import type { AcpAnswer, AcpConnection, AcpSessionDeps, JsonRecord, JsonValue } 
  *   it was steered into; only a refusal at the door can come first;
  * - `agy` writes each answer to one channel, which carries them in the order written. What it decides on arrival
  *   waits in that channel until the model delivers it, so the translator may act before it sees an answer already
- *   given; `finish` decides the running prompt and delivers everything written;
+ *   given; `finish` decides the running prompt and delivers everything written. A question `agy` asks may wait there
+ *   too, unread (`_acp-model-questions.ts`), and is read before what it wrote after;
  * - a launch that exits first delivers what it wrote and then ends the running prompt; one the session closes ends
  *   everything, as a closed channel ends the requests it still holds. A prompt sent to a launch that exited or was
  *   closed is given and ends at once, unanswered: the translator gave it, and no `agy` was there to take it.
@@ -45,8 +48,6 @@ const STOPPING_REFUSAL: AcpAnswer = {
   code: INTERNAL_ERROR,
   message: `${NOT_ADDED}the running prompt is being cancelled; wait for it to finish, then send this prompt again`,
 };
-/** The requests of `agy`'s that wait on the person: while one is unanswered, `agy` refuses a new prompt. */
-const QUESTIONS: ReadonlySet<string> = new Set(["session/request_permission", "elicitation/create"]);
 
 interface OpenPrompt {
   readonly prompt: number;
@@ -60,6 +61,8 @@ interface Launch {
   readonly running: OpenPrompt[];
   /** Answers `agy` wrote that the translator has not read yet, in the order written. */
   readonly written: { readonly open: OpenPrompt; readonly answer: AcpAnswer }[];
+  /** Questions `agy` wrote that the translator has not read yet (`_acp-model-questions.ts`). */
+  readonly unread: JsonRecord[];
   /** The model and thinking level this launch holds. */
   readonly held: Held;
   /** Opens (`session/new`, `session/resume`) `agy` has yet to answer while it is slow. */
@@ -111,43 +114,20 @@ function deliver(world: Pick<LaunchWorld, "trace">, launch: Launch): void {
   for (const { done, answer } of launch.changing.splice(0)) {
     done.resolve(answer);
   }
+  readQuestions(launch);
   for (const { open, answer } of launch.written.splice(0)) {
     endPrompt(world, open, answer);
   }
 }
 
-/**
- * `agy` ends the running prompt with `answer`, and the translator reads it and all written before it. Stopped, it keeps
- * what it had not read; done, it has read all; failed, it does not hold the prompt it failed, as a refusal says (`agy`
- * was never seen to fail a prompt it took).
- */
+/** `agy` ends the running prompt with `answer`, and the translator reads it and all written before it. */
 function finishRunning(world: Pick<LaunchWorld, "trace" | "reads">, launch: Launch, answer: AcpAnswer): void {
-  const ending = endingOf(answer);
-  if (ending === "cancelled") {
-    keepUnread(world.reads, launch.index);
-  } else if (ending === "done") {
-    forgetUnread(world.reads, launch.index);
-  } else if (ending === "refused") {
-    forgetPrompts(world.reads, launch.running);
-  }
+  settleReads(world.reads, launch.index, { ending: endingOf(answer), running: launch.running });
   for (const open of launch.running.splice(0)) {
     launch.written.push({ open, answer });
   }
   launch.isStopping = false;
   deliver(world, launch);
-}
-
-/** Whether a question `agy` asked on this launch is still unanswered. */
-function isAsking(trace: Trace, launch: number): boolean {
-  const open = new Map<string, number>();
-  for (const event of trace) {
-    if (event.kind === "ask" && event.launch === launch && QUESTIONS.has(event.method)) {
-      open.set(String(event.id), (open.get(String(event.id)) ?? 0) + 1);
-    } else if (event.kind === "reply" && event.launch === launch) {
-      open.set(String(event.id), (open.get(String(event.id)) ?? 0) - 1);
-    }
-  }
-  return [...open.values()].some((count) => count > 0);
 }
 
 function doorRefusalOf(world: LaunchWorld, launch: Launch): AcpAnswer | undefined {
@@ -163,12 +143,8 @@ function doorRefusalOf(world: LaunchWorld, launch: Launch): AcpAnswer | undefine
 function takePrompt(world: LaunchWorld, launch: Launch, params: JsonRecord): Promise<AcpAnswer> {
   world.promptCount += 1;
   const open: OpenPrompt = { prompt: world.promptCount, answer: Promise.withResolvers<AcpAnswer>() };
-  world.trace.push({
-    kind: "prompt",
-    launch: launch.index,
-    prompt: open.prompt,
-    ...promptMessagesOf(params),
-  });
+  const messages = promptMessagesOf(params);
+  world.trace.push({ kind: "prompt", launch: launch.index, prompt: open.prompt, ...messages });
   launch.hasTakenPrompt = true;
   const refusal = doorRefusalOf(world, launch);
   if (refusal !== undefined) {
@@ -231,6 +207,11 @@ function respondTo(
     return slowly(world, self, answerConfig(world.trace, self, request.params));
   }
   if (request.method === "session/set_mode") {
+    world.trace.push({
+      kind: "mode_set",
+      launch: self.index,
+      mode: stringField(request.params, "modeId") ?? "",
+    });
     return slowly(world, self, { kind: "result", result: {} });
   }
   if (request.method !== "session/prompt") {
@@ -245,6 +226,19 @@ function cancelled(world: LaunchWorld, launch: Launch, method: string): void {
     launch.isStopping = true;
     world.trace.push({ kind: "cancel", launch: launch.index });
   }
+}
+
+/** `launch`'s channel closed: `agy` keeps what it had not read, and every request it holds ends. */
+function closeLaunch(world: LaunchWorld, launch: Launch): void {
+  readQuestions(launch);
+  launch.isClosed = true;
+  keepUnread(world.reads, launch.index);
+  world.trace.push({ kind: "closed", launch: launch.index });
+  const held = [...launch.written.splice(0).map(({ open }) => open), ...launch.running.splice(0)];
+  for (const open of held) {
+    endPrompt(world, open, ENDED);
+  }
+  endOpens(launch);
 }
 
 /** One launch of `agy`. Closing it ends what it holds, as a real channel ends the requests it still holds. */
@@ -281,14 +275,7 @@ function launchAgy(world: LaunchWorld): FakeAgy {
         return base.connection.refuse(id, failure);
       },
       close: (): void => {
-        launch.isClosed = true;
-        keepUnread(world.reads, index);
-        world.trace.push({ kind: "closed", launch: index });
-        const held = [...launch.written.splice(0).map(({ open }) => open), ...launch.running.splice(0)];
-        for (const open of held) {
-          endPrompt(world, open, ENDED);
-        }
-        endOpens(launch);
+        closeLaunch(world, launch);
         base.connection.close();
       },
     },
@@ -298,6 +285,7 @@ function launchAgy(world: LaunchWorld): FakeAgy {
     agent,
     running: [],
     written: [],
+    unread: [],
     held: startingHeld(),
     opening: [],
     changing: [],

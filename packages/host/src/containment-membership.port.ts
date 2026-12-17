@@ -6,8 +6,13 @@ import type { Read } from "./process-facts.port.ts";
  * platform's adapter is in its own folder; the contract's suite is containment-membership.contract.ts.
  */
 
-/** `inside` and `outside` are proofs. `unknown` is neither, and never a reason to act. */
-export type Membership = "inside" | "outside" | "unknown";
+/**
+ * `inside` and `outside` are proofs. `entering` is a leader that is still the wrapper which moves itself into its
+ * containment (`systemd-run --scope`), and still where the process that started it is: not inside yet, and no proof
+ * that it left. It is never `inside`, so a caller asking whether a process is in a containment counts it out. `unknown`
+ * is neither, and never a reason to act.
+ */
+export type Membership = "inside" | "outside" | "entering" | "unknown";
 
 /** Every process in one containment, as one read saw them. */
 export interface Members {
@@ -44,7 +49,7 @@ export interface ContainmentMembership {
   /**
    * Whether `pid` is in the containment, as its leader's own membership places it. Asked of the leader itself, it is
    * the leader's own placement: a leader that has left the containment, or has ended, is `outside`, so a seat whose
-   * leader is gone can be told from one the host cannot read.
+   * leader is gone can be told from one the host cannot read; one not moved into it yet is `entering`, never `outside`.
    */
   membership(containment: ContainmentKey, pid: number): Membership;
 }

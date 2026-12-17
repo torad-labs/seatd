@@ -14,7 +14,7 @@ import { placementOf } from "./scope-variables.ts";
 const MAX_STEPS = 32;
 
 /** What the leader's own placement proves: placed here, placed elsewhere or gone, or neither. */
-function leaderPlacement(facts: ProcessFacts, containment: ContainmentKey): Membership {
+function leaderPlacement(facts: ProcessFacts, containment: ContainmentKey): Exclude<Membership, "entering"> {
   if (containment.leader <= 0) {
     return "unknown";
   }
@@ -108,7 +108,7 @@ function isOnSeatOrBelow(
 function memberPlacement(
   facts: ProcessFacts,
   request: { readonly containment: ContainmentKey; readonly pid: number },
-): Membership {
+): Exclude<Membership, "entering"> {
   const { containment, pid } = request;
   const fact = facts.fact(pid);
   const placement = placementOf(facts, pid);

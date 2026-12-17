@@ -263,7 +263,7 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
   const origin = queuedOriginOf(parsed);
   const isBusy = isTurnInProgress(state);
   if (!isHeldByHooks(state.hookState, parsed)) {
-    closeOpenCardsForHuman(state, parsed, isBusy);
+    closeOpenCardsForHuman(state, parsed);
   }
   const isPeerOrigin = origin !== undefined && origin.kind === "peer";
   if (stringField(parsed, "priority") === "now" && !isPeerOrigin) {
@@ -272,11 +272,10 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
     state.kickActions();
     return;
   }
-  const isQueued = state.isTurnRunning;
   const isPeer = peerDelivery !== undefined;
   let queuedLive: LiveSession | undefined;
   let enqueued: Promise<void> | undefined;
-  if (isQueued && state.live !== undefined) {
+  if (state.isTurnRunning && state.live !== undefined) {
     queuedLive = state.live;
     enqueued = recordEnqueued(queuedLive, { parsed, uuid, isPeer, log: state.deps.log });
   }
@@ -284,7 +283,7 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
     kind: "user",
     line: parsed,
     uuid,
-    isQueued,
+    isQueued: state.isTurnRunning,
     origin,
     peerDelivery,
     enqueued,

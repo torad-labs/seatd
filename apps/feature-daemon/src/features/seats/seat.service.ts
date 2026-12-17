@@ -27,6 +27,7 @@ import { holdingParts, type SeatDrainOptions } from "./seat-holding-parts.servic
 import { seatWrites } from "./seat-input.service.ts";
 import type { SeatPressure, SeatWriteFailure, WriteOptions } from "./seat-input.types.ts";
 import { isolationControls } from "./seat-isolation-controls.service.ts";
+import { recordLeader } from "./seat-leader-life.service.ts";
 import {
   isNameTaken,
   namesOfSeat,
@@ -59,6 +60,7 @@ import type {
   SpawnedSeat,
   SpawnFailure,
 } from "./seat-service-deps.port.ts";
+import { sessionOfEpisode, sessionSentTo } from "./seat-session.service.ts";
 import { awaitSpawns, startSpawn } from "./seat-spawn.service.ts";
 import { reportUnheldDefaults } from "./seat-spawn-scope.service.ts";
 import { stampOwnershipLost } from "./seat-stamps.service.ts";
@@ -80,8 +82,14 @@ interface OutputLogOptions {
 function pipeLaunchesOf(core: SeatCore): PipeLaunches {
   const { deps } = core;
   return createPipeLaunches({
-    // Input belongs to the continuous episode, not the daemon that most recently adopted it.
-    startedAtOf: (seat: SeatName): number | undefined => deps.registry.get(seat)?.run,
+    // Input belongs to the process's session, not to the daemon that most recently adopted it.
+    sessionOf: (seat: SeatName): EpisodeId | undefined => {
+      const episode = deps.registry.get(seat)?.episode;
+      if (episode === undefined) {
+        return undefined;
+      }
+      return sessionOfEpisode(core, episode);
+    },
     clock: deps.clock,
     logger: deps.logger,
     membership: deps.membership,
@@ -96,6 +104,7 @@ function pipeLaunchesOf(core: SeatCore): PipeLaunches {
     onProcessReplaced: (seat: SeatName, pid: number): void => {
       const runtime = core.runtimes.get(seat);
       if (runtime !== undefined) {
+        recordLeader({ core, runtime }, pid);
         dispatch({ core, seat, runtime }, { kind: "leaderReplaced", pid });
       }
     },
@@ -214,6 +223,11 @@ export interface SeatService {
   executableOf(seat: SeatName): AbsolutePath | undefined;
   /** The live generation, without reading its launch data or requiring a caller-supplied label. */
   liveRun(seat: SeatName): EpisodeId | undefined;
+  /**
+   * The session a message sent to the seat now is sent to, fixed on its row: the pinned episode's, or the one the
+   * seat runs or waits for its launcher to register again. Undefined when it has none.
+   */
+  sessionSentTo(seat: SeatName, pinned: EpisodeId | undefined): EpisodeId | undefined;
   /** A running seat's labeled episode, which an attach client's writes into the seat are attributed to. */
   liveEpisode(seat: SeatName): { readonly episode: EpisodeId; readonly label: string } | undefined;
   /** The seat whose current generation runs in a scope, or undefined for a scope no seat of this daemon runs in. */
@@ -332,6 +346,7 @@ export function createSeatService(deps: SeatServiceDeps): SeatService {
     executableOf: (seat: SeatName) => deps.registry.get(seat)?.executable,
     stampOwnershipLost: (episode: EpisodeId) => stampOwnershipLost(core, episode),
     liveRun: (seat: SeatName) => liveRunOf(core, seat),
+    sessionSentTo: (seat: SeatName, pinned: EpisodeId | undefined) => sessionSentTo(core, { seat, pinned }),
     liveEpisode: (seat: SeatName) => liveEpisodeOf(core, seat),
     seatOfScope: (scope: string) => seatOfScope(core, scope),
     ...parts,

@@ -1,3 +1,4 @@
+import type { Membership } from "@seatd/host/containment-membership.port";
 import type { ProcessFacts, Read } from "@seatd/host/process-facts.port";
 import { parseProcessStart, type StartForm } from "@seatd/host/process-start";
 import type { ProcessOwner } from "./process-observation.types.ts";
@@ -124,3 +125,13 @@ export function isPipeBridgeRecord(record: Readonly<Record<string, unknown>>): b
 export function isStreamJsonRecord(record: Readonly<Record<string, unknown>>): boolean {
   return isPipeBridgeRecord(record) || STREAM_JSON_ENTRYPOINTS.has(record.entrypoint);
 }
+
+/**
+ * Why a seat's leader that is not in its authoritative scope cannot be read as the seat's, by what the host says of
+ * it: one still entering its scope is not called outside it.
+ */
+export const LEADER_NOT_IN_SCOPE: Readonly<Record<Exclude<Membership, "inside">, string>> = {
+  outside: "the leader is outside its authoritative seat scope",
+  entering: "the leader is not in its authoritative seat scope yet",
+  unknown: "the leader's scope membership is unreadable",
+};

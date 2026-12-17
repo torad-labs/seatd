@@ -17,6 +17,7 @@ const DELIVER: ModelOp = { kind: "deliver" };
 const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
 const USER: ModelOp = { kind: "user" };
 const SEND_NOW_LATEST: ModelOp = { kind: "send_now", pick: 0 };
+const LATER: ModelOp = { kind: "user", priority: "later" };
 
 interface Seen {
   /** The messages in the order Desktop sent them. */
@@ -75,6 +76,11 @@ function seenIn(trace: Trace): Seen {
   return walk;
 }
 
+/** Send now's answers, the messages given in order, and how many stops reached `agy`. */
+function answersOrderAndStops(trace: Trace): unknown {
+  return { ...answersAndOrder(trace), stops: trace.filter((event) => event.kind === "cancel").length };
+}
+
 /** Send now's answers, and the messages given in order, as indexes into those sent. */
 function answersAndOrder(trace: Trace): {
   readonly outcomes: readonly string[];
@@ -125,6 +131,24 @@ const SEND_NOW_ORDERINGS: readonly SendNowOrdering[] = [
     expected: { outcomes: ["too_late"], given: [0, 1, 2] },
   },
   {
+    name: "Send now on a message behind a mode change and a message sent before it, as agy opens, is too late",
+    ops: [
+      SLOW_OPEN,
+      USER,
+      USER,
+      { kind: "mode", mode: "default" },
+      USER,
+      SEND_NOW_LATEST,
+      DELIVER,
+      DELIVER,
+      END_TURN,
+      END_TURN,
+      END_TURN,
+    ],
+    seen: answersAndOrder,
+    expected: { outcomes: ["too_late"], given: [0, 1, 2] },
+  },
+  {
     name: "Send now after a Stop while agy opens is applied: the message the Stop reached is ahead of nothing",
     ops: [SLOW_OPEN, USER, USER, { kind: "interrupt" }, USER, SEND_NOW_LATEST, DELIVER, END_TURN],
     seen: answersAndOrder,
@@ -144,6 +168,46 @@ const SEND_NOW_ORDERINGS: readonly SendNowOrdering[] = [
     ],
     seen: answersAndOrder,
     expected: { outcomes: ["applied"], given: [0, 1] },
+  },
+  {
+    name: "Send now while the message before it is on its way to an opening agy is applied, and that one yields to it",
+    ops: [SLOW_OPEN, USER, LATER, SEND_NOW_LATEST, DELIVER, END_TURN, END_TURN],
+    seen: answersAndOrder,
+    expected: { outcomes: ["applied"], given: [1, 0] },
+  },
+  {
+    name: "Send now while the message before it waits on an MCP change is applied, and stops its turn as it starts",
+    ops: [
+      USER,
+      END_TURN,
+      SLOW_OPEN,
+      { kind: "control", subtype: "mcp_set_servers" },
+      USER,
+      LATER,
+      SEND_NOW_LATEST,
+      DELIVER,
+      DELIVER,
+      END_TURN,
+      END_TURN,
+    ],
+    seen: answersOrderAndStops,
+    expected: { outcomes: ["applied"], given: [0, 1, 2], stops: 1 },
+  },
+  {
+    name: "Send now behind a mode change, as the message sent before it opens agy, is applied and stops that turn",
+    ops: [
+      SLOW_OPEN,
+      USER,
+      { kind: "mode", mode: "default" },
+      USER,
+      SEND_NOW_LATEST,
+      DELIVER,
+      DELIVER,
+      END_TURN,
+      END_TURN,
+    ],
+    seen: answersOrderAndStops,
+    expected: { outcomes: ["applied"], given: [0, 1], stops: 1 },
   },
 ];
 

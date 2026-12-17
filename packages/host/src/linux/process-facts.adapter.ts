@@ -22,7 +22,7 @@ import {
 } from "./proc-root.ts";
 import { factAt, groupMembersOf, isOfUser, isOnTerminal, listed } from "./process-lists.ts";
 import { linuxStartsAs } from "./start-forms.ts";
-import { factOf, ticksOf, USEC_PER_TICK } from "./stat-line.ts";
+import { factOf, isExitedLine, ticksOf, USEC_PER_TICK } from "./stat-line.ts";
 import { readSyscallsOf } from "./terminal-syscall.policy.ts";
 
 /*
@@ -181,6 +181,21 @@ function identityAt(proc: ProcRoot, pid: number): Read<ProcessIdentity> {
   return { kind: "known", value: { pid, start, parent, terminal } };
 }
 
+/**
+ * Whether `pid`'s stat line shows it exited and unreaped, every thread of it ended. A read the system refused, for any
+ * reason, proves nothing; anything else thrown is no read at all.
+ */
+function isExitedAt(proc: ProcRoot, pid: number): boolean {
+  try {
+    return isExitedLine(boundedRead(`${proc.root}/${pid}/stat`));
+  } catch (error) {
+    if (codeOf(error) !== undefined) {
+      return false;
+    }
+    throw error;
+  }
+}
+
 /** ProcessFacts over `procRoot`, which is /proc but for this adapter's own tests. */
 export function createLinuxProcessFacts(options: { readonly procRoot?: string } = {}): ProcessFacts {
   const root = options.procRoot ?? "/proc";
@@ -194,6 +209,7 @@ export function createLinuxProcessFacts(options: { readonly procRoot?: string } 
     isReadByThread: true,
     fact: (pid: number): Read<ProcessFact> => factAt(proc, pid),
     identity: (pid: number): Read<ProcessIdentity> => identityAt(proc, pid),
+    isExitedUnreaped: (pid: number): boolean => isExitedAt(proc, pid),
     threads: (pid: number): Read<readonly string[]> => {
       const path = `${root}/${pid}/task`;
       try {

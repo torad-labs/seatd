@@ -5,6 +5,7 @@ import type { LiveSession } from "./acp-open.service.ts";
 import { createPromptReads } from "./acp-prompt-reads.policy.ts";
 import { noteJoinedRead, noteSteerRead } from "./acp-steer-read.service.ts";
 import { chatQuestionReadOf } from "./acp-wakeup.policy.ts";
+import { releaseOwedReply } from "./acp-wakeup-acp-lines.service.ts";
 import {
   clearAcpIdleTimer,
   clearReplySettleTimer,
@@ -69,8 +70,8 @@ function detachLiveWakeup(state: WakeupState): void {
   clearReplySettleTimer(state);
   clearAcpIdleTimer(state);
   state.recentTurnDedup = undefined;
-  state.lateReplyTail = "";
-  state.hasReadLateReply = false;
+  // What was withheld as the start of a reply ACP owed is the last `agy` said: it is shown, in a turn that ends here.
+  releaseOwedReply(state);
   closeSelfTurn(state, "end_turn", { shouldKick: false });
   state.watcher?.stop();
   state.watcher = undefined;

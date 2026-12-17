@@ -11,10 +11,10 @@ import type { ActivePrompt, TurnSteerState } from "./acp-turn-steer.types.ts";
  * step before still runs in the foreground, so a reply, a step with no call, is its own word that every call before it
  * finished or went to the background (`agy-reply-law.policy.ts`, checked against recorded conversations by
  * `scripts/agy-reply-law.ts`). A call still open is shown as one the turn ended while `agy` still ran it, and its row
- * stays listed until `agy` reports it (`acp-task-unconfirmed.service.ts`). A transcript record takes a reply back;
- * ACP takes it back only for what can be nothing but `agy` going on past the reply it streamed whole, and any other
- * ACP line puts the end off by the settle wait at most (`acp-turn-reply.service.ts`). A prompt the turn ended at its
- * reply on is held until `agy` answers it, so the next Desktop turn knows `agy` still has it.
+ * stays listed until `agy` reports it (`acp-task-unconfirmed.service.ts`). Only a transcript record takes a reply
+ * back; an ACP line after it puts the end off by the settle wait, once in all, and never holds the turn open
+ * (`acp-turn-reply.service.ts`). A prompt the turn ended at its reply on is held until `agy` answers it, so the next
+ * Desktop turn knows `agy` still has it.
  */
 
 /** The answer a Desktop turn ends on when `agy` gave its reply and background work holds the prompt open. */
@@ -119,15 +119,17 @@ function omitPrompt(steer: TurnSteerState, refused: ActivePrompt): void {
  * Resolves with the answer that ends the running Desktop turn: the newest prompt's. A prompt superseded by a steer
  * resolves silently, and after a refused steer the turn goes on waiting for the prompt before it.
  */
-async function settledPromptAnswer(state: AcpSessionState): Promise<AcpAnswer> {
+async function settledPromptAnswer(state: AcpSessionState, onSettled: () => void): Promise<AcpAnswer> {
   const current = state.steer.activePrompt;
   if (current === undefined) {
+    onSettled();
     return { kind: "ended" };
   }
   const answer = await current.answer;
   if (state.steer.activePrompt !== current) {
-    return await settledPromptAnswer(state);
+    return await settledPromptAnswer(state, onSettled);
   }
+  onSettled();
   return answer;
 }
 
@@ -139,6 +141,7 @@ function holdPrompt(state: AcpSessionState, held: ActivePrompt | undefined): voi
       if (state.steer.heldPrompt === held) {
         state.steer.heldPrompt = undefined;
       }
+      state.wakeup?.onHeldPromptAnswered();
       if (settled.kind !== "result") {
         state.deps.log(`seatd-pipe: the prompt agy held open after its reply ended as ${settled.kind}`);
       }
@@ -168,16 +171,21 @@ function isPromptHeld(state: AcpSessionState): boolean {
  */
 async function turnAnswer(state: AcpSessionState): Promise<AcpAnswer> {
   const { replied } = state.steer;
+  // The turn takes no steer once its last prompt is answered: one sent before the turn's end reads that answer would
+  // be left out of the turn's result (`steerableHead` steers only while `replied` is set).
+  const close = (): void => {
+    if (state.steer.replied === replied) {
+      state.steer.replied = undefined;
+    }
+  };
   if (replied === undefined) {
-    return await settledPromptAnswer(state);
+    return await settledPromptAnswer(state, close);
   }
-  const answer = await Promise.race([settledPromptAnswer(state), replied.promise.then(() => REPLIED)]);
+  const answer = await Promise.race([settledPromptAnswer(state, close), replied.promise.then(() => REPLIED)]);
   if (answer === REPLIED) {
     holdPrompt(state, state.steer.activePrompt);
   }
-  if (state.steer.replied === replied) {
-    state.steer.replied = undefined;
-  }
+  close();
   return answer;
 }
 

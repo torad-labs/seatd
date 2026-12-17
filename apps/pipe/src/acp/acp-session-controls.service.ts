@@ -3,9 +3,9 @@ import { holdDrain } from "./acp-action-drain.service.ts";
 import { desktopPromptOf } from "./acp-brief.policy.ts";
 import { initializedResponse } from "./acp-control-frames.policy.ts";
 import { brokenLineReplyOf, unservedReplyOf } from "./acp-desktop-commands.policy.ts";
+import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { settleElicitationResponse } from "./acp-elicitation.service.ts";
 import { namingEvery, readerOf } from "./acp-every-name.policy.ts";
-import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import {
   parseInitializeMcpRequest,
@@ -23,6 +23,7 @@ import { appliedListOf } from "./acp-mcp-status.policy.ts";
 import { writeMcpStatus } from "./acp-mcp-status.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { isQueued, isServedOn, type QueuedRequest, requestNameOf } from "./acp-request-decisions.policy.ts";
+import { isHeldWhileServed, serveQueuedControl } from "./acp-served-change.service.ts";
 import { settleMcpResponse } from "./acp-session-bridge.service.ts";
 import { renameSession } from "./acp-session-commands.service.ts";
 import { configureSession } from "./acp-session-configuration.service.ts";
@@ -33,6 +34,7 @@ import { slashCommandsOf } from "./acp-session-live.service.ts";
 import {
   type AcpSessionState,
   type QueuedControlAction,
+  queuedControlOf,
   storeManifests,
   trackImmediate,
 } from "./acp-session-mcp.service.ts";
@@ -131,9 +133,7 @@ function handleControlResponse(state: AcpSessionState, line: JsonRecord): void {
     settleToolPermission(state, permission, response);
   }
   if (state.live !== undefined && state.pendingPermissions.size === 0) {
-    state.deps.writeLine(
-      sessionStateChangedFrame({ sessionId: state.live.sessionId, uuid: () => state.deps.uuid() }, "running"),
-    );
+    tellSessionState(state);
     steerQueuedUser(state);
     state.wakeup?.onTurnReadyToEnd();
   }
@@ -265,13 +265,16 @@ function queuedPlaceOf(state: AcpSessionState, asked: Asked): number {
 
 /** Serves a request the table serves from the queue: at once when its route allows, else in its turn. */
 function serveQueued(state: AcpSessionState, name: QueuedRequest, asked: Asked): void {
-  if (canServeNow(state, name)) {
-    trackImmediate(state, FROM_QUEUE(name)(state, asked), { requestId: asked.requestId });
+  const action = queuedControlOf(state, asked.requestId, asked.request);
+  if (!canServeNow(state, name) || isHeldWhileServed(action)) {
+    state.queuedActions.splice(queuedPlaceOf(state, asked), 0, action);
+  }
+  if (!canServeNow(state, name)) {
+    state.kickActions();
     return;
   }
-  const action: QueuedControlAction = { kind: "control", requestId: asked.requestId, request: asked.request };
-  state.queuedActions.splice(queuedPlaceOf(state, asked), 0, action);
-  state.kickActions();
+  const serve = (): Promise<void> => FROM_QUEUE(name)(state, asked);
+  trackImmediate(state, serveQueuedControl(state, action, serve), asked);
 }
 
 /** Serves a request the queue reached; only requests the table serves from the queue are queued by name. */
@@ -297,9 +300,9 @@ function serveReadyControl(state: AcpSessionState, action: QueuedControlAction):
   if (name === undefined || !isQueued(name) || !canServeNow(state, name)) {
     return false;
   }
-  state.queuedActions.splice(state.queuedActions.indexOf(action), 1);
   const asked: Asked = { requestId: action.requestId, request: action.request };
-  trackImmediate(state, FROM_QUEUE(name)(state, asked), { requestId: asked.requestId });
+  const serve = (): Promise<void> => FROM_QUEUE(name)(state, asked);
+  trackImmediate(state, serveQueuedControl(state, action, serve), asked);
   return true;
 }
 

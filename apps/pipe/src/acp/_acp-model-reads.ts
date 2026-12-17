@@ -1,5 +1,5 @@
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
-import type { TraceEvent } from "./_acp-model-trace.ts";
+import type { PromptEnding, TraceEvent } from "./_acp-model-trace.ts";
 import type { JsonRecord, WakeupWatchPort } from "./acp.types.ts";
 import { arrayField, isJsonRecord } from "./acp-json.policy.ts";
 import { bodyOfPrompt } from "./acp-prompt-reads.policy.ts";
@@ -70,6 +70,35 @@ function forgetPrompts(reads: ModelReads, failed: readonly { readonly prompt: nu
   reads.unread.splice(0, reads.unread.length, ...reads.unread.filter((taken) => !prompts.has(taken.prompt)));
 }
 
+/**
+ * `agy` on `launch` ended the prompts it was running (`running`) so (`ending`). Stopped, it keeps what it had not read;
+ * done, it has read all; failed, it does not hold the prompts it failed, as a refusal says (`agy` was never seen to
+ * fail a prompt it took).
+ */
+function settleReads(
+  reads: ModelReads,
+  launch: number,
+  ended: { readonly ending: PromptEnding; readonly running: readonly { readonly prompt: number }[] },
+): void {
+  if (ended.ending === "cancelled") {
+    keepUnread(reads, launch);
+  } else if (ended.ending === "done") {
+    forgetUnread(reads, launch);
+  } else if (ended.ending === "refused") {
+    forgetPrompts(reads, ended.running);
+  }
+}
+
+/**
+ * The copies `agy` on `launch` holds that an `agy` before it on the conversation was given and kept unread (none of
+ * `own`, the prompts this one was given), taken out as read: it reads them first with the next prompt it takes.
+ */
+function takeKeptCopies(reads: ModelReads, launch: number, own: readonly number[]): readonly string[] {
+  const kept = reads.unread.filter((taken) => taken.launch === launch && !own.includes(taken.prompt));
+  reads.unread.splice(0, reads.unread.length, ...reads.unread.filter((taken) => !kept.includes(taken)));
+  return kept.map((taken) => taken.body);
+}
+
 /** `agy` on `launch` reads the first prompt it has not read, and its transcript shows it. */
 function readNext(
   reads: ModelReads,
@@ -93,4 +122,4 @@ function readNext(
 }
 
 export type { ModelReads };
-export { createModelReads, forgetPrompts, forgetUnread, keepUnread, noteTaken, readNext };
+export { createModelReads, forgetPrompts, keepUnread, noteTaken, readNext, settleReads, takeKeptCopies };

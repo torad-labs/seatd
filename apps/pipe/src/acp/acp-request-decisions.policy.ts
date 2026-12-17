@@ -261,6 +261,17 @@ function keepsOrderWithMessages(request: JsonRecord): boolean {
   return decision.kind === "served" && decision.shouldKeepOrder;
 }
 
+/** The changes of model or effort, sent to `agy` one behind another (`configureSession`). */
+const SETTINGS_CHANGES: ReadonlySet<string> = new Set(["set_model", "apply_flag_settings"]);
+
+/**
+ * Whether a request is a change of model or effort the messages sent after it are written for: one that reaches `agy`
+ * only once the change before it was answered, so it keeps its place ahead of them until `agy` was sent it.
+ */
+function isSettingsChange(request: JsonRecord): boolean {
+  return keepsOrderWithMessages(request) && SETTINGS_CHANGES.has(requestNameOf(request) ?? "");
+}
+
 const DECLARED_FEATURE_NAMES: readonly string[] = DECLARED_FEATURES.map(([feature]) => feature);
 const NOTHING_TO_DO: ReadonlySet<string> = new Set(
   DECISION_ROWS.filter(([, decision]) => decision.kind === "nothing-to-do").map(([name]) => name),
@@ -274,6 +285,7 @@ export {
   decisionOf,
   isQueued,
   isServedOn,
+  isSettingsChange,
   keepsOrderWithMessages,
   NOTHING_TO_DO,
   requestNameOf,

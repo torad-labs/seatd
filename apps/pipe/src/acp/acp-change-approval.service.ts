@@ -1,6 +1,6 @@
 import type { JsonRecord, ToolCard } from "./acp.types.ts";
 import { canUseToolRequest, controlCancelRequest } from "./acp-control-frames.policy.ts";
-import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
+import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 import { canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -105,6 +105,10 @@ function requestChangeApproval(
   const cancel = (): void => {
     if (state.pendingPermissions.delete(requestId)) {
       state.deps.writeLine(controlCancelRequest(requestId));
+      if (!state.isClosed && state.live === live) {
+        tellSessionState(state);
+        state.wakeup?.onTurnReadyToEnd();
+      }
       resolved("Desktop change approval timed out.");
     }
   };
@@ -114,9 +118,7 @@ function requestChangeApproval(
     state.hasTurnDrawnOutput = true;
   }
   live.drawer.presentToolCard(toolUseId, card);
-  state.deps.writeLine(
-    sessionStateChangedFrame({ sessionId: live.sessionId, uuid: state.deps.uuid }, "requires_action"),
-  );
+  tellSessionState(state, live);
   state.deps.writeLine(
     canUseToolRequest(requestId, {
       toolUseId,

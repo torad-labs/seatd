@@ -12,7 +12,8 @@ type SendNowPosition =
   | "blocked"
   | "not-waiting";
 type SendNowDecision = "next" | "next-stop-running" | "next-stop-when-admitted" | "too-late";
-/** What Send now does to a message at `position` in `phase`. */
-type SendNowDecide = (phase: SendNowPhase, position: SendNowPosition) => SendNowDecision;
+type SendNowPair = `${SendNowPhase}:${SendNowPosition}`;
+/** The table's rows: what Send now does to a message at a position in a phase. */
+type SendNowRows = readonly (readonly [SendNowPair, SendNowDecision])[];
 
-export type { SendNowDecide, SendNowDecision, SendNowPhase, SendNowPosition };
+export type { SendNowDecision, SendNowPair, SendNowPhase, SendNowPosition, SendNowRows };

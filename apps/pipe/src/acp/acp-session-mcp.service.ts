@@ -42,6 +42,10 @@ interface QueuedControlAction {
   readonly kind: "control";
   readonly requestId: string;
   readonly request: JsonRecord;
+  /** Sent again under the id of the same request while that one was served: it holds no message past its answer. */
+  readonly isRepeat?: boolean;
+  /** Set while it is served from its place, until `agy` was sent it; settles as it leaves the queue (`acp-served-change.service.ts`). */
+  serving?: PromiseWithResolvers<void>;
   beginMode?(): void;
 }
 
@@ -107,6 +111,8 @@ interface AcpSessionState {
   pendingMode?: Promise<void> | undefined;
   /** Each mode change not answered yet, by request id: one Desktop sends again under that id is answered with it. */
   unansweredModes?: Map<string, { readonly mode: string; readonly answered: Promise<void> }>;
+  /** Each request served from the queue's route that is not answered yet, by request id, with the request it asked. */
+  servingRequests?: Map<string, string>;
   pendingConfig?: Promise<void> | undefined;
   /**
    * The message the action runner has taken, until it is done with it: `taken` until `agy` is given it, `given` until
@@ -149,6 +155,8 @@ interface AcpSessionState {
   contextWindowOverride: number | undefined;
   wakeup: (WakeupHooks & Pick<WakeupCoordinator, "detachLive">) | undefined;
   isTurnRunning: boolean;
+  /** The state Desktop was last told (`acp-desktop-state.service.ts`), so a state is told once per change. */
+  toldSessionState?: "running" | "idle" | "requires_action";
   /** True once the active turn has drawn model output or a tool call, disabling silent dead-`agy` retry. */
   hasTurnDrawnOutput: boolean;
   isClosed: boolean;
@@ -175,7 +183,7 @@ interface AcpSessionState {
 function releaseReadyHead(state: AcpSessionState): void {
   while (state.isTurnRunning && !state.isClosed) {
     const [head] = state.queuedActions;
-    if (head?.kind !== "control") {
+    if (head?.kind !== "control" || head.serving !== undefined) {
       return;
     }
     if (head.beginMode === undefined) {
@@ -189,19 +197,59 @@ function releaseReadyHead(state: AcpSessionState): void {
   }
 }
 
-/** Keeps an immediate control reply under way on the session, reporting uncaught errors if a request waits. */
+/** Notes `request` as served under `requestId` until the returned call, when both are given. */
+function noteServing(
+  state: AcpSessionState,
+  requestId: string | undefined,
+  request: JsonRecord | undefined,
+): () => void {
+  if (requestId === undefined || request === undefined) {
+    return (): void => undefined;
+  }
+  const serving: Map<string, string> = state.servingRequests ?? new Map();
+  state.servingRequests = serving;
+  const asked = JSON.stringify(request);
+  serving.set(requestId, asked);
+  return (): void => {
+    if (serving.get(requestId) === asked) {
+      serving.delete(requestId);
+    }
+  };
+}
+
+/**
+ * `request` as it waits in the queue. Desktop sending it again under the id of the same request while that one is
+ * served makes the same request, not a change made after the messages sent since: it is served in its turn, and holds
+ * none of them past the first one's answer (`holdsLaterMessages`).
+ */
+function queuedControlOf(
+  state: AcpSessionState,
+  requestId: string,
+  request: JsonRecord,
+): QueuedControlAction {
+  const isRepeat = state.servingRequests?.get(requestId) === JSON.stringify(request);
+  return { kind: "control", requestId, request, isRepeat };
+}
+
+/**
+ * Keeps an immediate control reply under way on the session, reporting uncaught errors if a request waits. A request
+ * given with it is noted as served until then (`queuedControlOf`).
+ */
 function trackImmediate(
   state: AcpSessionState,
   work: Promise<void>,
-  options?: { readonly requestId?: string | undefined },
+  options?: { readonly requestId?: string | undefined; readonly request?: JsonRecord },
 ): void {
   state.pendingImmediate.add(work);
+  const served = noteServing(state, options?.requestId, options?.request);
   void work.then(
     (): void => {
       state.pendingImmediate.delete(work);
+      served();
     },
     (error: unknown): void => {
       state.pendingImmediate.delete(work);
+      served();
       const message = describeError(error);
       state.deps.log(`seatd-pipe: immediate control failed: ${message}`);
       if (options?.requestId !== undefined && !state.isClosed) {
@@ -240,4 +288,4 @@ function mcpViewOf(state: AcpSessionState): McpEvidence {
 }
 
 export type { AcpSessionState, QueuedAction, QueuedControlAction };
-export { mcpViewOf, releaseReadyHead, storeManifests, trackImmediate };
+export { mcpViewOf, queuedControlOf, releaseReadyHead, storeManifests, trackImmediate };

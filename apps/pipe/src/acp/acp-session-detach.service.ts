@@ -1,6 +1,7 @@
 import type { AcpConnection } from "./acp.types.ts";
 import { permissionOutcomeOf } from "./acp-control.policy.ts";
 import { controlCancelRequest } from "./acp-control-frames.policy.ts";
+import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { settleElicitationCard } from "./acp-elicitation.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { notificationFrame } from "./acp-notifications.policy.ts";
@@ -49,12 +50,21 @@ function dropPendingPermissions(state: AcpSessionState, isModeChange = false): v
   state.approvedSessionPlaces.clear();
 }
 
+/** Drops every card and tells Desktop the state that leaves, while the session can still tell it. */
+function dropCards(state: AcpSessionState, isModeChange = false): void {
+  const hasCards = state.pendingPermissions.size > 0;
+  dropPendingPermissions(state, isModeChange);
+  if (hasCards && !state.isClosed) {
+    tellSessionState(state);
+  }
+}
+
 /**
  * Stops the running turn or held background prompt, disarms reply-end, cancels `agy`, notes the Stop for the turn's
  * prompt, and resets wakeup state.
  */
 function interruptAcpTurn(state: AcpSessionState): void {
-  dropPendingPermissions(state);
+  dropCards(state);
   state.steer.replied = undefined;
   if (!state.isTurnRunning && state.steer.heldPrompt !== undefined) {
     const cancelling = state.steer.heldPrompt.answer;
@@ -87,7 +97,7 @@ function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection)
       content: "The connection to the agent closed unexpectedly.",
     }),
   );
-  dropPendingPermissions(state);
+  dropCards(state);
   resetAcpMcp(state);
   state.wakeup?.detachLive?.();
   state.steer.heldPrompt = undefined;
@@ -112,4 +122,4 @@ function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection)
   state.live = undefined;
 }
 
-export { detachDeadAcpSession, dropPendingPermissions, interruptAcpTurn };
+export { detachDeadAcpSession, dropCards, dropPendingPermissions, interruptAcpTurn };

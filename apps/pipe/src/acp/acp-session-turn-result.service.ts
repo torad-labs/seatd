@@ -42,17 +42,18 @@ async function resolveTurnUsage(
   return fromAcp;
 }
 
+/** Ends the turn: its result, unless its message is the next turn again (`settleSteersAtTurnEnd`); false then. */
 async function endPromptTurn(
   state: AcpSessionState,
   live: LiveSession,
   options: { readonly answer: AcpAnswer; readonly uuid: string; readonly durationMs: number },
-): Promise<void> {
+): Promise<boolean> {
   const { answer, durationMs } = options;
   // What was given in the turn is shown, or run next, before the result says the turn ended. A message given again
   // that `agy` let go of unread once more is not answered: it is the next turn, and its result comes with that.
   if (settleSteersAtTurnEnd(state, live, { answer, uuid: options.uuid })) {
     noteAnswered(state, options.uuid);
-    return;
+    return false;
   }
   const window = state.contextWindowOverride ?? live.roster.contextWindow;
   if (answer.kind === "result") {
@@ -67,7 +68,7 @@ async function endPromptTurn(
       window,
     });
     noteAnswered(state, options.uuid);
-    return;
+    return true;
   }
   let detail = live.connection.lastWords();
   if (detail.length === 0) {
@@ -83,6 +84,7 @@ async function endPromptTurn(
     window,
   });
   noteAnswered(state, options.uuid);
+  return true;
 }
 
 export { endPromptTurn };

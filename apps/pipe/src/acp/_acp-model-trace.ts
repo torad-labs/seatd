@@ -57,6 +57,8 @@ type TraceEvent =
       readonly value: string;
       readonly refusal: string | undefined;
     }
+  /** `agy` was asked to set its mode to `mode`. */
+  | { readonly kind: "mode_set"; readonly launch: number; readonly mode: string }
   /** `agy` exited on its own. */
   | { readonly kind: "exited"; readonly launch: number }
   /** `agy` holds its answer to the session's open, as a slow open does, and later gives it. */
@@ -149,6 +151,14 @@ function answeredIdOf(line: JsonRecord): string | undefined {
   return stringField(recordField(line, "response"), "request_id");
 }
 
+/** The message an echo shows Desktop as taken in: the `isReplay` user line. */
+function echoedOf(line: JsonRecord): string | undefined {
+  if (line.type !== "user" || line.isReplay !== true) {
+    return undefined;
+  }
+  return stringField(line, "uuid");
+}
+
 /** The message a withdrawal answer says Desktop withdrew. */
 function withdrawnOf(line: JsonRecord): string | undefined {
   const body = recordField(recordField(line, "response"), "response");
@@ -229,6 +239,7 @@ export {
   cancelledCardOf,
   cardIdOf,
   drawnTextOf,
+  echoedOf,
   endingOf,
   frameKeyOf,
   framesOf,
