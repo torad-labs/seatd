@@ -1,9 +1,11 @@
-import { ownChild, ownFolder } from "./_acp-owned-processes.ts";
+import { ownChild } from "./_acp-owned-processes.ts";
+import { claimBuildFolder } from "./_acp-product-build-folder.adapter.ts";
 
 /*
  * The packaged `seatd-pipe` a product test runs (`_acp-product-world.adapter.ts`): the binary a release check
  * unpacked and names in SEATD_PIPE_UNDER_TEST, or, without one, a build of the launcher alone by the project's own
- * build script, made once and shared by the tests of a file.
+ * build script, made once into a folder of this process's own and shared by every file the process runs
+ * (`_acp-product-build-folder.adapter.ts` says what removes it).
  */
 
 const REPOSITORY = Bun.fileURLToPath(new URL("../../../../", import.meta.url));
@@ -21,8 +23,7 @@ async function buildPipe(): Promise<string> {
     }
     return given;
   }
-  const root = `/tmp/seatd-acp-product-build-${crypto.randomUUID()}`;
-  ownFolder(root);
+  const root = await claimBuildFolder();
   const build = Bun.spawn({
     cmd: [process.execPath, BUILD_SCRIPT, "--out", `${root}/out`, "seatd-pipe"],
     cwd: "/",
@@ -51,18 +52,32 @@ async function buildPipe(): Promise<string> {
   return `${root}/out/seatd-pipe`;
 }
 
+/** Whether a build has failed in this process, and so has been said. */
+let isFailureSaid = false;
+
 /**
- * The packaged launcher under test. A build is owned like everything else a file starts, so the file's end removes
- * it: the next file's first test finds it gone and builds its own.
+ * The packaged launcher under test. The build is shared by the files of a worker, so no file's end removes it. A build
+ * that is gone all the same is made again. A build that failed is said once, with its cause, to the first test that
+ * needed it; the tests after it are told the build failed, without the cause repeated.
  */
 async function packagedPipe(): Promise<string> {
   packaged ??= buildPipe();
   const building = packaged;
-  const built = await building;
-  if (!(await Bun.file(built).exists()) && packaged === building) {
-    packaged = buildPipe();
+  try {
+    const built = await building;
+    if (!(await Bun.file(built).exists()) && packaged === building) {
+      packaged = buildPipe();
+    }
+    return await packaged;
+  } catch (error: unknown) {
+    if (isFailureSaid) {
+      throw new Error("seatd-pipe could not be built for this run; the first test that needed it said why", {
+        cause: error,
+      });
+    }
+    isFailureSaid = true;
+    throw error;
   }
-  return await packaged;
 }
 
 export { packagedPipe, REPOSITORY };

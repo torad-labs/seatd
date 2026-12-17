@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { WAIT_BOUND_MS, waitUntil } from "./_acp-wait.ts";
+import { waitUntil } from "./_acp-wait.ts";
 import { errorCode } from "./acp-error.policy.ts";
 import { createHookRunner } from "./acp-hook-run.adapter.ts";
 
@@ -10,17 +10,6 @@ import { createHookRunner } from "./acp-hook-run.adapter.ts";
  */
 
 const TIMEOUT_MS = 5000;
-
-/** Waits until the file at `path` stands, as long as the test's other waits. */
-async function untilWritten(path: string): Promise<void> {
-  const until = Date.now() + WAIT_BOUND_MS;
-  while (!(await Bun.file(path).exists())) {
-    if (Date.now() > until) {
-      throw new Error(`never saw ${path} written within ${WAIT_BOUND_MS} ms`);
-    }
-    await Bun.sleep(1);
-  }
-}
 
 /** Whether the system has a process of the pid, living or exited and not yet reaped. */
 function isHeld(pid: number): boolean {
@@ -62,7 +51,7 @@ test("the session's end just after the hook's shell exited and was reaped kills 
   const running = runner.run({ command, timeoutMs: TIMEOUT_MS, stdin: "", env: {}, signal: ending.signal });
   let left = 0;
   try {
-    await untilWritten(pids);
+    await waitUntil(() => Bun.file(pids).exists(), `the hook's pids written to ${pids}`);
     const [shell = 0, child = 0] = (await Bun.file(pids).text()).trim().split(" ").map(Number);
     left = child;
     await waitUntil(() => !isHeld(shell), `the hook's shell ${shell} reaped`);

@@ -1,5 +1,6 @@
 import { hostProcesses } from "../composition/platform.ts";
 import { isRunning } from "./_acp-launch-witness-scene.ts";
+import { runningFile } from "./_acp-owned-processes.ts";
 import type { DeskState, Run, Shell } from "./_acp-ownership-run.ts";
 import { errorCode } from "./acp-error.policy.ts";
 
@@ -58,9 +59,13 @@ interface Awaited {
  */
 async function awaited(run: Run, wait: Awaited): Promise<boolean> {
   const mine = Symbol(wait.what);
+  const file = runningFile();
   WAITING.set(mine, `${wait.what} (operation ${run.step})`);
   try {
     for (;;) {
+      if (runningFile() !== file) {
+        throw new Error(`the test ended while it waited for ${wait.what} (started in ${file})`);
+      }
       const isOver = run.stage.isOver() || (await wait.cannot?.()) === true;
       if (await wait.has()) {
         return true;

@@ -1,0 +1,12 @@
+id: scene-home-is-its-own
+language: TypeScript
+severity: error
+message: A test scene's home is a path of the scene's own (testHomeOf in test-root-home.ts, or a folder the test makes), never a literal under /home or /Users.
+note: "The CLI a test runs is started with the daemon's seat environment, HOME included. Measured on macOS, where /home belongs to the automounter: the seatd CLI takes 9 to 19 s to run even --version with HOME under /home, and under 1 s with any other HOME, so a scene of ten runs outlasts its time limit with nothing wrong in the product. A path no machine shares also cannot be planted or filled by another run. The rule reads string and template literals in the e2e scenes and the test root, which place a scene's home. A path built by joining parts or taken from homedir() is not seen, and unit tests that parse or compare a path as text are left out."
+files: ["apps/*/e2e/**/*.ts", "apps/feature-daemon/src/composition/test-root*.ts"]
+rule:
+  any:
+    - kind: string
+      regex: "^[\"']/(home|Users)/"
+    - kind: template_string
+      regex: "^`/(home|Users)/"

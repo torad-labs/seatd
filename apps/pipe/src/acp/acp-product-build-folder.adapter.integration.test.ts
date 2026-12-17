@@ -1,0 +1,189 @@
+import { expect, test } from "bun:test";
+import { PREFIX } from "./_acp-product-build-folder.adapter.ts";
+import { waitUntil } from "./_acp-wait.ts";
+
+/*
+ * The folder a test process builds the packaged launcher into: its own, made exclusively; removed by a helper tied to the
+ * process by a pipe, whatever ended the process; and, were the helper itself killed, removed by the next build once its
+ * owner is no longer the process that wrote it (by number and start time), never while its owner cannot be read.
+ * Each case runs the adapter in processes of its own, which is the only way two builds can be made at once.
+ */
+
+const HERE: string = import.meta.dir;
+const ADAPTER = `${HERE}/_acp-product-build-folder.adapter.ts`;
+const BUILD_ADAPTER = `${HERE}/_acp-product-build.adapter.ts`;
+/** A zone no machine of ours sits in: a run there reads a live process's start as other text than a run here. */
+const OTHER_ZONE = "Pacific/Kiritimati";
+const RUNTIME: string = Bun.argv[0] ?? "bun";
+/** The folder is claimed, said on a line, and the process then waits for its input to close. */
+const CLAIMS = `
+import { claimBuildFolder } from "${ADAPTER}";
+console.log(await claimBuildFolder());
+for await (const ignored of Bun.stdin.stream()) {}
+`;
+const SAYS_FAILURE_ONCE = `
+import { packagedPipe } from "${BUILD_ADAPTER}";
+const outcomes = await Promise.allSettled([packagedPipe(), packagedPipe(), packagedPipe()]);
+console.log(JSON.stringify(outcomes.map((outcome) => (outcome.status === "rejected" ? String(outcome.reason) : "built"))));
+`;
+/** A test file that claims the folder in one test and times out in another, run as the check runs the suite. */
+const TEST_RUN = `
+import { test } from "bun:test";
+import { claimBuildFolder } from "${ADAPTER}";
+
+test("claims the folder", async () => {
+  await Bun.write("where", await claimBuildFolder());
+});
+
+test("times out", async () => {
+  await new Promise(() => {});
+}, 200);
+`;
+const BUILDER_COUNT = 2;
+const NO_FILE = "/tmp/seatd-acp-no-such-pipe";
+
+interface Claimer {
+  readonly process: Bun.Subprocess<"pipe", "pipe", "pipe">;
+  readonly folder: string;
+}
+
+function exists(path: string): boolean {
+  return Bun.spawnSync(["test", "-e", path]).success;
+}
+
+/** The first line a stream says. */
+async function firstLine(stream: ReadableStream<Uint8Array>): Promise<string> {
+  const decoder = new TextDecoder();
+  let said = "";
+  for await (const chunk of stream) {
+    said += decoder.decode(chunk, { stream: true });
+    if (said.includes("\n")) {
+      break;
+    }
+  }
+  return said.split("\n")[0] ?? "";
+}
+
+function run(
+  source: string,
+  env: Readonly<Record<string, string>> = {},
+): Bun.Subprocess<"pipe", "pipe", "pipe"> {
+  return Bun.spawn({
+    cmd: [RUNTIME, "-e", source],
+    env: { ...Bun.env, ...env },
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+}
+
+async function claimer(env: Readonly<Record<string, string>> = {}): Promise<Claimer> {
+  const child = run(CLAIMS, env);
+  return { process: child, folder: await firstLine(child.stdout) };
+}
+
+async function stopped(claimed: Claimer): Promise<number> {
+  claimed.process.stdin.end();
+  return await claimed.process.exited;
+}
+
+/** The start as the adapter records it: read in UTC and the C locale. */
+function startOf(pid: number): string {
+  const looked = Bun.spawnSync(["ps", "-o", "lstart=", "-p", String(pid)], {
+    env: {
+      ...Bun.env,
+      ...Object.fromEntries([
+        ["TZ", "UTC"],
+        ["LC_ALL", "C"],
+      ]),
+    },
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  return looked.stdout.toString().trim();
+}
+
+/** A folder as an earlier process left it, named as the adapter names its own, with the owner record it holds. */
+async function leftFolder(name: string, owner: string | undefined): Promise<string> {
+  const folder = `/tmp/${PREFIX}left-${name}-${crypto.randomUUID()}`;
+  await Bun.$`mkdir -p ${folder}`.quiet();
+  if (owner !== undefined) {
+    await Bun.write(`${folder}/owner`, owner);
+  }
+  return folder;
+}
+
+test("two processes building at once each get a folder of their own, and both are removed once they end", async () => {
+  const claimers = await Promise.all(Array.from({ length: BUILDER_COUNT }, () => claimer()));
+  const folders = claimers.map((claimed) => claimed.folder);
+  expect(new Set(folders).size).toBe(BUILDER_COUNT);
+  expect(folders.every(exists)).toBe(true);
+  expect(await Promise.all(claimers.map(stopped))).toEqual([0, 0]);
+  await waitUntil(() => folders.every((folder) => !exists(folder)), "both build folders to be removed");
+});
+
+test("a process killed outright has its folder removed afterwards", async () => {
+  const claimed = await claimer();
+  expect(exists(claimed.folder)).toBe(true);
+  claimed.process.kill("SIGKILL");
+  await claimed.process.exited;
+  await waitUntil(() => !exists(claimed.folder), "the killed process's folder to be removed");
+});
+
+test("a folder whose owner is gone is removed by the next build, and one whose owner is there (in any time zone) or cannot be read is not", async () => {
+  const dead = Bun.spawn({ cmd: ["sleep", "60"], stdout: "ignore", stderr: "ignore" });
+  const deadStart = startOf(dead.pid);
+  dead.kill("SIGKILL");
+  await dead.exited;
+  const ownerGone = await leftFolder("gone", `${dead.pid} ${deadStart}`);
+  const reusedNumber = await leftFolder("reused", `${process.pid} Thu Jan  1 00:00:00 1970`);
+  const ownerThere = await leftFolder("there", `${process.pid} ${startOf(process.pid)}`);
+  const noRecord = await leftFolder("unrecorded", undefined);
+  const garbled = await leftFolder("garbled", "not an owner");
+  const elsewhere = await claimer(Object.fromEntries([["TZ", OTHER_ZONE]]));
+  const next = await claimer();
+  try {
+    expect([ownerGone, reusedNumber].map(exists)).toEqual([false, false]);
+    expect([ownerThere, noRecord, garbled, elsewhere.folder].map(exists)).toEqual([true, true, true, true]);
+  } finally {
+    await stopped(next);
+    await Bun.$`rm -rf ${ownerThere} ${noRecord} ${garbled}`.quiet();
+  }
+  await stopped(elsewhere);
+  await waitUntil(
+    () => !exists(elsewhere.folder),
+    "the folder of the run in another zone to be removed after it ended",
+  );
+});
+
+test("a build that failed is said once, with its cause, and the tests after it are told it failed", async () => {
+  const child = run(SAYS_FAILURE_ONCE, Object.fromEntries([["SEATD_PIPE_UNDER_TEST", NO_FILE]]));
+  const [out] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+  const said: string[] = JSON.parse(out);
+  expect(said.filter((outcome) => outcome.includes(`names no file: ${NO_FILE}`))).toHaveLength(1);
+  expect(said.filter((outcome) => outcome.includes("could not be built for this run"))).toHaveLength(2);
+});
+
+test("the helper is no dangling process and does not keep `bun test` from exiting, and removes the folder after", async () => {
+  const folder = (await Bun.$`mktemp -d /tmp/acpw.XXXXXX`.quiet().text()).trim();
+  try {
+    await Bun.write(`${folder}/claims.test.ts`, TEST_RUN);
+    const child = Bun.spawn({
+      cmd: [RUNTIME, "test", "--parallel=4", "--no-isolate", "--max-concurrency=4", "claims.test.ts"],
+      cwd: folder,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [out, err] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    expect(`${out}\n${err}`).toContain("(pass) claims the folder");
+    expect(`${out}\n${err}`).not.toContain("dangling");
+    const built = (await Bun.file(`${folder}/where`).text()).trim();
+    await waitUntil(() => !exists(built), "the run's build folder to be removed");
+  } finally {
+    await Bun.$`rm -rf ${folder}`.quiet();
+  }
+});
