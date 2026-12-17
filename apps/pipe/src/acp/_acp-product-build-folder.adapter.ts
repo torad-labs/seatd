@@ -19,6 +19,9 @@ import { makeSharedFolder } from "./_acp-owned-processes.ts";
  * Were the helper killed, or did a kill come while the make was still running (so the helper removed nothing yet), the
  * folder stays, and the next build of any process of this user removes it: its name carries an owner that is no longer
  * that process. A name that carries no readable owner is never removed.
+ *
+ * Folders made by builds before the owner was put in the name are told apart by their name and handled as those builds
+ * did (`isOldOwnerGone`).
  */
 
 const PREFIX = `seatd-acp-product-build-${process.getuid?.() ?? 0}-`;
@@ -26,13 +29,15 @@ const PREFIX = `seatd-acp-product-build-${process.getuid?.() ?? 0}-`;
 const DEFAULT_ROOT = "/tmp";
 const UNKNOWN_START = "unknown";
 const NOT_PATH_SAFE = /[^A-Za-z0-9]+/gu;
+const OLD_FOLDER_NAME = new RegExp(`^${PREFIX}[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$`, "u");
+const OLD_OWNER_RECORD = /^(?<pid>\d+) (?<start>.+)$/u;
 const FOLDER_NAME = new RegExp(
   `^${PREFIX}(?<pid>\\d+)-(?<start>[A-Za-z0-9_]+)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$`,
   "u",
 );
 
 /** The kinds of trouble this adapter can meet; each is said once. */
-type Trouble = "remover" | "start" | "listing";
+type Trouble = "remover" | "start" | "listing" | "owner";
 const said = new Set<Trouble>();
 
 /**
@@ -108,6 +113,33 @@ function nameOf(pid: number, token: string): string {
 const NAME = nameOf(process.pid, startTokenOf(process.pid));
 
 /**
+ * For folders made by builds before the owner was put in the name: those hold a record, `<pid> <start>`, inside. One
+ * whose record names a process that is gone, or that started at another time, is removed, as those builds removed it.
+ * One with no record, or a live owner, is kept: it cannot be proven dead. This exists only for those folders, and can be
+ * deleted with them.
+ */
+async function isOldOwnerGone(folder: string): Promise<boolean> {
+  if (!OLD_FOLDER_NAME.test(folder.slice(folder.lastIndexOf("/") + 1))) {
+    return false;
+  }
+  let record: string;
+  try {
+    record = await Bun.file(`${folder}/owner`).text();
+  } catch (error: unknown) {
+    if (!isMissing(error)) {
+      sayTrouble("owner", `the owner of ${folder} could not be read`, error);
+    }
+    return false;
+  }
+  const owner = OLD_OWNER_RECORD.exec(record.trim())?.groups;
+  if (owner?.pid === undefined || owner.start === undefined) {
+    return false;
+  }
+  const now = startOf(Number(owner.pid));
+  return now.kind === "none" || (now.kind === "at" && now.value !== owner.start);
+}
+
+/**
  * Starts the helper at module evaluation, before the folder's place is known: it first reads that place as a line from
  * its standard input, exactly as sent, and removes `name` there once the input closes. A process that ends before the
  * claim sent the place has nothing to remove.
@@ -145,7 +177,7 @@ function isOwnerGone(folder: string): boolean {
 }
 
 /** Removes the build folders of this user whose owner is gone: what a killed helper or a kill during the make left. */
-function removeLeftovers(root: string): void {
+async function removeLeftovers(root: string): Promise<void> {
   let found: string[];
   try {
     found = [...new Bun.Glob(`${PREFIX}*`).scanSync({ cwd: root, onlyFiles: false, absolute: true })];
@@ -156,7 +188,7 @@ function removeLeftovers(root: string): void {
     return;
   }
   for (const folder of found) {
-    if (folder !== `${root}/${NAME}` && isOwnerGone(folder)) {
+    if (folder !== `${root}/${NAME}` && (isOwnerGone(folder) || (await isOldOwnerGone(folder)))) {
       // `rm -rf` does not mind a folder another run has just removed; nothing it says can fail this claim.
       Bun.spawnSync(["rm", "-rf", "--", folder], { stdout: "ignore", stderr: "ignore" });
     }
@@ -197,7 +229,7 @@ async function claimBuildFolder(root: string = DEFAULT_ROOT): Promise<string> {
   }
   const folder = `${root}/${NAME}`;
   await tellRemover(root);
-  removeLeftovers(root);
+  await removeLeftovers(root);
   // A folder of this name is this process's own earlier build, made again after it was lost.
   Bun.spawnSync(["rm", "-rf", "--", folder]);
   makeSharedFolder(folder);

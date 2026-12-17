@@ -1,18 +1,29 @@
-import { expect, test } from "bun:test";
-import { nameOf, PREFIX, startTokenOf } from "./_acp-product-build-folder.adapter.ts";
-import { ADAPTER, claimer, exists, RUNTIME, run, stopped } from "./_acp-product-build-folder-scene.ts";
+import { afterAll, expect, test } from "bun:test";
+import {
+  ADAPTER,
+  claimer,
+  endingOfHelpers,
+  exists,
+  helpersOf,
+  madeFolder,
+  RUNTIME,
+  removalEnding,
+  removeMadeFolders,
+  run,
+  stopped,
+} from "./_acp-product-build-folder-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 
 /*
- * The folder a test process builds the packaged launcher into: its own, made exclusively, its owner in its name;
- * removed by a helper tied to the process by a pipe, whatever ended the process; and, were the helper itself killed,
- * removed by the next build once the owner its name carries is no longer that process, never when its name carries none.
- * Each case runs the adapter in processes of its own, which is the only way two builds can be made at once.
+ * The folder a test process builds the packaged launcher into: its own, made exclusively, and removed by a helper tied
+ * to the process by a pipe, whatever ended the process. A wait for a folder to go ends with the helper's end, so a
+ * helper that did not remove it fails the test at once and not at the runner's limit. Which folders a later build
+ * removes is in the sweep tests (`acp-product-build-folder-sweep…`). Each case runs the adapter in processes of its own,
+ * which is the only way two builds can be made at once.
  */
+afterAll(removeMadeFolders);
 
 const BUILD_ADAPTER = `${import.meta.dir}/_acp-product-build.adapter.ts`;
-/** A zone no machine of ours sits in: a run there reads a live process's start as other text than a run here. */
-const OTHER_ZONE = "Pacific/Kiritimati";
 const SAYS_FAILURE_ONCE = `
 import { packagedPipe } from "${BUILD_ADAPTER}";
 const outcomes = await Promise.allSettled([packagedPipe(), packagedPipe(), packagedPipe()]);
@@ -40,14 +51,6 @@ const BUILDER_COUNT = 2;
 const SWEEPER_COUNT = 6;
 const CLAIMS_EACH = 15;
 const NO_FILE = "/tmp/seatd-acp-no-such-pipe";
-const LONG_AGO = "Thu_Jan_1_00_00_00_1970";
-
-/** A folder as an earlier process left it, under `name`. */
-async function leftFolder(name: string): Promise<string> {
-  const folder = `/tmp/${name}`;
-  await Bun.$`mkdir -p ${folder}`.quiet();
-  return folder;
-}
 
 test("two processes building at once each get a folder of their own, and both are removed once they end", async () => {
   const claimers = await Promise.all(Array.from({ length: BUILDER_COUNT }, () => claimer()));
@@ -55,7 +58,9 @@ test("two processes building at once each get a folder of their own, and both ar
   expect(new Set(folders).size).toBe(BUILDER_COUNT);
   expect(folders.every(exists)).toBe(true);
   expect(await Promise.all(claimers.map(stopped))).toEqual([0, 0]);
-  await waitUntil(() => folders.every((folder) => !exists(folder)), "both build folders to be removed");
+  await waitUntil(() => folders.every((folder) => !exists(folder)), "both build folders to be removed", {
+    ending: removalEnding(...claimers),
+  });
 });
 
 test("a process killed outright has its folder removed afterwards", async () => {
@@ -63,54 +68,20 @@ test("a process killed outright has its folder removed afterwards", async () => 
   expect(exists(claimed.folder)).toBe(true);
   claimed.process.kill("SIGKILL");
   await claimed.process.exited;
-  await waitUntil(() => !exists(claimed.folder), "the killed process's folder to be removed");
+  await waitUntil(() => !exists(claimed.folder), "the killed process's folder to be removed", {
+    ending: removalEnding(claimed),
+  });
 });
 
 test("a root that ends in a space is told to the helper exactly, and the folder is removed from it", async () => {
-  const base = (await Bun.$`mktemp -d /tmp/acpt.XXXXXX`.quiet().text()).trim();
-  const root = `${base}/two words `;
-  try {
-    await Bun.$`mkdir ${root}`.quiet();
-    const claimed = await claimer(root);
-    expect(exists(claimed.folder)).toBe(true);
-    expect(await stopped(claimed)).toBe(0);
-    await waitUntil(() => !exists(claimed.folder), "the folder in a root that ends in a space to be removed");
-  } finally {
-    await Bun.$`rm -rf ${base}`.quiet();
-  }
-});
-
-test("a folder whose owner is gone is removed by the next build, and one whose owner is there (in any time zone) or is not named is not", async () => {
-  const dead = Bun.spawn({ cmd: ["sleep", "60"], stdout: "ignore", stderr: "ignore" });
-  const deadStart = startTokenOf(dead.pid);
-  dead.kill("SIGKILL");
-  await dead.exited;
-  const ownerGone = await leftFolder(nameOf(dead.pid, deadStart));
-  const reusedNumber = await leftFolder(nameOf(process.pid, LONG_AGO));
-  const ownerThere = await leftFolder(nameOf(process.pid, startTokenOf(process.pid)));
-  const startUnknown = await leftFolder(nameOf(dead.pid, "unknown"));
-  const noOwner = await leftFolder(`${PREFIX}left-unrecorded-${crypto.randomUUID()}`);
-  const garbled = await leftFolder(`${PREFIX}not-an-owner`);
-  const elsewhere = await claimer(undefined, Object.fromEntries([["TZ", OTHER_ZONE]]));
-  const next = await claimer();
-  try {
-    expect([ownerGone, reusedNumber].map(exists)).toEqual([false, false]);
-    expect([ownerThere, startUnknown, noOwner, garbled, elsewhere.folder].map(exists)).toEqual([
-      true,
-      true,
-      true,
-      true,
-      true,
-    ]);
-  } finally {
-    await stopped(next);
-    await Bun.$`rm -rf ${ownerThere} ${startUnknown} ${noOwner} ${garbled}`.quiet();
-  }
-  await stopped(elsewhere);
-  await waitUntil(
-    () => !exists(elsewhere.folder),
-    "the folder of the run in another zone to be removed after it ended",
-  );
+  const root = `${await madeFolder()}/two words `;
+  await Bun.$`mkdir ${root}`.quiet();
+  const claimed = await claimer(root);
+  expect(exists(claimed.folder)).toBe(true);
+  expect(await stopped(claimed)).toBe(0);
+  await waitUntil(() => !exists(claimed.folder), "the folder in a root that ends in a space to be removed", {
+    ending: removalEnding(claimed),
+  });
 });
 
 /** What went wrong in each of `CLAIMS_EACH` claims made one after another, the earlier ones' folders vanishing meanwhile. */
@@ -140,25 +111,24 @@ test("a build that failed is said once, with its cause, and the tests after it a
 });
 
 test("the helper is no dangling process and does not keep `bun test` from exiting, and removes the folder after", async () => {
-  const folder = (await Bun.$`mktemp -d /tmp/acpw.XXXXXX`.quiet().text()).trim();
-  try {
-    await Bun.write(`${folder}/claims.test.ts`, TEST_RUN);
-    const child = Bun.spawn({
-      cmd: [RUNTIME, "test", "--parallel=4", "--no-isolate", "--max-concurrency=4", "claims.test.ts"],
-      cwd: folder,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [out, err] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
-    expect(`${out}\n${err}`).toContain("(pass) claims the folder");
-    expect(`${out}\n${err}`).not.toContain("dangling");
-    const built = (await Bun.file(`${folder}/where`).text()).trim();
-    await waitUntil(() => !exists(built), "the run's build folder to be removed");
-  } finally {
-    await Bun.$`rm -rf ${folder}`.quiet();
-  }
+  const folder = await madeFolder();
+  await Bun.write(`${folder}/claims.test.ts`, TEST_RUN);
+  const child = Bun.spawn({
+    cmd: [RUNTIME, "test", "--parallel=4", "--no-isolate", "--max-concurrency=4", "claims.test.ts"],
+    cwd: folder,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [out, err] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  expect(`${out}\n${err}`).toContain("(pass) claims the folder");
+  expect(`${out}\n${err}`).not.toContain("dangling");
+  const built = (await Bun.file(`${folder}/where`).text()).trim();
+  const helpers = await helpersOf(built.slice(built.lastIndexOf("/") + 1));
+  await waitUntil(() => !exists(built), "the run's build folder to be removed", {
+    ending: endingOfHelpers(helpers),
+  });
 });
