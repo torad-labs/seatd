@@ -1,4 +1,5 @@
 import {
+  folderNamesSync,
   putFileOnceSync,
   readTextSync,
   removeFolderSync,
@@ -11,7 +12,8 @@ import {
  * then removes the dead lock and puts its own. A marker is a lock on the takeover, so a marker whose taker died part
  * way is taken over the same way, and no run is refused for good by a run that is gone. A token is never reused, so a
  * slow taker of an old lock finds the lock changed and refuses. A lock that holds no holder (one an older build was
- * writing when it died) is taken over as one whose holder died.
+ * writing when it died) is taken over as one whose holder died. Each draft a lock or marker is written in is named
+ * for its writer's pid, so a draft left by a writer that died before linking it is removed by the next run.
  */
 
 interface LockHolder {
@@ -21,6 +23,7 @@ interface LockHolder {
 
 /** The token a lock that holds no holder is taken over by. */
 const NO_HOLDER = "no-holder";
+const DRAFT_SUFFIX = ".draft";
 
 /** The lock's place for one check under the root. */
 function lockFileOf(root: string, harness: string): string {
@@ -53,8 +56,36 @@ function isRunning(pid: number): boolean {
   }
 }
 
+/** Writes under a draft named `<path>.<pid>.<token>.draft`, so a later run can tell whether its writer still runs. */
 function putLock(path: string, me: LockHolder): boolean {
-  return putFileOnceSync(path, { text: `${String(me.pid)} ${me.token}`, writer: me.token });
+  return putFileOnceSync(path, {
+    text: `${String(me.pid)} ${me.token}`,
+    writer: `${String(me.pid)}.${me.token}`,
+  });
+}
+
+/** The pid a draft of the lock at `path` is named for, or undefined when `name` is no such draft. */
+function draftPidOf(path: string, name: string): number | undefined {
+  const lockName = path.slice(path.lastIndexOf("/") + 1);
+  if (!(name.startsWith(`${lockName}.`) && name.endsWith(DRAFT_SUFFIX))) {
+    return undefined;
+  }
+  const pid = Number(name.slice(0, -DRAFT_SUFFIX.length).split(".").at(-2));
+  if (!(Number.isSafeInteger(pid) && pid > 0)) {
+    return undefined;
+  }
+  return pid;
+}
+
+/** Removes the drafts of the lock at `path`, and of its markers, whose writer died before linking them in place. */
+function removeDeadDrafts(path: string): void {
+  const folder = path.slice(0, path.lastIndexOf("/"));
+  for (const name of folderNamesSync(folder) ?? []) {
+    const pid = draftPidOf(path, name);
+    if (pid !== undefined && !isRunning(pid)) {
+      removeFolderSync(`${folder}/${name}`);
+    }
+  }
 }
 
 /**
@@ -92,6 +123,7 @@ function takeLock(
   input: { readonly harness: string; readonly me: LockHolder },
 ): string | undefined {
   const path = lockFileOf(root, input.harness);
+  removeDeadDrafts(path);
   if (claim(path, input.me)) {
     return undefined;
   }
