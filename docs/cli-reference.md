@@ -1854,8 +1854,8 @@ migrates to; it refuses a database at a higher one), whether the `screenLibrary`
 unreachable daemon is
 `{"reachable":false,"reason":"...","hint":"...",...}`. `daemon.build` and `daemon.holderBuild` are the builds its
 `builds` verb names, `null` where it names none; `daemon.version` is the version its build names, `null` for a daemon run from
-source or one older than build identities. `seatd-daemon`, `seatd-holder`, `seatd-pipe`, `seatd-web`, `seatd-attach`
-and `seatd-send` also answer `--version` with their version on the first line and their build on the second; `seatd`
+source or one older than build identities. `seat`, `seatd-daemon`, `seatd-holder`, `seatd-pipe`, `seatd-web`,
+`seatd-attach` and `seatd-send` also answer `--version` with their version on the first line and their build on the second; `seatd`
 itself has no `--version` and answers `seatd version`. Always exit 0.
 
 ```json

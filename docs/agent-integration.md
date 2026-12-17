@@ -292,10 +292,11 @@ has. A daemon that lists `builds` answers the verb `builds` (no arguments) with 
 holder's:
 
 ```json
-{"ok":true,"result":{"daemon":{"kind":"built","version":"0.2.0","commit":"a054e54","dirty":false,"bun":"1.4.5","id":"3f9c2a1b04de"},"holder":null}}
+{"ok":true,"result":{"daemon":{"kind":"built","version":"0.2.0","commit":"a054e54571989009bc321090412d06fc4fc51b22","dirty":false,"bun":"1.4.5","id":"3f9c2a1b04de"},"holder":null}}
 ```
 
-A build names its release version, the commit it was compiled from (`null` without git), whether the tree had changes
+A build names its release version, the whole commit it was compiled from (`null` without git; programs show its first
+seven characters), whether the tree had changes
 beyond that commit, the Bun it runs on, and an id every program of that one build shares; a daemon run from source
 answers `{"kind":"source","bun":"…"}`. `holder` is `null` for a holder older than build identities and absent while the
 daemon has no holder. `seatd version` and `seatd doctor` ask it, since an install replaces files, not the programs
