@@ -176,6 +176,7 @@ export function readSeatInfoResult(result: JsonValue): ParseResult<SeatInfoResul
 /** The host, a role and a seat ask about any seat; an attach principal may not. */
 export const SEAT_INFO_VERB: VerbSpec<SeatArguments, SeatInfoResult> = {
   access: { callers: "everyone", attach: "never", web: "control" },
+  waits: false,
   targetArgument: "seat",
   capability: SEAT_INFO_CAPABILITY,
   addedCapabilities: [{ capability: SEAT_INFO_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],

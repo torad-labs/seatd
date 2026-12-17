@@ -37,7 +37,8 @@ type Position =
 
 /**
  * The lines that put the named message in its place, the message Send now names, and what Codex is given after the
- * phase's own: the named message goes ahead of the messages before it, never ahead of a request asked before it.
+ * phase's own when Send now is applied: the named message goes ahead of the messages before it, never ahead of a
+ * request asked before it.
  */
 interface Placement {
   readonly lines: readonly JsonRecord[];
@@ -61,7 +62,8 @@ const PLACEMENTS: readonly (readonly [Position, Placement])[] = [
     {
       lines: [userLine("u-2"), renameLine("rename-1"), userLine("u-3"), userLine("u-4")],
       named: "u-4",
-      givenAfter: ["u-2", RENAME, "u-4", "u-3"],
+      // Answered too_late, it keeps its place: nothing is moved part of the way.
+      givenAfter: ["u-2", RENAME, "u-3", "u-4"],
     },
   ],
   ["unknown", { lines: [], named: "u-none", givenAfter: [] }],

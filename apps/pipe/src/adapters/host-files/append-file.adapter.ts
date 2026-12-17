@@ -2,7 +2,7 @@ import { closeSync, constants, fstatSync, mkdirSync, openSync, writeSync } from 
 
 /*
  * Confined `node:fs` O_APPEND file writer for multi-process JSONL transcripts (`seatd-pipe --acp`, `--codex`,
- * and `--sync-agy`). Bun's file API has no O_APPEND flag; read-and-rewrite would race across processes and
+ * and `--sync-agy`), and the opener of a log a detached agent check appends its output to. Bun's file API has no O_APPEND flag; read-and-rewrite would race across processes and
  * scale O(file size) per line. Allowed by `.dependency-cruiser.mjs` (`node-only-in-host-files`).
  *
  * The write is synchronous, so it must never wait on anything: one that waited would hold the whole process, its
@@ -39,6 +39,14 @@ function writeAllBytesSync(
   }
 }
 
+/**
+ * A file opened to add to its end, only this user able to read it, for a detached process's output: every writer
+ * adds after the others and none cuts what another wrote. The caller closes it once the process has it.
+ */
+function openToAppendSync(filePath: string): number {
+  return openSync(filePath, "a", OWNER_ONLY);
+}
+
 /** Atomically appends UTF-8 `text` to `filePath` using OS-level `O_APPEND`, creating parent dirs if needed. */
 function appendFileTextSync(filePath: string, text: string): void {
   if (text.length === 0) {
@@ -64,4 +72,4 @@ function appendFileTextSync(filePath: string, text: string): void {
   }
 }
 
-export { appendFileTextSync, writeAllBytesSync };
+export { appendFileTextSync, openToAppendSync, writeAllBytesSync };

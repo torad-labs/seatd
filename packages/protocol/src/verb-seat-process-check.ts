@@ -112,6 +112,7 @@ export function readSeatProcessCheckResult(result: JsonValue): ParseResult<SeatP
 /** An ordinary, bounded observational query; the reply grants no continuing authority over the process. */
 export const SEAT_PROCESS_CHECK_VERB: VerbSpec<SeatProcessCheckArguments, SeatProcessCheckResult> = {
   access: { callers: "everyone", attach: "never", web: "control" },
+  waits: false,
   targetArgument: "seat",
   capability: SEAT_PROCESS_CHECK_CAPABILITY,
   addedCapabilities: [

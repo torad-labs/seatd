@@ -217,7 +217,7 @@ async function createAcpProcessDeps(options: AcpProcessOptions): Promise<AcpSess
         cwd,
         version: launch.version,
         hostSessionId: Bun.env.CLAUDE_CODE_HOST_SESSION_ID,
-        canNamePeerSocket: canNamePeerSocket({ mode: bridge.peerSocket, seat: Bun.env.SEATD_SEAT }),
+        canNamePeerSocket: canNamePeerSocket({ mode: bridge.peerSocket, env: Bun.env }),
         sessionName: Bun.env.CLAUDE_CODE_SESSION_NAME,
       }),
     peerEnv: Bun.env,

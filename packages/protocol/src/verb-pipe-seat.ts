@@ -275,6 +275,7 @@ function pipeReportArgumentsOf(args: PipeReportArguments): JsonObject {
  */
 const PIPE_SPAWN_VERB: VerbSpec<PipeSpawnArguments, PipeSpawnResult> = {
   access: { callers: "everyone", attach: "never", web: "control" },
+  waits: false,
   targetArgument: undefined,
   capability: PIPE_SEATS_CAPABILITY,
   addedCapabilities: [
@@ -289,6 +290,7 @@ const PIPE_SPAWN_VERB: VerbSpec<PipeSpawnArguments, PipeSpawnResult> = {
 /** Behind `pipe-seats`: what became of a pipe seat's process, from the caller that runs it. */
 const PIPE_REPORT_VERB: VerbSpec<PipeReportArguments, PipeReportResult> = {
   access: { callers: "everyone", attach: "never", web: "control" },
+  waits: false,
   targetArgument: "seat",
   capability: PIPE_SEATS_CAPABILITY,
   parseArguments: parsePipeReport,

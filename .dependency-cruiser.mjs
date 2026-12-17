@@ -10,7 +10,13 @@ const PIPE_PLAN = "^packages/pipe-plan/src/";
 const PIPE_SWITCH_RESULT = "^packages/protocol/src/verb-pipe-seat-results[.]ts$";
 const TERMINAL_STYLE = "^packages/screen-engine/src/terminal-style[.]policy[.]ts$";
 const PASTE_END_MARKER = "^packages/protocol/src/paste-end-marker[.]policy[.]ts$";
+const SEATD_ENVIRONMENT = "^packages/protocol/src/seatd-(variables|environment)[.]ts$";
 const BOUNDED_RECORD = "^apps/feature-daemon/src/adapters/host-files/bounded-record[.]ts$";
+// The one whole-file private write and replace every app's host-files adapters use (exclusive temporary, synced,
+// renamed, folder synced), shared rather than a copy per app that drifts; an I/O helper, not a contract or an adapter.
+const PRIVATE_FILE = "^packages/host/src/files/private-file[.]ts$";
+// Its own integration test, which proves it on a real folder, and the child process that test runs.
+const PRIVATE_FILE_TEST = "^packages/host/src/files/(private-file[.]integration[.]test|_private-file-child)[.]ts$";
 
 /** @type {import("dependency-cruiser").IConfiguration} */
 export default {
@@ -32,6 +38,14 @@ export default {
       comment: "Only the agy state adapter reads agy's SQLite database; the daemon store is not a pipe dependency. 37-splice-bundled-seatd.md 7.2",
       from: { path: "^apps/pipe/", pathNot: "^apps/pipe/src/adapters/agy-state/" },
       to: { path: "^bun:sqlite$" } },
+    { name: "codex-decides-by-its-own-table", severity: "error",
+      comment: "The Codex translator decides Desktop's requests by its own tables over the name codexRequestNameOf gives; the Gemini translator's reader (requestNameOf) would hand it a name to compare outside them. ast-grep rule codex-requests-by-table.",
+      from: { path: "^apps/pipe/src/codex/", pathNot: TEST },
+      to: { path: "^apps/pipe/src/acp/acp-request-decisions[.]policy[.]ts$" } },
+    { name: "codex-turn-ends-in-one-place", severity: "error",
+      comment: "Only codex-turn-completion.service.ts ends the running Codex turn and names it, so a completion for another turn, or for none, cannot end the person's: the running turn's end and its named id are behind codex-running-turn.policy.ts, which every other file may import types from, and nothing more. ast-grep rule codex-turn-ends-in-one-place.",
+      from: { path: "^apps/pipe/src/codex/", pathNot: `${TEST}|^apps/pipe/src/codex/codex-turn-completion[.]service[.]ts$` },
+      to: { path: "^apps/pipe/src/codex/codex-running-turn[.]policy[.]ts$", dependencyTypesNot: ["type-only"] } },
 
     // ── features ────────────────────────────────────────────────────────────
     { name: "feature-to-other-feature", severity: "error",
@@ -43,17 +57,17 @@ export default {
       from: { path: `${SRC}(kernel|features)/` },
       to: { path: `${SRC}(server|adapters|composition)/|${SRC}${ENTRY}` } },
     { name: "kernel-imports-only-kernel", severity: "error",
-      comment: "Every destination counts, workspace packages and runtime modules included. A kernel test may import bun:test.",
+      comment: "Every destination counts, workspace packages and runtime modules included. A kernel test may import bun:test, and the kernel may import seatd's environment contract (seatd-environment-is-pure), which every process shares so none keeps a copy.",
       from: { path: `${SRC}kernel/` },
-      to: { pathNot: `${SRC}kernel/|^bun:test$` } },
+      to: { pathNot: `${SRC}kernel/|^bun:test$|${SEATD_ENVIRONMENT}` } },
     { name: "domain-is-pure", severity: "error",
-      comment: "Domain files import the kernel and their own feature's domain files. The shared terminal-style value module is pure and separately confined below; it keeps native and daemon pane colors identical without reaching the native engine. The paste-end-marker detector is pure and confined below too; the daemon's submit policy and the CLI refuse the same marker by one definition, so a fix to the security invariant reaches both.",
+      comment: "Domain files import the kernel and their own feature's domain files. The shared terminal-style value module is pure and separately confined below; it keeps native and daemon pane colors identical without reaching the native engine. The paste-end-marker detector is pure and confined below too; the daemon's submit policy and the CLI refuse the same marker by one definition, so a fix to the security invariant reaches both. seatd's environment contract is shared the same way (seatd-environment-is-pure).",
       from: { path: `${SRC}(features|extensions)/([^/]+)/${DOMAIN}`, pathNot: HARNESS },
-      to: { pathNot: `${SRC}kernel/|${SRC}$1/$2/(${DOMAIN}|[^/]+[.]json$)|${TERMINAL_STYLE}|${PASTE_END_MARKER}` } },
+      to: { pathNot: `${SRC}kernel/|${SRC}$1/$2/(${DOMAIN}|[^/]+[.]json$)|${TERMINAL_STYLE}|${PASTE_END_MARKER}|${SEATD_ENVIRONMENT}` } },
     { name: "harness-domain-is-pure", severity: "error",
       comment: "Harness policy shares only the pure pipe plan with the launcher; all other domain boundaries still apply.",
       from: { path: `${HARNESS}${DOMAIN}` },
-      to: { pathNot: `${SRC}kernel/|${HARNESS}(${DOMAIN}|[^/]+[.]json$)|${TERMINAL_STYLE}|${PIPE_PLAN}(pipe-plan|pipe-model-switch[.]policy|pipe-profile(-fields)?[.]policy)[.]ts$` } },
+      to: { pathNot: `${SRC}kernel/|${HARNESS}(${DOMAIN}|[^/]+[.]json$)|${TERMINAL_STYLE}|${SEATD_ENVIRONMENT}|${PIPE_PLAN}(pipe-plan|pipe-model-switch[.]policy|pipe-profile(-fields)?[.]policy)[.]ts$` } },
     { name: "terminal-style-is-pure", severity: "error",
       comment: "The shared SGR renderer may read only the native cell type declaration, as types; it never imports FFI, the engine or another runtime module.",
       from: { path: "^packages/screen-engine/src/terminal-style[.]policy[.]ts$" },
@@ -61,6 +75,10 @@ export default {
     { name: "terminal-style-imports-only-types", severity: "error",
       from: { path: "^packages/screen-engine/src/terminal-style[.]policy[.]ts$" },
       to: { dependencyTypesNot: ["type-only"] } },
+    { name: "seatd-environment-is-pure", severity: "error",
+      comment: "seatd's environment contract (its variable names, its authority keys and its denylist) is one definition every process applies, the daemon's kernel and domain files included, so it reaches only the protocol's result and variable-name readers and nothing that does I/O.",
+      from: { path: SEATD_ENVIRONMENT },
+      to: { pathNot: `${SEATD_ENVIRONMENT}|^packages/protocol/src/(protocol-result|variable-names)[.]ts$` } },
     { name: "paste-end-marker-is-pure", severity: "error",
       comment: "The shared paste-end-marker detector imports nothing, so domain files may use it without reaching anything else.",
       from: { path: PASTE_END_MARKER },
@@ -138,17 +156,21 @@ export default {
 
     // ── runtime modules ─────────────────────────────────────────────────────
     { name: "node-only-in-host-files", severity: "error",
-      comment: "node:fs is the one exception, confined to the excepted host-files and transcripts adapters and @seatd/host's Linux and macOS reads (the socket lease left adapters/unix-socket for @seatd/host in the macOS plan's milestone 05; macOS's lease is a lock file opened with O_EXLOCK, milestone 12), and node:os's load average to the native build. 11-bun-native-policy.md",
-      from: { pathNot: `${SRC}adapters/(host-files|transcripts)/|^packages/host/src/(linux|darwin)/|^scripts/build-native[.]ts$` },
+      comment: "node:fs is the one exception, confined to the excepted host-files and transcripts adapters and @seatd/host's Linux and macOS reads (the socket lease left adapters/unix-socket for @seatd/host in the macOS plan's milestone 05; macOS's lease is a lock file opened with O_EXLOCK, milestone 12), and node:os's load average to the native build. The one file beside them is @seatd/host's whole-file private write (PRIVATE_FILE), which every app's host-files adapters share rather than each keep a copy that drifts; it is an I/O helper, not a contract or an adapter, kept out of the pure top level of @seatd/host and reachable only from host-files (private-file-for-host-files-only); its own integration test (PRIVATE_FILE_TEST) reads a real folder as the host-files tests do. 11-bun-native-policy.md",
+      from: { pathNot: `${SRC}adapters/(host-files|transcripts)/|^packages/host/src/(linux|darwin)/|${PRIVATE_FILE}|${PRIVATE_FILE_TEST}|^scripts/build-native[.]ts$` },
       to: { dependencyTypes: ["core"], pathNot: BUN_MODULE } },
     { name: "node-os-only-for-the-build-load", severity: "error",
       comment: "The native build reads the host's load through node:os, which Bun implements, on Linux and macOS alike; Bun has no API of its own for it and macOS has no /proc/loadavg. 11-bun-native-policy.md",
       from: { path: "^scripts/build-native[.]ts$" },
       to: { dependencyTypes: ["core"], pathNot: `^os$|${BUN_MODULE}` } },
     { name: "node-fs-only-in-fs-adapters", severity: "error",
-      comment: "Inside the excepted host-files and transcripts adapters and @seatd/host's Linux and macOS reads node:fs is still the only Node module, outside their integration tests and the _ helpers those tests share. 11-bun-native-policy.md",
-      from: { path: `${SRC}adapters/(host-files|transcripts)/|^packages/host/src/(linux|darwin)/`, pathNot: "[.](integration|e2e)[.]test[.]ts$|/_[^/]+[.]ts$" },
+      comment: "Inside the excepted host-files and transcripts adapters, @seatd/host's Linux and macOS reads and its whole-file private write, node:fs is still the only Node module, outside their integration tests and the _ helpers those tests share. 11-bun-native-policy.md",
+      from: { path: `${SRC}adapters/(host-files|transcripts)/|^packages/host/src/(linux|darwin)/|${PRIVATE_FILE}`, pathNot: "[.](integration|e2e)[.]test[.]ts$|/_[^/]+[.]ts$" },
       to: { dependencyTypes: ["core"], pathNot: `^fs$|${BUN_MODULE}` } },
+    { name: "private-file-for-host-files-only", severity: "error",
+      comment: "Only an app's host-files adapters, and the module's own integration test, reach @seatd/host's whole-file private write, so it stays the one way a file is written whole and never becomes a general file API. ast-grep's one-atomic-replace holds that nothing else writes a file whole.",
+      from: { pathNot: `${SRC}adapters/host-files/|${PRIVATE_FILE_TEST}` },
+      to: { path: PRIVATE_FILE } },
     { name: "bun-modules-outside-adapters", severity: "error",
       from: { path: `${SRC}(kernel|features|extensions|server)/`, pathNot: `${TEST}|${WEB_RUNTIME}` },
       to: { dependencyTypes: ["core"], path: BUN_MODULE } },

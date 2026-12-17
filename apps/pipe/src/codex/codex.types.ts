@@ -20,6 +20,7 @@ import type { TurnDrawer } from "../acp/acp-turn.service.ts";
 import type { CodexCompactionLog } from "./codex-compaction.types.ts";
 import type { CodexSandboxMode } from "./codex-permission.policy.ts";
 import type { CodexQueuedRequest } from "./codex-request-decisions.policy.ts";
+import type { NamedTurnId, RunningTurn, TurnOutcome } from "./codex-running-turn.policy.ts";
 
 /*
  * Edge ports, session dependencies, and shared runtime state shapes for `seatd-pipe --codex`.
@@ -63,9 +64,10 @@ interface PendingMcp {
   readonly timer: ReturnType<typeof setTimeout> | undefined;
 }
 
-interface TurnOutcome {
-  readonly status: string | undefined;
-  readonly error: string | undefined;
+/** What Codex said of turns the session has not named yet: completions by turn id, and error notices' reasons. */
+interface TurnReports {
+  readonly early: Map<string, TurnOutcome>;
+  readonly errors: Map<string, string>;
 }
 
 interface LiveCodex {
@@ -78,6 +80,8 @@ interface LiveCodex {
   readonly roster: AgyRoster;
   /** The sandbox the thread's commands run in now: the one it opened with, or the last a turn moved it to. */
   sandbox: CodexSandboxMode;
+  /** The methods of notices this Codex sent that the session does not know, each already written to the log. */
+  readonly unknownNoticesLogged: Set<string>;
 }
 
 /** A Desktop control request as it was read: its id and its body. */
@@ -97,13 +101,27 @@ type QueuedCodexAction =
 /**
  * The person's message the queue is giving to Codex, from when it is taken off the queue until it is done with:
  * `preparing` while Codex is started for it and its silent handoff runs, `turn` from when its own turn starts until
- * that turn ends, `after-turn` while the ended turn is recorded. `shouldStopOnStart` is Send now's ask that its own
- * turn be stopped as soon as it starts.
+ * that turn ends, `after-turn` while the ended turn is recorded, and `stopped` once the person stopped it while it was
+ * prepared: it was answered cancelled then, and its own turn never starts. A Send now cannot stop a turn Codex has not
+ * named yet, so a waiting message sent now owes a stop (`sentNowAhead`) until Codex names the message's own turn and
+ * the stop is sent; withdrawing the waiting message before that takes back what it owed.
  */
 interface CodexInFlight {
   readonly uuid: string;
-  stage: "preparing" | "turn" | "after-turn";
-  shouldStopOnStart: boolean;
+  stage: "preparing" | "stopped" | "turn" | "after-turn";
+  readonly sentNowAhead: Set<string>;
+}
+
+interface CodexHandoff {
+  readonly text: string;
+  /** The last transcript record the handoff covers; `null` for an empty transcript. */
+  readonly through: string | null;
+}
+
+interface StoppedUnrecorded {
+  readonly uuid: string;
+  readonly message: JsonRecord;
+  readonly origin: JsonRecord | undefined;
 }
 
 interface CodexState {
@@ -132,12 +150,25 @@ interface CodexState {
   currentModel: string;
   effort: string | undefined;
   permissionMode: string;
-  pendingHandoff: string | undefined;
+  /**
+   * The conversation Codex's thread is owed, handed in a silent turn before the next message's, and the transcript
+   * record it runs through: once it is delivered, the session map says Codex holds the transcript up to there.
+   */
+  pendingHandoff: CodexHandoff | undefined;
   pendingGuidance: string | undefined;
+  /**
+   * The messages the person stopped before Codex was given them, which the next message's turn carries first, each
+   * marked stopped (`codex-owed.policy.ts`). Read from the transcript whenever a Codex opens, and added to as the
+   * person stops one, so it always mirrors the stopped messages at the transcript's end.
+   */
+  stoppedAhead: JsonRecord[];
+  /** Messages the person stopped while no Codex could be started, so not yet recorded; recorded once one is. */
+  readonly stoppedUnrecorded: StoppedUnrecorded[];
   gatewayModelsNote: string | undefined;
-  activeTurnId: string | undefined;
+  activeTurnId: NamedTurnId | undefined;
   isInterruptAsked: boolean;
-  activeTurnDone: PromiseWithResolvers<TurnOutcome> | undefined;
+  activeTurnDone: RunningTurn | undefined;
+  turnReports?: TurnReports | undefined;
   lastUsage: TurnUsage;
   /** What the thread held before Codex last reported it shrank, until that compaction is written. */
   preCompactionTokens: number | undefined;
@@ -148,13 +179,22 @@ interface CodexState {
   isClosed: boolean;
 }
 
+/**
+ * What a handler of one of Codex's lines is given of the session: all of it but the session's current Codex. A line
+ * reaches only the Codex it came from (`LiveLine`, `codex-incoming.service.ts`), and a handler has no way to the
+ * current one, so it cannot act on a Codex the line did not come from.
+ */
+type CodexLineState = Omit<CodexState, "live">;
+
 export type {
   CodexAsked,
+  CodexHandoff,
+  CodexLineState,
   CodexSessionDeps,
   CodexStartOptions,
   CodexState,
   LiveCodex,
   PendingMcp,
   QueuedCodexAction,
-  TurnOutcome,
+  StoppedUnrecorded,
 };

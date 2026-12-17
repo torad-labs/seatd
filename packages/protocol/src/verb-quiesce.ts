@@ -8,6 +8,7 @@ import { type NoArguments, parseNothing } from "./verbs-seat-or-nothing.ts";
  */
 export const QUIESCE_VERB: VerbSpec<NoArguments, QuiesceResult> = {
   access: { callers: "everyone", attach: "never", web: "control" },
+  waits: false,
   targetArgument: undefined,
   capability: undefined,
   parseArguments: parseNothing,
