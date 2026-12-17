@@ -143,17 +143,11 @@ function membersOf(
   return { kind: "known", value: { mark: `${root.value.pid}:${root.value.start}`, pids } };
 }
 
-/**
- * Every process of the user whose environment could be read, by where it says it was placed. Unreadable, before any
- * environment is read, when the user runs more processes than the budget.
- */
-function userPlacements(facts: ProcessFacts, budget: MemberBudget): Read<Placements> {
+/** Every process of the user whose environment could be read, by where it says it was placed. */
+function userPlacements(facts: ProcessFacts): Read<Placements> {
   const pids = facts.ofUser();
   if (pids.kind !== "known") {
     return pids;
-  }
-  if (pids.value.length > budget.processes) {
-    return { kind: "unreadable", reason: "the user runs more processes than the pass's budget can read" };
   }
   const placements = new Map<number, Placement>();
   for (const pid of pids.value) {
@@ -189,7 +183,7 @@ function sweep(deps: SessionDeps, request: SweepRequest): Read<readonly number[]
   const { facts } = deps;
   let { placements } = request;
   if (placements === undefined) {
-    const pass = userPlacements(facts, request.budget);
+    const pass = userPlacements(facts);
     if (pass.kind !== "known") {
       return pass;
     }

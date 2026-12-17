@@ -18,8 +18,6 @@ import { isExpectedFsError } from "./transcript-files.ts";
 
 /** The work budget of one seat's strays, as of one seat's own writers scan: every descriptor read counts. */
 const MAX_DESCRIPTORS = 4096;
-/** The most of the user's processes one pass reads the placement of, as many as a scope's stop sweeps. */
-const MAX_PASS_PROCESSES = 4096;
 /** How long one pass over the user's placements answers a read that does not ask for a fresh one. */
 const PASS_MS = 200;
 
@@ -150,7 +148,7 @@ export function createStrayWriters(
     if (!isFresh && pass !== undefined && Date.now() - pass.at < PASS_MS) {
       return pass.placements;
     }
-    const read = userPlacements(host.facts, { processes: MAX_PASS_PROCESSES });
+    const read = userPlacements(host.facts);
     if (read.kind !== "known") {
       return undefined;
     }

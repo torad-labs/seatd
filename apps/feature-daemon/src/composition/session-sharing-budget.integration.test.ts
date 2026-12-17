@@ -1,4 +1,5 @@
 import { expect, setSystemTime, test } from "bun:test";
+import { crowdedFacts } from "@seatd/host/_crowded-facts";
 import type {
   OpenFiles,
   ProcessFact,
@@ -19,6 +20,8 @@ import { bindableBeside } from "./_session-sharing-world.ts";
 
 /** How far the clock moves while the host answers one read: far past any time a reading was ever given. */
 const HOUR_MS = 3_600_000;
+/** More of the user's processes than 4,096, past what a pass over them was once limited to. */
+const CROWD = 5000;
 
 /** The host's reads, each taking an hour on the clock while the processes stand still. */
 function takingAnHourEach(facts: ProcessFacts): ProcessFacts {
@@ -60,5 +63,13 @@ test("a rival with more processes than a scan's budget leaves neither session pr
   expect(await bindableBeside("rival only", { rivalChildren: MAX_PROCESSES })).toEqual({
     canBindChosen: false,
     canBindOther: false,
+  });
+});
+
+test("with more processes for the user than 4,096, a rival in its tree leaves both sessions bindable", async () => {
+  const crowded = (facts: ProcessFacts): ProcessFacts => crowdedFacts(facts, { extra: CROWD });
+  expect(await bindableBeside("rival only", { readsOf: crowded })).toEqual({
+    canBindChosen: true,
+    canBindOther: true,
   });
 });

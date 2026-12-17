@@ -27,7 +27,7 @@ const NO_CAPS: HeldCaps = {
   cpuWeight: undefined,
   ioWeight: undefined,
 };
-/** A group's pass and its sweep of each of its scopes: more processes than one seat holds. */
+/** A group's sweep of each of its scopes: more processes than one seat holds. */
 const SWEEP_PROCESSES = 4096;
 
 interface SessionGroupsDeps {
@@ -61,7 +61,7 @@ function add(left: SummedUse, right: SummedUse): SummedUse {
 }
 
 function readGroup(deps: SessionGroupsDeps, group: SeatGroup): Result<GroupReading, string> {
-  const placements = userPlacements(deps.facts, { processes: SWEEP_PROCESSES });
+  const placements = userPlacements(deps.facts);
   if (placements.kind !== "known") {
     return err(`the user's processes could not be read: ${JSON.stringify(placements)}`);
   }
