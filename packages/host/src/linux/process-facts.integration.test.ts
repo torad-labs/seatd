@@ -196,6 +196,23 @@ describe("a /proc of another pid namespace", () => {
   });
 });
 
+describe("a /proc that hides other users' processes", () => {
+  test("a table that lists no pid 1 cannot say who is in a group, and the same table listing it can", async () => {
+    // What a /proc mounted hidepid=2 shows a user: its own processes only, so a group of root's alone would read empty.
+    const root = `/tmp/seatd-proc-root-${crypto.randomUUID()}`;
+    try {
+      await writeOwnSelf(root, "");
+      await Bun.write(`${root}/${SLEEPER}/stat`, statLine(SLEEPER, { command: "sleep", state: "S" }));
+      const facts = createLinuxProcessFacts({ procRoot: root });
+      expect(facts.inGroup(SLEEPER).kind).toBe("unreadable");
+      await Bun.write(`${root}/1/stat`, statLine(1, { command: "init", state: "S" }));
+      expect(facts.inGroup(SLEEPER)).toEqual({ kind: "known", value: [SLEEPER] });
+    } finally {
+      await Bun.spawn(["rm", "-rf", root]).exited;
+    }
+  });
+});
+
 test("a start's second is the boot's plus its whole seconds of ticks, and no readable boot dates none", async () => {
   const root = `/tmp/seatd-proc-root-${crypto.randomUUID()}`;
   try {

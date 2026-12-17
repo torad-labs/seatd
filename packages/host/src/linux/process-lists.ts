@@ -14,8 +14,12 @@ import { factOf } from "./stat-line.ts";
 
 /*
  * Linux's lists of processes, each read from every entry of /proc (proc(5)): by terminal, by user, and by group. Every
- * user's stat line is readable, so a list by group sees each process of the group whoever it runs as.
+ * user's stat line is readable, so a list by group sees each process of the group whoever it runs as, unless /proc
+ * hides other users' processes (mounted `hidepid=2`, or a unit's `ProtectProc=invisible`).
  */
+
+/** The process every pid namespace's table lists, whoever runs it, unless the table hides other users' processes. */
+const FIRST_PID = 1;
 
 /** Every pid the process table lists, in order, or why it cannot be listed. */
 function pidsOf(proc: ProcRoot): Read<readonly number[]> {
@@ -83,12 +87,16 @@ export function isOfUser(proc: ProcRoot, request: { readonly pid: number; readon
 
 /**
  * Every live process in group `pgid`, of any user, by each process's stat line. One that ended while the table was
- * read is left out; one whose line cannot be read makes the list unreadable, as it may be in the group.
+ * read is left out; one whose line cannot be read makes the list unreadable, as it may be in the group. So does a table
+ * that does not list pid 1: it hides other users' processes, and a group of root's alone (sudo's) would read as empty.
  */
 export function groupMembersOf(proc: ProcRoot, pgid: number): Read<readonly number[]> {
   const pids = pidsOf(proc);
   if (pids.kind !== "known") {
     return pids;
+  }
+  if (!pids.value.includes(FIRST_PID)) {
+    return unreadable(`${proc.root} hides other users' processes, so a group's members cannot all be seen`);
   }
   const members: number[] = [];
   for (const pid of pids.value) {
