@@ -11,7 +11,7 @@ import { startOf } from "./_process-reads.ts";
 /*
  * Real daemons, started from the daemon's own entry over one root and its real terminal holder, one after another as a
  * person restarts the service, and what a seat's run left behind: its process's life, read as its pid and its start,
- * the episode its daemon recorded for it, and the systemd scope that episode names.
+ * and the episode its daemon recorded for it, with the scope that episode names.
  */
 
 const DAEMON = Bun.fileURLToPath(new URL("../src/main.ts", import.meta.url));
@@ -159,24 +159,5 @@ function isEpisodeOpen(root: string, seat: string): boolean {
   return latest !== undefined && latest.terminal === undefined;
 }
 
-/** The systemd user manager's state of the scope: `inactive` for one it no longer runs; `none` where none was made. */
-function scopeStateOf(scope: string | undefined): string {
-  if (scope === undefined) {
-    return "none";
-  }
-  const shown = Bun.spawnSync(["systemctl", "--user", "show", "--property=ActiveState", "--value", scope]);
-  return new TextDecoder().decode(shown.stdout).trim();
-}
-
 export type { Life, RunningDaemon, SeatRun };
-export {
-  holdsWithin,
-  hostOf,
-  isEpisodeOpen,
-  isLifeEnded,
-  killLife,
-  listedSeats,
-  scopeStateOf,
-  seatRunOf,
-  startDaemon,
-};
+export { holdsWithin, hostOf, isEpisodeOpen, isLifeEnded, killLife, listedSeats, seatRunOf, startDaemon };

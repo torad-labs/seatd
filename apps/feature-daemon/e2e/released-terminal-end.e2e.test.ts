@@ -1,4 +1,5 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
+import { testsOn } from "@seatd/host/_platform-tests";
 import { afterEach, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
 import { readSpawnResult } from "@seatd/protocol/verb-results-spawn";
 import { createCleanups } from "./_cleanups.ts";
@@ -16,7 +17,6 @@ import {
   listedSeats,
   type RunningDaemon,
   type SeatRun,
-  scopeStateOf,
   seatRunOf,
   startDaemon,
 } from "./_released-terminal-rig.ts";
@@ -38,10 +38,13 @@ const IGNORES_HANGUP: readonly string[] = ["-c", "trap '' HUP; while :; do sleep
 /** A program that saves its work when it is hung up, to the file its first argument names, and exits. */
 const SAVES_ON_HANGUP = `trap 'echo saved > "$0"; exit 0' HUP; while :; do sleep 1; done`;
 /**
- * A program that leaves a child in its scope, one that ignores the hang-up, writes the child's pid to the file its
- * first argument names, and ends at the hang-up itself.
+ * A child a program leaves in its scope, one that ignores the hang-up, whose pid goes to `<first argument>.readable`:
+ * the runtime its second argument names, whose environment, which places it in its scope, every host can read.
  */
-const LEAVES_A_CHILD = `(trap '' HUP; exec sleep 100000) & echo $! > "$0"; wait`;
+const KEEPS_RUNNING_PAST_HANGUP = 'process.on("SIGHUP", () => {}); setInterval(() => {}, 1000)';
+const READABLE_CHILD = `(trap '' HUP; exec "$1" -e '${KEEPS_RUNNING_PAST_HANGUP}') & echo $! > "$0.readable"`;
+/** Such a child as a system binary, whose environment macOS hides; its pid goes to `<first argument>.hidden`. */
+const HIDDEN_CHILD = `(trap '' HUP; exec sleep 100000) & echo $! > "$0.hidden"`;
 /** What a forced end, at the scope's stop timeout (8 s by default), may take on a loaded host. */
 const FORCED_END_MS = 30_000;
 const TEST_MS = 90_000;
@@ -90,6 +93,12 @@ async function expectTakenOver(next: SeatdClient, run: SeatRun): Promise<void> {
   expect(isLifeEnded(run.life)).toBe(false);
 }
 
+/** A released run, and the next daemon's host. */
+interface Released {
+  readonly run: SeatRun;
+  readonly next: SeatdClient;
+}
+
 /** A program a seat runs: its executable, its arguments in the test's home, and what to read of it while it runs. */
 interface Program {
   readonly provider: string;
@@ -101,9 +110,7 @@ interface Program {
  * Starts the program on a seat spawned without `detached`, closes its caller's connection, which ends the seat's
  * episode, and restarts the daemon. Answers the seat's run and the next daemon's host.
  */
-async function releasedAtRestart(
-  program: Program,
-): Promise<{ readonly run: SeatRun; readonly next: SeatdClient }> {
+async function releasedAtRestart(program: Program): Promise<Released> {
   const scene = await sceneOverHolder();
   const spawned = await scene.host.spawn({
     seat: SEAT,
@@ -120,19 +127,22 @@ async function releasedAtRestart(
   return { run, next: await restarted(scene) };
 }
 
-/** What is left of a released run: whether its process and scope ended in time, and what the next daemon lists. */
+/**
+ * What is left of a released run: whether its process ended in time, whether its run recorded the scope the next
+ * daemon stops (systemd's on Linux, the session containment's on macOS), and what the next daemon lists. What else the
+ * scope held is proven ended by its own life, where a test starts one.
+ */
 interface RunEnd {
   readonly isLifeEnded: boolean;
-  readonly isScopeEnded: boolean;
+  readonly hasScope: boolean;
   readonly listed: readonly { readonly seat: string; readonly pid: number }[];
 }
 
-async function endOf(released: { readonly run: SeatRun; readonly next: SeatdClient }): Promise<RunEnd> {
+async function endOf(released: Released): Promise<RunEnd> {
   const { run, next } = released;
   return {
     isLifeEnded: await holdsWithin(() => isLifeEnded(run.life), FORCED_END_MS),
-    // A scope that ran nothing, or one stopped and gone, reads `inactive`; `none` where no scope was made.
-    isScopeEnded: await holdsWithin(() => ["inactive", "none"].includes(scopeStateOf(run.scope))),
+    hasScope: run.scope !== undefined,
     listed: await listedSeats(next),
   };
 }
@@ -168,11 +178,35 @@ async function lifeNamedIn(path: string): Promise<Life> {
   return life;
 }
 
-/** A run whose process and scope have ended, with nothing listed. */
-const ENDED: RunEnd = { isLifeEnded: true, isScopeEnded: true, listed: [] };
+/**
+ * Releases a program that starts each child `starts` names and ends at the hang-up itself, and answers the run and
+ * each child's life, read while it ran.
+ */
+async function releasedLeaving(
+  starts: readonly string[],
+): Promise<{ readonly released: Released; readonly children: readonly Life[] }> {
+  let base = "";
+  const children: Life[] = [];
+  const released = await releasedAtRestart({
+    provider: "/bin/sh",
+    argsIn: (home: string): string[] => {
+      base = `${home}/child`;
+      return ["-c", `${starts.join("; ")}; wait`, base, process.execPath];
+    },
+    whileRunning: async (): Promise<void> => {
+      for (const kind of ["readable", "hidden"].slice(0, starts.length)) {
+        children.push(await lifeNamedIn(`${base}.${kind}`));
+      }
+    },
+  });
+  return { released, children };
+}
+
+/** A run whose process has ended, its run having recorded a scope, with nothing listed. */
+const ENDED: RunEnd = { isLifeEnded: true, hasScope: true, listed: [] };
 
 describe("a terminal the next daemon releases, its seat's episode having ended", () => {
-  test("a program that ignores the hang-up is ended, with its scope, and nothing is listed", async () => {
+  test("a program that ignores the hang-up is ended by its scope's stop, and nothing is listed", async () => {
     const released = await releasedAtRestart({
       provider: "/bin/sh",
       argsIn: (): string[] => [...IGNORES_HANGUP],
@@ -200,24 +234,24 @@ describe("a terminal the next daemon releases, its seat's episode having ended",
   });
 
   test("a child that ignores the hang-up, left in the scope by a program that ended at it, is ended", async () => {
-    let pidFile = "";
-    let child: Life | undefined;
-    const released = await releasedAtRestart({
-      provider: "/bin/sh",
-      argsIn: (home: string): string[] => {
-        pidFile = `${home}/child.pid`;
-        return ["-c", LEAVES_A_CHILD, pidFile];
-      },
-      whileRunning: async (): Promise<void> => {
-        child = await lifeNamedIn(pidFile);
-      },
-    });
-    if (child === undefined) {
-      throw new Error("the program wrote no child's pid");
-    }
-    const left = child;
-    expect(await holdsWithin(() => isLifeEnded(left), FORCED_END_MS)).toBe(true);
+    const { released, children } = await releasedLeaving([READABLE_CHILD]);
+    expect(await holdsWithin(() => children.every(isLifeEnded), FORCED_END_MS)).toBe(true);
     expect(await endOf(released)).toEqual(ENDED);
+  });
+});
+
+testsOn("darwin", () => {
+  describe("on macOS, where a stop finds a process by its environment, leader or terminal", () => {
+    test("a system binary left behind by a program that ended is not found, and runs on, while another is ended", async () => {
+      const { children } = await releasedLeaving([READABLE_CHILD, HIDDEN_CHILD]);
+      const [readable, hidden] = children;
+      if (readable === undefined || hidden === undefined) {
+        throw new Error("the program wrote fewer pids than it was asked to");
+      }
+      // The stop has swept the scope once the child it could find has ended: the one it could not runs on.
+      expect(await holdsWithin(() => isLifeEnded(readable), FORCED_END_MS)).toBe(true);
+      expect(isLifeEnded(hidden)).toBe(false);
+    });
   });
 });
 
