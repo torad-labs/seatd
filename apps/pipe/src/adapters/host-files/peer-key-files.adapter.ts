@@ -1,17 +1,14 @@
 import {
   closeSync,
   constants,
-  fchmodSync,
   fstatSync,
-  fsyncSync,
   lstatSync,
   openSync,
   readdirSync,
   readSync,
-  renameSync,
   unlinkSync,
-  writeSync,
 } from "node:fs";
+import { replacePrivateFile } from "@seatd/host/files/private-file";
 
 const PRIVATE_FILE = 0o600;
 const OWNER_PERMISSIONS_RANGE = 0o100;
@@ -112,38 +109,15 @@ function reapStalePeerKey(path: string): void {
   }
 }
 
-function writeAllKeyBytes(fd: number, bytes: Uint8Array, temporary: string): void {
-  let offset = 0;
-  while (offset < bytes.byteLength) {
-    const written = writeSync(fd, bytes, offset, bytes.byteLength - offset);
-    if (written <= 0) {
-      throw new Error(`short zero-byte write to ${temporary}`);
-    }
-    offset += written;
-  }
-}
-
 function writeAtomicPeerKey(path: string, token: string): void {
   hasPrivateOwnedKey(path);
-  const temporary = `${path}.${crypto.randomUUID()}.tmp`;
   const bytes = new TextEncoder().encode(JSON.stringify({ peerToken: token }));
-  const { O_WRONLY, O_CREAT, O_EXCL, O_NOFOLLOW } = constants;
-  const fd = openSync(temporary, O_WRONLY + O_CREAT + O_EXCL + O_NOFOLLOW, PRIVATE_FILE);
-  let hasRenamed = false;
-  try {
-    try {
-      fchmodSync(fd, PRIVATE_FILE);
-      writeAllKeyBytes(fd, bytes, temporary);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
+  const replaced = replacePrivateFile(path, bytes, { mode: PRIVATE_FILE, unique: crypto.randomUUID() });
+  if (!replaced.ok) {
+    if (replaced.error.leftover !== undefined) {
+      process.stderr.write(`seatd-pipe: failed to remove ${replaced.error.leftover}\n`);
     }
-    renameSync(temporary, path);
-    hasRenamed = true;
-  } finally {
-    if (!hasRenamed) {
-      removePeerPathIfThere(temporary);
-    }
+    throw replaced.error.cause;
   }
 }
 

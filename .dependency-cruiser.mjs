@@ -11,6 +11,11 @@ const PIPE_SWITCH_RESULT = "^packages/protocol/src/verb-pipe-seat-results[.]ts$"
 const TERMINAL_STYLE = "^packages/screen-engine/src/terminal-style[.]policy[.]ts$";
 const PASTE_END_MARKER = "^packages/protocol/src/paste-end-marker[.]policy[.]ts$";
 const BOUNDED_RECORD = "^apps/feature-daemon/src/adapters/host-files/bounded-record[.]ts$";
+// The one whole-file private write and replace every app's host-files adapters use (exclusive temporary, synced,
+// renamed, folder synced), shared rather than a copy per app that drifts; an I/O helper, not a contract or an adapter.
+const PRIVATE_FILE = "^packages/host/src/files/private-file[.]ts$";
+// Its own integration test, which proves it on a real folder.
+const PRIVATE_FILE_TEST = "^packages/host/src/files/private-file[.]integration[.]test[.]ts$";
 
 /** @type {import("dependency-cruiser").IConfiguration} */
 export default {
@@ -138,17 +143,21 @@ export default {
 
     // ── runtime modules ─────────────────────────────────────────────────────
     { name: "node-only-in-host-files", severity: "error",
-      comment: "node:fs is the one exception, confined to the excepted host-files and transcripts adapters and @seatd/host's Linux and macOS reads (the socket lease left adapters/unix-socket for @seatd/host in the macOS plan's milestone 05; macOS's lease is a lock file opened with O_EXLOCK, milestone 12), and node:os's load average to the native build. 11-bun-native-policy.md",
-      from: { pathNot: `${SRC}adapters/(host-files|transcripts)/|^packages/host/src/(linux|darwin)/|^scripts/build-native[.]ts$` },
+      comment: "node:fs is the one exception, confined to the excepted host-files and transcripts adapters and @seatd/host's Linux and macOS reads (the socket lease left adapters/unix-socket for @seatd/host in the macOS plan's milestone 05; macOS's lease is a lock file opened with O_EXLOCK, milestone 12), and node:os's load average to the native build. The one file beside them is @seatd/host's whole-file private write (PRIVATE_FILE), which every app's host-files adapters share rather than each keep a copy that drifts; it is an I/O helper, not a contract or an adapter, kept out of the pure top level of @seatd/host and reachable only from host-files (private-file-for-host-files-only); its own integration test (PRIVATE_FILE_TEST) reads a real folder as the host-files tests do. 11-bun-native-policy.md",
+      from: { pathNot: `${SRC}adapters/(host-files|transcripts)/|^packages/host/src/(linux|darwin)/|${PRIVATE_FILE}|${PRIVATE_FILE_TEST}|^scripts/build-native[.]ts$` },
       to: { dependencyTypes: ["core"], pathNot: BUN_MODULE } },
     { name: "node-os-only-for-the-build-load", severity: "error",
       comment: "The native build reads the host's load through node:os, which Bun implements, on Linux and macOS alike; Bun has no API of its own for it and macOS has no /proc/loadavg. 11-bun-native-policy.md",
       from: { path: "^scripts/build-native[.]ts$" },
       to: { dependencyTypes: ["core"], pathNot: `^os$|${BUN_MODULE}` } },
     { name: "node-fs-only-in-fs-adapters", severity: "error",
-      comment: "Inside the excepted host-files and transcripts adapters and @seatd/host's Linux and macOS reads node:fs is still the only Node module, outside their integration tests and the _ helpers those tests share. 11-bun-native-policy.md",
-      from: { path: `${SRC}adapters/(host-files|transcripts)/|^packages/host/src/(linux|darwin)/`, pathNot: "[.](integration|e2e)[.]test[.]ts$|/_[^/]+[.]ts$" },
+      comment: "Inside the excepted host-files and transcripts adapters, @seatd/host's Linux and macOS reads and its whole-file private write, node:fs is still the only Node module, outside their integration tests and the _ helpers those tests share. 11-bun-native-policy.md",
+      from: { path: `${SRC}adapters/(host-files|transcripts)/|^packages/host/src/(linux|darwin)/|${PRIVATE_FILE}`, pathNot: "[.](integration|e2e)[.]test[.]ts$|/_[^/]+[.]ts$" },
       to: { dependencyTypes: ["core"], pathNot: `^fs$|${BUN_MODULE}` } },
+    { name: "private-file-for-host-files-only", severity: "error",
+      comment: "Only an app's host-files adapters, and the module's own integration test, reach @seatd/host's whole-file private write, so it stays the one way a file is written whole and never becomes a general file API. ast-grep's one-atomic-replace holds that nothing else writes a file whole.",
+      from: { pathNot: `${SRC}adapters/host-files/|${PRIVATE_FILE_TEST}` },
+      to: { path: PRIVATE_FILE } },
     { name: "bun-modules-outside-adapters", severity: "error",
       from: { path: `${SRC}(kernel|features|extensions|server)/`, pathNot: `${TEST}|${WEB_RUNTIME}` },
       to: { dependencyTypes: ["core"], path: BUN_MODULE } },

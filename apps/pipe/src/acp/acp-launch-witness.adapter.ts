@@ -1,10 +1,12 @@
 import {
   announceLaunchSync,
-  announceLegacyLaunchSync,
-  createLaunchWitnessDirSync,
   readLaunchRecordSync,
   removeLaunchWitnessDirSync,
 } from "../adapters/host-files/launch-witness-files.adapter.ts";
+import {
+  announceLegacyLaunchSync,
+  createLaunchWitnessDirSync,
+} from "../adapters/host-files/launch-witness-folder.adapter.ts";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
 import { hostBootId, hostPidDomain } from "../composition/platform.ts";
 import { ACP_LAUNCH_HOOK_FLAG, ACP_LAUNCH_START_FLAG } from "../pipe/pipe-model-launch.policy.ts";

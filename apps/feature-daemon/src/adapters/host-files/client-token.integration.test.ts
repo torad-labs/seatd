@@ -174,7 +174,7 @@ describe("client token repository, when a step fails", () => {
   test("never truncates or removes a file it did not create", () => {
     withTempDirectory((directory) => {
       const path = join(directory, "host.token");
-      const foreign = `${path}.tmp-${KNOWN_TEMP_NAME}`;
+      const foreign = `${path}.${KNOWN_TEMP_NAME}.tmp`;
       writeFileSync(foreign, "somebody else's file");
       const repository = createClientTokenRepository({ root: absolute(directory), ids: knownIds });
 
@@ -182,7 +182,7 @@ describe("client token repository, when a step fails", () => {
 
       expect(result).toMatchObject({ ok: false, error: { step: "writeTemp", path } });
       expect(readFileSync(foreign, "utf8")).toBe("somebody else's file");
-      expect(readdirSync(directory)).toEqual([`host.token.tmp-${KNOWN_TEMP_NAME}`]);
+      expect(readdirSync(directory)).toEqual([`host.token.${KNOWN_TEMP_NAME}.tmp`]);
     });
   });
 
