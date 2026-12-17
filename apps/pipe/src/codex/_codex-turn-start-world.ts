@@ -11,15 +11,21 @@ import { runCodexSession } from "./codex-session.service.ts";
 /*
  * A Codex session whose app-server holds `turn/started` back until the test sends it, as codex-cli 0.170.0 sends it
  * 130-260 ms after `turn/start`'s answer on a thread's first turn, and can hold that answer too. Turns are numbered
- * `turn-1`, `turn-2`, … in the order Codex is given them. What Codex does with a `turn/interrupt` it takes for a running
- * turn is the world's `onInterrupt`: stop the turn, end it first and then refuse, or refuse while it runs.
+ * `turn-1`, `turn-2`, … in the order Codex is given them. What Codex does with a `turn/interrupt` for a turn it has
+ * started is the world's `onInterrupt`: stop it; or, the turn having just ended, refuse after its `turn/completed`
+ * (`ends-first`) or before it, the test sending the turn's end (`ended`). A world given an earlier conversation another
+ * model ran resumes it, so Codex is handed it in a silent turn before the person's first.
  */
 
 /** What Codex does with a `turn/interrupt` for a turn it has started. */
-type OnInterrupt = "stops" | "ends-first" | "refuses";
+type OnInterrupt = "stops" | "ends-first" | "ended";
 
-/** A refusal Codex 0.170.0 never gives for a running turn, for a world where it refuses one anyway. */
-const UNEXPECTED_REFUSAL = { code: -32_603, message: "interrupt is not available now" } as const;
+interface StartWorldOptions {
+  readonly isAnswerHeld: boolean;
+  readonly onInterrupt: OnInterrupt;
+  /** The transcript of a conversation another model ran, which the session resumes. */
+  readonly earlier?: string;
+}
 
 interface StartWorld {
   readonly codex: FakeCodex;
@@ -44,8 +50,8 @@ function completion(turnId: string, status: string, error?: string): JsonRecord 
 }
 
 function interruptAnswer(codex: FakeCodex, turnId: string, onInterrupt: OnInterrupt): AcpAnswer {
-  if (onInterrupt === "refuses") {
-    return { kind: "refused", ...UNEXPECTED_REFUSAL };
+  if (onInterrupt === "ended") {
+    return { kind: "refused", ...NO_ACTIVE_TURN };
   }
   if (onInterrupt === "ends-first") {
     codex.emit(completion(turnId, "completed"));
@@ -56,13 +62,13 @@ function interruptAnswer(codex: FakeCodex, turnId: string, onInterrupt: OnInterr
 }
 
 function startWorldCodex(
-  options: { readonly isAnswerHeld: boolean; readonly onInterrupt: OnInterrupt },
+  options: StartWorldOptions,
   answers: Map<number, PromiseWithResolvers<void>>,
 ): FakeCodex {
   let turns = 0;
   return createFakeCodex(
     async (method, params, codex): Promise<AcpAnswer> => {
-      if (method === "thread/start") {
+      if (method === "thread/start" || method === "thread/resume") {
         return { kind: "result", result: { thread: { id: "thread-1" } } };
       }
       if (method === "turn/start") {
@@ -84,12 +90,19 @@ function startWorldCodex(
   );
 }
 
-function sessionDeps(world: Pick<StartWorld, "codex" | "emitted" | "logs">): CodexSessionDeps {
+function sessionDeps(
+  world: Pick<StartWorld, "codex" | "emitted" | "logs">,
+  earlier: string | undefined,
+): CodexSessionDeps {
   let seq = 0;
+  let session = "--session-id=desktop-turn-start";
+  if (earlier !== undefined) {
+    session = "--resume=desktop-turn-start";
+  }
   return {
     cwd: "/workspace/project",
     prefix: CODEX_MODEL_PREFIX,
-    launch: parseClaudeArgs(["--model=claude-oai--6.2-sol", "--session-id=desktop-turn-start"]),
+    launch: parseClaudeArgs(["--model=claude-oai--6.2-sol", session]),
     now: () => Date.now(),
     uuid: (): string => {
       seq += 1;
@@ -105,21 +118,18 @@ function sessionDeps(world: Pick<StartWorld, "codex" | "emitted" | "logs">): Cod
     startSdkBridge: () =>
       Promise.resolve({ urlPrefix: "http://127.0.0.1:1/mcp", token: "t", close: (): void => undefined }),
     openTranscript: () => ({
-      readExisting: () => Promise.resolve(undefined),
+      readExisting: () => Promise.resolve(earlier),
       appendLine: (): Promise<void> => Promise.resolve(),
     }),
     openSessionRecord: () => ({ write: () => Promise.resolve(), remove: () => Promise.resolve() }),
   };
 }
 
-function openStartWorld(options: {
-  readonly isAnswerHeld: boolean;
-  readonly onInterrupt: OnInterrupt;
-}): StartWorld {
+function openStartWorld(options: StartWorldOptions): StartWorld {
   const answers = new Map<number, PromiseWithResolvers<void>>();
   const parts = { codex: startWorldCodex(options, answers), emitted: [], logs: [] };
   const stdin = createLineStream();
-  const running = runCodexSession(sessionDeps(parts), stdin.iterable);
+  const running = runCodexSession(sessionDeps(parts, options.earlier), stdin.iterable);
   const answerTurnStart = (turn: number): void => answers.get(turn)?.resolve();
   return { ...parts, stdin, running, answerTurnStart };
 }
@@ -136,12 +146,17 @@ function resultsOf(world: StartWorld): readonly JsonRecord[] {
   return world.emitted.filter((frame) => frame.type === "result");
 }
 
-/** The session is initialized and Codex is given the person's message `u-1` as `turn-1`. */
+/** The session is initialized and Codex is given its first turn: `u-1`, or the handoff before it. */
 async function firstTurnGiven(world: StartWorld): Promise<void> {
   world.stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(world.emitted, "init-1") !== undefined, "initialize answered");
   world.stdin.push(userLine("u-1"));
-  await waitUntil(() => callsOf(world, "turn/start").length === 1, "turn/start for u-1");
+  await waitUntil(() => callsOf(world, "turn/start").length === 1, "the first turn/start");
+}
+
+/** The text of what Codex was given in its `turn`-th turn (from 1). */
+function inputOf(world: StartWorld, turn: number): string {
+  return JSON.stringify(callsOf(world, "turn/start")[turn - 1]?.input ?? null);
 }
 
 /** The person presses Stop, and Desktop's answer comes at once. */
@@ -155,15 +170,15 @@ async function closeWorld(world: StartWorld): Promise<void> {
   await world.running;
 }
 
-export type { OnInterrupt, StartWorld };
+export type { OnInterrupt, StartWorld, StartWorldOptions };
 export {
   callsOf,
   closeWorld,
   completion,
   firstTurnGiven,
+  inputOf,
   openStartWorld,
   pressStop,
   resultsOf,
-  UNEXPECTED_REFUSAL,
   userLine,
 };

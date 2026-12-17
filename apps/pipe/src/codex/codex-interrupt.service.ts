@@ -21,10 +21,14 @@ import { noteStopRefused } from "./codex-turn-completion.service.ts";
  *   ends with the turn (`endActiveTurn`). Desktop is told the turn's end as Codex gave it, its error included.
  * - Codex dies first: the turn ends failed with Codex's exit as its reason (`endTurnAsLost`), and the owed stop with it.
  * - A Send now's stop is withdrawn with its message (`codex-stop.service.ts`); a Stop is not withdrawn.
+ * - Codex stays alive and never says `turn/started`: the stop stays owed and the turn runs on, as before this rule,
+ *   when the one stop sent early was refused and changed nothing.
  *
- * Once sent, Codex refuses a stop only for a turn it is no longer running: the turn ended between `turn/started` and
- * the stop, and its `turn/completed` gives Desktop the turn's own end. A refusal while the turn still runs is noted as
- * that turn's reason, so its end says the stop was refused rather than that it was stopped.
+ * Once sent, Codex refuses a stop only for a turn it is no longer running (codex-cli 0.170.0 refuses one for a turn
+ * already ended): the turn ended between `turn/started` and the stop, whichever of the refusal and Codex's
+ * `turn/completed` reaches the session first. The refusal is kept with the turn, and the turn's end is what
+ * `turn/completed` says: completed, failed with Codex's reason, or stopped; the refusal is the reason only for a turn
+ * whose end says it did not complete and gives no reason of its own (`codex-turn-outcomes.policy.ts`).
  */
 
 /** Sends `turn/interrupt` for `turn`, which Codex has started, to the Codex `live` that runs it. */

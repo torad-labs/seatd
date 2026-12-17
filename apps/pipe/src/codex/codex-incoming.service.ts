@@ -1,9 +1,9 @@
-import type { AcpConnection, JsonRecord, JsonValue, ToolCard } from "../acp/acp.types.ts";
+import type { JsonRecord, JsonValue, ToolCard } from "../acp/acp.types.ts";
 import { canUseToolRequest } from "../acp/acp-control-frames.policy.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
 import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
-import type { CodexLineState, CodexState } from "./codex.types.ts";
+import type { CodexConnection, CodexLineState, CodexState } from "./codex.types.ts";
 import { compactCodexThread } from "./codex-compaction.service.ts";
 import { detachDeadCodexSession, JSON_RPC_INTERNAL_ERROR } from "./codex-events.service.ts";
 import { sendOwedStop } from "./codex-interrupt.service.ts";
@@ -248,7 +248,7 @@ function dispatchCodexLine(state: CodexLineState, line: LiveLine): Promise<void>
   return HANDLERS(decision.kind)(state, line, decision);
 }
 
-function drainCodexIncoming(state: CodexState, connection: AcpConnection): void {
+function drainCodexIncoming(state: CodexState, connection: CodexConnection): void {
   void (async (): Promise<void> => {
     try {
       let hasBeenLive = false;

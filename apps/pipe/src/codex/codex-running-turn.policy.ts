@@ -16,6 +16,11 @@ interface TurnOutcome {
   readonly error: string | undefined;
   /** The reason Codex's `error` notice gave for the turn, which is not always why it ended. */
   readonly noticed?: string | undefined;
+  /**
+   * Why Codex refused to stop the turn. Codex refuses a stop only for a turn it is no longer running, so this says why
+   * a turn ended only when its own end does not say it completed.
+   */
+  readonly stopRefused?: string | undefined;
 }
 
 const ENDS: unique symbol = Symbol("ends the running turn");

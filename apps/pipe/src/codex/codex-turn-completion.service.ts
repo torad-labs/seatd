@@ -22,7 +22,7 @@ import {
  */
 
 function noReports(): NonNullable<CodexLineState["turnReports"]> {
-  return { early: new Map(), started: new Set(), errors: new Map() };
+  return { early: new Map(), started: new Set(), errors: new Map(), stopsRefused: new Map() };
 }
 
 function reportsOf(state: CodexLineState): NonNullable<CodexLineState["turnReports"]> {
@@ -41,7 +41,8 @@ function endActiveTurn(state: CodexLineState, outcome: TurnOutcome): void {
 }
 
 function withNoticedReason(state: CodexLineState, turnId: string, outcome: TurnOutcome): TurnOutcome {
-  return { ...outcome, noticed: reportsOf(state).errors.get(turnId) };
+  const { errors, stopsRefused } = reportsOf(state);
+  return { ...outcome, noticed: errors.get(turnId), stopRefused: stopsRefused.get(turnId) };
 }
 
 /** A turn is about to be started: it is the running turn, and nothing Codex said of earlier turns carries over to it. */
@@ -58,13 +59,12 @@ function noteTurnError(state: CodexLineState, turnId: string, message: string): 
 }
 
 /**
- * Codex refused to stop `turn` while it still runs: the turn goes on to its own end, and that end says the stop was
- * refused, unless Codex gave a reason of its own first.
+ * Codex refused to stop `turn`, which it does only for a turn that has already ended: kept with the turn's outcome, it
+ * is the turn's reason only if Codex's own end for it does not say it completed (`codex-turn-outcomes.policy.ts`).
  */
 function noteStopRefused(state: CodexLineState, turn: StartedTurn, why: string): void {
-  const { errors } = reportsOf(state);
-  if (state.activeTurnStarted?.id === turn.id && !errors.has(turn.id)) {
-    errors.set(turn.id, why);
+  if (state.activeTurnStarted?.id === turn.id) {
+    reportsOf(state).stopsRefused.set(turn.id, why);
   }
 }
 

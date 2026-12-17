@@ -20,10 +20,15 @@ interface TurnEnd {
   readonly error: string | undefined;
 }
 
-/** Why the turn ended badly: the error Codex gave the turn, and the reason its `error` notice gave before it ended. */
+/**
+ * Why the turn ended badly: the error Codex gave the turn, the reason its `error` notice gave before it ended, and
+ * Codex's refusal to stop it. Codex refuses a stop only for a turn that has already ended, so the refusal is no reason
+ * for a turn Codex says completed or was stopped, and comes last for one it says did not complete.
+ */
 interface Reasons {
   readonly own: string | undefined;
   readonly noticed: string | undefined;
+  readonly stopRefused: string | undefined;
 }
 
 type EndOf = (reasons: Reasons) => TurnEnd;
@@ -38,6 +43,7 @@ function withReason(what: string, reason: string | undefined): string {
 const END_OF = readerOf<CodexTurnStatus, EndOf>(
   namingEvery<CodexTurnStatus, EndOf>()([
     // A completed turn carries no error in the protocol; one that does, or that Codex's notice said failed, is an error.
+    // A stop Codex refused is not one: it refused because the turn had already ended, as this says.
     [
       "completed",
       ({ own, noticed }: Reasons): TurnEnd => {
@@ -54,19 +60,22 @@ const END_OF = readerOf<CodexTurnStatus, EndOf>(
     ],
     [
       "failed",
-      ({ own, noticed }: Reasons): TurnEnd => ({
+      ({ own, noticed, stopRefused }: Reasons): TurnEnd => ({
         isSuccess: false,
         stopReason: "end_turn",
-        error: own ?? noticed ?? "codex ended the turn as failed and gave no reason",
+        error: own ?? noticed ?? stopRefused ?? "codex ended the turn as failed and gave no reason",
       }),
     ],
     // A turn Codex ends while calling it still in progress contradicts itself; it did not finish.
     [
       "inProgress",
-      ({ own, noticed }: Reasons): TurnEnd => ({
+      ({ own, noticed, stopRefused }: Reasons): TurnEnd => ({
         isSuccess: false,
         stopReason: "end_turn",
-        error: withReason("codex ended the turn while reporting it still in progress", own ?? noticed),
+        error: withReason(
+          "codex ended the turn while reporting it still in progress",
+          own ?? noticed ?? stopRefused,
+        ),
       }),
     ],
   ]),
@@ -97,14 +106,14 @@ function turnOutcomeOf(params: JsonRecord): {
 function turnEndOf(outcome: TurnOutcome): TurnEnd {
   const { status } = outcome;
   if (status !== undefined && isCodexTurnStatus(status)) {
-    return END_OF(status)({ own: outcome.error, noticed: outcome.noticed });
+    return END_OF(status)({ own: outcome.error, noticed: outcome.noticed, stopRefused: outcome.stopRefused });
   }
   return {
     isSuccess: false,
     stopReason: "end_turn",
     error: withReason(
       `codex ended the turn with a status this session does not know (${status ?? "none"})`,
-      outcome.error ?? outcome.noticed,
+      outcome.error ?? outcome.noticed ?? outcome.stopRefused,
     ),
   };
 }

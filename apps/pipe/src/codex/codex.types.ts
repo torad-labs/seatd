@@ -1,4 +1,5 @@
 import type {
+  AcpAnswer,
   AcpConnection,
   AcpMcpServer,
   AcpSessionMapStore,
@@ -44,7 +45,7 @@ interface CodexSessionDeps {
   log(line: string): void;
   startCodex(
     options: CodexStartOptions,
-  ): Promise<{ readonly connection: AcpConnection | undefined; readonly reason: string }>;
+  ): Promise<{ readonly connection: CodexConnection | undefined; readonly reason: string }>;
   startSdkBridge(options: SdkBridgeOptions): Promise<SdkBridgeHandle>;
   openTranscript(sessionId: string): TranscriptStore;
   openSessionRecord(sessionId: string): SessionRecordStore;
@@ -66,16 +67,41 @@ interface PendingMcp {
 
 /**
  * What Codex said of turns the session has not named yet: completions by turn id, the turns it said `turn/started`
- * for, and error notices' reasons.
+ * for, and error notices' reasons; and why it refused to stop a turn.
  */
 interface TurnReports {
   readonly early: Map<string, TurnOutcome>;
   readonly started: Set<string>;
   readonly errors: Map<string, string>;
+  readonly stopsRefused: Map<string, string>;
+}
+
+/**
+ * The methods this session asks of `codex app-server`, from codex-cli 0.170.0's `ClientRequest`, and the one notice it
+ * sends. A method is sent only by a name in this table: a name built at run time, or one Codex does not take, does not
+ * compile. `turn/interrupt` is sent from one function alone (ast-grep rule codex-interrupts-a-started-turn).
+ */
+type CodexClientMethod =
+  | "initialize"
+  | "thread/start"
+  | "thread/resume"
+  | "thread/read"
+  | "config/read"
+  | "model/list"
+  | "turn/start"
+  | "turn/interrupt";
+type CodexClientNotice = "initialized";
+
+/** The JSON-RPC connection to `codex app-server`, which sends only what Codex takes (`CodexClientMethod`). */
+interface CodexConnection extends Omit<AcpConnection, "request" | "post" | "notify" | "notifyFlushed"> {
+  request(method: CodexClientMethod, params: JsonRecord): Promise<AcpAnswer>;
+  post(method: CodexClientMethod, params: JsonRecord): number | undefined;
+  notify(method: CodexClientNotice, params: JsonRecord): boolean;
+  notifyFlushed?(method: CodexClientNotice, params: JsonRecord): Promise<boolean>;
 }
 
 interface LiveCodex {
-  readonly connection: AcpConnection;
+  readonly connection: CodexConnection;
   readonly threadId: string;
   readonly sessionId: string;
   readonly transcript: TranscriptStore;
@@ -195,6 +221,8 @@ type CodexLineState = Omit<CodexState, "live">;
 
 export type {
   CodexAsked,
+  CodexClientMethod,
+  CodexConnection,
   CodexHandoff,
   CodexLineState,
   CodexSessionDeps,
