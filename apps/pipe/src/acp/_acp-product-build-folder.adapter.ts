@@ -4,6 +4,11 @@ import { makeSharedFolder } from "./_acp-owned-processes.ts";
  * The folder a test process builds the packaged launcher into (`_acp-product-build.adapter.ts`): its own, made
  * exclusively under a name no other process has, so no two runs, of one checkout or of many, ever share or replace one.
  *
+ * The name says who owns the folder: the owner's process number and start time (read from `ps` in one fixed zone and
+ * locale, so the text is the same whoever reads it), then a random part. The make is atomic, so the claim and the
+ * owner's identity come into being together; no folder exists whose owner is not in its name, and nothing is read from
+ * inside it to learn who owns it.
+ *
  * Its removal belongs to a helper that outlives the tests and is tied to the process by a pipe, never by a number: a
  * `sh` started when this module is evaluated (no test is running then, so Bun does not count it a dangling process
  * and end it), whose standard input is a pipe from this process. When that pipe closes, however this process ended, a
@@ -11,21 +16,23 @@ import { makeSharedFolder } from "./_acp-owned-processes.ts";
  * system has given to another process is never at risk. It is unreferenced, so it keeps `bun test` from exiting no more
  * than the pipe does.
  *
- * Were the helper itself killed, the folder stays, and the next build of any process of this user removes it: the folder
- * records its owner's process number and start time (read from `ps` in one fixed zone and locale, so the text is the
- * same whoever reads it), and one whose owner is no longer that process is removed. A folder
- * whose owner cannot be read is never removed.
+ * Were the helper killed, or did a kill come while the make was still running (so the helper removed nothing yet), the
+ * folder stays, and the next build of any process of this user removes it: its name carries an owner that is no longer
+ * that process. A name that carries no readable owner is never removed.
  */
 
 const PREFIX = `seatd-acp-product-build-${process.getuid?.() ?? 0}-`;
-const OWNER_FILE = "owner";
-const OWNER_RECORD = /^(?<pid>\d+) (?<start>.+)$/u;
 /** Where build folders are made unless a claim names another place, as this adapter's own tests do. */
 const DEFAULT_ROOT = "/tmp";
-const NAME = `${PREFIX}${crypto.randomUUID()}`;
+const UNKNOWN_START = "unknown";
+const NOT_PATH_SAFE = /[^A-Za-z0-9]+/gu;
+const FOLDER_NAME = new RegExp(
+  `^${PREFIX}(?<pid>\\d+)-(?<start>[A-Za-z0-9_]+)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$`,
+  "u",
+);
 
 /** The kinds of trouble this adapter can meet; each is said once. */
-type Trouble = "remover" | "start" | "owner" | "listing";
+type Trouble = "remover" | "start" | "listing";
 const said = new Set<Trouble>();
 
 /**
@@ -43,33 +50,6 @@ function sayTrouble(kind: Trouble, what: string, error: unknown): void {
 function isMissing(error: unknown): boolean {
   return error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR");
 }
-
-/**
- * Starts the helper at module evaluation, before the folder's place is known: it first reads that place as a line from
- * its standard input, and removes `name` there once the input closes. A process that ends before the claim sent the
- * place has nothing to remove.
- */
-function startRemover(name: string): Bun.Subprocess<"pipe", "ignore", "ignore"> | undefined {
-  try {
-    const remover = Bun.spawn({
-      cmd: ["sh", "-c", 'read -r root && cat >/dev/null && rm -rf -- "$root/$1"', "sh", name],
-      stdin: "pipe",
-      stdout: "ignore",
-      stderr: "ignore",
-      detached: true,
-    });
-    remover.unref();
-    remover.stdin.unref?.();
-    return remover;
-  } catch (error: unknown) {
-    sayTrouble("remover", "the helper that removes this run's folder did not start", error);
-    return undefined;
-  }
-}
-
-const remover = startRemover(NAME);
-/** The place this process's folder was claimed in; the helper was told it once and holds to it. */
-let claimedRoot: string | undefined;
 
 type Start =
   | { readonly kind: "at"; readonly value: string }
@@ -106,27 +86,66 @@ function startOf(pid: number): Start {
   return { kind: "unknown" };
 }
 
-/** Whether the folder's recorded owner is no longer that process. Unreadable, or unsure, is not gone. */
-async function isOwnerGone(folder: string): Promise<boolean> {
-  let record: string;
-  try {
-    record = await Bun.file(`${folder}/${OWNER_FILE}`).text();
-  } catch (error: unknown) {
-    if (!isMissing(error)) {
-      sayTrouble("owner", `the owner of ${folder} could not be read`, error);
-    }
-    return false;
+/** A start as a part of a folder's name. */
+function tokenOfStart(value: string): string {
+  return value.replace(NOT_PATH_SAFE, "_");
+}
+
+/** The start of process `pid` as a part of a folder's name; `unknown` when the system does not say. */
+function startTokenOf(pid: number): string {
+  const start = startOf(pid);
+  if (start.kind === "at") {
+    return tokenOfStart(start.value);
   }
-  const owner = OWNER_RECORD.exec(record.trim())?.groups;
-  if (owner?.pid === undefined || owner.start === undefined) {
+  return UNKNOWN_START;
+}
+
+/** The name of a folder owned by process `pid` that started as `token` says. */
+function nameOf(pid: number, token: string): string {
+  return `${PREFIX}${pid}-${token}-${crypto.randomUUID()}`;
+}
+
+const NAME = nameOf(process.pid, startTokenOf(process.pid));
+
+/**
+ * Starts the helper at module evaluation, before the folder's place is known: it first reads that place as a line from
+ * its standard input, exactly as sent, and removes `name` there once the input closes. A process that ends before the
+ * claim sent the place has nothing to remove.
+ */
+function startRemover(name: string): Bun.Subprocess<"pipe", "ignore", "ignore"> | undefined {
+  try {
+    const remover = Bun.spawn({
+      cmd: ["sh", "-c", 'IFS= read -r root && cat >/dev/null && rm -rf -- "$root/$1"', "sh", name],
+      stdin: "pipe",
+      stdout: "ignore",
+      stderr: "ignore",
+      detached: true,
+    });
+    remover.unref();
+    remover.stdin.unref?.();
+    return remover;
+  } catch (error: unknown) {
+    sayTrouble("remover", "the helper that removes this run's folder did not start", error);
+    return undefined;
+  }
+}
+
+const remover = startRemover(NAME);
+/** The place this process's folder was claimed in; the helper was told it once and holds to it. */
+let claimedRoot: string | undefined;
+
+/** Whether the folder's name carries an owner that is no longer that process. A name without one, or unsure, is not gone. */
+function isOwnerGone(folder: string): boolean {
+  const owner = FOLDER_NAME.exec(folder.slice(folder.lastIndexOf("/") + 1))?.groups;
+  if (owner?.pid === undefined || owner.start === undefined || owner.start === UNKNOWN_START) {
     return false;
   }
   const now = startOf(Number(owner.pid));
-  return now.kind === "none" || (now.kind === "at" && now.value !== owner.start);
+  return now.kind === "none" || (now.kind === "at" && tokenOfStart(now.value) !== owner.start);
 }
 
-/** Removes the build folders of this user whose owner is gone: what a killed helper left. */
-async function removeLeftovers(root: string): Promise<void> {
+/** Removes the build folders of this user whose owner is gone: what a killed helper or a kill during the make left. */
+function removeLeftovers(root: string): void {
   let found: string[];
   try {
     found = [...new Bun.Glob(`${PREFIX}*`).scanSync({ cwd: root, onlyFiles: false, absolute: true })];
@@ -137,14 +156,17 @@ async function removeLeftovers(root: string): Promise<void> {
     return;
   }
   for (const folder of found) {
-    if (folder !== `${root}/${NAME}` && (await isOwnerGone(folder))) {
+    if (folder !== `${root}/${NAME}` && isOwnerGone(folder)) {
       // `rm -rf` does not mind a folder another run has just removed; nothing it says can fail this claim.
       Bun.spawnSync(["rm", "-rf", "--", folder], { stdout: "ignore", stderr: "ignore" });
     }
   }
 }
 
-/** Tells the helper where the folder will be, before it exists, so a kill at any point after leaves nothing unowned. */
+/**
+ * Tells the helper where the folder will be, before it exists, so a kill at any point after leaves nothing unowned. A
+ * helper that is gone cannot be told: that is a trouble said, never a failed claim.
+ */
 async function tellRemover(root: string): Promise<void> {
   if (claimedRoot !== undefined) {
     if (claimedRoot !== root) {
@@ -153,28 +175,33 @@ async function tellRemover(root: string): Promise<void> {
     return;
   }
   claimedRoot = root;
-  if (remover !== undefined) {
+  if (remover === undefined) {
+    return;
+  }
+  try {
+    // A pipe whose reader has ended may take the write without a word, so the helper's own end is looked at first.
+    if (remover.exitCode !== null || remover.signalCode !== null) {
+      throw new Error(`it ended (${remover.signalCode ?? remover.exitCode})`);
+    }
     remover.stdin.write(`${root}\n`);
     await remover.stdin.flush();
+  } catch (error: unknown) {
+    sayTrouble("remover", "the helper that removes this run's folder could not be told where it is", error);
   }
 }
 
-/** This process's build folder in `root` (an absolute path to a folder that exists), made now and exclusively, with its owner recorded. */
+/** This process's build folder in `root` (an absolute path to a folder that exists), made now and exclusively. */
 async function claimBuildFolder(root: string = DEFAULT_ROOT): Promise<string> {
   if (!root.startsWith("/") || root.includes("\n")) {
     throw new Error(`a build folder is claimed in an absolute path of one line, not ${JSON.stringify(root)}`);
   }
   const folder = `${root}/${NAME}`;
   await tellRemover(root);
-  await removeLeftovers(root);
+  removeLeftovers(root);
   // A folder of this name is this process's own earlier build, made again after it was lost.
   Bun.spawnSync(["rm", "-rf", "--", folder]);
   makeSharedFolder(folder);
-  const mine = startOf(process.pid);
-  if (mine.kind === "at") {
-    await Bun.write(`${folder}/${OWNER_FILE}`, `${process.pid} ${mine.value}`);
-  }
   return folder;
 }
 
-export { claimBuildFolder, PREFIX };
+export { claimBuildFolder, nameOf, PREFIX, startTokenOf };
