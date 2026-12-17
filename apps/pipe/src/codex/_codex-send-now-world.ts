@@ -7,7 +7,7 @@ import {
   type LineStream,
 } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import type { JsonRecord } from "../acp/acp.types.ts";
+import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { stringField, wireObject } from "../acp/acp-json.policy.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
@@ -23,7 +23,7 @@ import { runCodexSession } from "./codex-session.service.ts";
 
 const HANDOFF = "handoff";
 const RENAME = "rename";
-const MESSAGE_UUID = /u-\d+/u;
+const MESSAGE_UUID = /u-\d+/gu;
 
 /** A conversation another model ran, so the session hands it to Codex in a silent turn before the person's. */
 const EARLIER_CONVERSATION = [
@@ -62,6 +62,8 @@ interface Edges {
   startCodex(call: number, codex: FakeAgy): Promise<FakeAgy | undefined>;
   writeRecord(isBusy: boolean): Promise<void>;
   rename(): Promise<void>;
+  /** Codex answers its `turn`-th `turn/start` (from 1) once this settles. */
+  answerTurnStart(turn: number): Promise<void>;
 }
 
 interface World {
@@ -79,10 +81,12 @@ const DEFAULT_EDGES: Edges = {
   startCodex: (_call: number, codex: FakeAgy): Promise<FakeAgy | undefined> => Promise.resolve(codex),
   writeRecord: (): Promise<void> => Promise.resolve(),
   rename: (): Promise<void> => Promise.resolve(),
+  answerTurnStart: (): Promise<void> => Promise.resolve(),
 };
 
+/** What a turn was given: its message, the last one named in its input (a message stopped before it comes first). */
 function givenOf(input: string): string {
-  const uuid = MESSAGE_UUID.exec(input)?.[0];
+  const uuid = input.match(MESSAGE_UUID)?.at(-1);
   if (uuid === undefined && input.includes("Prior prompt")) {
     return HANDOFF;
   }
@@ -94,9 +98,9 @@ function completion(turnId: string, status: string): JsonRecord {
 }
 
 /** Codex's app-server: each turn runs until `turn/interrupt` stops it or the test ends it. */
-function fakeCodex(given: string[], ended: Set<string>): FakeAgy {
+function fakeCodex(given: string[], ended: Set<string>, edges: Edges): FakeAgy {
   let turns = 0;
-  return createFakeAgy((method, params, self) => {
+  return createFakeAgy(async (method, params, self) => {
     if (method === "initialize") {
       return { kind: "result", result: { userAgent: "codex/0.170.0" } };
     }
@@ -105,8 +109,10 @@ function fakeCodex(given: string[], ended: Set<string>): FakeAgy {
     }
     if (method === "turn/start") {
       turns += 1;
+      const turn = turns;
       given.push(givenOf(JSON.stringify(params.input)));
-      return { kind: "result", result: { turn: { id: `turn-${turns}` } } };
+      await edges.answerTurnStart(turn);
+      return { kind: "result", result: { turn: { id: `turn-${turn}` } } };
     }
     if (method === "turn/interrupt") {
       const turnId = stringField(params, "turnId") ?? "";
@@ -158,7 +164,7 @@ function sessionDeps(edges: Edges, world: Omit<World, "running" | "stdin">): Cod
 function openWorld(edges: Edges): World {
   const given: string[] = [];
   const ended = new Set<string>();
-  const parts = { codex: fakeCodex(given, ended), emitted: [], given, ended };
+  const parts = { codex: fakeCodex(given, ended, edges), emitted: [], given, ended };
   const stdin = createLineStream();
   const running = runCodexSession(sessionDeps(edges, parts), stdin.iterable);
   return { ...parts, stdin, running };
@@ -197,6 +203,11 @@ function interruptedTurns(world: World): readonly (string | undefined)[] {
     .map((call) => stringField(call.params, "turnId"));
 }
 
+/** The input of each turn Codex was given, in order. */
+function turnInputs(world: World): readonly (JsonValue | undefined)[] {
+  return world.codex.calls.filter((call) => call.method === "turn/start").map((call) => call.params.input);
+}
+
 function resultsOf(world: World): readonly JsonRecord[] {
   return world.emitted.filter((frame) => frame.type === "result");
 }
@@ -217,11 +228,15 @@ function turnIdOf(expected: readonly string[], given: string): string {
   return `turn-${expected.filter((entry) => entry !== RENAME).indexOf(given) + 1}`;
 }
 
-/** Ends each turn Codex is given as it starts, except one the session itself is stopping. */
+/**
+ * Ends each turn Codex is given as it starts, except one the session itself is stopping, until every message has its
+ * answer; `answeredBefore` messages were answered without being given to Codex.
+ */
 async function finishEveryTurn(
   world: World,
   expected: readonly string[],
   stopped: string | undefined,
+  answeredBefore = 0,
 ): Promise<void> {
   const turns = expected.filter((entry) => entry !== RENAME);
   for (const [at, given] of turns.entries()) {
@@ -237,7 +252,7 @@ async function finishEveryTurn(
     }
   }
   const messages = turns.filter((entry) => entry !== HANDOFF).length;
-  await waitUntil(() => resultsOf(world).length === messages, "every message answered");
+  await waitUntil(() => resultsOf(world).length === messages + answeredBefore, "every message answered");
 }
 
 export type { Edges, World };
@@ -257,5 +272,6 @@ export {
   resultsOf,
   sendNowLine,
   turnIdOf,
+  turnInputs,
   userLine,
 };

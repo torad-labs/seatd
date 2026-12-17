@@ -3,6 +3,7 @@ import { unsupportedReplyOf } from "../acp/acp-desktop-commands.policy.ts";
 import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
 import { appendUserSessionTitle } from "../acp/acp-session-title.service.ts";
 import type { CodexAsked, CodexState } from "./codex.types.ts";
+import { withdrawSentNow } from "./codex-stop.service.ts";
 
 /*
  * Handlers for the requests a Codex session serves itself (`codex-request-decisions.policy.ts` says when each runs):
@@ -31,6 +32,7 @@ function cancelQueuedCodexMessage(state: CodexState, { requestId, request }: Cod
     return;
   }
   state.queued.splice(at, 1);
+  withdrawSentNow(state, messageUuid);
   state.live?.drawer.recordQueueOperation({
     operation: "remove",
     commandUuid: messageUuid,

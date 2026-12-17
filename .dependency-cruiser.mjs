@@ -33,6 +33,14 @@ export default {
       comment: "Only the agy state adapter reads agy's SQLite database; the daemon store is not a pipe dependency. 37-splice-bundled-seatd.md 7.2",
       from: { path: "^apps/pipe/", pathNot: "^apps/pipe/src/adapters/agy-state/" },
       to: { path: "^bun:sqlite$" } },
+    { name: "codex-decides-by-its-own-table", severity: "error",
+      comment: "The Codex translator decides Desktop's requests by its own tables over the name codexRequestNameOf gives; the Gemini translator's reader (requestNameOf) would hand it a name to compare outside them. ast-grep rule codex-requests-by-table.",
+      from: { path: "^apps/pipe/src/codex/", pathNot: TEST },
+      to: { path: "^apps/pipe/src/acp/acp-request-decisions[.]policy[.]ts$" } },
+    { name: "codex-turn-ends-in-one-place", severity: "error",
+      comment: "Only codex-turn-completion.service.ts ends the running Codex turn and names it, so a completion for another turn, or for none, cannot end the person's: the running turn's end and its named id are behind codex-running-turn.policy.ts, which every other file may import types from, and nothing more. ast-grep rule codex-turn-ends-in-one-place.",
+      from: { path: "^apps/pipe/src/codex/", pathNot: `${TEST}|^apps/pipe/src/codex/codex-turn-completion[.]service[.]ts$` },
+      to: { path: "^apps/pipe/src/codex/codex-running-turn[.]policy[.]ts$", dependencyTypesNot: ["type-only"] } },
 
     // ── features ────────────────────────────────────────────────────────────
     { name: "feature-to-other-feature", severity: "error",
