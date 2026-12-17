@@ -20,7 +20,7 @@ import type { TurnDrawer } from "../acp/acp-turn.service.ts";
 import type { CodexCompactionLog } from "./codex-compaction.types.ts";
 import type { CodexSandboxMode } from "./codex-permission.policy.ts";
 import type { CodexQueuedRequest } from "./codex-request-decisions.policy.ts";
-import type { NamedTurnId, RunningTurn, TurnOutcome } from "./codex-running-turn.policy.ts";
+import type { NamedTurnId, RunningTurn, StartedTurn, TurnOutcome } from "./codex-running-turn.policy.ts";
 
 /*
  * Edge ports, session dependencies, and shared runtime state shapes for `seatd-pipe --codex`.
@@ -64,9 +64,13 @@ interface PendingMcp {
   readonly timer: ReturnType<typeof setTimeout> | undefined;
 }
 
-/** What Codex said of turns the session has not named yet: completions by turn id, and error notices' reasons. */
+/**
+ * What Codex said of turns the session has not named yet: completions by turn id, the turns it said `turn/started`
+ * for, and error notices' reasons.
+ */
 interface TurnReports {
   readonly early: Map<string, TurnOutcome>;
+  readonly started: Set<string>;
   readonly errors: Map<string, string>;
 }
 
@@ -103,8 +107,8 @@ type QueuedCodexAction =
  * `preparing` while Codex is started for it and its silent handoff runs, `turn` from when its own turn starts until
  * that turn ends, `after-turn` while the ended turn is recorded, and `stopped` once the person stopped it while it was
  * prepared: it was answered cancelled then, and its own turn never starts. A Send now cannot stop a turn Codex has not
- * named yet, so a waiting message sent now owes a stop (`sentNowAhead`) until Codex names the message's own turn and
- * the stop is sent; withdrawing the waiting message before that takes back what it owed.
+ * started yet, so a waiting message sent now owes a stop (`sentNowAhead`) until Codex says `turn/started` for the
+ * message's own turn and the stop is sent; withdrawing the waiting message before that takes back what it owed.
  */
 interface CodexInFlight {
   readonly uuid: string;
@@ -166,6 +170,9 @@ interface CodexState {
   readonly stoppedUnrecorded: StoppedUnrecorded[];
   gatewayModelsNote: string | undefined;
   activeTurnId: NamedTurnId | undefined;
+  /** The running turn once Codex has said `turn/started` for it; until then no stop can be sent to it. */
+  activeTurnStarted: StartedTurn | undefined;
+  /** The person's Stop (or a signal) asked to stop the running turn, and it is sent once Codex has started it. */
   isInterruptAsked: boolean;
   activeTurnDone: RunningTurn | undefined;
   turnReports?: TurnReports | undefined;

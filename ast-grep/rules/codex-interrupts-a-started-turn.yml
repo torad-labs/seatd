@@ -1,0 +1,27 @@
+id: codex-interrupts-a-started-turn
+language: TypeScript
+severity: error
+message: Codex's `turn/interrupt` is sent only by interruptStartedTurn (codex-interrupt.service.ts), for a turn Codex has said `turn/started` for.
+note: >-
+  A Stop pressed on a thread's first turn was sent as soon as `turn/start`'s answer named the turn. Codex takes
+  `turn/interrupt` only once it has said `turn/started`, which on a first turn comes 130-260 ms after the answer, so it
+  refused ("no active turn to interrupt"), Desktop was told the Stop succeeded, and the turn ran to its own end. A stop
+  is now owed to the running turn and sent once Codex starts it, by interruptStartedTurn alone, which takes a
+  `StartedTurn` that only Codex's `turn/started` makes (codex-turn-completion.service.ts; dependency-cruiser
+  `codex-turn-ends-in-one-place` keeps the maker there). This rule keeps the method's name inside that one function, so
+  no other code can send it, whatever turn it holds; a name built from parts (`turn/` and `interrupt`) is already
+  refused by codex-events-by-table. Tests and test helpers play Codex and are not held to it.
+files: ["apps/pipe/src/codex/**/*.ts"]
+ignores:
+  - "apps/pipe/src/codex/**/*.test.ts"
+  - "apps/pipe/src/codex/**/_*.ts"
+rule:
+  all:
+    - any:
+        - { kind: string, regex: "^[\"']turn/interrupt[\"']$" }
+        - { kind: template_string, regex: "^`turn/interrupt`$" }
+    - not:
+        inside:
+          kind: function_declaration
+          has: { field: name, regex: "^interruptStartedTurn$" }
+          stopBy: end

@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { controlLine, createFakeAgy, type FakeAgy } from "../acp/_acp-fake.ts";
+import { controlLine, type FakeAgy } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "../acp/acp.types.ts";
 import { stringField } from "../acp/acp-json.policy.ts";
 import { notifyFrom, openCodexWorld, resultsOf, userLine } from "./_codex-events-world.ts";
+import { createFakeCodex } from "./_codex-fake-server.ts";
 
 /*
  * How a Codex turn ends, as Desktop is shown it. Every status Codex 0.170.0 can give a turn has its own answer, and
@@ -17,7 +18,7 @@ const THREAD = "thread-1";
 
 /** Codex's app-server; `onTurnStart` says what it does with each `turn/start` before answering it. */
 function fakeCodex(onTurnStart: (server: FakeAgy) => Promise<AcpAnswer> | AcpAnswer): FakeAgy {
-  return createFakeAgy((method, _params, self) => {
+  return createFakeCodex((method, _params, self) => {
     if (method === "thread/start") {
       return { kind: "result", result: { thread: { id: THREAD } } };
     }
