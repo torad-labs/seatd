@@ -21,6 +21,7 @@ import {
 import { descriptorBuffers, openFilesOf, openPathsOf } from "./open-files.ts";
 import {
   factOf,
+  isTaskEnded,
   PROC_PGRP_ONLY,
   PROC_PIDLISTTHREADS,
   PROC_PIDTASKALLINFO,
@@ -66,8 +67,10 @@ interface Buffers {
 }
 
 /**
- * One `proc_taskallinfo` of `pid`. A process whose exit has begun loses its task, and from then on, a zombie too, its
- * read fails with ESRCH and it is absent; one read in the moment before is absent by its mark (`isEnded`).
+ * One `proc_taskallinfo` of `pid`, of a live process. A process whose exit has begun loses its task, and from then on,
+ * a zombie too, its read fails with ESRCH and it is absent; one read in the moment before is absent by its mark
+ * (`isEnded`). Every libproc read of a process asks here first, so its fact, the lists of live processes and its
+ * children all say the same of it at every moment of its exit.
  */
 function taskOf(pid: number, into: Uint8Array): Read<TaskAllInfo> {
   const read = procPidInfo({ pid, flavor: PROC_PIDTASKALLINFO }, into);
@@ -77,7 +80,11 @@ function taskOf(pid: number, into: Uint8Array): Read<TaskAllInfo> {
   if (read.value !== TASKALLINFO_BYTES) {
     return unreadable(`proc_taskallinfo is ${read.value} bytes, not ${TASKALLINFO_BYTES}`);
   }
-  return { kind: "known", value: taskAllInfoOf(into) };
+  const task = taskAllInfoOf(into);
+  if (isTaskEnded(task)) {
+    return { kind: "absent" };
+  }
+  return { kind: "known", value: task };
 }
 
 /**
@@ -153,7 +160,10 @@ function pidsListed(request: ListPidsRequest, buffers: Buffers): Read<readonly n
   return { kind: "known", value: [...pids].filter((pid) => pid > 0).toSorted((left, right) => left - right) };
 }
 
-/** The listed pids that are live processes: the kernel's lists also name zombies, which the contract calls absent. */
+/**
+ * The listed pids that are live processes: the kernel's lists also name zombies and processes whose exit has begun,
+ * which the contract calls absent (`taskOf`).
+ */
 function livePidsListed(request: ListPidsRequest, buffers: Buffers): Read<readonly number[]> {
   const pids = pidsListed(request, buffers);
   if (pids.kind !== "known") {

@@ -183,6 +183,11 @@ function runOf(task: TaskAllInfo): Exclude<RunState, "blocked"> {
   return "sleeping";
 }
 
+/** Whether the task's process has ended or is ending (`isEnded`), by `pbi_status` and `pbi_flags`. */
+function isTaskEnded(task: TaskAllInfo): boolean {
+  return isEnded({ status: task.status, flags: task.flags, exitBegun: PROC_FLAG_INEXIT });
+}
+
 /** Its start as seatd's ProcessStart, microseconds since 1970, from `pbi_start_tvsec` and `pbi_start_tvusec`. */
 function startOf(task: TaskAllInfo): ProcessStart | undefined {
   return startFrom({ seconds: task.startSeconds, micros: task.startMicros });
@@ -194,7 +199,7 @@ function startOf(task: TaskAllInfo): ProcessStart | undefined {
  * clock's units (measured on Apple silicon: 125/3 ns each), turned into the contract's 10 ms.
  */
 function factOf(task: TaskAllInfo, timebase: Timebase): Read<ProcessFact> {
-  if (isEnded({ status: task.status, flags: task.flags, exitBegun: PROC_FLAG_INEXIT })) {
+  if (isTaskEnded(task)) {
     return { kind: "absent" };
   }
   const start = startOf(task);
@@ -292,6 +297,7 @@ export {
   descriptorAt,
   FDINFO_BYTES,
   factOf,
+  isTaskEnded,
   layoutRefusal,
   PROC_PGRP_ONLY,
   PROC_PIDFDVNODEPATHINFO,

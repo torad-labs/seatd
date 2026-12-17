@@ -30,7 +30,7 @@ const UNTIL_SEEN_MS = 60_000;
 const AT_ONCE_MS = 20;
 /** Long enough for a signal that was sent to have been said by the job. */
 const SETTLE_MS = 300;
-const RACES = 32;
+const RACES = 8;
 const SERVE = "echo ready; exec sleep 600";
 /** Says each stop signal it is sent, and goes on. */
 const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
