@@ -54,7 +54,8 @@ type QueuedAction = QueuedControlAction | QueuedUserAction;
 interface AcpSessionState {
   readonly deps: AcpSessionDeps;
   ownedSchedules?: OwnedSchedules | undefined;
-  readonly pendingPermissions: Map<string, PendingPermission>;
+  /** The cards open on Desktop, read-only here: one opens or closes only through `acp-card-close.service.ts`. */
+  readonly pendingPermissions: ReadonlyMap<string, PendingPermission>;
   readonly approvedSessionPlaces: Set<string>;
   launchRules?: LaunchRules;
   readonly pendingMcpCalls: Map<string, PendingMcpCall>;

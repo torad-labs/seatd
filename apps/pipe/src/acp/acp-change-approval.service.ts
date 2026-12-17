@@ -1,5 +1,5 @@
 import type { JsonRecord, ToolCard } from "./acp.types.ts";
-import { closeCard } from "./acp-card-close.service.ts";
+import { closeCard, openCard } from "./acp-card-close.service.ts";
 import { canUseToolRequest, controlCancelRequest } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
@@ -102,7 +102,7 @@ function requestChangeApproval(
     deferred.resolve(outcome);
   };
   const inputKey = permissionInputKey(options.input);
-  state.pendingPermissions.set(requestId, { kind: "change", inputKey, toolUseId, resolve: resolved });
+  openCard(state, requestId, { kind: "change", inputKey, toolUseId, resolve: resolved });
   const cancel = (): void => {
     if (closeCard(state, requestId) !== undefined) {
       state.deps.writeLine(controlCancelRequest(requestId));

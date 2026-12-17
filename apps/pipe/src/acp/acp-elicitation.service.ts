@@ -1,5 +1,5 @@
 import type { AcpConnection, JsonRecord, JsonValue, ToolCard } from "./acp.types.ts";
-import { closeCard } from "./acp-card-close.service.ts";
+import { closeCard, openCard } from "./acp-card-close.service.ts";
 import { permissionOutcomeOf, pickPermissionOption } from "./acp-control.policy.ts";
 import { canUseToolRequest, controlCancelRequest } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
@@ -78,7 +78,7 @@ function emitElicitationBatch(
     content: next.content,
     summaries: next.summaries,
   };
-  state.pendingPermissions.set(questionId, pending);
+  openCard(state, questionId, pending);
   tellSessionState(state, live);
   state.deps.writeLine(canUseToolRequest(questionId, { toolUseId: batchToolUseId, card }));
 }

@@ -1,5 +1,6 @@
 import type { AcpSessionDeps, JsonRecord, ParsedMcpServers } from "./acp.types.ts";
 import { answerDrains } from "./acp-action-drain.service.ts";
+import { createOpenCards } from "./acp-card-close.service.ts";
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
 import { closeOpenCardsForHuman } from "./acp-elicitation.service.ts";
 import { admitTypedLine } from "./acp-hook-admission.service.ts";
@@ -129,7 +130,7 @@ function createAcpSessionState(
   const earlySessionId = deps.launch.resume ?? deps.launch.sessionId ?? deps.uuid();
   return {
     deps,
-    pendingPermissions: new Map(),
+    pendingPermissions: createOpenCards(),
     approvedSessionPlaces: new Set(),
     pendingMcpCalls: new Map(),
     sdkManifests: new Map(),

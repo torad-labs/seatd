@@ -6,8 +6,10 @@ note: >-
   A message waits while a card is open, so whatever closes the last card must wake it. The translator's own approval
   cards once closed on a timeout or an abort without waking the runner, and a message behind one waited for a card
   that was gone until something else moved the session; `agy` withdrawing its request closed nothing at all. Every
-  way a card closes now goes through `closeCard`, and this rule refuses deleting from or clearing the session's
-  `pendingPermissions` anywhere else. Tests and test helpers are not held to it.
+  way a card closes now goes through `closeCard`. The session holds its open cards as a `ReadonlyMap` whose writable
+  map only acp-card-close.service.ts reaches, so the compiler refuses the rest; this rule keeps refusing a delete or
+  clear written on the session's `pendingPermissions` anywhere else, should its type ever widen. Tests and test
+  helpers are not held to it.
 files: ["apps/pipe/src/acp/**/*.ts"]
 ignores:
   - "apps/pipe/src/acp/**/*.test.ts"

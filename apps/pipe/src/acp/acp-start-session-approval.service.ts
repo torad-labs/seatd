@@ -1,6 +1,6 @@
 import { SYSTEM_TIMER } from "../pipe/pipe-timer.service.ts";
 import type { JsonRecord, ToolCard } from "./acp.types.ts";
-import { closeCard } from "./acp-card-close.service.ts";
+import { closeCard, openCard } from "./acp-card-close.service.ts";
 import { canUseToolRequest, controlCancelRequest } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
@@ -149,7 +149,7 @@ function requestPlaceApproval(
     }
     deferred.resolve(outcome);
   };
-  state.pendingPermissions.set(requestId, { kind: "place", inputKey, toolUseId, resolve: resolved });
+  openCard(state, requestId, { kind: "place", inputKey, toolUseId, resolve: resolved });
   const cancel = (): void => {
     if (closeCard(state, requestId) !== undefined) {
       state.deps.writeLine(controlCancelRequest(requestId));

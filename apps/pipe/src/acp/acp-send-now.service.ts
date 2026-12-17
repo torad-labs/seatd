@@ -172,13 +172,14 @@ function sendNowStopOf(
 }
 
 /**
- * Send now on a message that waits for a card, with no work running to stop: the person sends it in place of answering,
+ * Send now on a message that waits for a card, or that the runner took and would put back to wait for one, with no
+ * work running to stop: the person sends it in place of answering,
  * as a message typed at priority "now" closes the cards (`closeOpenCardsForHuman`) and Claude Code's Send now stops the
  * turn its card belongs to. False when the cards stay open, as for a message no one typed: it still waits for them.
  */
-function closesCardsFor(state: AcpSessionState, waiting: QueuedUserAction): boolean {
+function closesCardsFor(state: AcpSessionState, named: QueuedUserAction): boolean {
   if (state.pendingPermissions.size > 0) {
-    closeOpenCardsForHuman(state, { ...waiting.line, priority: "now" });
+    closeOpenCardsForHuman(state, { ...named.line, priority: "now" });
   }
   return state.pendingPermissions.size === 0;
 }
@@ -208,7 +209,8 @@ function handleSendNowControl(state: AcpSessionState, requestId: string, request
     taken = undefined;
   }
   const stop = sendNowStopOf(state, { waiting, taken });
-  const isStillWaiting = stop === "none" && waiting !== undefined && !closesCardsFor(state, waiting);
+  const named = waiting ?? taken;
+  const isStillWaiting = stop === "none" && named !== undefined && !closesCardsFor(state, named);
   if (stop === undefined || (waiting === undefined && taken === undefined) || isStillWaiting) {
     state.deps.writeLine(controlOk(requestId, { outcome: TOO_LATE }));
     return;

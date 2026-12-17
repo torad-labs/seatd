@@ -1,4 +1,5 @@
 import type { AcpConnection, JsonRecord, JsonValue } from "./acp.types.ts";
+import { openCard } from "./acp-card-close.service.ts";
 import { permissionOutcomeOf, pickPermissionOption } from "./acp-control.policy.ts";
 import { canUseToolRequest } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
@@ -101,7 +102,7 @@ function handlePermissionRequest(
   // was shown, by the id that card was drawn with; `agy` is answered by its request's id, whatever the card's is.
   const toolUseId = live.drawer.presentCallAwaitingLeave(callId, card);
   const questionId = state.deps.uuid();
-  state.pendingPermissions.set(questionId, {
+  openCard(state, questionId, {
     kind: "permission",
     agyRequestId: request.id,
     options,

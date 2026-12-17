@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { createFakeAgy, createSessionHarness, ROSTER_RESULT } from "./_acp-fake.ts";
 import type { AcpSessionDeps, WakeupWatcher, WakeupWatchPort } from "./acp.types.ts";
+import { createOpenCards } from "./acp-card-close.service.ts";
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
 import { createHookSessionState } from "./acp-hook-runs.service.ts";
 import { stringField } from "./acp-json.policy.ts";
@@ -44,7 +45,7 @@ function minimalSessionState(deps: AcpSessionDeps): AcpSessionState {
   return {
     ...BASE_FIELDS,
     deps,
-    pendingPermissions: new Map(),
+    pendingPermissions: createOpenCards(),
     approvedSessionPlaces: new Set(),
     pendingMcpCalls: new Map(),
     sdkManifests: new Map(),

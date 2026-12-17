@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { answeredIdOf, cancelledCardOf, type Trace } from "./_acp-model-trace.ts";
-import { runModel } from "./_acp-session-model-exceptions.ts";
+import { runModel, unexcused } from "./_acp-session-model-exceptions.ts";
 import type { ModelOp } from "./_acp-session-model-ops.ts";
 import { runQuietModel } from "./_acp-session-quiet-model.ts";
 import type { QuietOp } from "./_acp-session-quiet-ops.ts";
@@ -169,7 +169,33 @@ test("the translator's own card timing out runs the message that waited for it",
 });
 
 test("Send now on a message waiting for agy's card sends it in place of an answer, so applied is true", async () => {
-  const { trace } = await runModel([USER, END_TURN, ASK, LATER, { kind: "send_now", pick: 0 }]);
+  const found = await runModel([USER, END_TURN, ASK, LATER, { kind: "send_now", pick: 0 }]);
+  const { trace } = found;
+
+  // Given once: a wake that ran inside the close, before Send now moved the message, gave it to agy twice.
+  expect(unexcused(found)).toEqual([]);
+  expect({
+    outcome: stringField(answerBodyOf(trace, "update_queued_message"), "outcome"),
+    isCardClosed: isCardClosedInRun(trace),
+    isMessageGiven: isBeforeEnd(trace, lastGivenOf(trace)),
+  }).toEqual({ outcome: "applied", isCardClosed: true, isMessageGiven: true });
+});
+
+test("Send now on a message the runner took while agy's card opened sends it in place of an answer too", async () => {
+  // agy is slow to take the plan mode, so the runner holds the message it took until the mode is in; the card opens.
+  const found = await runModel([
+    USER,
+    END_TURN,
+    { kind: "slow_open", isSlow: true },
+    { kind: "mode", mode: "plan" },
+    USER,
+    ASK,
+    { kind: "send_now", pick: 0 },
+    { kind: "deliver" },
+  ]);
+  const { trace } = found;
+
+  expect(unexcused(found)).toEqual([]);
   expect({
     outcome: stringField(answerBodyOf(trace, "update_queued_message"), "outcome"),
     isCardClosed: isCardClosedInRun(trace),
