@@ -1,3 +1,4 @@
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { appendFileTextSync } from "../adapters/host-files/append-file.adapter.ts";
 import { scrubbedLine } from "./check-scrub.policy.ts";
 
@@ -10,8 +11,17 @@ import { scrubbedLine } from "./check-scrub.policy.ts";
  * the agent's side from, and what a kept run keeps.
  */
 
-const RECORD_FILE_VARIABLE = "SEATD_CHECK_RECORD_WIRE";
-const REAL_AGENT_VARIABLE = "SEATD_CHECK_RECORD_AGENT";
+const RECORD_FILE_VARIABLE: string = SEATD_VARIABLE.checkRecordWire.current;
+const REAL_AGENT_VARIABLE: string = SEATD_VARIABLE.checkRecordAgent.current;
+/** The recorder's own variables, which the real agent never sees; the run's mark stays, so its processes are known. */
+const RECORDER_VARIABLES: ReadonlySet<string> = new Set(
+  [
+    SEATD_VARIABLE.checkRecordSelf,
+    SEATD_VARIABLE.checkRecordLead,
+    SEATD_VARIABLE.checkRecordWire,
+    SEATD_VARIABLE.checkRecordAgent,
+  ].map((variable) => variable.current),
+);
 const USAGE_EXIT = 2;
 const FORWARDED_SIGNALS = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
 
@@ -46,7 +56,7 @@ async function pump(
 function agentEnvironment(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(Bun.env)) {
-    if (value !== undefined && !name.startsWith("SEATD_CHECK_RECORD_")) {
+    if (value !== undefined && !RECORDER_VARIABLES.has(name)) {
       env[name] = value;
     }
   }

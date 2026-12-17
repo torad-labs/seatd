@@ -1,5 +1,6 @@
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { pathInRoot } from "@seatd/protocol/root-folder";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { describeVariableConflict, readVariable } from "@seatd/protocol/variable-names";
 import type { Environment } from "./cli-environment.types.ts";
 
@@ -22,10 +23,6 @@ interface ProfilesFile {
 }
 
 const HARNESS_PROFILES_FILE = "harness-profiles.json";
-const HARNESS_PROFILES_VARIABLE = {
-  current: "SEATD_HARNESS_PROFILES",
-  former: ["TORAD_SEATD_HARNESS_PROFILES"],
-};
 /** The profiles seatd ships, each known by its provider and its executable's name, which a file entry may patch. */
 const BUILT_IN_NAMES: readonly string[] = ["claude", "codex", "openclaw"];
 /** A provider's name, as the daemon reads it (`readName`): a plain name of at most 64 characters. */
@@ -210,7 +207,7 @@ function judgeProfiles(input: {
   readonly env: Environment;
   readonly file: ProfilesFile;
 }): Result<string, string> {
-  const variable = readVariable(input.env, HARNESS_PROFILES_VARIABLE);
+  const variable = readVariable(input.env, SEATD_VARIABLE.harnessProfiles);
   if (!variable.ok) {
     return err(describeVariableConflict(variable.error));
   }

@@ -1,86 +1,31 @@
 import type { JsonRecord } from "../acp/acp.types.ts";
-import { answerDrains, holdDrain } from "../acp/acp-action-drain.service.ts";
+import { answerDrains } from "../acp/acp-action-drain.service.ts";
 import { EMPTY_USAGE } from "../acp/acp-control.policy.ts";
 import { controlError } from "../acp/acp-control-frames.policy.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
-import { errorResultFrame, userReplayFrame } from "../acp/acp-frames.policy.ts";
 import { translatorInput } from "../acp/acp-input-admission.service.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { messageTextOf } from "../acp/acp-transcript.policy.ts";
-import type { CodexSessionDeps, CodexState, LiveCodex, QueuedCodexAction } from "./codex.types.ts";
+import type { CodexSessionDeps, CodexState, QueuedCodexAction } from "./codex.types.ts";
 import { dropApprovals, settlePendingMcp } from "./codex-events.service.ts";
-import { ensureLiveCodex } from "./codex-open.service.ts";
 import { CODEX_DEFAULT_CONTEXT_WINDOW } from "./codex-protocol.policy.ts";
-import {
-  handleCodexControlResponse,
-  handleImmediateCodexControl,
-  handleQueuedCodexControl,
-  interruptCodexTurn,
-  requestCodexInterrupt,
-} from "./codex-session-controls.service.ts";
-import { ensureHandoffForTurn, executeUserTurn } from "./codex-turn.service.ts";
+import { dispatchCodexControl, serveQueuedCodexControl } from "./codex-request-dispatch.service.ts";
+import { sendCodexMessageNowByUuid } from "./codex-send-now.service.ts";
+import { handleCodexControlResponse, requestCodexInterrupt } from "./codex-session-controls.service.ts";
+import { emitTurnError, runCodexUserTurn } from "./codex-user-turn.service.ts";
 
 /*
- * Main session loop and user turn execution for `seatd-pipe --codex`: queues turns and controls, supports
- * `priority: "now"` via `turn/interrupt`, runs cross-model silent handoffs, and persists transcripts + thread maps.
+ * Main session loop for `seatd-pipe --codex`: queues turns, hands each control request to the decision table
+ * (`codex-request-dispatch.service.ts`), takes `priority: "now"` as Send now (`codex-send-now.policy.ts`), and gives
+ * each message to Codex in turn (`codex-user-turn.service.ts`).
  */
-
-function emitTurnError(state: CodexState, uuid: string, reason: string): void {
-  const frame = errorResultFrame(
-    // The session the seat last ran, once one opened; until then the one it was started as.
-    { sessionId: state.resumeSessionId ?? state.earlySessionId, uuid: () => state.deps.uuid() },
-    reason,
-  );
-  state.deps.writeLine({ ...frame, ...Object.fromEntries([["user_message_uuid", uuid]]) });
-}
-
-async function liveForTurn(state: CodexState, uuid: string): Promise<LiveCodex | undefined> {
-  const live = await ensureLiveCodex(state, {
-    external: [],
-    sdkNames: [],
-    allNames: [],
-    manifests: new Map(),
-  });
-  if (live === undefined) {
-    emitTurnError(state, uuid, state.unusableReason ?? "codex is unavailable");
-  }
-  return live;
-}
-
-async function runCodexUserTurn(
-  state: CodexState,
-  entry: Extract<QueuedCodexAction, { readonly kind: "user" }>,
-): Promise<void> {
-  const initial = await liveForTurn(state, entry.uuid);
-  if (initial === undefined) {
-    return;
-  }
-  if (entry.isQueued) {
-    initial.drawer.recordQueueOperation({
-      operation: "dequeue",
-      commandUuid: entry.uuid,
-      content: undefined,
-      reason: undefined,
-    });
-  }
-  const live = await ensureHandoffForTurn(state, initial, {
-    reopen: () => liveForTurn(state, entry.uuid),
-    emitError: (reason: string) => emitTurnError(state, entry.uuid, reason),
-  });
-  if (live === undefined || state.deps.shutdown?.aborted === true) {
-    return;
-  }
-  const message = recordField(entry.line, "message") ?? { role: "user", content: "" };
-  state.deps.writeLine(userReplayFrame(live.sessionId, entry.line, { uuid: entry.uuid }));
-  live.drawer.recordUser(entry.uuid, message, { origin: recordField(entry.line, "origin") });
-  await executeUserTurn(state, live, message);
-}
 
 function enqueueCodexUser(state: CodexState, parsed: JsonRecord, kick: () => void): void {
   const uuid = stringField(parsed, "uuid") ?? state.deps.uuid();
-  if (stringField(parsed, "priority") === "now" && state.isTurnRunning) {
-    state.queued.unshift({ kind: "user", line: parsed, uuid, isQueued: false });
-    interruptCodexTurn(state);
+  if (stringField(parsed, "priority") === "now") {
+    // Sent now: it waits like any message, then goes as far forward as Send now takes a waiting one.
+    state.queued.push({ kind: "user", line: parsed, uuid, isQueued: false });
+    sendCodexMessageNowByUuid(state, uuid);
     kick();
     return;
   }
@@ -109,22 +54,7 @@ function dispatchCodexLine(state: CodexState, rawLine: string, kick: () => void)
   if (kind === "control_response") {
     handleCodexControlResponse(state, parsed);
   } else if (kind === "control_request") {
-    const requestId = stringField(parsed, "request_id");
-    const request = recordField(parsed, "request");
-    if (
-      requestId !== undefined &&
-      request !== undefined &&
-      !handleImmediateCodexControl(state, requestId, request)
-    ) {
-      if (
-        !holdDrain(state, requestId, request, {
-          canInterrupt: () => state.isTurnRunning && state.queued.length === 0,
-        })
-      ) {
-        state.queued.push({ kind: "control", requestId, request });
-      }
-      kick();
-    }
+    dispatchCodexControl(state, parsed, kick);
   } else if (kind === "user") {
     enqueueCodexUser(state, parsed, kick);
   }
@@ -133,7 +63,7 @@ function dispatchCodexLine(state: CodexState, rawLine: string, kick: () => void)
 async function runQueuedCodexAction(state: CodexState, next: QueuedCodexAction): Promise<void> {
   try {
     if (next.kind === "control") {
-      await handleQueuedCodexControl(state, next.requestId, next.request);
+      await serveQueuedCodexControl(state, next);
     } else {
       await runCodexUserTurn(state, next);
     }
@@ -150,6 +80,7 @@ async function runQueuedCodexAction(state: CodexState, next: QueuedCodexAction):
     } else {
       emitTurnError(state, next.uuid, message);
     }
+    state.inFlight = undefined;
     await state.sessionRecord
       .write({ isBusy: false, sessionId: state.resumeSessionId ?? state.earlySessionId })
       .catch((recordError: unknown) => {
@@ -193,6 +124,8 @@ function createCodexState(deps: CodexSessionDeps): CodexState {
     permissionMode: deps.launch.permissionMode,
     pendingHandoff: undefined,
     pendingGuidance: undefined,
+    stoppedAhead: [],
+    stoppedUnrecorded: [],
     gatewayModelsNote: undefined,
     activeTurnId: undefined,
     isInterruptAsked: false,

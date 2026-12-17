@@ -11,7 +11,9 @@ import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
  *
  * `agy`'s results carry no call id; they are matched by count. A step index `agy` skipped, or a line it left
  * unreadable, may have held a result, so a hole while calls are open is taken as their results, and counted apart. A
- * model step `agy` marked cancelled ends every call open with it, as a Stop does.
+ * model step `agy` marked cancelled ends every call open with it, as a Stop does. Both are assumptions, so a result
+ * that comes while no call is open is counted: one that contradicts an assumption is counted apart, and one that
+ * comes after a reply is a breach, since that reply was written while its call had no result.
  */
 
 const CANCELLED_STATUSES: ReadonlySet<string> = new Set(["CANCELED", "CANCELLED"]);
@@ -22,6 +24,8 @@ interface ReplyLawBreach {
   readonly openCalls: number;
   /** True when the step is one the translator takes for `agy`'s reply. */
   readonly isReply: boolean;
+  /** For a reply shown written early by a result that came after it, the step index of that result. */
+  readonly resultIndex?: number | undefined;
 }
 
 interface ReplyLawTally {
@@ -36,13 +40,21 @@ interface ReplyLawTally {
   resultsInHoles: number;
   /** Model steps `agy` marked cancelled. */
   cancellations: number;
+  /** Results that came while no call was open. */
+  lateResults: number;
+  /** Of those, results a hole or a cancelled step was already assumed to stand for. */
+  assumedContradicted: number;
   readonly breaches: ReplyLawBreach[];
 }
 
 interface LawWalk {
   readonly tally: ReplyLawTally;
   open: number;
+  /** Results assumed, from holes and cancelled steps, that no result has yet contradicted. */
+  assumed: number;
   lastIndex: number | undefined;
+  /** The reply the walk is past, until a step with calls; a result with no call open after it is its breach. */
+  reply: { readonly stepIndex: number | undefined } | undefined;
 }
 
 function createReplyLawTally(): ReplyLawTally {
@@ -53,6 +65,8 @@ function createReplyLawTally(): ReplyLawTally {
     backgrounded: 0,
     resultsInHoles: 0,
     cancellations: 0,
+    lateResults: 0,
+    assumedContradicted: 0,
     breaches: [],
   };
 }
@@ -87,6 +101,7 @@ function fillHoles(walk: LawWalk, index: number | undefined): void {
   }
   const taken = Math.min(walk.open, index - last - 1);
   walk.open -= taken;
+  walk.assumed += taken;
   walk.tally.resultsInHoles += taken;
 }
 
@@ -98,7 +113,9 @@ function readModelStep(
   const { tally } = walk;
   if (CANCELLED_STATUSES.has(status)) {
     tally.cancellations += 1;
+    walk.assumed += walk.open;
     walk.open = 0;
+    walk.reply = undefined;
     return;
   }
   if (step.isDiscarded === true) {
@@ -116,12 +133,31 @@ function readModelStep(
   }
   walk.open = step.toolCalls.length;
   tally.calls += step.toolCalls.length;
+  walk.reply = undefined;
+  if (isReply) {
+    walk.reply = { stepIndex: step.stepIndex };
+  }
+}
+
+/** A result that came while no call was open: it contradicts an assumption, or shows a reply was written early. */
+function readLateResult(walk: LawWalk, resultIndex: number | undefined): void {
+  const { tally } = walk;
+  tally.lateResults += 1;
+  if (walk.assumed > 0) {
+    walk.assumed -= 1;
+    tally.assumedContradicted += 1;
+  }
+  if (walk.reply !== undefined) {
+    tally.breaches.push({ stepIndex: walk.reply.stepIndex, openCalls: 1, isReply: true, resultIndex });
+  }
 }
 
 function readStep(walk: LawWalk, step: WakeupTranscriptStep, status: string): void {
   if (step.kind === "planner") {
     readModelStep(walk, step, status);
-  } else if (step.kind === "tool_result" && walk.open > 0) {
+  } else if (step.kind === "tool_result" && walk.open === 0) {
+    readLateResult(walk, step.stepIndex);
+  } else if (step.kind === "tool_result") {
     walk.open -= 1;
     if (step.backgroundTaskId !== undefined) {
       walk.tally.backgrounded += 1;
@@ -131,7 +167,7 @@ function readStep(walk: LawWalk, step: WakeupTranscriptStep, status: string): vo
 
 /** Checks one `transcript.jsonl` against the law and adds what it found to `tally`. */
 function checkReplyLaw(jsonl: string, tally: ReplyLawTally): void {
-  const walk: LawWalk = { tally, open: 0, lastIndex: undefined };
+  const walk: LawWalk = { tally, open: 0, assumed: 0, lastIndex: undefined, reply: undefined };
   for (const line of jsonl.split("\n")) {
     if (line.trim().length > 0) {
       const raw = rawFieldsOf(line);

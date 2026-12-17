@@ -1,31 +1,20 @@
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { contextUsageResponse } from "../acp/acp-context-usage.policy.ts";
-import {
-  controlError,
-  controlOk,
-  initializedResponse,
-  mcpStatusResponse,
-} from "../acp/acp-control-frames.policy.ts";
-import { binaryVersionResponse, sessionUsageResponse } from "../acp/acp-frames.policy.ts";
+import { initializedResponse, mcpStatusResponse } from "../acp/acp-control-frames.policy.ts";
 import { gatewayModelsNoteOf } from "../acp/acp-gateway-models.policy.ts";
 import { codexDeveloperInstructionsOf, desktopGuidanceOf } from "../acp/acp-guidance.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { parseInitializeMcpRequest } from "../acp/acp-mcp.policy.ts";
-import type { CodexState } from "./codex.types.ts";
+import type { CodexAsked, CodexState } from "./codex.types.ts";
 import { dropApprovals, JSON_RPC_INTERNAL_ERROR } from "./codex-events.service.ts";
 import { ensureLiveCodex } from "./codex-open.service.ts";
 import { desktopCodexModelOf } from "./codex-protocol.policy.ts";
-import {
-  applyCodexModelOrFlags,
-  cancelQueuedCodexMessage,
-  handleCodexDesktopCommand,
-  handleTaskImmediateControl,
-} from "./codex-session-commands.service.ts";
 import { codexContextInputOf } from "./codex-usage.policy.ts";
 
 /*
- * Control-plane dispatch for `seatd-pipe --codex`: `initialize` (with `sdkMcpServers` and `appendSystemPrompt`),
- * immediate status/interrupt/model/permission controls, queued Desktop commands, and incoming `control_response`.
+ * The control plane of `seatd-pipe --codex` that is not one request's own handler: stopping Codex's turn, `initialize`
+ * (with `sdkMcpServers` and `appendSystemPrompt`), the session's reads, and Desktop's `control_response` to a question
+ * the session asked. Which request runs which handler, and when, is `codex-request-dispatch.service.ts`.
  */
 
 function requestCodexInterrupt(state: CodexState): void {
@@ -37,7 +26,7 @@ function requestCodexInterrupt(state: CodexState): void {
     return;
   }
   state.isInterruptAsked = false;
-  const turnId = state.activeTurnId;
+  const turnId = state.activeTurnId.value;
   void state.live.connection
     .request("turn/interrupt", {
       threadId: state.live.threadId,
@@ -62,6 +51,19 @@ function requestCodexInterrupt(state: CodexState): void {
 function interruptCodexTurn(state: CodexState): void {
   dropApprovals(state);
   requestCodexInterrupt(state);
+}
+
+/**
+ * The stop waiting messages sent now owe the person's message being given to Codex, sent once Codex has named that
+ * message's own turn; until then each stays owed by the message it was pressed for, which can still take it back.
+ */
+function sendOwedStop(state: CodexState): void {
+  const { inFlight } = state;
+  if (inFlight?.stage !== "turn" || state.activeTurnId === undefined || inFlight.sentNowAhead.size === 0) {
+    return;
+  }
+  inFlight.sentNowAhead.clear();
+  interruptCodexTurn(state);
 }
 
 function handleCodexControlResponse(state: CodexState, line: JsonRecord): void {
@@ -107,7 +109,7 @@ function handleCodexControlResponse(state: CodexState, line: JsonRecord): void {
   mcp.deferred.resolve(undefined);
 }
 
-function writeCodexContext(state: CodexState, requestId: string): void {
+function writeCodexContext(state: CodexState, { requestId }: CodexAsked): void {
   const input = codexContextInputOf({
     usage: state.lastUsage,
     window: state.contextWindow,
@@ -116,66 +118,8 @@ function writeCodexContext(state: CodexState, requestId: string): void {
   state.deps.writeLine(contextUsageResponse(requestId, input));
 }
 
-function handleStatusImmediateCodex(state: CodexState, requestId: string, request: JsonRecord): boolean {
-  const subtype = stringField(request, "subtype");
-  if (subtype === "get_binary_version") {
-    state.deps.writeLine(binaryVersionResponse(requestId, state.deps.launch.version));
-    return true;
-  }
-  if (subtype === "get_usage") {
-    state.deps.writeLine(
-      sessionUsageResponse(requestId, {
-        usage: state.lastUsage,
-        model: state.currentModel,
-        contextWindow: state.contextWindow,
-      }),
-    );
-    return true;
-  }
-  const canAnswerPostInit =
-    state.hasAnsweredInitialize && !state.queued.some((entry) => entry.kind === "control");
-  if (!canAnswerPostInit) {
-    return false;
-  }
-  if (subtype === "get_context_usage") {
-    writeCodexContext(state, requestId);
-    return true;
-  }
-  if (subtype === "mcp_status") {
-    state.deps.writeLine(mcpStatusResponse(requestId, state.appliedMcp));
-    return true;
-  }
-  return applyCodexModelOrFlags(state, requestId, { subtype, request });
-}
-
-function handleImmediateCodexControl(state: CodexState, requestId: string, request: JsonRecord): boolean {
-  if (handleStatusImmediateCodex(state, requestId, request)) {
-    return true;
-  }
-  const subtype = stringField(request, "subtype");
-  if (subtype === "interrupt") {
-    interruptCodexTurn(state);
-    state.deps.writeLine(controlOk(requestId));
-    return true;
-  }
-  if (subtype === "cancel_async_message") {
-    cancelQueuedCodexMessage(state, requestId, request);
-    return true;
-  }
-  if (handleTaskImmediateControl(state, requestId, { subtype, request })) {
-    return true;
-  }
-  if (subtype === "set_permission_mode") {
-    const mode = stringField(request, "mode");
-    if (mode === undefined || mode.length === 0) {
-      state.deps.writeLine(controlError(requestId, "set_permission_mode: mode must be a string"));
-      return true;
-    }
-    state.permissionMode = mode;
-    state.deps.writeLine(controlOk(requestId));
-    return true;
-  }
-  return false;
+function writeCodexMcpStatus(state: CodexState, { requestId }: CodexAsked): void {
+  state.deps.writeLine(mcpStatusResponse(requestId, state.appliedMcp));
 }
 
 function describeError(error: unknown): string {
@@ -185,11 +129,7 @@ function describeError(error: unknown): string {
   return String(error);
 }
 
-async function handleInitializeCodex(
-  state: CodexState,
-  requestId: string,
-  request: JsonRecord,
-): Promise<void> {
+async function handleInitializeCodex(state: CodexState, { requestId, request }: CodexAsked): Promise<void> {
   const parsed = parseInitializeMcpRequest(request);
   if (state.gatewayModelsNote === undefined && state.deps.listGatewayModels !== undefined) {
     const ids = await state.deps.listGatewayModels().catch((error: unknown) => {
@@ -222,34 +162,12 @@ async function handleInitializeCodex(
   state.hasAnsweredInitialize = true;
 }
 
-async function handleQueuedCodexControl(
-  state: CodexState,
-  requestId: string,
-  request: JsonRecord,
-): Promise<void> {
-  const subtype = stringField(request, "subtype");
-  if (subtype === "initialize") {
-    await handleInitializeCodex(state, requestId, request);
-    return;
-  }
-  if (applyCodexModelOrFlags(state, requestId, { subtype, request })) {
-    return;
-  }
-  if (subtype === "mcp_status") {
-    state.deps.writeLine(mcpStatusResponse(requestId, state.appliedMcp));
-    return;
-  }
-  if (subtype === "get_context_usage") {
-    writeCodexContext(state, requestId);
-    return;
-  }
-  await handleCodexDesktopCommand(state, requestId, request);
-}
-
 export {
   handleCodexControlResponse,
-  handleImmediateCodexControl,
-  handleQueuedCodexControl,
+  handleInitializeCodex,
   interruptCodexTurn,
   requestCodexInterrupt,
+  sendOwedStop,
+  writeCodexContext,
+  writeCodexMcpStatus,
 };

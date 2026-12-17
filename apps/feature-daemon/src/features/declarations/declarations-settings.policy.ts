@@ -1,3 +1,4 @@
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { type Setting, settingNamed } from "#kernel/setting.ts";
 
 /**
@@ -7,5 +8,5 @@ import { type Setting, settingNamed } from "#kernel/setting.ts";
  * resume continues a seat's conversation with nobody asked, and the daemon can't read what that costs.
  */
 export const DECLARATIONS_SETTINGS: { readonly resumeAfterDrain: Setting<"on" | "off"> } = Object.freeze({
-  resumeAfterDrain: settingNamed<"on" | "off">(["SEATD_RESUME_AFTER_DRAIN"], "off"),
+  resumeAfterDrain: settingNamed<"on" | "off">(SEATD_VARIABLE.resumeAfterDrain, "off"),
 });

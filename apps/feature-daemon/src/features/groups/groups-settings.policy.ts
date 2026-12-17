@@ -1,3 +1,4 @@
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { DEFAULT_WEIGHT } from "#kernel/seat-caps.ts";
 import { type Setting, settingNamed } from "#kernel/setting.ts";
 
@@ -16,10 +17,10 @@ export const GROUP_SETTINGS: {
   readonly cpuWeightCeiling: Setting<number>;
   readonly ioWeightCeiling: Setting<number>;
 } = Object.freeze({
-  memoryHighCeiling: settingNamed<string | undefined>(["SEATD_GROUP_MEMORY_HIGH_CEILING"], undefined),
-  memoryMaxCeiling: settingNamed<string | undefined>(["SEATD_GROUP_MEMORY_MAX_CEILING"], undefined),
-  cpuQuotaCeiling: settingNamed<string | undefined>(["SEATD_GROUP_CPU_QUOTA_CEILING"], undefined),
-  tasksMaxCeiling: settingNamed<number | undefined>(["SEATD_GROUP_TASKS_MAX_CEILING"], undefined),
-  cpuWeightCeiling: settingNamed(["SEATD_GROUP_CPU_WEIGHT_CEILING"], DEFAULT_WEIGHT),
-  ioWeightCeiling: settingNamed(["SEATD_GROUP_IO_WEIGHT_CEILING"], DEFAULT_WEIGHT),
+  memoryHighCeiling: settingNamed<string | undefined>(SEATD_VARIABLE.groupMemoryHighCeiling, undefined),
+  memoryMaxCeiling: settingNamed<string | undefined>(SEATD_VARIABLE.groupMemoryMaxCeiling, undefined),
+  cpuQuotaCeiling: settingNamed<string | undefined>(SEATD_VARIABLE.groupCpuQuotaCeiling, undefined),
+  tasksMaxCeiling: settingNamed<number | undefined>(SEATD_VARIABLE.groupTasksMaxCeiling, undefined),
+  cpuWeightCeiling: settingNamed(SEATD_VARIABLE.groupCpuWeightCeiling, DEFAULT_WEIGHT),
+  ioWeightCeiling: settingNamed(SEATD_VARIABLE.groupIoWeightCeiling, DEFAULT_WEIGHT),
 });

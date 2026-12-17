@@ -10,6 +10,7 @@ const PIPE_PLAN = "^packages/pipe-plan/src/";
 const PIPE_SWITCH_RESULT = "^packages/protocol/src/verb-pipe-seat-results[.]ts$";
 const TERMINAL_STYLE = "^packages/screen-engine/src/terminal-style[.]policy[.]ts$";
 const PASTE_END_MARKER = "^packages/protocol/src/paste-end-marker[.]policy[.]ts$";
+const SEATD_ENVIRONMENT = "^packages/protocol/src/seatd-(variables|environment)[.]ts$";
 const BOUNDED_RECORD = "^apps/feature-daemon/src/adapters/host-files/bounded-record[.]ts$";
 
 /** @type {import("dependency-cruiser").IConfiguration} */
@@ -32,6 +33,14 @@ export default {
       comment: "Only the agy state adapter reads agy's SQLite database; the daemon store is not a pipe dependency. 37-splice-bundled-seatd.md 7.2",
       from: { path: "^apps/pipe/", pathNot: "^apps/pipe/src/adapters/agy-state/" },
       to: { path: "^bun:sqlite$" } },
+    { name: "codex-decides-by-its-own-table", severity: "error",
+      comment: "The Codex translator decides Desktop's requests by its own tables over the name codexRequestNameOf gives; the Gemini translator's reader (requestNameOf) would hand it a name to compare outside them. ast-grep rule codex-requests-by-table.",
+      from: { path: "^apps/pipe/src/codex/", pathNot: TEST },
+      to: { path: "^apps/pipe/src/acp/acp-request-decisions[.]policy[.]ts$" } },
+    { name: "codex-turn-ends-in-one-place", severity: "error",
+      comment: "Only codex-turn-completion.service.ts ends the running Codex turn and names it, so a completion for another turn, or for none, cannot end the person's: the running turn's end and its named id are behind codex-running-turn.policy.ts, which every other file may import types from, and nothing more. ast-grep rule codex-turn-ends-in-one-place.",
+      from: { path: "^apps/pipe/src/codex/", pathNot: `${TEST}|^apps/pipe/src/codex/codex-turn-completion[.]service[.]ts$` },
+      to: { path: "^apps/pipe/src/codex/codex-running-turn[.]policy[.]ts$", dependencyTypesNot: ["type-only"] } },
 
     // ── features ────────────────────────────────────────────────────────────
     { name: "feature-to-other-feature", severity: "error",
@@ -43,17 +52,17 @@ export default {
       from: { path: `${SRC}(kernel|features)/` },
       to: { path: `${SRC}(server|adapters|composition)/|${SRC}${ENTRY}` } },
     { name: "kernel-imports-only-kernel", severity: "error",
-      comment: "Every destination counts, workspace packages and runtime modules included. A kernel test may import bun:test.",
+      comment: "Every destination counts, workspace packages and runtime modules included. A kernel test may import bun:test, and the kernel may import seatd's environment contract (seatd-environment-is-pure), which every process shares so none keeps a copy.",
       from: { path: `${SRC}kernel/` },
-      to: { pathNot: `${SRC}kernel/|^bun:test$` } },
+      to: { pathNot: `${SRC}kernel/|^bun:test$|${SEATD_ENVIRONMENT}` } },
     { name: "domain-is-pure", severity: "error",
-      comment: "Domain files import the kernel and their own feature's domain files. The shared terminal-style value module is pure and separately confined below; it keeps native and daemon pane colors identical without reaching the native engine. The paste-end-marker detector is pure and confined below too; the daemon's submit policy and the CLI refuse the same marker by one definition, so a fix to the security invariant reaches both.",
+      comment: "Domain files import the kernel and their own feature's domain files. The shared terminal-style value module is pure and separately confined below; it keeps native and daemon pane colors identical without reaching the native engine. The paste-end-marker detector is pure and confined below too; the daemon's submit policy and the CLI refuse the same marker by one definition, so a fix to the security invariant reaches both. seatd's environment contract is shared the same way (seatd-environment-is-pure).",
       from: { path: `${SRC}(features|extensions)/([^/]+)/${DOMAIN}`, pathNot: HARNESS },
-      to: { pathNot: `${SRC}kernel/|${SRC}$1/$2/(${DOMAIN}|[^/]+[.]json$)|${TERMINAL_STYLE}|${PASTE_END_MARKER}` } },
+      to: { pathNot: `${SRC}kernel/|${SRC}$1/$2/(${DOMAIN}|[^/]+[.]json$)|${TERMINAL_STYLE}|${PASTE_END_MARKER}|${SEATD_ENVIRONMENT}` } },
     { name: "harness-domain-is-pure", severity: "error",
       comment: "Harness policy shares only the pure pipe plan with the launcher; all other domain boundaries still apply.",
       from: { path: `${HARNESS}${DOMAIN}` },
-      to: { pathNot: `${SRC}kernel/|${HARNESS}(${DOMAIN}|[^/]+[.]json$)|${TERMINAL_STYLE}|${PIPE_PLAN}(pipe-plan|pipe-model-switch[.]policy|pipe-profile(-fields)?[.]policy)[.]ts$` } },
+      to: { pathNot: `${SRC}kernel/|${HARNESS}(${DOMAIN}|[^/]+[.]json$)|${TERMINAL_STYLE}|${SEATD_ENVIRONMENT}|${PIPE_PLAN}(pipe-plan|pipe-model-switch[.]policy|pipe-profile(-fields)?[.]policy)[.]ts$` } },
     { name: "terminal-style-is-pure", severity: "error",
       comment: "The shared SGR renderer may read only the native cell type declaration, as types; it never imports FFI, the engine or another runtime module.",
       from: { path: "^packages/screen-engine/src/terminal-style[.]policy[.]ts$" },
@@ -61,6 +70,10 @@ export default {
     { name: "terminal-style-imports-only-types", severity: "error",
       from: { path: "^packages/screen-engine/src/terminal-style[.]policy[.]ts$" },
       to: { dependencyTypesNot: ["type-only"] } },
+    { name: "seatd-environment-is-pure", severity: "error",
+      comment: "seatd's environment contract (its variable names, its authority keys and its denylist) is one definition every process applies, the daemon's kernel and domain files included, so it reaches only the protocol's result and variable-name readers and nothing that does I/O.",
+      from: { path: SEATD_ENVIRONMENT },
+      to: { pathNot: `${SEATD_ENVIRONMENT}|^packages/protocol/src/(protocol-result|variable-names)[.]ts$` } },
     { name: "paste-end-marker-is-pure", severity: "error",
       comment: "The shared paste-end-marker detector imports nothing, so domain files may use it without reaching anything else.",
       from: { path: PASTE_END_MARKER },

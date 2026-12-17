@@ -1,17 +1,20 @@
 import fc from "fast-check";
 
 /*
- * The generated model of a person's turn on `agy` while commands run in the background: what `agy` does in one step
- * of calls, drawn, and the order its two channels tell it in, drawn among the orders `agy`'s own loop allows
- * (`agy-reply-law.policy.ts`). Its transcript writes the step, then a result for every call (done for a foreground
- * one, running for one it sent to the background, in words the translator knows or not, or a schedule it set), and
- * only then its reply. Its ACP stream announces each call before the reply, and answers a foreground call at any time
- * after announcing it, the reply's end included. A call `agy` asks leave for runs only once Desktop gave it. Desktop
- * may say a message waits at any point. `_acp-background-turn-run.ts` plays an order through the real translator.
+ * The generated model of a person's turn on `agy` while commands run in the background: what `agy` does in its last
+ * step of calls, drawn, and the order its two channels tell it in, drawn among the orders `agy`'s own loop allows
+ * (`agy-reply-law.policy.ts`). A turn may first have a step with one foreground command, done. Its transcript writes
+ * the last step, then a result for every call (done for a foreground one, running for one it sent to the background,
+ * in words the translator knows or not, or a schedule it set), and only then its reply. Its ACP stream announces each
+ * call at any time, the reply's end included, answers a foreground call at any time after announcing it, and may
+ * stream a thought at any point. A call `agy` asks leave for runs only once Desktop gave it. Desktop may say a
+ * message waits at any point. `_acp-background-turn-run.ts` plays an order through the real translator; what ACP says
+ * after the reply it plays before the settle wait could pass, as ACP lagging the transcript, its own text of the
+ * reply coming after it, since ACP tells all in `agy`'s order.
  *
  * Outside the model: the launch witness (its tests are `acp-turn-background-end.service.integration.test.ts`), a
- * message steered into the turn, Stop, `agy` exiting, and an ACP announcement that comes only after the reply, which
- * the translator takes for `agy` going on (`onUserTurnAcpUpdate`) and no `agy` was seen to send.
+ * message steered into the turn, Stop, `agy` exiting, and an ACP announcement later than the settle wait after the
+ * reply, which comes after the turn ended and is drawn as a turn `agy` began on its own.
  */
 
 const CALL_KINDS = ["foreground", "background", "schedule", "unspoken"] as const;
@@ -21,7 +24,7 @@ const MAX_CALLS = 3;
 const RANKS = 16;
 
 type TurnEvent =
-  | { readonly kind: "text" | "plan" | "waiting" | "reply" }
+  | { readonly kind: "text" | "plan" | "waiting" | "thought" | "reply" }
   | { readonly kind: "announce" | "ask" | "allow" | "result" | "answer"; readonly call: number };
 
 interface TurnScript {
@@ -32,6 +35,10 @@ interface TurnScript {
   readonly isAskingLeave: boolean;
   /** Desktop says a message waits, at a drawn point. */
   readonly hasWaiting: boolean;
+  /** ACP streams a thought of `agy`'s, at a drawn point. */
+  readonly hasThought: boolean;
+  /** The turn first has a step of one foreground command, done before the drawn step. */
+  readonly hasFirstStep: boolean;
   /** What comes after the reply comes once Desktop saw the turn end, or at once. */
   readonly isEndAwaited: boolean;
   /** Where each event falls among those `agy` and Desktop could send next. */
@@ -43,6 +50,8 @@ const turnScriptArb: fc.Arbitrary<TurnScript> = fc.record({
   hasText: fc.boolean(),
   isAskingLeave: fc.boolean(),
   hasWaiting: fc.boolean(),
+  hasThought: fc.boolean(),
+  hasFirstStep: fc.boolean(),
   isEndAwaited: fc.boolean(),
   ranks: fc.array(fc.nat(), { minLength: RANKS, maxLength: RANKS }),
 });
@@ -79,6 +88,9 @@ function allEvents(script: TurnScript): TurnEvent[] {
   if (script.hasWaiting) {
     events.push({ kind: "waiting" });
   }
+  if (script.hasThought) {
+    events.push({ kind: "thought" });
+  }
   return events;
 }
 
@@ -110,19 +122,17 @@ function isLeftToRun({ script, done }: Readiness, call: number): boolean {
   return askedCall(script) !== call || isDone(done, "allow");
 }
 
-/** `agy` replies once every call is announced and has its result: its loop writes no step while one runs. */
+/** `agy` replies once every call has its result: its loop writes no step while one runs. */
 function isReplyDue(readiness: Readiness): boolean {
   const { script, done } = readiness;
-  return script.calls.every(
-    (_, call) =>
-      isDone(done, "announce", call) && isDone(done, "result", call) && isLeftToRun(readiness, call),
-  );
+  return script.calls.every((_, call) => isDone(done, "result", call) && isLeftToRun(readiness, call));
 }
 
 /** What must have happened before an event of each kind, by `agy`'s loop and by what a channel says only once. */
 const READY: Readonly<Record<TurnEvent["kind"], (readiness: Readiness, call: number) => boolean>> = {
   text: (): boolean => true,
   waiting: (): boolean => true,
+  thought: (): boolean => true,
   plan: isTextSaid,
   announce: isTextSaid,
   reply: isReplyDue,

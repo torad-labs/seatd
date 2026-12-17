@@ -11,12 +11,16 @@ import {
 } from "./verb-extensions.policy.ts";
 
 /** A verb whose parse refuses everything: these rows read only how the server finds verbs. */
-function verbOfClass(verbClass: ExtensionVerb["verbClass"]): ExtensionVerb {
-  return { verbClass, targetOf: () => undefined, parse: () => err("never parsed here") };
+function refusingVerb(): ExtensionVerb {
+  return {
+    access: { callers: "everyone", attach: "never" },
+    targetOf: () => undefined,
+    parse: () => err("never parsed here"),
+  };
 }
 
 function extensionOf(capabilities: readonly string[], verbs: readonly string[]): VerbExtension {
-  return { capabilities, verbs: new Map(verbs.map((verb) => [verb, verbOfClass("ordinary")])) };
+  return { capabilities, verbs: new Map(verbs.map((verb) => [verb, refusingVerb()])) };
 }
 
 /** The verb an extension serves, which the rows below know it serves. */

@@ -1,3 +1,5 @@
+import { seatOf } from "@seatd/protocol/seatd-environment";
+import type { Environment } from "@seatd/protocol/variable-names";
 import { PEER_PROTOCOL } from "./acp-peer-wire.policy.ts";
 
 /** What a launcher says of the daemon holding the seat: `on` to name the peer socket in the record, `off` not to. */
@@ -14,13 +16,16 @@ type PeerSocketMode = "on" | "off";
  */
 function canNamePeerSocket(options: {
   readonly mode: PeerSocketMode | undefined;
-  /** The seat in this process's environment, which says a daemon may hold it but never which daemon. */
-  readonly seat: string | undefined;
+  /**
+   * This process's environment, whose seat, under either of its names (`seatOf`), says a daemon may hold it but never
+   * which daemon.
+   */
+  readonly env: Environment;
 }): boolean {
   if (options.mode !== undefined) {
     return options.mode === "on";
   }
-  return options.seat === undefined;
+  return seatOf(options.env) === undefined;
 }
 
 /**

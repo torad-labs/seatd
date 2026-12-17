@@ -1,4 +1,6 @@
 import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
+import { isInSeatdNamespace } from "@seatd/protocol/seatd-environment";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { AgentCheck } from "./check-data.types.ts";
 
 /*
@@ -9,14 +11,17 @@ import type { AgentCheck } from "./check-data.types.ts";
  * so no hook, setting or session record of the person's is read or written.
  */
 
-/** Names that tie a process to a running Desktop session, a Claude Code session, a seat or a Splice peer. */
-const SESSION_VARIABLES = /^(?:CLAUDE_CODE_|CLAUDECODE|CLAUDE_AGENT|SEATD_|SPLICE_|ANTHROPIC_)/u;
+/**
+ * Names that tie a process to a running Desktop session, a Claude Code session or a Splice peer; seatd's own, which tie
+ * it to a seat, are every name in seatd's namespace (`isInSeatdNamespace`).
+ */
+const SESSION_VARIABLES = /^(?:CLAUDE_CODE_|CLAUDECODE|CLAUDE_AGENT|SPLICE_|ANTHROPIC_)/u;
 const PATH_VARIABLE = "PATH";
 const CONFIG_FOLDER_VARIABLE = "CLAUDE_CONFIG_DIR";
 /** Set on the check's own translator, so its start never asks for a check of its own. */
-const CHECK_RUN_VARIABLE = "SEATD_AGENT_CHECK_RUN";
-const RECORDER_SELF_VARIABLE = "SEATD_CHECK_RECORD_SELF";
-const RECORDER_LEAD_VARIABLE = "SEATD_CHECK_RECORD_LEAD";
+const CHECK_RUN_VARIABLE: string = SEATD_VARIABLE.agentCheckRun.current;
+const RECORDER_SELF_VARIABLE: string = SEATD_VARIABLE.checkRecordSelf.current;
+const RECORDER_LEAD_VARIABLE: string = SEATD_VARIABLE.checkRecordLead.current;
 const CHECK_RECORD_FLAG = "--check-record";
 
 /**
@@ -57,7 +62,7 @@ function translatorEnvOf(
 ): Record<string, string> {
   const kept: Record<string, string> = {};
   for (const [name, value] of Object.entries(env)) {
-    if (value !== undefined && !SESSION_VARIABLES.test(name)) {
+    if (value !== undefined && !SESSION_VARIABLES.test(name) && !isInSeatdNamespace(name)) {
       kept[name] = value;
     }
   }

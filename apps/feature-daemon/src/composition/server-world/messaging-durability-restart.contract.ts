@@ -15,6 +15,9 @@ import {
 import { accepted, type MessagingWorld, seatName, settle } from "./_messaging-world.ts";
 import { startUnawaited } from "./_unawaited.ts";
 
+/** The connection every send here comes on, which the test never drops. */
+const KEPT_CONNECTION: AbortSignal = new AbortController().signal;
+
 async function sendTo(
   world: MessagingWorld,
   seat: string,
@@ -24,7 +27,9 @@ async function sendTo(
   const { features, clock } = world;
   const dispatcher = createDispatcher({ features: features.ports, clock, logger: features.logger });
   const args = { seat, text, idempotencyKey };
-  const reply = replyOf(await dispatcher.execute({ principal: host, verb: "sendMessage", args }));
+  const reply = replyOf(
+    await dispatcher.execute({ principal: host, verb: "sendMessage", args, connectionLost: KEPT_CONNECTION }),
+  );
   return stringAt(reply, "messageId");
 }
 

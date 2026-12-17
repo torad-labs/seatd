@@ -1,6 +1,7 @@
 import { strictOptionalStringArrayField, strictOptionalStringField } from "@seatd/protocol/field-readers";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { CliEnvironment } from "./cli-environment.types.ts";
 import { commandInput } from "./command-input.policy.ts";
 import { EXIT_CODE, usageFailure } from "./exit-codes.policy.ts";
@@ -38,7 +39,7 @@ function legacyRequest(source: JsonObject): Result<LegacyRequest, string> {
 }
 
 async function invokeLegacy(request: LegacyRequest, environment: CliEnvironment): Promise<LegacyResult> {
-  const argv = [environment.env.SEATD_LEGACY_TMUX_BIN ?? "tmux"];
+  const argv = [environment.env[SEATD_VARIABLE.legacyTmuxBin.current] ?? "tmux"];
   if (request.socket !== undefined) {
     argv.push("-L", request.socket);
   }
