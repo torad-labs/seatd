@@ -11,7 +11,9 @@ import type { ScopeName } from "#kernel/scope-name.ts";
  * the daemon names: a hangup and a continue to everything found, a wait up to the stop timeout, then for whatever
  * remains rounds of stopping every process, looking again until two looks agree, killing each and confirming it gone.
  * Freezing first is what keeps a member from forking away between a look and its kill. A process found once stays a
- * target while it lives, so a leader that dies first does not take what it started out of reach.
+ * target while it lives, so a leader that dies first does not take what it started out of reach. Each look reads each
+ * process once, and the event loop turns before every look and every signal sent to all targets, so a seat of
+ * thousands of processes holds the daemon for one look at a time, never for the whole stop.
  */
 
 /** How many freeze-and-kill rounds a stop makes before it says it failed. */
@@ -42,29 +44,66 @@ interface Stop {
   readonly found: Map<number, string>;
 }
 
-function sessionOf(deps: StopDeps): SessionDeps {
-  return { facts: deps.facts };
+/** Lets the event loop turn before a stop's next look or signal, so the daemon serves every other seat between them. */
+function nextTurn(): Promise<void> {
+  return new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+}
+
+/** `read`'s answer for `key`, read once and kept in `memo` after. */
+function once<Key, Value extends object>(
+  memo: Map<Key, Value>,
+  entry: { readonly key: Key; read(): Value },
+): Value {
+  const kept = memo.get(entry.key);
+  if (kept !== undefined) {
+    return kept;
+  }
+  const value = entry.read();
+  memo.set(entry.key, value);
+  return value;
+}
+
+/**
+ * The host's facts as one look reads them: each process's fact, children and environment asked of the host once,
+ * however many walks of the look ask again, so a look costs one read of each process and a tree walked twice is walked
+ * in memory. Identity is read afresh, since a walk up a process's parents reads each step twice to compare.
+ */
+function lookFacts(facts: ProcessFacts): ProcessFacts {
+  const factsRead = new Map<number, ReturnType<ProcessFacts["fact"]>>();
+  const childrenRead = new Map<number, Read<readonly number[]>>();
+  const environmentsRead = new Map<string, ReturnType<ProcessFacts["environment"]>>();
+  return {
+    ...facts,
+    fact: (pid: number): ReturnType<ProcessFacts["fact"]> =>
+      once(factsRead, { key: pid, read: () => facts.fact(pid) }),
+    children: (pid: number): Read<readonly number[]> =>
+      once(childrenRead, { key: pid, read: () => facts.children(pid) }),
+    environment: (pid: number, names: readonly string[]): ReturnType<ProcessFacts["environment"]> =>
+      once(environmentsRead, { key: `${pid} ${names.join(" ")}`, read: () => facts.environment(pid, names) }),
+  };
 }
 
 /** Whether `pid` is still the process found under it. */
-function isStillFound(stop: Stop, pid: number): boolean {
-  const fact = stop.deps.facts.fact(pid);
+function isStillFound(stop: Stop, pid: number, facts: ProcessFacts = stop.deps.facts): boolean {
+  const fact = facts.fact(pid);
   return fact.kind === "known" && fact.value.start === stop.found.get(pid);
 }
 
 /**
- * Everything of the scope now: the sweep, and the tree of every process found before that still lives, each kept with
- * its start. Unreadable when the sweep was.
+ * Everything of the scope now, read as one look: the sweep, and the tree of every process found before that still
+ * lives, each kept with its start. Unreadable when the sweep was.
  */
 function targetsOf(stop: Stop): Read<readonly number[]> {
-  const session = sessionOf(stop.deps);
+  const session: SessionDeps = { facts: lookFacts(stop.deps.facts) };
   const budget = { processes: SWEEP_PROCESSES };
   const swept = sweep(session, { id: stop.scope, leader: stop.leader, budget });
   if (swept.kind !== "known") {
     return swept;
   }
   const targets = new Set(swept.value);
-  for (const pid of [...stop.found.keys()].filter((known) => isStillFound(stop, known))) {
+  for (const pid of [...stop.found.keys()].filter((known) => isStillFound(stop, known, session.facts))) {
     const tree = treeOf(session, { id: stop.scope, root: pid, budget });
     let below: readonly number[] = [pid];
     if (tree.kind === "known") {
@@ -76,13 +115,19 @@ function targetsOf(stop: Stop): Read<readonly number[]> {
   }
   const live: number[] = [];
   for (const pid of targets) {
-    const fact = stop.deps.facts.fact(pid);
+    const fact = session.facts.fact(pid);
     if (fact.kind === "known" && (stop.found.get(pid) ?? fact.value.start) === fact.value.start) {
       stop.found.set(pid, fact.value.start);
       live.push(pid);
     }
   }
   return { kind: "known", value: live.sort((left, right) => left - right) };
+}
+
+/** One look at the scope, after the loop has turned. */
+async function look(stop: Stop): Promise<Read<readonly number[]>> {
+  await nextTurn();
+  return targetsOf(stop);
 }
 
 /** Sends each signal, in order, to each target, while its pid is still the process found under it. */
@@ -96,6 +141,7 @@ async function signalAll(
   if (signal === undefined) {
     return;
   }
+  await nextTurn();
   await Promise.all(
     pids.map((pid) => stop.deps.pids.signal({ pid, start: stop.found.get(pid) ?? "" }, signal)),
   );
@@ -104,7 +150,7 @@ async function signalAll(
 
 /** Waits until nothing of the scope is found, up to `until` on the monotonic clock; whether it got there. */
 async function emptiedBy(stop: Stop, until: number): Promise<boolean> {
-  const targets = targetsOf(stop);
+  const targets = await look(stop);
   if (targets.kind === "known" && targets.value.length === 0) {
     return true;
   }
@@ -123,7 +169,7 @@ async function freeze(
   stop: Stop,
   looks: { readonly left: number; readonly before: string },
 ): Promise<Read<readonly number[]>> {
-  const targets = targetsOf(stop);
+  const targets = await look(stop);
   if (targets.kind !== "known") {
     return targets;
   }
@@ -187,7 +233,7 @@ async function stopScope(
   request: { readonly scope: ScopeName; readonly leader: number | undefined },
 ): Promise<ScopeStopOutcome> {
   const stop: Stop = { deps, ...request, found: new Map() };
-  const first = targetsOf(stop);
+  const first = await look(stop);
   if (first.kind !== "known") {
     deps.logger.warn("scope stop failed: its processes could not be listed", { scope: request.scope, first });
     return "failed";
