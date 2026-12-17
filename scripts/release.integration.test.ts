@@ -1,8 +1,10 @@
-import { expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import {
   environmentOf,
   PLATFORMS,
+  prepackArchives,
   RELEASED_VERSION,
+  removePrepackedArchives,
   runnerSetting,
   withReleaseTree,
 } from "./_release-fixtures.ts";
@@ -10,6 +12,10 @@ import { runToEnd, setUp, withTree } from "./_temp-tree.ts";
 import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
+
+// Every lane of every test packs the same archives; they are packed once here, so that no test's own time holds it.
+beforeAll(prepackArchives);
+afterAll(removePrepackedArchives);
 
 const PINNED_BUILD = Bun.fileURLToPath(new URL("build-pinned.sh", import.meta.url));
 const USAGE_REFUSED = 64;
