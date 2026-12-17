@@ -9,6 +9,7 @@ import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { Principal } from "#kernel/principal.ts";
+import type { ReplyHandover } from "#kernel/reply-handover.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { ConnectionInput, ConnectionState } from "./connection.types.ts";
 import type { Dispatcher } from "./dispatch.service.ts";
@@ -106,6 +107,11 @@ export interface OutboundEntry {
   readonly bytes: Uint8Array;
   offset: number;
   readonly owner: ActiveStream | undefined;
+  /**
+   * The handover a reply's frame carries, held by this entry until it settles it: delivered once the frame is
+   * written whole, returned when the connection is released with the frame still queued. Taken when settled.
+   */
+  handover?: ReplyHandover | undefined;
 }
 
 export type PendingEntry =

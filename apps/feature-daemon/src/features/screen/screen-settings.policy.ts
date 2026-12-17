@@ -1,3 +1,4 @@
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { type Setting, settingNamed } from "#kernel/setting.ts";
 
 /**
@@ -5,8 +6,5 @@ import { type Setting, settingNamed } from "#kernel/setting.ts";
  * default. Read at start, so a change takes a restart.
  */
 export const SCREEN_SETTINGS: { readonly screenEngineLibrary: Setting<string | undefined> } = Object.freeze({
-  screenEngineLibrary: settingNamed<string | undefined>(
-    ["SEATD_SCREEN_ENGINE_LIBRARY", "TORAD_SEATD_SCREEN_ENGINE_LIBRARY"],
-    undefined,
-  ),
+  screenEngineLibrary: settingNamed<string | undefined>(SEATD_VARIABLE.screenEngineLibrary, undefined),
 });

@@ -2,7 +2,7 @@ import { REFUSAL_REASON } from "@seatd/protocol/error-codes";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { CapacityWaitArguments } from "@seatd/protocol/verb-capacity-wait";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
-import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
+import { type WaitingVerbContext, type WaitingVerbHandler, waitingHandlerOf } from "#kernel/verb-handler.ts";
 import type {
   CapacityReading,
   CapacityWaitOutcome,
@@ -33,7 +33,7 @@ function resultOf(answered: {
 }
 
 async function runWaitCapacity(
-  context: VerbContext<CapacityVerbPorts>,
+  context: WaitingVerbContext<CapacityVerbPorts>,
   args: CapacityWaitArguments,
 ): Promise<VerbReply> {
   const outcome = await context.features.seats.waitCapacity({
@@ -52,10 +52,10 @@ async function runWaitCapacity(
 }
 
 interface CapacityVerbs {
-  readonly waitCapacity: VerbHandler<CapacityWaitArguments, VerbReply>;
+  readonly waitCapacity: WaitingVerbHandler<CapacityWaitArguments, VerbReply>;
 }
 
 /** `waitCapacity` (docs/architecture.md, "Waiting for a seat slot"). */
 export function capacityVerbs(features: CapacityVerbPorts): CapacityVerbs {
-  return { waitCapacity: handlerOf(features, { run: runWaitCapacity }) };
+  return { waitCapacity: waitingHandlerOf(features, { run: runWaitCapacity }) };
 }

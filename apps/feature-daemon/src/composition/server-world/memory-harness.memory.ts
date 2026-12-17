@@ -1,3 +1,4 @@
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { harnessCatalogFrom } from "#composition/harness-profile-config.ts";
 import type { HarnessCatalog } from "#features/harnesses/harness-catalog.policy.ts";
 import type { ExecutableLookup } from "#features/seats/executable-lookup.port.ts";
@@ -27,7 +28,7 @@ export function harnessesOf(harnessProfiles: string | undefined): HarnessCatalog
   const configured: unknown[] = JSON.parse(harnessProfiles ?? "[]");
   const catalog = harnessCatalogFrom(JSON.stringify([...wakeProfiles, ...configured]));
   if (!catalog.ok) {
-    throw new Error(`SEATD_HARNESS_PROFILES ${catalog.error}`);
+    throw new Error(`${SEATD_VARIABLE.harnessProfiles.current} ${catalog.error}`);
   }
   return catalog.value;
 }

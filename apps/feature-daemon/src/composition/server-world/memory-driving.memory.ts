@@ -1,3 +1,4 @@
+import { seatOf } from "@seatd/protocol/seatd-environment";
 import type { DaemonExitCode, DaemonService } from "#features/daemon/daemon.service.ts";
 import type { DaemonServer } from "#features/daemon/daemon-server.port.ts";
 import type { SpawnedSeat } from "#features/seats/seat.service.ts";
@@ -60,7 +61,7 @@ function spawnLabels(spawnOptions: MemorySpawnOptions | undefined): LabelMap {
 }
 
 function processOf(launcher: MemoryLauncher, seat: SeatName): MemoryProcess {
-  const found = launcher.processes.findLast((candidate) => candidate.spec.env.TORAD_SEAT === seat);
+  const found = launcher.processes.findLast((candidate) => seatOf(candidate.spec.env) === seat);
   if (found === undefined) {
     throw new Error(`memory: no process was started for ${seat}`);
   }

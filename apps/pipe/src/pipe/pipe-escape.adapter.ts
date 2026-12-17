@@ -236,7 +236,7 @@ function createPipeEscapeDeps(options: {
       // The start first, best effort: a ready file without one is read as an earlier build's, by the pid's life then.
       const life = signals.lifeOf(pid);
       if (life.kind === "known") {
-        writeReadyStartSync(readyStartFileOf(path, pid), life.value);
+        writeReadyStartSync(readyStartFileOf(path, pid), life.value.start);
       }
       return writeReadySync(path, pid);
     },

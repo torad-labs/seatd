@@ -101,6 +101,8 @@ function closeCodexChannel(channel: CodexChannel): void {
     return;
   }
   channel.isClosed = true;
+  // Lines read but not yet taken belong to a Codex the session let go: none reaches whoever reads next.
+  channel.queue.length = 0;
   channel.edges.close();
 }
 
@@ -156,7 +158,8 @@ function resolvePendingResponse(channel: CodexChannel, id: number, parsed: JsonR
 
 function handleCodexLine(channel: CodexChannel, line: string): void {
   const trimmed = line.trim();
-  if (trimmed.length === 0) {
+  // A channel the session closed hands nothing out, including what its child writes after.
+  if (trimmed.length === 0 || channel.isClosed) {
     return;
   }
   let parsed: unknown;

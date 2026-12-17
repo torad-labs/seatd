@@ -1,3 +1,4 @@
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { type Setting, settingNamed } from "#kernel/setting.ts";
 
 /**
@@ -9,6 +10,6 @@ export const DAEMON_SETTINGS: {
   readonly logLevel: Setting<"info" | "warn" | "error">;
   readonly extensions: Setting<string | undefined>;
 } = Object.freeze({
-  logLevel: settingNamed<"info" | "warn" | "error">(["SEATD_LOG_LEVEL", "TORAD_SEATD_LOG_LEVEL"], "info"),
-  extensions: settingNamed<string | undefined>(["SEATD_EXTENSIONS", "TORAD_SEATD_EXTENSIONS"], undefined),
+  logLevel: settingNamed<"info" | "warn" | "error">(SEATD_VARIABLE.logLevel, "info"),
+  extensions: settingNamed<string | undefined>(SEATD_VARIABLE.extensions, undefined),
 });

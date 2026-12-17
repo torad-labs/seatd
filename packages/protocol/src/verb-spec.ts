@@ -51,9 +51,15 @@ export interface AddedCapability {
 }
 
 /** One verb's facts: everything the daemon, the client and the CLI read about it, written once. */
-export interface VerbSpec<Arguments, Result> {
+export interface VerbSpec<Arguments, Result, Waits extends boolean = false> {
   /** Who may call it, and what the browser gateway forwards. */
   readonly access: VerbAccess;
+  /**
+   * Whether its answer waits (09-wire-protocol.md, Waiting verbs). The daemon ends a waiting verb's wait when the
+   * connection that asked drops, and takes for it only a handler handed that connection's lifetime. The table's
+   * type holds each row to the verb's line in `VerbShapes`, which says the same.
+   */
+  readonly waits: Waits;
   /**
    * The argument that names the seat the verb addresses, which authorization judges an attach
    * principal against and which must be a canonical seat name, or undefined for a verb that

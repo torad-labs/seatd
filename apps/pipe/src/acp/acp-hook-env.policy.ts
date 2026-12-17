@@ -1,3 +1,5 @@
+import { envDenylistOf, isDenied } from "@seatd/protocol/seatd-environment";
+import { DEFAULT_ENV_DENYLIST } from "@seatd/protocol/seatd-variables";
 import { stripChildCredentials } from "../child-credentials.policy.ts";
 
 /*
@@ -8,19 +10,17 @@ import { stripChildCredentials } from "../child-credentials.policy.ts";
  * translator's credentials on its own before they are merged: a hook could name another variable in
  * `CLAUDE_CODE_HOST_AUTH_ENV_VAR`, and merging first would make the strip spare the one the parent's selector names.
  * What hooks add also passes the seats' environment denylist (`SEATD_ENV_DENYLIST`, default `LD_*`, `DYLD_*`,
- * `BASH_FUNC_*`; 21-pty-server.md), read from the translator's own environment, so a hook's export never preloads a
- * library into `agy` or a later hook; and never sets `CLAUDE_ENV_FILE` or `CLAUDE_PROJECT_DIR`, which the bridge sets.
- * The seats' copy of the denylist is the daemon's (`features/seats/spawn-env.policy.ts`), which an app may not import.
+ * `BASH_FUNC_*`, and the interpreter preload variables under `SEATD_EXEC_POLICY=profiles`; 21-pty-server.md), read
+ * from the translator's own environment by the environment contract the daemon reads it by, so a hook's export never
+ * preloads a library into `agy` or a later hook; and never sets `CLAUDE_ENV_FILE` or `CLAUDE_PROJECT_DIR`, which the
+ * bridge sets.
  */
 
 type ChildEnv = Readonly<Record<string, string | undefined>>;
 
 const HOST_AUTH_SELECTOR = "CLAUDE_CODE_HOST_AUTH_ENV_VAR";
-const DENYLIST_SETTING = "SEATD_ENV_DENYLIST";
-const DEFAULT_ENV_DENYLIST: readonly string[] = ["LD_*", "DYLD_*", "BASH_FUNC_*"];
 /** Set by the bridge for each hook, never taken from one. */
 const BRIDGE_HOOK_KEYS: ReadonlySet<string> = new Set(["CLAUDE_ENV_FILE", "CLAUDE_PROJECT_DIR"]);
-const PREFIX_MARK = "*";
 const ASSIGNMENT_HEAD = /[ \t]*(?:export[ \t]+)?(?<key>[A-Za-z_]\w*)=/uy;
 const WORD_PART =
   /'(?<single>[^']*)'|"(?<double>(?:[^"\\]|\\[\s\S])*)"|\\(?<escaped>[\s\S])|(?<plain>[^\s"'\\]+)/uy;
@@ -97,39 +97,22 @@ function envFileExportsOf(text: string): Record<string, string> {
   return exports;
 }
 
-/** The denylist the translator runs under: `SEATD_ENV_DENYLIST` as the daemon reads it, else the default. */
-function envDenylistOf(parent: ChildEnv): readonly string[] {
-  const raw = parent[DENYLIST_SETTING];
-  if (raw === undefined) {
+/**
+ * The denylist the translator runs under: the daemon's, as the environment contract reads it from the translator's own
+ * environment. A value the daemon would refuse to start with leaves the default in force here, as nothing looser may.
+ */
+function envDenylistOfParent(parent: ChildEnv): readonly string[] {
+  const denylist = envDenylistOf(parent);
+  if (!denylist.ok) {
     return DEFAULT_ENV_DENYLIST;
   }
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.every((entry: unknown) => typeof entry === "string")) {
-      return parsed;
-    }
-  } catch (error: unknown) {
-    // Not a JSON array: the default holds, as nothing looser may.
-    if (!(error instanceof SyntaxError)) {
-      throw error;
-    }
-  }
-  return DEFAULT_ENV_DENYLIST;
-}
-
-function isDenied(key: string, denylist: readonly string[]): boolean {
-  return denylist.some((pattern) => {
-    if (pattern.endsWith(PREFIX_MARK)) {
-      return key.startsWith(pattern.slice(0, -PREFIX_MARK.length));
-    }
-    return key === pattern;
-  });
+  return denylist.value;
 }
 
 /** `added` without the translator's credentials (its own selector's target and the parent's) or the denylist's. */
 function credentialFreeEnvOf(added: ChildEnv, parent: ChildEnv): Record<string, string> {
   const parentTarget = parent[HOST_AUTH_SELECTOR];
-  const denylist = envDenylistOf(parent);
+  const denylist = envDenylistOfParent(parent);
   return Object.fromEntries(
     Object.entries(stripChildCredentials(added)).filter(
       ([key]) => key !== parentTarget && !isDenied(key, denylist),
