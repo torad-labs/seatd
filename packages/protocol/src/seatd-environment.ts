@@ -42,12 +42,11 @@ const SEAT_IDENTITY_KEYS: ReadonlySet<string> = new Set(
 );
 
 /**
- * The credentials a client presents, under every name: the attach token, which `seatd attach` still reads by a former
- * name no prefix covers, and the role and daemon tokens the CLI refuses to act beside. The seat token is identity.
+ * The attach token under every name: `seatd attach` still reads its former name, which no prefix covers. The role and
+ * daemon tokens the CLI refuses to act beside are authority only where a prefix covers them: `TORAD_ROLE_TOKEN` is not,
+ * as a program in a seat may read that name and declarations stored with it keep it.
  */
-const CREDENTIAL_KEYS: ReadonlySet<string> = new Set(
-  [SEATD_VARIABLE.attachToken, SEATD_VARIABLE.roleToken, SEATD_VARIABLE.daemonToken].flatMap(namesOf),
-);
+const ATTACH_TOKEN_KEYS: ReadonlySet<string> = new Set(namesOf(SEATD_VARIABLE.attachToken));
 
 /** Whether a key is a seat's identity, under either name, which only the daemon sets. */
 function isSeatIdentityKey(key: string): boolean {
@@ -55,14 +54,14 @@ function isSeatIdentityKey(key: string): boolean {
 }
 
 /**
- * Whether a key is seatd's own authority, which no caller hands a seat: the identity only the daemon sets, the
- * credentials a client presents, and seatd's settings, root and tokens under any of their names. No operator setting
+ * Whether a key is seatd's own authority, which no caller hands a seat: the identity only the daemon sets, the attach
+ * token, and seatd's settings, root and tokens under any of their names. No operator setting
  * changes this: the configurable denylist is applied beside it, never in its place.
  */
 function isSeatdAuthorityKey(key: string): boolean {
   return (
     SEAT_IDENTITY_KEYS.has(key) ||
-    CREDENTIAL_KEYS.has(key) ||
+    ATTACH_TOKEN_KEYS.has(key) ||
     SEATD_AUTHORITY_PREFIXES.some((prefix) => key.startsWith(prefix))
   );
 }
@@ -187,25 +186,16 @@ function patternListOf(raw: string): readonly string[] | undefined {
 }
 
 /**
- * The denylist a seat's environment passes, as `SEATD_ENV_DENYLIST` and `SEATD_EXEC_POLICY` set it: the operator's
- * JSON list of names and `prefix*` patterns, which replaces the default; else the loader variables, and under
- * `profiles` the interpreter preload variables too. A value that is no JSON list of strings, or an unknown policy
- * when the list is unset, is refused with the reason, and each process decides what a refusal means for it.
+ * The operator's `SEATD_ENV_DENYLIST`, a JSON list of names and `prefix*` patterns, or undefined when it is unset. A
+ * value that is no JSON list of strings is refused with the reason, and each process decides what a refusal means.
  */
-function envDenylistOf(env: Environment): Result<readonly string[], string> {
+function configuredEnvDenylistOf(env: Environment): Result<readonly string[] | undefined, string> {
   const read = settingValueOf(env, SEATD_VARIABLE.envDenylist);
   if (!read.ok) {
     return read;
   }
   if (read.value === undefined) {
-    const policy = execPolicyOf(env);
-    if (!policy.ok) {
-      return policy;
-    }
-    if (policy.value === "profiles") {
-      return ok([...DEFAULT_ENV_DENYLIST, ...PROFILE_INTERPRETER_DENYLIST]);
-    }
-    return ok(DEFAULT_ENV_DENYLIST);
+    return ok(undefined);
   }
   const patterns = patternListOf(read.value);
   if (patterns === undefined) {
@@ -216,7 +206,32 @@ function envDenylistOf(env: Environment): Result<readonly string[], string> {
   return ok(patterns);
 }
 
+/**
+ * The denylist a seat's environment passes, as `SEATD_ENV_DENYLIST` and `SEATD_EXEC_POLICY` set it: the operator's
+ * list (`configuredEnvDenylistOf`), which replaces the default; else the loader variables, and under `profiles` the
+ * interpreter preload variables too. A refused list, or an unknown policy when the list is unset, is refused with the
+ * reason.
+ */
+function envDenylistOf(env: Environment): Result<readonly string[], string> {
+  const configured = configuredEnvDenylistOf(env);
+  if (!configured.ok) {
+    return configured;
+  }
+  if (configured.value !== undefined) {
+    return ok(configured.value);
+  }
+  const policy = execPolicyOf(env);
+  if (!policy.ok) {
+    return policy;
+  }
+  if (policy.value === "profiles") {
+    return ok([...DEFAULT_ENV_DENYLIST, ...PROFILE_INTERPRETER_DENYLIST]);
+  }
+  return ok(DEFAULT_ENV_DENYLIST);
+}
+
 export {
+  configuredEnvDenylistOf,
   envDenylistOf,
   execPolicyOf,
   isDenied,

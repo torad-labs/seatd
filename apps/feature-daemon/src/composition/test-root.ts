@@ -1,4 +1,5 @@
 import { createHostServiceMemory } from "@seatd/host/host-service.memory";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { createSimBackend, type SimScript } from "#adapters/sim-backend/sim-backend.adapter.ts";
 import { DEFAULT_ATTACH_TOKEN_LIMITS } from "#features/access/access.service.ts";
 import type { DaemonExitCode } from "#features/daemon/daemon.service.ts";
@@ -72,7 +73,7 @@ function databasePathFor(rootDir: AbsolutePath, storage: TestStorage): AbsoluteP
 function roleNameOf(raw: string): RoleName {
   const parsed = parseRoleName(raw);
   if (!parsed.ok) {
-    throw new Error(`SEATD_ROLES names '${raw}', which is not a role name`);
+    throw new Error(`${SEATD_VARIABLE.roles.current} names '${raw}', which is not a role name`);
   }
   return parsed.value;
 }
@@ -81,7 +82,7 @@ function roleNameOf(raw: string): RoleName {
 function harnessCatalogOf(harnessProfiles: string | undefined): HarnessCatalog {
   const catalog = harnessCatalogFrom(harnessProfiles);
   if (!catalog.ok) {
-    throw new Error(`SEATD_HARNESS_PROFILES ${catalog.error}`);
+    throw new Error(`${SEATD_VARIABLE.harnessProfiles.current} ${catalog.error}`);
   }
   return catalog.value;
 }

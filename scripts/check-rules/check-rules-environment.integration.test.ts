@@ -18,6 +18,11 @@ setDefaultTimeout(TEST_TIMEOUT_MS);
 
 const RULE = "seatd-variable-named-once";
 
+/** A template's substitution of `name` in a case's code, spelled so no string of this file holds a placeholder. */
+function substitution(name: string): string {
+  return ["$", "{", name, "}"].join("");
+}
+
 const CASES: readonly SourceLine[] = [
   { code: "declare const env: Record<string, string | undefined>;" },
   { code: 'const seat = env["SEATD_SEAT"];', reports: 1 },
@@ -28,11 +33,24 @@ const CASES: readonly SourceLine[] = [
   { code: "const built = 'SEATD_GROUP_' + kind;", reports: 1 },
   { code: "const record = { TORAD_ATTACH_TOKEN: 'x' };", reports: 1 },
   { code: "const { SEATD_ROOT } = env;", reports: 1 },
-  // Prose that names a variable, a name built from the table, and names outside seatd's are not copies of it.
-  { code: 'const said = "SEATD_EXEC_POLICY must be any or profiles";' },
+  // A name inside a longer string or a template's text: an assignment, a shell line, a grep pattern, prose.
+  { code: 'const assigned = "SEATD_SEAT=1";', reports: 1 },
+  { code: "declare const shell: string;" },
+  { code: `const exported = \`export SEATD_SEAT=${substitution("shell")}\`;`, reports: 1 },
+  { code: "declare const pattern: string;" },
+  {
+    code: `const reclaim = \`ps eww -o pid=,command= | grep -E '(SEATD_SCOPE|PTY_SCOPE_ID)=(${substitution("pattern")})( |$)'\`;`,
+    reports: 1,
+  },
+  { code: 'const said = "SEATD_EXEC_POLICY must be any or profiles";', reports: 1 },
+  { code: "const usage = `the old name TORAD_FLEET_ROOT still works`;", reports: 1 },
+  // A name built from the table, and names outside seatd's, are not copies of it.
   { code: "declare const SEATD_VARIABLE: { root: { current: string } };" },
   { code: "const root = env[SEATD_VARIABLE.root.current];" },
-  { code: 'const other = env["OLD_PRELOAD"] ?? env.HOME;' },
+  {
+    code: `const line = \`export ${substitution("SEATD_VARIABLE.root.current")}=${substitution("shell")}\`;`,
+  },
+  { code: 'const other = env["OLD_PRELOAD"] ?? env.HOME ?? env["NOT_SEATD_SEAT"];' },
 ];
 
 test("a seatd variable or a loader pattern named outside the contract's table is refused", async () => {

@@ -1,3 +1,4 @@
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type {
   ContainmentCapabilities,
   ScopeLaunch,
@@ -177,7 +178,7 @@ function prepareScope(
     if (!deps.isUncappedAllowed) {
       throw new Error(
         `systemd-run unavailable; refusing uncapped seat spawn for '${seat}' ` +
-          "(set SEATD_ALLOW_UNCAPPED=1 to override on Linux)",
+          `(set ${SEATD_VARIABLE.allowUncapped.current}=1 to override on Linux)`,
       );
     }
     deps.logger.warn("SECURITY WARNING: systemd-run unavailable; spawning a seat WITHOUT its per-seat caps", {

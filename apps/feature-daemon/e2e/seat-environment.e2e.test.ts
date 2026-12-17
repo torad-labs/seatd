@@ -36,9 +36,9 @@ const FATES: ReadonlyArray<readonly [key: string, isKept: boolean]> = [
   ["CLAUDECODE", false],
   ["CLAUDE_CODE_ENTRYPOINT", false],
   ["ANTHROPIC_MODEL", false],
-  // A credential the CLI refuses to act beside, under its former name.
-  ["TORAD_ROLE_TOKEN", false],
-  // Not authority: the attach client's settings by their former names, and names seatd never defined.
+  // Not authority: the attach client's settings by their former names, the role token's former name, which a program
+  // in a seat may read, and names seatd never defined.
+  ["TORAD_ROLE_TOKEN", true],
   ["TORAD_ATTACH_PREFIX", true],
   ["TORAD_ATTACH_SIZE_FILE", true],
   ["TORAD_RUN", true],

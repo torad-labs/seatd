@@ -24,7 +24,7 @@ function hasSeatToken(env: CliEnvironment["env"]): boolean {
 }
 
 const REFUSAL = {
-  done: "done runs inside a seat: this environment has no seat identity (SEATD_SEAT_TOKEN is not set)",
+  done: `done runs inside a seat: this environment has no seat identity (${SEATD_VARIABLE.seatToken.current} is not set)`,
   isolate: "isolate requires the local host",
   attemptLeases: "attempt leases require the local host",
   taskSignals: "task signals require the local host",

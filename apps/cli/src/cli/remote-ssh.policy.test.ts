@@ -183,9 +183,10 @@ test("SSH withholds every seatd variable under every name, as a pipe seat's prog
   const families = Object.fromEntries([
     ["TORAD_SEATS_X", "local"],
     ["TORAD_ATTACH_X", "local"],
-    ["TORAD_ROLE_TOKEN", "local"],
   ]);
+  // The role token's former name passes, as it always has here.
   const others = Object.fromEntries([
+    ["TORAD_ROLE_TOKEN", "local"],
     ["TORAD_RUN", "1"],
     ["PATH", "/client/bin"],
   ]);

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import fc from "fast-check";
 import {
+  configuredEnvDenylistOf,
   envDenylistOf,
   execPolicyOf,
   isDenied,
@@ -60,13 +61,12 @@ describe("a seat's identity and seatd's authority", () => {
     expect(["SEATD_ROOT", "TORAD_ATTACH_TOKEN", "TORAD_SEATS", "HOME"].filter(isSeatIdentityKey)).toEqual([]);
   });
 
-  test("authority is identity, every credential and every key of seatd's settings families, under every name", () => {
+  test("authority is identity, the attach token and every key of seatd's settings families, under every name", () => {
     const authority = [
       ...IDENTITY,
       "SEATD_ATTACH_TOKEN",
       "TORAD_ATTACH_TOKEN",
       "SEATD_ROLE_TOKEN",
-      "TORAD_ROLE_TOKEN",
       "SEATD_TOKEN",
       "TORAD_SEATD_TOKEN",
       "SEATD_ROOT",
@@ -79,7 +79,14 @@ describe("a seat's identity and seatd's authority", () => {
   });
 
   test("the daemon keeps what is no authority of seatd's: the attach client's settings by their former names, others", () => {
-    const kept = ["TORAD_ATTACH_PREFIX", "TORAD_ATTACH_SIZE_FILE", "TORAD_SEATS_X", "TORAD_RUN", "HOME"];
+    const kept = [
+      "TORAD_ATTACH_PREFIX",
+      "TORAD_ATTACH_SIZE_FILE",
+      "TORAD_ROLE_TOKEN",
+      "TORAD_SEATS_X",
+      "TORAD_RUN",
+      "HOME",
+    ];
     expect(kept.filter(isSeatdAuthorityKey)).toEqual([]);
   });
 });
@@ -91,13 +98,13 @@ describe("what a program a client starts never inherits", () => {
       "TORAD_ATTACH_SIZE_FILE",
       "SEATD_ATTACH_PREFIX",
       "SEATD_ATTACH_SIZE_FILE",
-      "TORAD_ROLE_TOKEN",
       // Names seatd never defined, in the families a client has always withheld.
       "TORAD_SEATS_X",
       "TORAD_ATTACH_X",
     ];
     expect(withheld.filter((key) => !isSeatdOwnKey(key))).toEqual([]);
-    expect(["TORAD_RUN", "TORAD_ROLES", "HOME"].filter(isSeatdOwnKey)).toEqual([]);
+    // The role token's former name, which a program in a seat may read, and names outside the families.
+    expect(["TORAD_ROLE_TOKEN", "TORAD_RUN", "TORAD_ROLES", "HOME"].filter(isSeatdOwnKey)).toEqual([]);
   });
 
   test("a client's program never inherits a key the daemon would keep from a seat as authority", () => {
@@ -155,6 +162,16 @@ describe("the environment denylist", () => {
     expect(envDenylistOf(envOf(["SEATD_ENV_DENYLIST", "[]"]))).toEqual({ ok: true, value: [] });
   });
 
+  test("the operator's own list alone is read apart from the policy: unset is none, under profiles too", () => {
+    const configured = envOf(["SEATD_ENV_DENYLIST", '["CUSTOM_*"]'], ["SEATD_EXEC_POLICY", "profiles"]);
+    expect(configuredEnvDenylistOf(configured)).toEqual({ ok: true, value: ["CUSTOM_*"] });
+    expect(configuredEnvDenylistOf(envOf(["SEATD_EXEC_POLICY", "profiles"]))).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(configuredEnvDenylistOf(envOf(["SEATD_ENV_DENYLIST", "not json"])).ok).toBe(false);
+  });
+
   test("a value that is no JSON list of strings, or an unknown policy, is refused naming its variable", () => {
     const refusals = ["not json", "{}", '["LD_*", 1]'].map(
       (raw) => envDenylistOf(envOf(["SEATD_ENV_DENYLIST", raw])).ok,
@@ -170,7 +187,9 @@ describe("the environment denylist", () => {
     });
     expect(envDenylistOf(envOf(["SEATD_EXEC_POLICY", "strict"])).ok).toBe(false);
   });
+});
 
+describe("the denylist's patterns", () => {
   test("a prefix pattern refuses every key it starts, any other pattern one key", () => {
     expect(isDenied("LD_PRELOAD", LOADERS)).toBe(true);
     expect(isDenied("BASH_FUNC_x%%", LOADERS)).toBe(true);

@@ -1,4 +1,4 @@
-import { envDenylistOf, isDenied, isInSeatdNamespace } from "@seatd/protocol/seatd-environment";
+import { configuredEnvDenylistOf, isDenied, isInSeatdNamespace } from "@seatd/protocol/seatd-environment";
 import { DEFAULT_ENV_DENYLIST } from "@seatd/protocol/seatd-variables";
 import type { Environment } from "@seatd/protocol/variable-names";
 import type { AcpMcpServer } from "../acp/acp.types.ts";
@@ -20,14 +20,14 @@ function tomlTable(pairs: readonly { readonly name: string; readonly value: stri
 }
 
 /**
- * The patterns a stdio server's variables pass: the seats' denylist as the environment contract reads it from the
- * translator's environment (`SEATD_ENV_DENYLIST`, `SEATD_EXEC_POLICY`), and the default loader patterns always, so an
- * operator's list adds to what is withheld here and never takes a loader variable off it. A value the daemon would
- * refuse leaves the default alone.
+ * The patterns a stdio server's variables pass: the default loader patterns always, and what the operator's
+ * `SEATD_ENV_DENYLIST` in the translator's environment adds to them. Never the interpreter variables
+ * `SEATD_EXEC_POLICY=profiles` adds for a seat: a server's interpreter settings come from the person's own MCP
+ * configuration. A list the daemon would refuse leaves the default alone.
  */
 function stdioDenylistOf(env: Environment): readonly string[] {
-  const configured = envDenylistOf(env);
-  if (!configured.ok) {
+  const configured = configuredEnvDenylistOf(env);
+  if (!configured.ok || configured.value === undefined) {
     return DEFAULT_ENV_DENYLIST;
   }
   return [...DEFAULT_ENV_DENYLIST, ...configured.value];

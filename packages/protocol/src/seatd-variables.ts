@@ -100,6 +100,13 @@ const SEATD_VARIABLE = {
 } as const;
 
 /**
+ * The constants the build defines into a program in seatd's namespace (`bun build --define`), which the program
+ * declares as globals and never reads from its environment: the commit `seatd version` reports, and whether the
+ * program is the one multicall binary.
+ */
+const SEATD_BUILD_DEFINE = { commit: "SEATD_BUILD_COMMIT", multicall: "SEATD_MULTICALL" } as const;
+
+/**
  * The prefixes of seatd's own authority and settings: its current namespace, and the former families its settings,
  * root and tokens were named under (`TORAD_FLEET_*`, `TORAD_SEATD_*`, `TORAD_SEAT_MEMORY_*`). `TORAD_SEAT` itself is
  * no prefix, so the former identity names stay exact keys.
@@ -133,6 +140,7 @@ export {
   DEFAULT_ENV_DENYLIST,
   PROFILE_INTERPRETER_DENYLIST,
   SEATD_AUTHORITY_PREFIXES,
+  SEATD_BUILD_DEFINE,
   SEATD_NAMESPACES,
   SEATD_VARIABLE,
   SEATD_WITHHELD_PREFIXES,

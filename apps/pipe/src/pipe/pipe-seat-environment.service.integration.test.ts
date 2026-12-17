@@ -41,7 +41,7 @@ const FATES: ReadonlyArray<readonly [key: string, isKept: boolean]> = [
   ["TORAD_SEATD_MAX_SEATS", false],
   ["TORAD_SEAT_MEMORY_MAX", false],
   ["TORAD_ATTACH_X", false],
-  ["TORAD_ROLE_TOKEN", false],
+  ["TORAD_ROLE_TOKEN", true],
   ["TORAD_SEATS_X", false],
   ["TORAD_RUN", true],
 ];
