@@ -114,13 +114,6 @@ const CARRY_OUT = readerOf<SendNowDecision, (state: CodexState, uuid: string) =>
         return APPLIED;
       },
     ],
-    [
-      "as-far-as-order-allows",
-      (state: CodexState, uuid: string): string => {
-        moveAheadOfMessages(state, uuid);
-        return TOO_LATE;
-      },
-    ],
     ["too-late", (): string => TOO_LATE],
   ]),
 );
