@@ -201,7 +201,7 @@ describe("a /proc that hides other users' processes", () => {
     // What a /proc mounted hidepid=2 shows a user: its own processes only, so a group of root's alone would read empty.
     const root = `/tmp/seatd-proc-root-${crypto.randomUUID()}`;
     try {
-      await writeOwnSelf(root, "");
+      await writeOwnSelf(root, statLine(process.pid, { command: "self", state: "S" }));
       await Bun.write(`${root}/${SLEEPER}/stat`, statLine(SLEEPER, { command: "sleep", state: "S" }));
       const facts = createLinuxProcessFacts({ procRoot: root });
       expect(facts.inGroup(SLEEPER).kind).toBe("unreadable");
