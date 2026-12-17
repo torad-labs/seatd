@@ -6,6 +6,9 @@ import { deferStep, unfinishedSteps } from "./disposal-steps.ts";
 const DEADLINE_MS = 15_000;
 const EXIT_OK = 0;
 const EXIT_FAILED = 1;
+/** How long a settled answer is waited for once the deadline has passed: a manual clock settles it at once. */
+const SETTLES_MS = 500;
+const NOT_ENDED = "not ended";
 
 /** A root whose disposal is `stack` and whose one force deadline is a timer of the clock, as the daemon's is. */
 function rootOver(stack: AsyncDisposableStack, clock: ManualClock, hasPassed = false): EndingRoot {
@@ -50,7 +53,8 @@ test("a step that never finishes ends at the deadline with a failure and one lin
   await Bun.sleep(1);
   expect(said).toEqual([]);
   clock.advance(DEADLINE_MS);
-  expect(await ending).toBe(EXIT_FAILED);
+  // Waiting on the disposal alone would never end here, which is the daemon that does not exit.
+  expect(await Promise.race([ending, Bun.sleep(SETTLES_MS).then(() => NOT_ENDED)])).toBe(EXIT_FAILED);
   expect(said).toHaveLength(1);
   expect(said[0]).toContain("in step: the server; not reached: the database");
   expect(reached).toEqual(["the seat reader"]);

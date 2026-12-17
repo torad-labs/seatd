@@ -1,5 +1,5 @@
 /*
- * The root's disposal is a stack of steps (11 today), each undone in the reverse of the order it was made. Each step is
+ * The root's disposal is a stack of steps, each undone in the reverse of the order it was made. Each step is
  * made here, with the name the daemon reports it by, so that a disposal that does not finish in time says which step it
  * was in and which it never reached. A step made on the stack by any other call has no name to report.
  */
