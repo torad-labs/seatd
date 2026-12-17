@@ -40,7 +40,10 @@ const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
  * fourteenth (seed 1859081042): the message on its way as Send now was pressed, given while `agy` asked, was refused at
  * the door and answered as failed, which the checker took for work that went ahead of the moved message. The
  * fifteenth: Send now moved a message past an effort change sent before it that `agy` had not been sent yet. The
- * sixteenth is the eighth with an effort chosen at launch, kept so each answer stays true to what happened.
+ * sixteenth is the eighth with an effort chosen at launch, kept so each answer stays true to what happened. The
+ * seventeenth: a steer `agy` refused while it waited on a question the translator had not read yet waits in the turn
+ * until the question is answered; Send now on it is `applied` and stops the turn, where `too_late` would leave the
+ * person's next message stuck behind a question they never saw.
  */
 const SEND_NOW_REGRESSIONS: readonly Regression[] = [
   {
@@ -244,6 +247,17 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
   {
     name: "Send now on a message sent later, a failed turn and a message after it: each answer says what happened",
     ops: [USER, USER, LATER, { kind: "send_now", pick: 0 }, { kind: "finish", end: "failed" }, USER],
+    flags: { model: NEON_NAME, effort: "low" },
+  },
+  {
+    name: "Send now on a steer agy refused while it waited on a question, held in the turn, moves it next",
+    ops: [
+      LATER,
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
+      USER,
+      DELIVER,
+      { kind: "send_now", pick: 0 },
+    ],
     flags: { model: NEON_NAME, effort: "low" },
   },
 ];

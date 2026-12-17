@@ -63,7 +63,13 @@ type ModelOp =
   | { readonly kind: "close_input" }
   | { readonly kind: "update"; readonly update: string }
   /** `agy` asks, under a new id or the one its previous request used. */
-  | { readonly kind: "ask"; readonly method: AgentRequestMethod; readonly isIdReused: boolean }
+  | {
+      readonly kind: "ask";
+      readonly method: AgentRequestMethod;
+      readonly isIdReused: boolean;
+      /** Written but not read yet: `agy` waits on it now, and the translator reads it with the next answers read. */
+      readonly isUnread?: boolean;
+    }
   /** `agy` ends the prompt it is running, and the translator reads every answer written before it. */
   | { readonly kind: "finish"; readonly end: PromptEnd }
   /** The translator reads the answers `agy` wrote and it has not read yet: refusals at the door and steered-into prompts. */
@@ -148,6 +154,10 @@ const modelOpArb: fc.Arbitrary<ModelOp> = fc.oneof(
       kind: fc.constant("ask" as const),
       method: fc.constantFrom(...AGENT_REQUESTS),
       isIdReused: fc.oneof(
+        { weight: OFTEN, arbitrary: fc.constant(false) },
+        { weight: 1, arbitrary: fc.constant(true) },
+      ),
+      isUnread: fc.oneof(
         { weight: OFTEN, arbitrary: fc.constant(false) },
         { weight: 1, arbitrary: fc.constant(true) },
       ),

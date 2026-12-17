@@ -20,6 +20,7 @@ import {
   type LaunchWorld,
   startAgyIn,
 } from "./_acp-model-launch.ts";
+import { readQuestions } from "./_acp-model-questions.ts";
 import type { TraceEvent } from "./_acp-model-trace.ts";
 import type { AcpAnswer, AcpSessionDeps, JsonRecord } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
@@ -209,10 +210,16 @@ function isHolding(world: ModelWorld): boolean {
   if (launch === undefined) {
     return false;
   }
-  return launch.running.length + launch.written.length + launch.opening.length + launch.changing.length > 0;
+  const { running, written, unread, opening, changing } = launch;
+  return running.length + written.length + unread.length + opening.length + changing.length > 0;
 }
 
+/** Desktop closes its input; the translator has read what the live `agy` asked before then. */
 function closeInput(world: ModelWorld): void {
+  const launch = liveLaunch(world);
+  if (launch !== undefined) {
+    readQuestions(launch);
+  }
   if (!world.isInputClosed) {
     world.isInputClosed = true;
     world.trace.push({ kind: "input_closed" });

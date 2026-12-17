@@ -1,5 +1,6 @@
 import { createFakeAgy, type FakeAgy } from "./_acp-fake.ts";
 import { answerConfig, type Held, MODEL_ROSTER, startingHeld } from "./_acp-model-config.ts";
+import { readQuestions } from "./_acp-model-questions.ts";
 import { endingOf, messageOfPrompt, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import type { AcpAnswer, AcpConnection, AcpSessionDeps, JsonRecord, JsonValue } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
@@ -14,7 +15,8 @@ import { stringField } from "./acp-json.policy.ts";
  *   it was steered into; only a refusal at the door can come first;
  * - `agy` writes each answer to one channel, which carries them in the order written. What it decides on arrival
  *   waits in that channel until the model delivers it, so the translator may act before it sees an answer already
- *   given; `finish` decides the running prompt and delivers everything written;
+ *   given; `finish` decides the running prompt and delivers everything written. A question `agy` asks may wait there
+ *   too, unread (`_acp-model-questions.ts`), and is read before what it wrote after;
  * - a launch that exits first delivers what it wrote and then ends the running prompt; one the session closes ends
  *   everything, as a closed channel ends the requests it still holds. A prompt sent to a launch that exited or was
  *   closed is given and ends at once, unanswered: the translator gave it, and no `agy` was there to take it.
@@ -60,6 +62,8 @@ interface Launch {
   readonly running: OpenPrompt[];
   /** Answers `agy` wrote that the translator has not read yet, in the order written. */
   readonly written: { readonly open: OpenPrompt; readonly answer: AcpAnswer }[];
+  /** Questions `agy` wrote that the translator has not read yet (`_acp-model-questions.ts`). */
+  readonly unread: JsonRecord[];
   /** The model and thinking level this launch holds. */
   readonly held: Held;
   /** Opens (`session/new`, `session/resume`) `agy` has yet to answer while it is slow. */
@@ -109,6 +113,7 @@ function deliver(world: Pick<LaunchWorld, "trace">, launch: Launch): void {
   for (const { done, answer } of launch.changing.splice(0)) {
     done.resolve(answer);
   }
+  readQuestions(launch);
   for (const { open, answer } of launch.written.splice(0)) {
     endPrompt(world, open, answer);
   }
@@ -267,6 +272,7 @@ function launchAgy(world: LaunchWorld): FakeAgy {
         return base.connection.refuse(id, failure);
       },
       close: (): void => {
+        readQuestions(launch);
         launch.isClosed = true;
         world.trace.push({ kind: "closed", launch: index });
         const held = [...launch.written.splice(0).map(({ open }) => open), ...launch.running.splice(0)];
@@ -283,6 +289,7 @@ function launchAgy(world: LaunchWorld): FakeAgy {
     agent,
     running: [],
     written: [],
+    unread: [],
     held: startingHeld(),
     opening: [],
     changing: [],

@@ -4,6 +4,7 @@ import { requestBodyForSubtype } from "./_acp-conformance-helpers.ts";
 import { controlLine } from "./_acp-fake.ts";
 import { type LaunchFlags, OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
 import { END_TURN } from "./_acp-model-launch.ts";
+import { writeQuestion } from "./_acp-model-questions.ts";
 import { cardIdOf, framesOf, messageText } from "./_acp-model-trace.ts";
 import {
   closeInput,
@@ -274,8 +275,8 @@ function applyAgent(run: ModelRun, op: ModelOp): void {
       id = run.lastAgentId;
     }
     run.lastAgentId = id;
-    run.world.trace.push({ kind: "ask", launch: launch.index, id, method: op.method });
-    launch.agent.emit({ jsonrpc: "2.0", id, method: op.method, params: requestParams(op.method, id) });
+    const params = requestParams(op.method, id);
+    writeQuestion(run.world.trace, launch, { id, method: op.method, params, isUnread: op.isUnread });
   }
 }
 
