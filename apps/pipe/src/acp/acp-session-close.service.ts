@@ -1,3 +1,4 @@
+import { answerDrains } from "./acp-action-drain.service.ts";
 import { controlError } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { describeError } from "./acp-error.policy.ts";
@@ -5,6 +6,7 @@ import { errorResultFrame } from "./acp-frames.policy.ts";
 import { runSessionEnd } from "./acp-hooks.service.ts";
 import { nextRunnableActionIndex } from "./acp-inbox-steer.service.ts";
 import type { PeerInbox } from "./acp-peer.types.ts";
+import { servedChangeOf } from "./acp-served-change.service.ts";
 import { closeSdkBridge, settlePendingMcpCalls } from "./acp-session-bridge.service.ts";
 import { dropCards, dropPendingPermissions } from "./acp-session-detach.service.ts";
 import { finishImmediateControls } from "./acp-session-immediate.service.ts";
@@ -57,6 +59,13 @@ async function drainBeforeClose(
   if (state.isClosed) {
     return;
   }
+  // Desktop's input is closed, so no one can answer a card now: one left open between turns, which no turn's end will
+  // close, holds no message waiting behind it (`nextRunnableActionIndex`), nor a mode change waiting behind that
+  // message, which an admission may wait for; `agy` is told no, as the close would.
+  if (!state.isTurnRunning) {
+    dropPendingPermissions(state);
+    state.kickActions();
+  }
   const { admitting } = state.hookState;
   await admitting.catch((error: unknown): void => {
     state.deps.log(`seatd-pipe: hook admission wait failed at EOF: ${describeError(error)}`);
@@ -71,10 +80,16 @@ async function drainBeforeClose(
   if (pending !== undefined) {
     await pending;
   }
+  // A change served from its place holds what waits behind it until `agy` is sent it, within the reply grace.
+  const served = servedChangeOf(state);
+  if (served !== undefined) {
+    await Promise.race([served, finishImmediateControls(state)]);
+  }
   if (
     !state.isClosed &&
     (state.hookState.admitting !== admitting ||
       drain.finish() !== undefined ||
+      (served !== undefined && servedChangeOf(state) !== served) ||
       nextRunnableActionIndex(state) >= 0)
   ) {
     await drainBeforeClose(state, drain);
@@ -130,6 +145,8 @@ async function closeAcpSession(
 ): Promise<void> {
   const { log } = state.deps;
   runCloseStep(log, "draw withheld lines", (): void => options.wakeup.drawWithheld());
+  // Nothing runs after the close, so a drain the launcher is waiting on is answered now, whatever was still running.
+  runCloseStep(log, "answer drains", (): void => answerDrains(state));
   state.isClosed = true;
   runCloseStep(log, "inbox beginShutdown", (): void => options.inbox?.beginShutdown());
   runCloseStep(log, "wakeup close", (): void => options.wakeup.close());

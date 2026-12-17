@@ -15,6 +15,7 @@ import {
 import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
 import { isTypedTurn, queuedOriginOf } from "./acp-typed-turn.policy.ts";
 
 /*
@@ -243,4 +244,30 @@ function closeOpenCardsForHuman(state: AcpSessionState, line: JsonRecord): void 
   tellSessionState(state);
 }
 
-export { closeOpenCardsForHuman, handleElicitationRequest, settleElicitationCard, settleElicitationResponse };
+/**
+ * Puts `entry` back first in the queue while a card is open, as `agy` would refuse it at the door: taken while it
+ * waited for its hooks or a mode change, it waits for the card's answer as a message still queued does
+ * (`nextRunnableActionIndex`).
+ */
+function waitsForCard(
+  state: AcpSessionState,
+  entry: QueuedUserAction,
+  pending: InboxPrompt | undefined,
+): boolean {
+  if (state.pendingPermissions.size === 0) {
+    return false;
+  }
+  if (pending !== undefined) {
+    state.steer.inboxPrompts.delete(entry.uuid);
+  }
+  state.queuedActions.unshift(entry);
+  return true;
+}
+
+export {
+  closeOpenCardsForHuman,
+  handleElicitationRequest,
+  settleElicitationCard,
+  settleElicitationResponse,
+  waitsForCard,
+};

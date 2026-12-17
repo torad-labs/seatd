@@ -15,6 +15,10 @@ type PromptVerdict =
 interface PromptAdmission {
   verdict: PromptVerdict | undefined;
   readonly settled: Promise<PromptVerdict>;
+  /** Whether UserPromptSubmit hooks decide it; a line only a mode change holds runs none. */
+  readonly hasPromptHooks: boolean;
+  /** Whether it still waits for the mode change its hooks run after; cleared once that change is in. */
+  readonly progress: { isAwaitingMode: boolean };
 }
 
 interface HookSessionState {

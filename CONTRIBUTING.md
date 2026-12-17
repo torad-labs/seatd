@@ -274,6 +274,20 @@ its module registry across files, as the serial runner does. CI uses two
 workers per shard. `scripts/test-timings.json` helps Bun start long files
 early and balance the shards. Its values are scheduling hints in milliseconds,
 not a list of tests to run. New files participate through normal discovery.
+
+The hints are CI's own measurements. Each shard prints every file's time, and
+this rewrites the file from a run whose every shard passed on both platforms,
+keeping each file's longest time on either. Several runs' logs may be joined.
+Every file is listed, because Bun weighs a file without a time as a middling
+one among those that have one:
+
+```sh
+gh run view <run id> --log | bun run test-timings
+```
+
+Refresh them when one shard takes much longer than the others; a stale hint
+unbalances the shards but leaves no test out.
+
 For a serial comparison, use `bun test --timeout=30000` instead.
 
 Run the test files that cover your change by naming them:
@@ -422,10 +436,19 @@ that command before the test's own timeout. The number of orderings checked
 therefore depends on the runner's speed: a slow runner checks fewer, and the
 test fails if it checks fewer than 1,000.
 
+**Sweeping before merge.** One check draws a few thousand orderings, and the
+defects the model has found showed up about once in several hundred thousand.
+A change to the session model, or to anything under `apps/pipe/src/acp` that
+it drives, is swept before it merges: `bun run sweep:acp-model` runs 20 fresh
+seeds of 50,000 orderings each (`ACP_SWEEP_SEEDS` and `ACP_SWEEP_RUNS` change
+them), about twenty minutes on the build box, prints each failing seed with the
+command that replays it in the property test, and exits non-zero on any
+failure. It is not part of `bun run check`.
+
 **A violation.** Decide from the code whether it is intended. Either fix the
 translator, or add the violation to `EXCEPTIONS` in
 `_acp-session-model-exceptions.ts` with its condition
-(`_acp-session-model-conditions.ts`, `_acp-session-drain-conditions.ts`, or
+(`_acp-session-model-conditions.ts`, or
 `_acp-session-config-conditions.ts` for the picker's): the state of the run that produces it,
 read from the trace for the one request or message the violation is about, so
 the same violation about anything else, or anywhere else, still fails. Give a
@@ -457,10 +480,8 @@ updates from the same examples.
 | --- | --- |
 | Sweep, `auth/status_update` | `agy`'s sign-in state never reaches Desktop. |
 | Sweep, `$/cancel_request` withdrawing a pending permission request | Desktop's card stays open, and `agy` is answered only when the person answers or the session ends. |
-| Model, drain held by a turn `agy` began itself, at close (#86) | `closeAcpSession` never answers or refuses the held `seatd_drain_before_replace`. |
-| Model, drain held by a turn `agy` began itself, when `agy` exits (#86) | The turn ends without the action runner running again, so the drain stays held. |
 | Model, `agy` exits during a turn with a steered message (#87) | The turn's opening message is sent to the next `agy`, a second time if `agy` had answered it; the steered message is dropped. |
-| Model, `agy` refuses a turn's opening message after a message was steered into it (#89) | The opening message is neither given again nor reported, and the turn ends with the steered message's success. The model's `agy` refuses only at the door, as the real one does; a generated run reaches it when the opening message's open is held while `agy` ends and comes back, so its refusal arrives after the translator steered. |
+| Model, `agy` refuses a turn's opening message because of a question the translator had not read, after a message was steered into it (#89) | As on main: the opening message is neither given again nor reported, and the turn ends with the steered message's success. With the question read, no message starts a turn while its card is open. |
 | Model, a turn `agy` ends as `cancelled` (#90) | The result is a success with `stop_reason: "cancelled"`, where Claude Code writes an `error_during_execution` error (the recorded session's interrupted turn). |
 
 What the model picker's checks do not cover: a permission mode `agy` refuses

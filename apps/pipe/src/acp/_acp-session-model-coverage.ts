@@ -11,7 +11,7 @@ import {
 } from "./_acp-model-trace.ts";
 import { CONFIG_SITUATIONS, configSituationsOf } from "./_acp-session-config-coverage.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { recordField } from "./acp-json.policy.ts";
+import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
  * The situations the generated model must reach to be worth its runs, each read from a run's trace: the interleavings
@@ -37,6 +37,7 @@ const SITUATIONS = [
   "a drain answered as drained",
   "a Send now that moved a waiting message",
   "a Send now with nothing left to move",
+  "a Send now on a message waiting unsteered while a turn runs",
   "Desktop's input closing while a turn runs",
   "a turn agy began itself",
   "agy exiting, and a message given to the next agy",
@@ -67,6 +68,8 @@ interface Walk {
   startFailures: number;
   hasTurnShownWork: boolean;
   openTurn: string | undefined;
+  /** Messages sent "later" while a turn ran, which wait for its end, until `agy` is given them. */
+  readonly unsteered: Set<string>;
 }
 
 function onControl(walk: Walk, event: Extract<TraceEvent, { readonly kind: "control" }>): void {
@@ -79,6 +82,14 @@ function onControl(walk: Walk, event: Extract<TraceEvent, { readonly kind: "cont
     for (const prompt of walk.openPrompts) {
       walk.interruptedPrompts.add(prompt);
     }
+  }
+  const isSendNow = event.request.subtype === "update_queued_message";
+  if (
+    isSendNow &&
+    walk.openTurn !== undefined &&
+    walk.unsteered.has(stringField(event.request, "message_uuid") ?? "")
+  ) {
+    walk.reached.add("a Send now on a message waiting unsteered while a turn runs");
   }
   if (event.request.subtype === TRANSLATOR_DRAIN && event.request.canInterrupt === true) {
     walk.reached.add("a drain that may interrupt");
@@ -147,6 +158,7 @@ function onPrompt(walk: Walk, event: Extract<TraceEvent, { readonly kind: "promp
     walk.reached.add("a steered message agy refused, given to it again");
   }
   walk.launchesOf.set(message, [...launches, event.launch]);
+  walk.unsteered.delete(message);
   walk.promptOf.set(event.prompt, message);
   walk.openPrompts.push(event.prompt);
   if (walk.openTurn === undefined) {
@@ -190,10 +202,13 @@ function onAsk(walk: Walk, event: Extract<TraceEvent, { readonly kind: "ask" }>)
   }
 }
 
-function onUser(walk: Walk, uuid: string): void {
-  walk.failuresAtSend.set(uuid, walk.startFailures);
+function onUser(walk: Walk, event: Extract<TraceEvent, { readonly kind: "user" }>): void {
+  walk.failuresAtSend.set(event.uuid, walk.startFailures);
   if (walk.openTurn !== undefined) {
     walk.reached.add("a message sent while a turn runs");
+  }
+  if (walk.openTurn !== undefined && event.priority === "later") {
+    walk.unsteered.add(event.uuid);
   }
 }
 
@@ -215,7 +230,7 @@ function onEvent(walk: Walk, event: TraceEvent): void {
   } else if (event.kind === "ask") {
     onAsk(walk, event);
   } else if (event.kind === "user") {
-    onUser(walk, event.uuid);
+    onUser(walk, event);
   } else if (event.kind === "input_closed" && walk.openTurn !== undefined) {
     walk.reached.add("Desktop's input closing while a turn runs");
   }
@@ -240,6 +255,7 @@ function situationsOf(trace: Trace): ReadonlySet<Situation> {
     startFailures: 0,
     hasTurnShownWork: false,
     openTurn: undefined,
+    unsteered: new Set(),
   };
   for (const event of trace) {
     onEvent(walk, event);

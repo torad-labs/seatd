@@ -32,6 +32,15 @@ interface QueuedUserAction {
   readonly isTaken?: boolean | undefined;
   /** Its place among the messages steered into `agy`, by which the ones `agy` turns away go back in order. */
   readonly steerOrder?: number | undefined;
+  /**
+   * Set on a message sent now while its hooks or a mode change still held it, or while the runner had taken another
+   * message for `agy`: the work it stops, the person's message whose turn was running or about to start (none for
+   * work `agy` began itself). It stops that work once its hooks let it go, or, when `isAtStart`, as that work's turn
+   * starts, whatever still holds it. A later turn is not stopped.
+   */
+  readonly stopsFor?:
+    | { readonly work: QueuedUserAction | undefined; readonly isAtStart?: boolean | undefined }
+    | undefined;
 }
 
 /**

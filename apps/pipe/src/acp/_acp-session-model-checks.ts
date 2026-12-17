@@ -1,10 +1,12 @@
 import contract from "../../../../fixtures/desktop-cli-protocol/protocol-contract.json" with { type: "json" };
 import { cliFrameKeyOf } from "../pipe/pipe-protocol-corpus.policy.ts";
 import { answeredIdOf, frameKeyOf, framesOf, type Trace } from "./_acp-model-trace.ts";
+import { changeOrderViolations } from "./_acp-session-change-order-checks.ts";
 import { configViolations } from "./_acp-session-config-checks.ts";
 import { flowViolations } from "./_acp-session-flow-checks.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import { joinViolations } from "./_acp-session-join-checks.ts";
+import { sendNowViolations } from "./_acp-session-send-now-checks.ts";
 import type { JsonRecord, JsonValue } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
@@ -178,6 +180,8 @@ function violationsOf(trace: Trace, options: { readonly isEnd: boolean }): reado
     ...settleViolations(trace, options.isEnd),
     ...flowViolations(trace, options),
     ...joinViolations(trace),
+    ...changeOrderViolations(trace),
+    ...sendNowViolations(trace),
     ...configViolations(trace),
   ];
 }

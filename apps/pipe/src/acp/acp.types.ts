@@ -5,6 +5,7 @@ import type { JsonRecord, JsonValue } from "./acp-json.types.ts";
 import type { AppliedMcpServer } from "./acp-mcp-status.types.ts";
 import type { AcpMcpServer } from "./acp-mcp-transport.types.ts";
 import type { SdkBridgeHandle, SdkBridgeOptions, SdkMcpManifest } from "./acp-sdk-bridge.types.ts";
+import type { SendNowRows } from "./acp-send-now.types.ts";
 import type { AcpSessionEdges, ConnectionLaunches } from "./acp-session-deps.types.ts";
 import type { AgyCommand, DiscoveredSkills } from "./acp-skills.types.ts";
 import type { SubagentWatchPort } from "./acp-subagent.types.ts";
@@ -256,6 +257,11 @@ interface AcpSessionDeps extends AcpSessionEdges, DeliveryEdges {
   /** A second `session/prompt` steers a running one (`agy`); `yieldedIdleMs` is the quiet that means waiting. */
   readonly canSteerTurns?: boolean | undefined;
   readonly yieldedIdleMs?: number | undefined;
+  /**
+   * The rows Send now is decided by (`acp-send-now.policy.ts`); its one table, `SEND_NOW_ROWS`, when unset. The table's
+   * own test gives a copy with one row changed, decided by the same code.
+   */
+  readonly sendNowRows?: SendNowRows | undefined;
 }
 
 export type { McpRegistration } from "./acp-delivery.types.ts";
