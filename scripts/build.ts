@@ -9,6 +9,7 @@
 import cliManifest from "../apps/cli/package.json" with { type: "json" };
 import pipeManifest from "../apps/pipe/package.json" with { type: "json" };
 import webManifest from "../apps/web/package.json" with { type: "json" };
+import { SEATD_BUILD_DEFINE } from "../packages/protocol/src/seatd-variables.ts";
 import { DEFAULT_LIBRARY_PATH, LIBRARY_FILE_NAME } from "../packages/screen-engine/src/rio-screen-library.ts";
 import { buildArchive } from "./build-archive.ts";
 import { buildIdentityDefines } from "./build-identity.ts";
@@ -34,7 +35,7 @@ const HOLDER_ENTRY = "apps/terminal-holder/src/main.ts";
 const PIPE_NAME = "seatd-pipe";
 const MULTICALL_NAME = "seatd";
 const MULTICALL_ENTRY = "scripts/seatd-multicall.ts";
-const MULTICALL_DEFINE = "SEATD_MULTICALL=true";
+const MULTICALL_DEFINE: string = `${SEATD_BUILD_DEFINE.multicall}=true`;
 
 /**
  * The service files a host installs beside the programs, its own platform's: systemd's user units on Linux, launchd's

@@ -1,4 +1,5 @@
-import { ownBuildIdentity, STARTER_BUILD_VARIABLE, starterMismatch } from "@seatd/protocol/build-identity";
+import { ownBuildIdentity, starterMismatch } from "@seatd/protocol/build-identity";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { pipeBindings } from "./composition/pipe-bindings.ts";
 import { pipeEscape, pipeHost } from "./composition/platform.ts";
 import {
@@ -35,7 +36,7 @@ async function sayStarterMismatch(args: readonly string[]): Promise<void> {
   const mismatch = starterMismatch({
     program: `seatd-pipe ${mode}`,
     own: ownBuildIdentity(Bun.version),
-    given: Bun.env[STARTER_BUILD_VARIABLE],
+    given: Bun.env[SEATD_VARIABLE.starterBuild.current],
   });
   if (mismatch !== undefined) {
     await Bun.stderr.write(`seatd-pipe: ${mismatch}\n`);

@@ -107,6 +107,7 @@ const SCRIPT_SOURCES = [
   "scripts/lint-scope/*.ts",
   "apps/{cli,pipe,web}/package.json",
   "packages/screen-engine/src/rio-screen*.ts",
+  "packages/protocol/src/seatd-variables.ts",
 ];
 
 /** The command a refusal gives to install the pin, as CONTRIBUTING.md's first step gives it. */

@@ -1,4 +1,5 @@
 import { createSeatdClient, type SeatdClient } from "../../packages/client/src/seatd-client.ts";
+import { SEATD_VARIABLE } from "../../packages/protocol/src/seatd-variables.ts";
 
 const ROOT = Bun.fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/u, "");
 const WAIT_MS = 45_000;
@@ -95,9 +96,9 @@ async function startService(rig: ScopeProofRig, name: "seatd-daemon" | "seatd-ho
     ["HOME", process.env.HOME ?? ""],
     ["PATH", process.env.PATH ?? "/usr/bin:/bin"],
     ["LANG", "C.UTF-8"],
-    ["SEATD_ROOT", rig.state],
-    ["SEATD_SCREEN_ENGINE_LIBRARY", library],
-    ["SEATD_SURVIVOR_SCAN_TIMEOUT_MS", "15000"],
+    [SEATD_VARIABLE.root.current, rig.state],
+    [SEATD_VARIABLE.screenEngineLibrary.current, library],
+    [SEATD_VARIABLE.survivorScanTimeoutMs.current, "15000"],
   ];
   await runCommand([
     "systemd-run",

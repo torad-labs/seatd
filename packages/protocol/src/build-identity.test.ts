@@ -9,11 +9,11 @@ import {
   isVersionAsked,
   ownBuildIdentity,
   readBuildIdentity,
-  STARTER_BUILD_VARIABLE,
   starterBuildEntry,
   starterMismatch,
   versionText,
 } from "./build-identity.ts";
+import { SEATD_VARIABLE } from "./seatd-variables.ts";
 
 /*
  * One build identity, said the same way by every program and passed between every pair that must match: how a peer's is read, how two
@@ -143,7 +143,7 @@ describe("a program another seatd program started", () => {
   const [variable, given] = starterBuildEntry({ ...BUILT, version: "0.1.1", commit: "74dc550", id: "old" });
 
   test("names both builds when an install replaced it while its starter ran", () => {
-    expect(variable).toBe(STARTER_BUILD_VARIABLE);
+    expect(variable).toBe(SEATD_VARIABLE.starterBuild.current);
     expect(starterMismatch({ program: "seatd-pipe --acp", own: BUILT, given })).toBe(
       "seatd-pipe --acp is 0.2.0 (a054e54, Bun 1.4.5, build one), and the seatd program that started it is " +
         "0.1.1 (74dc550, Bun 1.4.5, build old): two builds of seatd run together, as when one was installed while " +

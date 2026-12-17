@@ -1,3 +1,4 @@
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { Environment, StreamFacts } from "../cli/cli-environment.types.ts";
 
 /** A locale whose character set is UTF-8, as `C.UTF-8`, `en_US.utf8` or `UTF-8` name it. */
@@ -18,7 +19,8 @@ function isUtf8Locale(env: Environment): boolean {
 
 /** `SEATD_ASCII=1` asks for ASCII glyphs whatever the locale; `0` or empty does not. */
 function isAsciiAsked(env: Environment): boolean {
-  return isSet(env.SEATD_ASCII) && env.SEATD_ASCII !== "0";
+  const ascii = env[SEATD_VARIABLE.ascii.current];
+  return isSet(ascii) && ascii !== "0";
 }
 
 /** `NO_COLOR` turns color off when it is set and not empty (no-color.org); `TERM=dumb` draws none either. */

@@ -1,0 +1,31 @@
+id: codex-turn-status-by-table
+language: TypeScript
+severity: error
+message: A Codex turn's or step's status is read only by its table's reader (turnOutcomeOf and turnEndOf, itemEndOf), never compared elsewhere.
+note: >-
+  A turn Codex reported as failed without text was shown to the person as a success, because each caller compared
+  the status it expected and treated every other as done. Turn statuses (codex-turn-outcomes.policy.ts) and step
+  statuses (codex-items.policy.ts) are now tables that name every status codex-cli 0.170.0 has, with a row for one
+  the session does not know, which is never a success. This rule keeps every reading of a status inside those
+  readers: under apps/pipe/src/codex/, a `status` read (a property, `["status"]`, `stringField(_, "status")`, or a
+  destructured `status`) appears only inside turnOutcomeOf, turnEndOf and itemEndOf. Writing a status into an object
+  is not a read. Tests and test helpers are not held to it.
+files: ["apps/pipe/src/codex/**/*.ts"]
+ignores: ["apps/pipe/src/codex/**/*.test.ts", "apps/pipe/src/codex/**/_*.ts"]
+rule:
+  all:
+    - any:
+        - { kind: string, regex: "^[\"']status[\"']$" }
+        - { kind: template_string, regex: "^`status`$" }
+        - kind: property_identifier
+          regex: "^status$"
+          inside: { kind: member_expression }
+        - { kind: shorthand_property_identifier_pattern, regex: "^status$" }
+        - kind: property_identifier
+          regex: "^status$"
+          inside: { kind: pair_pattern }
+    - not:
+        inside:
+          kind: function_declaration
+          has: { field: name, regex: "^(turnOutcomeOf|turnEndOf|itemEndOf)$" }
+          stopBy: end

@@ -1,0 +1,98 @@
+import { controlLine, createLineStream, type FakeAgy, type LineStream } from "../acp/_acp-fake.ts";
+import { waitUntil } from "../acp/_acp-wait.ts";
+import type { JsonRecord } from "../acp/acp.types.ts";
+import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
+import type { CodexSessionDeps } from "./codex.types.ts";
+import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
+import { runCodexSession } from "./codex-session.service.ts";
+
+/*
+ * A Codex session driven as Desktop drives it, over fakes at its edges only: Desktop's stdin, the Codex app-servers it
+ * starts (one per start, in order), the clock and the stores. What Desktop was shown is `emitted`.
+ */
+
+interface CodexEventsWorld {
+  readonly emitted: JsonRecord[];
+  /** What the session wrote to its log. */
+  readonly logs: string[];
+  readonly stdin: LineStream;
+  readonly running: Promise<void>;
+  /** The Codex app-servers started so far, in order. */
+  readonly started: FakeAgy[];
+  /** Releases a rollout read the session is waiting on, with the tail it reads. */
+  releaseRolloutRead(tail: string): void;
+}
+
+function codexDeps(
+  emitted: JsonRecord[],
+  options: {
+    readonly servers: readonly FakeAgy[];
+    readonly started: FakeAgy[];
+    readonly rollout: Promise<string>;
+    readonly logs: string[];
+  },
+): CodexSessionDeps {
+  let seq = 0;
+  return {
+    cwd: "/workspace/project",
+    prefix: CODEX_MODEL_PREFIX,
+    launch: parseClaudeArgs(["--model=claude-oai--6.2-sol", "--session-id=desktop-codex-events"]),
+    now: () => Date.now(),
+    uuid: (): string => {
+      seq += 1;
+      return `c-${seq}`;
+    },
+    writeLine: (line: JsonRecord): void => {
+      emitted.push(line);
+    },
+    log: (line: string): void => {
+      options.logs.push(line);
+    },
+    startCodex: (): ReturnType<CodexSessionDeps["startCodex"]> => {
+      const next = options.servers[options.started.length];
+      if (next !== undefined) {
+        options.started.push(next);
+      }
+      return Promise.resolve({ connection: next?.connection, reason: "no more Codex servers in this test" });
+    },
+    startSdkBridge: () =>
+      Promise.resolve({ urlPrefix: "http://127.0.0.1:1/mcp", token: "t", close: (): void => undefined }),
+    openTranscript: () => ({
+      readExisting: () => Promise.resolve(undefined),
+      appendLine: (): Promise<void> => Promise.resolve(),
+    }),
+    openSessionRecord: () => ({ write: () => Promise.resolve(), remove: () => Promise.resolve() }),
+    readRolloutTail: () => options.rollout,
+  };
+}
+
+/** A Codex session that has answered `initialize`, with `servers` to start in order. */
+async function openCodexWorld(servers: readonly FakeAgy[]): Promise<CodexEventsWorld> {
+  const emitted: JsonRecord[] = [];
+  const started: FakeAgy[] = [];
+  const logs: string[] = [];
+  const rollout = Promise.withResolvers<string>();
+  const stdin = createLineStream();
+  const running = runCodexSession(
+    codexDeps(emitted, { servers, started, rollout: rollout.promise, logs }),
+    stdin.iterable,
+  );
+  stdin.push(controlLine("init-1", { subtype: "initialize" }));
+  await waitUntil(() => emitted.some((line) => line.type === "control_response"), "initialize answered");
+  return { emitted, logs, stdin, running, started, releaseRolloutRead: rollout.resolve };
+}
+
+function userLine(uuid: string, content: string): JsonRecord {
+  return { type: "user", uuid, message: { role: "user", content } };
+}
+
+function resultsOf(world: CodexEventsWorld): readonly JsonRecord[] {
+  return world.emitted.filter((line) => line.type === "result");
+}
+
+function notifyFrom(server: FakeAgy, method: string, params: JsonRecord): void {
+  server.emit({ jsonrpc: "2.0", method, params });
+}
+
+export type { CodexEventsWorld };
+export { notifyFrom, openCodexWorld, resultsOf, userLine };

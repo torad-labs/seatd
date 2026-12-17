@@ -26,7 +26,7 @@ function requestCodexInterrupt(state: CodexState): void {
     return;
   }
   state.isInterruptAsked = false;
-  const turnId = state.activeTurnId;
+  const turnId = state.activeTurnId.value;
   void state.live.connection
     .request("turn/interrupt", {
       threadId: state.live.threadId,
@@ -51,6 +51,19 @@ function requestCodexInterrupt(state: CodexState): void {
 function interruptCodexTurn(state: CodexState): void {
   dropApprovals(state);
   requestCodexInterrupt(state);
+}
+
+/**
+ * The stop waiting messages sent now owe the person's message being given to Codex, sent once Codex has named that
+ * message's own turn; until then each stays owed by the message it was pressed for, which can still take it back.
+ */
+function sendOwedStop(state: CodexState): void {
+  const { inFlight } = state;
+  if (inFlight?.stage !== "turn" || state.activeTurnId === undefined || inFlight.sentNowAhead.size === 0) {
+    return;
+  }
+  inFlight.sentNowAhead.clear();
+  interruptCodexTurn(state);
 }
 
 function handleCodexControlResponse(state: CodexState, line: JsonRecord): void {
@@ -154,6 +167,7 @@ export {
   handleInitializeCodex,
   interruptCodexTurn,
   requestCodexInterrupt,
+  sendOwedStop,
   writeCodexContext,
   writeCodexMcpStatus,
 };

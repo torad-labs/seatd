@@ -250,8 +250,15 @@ silent handoff turn, between it and the message's own turn, a turn running, the 
 recorded, idle with or without waiting work) and where the message stands (being given, next,
 behind messages only, behind a request, unknown). It is answered `applied` only when the message
 becomes the next one Codex is given; a running turn is stopped for it, and a message still being
-prepared is stopped as soon as its own turn starts, never during its handoff. A message behind a
-request moves up to that request, stops nothing and is answered `too_late`. The ast-grep rule
+prepared is stopped as soon as Codex names its own turn, never during its handoff. A message that would
+still follow another message is answered `too_late`, keeps its place and stops nothing. Stop is
+decided by the same phases (`codex-stop.policy.ts`): a running turn is stopped, and ends cancelled,
+never as an error. A message being prepared (Codex starting, its handoff, the moment before its
+turn) is answered cancelled at once and is never given to Codex as a turn; the handoff runs to its
+end, and the next message's turn carries the stopped message first, marked `[Request interrupted by
+user]` as Claude Code marks one, so Codex's conversation holds what Desktop shows. With nothing
+running Stop changes nothing. Until the stop a Send now owes is sent, which is once Codex names the
+turn, withdrawing the message it was pressed for takes it back. The ast-grep rule
 `codex-requests-by-table` refuses the word `subtype` in code anywhere in `apps/pipe/src/codex/`
 except in `codexRequestNameOf` and the check of Desktop's answers to the session's own questions.
 

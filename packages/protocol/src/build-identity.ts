@@ -10,10 +10,11 @@
  * restart missed, the holder that keeps its build on purpose, a launcher started before the install. The holder's
  * welcome names its build, the daemon answers its own and its holder's through the `builds` verb (verb-builds.ts), never
  * in the hello every existing client reads, and a program another starts is told its starter's
- * (`STARTER_BUILD_VARIABLE`), so either end can name the other's build and the two can be compared (`compareBuilds`).
+ * (`starterBuildEntry`), so either end can name the other's build and the two can be compared (`compareBuilds`).
  */
 import { isJsonObjectValue } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
+import { SEATD_VARIABLE } from "./seatd-variables.ts";
 
 /** The define `scripts/build.ts` gives every program it compiles: the JSON text of the build, less its Bun. */
 declare const SEATD_BUILD: string | undefined;
@@ -185,17 +186,14 @@ function versionText(identity: BuildIdentity, manifestVersion: string | undefine
 }
 
 /**
- * The variable a seatd program sets for each program it starts: its own build. A program of seatd that another starts
- * (a translator its launcher starts, the hook `agy` runs for a translator, the daemon's seat reader) compares it with
- * its own, since an install replaces the file a running program will start next, not the program. A variable, not an
+ * The entry a seatd program of build `own` sets in the environment of each program it starts
+ * (`SEATD_VARIABLE.starterBuild`): its own build. A program of seatd that another starts (a translator its launcher
+ * starts, the hook `agy` runs for a translator, the daemon's seat reader) compares it with its own, since an install replaces the file a running program will start next, not the program. A variable, not an
  * argument: a program of a build that knows nothing of it ignores it, where an argument it does not know is refused.
  * Each seatd program that starts another sets it again, so it names the nearest seatd program above.
  */
-const STARTER_BUILD_VARIABLE = "SEATD_STARTER_BUILD";
-
-/** The variable's entry for the programs a program of build `own` starts. */
 function starterBuildEntry(own: BuildIdentity): readonly [string, string] {
-  return [STARTER_BUILD_VARIABLE, JSON.stringify(buildIdentityWire(own))];
+  return [SEATD_VARIABLE.starterBuild.current, JSON.stringify(buildIdentityWire(own))];
 }
 
 /** The build the variable names, or undefined when it names none this build can read. */
@@ -238,7 +236,6 @@ export {
   isVersionAsked,
   ownBuildIdentity,
   readBuildIdentity,
-  STARTER_BUILD_VARIABLE,
   starterBuildEntry,
   starterMismatch,
   versionText,

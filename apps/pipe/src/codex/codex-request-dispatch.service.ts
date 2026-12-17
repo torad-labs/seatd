@@ -27,10 +27,10 @@ import {
 } from "./codex-session-commands.service.ts";
 import {
   handleInitializeCodex,
-  interruptCodexTurn,
   writeCodexContext,
   writeCodexMcpStatus,
 } from "./codex-session-controls.service.ts";
+import { stopCodexTurn } from "./codex-stop.service.ts";
 
 /*
  * Every Desktop `control_request` to a Codex session goes where `codex-request-decisions.policy.ts` says: served at
@@ -65,7 +65,7 @@ const AT_ONCE = readerOf<CodexServedOn<"at-once">, Served>(
     [
       "interrupt",
       (state: CodexState, { requestId }: CodexAsked): void => {
-        interruptCodexTurn(state);
+        stopCodexTurn(state);
         state.deps.writeLine(controlOk(requestId));
       },
     ],

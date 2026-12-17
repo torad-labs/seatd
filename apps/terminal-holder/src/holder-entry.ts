@@ -1,4 +1,5 @@
 import { isVersionAsked, ownBuildIdentity, versionText } from "@seatd/protocol/build-identity";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { type HolderExitCode, runHolder } from "#composition/holder-root.ts";
 import { holderHost, terminalEvidence } from "#composition/platform.ts";
 
@@ -7,7 +8,7 @@ const HELP_EXIT = 0;
 const HELP_WORDS: ReadonlySet<string> = new Set(["--help", "-h"]);
 const USAGE = `usage: seatd-holder [--version]
   the seatd terminal holder, which the service manager runs: seatd-holder.service on Linux, the launchd job
-  ai.torad.seatd-holder on a Mac. It takes no arguments: its environment configures it, SEATD_ROOT naming its root
+  ai.torad.seatd-holder on a Mac. It takes no arguments: its environment configures it, ${SEATD_VARIABLE.root.current} naming its root
   folder (default: ~/.torad where a daemon has run, else $XDG_STATE_HOME/seatd). --version prints its version and
   which build it is; a holder keeps running the build it started as until it restarts.
   The seatd command talks to a running daemon: seatd --help.

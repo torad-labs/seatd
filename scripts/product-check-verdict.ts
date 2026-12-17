@@ -4,6 +4,7 @@
 // skipped or marked todo, and when no launcher was named so that each file built one of its own and checked that
 // instead.
 
+import { SEATD_VARIABLE } from "../packages/protocol/src/seatd-variables.ts";
 import {
   describeFailed,
   describeSkipped,
@@ -46,7 +47,7 @@ export const PRODUCT_FILES: readonly string[] = [
 export const PRODUCT_SCENARIOS = 27;
 
 /** Where a scenario reads the launcher under test from (`_acp-product-build.adapter.ts`). */
-export const PIPE_UNDER_TEST = "SEATD_PIPE_UNDER_TEST";
+export const PIPE_UNDER_TEST: string = SEATD_VARIABLE.pipeUnderTest.current;
 
 /**
  * One form `seatd-pipe` ships in, as the check's caller names it: a release's slim archive holds the program as a

@@ -5,6 +5,7 @@ import {
   pathInRoot,
   settleRoot,
 } from "@seatd/protocol/root-folder";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import {
   describeVariableConflict,
   readVariable,
@@ -235,24 +236,27 @@ export function seatLimitsOf(env: Env, options: { readonly cwd: string }): Omit<
     maxSeats: maxSeatsOf(env),
     scopeStops: {
       attemptLimit: numberSettingOf(env, {
-        name: "SEATD_SCOPE_STOP_ATTEMPTS",
+        name: SEATD_VARIABLE.scopeStopAttempts.current,
         fallback: SCOPE_STOP_ATTEMPT_LIMIT,
       }),
       retryDelayMs: numberSettingOf(env, {
-        name: "SEATD_SCOPE_STOP_RETRY_MS",
+        name: SEATD_VARIABLE.scopeStopRetryMs.current,
         fallback: SCOPE_STOP_RETRY_DELAY_MS,
       }),
     },
     scopeLimits: {
-      cpuQuota: envValue(env, "SEATD_SEAT_CPU_QUOTA") ?? "800%",
-      tasksMax: numberSettingOf(env, { name: "SEATD_SEAT_TASKS_MAX", fallback: SCOPE_DEFAULTS.tasksMax }),
+      cpuQuota: envValue(env, SEATD_VARIABLE.seatCpuQuota.current) ?? "800%",
+      tasksMax: numberSettingOf(env, {
+        name: SEATD_VARIABLE.seatTasksMax.current,
+        fallback: SCOPE_DEFAULTS.tasksMax,
+      }),
       oomScoreAdjust: numberSettingOf(env, {
-        name: "SEATD_SEAT_OOM_SCORE_ADJUST",
+        name: SEATD_VARIABLE.seatOomScoreAdjust.current,
         fallback: SCOPE_DEFAULTS.oomScoreAdjust,
         minimum: SCOPE_DEFAULTS.minimumOomScoreAdjust,
       }),
       stopTimeoutSeconds: numberSettingOf(env, {
-        name: "SEATD_SCOPE_STOP_TIMEOUT_SECONDS",
+        name: SEATD_VARIABLE.scopeStopTimeoutSeconds.current,
         fallback: SCOPE_DEFAULTS.stopTimeoutSeconds,
       }),
       memoryHigh: memoryValueOf(env, SEAT_SETTINGS.memoryHigh, {
@@ -266,11 +270,11 @@ export function seatLimitsOf(env: Env, options: { readonly cwd: string }): Omit<
       }),
     },
     survivorScanTimeoutMs: numberSettingOf(env, {
-      name: "SEATD_SURVIVOR_SCAN_TIMEOUT_MS",
+      name: SEATD_VARIABLE.survivorScanTimeoutMs.current,
       fallback: SURVIVOR_SCAN_TIMEOUT_MS,
     }),
     checkpointIntervalMs: numberSettingOf(env, {
-      name: "SEATD_CHECKPOINT_INTERVAL_MS",
+      name: SEATD_VARIABLE.checkpointIntervalMs.current,
       fallback: CHECKPOINT_INTERVAL_MS,
     }),
     defaultWorkDir: absolute(options.cwd, "the daemon's working directory"),
