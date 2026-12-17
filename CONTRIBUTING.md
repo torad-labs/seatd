@@ -275,9 +275,11 @@ workers per shard. `scripts/test-timings.json` helps Bun start long files
 early and balance the shards. Its values are scheduling hints in milliseconds,
 not a list of tests to run. New files participate through normal discovery.
 
-The hints are CI's own measurements. Each shard prints its files' times, and
-this rewrites the file from a run of `main` that passed on both platforms,
-keeping each file's longest time on either:
+The hints are CI's own measurements. Each shard prints every file's time, and
+this rewrites the file from a run whose every shard passed on both platforms,
+keeping each file's longest time on either. Several runs' logs may be joined.
+Every file is listed, because Bun weighs a file without a time as a middling
+one among those that have one:
 
 ```sh
 gh run view <run id> --log | bun run test-timings

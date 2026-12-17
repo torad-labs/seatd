@@ -158,7 +158,7 @@ jobs:
           bun -e '
             import { describeSkipped, reportedTests, skippedTests } from "./scripts/skipped-tests.ts";
             import { describeSlowest, fileTimes } from "./scripts/test-file-times.ts";
-            import { timingsLine } from "./scripts/test-timings.ts";
+            import { timingsLines } from "./scripts/test-timings.ts";
             const [report, shard, seconds] = process.argv.slice(1);
             const text = await Bun.file(report).text();
             const skipped = skippedTests(text);
@@ -166,7 +166,7 @@ jobs:
             const counts = [files.length + " files", reportedTests(text).length + " tests", skipped.length + " skipped or todo"];
             const line = "Tests " + shard + ": " + counts.join(", ") + ", " + seconds + "s";
             console.log(line + "\nSlowest: " + describeSlowest(files, 8));
-            console.log("::group::File times, for scripts/test-timings.json\n" + timingsLine(files) + "\n::endgroup::");
+            console.log("::group::File times, for scripts/test-timings.json\n" + timingsLines(files).join("\n") + "\n::endgroup::");
             if (process.env.GITHUB_STEP_SUMMARY) await Bun.write(process.env.GITHUB_STEP_SUMMARY, line + "\n");
             if (skipped.length) {
               console.error(describeSkipped(skipped));
