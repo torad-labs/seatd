@@ -6,6 +6,7 @@ import { findUserRuntimeDir } from "#adapters/host-files/user-runtime-dir.adapte
 import { createProcessObserver } from "#adapters/transcripts/process-observation.adapter.ts";
 import { runSeatReader, SEAT_READER_FLAG } from "#adapters/transcripts/seat-reader-child.adapter.ts";
 import { loadDaemonConfig } from "#composition/daemon-config.ts";
+import { finishDaemon } from "#composition/daemon-finish.ts";
 import { createDaemonRoot } from "#composition/daemon-root.ts";
 import { DAEMON_BUILD } from "#composition/own-build.ts";
 import { platformHost, seatReaderHost } from "#composition/platform.ts";
@@ -62,10 +63,11 @@ async function runDaemon(): Promise<never> {
   let exitCode = 1;
   try {
     exitCode = await root.run();
-  } finally {
+  } catch (runError) {
     await root[Symbol.asyncDispose]();
+    throw runError;
   }
-  process.exit(exitCode);
+  process.exit(await finishDaemon(root, exitCode, (line) => console.error(line)));
 }
 
 const USAGE_EXIT = 64;

@@ -38,6 +38,7 @@ import { buildSeats, type SeatsGraph } from "./daemon-seats.ts";
 import { type AttemptLimits, type DaemonExtensions, supervisionOf } from "./daemon-supervision.ts";
 import { buildUsage } from "./daemon-usage.ts";
 import { buildDaemon, buildServer, signalsOf } from "./daemon-wiring.ts";
+import { deferStep, type UnfinishedSteps, unfinishedSteps } from "./disposal-steps.ts";
 import type { ResumeDrained } from "./drained-seats.ts";
 import {
   type LiveHarnesses,
@@ -140,7 +141,11 @@ function daemonLifecycleOf(options: {
       stop: (): void => resumeDrained.stop?.(),
     },
   ]);
-  stack.defer((): Promise<void> => lifecycle.stopAll());
+  deferStep(
+    stack,
+    "the daemon blocks (messaging pump, turn inbox)",
+    (): Promise<void> => lifecycle.stopAll(),
+  );
   return lifecycle;
 }
 
@@ -167,6 +172,9 @@ function seatsForRoot(options: {
 function refusedRoot(stack: AsyncDisposableStack): DaemonRoot {
   return {
     run: (): Promise<DaemonExitCode> => Promise.resolve(1),
+    // A root that never built has no daemon, so no force deadline: its disposal is the few steps the build made.
+    deadline: { isPassed: (): boolean => false, passed: new Promise<void>(() => undefined) },
+    unfinished: (): UnfinishedSteps => unfinishedSteps(stack),
     [Symbol.asyncDispose]: (): Promise<void> => stack.disposeAsync(),
   };
 }
@@ -210,7 +218,7 @@ async function buildRoot(
   );
   const resumeDrained = buildRecovery({ base, config, daemon, fleet, seatsGraph, signals }, stack);
   const lifecycle = daemonLifecycleOf({ base, fleet, daemon, inbox, resumeDrained, stack });
-  daemon.service = buildDaemon({
+  const service = buildDaemon({
     config,
     base,
     seatsGraph,
@@ -222,14 +230,29 @@ async function buildRoot(
     userManager: containment.userManager,
     bootId: parts.bootId,
   });
+  daemon.service = service;
+  return rootOf(service, lifecycle, stack);
+}
+
+function rootOf(service: DaemonService, lifecycle: DaemonLifecycle, stack: AsyncDisposableStack): DaemonRoot {
   return {
-    run: runOf(daemon.service, lifecycle),
-    [Symbol.asyncDispose]: (): Promise<void> => stack.disposeAsync(),
+    run: runOf(service, lifecycle),
+    deadline: service.deadline,
+    unfinished: (): UnfinishedSteps => unfinishedSteps(stack),
+    // The deadline outlives the run, to bound the disposal. Once that is over, nothing is left for it to end.
+    [Symbol.asyncDispose]: (): Promise<void> => stack.disposeAsync().finally(() => service.deadline.disarm()),
   };
 }
 
 interface DaemonRoot extends AsyncDisposable {
   run(): Promise<DaemonExitCode>;
+  /**
+   * The daemon's one force deadline, armed at the drain or at the exit and left armed through the disposal: whether
+   * it has passed, and a promise that settles when it does.
+   */
+  readonly deadline: { isPassed(): boolean; readonly passed: Promise<void> };
+  /** The disposal's steps that have not finished, which a disposal that outlasts the deadline names. */
+  unfinished(): UnfinishedSteps;
 }
 
 interface DaemonRootParts extends ContainmentParts {

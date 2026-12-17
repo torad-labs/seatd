@@ -1,3 +1,4 @@
+import { SHUTDOWN_DEADLINE_MS } from "../apps/feature-daemon/src/features/daemon/daemon.types.ts";
 import { describeFailure } from "../packages/client/src/client-failure.ts";
 import { createSeatdClient, type SeatdClient } from "../packages/client/src/seatd-client.ts";
 import { SEATD_VARIABLE } from "../packages/protocol/src/seatd-variables.ts";
@@ -7,8 +8,9 @@ import { runCommand } from "./systemd-acceptance/systemd-scope-rig.ts";
 const DAEMON = Bun.fileURLToPath(new URL("../apps/feature-daemon/src/main.ts", import.meta.url));
 // A daemon that has not published its token this long after it started is not going to.
 const STARTUP_MS = 20_000;
-// The daemon forces its own exit 15 s after a stop signal (SHUTDOWN_DEADLINE_MS); this is that and 5 s more.
-const EXIT_GRACE_MS = 20_000;
+// The daemon ends itself within SHUTDOWN_DEADLINE_MS of a stop signal; the run waits that and this margin more.
+const EXIT_MARGIN_MS = 5000;
+const EXIT_GRACE_MS: number = SHUTDOWN_DEADLINE_MS + EXIT_MARGIN_MS;
 const POLL_MS = 100;
 
 interface PrivateDaemon {
@@ -79,7 +81,8 @@ async function endDaemon(daemon: Bun.Subprocess, graceMs: number): Promise<Error
   daemon.kill("SIGKILL");
   await daemon.exited;
   return new Error(
-    `Private daemon (pid ${daemon.pid}) did not exit ${graceMs} ms after SIGTERM and was killed`,
+    `Private daemon (pid ${daemon.pid}) did not exit within its ${SHUTDOWN_DEADLINE_MS} ms shutdown deadline ` +
+      `after SIGTERM (waited ${graceMs} ms); ended by SIGKILL. A daemon that outlives its deadline is a product defect.`,
   );
 }
 

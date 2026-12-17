@@ -11,6 +11,7 @@ import { transitionDaemon } from "./daemon-lifecycle.machine.ts";
 import type { DaemonRunRepository } from "./daemon-run.repository.ts";
 import type { DaemonServer } from "./daemon-server.port.ts";
 import type { EmergencyStop } from "./emergency-stop.port.ts";
+import type { ForceDeadline } from "./force-deadline.service.ts";
 import type { ForeignScopes } from "./foreign-scopes.port.ts";
 import type { HostTokenWriter } from "./host-token.port.ts";
 import type { SeatFleet } from "./seat-fleet.port.ts";
@@ -158,6 +159,11 @@ export interface DaemonService {
   /** Refuses every other verb and waits for in-flight ones, up to the quiesce deadline. */
   quiesce(): Promise<Result<QuiesceOutcome, QuiesceRefused>>;
   state(): DaemonState;
+  /**
+   * The one force deadline, armed at the drain or, with no drain, at the exit, and left armed through what follows
+   * the run. `passed` settles when it passes.
+   */
+  readonly deadline: ForceDeadline;
 }
 
 /**
@@ -197,5 +203,5 @@ export function createDaemonService(deps: DaemonServiceDeps): DaemonService {
     return core.state();
   }
 
-  return { run, quiesce, state };
+  return { run, quiesce, state, deadline: runner.force };
 }

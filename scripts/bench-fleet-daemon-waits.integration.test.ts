@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test";
+import { SHUTDOWN_DEADLINE_MS } from "../apps/feature-daemon/src/features/daemon/daemon.types.ts";
 import { withDaemon } from "./bench-fleet-daemon.ts";
 
 const STAND_IN = Bun.fileURLToPath(new URL("./_bench-fleet-stand-in.ts", import.meta.url));
 const GRACE_MS = 400;
 const STARTUP_MS = 1500;
 const PID_NAMED = /pid (?<pid>\d+)/u;
-const ENDED_ONE_WAY_OR_THE_OTHER = /published no host token|did not exit/u;
+const ENDED_ONE_WAY_OR_THE_OTHER = /published no host token|did not exit within its/u;
+
 function measureNothing(): Promise<string> {
   return Promise.resolve("measured");
 }
@@ -44,7 +46,8 @@ test("a daemon that ignores TERM is killed after its grace, the run fails naming
   const failure = await failureOf(
     withDaemon(signal, measureNothing, { program: standIn("deaf"), exitGraceMs: GRACE_MS }),
   );
-  expect(failure.message).toContain(`did not exit ${GRACE_MS} ms after SIGTERM and was killed`);
+  expect(failure.message).toContain(`did not exit within its ${SHUTDOWN_DEADLINE_MS} ms shutdown deadline`);
+  expect(failure.message).toContain("ended by SIGKILL");
   expect(isGone(namedPid(failure))).toBe(true);
 });
 
@@ -54,7 +57,7 @@ test("a measurement that failed stays the cause when the daemon also would not s
   const failure = await failureOf(
     withDaemon(signal, measure, { program: standIn("deaf"), exitGraceMs: GRACE_MS }),
   );
-  expect(failure.message).toContain("did not exit");
+  expect(failure.message).toContain("did not exit within its");
   expect(failure.cause).toMatchObject({ message: "measured badly" });
   expect(isGone(namedPid(failure))).toBe(true);
 });

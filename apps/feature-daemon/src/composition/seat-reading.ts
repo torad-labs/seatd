@@ -19,6 +19,7 @@ import type { TranscriptAdapterDeps } from "#adapters/transcripts/transcript-sea
 import type { TranscriptLayout } from "#features/harnesses/harness.types.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
+import { deferStep } from "./disposal-steps.ts";
 import { seatReaderLaunch } from "./own-build.ts";
 
 /*
@@ -108,7 +109,7 @@ function buildSeatReader(
       transcripts.recordRunningSession?.(seat, sessionId, process);
     },
   });
-  stack.defer(() => reader.close());
+  deferStep(stack, "the seat reader", () => reader.close());
   return reader;
 }
 
