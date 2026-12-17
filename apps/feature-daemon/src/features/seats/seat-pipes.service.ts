@@ -52,7 +52,7 @@ interface PipeLaunches {
    * Answers a registration again of a process `holds` names with its plan. A new pid, as after a switch while the
    * caller had no connection, is the program's once found in the seat's scope; refused otherwise, keeping the pid.
    */
-  again(adoption: PipeAdoption): Promise<Result<PipePlan, string>>;
+  again(registration: PipeRegistration): Promise<Result<PipePlan, string>>;
   report(seat: SeatName, sent: PipeReport): Result<void, string>;
   readonly inputs: PipeInputs;
 }
@@ -231,14 +231,15 @@ function heldFor(pipes: Pipes, adoption: PipeAdoption): Running | undefined {
   return running;
 }
 
-async function again(pipes: Pipes, adoption: PipeAdoption): Promise<Result<PipePlan, string>> {
-  const { seat, token, pid } = adoption;
+async function again(pipes: Pipes, adoption: PipeRegistration): Promise<Result<PipePlan, string>> {
+  const { seat, token, pid, requester } = adoption;
   const running = heldFor(pipes, adoption);
   if (running === undefined) {
     return err(`no process of pipe seat ${seat} runs under that token in that scope`);
   }
   if (running.pid !== pid) {
     if (!(await isLeaderThere(pipes.deps, adoption))) {
+      pipes.deps.onAdoptRefused({ requester, kind: "adoptNoScope" });
       return err(`process ${pid} does not run in ${adoption.scope ?? "this host"}`);
     }
     reportReplaced(pipes, { seat, token, event: { kind: "replaced", pid } });
@@ -279,7 +280,7 @@ function createPipeLaunches(deps: PipeLaunchesDeps): PipeLaunches {
     launch: () => launchNew(pipes),
     adopt: (registration: PipeRegistration) => adopt(pipes, registration),
     holds: (adoption: PipeAdoption) => heldFor(pipes, adoption) !== undefined,
-    again: (adoption: PipeAdoption) => again(pipes, adoption),
+    again: (registration: PipeRegistration) => again(pipes, registration),
     report: (seat: SeatName, sent: PipeReport) => report(pipes, { ...sent, seat }),
     inputs,
   };

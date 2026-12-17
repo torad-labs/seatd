@@ -65,7 +65,7 @@ async function launchOf(
     return ok(pipes.launch());
   }
   if (pipes.holds(adoption.value)) {
-    const held = await pipes.again(adoption.value);
+    const held = await pipes.again({ ...adoption.value, requester: caller.requester });
     if (!held.ok) {
       return err(deniedFailure(`pipeSpawn adopt refused: ${held.error}`));
     }
