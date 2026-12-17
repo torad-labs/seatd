@@ -14,6 +14,8 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * - of the messages waiting as Desktop was answered, the one Send now moved is the first `agy` is given. A message
  *   `agy` refused at the door and given again later waits again until then; one never given again is the outcome
  *   rule's (`_acp-session-outcome-checks.ts`: given again, or its turn says it failed), not a message waiting to run.
+ *   The message that opened the open turn stays taken while that turn is open, refused or not: the turn gives it
+ *   again itself, as to an `agy` opened in place of a lost one; only once the turn ends without that does it wait.
  *   Pressed with no turn open, one message already on its way to `agy` may open a turn first, if that turn is
  *   stopped: the table counts that message's turn as work about to run.
  * It no longer binds once Desktop changes what it asked (a Stop, a withdrawal, a later Send now answered `applied`), or
@@ -29,6 +31,8 @@ const INVARIANT: Invariant = "a Send now answered applied takes effect in the tu
 interface OpenTurn {
   readonly opener: string;
   isStopped: boolean;
+  /** The prompt of the opening message `agy` refused at the door, until the turn gives it again. */
+  refusedOpener: number | undefined;
   /** The prompts `agy` was given in the turn, and those it refused at the door. */
   readonly prompts: Set<number>;
   readonly refused: Set<number>;
@@ -111,6 +115,7 @@ function onResult(walk: SendNowWalk, result: NonNullable<ReturnType<typeof resul
     return;
   }
   walk.open = undefined;
+  returnRefused(walk, open.opener, open.refusedOpener);
   const isStopped = result.isStopped || open.isStopped;
   if (walk.pressed?.first === open) {
     onFirstEnded(walk, walk.pressed, isStopped);
@@ -158,8 +163,17 @@ function onPrompt(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind:
   }
   walk.carried.set(event.prompt, message);
   const isOpening = walk.open === undefined;
-  walk.open ??= { opener: message, isStopped: false, prompts: new Set(), refused: new Set() };
+  walk.open ??= {
+    opener: message,
+    isStopped: false,
+    refusedOpener: undefined,
+    prompts: new Set(),
+    refused: new Set(),
+  };
   walk.open.prompts.add(event.prompt);
+  if (message === walk.open.opener) {
+    walk.open.refusedOpener = undefined;
+  }
   if (walk.given.has(message)) {
     return;
   }
@@ -183,11 +197,24 @@ function onPrompt(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind:
   }
 }
 
-/** `agy` refused a prompt at the door: its message waits again, if a later prompt gives it again. */
+/** `agy` refused a prompt at the door: its message waits again, if a later prompt gives it again (see the header). */
 function onRefused(walk: SendNowWalk, prompt: number): void {
   walk.open?.refused.add(prompt);
   const message = walk.carried.get(prompt);
-  if (message !== undefined && (walk.lastPromptOf.get(message) ?? prompt) > prompt) {
+  if (walk.open !== undefined && message === walk.open.opener) {
+    walk.open.refusedOpener = prompt;
+    return;
+  }
+  returnRefused(walk, message, prompt);
+}
+
+/** A message whose prompt `refused` was turned away waits again, if a later prompt gives it again. */
+function returnRefused(walk: SendNowWalk, message: string | undefined, refused: number | undefined): void {
+  if (
+    message !== undefined &&
+    refused !== undefined &&
+    (walk.lastPromptOf.get(message) ?? refused) > refused
+  ) {
     walk.given.delete(message);
   }
 }

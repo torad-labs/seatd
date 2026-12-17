@@ -8,7 +8,8 @@ note: >-
   `applied` and stopped nothing. Stop, Send now's phase and a message sent at priority "now" now read the one
   definition in acp-turn-progress.service.ts. This rule refuses an `||` of the session's `isTurnRunning` with any other
   part of that definition (a turn `agy` began itself, a prompt it holds, a message given to it) outside that file, and
-  copying `isTurnRunning` into a local, which would let such an `||` be written without naming it. Tests and test
+  copying `isTurnRunning` into a local, by assignment or by destructuring, which would let such an `||` be written
+  without naming it. Tests and test
   helpers are not held to it.
 files: ["apps/pipe/src/acp/**/*.ts"]
 ignores:
@@ -33,10 +34,19 @@ utils:
       inside: { matches: or-expression }
   running-copied:
     kind: variable_declarator
-    has:
-      field: value
-      kind: member_expression
-      has: { field: property, regex: "^isTurnRunning$" }
+    any:
+      - has:
+          field: value
+          kind: member_expression
+          has: { field: property, regex: "^isTurnRunning$" }
+      - has:
+          field: name
+          kind: object_pattern
+          has:
+            any:
+              - { kind: shorthand_property_identifier_pattern, regex: "^isTurnRunning$" }
+              - kind: pair_pattern
+                has: { field: key, regex: "^isTurnRunning$" }
 rule:
   any:
     - matches: turn-parts-or

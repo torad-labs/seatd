@@ -35,7 +35,8 @@ const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
  * checker took the dropped message for one waiting to be given again, so Send now's `too_late` on it was called
  * wrong. The twelfth (seed 2076434425): that stop was made as the taken message's turn started, `agy` was then lost
  * holding it, and the turn's result said stopped, which the stop ledger heard only from a Send now pressed while a
- * turn was open.
+ * turn was open. The thirteenth (seed 638058072): `too_late` on a turn's opening message `agy` refused, pressed while
+ * `agy` was opened again to be given it as that turn, was right, and the checker took the message as waiting.
  */
 const SEND_NOW_REGRESSIONS: readonly Regression[] = [
   {
@@ -184,6 +185,20 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
       { kind: "send_now", pick: 0 },
       END_TURN,
       { kind: "exit", isPromptFirst: false },
+    ],
+    flags: { model: NEON_NAME, effort: "low" },
+  },
+  {
+    name: "Send now on an opening message agy refused, while agy is opened again to be given it, is too late",
+    ops: [
+      SLOW_OPEN,
+      { kind: "initialize" },
+      END_TURN,
+      { kind: "ask", method: "session/request_permission", isIdReused: false },
+      LATER,
+      USER,
+      { kind: "exit", isPromptFirst: false },
+      { kind: "send_now", pick: 2_147_483_647 },
     ],
     flags: { model: NEON_NAME, effort: "low" },
   },

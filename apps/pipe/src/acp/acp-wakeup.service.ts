@@ -71,13 +71,18 @@ function handleWakeupMessage(state: WakeupState, reports: TaskReports, step: Wak
   }
 }
 
+/** A step of a person's turn, or of one being resumed; `isInDesktopTurn` says whether Desktop's turn ran as it came. */
 function handleUserTurnStep(
   state: WakeupState,
   reports: TaskReports,
-  options: { readonly step: WakeupTranscriptStep; readonly readPrompt: string | undefined },
+  options: {
+    readonly step: WakeupTranscriptStep;
+    readonly readPrompt: string | undefined;
+    readonly isInDesktopTurn: boolean;
+  },
 ): void {
-  const { step, readPrompt } = options;
-  const { live, isTurnRunning } = state.session;
+  const { step, readPrompt, isInDesktopTurn } = options;
+  const { live } = state.session;
   if (readPrompt !== undefined) {
     clearReplySettleTimer(state);
     noteMessageRead(state, readPrompt);
@@ -93,10 +98,10 @@ function handleUserTurnStep(
       origin = backgroundedCallOf(state.session, step);
     }
     noteBackgroundTask(reports, live, { step, origin });
-    if (isTurnRunning && step.status === "RUNNING" && step.backgroundTaskId !== undefined) {
+    if (isInDesktopTurn && step.status === "RUNNING" && step.backgroundTaskId !== undefined) {
       observeToolBackgrounded(state.session, step, origin);
     }
-  } else if (isTurnRunning && step.kind === "planner") {
+  } else if (isInDesktopTurn && step.kind === "planner") {
     observeStepCalls(state.session, step);
     flushUserTurnPlannerStep(state, step);
   }
@@ -128,7 +133,7 @@ function handleTranscriptStep(state: WakeupState, reports: TaskReports, step: Wa
     return;
   }
   if (state.session.isTurnRunning || state.isResumingTurn) {
-    handleUserTurnStep(state, reports, { step, readPrompt });
+    handleUserTurnStep(state, reports, { step, readPrompt, isInDesktopTurn: state.session.isTurnRunning });
     return;
   }
   readSelfTurnStep(state, reports, step);
