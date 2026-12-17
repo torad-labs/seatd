@@ -30,6 +30,9 @@ function secondsOf(ms: number): string {
 
 function measureText(measure: Measure): string {
   let bound = "information, not judged";
+  if (!measure.isInformation) {
+    bound = "judged by order";
+  }
   if (measure.boundMs !== undefined) {
     bound = `bound ${secondsOf(measure.boundMs)}`;
   }

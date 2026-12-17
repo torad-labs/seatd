@@ -1697,7 +1697,7 @@ them. The questions, for `antigravity` (`agy`):
 | `parallel-commands` | With several commands started in one step, one in the background, does the turn end at the reply? |
 | `mid-turn-foreground` | Is a message sent mid-turn given to the agent and read promptly, with no background command? |
 | `mid-turn-background` | The same while a background command runs. |
-| `mid-turn-waiting` | The same while the agent waits on its background command. |
+| `mid-turn-waiting` | Is a message sent while the agent thinks given to it at once, read at its next step, and shown to Desktop only when the agent reads it? |
 | `send-now` | Is Send now on a message already handed over answered at once, and is a later message given without waiting for the turn to end? |
 
 Each question prints one line: `PASS`, `FAIL` or `UNANSWERED` (the agent did not do what the scenario needed, so the
@@ -1717,6 +1717,13 @@ holds against the reply and the turn's end: an idle agent reads a message handed
 of a second later, so there the transcript cannot tell the two apart. There what Desktop shows decides: a read that
 comes after the reply or the turn's end passes only when the later message's answer was shown before the turn's
 result, that is, within the turn.
+
+`mid-turn-waiting` sends its message 4 s into the thought the agent starts after its background command, and holds
+the order, never the thought's length: the message is given within `givenMs`; the agent's transcript shows it read
+as the step after the one it was in, with no step it started after the handover before it; the read comes within
+`readAfterUpdateMs` of the last thought, text or command the agent streamed before it; and Desktop is shown the
+message as taken in (its echo) no earlier than the read and within `echoMs` after it. The time from the
+send to the read is printed as information, with the step it waited behind.
 
 A run takes one agent conversation, about eleven prompts and ten minutes; the agent runs only `sleep` commands. It
 runs in a private folder of its own, with its own Claude config folder. When it ends, that folder, its lock and every

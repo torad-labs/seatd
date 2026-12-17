@@ -41,6 +41,8 @@
       "givenMs": 5000,
       "readMs": 30000,
       "afterStepMs": 30000,
+      "readAfterUpdateMs": 5000,
+      "echoMs": 2000,
       "answerMs": 3000
     },
     "next": { "text": "Seatd check {marker}. Reply right now with exactly the word PONG.", "reply": "PONG" },
@@ -70,10 +72,10 @@
         "delayMs": 8000
       },
       "midTurnWaiting": {
-        "prompt": "Seatd check {marker}. Using your run_command tool, start the shell command `{background}` as a BACKGROUND command. Then wait for it to finish with ONE single long blocking wait or status call on that task (do not poll repeatedly, do not run other commands while waiting). When it has finished, reply with exactly the word DONE.",
-        "reply": "DONE",
-        "anchor": "background",
-        "delayMs": 10000
+        "prompt": "Seatd check {marker}. Using your run_command tool, start the shell command `{background}` as a BACKGROUND command (do not wait for it). Then, calling no further tools, think it through carefully on your own: count the domino tilings of a 3-by-10 board and verify the count a second, independent way. Reply with only the number.",
+        "reply": "571",
+        "anchor": "backgroundThought",
+        "delayMs": 4000
       },
       "sendNow": {
         "prompt": "Seatd check {marker}. Using your run_command tool: first start the shell command `{background}` as a BACKGROUND command (do not wait for it). Then run `sleep 6` in the foreground five times, one after another (five separate tool calls, each waiting for completion). Then reply with exactly the word DONE.",

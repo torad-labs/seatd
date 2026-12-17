@@ -73,9 +73,9 @@ function replied(at: number, word: string): Observation {
   return seen(at, "desktopOut", { type: "assistant", message: { content: [{ type: "text", text: word }] } });
 }
 
-function waitingRun(endAt: number): ScenarioRun {
+function backgroundRun(endAt: number): ScenarioRun {
   return {
-    name: "midTurnWaiting",
+    name: "midTurnBackground",
     first: FIRST,
     steered: undefined,
     later: LATER,
@@ -87,7 +87,7 @@ function waitingRun(endAt: number): ScenarioRun {
 }
 
 function answerOf(timeline: readonly Observation[], endAt: number): ReturnType<typeof answerQuestion> {
-  return answerQuestion(timeline, { check: CHECK, run: waitingRun(endAt) });
+  return answerQuestion(timeline, { check: CHECK, run: backgroundRun(endAt) });
 }
 
 test("a message read soon after the agent's long command ended passes, its time from the send shown only", () => {

@@ -4,6 +4,7 @@ import { laterMessage, midTurnLater } from "./check-later.policy.ts";
 import { type Judging, judgedVerdictOf, measured, sentOf, unanswered } from "./check-measure.policy.ts";
 import type { Measure, QuestionId, QuestionResult, ScenarioRun } from "./check-result.types.ts";
 import type { Observation, SentMessage, SentRequest } from "./check-timeline.types.ts";
+import { waitingLater } from "./check-waiting-read.policy.ts";
 
 /*
  * The person's questions, answered from a run's timeline. Each question is asked of one scenario, and passes when
@@ -31,7 +32,7 @@ const QUESTIONS: Readonly<Record<ScenarioName, { readonly id: QuestionId; readon
   },
   midTurnWaiting: {
     id: "mid-turn-waiting",
-    asks: "Is a message sent mid-turn given to the agent and read promptly while the agent waits on its background command?",
+    asks: "Is a message sent while the agent thinks given to it at once, read at its next step, and shown to Desktop only when the agent reads it?",
   },
   sendNow: {
     id: "send-now",
@@ -101,6 +102,14 @@ function midTurnMeasures(judging: Judging): readonly Measure[] {
   return midTurnLater(judging, judging.run.later);
 }
 
+/** While the agent thinks: given at once, read at its next step, and shown at the read (`check-waiting-read.policy.ts`). */
+function waitingMeasures(judging: Judging): readonly Measure[] {
+  if (isTurnOverFirst(judging)) {
+    return midTurnMeasures(judging);
+  }
+  return waitingLater(judging, judging.run.later);
+}
+
 function sendNowMeasures(judging: Judging): readonly Measure[] {
   if (isTurnOverFirst(judging)) {
     return midTurnMeasures(judging);
@@ -118,7 +127,7 @@ const MEASURES: Readonly<Record<ScenarioName, (judging: Judging) => readonly Mea
   parallelCommands: (judging: Judging): readonly Measure[] => [turnEnd(judging, judging.run.first)],
   midTurnForeground: midTurnMeasures,
   midTurnBackground: midTurnMeasures,
-  midTurnWaiting: midTurnMeasures,
+  midTurnWaiting: waitingMeasures,
   sendNow: sendNowMeasures,
 };
 
