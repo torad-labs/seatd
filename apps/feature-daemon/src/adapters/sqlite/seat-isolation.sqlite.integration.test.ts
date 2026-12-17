@@ -1,17 +1,14 @@
 import { Database } from "bun:sqlite";
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { resourceContract } from "#features/seats/seat-isolation.repository.contract.ts";
 import type { Resource } from "#features/seats/seat-isolation.types.ts";
 import { SEATD_MIGRATIONS } from "./migrations.ts";
 import { sqliteResources } from "./seat-isolation.sqlite.ts";
-import { openSeatdDatabase, type SeatdDatabase } from "./seatd-database.ts";
+import { openSeatdDatabase } from "./seatd-database.ts";
 
-let store: SeatdDatabase | undefined;
-afterEach(() => store?.[Symbol.dispose]());
-resourceContract(() => {
-  store = openSeatdDatabase({ path: ":memory:" });
-  return sqliteResources(store.database);
-});
+const stores = new DisposableStack();
+afterAll(() => stores.dispose());
+resourceContract(() => sqliteResources(stores.use(openSeatdDatabase({ path: ":memory:" })).database));
 
 const SCHEMA_BEFORE_HOLDER = 23;
 const ID_LENGTH = 32;
