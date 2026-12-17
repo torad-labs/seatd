@@ -203,13 +203,14 @@ export function enqueueFrame(ctx: ConnectionContext, payload: JsonValue): void {
  * the frame's write ends; a reply that cannot be framed returns it and is answered in its place as any reply is.
  */
 export function enqueueHandedReply(ctx: ConnectionContext, reply: HandedReply<JsonObject>): void {
+  const handover = reply.handover.claim();
   const encoded = encodeFrame(buildOkFrame(reply.result));
   if (!encoded.ok) {
-    reply.handover.returned();
+    handover?.returned();
     enqueueFrame(ctx, buildOkFrame(reply.result));
     return;
   }
-  enqueueBytes(ctx, encoded.value, { owner: undefined, handover: reply.handover });
+  enqueueBytes(ctx, encoded.value, { owner: undefined, handover });
 }
 
 /** Queues a whole paint without flushing; its caller commits viewer state before the drain can reenter. */

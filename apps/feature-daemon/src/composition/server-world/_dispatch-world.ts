@@ -38,7 +38,7 @@ async function writtenOutcome(outcome: Promise<DispatchOutcome>): Promise<Dispat
   if (answered.kind !== "handedReply") {
     return answered;
   }
-  answered.handover.delivered();
+  answered.handover.claim()?.delivered();
   return { kind: "reply", result: answered.result };
 }
 

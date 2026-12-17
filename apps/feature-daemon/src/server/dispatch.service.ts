@@ -7,6 +7,7 @@ import { createInFlightTracker, type InFlightTracker } from "#features/daemon/in
 import type { Clock } from "#kernel/clock.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { Principal } from "#kernel/principal.ts";
+import { returnUnclaimed } from "#kernel/reply-handover.ts";
 import { checkExtensionVerb, parseCoreVerb, targetSpellingOf } from "./dispatch-checks.service.ts";
 import type { DispatchOutcome, DispatchRequest } from "./dispatch-outcome.types.ts";
 import type { WaitSession } from "./extension-waits.service.ts";
@@ -167,16 +168,21 @@ async function executeCoreVerb<Name extends VerbName>(
     return runQuiesce(features);
   }
   const leave = inFlight.enter(verb);
+  let ran: DispatchOutcome;
   try {
-    const outcome = await handler.run({
-      principal,
-      args: parsed.value,
-      connectionLost: request.connectionLost,
-    });
-    const spelled = spelledAsCalled(outcome, targetSpellingOf({ features, verb, args }));
-    return withUnknownSeatDetail(runtime, { verb, rawArgs: args, resolvedArgs: parsed.value }, spelled);
-  } finally {
+    ran = await handler.run({ principal, args: parsed.value, connectionLost: request.connectionLost });
+  } catch (error) {
     leave();
+    throw error;
+  }
+  try {
+    leave();
+    const spelled = spelledAsCalled(ran, targetSpellingOf({ features, verb, args }));
+    return withUnknownSeatDetail(runtime, { verb, rawArgs: args, resolvedArgs: parsed.value }, spelled);
+  } catch (error) {
+    // The dispatch owns the answer until it returns it: a handover it held goes back with the throw.
+    returnUnclaimed(ran);
+    throw error;
   }
 }
 

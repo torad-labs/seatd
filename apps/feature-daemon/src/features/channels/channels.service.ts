@@ -15,15 +15,14 @@ interface Waiter {
 }
 
 /**
- * One signal on its way to the waits it woke, or to the one wait that took it while kept. It is theirs once any of
- * their replies is delivered. When every one is returned it goes back to its channel, and `answered` hears how many
- * were delivered once all are settled.
+ * One signal handed to the waits it woke, or to the one wait that took it while kept. It is theirs once any of their
+ * replies is delivered. When every one of them is returned it goes back to its channel, so a signal is never lost to
+ * a reply no one received, and never handed on twice.
  */
-interface Round {
+interface HandedSignal {
   readonly name: string;
   outstanding: number;
-  delivered: number;
-  answered(delivered: number): void;
+  isDelivered: boolean;
 }
 
 /** How long a wait may last: its deadline, and the lifetime of the caller it answers, which ends it sooner. */
@@ -96,50 +95,42 @@ function keep(state: ChannelState, name: string, channel: Channel): void {
   }
 }
 
-/** No caller waits to hear how a signal passed back or taken while kept was delivered. */
-function unheard(): void {
-  // The signaler already had its answer, or there was none.
-}
-
-/** The handover of one wait's share of a round: settled once, and the last to settle ends the round. */
-function handoverOf(state: ChannelState, round: Round): ReplyHandover {
+/**
+ * One wait's share of a handed signal. It settles once: the first call says how it went and answers true, and any
+ * later call changes nothing and answers false. The last share to settle sends a signal no one received back.
+ */
+function handoverOf(state: ChannelState, handed: HandedSignal): ReplyHandover {
   let isSettled = false;
-  function settle(isDelivered: boolean): void {
+  function settle(isDelivered: boolean): boolean {
     if (isSettled) {
-      throw new Error(`a signal on ${round.name} was handed over and settled twice`);
+      return false;
     }
     isSettled = true;
-    round.outstanding -= 1;
+    handed.outstanding -= 1;
     if (isDelivered) {
-      round.delivered += 1;
+      handed.isDelivered = true;
     }
-    if (round.outstanding > 0) {
-      return;
+    if (handed.outstanding === 0 && !handed.isDelivered) {
+      wake(state, handed.name);
     }
-    if (round.delivered === 0) {
-      wake(state, round.name, unheard);
-    }
-    round.answered(round.delivered);
+    return true;
   }
-  return { delivered: (): void => settle(true), returned: (): void => settle(false) };
+  return { delivered: (): boolean => settle(true), returned: (): boolean => settle(false) };
 }
 
-/**
- * Hands the channel's signal to every wait on it, or keeps it when none waits. `answered` hears how many waits it
- * was delivered to, once each has been delivered or returned; one returned by every wait comes back here.
- */
-function wake(state: ChannelState, name: string, answered: (delivered: number) => void): void {
+/** Hands the channel's signal to every wait on it and answers how many it woke, or keeps it when none waits. */
+function wake(state: ChannelState, name: string): number {
   const channel = channelOf(state, name);
   const woken = [...channel.waiters];
   if (woken.length === 0) {
     keep(state, name, channel);
-    answered(0);
-    return;
+    return 0;
   }
-  const round: Round = { name, outstanding: woken.length, delivered: 0, answered };
+  const handed: HandedSignal = { name, outstanding: woken.length, isDelivered: false };
   for (const waiter of woken) {
-    waiter.settle({ isSignaled: true, handover: handoverOf(state, round) });
+    waiter.settle({ isSignaled: true, handover: handoverOf(state, handed) });
   }
+  return woken.length;
 }
 
 /**
@@ -179,23 +170,17 @@ function waitOn(state: ChannelState, name: string, bounds: WaitBounds): Promise<
     state.keptSignalNames.delete(name);
     channel.isSignalKept = false;
     forgetIfEmpty(state, name, channel);
-    const round: Round = { name, outstanding: 1, delivered: 0, answered: unheard };
-    return Promise.resolve({ isSignaled: true, handover: handoverOf(state, round) });
+    const handed: HandedSignal = { name, outstanding: 1, isDelivered: false };
+    return Promise.resolve({ isSignaled: true, handover: handoverOf(state, handed) });
   }
   return park(state, { name, channel, ...bounds });
-}
-
-function signalOn(state: ChannelState, name: string): Promise<number> {
-  const { promise, resolve } = Promise.withResolvers<number>();
-  wake(state, name, resolve);
-  return promise;
 }
 
 /**
  * Named channels a caller waits on until another signals them, as `tmux wait-for` and `wait-for -S` work: a
  * signal wakes every wait on its channel, and a signal no one waits for is kept, once, for the next wait. A woken
- * wait holds the signal by a handover until its reply reaches its caller; a signal every woken wait returned is
- * passed on as if none had waited.
+ * wait holds the signal by a handover until its reply is written to its caller; a signal every woken wait returned
+ * is handed on as if none had waited.
  */
 export interface ChannelService {
   /**
@@ -205,16 +190,16 @@ export interface ChannelService {
    */
   wait(channel: string, bounds: WaitBounds): Promise<WaitEnd>;
   /**
-   * Wakes every wait on the channel and answers, once each has delivered or returned the signal, how many it was
-   * delivered to; 0 means the signal is kept for, or passed on to, the next wait.
+   * Wakes every wait on the channel and answers at once how many it woke; 0 keeps the signal for the next wait. A
+   * signal every woken wait returns comes back to the channel later, without the signaler.
    */
-  signal(channel: string): Promise<number>;
+  signal(channel: string): number;
 }
 
 export function createChannelService(deps: { readonly clock: Clock }): ChannelService {
   const state: ChannelState = { clock: deps.clock, channels: new Map(), keptSignalNames: new Set() };
   return {
     wait: (channel: string, bounds: WaitBounds): Promise<WaitEnd> => waitOn(state, channel, bounds),
-    signal: (channel: string): Promise<number> => signalOn(state, channel),
+    signal: (channel: string): number => wake(state, channel),
   };
 }

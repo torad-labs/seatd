@@ -1,7 +1,7 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { ChannelArguments, WaitForArguments } from "@seatd/protocol/verb-channels";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
-import type { HandedReply } from "#kernel/reply-handover.ts";
+import { claimOnce, type HandedReply } from "#kernel/reply-handover.ts";
 import {
   handlerOf,
   type VerbContext,
@@ -33,13 +33,17 @@ async function runWaitFor(
   if (!end.isSignaled) {
     return { kind: "reply", result: { channel: args.channel, signaled: false } };
   }
-  return { kind: "handedReply", result: { channel: args.channel, signaled: true }, handover: end.handover };
+  return {
+    kind: "handedReply",
+    result: { channel: args.channel, signaled: true },
+    handover: claimOnce(end.handover),
+  };
 }
 
-/** Answers how many waits the signal reached, once each woken wait's reply was written or could not be. */
-async function runSignalChannel(context: ChannelsContext, args: ChannelArguments): Promise<VerbReply> {
-  const woken = await context.features.channels.signal(args.channel);
-  return { kind: "reply", result: { channel: args.channel, woken } };
+/** Answers at once how many waits the signal woke, whatever becomes of their replies. */
+function runSignalChannel(context: ChannelsContext, args: ChannelArguments): Promise<VerbReply> {
+  const woken = context.features.channels.signal(args.channel);
+  return Promise.resolve({ kind: "reply", result: { channel: args.channel, woken } });
 }
 
 /** The channels block: the daemon's named channels, which a caller waits on and another signals. */

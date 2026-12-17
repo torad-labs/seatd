@@ -88,7 +88,7 @@ export function releaseAttribution(ctx: ConnectionContext, released: Principal):
 
 /**
  * Releases everything the connection holds, once: the timers, the streams, the generations it spawned,
- * the rest, the replies it never wrote, and last the waiting call it runs.
+ * the rest, the waiting call it runs, and last the replies it never wrote.
  */
 export function releaseEverything(ctx: ConnectionContext, hasUnauthenticatedSlot: boolean): void {
   if (ctx.hasReleased) {
@@ -103,7 +103,9 @@ export function releaseEverything(ctx: ConnectionContext, hasUnauthenticatedSlot
   // episode identity, ahead of the session, slot and inbound release below.
   stampOwnedEpisodes(ctx);
   releaseHeldResources(ctx, hasUnauthenticatedSlot);
-  returnUnwrittenReplies(ctx);
   // A waiting call it runs stops waiting: no reply can reach the peer, and none holds the drain.
   ctx.lifetime.abort();
+  // Then the replies it never wrote give back what they carry, once its own waits are gone, so none of them is
+  // handed what this connection just gave back.
+  returnUnwrittenReplies(ctx);
 }

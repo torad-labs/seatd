@@ -45,29 +45,26 @@ describe("named channels, as tmux wait-for keeps them", () => {
     const first = channels.wait("selection-ready", OPEN_WAIT);
     const second = channels.wait("selection-ready", OPEN_WAIT);
     const other = channels.wait("case-done", OPEN_WAIT);
-    const signaled = channels.signal("selection-ready");
+    expect(channels.signal("selection-ready")).toBe(TWO_WAITS);
     expect(await written(first)).toBe(true);
     expect(await written(second)).toBe(true);
-    expect(await signaled).toBe(TWO_WAITS);
-    const otherSignaled = channels.signal("case-done");
+    expect(channels.signal("case-done")).toBe(1);
     expect(await written(other)).toBe(true);
-    expect(await otherSignaled).toBe(1);
   });
 
   test("a signal no one waits for is kept once, for the next wait, which returns at once", async () => {
     const { channels } = world();
-    expect(await channels.signal("selection-ready")).toBe(0);
+    expect(channels.signal("selection-ready")).toBe(0);
     expect(await written(channels.wait("selection-ready", OPEN_WAIT))).toBe(true);
     const later = channels.wait("selection-ready", OPEN_WAIT);
-    const signaled = channels.signal("selection-ready");
+    expect(channels.signal("selection-ready")).toBe(1);
     expect(await written(later)).toBe(true);
-    expect(await signaled).toBe(1);
   });
 
   test("past the kept-signal cap, the oldest kept signal is forgotten and the newest is kept", async () => {
     const { clock, channels } = world();
     for (let index = 0; index <= KEPT_SIGNAL_LIMIT; index += 1) {
-      expect(await channels.signal(`signal-${index}`)).toBe(0);
+      expect(channels.signal(`signal-${index}`)).toBe(0);
     }
     expect(await written(channels.wait(`signal-${KEPT_SIGNAL_LIMIT}`, OPEN_WAIT))).toBe(true);
     const forgotten = channels.wait("signal-0", OPEN_WAIT);
@@ -81,7 +78,7 @@ describe("named channels, as tmux wait-for keeps them", () => {
     clock.advance(BEFORE_DEADLINE_MS);
     clock.advance(1);
     expect(await written(waited)).toBe(false);
-    expect(await channels.signal("selection-ready")).toBe(0);
+    expect(channels.signal("selection-ready")).toBe(0);
     expect(await written(channels.wait("selection-ready", OPEN_WAIT))).toBe(true);
   });
 });
@@ -95,7 +92,7 @@ describe("a wait whose caller has gone", () => {
     connection.abort();
     expect(await written(left)).toBe(false);
     expect(clock.pendingTimers).toBe(timersBefore);
-    expect(await channels.signal("selection-ready")).toBe(0);
+    expect(channels.signal("selection-ready")).toBe(0);
     expect(await written(channels.wait("selection-ready", OPEN_WAIT))).toBe(true);
   });
 
@@ -103,7 +100,7 @@ describe("a wait whose caller has gone", () => {
     const { channels } = world();
     const gone = new AbortController();
     gone.abort();
-    expect(await channels.signal("selection-ready")).toBe(0);
+    expect(channels.signal("selection-ready")).toBe(0);
     const late = channels.wait("selection-ready", { timeoutMs: DEADLINE_MS, lifetime: gone.signal });
     expect(await written(late)).toBe(false);
     expect(await written(channels.wait("selection-ready", OPEN_WAIT))).toBe(true);
@@ -111,25 +108,23 @@ describe("a wait whose caller has gone", () => {
 });
 
 describe("a signal handed to a wait whose reply is never written", () => {
-  test("returned by every wait it woke, it counts none and is kept for the next wait", async () => {
+  test("returned by every wait it woke, it is kept for the next wait", async () => {
     const { channels } = world();
     const first = channels.wait("selection-ready", OPEN_WAIT);
     const second = channels.wait("selection-ready", OPEN_WAIT);
-    const signaled = channels.signal("selection-ready");
+    expect(channels.signal("selection-ready")).toBe(TWO_WAITS);
     await unwritten(first);
     await unwritten(second);
-    expect(await signaled).toBe(0);
     expect(await written(channels.wait("selection-ready", OPEN_WAIT))).toBe(true);
   });
 
-  test("delivered to one wait and returned by another, it counts the one and nothing is kept", async () => {
+  test("delivered to one wait and returned by another, nothing is kept", async () => {
     const { clock, channels } = world();
     const kept = channels.wait("selection-ready", OPEN_WAIT);
     const lost = channels.wait("selection-ready", OPEN_WAIT);
-    const signaled = channels.signal("selection-ready");
+    expect(channels.signal("selection-ready")).toBe(TWO_WAITS);
     expect(await written(kept)).toBe(true);
     await unwritten(lost);
-    expect(await signaled).toBe(1);
     const later = channels.wait("selection-ready", OPEN_WAIT);
     clock.advance(DEADLINE_MS);
     expect(await written(later)).toBe(false);
@@ -137,7 +132,7 @@ describe("a signal handed to a wait whose reply is never written", () => {
 
   test("a kept signal taken by a wait whose reply is never written is kept again", async () => {
     const { channels } = world();
-    expect(await channels.signal("selection-ready")).toBe(0);
+    expect(channels.signal("selection-ready")).toBe(0);
     await unwritten(channels.wait("selection-ready", OPEN_WAIT));
     expect(await written(channels.wait("selection-ready", OPEN_WAIT))).toBe(true);
   });
@@ -145,23 +140,25 @@ describe("a signal handed to a wait whose reply is never written", () => {
   test("returned while another wait is parked, it goes to that wait", async () => {
     const { channels } = world();
     const lost = channels.wait("selection-ready", OPEN_WAIT);
-    const signaled = channels.signal("selection-ready");
+    expect(channels.signal("selection-ready")).toBe(1);
     const parked = channels.wait("selection-ready", OPEN_WAIT);
     await unwritten(lost);
-    expect(await signaled).toBe(0);
     expect(await written(parked)).toBe(true);
   });
 
-  test("a handover settles once", async () => {
-    const { channels } = world();
+  test("a handover settles once: a later settle changes nothing and says so", async () => {
+    const { clock, channels } = world();
     const woken = channels.wait("selection-ready", OPEN_WAIT);
-    const signaled = channels.signal("selection-ready");
+    expect(channels.signal("selection-ready")).toBe(1);
     const end = await woken;
     if (!end.isSignaled) {
       throw new Error("the wait was not signaled");
     }
-    end.handover.delivered();
-    expect(() => end.handover.returned()).toThrow("settled twice");
-    expect(await signaled).toBe(1);
+    expect(end.handover.delivered()).toBe(true);
+    expect(end.handover.returned()).toBe(false);
+    expect(end.handover.delivered()).toBe(false);
+    const later = channels.wait("selection-ready", OPEN_WAIT);
+    clock.advance(DEADLINE_MS);
+    expect(await written(later)).toBe(false);
   });
 });
