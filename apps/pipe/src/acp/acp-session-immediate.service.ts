@@ -180,9 +180,7 @@ function answerMessageWaiting(state: AcpSessionState, requestId: string, request
     );
     return;
   }
-  if (request.waiting === true) {
-    state.wakeup?.onHostMessageWaiting();
-  }
+  state.wakeup?.onHostMessageWaiting(request.waiting);
   state.deps.writeLine(controlOk(requestId));
 }
 

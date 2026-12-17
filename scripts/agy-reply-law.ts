@@ -7,7 +7,9 @@
  *   bun scripts/agy-reply-law.ts [brain folder]
  *
  * The folder defaults to `~/.gemini/antigravity-cli/brain`. It prints counts, and for a breach the conversation's id
- * and the step's index, never what anyone wrote. Exits 1 on a breach, 2 when there is nothing to check.
+ * and the step's index, never what anyone wrote. `lateResults` counts results that came while no call was open, and
+ * `assumedContradicted` those a skipped index or a cancelled step was already taken to stand for. Exits 1 on a
+ * breach, 2 when there is nothing to check.
  */
 import {
   checkReplyLaw,
@@ -20,12 +22,15 @@ const EXIT_CLEAN: number = 0;
 const EXIT_BREACH: number = 1;
 const EXIT_NOTHING: number = 2;
 
-/** What the breaching step was: `agy`'s reply, or a step of further calls. */
-function stepKindOf(breach: ReplyLawBreach): "reply" | "step" {
-  if (breach.isReply) {
-    return "reply";
+/** What the breach was: a step written with calls open, or a reply a result after it shows was written early. */
+function breachOf(breach: ReplyLawBreach): string {
+  if (breach.resultIndex !== undefined) {
+    return `reply with a result at step ${breach.resultIndex} after it`;
   }
-  return "step";
+  if (breach.isReply) {
+    return `reply with ${breach.openCalls} call(s) open`;
+  }
+  return `step with ${breach.openCalls} call(s) open`;
 }
 
 function brainFolder(): string {
@@ -47,9 +52,7 @@ async function main(): Promise<number> {
     checkReplyLaw(await Bun.file(`${root}/${path}`).text(), tally);
     const conversation = path.slice(0, path.indexOf("/"));
     for (const breach of tally.breaches.slice(before)) {
-      breaches.push(
-        `${conversation} step ${breach.stepIndex ?? "?"}: ${stepKindOf(breach)} with ${breach.openCalls} call(s) open`,
-      );
+      breaches.push(`${conversation} step ${breach.stepIndex ?? "?"}: ${breachOf(breach)}`);
     }
   }
   const { breaches: _listed, ...counts } = tally;
