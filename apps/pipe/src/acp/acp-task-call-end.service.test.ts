@@ -21,8 +21,10 @@ import { waitUntil } from "./_acp-wait.ts";
 
 /*
  * What ends the row of a command `agy` left running when `agy`'s word on its call is the only word of its end
- * (`endCallLate`, `acp-task-unconfirmed.service.ts`): the row ends once, as stopped when a Stop of this session
- * signalled it, never on a word that cannot say which command it is of, and never after the drawer has closed.
+ * (`endCallLate`, `acp-task-unconfirmed.service.ts`): the row ends once, never on a word that cannot say which command
+ * it is of, and never after the drawer has closed. After a Stop of this session signalled the command, its call's word
+ * and its task's notice agree: a failure reads stopped, a success completed, and a row the stop was seen to end reads
+ * stopped whatever comes after.
  */
 
 afterAll(endOwned);
@@ -35,6 +37,9 @@ const AGY_EXITED = "Duration: 20s\nCommand exited with code 0.\n\nCommand output
 const AGY_KILLED = "Command was terminated by signal or canceled.\n\nNo output from the command.";
 
 type Said = "completed" | "failed" | "cancelled";
+
+/** The two ways `agy` reports a command it left running: its word on the call, and its notice of the task. */
+type SaidBy = "call" | "notice";
 
 /** `agy` begins a command at `step` and answers its call by leaving it running as a task: the task's row. */
 function released(scene: Scene, id: string, step: number): string {
@@ -58,6 +63,15 @@ function saidOutsideTurn(
   });
 }
 
+/** `agy` reports, by `by`, that the command left running at `STEP_A` by the call `call-a` ended as `said`. */
+function reportedBy(scene: Scene, by: SaidBy, said: "failed" | "completed"): void {
+  if (by === "call") {
+    answerCall(scene, { id: "call-a", text: "exit", status: said });
+    return;
+  }
+  scene.drawer.completeExternalTask(taskName(STEP_A), { status: said, summary: "exit" });
+}
+
 /** How often the row was told that it no longer runs, its outcome unreported. */
 function toldGone(scene: Scene, rowId: string): number {
   return scene.frames.filter(
@@ -65,20 +79,26 @@ function toldGone(scene: Scene, rowId: string): number {
   ).length;
 }
 
-test.each(["failed", "completed"] as const)(
-  "a row a Stop of this session signalled reads stopped, once, when agy's %s on its call comes before the stop sees the group gone",
-  (said) => {
+test.each([
+  { said: "failed", by: "call", reads: "stopped" },
+  { said: "failed", by: "notice", reads: "stopped" },
+  { said: "completed", by: "call", reads: "completed" },
+  { said: "completed", by: "notice", reads: "completed" },
+] as const)(
+  "a row a Stop of this session signalled reads $reads, once, when agy's $said by its $by comes before the stop sees the group gone",
+  ({ said, by, reads }) => {
     const scene = sceneOf();
     const row = released(scene, "call-a", STEP_A);
     scene.drawer.noteStopPending(taskName(STEP_A));
-    answerCall(scene, { id: "call-a", text: "exit", status: said });
+    reportedBy(scene, by, said);
     scene.drawer.endStoppedTask(taskName(STEP_A));
-    expect(endsOf(scene, row)).toEqual(["stopped"]);
+    expect(endsOf(scene, row)).toEqual([reads]);
     expect(listedRows(scene)).toEqual([]);
 
-    const notice = { status: said, summary: "exit" } as const;
-    expect(scene.drawer.completeExternalTask(taskName(STEP_A), notice)).toBe(false);
-    expect(endsOf(scene, row)).toEqual(["stopped"]);
+    // The other way `agy` reports it adds no second end.
+    reportedBy(scene, "notice", said);
+    reportedBy(scene, "call", said);
+    expect(endsOf(scene, row)).toEqual([reads]);
   },
 );
 
@@ -91,14 +111,19 @@ test("a failure agy says of a row a Stop of this session signalled keeps it list
   expect(listedRows(scene)).toEqual([row]);
 });
 
-test.each(["failed", "completed"] as const)(
-  "a row a Stop of this session signalled reads stopped, once, when the stop sees the group gone before agy's %s on its call",
-  (said) => {
+test.each([
+  { said: "failed", by: "call" },
+  { said: "failed", by: "notice" },
+  { said: "completed", by: "call" },
+  { said: "completed", by: "notice" },
+] as const)(
+  "a row a Stop of this session signalled reads stopped, once, when the stop sees the group gone before agy's $said by its $by",
+  ({ said, by }) => {
     const scene = sceneOf();
     const row = released(scene, "call-a", STEP_A);
     scene.drawer.noteStopPending(taskName(STEP_A));
     scene.drawer.endStoppedTask(taskName(STEP_A));
-    answerCall(scene, { id: "call-a", text: "exit", status: said });
+    reportedBy(scene, by, said);
     expect(endsOf(scene, row)).toEqual(["stopped"]);
     expect(listedRows(scene)).toEqual([]);
   },

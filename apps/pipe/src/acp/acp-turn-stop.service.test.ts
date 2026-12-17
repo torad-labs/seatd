@@ -163,11 +163,11 @@ test("a stop seen on the task's row ends it at once, and its call's row as stopp
 });
 
 test.each([
-  { said: "failed", reads: [] },
-  { said: "completed", reads: ["stopped"] },
+  { said: "failed", reads: [], ends: ["stopped"] },
+  { said: "completed", reads: ["completed"], ends: ["completed"] },
 ] as const)(
-  "after a Stop this session signalled on the call, a task report of $said reads stopped, a failure only once the stop sees the group gone",
-  ({ said, reads }) => {
+  "after a Stop this session signalled on the call, a task report of $said ends the task once: a failure as stopped once the stop sees the group gone, a success as completed",
+  ({ said, reads, ends }) => {
     const scene = sceneOf();
     beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP });
     tellTask(scene, { step: STEP_A });
@@ -176,7 +176,7 @@ test.each([
     scene.drawer.completeExternalTask(taskName(STEP_A), { status: said, summary: "exit" });
     expect(endsOf(scene, rowOf(scene, taskName(STEP_A)))).toEqual(reads);
     scene.drawer.endStoppedTask(taskName(STEP_A));
-    expect(endsOf(scene, rowOf(scene, taskName(STEP_A)))).toEqual(["stopped"]);
+    expect(endsOf(scene, rowOf(scene, taskName(STEP_A)))).toEqual(ends);
   },
 );
 

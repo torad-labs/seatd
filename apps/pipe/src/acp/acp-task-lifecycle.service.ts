@@ -15,7 +15,6 @@ import type {
   TurnEnding,
 } from "./acp-task-lifecycle.types.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
-import { backgroundTaskFromText } from "./acp-wakeup.policy.ts";
 
 /*
  * The ledger of a connection's invocations (`acp-task-lifecycle.types.ts`), kept by the turn drawer: a record begins
@@ -180,11 +179,11 @@ interface ExternalTaskCompletion {
 }
 
 /**
- * How a row ends, or nothing while the command may still be running. A row of a launch a stop of this session
- * signalled ends as stopped, whatever `agy` says of it and whether `agy` says it before or after the stop sees the
- * group gone. A failure after the signal is no evidence the group has exited: the row stays listed until the stop's
- * own watch sees it gone, which it does even after the turn closes. `agy`'s word that the call was left running as a
- * task is no end of the command: the call's row ends with it as it is, and the task's row ends as stopped.
+ * How a row ends, or nothing while the command may still be running. A row whose command a stop was seen to end reads
+ * stopped. For a launch a stop of this session signalled, a failure `agy` reports is what the signal did, at once or
+ * after the stop sees the group gone: the row stays listed until the stop's own watch sees the group gone, which it
+ * does even after the turn closes, and then reads stopped. A success `agy` reports is the command's own: it finished
+ * before the signal took effect, and its row reads completed.
  */
 function confirmedEnd(
   state: DrawerState,
@@ -195,13 +194,14 @@ function confirmedEnd(
   const sibling = state.trackedTasks.get(siblingRowOf(state, taskId) ?? "");
   const isStopped = row?.isStopped === true || sibling?.isStopped === true;
   const record = lifecycleOfName(state, taskId);
-  const isLeftRunning = end.status === "completed" && backgroundTaskFromText(end.summary) !== undefined;
-  if (record?.signalledLaunch !== undefined && record.launch === record.signalledLaunch && !isLeftRunning) {
-    if (end.status === "failed" && !isStopped) {
+  if (record?.signalledLaunch !== undefined && record.launch === record.signalledLaunch) {
+    if (isStopped || end.status === "unreported") {
+      return { ...end, status: "stopped" };
+    }
+    if (end.status === "failed") {
       moveLifecycle(record, "interrupted");
       return undefined;
     }
-    return { ...end, status: "stopped" };
   }
   const isCancelPending = row?.isStopPending === true && row.taskType === "local_agent";
   if (isStopped || (isCancelPending && end.status !== "completed")) {
