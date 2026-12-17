@@ -121,4 +121,40 @@ function sendNowBarrierOf(state: AcpSessionState, sentAt: number): number {
   return state.queuedActions.slice(0, sentAt).findLastIndex((action) => isSendNowBarrier(state, action));
 }
 
-export { forgetStop, isAnsweredAsStopped, isPersonsMessage, sendNowBarrierOf, stopUnsentMessages };
+/**
+ * Where in the queue a message at priority "now" sent at `sentAt` goes: right behind its barrier (`sendNowBarrierOf`),
+ * or, with none while nothing runs, ahead of the first message waiting, behind the requests before it.
+ */
+function priorityNowPlaceOf(state: AcpSessionState, isBusy: boolean, sentAt: number): number {
+  const barrier = sendNowBarrierOf(state, sentAt);
+  if (isBusy || barrier >= 0) {
+    return barrier + 1;
+  }
+  const first = state.queuedActions.findIndex((action) => action.kind === "user");
+  if (first < 0 || first > sentAt) {
+    return sentAt;
+  }
+  return first;
+}
+
+/** Whether a message that will still run waits in the queue ahead of `place`: one no Stop and no withdrawal reached. */
+function isMessageAhead(state: AcpSessionState, place: number): boolean {
+  return state.queuedActions
+    .slice(0, place)
+    .some(
+      (action) =>
+        action.kind === "user" &&
+        state.stoppedMessages?.has(action.uuid) !== true &&
+        !state.cancellingMessageUuids.has(action.uuid),
+    );
+}
+
+export {
+  forgetStop,
+  isAnsweredAsStopped,
+  isMessageAhead,
+  isPersonsMessage,
+  priorityNowPlaceOf,
+  sendNowBarrierOf,
+  stopUnsentMessages,
+};

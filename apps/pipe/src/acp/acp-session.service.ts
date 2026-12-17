@@ -51,11 +51,10 @@ function queuedEntryOf(state: AcpSessionState, line: JsonRecord): QueuedUserActi
   return undefined;
 }
 
-/** Whether `queued`, sent now, stops the work running: the work it was sent during (`stopsFor`), if it waited. */
+/** Whether `queued`, sent now, owes a stop to the work running: the work it was sent during (`stopsFor`), still running. */
 function stopsRunningWork(state: AcpSessionState, queued: QueuedUserAction): boolean {
   const busy = state.isTurnRunning || state.wakeup?.isSelfTurnActive() === true || isPromptHeld(state);
-  const isSameWork = queued.stopsFor === undefined || state.dispatching?.entry === queued.stopsFor.work;
-  return busy && isSameWork && stringField(queued.line, "priority") === "now";
+  return busy && queued.stopsFor !== undefined && state.dispatching?.entry === queued.stopsFor.work;
 }
 
 /** All inputs wait for the same mode. Only a typed message can close a card or interrupt. */

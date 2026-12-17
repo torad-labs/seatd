@@ -219,15 +219,21 @@ function respondTo(
   return takePrompt(world, self, request.params);
 }
 
+/** A `session/cancel` reaching `launch` while it runs a prompt: it is stopping, until the prompt ends. */
+function cancelled(world: LaunchWorld, launch: Launch, method: string): void {
+  if (method === "session/cancel" && launch.running.length > 0) {
+    launch.isStopping = true;
+    world.trace.push({ kind: "cancel", launch: launch.index });
+  }
+}
+
 /** One launch of `agy`. Closing it ends what it holds, as a real channel ends the requests it still holds. */
 function launchAgy(world: LaunchWorld): FakeAgy {
   const index = world.launches.length;
   const base = createFakeAgy((method: string, params: JsonRecord): Promise<AcpAnswer> | AcpAnswer =>
     respondTo(world, () => launch, { method, params }),
   );
-  const noteCancel = (method: string): void => {
-    launch.isStopping ||= method === "session/cancel" && launch.running.length > 0;
-  };
+  const noteCancel = (method: string): void => cancelled(world, launch, method);
   const replied = (id: JsonValue): void => {
     world.trace.push({ kind: "reply", launch: index, id });
   };

@@ -74,6 +74,31 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
     ],
     flags: { model: NEON_NAME, effort: "low" },
   },
+  {
+    name: "Send now on a message held only by a mode change agy has not answered stops the turn it was pressed in",
+    ops: [
+      { kind: "user" },
+      SLOW_OPEN,
+      { kind: "mode", mode: "default" },
+      { kind: "user" },
+      { kind: "send_now", pick: 0 },
+      { kind: "finish", end: "end_turn" },
+    ],
+    flags: { model: NEON_NAME, effort: undefined },
+  },
+  {
+    name: "Send now on a message behind a mode change and a message sent before it is too late, and moves nothing",
+    ops: [
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "mode", mode: "default" },
+      { kind: "user" },
+      { kind: "send_now", pick: 0 },
+      { kind: "finish", end: "end_turn" },
+      { kind: "finish", end: "end_turn" },
+    ],
+    flags: { model: NEON_NAME, effort: undefined },
+  },
 ];
 
 export { SEND_NOW_REGRESSIONS };

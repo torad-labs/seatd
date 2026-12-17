@@ -19,6 +19,7 @@ import { stringField } from "./acp-json.policy.ts";
 import { enqueueMcpMutation } from "./acp-mcp-refresh.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { PeerDelivery } from "./acp-peer.types.ts";
+import { enqueuePriorityNow } from "./acp-send-now.service.ts";
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { beginPromptTurn } from "./acp-session-turn-begin.service.ts";
@@ -32,7 +33,7 @@ import {
   savedPromptContextOf,
   stoppedAnswerOf,
 } from "./acp-session-turn-finish.service.ts";
-import { forgetStop, isAnsweredAsStopped, sendNowBarrierOf } from "./acp-stop-unsent.service.ts";
+import { forgetStop, isAnsweredAsStopped } from "./acp-stop-unsent.service.ts";
 import { isPromptHeld, turnAnswer } from "./acp-turn-end.service.ts";
 import {
   presentUserEntry,
@@ -227,35 +228,19 @@ async function runUserTurn(state: AcpSessionState, entry: QueuedUserAction): Pro
   forgetStop(state, entry);
 }
 
-/**
- * Queues `entry` as a message sent at priority "now" at `sentAt` in the queue (its end for a line just sent, its
- * place for one Send now moves): ahead of the messages waiting before it, never past a barrier among them
- * (`sendNowBarrierOf`), and never behind anything queued after it.
- */
-function enqueuePriorityNow(
+/** What a line sent at priority "now" does to the work running: stops it, once its hooks admit it if they must. */
+function arrivalStopOf(
   state: AcpSessionState,
-  entry: QueuedUserAction,
-  options: { readonly isBusy: boolean; readonly sentAt?: number },
-): void {
-  const { isBusy, sentAt = state.queuedActions.length } = options;
-  const barrier = sendNowBarrierOf(state, sentAt);
-  let at = barrier + 1;
-  if (!isBusy && barrier < 0) {
-    at = state.queuedActions.findIndex((action) => action.kind === "user");
-    if (at < 0 || at > sentAt) {
-      at = sentAt;
-    }
+  line: JsonRecord,
+  isBusy: boolean,
+): "now" | "when-admitted" | "none" {
+  if (!isBusy) {
+    return "none";
   }
-  const isHeld = isBusy && isHeldByHooks(state.hookState, entry.line);
-  let queued = entry;
-  if (isHeld) {
-    // The stop waits for the message's hooks or mode, and then reaches only the work running now (`admitUser`).
-    queued = { ...entry, stopsFor: { work: state.dispatching?.entry } };
+  if (isHeldByHooks(state.hookState, line)) {
+    return "when-admitted";
   }
-  state.queuedActions.splice(at, 0, queued);
-  if (isBusy && !isHeld) {
-    interruptAcpTurn(state);
-  }
+  return "now";
 }
 
 function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDelivery?: PeerDelivery): void {
@@ -267,7 +252,8 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
   }
   const isPeerOrigin = origin !== undefined && origin.kind === "peer";
   if (stringField(parsed, "priority") === "now" && !isPeerOrigin) {
-    enqueuePriorityNow(state, { kind: "user", line: parsed, uuid, isQueued: false, origin }, { isBusy });
+    const stop = arrivalStopOf(state, parsed, isBusy);
+    enqueuePriorityNow(state, { kind: "user", line: parsed, uuid, isQueued: false, origin }, { stop });
     state.kickActions();
     return;
   }
@@ -294,4 +280,4 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
   state.kickActions();
 }
 
-export { enqueuePriorityNow, enqueueUserLine, runUserTurn };
+export { enqueueUserLine, runUserTurn };

@@ -57,6 +57,8 @@ type TraceEvent =
   | { readonly kind: "opened"; readonly launch: number }
   /** The session closed this launch's connection. */
   | { readonly kind: "closed"; readonly launch: number }
+  /** The translator sent launch `launch` of `agy` a `session/cancel` while it ran a prompt. */
+  | { readonly kind: "cancel"; readonly launch: number }
   /** The session tried to start `agy`, and it could not start. */
   | { readonly kind: "start_failed" }
   /** The session's promise settled; `failure` when it rejected. */
