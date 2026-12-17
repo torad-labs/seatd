@@ -15,7 +15,9 @@ import { endFrameOf } from "./acp-turn-tasks.service.ts";
  * is told as the row's one end, however long after the row left the list it comes. The report owed is the ended
  * command's, whatever the name has been tied to since: that command exited before anything newer bore its name, so the
  * first report of the name after its end is of it. It is asked before any row the name may mean now, so a report
- * ends the row of the command it was made for and never a newer one's.
+ * ends the row of the command it was made for and never a newer one's. Both ways `agy` reports a command are asked:
+ * its transcript's report of a task, by the task's name, and its ACP word on a call, by the call's id, which is how a
+ * command whose turn was interrupted is known. A closed drawer is owed nothing: no row of it is drawn again.
  */
 
 /** A row told that its command no longer runs, with no terminal status: what it was, and whose. */
@@ -49,6 +51,11 @@ function keepUnreportedEnd(state: DrawerState, taskId: string, end: ExternalTask
   }
 }
 
+/** Nothing is owed once the drawer has closed. */
+function forgetUnreportedEnds(state: DrawerState): void {
+  endsOf(state).clear();
+}
+
 /** Tells `agy`'s report of a command whose row ended unreported as that row's one end: true when it was told. */
 function endReportedLate(state: DrawerState, name: string, completion: ExternalTaskCompletion): boolean {
   const ends = endsOf(state);
@@ -70,4 +77,4 @@ function endReportedLate(state: DrawerState, name: string, completion: ExternalT
   return true;
 }
 
-export { endReportedLate, keepUnreportedEnd };
+export { endReportedLate, forgetUnreportedEnds, keepUnreportedEnd };

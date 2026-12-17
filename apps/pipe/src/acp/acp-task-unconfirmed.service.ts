@@ -6,11 +6,11 @@ import { launchOf } from "./acp-task-launch.service.ts";
 import { lifecycleOfName, logLifecycle } from "./acp-task-lifecycle.service.ts";
 import type { TurnEnding } from "./acp-task-lifecycle.types.ts";
 import { keepUnfinishedCommand } from "./acp-task-release.service.ts";
-import { keepUnreportedEnd } from "./acp-task-unreported.service.ts";
+import { endReportedLate, keepUnreportedEnd } from "./acp-task-unreported.service.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 import { isUngrantedCommand } from "./acp-turn-leave.service.ts";
 import { isDrawerClosed } from "./acp-turn-stop.service.ts";
-import { completeTrackedTask, retireTrackedTask } from "./acp-turn-tasks.service.ts";
+import { completeTrackedTask, retireTrackedTask, taskStatusOf } from "./acp-turn-tasks.service.ts";
 
 /*
  * The end of a command whose turn ended from under it, at an interrupt or by itself (`keepUnfinishedCommand`,
@@ -172,4 +172,19 @@ function settleUnfinishedCall(
   }
 }
 
-export { endUnconfirmedCommand, settleUnfinishedCall };
+/**
+ * `agy`'s word on a call whose command's row ended here with its outcome unreported, as an interrupted command's
+ * does: the command's own outcome, told as that row's one end (`acp-task-unreported.service.ts`).
+ */
+function endCallLate(
+  state: DrawerState,
+  word: {
+    readonly toolCallId: string;
+    readonly status: "completed" | "failed" | "cancelled";
+    readonly text: string;
+  },
+): void {
+  endReportedLate(state, word.toolCallId, { status: taskStatusOf(word.status), summary: word.text });
+}
+
+export { endCallLate, endUnconfirmedCommand, settleUnfinishedCall };
