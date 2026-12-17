@@ -1730,7 +1730,8 @@ send to the read is printed as information, with the step it waited behind.
 marker, and presses Stop 2 s later, before the agent reads them. It is judged by counts over the whole run, never by
 time: each message's command started exactly once, Desktop shown each message as taken in exactly once, and one result
 for the turn they make, naming the first of them, not an error, with the agent's answer shown to Desktop before it. A
-run in which the agent read either message before the Stop asks nothing and is unanswered.
+run in which the agent read either message before the Stop asks nothing and is unanswered. This question has not yet
+been run on a real agent.
 
 A run takes one agent conversation, about fourteen prompts and twelve minutes; the agent runs only `sleep` and `echo`
 commands. It runs in a private folder of its own, with its own Claude config folder. When it ends, its lock is given back and every

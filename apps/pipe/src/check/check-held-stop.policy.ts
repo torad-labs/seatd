@@ -16,6 +16,9 @@ import type { Observation, SentMessage } from "./check-timeline.types.ts";
  *   answer in it: text it streamed after the result before (a result carries no text of its own).
  * Counts are taken over the whole run, so a command the agent ran twice, or an echo shown twice, is seen however late.
  * A Stop the agent had read the messages before asks nothing.
+ *
+ * Not yet run as part of `--check` on a real agent: it was written from the session model and from two real runs of
+ * the translator outside the check, and its first real run is owed.
  */
 
 const RESULT = "one result for the held messages";
