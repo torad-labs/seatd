@@ -12,14 +12,19 @@ import { until } from "./_pipe-scene.ts";
  * Stop pressed while `agy` is still opening (#119), through the launcher with the real ACP translator and an `agy`
  * whose open is held: what the person sent before the Stop is never given to `agy` and has one result saying it was
  * stopped, as a stopped turn says it (stop reason `cancelled`); what they send after it runs once `agy` has opened, its
- * result after the stopped one's; and a change of settings sent before the Stop is still made of the `agy` that opens.
+ * result after the stopped ones'; and a change of settings sent before the Stop is still made of the `agy` that opens.
+ * Two cases hold it: the Stop alone, with nothing sent after it, where `agy` is never given anything and nothing more
+ * is said once the stopped result is; and one journey of two messages and an effort, the Stop, then a message, in the
+ * order a person does them. The single behaviours in between (two messages, a message after the Stop, an effort) are
+ * regressions of the generated session model (`_acp-session-model-regressions.ts`), which the launcher adds nothing to
+ * while no switch or clear is held.
  */
 
 const EFFORT =
   '{"type":"control_request","request_id":"effort","request":{"subtype":"apply_flag_settings","settings":{"effortLevel":"medium"}}}';
 
-/** Two results: a message's and the next one's. */
-const BOTH = 2;
+/** Three results: the two messages the Stop reached, and the one sent after it. */
+const ALL = 3;
 
 interface Opening {
   /** Settles once the translator has asked `agy` to open. */
@@ -144,7 +149,7 @@ function stopped(uuid: string): Outcome {
   return { uuid, isError: false, stopReason: "cancelled" };
 }
 
-test("a message sent while agy opens and stopped before it opened is never given to agy, and has one stopped result", async () => {
+test("a message sent while agy opens and stopped before it opened, with nothing sent after, is never given to agy, and has one stopped result", async () => {
   await onSession(launchArgsOn(GEMINI), async (scene) => {
     const agy = translatorOn(scene);
     try {
@@ -160,63 +165,41 @@ test("a message sent while agy opens and stopped before it opened is never given
   });
 });
 
-test("a message sent after the Stop, while agy still opens, alone runs, its result after the stopped one's", async () => {
+test("a person's journey while agy opens: two messages and an effort, a Stop, a message after it; only the last runs, once agy has opened", async () => {
   await onSession(launchArgsOn(GEMINI), async (scene) => {
     const agy = translatorOn(scene);
     try {
-      await stopWhileOpening(scene, agy, [typed("first task", "", "first")]);
+      await stopWhileOpening(scene, agy, [
+        typed("first task", "", "first"),
+        typed("next task", "", "next"),
+        EFFORT,
+      ]);
       scene.host.send(`${typed("second task", "", "second")}\n`);
       await feedThrough(scene, agy, "second task");
       agy.open();
-      await until(() => resultsOf(scene).length === BOTH, "both results");
-      await agy.end();
-      expect(agy.prompts).toEqual([expect.stringContaining("second task")]);
-      expect(resultsOf(scene)).toEqual([
-        stopped("first"),
-        { uuid: "second", isError: false, stopReason: "end_turn" },
-      ]);
-    } finally {
-      await agy.end();
-    }
-  });
-});
-
-test("two messages waiting behind the open are both stopped, each with one result, in the order sent", async () => {
-  await onSession(launchArgsOn(GEMINI), async (scene) => {
-    const agy = translatorOn(scene);
-    try {
-      await stopWhileOpening(scene, agy, [typed("first task", "", "first"), typed("next task", "", "next")]);
-      agy.open();
-      await until(() => resultsOf(scene).length === BOTH, "both stopped results");
-      await agy.end();
-      expect(agy.prompts).toEqual([]);
-      expect(resultsOf(scene)).toEqual([stopped("first"), stopped("next")]);
-    } finally {
-      await agy.end();
-    }
-  });
-});
-
-test("an effort sent before the Stop, while agy opens, is made of the agy that opens; the message is stopped", async () => {
-  await onSession(launchArgsOn(GEMINI), async (scene) => {
-    const agy = translatorOn(scene);
-    try {
-      await stopWhileOpening(scene, agy, [typed("first task", "", "first"), EFFORT]);
-      agy.open();
       await until(
-        () => isAnswered(scene, "effort") && resultsOf(scene).length > 0,
-        "the effort and the message",
+        () => isAnswered(scene, "effort") && resultsOf(scene).length === ALL,
+        "the effort's answer and the three results",
       );
       await agy.end();
-      expect(agy.prompts).toEqual([]);
-      expect(resultsOf(scene)).toEqual([stopped("first")]);
+      // Nothing the Stop reached is given to agy; the message after it alone is, once.
+      expect(agy.prompts).toEqual([expect.stringContaining("second task")]);
+      expect(agy.prompts.join("\n")).not.toContain("first task");
+      expect(agy.prompts.join("\n")).not.toContain("next task");
+      // Each message has one result, in the order sent: the two stopped, then the one that ran.
+      expect(resultsOf(scene)).toEqual([
+        stopped("first"),
+        stopped("next"),
+        { uuid: "second", isError: false, stopReason: "end_turn" },
+      ]);
+      // The effort sent before the Stop is made of the agy that opens, and answered once as done.
       expect(agy.settings).toContainEqual(
         expect.objectContaining({ configId: "thought_level", value: "medium" }),
       );
-      const effort = scene.seen().find((line) => line.includes('"request_id":"effort"'));
-      expect(parseJsonRecordLine(effort ?? "")).toEqual(
+      const answers = scene.seen().filter((line) => line.includes('"request_id":"effort"'));
+      expect(answers.map((line) => parseJsonRecordLine(line))).toEqual([
         expect.objectContaining({ response: expect.objectContaining({ subtype: "success" }) }),
-      );
+      ]);
     } finally {
       await agy.end();
     }

@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
+import type { WireFailure } from "@seatd/protocol/protocol-result";
 import type { VerbAccess } from "@seatd/protocol/verb-spec";
 import { isVerbName, VERB_NAMES, verbSpecOf } from "@seatd/protocol/verbs";
 import { ATTACH_TOKEN_MINT } from "@seatd/protocol/verbs-session";
@@ -23,82 +24,84 @@ import { createTaskSignals } from "../../extensions/task-signals/task-signals.se
 import { createMemoryFeatures } from "./feature-ports.memory.ts";
 
 /**
- * Who may call each verb, as the daemon answers a frame before it runs: `+` when the call goes on to its parse
- * and run, `-` when it is refused with PRINCIPAL_DENIED. The columns are the host, a configured role, a seat's
- * own token on another seat, an attach token on its own seat, and an attach token on another seat. Every core
- * verb and every verb of the extensions the daemon runs has a row, and each answer is the one the daemon gave
- * when access moved into the verb table, so the move is held to change none of them.
+ * The daemon's answer to each verb's frame before the call runs, one character a caller: `+` when the call goes on
+ * to run, `m` when its arguments are refused MALFORMED, and for PRINCIPAL_DENIED the reason text it is refused with:
+ * `h` "<verb> is open to the local host only", `o` "attach: principal is seat-scoped interactive — <verb> is outside
+ * its verb set", `a` "attach: principal may only address its own seat". The columns are the callers of `CALLERS`.
+ * Every core verb and every verb of the extensions the daemon runs has a row. Each answer is the one the daemon gave
+ * before access moved into the verb table, but for an attach token on the three isolation verbs, which was `h` and is
+ * `o`, as it is for every other verb closed to an attach token.
  */
 const ANSWERS: Readonly<Record<string, string>> = {
-  spawn: "+++--",
-  write: "++++-",
-  submit: "+++--",
-  readScreen: "++++-",
-  resize: "++++-",
-  signal: "+++--",
-  kill: "+++--",
-  attach: "++++-",
-  subscribe: "+++--",
-  list: "+++--",
-  alive: "+++--",
-  quiesce: "+++--",
-  whoami: "+++--",
-  [ATTACH_TOKEN_MINT]: "+++--",
-  declare: "+++--",
-  undeclare: "+++--",
-  start: "+++--",
-  stop: "+++--",
-  resume: "+++--",
-  restart: "+++--",
-  recover: "+++--",
-  sendMessage: "+++--",
-  deliveryStatus: "+++--",
-  status: "+++--",
-  identify: "+++--",
-  capture: "+++--",
-  watch: "++++-",
-  watchResize: "++++-",
-  sessionInspect: "+++--",
-  sessionBind: "+++--",
-  sessionClear: "+++--",
-  workspaceList: "+++--",
-  workspaceGet: "+++--",
-  workspaceCreate: "+++--",
-  workspaceEdit: "+++--",
-  workspaceDelete: "+++--",
-  readStyledScreen: "+++--",
-  seatInfo: "+++--",
-  seatProcessCheck: "+++--",
-  waitFor: "+++--",
-  signalChannel: "+++--",
-  logOutput: "+++--",
-  respawn: "+++--",
-  groupSet: "+++--",
-  groupStatus: "+++--",
-  screenState: "+++--",
-  seatUsage: "+++--",
-  activityHistory: "++++-",
-  pipeSpawn: "+++--",
-  pipeReport: "+++--",
-  pipeInput: "+++--",
-  pipeControl: "+++--",
-  seatRename: "+++--",
-  bypassOnFirstLaunch: "+++--",
-  harnessProfilesCheck: "+++--",
-  resolveSession: "+++--",
-  inboxStatus: "+++--",
-  killEpisode: "+++--",
-  submitDraft: "+++--",
-  spawnIsolated: "+----",
-  isolationStatus: "+----",
-  isolationReconcile: "+----",
-  done: "+++--",
-  result: "++++-",
-  waitCapacity: "+++--",
-  fleet: "+++--",
-  fleetMeter: "+++--",
-  attemptLeases: "+----",
-  taskSignals: "+----",
+  spawn: "mmmmoommmo",
+  write: "mmmmmammma",
+  submit: "mmmmoommmo",
+  readScreen: "+++++ammma",
+  resize: "+++++ammma",
+  signal: "mmmmoommmo",
+  kill: "++++oommmo",
+  attach: "+++++ammma",
+  subscribe: "++++oommmo",
+  list: "++++oo+++o",
+  alive: "++++oommmo",
+  quiesce: "++++oo+++o",
+  whoami: "++++oo+++o",
+  [ATTACH_TOKEN_MINT]: "++++oommmo",
+  declare: "mmmmoommmo",
+  undeclare: "++++oommmo",
+  start: "++++oommmo",
+  stop: "++++oommmo",
+  resume: "++++oommmo",
+  restart: "++++oommmo",
+  recover: "++++oo+++o",
+  sendMessage: "mmmmoommmo",
+  deliveryStatus: "mmmmoommmo",
+  status: "++++oommmo",
+  identify: "mmmmoommmo",
+  capture: "++++oommmo",
+  watch: "+++++ammma",
+  watchResize: "+++++ammma",
+  sessionInspect: "++++oommmo",
+  sessionBind: "mmmmoommmo",
+  sessionClear: "mmmmoommmo",
+  workspaceList: "++++oo+++o",
+  workspaceGet: "mmmmoommmo",
+  workspaceCreate: "mmmmoommmo",
+  workspaceEdit: "mmmmoommmo",
+  workspaceDelete: "mmmmoommmo",
+  readStyledScreen: "++++oommmo",
+  seatInfo: "++++oommmo",
+  seatProcessCheck: "mmmmoommmo",
+  waitFor: "mmmmoommmo",
+  signalChannel: "mmmmoommmo",
+  logOutput: "++++oommmo",
+  respawn: "++++oommmo",
+  groupSet: "mmmmoommmo",
+  groupStatus: "mmmmoommmo",
+  screenState: "++++oommmo",
+  seatUsage: "++++oo+++o",
+  activityHistory: "+++++a+++a",
+  pipeSpawn: "mmmmoommmo",
+  pipeReport: "mmmmoommmo",
+  pipeInput: "mmmmoommmo",
+  pipeControl: "mmmmoommmo",
+  seatRename: "mmmmoommmo",
+  bypassOnFirstLaunch: "mmmmoommmo",
+  harnessProfilesCheck: "++++oo+++o",
+  resolveSession: "++++oommmo",
+  inboxStatus: "mmmmoommmo",
+  killEpisode: "mmmmoommmo",
+  submitDraft: "++++oommmo",
+  spawnIsolated: "mhhhoomhho",
+  isolationStatus: "+hhhoo+hho",
+  isolationReconcile: "mhhhoo+hho",
+  done: "mmmmoommmo",
+  result: "+++++ammma",
+  waitCapacity: "++++oo+++o",
+  taskSignals: "mhhhoomhho",
+  fleet: "mmmmoommmo",
+  fleetMeter: "mmmmoommmo",
+  attemptLeases: "mhhhoomhho",
 };
 
 const START_MS = 1000;
@@ -124,13 +127,25 @@ function roleNamed(raw: string): Principal {
 const own = seatNamed("builder-a");
 const other = seatNamed("reviewer-b");
 
-/** Each column's caller and the seat its call names. */
-const CALLERS: readonly { readonly principal: Principal; readonly target: SeatName }[] = [
+const attachToken: Principal = { kind: "attach", seat: own, mintId: "0000000000000001" };
+const seatToken: Principal = { kind: "seat", seat: own };
+
+/**
+ * Each column's caller and the seat its call names: the host, a configured role, a seat's own token on its own
+ * seat and on another, and an attach token on its own seat and on another; then the host, the role, the seat
+ * token and the attach token with a call that names no seat.
+ */
+const CALLERS: readonly { readonly principal: Principal; readonly target: SeatName | undefined }[] = [
   { principal: { kind: "host" }, target: other },
   { principal: roleNamed("gym"), target: other },
-  { principal: { kind: "seat", seat: own }, target: other },
-  { principal: { kind: "attach", seat: own, mintId: "0000000000000001" }, target: own },
-  { principal: { kind: "attach", seat: own, mintId: "0000000000000001" }, target: other },
+  { principal: seatToken, target: own },
+  { principal: seatToken, target: other },
+  { principal: attachToken, target: own },
+  { principal: attachToken, target: other },
+  { principal: { kind: "host" }, target: undefined },
+  { principal: roleNamed("gym"), target: undefined },
+  { principal: seatToken, target: undefined },
+  { principal: attachToken, target: undefined },
 ];
 
 /** Randomness at the edge: a counter, so every id drawn is distinct. */
@@ -191,23 +206,37 @@ afterAll(() => {
   running.dispose();
 });
 
-/** The arguments a call sends: the seat it names, in the argument the verb's table entry names, or `seat`. */
-function argumentsNaming(verb: string, seat: SeatName): JsonObject {
+/** The arguments a call sends: the seat it names, in the argument the verb's table entry names or `seat`, or none. */
+function argumentsNaming(verb: string, seat: SeatName | undefined): JsonObject {
+  if (seat === undefined) {
+    return {};
+  }
   if (isVerbName(verb)) {
     return { [verbSpecOf(verb).targetArgument ?? "seat"]: seat };
   }
   return { seat };
 }
 
+/** The character `ANSWERS` writes for a refusal, or the refusal itself when it is none the record knows. */
+function answerOf(verb: string, refusal: WireFailure | undefined): string {
+  if (refusal === undefined) {
+    return "+";
+  }
+  const known = new Map([
+    ["MALFORMED", "m"],
+    [`PRINCIPAL_DENIED ${verb} is open to the local host only`, "h"],
+    [`PRINCIPAL_DENIED attach: principal is seat-scoped interactive — ${verb} is outside its verb set`, "o"],
+    ["PRINCIPAL_DENIED attach: principal may only address its own seat", "a"],
+  ]);
+  const said = `${refusal.code} ${refusal.reason}`;
+  return known.get(said) ?? known.get(refusal.code) ?? `[${said}]`;
+}
+
 /** The daemon's answers for one verb, one character a caller. */
 function answersFor(verb: string): string {
   return CALLERS.map(({ principal, target }) => {
     const args = argumentsNaming(verb, target);
-    const refusal = precheckVerb({ features: features.ports, principal, verb, args });
-    if (refusal?.code === "PRINCIPAL_DENIED") {
-      return "-";
-    }
-    return "+";
+    return answerOf(verb, precheckVerb({ features: features.ports, principal, verb, args }));
   }).join("");
 }
 
@@ -217,12 +246,9 @@ describe("who may call each verb, as the daemon answers before the call runs", (
     expect(new Set([...VERB_NAMES, ...extensionVerbs])).toEqual(new Set(Object.keys(ANSWERS)));
   });
 
-  test.each(Object.entries(ANSWERS))(
-    "%s answers host, role, seat, attach on its seat, attach elsewhere as %s",
-    (verb, answers) => {
-      expect(answersFor(verb)).toBe(answers);
-    },
-  );
+  test.each(Object.entries(ANSWERS))("%s is answered, caller by caller, as %s", (verb, answers) => {
+    expect(answersFor(verb)).toBe(answers);
+  });
 });
 
 /** The access a served verb's row gives it: the protocol's table for a core verb, its extension for another. */
@@ -237,17 +263,34 @@ function accessOf(verb: string): VerbAccess | ExtensionAccess {
   return served.access;
 }
 
-/** What a row's access says each caller hears, in the columns of `ANSWERS`. */
+/** What a row's access says an attach token hears on its own seat, and on another seat or none. */
+function attachAnswersOf(access: VerbAccess | ExtensionAccess): {
+  readonly own: string;
+  readonly elsewhere: string;
+} {
+  if (access.callers === "everyone" && access.attach === "ownSeat") {
+    return { own: "p", elsewhere: "a" };
+  }
+  return { own: "o", elsewhere: "o" };
+}
+
+/**
+ * What a row's access says each caller hears, in the columns of `ANSWERS`: `p` where access lets the call pass,
+ * whatever its arguments then hear, and the refusal's character where it does not.
+ */
 function answersOf(access: VerbAccess | ExtensionAccess): string {
-  let roleAndSeat = "-";
+  let roleAndSeat = "h";
   if (access.callers === "everyone") {
-    roleAndSeat = "+";
+    roleAndSeat = "p";
   }
-  let attachOwn = "-";
-  if (access.attach === "ownSeat") {
-    attachOwn = "+";
-  }
-  return `+${roleAndSeat}${roleAndSeat}${attachOwn}-`;
+  const attach = attachAnswersOf(access);
+  const named = ["p", roleAndSeat, roleAndSeat, roleAndSeat, attach.own, attach.elsewhere];
+  return [...named, "p", roleAndSeat, roleAndSeat, attach.elsewhere].join("");
+}
+
+/** What access decided of a recorded answer: whether the call passed it, or the refusal it gave. */
+function accessPartOf(answers: string): string {
+  return answers.replaceAll("+", "p").replaceAll("m", "p");
 }
 
 describe("the daemon decides who may call a verb by the verb's own row, and by nothing else", () => {
@@ -256,6 +299,6 @@ describe("the daemon decides who may call a verb by the verb's own row, and by n
     ...features.ports.extensions.flatMap((extension) => [...extension.verbs.keys()]),
   ];
   test.each(served)("%s is answered as its row's access says", (verb) => {
-    expect(answersFor(verb)).toBe(answersOf(accessOf(verb)));
+    expect(accessPartOf(answersFor(verb))).toBe(answersOf(accessOf(verb)));
   });
 });

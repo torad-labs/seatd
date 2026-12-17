@@ -110,122 +110,78 @@ const refused: readonly RefusedRow[] = [
   },
 ];
 
+/*
+ * The guard enforces the frame's shape and its size budgets and reads no argument's content, so a spawn that names a
+ * program, a shell word or a shell metacharacter anywhere is the daemon's to judge, never the guard's. A few frames
+ * that carry every such content in every place it once sat guard that: one frame per place, so a failure names it.
+ */
+const SHELL_METACHARACTERS = ["a|b", "a&&b", "a;b", "a`b", "a$(b)", "a\nb", "a\rb", "a>b", "a<b", "a&b"];
+
 const accepted: readonly AcceptedRow[] = [
-  { name: "a top-level argv", frame: { verb: "spawn", argv: ["sh"] } },
-  { name: "argv inside args", frame: { verb: "spawn", args: { argv: ["sh"] } } },
   {
-    name: "args-as-shell",
-    frame: { verb: "spawn", args: { "args-as-shell": true } },
-  },
-  { name: "cmd", frame: { verb: "spawn", args: { cmd: "sh" } } },
-  { name: "exec", frame: { verb: "spawn", args: { exec: "sh" } } },
-  {
-    name: "a forbidden key nested under a benign one",
-    frame: { verb: "spawn", args: { env: { nested: { cmd: "sh" } } } },
-  },
-  {
-    name: "a forbidden key inside an array element",
-    frame: { verb: "spawn", args: { entries: [{ exec: "sh" }] } },
-  },
-
-  {
-    name: "a pipe in extraArgs",
-    frame: { verb: "spawn", args: { extraArgs: ["a|b"] } },
+    name: "a spawn naming its program, shell words and every shell metacharacter in its launch arguments",
+    frame: {
+      verb: "spawn",
+      argv: ["sh"],
+      args: {
+        argv: ["sh"],
+        "args-as-shell": true,
+        cmd: "sh",
+        exec: "sh",
+        tmuxPath: "/usr/bin/tmux; rm -rf /",
+        extraArgs: SHELL_METACHARACTERS,
+        env: { nested: { cmd: "sh" } },
+        entries: [{ exec: "sh" }],
+      },
+    },
   },
   {
-    name: "two ampersands in extraArgs",
-    frame: { verb: "spawn", args: { extraArgs: ["a&&b"] } },
+    name: "a spawn whose launch arguments sit as a bare string, nested arrays and deep in the frame",
+    frame: {
+      verb: "spawn",
+      args: {
+        extraArgs: [["safe"], ["a;b"]],
+        outer: { tmuxPath: "a|b", extraArgs: "a|b" },
+      },
+    },
   },
   {
-    name: "a semicolon in extraArgs",
-    frame: { verb: "spawn", args: { extraArgs: ["a;b"] } },
+    name: "a spawn whose labels are named like launch arguments and hold metacharacters, beside the real arguments",
+    frame: {
+      verb: "spawn",
+      args: {
+        seat: "grader-7",
+        provider: "claude",
+        extraArgs: ["a;b"],
+        labels: {
+          extraArgs: "a;b",
+          tmuxPath: "x|y && z",
+          cmd: "run",
+          run: { exec: "x", extraArgs: "a;b" },
+        },
+      },
+    },
   },
   {
-    name: "a backtick in extraArgs",
-    frame: { verb: "spawn", args: { extraArgs: ["a`b"] } },
+    name: "a spawn whose args hold a bare-string extraArgs, and whose frame holds a labels key beside its args",
+    frame: { verb: "spawn", labels: { extraArgs: "a;b" }, args: { extraArgs: "a|b" } },
   },
   {
-    name: "a command substitution in extraArgs",
-    frame: { verb: "spawn", args: { extraArgs: ["a$(b)"] } },
+    name: "a write whose bytes, and a labels key on it and beside its args, hold metacharacters",
+    frame: {
+      verb: "write",
+      labels: { extraArgs: "a;b" },
+      args: { seat: "builder-a", bytes: "ls | wc -l\r", labels: { extraArgs: "a;b" } },
+    },
   },
   {
-    name: "a newline in extraArgs",
-    frame: { verb: "spawn", args: { extraArgs: ["a\nb"] } },
+    name: "a spawn with ordinary extraArgs and tmuxPath",
+    frame: { verb: "spawn", args: { extraArgs: ["--model", "opus"], tmuxPath: "/usr/bin/tmux" } },
   },
-  {
-    name: "a carriage return in extraArgs",
-    frame: { verb: "spawn", args: { extraArgs: ["a\rb"] } },
-  },
-  {
-    name: "an output redirect in extraArgs",
-    frame: { verb: "spawn", args: { extraArgs: ["a>b"] } },
-  },
-  {
-    name: "an input redirect in extraArgs",
-    frame: { verb: "spawn", args: { extraArgs: ["a<b"] } },
-  },
-  {
-    name: "a single ampersand in extraArgs",
-    frame: { verb: "spawn", args: { extraArgs: ["a&b"] } },
-  },
-  {
-    name: "a metacharacter in tmuxPath",
-    frame: { verb: "spawn", args: { tmuxPath: "/usr/bin/tmux; rm -rf /" } },
-  },
-  {
-    name: "a metacharacter in a shell-risk value that is a bare string",
-    frame: { verb: "spawn", args: { extraArgs: "a|b" } },
-  },
-  {
-    name: "a metacharacter nested in a shell-risk array",
-    frame: { verb: "spawn", args: { extraArgs: [["safe"], ["a;b"]] } },
-  },
-  {
-    name: "a shell-risk key nested deeper in the frame",
-    frame: { verb: "spawn", args: { outer: { tmuxPath: "a|b" } } },
-  },
-  {
-    name: "a spawn's real extraArgs beside a label of the same name, which is still scanned",
-    frame: { verb: "spawn", args: { labels: { extraArgs: "fine" }, extraArgs: ["a;b"] } },
-  },
-  {
-    name: "a labels key on a verb other than spawn, which is no label map",
-    frame: { verb: "write", args: { labels: { extraArgs: "a;b" } } },
-  },
-  {
-    name: "a labels key outside a spawn's args, which is no label map",
-    frame: { verb: "spawn", labels: { extraArgs: "a;b" } },
-  },
-  {
-    name: "a command-like label name, kept as opaque data",
-    frame: { verb: "spawn", args: { seat: "grader-7", labels: { cmd: "run" } } },
-  },
-  {
-    name: "a forbidden key nested inside a label's value",
-    frame: { verb: "spawn", args: { labels: { run: { exec: "x" } } } },
-  },
-
   { name: "a verb frame with no args", frame: { verb: "list" } },
   { name: "a verb frame with args", frame: { verb: "write", args: { seat: "builder-a", bytes: "ls\r" } } },
   { name: "null args, which read as absent", frame: { verb: "write", args: null } },
   { name: "an empty args object", frame: { verb: "write", args: {} } },
-  { name: "benign extraArgs", frame: { verb: "spawn", args: { extraArgs: ["--model", "opus"] } } },
-  { name: "a benign tmuxPath", frame: { verb: "spawn", args: { tmuxPath: "/usr/bin/tmux" } } },
-  {
-    name: "a spawn label named like a launch argument whose value holds a metacharacter, since labels are opaque",
-    frame: {
-      verb: "spawn",
-      args: { seat: "grader-7", provider: "claude", labels: { extraArgs: "a;b", tmuxPath: "x|y && z" } },
-    },
-  },
-  {
-    name: "a shell-risk key nested inside a label's value, left to the spawn's parser to refuse",
-    frame: { verb: "spawn", args: { labels: { run: { extraArgs: "a;b" } } } },
-  },
-  {
-    name: "a metacharacter under a key that is not shell risk, which is not scanned",
-    frame: { verb: "write", args: { seat: "builder-a", bytes: "ls | wc -l\r" } },
-  },
   {
     name: "nesting at exactly the depth cap",
     frame: { verb: "write", deep: nestedArrays(AT_THE_DEPTH_CAP) },
