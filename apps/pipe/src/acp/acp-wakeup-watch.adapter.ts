@@ -12,6 +12,11 @@ import {
  * Event-driven transcript watcher for an active `agy` session's reactive background wakeups: watches the
  * parent directory via `inotify`/`FSEvents` with a slow safety-net timer, tracks `(ino, dev, byteOffset)` to
  * handle rotation/truncation, seeks to EOF on attach, and fetches cut summaries/reads from `transcript_full.jsonl`.
+ *
+ * Every look reads on from the one offset, one look at a time on one chain, so a line written at any moment is read
+ * once, by whichever look comes next. What a look keeps is fixed by who asks for it, never by a mode it reads on its
+ * way: the look `resumeFromEnd` asks for at the end of the person's turn keeps only what the turn did not show
+ * (`isKeptAfterTurn`), and every other look keeps every step. A mode set while a look is under way is not seen by it.
  */
 
 const FALLBACK_POLL_MS = 2000;
@@ -28,7 +33,6 @@ interface WakeupWatchState {
   lastDev: number | undefined;
   byteOffset: number;
   isInitialized: boolean;
-  isPaused: boolean;
   isStopped: boolean;
   isPolling: boolean;
   hasPendingEvent: boolean;
@@ -56,7 +60,8 @@ function enqueueRead(state: WakeupWatchState, task: () => Promise<void>): Promis
   });
 }
 
-function isAllowedWhilePaused(step: WakeupTranscriptStep): boolean {
+/** What the look at the end of the person's turn keeps: what the turn's own reply did not show. */
+function isKeptAfterTurn(step: WakeupTranscriptStep): boolean {
   if (step.kind !== "tool_result") {
     return step.kind === "wakeup_message" || step.kind === "checkpoint" || step.kind === "user_input";
   }
@@ -138,7 +143,7 @@ async function ensureFsWatch(state: WakeupWatchState, onTrigger: () => void): Pr
 
 async function readAndEmit(
   state: WakeupWatchState,
-  isPausedRead: boolean,
+  isAfterTurn: boolean,
   onTrigger: () => void,
 ): Promise<void> {
   if (state.isStopped) {
@@ -171,7 +176,7 @@ async function readAndEmit(
     }
     state.byteOffset += lastNewline + 1;
     const read = parseWakeupStepsFromChunk(decoder.decode(slice.bytes.subarray(0, lastNewline))).filter(
-      (candidate) => !isPausedRead || isAllowedWhilePaused(candidate),
+      (candidate) => !isAfterTurn || isKeptAfterTurn(candidate),
     );
     for (const step of await Promise.all(read.map((candidate) => wholeStepOf(state, candidate)))) {
       if (state.isStopped) {
@@ -192,11 +197,11 @@ async function pollOrInitialize(state: WakeupWatchState, trigger: () => void): P
     await initializeBaseline(state, trigger);
     return;
   }
-  await readAndEmit(state, state.isPaused, trigger);
+  await readAndEmit(state, false, trigger);
 }
 
 function schedulePoll(state: WakeupWatchState): void {
-  if (state.isStopped || (state.isPaused && !state.isInitialized)) {
+  if (state.isStopped || !state.isInitialized) {
     return;
   }
   if (state.isPolling) {
@@ -231,7 +236,6 @@ async function initializeBaseline(state: WakeupWatchState, onTrigger: () => void
     return;
   }
   state.isInitialized = true;
-  state.isPaused = false;
   await ensureFsWatch(state, onTrigger).catch((error: unknown) => {
     logWatchError(state.sessionId, "transcript watch attach error", error);
   });
@@ -240,7 +244,6 @@ async function initializeBaseline(state: WakeupWatchState, onTrigger: () => void
 type WatchInput = Parameters<WakeupWatchPort["watch"]>[0];
 
 const NOOP_WATCHER: WakeupWatcher = {
-  pause: (): void => undefined,
   resumeFromEnd: (): Promise<void> => Promise.resolve(),
   pollNow: (): Promise<void> => Promise.resolve(),
   stop: (): void => undefined,
@@ -262,7 +265,6 @@ function createWakeupWatchPort(agy: AgyState, options?: { readonly pollMs?: numb
         lastDev: undefined,
         byteOffset: 0,
         isInitialized: false,
-        isPaused: true,
         isStopped: false,
         isPolling: false,
         hasPendingEvent: false,
@@ -271,9 +273,6 @@ function createWakeupWatchPort(agy: AgyState, options?: { readonly pollMs?: numb
       const trigger = (): void => schedulePoll(state);
       const timer = setInterval(trigger, pollMs);
       return {
-        pause: (): void => {
-          state.isPaused = true;
-        },
         resumeFromEnd: (): Promise<void> =>
           enqueueRead(state, async () => {
             if (state.isStopped) {
@@ -284,12 +283,10 @@ function createWakeupWatchPort(agy: AgyState, options?: { readonly pollMs?: numb
               return;
             }
             await readAndEmit(state, true, trigger);
-            state.isPaused = state.isStopped;
           }),
         pollNow: (): Promise<void> => enqueueRead(state, () => pollOrInitialize(state, trigger)),
         stop: (): void => {
           state.isStopped = true;
-          state.isPaused = true;
           state.fsWatcher?.close();
           state.fsWatcher = undefined;
           clearInterval(timer);

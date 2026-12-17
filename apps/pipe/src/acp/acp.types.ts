@@ -213,7 +213,6 @@ type WakeupTranscriptStep =
   | { readonly kind: "retry_note"; readonly stepIndex?: number | undefined };
 
 interface WakeupWatcher {
-  pause(): void;
   resumeFromEnd(): Promise<void>;
   pollNow?(): Promise<void>;
   stop(): void;

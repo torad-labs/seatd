@@ -148,7 +148,6 @@ function createFakeWakeupWatch(): {
         sink = options.onStep;
         hasBaseline = false;
         return {
-          pause: (): void => undefined,
           resumeFromEnd: (): Promise<void> => look(true),
           pollNow: (): Promise<void> => look(false),
           stop: (): void => {
