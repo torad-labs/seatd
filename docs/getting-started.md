@@ -384,6 +384,8 @@ Start with `seatd doctor`. Each failing check prints the next step under it. Com
 |---|---|
 | `socket` fails: `no socket at ...; is the daemon running?` | The daemon isn't running, or it uses another root. Start it, or check that the daemon and the CLI see the same `SEATD_ROOT` / `XDG_STATE_HOME`. A systemd user service may not have your login shell's `XDG_STATE_HOME`: set it in `~/.config/environment.d/`, or set `SEATD_ROOT` for both. |
 | `token` fails | You are running as a different user from the daemon, or the root is wrong. Tokens are owner-only files. |
+| `socket` or `holder` says the seatd service is not installed | The holder's or the daemon's unit (Linux) or launch agent (macOS) is not there. Install them as [deployment.md](deployment.md) says, holder first. |
+| `hello` fails: `a daemon that is not seatd ... answers on this root's socket` | Another program holds the socket in the root the CLI chose, for example an older daemon in `~/.torad`. Give seatd a root of its own (`SEATD_ROOT`, set alike for the services and your shell), or retire that program, then install or start the seatd service. |
 | `capabilities` fails: `missing ...` | The daemon is older than the CLI. Install the new daemon and restart it. |
 | `profiles` fails | `harness-profiles.json` in the root has a JSON or field error. Fix it, then reload; see [harness-profiles.md](harness-profiles.md). |
 | The daemon exits at start naming `libseatd_screen` | The library is not beside `seatd-daemon`. Copy it there, or set `SEATD_SCREEN_ENGINE_LIBRARY`. |

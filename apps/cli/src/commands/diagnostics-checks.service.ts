@@ -1,3 +1,4 @@
+import type { HelloMismatch } from "@seatd/client/client-failure";
 import { socketPathIn } from "@seatd/client/fleet-connection";
 import { chooseTokenSource, describeTokenSource } from "@seatd/client/fleet-root";
 import { fileErrorCause, isMissingFile, placeRoot } from "@seatd/client/root-finder";
@@ -7,11 +8,16 @@ import { pathInRoot, ROOT_FILE, type RootRefusal } from "@seatd/protocol/root-fo
 import { describeVariableConflict } from "@seatd/protocol/variable-names";
 import type { Environment } from "../cli/cli-environment.types.ts";
 import { type DoctorCheck, type DoctorStatus, missingCapabilities } from "../cli/doctor.policy.ts";
-import { withRemediation } from "../cli/doctor-remediation.policy.ts";
+import {
+  type InstalledServices,
+  notSeatdHello,
+  otherVersionHello,
+  withRemediation,
+} from "../cli/doctor-remediation.policy.ts";
 import { failureOf, rootFailureOf } from "../cli/exit-codes.policy.ts";
 import { findToken } from "../cli/fleet-connection.adapter.ts";
 import { hostPlatform } from "../composition/platform.ts";
-import { holderAnswers, userBus } from "./diagnostics-host.adapter.ts";
+import { holderAnswers, installedServices, userBus } from "./diagnostics-host.adapter.ts";
 import { daemonProfilesCheck, offlineProfilesCheck } from "./doctor-profiles.service.ts";
 
 /*
@@ -108,14 +114,24 @@ interface Handshake {
 }
 
 async function handshakeChecks(input: { readonly root: string; readonly token: string }): Promise<Handshake> {
-  const connected = await createSeatdClient({ socketPath: socketPathIn(input.root), token: input.token });
+  const socketPath = socketPathIn(input.root);
+  const connected = await createSeatdClient({ socketPath, token: input.token });
   if (!connected.ok) {
     const failure = failureOf(connected.error);
+    let hello = check("hello", "fail", `${failure.error}: ${failure.reason}`);
+    let mismatch: HelloMismatch | undefined;
+    if (connected.error.kind === "protocol") {
+      // It answered, so something listens there; the client says how its hello differs from seatd's.
+      mismatch = connected.error.hello;
+    }
+    if (mismatch?.kind === "notSeatd") {
+      hello = notSeatdHello({ root: input.root, socketPath, reason: failure.reason });
+    }
+    if (mismatch?.kind === "otherVersion") {
+      hello = otherVersionHello({ protocolVersion: mismatch.protocolVersion, reason: failure.reason });
+    }
     return {
-      checks: [
-        check("hello", "fail", `${failure.error}: ${failure.reason}`),
-        check("capabilities", "skipped", "needs the hello"),
-      ],
+      checks: [hello, check("capabilities", "skipped", "needs the hello")],
       profiles: undefined,
       isAnswered: false,
     };
@@ -188,6 +204,23 @@ function blockerOf(socket: DoctorCheck): "token" | "socket" {
   return "socket";
 }
 
+/**
+ * Which services are installed, asked only when the socket or the holder is not ok: those are the checks whose next
+ * step is a command that starts a service, and a healthy host is not asked.
+ */
+function installedFor(
+  env: Environment,
+  checks: readonly DoctorCheck[],
+): Promise<InstalledServices | undefined> {
+  const needsStart = checks.some(
+    (entry) => (entry.name === "socket" || entry.name === "holder") && entry.status !== "ok",
+  );
+  if (!needsStart) {
+    return Promise.resolve(undefined);
+  }
+  return installedServices(env);
+}
+
 /** Every check in order, each that failed or warned with what to do about it on this host. */
 export async function runChecks(input: {
   readonly env: Environment;
@@ -212,5 +245,6 @@ export async function runChecks(input: {
   checks.push(handshake.profiles ?? (await offlineProfilesCheck(root, input.env)));
   checks.push(await holderCheck(root, handshake.isAnswered), await systemdCheck(input.env));
   const platform = hostPlatform();
-  return checks.map((entry) => withRemediation(entry, platform));
+  const installed = await installedFor(input.env, checks);
+  return checks.map((entry) => withRemediation(entry, platform, { installed }));
 }

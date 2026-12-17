@@ -18,6 +18,7 @@ import {
   STEP,
 } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
+import { untilGroupGone } from "./_acp-unreaped-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import { arrayField, isJsonRecord } from "./acp-json.policy.ts";
 
@@ -92,6 +93,8 @@ test("agy's own report of an interrupted command is its one end, and its process
 
       endGroup();
       await shell.exited;
+      // Its processes are gone, every one of them and not the shell alone, before what the watch saw is looked at.
+      await untilGroupGone(process, shell.pid);
       await Bun.sleep(SEEN_MS);
       expect(world.endsOf("call-a")).toEqual(["failed"]);
       expect(toldGone(world, row)).toBe(0);
@@ -114,6 +117,8 @@ test("a watch that ended with its connection saw nothing: the row is told no end
       await Bun.sleep(LOOK_MS);
       endGroup();
       await shell.exited;
+      // The command has exited, its group gone and not its shell alone, before what its exit drew is looked at.
+      await untilGroupGone(process, shell.pid);
       await Bun.sleep(SEEN_MS);
       expect(world.endsOf("call-a")).toEqual([]);
       expect(toldGone(world, row)).toBe(0);

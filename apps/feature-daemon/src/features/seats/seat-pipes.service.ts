@@ -84,13 +84,18 @@ interface Pipes {
   readonly waiting: Map<SeatName, Waiting>;
   readonly running: Map<SeatName, Running>;
   onEnded?(seat: SeatName, token: string): void;
+  isLauncherPresent?(seat: SeatName): boolean;
 }
 
 /** Holds the leader as the seat's process, and registers it under its seat and token so the reports reach it. */
 function run(pipes: Pipes, leader: PipeLeader & { readonly plan: PipePlan }): SeatProcess {
   const key = {};
   const { token } = leader.plan;
-  const timing = { livenessPollMs: PIPE_LIVENESS_POLL_MS, scopeGraceMs: PIPE_SCOPE_GRACE_MS };
+  const timing = {
+    livenessPollMs: PIPE_LIVENESS_POLL_MS,
+    scopeGraceMs: PIPE_SCOPE_GRACE_MS,
+    isLauncherPresent: (seat: SeatName): boolean => pipes.isLauncherPresent?.(seat) === true,
+  };
   const started = startPipeProcess({ ...pipes.deps, ...timing }, leader, {
     onDisposed: (): void => {
       if (pipes.running.get(leader.seat)?.key === key) {
@@ -276,6 +281,7 @@ function createPipeLaunches(deps: PipeLaunchesDeps): PipeLaunches {
     },
   });
   pipes.onEnded = inputs.onSeatEnded;
+  pipes.isLauncherPresent = inputs.isLauncherPresent;
   return {
     launch: () => launchNew(pipes),
     adopt: (registration: PipeRegistration) => adopt(pipes, registration),
