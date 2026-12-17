@@ -1,4 +1,4 @@
-import type { HelloBuilds } from "@seatd/protocol/capabilities";
+import type { DaemonBuilds } from "@seatd/protocol/verb-builds";
 import type { AccessService } from "#features/access/access.service.ts";
 import type { ActivityHistoryService } from "#features/activity-history/activity-history.service.ts";
 import { createChannelService } from "#features/channels/channels.service.ts";
@@ -174,8 +174,8 @@ export interface FeaturePortsParts {
   readonly turnInbox: Pick<TurnInboxRepository, "find">;
   /** What a seat's own Done is kept in and reads; absent, `done` and `result` refuse. */
   readonly done?: SeatDoneParts | undefined;
-  /** The builds every hello names. */
-  builds(): HelloBuilds;
+  /** This daemon's build and its holder's, which `builds` answers. */
+  builds(): DaemonBuilds;
 }
 
 /** The ports the server takes: every feature as the server asks of it, and the record of verbs its blocks build. */
@@ -214,12 +214,12 @@ export function featurePortsOf(parts: FeaturePortsParts): FeaturePorts {
       sessionResolveSeatsOf({ seats, sessions: fleet.sessions, ...inboxPortOf(parts.inboxOf) }),
     ),
     turnInbox: parts.turnInbox,
+    builds: parts.builds,
   };
   return {
     ...services,
     verbs: verbHandlersOf(services),
     extensions: parts.extensionVerbs.map((createExtension) => createExtension(services)),
-    builds: parts.builds,
   };
 }
 

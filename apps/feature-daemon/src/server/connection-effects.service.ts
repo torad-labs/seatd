@@ -67,7 +67,7 @@ function runLeaseEffect(ctx: ConnectionContext, effect: LeaseEffect): void {
 function runReplyEffect(ctx: ConnectionContext, effect: ReplyEffect): void {
   switch (effect.kind) {
     case "sendHello":
-      enqueueFrame(ctx, buildHelloFrame(ctx.features.builds(), helloCapabilitiesOf(ctx.features.extensions)));
+      enqueueFrame(ctx, buildHelloFrame(helloCapabilitiesOf(ctx.features.extensions)));
       return;
     case "refuseToken":
       enqueueFrame(ctx, buildErrorFrame(tokenRefusalFailure(effect.refusal)));

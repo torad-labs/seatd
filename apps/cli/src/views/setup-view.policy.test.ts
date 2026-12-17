@@ -88,7 +88,7 @@ describe("version", () => {
     ]);
   });
 
-  test("marks a daemon of another build than this seatd, and a holder of another build than the daemon", () => {
+  test("marks a daemon of another build than this seatd, and says a holder of another build is kept by design", () => {
     const daemon = {
       reachable: true,
       protocolVersion: PROTOCOL,
@@ -101,7 +101,7 @@ describe("version", () => {
       `  build         ${BUILT_WORDS}`,
       "  daemon        reachable · protocol 1 · 0 capabilities",
       "  daemon build  0.2.0 (b1c2d3e with uncommitted changes, Bun 1.4.5, build 000000000002) another build than this seatd",
-      "  holder build  an older build, which names none another build than the daemon, kept until the holder restarts",
+      "  holder build  an older build, which names none kept across daemon upgrades by design",
     ]);
   });
 });

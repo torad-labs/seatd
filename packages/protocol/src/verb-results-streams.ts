@@ -1,4 +1,3 @@
-import { type BuildIdentity, readBuildIdentity } from "./build-identity.ts";
 import { isWriteEncoding, type WriteEncoding } from "./capabilities.ts";
 import { isJsonObjectValue } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
@@ -13,14 +12,6 @@ function writeEncodingsOf(result: JsonObject): readonly WriteEncoding[] {
     return [];
   }
   return value.filter((encoding): encoding is WriteEncoding => isWriteEncoding(encoding));
-}
-
-/** The holder's build a hello names: null when it says the holder named none, undefined when it says nothing. */
-function holderBuildOf(result: JsonObject): BuildIdentity | null | undefined {
-  if (result.holderBuild === null) {
-    return null;
-  }
-  return readBuildIdentity(result.holderBuild);
 }
 
 function readViewportAck(viewport: JsonValue): ParseResult<ViewportAck> {
@@ -73,8 +64,6 @@ export function readHelloResult(result: JsonValue): ParseResult<HelloMessage> {
     protocolVersion: PROTOCOL_VERSION_1,
     capabilities,
     writeEncodings: writeEncodingsOf(shape.value),
-    build: readBuildIdentity(shape.value.build),
-    holderBuild: holderBuildOf(shape.value),
   });
 }
 

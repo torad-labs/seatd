@@ -1,10 +1,10 @@
-import type { HelloBuilds } from "@seatd/protocol/capabilities";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { buildTokenFrame, buildVerbFrame } from "@seatd/protocol/frame-builders";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import { readInboundFrame } from "@seatd/protocol/inbound-frame";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { InboundMessage, ResponseFrame } from "@seatd/protocol/messages.types";
+import type { DaemonBuilds } from "@seatd/protocol/verb-builds";
 import type { VerbName } from "@seatd/protocol/verb-set.types";
 import type { DaemonServer } from "#features/daemon/daemon-server.port.ts";
 import { createMemoryLogger } from "#kernel/logger.memory.ts";
@@ -159,8 +159,8 @@ export interface World {
 }
 
 /** The real daemon, booted to ready over the server: it takes the socket and publishes the host token. */
-/** A started daemon over memory features; its hello names `builds` when given, else a source daemon with no holder. */
-export async function startedWorld(options: { readonly builds?: HelloBuilds } = {}): Promise<World> {
+/** A started daemon over memory features; `builds` answers `options.builds`, else a source daemon with no holder. */
+export async function startedWorld(options: { readonly builds?: DaemonBuilds } = {}): Promise<World> {
   const clock = createManualClock();
   const features = createMemoryFeatures({ clock, socketPath: SOCKET_PATH, ...options });
   const listener = createMemoryListener();

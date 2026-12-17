@@ -1,5 +1,6 @@
 import { CAPABILITY } from "./capabilities.ts";
 import { ACTIVITY_HISTORY_VERB } from "./verb-activity-history.ts";
+import { BUILDS_VERB } from "./verb-builds.ts";
 import { BYPASS_FIRST_LAUNCH_VERB } from "./verb-bypass-first-launch.ts";
 import { CAPACITY_WAIT_VERB } from "./verb-capacity-wait.ts";
 import { CAPTURE_VERB } from "./verb-capture.ts";
@@ -41,7 +42,7 @@ import { SEAT_DONE_VERBS } from "./verb-seat-result.ts";
 import { SEAT_USAGE_VERB } from "./verb-seat-usage.ts";
 import { SESSION_BIND_VERB, SESSION_CLEAR_VERB, SESSION_INSPECT_VERB } from "./verb-session-identity.ts";
 import type { VerbArgumentMap, VerbName, VerbResultMap } from "./verb-set.types.ts";
-import { ISOLATED_SPAWN, ISOLATION_RECONCILE, ISOLATION_STATUS } from "./verb-spawn-isolated.ts";
+import { ISOLATION_VERBS } from "./verb-spawn-isolated.ts";
 import type { AddedCapability, VerbSpec } from "./verb-spec.ts";
 import { READ_STYLED_SCREEN_VERB } from "./verb-styled-screen.ts";
 import { SUBMIT_DRAFT_VERB } from "./verb-submit-draft.ts";
@@ -292,11 +293,10 @@ export const VERB_TABLE: VerbTable = {
   ...INBOX_STORE_VERBS,
   killEpisode: KILL_EPISODE_VERB,
   submitDraft: SUBMIT_DRAFT_VERB,
-  spawnIsolated: ISOLATED_SPAWN,
-  isolationStatus: ISOLATION_STATUS,
-  isolationReconcile: ISOLATION_RECONCILE,
+  ...ISOLATION_VERBS,
   ...SEAT_DONE_VERBS,
   waitCapacity: CAPACITY_WAIT_VERB,
+  builds: BUILDS_VERB,
 };
 /** Whether `value` is a verb name: the one test of the table's keys. */
 export const isVerbName = (value: string): value is VerbName => Object.hasOwn(VERB_TABLE, value);

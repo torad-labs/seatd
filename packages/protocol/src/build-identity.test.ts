@@ -14,11 +14,9 @@ import {
   starterMismatch,
   versionText,
 } from "./build-identity.ts";
-import { buildHelloFrame } from "./frame-builders.ts";
-import { readHelloResult } from "./verb-results-streams.ts";
 
 /*
- * One build identity, said the same way by every program and carried on every handshake: how a peer's is read, how two
+ * One build identity, said the same way by every program and passed between every pair that must match: how a peer's is read, how two
  * compare, how they are put in words, and how a program started by another says that the two are different builds.
  */
 
@@ -159,25 +157,5 @@ describe("a program another seatd program started", () => {
     expect(starterMismatch({ program: "p", own: SOURCE, given })).toBeUndefined();
     expect(starterMismatch({ program: "p", own: BUILT, given: undefined })).toBeUndefined();
     expect(starterMismatch({ program: "p", own: BUILT, given: "{not json" })).toBeUndefined();
-  });
-});
-
-describe("the hello, between builds", () => {
-  test("a new client reads an old daemon's hello as naming no build", () => {
-    const hello = readHelloResult({
-      authenticated: true,
-      protocolVersion: 1,
-      capabilities: ["write-enc"],
-      writeEnc: ["latin1"],
-    });
-    expect(hello).toMatchObject({ ok: true, value: { build: undefined, holderBuild: undefined } });
-  });
-
-  test("a new client reads a new daemon's hello naming its build and an older holder's none", () => {
-    const frame = buildHelloFrame({ daemon: BUILT, holder: null });
-    expect(readHelloResult(frame.result ?? null)).toMatchObject({
-      ok: true,
-      value: { build: BUILT, holderBuild: null },
-    });
   });
 });

@@ -116,8 +116,8 @@ describe("the handshake", () => {
   });
 });
 
-describe("the hello names builds", () => {
-  test("the hello names the daemon's build and its holder's after the four fields an older client reads", async () => {
+describe("the daemon's builds", () => {
+  test("the hello keeps its four fields and lists builds, and the builds verb names the daemon's and its holder's", async () => {
     const daemon = {
       kind: "built",
       version: "0.2.0",
@@ -128,27 +128,25 @@ describe("the hello names builds", () => {
     } as const;
     const world = await startedWorld({ builds: { daemon, holder: null } });
     const peer = await hostPeer(world);
-    const result = okResult(onlyResponse(peer.messages()));
-    expect(Object.keys(result)).toEqual([
-      "authenticated",
-      "protocolVersion",
-      "capabilities",
-      "writeEnc",
-      "build",
-      "holderBuild",
-    ]);
-    expect(result.build).toEqual(daemon);
+    const hello = okResult(onlyResponse(peer.messages()));
+    expect(Object.keys(hello)).toEqual(["authenticated", "protocolVersion", "capabilities", "writeEnc"]);
+    expect(arrayOf(hello.capabilities ?? [])).toContain("builds");
+
+    peer.verb("builds");
+    await untilUnread(peer, 1);
     // A holder that named no build is an older one: said as null, not left out.
-    expect(result.holderBuild).toBeNull();
+    expect(okResult(onlyResponse(peer.messages()))).toEqual({ daemon, holder: null });
     await world.server.close();
   });
 
   test("a daemon with no holder names no holder's build", async () => {
     const world = await startedWorld();
     const peer = await hostPeer(world);
-    const result = okResult(onlyResponse(peer.messages()));
-    expect(result.build).toEqual({ kind: "source", bun: "1.4.5" });
-    expect(Object.hasOwn(result, "holderBuild")).toBe(false);
+    peer.messages();
+
+    peer.verb("builds");
+    await untilUnread(peer, 1);
+    expect(okResult(onlyResponse(peer.messages()))).toEqual({ daemon: { kind: "source", bun: "1.4.5" } });
     await world.server.close();
   });
 });

@@ -1,4 +1,3 @@
-import type { BuildIdentity } from "./build-identity.ts";
 import type { WriteEncoding } from "./capabilities.ts";
 import type { ErrorCode } from "./error-codes.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
@@ -109,13 +108,6 @@ export interface HelloMessage {
   readonly protocolVersion: ProtocolVersion;
   readonly capabilities: readonly string[];
   readonly writeEncodings: readonly WriteEncoding[];
-  /** The daemon's build; undefined from a daemon built before hellos named one, which is another build than this. */
-  readonly build: BuildIdentity | undefined;
-  /**
-   * Its terminal holder's build; null for a holder too old to name one, undefined when the daemon has no holder now or
-   * names no builds at all.
-   */
-  readonly holderBuild: BuildIdentity | null | undefined;
 }
 
 /** `subscribe`'s acknowledgement, wire `{subscribed:true,seat}` (`server/Dispatch.kt:1422-1423`). */

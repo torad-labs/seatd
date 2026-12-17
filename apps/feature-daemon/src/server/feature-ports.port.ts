@@ -1,4 +1,4 @@
-import type { HelloBuilds } from "@seatd/protocol/capabilities";
+import type { DaemonBuilds } from "@seatd/protocol/verb-builds";
 import type { VerbArgumentMap, VerbName } from "@seatd/protocol/verb-set.types";
 import type { AttachMintCommand, AuthenticationFailure } from "#features/access/access.service.ts";
 import type { MintedToken, MintRefusal } from "#features/access/attach-token.types.ts";
@@ -324,6 +324,8 @@ export interface FeatureServices {
   readonly firstLaunchBypass: FirstLaunchBypass;
   /** The daemon's verdict on its profiles file, which `harnessProfilesCheck` answers. */
   readonly harnessProfiles: HarnessProfilesCheck;
+  /** This daemon's build and its holder's while it has one, which `builds` answers. */
+  builds(): DaemonBuilds;
   /** What each seat's own scope uses (28-seat-groups.md). */
   readonly usage: SeatUsageService;
   /** Each seat's record of the activity status reports (09-wire-protocol.md). */
@@ -363,6 +365,4 @@ export interface FeaturePorts extends FeatureServices {
   readonly verbs: CoreVerbHandlers;
   /** The extensions the daemon was configured to run, each serving its own verbs. */
   readonly extensions: readonly VerbExtension[];
-  /** The builds every hello names: the daemon's own, and its holder's while it has one. */
-  builds(): HelloBuilds;
 }

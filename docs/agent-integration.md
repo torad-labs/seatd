@@ -284,16 +284,22 @@ The first frame is the token:
 The reply:
 
 ```json
-{"ok":true,"result":{"authenticated":true,"protocolVersion":1,"capabilities":["attach-event-diverged","attach-stream","viewport-attach","write-enc","..."],"writeEnc":["latin1","base64"],"build":{"kind":"built","version":"0.2.0","commit":"a054e54","dirty":false,"bun":"1.4.5","id":"3f9c2a1b04de"},"holderBuild":null}}
+{"ok":true,"result":{"authenticated":true,"protocolVersion":1,"capabilities":["attach-event-diverged","attach-stream","viewport-attach","write-enc","..."],"writeEnc":["latin1","base64"]}}
 ```
 
-`build` names the daemon's build: its release version, the commit it was compiled from (`null` without git),
-whether the tree had changes beyond that commit, the Bun it runs on, and an id every program of that one build
-shares. A daemon run from source sends `{"kind":"source","bun":"…"}`. `holderBuild` is its terminal holder's build,
-`null` for a holder older than build identities, and absent when the daemon has no holder. A daemon older than
-these fields sends neither; a client that reads only the first four fields is undisturbed. `seatd version` and
-`seatd doctor` compare them with the CLI's own build, since an install replaces files, not the programs already
-running.
+**Which build answers.** The hello names no build, so every existing client reads the same four fields it always
+has. A daemon that lists `builds` answers the verb `builds` (no arguments) with its own build and its terminal
+holder's:
+
+```json
+{"ok":true,"result":{"daemon":{"kind":"built","version":"0.2.0","commit":"a054e54","dirty":false,"bun":"1.4.5","id":"3f9c2a1b04de"},"holder":null}}
+```
+
+A build names its release version, the commit it was compiled from (`null` without git), whether the tree had changes
+beyond that commit, the Bun it runs on, and an id every program of that one build shares; a daemon run from source
+answers `{"kind":"source","bun":"…"}`. `holder` is `null` for a holder older than build identities and absent while the
+daemon has no holder. `seatd version` and `seatd doctor` ask it, since an install replaces files, not the programs
+already running.
 
 ### Requests, replies and events
 
@@ -350,7 +356,7 @@ Treat unknown codes as a generic refusal and always keep the `reason`.
 |---|---|
 | Launch & lifecycle | `spawn`, `respawn`, `declare`, `undeclare`, `start`, `stop`, `resume`, `restart`, `recover`, `kill`, `quiesce`, `bypassOnFirstLaunch` |
 | Terminal & streams | `write`, `submit`, `submitDraft`, `readScreen`, `readStyledScreen`, `resize`, `signal`, `attach`, `subscribe`, `capture`, `watch`, `watchResize`, `logOutput` |
-| Inspection | `list`, `alive`, `whoami`, `identify`, `attach_token_mint`, `status`, `seatInfo`, `seatProcessCheck`, `screenState`, `seatUsage`, `activityHistory`, `sessionInspect`, `sessionBind`, `sessionClear`, `seatRename`, `harnessProfilesCheck` |
+| Inspection | `list`, `alive`, `whoami`, `identify`, `attach_token_mint`, `status`, `seatInfo`, `seatProcessCheck`, `screenState`, `seatUsage`, `activityHistory`, `sessionInspect`, `sessionBind`, `sessionClear`, `seatRename`, `harnessProfilesCheck`, `builds` |
 | Messaging | `sendMessage`, `deliveryStatus`, `waitFor`, `signalChannel`, `resolveSession`, `inboxStatus` |
 | Workspaces & groups | `workspaceList`, `workspaceGet`, `workspaceCreate`, `workspaceEdit`, `workspaceDelete`, `groupSet`, `groupStatus` |
 | Pipe seats | `pipeSpawn`, `pipeReport`, `pipeInput` |

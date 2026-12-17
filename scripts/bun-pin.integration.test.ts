@@ -109,6 +109,9 @@ const SCRIPT_SOURCES = [
   "packages/screen-engine/src/rio-screen*.ts",
 ];
 
+/** The command a refusal gives to install the pin, as CONTRIBUTING.md's first step gives it. */
+const INSTALL_PIN = `install Bun ${OTHER_PIN}: curl -fsSL https://bun.sh/install | bash -s "bun-v${OTHER_PIN}"`;
+
 /** This checkout's build and check, with a .tool-versions that pins another Bun than the one running the test. */
 async function treePinningAnotherBun(): Promise<Record<string, string>> {
   const files: Record<string, string> = { ".tool-versions": `bun ${OTHER_PIN}\n` };
@@ -123,7 +126,7 @@ async function treePinningAnotherBun(): Promise<Record<string, string>> {
 }
 
 describe("the build and the check run on the pinned Bun or not at all", () => {
-  test("a build on another Bun builds nothing and names both Buns", async () => {
+  test("a build on another Bun builds nothing, names both Buns, and says how to install the pinned one", async () => {
     await withTree(await treePinningAnotherBun(), async (tree) => {
       const run = await runToEnd([process.execPath, "scripts/build.ts", "--out", `${tree}/out`], {
         cwd: tree,
@@ -132,19 +135,33 @@ describe("the build and the check run on the pinned Bun or not at all", () => {
       expect(run.exit).toBe(UNPINNED_EXIT);
       expect(run.stderr).toContain(`build refused: this is Bun ${Bun.version}`);
       expect(run.stderr).toContain(`pins Bun ${OTHER_PIN}`);
+      expect(run.stderr).toContain(INSTALL_PIN);
+      expect(run.stderr).toContain("then run it on that Bun: ~/.bun/bin/bun scripts/build.ts");
       expect(await Bun.file(`${tree}/out/seatd`).exists()).toBe(false);
     });
   });
 
-  test("a check on another Bun runs no step and names both Buns", async () => {
+  test("a check on another Bun runs no step, names both Buns, and says how to install the pinned one", async () => {
     await withTree(await treePinningAnotherBun(), async (tree) => {
       const run = await runToEnd([process.execPath, "scripts/check.ts"], { cwd: tree });
 
       expect(run.exit).toBe(UNPINNED_EXIT);
       expect(run.stderr).toContain(`check refused: this is Bun ${Bun.version}`);
       expect(run.stderr).toContain(`pins Bun ${OTHER_PIN}`);
+      expect(run.stderr).toContain(INSTALL_PIN);
+      expect(run.stderr).toContain("then run it on that Bun: ~/.bun/bin/bun scripts/check.ts");
       expect(run.stdout).not.toContain("ok    ");
       expect(run.stdout).not.toContain("FAIL  ");
     });
+  });
+});
+
+describe("the Bun's types are the pinned Bun's", () => {
+  test("package.json's @types/bun is the version .tool-versions pins, so the types describe the Bun that runs", async () => {
+    const manifest: unknown = await Bun.file(`${REPOSITORY}package.json`).json();
+    const pin = bunPinOf(await Bun.file(`${REPOSITORY}.tool-versions`).text());
+
+    expect(pin).toBeString();
+    expect(manifest).toMatchObject({ devDependencies: { "@types/bun": pin } });
   });
 });

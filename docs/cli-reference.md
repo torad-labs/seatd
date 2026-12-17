@@ -1696,7 +1696,7 @@ Runs eight checks in order and lists all failures:
 | `profiles` | Harness profiles: a verdict, the profile count, and any warnings or model switches — from the daemon's own `harnessProfilesCheck` when available; otherwise, when the root is known, a local check of the built-in names, `SEATD_HARNESS_PROFILES` and `<root>/harness-profiles.json`, labeled as not the daemon's verdict. |
 | `holder` | The terminal holder answers at `<root>/holder.sock`. It fails when neither it nor the daemon is running, and warns when the daemon answers without one (`SEATD_TERMINAL_HOLDER=off`). |
 | `systemd` | On Linux, this shell reaches the user's systemd, through which every seat's scope starts. An unreachable bus or a missing `systemd-run` warns; a Mac needs none. |
-| `build` | The daemon is this seatd's build, and its holder the daemon's, as the hello names them. An install replaces files, not running programs, so a daemon a restart missed, or one older than build identities, warns with the command that restarts it (no seat ends while the holder runs). A holder of another build warns too: it keeps its build across daemon upgrades on purpose, since restarting it ends every terminal seat it holds. Builds run from source are not compared. |
+| `build` | The daemon is this seatd's build, as its `builds` verb names it. An install replaces files, not running programs, so a daemon a restart missed, or one older than build identities, warns with the command that restarts it (no seat ends while the holder runs). The holder's build is said on the same line and never warned of: it keeps its build across daemon upgrades by design, and the daemon refuses a holder of another holder protocol at its welcome, so the holder it names always serves it. Builds run from source are not compared. |
 
 A check that depends on a failed one is `skipped`; a warning does not fail `doctor`. Each failing or warning check
 carries a `remediation` that names what to run on this host, and the result lists the `startOrder`. A start command
@@ -1724,15 +1724,15 @@ seatd version
 ```
 
 Human output prints the CLI version and its build, the daemon's protocol version and capability count, or why the
-daemon was unreachable, and the daemon's build and its holder's, each marked when it is not the build it should be.
-JSON adds this build's `commit`, its `build` (as the hello's `build`, see
+daemon was unreachable, and the daemon's build, marked when it is not this seatd's, and its holder's, said as kept by
+design when it differs. JSON adds this build's `commit`, its `build` (a build as the `builds` verb names one, see
 [agent-integration.md](agent-integration.md#handshake)), `platform`, `arch`, `bun` and the `protocol` it speaks, the
 `capabilities` this build's daemon advertises, the database `schema` its daemon opens (the `seatd.db` schema it
 migrates to; it refuses a database at a higher one), whether the `screenLibrary` beside this build loads here
 (`{"loads":true,"path":"..."}` or `{"loads":false,"reason":"..."}`), and the running daemon's capability names; an
 unreachable daemon is
 `{"reachable":false,"reason":"...","hint":"...",...}`. `daemon.build` and `daemon.holderBuild` are the builds its
-hello names, `null` where it names none; `daemon.version` is the version its build names, `null` for a daemon run from
+`builds` verb names, `null` where it names none; `daemon.version` is the version its build names, `null` for a daemon run from
 source or one older than build identities. Each program of the build also answers `--version` with its version on the
 first line and its build on the second. Always exit 0.
 

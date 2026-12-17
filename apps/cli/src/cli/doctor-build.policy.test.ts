@@ -26,7 +26,7 @@ interface Case {
 }
 
 const DAEMON_STEP = `restart the daemon so it runs the installed build, which ends no seat while the holder runs: ${RESTART}`;
-const HOLDER_STEP = "the holder keeps its build until it restarts, on purpose";
+const KEPT = "kept across daemon upgrades by design, which is no fault";
 
 const CASES: readonly Case[] = [
   {
@@ -65,18 +65,18 @@ const CASES: readonly Case[] = [
     steps: [DAEMON_STEP],
   },
   {
-    what: "a holder kept from an earlier release, as it is on purpose",
+    what: "a holder kept from an earlier release is said as kept by design, and is not warned of",
     builds: { daemon: OWN, holder: OLD },
-    status: "warn",
-    detail: `the daemon and this seatd are one build, ${OWN_WORDS}; its holder is ${OLD_WORDS}`,
-    steps: [HOLDER_STEP, "restarting it ends every terminal seat it holds"],
+    status: "ok",
+    detail: `the daemon and this seatd are one build, ${OWN_WORDS}; its holder is ${OLD_WORDS}, ${KEPT}`,
+    steps: [],
   },
   {
-    what: "a holder from before build identities",
+    what: "a holder from before build identities is said as kept by design, and is not warned of",
     builds: { daemon: OWN, holder: null },
-    status: "warn",
-    detail: `the daemon and this seatd are one build, ${OWN_WORDS}; its holder is an older build, which names none`,
-    steps: [HOLDER_STEP],
+    status: "ok",
+    detail: `the daemon and this seatd are one build, ${OWN_WORDS}; its holder is an older build, which names none, ${KEPT}`,
+    steps: [],
   },
   {
     what: "a daemon run from source: nothing to compare",
@@ -87,7 +87,7 @@ const CASES: readonly Case[] = [
   },
 ];
 
-describe("the build check names a mixed pair and never fails doctor", () => {
+describe("the build check names a mixed pair, warns only of what a restart that ends no seat fixes, and never fails", () => {
   for (const entry of CASES) {
     test(`${entry.what}`, () => {
       const found = buildCheck({ own: OWN, builds: entry.builds, restart: RESTART });
@@ -100,11 +100,13 @@ describe("the build check names a mixed pair and never fails doctor", () => {
     });
   }
 
-  test("a daemon and a holder both of other builds give both next steps", () => {
+  test("a daemon a restart missed, over a kept holder, gives the daemon's step alone, never one that ends seats", () => {
     const found = buildCheck({ own: OWN, builds: { daemon: OLD, holder: null }, restart: RESTART });
 
     expect(found.status).toBe("warn");
-    expect(found.remediation).toContain(DAEMON_STEP);
-    expect(found.remediation).toContain(HOLDER_STEP);
+    expect(found.detail).toContain(KEPT);
+    expect(found.remediation).toStartWith(DAEMON_STEP);
+    expect(found.remediation).not.toContain("holder restart");
+    expect(found.remediation).not.toContain("seatd-holder");
   });
 });

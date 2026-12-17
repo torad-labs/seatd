@@ -18,7 +18,7 @@ const COMPILED_MODULE_ROOT = "/$bunfs/";
 const APPS_FROM_HERE = "../../..";
 const STANDALONE_DAEMON_NAME = "seatd-daemon";
 
-/** This daemon's build, which its hello names, its `--version` prints and its seat readers are told. */
+/** This daemon's build, which `builds` answers, its `--version` prints and its seat readers are told. */
 const DAEMON_BUILD: BuildIdentity = ownBuildIdentity(Bun.version);
 
 function isMulticallBinary(): boolean {

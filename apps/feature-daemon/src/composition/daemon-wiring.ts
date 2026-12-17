@@ -1,5 +1,5 @@
 import type { HeldLease, LeaseRefused, SocketLease } from "@seatd/host/socket-lease.port";
-import type { HelloBuilds } from "@seatd/protocol/capabilities";
+import type { DaemonBuilds } from "@seatd/protocol/verb-builds";
 import { sealSocketFile } from "#adapters/host-files/socket-file.adapter.ts";
 import { createProcessSignalsAdapter } from "#adapters/process-signals/process-signals.adapter.ts";
 import { createUnixSocketListener } from "#adapters/unix-socket/socket-listener.adapter.ts";
@@ -162,7 +162,7 @@ function serverFeaturesOf(
     cancelRecovery: (seat: SeatName): void => base.storage.recovery.cancel(seat),
     inboxOf: (name: SeatName): string | undefined => deps.inboxOf(name),
     turnInbox: base.storage.turnInbox,
-    builds: (): HelloBuilds => ({ daemon: DAEMON_BUILD, holder: base.holding?.holderBuild }),
+    builds: (): DaemonBuilds => ({ daemon: DAEMON_BUILD, holder: base.holding?.holderBuild }),
     done: {
       results: base.storage.results,
       deliveries: base.storage.deliveries,

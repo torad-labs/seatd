@@ -20,6 +20,7 @@ import {
 import { failureOf, rootFailureOf } from "../cli/exit-codes.policy.ts";
 import { findToken } from "../cli/fleet-connection.adapter.ts";
 import { hostPlatform } from "../composition/platform.ts";
+import { daemonBuildsOf } from "./daemon-builds.service.ts";
 import { holderAnswers, installedServices, userBus } from "./diagnostics-host.adapter.ts";
 import { daemonProfilesCheck, offlineProfilesCheck } from "./doctor-profiles.service.ts";
 
@@ -153,7 +154,7 @@ async function handshakeChecks(input: { readonly root: string; readonly token: s
       ],
       profiles: await daemonProfilesCheck(client),
       isAnswered: true,
-      builds: { daemon: client.hello.build, holder: client.hello.holderBuild },
+      builds: await daemonBuildsOf(client),
     };
   } finally {
     client.close();

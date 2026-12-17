@@ -62,12 +62,12 @@ function daemonBuildNote(own: BuildIdentity, daemon: BuildIdentity | undefined):
   return [" ", toned("warn", "another build than this seatd")];
 }
 
-/** How the holder's build compares with the daemon's: a holder keeps its build across daemon upgrades, on purpose. */
+/** How the holder's build compares with the daemon's: a holder keeps its build across daemon upgrades by design. */
 function holderBuildNote(daemon: BuildIdentity | undefined, holder: BuildIdentity | null): Piece[] {
   if (daemon !== undefined && holder !== null && compareBuilds(daemon, holder).kind !== "different") {
     return [];
   }
-  return [" ", toned("warn", "another build than the daemon, kept until the holder restarts")];
+  return [" ", toned("dim", "kept across daemon upgrades by design")];
 }
 
 /** The daemon's and its holder's builds, each against the one it must match; no holder line where none is named. */
@@ -87,7 +87,7 @@ function buildFields(own: BuildIdentity, daemon: ReachableDaemon): Field[] {
   return fields;
 }
 
-/** A daemon that answered: its protocol, its capabilities, its build and its holder's, as its hello named them. */
+/** A daemon that answered: its protocol and capabilities from its hello, its build and its holder's from `builds`. */
 interface ReachableDaemon {
   readonly reachable: true;
   readonly protocolVersion: number;

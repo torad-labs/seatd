@@ -1,5 +1,5 @@
 /*
- * Which build a seatd program is, said the same way by every program and on every handshake between two of them.
+ * Which build a seatd program is, said the same way by every program and passed between every pair that must match.
  *
  * `scripts/build.ts` writes one identity into every program a build compiles, as the `SEATD_BUILD` define: the release
  * version, the commit and whether the tree had changes beyond it, and an id that build alone has. The Bun is not
@@ -7,8 +7,10 @@
  * run from source has no build, and says so.
  *
  * An install replaces files, not running programs, so two programs that must be one build can be two: the daemon a
- * restart missed, the holder that keeps its build on purpose, a launcher started before the install. Each handshake
- * carries the identity, so either end can name the other's build and the two can be compared (`compareBuilds`).
+ * restart missed, the holder that keeps its build on purpose, a launcher started before the install. The holder's
+ * welcome names its build, the daemon answers its own and its holder's through the `builds` verb (verb-builds.ts), never
+ * in the hello every existing client reads, and a program another starts is told its starter's
+ * (`STARTER_BUILD_VARIABLE`), so either end can name the other's build and the two can be compared (`compareBuilds`).
  */
 import { isJsonObjectValue } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
@@ -73,8 +75,8 @@ function builtOf(shape: JsonObject, bun: string): BuildIdentity | undefined {
 }
 
 /**
- * The build a peer named, as its handshake or its `--version --json` carries it, or undefined when what it carries is
- * not a build identity: a peer built before them carries none, and one this build cannot read is not guessed at.
+ * The build a peer named, as its welcome, its `builds` reply or its starter's variable carries it, or undefined when
+ * it is not a build identity: a peer built before them carries none, and one this build cannot read is not guessed at.
  */
 function readBuildIdentity(value: JsonValue | undefined): BuildIdentity | undefined {
   if (!isJsonObjectValue(value)) {

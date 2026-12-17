@@ -9,11 +9,13 @@ import type { DoctorCheck } from "./doctor.policy.ts";
 /*
  * `seatd doctor`'s build check: whether the daemon is the build of this seatd, and its holder the build of the daemon.
  * An install replaces files, not running programs, so a daemon a restart missed keeps running the old build and a fix
- * seems not to have landed. The holder keeps its build across daemon upgrades on purpose, since restarting it ends
- * every terminal seat it holds; that is shown, never refused. Either mismatch warns and never fails doctor.
+ * seems not to have landed: that warns, since restarting the daemon ends no seat. The holder keeps its build across
+ * daemon upgrades by design, since restarting it ends every terminal seat it holds, so its build is shown and is no
+ * fault. A holder whose build could not serve this daemon is one of another holder protocol, and the daemon refuses
+ * that one at its welcome (holder-session.ts), so the holder a daemon names always serves it. Nothing here fails doctor.
  */
 
-/** The builds a daemon's hello named: none from a daemon older than build identities, and its holder's (HelloMessage). */
+/** The builds a daemon's `builds` reply named: none from a daemon older than build identities, and its holder's. */
 interface HeardBuilds {
   readonly daemon: BuildIdentity | undefined;
   /** Null when the holder names no build, undefined when the daemon has no holder or names none. */
@@ -25,11 +27,6 @@ interface Finding {
   readonly detail: string;
   readonly step: string | undefined;
 }
-
-/** Said when the holder is another build than the daemon. */
-const HOLDER_STEP =
-  "the holder keeps its build until it restarts, on purpose: restarting it ends every terminal seat it holds, so " +
-  "restart it only for a fix the holder needs (docs/deployment.md)";
 
 /** The daemon against this seatd. */
 function daemonFinding(own: BuildIdentity, daemon: BuildIdentity | undefined, restart: string): Finding {
@@ -56,7 +53,10 @@ function daemonFinding(own: BuildIdentity, daemon: BuildIdentity | undefined, re
   return { detail: `the daemon and this seatd are one build, ${describeBuild(own)}`, step: undefined };
 }
 
-/** The holder against the daemon, or nothing where the daemon names no holder. */
+/**
+ * The holder against the daemon, said and never warned of: a holder of another build is one an upgrade left running,
+ * by design. Nothing where the daemon names no holder or the two are one build.
+ */
 function holderFinding(
   daemon: BuildIdentity | undefined,
   holder: BuildIdentity | null | undefined,
@@ -65,14 +65,19 @@ function holderFinding(
     return [];
   }
   if (holder === null || daemon === undefined || compareBuilds(daemon, holder).kind === "different") {
-    return [{ detail: `its holder is ${describePeerBuild(holder)}`, step: HOLDER_STEP }];
+    return [
+      {
+        detail: `its holder is ${describePeerBuild(holder)}, kept across daemon upgrades by design, which is no fault`,
+        step: undefined,
+      },
+    ];
   }
   return [];
 }
 
 /**
- * The build check, given this seatd's build and the builds the daemon's hello named, or undefined where no hello was
- * had. `restart` is the command that restarts the daemon on this host.
+ * The build check, given this seatd's build and the builds the daemon named, or undefined where no hello was had.
+ * `restart` is the command that restarts the daemon on this host.
  */
 export function buildCheck(input: {
   readonly own: BuildIdentity;

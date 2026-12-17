@@ -353,8 +353,8 @@ Without systemd (macOS), restart the daemon as in step 3. See
 4. Run `seatd doctor`.
 
 The new **holder** takes effect only at the holder's next restart, and restarting the holder ends the PTYs it
-owns. Until then `seatd version` and the `build` check of `seatd doctor` show it as another build than the daemon, as
-they show a daemon a restart missed. Choose when to do that:
+owns. Until then `seatd version` and the `build` check of `seatd doctor` show its build as kept by design, which is no
+fault; only a daemon a restart missed is warned of. Choose when to do that:
 
 ```sh
 systemctl --user restart seatd-holder                          # Linux

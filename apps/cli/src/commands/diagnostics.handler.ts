@@ -11,6 +11,7 @@ import { type CliFailure, EXIT_CODE } from "../cli/exit-codes.policy.ts";
 import { connectToDaemon } from "../cli/fleet-connection.adapter.ts";
 import { printOut, type ReportContext, reportFailure, reportSuccess } from "../cli/report.service.ts";
 import { doctorBlock, versionBlock } from "../views/setup-view.policy.ts";
+import { daemonBuildsOf } from "./daemon-builds.service.ts";
 import { runChecks } from "./diagnostics-checks.service.ts";
 import { hostFacts, sourceCommit } from "./diagnostics-host.adapter.ts";
 
@@ -60,14 +61,18 @@ async function daemonSection(input: {
     return { reachable: false, reason: connected.error.reason, hint: connected.error.hint };
   }
   const client = connected.value;
-  client.close();
-  return {
-    reachable: true,
-    protocolVersion: client.hello.protocolVersion,
-    capabilities: [...client.hello.capabilities],
-    build: client.hello.build,
-    holderBuild: client.hello.holderBuild,
-  };
+  try {
+    const builds = await daemonBuildsOf(client);
+    return {
+      reachable: true,
+      protocolVersion: client.hello.protocolVersion,
+      capabilities: [...client.hello.capabilities],
+      build: builds.daemon,
+      holderBuild: builds.holder,
+    };
+  } finally {
+    client.close();
+  }
 }
 
 /** A build as `version --json` names it, or null where the peer named none. */
