@@ -18,7 +18,7 @@ import {
   spokenOf,
   stoppableBy,
 } from "./_acp-ownership-run.ts";
-import { settled } from "./_acp-ownership-waits.ts";
+import { quiet, settled } from "./_acp-ownership-waits.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
@@ -30,12 +30,6 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  */
 
 const NOT_A_TOKEN = new Set(["pending", "conflict", "unnamed"]);
-
-/**
- * How long a run listens after a Stop for what the translator says of it on its own timers. No step of a scene waits
- * on it and nothing is expected within it: the work of a signal is waited for by the system's own word (`settled`).
- */
-const LISTEN_MS = 250;
 
 /** The name records a row's own launch is looked up in while its record names no launch. */
 async function ownNamesOf(row: Row): Promise<readonly string[]> {
@@ -177,7 +171,7 @@ async function pressStop(run: Run, index: number): Promise<void> {
   press.answer = said.answer;
   press.words = said.words;
   await settled(run);
-  await Bun.sleep(LISTEN_MS);
+  await quiet(run);
   await settled(run);
 }
 
@@ -190,7 +184,7 @@ async function exitCommand(run: Run, index: number): Promise<void> {
   shell.isEndedByRun = true;
   run.host.kill(-shell.child.pid, "SIGKILL");
   await shell.child.exited;
-  await Bun.sleep(LISTEN_MS);
+  await quiet(run);
 }
 
 /** A translator of the main conversation, a process of its own, dies in the middle of the row's Stop. */
@@ -221,7 +215,7 @@ async function crashTranslator(run: Run, op: Extract<ModelOp, { kind: "crash" }>
     await other.kill();
   }
   await settled(run);
-  await Bun.sleep(LISTEN_MS);
+  await quiet(run);
   await settled(run);
   run.pressing = undefined;
   await restartTranslator(run, "resume");

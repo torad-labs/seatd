@@ -22,7 +22,7 @@ import {
   stopped,
 } from "./_acp-ownership-sequences.ts";
 import { onStage } from "./_acp-ownership-stage.ts";
-import { settled } from "./_acp-ownership-waits.ts";
+import { quiet, settled } from "./_acp-ownership-waits.ts";
 
 /*
  * The scenes of the sweep of evidence faults among competitors (`acp-ownership-rivals.service.integration.test.ts`),
@@ -75,8 +75,6 @@ const RIVALRIES: Readonly<Record<Rivalry, readonly ModelOp[]>> = {
 };
 const DAMAGES: readonly Exclude<Damage, "intact">[] = ["refused", "truncated"];
 const ASKERS: readonly Asker[] = ["held", "resumed"];
-/** How long a run listens at its end for what the session still says on its own timers. Nothing waits on it. */
-const END_LISTEN_MS = 300;
 
 /** The file's name with the ids of this making of the scene replaced by what they are of. */
 function nameIn(run: Run, file: EvidenceFile): string {
@@ -178,7 +176,7 @@ async function sweptOver(entry: Entry, host: Killer): Promise<Swept> {
     await done("end", async () => {
       run.pressing = undefined;
       await settled(run);
-      await Bun.sleep(END_LISTEN_MS);
+      await quiet(run);
       await settled(run);
     });
   });

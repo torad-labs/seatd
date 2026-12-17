@@ -1,4 +1,5 @@
 import { isAside, putBack } from "./_acp-ownership-absences.ts";
+import { isExpectedFsError } from "./acp-error.policy.ts";
 import { isJsonRecord } from "./acp-json.policy.ts";
 
 /*
@@ -76,8 +77,20 @@ function kindOf(within: string): EvidenceKind {
   return KINDS.find((known) => within.startsWith(known.under))?.kind ?? "other";
 }
 
+/**
+ * Whether `dir` is a folder, asked of the system by this process itself: a spawned `test -d` stops every run the
+ * worker plays side by side for as long as it takes, and a run asks for each folder after each operation.
+ */
 function isFolder(dir: string): boolean {
-  return Bun.spawnSync(["test", "-d", dir]).exitCode === 0;
+  try {
+    new Bun.Glob("*").scanSync({ cwd: dir, onlyFiles: false, dot: true }).next();
+    return true;
+  } catch (error: unknown) {
+    if (isExpectedFsError(error)) {
+      return false;
+    }
+    throw error;
+  }
 }
 
 /** The entries of a folder, by name; none when there is no such folder. */

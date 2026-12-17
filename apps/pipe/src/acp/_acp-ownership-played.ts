@@ -8,7 +8,7 @@ import { checked, type Found, foldersOf } from "./_acp-ownership-model-checks.ts
 import type { ModelOp } from "./_acp-ownership-model-ops.ts";
 import type { Answer, Run } from "./_acp-ownership-run.ts";
 import { onStage } from "./_acp-ownership-stage.ts";
-import { settled } from "./_acp-ownership-waits.ts";
+import { quiet, settled } from "./_acp-ownership-waits.ts";
 import type { FolderOrigin } from "./acp-carried-records.policy.ts";
 
 /*
@@ -33,9 +33,6 @@ interface Played {
   /** The run as it went, a line each, for whoever reads a failure. */
   readonly trace: readonly string[];
 }
-
-/** How long a run listens at its end for what the session still says on its own timers. Nothing waits on it. */
-const END_LISTEN_MS = 300;
 
 function traceOf(run: Run, ops: readonly ModelOp[], took: readonly number[]): readonly string[] {
   return [
@@ -126,7 +123,7 @@ async function playedOver(ops: readonly ModelOp[], playing: Playing): Promise<Pl
       run.pressing = undefined;
       run.attributing = undefined;
       await settled(run);
-      await Bun.sleep(END_LISTEN_MS);
+      await quiet(run);
       await settled(run);
       note(await checked(run, before), "the end");
       played = cameOf(run, traceOf(run, ops, took));
