@@ -40,7 +40,7 @@ interface CarriedView {
   isSignalled: boolean;
   /** A Stop of the row is being made: the row's end is the Stop's to tell, and the watch only notes what it saw. */
   isStopping: boolean;
-  /** The watch saw the command gone while a Stop was being made. */
+  /** The command was seen gone by a Stop, or by the watch while a Stop was being made: its end is the Stop's to tell. */
   isSeenGone: boolean;
   isEnded: boolean;
 }
@@ -184,8 +184,9 @@ function watchRow(
   ended
     .then((isGone: boolean): void => {
       view.isWatched = false;
-      if (isGone && view.isStopping) {
-        // The Stop being made watches the same command: what it answers decides the words of the row's end.
+      if (isGone && (view.isStopping || view.isSeenGone)) {
+        // A Stop being made watches the same command, or one made has seen it gone and answered: what it answers
+        // decides the words of the row's end, and the watch adds none.
         view.isSeenGone = true;
       } else if (
         isGone &&
