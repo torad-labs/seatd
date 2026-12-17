@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import {
   makeFolderSync,
   makePrivateFolderSync,
@@ -31,7 +31,7 @@ const SHORT_TIMES = {
 
 const folders: string[] = [];
 
-afterEach(() => {
+afterAll(() => {
   for (const folder of folders.splice(0)) {
     removeFolderSync(folder);
   }

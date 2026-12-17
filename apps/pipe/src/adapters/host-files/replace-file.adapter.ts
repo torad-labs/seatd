@@ -58,12 +58,18 @@ function describeCause(cause: unknown): string {
 
 /**
  * Says, once for the write, that `filePath` is in place but its folder could not be synced, so a power cut could
- * still lose the new name. The file is written; the caller goes on.
+ * still lose the new name, and names a second name of the new file that could not be removed. The file is written;
+ * the caller goes on.
  */
 function noteWritten(filePath: string, written: PrivateFileWritten): void {
   if (written.folderSync === "unconfirmed") {
     process.stderr.write(
       `seatd-pipe: ${filePath} is written, but its folder could not be synced: ${describeCause(written.cause)}\n`,
+    );
+  }
+  if (written.leftover !== undefined) {
+    process.stderr.write(
+      `seatd-pipe: ${filePath} is written, but its temporary is left: ${written.leftover}\n`,
     );
   }
 }
@@ -79,7 +85,7 @@ function thrown(failure: PrivateFileFailure): never {
 /** Writes `bytes` to a new file only its owner can read, making its folders; fails if the file is already there. */
 function writePrivateFileSync(filePath: string, bytes: Uint8Array): void {
   makeParentOf(filePath);
-  const written = writePrivateFile(filePath, bytes, { mode: OWNER_ONLY });
+  const written = writePrivateFile(filePath, bytes, { mode: OWNER_ONLY, unique: crypto.randomUUID() });
   if (!written.ok) {
     thrown(written.error);
   }
