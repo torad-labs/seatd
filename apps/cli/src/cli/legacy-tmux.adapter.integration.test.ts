@@ -1,5 +1,4 @@
 import { afterAll, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
 import { runSeatd } from "./seatd-run.service.ts";
 
 /**
@@ -24,7 +23,7 @@ function stopServer(socket: string): void {
   if (stopped.exitCode !== 0) {
     throw new Error(stopped.stderr.toString());
   }
-  rmSync(socketFile, { force: true });
+  Bun.spawnSync(["rm", "-f", socketFile]);
 }
 
 const ownedServers = new Set<string>();
