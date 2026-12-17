@@ -229,7 +229,7 @@ function pipeInputResultOf(result: PipeInputResult): JsonObject {
 
 /** Behind `pipe-input`: the seat's own launcher alone takes its lines, by the seat's token. */
 const PIPE_INPUT_VERB: VerbSpec<PipeInputArguments, PipeInputResult> = {
-  verbClass: "reserved",
+  access: { callers: "everyone", attach: "never", web: "control" },
   targetArgument: "seat",
   capability: PIPE_INPUT_CAPABILITY,
   addedCapabilities: [{ capability: PIPE_INPUT_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],

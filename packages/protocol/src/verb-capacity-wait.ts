@@ -128,7 +128,7 @@ export interface CapacityWaitResult {
 
 /** Whoever may spawn may wait for a slot: any principal but an attach one. It names no seat. */
 export const CAPACITY_WAIT_VERB: VerbSpec<CapacityWaitArguments, CapacityWaitResult> = {
-  verbClass: "reserved",
+  access: { callers: "everyone", attach: "never", web: "control" },
   targetArgument: undefined,
   capability: CAPACITY_WAIT_CAPABILITY,
   addedCapabilities: [{ capability: CAPACITY_WAIT_CAPABILITY, place: CAPACITY_WAIT_PLACE, optIn: undefined }],

@@ -63,12 +63,11 @@ flowchart LR
   Desktop, the private receipt never does, and neither can start another program. Caller stdin EOF
   closes only input; the current program can still speak. Plain Claude handles its own clear.
   A model switch stands once the program started for it accepts the switch. Until it answers, messages
-  and other switches wait while Desktop's other requests and answers go on to it. A Stop while a switch
-  is in progress, waiting for the program before it to finish its queued work or for the new program's
-  answer, and no turn runs, answers each message the person sent that waits behind the switch with one
-  result saying it was stopped, in the order sent, and no program is given it; the Stop still goes on
-  to the program that takes input, and a message sent after it waits and runs. A Stop while a turn runs
-  is that turn's, and the held messages run after it. A refusal, or the
+  and other switches wait while Desktop's other requests and answers go on to it. With no turn running,
+  Stop cancels the person's messages held behind a switch or a typed `/clear`. Each gets one stopped
+  result, in order, and neither program receives the message. The switch or clear itself continues.
+  Stop still reaches the current program. Messages sent afterward wait and run. During a running turn,
+  Stop targets that turn and the held messages run after it. A refusal of a switch, or the
   program ending before it answers, starts the program it replaced again, as when the replacement
   cannot start, so Desktop and the running program agree. If that program cannot start either, the
   launcher tells Desktop the session ended and exits 1. No holder or screen parser is involved.
@@ -237,6 +236,24 @@ every request body it builds and the features it reads, and
 table's test fails when a recorded name has no decision, when a table name is in no recorded list,
 or when a declared feature is not one Desktop reads; record a new Desktop version with the script
 before changing the table.
+
+The Codex translator decides the same names in a table of its own
+(`codex-request-decisions.policy.ts`), so a name Desktop gains does not build until both
+translators decide it. A request is served at once (Stop, Send now, withdrawal, tasks, mode,
+usage, version, checkpoints), at once once `initialize` is answered (context, MCP status, model,
+effort), in its place in the queue (`initialize`, rename) or by the drain; anything else is refused
+at once or answered done. Codex runs one message at a time, so a message sent during a turn waits
+for that turn; a request waits only when it is queued, and then holds the messages sent after it
+until it is answered. Send now, and a message sent at priority "now", is decided by
+`codex-send-now.policy.ts` from the phase the session is in (not initialized, Codex starting, the
+silent handoff turn, between it and the message's own turn, a turn running, the ended turn being
+recorded, idle with or without waiting work) and where the message stands (being given, next,
+behind messages only, behind a request, unknown). It is answered `applied` only when the message
+becomes the next one Codex is given; a running turn is stopped for it, and a message still being
+prepared is stopped as soon as its own turn starts, never during its handoff. A message behind a
+request moves up to that request, stops nothing and is answered `too_late`. The ast-grep rule
+`codex-requests-by-table` refuses the word `subtype` in code anywhere in `apps/pipe/src/codex/`
+except in `codexRequestNameOf` and the check of Desktop's answers to the session's own questions.
 
 Desktop owns its SDK servers. An explicit session location requires Desktop's approval even in
 bypass mode. Approval is for the exact arguments shown, once. An edited or mismatched reply
@@ -605,6 +622,6 @@ frozen terminal cases through the real screen engine.
 | TypeScript | Type checking. |
 
 Install the pre-commit hook with `ln -sf ../../scripts/pre-commit.sh .git/hooks/pre-commit`.
-It runs Biome and ast-grep on staged files. Run `bun test <paths>` for the tests relevant
-to your change and open a pull request. `bun run check` runs the tools, native build,
+It runs Biome and ast-grep on staged files. Use `bun test <paths>` for focused tests and
+`bun run test` for the full parallel suite. `bun run check` runs the tools, native build,
 test suite and parity corpus. Running the full Linux suite requires a systemd user manager.

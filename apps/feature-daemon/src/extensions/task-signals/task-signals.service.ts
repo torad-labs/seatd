@@ -215,8 +215,7 @@ function extensionOf(state: State): VerbExtension {
   }
 
   const verb: ExtensionVerb = {
-    verbClass: "ordinary",
-    isHostOnly: true,
+    access: { callers: "hostOnly", attach: "never" },
     targetOf: (_caller: Principal, args: JsonObject | undefined) => target(args),
     parse,
   };

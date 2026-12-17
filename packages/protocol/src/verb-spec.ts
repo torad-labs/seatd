@@ -2,24 +2,25 @@ import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import type { ParseResult } from "./protocol-result.ts";
 
 /**
- * The class each verb carries (`server/VerbRegistry.kt:15-30`). Until November 11, 2026 it was how a
- * `seat:` principal was judged for the verb. Since then a seat has the host's rights, as a configured
- * role has, so the class decides no verdict; each comment says what it held a seat to.
+ * Who may call a verb, decided once on the verb's own row of the table (`verbs.ts`). Every place that admits a
+ * call reads it there and keeps no list of verbs of its own: the daemon's authorization judges a role, a seat
+ * and an attach token by it, and the browser gateway forwards by it. A row without it does not compile, so no
+ * verb is open anywhere until its row says so. The host may call every verb.
+ *
+ * - `callers`: `everyone` is the host, every configured role and every seat, each on any seat; `hostOnly` is the
+ *   host alone.
+ * - `attach`: `ownSeat` lets an attach token call the verb on the one seat it was minted for; `never` refuses it.
+ * - `web`: what the browser gateway forwards: `watch` under a watch grant and a control grant, `control` under a
+ *   control grant only, `never` under neither. A host-only verb is never forwarded and never open to an attach
+ *   token: the gateway may present the host's own token, and a browser grant is not the local owner's consent.
  */
-export const VERB_CLASS = {
-  /** Was: a seat on its own seat or on no target. */
-  ordinary: "ordinary",
-  /** Was: a seat on its own seat only. */
-  selfOnly: "selfOnly",
-  /** Was: the host and the configured roles only. */
-  reserved: "reserved",
-  /** Any principal but an attach one, any target: `alive`. */
-  anyPrincipalAnyTarget: "anyPrincipalAnyTarget",
-  /** Any principal but an attach one, and it returns the caller's own identity: `whoami`. */
-  anyPrincipalSelf: "anyPrincipalSelf",
-} as const;
-
-export type VerbClass = (typeof VERB_CLASS)[keyof typeof VERB_CLASS];
+export type VerbAccess =
+  | { readonly callers: "hostOnly"; readonly attach: "never"; readonly web: "never" }
+  | {
+      readonly callers: "everyone";
+      readonly attach: "ownSeat" | "never";
+      readonly web: "watch" | "control" | "never";
+    };
 
 /**
  * The names of a verb's arguments that parse to text, one of which may name the seat the verb
@@ -51,7 +52,8 @@ export interface AddedCapability {
 
 /** One verb's facts: everything the daemon, the client and the CLI read about it, written once. */
 export interface VerbSpec<Arguments, Result> {
-  readonly verbClass: VerbClass;
+  /** Who may call it, and what the browser gateway forwards. */
+  readonly access: VerbAccess;
   /**
    * The argument that names the seat the verb addresses, which authorization judges an attach
    * principal against and which must be a canonical seat name, or undefined for a verb that

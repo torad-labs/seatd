@@ -19,6 +19,7 @@ import type { AppliedMcpServer } from "../acp/acp-mcp-status.types.ts";
 import type { TurnDrawer } from "../acp/acp-turn.service.ts";
 import type { CodexCompactionLog } from "./codex-compaction.types.ts";
 import type { CodexSandboxMode } from "./codex-permission.policy.ts";
+import type { CodexQueuedRequest } from "./codex-request-decisions.policy.ts";
 
 /*
  * Edge ports, session dependencies, and shared runtime state shapes for `seatd-pipe --codex`.
@@ -79,9 +80,31 @@ interface LiveCodex {
   sandbox: CodexSandboxMode;
 }
 
+/** A Desktop control request as it was read: its id and its body. */
+interface CodexAsked {
+  readonly requestId: string;
+  readonly request: JsonRecord;
+}
+
+/**
+ * What waits in Codex's queue, in Desktop's order. A control request is queued only by a name the decision table
+ * serves from the queue (`codex-request-decisions.policy.ts`), so no request reaches the queue undecided.
+ */
 type QueuedCodexAction =
-  | { readonly kind: "control"; readonly requestId: string; readonly request: JsonRecord }
+  | ({ readonly kind: "control"; readonly name: CodexQueuedRequest } & CodexAsked)
   | { readonly kind: "user"; readonly line: JsonRecord; readonly uuid: string; readonly isQueued: boolean };
+
+/**
+ * The person's message the queue is giving to Codex, from when it is taken off the queue until it is done with:
+ * `preparing` while Codex is started for it and its silent handoff runs, `turn` from when its own turn starts until
+ * that turn ends, `after-turn` while the ended turn is recorded. `shouldStopOnStart` is Send now's ask that its own
+ * turn be stopped as soon as it starts.
+ */
+interface CodexInFlight {
+  readonly uuid: string;
+  stage: "preparing" | "turn" | "after-turn";
+  shouldStopOnStart: boolean;
+}
 
 interface CodexState {
   readonly deps: CodexSessionDeps;
@@ -89,6 +112,7 @@ interface CodexState {
   readonly pendingMcp: Map<string, PendingMcp>;
   readonly sdkManifests: Map<string, SdkMcpManifest>;
   readonly queued: QueuedCodexAction[];
+  inFlight?: CodexInFlight | undefined;
   drainRequests?: string[];
   identifyNext?: string | undefined;
   /** `<config>/sessions/<pid>.json`, written from startup until EOF whether or not codex is live. */
@@ -125,6 +149,7 @@ interface CodexState {
 }
 
 export type {
+  CodexAsked,
   CodexSessionDeps,
   CodexStartOptions,
   CodexState,

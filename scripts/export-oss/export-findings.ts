@@ -81,6 +81,9 @@ function allowedSpans(
  * and merged allowed spans are both in order of their start, so one sweep through each decides, in linear time.
  */
 function hasHit(text: string, { shape, path, rules }: { shape: Shape; path: string; rules: Rules }): boolean {
+  if (shape.literal !== undefined && !text.includes(shape.literal)) {
+    return false;
+  }
   const matches = [...text.matchAll(shape.pattern)].filter((match) => match[0] !== "");
   if (matches.length === 0) {
     return false;
