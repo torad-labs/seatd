@@ -1,24 +1,31 @@
 import { expect, test } from "bun:test";
+import { isInSeatdNamespace } from "@seatd/protocol/seatd-environment";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { readTextSync } from "../adapters/host-files/check-files.adapter.ts";
+import type { DeleteWay } from "./_check-agy-scene.ts";
 import {
-  makeFolderSync,
-  makePrivateFolderSync,
-  readTextSync,
-  removeFolderSync,
-} from "../adapters/host-files/check-files.adapter.ts";
-import { conversingAgent, type DeleteWay } from "./_check-agy-scene.ts";
-import { readRecords } from "./check-host.adapter.ts";
-import type { ConversationMark } from "./check-record.types.ts";
+  conversationOf,
+  exitWithin,
+  type ForgetScene,
+  inFolder,
+  linesOf,
+  lockOf,
+  forgetScene as sceneOf,
+  startCheck,
+  storeOf,
+  until,
+} from "./_check-run-scene.ts";
 
 /*
  * A check run that is not kept, started from source, against a scripted agy that opens a conversation in a store of
- * its own. The scripted agent is the edge; the translator, the recorder and the check are this build's own. This
+ * its own (`_check-run-scene.ts`). The scripted agent is the edge; the translator, the recorder and the check are this build's own. This
  * protects that the check writes nothing in the agent's store, asks the agent's own delete for the one conversation
- * it created, by its id, and records it; that a stop signal while the delete runs still writes the record; that a
- * second one ends the run at once, with one delete asked and the record saying the conversation may still be there;
- * and that a delete that hangs while a process it left holds its output ends at its bound, the lock given back.
+ * it created, by its id, and records it, the delete given none of seatd's variables of a seat the check was run from;
+ * that a stop signal while the delete runs still writes the record and gives the lock back; that a second one ends
+ * the run at once, with one delete asked, the lock given back and the record saying the conversation may still be
+ * there; and that a delete that hangs while a process it left holds its output ends at its bound, the lock given back.
  */
 
-const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 const TEST_MS = 90_000;
 const INTERRUPTED_EXIT = 130;
 /** How long the scripted agent's delete takes: a moment, long enough for a signal to arrive in it, or far longer. */
@@ -31,111 +38,17 @@ const HANG_FORGET_MS = 2000;
 const ENDS_WITHIN_MS = 10_000;
 /** Between two signals, so the system delivers them as two. */
 const SIGNAL_GAP_MS = 200;
-const POLL_MS = 50;
 const WAIT_MS = 60_000;
-const SHORT_TIMES = { times: { startMs: 3000, scenarioMs: 3000, quietMs: 100, stopMs: 3000 } };
 
-/** Runs `body` in a private folder of its own, removed when it ends; integration tests run concurrently. */
-async function inFolder(prefix: string, body: (folder: string) => Promise<void>): Promise<void> {
-  const folder = makePrivateFolderSync(Bun.env.TMPDIR ?? "/tmp", prefix);
-  try {
-    await body(folder);
-  } finally {
-    removeFolderSync(folder);
-  }
-}
+const QUICK: DeleteWay = { deleteMs: QUICK_DELETE_MS, isHanging: false };
 
-/** Every file of the agent's store under `store`, with its text, in a fixed order. */
-function storeOf(store: string): readonly { readonly path: string; readonly text: string }[] {
-  return [...new Bun.Glob("**/*").scanSync({ cwd: store, dot: true, onlyFiles: true })]
-    .toSorted((left, right) => left.localeCompare(right))
-    .map((path) => ({ path, text: readTextSync(`${store}/${path}`) ?? "" }));
-}
-
-interface ForgetScene {
-  readonly root: string;
-  readonly store: string;
-  readonly asked: string;
-  readonly holder: string;
-  readonly id: string;
-  readonly way: DeleteWay;
-  readonly before: ReturnType<typeof storeOf>;
-  readonly bin: string;
-}
-
-/** A run's scene: a seatd root with short times, an agent store holding another conversation, and the scripted agy. */
-async function forgetScene(
+/** The scene of a run whose agent deletes `way`, on this Bun. */
+function forgetScene(
   folder: string,
   input: { readonly way: DeleteWay; readonly forgetMs: number | undefined },
 ): Promise<ForgetScene> {
-  const scene = {
-    root: `${folder}/root`,
-    store: `${folder}/agent-store`,
-    asked: `${folder}/asked.jsonl`,
-    holder: `${folder}/holder.pid`,
-    id: crypto.randomUUID(),
-    way: input.way,
-  };
-  makeFolderSync(scene.root);
-  await Bun.write(`${scene.store}/conversations/${crypto.randomUUID()}.db`, "another conversation");
-  await Bun.write(`${scene.store}/index.json`, JSON.stringify(["another"]));
-  const check = { times: { ...SHORT_TIMES.times, forgetMs: input.forgetMs } };
-  await Bun.write(
-    `${scene.root}/harness-profiles.json`,
-    JSON.stringify([{ provider: "claude", pipeHarnessMap: { harnesses: { antigravity: { check } } } }]),
-  );
-  return {
-    ...scene,
-    before: storeOf(scene.store),
-    bin: conversingAgent(folder, { ...scene, bun: process.execPath }),
-  };
+  return sceneOf(folder, { ...input, bun: process.execPath });
 }
-
-/** Starts a check run that is not kept, from source, against the scene's scripted agy. */
-function startCheck(folder: string, scene: ForgetScene): Bun.Subprocess<"ignore", "ignore", "ignore"> {
-  return Bun.spawn([process.execPath, PIPE, "--check", "antigravity", "--root", scene.root], {
-    env: Object.fromEntries([
-      ["PATH", `${scene.bin}:${Bun.env.PATH ?? ""}`],
-      ["HOME", folder],
-      ["TMPDIR", folder],
-      ["LANG", "C"],
-    ]),
-    stdin: "ignore",
-    stdout: "ignore",
-    stderr: "ignore",
-  });
-}
-
-/** Every delete the scripted agy was asked for, in order. */
-function askedOf(scene: ForgetScene): readonly unknown[] {
-  return (readTextSync(scene.asked) ?? "")
-    .split("\n")
-    .filter((line) => line !== "")
-    .map((line): unknown => JSON.parse(line));
-}
-
-/** Waits until `isDone` holds, or `deadline` passes; answers whether it held. */
-async function until(isDone: () => boolean, deadline: number): Promise<boolean> {
-  if (isDone()) {
-    return true;
-  }
-  if (Date.now() > deadline) {
-    return false;
-  }
-  await Bun.sleep(POLL_MS);
-  return until(isDone, deadline);
-}
-
-/** Waits for the run's exit for at most `limitMs`; answers its code, or undefined when it did not end. */
-async function exitWithin(check: Bun.Subprocess, limitMs: number): Promise<number | undefined> {
-  return await Promise.race([check.exited, Bun.sleep(limitMs).then(() => undefined)]);
-}
-
-function conversationOf(scene: ForgetScene): ConversationMark | undefined {
-  return readRecords(scene.root, "antigravity").at(-1)?.conversation;
-}
-
-const QUICK: DeleteWay = { deleteMs: QUICK_DELETE_MS, isHanging: false };
 
 test(
   "a run that is not kept changes nothing in the agent's store but through the agent's own delete of its conversation",
@@ -144,9 +57,29 @@ test(
       const scene = await forgetScene(folder, { way: QUICK, forgetMs: undefined });
       await startCheck(folder, scene).exited;
 
-      expect(askedOf(scene)).toEqual([["conversations", "clean", "--yes", scene.id]]);
+      expect(linesOf(scene.asked)).toEqual([["conversations", "clean", "--yes", scene.id]]);
       expect(conversationOf(scene)).toEqual({ id: scene.id, isRemoved: true, reason: undefined });
       expect(storeOf(scene.store)).toEqual(scene.before);
+    }),
+  TEST_MS,
+);
+
+test(
+  "a check run from a seat starts the agent's delete with none of seatd's variables, the seat's token among them",
+  () =>
+    inFolder("seatd-check-forget-env-test-", async (folder) => {
+      const scene = await forgetScene(folder, { way: QUICK, forgetMs: undefined });
+      const seat: readonly (readonly [string, string])[] = [
+        [SEATD_VARIABLE.seat.current, "person-seat"],
+        [SEATD_VARIABLE.seatToken.current, "person-token"],
+        [SEATD_VARIABLE.seatToken.former[0], "person-token"],
+      ];
+      await startCheck(folder, scene, seat).exited;
+      const names = linesOf(scene.envs).flat();
+
+      expect(linesOf(scene.asked)).toEqual([["conversations", "clean", "--yes", scene.id]]);
+      expect(names).toContain("PATH");
+      expect(names.filter((name) => typeof name !== "string" || isInSeatdNamespace(name))).toEqual([]);
     }),
   TEST_MS,
 );
@@ -160,11 +93,12 @@ test(
         forgetMs: undefined,
       });
       const check = startCheck(folder, scene);
-      const isAsked = await until(() => askedOf(scene).length > 0, Date.now() + WAIT_MS);
+      const isAsked = await until(() => linesOf(scene.asked).length > 0, Date.now() + WAIT_MS);
       check.kill("SIGTERM");
 
       expect({ isAsked, code: await check.exited }).toEqual({ isAsked: true, code: INTERRUPTED_EXIT });
-      expect(askedOf(scene)).toEqual([["conversations", "clean", "--yes", scene.id]]);
+      expect(lockOf(scene)).toBeUndefined();
+      expect(linesOf(scene.asked)).toEqual([["conversations", "clean", "--yes", scene.id]]);
       expect(conversationOf(scene)).toEqual({ id: scene.id, isRemoved: true, reason: undefined });
     }),
   TEST_MS,
@@ -179,7 +113,7 @@ test(
         forgetMs: undefined,
       });
       const check = startCheck(folder, scene);
-      const isAsked = await until(() => askedOf(scene).length > 0, Date.now() + WAIT_MS);
+      const isAsked = await until(() => linesOf(scene.asked).length > 0, Date.now() + WAIT_MS);
       check.kill("SIGTERM");
       await Bun.sleep(SIGNAL_GAP_MS);
       check.kill("SIGTERM");
@@ -188,7 +122,8 @@ test(
         isAsked: true,
         code: INTERRUPTED_EXIT,
       });
-      expect(askedOf(scene)).toEqual([["conversations", "clean", "--yes", scene.id]]);
+      expect(lockOf(scene)).toBeUndefined();
+      expect(linesOf(scene.asked)).toEqual([["conversations", "clean", "--yes", scene.id]]);
       expect(conversationOf(scene)).toMatchObject({ id: scene.id, isRemoved: false });
       expect(conversationOf(scene)?.reason).toStartWith("a second stop signal ended the run");
     }),
@@ -205,11 +140,11 @@ test(
       });
       try {
         const check = startCheck(folder, scene);
-        const isAsked = await until(() => askedOf(scene).length > 0, Date.now() + WAIT_MS);
+        const isAsked = await until(() => linesOf(scene.asked).length > 0, Date.now() + WAIT_MS);
 
         expect(isAsked).toBe(true);
         expect(await exitWithin(check, HANG_FORGET_MS + ENDS_WITHIN_MS)).toBeDefined();
-        expect(readTextSync(`${scene.root}/agent-checks/antigravity.lock`)).toBeUndefined();
+        expect(lockOf(scene)).toBeUndefined();
         expect(conversationOf(scene)).toMatchObject({ id: scene.id, isRemoved: false });
         expect(conversationOf(scene)?.reason).toEndWith(
           `conversations clean --yes ${scene.id} did not end within ${String(HANG_FORGET_MS)} ms and was ended`,

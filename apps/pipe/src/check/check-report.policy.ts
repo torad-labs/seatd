@@ -21,6 +21,8 @@ interface ReportFacts {
   readonly left: readonly { readonly pid: number; readonly args: string }[];
   readonly recordFile: string | undefined;
   readonly kept: string | undefined;
+  /** A stop signal ended the run before it finished. */
+  readonly isInterrupted: boolean;
 }
 
 function secondsOf(ms: number): string {

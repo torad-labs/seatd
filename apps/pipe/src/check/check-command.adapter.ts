@@ -3,6 +3,7 @@ import { answerKeptRun } from "./check-answer.adapter.ts";
 import { type CheckArgs, parseCheckArgs } from "./check-args.policy.ts";
 import type { AgentChecks } from "./check-data.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
+import { checkEnvOf } from "./check-env.policy.ts";
 import {
   agentFileOn,
   installedPath,
@@ -32,6 +33,8 @@ import { dueAt } from "./check-trigger.policy.ts";
 const USAGE_EXIT = 2;
 const FAILED_EXIT = 1;
 const NOT_RUN_EXIT = 3;
+/** A run a stop signal ended, as a shell reports a program ended by SIGINT. */
+const INTERRUPTED_EXIT = 130;
 /** Each outcome's exit: every question passed, one failed or went unanswered, or the check could not run. */
 const EXITS: Readonly<Record<CheckOutcome, number>> = {
   passed: 0,
@@ -83,7 +86,11 @@ function printStatus(lines: readonly StatusLine[], args: CheckArgs): void {
 function exitOf(facts: {
   readonly record: { readonly outcome: CheckOutcome };
   readonly left: readonly unknown[];
+  readonly isInterrupted: boolean;
 }): number {
+  if (facts.isInterrupted) {
+    return INTERRUPTED_EXIT;
+  }
   if (facts.left.length > 0) {
     return EXITS.notRun;
   }
@@ -119,7 +126,7 @@ async function runCheck(
   }
   try {
     const facts = await runOne(
-      { check, root, env: Bun.env, keep: args.keep, trigger: args.trigger },
+      { check, root, env: checkEnvOf(Bun.env), keep: args.keep, trigger: args.trigger },
       realAgent,
     );
     if (args.isJson) {
@@ -143,6 +150,9 @@ async function runChecks(
     return EXITS.passed;
   }
   const code = await runCheck(root, { args: input.args, check });
+  if (code === INTERRUPTED_EXIT) {
+    return code;
+  }
   const after = await runChecks(root, { args: input.args, checks: rest });
   return Math.max(code, after);
 }

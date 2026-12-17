@@ -1,0 +1,84 @@
+id: pipe-file-created-once
+language: TypeScript
+severity: error
+message: A file seatd-pipe creates by an open is created by `createOwnedSync` or `openOwnedSync` in apps/pipe/src/adapters/host-files/append-file.adapter.ts, which give it its mode whatever the umask.
+note: >-
+  An open that creates gets the mode it asks for less the umask: under umask 277 a file asked for 0600 is made 0400,
+  and the next append to it, by this process or the next, fails. So no other file of the pipe names `O_CREAT` or opens
+  with a creating string flag (`"a"`, `"w"`, `"wx"` and their `+` and `x` forms); it asks the one creator, which
+  creates exclusively and then sets the mode with fchmod. A flag built from a number is not seen here.
+files: ["apps/pipe/src/**/*.ts"]
+ignores:
+  - "**/*.test.ts"
+  - "**/_*.ts"
+  - "apps/pipe/src/adapters/host-files/append-file.adapter.ts"
+rule:
+  any:
+    - kind: identifier
+      regex: ^O_CREAT$
+    - kind: property_identifier
+      regex: ^O_CREAT$
+    - kind: shorthand_property_identifier_pattern
+      regex: ^O_CREAT$
+    - all:
+        - kind: call_expression
+        - any:
+            - pattern: openSync($$$)
+            - pattern: open($$$)
+        - has:
+            field: arguments
+            has:
+              nthChild: 2
+              regex: ^["'](a|ax|w|wx)[+]?["']$
+---
+id: pipe-file-created-owned
+language: TypeScript
+severity: error
+message: An open that creates a file, or gives a mode, sets that mode with `fchmodSync` in the same function, so the umask cannot reduce it.
+note: >-
+  The mode an open is given is reduced by the umask; only fchmod on the opened file sets it as asked. An open with a
+  mode argument or a creating string flag is refused in a function that does not call `fchmodSync`. This holds the
+  one creator, `createOwnedSync`, to what `pipe-file-created-once` sends every other file of the pipe to.
+files: ["apps/pipe/src/**/*.ts"]
+ignores:
+  - "**/*.test.ts"
+  - "**/_*.ts"
+rule:
+  all:
+    - kind: call_expression
+    - pattern: openSync($$$)
+    - has:
+        field: arguments
+        any:
+          - has: { nthChild: 3 }
+          - has:
+              nthChild: 2
+              regex: ^["'](a|ax|w|wx)[+]?["']$
+    - not:
+        inside:
+          stopBy: end
+          any:
+            - kind: function_declaration
+            - kind: arrow_function
+            - kind: method_definition
+          has:
+            stopBy: end
+            pattern: fchmodSync($$$)
+---
+id: check-ends-without-exit
+language: TypeScript
+severity: error
+message: Nothing in apps/pipe/src/check ends the process; a check run ends by returning its exit code, so every `finally` on the way out runs.
+note: >-
+  `process.exit` skips every `finally` still open: the check's lock, taken around the run and released in a
+  `finally`, was left behind when a signal ended the run by exiting, for the next run to take over as a dead
+  holder's. A signal stops the run; the run then ends, records and returns 130, and the command's entry exits with it.
+files: ["apps/pipe/src/check/**/*.ts"]
+ignores:
+  - "**/*.test.ts"
+  - "**/_*.ts"
+rule:
+  any:
+    - pattern: process.exit($$$)
+    - pattern: process.reallyExit($$$)
+    - pattern: process.abort($$$)

@@ -1719,9 +1719,10 @@ comes after the reply or the turn's end passes only when the later message's ans
 result, that is, within the turn.
 
 A run takes one agent conversation, about eleven prompts and ten minutes; the agent runs only `sleep` commands. It
-runs in a private folder of its own, with its own Claude config folder. When it ends, that folder, its lock and every
-process it started are removed, unless `--keep DIR` keeps the folder: the timeline, the recorder's wire record, the
-translator's stderr and the scenario runs (`runs.json`). Every line is scrubbed of credentials as it is written (a
+runs in a private folder of its own, with its own Claude config folder. When it ends, its lock is given back and every
+process it started is ended, and that folder is removed unless `--keep DIR` keeps it, a process of the run outlived its
+end, or a second stop signal ended it; a folder left that way is named on stderr, since something of the run may still
+use it. A kept folder holds the timeline, the recorder's wire record, the translator's stderr and the scenario runs (`runs.json`). Every line is scrubbed of credentials as it is written (a
 header, field or environment entry named as one, a `Bearer` or `Basic` value, a token in a URL); the bytes between the
 translator and the agent pass unchanged.
 
@@ -1731,9 +1732,13 @@ with the command the check data's `forget` names (for agy, `agy conversations cl
 the run's `session/new`), and agy removes the conversation's file, its annotations and its index rows together; agy
 itself keeps the conversation's `brain/<id>` folder and its cached metadata. The delete is asked once per run, however
 many stop signals arrive, and has an end the check controls: it is ended after `times.forgetMs`, and a process it
-leaves holding its output never holds the run. A first stop signal lets the run end in order and write its record; a
-second ends it at once, ending the delete, and the record says the conversation may still be there. A kept run asks nothing, so its conversation stays, and so does a run a process of which
-outlived its end, since agy may still be writing that conversation. The run's record (`conversation` in `<root>/agent-checks/<harness>.jsonl`) and its report name
+leaves holding its output never holds the run. The delete is started with the translator's environment: seatd's
+variables (a seat's identity and token among them) and the calling session's are not passed to it, so a check run
+from inside a seat hands the agent none of that seat's. A first stop signal lets the run end in order and write its
+record; a second ends it at once, ending the delete, and the record says the conversation may still be there. Either
+way the run gives its lock back and exits 130. A kept run asks nothing, so its conversation stays, and so does a run a
+process of which outlived its end, since agy may still be writing that conversation. A run whose end fails part way
+still writes its record, saying the conversation was not deleted and why. The run's record (`conversation` in `<root>/agent-checks/<harness>.jsonl`) and its report name
 that conversation and say whether agy deleted it, and why not; when the delete fails, agy's words go to the run's
 stderr. Every
 prompt's first line begins `Seatd check`, so the conversation is recognizable in agy's list. To remove one yourself:
@@ -1786,7 +1791,8 @@ Two starts are automatic, each on unless its switch in the check's data is `fals
   file changed since its latest check and no run was started for that file yet. A root with no record is left to
   the person or the install, so a session never starts the first check. Its output is appended to
   `<root>/agent-checks/<harness>-agentChange.log` (and `-agentChange-errors.log`), so a second start never cuts
-  the first's. Such a run is unseen, so when its errors log changed after the check's latest run began, the check's
+  the first's. Each file is created readable and writable by its owner alone (0600) whatever the umask, so the next
+  start can open it. Such a run is unseen, so when its errors log changed after the check's latest run began, the check's
   `doctor` line names that file (such as a conversation agy could not delete); a later run of the check clears it.
 
 | Exit | Meaning |
@@ -1795,6 +1801,7 @@ Two starts are automatic, each on unless its switch in the check's data is `fals
 | 1 | A question failed or went unanswered |
 | 2 | Bad invocation or no root |
 | 3 | The agent could not be run, another run holds the lock, or a process outlived the run |
+| 130 | A stop signal ended the run; its record was written and its lock given back, and no further check is run |
 
 ## Maintenance
 

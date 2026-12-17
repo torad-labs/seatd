@@ -10,6 +10,7 @@ import {
   writeOwnTextSync,
 } from "../adapters/host-files/check-files.adapter.ts";
 import type { AgentCheck } from "./check-data.types.ts";
+import { type CheckEnv, variableOf } from "./check-env.policy.ts";
 import { KEPT_TIMELINE_FILE } from "./check-kept.policy.ts";
 import {
   CHECK_RUN_VARIABLE,
@@ -42,7 +43,7 @@ interface SessionStart {
   readonly self: SelfCommand;
   readonly check: AgentCheck;
   readonly folder: string;
-  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly env: CheckEnv;
   readonly realAgent: string;
 }
 
@@ -176,7 +177,7 @@ function followAgent(start: SessionStart, input: { folders: RunFolders; timeline
     if (transcript === undefined && conversation !== undefined) {
       const path = expandHomePath(
         start.check.transcript.replace("{session}", conversation),
-        start.env.HOME ?? "",
+        variableOf(start.env, "HOME") ?? "",
       );
       transcript = tailFile(path, (line) => {
         const record = parseJsonRecordLine(line);

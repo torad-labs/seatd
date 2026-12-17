@@ -5,6 +5,7 @@ import {
   realPathSync,
 } from "../adapters/host-files/check-files.adapter.ts";
 import { stripChildCredentials } from "../child-credentials.policy.ts";
+import { checkEnvOf, variablesOf } from "./check-env.policy.ts";
 import { CHECK_RECORD_FLAG } from "./check-launch.policy.ts";
 import {
   descendantsOf,
@@ -41,7 +42,7 @@ interface ProcessWatch {
 
 async function processTable(): Promise<readonly ProcessRow[]> {
   const listing = Bun.spawn(["ps", "-A", "-ww", "-o", "pid=,ppid=,args="], {
-    env: stripChildCredentials(Bun.env),
+    env: variablesOf(checkEnvOf(stripChildCredentials(Bun.env))),
     stdout: "pipe",
     stderr: "ignore",
   });

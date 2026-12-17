@@ -3,7 +3,8 @@ import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
 import { writePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import { SCENARIO_NAMES } from "./check-data.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
-import { type Ended, enderOf, onStopSignals } from "./check-end.adapter.ts";
+import { type Ended, enderOf, stopSignals } from "./check-end.adapter.ts";
+import { type CheckEnv, variableOf } from "./check-env.policy.ts";
 import { agentFileOn, appendRecord, thisBuild } from "./check-host.adapter.ts";
 import { KEPT_RUNS_FILE, keptRunsText } from "./check-kept.policy.ts";
 import { verdictOf } from "./check-measure.policy.ts";
@@ -27,7 +28,8 @@ const RUN_ID_LENGTH = 8;
 interface OneRun {
   readonly check: AgentCheck;
   readonly root: string;
-  readonly env: Readonly<Record<string, string | undefined>>;
+  /** The environment every process of the run starts from (`check-env.policy.ts`). */
+  readonly env: CheckEnv;
   readonly keep: string | undefined;
   readonly trigger: CheckTrigger;
 }
@@ -41,7 +43,7 @@ function outcomeOf(result: RunResult): CheckOutcome {
 
 function folderFor(run: OneRun, runId: string): string {
   if (run.keep === undefined) {
-    return makePrivateFolderSync(run.env.TMPDIR ?? "/tmp", "seatd-check-");
+    return makePrivateFolderSync(variableOf(run.env, "TMPDIR") ?? "/tmp", "seatd-check-");
   }
   const folder = `${run.keep}/${run.check.harness}-${new Date().toISOString().replaceAll(":", "-")}-${runId}`;
   makeFolderSync(folder);
@@ -62,7 +64,7 @@ function recordOf(
     agent: {
       name: run.check.agent,
       version: input.version,
-      file: agentFileOn(run.check.agent, run.env.PATH),
+      file: agentFileOn(run.check.agent, variableOf(run.env, "PATH")),
     },
     build: thisBuild(),
     checkedAt: input.at.toISOString(),
@@ -90,15 +92,13 @@ interface RecordInput {
 /** Writes the run's kept runs and its record, and answers what the report says. */
 function recordRun(
   run: OneRun,
-  input: RecordInput & { readonly result: RunResult; readonly ended: Ended },
+  input: RecordInput & {
+    readonly result: RunResult;
+    readonly ended: Ended;
+    readonly isInterrupted: boolean;
+  },
 ): ReportFacts {
   const { result, ended, session } = input;
-  let kept: string | undefined;
-  if (run.keep !== undefined) {
-    kept = input.folder;
-    const runs = keptRunsText({ harness: run.check.harness, runs: result.runs });
-    writePrivateFileSync(`${input.folder}/${KEPT_RUNS_FILE}`, new TextEncoder().encode(runs));
-  }
   const record = recordOf(run, {
     result,
     version: session.agentVersion(),
@@ -106,6 +106,12 @@ function recordRun(
     conversation: ended.conversation,
   });
   const recordFile = appendRecord(run.root, record);
+  let kept: string | undefined;
+  if (run.keep !== undefined) {
+    kept = input.folder;
+    const runs = keptRunsText({ harness: run.check.harness, runs: result.runs });
+    writePrivateFileSync(`${input.folder}/${KEPT_RUNS_FILE}`, new TextEncoder().encode(runs));
+  }
   return {
     record,
     conversation: session.conversation(),
@@ -113,19 +119,15 @@ function recordRun(
     left: ended.left,
     recordFile,
     kept,
+    isInterrupted: input.isInterrupted,
   };
 }
 
-/** Writes the record once, whoever ends the run first: its own end, or a stop signal. */
-function recorderOf(run: OneRun, input: RecordInput): (result: RunResult, ended: Ended) => ReportFacts {
-  let facts: ReportFacts | undefined;
-  return (result: RunResult, ended: Ended): ReportFacts => {
-    facts ??= recordRun(run, { ...input, result, ended });
-    return facts;
-  };
-}
-
-/** Runs one agent check whose agent is at `realAgent`, and answers what the report says of it. */
+/**
+ * Runs one agent check whose agent is at `realAgent`, and answers what the report says of it. A stop signal ends the
+ * run through this same path (`check-end.adapter.ts`): the first stops waiting on the scenarios, the second on the
+ * run's end. Either way the record is written and the run returns, so its caller gives back the lock.
+ */
 async function runOne(run: OneRun, realAgent: string): Promise<ReportFacts> {
   const runId = crypto.randomUUID().slice(0, RUN_ID_LENGTH);
   const folder = folderFor(run, runId);
@@ -145,23 +147,21 @@ async function runOne(run: OneRun, realAgent: string): Promise<ReportFacts> {
     session,
     agent: realAgent,
   });
-  const recorder = recorderOf(run, { folder, session, at });
-  const release = onStopSignals({
-    first: async (): Promise<ReportFacts> => recorder(INTERRUPTED, await ender.end()),
-    forced: (): void => {
-      recorder(INTERRUPTED, ender.force());
-    },
-  });
+  const signals = stopSignals();
   try {
-    const result = await runScenarios(session, {
-      check: run.check,
-      names: SCENARIO_NAMES,
-      runId: `sc-${runId}`,
-      newId: () => crypto.randomUUID(),
-    }).catch((error: unknown): RunResult => ({ ...NOT_BEGUN, notRun: `the run failed: ${String(error)}` }));
-    return recorder(result, await ender.end());
+    const result = await Promise.race([
+      runScenarios(session, {
+        check: run.check,
+        names: SCENARIO_NAMES,
+        runId: `sc-${runId}`,
+        newId: () => crypto.randomUUID(),
+      }).catch((error: unknown): RunResult => ({ ...NOT_BEGUN, notRun: `the run failed: ${String(error)}` })),
+      signals.first.then((): RunResult => INTERRUPTED),
+    ]);
+    const ended = await Promise.race([ender.end(), signals.second.then((): Ended => ender.force())]);
+    return recordRun(run, { folder, session, at, result, ended, isInterrupted: signals.isStopped() });
   } finally {
-    release();
+    signals.release();
   }
 }
 

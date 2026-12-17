@@ -17,6 +17,7 @@ function deleteLines(): readonly string[] {
     "const words = process.argv.slice(2);",
     'if (words[0] === "conversations") {',
     '  appendFileSync(asked, JSON.stringify(words) + "\\n");',
+    '  appendFileSync(envs, JSON.stringify(Object.keys(process.env).toSorted()) + "\\n");',
     "  if (way.isHanging) {",
     '    const held = Bun.spawn(["sleep", "600"], { detached: true, stdin: "ignore", stdout: "inherit", stderr: "inherit" });',
     "    writeFileSync(holder, String(held.pid));",
@@ -56,8 +57,9 @@ function acpLines(): readonly string[] {
 /**
  * A scripted agy with a store of its own at `store`: a file per conversation and an index of them. Over ACP it opens
  * conversation `id`, writing its file and its index entry; asked `conversations clean --yes <id>`, it adds what it
- * was asked as a line of `asked`, deletes that conversation's file and entry, as agy's own delete does, and takes
- * `deleteMs` to end. One that is hanging first starts a process outside its group that holds its output, and never ends.
+ * was asked as a line of `asked` and the names of its variables as a line of `envs`, deletes that conversation's file
+ * and entry, as agy's own delete does, and takes `deleteMs` to end. One that is hanging first starts a process outside
+ * its group that holds its output, and never ends.
  */
 function conversingAgent(folder: string, input: AgentInput): string {
   const bin = `${folder}/agent-bin`;
@@ -70,6 +72,7 @@ function conversingAgent(folder: string, input: AgentInput): string {
       `const id = ${JSON.stringify(input.id)};`,
       `const way = ${JSON.stringify(input.way)};`,
       `const asked = ${JSON.stringify(input.asked)};`,
+      `const envs = ${JSON.stringify(input.envs)};`,
       `const holder = ${JSON.stringify(input.holder)};`,
       `const index = ${JSON.stringify(`${input.store}/index.json`)};`,
       `const own = ${JSON.stringify(`${input.store}/conversations/${input.id}.db`)};`,
@@ -87,6 +90,8 @@ interface AgentInput {
   readonly bun: string;
   readonly store: string;
   readonly asked: string;
+  /** Where the delete notes the names of the variables it was started with, a line each time. */
+  readonly envs: string;
   readonly holder: string;
   readonly id: string;
   readonly way: DeleteWay;
