@@ -17,7 +17,7 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  *   The message that opened the open turn stays taken while that turn is open, refused or not: the turn gives it
  *   again itself, as to an `agy` opened in place of a lost one; only once the turn ends without that does it wait.
  *   Pressed with no turn open, one message already on its way to `agy` may open a turn first, if that turn is
- *   stopped: the table counts that message's turn as work about to run.
+ *   stopped, or `agy` took nothing in it: the table counts that message's turn as work about to run.
  * It no longer binds once Desktop changes what it asked (a Stop, a withdrawal, a later Send now answered `applied`), or
  * once the message is answered without reaching `agy`, as one that could not run.
  * A `too_late` answer moves nothing, which the order the messages reach `agy` in already holds; it is the wrong answer
@@ -118,7 +118,7 @@ function onResult(walk: SendNowWalk, result: NonNullable<ReturnType<typeof resul
   returnRefused(walk, open.opener, open.refusedOpener);
   const isStopped = result.isStopped || open.isStopped;
   if (walk.pressed?.first === open) {
-    onFirstEnded(walk, walk.pressed, isStopped);
+    onFirstEnded(walk, walk.pressed, isStopped || isNothingTaken(open));
   }
   const owed = walk.pressed?.owedStop;
   if (owed !== open || walk.pressed === undefined) {
