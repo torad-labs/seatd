@@ -50,20 +50,21 @@ describe("a kill", () => {
   });
 });
 
-describe("lost-connection episode ownership", () => {
-  test("closing the connection stamps the generation it spawned", async () => {
+describe("a seat outlives the connection that spawned it", () => {
+  test("closing the connection leaves the seat it spawned live, its episode open", async () => {
     const world = await startedWorld();
     const peer = await hostPeer(world);
     expect(await spawnWasAccepted(peer)).toBe(true);
     const episode = openEpisodeOf(world, seat);
-    expect(world.features.endOf(episode)).toBeUndefined();
     peer.connection.hooks.closed();
     await settled();
-    expect(world.features.endOf(episode)).toBe("faultTruncated");
+    expect(world.features.seats.isAlive(seat)).toBe(true);
+    expect(openEpisodeOf(world, seat)).toBe(episode);
+    expect(endedEpisodes(world, seat)).toEqual([]);
     await world.server.close();
   });
 
-  test("a spawn that completes after its connection closed is stamped on completion", async () => {
+  test("a spawn that completes after its connection closed brings up a live seat, its episode open", async () => {
     const world = await startedWorld();
     const release = world.features.scopes.holdSurvivorScans();
     const peer = await hostPeer(world);
@@ -71,53 +72,28 @@ describe("lost-connection episode ownership", () => {
     await settled();
     peer.connection.hooks.closed();
     await settled();
-    // The release ran before the spawn existed, so there was nothing to stamp yet.
     expect(openEpisodeOf(world, seat)).toBeUndefined();
-    expect(endedEpisodes(world, seat)).toEqual([]);
     release();
     await settled();
-    // The seat came up, and the episode it opened was stamped the moment the spawn completed.
+    // The seat came up after its connection had gone, and is an ordinary live seat.
     expect(world.features.seats.isAlive(seat)).toBe(true);
-    expect(openEpisodeOf(world, seat)).toBeUndefined();
-    const ended = endedEpisodes(world, seat);
-    expect(ended).toHaveLength(1);
-    expect(world.features.endOf(ended[0])).toBe("faultTruncated");
+    expect(openEpisodeOf(world, seat)).toBeDefined();
+    expect(endedEpisodes(world, seat)).toEqual([]);
     await world.server.close();
   });
-});
 
-describe("lost-connection episode ownership against a kill and a reused name", () => {
-  test("a kill that stamped first wins over the later connection loss", async () => {
+  test("a kill after its spawner's connection closed ends it, and its episode records the kill", async () => {
     const world = await startedWorld();
     const peer = await hostPeer(world);
     expect(await spawnWasAccepted(peer)).toBe(true);
     const episode = openEpisodeOf(world, seat);
-    // The kill's stamp lands first; the connection's later loss must not overwrite it.
+    peer.connection.hooks.closed();
+    await settled();
     const killer = await hostPeer(world);
     killer.verb("kill", { seat });
     await untilUnread(killer, 1);
     expect(okResult(onlyResponse(killer.messages())).killed).toBe(true);
     expect(world.features.endOf(episode)).toBe("killed");
-    peer.connection.hooks.closed();
-    await settled();
-    expect(world.features.endOf(episode)).toBe("killed");
-    await world.server.close();
-  });
-
-  test("two generations reusing one seat name are stamped by identity, never merged", async () => {
-    const world = await startedWorld();
-    const peer = await hostPeer(world);
-    expect(await spawnWasAccepted(peer)).toBe(true);
-    const first = openEpisodeOf(world, seat);
-    world.features.processOf(seat).exit({ code: 0, signal: undefined });
-    await settled();
-    expect(await spawnWasAccepted(peer)).toBe(true);
-    const second = openEpisodeOf(world, seat);
-    expect(second).not.toBe(first);
-    peer.connection.hooks.closed();
-    await settled();
-    expect(world.features.endOf(first)).toBe("natural");
-    expect(world.features.endOf(second)).toBe("faultTruncated");
     await world.server.close();
   });
 });

@@ -116,7 +116,10 @@ export interface ServerSeats {
   isIsolated?(seat: SeatName): boolean;
   stopIsolated?(seat: SeatName): Promise<boolean> | undefined;
   delegateTerminalReplies(seat: SeatName): (() => void) | undefined;
-  /** With `external`, a pipe seat, whose caller starts its process (32-pipe-seats.md). */
+  /**
+   * With `external`, a pipe seat, whose caller starts its process (32-pipe-seats.md). The seat never depends on the
+   * calling connection: it ends when its program ends or someone stops it, and the next daemon takes it over.
+   */
   spawn(request: SpawnRequest, external?: ExternalLaunch): Promise<Result<SpawnedSeat, SpawnFailure>>;
   /** Pipe seats' launches, and what their callers report of the processes they started. */
   readonly pipes: PipeLaunches;
@@ -146,12 +149,6 @@ export interface ServerSeats {
   seatOf(name: SeatName): SeatName;
   /** What the seat launched under `seat` is called now, which `whoami` and a message's sender read. */
   nameOf(seat: SeatName): SeatName;
-  /**
-   * Stamps an episode this connection spawned and lost as `faultTruncated`, keyed by episode
-   * identity: never a later generation reusing the seat name. First-stamp-wins; returns whether
-   * this call won.
-   */
-  stampOwnershipLost(episode: EpisodeId): boolean;
   /**
    * A live seat's labeled episode, the only kind that can be attributed. Unlabeled or exited
    * seats have no episode to journal against (`server/Dispatch.kt:755-771` skips these).
