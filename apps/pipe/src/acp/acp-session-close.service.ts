@@ -52,6 +52,14 @@ async function recoverFailedAction(
   });
 }
 
+/**
+ * A card `agy` opened between turns since the drain began: no one can answer it once Desktop's input is closed, so
+ * the drain goes round again and refuses it, as it refused those open when it began.
+ */
+function isCardOpenBetweenTurns(state: AcpSessionState): boolean {
+  return !state.isTurnRunning && state.pendingPermissions.size > 0;
+}
+
 async function drainBeforeClose(
   state: AcpSessionState,
   drain: { kick(): void; finish(): Promise<void> | undefined },
@@ -90,7 +98,8 @@ async function drainBeforeClose(
     (state.hookState.admitting !== admitting ||
       drain.finish() !== undefined ||
       (served !== undefined && servedChangeOf(state) !== served) ||
-      nextRunnableActionIndex(state) >= 0)
+      nextRunnableActionIndex(state) >= 0 ||
+      isCardOpenBetweenTurns(state))
   ) {
     await drainBeforeClose(state, drain);
   }

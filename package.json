@@ -6,6 +6,7 @@
   "scripts": {
     "check": "bun scripts/check.ts",
     "test": "bun scripts/test-full.ts",
+    "test-timings": "bun scripts/test-timings-refresh.ts",
     "build": "bun scripts/build.ts",
     "build-native": "bun scripts/build-native.ts",
     "parity": "bun scripts/parity.ts",
