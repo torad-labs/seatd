@@ -23,9 +23,9 @@ import { daemonProfilesCheck, offlineProfilesCheck } from "./doctor-profiles.ser
 
 /*
  * `seatd doctor`'s checks, in order: socket, token, hello, capabilities and profiles, then the terminal holder and the
- * user's systemd, which a seat needs to start, then what the `seatd-pipe` on PATH knows of its agent checks. A check
- * that needs an earlier one that failed is skipped, and each check that failed or warned carries what a new user does
- * about it (doctor-remediation.policy.ts).
+ * user's systemd, which a seat needs to start, then what the `seatd-pipe` installed beside `seatd` knows of its agent
+ * checks. A check that needs an earlier one that failed is skipped, and each check that failed or warned carries what
+ * a new user does about it (doctor-remediation.policy.ts).
  */
 
 /** The terminal holder's socket in the root (20-terminal-holder.md section 4). */

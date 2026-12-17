@@ -1741,7 +1741,7 @@ Two starts are automatic, each on unless its switch in the check's data is `fals
 seatd doctor
 ```
 
-Runs seven checks in order, then the agent lines below when `seatd-pipe` is on `PATH`, and lists all failures:
+Runs seven checks in order, then, for an installed `seatd`, the agent lines below, and lists all failures:
 
 | Check | What it verifies |
 |---|---|
@@ -1752,7 +1752,7 @@ Runs seven checks in order, then the agent lines below when `seatd-pipe` is on `
 | `profiles` | Harness profiles: a verdict, the profile count, and any warnings or model switches — from the daemon's own `harnessProfilesCheck` when available; otherwise, when the root is known, a local check of the built-in names, `SEATD_HARNESS_PROFILES` and `<root>/harness-profiles.json`, labeled as not the daemon's verdict. |
 | `holder` | The terminal holder answers at `<root>/holder.sock`. It fails when neither it nor the daemon is running, and warns when the daemon answers without one (`SEATD_TERMINAL_HOLDER=off`). |
 | `systemd` | On Linux, this shell reaches the user's systemd, through which every seat's scope starts. An unreachable bus or a missing `systemd-run` warns; a Mac needs none. |
-| `agent-check`, `pipe-builds` | Only when `seatd-pipe` is on `PATH`: what its [agent checks](#agent-checks-seatd-pipe---check) found for the agent and build installed now, and whether running pipe sessions run a build replaced on disk. These lines only warn. |
+| `agent-check`, `pipe-builds` | Only for an installed `seatd` with `seatd-pipe` beside it: what that pipe's [agent checks](#agent-checks-seatd-pipe---check) found for the agent and build installed now, and whether running pipe sessions run a build replaced on disk. These lines only warn. |
 
 A check that depends on a failed one is `skipped`; a warning does not fail `doctor`. Each failing or warning check
 carries a `remediation` that names what to run on this host, and the result lists the `startOrder`. A start command

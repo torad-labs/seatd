@@ -8,9 +8,9 @@ const START_ORDER: readonly string[] = ["seatd-holder", "seatd-daemon"];
  * What `seatd doctor` checks, in order (15-fleet-commands.md §7). A check that needs an earlier one is
  * skipped when that one failed, so one missing socket is one failing line and not four. `holder` is the
  * terminal holder's socket, which must be up before the daemon starts, and `systemd` is the user manager
- * a Linux seat's scope is started through. Where a `seatd-pipe` is on PATH, `agent-check` says, for each agent a
- * Desktop session can run on, whether it passed on the installed build, and `pipe-builds` whether running sessions
- * run that build (doctor-agents.policy.ts); neither ever fails doctor.
+ * a Linux seat's scope is started through. For an installed seatd with `seatd-pipe` beside it, `agent-check` says,
+ * for each agent a Desktop session can run on, whether it passed on the installed build, and `pipe-builds` whether
+ * running sessions run that build (doctor-agents.policy.ts); neither ever fails doctor.
  */
 export type DoctorCheckName =
   | "socket"

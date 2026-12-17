@@ -1,12 +1,15 @@
 import type { Result } from "@seatd/protocol/protocol-result";
+import { ownInstall } from "../adapters/host-files/install-folder.adapter.ts";
 import type { Environment } from "../cli/cli-environment.types.ts";
 import type { DoctorCheck } from "../cli/doctor.policy.ts";
 import { agentLinesOf, isStatusOffered, predatesChecks } from "../cli/doctor-agents.policy.ts";
 
 /*
- * Asks the `seatd-pipe` on this PATH what its agent checks found (`seatd-pipe --check --status --json`), which only
- * reads files: the records under the root, the agent's file, and on Linux which build each running pipe session
- * runs. With no `seatd-pipe` on PATH no Desktop pipe session can start here, and doctor says nothing of agents.
+ * Asks the `seatd-pipe` installed beside this `seatd` what its agent checks found (`seatd-pipe --check --status
+ * --json`), which only reads files: the records under the root, the agent's file, and on Linux which build each
+ * running pipe session runs. It is the pipe of this same install, the one Desktop sessions run, so its answer is
+ * about this build. A `seatd` that is no installed release (run from source, a lone copy) has none, and doctor says
+ * nothing of agents.
  *
  * Its usage (`--help`) is read first. A `seatd-pipe` from before the checks takes an unknown first word for the
  * program to launch, so it is never sent `--check`: doctor would otherwise start a pipe seat.
@@ -38,8 +41,12 @@ async function agentCheckLines(
   env: Environment,
   root: Result<string, string>,
 ): Promise<readonly DoctorCheck[]> {
-  const pipe = Bun.which(PIPE, Object.fromEntries([["PATH", env.PATH ?? ""]]));
-  if (pipe === null) {
+  const install = ownInstall();
+  if (!install.ok) {
+    return [];
+  }
+  const pipe = `${install.value.folder}/${PIPE}`;
+  if (!(await Bun.file(pipe).exists())) {
     return [];
   }
   const usage = await answerOf([pipe, "--help"], env);
