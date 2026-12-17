@@ -7,6 +7,8 @@ import type { PipeTimer } from "./pipe-timer.service.ts";
 
 interface ManualPipeTimer extends PipeTimer {
   advance(milliseconds: number): void;
+  /** How many timers are waiting to fire: what was set and neither fired nor cancelled. */
+  pending(): number;
 }
 
 interface Due {
@@ -34,6 +36,7 @@ function manualPipeTimer(): ManualPipeTimer {
         due = due.filter((each) => each !== entry);
       };
     },
+    pending: (): number => due.length,
     advance: (milliseconds: number): void => {
       const until = now + milliseconds;
       let next = firstDueBy(due, until);
