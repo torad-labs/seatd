@@ -68,8 +68,9 @@ interface Buffers {
 /**
  * One `proc_taskallinfo` of `pid`, of a live process. A process whose exit has begun loses its task, and from then on,
  * a zombie too, its read fails with ESRCH and it is absent; one read in the moment before is absent by its mark
- * (`isEnded`). Every libproc read of a process asks here first, so its fact, the lists of live processes and its
- * children all say the same of it at every moment of its exit.
+ * (`isEnded`). Its fact, its children and the lists of a terminal's and a user's live processes ask here first, so
+ * they say the same of it at every moment of its exit, as its identity and its group's members do from `kinfo_proc`.
+ * `threads`, `use`, the open files and paths, the environment and the layout check are read without it.
  */
 function taskOf(pid: number, into: Uint8Array): Read<TaskAllInfo> {
   const read = procPidInfo({ pid, flavor: PROC_PIDTASKALLINFO }, into);

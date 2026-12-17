@@ -22,6 +22,9 @@ import type { ProcessFacts, Read } from "./process-facts.port.ts";
  * Each round of reads is made in one turn of the event loop, and the turn is then given back, so that the end of the
  * reading is the exit's own report and no clock: the kernel's exit goes on between the rounds whatever the test does,
  * and the runtime reaps the process, and reports its exit, only once the system has made it a zombie.
+ *
+ * The exits are made in batches, each a test under its own limit, so that a slow machine costs each batch its share
+ * and never fails the file by their sum.
  */
 
 const factsOfThisPlatform: () => ProcessFacts = ofThisPlatform<() => ProcessFacts>({
@@ -30,10 +33,22 @@ const factsOfThisPlatform: () => ProcessFacts = ofThisPlatform<() => ProcessFact
 });
 const facts = factsOfThisPlatform();
 
-/** Exits read: enough that a Mac's reads, before both said one thing, disagreed in most runs of this test. */
-const EXITS = 160;
-/** Spins until it is sent the signal the test ends it with, then ends by itself: its exit begins when the test says. */
-const ENDS_ON_ITS_SIGNAL = "trap 'exit 0' USR1; while :; do :; done";
+/**
+ * Exits a batch reads, and the batches: together enough that a Mac's reads, before both said one thing, disagreed in
+ * most runs of this test.
+ */
+const BATCH_EXITS = 40;
+const BATCH_COUNT = 4;
+const BATCHES: readonly number[] = Array.from(
+  { length: BATCH_COUNT },
+  (_unused: unknown, at: number): number => at + 1,
+);
+/**
+ * Waits, without loading the machine, until it is sent the signal the test ends it with, then ends by itself: its
+ * exit begins when the test says. Its own child, a short sleep, ends by itself too, and bounds how long a signal that
+ * reaches an older bash just before it waits is left untaken.
+ */
+const ENDS_ON_ITS_SIGNAL = "trap 'exit 0' USR1; while :; do sleep 0.1 & wait $!; done";
 const COLUMNS = 80;
 const ROWS = 24;
 
@@ -171,30 +186,38 @@ async function contradictionReading(watched: Watched, released: Released): Promi
   return undefined;
 }
 
-test("a process ending by itself is never read live, nor held by a list, once a read has found it ended", async () => {
-  let contradiction: string | undefined;
-  for (let exit = 0; exit < EXITS && contradiction === undefined; exit += 1) {
-    // On a terminal of its own, which makes it the leader of a session and of a group of its own.
-    const child = Bun.spawn(["bash", "-c", ENDS_ON_ITS_SIGNAL], {
-      terminal: { cols: COLUMNS, rows: ROWS, data: (): void => undefined },
-    });
-    const released: Released = { child, isExited: false };
-    const exited = child.exited.then((): void => {
-      released.isExited = true;
-    });
-    try {
-      const watched = await untilLive(released);
-      // Sent in the turn that reads: the exit is read from its start.
-      child.kill("SIGUSR1");
-      const said = await contradictionReading(watched, released);
+/** One child, read from the signal that begins its exit to the exit's report: the first contradiction, or nothing. */
+async function oneExitRead(): Promise<string | undefined> {
+  // On a terminal of its own, which makes it the leader of a session and of a group of its own.
+  const child = Bun.spawn(["bash", "-c", ENDS_ON_ITS_SIGNAL], {
+    terminal: { cols: COLUMNS, rows: ROWS, data: (): void => undefined },
+  });
+  const released: Released = { child, isExited: false };
+  const exited = child.exited.then((): void => {
+    released.isExited = true;
+  });
+  try {
+    const watched = await untilLive(released);
+    // Sent in the turn that reads: the exit is read from its start.
+    child.kill("SIGUSR1");
+    return await contradictionReading(watched, released);
+  } finally {
+    child.kill("SIGKILL");
+    await exited;
+    child.terminal?.close();
+  }
+}
+
+test.each(BATCHES)(
+  "a process ending by itself is never read live, nor held by a list, once a read has found it ended: batch %d",
+  async (): Promise<void> => {
+    let contradiction: string | undefined;
+    for (let exit = 0; exit < BATCH_EXITS && contradiction === undefined; exit += 1) {
+      const said = await oneExitRead();
       if (said !== undefined) {
         contradiction = `exit ${exit}: ${said}`;
       }
-    } finally {
-      child.kill("SIGKILL");
-      await exited;
-      child.terminal?.close();
     }
-  }
-  expect(contradiction).toBeUndefined();
-});
+    expect(contradiction).toBeUndefined();
+  },
+);
