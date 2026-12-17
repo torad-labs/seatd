@@ -63,7 +63,6 @@ import type {
 import { sessionOfEpisode, sessionSentTo } from "./seat-session.service.ts";
 import { awaitSpawns, startSpawn } from "./seat-spawn.service.ts";
 import { reportUnheldDefaults } from "./seat-spawn-scope.service.ts";
-import { stampOwnershipLost } from "./seat-stamps.service.ts";
 import { scanSurvivors } from "./seat-survivors.service.ts";
 import {
   type OutputLogRefusal,
@@ -233,13 +232,6 @@ export interface SeatService {
   /** The seat whose current generation runs in a scope, or undefined for a scope no seat of this daemon runs in. */
   seatOfScope(scope: string): SeatName | undefined;
   /**
-   * A connection that spawned an episode lost it: stamp that generation `faultTruncated`,
-   * first-stamp-wins, by episode identity so a later generation reusing the seat name is never
-   * touched. Returns whether this call won the stamp. A stamp whose write failed has still won: it
-   * waits to be written, as every terminal stamp does.
-   */
-  stampOwnershipLost(episode: EpisodeId): boolean;
-  /**
    * The daemon's `SeatFleet`, at start: connects to the terminal holder and adopts every seat an
    * earlier daemon left running in it (20-terminal-holder.md section 6.2), and returns them. Without
    * a holder it adopts nothing. A holder that cannot be reached throws.
@@ -344,7 +336,6 @@ export function createSeatService(deps: SeatServiceDeps): SeatService {
       setOutputLog(core, { seat, path, ...options }),
     respawn: (seat: SeatName, change: RespawnChange) => respawnSeat(core, { seat, change }),
     executableOf: (seat: SeatName) => deps.registry.get(seat)?.executable,
-    stampOwnershipLost: (episode: EpisodeId) => stampOwnershipLost(core, episode),
     liveRun: (seat: SeatName) => liveRunOf(core, seat),
     sessionSentTo: (seat: SeatName, pinned: EpisodeId | undefined) => sessionSentTo(core, { seat, pinned }),
     liveEpisode: (seat: SeatName) => liveEpisodeOf(core, seat),

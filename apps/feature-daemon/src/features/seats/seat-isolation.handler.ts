@@ -1,12 +1,9 @@
 import type { IsolatedLaunch, IsolationQuery } from "@seatd/protocol/isolation.types";
-import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import { parseAbsolutePath } from "#kernel/absolute-path.ts";
-import type { EpisodeId } from "#kernel/episode-id.ts";
 import { launchedEpisodeField } from "#kernel/seat-id.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
-import { connectionOwned } from "./connection-owned.policy.ts";
 import type { SeatService } from "./seat.service.ts";
 import type { SeatIsolation } from "./seat-isolation.port.ts";
 import { initialGridOf, spawnFailureOf } from "./seat-refusals.handler.ts";
@@ -14,13 +11,10 @@ import { initialGridOf, spawnFailureOf } from "./seat-refusals.handler.ts";
 interface Ports {
   readonly seats: Pick<SeatService, "isolation" | "spawn">;
 }
-type SpawnAnswer =
-  | VerbReply
-  | { readonly kind: "spawned"; readonly result: JsonValue; readonly episode: EpisodeId | undefined };
 function denied(reason: string): VerbReply {
   return { kind: "refused", failure: { code: "BACKEND_DENIED", reason } };
 }
-async function spawn(context: VerbContext<Ports>, args: IsolatedLaunch): Promise<SpawnAnswer> {
+async function spawn(context: VerbContext<Ports>, args: IsolatedLaunch): Promise<VerbReply> {
   const { seats } = context.features;
   const { isolation } = seats;
   const seat = parseSeatName(args.seat);
@@ -53,7 +47,7 @@ async function spawn(context: VerbContext<Ports>, args: IsolatedLaunch): Promise
   if (args.label !== undefined) {
     labels.episodeLabel = args.label;
   }
-  return await runLaunch(isolation, args, {
+  return await runLaunch(isolation, {
     seats,
     request: {
       isolation: identity,
@@ -75,9 +69,8 @@ async function spawn(context: VerbContext<Ports>, args: IsolatedLaunch): Promise
 }
 async function runLaunch(
   isolation: SeatIsolation,
-  args: IsolatedLaunch,
   launch: { seats: Ports["seats"]; request: Parameters<SeatService["spawn"]>[0]; resourceId: string },
-): Promise<SpawnAnswer> {
+): Promise<VerbReply> {
   const { seats, request, resourceId } = launch;
   try {
     const result = await seats.spawn(request);
@@ -89,7 +82,7 @@ async function runLaunch(
       return { kind: "refused", failure: spawnFailureOf(result.error) };
     }
     return {
-      kind: "spawned",
+      kind: "reply",
       result: {
         seat: request.seat,
         pid: result.value.pid,
@@ -97,7 +90,6 @@ async function runLaunch(
         resourceId,
         isolation: { ...isolation.summary(resourceId) },
       },
-      episode: connectionOwned(args, result.value.episode),
     };
   } catch (error) {
     await isolation.fail(resourceId);
@@ -125,7 +117,7 @@ async function resources(
   return { kind: "reply", result: { resources: rows.map((row) => ({ ...row })) } };
 }
 interface IsolationVerbs {
-  readonly spawnIsolated: VerbHandler<IsolatedLaunch, SpawnAnswer>;
+  readonly spawnIsolated: VerbHandler<IsolatedLaunch, VerbReply>;
   readonly isolationStatus: VerbHandler<IsolationQuery, VerbReply>;
   readonly isolationReconcile: VerbHandler<IsolationQuery, VerbReply>;
 }

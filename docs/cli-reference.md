@@ -479,12 +479,12 @@ exits 2; fields the daemon refuses as malformed exit 4.
 | `cols`, `rows` | Initial grid size; supply both or neither. |
 | `remainOnExit` | Keep the ended seat and its final screen. |
 | `outputLog`, `outputLogMaxBytes` | Absolute append-only log file, outside the daemon's root folder; optional byte bound (non-negative, requires `outputLog`). |
-| `detached` | The CLI sends `true` unless you set it. |
+| `detached` | Accepted for compatibility; it changes nothing. A seat never depends on the connection that spawned it: it ends when its program ends or someone stops it. After that connection closes the seat stays listed and its episode open, and the next daemon takes it over. The CLI sends `true` unless you set it. |
 
 **respawn** takes `seat` and optionally a replacement `argv`, `workDir`, `env` (replaces, not merges) and the shared
 options (`cols`, `rows`, `unsetEnv`, `remainOnExit`, `outputLog`, `outputLogMaxBytes`, `detached`). When the prior
 launch request is available, omitted settings keep their prior values, except that the old episode label is dropped
-and the CLI defaults `detached` to `true`. If it is unavailable, supply `argv` and the settings you need. Pipe seats
+and the CLI defaults `detached`, which changes nothing, to `true`. If it is unavailable, supply `argv` and the settings you need. Pipe seats
 cannot be respawned.
 
 A launch at the seat ceiling (`SEATD_MAX_SEATS`) is refused, exit 4, with `BACKEND_DENIED` and a reason that begins

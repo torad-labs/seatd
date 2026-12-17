@@ -1,6 +1,5 @@
-import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
-import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { Principal } from "#kernel/principal.ts";
 import type { HandedReply } from "#kernel/reply-handover.ts";
@@ -17,11 +16,6 @@ import type { SeatName } from "#kernel/seat-name.ts";
 export type DispatchOutcome =
   | VerbReply
   | HandedReply<JsonObject>
-  | {
-      readonly kind: "spawned";
-      readonly result: JsonValue;
-      readonly episode: EpisodeId | undefined;
-    }
   | {
       readonly kind: "attachStream";
       readonly seat: SeatName;

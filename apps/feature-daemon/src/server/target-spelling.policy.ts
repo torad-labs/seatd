@@ -34,7 +34,6 @@ export function spelledAsCalled(
   }
   switch (outcome.kind) {
     case "reply":
-    case "spawned":
       return { ...outcome, result: resultSpelled(outcome.result, spelling) };
     case "attachStream":
     case "subscribeStream":

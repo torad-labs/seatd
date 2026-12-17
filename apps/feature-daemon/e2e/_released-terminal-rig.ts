@@ -1,10 +1,11 @@
 import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { readSeatInfoResult } from "@seatd/protocol/verb-seat-info";
 import { createEpisodeRepositorySqlite } from "#adapters/sqlite/episode.sqlite.ts";
 import { openSeatdDatabase } from "#adapters/sqlite/seatd-database.ts";
 import { hostFacts } from "#adapters/transcripts/_process-scope-fixtures.ts";
-import type { StoredEpisode } from "#features/seats/episode.repository.ts";
-import { parseSeatName } from "#kernel/seat-name.ts";
+import type { EpisodeRepository, StoredEpisode } from "#features/seats/episode.repository.ts";
+import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import type { Cleanups } from "./_cleanups.ts";
 import { startOf } from "./_process-reads.ts";
 
@@ -124,20 +125,84 @@ async function listedSeats(host: SeatdClient): Promise<{ readonly seat: string; 
   return listed.value.seats.map((row) => ({ seat: row.seat, pid: row.pid }));
 }
 
-/** The seat's latest episode as the root's database records it. */
-function latestEpisodeOf(root: string, seat: string): StoredEpisode | undefined {
-  const name = parseSeatName(seat);
-  if (!name.ok) {
-    throw new Error(`${seat} is not a seat name`);
+/** How many attached clients view the seat now, as `seatInfo` counts them. */
+async function viewersOf(host: SeatdClient, seat: string): Promise<number> {
+  const described = await host.call("seatInfo", { args: { seat }, read: readSeatInfoResult });
+  if (!described.ok) {
+    throw new Error(`seatInfo failed: ${JSON.stringify(described.error)}`);
   }
-  using opened = openSeatdDatabase({ path: `${root}/seatd.db` });
+  return described.value.viewers;
+}
+
+/**
+ * Attaches the caller to the seat, closes the caller's connection, and answers once the daemon has released that
+ * connection: the release lets the attach go in the same turn as all else it releases, so once the seat has no viewer,
+ * the release has run.
+ */
+async function closedAfterItsRelease(
+  caller: SeatdClient,
+  where: { readonly root: string; readonly seat: string },
+): Promise<void> {
+  const attached = await caller.attach({ seat: where.seat });
+  if (!attached.ok) {
+    throw new Error(`attach failed: ${JSON.stringify(attached.error)}`);
+  }
+  const observer = await hostOf(where.root);
+  try {
+    if ((await viewersOf(observer, where.seat)) !== 1) {
+      throw new Error(`seat ${where.seat} is not viewed by its caller alone`);
+    }
+    caller.close();
+    if (!(await holdsWithin(async (): Promise<boolean> => (await viewersOf(observer, where.seat)) === 0))) {
+      throw new Error(`the daemon never released the caller's connection to ${where.seat}`);
+    }
+  } finally {
+    observer.close();
+  }
+}
+
+/** Runs `use` on the root's episodes, as its database records them, with the seat's name read. */
+function withEpisodes<T>(
+  where: { readonly root: string; readonly seat: string },
+  use: (episodes: EpisodeRepository, seat: SeatName) => T,
+): T {
+  const name = parseSeatName(where.seat);
+  if (!name.ok) {
+    throw new Error(`${where.seat} is not a seat name`);
+  }
+  using opened = openSeatdDatabase({ path: `${where.root}/seatd.db` });
   const episodes = createEpisodeRepositorySqlite({
     database: opened.database,
     daemonRun: (): never => {
       throw new Error("this reader records no run");
     },
   });
-  return episodes.latestOf(name.value);
+  return use(episodes, name.value);
+}
+
+/** The seat's latest episode as the root's database records it. */
+function latestEpisodeOf(root: string, seat: string): StoredEpisode | undefined {
+  return withEpisodes({ root, seat }, (episodes, name) => episodes.latestOf(name));
+}
+
+/** How the seat's latest episode ended, as recorded; undefined while it is open. */
+function endReasonOf(root: string, seat: string): string | undefined {
+  return latestEpisodeOf(root, seat)?.terminal?.reason;
+}
+
+/**
+ * Records the seat's latest episode as ended, `faultTruncated`, while no daemon runs over the root: what a daemon
+ * leaves that ended between stamping a seat's episode and ending its process.
+ */
+function endEpisodeOf(root: string, seat: string): void {
+  withEpisodes({ root, seat }, (episodes, name): void => {
+    const latest = episodes.latestOf(name);
+    if (latest === undefined) {
+      throw new Error(`seat ${seat} has no recorded run`);
+    }
+    const at = Date.now();
+    episodes.stampTerminal(latest.id, { reason: "faultTruncated", at, exit: undefined, cause: undefined });
+  });
 }
 
 /** The seat's latest run, read while its process runs, so its start is that process's. */
@@ -160,4 +225,16 @@ function isEpisodeOpen(root: string, seat: string): boolean {
 }
 
 export type { Life, RunningDaemon, SeatRun };
-export { holdsWithin, hostOf, isEpisodeOpen, isLifeEnded, killLife, listedSeats, seatRunOf, startDaemon };
+export {
+  closedAfterItsRelease,
+  endEpisodeOf,
+  endReasonOf,
+  holdsWithin,
+  hostOf,
+  isEpisodeOpen,
+  isLifeEnded,
+  killLife,
+  listedSeats,
+  seatRunOf,
+  startDaemon,
+};

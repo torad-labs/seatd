@@ -1,5 +1,5 @@
 import { withExtensionFields } from "@seatd/protocol/extension-fields";
-import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { KillEpisodeArguments } from "@seatd/protocol/verb-kill-episode";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import type { KillArguments, SignalArguments, WriteArguments } from "@seatd/protocol/verbs-seat-input";
@@ -11,7 +11,6 @@ import type { EpisodeId } from "#kernel/episode-id.ts";
 import { launchedEpisodeField, parseSeatId } from "#kernel/seat-id.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
-import { connectionOwned } from "./connection-owned.policy.ts";
 import type { SeatService } from "./seat.service.ts";
 import type { SpawnRequest } from "./seat.types.ts";
 import { runList, type SeatListPorts } from "./seat-list.handler.ts";
@@ -28,11 +27,6 @@ import {
 import { isSeatSignal, signalNumberOf } from "./seat-signal.policy.ts";
 
 type SeatContext = VerbContext<SeatVerbPorts>;
-
-/** What `spawn` answers: the reply, carrying the episode it spawned so the connection can own it. */
-type SpawnAnswer =
-  | VerbReply
-  | { readonly kind: "spawned"; readonly result: JsonValue; readonly episode: EpisodeId | undefined };
 
 /**
  * Attribute a human attach write after checking for a known refusal and before queueing or sending it.
@@ -127,7 +121,7 @@ function runWrite(context: SeatContext, args: WriteArguments): Promise<VerbReply
   return Promise.resolve({ kind: "reply", result: {} });
 }
 
-async function runSpawn(context: SeatContext, args: SpawnArguments): Promise<SpawnAnswer> {
+async function runSpawn(context: SeatContext, args: SpawnArguments): Promise<VerbReply> {
   const { features, principal } = context;
   const seat = parseSeatName(args.seat);
   if (!seat.ok) {
@@ -187,7 +181,7 @@ async function runSpawn(context: SeatContext, args: SpawnArguments): Promise<Spa
     },
     spawned.value.extensionFields,
   );
-  return { kind: "spawned", result, episode: connectionOwned(args, spawned.value.episode) };
+  return { kind: "reply", result };
 }
 
 function runSignal(context: SeatContext, args: SignalArguments): Promise<VerbReply> {
@@ -285,7 +279,7 @@ interface SeatVerbPorts extends SeatListPorts {
 
 /** The seats block's verbs, keyed by the protocol table's names. `spawn` launches a seat. */
 interface SeatVerbs {
-  readonly spawn: VerbHandler<SpawnArguments, SpawnAnswer>;
+  readonly spawn: VerbHandler<SpawnArguments, VerbReply>;
   readonly write: VerbHandler<WriteArguments, VerbReply>;
   readonly signal: VerbHandler<SignalArguments, VerbReply>;
   readonly kill: VerbHandler<KillArguments, VerbReply>;
