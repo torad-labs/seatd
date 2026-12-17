@@ -7,6 +7,9 @@ import type { ScopeUse } from "./scope-usage.port.ts";
 import { createSeatUsageService, type UsageSeat } from "./seat-usage.service.ts";
 import { usageVerbs } from "./seat-usage-verbs.handler.ts";
 
+/** The connection every call here comes on, which the test never drops. */
+const KEPT_CONNECTION: AbortSignal = new AbortController().signal;
+
 /*
  * `seatUsage` as a caller sees it (28-seat-groups.md): each seat's own scope read in one call, and a seat whose
  * figures cannot be read answered with why in their place. Which seats a call names, and the refusal of a name no
@@ -61,7 +64,7 @@ function world(accounting?: "summed"): ReturnType<typeof usageVerbs> {
 
 /** The reply to seatUsage for every seat. */
 async function usage(): Promise<unknown> {
-  return await world().seatUsage.run({ principal: HOST, args: {} });
+  return await world().seatUsage.run({ connectionLost: KEPT_CONNECTION, principal: HOST, args: {} });
 }
 
 describe("seatUsage", () => {
@@ -95,8 +98,16 @@ describe("seatUsage", () => {
 
 describe("seatUsage's accounting", () => {
   test("is said only where the host sums a seat's use, so a host that keeps the account answers as it always did", async () => {
-    const summed = await world("summed").seatUsage.run({ principal: HOST, args: {} });
-    const accounted = await world().seatUsage.run({ principal: HOST, args: {} });
+    const summed = await world("summed").seatUsage.run({
+      connectionLost: KEPT_CONNECTION,
+      principal: HOST,
+      args: {},
+    });
+    const accounted = await world().seatUsage.run({
+      connectionLost: KEPT_CONNECTION,
+      principal: HOST,
+      args: {},
+    });
     expect(summed).toMatchObject({ kind: "reply", result: { accounting: "summed" } });
     expect(JSON.stringify(accounted)).not.toContain("accounting");
   });

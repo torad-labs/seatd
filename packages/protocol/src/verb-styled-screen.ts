@@ -45,6 +45,7 @@ export function readStyledScreenResult(result: JsonValue): ParseResult<StyledScr
 /** Ordinary, as `readScreen` is: the host and roles read any seat, a seat its own. */
 export const READ_STYLED_SCREEN_VERB: VerbSpec<SeatArguments, StyledScreenResult> = {
   access: { callers: "everyone", attach: "never", web: "control" },
+  waits: false,
   targetArgument: "seat",
   capability: STYLED_SCREEN_CAPABILITY,
   addedCapabilities: [{ capability: STYLED_SCREEN_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],

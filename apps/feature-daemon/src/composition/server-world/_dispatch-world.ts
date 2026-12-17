@@ -69,14 +69,16 @@ export function harness(options?: MemoryFeaturesOptions): Harness {
     clock: features.clock,
     logger: features.logger,
   });
+  /** The connection every call of the harness comes on, which it never drops. */
+  const connectionLost: AbortSignal = new AbortController().signal;
   return {
     features,
     dispatcher,
     run: (verb: string, args: JsonObject | undefined): Promise<DispatchOutcome> =>
-      dispatcher.execute({ principal: host, verb, args }),
+      dispatcher.execute({ principal: host, verb, args, connectionLost }),
     as: (principal: Principal): Caller => ({
       run: (verb: string, args: JsonObject | undefined): Promise<DispatchOutcome> =>
-        dispatcher.execute({ principal, verb, args }),
+        dispatcher.execute({ principal, verb, args, connectionLost }),
     }),
   };
 }

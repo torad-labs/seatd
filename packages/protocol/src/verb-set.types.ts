@@ -27,10 +27,14 @@ import type { ATTACH_TOKEN_MINT, IdentifyArguments } from "./verbs-session.ts";
 import type { SpawnArguments } from "./verbs-spawn-labels.ts";
 import type { AttachArguments, SubscribeArguments } from "./verbs-streams.ts";
 
-/** A verb's parsed arguments and the result a caller reads, as the table's type names them. */
-export interface VerbShape<Arguments, Result> {
+/**
+ * A verb's parsed arguments, the result a caller reads, and whether its answer waits, as the table's type names
+ * them. A waiting verb's line says `true`, and its row in the table must say `waits: true` to match.
+ */
+export interface VerbShape<Arguments, Result, Waits extends boolean = false> {
   readonly args: Arguments;
   readonly result: Result;
+  readonly waits: Waits;
 }
 
 /**
@@ -74,10 +78,13 @@ export type VerbArgumentMap = { readonly [Name in VerbName]: VerbShapes[Name]["a
 /** Each verb's result, as its line in `VerbShapes` names it. */
 export type VerbResultMap = { readonly [Name in VerbName]: VerbShapes[Name]["result"] };
 
+/** Whether each verb's answer waits, as its line in `VerbShapes` says and its row in the table repeats. */
+export type VerbWaitsMap = { readonly [Name in VerbName]: VerbShapes[Name]["waits"] };
+
 /**
- * The verbs whose answer waits: every verb whose parsed arguments carry a `timeoutMs` deadline. The daemon
- * ends such a wait when the connection it answers drops.
+ * The verbs whose answer waits, as their rows in the table say. The daemon ends such a wait when the connection
+ * it answers drops.
  */
 export type WaitingVerbName = {
-  readonly [Name in VerbName]: VerbArgumentMap[Name] extends { readonly timeoutMs: number } ? Name : never;
+  readonly [Name in VerbName]: VerbWaitsMap[Name] extends true ? Name : never;
 }[VerbName];

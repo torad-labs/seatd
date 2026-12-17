@@ -43,8 +43,9 @@ export interface DispatchRequest {
   readonly verb: string;
   readonly args: JsonObject | undefined;
   /**
-   * Aborts when the connection the call came on is released, which ends a waiting extension call
-   * (09-wire-protocol.md, Waiting verbs). A call made with none, as a test makes, never drops.
+   * Aborts when the connection the call came on is released, which ends a waiting call, a core verb's or an
+   * extension's (09-wire-protocol.md, Waiting verbs). Every call carries one: a call made off the wire, as a test
+   * makes one, gives its own.
    */
-  readonly connectionLost?: AbortSignal;
+  readonly connectionLost: AbortSignal;
 }

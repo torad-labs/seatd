@@ -1,14 +1,17 @@
 import type { Principal } from "./principal.ts";
 
-/** The lifetime of a call made off the wire, as a test makes one: it never drops. */
-const NEVER_LOST: AbortSignal = new AbortController().signal;
+/**
+ * The mark of a waiting verb's handler. It is not exported, so only `waitingHandlerOf` makes a handler that bears
+ * it: a handler spread from `handlerOf` with a mark added by hand does not type-check as a waiting one.
+ */
+const CONNECTION_LIFETIME: unique symbol = Symbol("connection lifetime");
 
 /** One call a verb's handler answers: who called, and the arguments the protocol's parser produced. */
 export interface VerbCall<Arguments> {
   readonly principal: Principal;
   readonly args: Arguments;
-  /** Aborts when the caller's connection closes, for a verb whose answer waits; absent off the wire. */
-  readonly connectionLost?: AbortSignal | undefined;
+  /** Aborts when the caller's connection closes. A call made off the wire, as a test makes one, gives its own. */
+  readonly connectionLost: AbortSignal;
 }
 
 /**
@@ -40,12 +43,12 @@ export interface WaitingVerbContext<Ports> extends VerbContext<Ports> {
 }
 
 /**
- * The handler of a verb whose answer waits, which every verb whose arguments carry a `timeoutMs` deadline is
- * (09-wire-protocol.md, Waiting verbs). The daemon's record of handlers takes nothing else for such a verb, and
- * only `waitingHandlerOf` makes one, so the body of every waiting verb has its connection's lifetime in hand.
+ * The handler of a verb whose row in the protocol's table says it waits (09-wire-protocol.md, Waiting verbs). The
+ * daemon's record of handlers takes nothing else for such a verb, and only `waitingHandlerOf` makes one, so the
+ * body of every waiting verb has its connection's lifetime in hand.
  */
 export interface WaitingVerbHandler<Arguments, Answer> extends VerbHandler<Arguments, Answer> {
-  readonly lifetime: "connection";
+  readonly [CONNECTION_LIFETIME]: true;
 }
 
 /** One verb's handler, its body written over a block's ports and the caller, bound to the ports the root hands in. */
@@ -79,12 +82,9 @@ export function waitingHandlerOf<Ports, Arguments, Answer>(
   verb: { run(context: WaitingVerbContext<Ports>, args: Arguments): Promise<Answer> },
 ): WaitingVerbHandler<Arguments, Answer> {
   return {
-    lifetime: "connection",
+    [CONNECTION_LIFETIME]: true,
     launchesSeat: (): boolean => false,
     run: (call: VerbCall<Arguments>): Promise<Answer> =>
-      verb.run(
-        { features, principal: call.principal, connectionLost: call.connectionLost ?? NEVER_LOST },
-        call.args,
-      ),
+      verb.run({ features, principal: call.principal, connectionLost: call.connectionLost }, call.args),
   };
 }
