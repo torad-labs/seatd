@@ -9,12 +9,16 @@ import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 import { isTypedTurn } from "./acp-typed-turn.policy.ts";
 
 /*
- * Stop for the messages a person sent that wait behind an open of `agy`: Desktop's `interrupt` while no turn runs
- * and `agy` is opening, or is to be opened, reaches every message of theirs not yet given to `agy`, queued or taken
- * by the action runner. Each is answered in its place in the queue with one result saying it was stopped, and `agy`
- * is never given it. A message sent after the Stop is not reached and runs once `agy` has opened. A Stop during a
- * running turn is the turn's alone (`interruptAcpTurn`): what waits behind that turn runs after it, as before. A
- * change of settings is not a message: one waiting for the open is made of the `agy` that opens.
+ * Stop for the messages a person sent that `agy` has not been given. Desktop's `interrupt` while no turn runs reaches
+ * each of them, queued or taken by the action runner, wherever it waits: behind an open of `agy`, the busy-record
+ * write, a `UserPromptSubmit` hook, a change of mode, the MCP chain, the roster. Each is answered in its place in the
+ * queue with one result saying it was stopped, and `agy` is never given it: each step before the prompt asks
+ * `isAnsweredAsStopped`, the last in the same tick as the prompt, and none is steered into a running turn. A message
+ * sent after the Stop is not reached and runs. A Stop while a turn runs is the turn's alone (`interruptAcpTurn`) and
+ * what waits behind it runs after it, as before: a Desktop turn from the moment `agy` is given its message until
+ * Desktop has its result, through giving it again to an `agy` opened in place of one lost holding it; a turn `agy`
+ * began itself; a prompt it still holds. A change of settings is not a message: one waiting for the open is made of
+ * the `agy` that opens.
  */
 
 /**
@@ -29,8 +33,8 @@ function isPersonsMessage(entry: QueuedUserAction): boolean {
 }
 
 /**
- * Whether a Stop now is a running turn's: Desktop's, one `agy` began itself, a prompt it still holds, or a message
- * already given to `agy` whose turn has not ended (ending it, or giving it again to an `agy` opened in place of one
+ * Whether a Stop now is a running turn's: Desktop's, one `agy` began itself, a prompt it still holds, or the message
+ * the runner gave `agy` until Desktop has its result (ending it, or giving it again to an `agy` opened in place of one
  * that was lost holding it).
  */
 function isTurnBusy(state: AcpSessionState): boolean {
@@ -38,18 +42,17 @@ function isTurnBusy(state: AcpSessionState): boolean {
     state.isTurnRunning ||
     state.wakeup?.isSelfTurnActive() === true ||
     isPromptHeld(state) ||
-    state.dispatching?.isGiven === true
+    state.dispatching?.phase === "given"
   );
 }
 
-/** Desktop's `interrupt`: marks the person's messages that wait behind an open of `agy` as stopped. */
+/** Desktop's `interrupt` while no turn runs: marks the person's messages `agy` has not been given as stopped. */
 function stopUnsentMessages(state: AcpSessionState): void {
-  const isOpening = state.live === undefined || state.liveOpening !== undefined;
-  if (!isOpening || isTurnBusy(state)) {
+  if (isTurnBusy(state)) {
     return;
   }
   const waiting: QueuedUserAction[] = [];
-  if (state.dispatching !== undefined) {
+  if (state.dispatching?.phase === "taken") {
     waiting.push(state.dispatching.entry);
   }
   for (const action of state.queuedActions) {
@@ -97,6 +100,16 @@ function isAnsweredAsStopped(state: AcpSessionState, entry: QueuedUserAction): b
 }
 
 /**
+ * The action runner is done with `entry` without giving it to `agy` or answering it as stopped, as when its hook's
+ * block was being answered when the Stop came: its mark goes, unless it is back in the queue to run later.
+ */
+function forgetStop(state: AcpSessionState, entry: QueuedUserAction): void {
+  if (!state.queuedActions.includes(entry)) {
+    state.stoppedMessages?.delete(entry.uuid);
+  }
+}
+
+/**
  * How far forward a Send Now may go in the queue, -1 for all the way: never past the mode change it waits for, nor
  * past a message a Stop reached, whose result comes first.
  */
@@ -108,4 +121,4 @@ function sendNowBarrierOf(state: AcpSessionState): number {
   );
 }
 
-export { isAnsweredAsStopped, sendNowBarrierOf, stopUnsentMessages };
+export { forgetStop, isAnsweredAsStopped, sendNowBarrierOf, stopUnsentMessages };

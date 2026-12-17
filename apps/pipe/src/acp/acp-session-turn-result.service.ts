@@ -1,0 +1,81 @@
+import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import {
+  EMPTY_USAGE,
+  hasNonZeroUsage,
+  type PromptUsage,
+  stopReasonOf,
+  unusableReasonOf,
+  usageOfPromptResult,
+} from "./acp-control.policy.ts";
+import { describeError } from "./acp-error.policy.ts";
+import type { LiveSession } from "./acp-open.service.ts";
+import { contextUsedOf, noteStepUsage } from "./acp-session-context.service.ts";
+import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+
+/* A Desktop turn's result: its usage, and the result line that ends the turn for Desktop. */
+
+/** The message the action runner has taken got its result: a Stop from now on is no longer its turn's. */
+function noteAnswered(state: AcpSessionState, uuid: string): void {
+  if (state.dispatching?.entry.uuid === uuid) {
+    state.dispatching.phase = "answered";
+  }
+}
+
+async function resolveTurnUsage(
+  state: AcpSessionState,
+  live: LiveSession,
+  result: JsonRecord,
+): Promise<PromptUsage> {
+  const fromAcp = usageOfPromptResult(result);
+  if (fromAcp.promptTokens !== undefined || hasNonZeroUsage(fromAcp.usage)) {
+    state.lastUsage = fromAcp.usage;
+    return fromAcp;
+  }
+  const fromTranscript = await state.deps.readAgyUsage?.(live.acpSessionId).catch((error: unknown) => {
+    state.deps.log(`seatd-pipe: could not read agy turn usage: ${describeError(error)}`);
+  });
+  if (fromTranscript !== undefined && hasNonZeroUsage(fromTranscript)) {
+    noteStepUsage(state, fromTranscript);
+    return { usage: fromTranscript };
+  }
+  return fromAcp;
+}
+
+async function endPromptTurn(
+  state: AcpSessionState,
+  live: LiveSession,
+  options: { readonly answer: AcpAnswer; readonly uuid: string; readonly durationMs: number },
+): Promise<void> {
+  const { answer, durationMs } = options;
+  const window = state.contextWindowOverride ?? live.roster.contextWindow;
+  if (answer.kind === "result") {
+    live.drawer.endTurn({
+      userMessageUuid: options.uuid,
+      stopReason: stopReasonOf(answer.result),
+      error: undefined,
+      durationMs,
+      ...(await resolveTurnUsage(state, live, answer.result)),
+      contextTokens: contextUsedOf(state),
+      model: state.currentModel,
+      window,
+    });
+    noteAnswered(state, options.uuid);
+    return;
+  }
+  let detail = live.connection.lastWords();
+  if (detail.length === 0) {
+    detail = state.unusableReason ?? "";
+  }
+  live.drawer.endTurn({
+    userMessageUuid: options.uuid,
+    stopReason: undefined,
+    error: unusableReasonOf(answer, detail),
+    durationMs,
+    usage: EMPTY_USAGE,
+    model: state.currentModel,
+    window,
+  });
+  noteAnswered(state, options.uuid);
+}
+
+export { endPromptTurn };

@@ -17,7 +17,7 @@ function brokenBy(trace: Trace): readonly string[] {
   return [...new Set(violationsOf(trace, { isEnd: true }).map((violation) => violation.invariant))];
 }
 
-test("a message a Stop reached while agy opened, answered once as stopped, and one sent after the Stop that runs", () => {
+test("a message a Stop reached while agy was idle, answered once as stopped, and one sent after the Stop that runs", () => {
   expect(
     brokenBy([
       USER_1,
@@ -38,14 +38,48 @@ test("a stopped message answered twice breaks the one-result rule", () => {
   ).toEqual(["each Desktop turn ends with one result, naming the message that opened it"]);
 });
 
-test("with an agy open, answering a message a Stop reached is allowed and not owed: a turn agy began may be the Stop's", () => {
-  const whileOpen: readonly TraceEvent[] = [{ kind: "opened", launch: 0 }, USER_1, ...stop("d-2")];
+/** `agy` begins a turn of its own with a message to Desktop, outside any Desktop turn. */
+const OWN_TURN: TraceEvent = { kind: "update", launch: 0, update: "agent_message_chunk" };
+const OPENED: TraceEvent = { kind: "opened", launch: 0 };
+
+/** `stopped` with the Stop's message answered as stopped, and `ran` with it given to `agy` and answered. */
+function bothWays(before: readonly TraceEvent[]): readonly (readonly string[])[] {
+  const stopped: Trace = [...before, stoppedResult("user-1"), SETTLED];
   const ran: Trace = [
-    ...whileOpen,
-    { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
-    { kind: "prompt_end", prompt: 1, ending: "done" },
+    ...before,
+    { kind: "prompt", launch: 0, prompt: 9, message: "user-1" },
+    { kind: "prompt_end", prompt: 9, ending: "done" },
     result("user-1"),
     SETTLED,
   ];
-  expect([[...whileOpen, stoppedResult("user-1"), SETTLED], ran].map(brokenBy)).toEqual([[], []]);
+  return [stopped, ran].map(brokenBy);
+}
+
+test("with agy open and idle, a Stop owes the message it reached a stopped answer, and giving it to agy breaks the rule", () => {
+  expect(bothWays([OPENED, USER_1, ...stop("d-2")])).toEqual([
+    [],
+    ["a message a Stop reached before agy was given it never reaches agy"],
+  ]);
+});
+
+test("a Stop while a turn agy began itself may be open allows the stopped answer and owes none", () => {
+  expect(bothWays([OPENED, OWN_TURN, USER_1, ...stop("d-2")])).toEqual([[], []]);
+});
+
+test("a turn agy began itself ends at its result naming no message; a Stop after it owes the stopped answer", () => {
+  const [, ran] = bothWays([OPENED, OWN_TURN, result(null), USER_1, ...stop("d-2")]);
+  expect(ran).toEqual(["a message a Stop reached before agy was given it never reaches agy"]);
+});
+
+test("a Stop while agy has not answered a prompt whose turn ended allows the stopped answer and owes none", () => {
+  const held: readonly TraceEvent[] = [
+    OPENED,
+    { kind: "user", uuid: "user-0" },
+    { kind: "prompt", launch: 0, prompt: 1, message: "user-0" },
+    result("user-0"),
+    USER_1,
+    ...stop("d-2"),
+    { kind: "prompt_end", prompt: 1, ending: "cancelled" },
+  ];
+  expect(bothWays(held).map((broken) => broken.filter((rule) => rule.includes("Stop")))).toEqual([[], []]);
 });

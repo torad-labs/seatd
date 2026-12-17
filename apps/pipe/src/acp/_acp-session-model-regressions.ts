@@ -36,7 +36,7 @@ const MODE_ENDED: readonly ModelOp[] = [
   { kind: "exit", isPromptFirst: false },
 ];
 
-/** The person's message waits behind an open of `agy` that is held, and the person presses Stop. */
+/** `agy` holds its opens and changes of settings until delivered (`OPENS`), and the person presses Stop. */
 const SLOW_OPEN: ModelOp = { kind: "slow_open", isSlow: true };
 const STOP: ModelOp = { kind: "interrupt" };
 const OPENS: ModelOp = { kind: "deliver" };
@@ -61,6 +61,20 @@ const REGRESSIONS: readonly Regression[] = [
   {
     name: "#119: an effort sent before the Stop, while agy opens, is still made of the agy that opens",
     ops: [SLOW_OPEN, { kind: "initialize" }, { kind: "user" }, { kind: "effort", level: "low" }, STOP, OPENS],
+  },
+  {
+    name: "#119: a message waiting behind model changes after a turn, agy open and idle, stopped before agy had it",
+    ops: [
+      SLOW_OPEN,
+      { kind: "set_model", isOffered: true, pick: 0 },
+      { kind: "user" },
+      TO_XENON,
+      { kind: "user" },
+      { kind: "finish", end: "end_turn" },
+      { kind: "finish", end: "end_turn" },
+      STOP,
+    ],
+    flags: { model: UNOFFERED_MODEL, effort: "low" },
   },
   {
     name: "#104: a model sent while agy opens, which the agy that opens refuses, and the settings read after it",

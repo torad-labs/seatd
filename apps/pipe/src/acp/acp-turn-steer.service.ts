@@ -1,6 +1,5 @@
 import type { AcpAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { isHeldByHooks } from "./acp-hook-admission.policy.ts";
 import { recordInboxOutcome, watchInboxPrompt } from "./acp-inbox-cancel.service.ts";
 import { retireSteer, settleInboxSteer } from "./acp-inbox-steer.service.ts";
 import { stringField } from "./acp-json.policy.ts";
@@ -18,6 +17,7 @@ import {
   takeUnshownSteer,
 } from "./acp-turn-prompt.service.ts";
 import type { ActivePrompt, QueuedUserAction, TurnSteerState } from "./acp-turn-steer.types.ts";
+import { steerableHead } from "./acp-turn-steer-head.service.ts";
 import { toolResultUpdateOf } from "./acp-wakeup.policy.ts";
 
 /*
@@ -42,40 +42,6 @@ function createTurnSteerState(): TurnSteerState {
     heldPrompt: undefined,
     cancellingPrompt: undefined,
   };
-}
-
-/** Only "next" (the default) joins a running turn; "now" interrupts it and "later" waits for its end. */
-function isSteerablePriority(line: JsonRecord): boolean {
-  const priority = stringField(line, "priority");
-  return priority === undefined || priority === "next";
-}
-
-function steerableHead(state: AcpSessionState, isFreshOnly = false): QueuedUserAction | undefined {
-  const canSteer =
-    state.deps.canSteerTurns === true &&
-    state.isTurnRunning &&
-    !state.isClosed &&
-    state.pendingPermissions.size === 0 &&
-    state.steer.activePrompt !== undefined &&
-    state.steer.replied !== undefined;
-  if (!canSteer) {
-    return undefined;
-  }
-  for (const action of state.queuedActions) {
-    if (action.kind !== "user" || !state.cancellingMessageUuids.has(action.uuid)) {
-      const isIneligible =
-        action.kind !== "user" ||
-        !isSteerablePriority(action.line) ||
-        (isFreshOnly && action.steerOrder !== undefined);
-      if (isIneligible) {
-        return undefined;
-      }
-      if (!isHeldByHooks(state.hookState, action.line)) {
-        return action;
-      }
-    }
-  }
-  return undefined;
 }
 
 function submitSteer(

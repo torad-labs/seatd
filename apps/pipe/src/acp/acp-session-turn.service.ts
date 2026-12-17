@@ -11,7 +11,6 @@ import {
   watchInboxResult,
 } from "./acp-inbox-cancel.service.ts";
 import {
-  markWaitingEnqueued,
   observeQueuedPeerDrop,
   waitForCancellingPrompt,
   yieldToWaitingNow,
@@ -20,9 +19,9 @@ import { stringField } from "./acp-json.policy.ts";
 import { enqueueMcpMutation } from "./acp-mcp-refresh.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { PeerDelivery } from "./acp-peer.types.ts";
-import { compactsBeforeAnswering } from "./acp-session-context.service.ts";
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { beginPromptTurn } from "./acp-session-turn-begin.service.ts";
 import {
   canReviveEndedPrompt,
   cleanupAbortedTurn,
@@ -31,9 +30,8 @@ import {
   reportUnavailableTurn,
   reviveAndResendPrompt,
   savedPromptContextOf,
-  writeTurnSessionState,
 } from "./acp-session-turn-finish.service.ts";
-import { isAnsweredAsStopped, sendNowBarrierOf } from "./acp-stop-unsent.service.ts";
+import { forgetStop, isAnsweredAsStopped, sendNowBarrierOf } from "./acp-stop-unsent.service.ts";
 import { isPromptHeld, turnAnswer } from "./acp-turn-end.service.ts";
 import {
   presentUserEntry,
@@ -42,37 +40,11 @@ import {
   submitPeerPrompt,
   waitForRosterSettle,
 } from "./acp-turn-prompt.service.ts";
-import { beginSteerableTurn, steerQueuedUser } from "./acp-turn-steer.service.ts";
+import { steerQueuedUser } from "./acp-turn-steer.service.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
 import { queuedOriginOf } from "./acp-typed-turn.policy.ts";
 
 /* User turn execution, including intake verdict and independent Desktop turn end. */
-
-function beginPromptTurn(
-  state: AcpSessionState,
-  live: LiveSession,
-  prompt: { readonly answered: Promise<AcpAnswer>; readonly uuid: string },
-): void {
-  state.isTurnRunning = true;
-  state.hasTurnDrawnOutput = false;
-  writeTurnSessionState(state, live, "running");
-  live.drawer.beginTurn({ model: state.currentModel, isSilent: false });
-  if (compactsBeforeAnswering(state)) {
-    live.drawer.showCompacting();
-  }
-  beginSteerableTurn(state, prompt.answered, prompt.uuid);
-  markWaitingEnqueued(state, live);
-  steerQueuedUser(state, { isFreshOnly: true });
-  // Save the prompt's place now; output appended after this cursor can still appear in a later delta.
-  void state.deps.sessionMap
-    ?.write(live.sessionId, {
-      agySessionId: live.acpSessionId,
-      lastSyncedUuid: live.drawer.parentUuid,
-    })
-    .catch((error: unknown): void => {
-      state.deps.log(`seatd-pipe: session map write failed: ${describeError(error)}`);
-    });
-}
 
 async function resolveLiveAfterCancel(
   state: AcpSessionState,
@@ -217,7 +189,7 @@ async function executePromptTurn(
   }
 }
 
-async function runUserTurn(state: AcpSessionState, entry: QueuedUserAction): Promise<void> {
+async function takeUserTurn(state: AcpSessionState, entry: QueuedUserAction): Promise<void> {
   if (entry.peerDelivery?.isDropped() === true || isAnsweredAsStopped(state, entry)) {
     return;
   }
@@ -243,6 +215,12 @@ async function runUserTurn(state: AcpSessionState, entry: QueuedUserAction): Pro
     return;
   }
   await executePromptTurn(state, live, entry, pending);
+}
+
+/** The action runner's turn for `entry`. A failure is the runner's to answer (`recoverFailedAction`), mark and all. */
+async function runUserTurn(state: AcpSessionState, entry: QueuedUserAction): Promise<void> {
+  await takeUserTurn(state, entry);
+  forgetStop(state, entry);
 }
 
 function enqueuePriorityNow(state: AcpSessionState, entry: QueuedUserAction, isBusy: boolean): void {

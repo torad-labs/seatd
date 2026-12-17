@@ -76,7 +76,7 @@ const BROKEN: ReadonlyMap<Invariant, Trace> = new Map<Invariant, Trace>([
     ],
   ],
   [
-    "a message a Stop reached while agy opened gets one result saying it was stopped",
+    "a message a Stop reached while agy was idle gets one result saying it was stopped",
     [USER_1, ...stop("d-2"), SETTLED],
   ],
   [

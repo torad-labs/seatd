@@ -344,8 +344,9 @@ name both: a pass with one named says nothing of the other, and a
   checked over that trace: the protocol ones (each request answered once,
   every frame in the contract, a clean close) and the data-flow ones (every
   Desktop message reaches `agy` once and in order unless Desktop withdrew it,
-  was told it could not run, or stopped it while `agy` was opening, in which
-  case it has one result saying so and never reaches `agy`
+  was told it could not run, or stopped it before `agy` was given it, in
+  which case it has one result saying so, owed when nothing of `agy`'s ran,
+  and never reaches `agy`
   (`_acp-session-stop-checks.ts`), each turn ends with one result naming its
   message once `agy` has answered every prompt of the turn, that result is an
   error exactly when `agy` refused, lost or stopped the turn's messages and

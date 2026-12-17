@@ -162,7 +162,7 @@ function sendUserPrompt(
 ): Promise<AcpAnswer> {
   const prompt = promptForUserMessage(state, live, entry);
   if (state.dispatching?.entry === entry) {
-    state.dispatching.isGiven = true;
+    state.dispatching.phase = "given";
   }
   // Before it goes: `agy` may write that it read the prompt at any moment after.
   notePromptSent(state, entry.uuid, prompt);

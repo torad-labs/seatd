@@ -10,8 +10,8 @@ import { REGRESSIONS } from "./_acp-session-model-regressions.ts";
  * through the real `runAcpSession` with every edge in memory, the invariants of `_acp-session-invariants.ts`
  * checked over the run's trace after every operation and again once Desktop's input closes. They cover the
  * protocol (every request answered once, every frame in the contract, a clean close) and the data flow: every
- * Desktop message reaches `agy` once and in order unless Desktop withdrew it, could not run it or stopped it while
- * `agy` opened, every Desktop turn ends with one result naming its message and saying whether `agy` did its
+ * Desktop message reaches `agy` once and in order unless Desktop withdrew it, could not run it or stopped it before
+ * `agy` was given it, every Desktop turn ends with one result naming its message and saying whether `agy` did its
  * messages, and every text `agy` streams reaches Desktop once, in order. A failure is shrunk to its shortest
  * sequence and printed with the command that replays it (CONTRIBUTING.md, "The session model"). The seed is in the
  * property's name, which the runner prints whether the test passes, fails or times out: a unit test may not write

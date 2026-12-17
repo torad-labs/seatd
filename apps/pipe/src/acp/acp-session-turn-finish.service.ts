@@ -1,21 +1,14 @@
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
-import {
-  EMPTY_USAGE,
-  hasNonZeroUsage,
-  type PromptUsage,
-  stopReasonOf,
-  unusableReasonOf,
-  usageOfPromptResult,
-} from "./acp-control.policy.ts";
+import type { AcpAnswer } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { errorResultFrame, sessionStateChangedFrame } from "./acp-frames.policy.ts";
 import { observeStop } from "./acp-hook-tools.service.ts";
 import { persistInboxDrop, recordInboxOutcome } from "./acp-inbox-cancel.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { settlePeerHandoff } from "./acp-peer-marks.service.ts";
-import { contextUsedOf, keepFirstTurnBaseline, noteStepUsage } from "./acp-session-context.service.ts";
+import { keepFirstTurnBaseline } from "./acp-session-context.service.ts";
 import { detachDeadAcpSession, dropPendingPermissions } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { endPromptTurn } from "./acp-session-turn-result.service.ts";
 import { turnAnswer } from "./acp-turn-end.service.ts";
 import { sendUserPrompt, waitForRosterSettle } from "./acp-turn-prompt.service.ts";
 import { endSteerableTurn } from "./acp-turn-steer.service.ts";
@@ -26,26 +19,6 @@ interface SavedPromptContext {
   readonly handoff: AcpSessionState["pendingHandoff"];
   readonly skillsRefresh: string | undefined;
   readonly hookPendingContext: string | undefined;
-}
-
-async function resolveTurnUsage(
-  state: AcpSessionState,
-  live: LiveSession,
-  result: JsonRecord,
-): Promise<PromptUsage> {
-  const fromAcp = usageOfPromptResult(result);
-  if (fromAcp.promptTokens !== undefined || hasNonZeroUsage(fromAcp.usage)) {
-    state.lastUsage = fromAcp.usage;
-    return fromAcp;
-  }
-  const fromTranscript = await state.deps.readAgyUsage?.(live.acpSessionId).catch((error: unknown) => {
-    state.deps.log(`seatd-pipe: could not read agy turn usage: ${describeError(error)}`);
-  });
-  if (fromTranscript !== undefined && hasNonZeroUsage(fromTranscript)) {
-    noteStepUsage(state, fromTranscript);
-    return { usage: fromTranscript };
-  }
-  return fromAcp;
 }
 
 function writeTurnSessionState(state: AcpSessionState, live: LiveSession, value: "running" | "idle"): void {
@@ -59,41 +32,6 @@ function tellDesktopTurnEnded(state: AcpSessionState, live: LiveSession): void {
   if (state.wakeup?.isSelfTurnActive() !== true) {
     writeTurnSessionState(state, live, "idle");
   }
-}
-
-async function endPromptTurn(
-  state: AcpSessionState,
-  live: LiveSession,
-  options: { readonly answer: AcpAnswer; readonly uuid: string; readonly durationMs: number },
-): Promise<void> {
-  const { answer, durationMs } = options;
-  const window = state.contextWindowOverride ?? live.roster.contextWindow;
-  if (answer.kind === "result") {
-    live.drawer.endTurn({
-      userMessageUuid: options.uuid,
-      stopReason: stopReasonOf(answer.result),
-      error: undefined,
-      durationMs,
-      ...(await resolveTurnUsage(state, live, answer.result)),
-      contextTokens: contextUsedOf(state),
-      model: state.currentModel,
-      window,
-    });
-    return;
-  }
-  let detail = live.connection.lastWords();
-  if (detail.length === 0) {
-    detail = state.unusableReason ?? "";
-  }
-  live.drawer.endTurn({
-    userMessageUuid: options.uuid,
-    stopReason: undefined,
-    error: unusableReasonOf(answer, detail),
-    durationMs,
-    usage: EMPTY_USAGE,
-    model: state.currentModel,
-    window,
-  });
 }
 
 async function finishPromptTurn(

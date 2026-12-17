@@ -23,7 +23,8 @@ import { textViolations } from "./_acp-session-text-checks.ts";
  *   fails on it (`applyInitialConfig`), as it would on a missing binary, and neither did one that exited before
  *   answering its open;
  * - a Stop while no Desktop turn is open reaches the messages `agy` has not been given: each may be answered, once,
- *   as stopped, and must be when no `agy` had opened, and is then never given to `agy` (`_acp-session-stop-checks.ts`);
+ *   as stopped, and must be when nothing of `agy`'s runs, and is then never given to `agy`
+ *   (`_acp-session-stop-checks.ts`);
  * - a turn's result comes only once `agy` has answered every prompt of the turn: a person is not shown a finished
  *   turn while `agy` still holds one of its messages. Production has one exception, a turn ended at `agy`'s reply
  *   while background work holds its prompt (`endTurnAtReply`); it needs `agy`'s transcript, which the model does not
@@ -214,11 +215,9 @@ function onResult(
 
 function onEvent(state: FlowState, event: TraceEvent): void {
   state.startFailures = state.countStartFailures(event);
-  state.stops.note(event, (): readonly string[] | undefined => {
-    if (state.open === undefined) {
-      return state.sent.filter((sent) => !isAccounted(state, sent));
-    }
-    return undefined;
+  state.stops.note(event, {
+    isTurnOpen: state.open !== undefined,
+    unsent: (): readonly string[] => state.sent.filter((sent) => !isAccounted(state, sent)),
   });
   if (event.kind === "user") {
     state.sent.push(event.uuid);

@@ -9,6 +9,7 @@ import { dropPendingPermissions } from "./acp-session-detach.service.ts";
 import { finishImmediateControls } from "./acp-session-immediate.service.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
+import { isAnsweredAsStopped } from "./acp-stop-unsent.service.ts";
 import { endSteerableTurn } from "./acp-turn-steer.service.ts";
 
 /*
@@ -28,7 +29,9 @@ async function recoverFailedAction(
   endSteerableTurn(state);
   dropPendingPermissions(state);
   const sessionId = state.live?.sessionId ?? state.resumeSessionId ?? state.earlySessionId;
-  if (!state.isClosed) {
+  // A message a Stop reached before `agy` was given it is answered as stopped, whatever failed after the Stop.
+  const isStopped = action.kind === "user" && isAnsweredAsStopped(state, action);
+  if (!(state.isClosed || isStopped)) {
     if (action.kind === "control") {
       state.deps.writeLine(controlError(action.requestId, message));
     } else if (action.peerDelivery === undefined) {
