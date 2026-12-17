@@ -1,6 +1,6 @@
 import type { APIResponse, Page, Route, WebSocket, WebSocketRoute } from "playwright";
+import { Observed } from "./_browser-observed.adapter.ts";
 
-const WAIT_MS = 10_000;
 const POLL_MS = 20;
 const SESSION_URL = "**/api/session";
 const SIGNOUT_OBSERVATION_MS = 500;
@@ -10,16 +10,6 @@ const OVERFLOW_RESULT_MS = 100_000;
 interface HeldResponse {
   readonly route: Route;
   readonly response: APIResponse;
-}
-
-async function until(read: () => boolean, description: string): Promise<void> {
-  const deadline = Date.now() + WAIT_MS;
-  while (!read() && Date.now() < deadline) {
-    await Bun.sleep(POLL_MS);
-  }
-  if (!read()) {
-    throw new Error(`Browser transport did not reach ${description}.`);
-  }
 }
 
 async function deliver(held: HeldResponse): Promise<void> {
@@ -74,6 +64,7 @@ export async function delayAuthentication(page: Page): Promise<{
 }> {
   const held: HeldResponse[] = [];
   const statuses: number[] = [];
+  const observed = new Observed();
   let isHolding = true;
   const interceptSession = async (route: Route): Promise<void> => {
     if (route.request().method() !== "GET" || !isHolding) {
@@ -84,6 +75,7 @@ export async function delayAuthentication(page: Page): Promise<{
     statuses.push(response.status());
     if (isHolding) {
       held.push({ route, response });
+      observed.changed();
     } else {
       await deliver({ route, response });
     }
@@ -91,7 +83,7 @@ export async function delayAuthentication(page: Page): Promise<{
   await page.route(SESSION_URL, interceptSession);
   return {
     statuses: () => [...statuses],
-    waitFor: (count: number) => until(() => held.length >= count, `${count} delayed session responses`),
+    waitFor: (count: number) => observed.when(() => held.length >= count),
     async release(): Promise<void> {
       isHolding = false;
       await Promise.all(held.splice(0).map(deliver));
@@ -116,12 +108,17 @@ export async function observeConnections(page: Page): Promise<{
 }> {
   const sockets: WebSocket[] = [];
   const servers: WebSocketRoute[] = [];
+  const observed = new Observed();
   let shouldHold = false;
   const heldMessages: {
     readonly route: WebSocketRoute;
     readonly message: Parameters<WebSocketRoute["send"]>[0];
   }[] = [];
-  page.on("websocket", (socket) => sockets.push(socket));
+  page.on("websocket", (socket) => {
+    sockets.push(socket);
+    socket.on("close", () => observed.changed());
+    observed.changed();
+  });
   await page.routeWebSocket("**/api/terminal", (route) => {
     const server = route.connectToServer();
     servers.push(server);
@@ -129,6 +126,7 @@ export async function observeConnections(page: Page): Promise<{
       shouldHold = false;
       server.onMessage((message) => {
         heldMessages.push({ route, message });
+        observed.changed();
       });
     }
   });
@@ -138,15 +136,15 @@ export async function observeConnections(page: Page): Promise<{
     opened: () => sockets.length,
     async disconnect(): Promise<void> {
       await Promise.all(servers.splice(0).map((server) => server.close()));
-      await until(() => active() === 0, "all prior sockets closed");
+      await observed.when(() => active() === 0);
       await page.locator("#connection").filter({ hasText: DISCONNECTED }).waitFor();
     },
-    waitForActive: (count: number) => until(() => active() === count, `${count} open browser sockets`),
+    waitForActive: (count: number) => observed.when(() => active() === count),
     holdNextHandshake(): void {
       heldMessages.length = 0;
       shouldHold = true;
     },
-    waitForHandshake: () => until(() => heldMessages.length > 0, "a delayed server handshake"),
+    waitForHandshake: () => observed.when(() => heldMessages.length > 0),
     releaseHandshake(): void {
       for (const held of heldMessages.splice(0)) {
         held.route.send(held.message);

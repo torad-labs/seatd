@@ -1,11 +1,10 @@
 import { FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { Page, WebSocketRoute } from "playwright";
+import { Observed } from "./_browser-observed.adapter.ts";
 import { waitForTerminal } from "./_terminal-journey.adapter.ts";
 
 type WireMessage = Parameters<WebSocketRoute["send"]>[0];
-const WAIT_MS = 15_000;
-const POLL_MS = 20;
 const TARGET = /^TARGET$/u;
 const TARGET_X = 2;
 const TARGET_Y = 4;
@@ -66,16 +65,6 @@ finally:
     termios.tcsetattr(0, termios.TCSANOW, original)
 `;
 
-async function until(read: () => boolean, description: string): Promise<void> {
-  const deadline = Date.now() + WAIT_MS;
-  while (!read() && Date.now() < deadline) {
-    await Bun.sleep(POLL_MS);
-  }
-  if (!read()) {
-    throw new Error(`No ${description} reached the browser transport.`);
-  }
-}
-
 function isRecord(value: JsonValue): value is { readonly [key: string]: JsonValue } {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -110,6 +99,7 @@ async function delayResizeAndPaint(page: Page): Promise<{
 }> {
   const requests: DelayedMessage[] = [];
   const output: DelayedMessage[] = [];
+  const observed = new Observed();
   let shouldHoldResize = false;
   let shouldHoldPaint = false;
   let isRequestHeld = false;
@@ -125,6 +115,7 @@ async function delayResizeAndPaint(page: Page): Promise<{
       }
       if (isRequestHeld) {
         requests.push({ receiver: upstream, message });
+        observed.changed();
       } else {
         upstream.send(message);
       }
@@ -141,6 +132,7 @@ async function delayResizeAndPaint(page: Page): Promise<{
       }
       if (isOutputHeld) {
         output.push({ receiver: browser, message });
+        observed.changed();
       } else {
         browser.send(message);
       }
@@ -151,8 +143,8 @@ async function delayResizeAndPaint(page: Page): Promise<{
       shouldHoldResize = true;
       shouldHoldPaint = true;
     },
-    waitForOldPaint: () => until(() => output.length > 0, "queued old-grid paint"),
-    waitForResize: () => until(() => requests.length > 0, "delayed resize request"),
+    waitForOldPaint: () => observed.when(() => output.length > 0),
+    waitForResize: () => observed.when(() => requests.length > 0),
     releasePaint(): void {
       shouldHoldPaint = false;
       isOutputHeld = false;
