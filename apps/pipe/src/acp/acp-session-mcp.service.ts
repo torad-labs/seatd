@@ -113,6 +113,21 @@ interface AcpSessionState {
   dispatching?: { readonly entry: QueuedUserAction; phase: "taken" | "given" | "answered" } | undefined;
   /** The person's messages a Stop reached before `agy` was given them, by uuid (`acp-stop-unsent.service.ts`). */
   stoppedMessages?: Set<string>;
+  /**
+   * The prompt of the last Desktop turn `agy` was given, and whether an interrupt came for it since
+   * (`interruptAcpTurn`): the turn ends as stopped, not given again, if the `agy` holding it is lost
+   * (`stoppedAnswerOf`). Kept when the prompt is given again to an `agy` opened in place of a lost one. The turn's
+   * steers are numbered after `steersFrom`; Desktop's Stop sets `steersUntil` to the last steered before it, and those
+   * `agy` refused are stopped with the turn (`acp-stop-steers.service.ts`).
+   */
+  promptStop?:
+    | {
+        readonly uuid: string;
+        isStopped: boolean;
+        readonly steersFrom: number;
+        steersUntil: number | undefined;
+      }
+    | undefined;
   resumeSessionId: string | undefined;
   hasEmittedSystemInit: boolean;
   /**
