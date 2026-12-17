@@ -10,6 +10,7 @@ import {
   writeOwnTextSync,
 } from "../adapters/host-files/check-files.adapter.ts";
 import type { AgentCheck } from "./check-data.types.ts";
+import { type CheckEnv, variableOf } from "./check-env.policy.ts";
 import { KEPT_TIMELINE_FILE } from "./check-kept.policy.ts";
 import {
   CHECK_RUN_VARIABLE,
@@ -23,6 +24,7 @@ import type { ProcessRow } from "./check-processes.policy.ts";
 import { REAL_AGENT_VARIABLE, RECORD_FILE_VARIABLE } from "./check-recorder.adapter.ts";
 import { scrubbedRecord, scrubbedText } from "./check-scrub.policy.ts";
 import type { CheckSession } from "./check-session.port.ts";
+import type { EndedNow } from "./check-table.adapter.ts";
 import { type Tail, tailFile } from "./check-tail.adapter.ts";
 import type { Observation } from "./check-timeline.types.ts";
 import { CHECK_WORKSPACE_MARK, CHECK_WORKSPACE_MARK_TEXT } from "./check-workspace.policy.ts";
@@ -42,7 +44,7 @@ interface SessionStart {
   readonly self: SelfCommand;
   readonly check: AgentCheck;
   readonly folder: string;
-  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly env: CheckEnv;
   readonly realAgent: string;
 }
 
@@ -54,6 +56,10 @@ interface RunningSession extends CheckSession {
   agentVersion(): string | undefined;
   /** Ends everything the run started; answers what is still running after. */
   close(): Promise<readonly ProcessRow[]>;
+  /** Ends every process of the run at once, without waiting on the event loop; answers what it left. */
+  endNow(): EndedNow;
+  /** The mark every process of the run carries in its environment, as `NAME=value`. */
+  readonly mark: string;
 }
 
 interface Timeline {
@@ -176,7 +182,7 @@ function followAgent(start: SessionStart, input: { folders: RunFolders; timeline
     if (transcript === undefined && conversation !== undefined) {
       const path = expandHomePath(
         start.check.transcript.replace("{session}", conversation),
-        start.env.HOME ?? "",
+        variableOf(start.env, "HOME") ?? "",
       );
       transcript = tailFile(path, (line) => {
         const record = parseJsonRecordLine(line);
@@ -220,8 +226,9 @@ function startSession(start: SessionStart): RunningSession {
   const timer = setInterval(() => {
     agent.poll().then(() => undefined, report);
   }, POLL_MS);
-  const processes = watchProcesses(child.pid, {
-    mark: `${CHECK_RUN_VARIABLE}=${runMark}`,
+  const mark = `${CHECK_RUN_VARIABLE}=${runMark}`;
+  const processes = watchProcesses(child, {
+    mark,
     agent: realPathSync(start.realAgent) ?? start.realAgent,
   });
   const close = async (): Promise<readonly ProcessRow[]> => {
@@ -246,6 +253,8 @@ function startSession(start: SessionStart): RunningSession {
     conversation: timeline.conversation,
     agentVersion: timeline.agentVersion,
     close,
+    endNow: processes.endNow,
+    mark,
   };
 }
 

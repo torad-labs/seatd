@@ -88,3 +88,38 @@ test("no-unchecked-socket-write refuses bare socket/transport .write() statement
   );
   expect(linesReportedBy(findings, { ruleId: "no-unchecked-socket-write", file: testFile })).toEqual([]);
 });
+
+const SINGLE = "'";
+const DOUBLE = '"';
+const TICK = "`";
+const EACH_HOOK_CASES: readonly SourceLine[] = [
+  { code: "import { afterAll, afterEach, beforeAll, beforeEach } from 'bun:test';", reports: 2 },
+  { code: "import * as hooks from 'bun:test';" },
+  { code: "beforeAll(() => undefined);" },
+  { code: "afterAll(() => undefined);" },
+  { code: "hooks.afterAll(() => undefined);" },
+  { code: "beforeEach(() => undefined);", reports: 1 },
+  { code: "afterEach(() => undefined);", reports: 1 },
+  { code: "hooks.afterEach(() => undefined);", reports: 1 },
+  { code: "const { afterEach: cleanup } = hooks;", reports: 1 },
+  { code: "const { beforeEach } = hooks;", reports: 1 },
+  { code: `hooks[${SINGLE}afterEach${SINGLE}](() => undefined);`, reports: 1 },
+  { code: `hooks[${DOUBLE}beforeEach${DOUBLE}](() => undefined);`, reports: 1 },
+  { code: `hooks[${TICK}afterEach${TICK}](() => undefined);`, reports: 1 },
+  { code: "const words = 'afterEach runs around each case';" },
+  { code: "const name = 'afterEach';" },
+  { code: "// afterEach and beforeEach are named in this comment" },
+];
+
+test("integration-test-hooks-run-once refuses per-case hooks in a file whose cases run concurrently", async () => {
+  const concurrent = "apps/cli/src/cli/hooked.adapter.integration.test.ts";
+  const elsewhere = "tools/deep/folder/hooked.integration.test.ts";
+  const sequential = "apps/cli/src/cli/hooked.test.ts";
+  const sample = sourceOf(EACH_HOOK_CASES);
+  const findings = await astGrepFindings({ [concurrent]: sample, [elsewhere]: sample, [sequential]: sample });
+  const ruleId = "integration-test-hooks-run-once";
+
+  expect(linesReportedBy(findings, { ruleId, file: concurrent })).toEqual(expectedLinesOf(EACH_HOOK_CASES));
+  expect(linesReportedBy(findings, { ruleId, file: elsewhere })).toEqual(expectedLinesOf(EACH_HOOK_CASES));
+  expect(linesReportedBy(findings, { ruleId, file: sequential })).toEqual([]);
+});

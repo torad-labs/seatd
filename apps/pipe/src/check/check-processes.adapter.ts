@@ -1,20 +1,21 @@
-import type { ExactProcess } from "@seatd/host/process-signals.port";
+import type { Delivery, ExactProcess } from "@seatd/host/process-signals.port";
 import {
   folderNamesSync,
   linkTargetSync,
   readTextSync,
   realPathSync,
 } from "../adapters/host-files/check-files.adapter.ts";
-import { stripChildCredentials } from "../child-credentials.policy.ts";
 import { hostSignals } from "../composition/platform.ts";
 import { CHECK_RECORD_FLAG } from "./check-launch.policy.ts";
+import { type ProcessRow, runAgentsOf, stillRunning, treeOf } from "./check-processes.policy.ts";
 import {
-  descendantsOf,
-  type ProcessRow,
-  processRowsOf,
-  runAgentsOf,
-  stillRunning,
-} from "./check-processes.policy.ts";
+  type EndedNow,
+  goneOrLeft,
+  KILL_SETTLE_MS,
+  PS_COMMAND,
+  processTable,
+  processTableSync,
+} from "./check-table.adapter.ts";
 
 /*
  * Everything a check run started, ended by pid and command line when the run ends, however it ends. The table is
@@ -28,30 +29,33 @@ import {
  * agent's own program that the run's recorder did not start: an agent may start a server of its own that other
  * sessions then share, which carries the mark and may sit under the translator while it starts, and ending it would
  * end it under them. The run's own agent is known while its recorder is its parent, before the run ends. Each process is
- * signalled as the life it was when the run first saw it, by its pid and start, so a pid the system has since given to
- * another process is never signalled.
+ * signalled as the life it was when the run first saw it, by its pid and start (the host's one process identity), so
+ * a pid the system has since given to another process is never signalled. What runs under the translator's pid is the
+ * run's only while that pid is still the translator: the program first seen there, as this process's own child, under
+ * the same parent, and the life it was when the run started it. A forced end whose table cannot be read ends the
+ * translator through its own handle, which names no other process, and of the rest only what the last reading showed,
+ * each only as the life the run first saw.
  */
+
+/** The translator as this process started it: its pid, and a kill that reaches it alone. */
+interface Translator {
+  readonly pid: number;
+  kill(signal: "SIGKILL"): void;
+}
 
 const SWEEP_MS = 2000;
 const TERM_GRACE_MS = 7000;
-const KILL_SETTLE_MS = 1000;
 
 interface ProcessWatch {
   /** Every process seen under the translator so far. */
   seen(): readonly ProcessRow[];
+  /**
+   * Ends at once, without the event loop, every process of the run seen so far or under the translator now; answers
+   * those still running after, for a forced end that cannot wait.
+   */
+  endNow(): EndedNow;
   /** Ends the translator, then everything seen under it, and answers what is still running after. */
   endAll(exited: Promise<unknown>): Promise<readonly ProcessRow[]>;
-}
-
-async function processTable(): Promise<readonly ProcessRow[]> {
-  const listing = Bun.spawn(["ps", "-A", "-ww", "-o", "pid=,ppid=,args="], {
-    env: stripChildCredentials(Bun.env),
-    stdout: "pipe",
-    stderr: "ignore",
-  });
-  const text = await new Response(listing.stdout).text();
-  await listing.exited;
-  return processRowsOf(text);
 }
 
 const PROC = "/proc";
@@ -90,15 +94,19 @@ function lifeNow(pid: number): ExactProcess | undefined {
   return undefined;
 }
 
-/** Sends `name` to one life. One already gone has nothing left to end; any other refusal is said. */
-function signal(life: ExactProcess | undefined, name: string): void {
+/**
+ * Sends `name` to one life, and answers what became of it; undefined when no life was read, and nothing is sent. One
+ * already gone has nothing left to end; any other refusal is said.
+ */
+function signal(life: ExactProcess | undefined, name: string): Delivery | undefined {
   if (life === undefined) {
-    return;
+    return undefined;
   }
   const delivery = hostSignals().signal(life, name);
   if (delivery === "refused" || delivery === "unknown") {
     process.stderr.write(`seatd-pipe --check: ${name} to pid ${String(life.pid)} was ${delivery}\n`);
   }
+  return delivery;
 }
 
 /**
@@ -117,24 +125,94 @@ function keyOf(row: ProcessRow): string {
   return `${String(row.pid)} ${row.args}`;
 }
 
+/** The life of each process the run saw, by its key, read when it was first seen. */
+type Lives = ReadonlyMap<string, ExactProcess | undefined>;
+
 /**
- * Watches the processes under `rootPid`, and those carrying `mark` in their environment, until `endAll`. `agent` is
- * the real path of the agent's program.
+ * Kills each of `ours` that `rows` show still running as the process it was (the same pid and command line), each as
+ * the life the run first saw (`lives`), so a pid that now names another process is never signalled: the last step of
+ * every end.
+ */
+function killStillRunning(rows: readonly ProcessRow[], ours: readonly ProcessRow[], lives: Lives): void {
+  for (const row of stillRunning(rows, ours)) {
+    signal(lives.get(keyOf(row)), "SIGKILL");
+  }
+}
+
+/** Ends the translator (`rootLife`), then everything of the run seen; answers what is still running after. */
+async function endEverything(
+  watch: {
+    readonly rootLife: ExactProcess | undefined;
+    readonly lives: Lives;
+    sweep(): Promise<readonly ProcessRow[]>;
+    seen(): readonly ProcessRow[];
+  },
+  exited: Promise<unknown>,
+): Promise<readonly ProcessRow[]> {
+  await watch.sweep();
+  signal(watch.rootLife, "SIGTERM");
+  const ended = await Promise.race([
+    exited.then(() => "exited"),
+    Bun.sleep(TERM_GRACE_MS).then(() => "late"),
+  ]);
+  if (ended === "late") {
+    signal(watch.rootLife, "SIGKILL");
+  }
+  const rows = await watch.sweep();
+  const ours = watch.seen();
+  killStillRunning(rows, ours, watch.lives);
+  await Bun.sleep(KILL_SETTLE_MS);
+  return stillRunning(await processTable(), ours);
+}
+
+/**
+ * Ends, the table unread, the translator through its handle, and of the rest what the last reading (`rows`) showed
+ * running, each only as the life the run first saw, checked against its start as it is signalled; answers those not
+ * known to be gone: killed but not confirmed ended, or never read as a life and so not signalled.
+ */
+function endUnread(
+  root: Translator,
+  known: {
+    readonly rows: readonly ProcessRow[] | undefined;
+    readonly ours: readonly ProcessRow[];
+    readonly lives: Lives;
+  },
+): EndedNow {
+  root.kill("SIGKILL");
+  const shown = known.rows ?? [];
+  const left = stillRunning(shown, known.ours).filter(
+    (row) => row.pid !== root.pid && signal(known.lives.get(keyOf(row)), "SIGKILL") !== "gone",
+  );
+  return { left, isConfirmed: false, hasReading: known.rows !== undefined };
+}
+
+/**
+ * Watches the processes under `root`, the translator, and those carrying `mark` in their environment, until `endAll`
+ * or `endNow`. `agent` is the real path of the agent's program; `table` lists every process, `ps` unless given.
  */
 function watchProcesses(
-  rootPid: number,
-  input: { readonly mark: string; readonly agent: string },
+  root: Translator,
+  input: { readonly mark: string; readonly agent: string; readonly table?: readonly string[] },
 ): ProcessWatch {
+  const rootPid = root.pid;
   const known = new Map<number, ProcessRow>();
-  /** The life of each process seen, by its key, read when it was first seen. */
   const lives = new Map<string, ExactProcess | undefined>();
   const rootLife = lifeNow(rootPid);
   const runAgents = new Set<string>();
+  let first: ProcessRow | undefined;
+  let lastRows: readonly ProcessRow[] | undefined;
   const isAgent = (row: ProcessRow): boolean => isProgram(row, input.agent);
-  const sweep = async (): Promise<readonly ProcessRow[]> => {
-    const rows = await processTable();
+  const treeNow = (rows: readonly ProcessRow[]): readonly ProcessRow[] => {
+    first ??= rows.find((row) => row.pid === rootPid && row.ppid === process.pid);
+    if (first === undefined || (rootLife !== undefined && hostSignals().presenceOf(rootLife) !== "alive")) {
+      return [];
+    }
+    return treeOf(rows, first);
+  };
+  const learn = (rows: readonly ProcessRow[]): void => {
+    lastRows = rows;
     const marked = markedPids(input.mark);
-    for (const row of [...descendantsOf(rows, rootPid), ...rows.filter((one) => marked.has(one.pid))]) {
+    for (const row of [...treeNow(rows), ...rows.filter((one) => marked.has(one.pid))]) {
       known.set(row.pid, row);
       if (!lives.has(keyOf(row))) {
         lives.set(keyOf(row), lifeNow(row.pid));
@@ -143,6 +221,11 @@ function watchProcesses(
     for (const row of runAgentsOf(rows, { recorderWord: CHECK_RECORD_FLAG, isAgent })) {
       runAgents.add(keyOf(row));
     }
+  };
+  const table = input.table ?? PS_COMMAND;
+  const sweep = async (): Promise<readonly ProcessRow[]> => {
+    const rows = await processTable(table);
+    learn(rows);
     return rows;
   };
   const isRuns = (row: ProcessRow): boolean => !isAgent(row) || runAgents.has(keyOf(row));
@@ -153,27 +236,25 @@ function watchProcesses(
         process.stderr.write(`seatd-pipe --check: reading the process table: ${String(error)}\n`),
     );
   }, SWEEP_MS);
-  const endAll = async (exited: Promise<unknown>): Promise<readonly ProcessRow[]> => {
+  const seen = (): readonly ProcessRow[] => [...known.values()].filter(isRuns);
+  const endAll = (exited: Promise<unknown>): Promise<readonly ProcessRow[]> => {
     clearInterval(timer);
-    await sweep();
-    signal(rootLife, "SIGTERM");
-    const ended = await Promise.race([
-      exited.then(() => "exited"),
-      Bun.sleep(TERM_GRACE_MS).then(() => "late"),
-    ]);
-    if (ended === "late") {
-      signal(rootLife, "SIGKILL");
-    }
-    const rows = await sweep();
-    const ours = [...known.values()].filter(isRuns);
-    for (const row of stillRunning(rows, ours)) {
-      signal(lives.get(keyOf(row)), "SIGKILL");
-    }
-    await Bun.sleep(KILL_SETTLE_MS);
-    return stillRunning(await processTable(), ours);
+    return endEverything({ rootLife, lives, sweep, seen }, exited);
   };
-  return { seen: () => [...known.values()].filter(isRuns), endAll };
+  const read = (): readonly ProcessRow[] | undefined => processTableSync(table);
+  const endNow = (): EndedNow => {
+    clearInterval(timer);
+    const rows = read();
+    if (rows === undefined) {
+      return endUnread(root, { rows: lastRows, ours: seen(), lives });
+    }
+    learn(rows);
+    const ours = seen();
+    killStillRunning(rows, ours, lives);
+    return goneOrLeft(ours, read);
+  };
+  return { seen, endNow, endAll };
 }
 
 export type { ProcessWatch };
-export { watchProcesses };
+export { markedPids, watchProcesses };

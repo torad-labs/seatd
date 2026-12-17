@@ -43,7 +43,6 @@ const GONE_POLL_MS = 25;
 const HOST_ACTS_MS = 1500;
 /** A world's last sweep of what it started, past any one test's processes. */
 const SWEEP_PROCESSES = 4096;
-const SWEEP_MS = 2000;
 
 const ids: IdSource = {
   uuid: () => crypto.randomUUID(),
@@ -222,7 +221,7 @@ function killQuietly(pid: number): void {
 /** Ends everything the world started: its programs, what they wrote, and whatever still carries one of its scopes. */
 async function endAll(started: Started): Promise<void> {
   for (const scope of started.scopes) {
-    const budget = { processes: SWEEP_PROCESSES, until: Date.now() + SWEEP_MS };
+    const budget = { processes: SWEEP_PROCESSES };
     const left = sweep({ facts: hostFacts }, { id: scope, budget });
     if (left.kind === "known") {
       started.pids.push(...left.value);
@@ -293,4 +292,4 @@ function sessionScopeWorld(): ScopeWorld {
 }
 
 export type { Started };
-export { endAll, hostFacts, programArgv, sessionScopesOf, sessionScopeWorld, startIn };
+export { endAll, hostFacts, pidsOver, programArgv, sessionScopesOf, sessionScopeWorld, startIn };
