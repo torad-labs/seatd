@@ -3,7 +3,7 @@ import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatLifecycleEvent } from "./seat.types.ts";
 import { isCurrent, type SeatGeneration } from "./seat-core.service.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
-import { provesLeaderGone } from "./seat-membership.service.ts";
+import { isLeaderGone, placeOfLeader } from "./seat-leader-life.service.ts";
 import { liveLeaderOf } from "./seat-scope-stop.policy.ts";
 import type { ScopeStopOutcome } from "./seat-scopes.port.ts";
 
@@ -49,9 +49,9 @@ function runningLeaderOf(generation: SeatGeneration): number | undefined {
   return liveLeaderOf(generation.core.deps.registry.get(generation.seat)?.state);
 }
 
-/** Whether the seat's leader is proven gone from `scope`, by the one table every seat question uses. */
+/** Whether the seat's leader is proven gone: its recorded life ended, or it is proven gone from `scope`. */
 function isLeaderProvenGone(generation: SeatGeneration, scope: ScopeName, leader: number): boolean {
-  return provesLeaderGone(generation.core.deps.membership.membership({ id: scope, leader }, leader));
+  return isLeaderGone(placeOfLeader(generation, { scope, pid: leader }));
 }
 
 /**
@@ -163,8 +163,8 @@ async function endedThroughHandle(generation: SeatGeneration, scope: ScopeName):
  * What a "gone" from the scope's stop comes to while the seat's leader may still run. systemd having no unit says
  * only that none was there when it looked: `systemd-run` asks for the scope after it starts, and makes it even after
  * such a stop. So the "gone" counts only once the leader is proven ended, and each step follows the answer before it,
- * the leader's placement read after the stop answered. A leader proven gone from its scope (the one table every seat
- * question uses) leaves the "gone" as it is. A leader now inside its scope had it made since, so the scope's stop is
+ * the leader's placement read after the stop answered. A leader whose life has ended, or that is proven gone from its
+ * scope (the one table every seat question uses), leaves the "gone" as it is. A leader now inside its scope had it made since, so the scope's stop is
  * asked again. Any other leader, still entering or one the host cannot place, or one a second stop still finds no
  * unit for, is ended through its own handle, and the stop is answered at its exit.
  */
@@ -173,8 +173,8 @@ async function answerOfGone(
   scope: ScopeName,
   leader: number,
 ): Promise<ScopeStopOutcome> {
-  const placed = generation.core.deps.membership.membership({ id: scope, leader }, leader);
-  if (provesLeaderGone(placed)) {
+  const placed = placeOfLeader(generation, { scope, pid: leader });
+  if (isLeaderGone(placed)) {
     return "gone";
   }
   if (placed === "inside") {

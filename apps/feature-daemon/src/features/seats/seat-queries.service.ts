@@ -4,6 +4,7 @@ import { formatSeatId } from "#kernel/seat-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatRecord } from "./seat.types.ts";
 import type { SeatCore } from "./seat-core.service.ts";
+import { leaderLifeOf } from "./seat-leader-life.service.ts";
 import type { SeatLaunchFacts, SeatSummary } from "./seat-service-deps.port.ts";
 import { exitOf, hasExited, scopeOf } from "./seat-state-view.policy.ts";
 
@@ -35,6 +36,7 @@ function summaryOf(core: SeatCore, record: SeatRecord): SeatSummary {
     seat: record.seat,
     name: core.callings.get(record.seat)?.name ?? record.seat,
     pid: record.pid,
+    leaderStart: leaderLifeOf(runtime, record.pid)?.start,
     scope: scopeOf(record.state),
     episodeLabel: record.episodeLabel,
     hasExited: hasExited(record.state),
