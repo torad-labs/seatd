@@ -88,14 +88,17 @@ async function receivePeerReceipt(root: string): Promise<{
   });
   await Bun.$`chmod 0600 ${path}`.quiet();
   // A receipt that never comes is a regression, not a reason to hang: the wait ends and says so, and the test's
-  // own cleanup still runs.
-  const receipt = Promise.race([
-    first.promise,
-    Bun.sleep(RECEIPT_BOUND_MS).then((): never => {
-      throw new Error(`no peer receipt within ${RECEIPT_BOUND_MS} ms`);
-    }),
-  ]);
-  return { receipt, received, close: (): void => listener.stop(true) };
+  // own cleanup still runs. The wait ends with the scene, so a test that failed before it is never failed by it.
+  const bound = Promise.withResolvers<never>();
+  const timer = setTimeout((): void => {
+    bound.reject(new Error(`no peer receipt within ${RECEIPT_BOUND_MS} ms`));
+  }, RECEIPT_BOUND_MS);
+  const receipt = Promise.race([first.promise, bound.promise]);
+  const close = (): void => {
+    clearTimeout(timer);
+    listener.stop(true);
+  };
+  return { receipt, received, close };
 }
 
 function inboxKeyPath(root: string, pid: number, socketPath: string): string {
