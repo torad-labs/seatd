@@ -18,8 +18,9 @@ import { noteLeft } from "./check-sweep.adapter.ts";
  * before the agent named the conversation records that one may remain, unnamed.
  *
  * Stop signals end the run through its own path, never by exiting the process: the first stops waiting on the
- * scenarios, the second stops waiting on the end (the delete's process group is killed and nothing is removed, as
- * the run's processes may still run). The run returns either way, so whoever took its lock gives it back.
+ * scenarios, the second stops waiting on the end. That forced end kills the delete's process group and, at once,
+ * every process of the run, each only as the process it was when read; the folder is then removed, or, if something
+ * could not be ended, left with a note naming it. The run returns either way, so whoever took its lock gives it back.
  */
 
 const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
@@ -40,7 +41,7 @@ interface EndInput {
   readonly env: CheckEnv;
   readonly isKept: boolean;
   readonly folder: string;
-  readonly session: Pick<RunningSession, "close" | "conversation" | "seen" | "mark">;
+  readonly session: Pick<RunningSession, "close" | "conversation" | "endNow" | "mark">;
   /** The agent's program, as the run found it. */
   readonly agent: string;
 }
@@ -102,6 +103,29 @@ async function endOnce(
   return { left, conversation: { id, isRemoved: reason === undefined, reason } };
 }
 
+/**
+ * Ends every process of a run whose end was forced before its session closed, then removes its folder, or leaves it
+ * with a note naming what could not be ended; answers what is still running.
+ */
+function endForced(input: EndInput): readonly ProcessRow[] {
+  try {
+    const left = input.session.endNow();
+    if (left.length > 0) {
+      const pids = left.map((row) => String(row.pid)).join(", ");
+      leaveFolder(input, left, `process(es) ${pids} of the run could not be ended and may still use it`);
+    } else if (!input.isKept) {
+      removeFolderSync(input.folder);
+    }
+    return left;
+  } catch (error: unknown) {
+    // What still runs is not known, so the folder is left without a note, never to be removed by a later check.
+    process.stderr.write(
+      `seatd-pipe --check: the run's end was forced and failed, and its folder ${input.folder} is left in place: ${String(error)}\n`,
+    );
+    return [];
+  }
+}
+
 /** What an end that failed part way leaves: nothing known of its processes, its conversation not removed, and why. */
 function failedEnd(input: EndInput, error: unknown): Ended {
   const why = `the run's end failed: ${String(error)}`;
@@ -122,20 +146,18 @@ function enderOf(input: EndInput): Ender {
     },
     force: (): Ended => {
       stopper.abort();
-      // Once the session closed, the end itself removed the folder or left it; only an end forced before that leaves it.
+      // Once the session closed, the end itself ended the run's processes and removed or left the folder.
+      let left: readonly ProcessRow[] = [];
       if (!state.isClosed) {
-        leaveFolder(
-          input,
-          input.session.seen(),
-          "a second stop signal ended the run before its processes were known to have ended",
-        );
+        left = endForced(input);
       }
       let stopped = STOPPED;
       if (input.session.conversation() === undefined) {
         stopped = FORCED;
       }
-      const reason = heldBackBy({ isKept: input.isKept, left: 0, agent: input.check.agent }) ?? stopped;
-      return { left: [], conversation: conversationOn(input, reason) };
+      const reason =
+        heldBackBy({ isKept: input.isKept, left: left.length, agent: input.check.agent }) ?? stopped;
+      return { left, conversation: conversationOn(input, reason) };
     },
   };
 }

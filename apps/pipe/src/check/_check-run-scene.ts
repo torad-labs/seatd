@@ -40,6 +40,7 @@ interface ForgetScene {
   readonly store: string;
   readonly asked: string;
   readonly envs: string;
+  readonly pids: string;
   readonly holder: string;
   readonly id: string;
   readonly way: DeleteWay;
@@ -63,6 +64,7 @@ async function forgetScene(
     store: `${folder}/agent-store`,
     asked: `${folder}/asked.jsonl`,
     envs: `${folder}/delete-envs.jsonl`,
+    pids: `${folder}/agent-pids.jsonl`,
     holder: `${folder}/holder.pid`,
     id: crypto.randomUUID(),
     way: input.way,

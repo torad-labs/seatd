@@ -67,7 +67,13 @@ const OWNER_PLACE = 0o100;
 const MODE_DIGIT = 8;
 /** An owner digit at least this, read (4) and write (2), lets the owner read and write. */
 const READ_WRITE_DIGIT = 6;
-/** How many times a name is tried: links followed to a file that is not there, and a file removed between two opens. */
+/**
+ * How many times a name is tried: links followed to a file that is not there, and a file removed between two opens.
+ * A count, not a time, bounds it, because no try waits: each makes the file, opens it, or meets a name that changed
+ * between its two opens, so only a chain of that many links or the same race lost that many times in a row reaches
+ * it, and a slow disk never does. Reaching it is never a silent skip: `openOwnedSync` throws an error naming the path,
+ * and the append that asked fails with it (a session's transcript line is logged as not appended, a check run fails).
+ */
 const MAX_TRIES = 16;
 /** What an exclusive create met: a name already there. */
 const TAKEN = "taken";

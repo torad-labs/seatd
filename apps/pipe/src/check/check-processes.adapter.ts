@@ -32,12 +32,17 @@ import {
 const SWEEP_MS = 2000;
 const TERM_GRACE_MS = 7000;
 const KILL_SETTLE_MS = 1000;
+/** How often an end that cannot wait on the event loop reads the table again while what it killed goes. */
+const KILL_LOOK_MS = 20;
 
 interface ProcessWatch {
   /** Every process seen under the translator so far. */
   seen(): readonly ProcessRow[];
-  /** Every process seen so far and every one under the translator now, the table read at once, without waiting. */
-  seenNow(): readonly ProcessRow[];
+  /**
+   * Ends at once, without the event loop, every process of the run seen so far or under the translator now; answers
+   * those still running after, for a forced end that cannot wait.
+   */
+  endNow(): readonly ProcessRow[];
   /** Ends the translator, then everything seen under it, and answers what is still running after. */
   endAll(exited: Promise<unknown>): Promise<readonly ProcessRow[]>;
 }
@@ -119,6 +124,16 @@ function keyOf(row: ProcessRow): string {
   return `${String(row.pid)} ${row.args}`;
 }
 
+/**
+ * Kills each of `ours` that `rows` show still running as the process it was (the same pid and command line), so a pid
+ * that now names another program is never signalled: the last step of every end.
+ */
+function killStillRunning(rows: readonly ProcessRow[], ours: readonly ProcessRow[]): void {
+  for (const row of stillRunning(rows, ours)) {
+    signal(row.pid, "SIGKILL");
+  }
+}
+
 /** Ends the translator at `rootPid`, then everything of the run seen; answers what is still running after. */
 async function endEverything(
   watch: {
@@ -139,11 +154,20 @@ async function endEverything(
   }
   const rows = await watch.sweep();
   const ours = watch.seen();
-  for (const row of stillRunning(rows, ours)) {
-    signal(row.pid, "SIGKILL");
-  }
+  killStillRunning(rows, ours);
   await Bun.sleep(KILL_SETTLE_MS);
   return stillRunning(await processTable(), ours);
+}
+
+/** Waits, without the event loop, for `ours` to go once killed, for at most the settle; answers those still running. */
+function goneOrLeft(ours: readonly ProcessRow[]): readonly ProcessRow[] {
+  const deadline = Date.now() + KILL_SETTLE_MS;
+  let left = stillRunning(processTableSync(), ours);
+  while (left.length > 0 && Date.now() < deadline) {
+    Bun.sleepSync(KILL_LOOK_MS);
+    left = stillRunning(processTableSync(), ours);
+  }
+  return left;
 }
 
 /**
@@ -185,11 +209,15 @@ function watchProcesses(
     clearInterval(timer);
     return endEverything({ rootPid, sweep, seen }, exited);
   };
-  const seenNow = (): readonly ProcessRow[] => {
-    learn(processTableSync());
-    return seen();
+  const endNow = (): readonly ProcessRow[] => {
+    clearInterval(timer);
+    const rows = processTableSync();
+    learn(rows);
+    const ours = seen();
+    killStillRunning(rows, ours);
+    return goneOrLeft(ours);
   };
-  return { seen, seenNow, endAll };
+  return { seen, endNow, endAll };
 }
 
 export type { ProcessWatch };

@@ -55,8 +55,8 @@ interface RunningSession extends CheckSession {
   agentVersion(): string | undefined;
   /** Ends everything the run started; answers what is still running after. */
   close(): Promise<readonly ProcessRow[]>;
-  /** Every process of the run seen so far and under the translator now, the translator among them, read at once. */
-  seen(): readonly ProcessRow[];
+  /** Ends every process of the run at once, without waiting on the event loop; answers those still running after. */
+  endNow(): readonly ProcessRow[];
   /** The mark every process of the run carries in its environment, as `NAME=value`. */
   readonly mark: string;
 }
@@ -252,7 +252,7 @@ function startSession(start: SessionStart): RunningSession {
     conversation: timeline.conversation,
     agentVersion: timeline.agentVersion,
     close,
-    seen: processes.seenNow,
+    endNow: processes.endNow,
     mark,
   };
 }

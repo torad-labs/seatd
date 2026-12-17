@@ -1720,9 +1720,10 @@ result, that is, within the turn.
 
 A run takes one agent conversation, about eleven prompts and ten minutes; the agent runs only `sleep` commands. It
 runs in a private folder of its own, with its own Claude config folder. When it ends, its lock is given back and every
-process it started is ended, and that folder is removed unless `--keep DIR` keeps it, a process of the run outlived its
-end, or a second stop signal ended it before its processes were ended; a folder left that way is named on stderr, since something of the run may still
-use it, and holds a note of who its run was. The next check's start removes such a folder once it can prove that run
+process it started is ended, and that folder is removed unless `--keep DIR` keeps it or a process of the run outlived its
+end. A second stop signal ends the run at once: it kills every process of the run it has seen (each as it was seen, by
+pid and command line), gives them up to a second to go, removes the folder and exits 130. A folder left either way is
+named on stderr with what still runs, since that may still use it, and holds a note of who its run was. The next check's start removes such a folder once it can prove that run
 is gone: its own process and every process of it the run knew have ended (by pid and command line) and, on Linux, no
 process carries its mark. A run killed outright writes no note, and its folder stays for you to remove. A kept folder holds the timeline, the recorder's wire record, the translator's stderr and the scenario runs (`runs.json`). Every line is scrubbed of credentials as it is written (a
 header, field or environment entry named as one, a `Bearer` or `Basic` value, a token in a URL); the bytes between the

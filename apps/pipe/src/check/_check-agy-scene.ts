@@ -35,9 +35,13 @@ function deleteLines(): readonly string[] {
   ];
 }
 
-/** The lines of the scripted agent's ACP side: it opens conversation `id` in its store and never answers a prompt. */
+/**
+ * The lines of the scripted agent's ACP side: it notes its pid and its parent's, opens conversation `id` in its store
+ * and never answers a prompt.
+ */
 function acpLines(): readonly string[] {
   return [
+    'appendFileSync(pids, JSON.stringify([process.pid, process.ppid]) + "\\n");',
     "for await (const line of console) {",
     "  const message = JSON.parse(line);",
     '  if (message.id === undefined || message.method === "session/prompt") continue;',
@@ -73,6 +77,7 @@ function conversingAgent(folder: string, input: AgentInput): string {
       `const way = ${JSON.stringify(input.way)};`,
       `const asked = ${JSON.stringify(input.asked)};`,
       `const envs = ${JSON.stringify(input.envs)};`,
+      `const pids = ${JSON.stringify(input.pids)};`,
       `const holder = ${JSON.stringify(input.holder)};`,
       `const index = ${JSON.stringify(`${input.store}/index.json`)};`,
       `const own = ${JSON.stringify(`${input.store}/conversations/${input.id}.db`)};`,
@@ -92,6 +97,8 @@ interface AgentInput {
   readonly asked: string;
   /** Where the delete notes the names of the variables it was started with, a line each time. */
   readonly envs: string;
+  /** Where its ACP side notes its pid and its parent's (the run's recorder) when it starts, a line each time. */
+  readonly pids: string;
   readonly holder: string;
   readonly id: string;
   readonly way: DeleteWay;

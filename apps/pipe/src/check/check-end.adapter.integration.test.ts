@@ -14,10 +14,11 @@ import type { ProcessRow } from "./check-processes.policy.ts";
 
 /*
  * How a run that is not kept ends, with its session as the edge: a session whose close reports what outlived it, or
- * whose close fails. This protects that the run's folder is never removed while a process of the run may still use
- * it, an end forced by a second stop signal included, and that such a folder notes who the run was, so a later check
- * can tell when it is gone; that an end that fails part way still answers, with the conversation not removed and why,
- * so the run's record is written; and that an end forced before the agent named its conversation says one may remain.
+ * fails, and whose processes a forced end does or does not end. This protects that the run's folder is never removed
+ * while a process of the run may still use it, and is removed by a forced end that ended them all; that a folder left
+ * notes who the run was, so a later check can tell when it is gone; that an end that fails part way still answers,
+ * with the conversation not removed and why, so the run's record is written; and that an end forced before the agent
+ * named its conversation says one may remain.
  */
 
 const CONVERSATION = "conversation-1";
@@ -47,10 +48,15 @@ async function withRunFolder(body: (runFolder: string) => Promise<void>): Promis
 
 const MARK = "SEATD_AGENT_CHECK_RUN=run-1";
 
+/** A run's session whose close is never done, for an end a second stop signal forces. */
+function neverClosed(): Promise<readonly ProcessRow[]> {
+  return Promise.withResolvers<readonly ProcessRow[]>().promise;
+}
+
 function enderFor(
   runFolder: string,
   close: () => Promise<readonly ProcessRow[]>,
-  conversation: string | undefined,
+  session: { readonly conversation: string | undefined; readonly unended?: readonly ProcessRow[] },
 ): ReturnType<typeof enderOf> {
   return enderOf({
     check: shippedCheck(),
@@ -59,8 +65,8 @@ function enderFor(
     folder: runFolder,
     session: {
       close,
-      conversation: (): string | undefined => conversation,
-      seen: (): readonly ProcessRow[] => [OUTLIVER],
+      conversation: (): string | undefined => session.conversation,
+      endNow: (): readonly ProcessRow[] => session.unended ?? [],
       mark: MARK,
     },
     agent: NO_AGENT,
@@ -74,7 +80,9 @@ function noteOf(runFolder: string): unknown {
 
 test("a run's folder is left in place while a process of the run outlived its close", () =>
   withRunFolder(async (runFolder) => {
-    const ended = await enderFor(runFolder, () => Promise.resolve([OUTLIVER]), CONVERSATION).end();
+    const ended = await enderFor(runFolder, () => Promise.resolve([OUTLIVER]), {
+      conversation: CONVERSATION,
+    }).end();
 
     expect(fileIdentitySync(runFolder)).toBeDefined();
     expect(noteOf(runFolder)).toEqual({ pid: process.pid, mark: MARK, rows: [OUTLIVER] });
@@ -82,25 +90,32 @@ test("a run's folder is left in place while a process of the run outlived its cl
     expect(ended.conversation?.reason).toStartWith("1 process(es) of the run outlived it");
   }));
 
-test("an end forced by a second stop signal leaves the run's folder in place", () =>
+test("an end forced by a second stop signal that ended every process of the run removes its folder", () =>
   withRunFolder((runFolder) => {
-    const ended = enderFor(
-      runFolder,
-      () => Promise.withResolvers<readonly ProcessRow[]>().promise,
-      CONVERSATION,
-    ).force();
+    const ended = enderFor(runFolder, neverClosed, { conversation: CONVERSATION }).force();
+
+    expect(fileIdentitySync(runFolder)).toBeUndefined();
+    expect(ended).toMatchObject({ left: [], conversation: { id: CONVERSATION, isRemoved: false } });
+    return Promise.resolve();
+  }));
+
+test("an end forced while a process of the run cannot be ended leaves its folder, with a note naming it", () =>
+  withRunFolder((runFolder) => {
+    const ended = enderFor(runFolder, neverClosed, {
+      conversation: CONVERSATION,
+      unended: [OUTLIVER],
+    }).force();
 
     expect(fileIdentitySync(runFolder)).toBeDefined();
     expect(noteOf(runFolder)).toEqual({ pid: process.pid, mark: MARK, rows: [OUTLIVER] });
-    expect(ended.conversation).toMatchObject({ id: CONVERSATION, isRemoved: false });
+    expect(ended.left).toEqual([OUTLIVER]);
+    expect(ended.conversation?.reason).toStartWith("1 process(es) of the run outlived it");
     return Promise.resolve();
   }));
 
 test("an end forced before the agent named its conversation records that one may remain, not removed", () =>
   withRunFolder((runFolder) => {
-    const never = (): Promise<readonly ProcessRow[]> =>
-      Promise.withResolvers<readonly ProcessRow[]>().promise;
-    const ended = enderFor(runFolder, never, undefined).force();
+    const ended = enderFor(runFolder, neverClosed, { conversation: undefined }).force();
 
     expect(ended.conversation).toEqual({
       id: undefined,
@@ -113,11 +128,9 @@ test("an end forced before the agent named its conversation records that one may
 
 test("an end that fails part way answers with the conversation not removed and why, never throws", () =>
   withRunFolder(async (runFolder) => {
-    const ended = await enderFor(
-      runFolder,
-      () => Promise.reject(new Error("ps could not run")),
-      CONVERSATION,
-    ).end();
+    const ended = await enderFor(runFolder, () => Promise.reject(new Error("ps could not run")), {
+      conversation: CONVERSATION,
+    }).end();
 
     expect(ended.conversation).toEqual({
       id: CONVERSATION,

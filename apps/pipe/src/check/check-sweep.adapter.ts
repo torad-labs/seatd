@@ -21,7 +21,7 @@ import { type ProcessRow, stillRunning } from "./check-processes.policy.ts";
 
 /*
  * The folders of runs that are gone. A run that is not kept leaves its folder in place only when something of it may
- * still use it (a process outlived its end, or a second stop signal ended it first), and then notes in it who it was:
+ * still use it (a process outlived its end, or one a second stop signal killed did not go), and then notes who it was:
  * its pid, its environment mark and every process of it that it knew. The next check's start removes such a folder
  * once it can prove the run is gone: the folder is a private directory of this user named as a check's, the note is
  * a private file of this user's, the run's own process is not running, no process it knew is running (by pid and

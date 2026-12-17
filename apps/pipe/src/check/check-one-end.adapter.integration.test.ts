@@ -1,11 +1,4 @@
 import { expect, test } from "bun:test";
-import {
-  arrayField,
-  isJsonRecord,
-  numberField,
-  parseJsonRecordLine,
-  stringField,
-} from "../acp/acp-json.policy.ts";
 import { folderNamesSync, readTextSync } from "../adapters/host-files/check-files.adapter.ts";
 import {
   conversationOf,
@@ -24,8 +17,9 @@ import { readRecords } from "./check-host.adapter.ts";
  * (`_check-run-scene.ts`). This protects that a stop signal ends the run through its own path at every moment the
  * run holds its lock, the moment it takes it included: the run writes its record, gives its lock back, so the next run
  * starts as if none had run, and exits 130, and one that came while the scenarios ran asks the agent's delete once;
- * that a run whose end fails part way still writes its record, saying why its conversation was not deleted; and that
- * the folder a forced end leaves is removed by the next check's start once that run is gone.
+ * that a second stop signal ends every process of the run, the agent, its recorder and the translator, removes the
+ * run's folder and exits promptly; and that a run whose end fails part way still writes its record, saying why its
+ * conversation was not deleted.
  */
 
 const TEST_MS = 90_000;
@@ -35,8 +29,12 @@ const QUICK = { deleteMs: 100, isHanging: false };
 const ENDS_WITHIN_MS = 10_000;
 const SIGNAL_GAP_MS = 200;
 const RUN_FOLDER = /^seatd-check-/u;
-/** How long what a forced end left of the run is given to end by itself before the test ends it. */
-const LINGER_MS = 5000;
+/** The run's processes the test knows by pid: the agent, its recorder and the translator. */
+const RUN_PROCESSES = 3;
+/** How soon a killed process is gone once its parent took it back. */
+const GONE_MS = 2000;
+/** How soon after the second stop signal a forced run must exit, ending its processes included. */
+const PROMPT_MS = 3000;
 
 /** Waits until `isDone` holds, looking every millisecond, or `deadline` passes; answers whether it held. */
 async function whenSeen(isDone: () => boolean, deadline: number): Promise<boolean> {
@@ -64,47 +62,27 @@ function runFoldersIn(folder: string): readonly string[] {
   return (folderNamesSync(folder) ?? []).filter((name) => RUN_FOLDER.test(name));
 }
 
-/** The run's pid and the processes of it the note in a left run folder names, as pid and command line. */
-function notedOf(runFolder: string): readonly { readonly pid: number; readonly args: string }[] | undefined {
-  const note = parseJsonRecordLine(readTextSync(`${runFolder}/seatd-check-left.json`) ?? "");
-  const pid = numberField(note, "pid");
-  if (note === undefined || pid === undefined) {
+/** The pid of the running process `pid`'s parent, or undefined when none runs. */
+function parentOf(pid: number): number | undefined {
+  const shown = Bun.spawnSync(["ps", "-o", "ppid=", "-p", String(pid)], { stdout: "pipe", stderr: "ignore" });
+  const parent = Number(shown.stdout.toString().trim());
+  if (!(Number.isSafeInteger(parent) && parent > 1)) {
     return undefined;
   }
-  const rows = arrayField(note, "rows")
-    .filter((row) => isJsonRecord(row))
-    .map((row) => ({ pid: numberField(row, "pid") ?? 0, args: stringField(row, "args") ?? "" }));
-  return [{ pid, args: "" }, ...rows];
+  return parent;
 }
 
-/** The command line of the running process `pid`, or undefined when none runs. */
-function argsOf(pid: number): string | undefined {
-  const shown = Bun.spawnSync(["ps", "-ww", "-o", "args=", "-p", String(pid)], {
-    stdout: "pipe",
-    stderr: "ignore",
-  });
-  const args = shown.stdout.toString().trim();
-  if (args === "") {
-    return undefined;
+/** The run's agent, its recorder and the translator over that, as the agent noted itself and ps shows the rest. */
+function runPidsOf(pidsFile: string): readonly number[] {
+  const noted = linesOf(pidsFile).at(0);
+  if (!Array.isArray(noted)) {
+    return [];
   }
-  return args;
-}
-
-/**
- * Ends what a forced end left running of the run in `runFolder`, as the person would, each only while its pid still
- * runs the command line the note gives; answers the command lines that were still running.
- */
-function endNoted(runFolder: string): readonly string[] {
-  const running = (notedOf(runFolder) ?? []).filter((row) => row.args !== "" && argsOf(row.pid) === row.args);
-  for (const row of running) {
-    process.kill(row.pid, "SIGKILL");
+  const [agent, recorder] = noted.filter((pid): pid is number => typeof pid === "number");
+  if (agent === undefined || recorder === undefined) {
+    return [];
   }
-  return running.map((row) => row.args);
-}
-
-/** Whether the run's process and every process the note in a left run folder names have ended. */
-function isRunGone(runFolder: string): boolean {
-  return notedOf(runFolder)?.every((row) => !isRunning(row.pid)) === true;
+  return [agent, recorder, parentOf(recorder) ?? 0];
 }
 
 test(
@@ -127,49 +105,33 @@ test(
 );
 
 test(
-  "the folder a forced end leaves is removed by the next check's start once that run is gone",
+  "two stop signals end every process of the run, remove its folder and exit at once",
   () =>
-    inFolder("seatd-check-swept-test-", async (folder) => {
+    inFolder("seatd-check-forced-end-test-", async (folder) => {
       const scene = await forgetScene(folder, { way: QUICK, forgetMs: undefined, bun: process.execPath });
       const forced = startCheck(folder, scene);
       const own = `${scene.store}/conversations/${scene.id}.db`;
       const isOpened = await until(() => readTextSync(own) !== undefined, Date.now() + WAIT_MS);
+      const pids = runPidsOf(scene.pids);
       // The first ends the scenarios and starts closing the session, which takes seconds; the second lands in it.
       forced.kill("SIGTERM");
       await Bun.sleep(SIGNAL_GAP_MS);
+      const second = performance.now();
       forced.kill("SIGTERM");
       const code = await exitWithin(forced, ENDS_WITHIN_MS);
-      const left = runFoldersIn(folder);
-      await until(() => left.every((name) => isRunGone(`${folder}/${name}`)), Date.now() + LINGER_MS);
-      const lingering = left.flatMap((name) => endNoted(`${folder}/${name}`));
-      if (lingering.length > 0) {
-        process.stderr.write(
-          `still running ${String(LINGER_MS)} ms after the forced end: ${lingering.join("; ")}\n`,
-        );
-      }
-      const isGone = await until(
-        () => left.every((name) => isRunGone(`${folder}/${name}`)),
-        Date.now() + WAIT_MS,
-      );
+      const endedMs = Math.round(performance.now() - second);
+      process.stderr.write(`the forced run exited ${String(endedMs)} ms after its second stop signal\n`);
+      // A process killed is gone once the system has taken it back from its parent, a moment after.
+      const isGone = await until(() => pids.every((pid) => !isRunning(pid)), Date.now() + GONE_MS);
 
-      expect({ isOpened, code, left: left.length, isGone }).toEqual({
+      expect({ isOpened, code, pids: pids.length, isGone, folders: runFoldersIn(folder) }).toEqual({
         isOpened: true,
         code: INTERRUPTED_EXIT,
-        left: 1,
+        pids: RUN_PROCESSES,
         isGone: true,
+        folders: [],
       });
-      await startCheck(folder, scene).exited;
-      const remaining = runFoldersIn(folder);
-      // The next run's own folder is removed at its end, unless a process of it outlived the end, as can happen under
-      // load; then it is left with its own note, for the run after.
-      const unnoted = remaining.filter(
-        (name) => readTextSync(`${folder}/${name}/seatd-check-left.json`) === undefined,
-      );
-
-      expect({ isLeftRemoved: left.every((name) => !remaining.includes(name)), unnoted }).toEqual({
-        isLeftRemoved: true,
-        unnoted: [],
-      });
+      expect(endedMs).toBeLessThan(PROMPT_MS);
     }),
   TEST_MS,
 );
