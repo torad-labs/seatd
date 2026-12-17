@@ -224,10 +224,7 @@ function readyChannelMessage(
       used = true;
       let outcome: MessageChannelOutcome;
       if (selected.kind === "pipe" && deps.pipeInputs !== undefined) {
-        outcome = await sendOverPipeInput(deps.pipeInputs, context.recipient, {
-          fallback: selected,
-          reservedAt: context.reservedAt,
-        });
+        outcome = await sendOverPipeInput(deps.pipeInputs, context.recipient, { fallback: selected });
       } else if (selected.kind === "selected") {
         outcome = await context.sender.send(selected.request);
       } else {

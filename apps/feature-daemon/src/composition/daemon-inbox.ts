@@ -157,7 +157,6 @@ function buildInbox(deps: InboxWiringDeps): InboxRuntime {
       seats: seatsGraph.seats,
       harnessOf: seatsGraph.harnessOf,
       transcripts,
-      clock: base.clock,
       newId: (): string => base.ids.uuid(),
     }),
     inbox: base.storage.turnInbox,

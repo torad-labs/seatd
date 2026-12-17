@@ -16,7 +16,6 @@ import { TURN_DEADLINE_MS, turnTo } from "./_pipe-turn.ts";
 
 const SEAT = "desk";
 const SESSION = "5e55a0f0-0000-4000-8000-000000000001";
-const AFTER_START_MS = 1;
 /** The daemon's hold of a launcher's ask, and its window after that, on its clock (seat-pipe-input.service.ts). */
 const HOLD_MS = 4000;
 const GONE_AFTER_MS = 6000;
@@ -60,7 +59,6 @@ test(
       },
       { what: "the pipe seat running" },
     );
-    daemon.root.clock.advance(AFTER_START_MS);
     expect(["actuated", "confirmed"]).toContain(await turnTo(daemon, { seat: SEAT, words: "taken" }));
 
     process.kill(desk.process.pid, "SIGSTOP");
