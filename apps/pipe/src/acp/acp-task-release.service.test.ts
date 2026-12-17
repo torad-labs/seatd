@@ -61,6 +61,38 @@ test("a stop seen on the call's row ends the task agy left of that call as stopp
   expect(endsOf(scene, taskRow ?? "")).toEqual(["stopped"]);
 });
 
+test.each([
+  { said: "completed", reads: "completed" },
+  { said: "failed", reads: "failed" },
+] as const)(
+  "a command agy left running ends its task's row at agy's $said for its call, while agy's step goes on, and agy's later notice of the task adds no end",
+  ({ said, reads }) => {
+    const scene = sceneOf();
+    beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP });
+    answerCall(scene, { id: "call-a", text: leftRunningText(STEP_A, SLEEP) });
+    const taskRow = rowsOf(scene, taskName(STEP_A))[0] ?? "";
+    expect(listedRows(scene)).toEqual([taskRow]);
+
+    // The turn is still open: agy's step thinks on, and the call's own end is the command's.
+    answerCall(scene, { id: "call-a", text: "exit", status: said });
+    expect(endsOf(scene, taskRow)).toEqual([reads]);
+    expect(listedRows(scene)).toEqual([]);
+    const notice = { status: said, summary: "exit" } as const;
+    expect(scene.drawer.completeExternalTask(taskName(STEP_A), notice)).toBe(false);
+    expect(endsOf(scene, taskRow)).toEqual([reads]);
+  },
+);
+
+test("agy's word that only says again a call was left running ends nothing", () => {
+  const scene = sceneOf();
+  beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP });
+  answerCall(scene, { id: "call-a", text: leftRunningText(STEP_A, SLEEP) });
+  const taskRow = rowsOf(scene, taskName(STEP_A))[0] ?? "";
+  answerCall(scene, { id: "call-a", text: leftRunningText(STEP_A, SLEEP) });
+  expect(endsOf(scene, taskRow)).toEqual([]);
+  expect(listedRows(scene)).toEqual([taskRow]);
+});
+
 test("a pending stop of the task and a failed call do not prove the command ended", () => {
   const scene = sceneOf();
   beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP });

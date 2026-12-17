@@ -178,11 +178,13 @@ interface ExternalTaskCompletion {
   readonly shouldRetire?: boolean | undefined;
 }
 
-// A failure after TERM is the call's outcome, not evidence of a group exit. Keep it on the invocation, since
-// either row may have been stopped. The stop's existing group watch confirms the end even after the turn closes.
-const pendingFailures = new WeakMap<TaskLifecycle, ExternalTaskCompletion>();
-
-/** Nothing while the command may still be running. A verified exit releases the outcome agy already reported. */
+/**
+ * How a row ends, or nothing while the command may still be running. A row whose command a stop was seen to end reads
+ * stopped. For a launch a stop of this session signalled, a failure `agy` reports is what the signal did, at once or
+ * after the stop sees the group gone: the row stays listed until the stop's own watch sees the group gone, which it
+ * does even after the turn closes, and then reads stopped. A success `agy` reports is the command's own: it finished
+ * before the signal took effect, and its row reads completed.
+ */
 function confirmedEnd(
   state: DrawerState,
   taskId: string,
@@ -194,10 +196,9 @@ function confirmedEnd(
   const record = lifecycleOfName(state, taskId);
   if (record?.signalledLaunch !== undefined && record.launch === record.signalledLaunch) {
     if (isStopped || end.status === "unreported") {
-      return pendingFailures.get(record) ?? { ...end, status: "stopped" };
+      return { ...end, status: "stopped" };
     }
     if (end.status === "failed") {
-      pendingFailures.set(record, end);
       moveLifecycle(record, "interrupted");
       return undefined;
     }
@@ -220,7 +221,6 @@ function noteRowEnded(state: DrawerState, name: string): void {
   if (isCallRow && hasLiveTask) {
     return;
   }
-  pendingFailures.delete(record);
   moveLifecycle(record, "ended");
 }
 

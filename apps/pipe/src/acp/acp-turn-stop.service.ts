@@ -15,7 +15,7 @@ import { abandonAwaitedStops, awaitSubagentStop, closeEndWatches } from "./acp-s
 import { type LaunchBinding, launchOf } from "./acp-task-launch.service.ts";
 import { isOwnRow, lifecycleOfName, lifecycleOfRow, siblingRowOf } from "./acp-task-lifecycle.service.ts";
 import type { TaskLifecycle } from "./acp-task-lifecycle.types.ts";
-import { endReportedLate } from "./acp-task-unreported.service.ts";
+import { endReportedLate, forgetUnreportedEnds } from "./acp-task-unreported.service.ts";
 import type { DrawerState, SubagentStopWaiter } from "./acp-turn-drawer.types.ts";
 import { type ExternalTaskRegistration, registerTrackedTask } from "./acp-turn-external-tasks.service.ts";
 import { isUngrantedCommand } from "./acp-turn-leave.service.ts";
@@ -161,6 +161,7 @@ function relistBackgroundTasks(state: DrawerState): void {
 
 function closeTasks(state: DrawerState): void {
   closedDrawers.add(state);
+  forgetUnreportedEnds(state);
   // A connection can close before the turn ends. Do not carry a command the agent never had leave to run.
   for (const faceId of state.unansweredToolUses) {
     if (isUngrantedCommand(state, faceId)) {
