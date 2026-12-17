@@ -28,6 +28,8 @@ import { readRecords } from "./check-host.adapter.ts";
 const TEST_MS = 90_000;
 const INTERRUPTED_EXIT = 130;
 const WAIT_MS = 60_000;
+/** A bound of the run's own that the test never reaches: only the stop signal ends the run it is given to. */
+const UNBOUND_MS = 600_000;
 const QUICK = { deleteMs: 100, isHanging: false };
 const RUN_FOLDER = /^seatd-check-/u;
 /** The run's processes the test knows by pid: the agent, its recorder and the translator. */
@@ -204,14 +206,22 @@ test(
   "a stop signal while the scenarios run writes the record, gives the lock back and exits 130",
   () =>
     inFolder("seatd-check-stopped-test-", async (folder) => {
-      const scene = await forgetScene(folder, { way: QUICK, forgetMs: undefined, bun: process.execPath });
+      // The run's own bounds on its start and on a scenario are far past the test, so that nothing but the stop signal
+      // ends it, however slowly the agent starts.
+      const scene = await forgetScene(folder, {
+        way: QUICK,
+        forgetMs: undefined,
+        bun: process.execPath,
+        bounds: { startMs: UNBOUND_MS, scenarioMs: UNBOUND_MS },
+      });
       const check = startCheck(folder, scene);
-      const own = `${scene.store}/conversations/${scene.id}.db`;
-      const isOpened = await until(() => readTextSync(own) !== undefined, Date.now() + WAIT_MS);
+      // The signal is sent once the agent has been sent the first scenario's message: the run has seen the conversation
+      // open and is waiting on the scenario, so it ends through the scenarios' path, not before they began.
+      const isPrompted = await until(() => readTextSync(scene.prompted) !== undefined, Date.now() + WAIT_MS);
       check.kill("SIGINT");
 
-      expect({ isOpened, code: await exitWithin(check, WAIT_MS) }).toEqual({
-        isOpened: true,
+      expect({ isPrompted, code: await exitWithin(check, WAIT_MS) }).toEqual({
+        isPrompted: true,
         code: INTERRUPTED_EXIT,
       });
       expect(lockOf(scene)).toBeUndefined();

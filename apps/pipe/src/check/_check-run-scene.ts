@@ -41,6 +41,8 @@ interface ForgetScene {
   readonly asked: string;
   readonly envs: string;
   readonly pids: string;
+  /** Where the scripted agent notes each prompt it is sent: a line each, the first once a scenario has begun. */
+  readonly prompted: string;
   /** Where the check's own error stream is written. */
   readonly stderr: string;
   readonly holder: string;
@@ -57,6 +59,8 @@ async function forgetScene(
   input: {
     readonly way: DeleteWay;
     readonly forgetMs: number | undefined;
+    /** Bounds that replace the short ones, for a run that only a stop signal may end. */
+    readonly bounds?: { readonly startMs: number; readonly scenarioMs: number } | undefined;
     /** The Bun the check and the scripted agent run on. */
     readonly bun: string;
   },
@@ -67,6 +71,7 @@ async function forgetScene(
     asked: `${folder}/asked.jsonl`,
     envs: `${folder}/delete-envs.jsonl`,
     pids: `${folder}/agent-pids.jsonl`,
+    prompted: `${folder}/agent-prompts.txt`,
     stderr: `${folder}/check-stderr.log`,
     holder: `${folder}/holder.pid`,
     id: crypto.randomUUID(),
@@ -76,7 +81,7 @@ async function forgetScene(
   makeFolderSync(scene.root);
   await Bun.write(`${scene.store}/conversations/${crypto.randomUUID()}.db`, "another conversation");
   await Bun.write(`${scene.store}/index.json`, JSON.stringify(["another"]));
-  const check = { times: { ...SHORT_TIMES.times, forgetMs: input.forgetMs } };
+  const check = { times: { ...SHORT_TIMES.times, ...input.bounds, forgetMs: input.forgetMs } };
   await Bun.write(
     `${scene.root}/harness-profiles.json`,
     JSON.stringify([{ provider: "claude", pipeHarnessMap: { harnesses: { antigravity: { check } } } }]),
