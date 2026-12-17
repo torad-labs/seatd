@@ -329,7 +329,7 @@ name both: a pass with one named says nothing of the other, and a
 
 ### The session model
 
-`seatd-pipe`'s ACP translator has two generated checks in `apps/pipe/src/acp`.
+`seatd-pipe`'s ACP translator has three generated checks in `apps/pipe/src/acp`.
 
 - `acp-session-model.service.test.ts` drives the real `runAcpSession`, with
   steering on as in production, through random orderings of what Desktop and
@@ -378,6 +378,18 @@ name both: a pass with one named says nothing of the other, and a
   second test counts, over a fixed seed, how many runs reach each interleaving
   the model names (`_acp-session-model-coverage.ts`), and fails if one is never
   reached.
+- `acp-turn-background-model.service.test.ts` drives the real `runAcpSession`
+  through one person's turn in which `agy` makes a step of calls, some sent to
+  the background in words the translator knows or not, in the orders `agy`'s
+  loop allows (`_acp-background-turn-model.ts`). It holds that the turn ends
+  once `agy` replied with no card open, whatever is still running, and not
+  before, that the next message is given to `agy`, and that every call's card
+  is answered once. Replay a failure with
+  `ACP_BACKGROUND_MODEL_SEED=<seed>`. The law the end rests on, that `agy`
+  writes no step while a call of the step before has no result, is checked
+  against the conversations `agy` recorded on a machine by
+  `bun scripts/agy-reply-law.ts [brain folder]`, which prints counts and exits
+  non-zero on a breach. Run it after `agy` updates.
 - `acp-session-model-checks.service.test.ts` tests the checker alone: for each
   invariant, a hand-built trace that breaks it and nothing else, and for the
   exceptions, that each excuses only the request or message it concerns.

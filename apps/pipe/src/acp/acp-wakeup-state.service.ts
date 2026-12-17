@@ -43,6 +43,8 @@ interface WakeupState {
   replySettleTimer: ReturnType<typeof setTimeout> | undefined;
   pendingReplyContent: string | undefined;
   pendingReplyDrawn: string;
+  /** Desktop said a person's message waits for the running turn to end; forgotten when a turn begins or ends. */
+  isMessageWaiting: boolean;
   /** The end of a reply drawn from `agy`'s transcript, which ACP may still repeat after the turn ended. */
   lateReplyTail: string;
   hasReadLateReply: boolean;
@@ -241,6 +243,7 @@ function createWakeupState(session: AcpSessionState): WakeupState {
     replySettleTimer: undefined,
     pendingReplyContent: undefined,
     pendingReplyDrawn: "",
+    isMessageWaiting: false,
     lateReplyTail: "",
     hasReadLateReply: false,
   };
