@@ -13,7 +13,8 @@ import { forgetConversation } from "./check-forget.adapter.ts";
 /*
  * Asking the agent's own delete for a run's conversation, against scripted agents. This protects that the agent is
  * asked with the shipped command and the conversation's id as one argument, and that a delete that fails, or an agent
- * that cannot be started, is answered as not removed, never thrown, so the run still writes its record.
+ * that cannot be started, is answered as not removed with the reason, never thrown, so the run still writes its
+ * record.
  */
 
 /** The shipped check of agy. */
@@ -49,16 +50,21 @@ function scriptedAgent(folder: string, code: number): string {
 
 test("the agent is asked with its own delete command and the conversation's id as one argument", () =>
   inFolder(async (folder) => {
-    const isRemoved = await forgetConversation(CHECK, { agent: scriptedAgent(folder, 0), id: ID, env: {} });
+    const notRemovedBecause = await forgetConversation(CHECK, {
+      agent: scriptedAgent(folder, 0),
+      id: ID,
+      env: {},
+    });
 
-    expect(isRemoved).toBe(true);
+    expect(notRemovedBecause).toBeUndefined();
     expect(readTextSync(`${folder}/asked`)).toBe(`conversations\nclean\n--yes\n${ID}\n`);
   }));
 
-test("a delete that fails, or an agent that cannot start, is answered as not removed", () =>
+test("a delete that fails, or an agent that cannot start, is answered as not removed, saying why", () =>
   inFolder(async (folder) => {
     const failing = await forgetConversation(CHECK, { agent: scriptedAgent(folder, 1), id: ID, env: {} });
     const missing = await forgetConversation(CHECK, { agent: `${folder}/no-such-agent`, id: ID, env: {} });
 
-    expect({ failing, missing }).toEqual({ failing: false, missing: false });
+    expect(failing).toBe(`${folder}/agy conversations clean --yes ${ID} exited 1`);
+    expect(missing).toStartWith(`${folder}/no-such-agent conversations clean --yes ${ID} exited`);
   }));

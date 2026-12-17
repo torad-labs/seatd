@@ -5,6 +5,7 @@ import {
 } from "../adapters/host-files/check-files.adapter.ts";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
 import { writePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
+import { heldBackBy } from "./check-conversation.policy.ts";
 import { SCENARIO_NAMES } from "./check-data.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
 import { forgetConversation } from "./check-forget.adapter.ts";
@@ -95,30 +96,53 @@ function closerOf(session: RunningSession): () => Promise<readonly ProcessRow[]>
 
 /**
  * What a run leaves once it ended: its folder is removed unless kept, and the agent is asked to delete the
- * conversation the run created, by the id the agent gave its own `session/new`; a kept run keeps both. Answers that
- * conversation, and whether the agent removed it.
+ * conversation the run created, by the id the agent gave its own `session/new`, unless the run is kept or a process
+ * of it outlived its end (`left`). Answers that conversation, whether the agent removed it, and why not.
  */
+async function forgetOnce(
+  run: OneRun,
+  input: {
+    readonly folder: string;
+    readonly session: RunningSession;
+    readonly agent: string;
+    readonly left: readonly ProcessRow[];
+  },
+): Promise<ConversationMark | undefined> {
+  if (run.keep === undefined) {
+    removeFolderSync(input.folder);
+  }
+  const id = input.session.conversation();
+  if (id === undefined) {
+    return undefined;
+  }
+  const held = heldBackBy({
+    isKept: run.keep !== undefined,
+    left: input.left.length,
+    agent: run.check.agent,
+  });
+  if (held !== undefined) {
+    return { id, isRemoved: false, reason: held };
+  }
+  const reason = await forgetConversation(run.check, { agent: input.agent, id, env: run.env });
+  return { id, isRemoved: reason === undefined, reason };
+}
+
+/** Forgets once, whoever asks first: the run's own end, or a signal to the check, however many arrive. */
 function forgetterOf(
   run: OneRun,
   input: { readonly folder: string; readonly session: RunningSession; readonly agent: string },
-): () => Promise<ConversationMark | undefined> {
-  return async (): Promise<ConversationMark | undefined> => {
-    const id = input.session.conversation();
-    if (run.keep !== undefined) {
-      if (id === undefined) {
-        return undefined;
-      }
-      return { id, isRemoved: false };
-    }
-    removeFolderSync(input.folder);
-    if (id === undefined) {
-      return undefined;
-    }
-    return { id, isRemoved: await forgetConversation(run.check, { agent: input.agent, id, env: run.env }) };
+): (left: readonly ProcessRow[]) => Promise<ConversationMark | undefined> {
+  let forgetting: Promise<ConversationMark | undefined> | undefined;
+  return (left: readonly ProcessRow[]): Promise<ConversationMark | undefined> => {
+    forgetting ??= forgetOnce(run, { ...input, left });
+    return forgetting;
   };
 }
 
-function onStopSignals(close: () => Promise<unknown>, forget: () => Promise<unknown>): () => void {
+function onStopSignals(
+  close: () => Promise<readonly ProcessRow[]>,
+  forget: (left: readonly ProcessRow[]) => Promise<unknown>,
+): () => void {
   const handler = (): void => {
     close()
       .then(forget)
@@ -169,8 +193,11 @@ async function runOne(run: OneRun, realAgent: string): Promise<ReportFacts> {
     });
   } finally {
     left = await close();
-    release();
-    conversation = await forget();
+    try {
+      conversation = await forget(left);
+    } finally {
+      release();
+    }
     if (run.keep !== undefined) {
       const runs = keptRunsText({ harness: run.check.harness, runs: result.runs });
       writePrivateFileSync(`${folder}/${KEPT_RUNS_FILE}`, new TextEncoder().encode(runs));

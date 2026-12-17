@@ -45,6 +45,8 @@ interface ConversationMark {
   readonly id: string;
   /** Whether the agent's own delete command removed it when the run ended; a kept run keeps it. */
   readonly isRemoved: boolean;
+  /** Why it is still in the agent's history, when it is. */
+  readonly reason: string | undefined;
 }
 
 interface CheckRecord {

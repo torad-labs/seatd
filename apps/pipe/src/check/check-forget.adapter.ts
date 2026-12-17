@@ -41,7 +41,10 @@ async function exitOf(
   }
 }
 
-/** Whether the agent's own delete command removed conversation `id`, run as the agent is run, within its time. */
+/**
+ * Asks the agent's own delete command to remove conversation `id`, run as the agent is run, within its time. Answers
+ * why the conversation is still in the agent's history, or undefined when the agent removed it.
+ */
 async function forgetConversation(
   check: AgentCheck,
   input: {
@@ -49,20 +52,26 @@ async function forgetConversation(
     readonly id: string;
     readonly env: Readonly<Record<string, string | undefined>>;
   },
-): Promise<boolean> {
+): Promise<string | undefined> {
+  if (check.forget.length === 0) {
+    return `the check names no delete command for ${check.agent}`;
+  }
   const args = forgetArgsOf(check.forget, input.id);
   if (args === undefined) {
-    return false;
+    return `${input.id} is not a plain conversation id, so no delete was asked`;
   }
-  const command = [input.agent, ...args];
-  const { code, said } = await exitOf(command, { env: input.env, limitMs: check.times.forgetMs });
+  const command = [input.agent, ...args].join(" ");
+  const { code, said } = await exitOf([input.agent, ...args], {
+    env: input.env,
+    limitMs: check.times.forgetMs,
+  });
   if (code === 0) {
-    return true;
+    return undefined;
   }
   process.stderr.write(
-    `seatd-pipe --check: ${command.join(" ")} exited ${String(code)}, so conversation ${input.id} is still in ${check.agent}'s history: ${scrubbedText(said).trim().slice(-KEPT_CHARACTERS)}\n`,
+    `seatd-pipe --check: ${command} exited ${String(code)}, so conversation ${input.id} is still in ${check.agent}'s history: ${scrubbedText(said).trim().slice(-KEPT_CHARACTERS)}\n`,
   );
-  return false;
+  return `${command} exited ${String(code)}`;
 }
 
 export { forgetConversation };

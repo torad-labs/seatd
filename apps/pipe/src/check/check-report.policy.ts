@@ -72,7 +72,7 @@ function conversationClause(record: CheckRecord): string {
   if (conversation.isRemoved) {
     return `; its ${name} conversation ${conversation.id} was deleted by ${name}'s own delete command`;
   }
-  return `; its ${name} conversation ${conversation.id} is still in ${name}'s history`;
+  return `; its ${name} conversation ${conversation.id} is still in ${name}'s history: ${conversation.reason ?? "no reason recorded"}`;
 }
 
 function closingLine(facts: ReportFacts): string {

@@ -33,7 +33,7 @@ function conversationJson(conversation: ConversationMark | undefined): JsonValue
   if (conversation === undefined) {
     return null;
   }
-  return { ...conversation };
+  return { id: conversation.id, isRemoved: conversation.isRemoved, reason: conversation.reason ?? null };
 }
 
 function conversationOf(raw: JsonRecord | undefined): ConversationMark | undefined {
@@ -42,7 +42,7 @@ function conversationOf(raw: JsonRecord | undefined): ConversationMark | undefin
   if (id === undefined || typeof isRemoved !== "boolean") {
     return undefined;
   }
-  return { id, isRemoved };
+  return { id, isRemoved, reason: stringField(raw, "reason") };
 }
 
 function recordLineOf(record: CheckRecord): string {
