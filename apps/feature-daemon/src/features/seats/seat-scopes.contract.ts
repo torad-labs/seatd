@@ -202,7 +202,7 @@ function memberCount(
 ): number {
   const read = world.membership.members(
     { id: of.launch.scope, leader: of.leader },
-    { processes: Number.MAX_SAFE_INTEGER, until: Number.MAX_SAFE_INTEGER },
+    { processes: Number.MAX_SAFE_INTEGER },
   );
   if (read.kind !== "known") {
     throw new Error(`the scope's members could not be read: ${JSON.stringify(read)}`);

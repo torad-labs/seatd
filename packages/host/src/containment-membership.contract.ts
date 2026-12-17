@@ -10,8 +10,6 @@ import type { Read } from "./process-facts.port.ts";
 
 /** A budget no containment of the suite's reaches. */
 const ROOMY = 64;
-/** Long enough for any read the suite makes. */
-const BUDGET_MS = 5000;
 /** How long a launch may take to place its process, as long as the pipe launcher waits for it (32-pipe-seats.md). */
 const ARRIVAL_MS = 20_000;
 /** How often a look for a launched process is made, as often as the pipe launcher looks. */
@@ -19,10 +17,7 @@ const LOOK_MS = 10;
 /** A test that waits for a launch has the arrival's time and some to spare. */
 const LAUNCH_TEST_MS = 30_000;
 
-const roomy = (): { readonly processes: number; readonly until: number } => ({
-  processes: ROOMY,
-  until: Date.now() + BUDGET_MS,
-});
+const roomy = (): { readonly processes: number } => ({ processes: ROOMY });
 
 /** The members a read knew, failing the test when it knew none. */
 function known(read: Read<Members>): Members {
@@ -81,24 +76,11 @@ function memberTests(makeWorld: () => ContainmentWorld): void {
 }
 
 function budgetTests(makeWorld: () => ContainmentWorld): void {
-  test("with a budget below its members is unreadable, never a short list", () =>
+  test("with a budget below its members is unreadable, saying so, never a short list", () =>
     inWorld(makeWorld, async (world: ContainmentWorld) => {
       const made = await world.contain();
-      const read = world.membership.members(made, {
-        processes: 1,
-        until: Date.now() + BUDGET_MS,
-      });
-      expect(read.kind).toBe("unreadable");
-    }));
-
-  test("with a budget whose time has passed is unreadable", () =>
-    inWorld(makeWorld, async (world: ContainmentWorld) => {
-      const made = await world.contain();
-      const read = world.membership.members(made, {
-        processes: ROOMY,
-        until: Date.now() - 1,
-      });
-      expect(read.kind).toBe("unreadable");
+      const read = world.membership.members(made, { processes: 1 });
+      expect(read.kind === "unreadable" && read.reason).toContain("more than its budget can read");
     }));
 }
 

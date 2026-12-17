@@ -301,9 +301,11 @@ turn), `quietMs` (rest between scenarios), `stopMs` (a turn the check stopped, t
 the step boundary it was written at). `forget` is the agent's own command that deletes one conversation, as
 arguments after the agent's program with `{session}` as one whole argument, once (for agy,
 `["conversations","clean","--yes","{session}"]`); `[]` asks nothing and leaves the conversation in the agent's
-history. An override may only rename the built-in command's words: it keeps as many arguments, `{session}` once, and
-every argument beginning with `-` must be one the built-in command holds. An added flag such as `--older-than`, or an
-added word, could delete more than the run's own conversation, so such a check is refused, with a `check-data`
+history. An override may only rename the built-in command's words, argument by argument: it keeps as many arguments,
+`{session}` and every flag (an argument beginning with `-`) exactly where the built-in command has them, and in a word's
+place only a word. An added flag such as `--older-than`, a flag dropped or swapped (such as `--yes`, whose absence
+lets the agent ask instead), or a word where `{session}` goes could delete more than the run's own conversation, or
+another one, so such a check is refused, with a `check-data`
 warning saying which argument and why, and nothing is run or deleted. A harness with no built-in check may give only
 `[]`. The check never writes the agent's store itself. The pipe reads `<root>/harness-profiles.json` afresh on each check, so no reload
 is needed. The daemon only accepts the key; it never reads its content.

@@ -17,12 +17,13 @@ export interface Members {
   readonly pids: readonly number[];
 }
 
-/** How much one read of a containment's members may cost. */
+/**
+ * How much one read of a containment's members may cost, counted in the processes it reads. Never in time: a busy host
+ * takes time from a read that is doing no more work, and a read that finished is the answer however long it took.
+ */
 export interface MemberBudget {
   /** Past this many members the answer is `unreadable`, never a short list. */
   readonly processes: number;
-  /** A clock time in ms. Past it the answer is `unreadable`. */
-  readonly until: number;
 }
 
 /** Which containment: its id, and the leader the containment was made for, which must be in it. */

@@ -9,9 +9,8 @@ import { summedUseOf } from "./summed-use.ts";
  * scan reads them, each one's use summed. No cap is held, so none is reported.
  */
 
-/** A seat's members, read for its use: more than one seat holds, within a look's time on a loaded host. */
+/** A seat's members, read for its use: more than one seat holds. */
 const MEMBER_PROCESSES = 4096;
-const MEMBER_MS = 1000;
 
 /** What session usage reads: the host's processes, and who is in a scope by session membership. */
 interface SessionUsageDeps {
@@ -22,7 +21,7 @@ interface SessionUsageDeps {
 function useOf(deps: SessionUsageDeps, leader: ScopeLeader): Result<ScopeUse, string> {
   const members = deps.membership.members(
     { id: leader.scope, leader: leader.pid },
-    { processes: MEMBER_PROCESSES, until: Date.now() + MEMBER_MS },
+    { processes: MEMBER_PROCESSES },
   );
   if (members.kind !== "known") {
     return err(`the processes of ${leader.scope} could not be read: ${JSON.stringify(members)}`);

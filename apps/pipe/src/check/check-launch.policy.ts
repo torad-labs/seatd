@@ -1,21 +1,16 @@
 import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
-import { isInSeatdNamespace } from "@seatd/protocol/seatd-environment";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { AgentCheck } from "./check-data.types.ts";
+import { type CheckEnv, variableOf, variablesOf } from "./check-env.policy.ts";
 
 /*
  * How a check run starts the translator: as Desktop starts it for a session on the agent, from this build, with the
- * agent check's launch arguments, in a folder of the run's own. The environment keeps what the agent needs (its
- * login lives in the person's home) and drops what would tie the run to a session or seat that is running: Desktop's
- * and Claude Code's session variables, seatd's own, and Claude's credentials. Claude's config folder is the run's,
- * so no hook, setting or session record of the person's is read or written.
+ * agent check's launch arguments, in a folder of the run's own. The environment is the run's (`check-env.policy.ts`),
+ * which keeps what the agent needs (its login lives in the person's home) and holds nothing that ties the run to a
+ * session or seat that is running. Claude's config folder is the run's, so no hook, setting or session record of the
+ * person's is read or written.
  */
 
-/**
- * Names that tie a process to a running Desktop session, a Claude Code session or a Splice peer; seatd's own, which tie
- * it to a seat, are every name in seatd's namespace (`isInSeatdNamespace`).
- */
-const SESSION_VARIABLES = /^(?:CLAUDE_CODE_|CLAUDECODE|CLAUDE_AGENT|SPLICE_|ANTHROPIC_)/u;
 const PATH_VARIABLE = "PATH";
 const CONFIG_FOLDER_VARIABLE = "CLAUDE_CONFIG_DIR";
 /** Set on the check's own translator, so its start never asks for a check of its own. */
@@ -49,7 +44,7 @@ function translatorArgvOf(self: SelfCommand, check: AgentCheck): readonly string
 }
 
 function translatorEnvOf(
-  env: Readonly<Record<string, string | undefined>>,
+  env: CheckEnv,
   input: {
     readonly folders: RunFolders;
     /** The run's own mark, inherited by everything started under the translator, by which the run finds it. */
@@ -60,15 +55,11 @@ function translatorEnvOf(
     readonly realAgentVariable: string;
   },
 ): Record<string, string> {
-  const kept: Record<string, string> = {};
-  for (const [name, value] of Object.entries(env)) {
-    if (value !== undefined && !SESSION_VARIABLES.test(name) && !isInSeatdNamespace(name)) {
-      kept[name] = value;
-    }
-  }
-  const path = [input.folders.bin, env.PATH].filter((part) => part !== undefined && part !== "").join(":");
+  const path = [input.folders.bin, variableOf(env, PATH_VARIABLE)]
+    .filter((part) => part !== undefined && part !== "")
+    .join(":");
   return {
-    ...kept,
+    ...variablesOf(env),
     [PATH_VARIABLE]: path,
     [CONFIG_FOLDER_VARIABLE]: input.folders.config,
     [CHECK_RUN_VARIABLE]: input.runMark,
