@@ -37,6 +37,27 @@ for await (const line of console) {
 }
 `;
 
+/** Reads on until a whole line passes `isLast`, or the stream ends, and returns what it read. */
+async function readUntil(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  isLast: (line: string) => boolean,
+): Promise<string> {
+  const decoder = new TextDecoder();
+  let text = "";
+  while (!text.split("\n").some(isLast)) {
+    const { done, value } = await reader.read();
+    if (done) {
+      return text;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return text;
+}
+
+/**
+ * Desktop's lines: a message, and once its turn's result is in, a model switch, an effort, a refused write and a
+ * settings read, so the switch's notifications come while the process is idle.
+ */
 async function fromTranslator(root: string, ends: End[]): Promise<readonly JsonRecord[]> {
   const agent = `${root}/agent`;
   await Bun.write(agent, AGENT);
@@ -50,25 +71,31 @@ async function fromTranslator(root: string, ends: End[]): Promise<readonly JsonR
     stderr: "pipe",
   });
   ends.push(ownChild(child));
-  const lines = [
+  const write = (lines: readonly JsonRecord[]): void => {
+    child.stdin.write(`${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+  };
+  write([
     controlLine("init", { subtype: "initialize" }),
     { type: "user", message: { role: "user", content: "Run this" } },
+  ]);
+  const reader = child.stdout.getReader();
+  const turn = await readUntil(reader, (line) => parseJsonRecordLine(line)?.type === "result");
+  write([
     controlLine("switch", { subtype: "set_model", model: "claude-antigravity--next" }),
     controlLine("effort", { subtype: "apply_flag_settings", settings: { effortLevel: "high" } }),
     controlLine("bad", { subtype: "apply_flag_settings", settings: { effortLevel: "low", unknown: true } }),
     controlLine("read", { subtype: "get_settings" }),
-  ];
-  child.stdin.write(`${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+  ]);
   await child.stdin.end();
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
+  const [rest, stderr, code] = await Promise.all([
+    readUntil(reader, () => false),
     new Response(child.stderr).text(),
     child.exited,
   ]);
   if (code !== 0) {
     throw new Error(`translator exited ${code}: ${stderr}`);
   }
-  return stdout
+  return `${turn}${rest}`
     .trim()
     .split("\n")
     .map((line) => {
