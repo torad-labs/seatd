@@ -65,8 +65,7 @@ function admitUser(state: AcpSessionState, line: JsonRecord, delivery?: PeerDeli
     } else {
       const queued = queuedEntryOf(state, line);
       if (queued !== undefined && delivery === undefined) {
-        const busy = isTurnInProgress(state);
-        closeOpenCardsForHuman(state, queued.line, busy);
+        closeOpenCardsForHuman(state, queued.line);
         if (stopsRunningWork(state, queued)) {
           interruptAcpTurn(state);
         }
@@ -89,6 +88,7 @@ function dispatchInputLine(state: AcpSessionState, rawLine: string, sealInbox: (
   } else if (kind === "control_request") {
     dispatchControlRequest(state, parsed, sealInbox);
   } else if (kind === "user") {
+    state.wakeup?.onHostMessage(parsed);
     admitUser(state, parsed);
   }
 }

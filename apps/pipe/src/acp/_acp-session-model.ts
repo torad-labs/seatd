@@ -48,7 +48,7 @@ interface ModelRun {
 
 function startModelRun(flags?: LaunchFlags, sendNowRows?: AcpSessionDeps["sendNowRows"]): ModelRun {
   return {
-    world: startModelSession(flags, sendNowRows),
+    world: startModelSession(flags, { sendNowRows }),
     messages: [],
     controls: [],
     lastAgentId: undefined,
@@ -300,4 +300,4 @@ function applyOp(run: ModelRun, op: ModelOp): void {
 }
 
 export type { ModelRun };
-export { applyOp, startModelRun };
+export { applyOp, openCards, startModelRun };

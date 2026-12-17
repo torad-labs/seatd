@@ -40,6 +40,24 @@ const QUIET_TURNS = 3;
 /** Past this many turns the session is busy forever, and the run says so instead of spinning. */
 const MAX_SETTLE_TURNS = 5000;
 
+/**
+ * What a run may add to the session: `agy`'s transcript, the clock its turns wait on and the time it reads, how long a
+ * reply settles, how long ACP's quiet takes to end a turn `agy` began over ACP, Desktop's SDK bridge, and the Send now
+ * table, as its own test gives it.
+ */
+type SessionExtras = Partial<
+  Pick<
+    AcpSessionDeps,
+    | "wakeupWatch"
+    | "turnTimer"
+    | "now"
+    | "replySettleMs"
+    | "unsolicitedIdleMs"
+    | "startSdkBridge"
+    | "sendNowRows"
+  >
+>;
+
 interface SessionEnd {
   isSettled: boolean;
 }
@@ -69,11 +87,8 @@ function sessionEndOf(
   return { end, session };
 }
 
-/** A session Desktop launched with `flags`; `sendNowRows` are the Send now table's, as its own test gives them. */
-function startModelSession(
-  flags: LaunchFlags = DEFAULT_FLAGS,
-  sendNowRows?: AcpSessionDeps["sendNowRows"],
-): ModelWorld {
+/** A session Desktop launched with `flags`, with `extras` added to what the session is given. */
+function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS, extras: SessionExtras = {}): ModelWorld {
   const core: LaunchWorld = { launches: [], trace: [], promptCount: 0, canStart: true, isOpenSlow: false };
   const logs: string[] = [];
   // The harness's own `agy` is never launched: each launch below is an `agy` of its own, as a relaunch is.
@@ -100,7 +115,7 @@ function startModelSession(
       retryWaitMs: NEVER_MS,
       cancelTimeoutMs: NEVER_MS,
       mcpCallTimeoutMs: NEVER_MS,
-      sendNowRows,
+      ...extras,
     },
     stdin.iterable,
   );
@@ -244,7 +259,7 @@ function initialize(world: ModelWorld, requestId: string): void {
   world.stdin.push(controlLine(requestId, { subtype: "initialize" }));
 }
 
-export type { ModelWorld };
+export type { ModelWorld, SessionExtras };
 export {
   agentReplies,
   closeAndSettle,
@@ -253,6 +268,7 @@ export {
   exitAgent,
   finishPrompt,
   initialize,
+  isHolding,
   liveAgent,
   liveLaunch,
   settle,

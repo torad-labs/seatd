@@ -10,11 +10,14 @@ import fc from "fast-check";
  * stream a thought at any point. A call `agy` asks leave for runs only once Desktop gave it. Desktop may say a
  * message waits at any point. `_acp-background-turn-run.ts` plays an order through the real translator; what ACP says
  * after the reply it plays before the settle wait could pass, as ACP lagging the transcript, its own text of the
- * reply coming after it, since ACP tells all in `agy`'s order.
+ * reply coming after it, since ACP tells all in `agy`'s order; a reply with no text has nothing of its own to come
+ * after, so ACP says all of its step first, as in every capture of a real `agy`. Then nothing further arrives on
+ * either channel, and the turn must have ended within two settle waits, with no turn of `agy`'s own begun.
  *
  * Outside the model: the launch witness (its tests are `acp-turn-background-end.service.integration.test.ts`), a
- * message steered into the turn, Stop, `agy` exiting, and an ACP announcement later than the settle wait after the
- * reply, which comes after the turn ended and is drawn as a turn `agy` began on its own.
+ * message steered into the turn, Stop, `agy` exiting, an ACP announcement later than the settle wait after the
+ * reply, which comes after the turn ended and is drawn as a turn `agy` began on its own, and `agy` going on past its
+ * reply by itself (`acp-turn-background-late.service.test.ts`).
  */
 
 const CALL_KINDS = ["foreground", "background", "schedule", "unspoken"] as const;
@@ -39,6 +42,11 @@ interface TurnScript {
   readonly hasThought: boolean;
   /** The turn first has a step of one foreground command, done before the drawn step. */
   readonly hasFirstStep: boolean;
+  /**
+   * `agy` ends its last step with no text while its background work runs, waiting for that work to wake it (as a
+   * real `agy` did with a background `sleep`): the reply is empty.
+   */
+  readonly isReplyEmpty: boolean;
   /** What comes after the reply comes once Desktop saw the turn end, or at once. */
   readonly isEndAwaited: boolean;
   /** Where each event falls among those `agy` and Desktop could send next. */
@@ -52,6 +60,7 @@ const turnScriptArb: fc.Arbitrary<TurnScript> = fc.record({
   hasWaiting: fc.boolean(),
   hasThought: fc.boolean(),
   hasFirstStep: fc.boolean(),
+  isReplyEmpty: fc.boolean(),
   isEndAwaited: fc.boolean(),
   ranks: fc.array(fc.nat(), { minLength: RANKS, maxLength: RANKS }),
 });

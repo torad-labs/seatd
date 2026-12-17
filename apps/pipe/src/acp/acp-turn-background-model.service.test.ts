@@ -7,12 +7,12 @@ import { playTurn } from "./_acp-background-turn-run.ts";
  * The generated model of a person's turn on `agy` while commands run in the background (`_acp-background-turn-model.ts`):
  * a step of calls, each run in the foreground, sent to the background, a schedule, or told in words the translator
  * has never seen, maybe after a step of one foreground command, its two channels in any order `agy`'s own loop
- * allows, ACP's announcements and thoughts included after the reply, played through the real `runAcpSession`
- * (`_acp-background-turn-run.ts`). Its invariants: no end before `agy` replies; once it replied, one end, whatever
- * calls are still open and whatever ACP says after, and the person's next message given to `agy`; every card answered
- * once, a foreground one with its own output. The whole-session model (`acp-session-model.service.test.ts`) has no transcript, so this turn
- * is outside it; what this one leaves out is in the model's header. `ACP_BACKGROUND_MODEL_SEED` replays a seed, which
- * is in the property's name.
+ * allows, ACP's announcements and thoughts included after the reply, played through the real `runAcpSession` on a
+ * manual clock (`_acp-background-turn-run.ts`). Its invariants: no end before `agy` replies; once it replied and
+ * nothing further arrives, one end within two settle waits, whatever calls are still open and whatever ACP said after,
+ * the session at rest with no turn of `agy`'s own begun, and the person's next message given to `agy`; every card
+ * answered once, a foreground one with its own output; the reply's text shown once, ACP's copy of it never. What this
+ * model leaves out is in its header. `ACP_BACKGROUND_MODEL_SEED` replays a seed, which is in the property's name.
  */
 
 const RUNS = 200;
@@ -94,6 +94,8 @@ const SITUATIONS: Readonly<Record<string, Situation>> = {
   "ACP streams a thought after the reply": (_: TurnScript, order: readonly TurnEvent[]): boolean =>
     at(order, "thought") > at(order, "reply"),
   "a turn of two steps": (script: TurnScript): boolean => script.hasFirstStep,
+  "agy ends its step in silence while its background work runs": (script: TurnScript): boolean =>
+    script.isReplyEmpty && script.calls.some((kind) => kind !== "foreground"),
 };
 
 test(
@@ -115,6 +117,26 @@ test(
   },
   TIMEOUT_MS,
 );
+
+/**
+ * What a real `agy` did with a background `sleep`: it ended its step with no text, waiting for the command to wake it.
+ * The turn ends there, with no reply to show, and the person's next message goes in at once.
+ */
+const A_SILENT_STEP_OVER_BACKGROUND_WORK: TurnScript = {
+  calls: ["background"],
+  hasText: false,
+  isAskingLeave: false,
+  hasWaiting: false,
+  hasThought: false,
+  hasFirstStep: false,
+  isReplyEmpty: true,
+  isEndAwaited: true,
+  ranks: [],
+};
+
+test("a silent step while a background command runs ends the turn once, and the next message goes in", async () => {
+  expect(await playTurn(A_SILENT_STEP_OVER_BACKGROUND_WORK)).toEqual([]);
+});
 
 test("a fixed draw of the model reaches every situation it names", () => {
   const reached = new Set<string>();

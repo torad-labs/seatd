@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
+import { endOwned, ownFolder } from "./_acp-owned-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import { errorCode } from "./acp-error.policy.ts";
 import { createHookRunner } from "./acp-hook-run.adapter.ts";
@@ -8,6 +9,8 @@ import { createHookRunner } from "./acp-hook-run.adapter.ts";
  * holds: a session that ends then kills the children the hook left in its group, its shell already reaped, as it
  * does while the shell runs. Real shells, and the test asks the system itself whether a process is there.
  */
+
+afterAll(endOwned);
 
 const TIMEOUT_MS = 5000;
 
@@ -40,29 +43,28 @@ function isRunning(pid: number): boolean {
 
 test("the session's end just after the hook's shell exited and was reaped kills the child it left in its group", async () => {
   const folder = `/tmp/seatd-acp-hook-drain-${crypto.randomUUID()}`;
-  await Bun.$`mkdir -p ${folder}`.quiet();
+  const endFolder = ownFolder(folder);
   const pids = `${folder}/pids`;
   const parentEnv: Record<string, string> = {};
   parentEnv.PATH = Bun.env.PATH ?? "/usr/bin:/bin";
   const runner = createHookRunner({ cwd: folder, parentEnv, tempDir: folder });
   const ending = new AbortController();
-  // The child keeps the hook's output open, so the run waits out its drain grace once the shell has exited.
-  const command = `sleep 600 & echo "$$ $!" > ${pids}.tmp && mv ${pids}.tmp ${pids}; exit 0`;
+  // The child keeps the hook's output open, so the run waits out its drain grace once the shell has exited. It runs only
+  // while a file of the test's own exists and the runner that started it does (`kill -0`), so that the folder's removal
+  // ends it whatever became of the test, and the runner's end does if the runner was killed outright.
+  const keep = `${folder}/keep`;
+  await Bun.write(keep, "");
+  const command = `(while [ -e ${keep} ] && kill -0 ${process.pid} 2>/dev/null; do sleep 0.05; done) & echo "$$ $!" > ${pids}.tmp && mv ${pids}.tmp ${pids}; exit 0`;
   const running = runner.run({ command, timeoutMs: TIMEOUT_MS, stdin: "", env: {}, signal: ending.signal });
-  let left = 0;
   try {
     await waitUntil(() => Bun.file(pids).exists(), `the hook's pids written to ${pids}`);
-    const [shell = 0, child = 0] = (await Bun.file(pids).text()).trim().split(" ").map(Number);
-    left = child;
+    const [shell = 0, left = 0] = (await Bun.file(pids).text()).trim().split(" ").map(Number);
     await waitUntil(() => !isHeld(shell), `the hook's shell ${shell} reaped`);
     ending.abort();
     await running;
     await waitUntil(() => !isRunning(left), `the child ${left} the hook left in its group ended`);
     expect(isRunning(left)).toBe(false);
   } finally {
-    if (left > 0 && isRunning(left)) {
-      process.kill(left, "SIGKILL");
-    }
-    await Bun.$`rm -rf ${folder}`.quiet();
+    endFolder();
   }
 });

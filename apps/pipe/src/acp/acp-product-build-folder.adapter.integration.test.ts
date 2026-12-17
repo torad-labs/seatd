@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { endOwned, owning } from "./_acp-owned-processes.ts";
 import {
   ADAPTER,
   claimer,
@@ -22,6 +23,7 @@ import { waitUntil } from "./_acp-wait.ts";
  * which is the only way two builds can be made at once.
  */
 afterAll(removeMadeFolders);
+afterAll(endOwned);
 
 const BUILD_ADAPTER = `${import.meta.dir}/_acp-product-build.adapter.ts`;
 const SAYS_FAILURE_ONCE = `
@@ -113,12 +115,14 @@ test("a build that failed is said once, with its cause, and the tests after it a
 test("the helper is no dangling process and does not keep `bun test` from exiting, and removes the folder after", async () => {
   const folder = await madeFolder();
   await Bun.write(`${folder}/claims.test.ts`, TEST_RUN);
-  const child = Bun.spawn({
-    cmd: [RUNTIME, "test", "--parallel=4", "--no-isolate", "--max-concurrency=4", "claims.test.ts"],
-    cwd: folder,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  const child = owning(
+    Bun.spawn({
+      cmd: [RUNTIME, "test", "--parallel=4", "--no-isolate", "--max-concurrency=4", "claims.test.ts"],
+      cwd: folder,
+      stdout: "pipe",
+      stderr: "pipe",
+    }),
+  );
   const [out, err] = await Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
