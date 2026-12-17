@@ -1,74 +1,102 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
-import {
-  astGrepFindings,
-  dependencyViolations,
-  expectedLinesOf,
-  linesReportedBy,
-  type SourceLine,
-  sourceOf,
-} from "./_check-rules-tree.ts";
+import { astGrepFindings, dependencyViolations, filesReportedBy } from "./_check-rules-tree.ts";
 
 /*
- * A file is written whole in one place, @seatd/host's private-file module: ast-grep's one-atomic-replace refuses a
- * truncating write or a rename by hand anywhere else, and dependency-cruiser lets node:fs into that one module and
- * lets only an app's host-files adapters reach it.
+ * A file is written whole in one place, @seatd/host's private-file module. ast-grep holds it at the import, where call
+ * shapes cannot leak: one-atomic-replace refuses every name of node:fs or node:fs/promises that writes, and either
+ * module as a namespace or a default, and Bun's writes to a path; one-atomic-replace-open lets only the named files
+ * that read, create exclusively or append import an open; one-atomic-replace-flags refuses a truncating flag in any of
+ * them. dependency-cruiser lets node:fs into that one module and lets only an app's host-files adapters reach it.
  */
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
-const RULE = "one-atomic-replace";
-const MODULE = "packages/host/src/files/private-file.ts";
-
-const WRITE_CASES: readonly SourceLine[] = [
-  { code: 'import { openSync, promises, renameSync, writeFileSync } from "node:fs";', reports: 2 },
-  { code: "declare const path: string;" },
-  { code: "writeFileSync(path, 'x');", reports: 1 },
-  { code: "renameSync(path, path);", reports: 1 },
-  { code: "const move = renameSync;", reports: 1 },
-  { code: "await Bun.write(path, 'x');", reports: 1 },
-  { code: "await Bun.file(path).write('x');", reports: 1 },
-  { code: "await promises.rename(path, path);", reports: 1 },
-  { code: "await promises.writeFile(path, 'x');", reports: 1 },
-  { code: "openSync(path, 'w');", reports: 1 },
-  { code: "openSync(path, 'w+', 0o600);", reports: 1 },
-  { code: "openSync(path, 'r+');", reports: 1 },
-  { code: "openSync(path, O_WRONLY + O_TRUNC);", reports: 1 },
-  // What is not a whole-file write: an exclusive create, an append, a read, a process stream, another rename.
-  { code: "openSync(path, 'wx', 0o600);" },
-  { code: "openSync(path, O_WRONLY + O_CREAT + O_EXCL + O_NOFOLLOW, 0o600);" },
-  { code: "openSync(path, 'a', 0o600);" },
-  { code: "openSync(path, 'r');" },
-  { code: "await Bun.write(Bun.stderr, 'x');" },
-  { code: "seats.rename(path, path);" },
+const RULES: readonly string[] = [
+  "one-atomic-replace",
+  "one-atomic-replace-open",
+  "one-atomic-replace-flags",
 ];
+const MODULE = "packages/host/src/files/private-file.ts";
+const ADAPTERS = "apps/pipe/src/adapters/host-files";
+
+/** Every ordinary way to write a file whole by hand, each one a probe file of its own. */
+const PROBES: Readonly<Record<string, string>> = {
+  "write-file-sync": 'import { writeFileSync } from "node:fs";\nwriteFileSync(p, "x");\n',
+  "rename-sync": 'import { renameSync } from "node:fs";\nrenameSync(p, q);\n',
+  "fs-promises-write-file": 'import * as fs from "node:fs";\nawait fs.promises.writeFile(p, "x");\n',
+  "renamed-namespace": 'import * as nodeFs from "node:fs";\nnodeFs.writeFileSync(p, "x");\n',
+  "promises-namespace": 'import * as fsp from "node:fs/promises";\nawait fsp.writeFile(p, "x");\n',
+  "default-import": 'import fs from "node:fs";\nfs.writeFileSync(p, "x");\n',
+  "promises-rename": 'import { rename } from "node:fs/promises";\nawait rename(p, q);\n',
+  "write-stream": 'import { createWriteStream } from "node:fs";\ncreateWriteStream(p).end("x");\n',
+  "bound-bun-file-write": 'const f = Bun.file(p);\nawait f.write("x");\n',
+  "bound-bun-file-writer": 'const f = Bun.file(p);\nf.writer().write("x");\n',
+  "open-then-write":
+    'import { openSync, writeSync } from "node:fs";\nwriteSync(openSync(p, O_WRONLY | O_CREAT), "x");\n',
+  "file-handle": 'import { open } from "node:fs/promises";\nawait (await open(p, "w")).writeFile("x");\n',
+  "append-file-sync": 'import { appendFileSync } from "node:fs";\nappendFileSync(p, "x");\n',
+  "cp-sync": 'import { cpSync } from "node:fs";\ncpSync(p, q);\n',
+  "bun-write": 'await Bun.write(p, "x");\n',
+  "re-export": 'export { writeFileSync } from "node:fs";\n',
+};
+
+/** What is no whole-file write: importing what reads, process streams, a Bun file read, another program's rename. */
+const READS = [
+  'import { lstatSync, readFileSync, realpathSync } from "node:fs";',
+  'await Bun.write(Bun.stderr, "x");',
+  "await Bun.file(p).text();",
+  "const sink = Bun.stderr; sink.writer();",
+  "seats.rename(p, q);",
+  "",
+].join("\n");
 
 describe("one-atomic-replace", () => {
-  test("refuses a whole-file write by hand in any app or package, and allows it in the one module and the upgrade swap", async () => {
-    const sample = sourceOf(WRITE_CASES);
-    const adapter = "apps/pipe/src/adapters/host-files/state.adapter.ts";
-    const feature = "apps/feature-daemon/src/features/widgets/widget.service.ts";
-    const packaged = "packages/host/src/linux/state.ts";
-    const swap = "apps/cli/src/adapters/host-files/build-swap.adapter.ts";
-    const helper = "apps/pipe/src/adapters/host-files/_state-fixture.ts";
-    const testFile = "apps/pipe/src/adapters/host-files/state.adapter.integration.test.ts";
+  test("refuses every ordinary way to write a file whole by hand, in an adapter, a feature or a package", async () => {
+    const probes = Object.entries(PROBES).map(([name, source]) => [`${ADAPTERS}/${name}.adapter.ts`, source]);
+    const writes: Record<string, string> = {
+      ...Object.fromEntries(probes),
+      "apps/feature-daemon/src/features/widgets/widget.service.ts":
+        'import { writeFileSync } from "node:fs";\n',
+      "packages/host/src/linux/state.ts": 'import * as fsp from "node:fs/promises";\n',
+    };
+    const findings = await astGrepFindings({ ...writes, [`${ADAPTERS}/reads.adapter.ts`]: READS });
+
+    expect(new Set(filesReportedBy(findings, RULES))).toEqual(new Set(Object.keys(writes)));
+  });
+
+  test("an open that truncates is refused even in a file that may open, and nothing is refused in the module", async () => {
+    const opens = "apps/pipe/src/adapters/host-files/peer-files.adapter.ts";
+    const lines = [
+      'import { openSync } from "node:fs";',
+      'openSync(p, "r");',
+      'openSync(p, "w");',
+      "openSync(p, O_TRUNC);",
+    ];
+    const source = [...lines, ""].join("\n");
+    const truncating = [lines.indexOf('openSync(p, "w");') + 1, lines.indexOf("openSync(p, O_TRUNC);") + 1];
+    const everything = Object.values(PROBES).join("");
     const findings = await astGrepFindings({
-      [adapter]: sample,
-      [feature]: sample,
-      [packaged]: sample,
-      [MODULE]: sample,
-      [swap]: sample,
-      [helper]: sample,
-      [testFile]: sample,
+      [opens]: source,
+      [MODULE]: everything,
+      [`${ADAPTERS}/_state-fixture.ts`]: everything,
+      [`${ADAPTERS}/state.adapter.integration.test.ts`]: everything,
     });
 
-    const expected = expectedLinesOf(WRITE_CASES);
-    expect(linesReportedBy(findings, { ruleId: RULE, file: adapter })).toEqual(expected);
-    expect(linesReportedBy(findings, { ruleId: RULE, file: feature })).toEqual(expected);
-    expect(linesReportedBy(findings, { ruleId: RULE, file: packaged })).toEqual(expected);
-    for (const allowed of [MODULE, swap, helper, testFile]) {
-      expect(linesReportedBy(findings, { ruleId: RULE, file: allowed })).toEqual([]);
-    }
+    expect(
+      findings.filter((finding) => RULES.includes(finding.ruleId)).map((f) => [f.file, f.ruleId, f.line]),
+    ).toEqual(truncating.map((line) => [opens, "one-atomic-replace-flags", line]));
+  });
+
+  test("the upgrade swap may rename and write its journal by hand, and still may not import an open", async () => {
+    const swap = "apps/cli/src/adapters/host-files/build-swap.adapter.ts";
+    const findings = await astGrepFindings({
+      [swap]: 'import { openSync, renameSync, writeFileSync } from "node:fs";\n',
+    });
+
+    expect(
+      findings.filter((finding) => RULES.includes(finding.ruleId)).map((f) => [f.ruleId, f.line]),
+    ).toEqual([["one-atomic-replace-open", 1]]);
   });
 });
 

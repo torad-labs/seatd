@@ -26,6 +26,12 @@ const OWNER_ONLY = 0o600;
 const OWNER_RUNS = 0o700;
 const READABLE = 0o644;
 const UNIQUE = "known-unique";
+/** A folder its owner may enter and write in, but not list or open, so it cannot be synced. */
+const WRITE_ONLY_FOLDER = 0o300;
+const OWNER_FOLDER = 0o700;
+/** More than a file-size limit of one block lets through, so the write stops part way. */
+const LARGER_THAN_THE_LIMIT = 65_536;
+const CHILD = `${import.meta.dir}/_private-file-child.ts`;
 const encoder = new TextEncoder();
 const folders: string[] = [];
 
@@ -82,9 +88,10 @@ describe("replacePrivateFile", () => {
     writeFileSync(path, "old", { mode: READABLE });
     chmodSync(path, READABLE);
 
-    expect(replacePrivateFile(path, encoder.encode("new"), { mode: OWNER_ONLY, unique: UNIQUE }).ok).toBe(
-      true,
-    );
+    expect(replacePrivateFile(path, encoder.encode("new"), { mode: OWNER_ONLY, unique: UNIQUE })).toEqual({
+      ok: true,
+      value: { folderSync: "confirmed" },
+    });
 
     expect(readFileSync(path, "utf8")).toBe("new");
     expect(modeOf(path)).toBe(OWNER_ONLY);
@@ -189,5 +196,56 @@ describe("replacePrivateFile, when the caller or the name says no", () => {
     expect(replaced).toMatchObject({ ok: false, error: { step: "write" } });
     expect(readdirSync(dir)).toEqual(["elsewhere"]);
     expect(readdirSync(`${dir}/elsewhere`)).toEqual([]);
+  });
+});
+
+describe("written, with the folder's sync not confirmed", () => {
+  test("a folder that cannot be synced still gets the new file, and says why the sync is not confirmed", () => {
+    const dir = scratchFolder();
+    const path = `${dir}/holder.token`;
+    writeFileSync(path, "old");
+    chmodSync(dir, WRITE_ONLY_FOLDER);
+
+    const replaced = replacePrivateFile(path, encoder.encode("new"), { mode: OWNER_ONLY, unique: UNIQUE });
+    const written = writePrivateFile(`${dir}/hooks.json`, encoder.encode("{}"), { mode: OWNER_ONLY });
+    const contents = readFileSync(path, "utf8");
+    chmodSync(dir, OWNER_FOLDER);
+
+    expect(replaced).toMatchObject({
+      ok: true,
+      value: { folderSync: "unconfirmed", cause: { code: "EACCES" } },
+    });
+    expect(written).toMatchObject({
+      ok: true,
+      value: { folderSync: "unconfirmed", cause: { code: "EACCES" } },
+    });
+    expect(contents).toBe("new");
+    expect(readdirSync(dir).sort()).toEqual(["holder.token", "hooks.json"]);
+  });
+});
+
+describe("a write that fails part way", () => {
+  test("leaves the old content and no temporary", async () => {
+    const dir = scratchFolder();
+    const path = `${dir}/ready`;
+    writeFileSync(path, "old");
+    // A file-size limit of one block, its signal ignored, makes the write past it fail with EFBIG, as a full disk.
+    const child = Bun.spawn(
+      [
+        "sh",
+        "-c",
+        'trap "" XFSZ; ulimit -f 1; exec "$0" "$@"',
+        process.execPath,
+        CHILD,
+        path,
+        `${LARGER_THAN_THE_LIMIT}`,
+      ],
+      { stdin: "ignore", stdout: "pipe", stderr: "inherit" },
+    );
+    const [said] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+
+    expect(JSON.parse(said)).toEqual({ isReplaced: false, step: "write", code: "EFBIG", leftover: null });
+    expect(readFileSync(path, "utf8")).toBe("old");
+    expect(readdirSync(dir)).toEqual(["ready"]);
   });
 });

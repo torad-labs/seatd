@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import type { IdSource, TokenBytes } from "#kernel/id-source.port.ts";
+import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { writeHolderToken } from "./holder-token.adapter.ts";
 
 /*
@@ -21,6 +22,9 @@ import { writeHolderToken } from "./holder-token.adapter.ts";
 const PERMISSION_BITS = 0o1000;
 const OWNER_ONLY = 0o600;
 const READABLE = 0o644;
+const OWNER_FOLDER = 0o700;
+/** A folder its owner may enter and write in, but not list or open, so it cannot be synced. */
+const WRITE_ONLY_FOLDER = 0o300;
 const SIBLING_BYTES = 16;
 const TOKEN_BYTES = 32;
 const TOKEN = "ef".repeat(TOKEN_BYTES);
@@ -49,7 +53,10 @@ test("a rewrite replaces the token whole at 0600, and leaves only the token", ()
   writeFileSync(path, "old-token");
   chmodSync(path, READABLE);
 
-  expect(writeHolderToken({ path, token: TOKEN, ids: knownIds })).toEqual({ ok: true, value: undefined });
+  expect(writeHolderToken({ path, token: TOKEN, ids: knownIds, logger: createMemoryLogger() })).toEqual({
+    ok: true,
+    value: undefined,
+  });
 
   expect(readFileSync(path, "utf8")).toBe(TOKEN);
   expect(lstatSync(path).mode % PERMISSION_BITS).toBe(OWNER_ONLY);
@@ -63,9 +70,26 @@ test("a link at the sibling's name is neither followed nor removed, and the old 
   writeFileSync(`${dir}/decoy`, "untouched");
   symlinkSync(`${dir}/decoy`, `${path}.${KNOWN_SIBLING}.tmp`);
 
-  const written = writeHolderToken({ path, token: TOKEN, ids: knownIds });
+  const written = writeHolderToken({ path, token: TOKEN, ids: knownIds, logger: createMemoryLogger() });
 
   expect(written).toMatchObject({ ok: false, error: { path } });
   expect(readFileSync(path, "utf8")).toBe("old-token");
   expect(readFileSync(`${dir}/decoy`, "utf8")).toBe("untouched");
+});
+
+test("a folder that cannot be synced still gets the token, the holder goes on, and it is said once", () => {
+  const dir = tokenFolder();
+  const path = `${dir}/holder.token`;
+  chmodSync(dir, WRITE_ONLY_FOLDER);
+  const logger = createMemoryLogger();
+
+  const written = writeHolderToken({ path, token: TOKEN, ids: knownIds, logger });
+  chmodSync(dir, OWNER_FOLDER);
+
+  expect(written).toEqual({ ok: true, value: undefined });
+  expect(readFileSync(path, "utf8")).toBe(TOKEN);
+  expect(readdirSync(dir)).toEqual(["holder.token"]);
+  expect(logger.lines().map((line) => [line.level, line.message])).toEqual([
+    ["warn", "the holder token is written, but its folder could not be synced"],
+  ]);
 });

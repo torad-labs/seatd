@@ -6,6 +6,7 @@ import type {
 } from "#features/access/client-token.repository.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { IdSource } from "#kernel/id-source.port.ts";
+import type { Logger } from "#kernel/logger.port.ts";
 import { type ClientPrincipal, formatPrincipal } from "#kernel/principal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 
@@ -32,7 +33,6 @@ const STEP_NAMES: Readonly<Record<PrivateFileStep, ClientTokenWriteFailure["step
   write: "writeTemp",
   check: "rename",
   rename: "rename",
-  sync: "syncFolder",
 };
 
 /** Runs one step of the write, and names the step and the file if it throws. */
@@ -53,6 +53,8 @@ interface ClientTokenRepositoryDeps {
   /** The daemon's root folder, which holds `host.token` and each role's `<role>.token`. */
   readonly root: AbsolutePath;
   readonly ids: IdSource;
+  /** Told once for each token that is in place but whose folder could not be synced. */
+  readonly logger: Logger;
 }
 
 /**
@@ -81,7 +83,7 @@ function clientTokenPathOf(root: AbsolutePath, client: ClientPrincipal): Absolut
  * power cut included.
  */
 function createClientTokenRepository(deps: ClientTokenRepositoryDeps): ClientTokenRepository {
-  const { root, ids } = deps;
+  const { root, ids, logger } = deps;
   return {
     write(client: ClientPrincipal, token: string): Result<void, ClientTokenWriteFailure> {
       const path = clientTokenPathOf(root, client);
@@ -102,6 +104,12 @@ function createClientTokenRepository(deps: ClientTokenRepositoryDeps): ClientTok
         unique: ids.token(TEMP_NAME_BYTES),
       });
       if (replaced.ok) {
+        if (replaced.value.folderSync === "unconfirmed") {
+          logger.warn("the client token is written, but its folder could not be synced", {
+            path,
+            reason: describeFailure(replaced.value.cause),
+          });
+        }
         return ok();
       }
       const { step, cause, leftover } = replaced.error;

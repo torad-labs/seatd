@@ -14,6 +14,7 @@ import {
   writePrivateFile,
 } from "@seatd/host/files/private-file";
 import type { HandoffClaim, HandoffRead } from "../../pipe/pipe-escape-handoff.policy.ts";
+import { noteWritten } from "./replace-file.adapter.ts";
 
 /*
  * Confined `node:fs` for the no-new-privileges escape's hand-off folder (37-splice-bundled-seatd.md section
@@ -107,6 +108,7 @@ function stands(failure: PrivateFileFailure): boolean {
 function writeHandoffSync(path: string, contents: string): boolean {
   const written = writePrivateFile(path, new TextEncoder().encode(contents), { mode: OWNER_ONLY });
   if (written.ok) {
+    noteWritten(path, written.value);
     return true;
   }
   return stands(written.error);
@@ -125,6 +127,7 @@ function writeReadySync(path: string, pid: number): boolean {
     unique: crypto.randomUUID(),
   });
   if (replaced.ok) {
+    noteWritten(path, replaced.value);
     return true;
   }
   return stands(replaced.error);

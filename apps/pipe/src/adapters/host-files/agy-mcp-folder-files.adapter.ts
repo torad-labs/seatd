@@ -1,5 +1,6 @@
 import { mkdirSync, rmSync } from "node:fs";
 import { replacePrivateFile } from "@seatd/host/files/private-file";
+import { noteWritten } from "./replace-file.adapter.ts";
 
 /*
  * Confined `node:fs` for the MCP folder of `seatd-pipe --acp` (`acp/acp-agy-registration.adapter.ts`): one folder of
@@ -32,6 +33,7 @@ function writeAgyMcpConfigSync(dir: string, json: string): void {
   if (!replaced.ok) {
     throw replaced.error.cause;
   }
+  noteWritten(path, replaced.value);
 }
 
 function removeAgyMcpFolderSync(dir: string): void {

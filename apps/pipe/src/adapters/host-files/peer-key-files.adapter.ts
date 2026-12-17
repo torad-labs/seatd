@@ -9,6 +9,7 @@ import {
   unlinkSync,
 } from "node:fs";
 import { replacePrivateFile } from "@seatd/host/files/private-file";
+import { noteWritten } from "./replace-file.adapter.ts";
 
 const PRIVATE_FILE = 0o600;
 const OWNER_PERMISSIONS_RANGE = 0o100;
@@ -119,6 +120,7 @@ function writeAtomicPeerKey(path: string, token: string): void {
     }
     throw replaced.error.cause;
   }
+  noteWritten(path, replaced.value);
 }
 
 function readPeerKey(path: string): string | undefined {

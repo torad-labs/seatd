@@ -1,12 +1,13 @@
 import { existsSync, mkdirSync } from "node:fs";
 import {
   type PrivateFileFailure,
+  type PrivateFileWritten,
   replacePrivateFile,
   writePrivateFile,
 } from "@seatd/host/files/private-file";
 import type { Result } from "@seatd/host/result";
 import { type AnnouncedCall, removeLaunchWitnessDirSync } from "./launch-witness-files.adapter.ts";
-import { replacePrivateFileSync } from "./replace-file.adapter.ts";
+import { noteWritten, replacePrivateFileSync } from "./replace-file.adapter.ts";
 
 /*
  * What a launch witness folder holds whole, written through the one whole-file write every app uses
@@ -29,11 +30,12 @@ interface LaunchWitnessFiles {
   readonly ownerJson?: string | undefined;
 }
 
-/** Throws what a whole-file write failed with, so nothing is allowed on a file that is not there. */
-function mustStand(written: Result<void, PrivateFileFailure>): void {
+/** Throws what a whole-file write of `path` failed with, so nothing is allowed on a file that is not there. */
+function mustStand(path: string, written: Result<PrivateFileWritten, PrivateFileFailure>): void {
   if (!written.ok) {
     throw written.error.cause;
   }
+  noteWritten(path, written.value);
 }
 
 function createLaunchWitnessDirSync(root: string, name: string, files: LaunchWitnessFiles): string {
@@ -47,12 +49,11 @@ function createLaunchWitnessDirSync(root: string, name: string, files: LaunchWit
       // Whole or absent: a folder whose maker died here has no owner record, and is nobody's to take.
       replacePrivateFileSync(`${dir}/owner.json`, files.ownerJson);
     }
-    const hooks = encoder.encode(files.hooksJson);
-    mustStand(writePrivateFile(`${dir}/.agents/hooks.json`, hooks, { mode: PRIVATE_FILE }));
+    const hooks = `${dir}/.agents/hooks.json`;
+    mustStand(hooks, writePrivateFile(hooks, encoder.encode(files.hooksJson), { mode: PRIVATE_FILE }));
     for (const shim of files.shims) {
-      mustStand(
-        writePrivateFile(`${dir}/bin/${shim.name}`, encoder.encode(shim.script), { mode: PRIVATE_FOLDER }),
-      );
+      const at = `${dir}/bin/${shim.name}`;
+      mustStand(at, writePrivateFile(at, encoder.encode(shim.script), { mode: PRIVATE_FOLDER }));
     }
   } catch (error: unknown) {
     removeLaunchWitnessDirSync(dir);
@@ -67,7 +68,7 @@ function createLaunchWitnessDirSync(root: string, name: string, files: LaunchWit
  */
 function publish(path: string, contents: string, isHidden: boolean): void {
   const replace = { mode: PRIVATE_FILE, unique: crypto.randomUUID(), isHidden };
-  mustStand(replacePrivateFile(path, encoder.encode(contents), replace));
+  mustStand(path, replacePrivateFile(path, encoder.encode(contents), replace));
 }
 
 /**

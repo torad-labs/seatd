@@ -1,35 +1,72 @@
 id: one-atomic-replace
 language: TypeScript
 severity: error
-message: A file is written whole only through `@seatd/host/files/private-file` (`writePrivateFile`, `replacePrivateFile`).
+message: A file is written whole only through `@seatd/host/files/private-file` (`writePrivateFile`, `replacePrivateFile`); nothing else imports a way to write a file.
 note: >-
   A token, a peer key, a hand-off record, a witness file or a config another program reads at every turn is the old
-  content or the new, never empty, half-written, or written through a link placed at its temporary name, after a
-  crash or a power cut too. One module holds that: an exclusive, no-follow temporary in the same folder, every byte
-  written, the mode set exactly, the file synced, the rename, the folder synced, and the temporary removed on failure.
-  A truncating write (`writeFileSync`, `writeFile`, `Bun.write` to a path, `copyFileSync`, `truncateSync`, an
-  `openSync` that truncates or writes in place) or a rename by hand writes that again, with weaker guarantees.
-  Appending (`O_APPEND`) and creating an empty file exclusively are other primitives, not covered here. The CLI's
-  upgrade swap is the one named exception: it moves whole builds and folders by rename, flushes them with macOS's
-  F_FULLFSYNC from its composition, and commits its journal by a rename it holds back until the database check, so
-  it cannot be one write-and-rename call; build-swap.adapter.integration.test.ts proves it at each cut point.
+  content or the new, never empty, half-written, or written through a link placed at its temporary name, after a crash
+  or a power cut too. One module holds that. The rule is held at the import, since call shapes always leak: no file
+  imports a name of `node:fs` or `node:fs/promises` that writes, appends, renames, copies, truncates or streams to a
+  file, or `promises`, and neither module is imported as a namespace or a default or re-exported, so nothing hides
+  behind `fs.` (`no-runtime-load` already refuses `require` and `import()`). Bun's own forms are refused too:
+  `Bun.write` to a path, `Bun.file(...)` written or given a writer, directly or through the name it is bound to. What
+  still passes: a `Bun.file` reached other than by a `const` bound in the same file (a parameter, a field);
+  `open`/`openSync` in a file that may open (`one-atomic-replace-open`), which `one-atomic-replace-flags` holds to no
+  truncating flag written in the call, though a flag held in a variable passes; and anything in the named exceptions
+  below. The named exceptions are other primitives. The CLI's upgrade swap moves whole builds and folders by rename,
+  flushes them with macOS's F_FULLFSYNC from its composition, and holds its journal rename back until the database
+  check, so it cannot be one write-and-rename call (build-swap.adapter.integration.test.ts proves it at each cut
+  point). The appenders add lines with O_APPEND to records other processes share, and never write one whole. The fleet
+  reader appends one alternates line per store to a scratch repository it alone made.
 files: ["apps/**/*.ts", "packages/**/*.ts"]
 ignores:
   - "**/*.test.ts"
   - "**/_*.ts"
   - "packages/host/src/files/private-file.ts"
+  # The upgrade swap.
   - "apps/cli/src/adapters/host-files/build-swap.adapter.ts"
   - "apps/cli/src/adapters/host-files/swap-steps.adapter.ts"
   - "apps/cli/src/adapters/host-files/release-unpack.adapter.ts"
+  # The appenders.
+  - "apps/cli/src/adapters/host-files/fleet-changes.adapter.ts"
+  - "apps/feature-daemon/src/adapters/host-files/output-log.adapter.ts"
+  - "apps/feature-daemon/src/adapters/transcripts/session-name-lines.adapter.ts"
+  - "apps/pipe/src/adapters/host-files/append-file.adapter.ts"
+  - "apps/pipe/src/adapters/host-files/private-record.adapter.ts"
+utils:
+  from-fs:
+    inside:
+      kind: import_statement
+      stopBy: end
+      has:
+        field: source
+        regex: ^["'](node:)?fs(/promises)?["']$
+  bun-file-bound:
+    # `$F` was bound to a `Bun.file(...)` somewhere in this file.
+    inside:
+      kind: program
+      stopBy: end
+      has:
+        stopBy: end
+        kind: variable_declarator
+        all:
+          - has: { field: name, pattern: $F }
+          - has: { field: value, pattern: Bun.file($$$) }
 rule:
   any:
+    - kind: import_specifier
+      has:
+        field: name
+        regex: ^(write|writeSync|writev|writevSync|writeFile|writeFileSync|appendFile|appendFileSync|rename|renameSync|copyFile|copyFileSync|cp|cpSync|truncate|truncateSync|ftruncate|ftruncateSync|createWriteStream|promises)$
+      matches: from-fs
+    - kind: namespace_import
+      matches: from-fs
     - kind: identifier
-      regex: ^(writeFileSync|writeFile|renameSync|copyFileSync|truncateSync|ftruncateSync)$
-    - kind: property_identifier
-      regex: ^(writeFileSync|writeFile|renameSync|rename|copyFileSync|copyFile|truncate|truncateSync)$
-      inside:
-        kind: member_expression
-        has: { field: object, regex: '^(fs|promises)$' }
+      inside: { kind: import_clause }
+      not: { inside: { kind: import_specifier } }
+      matches: from-fs
+    - kind: export_statement
+      has: { field: source, regex: '^["''](node:)?fs(/promises)?["'']$' }
     - all:
         - kind: call_expression
         - any:
@@ -43,11 +80,80 @@ rule:
     - { kind: call_expression, pattern: "Bun.file($$$).writer($$$)" }
     - all:
         - kind: call_expression
+        - any:
+            - pattern: $F.write($$$)
+            - pattern: $F.writer($$$)
+        - matches: bun-file-bound
+---
+id: one-atomic-replace-open
+language: TypeScript
+severity: error
+message: Only a file that reads, creates a file exclusively or appends may import `open` or `openSync`; a whole-file write goes through `@seatd/host/files/private-file`.
+note: >-
+  An open with a writing flag truncates or overwrites in place, so `open` and `openSync` are imported only by the
+  files listed here, each of which opens to read, to create a file exclusively (empty, or a lock), to append, or to
+  sync what it wrote; `one-atomic-replace-flags` holds every one of them to no truncating flag.
+files: ["apps/**/*.ts", "packages/**/*.ts"]
+ignores:
+  - "**/*.test.ts"
+  - "**/_*.ts"
+  - "packages/host/src/files/private-file.ts"
+  # Reads.
+  - "apps/cli/src/adapters/host-files/durable-files.adapter.ts"
+  - "apps/cli/src/adapters/host-files/install-folder.adapter.ts"
+  - "apps/feature-daemon/src/adapters/host-files/bounded-record.ts"
+  - "apps/feature-daemon/src/adapters/host-files/harness-map-files.adapter.ts"
+  - "apps/feature-daemon/src/adapters/transcripts/transcript-bytes.adapter.ts"
+  - "apps/feature-daemon/src/adapters/transcripts/transcript-files.ts"
+  - "apps/pipe/src/adapters/host-files/first-original-file.adapter.ts"
+  - "apps/pipe/src/adapters/host-files/mcp-launch-files.adapter.ts"
+  - "apps/pipe/src/adapters/host-files/peer-files.adapter.ts"
+  - "apps/pipe/src/adapters/host-files/peer-key-files.adapter.ts"
+  - "apps/pipe/src/adapters/host-files/pipe-escape-handoff.adapter.ts"
+  - "apps/pipe/src/adapters/host-files/pipe-start-records.adapter.ts"
+  - "packages/host/src/linux/environment.ts"
+  - "packages/host/src/linux/proc-root.ts"
+  # Exclusive creates: an empty database file, the hook's environment file, a lock file.
+  - "apps/feature-daemon/src/adapters/host-files/database-files.adapter.ts"
+  - "apps/pipe/src/adapters/host-files/hook-env-file.adapter.ts"
+  - "packages/host/src/darwin/exlock-file.ts"
+  # Appends.
+  - "apps/feature-daemon/src/adapters/host-files/output-log.adapter.ts"
+  - "apps/feature-daemon/src/adapters/transcripts/session-name-lines.adapter.ts"
+  - "apps/pipe/src/adapters/host-files/append-file.adapter.ts"
+  - "apps/pipe/src/adapters/host-files/private-record.adapter.ts"
+rule:
+  kind: import_specifier
+  has: { field: name, regex: ^(open|openSync)$ }
+  inside:
+    kind: import_statement
+    stopBy: end
+    has:
+      field: source
+      regex: ^["'](node:)?fs(/promises)?["']$
+---
+id: one-atomic-replace-flags
+language: TypeScript
+severity: error
+message: No open truncates or writes a file in place; a whole-file write goes through `@seatd/host/files/private-file`.
+note: >-
+  A file that may open (`one-atomic-replace-open`) opens to read, create exclusively, append or sync, never with
+  `"w"`, `"w+"`, `"r+"` or `O_TRUNC`. A flag held in a variable is not seen here.
+files: ["apps/**/*.ts", "packages/**/*.ts"]
+ignores:
+  - "**/*.test.ts"
+  - "**/_*.ts"
+  - "packages/host/src/files/private-file.ts"
+rule:
+  all:
+    - kind: call_expression
+    - any:
         - pattern: openSync($$$)
-        - has:
-            field: arguments
-            has:
-              nthChild: 2
-              any:
-                - regex: ^["'](w|w[+]|r[+])["']$
-                - regex: O_TRUNC
+        - pattern: open($$$)
+    - has:
+        field: arguments
+        has:
+          nthChild: 2
+          any:
+            - regex: ^["'](w|w[+]|r[+])["']$
+            - regex: O_TRUNC

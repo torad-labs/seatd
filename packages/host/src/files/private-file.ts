@@ -19,7 +19,9 @@ import { err, ok, type Result } from "../result.ts";
  * The new content goes to a temporary file beside the target, created exclusively and without following a link, set
  * to the mode asked for whatever the umask, written to its last byte and synced; only then is it renamed over the
  * target, which is the one moment a reader sees a change, and the folder is synced so the rename itself survives a
- * power cut. A temporary that cannot be completed is removed. On macOS fsync reaches the drive, not its media; the
+ * power cut. A temporary that cannot be completed is removed. Once the rename has landed the file is written, so a
+ * folder that cannot be synced (one its owner may not read, a file system that cannot) is said in what was written,
+ * never as a failure: the caller has the new file and goes on, saying once that a power cut could still lose it. On macOS fsync reaches the drive, not its media; the
  * upgrade swap, which needs more, asks its composition for F_FULLFSYNC.
  *
  * Bun's file API takes no creation mode, truncates in place and cannot refuse an existing file, so this is the
@@ -28,16 +30,21 @@ import { err, ok, type Result } from "../result.ts";
 
 const CREATE_NEW: number = constants.O_WRONLY + constants.O_CREAT + constants.O_EXCL + constants.O_NOFOLLOW;
 const OPEN_FOLDER: number = constants.O_RDONLY + constants.O_DIRECTORY;
-/** A file system that cannot sync a folder says so with one of these; the rename there is as durable as it gets. */
-const FOLDER_SYNC_UNSUPPORTED: ReadonlySet<string> = new Set(["EINVAL", "ENOTSUP", "EOPNOTSUPP"]);
 const TEMPORARY_SUFFIX = ".tmp";
 
 /**
- * The step that failed: `write` the new file or its temporary (nothing was replaced), `check` the caller's
- * `isUnchanged` said no or threw (nothing was replaced), `rename` (nothing was replaced), or `sync` the folder after
- * the rename (the new content is in place, but not known to survive a power cut).
+ * The step that failed, each with the target left as it was: `write` the new file or its temporary (its own sync
+ * included), `check` the caller's `isUnchanged` said no or threw, or `rename`.
  */
-type PrivateFileStep = "write" | "check" | "rename" | "sync";
+type PrivateFileStep = "write" | "check" | "rename";
+
+/**
+ * The new content is in place. `confirmed` when its folder was synced too, so the new name survives a power cut;
+ * `unconfirmed` with why the folder could not be synced, when only the file itself is known to be on the disk.
+ */
+type PrivateFileWritten =
+  | { readonly folderSync: "confirmed" }
+  | { readonly folderSync: "unconfirmed"; readonly cause: unknown };
 
 interface PrivateFileFailure {
   readonly step: PrivateFileStep;
@@ -141,7 +148,8 @@ function createWhole(path: string, bytes: Uint8Array, mode: number): Result<void
   }
 }
 
-function syncFolder(path: string): Result<void, PrivateFileFailure> {
+/** Syncs the folder of the file just put in place, saying whether that is confirmed. */
+function syncFolder(path: string): PrivateFileWritten {
   try {
     const descriptor = openSync(folderOf(path), OPEN_FOLDER);
     try {
@@ -149,12 +157,9 @@ function syncFolder(path: string): Result<void, PrivateFileFailure> {
     } finally {
       closeSync(descriptor);
     }
-    return ok();
+    return { folderSync: "confirmed" };
   } catch (cause: unknown) {
-    if (FOLDER_SYNC_UNSUPPORTED.has(codeOf(cause) ?? "")) {
-      return ok();
-    }
-    return err({ step: "sync", cause, leftover: undefined });
+    return { folderSync: "unconfirmed", cause };
   }
 }
 
@@ -181,12 +186,12 @@ function writePrivateFile(
   path: string,
   bytes: Uint8Array,
   write: PrivateWrite,
-): Result<void, PrivateFileFailure> {
+): Result<PrivateFileWritten, PrivateFileFailure> {
   const created = createWhole(path, bytes, write.mode);
   if (!created.ok) {
     return created;
   }
-  return syncFolder(path);
+  return ok(syncFolder(path));
 }
 
 /**
@@ -198,7 +203,7 @@ function replacePrivateFile(
   path: string,
   bytes: Uint8Array,
   replace: PrivateReplace,
-): Result<void, PrivateFileFailure> {
+): Result<PrivateFileWritten, PrivateFileFailure> {
   if (replace.unique.length === 0 || replace.unique.includes("/")) {
     return err({
       step: "write",
@@ -220,8 +225,8 @@ function replacePrivateFile(
   } catch (cause: unknown) {
     return err({ step: "rename", cause, leftover: removeOwn(temporary) });
   }
-  return syncFolder(path);
+  return ok(syncFolder(path));
 }
 
-export type { PrivateFileFailure, PrivateFileStep, PrivateReplace, PrivateWrite };
+export type { PrivateFileFailure, PrivateFileStep, PrivateFileWritten, PrivateReplace, PrivateWrite };
 export { replacePrivateFile, writePrivateFile };

@@ -1,5 +1,6 @@
 import { replacePrivateFile } from "@seatd/host/files/private-file";
 import type { IdSource } from "#kernel/id-source.port.ts";
+import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 
 /*
@@ -34,6 +35,8 @@ export interface TokenWrite {
   readonly path: string;
   readonly token: string;
   readonly ids: IdSource;
+  /** Told once when the token is in place but its folder could not be synced. */
+  readonly logger: Logger;
 }
 
 /** Writes the token file whole, or leaves the one that was there. */
@@ -43,6 +46,12 @@ export function writeHolderToken(write: TokenWrite): Result<void, TokenWriteFail
     unique: write.ids.token(SIBLING_NAME_BYTES),
   });
   if (replaced.ok) {
+    if (replaced.value.folderSync === "unconfirmed") {
+      write.logger.warn("the holder token is written, but its folder could not be synced", {
+        path: write.path,
+        reason: _describe(replaced.value.cause),
+      });
+    }
     return ok();
   }
   const reason = _describe(replaced.error.cause);

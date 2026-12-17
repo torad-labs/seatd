@@ -4,11 +4,8 @@ import type { Result } from "#kernel/result.ts";
 
 /** Why a client's token did not reach its file. The daemon logs it and never becomes ready. */
 export interface ClientTokenWriteFailure {
-  /**
-   * Which step of the atomic owner-only write failed (`server/auth/HostToken.kt:55-72`). After `syncFolder` the new
-   * token is in place, but its folder could not be synced, so it is not known to survive a power cut.
-   */
-  readonly step: "prepareRoot" | "writeTemp" | "rename" | "syncFolder";
+  /** Which step of the atomic owner-only write failed (`server/auth/HostToken.kt:55-72`). */
+  readonly step: "prepareRoot" | "writeTemp" | "rename";
   /** The live path the token was meant to land on, `<root>/<client>.token`. */
   readonly path: AbsolutePath;
   /** What the step reported. */

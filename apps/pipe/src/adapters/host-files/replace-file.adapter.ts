@@ -1,6 +1,7 @@
 import { mkdirSync, statSync } from "node:fs";
 import {
   type PrivateFileFailure,
+  type PrivateFileWritten,
   replacePrivateFile,
   writePrivateFile,
 } from "@seatd/host/files/private-file";
@@ -48,6 +49,25 @@ function matchesFileIdentity(actual: ReplaceFileIdentity, expected: ReplaceFileI
   );
 }
 
+function describeCause(cause: unknown): string {
+  if (cause instanceof Error) {
+    return cause.message;
+  }
+  return String(cause);
+}
+
+/**
+ * Says, once for the write, that `filePath` is in place but its folder could not be synced, so a power cut could
+ * still lose the new name. The file is written; the caller goes on.
+ */
+function noteWritten(filePath: string, written: PrivateFileWritten): void {
+  if (written.folderSync === "unconfirmed") {
+    process.stderr.write(
+      `seatd-pipe: ${filePath} is written, but its folder could not be synced: ${describeCause(written.cause)}\n`,
+    );
+  }
+}
+
 /** Says what a failed write left behind, then throws what failed. */
 function thrown(failure: PrivateFileFailure): never {
   if (failure.leftover !== undefined) {
@@ -63,6 +83,7 @@ function writePrivateFileSync(filePath: string, bytes: Uint8Array): void {
   if (!written.ok) {
     thrown(written.error);
   }
+  noteWritten(filePath, written.value);
 }
 
 /**
@@ -89,6 +110,7 @@ function replaceFileIfSizeIsSync(
     isUnchanged: (): boolean => matchesFileIdentity(readFileIdentitySync(filePath), expectedIdentity),
   });
   if (replaced.ok) {
+    noteWritten(filePath, replaced.value);
     return true;
   }
   if (replaced.error.step === "check" && replaced.error.cause === undefined) {
@@ -110,7 +132,8 @@ function replacePrivateFileSync(filePath: string, text: string): void {
   if (!replaced.ok) {
     thrown(replaced.error);
   }
+  noteWritten(filePath, replaced.value);
 }
 
 export type { ReplaceFileIdentity };
-export { replaceFileIfSizeIsSync, replacePrivateFileSync, writePrivateFileSync };
+export { noteWritten, replaceFileIfSizeIsSync, replacePrivateFileSync, writePrivateFileSync };
