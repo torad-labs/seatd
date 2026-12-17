@@ -1,0 +1,24 @@
+id: disposal-steps-are-named
+language: TypeScript
+severity: error
+message: A step of the daemon root's disposal is made with deferStep or adoptStep (composition/disposal-steps.ts), never with the stack's own defer, use or adopt.
+note: >-
+  The root's disposal runs under the daemon's one force deadline. When a step does not finish in time, the daemon says
+  which step it was in and which it never reached (daemon-finish.ts), and it can only name the steps made through
+  disposal-steps.ts. A step made on the stack directly has no name, so a disposal that hangs in it is a daemon that
+  does not exit with nothing to say where. The rule holds a stack named stack, directly or as a property of another
+  name; the file that makes the steps, the tests and the _ helpers are left out.
+files:
+  - apps/feature-daemon/src/composition/**/*.ts
+ignores:
+  - apps/feature-daemon/src/composition/disposal-steps.ts
+  - "**/*.test.ts"
+  - "**/_*.ts"
+rule:
+  any:
+    - pattern: stack.defer($$$)
+    - pattern: stack.use($$$)
+    - pattern: stack.adopt($$$)
+    - pattern: $OWNER.stack.defer($$$)
+    - pattern: $OWNER.stack.use($$$)
+    - pattern: $OWNER.stack.adopt($$$)
