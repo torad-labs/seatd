@@ -24,17 +24,18 @@ const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
  * before that change, which `agy` then lost and the session told Desktop was stopped instead of giving it again. The
  * sixth: Send now moved a message past one sent before a mode change it waited for. The seventh: Send now read no turn
  * in progress while `agy` was opened again to be given a lost turn's prompt, which a Stop counts, and answered
- * `applied` while stopping nothing. The eighth (hosted seeds -619005974 and -115357261): a steer `agy` refused after
- * Send now stopped its turn went back in the queue and held a message typed during the next turn out of it, until
- * the refused one had a turn of its own. The ninth (seed -1727828004): Send now on that refused steer was right, and
- * the checker, which took the message as given at its first try, said a waiting message went ahead of it. The tenth
- * (seeds 2048233306, 875441550, -2110606834 and -1943763133): Send now on a message behind a mode change, while the
- * message sent before that change opened `agy`, was `applied` and stopped nothing, where a moment later it stops the
- * turn at once. The eleventh (seeds 1141072416, -1282484260, -65263938, -685282721, -1098086430 and 1639332840): `agy`
- * refused a turn's opening message after a steer was sent, which the session drops (#89), and the checker took the
- * dropped message for one waiting to be given again, so Send now's `too_late` on it was called wrong. The twelfth
- * (seed 2076434425): that stop, made as the taken message's turn started, and `agy` then lost holding it, the turn's
- * result said stopped, which the stop ledger heard only from a Send now pressed while a turn was open.
+ * `applied` while stopping nothing. The eighth (hosted seeds -619005974, -115357261 and 1594614752): a steer `agy`
+ * refused after Send now stopped its turn went back in the queue and held a message typed during the next turn out of
+ * it, until the refused one had a turn of its own. The ninth (seed -1727828004): Send now on that refused steer was
+ * right, and the checker, which took the message as given at its first try, said a waiting message went ahead of it.
+ * The tenth (seeds 2048233306, 875441550, -2110606834 and -1943763133): Send now on a message behind a mode change,
+ * while the message sent before that change opened `agy`, was `applied` and stopped nothing, where a moment later it
+ * stops the turn at once. The eleventh (seeds 1141072416, -1282484260, -65263938, -685282721, -1098086430 and
+ * 1639332840): `agy` refused a turn's opening message after a steer was sent, which the session drops (#89), and the
+ * checker took the dropped message for one waiting to be given again, so Send now's `too_late` on it was called
+ * wrong. The twelfth (seed 2076434425): that stop was made as the taken message's turn started, `agy` was then lost
+ * holding it, and the turn's result said stopped, which the stop ledger heard only from a Send now pressed while a
+ * turn was open.
  */
 const SEND_NOW_REGRESSIONS: readonly Regression[] = [
   {
