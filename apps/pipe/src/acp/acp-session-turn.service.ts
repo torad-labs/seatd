@@ -30,6 +30,7 @@ import {
   reportUnavailableTurn,
   reviveAndResendPrompt,
   savedPromptContextOf,
+  stoppedAnswerOf,
 } from "./acp-session-turn-finish.service.ts";
 import { forgetStop, isAnsweredAsStopped, sendNowBarrierOf } from "./acp-stop-unsent.service.ts";
 import { isPromptHeld, turnAnswer } from "./acp-turn-end.service.ts";
@@ -74,6 +75,9 @@ async function resolveLiveAfterCancel(
   return revived;
 }
 
+/** A turn's prompt, and whether it is given again to an `agy` opened in place of a lost one. */
+type TurnPrompt = Parameters<typeof beginPromptTurn>[2];
+
 interface SentTurnPrompt {
   readonly answered: Promise<AcpAnswer>;
   readonly inboxAnswered: PromiseWithResolvers<AcpAnswer> | undefined;
@@ -93,7 +97,7 @@ async function dispatchTurnPrompt(
     if (sent === undefined) {
       return undefined;
     }
-    beginPromptTurn(state, live, { answered: sent.answer, uuid: entry.uuid });
+    beginPromptTurn(state, live, { answered: sent.answer, uuid: entry.uuid, isResent: false });
     return { answered: sent.answer, inboxAnswered: undefined };
   }
   if (pending === undefined) {
@@ -117,7 +121,7 @@ async function dispatchTurnPrompt(
     watchInboxResult(state, pending, { live, answered: inboxAnswered.promise });
   }
   // Begin the turn synchronously after sendUserPrompt so updates emitted in the same microtask land in-turn.
-  beginPromptTurn(state, live, { answered, uuid: entry.uuid });
+  beginPromptTurn(state, live, { answered, uuid: entry.uuid, isResent: false });
   return { answered, inboxAnswered };
 }
 
@@ -158,15 +162,15 @@ async function executePromptTurn(
         entry,
         pending,
         saved,
-        beginTurn: (
-          revived: LiveSession,
-          prompt: { readonly answered: Promise<AcpAnswer>; readonly uuid: string },
-        ): void => beginPromptTurn(state, revived, prompt),
+        answered,
+        beginTurn: (revived: LiveSession, prompt: TurnPrompt): void =>
+          beginPromptTurn(state, revived, prompt),
       });
       if (retried !== undefined) {
         ({ live: currentLive, answered, answer } = retried);
       }
     }
+    answer = stoppedAnswerOf(state, currentLive, { answer, entry, pending });
     if (inboxAnswered !== undefined) {
       forwardInboxSettlement(state, inboxAnswered, answered);
       inboxAnswered = undefined;
