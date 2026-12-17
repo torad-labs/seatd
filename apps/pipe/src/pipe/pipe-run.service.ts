@@ -260,7 +260,7 @@ async function runPipe(argv: readonly string[], deps: PipeRunDeps): Promise<numb
   }
   let observer: ReturnType<typeof openPipeObservation>;
   try {
-    observer = openPipeObservation(asked.events, deps.signals);
+    observer = openPipeObservation(asked.events, deps.signals, deps.timer);
   } catch (error) {
     deps.err(`seatd-pipe: --events needs a new private absolute directory: ${describeError(error)}`);
     return USAGE_EXIT;
