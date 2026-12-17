@@ -4,6 +4,7 @@ import type { SubmitPort } from "#features/messaging/submit.port.ts";
 import type { SeatService } from "#features/seats/seat.service.ts";
 import type { PipeInputs } from "#features/seats/seat-pipe-input.service.ts";
 import type { SubmitService } from "#features/submit/submit.service.ts";
+import type { EpisodeId } from "#kernel/episode-id.ts";
 import { err, ok } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
@@ -32,14 +33,14 @@ async function submitPipeTurn(
     harnessOf(seat: SeatName): HarnessProfile | undefined;
   },
   seat: SeatName,
-  input: { readonly text: string; readonly sentAt: number },
+  input: { readonly text: string; readonly session: EpisodeId | undefined },
 ): ReturnType<SubmitPort["submit"]> {
-  const { text, sentAt } = input;
+  const { text, session } = input;
   const turn = deps.harnessOf(seat)?.pipeTurn;
   if (turn === undefined) {
     return err({ kind: "inputNotTaken", reason: "pipe seat: its program's profile names no pipeTurn" });
   }
-  const offered = await deps.inputs.offer(seat, pipeTurnLine(turn, text), { at: sentAt });
+  const offered = await deps.inputs.offer(seat, pipeTurnLine(turn, text), { session });
   if (offered.kind === "notTaken") {
     return err({ kind: "inputNotTaken", reason: `pipe seat: ${offered.reason}` });
   }
@@ -54,11 +55,10 @@ function submitTo(
   turn: { readonly text: string; readonly sent: Parameters<SubmitPort["submit"]>[2] },
 ): ReturnType<SubmitPort["submit"]> {
   if (choice.seats.isPipeSeat(seat)) {
-    // A turn with no time it was sent cannot be shown to be this session's, so it is never handed over.
-    const sentAt = turn.sent?.at ?? Number.NEGATIVE_INFINITY;
+    // A turn that names no session it was sent to cannot be shown to be this session's, so it is never handed over.
     return submitPipeTurn({ inputs: choice.seats.pipes.inputs, harnessOf: choice.harnessOf }, seat, {
       text: turn.text,
-      sentAt,
+      session: turn.sent?.session,
     });
   }
   return choice.submit.submitInHeldTurn(seat, turn.text, turn.sent);

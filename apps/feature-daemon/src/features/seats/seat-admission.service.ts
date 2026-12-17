@@ -16,6 +16,7 @@ import {
   type SeatRuntime,
 } from "./seat-core.service.ts";
 import { dispatch, runAdmissionEffects } from "./seat-dispatch.service.ts";
+import { isLeaderGone, placeOfLeader } from "./seat-leader-life.service.ts";
 import { transitionSeat } from "./seat-lifecycle.machine.ts";
 import { endedSeatCalled, isCalledByAnotherSeat } from "./seat-names.service.ts";
 import type { ExternalLaunch } from "./seat-pipe.port.ts";
@@ -47,9 +48,9 @@ function reconcileVanished(core: SeatCore, seat: SeatName): void {
   ) {
     return;
   }
-  // Only a proof that the leader is outside its scope ends the seat; a membership the host cannot tell never does.
-  const membership = core.deps.membership.membership({ id: state.scope, leader: state.pid }, state.pid);
-  if (membership === "outside") {
+  // Only a proof that the leader's life ended, or that it left its scope, ends the seat; an answer the host cannot
+  // give never does.
+  if (isLeaderGone(placeOfLeader({ core, runtime }, { scope: state.scope, pid: state.pid }))) {
     dispatch({ core, seat, runtime }, { kind: "leaderVanished" });
   }
 }

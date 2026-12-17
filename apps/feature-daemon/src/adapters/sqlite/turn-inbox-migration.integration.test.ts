@@ -9,8 +9,9 @@ const BEFORE_TURN_INBOX = 20;
 const TURN_INBOX_VERSION: number = BEFORE_TURN_INBOX + 1;
 /** Each test owns a file of its own under this folder. */
 const TEMPORARY_ROOT = "/tmp/sqlite-turn-inbox-migration";
-/** The outbox rows the schema-20 store holds. */
+/** The outbox rows the schema-20 store holds, and the row id of the one episode it holds, its seat's. */
 const OUTBOX_ROWS = 3;
+const SEAT_EPISODE: number = 1;
 
 type Cells = Record<string, string | number | null>;
 
@@ -112,6 +113,14 @@ function untouchedIn(path: string): Untouched {
   }
 }
 
+/** The session migration 27 gives an outbox row: its seat's one episode for a row still queued, none for the rest. */
+function sessionGiven(row: Cells): number | null {
+  if (row.state === "queued") {
+    return SEAT_EPISODE;
+  }
+  return null;
+}
+
 function versionOf(database: Database): number | undefined {
   return database
     .query<{ version: number }, []>("SELECT user_version AS version FROM pragma_user_version")
@@ -187,11 +196,13 @@ describe("migration 21, the turn inbox", () => {
         ["managed", 0],
       ]);
       // Migration 22 marks each caller key schema 21 wrote as old, since it may be a pinned send's (out-1, out-3).
+      // Migration 27 gives a row still queued the session its seat ran when it was sent: episode 1 (out-2).
       expect(migrated.database.query<Cells, []>("SELECT * FROM message_outbox ORDER BY rowid").all()).toEqual(
         outbox.map((row) => ({
           ...row,
           ...defaults,
           ...Object.fromEntries([["legacy_key", Number(row.idempotency_key !== null)]]),
+          ...Object.fromEntries([["recipient_session", sessionGiven(row)]]),
         })),
       );
     });

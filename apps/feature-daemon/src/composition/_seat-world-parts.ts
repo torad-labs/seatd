@@ -31,7 +31,7 @@ import type { SeatHolding } from "#features/seats/seat-holding.port.ts";
 import type { MemoryProcess, SeatLauncherMemory } from "#features/seats/seat-launcher.memory.ts";
 import type { SeatLauncher } from "#features/seats/seat-launcher.port.ts";
 import type { SeatScopesMemory } from "#features/seats/seat-scopes.memory.ts";
-import type { SeatScopes, SurvivorScan } from "#features/seats/seat-scopes.port.ts";
+import type { SeatScopes } from "#features/seats/seat-scopes.port.ts";
 import type { SeatStorage } from "#features/seats/seat-storage.port.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
@@ -46,8 +46,8 @@ import { createReplySlot, createSeatScreenService, seatNoticesOf, seatScreensOf 
 
 /*
  * The parts of the seat world that need nothing of its own types: the counting ids, the trust and
- * limits a test daemon runs with, a held survivor scan, and the real access, events, screen and seat
- * services wired the way the daemon root wires them (`daemon-root.ts`).
+ * limits a test daemon runs with, and the real access, events, screen and seat services wired the way
+ * the daemon root wires them (`daemon-root.ts`).
  */
 
 /** The executables provider trust finds on this machine. */
@@ -84,7 +84,10 @@ interface SeatServiceWiring {
   readonly limits: SeatLimits;
   readonly extensions: EpisodeExtensions | undefined;
   /** Renames, host process control, and profile model switch for pipe seats. */
-  readonly names?: Pick<SeatServiceDeps, "seatNames" | "onNameFolded" | "pids" | "pipeModelSwitchOf">;
+  readonly names?: Pick<
+    SeatServiceDeps,
+    "seatNames" | "onNameFolded" | "pids" | "lives" | "pipeModelSwitchOf"
+  >;
 }
 
 function createWorldAccess(wiring: SeatServiceWiring): AccessService {
@@ -193,23 +196,6 @@ export function createCountingIds(): IdSource {
     token: (bytes: TokenBytes): string => {
       drawn += 1;
       return drawn.toString(HEX_RADIX).padStart(bytes * 2, "0");
-    },
-  };
-}
-
-/** The scopes, with every survivor scan held until `heldScan` resolves, as a slow `systemctl` holds it. */
-export function withHeldSurvivorScan(
-  scopes: SeatScopesMemory,
-  heldScan: Promise<void> | undefined,
-): SeatServiceWiring["scopes"] {
-  if (heldScan === undefined) {
-    return scopes;
-  }
-  return {
-    ...scopes,
-    listSurvivors: async (timeoutMs: number): Promise<SurvivorScan> => {
-      await heldScan;
-      return scopes.listSurvivors(timeoutMs);
     },
   };
 }

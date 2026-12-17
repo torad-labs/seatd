@@ -1,3 +1,4 @@
+import type { ExactProcess } from "@seatd/host/process-signals.port";
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { TimerId } from "#kernel/clock.port.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
@@ -34,6 +35,11 @@ export interface SeatRuntime {
   /** Set once the generation's process exists; undefined while it is still being launched, or never was. */
   launched: SeatLaunched | undefined;
   process: SeatProcess | undefined;
+  /**
+   * The life of the process that became this generation's leader, read when it did, while its pid was still its own.
+   * Undefined until then, and where the host could not read it.
+   */
+  leader?: ExactProcess | undefined;
   token: string | undefined;
   extensionFields: ReplyFields;
   isScreenOpen: boolean;
