@@ -138,6 +138,8 @@ const steps: StepPlan[] = [
   },
   { name: "knip", command: toolCommand("knip") },
   { name: "ast-grep", command: toolCommand("ast-grep", "scan", "apps", "packages", "scripts") },
+  // Each rule with cases in ast-grep/tests is checked against them: the code it must find and the code it must not.
+  { name: "ast-grep rule cases", command: toolCommand("ast-grep", "test", "--skip-snapshot-tests") },
   // One program types every workspace and scripts/, since they share tsconfig.base.json's settings. The packages
   // alone add isolatedDeclarations, which reports what the shared program cannot, so they are a second program.
   {

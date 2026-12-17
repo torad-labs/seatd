@@ -32,6 +32,10 @@ export default {
       comment: "Only the agy state adapter reads agy's SQLite database; the daemon store is not a pipe dependency. 37-splice-bundled-seatd.md 7.2",
       from: { path: "^apps/pipe/", pathNot: "^apps/pipe/src/adapters/agy-state/" },
       to: { path: "^bun:sqlite$" } },
+    { name: "codex-decides-by-its-own-table", severity: "error",
+      comment: "The Codex translator decides Desktop's requests by its own tables over the name codexRequestNameOf gives; the Gemini translator's reader (requestNameOf) would hand it a name to compare outside them. ast-grep rule codex-requests-by-table.",
+      from: { path: "^apps/pipe/src/codex/", pathNot: TEST },
+      to: { path: "^apps/pipe/src/acp/acp-request-decisions[.]policy[.]ts$" } },
 
     // ── features ────────────────────────────────────────────────────────────
     { name: "feature-to-other-feature", severity: "error",
