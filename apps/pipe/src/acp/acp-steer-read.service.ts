@@ -71,14 +71,15 @@ function noteSteerRead(
     // One waiting to be given again, refused or let go of unread, that `agy` read after all is shown, not given again.
     withdrawReadSteer(state, uuid);
   }
-  if (
-    uuid === undefined ||
-    steer.readSteers.has(uuid) ||
-    !steer.unshown.some((entry) => entry.uuid === uuid)
-  ) {
+  if (uuid === undefined) {
     return;
   }
+  // `agy`'s conversation holds a message it read, though Desktop was to be shown it already, as it was given with no
+  // read to be seen (`showUnlessReadWatched`): one taken back after a crash is not handed it again.
   markPeerRead(state, uuid);
+  if (steer.readSteers.has(uuid) || !steer.unshown.some((entry) => entry.uuid === uuid)) {
+    return;
+  }
   steer.readSteers.add(uuid);
   showSteered(state);
 }
