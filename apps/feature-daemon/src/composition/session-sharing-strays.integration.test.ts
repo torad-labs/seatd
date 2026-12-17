@@ -18,9 +18,12 @@ import { createSessionBindingRepositoryMemory } from "#features/sessions/session
 /** Who else runs beside the seat that writes both sessions. */
 type Beside = "rival only" | "stray" | "unreadable stray" | "hidden outsider";
 
-/** A scope id of the daemon's own shape, unique to this run so no other process carries it. */
+/**
+ * A scope id of the daemon's own shape that no other process carries. These tests run at once in one runner, so the
+ * runner's pid and the millisecond they start in are shared, and a stray of another test's rival would be this one's.
+ */
 function scopeNamed(seat: string): string {
-  return `seatd-spawn-${seat}-${process.pid}-${Date.now()}.scope`;
+  return `seatd-spawn-${seat}-${crypto.randomUUID()}.scope`;
 }
 
 /**
