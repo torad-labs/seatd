@@ -270,6 +270,7 @@ async function runQuietModel(ops: readonly QuietOp[], hasTranscript = true): Pro
     hasOwnTurnWords: false,
     hasUnrecordedWords: false,
     isAfterUnrecordedWords: false,
+    ownTurnFrom: 0,
     promptsSeen: 0,
   };
   initializeQuiet(quiet);
