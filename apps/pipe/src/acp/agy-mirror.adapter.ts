@@ -6,7 +6,6 @@ import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adap
 import type { AcpSessionMapping } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { claudeProjectFolderOf, DEFAULT_VERSION } from "./acp-args.policy.ts";
-import { describeError, errorCode } from "./acp-error.policy.ts";
 import {
   claudeConfigDirOf,
   claudeSessionsDirOf,
@@ -18,6 +17,7 @@ import { resolveInstalledClaudeVersion } from "./acp-version.adapter.ts";
 import { runSequentialWatchLoop, syncAgySessionsOnce } from "./agy-mirror.service.ts";
 import type { AgyChunkRead, AgyMirrorCursor, AgyMirrorDeps } from "./agy-mirror.types.ts";
 import { readActiveOwnedSessions, readAgyToClaudeMap } from "./agy-mirror-ownership.adapter.ts";
+import { isMirroredWorkspace } from "./agy-mirror-workspace.adapter.ts";
 
 /*
  * Bun-native adapter for `seatd-pipe --sync-agy [--watch]`: reads root conversations from
@@ -38,20 +38,6 @@ function safeIdOf(id: string): string {
 
 function logWarning(message: string): void {
   process.stderr.write(`[seatd-pipe --sync-agy] ${message}\n`);
-}
-
-const EXPECTED_STAT_CODES = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ELOOP"]);
-
-async function isExistingDirectory(cwd: string): Promise<boolean> {
-  try {
-    return (await Bun.file(cwd).stat()).isDirectory();
-  } catch (error: unknown) {
-    const code = errorCode(error);
-    if (code === undefined || !EXPECTED_STAT_CODES.has(code)) {
-      logWarning(`could not stat workspace ${cwd}: ${describeError(error)}`);
-    }
-    return false;
-  }
 }
 
 async function readTranscriptChunk(
@@ -181,7 +167,7 @@ async function createBunMirrorDeps(env: Record<string, string | undefined>): Pro
     listConversations: async () => readAgyConversationSummaries(await agySummariesPath(home, realPathOf)),
     activeOwnedSessionIds: () => readActiveOwnedSessions(sessionsDir, sessionMap),
     targetSessionIds: () => readAgyToClaudeMap(sessionsDir),
-    isWorkspaceDir: isExistingDirectory,
+    isWorkspaceDir: (cwd: string) => isMirroredWorkspace(cwd, logWarning),
     listMcpServerNames: agy.listCatalogServers,
     readAgyTranscriptSize: async (conversationId: string) =>
       (await agy.statTranscript(conversationId))?.size ?? 0,

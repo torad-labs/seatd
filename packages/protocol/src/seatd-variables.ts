@@ -94,6 +94,15 @@ const SEATD_VARIABLE = {
   // The pipe launcher's mark that it already left a restricted parent.
   pipeEscaped: { current: "SEATD_PIPE_ESCAPED", former: [] },
 
+  // The pipe's agent check (`seatd-pipe --check`): the mark every process of a check run carries, by which the run
+  // finds its own and a translator knows not to start a check of its own; and what the recorder put in the agent's
+  // place runs and writes, which it takes out again before it starts the real agent.
+  agentCheckRun: { current: "SEATD_AGENT_CHECK_RUN", former: [] },
+  checkRecordSelf: { current: "SEATD_CHECK_RECORD_SELF", former: [] },
+  checkRecordLead: { current: "SEATD_CHECK_RECORD_LEAD", former: [] },
+  checkRecordWire: { current: "SEATD_CHECK_RECORD_WIRE", former: [] },
+  checkRecordAgent: { current: "SEATD_CHECK_RECORD_AGENT", former: [] },
+
   // The build and the release checks.
   releaseCommit: { current: "SEATD_RELEASE_COMMIT", former: [] },
   pipeUnderTest: { current: "SEATD_PIPE_UNDER_TEST", former: [] },
