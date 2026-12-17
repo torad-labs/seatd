@@ -1,6 +1,7 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { unsupportedReplyOf } from "./acp-desktop-commands.policy.ts";
+import { closeOpenCardsForHuman } from "./acp-elicitation.service.ts";
 import { yieldPlaceOf } from "./acp-inbox-steer.service.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { sendNowDecisionOf } from "./acp-send-now.policy.ts";
@@ -177,6 +178,19 @@ function sendNowStopOf(
   return "none";
 }
 
+/**
+ * Send now on a message that waits for a card, or that the runner took and would put back to wait for one, with no
+ * work running to stop: the person sends it in place of answering,
+ * as a message typed at priority "now" closes the cards (`closeOpenCardsForHuman`) and Claude Code's Send now stops the
+ * turn its card belongs to. False when the cards stay open, as for a message no one typed: it still waits for them.
+ */
+function closesCardsFor(state: AcpSessionState, named: QueuedUserAction): boolean {
+  if (state.pendingPermissions.size > 0) {
+    closeOpenCardsForHuman(state, { ...named.line, priority: "now" });
+  }
+  return state.pendingPermissions.size === 0;
+}
+
 function handleSendNowControl(state: AcpSessionState, requestId: string, request: JsonRecord): void {
   const uuid = stringField(request, "message_uuid");
   if (uuid === undefined || uuid.length === 0) {
@@ -202,7 +216,9 @@ function handleSendNowControl(state: AcpSessionState, requestId: string, request
     taken = undefined;
   }
   const stop = sendNowStopOf(state, { waiting, taken });
-  if (stop === undefined || (waiting === undefined && taken === undefined)) {
+  const named = waiting ?? taken;
+  const isStillWaiting = stop === "none" && named !== undefined && !closesCardsFor(state, named);
+  if (stop === undefined || (waiting === undefined && taken === undefined) || isStillWaiting) {
     state.deps.writeLine(controlOk(requestId, { outcome: TOO_LATE }));
     return;
   }

@@ -19,6 +19,7 @@ import { stringField } from "./acp-json.policy.ts";
 import { enqueueMcpMutation } from "./acp-mcp-refresh.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { PeerDelivery } from "./acp-peer.types.ts";
+import { answerOfRefusedOpener } from "./acp-refused-opener.service.ts";
 import { enqueuePriorityNow } from "./acp-send-now.service.ts";
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -106,12 +107,10 @@ async function dispatchTurnPrompt(
     beginPromptTurn(state, live, { answered: sent.answer, uuid: entry.uuid, isResent: false });
     return { answered: sent.answer, inboxAnswered: undefined, joined: [] };
   }
-  if (pending === undefined) {
-    // One `agy` already holds is shown at `agy`'s read of it (`acp-steer-read.service.ts`), when reads can be seen.
-    if (entry.isHeldByAgy !== true || !state.steer.isReadWatched) {
-      await presentUserEntry(state, live, entry);
-    }
-  } else {
+  // One `agy` already holds is shown at `agy`'s read of it (`acp-steer-read.service.ts`), when reads can be seen.
+  if (pending === undefined && (entry.isHeldByAgy !== true || !state.steer.isReadWatched)) {
+    await presentUserEntry(state, live, entry);
+  } else if (pending !== undefined) {
     pending.onTaken = (): void => recordInboxOutcome(live, entry.uuid, "inbox_entered");
     void presentUserEntry(state, live, { ...entry, isProvisional: true }).catch((error: unknown): void => {
       state.deps.log(`seatd-pipe: provisional user entry failed: ${describeError(error)}`);
@@ -172,7 +171,7 @@ async function executePromptTurn(
     let { answered } = sent;
     ({ inboxAnswered } = sent);
     hasStartedTurn = true;
-    let answer = await turnAnswer(state);
+    let answer = await answerOfRefusedOpener(await turnAnswer(state), answered);
     if (canReviveEndedPrompt(state, answer, { entry, pending })) {
       const retried = await reviveAndResendPrompt(state, currentLive, {
         entry,

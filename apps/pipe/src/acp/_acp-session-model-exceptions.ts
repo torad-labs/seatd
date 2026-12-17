@@ -1,4 +1,3 @@
-import { OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
 import type { Trace } from "./_acp-model-trace.ts";
 import { closeAndSettle, settle } from "./_acp-model-world.ts";
 import { CONFIG_EXCEPTIONS, type Exception } from "./_acp-session-config-exceptions.ts";
@@ -7,7 +6,6 @@ import { applyOp, startModelRun } from "./_acp-session-model.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
 import {
   isCancelledAsSuccess,
-  isOpenerRefusedOverUnreadQuestion,
   isOpenerResentAfterRead,
   isReadSteerLostToRelaunch,
   isSentNowAhead,
@@ -72,29 +70,6 @@ const EXCEPTIONS: readonly Exception[] = [
     cite: "endPromptTurn, resultFrame",
     holdsFor: isCancelledAsSuccess,
     minimal: [{ kind: "user" }, { kind: "interrupt" }, { kind: "finish", end: "cancelled" }],
-  },
-  {
-    invariant: "a message agy refused or lost is given to it again, or its turn's result is an error",
-    subject: "the opening message agy refused, in a turn that ended as a success",
-    verdict: "defect",
-    why:
-      "agy asked a question the translator had not read yet, so no card was open and the next message opened a " +
-      "turn; agy refused it at the door, and its refusal reached the translator only after a message was steered " +
-      "into the turn. The opening message is neither given again nor reported, and the turn ends with the steered " +
-      "message's success, as on main. With the question read, no message starts a turn while its card is open, so " +
-      "this happens nowhere else. #89.",
-    cite: "nextRunnableActionIndex, executePromptTurn, submitSteer, endPromptTurn",
-    holdsFor: isOpenerRefusedOverUnreadQuestion,
-    // Seed -1893716330: the question is read only once agy asks again under the same id.
-    minimal: [
-      { kind: "user" },
-      { kind: "finish", end: "end_turn" },
-      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
-      { kind: "user" },
-      { kind: "ask", method: "fs/read_text_file", isIdReused: true, isUnread: false },
-      { kind: "user" },
-    ],
-    flags: { model: OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL, effort: "low" },
   },
   {
     invariant: "a message agy refused or lost is given to it again, or its turn's result is an error",

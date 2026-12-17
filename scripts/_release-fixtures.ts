@@ -5,9 +5,18 @@ const PLATFORMS = ["linux-x86_64", "linux-aarch64", "darwin-arm64", "darwin-x86_
 // The pipe app's version in the commit being released. Later commits and the working folder hold others, which no
 // archive may be named by.
 const RELEASED_VERSION = "3.4.5";
+/** What `rig-build.sh` adds to the lane's arguments for a platform: the Intel Mac build says which architecture. */
+const ARCH_ARGS: Readonly<Record<(typeof PLATFORMS)[number], readonly string[]>> = {
+  "linux-x86_64": [],
+  "linux-aarch64": [],
+  "darwin-arm64": [],
+  "darwin-x86_64": ["--arch", "darwin-x86_64"],
+};
 const LATER_VERSION = "9.9.9";
 const DIRTY_VERSION = "8.8.8";
 const PIPE_MANIFEST = "apps/pipe/package.json";
+/** The folder of archives packed once for the whole file, or empty when the lanes pack their own. */
+let prepacked = "";
 
 /** The pipe app's manifest as the repository formats it, with its version a top-level field. */
 function pipeManifestAt(version: string): string {
@@ -29,6 +38,7 @@ function environmentOf(tree: string): Record<string, string> {
     ["EXPORT_HIT_CLASS", "fixture-marker"],
     ["EXPORT_WITHOUT_VERSION", ""],
     ["EXPORT_WITHOUT_BUN_PIN", ""],
+    ["PREPACKED", prepacked],
     ["DOCKER_IMAGE_ARCH", ""],
     ["EXPORT_MANIFEST_TEXT", ""],
     ["REFUSE_LANE", ""],
@@ -102,6 +112,13 @@ if [ "$platform" = "$REFUSE_LANE" ]; then
   printf "%s\\n" "runner unavailable" >&2
   exit 75
 fi
+# Archives packed once, by the real pack-release.sh, for every lane of every test; a lane whose library is meant to
+# be wrong, or one nothing was packed for, packs its own below.
+if [ "$platform" != "$WRONG_ARCH_LANE" ] && [ -f "$PREPACKED/$full.tar.gz" ]; then
+  mkdir -p dist/rig-archive
+  cp "$PREPACKED/$full.tar.gz" "$PREPACKED/$slim.tar.gz" dist/rig-archive/
+  exit 0
+fi
 build=$(mktemp -d "$TMPDIR/build.XXXXXXXX")
 mkdir "$build/out"
 # Real file(1) reads these headers; the edge does not stand in for architecture detection.
@@ -125,7 +142,8 @@ fi
 scripts/pack-release.sh "$build/out" "$full" dist/rig-archive "$slim"
 `;
 
-// Stand in for the other hosts and their compilers. Packing, receipt, guest Docker wiring and checksum generation are real.
+// Stand in for the other hosts and their compilers. Packing (once for the file, `prepackArchives`), receipt, guest Docker
+// wiring and checksum generation are real.
 const REMOTE = `#!/bin/bash
 set -euo pipefail
 test "$(git rev-list --count --all)" = 1
@@ -224,4 +242,54 @@ async function withReleaseTree(
   });
 }
 
-export { environmentOf, PLATFORMS, RELEASED_VERSION, runnerSetting, withReleaseTree };
+/**
+ * Packs every lane's pair of archives once, with the real `pack-release.sh`, into a folder of its own that the lanes of
+ * every test then serve (the packing is the same for each, and the commit it was packed from is not in it). What each
+ * lane received is still checked by `rig-build.sh` and by the tests.
+ */
+async function prepackArchives(): Promise<void> {
+  const folder = `${Bun.env.TMPDIR ?? "/tmp"}/seatd-release-prepacked-${crypto.randomUUID()}`;
+  const files = {
+    "scripts/pack-release.sh": await Bun.file(new URL("pack-release.sh", import.meta.url)).text(),
+    "edge/pack-lane": PACK_LANE,
+    ...Object.fromEntries([["LICENSE", "license\n"]]),
+    "THIRD_PARTY_NOTICES.md": "notices\n",
+    "scratch/.keep": "",
+  };
+  await withTree(files, async (tree) => {
+    const options = { cwd: tree, env: environmentOf(tree) };
+    await setUp(["chmod", "+x", "edge/pack-lane", "scripts/pack-release.sh"], options);
+    await setUp(["mkdir", "-p", folder], options);
+    await Promise.all(
+      PLATFORMS.map(async (platform) => {
+        const full = `seatd-${RELEASED_VERSION}-${platform}`;
+        const slim = `seatd-pipe-${RELEASED_VERSION}-${platform}`;
+        await setUp(["edge/pack-lane", platform, "prepack", full, slim, ...ARCH_ARGS[platform]], options);
+        await setUp(
+          ["cp", `dist/rig-archive/${full}.tar.gz`, `dist/rig-archive/${slim}.tar.gz`, folder],
+          options,
+        );
+      }),
+    );
+  });
+  prepacked = folder;
+}
+
+/** Removes what `prepackArchives` packed, and has later lanes pack their own. */
+async function removePrepackedArchives(): Promise<void> {
+  const folder = prepacked;
+  prepacked = "";
+  if (folder !== "") {
+    await Bun.spawn(["rm", "-rf", folder]).exited;
+  }
+}
+
+export {
+  environmentOf,
+  PLATFORMS,
+  prepackArchives,
+  RELEASED_VERSION,
+  removePrepackedArchives,
+  runnerSetting,
+  withReleaseTree,
+};

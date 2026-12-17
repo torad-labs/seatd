@@ -6,8 +6,8 @@ import type { ModelOp } from "./_acp-session-model-ops.ts";
  * What the quiet model (`_acp-session-quiet-model.ts`) draws from: the session model's operations that bear on where
  * a turn ends and what Desktop is told (messages, every kind of ACP update, cards and their answers, `agy` ending its
  * prompt, done or stopped, Desktop saying a message waits or no longer does, a Stop, `agy` exiting, a change of permission mode, the
- * launcher's drain, Desktop closing its input mid-run), a start-session approval `agy` asks through Desktop's
- * `ccd_session` server, and `agy`'s transcript: it reads its prompts, works a step with a command and its result, or
+ * launcher's drain, Desktop closing its input mid-run, `agy` withdrawing a question), a start-session approval `agy`
+ * asks through Desktop's `ccd_session` server, hangs up or leaves to time out, and `agy`'s transcript: it reads its prompts, works a step with a command and its result, or
  * replies with what ACP streamed of the reply; message chunks of a few words, so a reply often begins as the one before
  * it began and two turns may say the same; ACP's lagging copy of a person's reply the transcript wrote first; and time
  * passing with nothing said.
@@ -42,6 +42,10 @@ type QuietOp =
   | { readonly kind: "say"; readonly word: number }
   /** `agy` calls `start_session` on Desktop's `ccd_session` server through the SDK bridge, which asks Desktop. */
   | { readonly kind: "start_session" }
+  /** `agy` hangs up a `start_session` call still waiting for Desktop's answer, which aborts its card. */
+  | { readonly kind: "hang_up" }
+  /** Nothing arrives for as long as a card of the translator's own waits for its answer, so an open one times out. */
+  | { readonly kind: "outwait" }
   /** Desktop says a person's message waits, or no longer does. */
   | { readonly kind: "waiting"; readonly isWaiting: boolean }
   /** Nothing arrives on either channel for two settle waits. */
@@ -97,6 +101,9 @@ const quietOpArb: fc.Arbitrary<QuietOp> = fc.oneof(
     arbitrary: fc.record({ kind: fc.constant("mode" as const), mode: fc.constantFrom(...MODES) }),
   },
   { weight: RARELY, arbitrary: plain("start_session") },
+  { weight: RARELY, arbitrary: plain("hang_up") },
+  { weight: RARELY, arbitrary: plain("outwait") },
+  { weight: RARELY, arbitrary: fc.record({ kind: fc.constant("withdraw" as const), pick: fc.nat() }) },
   {
     weight: RARELY,
     arbitrary: fc.record({ kind: fc.constant("drain" as const), canInterrupt: fc.boolean() }),

@@ -8,8 +8,11 @@ import type { Regression } from "./_acp-session-model-regressions.ts";
  * and another opened to be given the turn again; the held steer waits for a step of that turn to end, which the
  * model's `agy` never signals, and a message typed after it waits behind it, in the order sent, where the checker had
  * counted the refused steer as given. The other two: the person withdrew the held steer and pressed Stop, in either
- * order, and was told it was withdrawn, which the checker did not count as its answer. Each holds every invariant,
- * run on every check as `REGRESSIONS` are.
+ * order, and was told it was withdrawn, which the checker did not count as its answer. The last two: `agy` refused a
+ * turn's opening message at the door over its unread question after a message was steered over it, and the turn
+ * ended as that message's success, the opening message never given again nor reported (#89); now the turn ends as
+ * the error its refusal is (`acp-refused-opener.service.ts`). Each holds every invariant, run on every check as
+ * `REGRESSIONS` are.
  */
 
 const NEON_NAME: string = OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL;
@@ -46,6 +49,34 @@ const QUESTION_REGRESSIONS: readonly Regression[] = [
   {
     name: "a steer agy refused, stopped with its turn and then withdrawn, is answered once: withdrawn",
     ops: [USER, UNREAD_ASK, USER, STOP, DELIVER, WITHDRAW_STEER],
+    flags: { model: NEON_NAME, effort: undefined },
+  },
+  {
+    // Seed -1893716330, the #89 exception's sequence: the question is read only once agy asks again under its id.
+    name: "an opening message agy refused over a question not yet read, with a message steered over it, ends as an error",
+    ops: [
+      USER,
+      { kind: "finish", end: "end_turn" },
+      UNREAD_ASK,
+      USER,
+      { kind: "ask", method: "fs/read_text_file", isIdReused: true, isUnread: false },
+      USER,
+    ],
+    flags: { model: NEON_NAME, effort: "low" },
+  },
+  {
+    // Hosted seed 413006426: agy withdrew the unread question, which woke the refused steer into the opener's turn.
+    name: "the same when agy withdraws the question it had not had read, and the steer is given again",
+    ops: [
+      USER,
+      { kind: "finish", end: "end_turn" },
+      UNREAD_ASK,
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: false },
+      { kind: "withdraw", pick: 0 },
+      USER,
+      USER,
+      DELIVER,
+    ],
     flags: { model: NEON_NAME, effort: undefined },
   },
 ];

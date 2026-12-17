@@ -16,8 +16,8 @@ import {
  * one sent "later", which waits unsteered for the running turn's end, withdrawing one and Send now on one, answers to question cards, junk lines, interrupts and closing its input; the
  * model picker's requests (a model the roster offers or one it does not, a thinking level, which the model then holding
  * may not offer, and a read of the settings); `agy`'s updates of every kind, its requests (some under an id it already
- * used), ending the prompt it runs, the translator reading what `agy` wrote, `agy` reading a prompt it took (its
- * transcript's step, whole or cut short), exiting on its own, failing to start when
+ * used), withdrawing a question it asked, ending the prompt it runs, the translator reading what `agy` wrote, `agy`
+ * reading a prompt it took (its transcript's step, whole or cut short), exiting on its own, failing to start when
  * the session next starts it, and being slow to answer an open or a change of settings. Each run also draws what
  * Desktop launched the session with: a model the roster offers or not, and no effort or one the model may not offer.
  */
@@ -71,6 +71,8 @@ type ModelOp =
       /** Written but not read yet: `agy` waits on it now, and the translator reads it with the next answers read. */
       readonly isUnread?: boolean;
     }
+  /** `agy` withdraws a question it asked that no one answered yet (`$/cancel_request`), `pick` choosing which. */
+  | { readonly kind: "withdraw"; readonly pick: number }
   /** `agy` ends the prompt it is running, and the translator reads every answer written before it. */
   | { readonly kind: "finish"; readonly end: PromptEnd }
   /** The translator reads the answers `agy` wrote and it has not read yet: refusals at the door and steered-into prompts. */
@@ -166,6 +168,7 @@ const modelOpArb: fc.Arbitrary<ModelOp> = fc.oneof(
       ),
     }),
   },
+  { weight: 1, arbitrary: fc.record({ kind: fc.constant("withdraw" as const), pick: fc.nat() }) },
   {
     weight: OFTEN,
     arbitrary: fc.record({ kind: fc.constant("finish" as const), end: fc.constantFrom(...PROMPT_ENDS) }),
