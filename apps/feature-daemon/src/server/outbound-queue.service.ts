@@ -1,12 +1,13 @@
-import { buildErrorFrame } from "@seatd/protocol/frame-builders";
+import { buildErrorFrame, buildOkFrame } from "@seatd/protocol/frame-builders";
 import { encodeFrame } from "@seatd/protocol/frame-codec";
-import type { JsonValue } from "@seatd/protocol/json-value.types";
+import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import {
   MAX_OBSERVER_QUEUE_BYTES,
   MAX_OBSERVER_QUEUE_FRAMES,
   MAX_OUTBOUND_BUFFER_BYTES,
 } from "@seatd/protocol/limits";
 import type { DeliveryOutcome } from "#features/events/event.types.ts";
+import type { HandedReply, ReplyHandover } from "#kernel/reply-handover.ts";
 import type { ActiveStream, ConnectionContext, OutboundEntry } from "./connection-context.types.ts";
 import { destroyForLimit } from "./connection-limit.service.ts";
 import { replyTooLargeFailure } from "./wire-errors.policy.ts";
@@ -17,15 +18,28 @@ type WriteStep = "sent" | "partial" | "refused" | "threw";
 /** How a pass over the queue ended: the socket threw, some bytes went out, or none did. */
 type FlushResult = "threw" | "wrote" | "idle";
 
-function enqueueBytes(ctx: ConnectionContext, bytes: Uint8Array, owner: ActiveStream | undefined): void {
-  if (ctx.isEnded && ctx.hasReleased) {
+/**
+ * Queues one frame and flushes. A frame that carries a handover and is not queued, because the connection is
+ * released or the frame would overflow its buffer, returns the handover at once; a queued one leaves it with its
+ * entry, which delivers it when the frame is written whole or returns it when the connection is released first.
+ */
+function enqueueBytes(
+  ctx: ConnectionContext,
+  bytes: Uint8Array,
+  carried: { readonly owner: ActiveStream | undefined; readonly handover?: ReplyHandover | undefined },
+): void {
+  const { owner, handover } = carried;
+  // A released connection already returned what its queue held, so a handover queued now would never settle.
+  if ((ctx.isEnded || handover !== undefined) && ctx.hasReleased) {
+    handover?.returned();
     return;
   }
   if (ctx.outboundBytes + bytes.byteLength > MAX_OUTBOUND_BUFFER_BYTES) {
+    handover?.returned();
     destroyForLimit(ctx, "outboundBuffer");
     return;
   }
-  ctx.outbound.push({ bytes, offset: 0, owner });
+  ctx.outbound.push({ bytes, offset: 0, owner, handover });
   ctx.outboundBytes += bytes.byteLength;
   if (owner !== undefined) {
     owner.queuedBytes += bytes.byteLength;
@@ -77,6 +91,9 @@ function writeHead(ctx: ConnectionContext, head: OutboundEntry): WriteStep {
     head.owner.queuedBytes -= head.bytes.byteLength;
     head.owner.queuedFrames -= 1;
   }
+  const { handover } = head;
+  head.handover = undefined;
+  handover?.delivered();
   return "sent";
 }
 
@@ -166,7 +183,7 @@ export function batchOutbound(ctx: ConnectionContext, commit: () => void): void 
 export function enqueueFrame(ctx: ConnectionContext, payload: JsonValue): void {
   const encoded = encodeFrame(payload);
   if (encoded.ok) {
-    enqueueBytes(ctx, encoded.value, undefined);
+    enqueueBytes(ctx, encoded.value, { owner: undefined });
     return;
   }
   ctx.logger.error("reply too large for one frame; answered in its place", {
@@ -178,7 +195,21 @@ export function enqueueFrame(ctx: ConnectionContext, payload: JsonValue): void {
     destroyForLimit(ctx, "frameSize");
     return;
   }
-  enqueueBytes(ctx, refusal.value, undefined);
+  enqueueBytes(ctx, refusal.value, { owner: undefined });
+}
+
+/**
+ * Queues a reply that carries a handover. The handover goes with the frame into the queue, so it is settled by how
+ * the frame's write ends; a reply that cannot be framed returns it and is answered in its place as any reply is.
+ */
+export function enqueueHandedReply(ctx: ConnectionContext, reply: HandedReply<JsonObject>): void {
+  const encoded = encodeFrame(buildOkFrame(reply.result));
+  if (!encoded.ok) {
+    reply.handover.returned();
+    enqueueFrame(ctx, buildOkFrame(reply.result));
+    return;
+  }
+  enqueueBytes(ctx, encoded.value, { owner: undefined, handover: reply.handover });
 }
 
 /** Queues a whole paint without flushing; its caller commits viewer state before the drain can reenter. */
@@ -217,7 +248,7 @@ export function enqueueUncounted(ctx: ConnectionContext, frame: StreamFrame): vo
     destroyForLimit(ctx, "frameSize");
     return;
   }
-  enqueueBytes(ctx, encoded.value, frame.stream);
+  enqueueBytes(ctx, encoded.value, { owner: frame.stream });
 }
 
 /**
@@ -245,6 +276,6 @@ export function enqueueCountedBytes(ctx: ConnectionContext, chunk: StreamBytes):
     stream.isDroppingOutput = true;
     return "overflow";
   }
-  enqueueBytes(ctx, bytes, stream);
+  enqueueBytes(ctx, bytes, { owner: stream });
   return "queued";
 }

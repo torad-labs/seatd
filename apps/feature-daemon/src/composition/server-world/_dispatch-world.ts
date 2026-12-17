@@ -32,6 +32,16 @@ function roleOf(raw: string): Principal {
   return { kind: "role", role: parsed.value };
 }
 
+/** An outcome as its caller reads it once its frame is written: a handed reply delivers its handover and is a reply. */
+async function writtenOutcome(outcome: Promise<DispatchOutcome>): Promise<DispatchOutcome> {
+  const answered = await outcome;
+  if (answered.kind !== "handedReply") {
+    return answered;
+  }
+  answered.handover.delivered();
+  return { kind: "reply", result: answered.result };
+}
+
 export function seatNamed(raw: string): SeatName {
   const parsed = parseSeatName(raw);
   if (!parsed.ok) {
@@ -75,10 +85,10 @@ export function harness(options?: MemoryFeaturesOptions): Harness {
     features,
     dispatcher,
     run: (verb: string, args: JsonObject | undefined): Promise<DispatchOutcome> =>
-      dispatcher.execute({ principal: host, verb, args, connectionLost }),
+      writtenOutcome(dispatcher.execute({ principal: host, verb, args, connectionLost })),
     as: (principal: Principal): Caller => ({
       run: (verb: string, args: JsonObject | undefined): Promise<DispatchOutcome> =>
-        dispatcher.execute({ principal, verb, args, connectionLost }),
+        writtenOutcome(dispatcher.execute({ principal, verb, args, connectionLost })),
     }),
   };
 }

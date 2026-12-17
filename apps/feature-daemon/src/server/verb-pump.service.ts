@@ -6,7 +6,7 @@ import { releaseAttribution, stampOwnedEpisodes } from "./connection-release.ser
 import { precheckVerb } from "./dispatch.service.ts";
 import type { DispatchOutcome } from "./dispatch-outcome.types.ts";
 import { textFieldOf } from "./frame-fields.policy.ts";
-import { batchOutbound, enqueueFrame } from "./outbound-queue.service.ts";
+import { batchOutbound, enqueueFrame, enqueueHandedReply } from "./outbound-queue.service.ts";
 import { dropStreamsPast } from "./stream-registry.service.ts";
 import { type StreamOutcome, startStreamFlow } from "./stream-start.service.ts";
 import { isRegisteredVerb } from "./verb-extensions.policy.ts";
@@ -110,6 +110,10 @@ function answerOutcome(ctx: ConnectionContext, outcome: DispatchOutcome, isStrea
       enqueueFrame(ctx, buildOkFrame(outcome.result));
       settleActiveVerb(ctx);
       return;
+    case "handedReply":
+      enqueueHandedReply(ctx, outcome);
+      settleActiveVerb(ctx);
+      return;
     case "refused":
       answerRefusal(ctx, outcome, isStreamVerb);
       return;
@@ -119,6 +123,29 @@ function answerOutcome(ctx: ConnectionContext, outcome: DispatchOutcome, isStrea
     case "attachStream":
     case "subscribeStream":
       openStream(ctx, outcome);
+      return;
+    default: {
+      const unreachable: never = outcome;
+      throw new Error(`unreachable dispatch outcome ${JSON.stringify(unreachable)}`);
+    }
+  }
+}
+
+/**
+ * An outcome whose connection ended before it could be answered gives back what it holds: a handed reply's handover
+ * goes back where it came from, since its frame will never be written. Every other outcome holds nothing.
+ */
+function returnUnanswered(outcome: DispatchOutcome): void {
+  switch (outcome.kind) {
+    case "handedReply":
+      outcome.handover.returned();
+      return;
+    case "reply":
+    case "refused":
+    case "spawned":
+    case "viewportResize":
+    case "attachStream":
+    case "subscribeStream":
       return;
     default: {
       const unreachable: never = outcome;
@@ -271,6 +298,7 @@ export async function runActiveVerb(ctx: ConnectionContext, isStreamVerb: boolea
     // completion, first-stamp-wins like the rest (`SocketServer.kt:1193-1206,1629-1641`). A
     // write that finished after the release left a marker the release could not forget yet.
     stampOwnedEpisodes(ctx);
+    returnUnanswered(outcome);
     try {
       releaseAttribution(ctx, self);
     } catch (error) {
