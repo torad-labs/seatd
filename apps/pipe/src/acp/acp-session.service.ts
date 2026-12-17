@@ -1,21 +1,25 @@
 import type { AcpSessionDeps, JsonRecord, ParsedMcpServers } from "./acp.types.ts";
-import { answerDrains, holdDrain } from "./acp-action-drain.service.ts";
+import { answerDrains } from "./acp-action-drain.service.ts";
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
 import { closeOpenCardsForHuman } from "./acp-elicitation.service.ts";
 import { admitTypedLine } from "./acp-hook-admission.service.ts";
 import { createHookSessionState } from "./acp-hook-runs.service.ts";
 import { nextRunnableActionIndex } from "./acp-inbox-steer.service.ts";
 import { translatorInput } from "./acp-input-admission.service.ts";
-import { recordField, stringField } from "./acp-json.policy.ts";
+import { stringField } from "./acp-json.policy.ts";
 import { ownedSchedulesOf } from "./acp-owned-schedule-mcp.service.ts";
 import type { PeerDelivery, PeerWireMessage } from "./acp-peer.types.ts";
 import { peerUserLine } from "./acp-peer-wire.policy.ts";
 import { closeAcpSession, drainBeforeClose, recoverFailedAction } from "./acp-session-close.service.ts";
-import { handleControlResponse, handleQueuedControl } from "./acp-session-controls.service.ts";
+import {
+  dispatchControlRequest,
+  handleControlResponse,
+  handleQueuedControl,
+} from "./acp-session-controls.service.ts";
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
-import { finishImmediateControls, handleImmediateControl } from "./acp-session-immediate.service.ts";
+import { finishImmediateControls } from "./acp-session-immediate.service.ts";
 import { ensureLiveSession } from "./acp-session-live.service.ts";
-import { type AcpSessionState, releaseReadyModes, trackImmediate } from "./acp-session-mcp.service.ts";
+import { type AcpSessionState, releaseReadyModes } from "./acp-session-mcp.service.ts";
 import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts";
 import { enqueueUserLine, runUserTurn } from "./acp-session-turn.service.ts";
 import { isPromptHeld } from "./acp-turn-end.service.ts";
@@ -25,17 +29,21 @@ import { createWakeupCoordinator } from "./acp-wakeup.service.ts";
 /* One Desktop stream-json session. Keep stdin responsive to control replies and interrupts during turns. */
 
 /**
- * Controls a native session applies at once, mid-turn included, from its next model call: `agy` takes model, effort,
- * and MCP server refreshes (`session/resume`) during a turn too, and an `agy` turn can stay open for many minutes.
+ * The queued message `line` was sent as, by the line or its hooks' admission: Send now queues a copy of the line at
+ * priority "now" under the same admission (`acp-send-now.service.ts`).
  */
-const MID_TURN_CONTROLS: ReadonlySet<string> = new Set([
-  "set_model",
-  "apply_flag_settings",
-  "get_settings",
-  "mcp_set_servers",
-  "set_mcp_servers",
-  "mcp_reconnect",
-]);
+function queuedLineOf(state: AcpSessionState, line: JsonRecord): JsonRecord | undefined {
+  const { admissions } = state.hookState;
+  const admission = admissions.get(line);
+  const isSent = (queued: JsonRecord): boolean =>
+    queued === line || (admission !== undefined && admissions.get(queued) === admission);
+  for (const action of state.queuedActions) {
+    if (action.kind === "user" && isSent(action.line)) {
+      return action.line;
+    }
+  }
+  return undefined;
+}
 
 /** All inputs wait for the same mode. Only a typed message can close a card or interrupt. */
 function admitUser(state: AcpSessionState, line: JsonRecord, delivery?: PeerDelivery): void {
@@ -43,11 +51,11 @@ function admitUser(state: AcpSessionState, line: JsonRecord, delivery?: PeerDeli
     if (verdict.kind === "block") {
       delivery?.drop(verdict.reason);
     } else {
-      const queued = state.queuedActions.some((action) => action.kind === "user" && action.line === line);
-      if (queued && delivery === undefined) {
+      const queued = queuedLineOf(state, line);
+      if (queued !== undefined && delivery === undefined) {
         const busy = state.isTurnRunning || state.wakeup?.isSelfTurnActive() === true || isPromptHeld(state);
-        closeOpenCardsForHuman(state, line, busy);
-        if (stringField(line, "priority") === "now" && busy) {
+        closeOpenCardsForHuman(state, queued, busy);
+        if (stringField(queued, "priority") === "now" && busy) {
           interruptAcpTurn(state);
         }
       }
@@ -67,32 +75,7 @@ function dispatchInputLine(state: AcpSessionState, rawLine: string, sealInbox: (
   if (kind === "control_response") {
     handleControlResponse(state, parsed);
   } else if (kind === "control_request") {
-    const requestId = stringField(parsed, "request_id");
-    const request = recordField(parsed, "request");
-    if (
-      requestId === undefined ||
-      request === undefined ||
-      handleImmediateControl(state, requestId, request)
-    ) {
-      return;
-    }
-    if (state.live !== undefined && MID_TURN_CONTROLS.has(stringField(request, "subtype") ?? "")) {
-      trackImmediate(state, handleQueuedControl(state, requestId, request), { requestId });
-      return;
-    }
-    if (
-      !holdDrain(state, requestId, request, {
-        canInterrupt: () =>
-          state.isTurnRunning &&
-          state.queuedActions.length === 0 &&
-          state.steer.unshown.length === 0 &&
-          state.steer.activePrompt?.previous === undefined,
-        sealInbox,
-      })
-    ) {
-      state.queuedActions.push({ kind: "control", requestId, request });
-    }
-    state.kickActions();
+    dispatchControlRequest(state, parsed, sealInbox);
   } else if (kind === "user") {
     admitUser(state, parsed);
   }

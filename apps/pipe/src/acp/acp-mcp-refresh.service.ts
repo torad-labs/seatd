@@ -14,7 +14,7 @@ import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import { type AcpSessionState, storeManifests } from "./acp-session-mcp.service.ts";
 
 /*
- * Serialized live MCP server updates (`mcp_set_servers` / `set_mcp_servers` and `mcp_reconnect`) for
+ * Serialized live MCP server updates (`mcp_set_servers` and `mcp_reconnect`) for
  * `seatd-pipe --acp`, including re-reading `agy`'s own MCP config and extending reconnect watches.
  */
 

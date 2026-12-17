@@ -380,7 +380,11 @@ name both: a pass with one named says nothing of the other, and a
   change's error carries `agy`'s own reason. A request counts as an open's
   when it comes right after `agy` answers the open, as the open's first for
   its option (`_acp-session-config-opens.ts`); an `agy` that refuses the model
-  its open asked for counts as not started. A
+  its open asked for counts as not started. Desktop also withdraws a message
+  it sent or presses Send now on one (`update_queued_message`) at any point,
+  and `_acp-session-join-checks.ts` holds that a message that can join the
+  running turn (no question open and no change unanswered ahead of it) is
+  given to `agy` before that turn's result. A
   second test counts, over a fixed seed, how many runs reach each interleaving
   the model names (`_acp-session-model-coverage.ts`), and fails if one is never
   reached.

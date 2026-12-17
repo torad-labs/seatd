@@ -35,6 +35,8 @@ const SITUATIONS = [
   "a drain that may not interrupt",
   "a drain answered as interruptible",
   "a drain answered as drained",
+  "a Send now that moved a waiting message",
+  "a Send now with nothing left to move",
   "Desktop's input closing while a turn runs",
   "a turn agy began itself",
   "agy exiting, and a message given to the next agy",
@@ -85,6 +87,19 @@ function onControl(walk: Walk, event: Extract<TraceEvent, { readonly kind: "cont
   }
 }
 
+/** What an answer to Desktop says: a drain's answer, or Send now's outcome. */
+function onAnswerBody(walk: Walk, body: JsonRecord | undefined): void {
+  if (body?.interruptible === true) {
+    walk.reached.add("a drain answered as interruptible");
+  } else if (body?.drained === true) {
+    walk.reached.add("a drain answered as drained");
+  } else if (body?.outcome === "applied") {
+    walk.reached.add("a Send now that moved a waiting message");
+  } else if (body?.outcome === "too_late") {
+    walk.reached.add("a Send now with nothing left to move");
+  }
+}
+
 function onFrame(walk: Walk, line: JsonRecord): void {
   const card = cardIdOf(line);
   if (card !== undefined) {
@@ -98,12 +113,7 @@ function onFrame(walk: Walk, line: JsonRecord): void {
   if (answered !== undefined) {
     walk.unanswered.set(answered, (walk.unanswered.get(answered) ?? 0) - 1);
   }
-  const body = recordField(recordField(line, "response"), "response");
-  if (body?.interruptible === true) {
-    walk.reached.add("a drain answered as interruptible");
-  } else if (body?.drained === true) {
-    walk.reached.add("a drain answered as drained");
-  }
+  onAnswerBody(walk, recordField(recordField(line, "response"), "response"));
   if (withdrawnOf(line) !== undefined) {
     walk.reached.add("a message Desktop withdrew");
   }

@@ -213,6 +213,30 @@ saying it was stopped as a stopped turn's does (stop reason `cancelled`), and `a
 it, even when the open fails after the Stop. A message sent after the Stop runs. A model, effort or
 mode change is not a message: one waiting for the open is made of the `agy` that opens.
 
+Every request Claude Desktop can send has one decision in one table
+(`acp-request-decisions.policy.ts`), and the types refuse to build while a name in
+`acp-desktop-request-names.policy.ts` has none. A served request is answered at once, once the
+session is initialized, once `agy` is open, in its place in the queue, or by the drain before a
+replace; a request agy has no counterpart for is refused at once with `unsupported_request` and its
+reason; a request with nothing to do on agy is answered done. A line naming no request Desktop sends
+is a broken line: it is refused at once, like malformed input, with no `error_code`, and never
+queued. A control request never waits for a turn to end unless the person expects later messages to
+wait for it: a model, effort, MCP server or mode change still queued keeps its place ahead of later
+messages, and any other control left in the queue lets a later message join the running turn. Send
+now (`update_queued_message`, priority `now`) on a message `agy` has not been given stops the
+running turn and runs that message next, answering `applied`; on a message already given, stopped,
+withdrawn or unknown it answers `too_late`.
+
+Desktop offers a request that sits behind a feature only to a program whose initialize answer or
+`system/init` lists that feature in `capabilities`, and it keeps every feature a session's process
+ever listed. The translator lists exactly the features it serves (`update_queued_message_v1`). The
+names come from the installed Desktop: `scripts/desktop-requests.ts` reads its bundles and prints
+every request body it builds and the features it reads, and
+`fixtures/desktop-cli-protocol/desktop-requests.json` records them for the version installed. The
+table's test fails when a recorded name has no decision, when a table name is in no recorded list,
+or when a declared feature is not one Desktop reads; record a new Desktop version with the script
+before changing the table.
+
 Desktop owns its SDK servers. An explicit session location requires Desktop's approval even in
 bypass mode. Approval is for the exact arguments shown, once. An edited or mismatched reply
 does not run the original call. A cancellation, timeout or failed approval is not a user denial.
