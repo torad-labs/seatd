@@ -91,18 +91,25 @@ function forgetStop(state: AcpSessionState, entry: QueuedUserAction): void {
   }
 }
 
-/** A queued action no message at priority "now" goes past: a mode change, or a message a Stop reached. */
+/**
+ * A queued action no message at priority "now" goes past: a mode change, a change of model or effort that waits its
+ * turn in the queue, or a message a Stop reached. A change already on its way to `agy` (`serving`) goes there whatever
+ * waits behind it, so it is no barrier: it moves ahead with the message instead (`carryServedChanges`).
+ */
 function isSendNowBarrier(state: AcpSessionState, action: QueuedAction): boolean {
   if (action.kind === "control") {
-    return action.beginMode !== undefined || (action.isRepeat !== true && isSettingsChange(action.request));
+    const isWaitingChange =
+      action.isRepeat !== true && isSettingsChange(action.request) && action.serving === undefined;
+    return action.beginMode !== undefined || isWaitingChange;
   }
   return state.stoppedMessages?.has(action.uuid) === true;
 }
 
 /**
  * How far forward a message at priority "now" sent at `sentAt` in the queue may go, -1 for all the way: never past
- * a change of mode, model or effort it was written for, nor past a message a Stop reached, whose result comes first.
- * Only what was queued before it counts: a change sent after the message is not one the message was written for.
+ * a change of mode, model or effort it was written for that still waits its turn, nor past a message a Stop reached,
+ * whose result comes first. Only what was queued before it counts: a change sent after the message is not one the
+ * message was written for.
  */
 function sendNowBarrierOf(state: AcpSessionState, sentAt: number): number {
   return state.queuedActions.slice(0, sentAt).findLastIndex((action) => isSendNowBarrier(state, action));

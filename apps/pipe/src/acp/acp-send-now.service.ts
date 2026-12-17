@@ -5,6 +5,7 @@ import { yieldPlaceOf } from "./acp-inbox-steer.service.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { sendNowDecisionOf } from "./acp-send-now.policy.ts";
 import type { SendNowPhase, SendNowPosition } from "./acp-send-now.types.ts";
+import { carryServedChanges } from "./acp-served-change.service.ts";
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { isMessageAhead, isPersonsMessage, priorityNowPlaceOf } from "./acp-stop-unsent.service.ts";
@@ -30,7 +31,8 @@ type Stop = "now" | "when-admitted" | "none";
 /**
  * Queues `entry` as a message sent at priority "now" at `sentAt` in the queue (its end for a line just sent, its
  * place for one Send now moves): ahead of the messages waiting before it, never past a barrier among them
- * (`priorityNowPlaceOf`), and never behind anything queued after it. `stop` is what it does to the work running:
+ * (`priorityNowPlaceOf`), behind the changes on their way to `agy` it was written after (`carryServedChanges`), and
+ * never behind anything queued after it. `stop` is what it does to the work running:
  * stops it now, once its hooks or mode admit it (only that same work, `stopsFor`), or nothing. A message the runner
  * took for `agy` and has not given it yet is work about to run: stopped now, it is stopped as its turn starts.
  */
@@ -40,7 +42,7 @@ function enqueuePriorityNow(
   options: { readonly stop: Stop; readonly sentAt?: number },
 ): void {
   const { stop, sentAt = state.queuedActions.length } = options;
-  const at = priorityNowPlaceOf(state, stop !== "none", sentAt);
+  const at = carryServedChanges(state, priorityNowPlaceOf(state, stop !== "none", sentAt), sentAt);
   const taken = takenMessageOf(state);
   let queued = entry;
   if (stop === "when-admitted") {

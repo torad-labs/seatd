@@ -90,6 +90,18 @@ function answersAndOrder(trace: Trace): {
   return { outcomes, given: given.map((message) => sent.indexOf(message)) };
 }
 
+/**
+ * Send now's answers, the messages given in order, and whether the last message sent reached `agy` only after `agy`
+ * was given the last change of effort.
+ */
+function answersOrderAndEffort(trace: Trace): unknown {
+  const { sent } = seenIn(trace);
+  const last = sent.at(-1);
+  const given = trace.findIndex((event) => event.kind === "prompt" && event.message === last);
+  const changed = trace.findLastIndex((event) => event.kind === "config" && event.option === "thought_level");
+  return { ...answersAndOrder(trace), isAfterEffort: changed >= 0 && given > changed };
+}
+
 const SEND_NOW_ORDERINGS: readonly SendNowOrdering[] = [
   {
     name: "Send now while agy is opened again to be given a lost turn's prompt is applied and stops that turn",
@@ -208,6 +220,26 @@ const SEND_NOW_ORDERINGS: readonly SendNowOrdering[] = [
     ],
     seen: answersOrderAndStops,
     expected: { outcomes: ["applied"], given: [0, 1], stops: 1 },
+  },
+  {
+    name: "Send now on a message sent after two effort changes, behind one sent for later, is applied and runs after them",
+    ops: [
+      USER,
+      SLOW_OPEN,
+      LATER,
+      { kind: "effort", level: "medium" },
+      { kind: "effort", level: "high" },
+      USER,
+      SEND_NOW_LATEST,
+      DELIVER,
+      DELIVER,
+      DELIVER,
+      END_TURN,
+      END_TURN,
+      END_TURN,
+    ],
+    seen: answersOrderAndEffort,
+    expected: { outcomes: ["applied"], given: [0, 2, 1], isAfterEffort: true },
   },
 ];
 
