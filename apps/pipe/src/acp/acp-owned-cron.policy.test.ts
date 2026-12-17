@@ -70,13 +70,13 @@ function triggers(
   };
 }
 
-// Each spelling parses and fires as its fields say; "* * * * *", "0 9 * * 1-5", "0 0 29 2 *" and "0 0 30 2 1" are
-// pinned by the trigger cases below. 2026-01-01 is a Thursday; 2026-06-28 and 2026-12-27 are Sundays.
+// Each spelling parses and fires as its fields say; "* * * * *", "0 9 * * 1-5", "0 0 29 2 *" and "0 0 30 2 1"
+// are pinned by the trigger cases below. 2026-01-01 is a Thursday; 2026-06-28 and 2026-12-27 are Sundays.
 const LISTS_AND_STEPS = "0,15,30,45 8-18/2 1,15,28-31 1-6,9 0,3,7";
 const SPELLINGS: readonly Case[] = [
   // Star steps in every field: a starred day of month and week stay wild and AND, so Jan 2 and 3 are skipped.
   [CHICAGO, "*/5 */2 */3 */4 */2", "2026-01-01T22:55", ["2026-01-04T00:00", "2026-01-04T00:05"]],
-  // Lists, ranges and steps, month days and weekdays joined by OR (the 29th by its day), months 1-6 and 9 only.
+  // Lists, ranges and steps; month days OR weekdays (the 29th by its day); months 1-6 and 9 only.
   [CHICAGO, LISTS_AND_STEPS, "2026-06-28T18:30", ["2026-06-28T18:45", "2026-06-29T08:00"]],
   [CHICAGO, LISTS_AND_STEPS, "2026-06-30T18:45", ["2026-09-01T08:00"]],
   // The top of every field with Sunday as 7: any December Sunday or the 31st.
