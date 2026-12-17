@@ -1,4 +1,3 @@
-import { removeConversationRowsSync } from "../adapters/agy-state/agy-conversation-rows.sqlite.ts";
 import {
   makeFolderSync,
   makePrivateFolderSync,
@@ -6,14 +5,14 @@ import {
 } from "../adapters/host-files/check-files.adapter.ts";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
 import { writePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
-import { conversationDatabaseOf, conversationPathsOf, isPlainId } from "./check-conversation.policy.ts";
 import { SCENARIO_NAMES } from "./check-data.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
+import { forgetConversation } from "./check-forget.adapter.ts";
 import { agentFileOn, appendRecord, thisBuild } from "./check-host.adapter.ts";
 import { KEPT_RUNS_FILE, keptRunsText } from "./check-kept.policy.ts";
 import { verdictOf } from "./check-measure.policy.ts";
 import type { ProcessRow } from "./check-processes.policy.ts";
-import type { CheckOutcome, CheckRecord, CheckTrigger } from "./check-record.types.ts";
+import type { CheckOutcome, CheckRecord, CheckTrigger, ConversationMark } from "./check-record.types.ts";
 import type { ReportFacts } from "./check-report.policy.ts";
 import type { QuestionResult } from "./check-result.types.ts";
 import { type RunResult, runScenarios } from "./check-run.service.ts";
@@ -22,8 +21,10 @@ import { type RunningSession, startSession } from "./check-session.adapter.ts";
 /*
  * One check run, from its folder to its record: a private folder of the run's own (or the one `--keep` names),
  * the translator started from this build with the real agent recorded behind it, every scenario played, every
- * process it started ended, its folder and the agent conversation it created removed unless kept, and the outcome
- * appended to the records under the seatd root. Whatever fails part way, and a Ctrl-C or SIGTERM to the check, still ends what it started.
+ * process it started ended, its folder removed unless kept, the agent asked with its own delete command to delete
+ * the conversation the run created (the check never writes the agent's store), and the outcome appended to the
+ * records under the seatd root, naming that conversation. Whatever fails part way, and a Ctrl-C or SIGTERM to the
+ * check, still ends what it started.
  */
 
 const RUN_ID_LENGTH = 8;
@@ -56,7 +57,12 @@ function folderFor(run: OneRun, runId: string): string {
 
 function recordOf(
   run: OneRun,
-  input: { readonly result: RunResult; readonly version: string | undefined; readonly at: Date },
+  input: {
+    readonly result: RunResult;
+    readonly version: string | undefined;
+    readonly at: Date;
+    readonly conversation: ConversationMark | undefined;
+  },
 ): CheckRecord {
   return {
     harness: run.check.harness,
@@ -74,6 +80,7 @@ function recordOf(
       id: question.id,
       verdict: question.verdict,
     })),
+    conversation: input.conversation,
   };
 }
 
@@ -86,60 +93,44 @@ function closerOf(session: RunningSession): () => Promise<readonly ProcessRow[]>
   };
 }
 
-/** Removes the agent's conversation `id`: its files, and its rows in the agent's own index of conversations. */
-function forgetConversation(check: AgentCheck, input: { readonly id: string; readonly home: string }): void {
-  for (const path of conversationPathsOf(check.conversationFiles, input)) {
-    removeFolderSync(path);
-  }
-  const rows = check.conversationRows;
-  if (rows === undefined || !isPlainId(input.id)) {
-    return;
-  }
-  const database = conversationDatabaseOf(rows, input.home);
-  if (database === undefined) {
-    return;
-  }
-  try {
-    removeConversationRowsSync(database, { id: input.id, keys: rows.keys });
-  } catch (error: unknown) {
-    process.stderr.write(
-      `seatd-pipe --check: removing the run's conversation from ${database}: ${String(error)}\n`,
-    );
-  }
-}
-
 /**
- * What a run that is not kept leaves behind once it ended: its folder, and the agent conversation it created, by the
- * id the agent gave its own `session/new` (`check-conversation.policy.ts`). A kept run keeps both.
+ * What a run leaves once it ended: its folder is removed unless kept, and the agent is asked to delete the
+ * conversation the run created, by the id the agent gave its own `session/new`; a kept run keeps both. Answers that
+ * conversation, and whether the agent removed it.
  */
 function forgetterOf(
   run: OneRun,
-  input: { readonly folder: string; readonly session: RunningSession },
-): () => void {
-  return (): void => {
+  input: { readonly folder: string; readonly session: RunningSession; readonly agent: string },
+): () => Promise<ConversationMark | undefined> {
+  return async (): Promise<ConversationMark | undefined> => {
+    const id = input.session.conversation();
     if (run.keep !== undefined) {
-      return;
+      if (id === undefined) {
+        return undefined;
+      }
+      return { id, isRemoved: false };
     }
     removeFolderSync(input.folder);
-    const id = input.session.conversation();
-    if (id !== undefined) {
-      forgetConversation(run.check, { id, home: run.env.HOME ?? "" });
+    if (id === undefined) {
+      return undefined;
     }
+    return { id, isRemoved: await forgetConversation(run.check, { agent: input.agent, id, env: run.env }) };
   };
 }
 
-function onStopSignals(close: () => Promise<unknown>, forget: () => void): () => void {
+function onStopSignals(close: () => Promise<unknown>, forget: () => Promise<unknown>): () => void {
   const handler = (): void => {
-    close().then(
-      () => {
-        forget();
-        process.exit(INTERRUPTED_EXIT);
-      },
-      (error: unknown) => {
-        process.stderr.write(`seatd-pipe --check: ending the run: ${String(error)}\n`);
-        process.exit(INTERRUPTED_EXIT);
-      },
-    );
+    close()
+      .then(forget)
+      .then(
+        () => {
+          process.exit(INTERRUPTED_EXIT);
+        },
+        (error: unknown) => {
+          process.stderr.write(`seatd-pipe --check: ending the run: ${String(error)}\n`);
+          process.exit(INTERRUPTED_EXIT);
+        },
+      );
   };
   for (const name of STOP_SIGNALS) {
     process.on(name, handler);
@@ -164,10 +155,11 @@ async function runOne(run: OneRun, realAgent: string): Promise<ReportFacts> {
     realAgent,
   });
   const close = closerOf(session);
-  const forget = forgetterOf(run, { folder, session });
+  const forget = forgetterOf(run, { folder, session, agent: realAgent });
   const release = onStopSignals(close, forget);
   let result: RunResult = { questions: [], notRun: "the run ended before it began", runs: [] };
   let left: readonly ProcessRow[] = [];
+  let conversation: ConversationMark | undefined;
   try {
     result = await runScenarios(session, {
       check: run.check,
@@ -178,13 +170,13 @@ async function runOne(run: OneRun, realAgent: string): Promise<ReportFacts> {
   } finally {
     left = await close();
     release();
-    forget();
+    conversation = await forget();
     if (run.keep !== undefined) {
       const runs = keptRunsText({ harness: run.check.harness, runs: result.runs });
       writePrivateFileSync(`${folder}/${KEPT_RUNS_FILE}`, new TextEncoder().encode(runs));
     }
   }
-  const record = recordOf(run, { result, version: session.agentVersion(), at });
+  const record = recordOf(run, { result, version: session.agentVersion(), at, conversation });
   const recordFile = appendRecord(run.root, record);
   let kept: string | undefined;
   if (run.keep !== undefined) {

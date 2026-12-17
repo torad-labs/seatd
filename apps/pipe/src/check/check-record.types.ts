@@ -37,6 +37,16 @@ type CheckTrigger = "command" | "install" | "agentChange";
 /** How a run went: every question passed, one failed, one could not be asked, or the agent could not be run. */
 type CheckOutcome = "passed" | "failed" | "unanswered" | "notRun";
 
+/**
+ * The agent conversation a run created, which stays in the agent's own history unless the agent's own delete
+ * removed it: its id, so a person can find it and remove it with the agent.
+ */
+interface ConversationMark {
+  readonly id: string;
+  /** Whether the agent's own delete command removed it when the run ended; a kept run keeps it. */
+  readonly isRemoved: boolean;
+}
+
 interface CheckRecord {
   readonly harness: string;
   readonly agent: AgentMark;
@@ -47,6 +57,8 @@ interface CheckRecord {
   /** Why the agent could not be run, for a run that never asked. */
   readonly reason: string | undefined;
   readonly questions: readonly { readonly id: QuestionId; readonly verdict: Verdict }[];
+  /** The conversation the run created in the agent's history; undefined when it opened none. */
+  readonly conversation: ConversationMark | undefined;
 }
 
-export type { AgentMark, BuildMark, CheckOutcome, CheckRecord, CheckTrigger, FileMark };
+export type { AgentMark, BuildMark, CheckOutcome, CheckRecord, CheckTrigger, ConversationMark, FileMark };

@@ -62,6 +62,19 @@ function headLine(facts: ReportFacts): string {
   return `check ${facts.record.harness}: ${agent.name} ${version} on ${built}, ${facts.record.trigger}, ${facts.record.checkedAt}`;
 }
 
+/** What became of the conversation the run created in the agent's own history. */
+function conversationClause(record: CheckRecord): string {
+  const { conversation } = record;
+  if (conversation === undefined) {
+    return "";
+  }
+  const { name } = record.agent;
+  if (conversation.isRemoved) {
+    return `; its ${name} conversation ${conversation.id} was deleted by ${name}'s own delete command`;
+  }
+  return `; its ${name} conversation ${conversation.id} is still in ${name}'s history`;
+}
+
 function closingLine(facts: ReportFacts): string {
   const failed = facts.questions.filter((question) => question.verdict !== "passed").length;
   let said = `${facts.questions.length - failed} of ${facts.questions.length} passed`;
@@ -71,6 +84,7 @@ function closingLine(facts: ReportFacts): string {
   if (facts.left.length > 0) {
     said += `; still running after the check ended them: ${facts.left.map((entry) => entry.pid).join(", ")}`;
   }
+  said += conversationClause(facts.record);
   if (facts.recordFile !== undefined) {
     said += `; recorded in ${facts.recordFile}`;
   }
@@ -137,6 +151,7 @@ function reportJson(facts: ReportFacts): string {
     outcome: record.outcome,
     reason: record.reason ?? null,
     conversation: facts.conversation ?? null,
+    conversationRemoved: record.conversation?.isRemoved ?? null,
     questions: facts.questions.map(questionJson),
     left: facts.left.map((entry) => entry.pid),
     recordFile: facts.recordFile ?? null,

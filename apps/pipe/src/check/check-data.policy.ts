@@ -1,6 +1,6 @@
 import { isJsonRecord, recordField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
-import { isConversationPath, isConversationRows } from "./check-conversation.policy.ts";
+import { isForgetCommand } from "./check-conversation.policy.ts";
 import type {
   AgentCheck,
   Anchor,
@@ -190,6 +190,7 @@ function timesAndBoundsOf(reader: FieldReader): Pick<AgentCheck, "times" | "boun
       scenarioMs: millisecondsOf(times, "scenarioMs"),
       quietMs: millisecondsOf(times, "quietMs"),
       stopMs: millisecondsOf(times, "stopMs"),
+      forgetMs: millisecondsOf(times, "forgetMs"),
       sameMomentMs: millisecondsOf(times, "sameMomentMs"),
     },
     bounds: {
@@ -200,24 +201,6 @@ function timesAndBoundsOf(reader: FieldReader): Pick<AgentCheck, "times" | "boun
       answerMs: millisecondsOf(bounds, "answerMs"),
     },
   };
-}
-
-/** The agent's index of conversations, when the data names one. */
-function conversationRowsOf(reader: FieldReader): AgentCheck["conversationRows"] {
-  if (reader.record.conversationRows === undefined) {
-    return undefined;
-  }
-  const nested = nestedOf(reader, "conversationRows");
-  if (nested === undefined) {
-    return undefined;
-  }
-  const rows = { database: textOf(nested, "database"), keys: stringMapOf(nested, "keys") };
-  if (!isConversationRows(rows)) {
-    reader.problems.push(
-      `${nested.at} must name a ~/-relative or absolute database and map table names to column names`,
-    );
-  }
-  return rows;
 }
 
 /** One harness's check, or what is wrong with it. */
@@ -233,8 +216,7 @@ function readAgentCheck(
     isOnAgentChange: switchOf(reader, "onAgentChange"),
     launch: textListOf(reader, "launch"),
     transcript: textOf(reader, "transcript"),
-    conversationFiles: textListOf(reader, "conversationFiles"),
-    conversationRows: conversationRowsOf(reader),
+    forget: textListOf(reader, "forget"),
     read: ruleOf(reader, "read"),
     commandStarted: ruleOf(reader, "commandStarted"),
     backgroundCommand: textOf(reader, "backgroundCommand"),
@@ -247,9 +229,9 @@ function readAgentCheck(
   if (!check.transcript.includes("{session}")) {
     reader.problems.push(`${reader.at}.transcript must hold {session}, the agent's conversation id`);
   }
-  if (!check.conversationFiles.every(isConversationPath)) {
+  if (check.forget.length > 0 && !isForgetCommand(check.forget)) {
     reader.problems.push(
-      `${reader.at}.conversationFiles must each be ~/-relative or absolute and end in {session} or {session}.<extension>`,
+      `${reader.at}.forget must be empty, or give the agent's delete command with {session} as one whole argument, once`,
     );
   }
   return { check, problems: reader.problems };

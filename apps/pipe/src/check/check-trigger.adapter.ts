@@ -1,7 +1,7 @@
 import { placeRoot } from "@seatd/client/root-finder";
 import { closeFileSync, openToAppendSync } from "../adapters/host-files/check-files.adapter.ts";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
-import { agentFileOn, readAttempt, readRecords, thisBuild } from "./check-host.adapter.ts";
+import { agentFileOn, readAttempt, readRecords, thisBuild, triggerLogsOf } from "./check-host.adapter.ts";
 import { CHECK_RUN_VARIABLE } from "./check-launch.policy.ts";
 import { loadChecks } from "./check-load.adapter.ts";
 import { dueAt } from "./check-trigger.policy.ts";
@@ -26,10 +26,10 @@ function startDetached(
   input: { readonly root: string; readonly harness: string },
 ): void {
   const self = ownSelfCommand(undefined);
-  const logs = `${input.root}/agent-checks/${input.harness}-agentChange`;
-  const output = openToAppendSync(`${logs}.log`);
+  const logs = triggerLogsOf(input.root, input.harness);
+  const output = openToAppendSync(logs.output);
   try {
-    const errors = openToAppendSync(`${logs}-errors.log`);
+    const errors = openToAppendSync(logs.errors);
     try {
       const started = Bun.spawn(
         [self.path, ...self.leadingArgs, "--check", input.harness, "--trigger", "agentChange"],

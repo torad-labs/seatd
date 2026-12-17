@@ -7,7 +7,8 @@ import { agentCheckLine, checkDataLines, pipeBuildsLine } from "./check-status.p
  * and build installed now; that a failure names its questions; that an agent replaced since its check, or a build
  * never checked, says so; that a person without the agent is told so plainly, with no warning; and that running pipe
  * sessions on the installed file as it was before it was replaced are named by pid, while a process whose file
- * cannot be read, or that runs another install, is said as such and never called replaced.
+ * cannot be read, or that runs another install, is said as such and never called replaced. And that errors a check a
+ * session started wrote, unseen, are named where the person looks.
  */
 
 const PIPE: FileMark = { path: "/opt/seatd/seatd-pipe", size: 100, mtimeMs: 1000, inode: 7, device: 1 };
@@ -26,13 +27,14 @@ function record(overrides: Partial<CheckRecord>): CheckRecord {
     outcome: "passed",
     reason: undefined,
     questions: [],
+    conversation: undefined,
     ...overrides,
   };
 }
 
 function lineFor(
   records: readonly CheckRecord[],
-  installed: { readonly agentFile: FileMark | undefined } = { agentFile: AGY },
+  installed: { readonly agentFile: FileMark | undefined; readonly errorsFile?: string } = { agentFile: AGY },
 ): ReturnType<typeof agentCheckLine> {
   return agentCheckLine({
     harness: "antigravity",
@@ -40,6 +42,7 @@ function lineFor(
     records,
     build: BUILD,
     agentFile: installed.agentFile,
+    errorsFile: installed.errorsFile,
   });
 }
 
@@ -97,6 +100,16 @@ test("an agent not on PATH is an ordinary line, not a warning, with no claim abo
     detail: "agy is not installed here, so there are no antigravity sessions to check",
     remediation: undefined,
   });
+});
+
+test("a check a session started that wrote errors names its errors file, whatever the outcome", () => {
+  const errorsFile = "/srv/seatd/agent-checks/antigravity-agentChange-errors.log";
+
+  expect(lineFor([record({})], { agentFile: AGY, errorsFile })).toMatchObject({
+    status: "ok",
+    detail: `agy 1.5.32 passed on this build on 2026-12-17; a check a session started wrote errors to ${errorsFile}`,
+  });
+  expect(lineFor([record({})]).detail).toBe("agy 1.5.32 passed on this build on 2026-12-17");
 });
 
 const INSTALLED = "/opt/seatd/seatd-pipe";

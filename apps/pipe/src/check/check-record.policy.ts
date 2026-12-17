@@ -7,6 +7,7 @@ import type {
   CheckOutcome,
   CheckRecord,
   CheckTrigger,
+  ConversationMark,
   FileMark,
 } from "./check-record.types.ts";
 import type { QuestionId, Verdict } from "./check-result.types.ts";
@@ -28,6 +29,22 @@ function fileJson(file: FileMark | undefined): JsonValue {
   return { ...file };
 }
 
+function conversationJson(conversation: ConversationMark | undefined): JsonValue {
+  if (conversation === undefined) {
+    return null;
+  }
+  return { ...conversation };
+}
+
+function conversationOf(raw: JsonRecord | undefined): ConversationMark | undefined {
+  const id = stringField(raw, "id");
+  const isRemoved = raw?.isRemoved;
+  if (id === undefined || typeof isRemoved !== "boolean") {
+    return undefined;
+  }
+  return { id, isRemoved };
+}
+
 function recordLineOf(record: CheckRecord): string {
   const line: JsonRecord = {
     harness: record.harness,
@@ -46,6 +63,7 @@ function recordLineOf(record: CheckRecord): string {
     outcome: record.outcome,
     reason: record.reason ?? null,
     questions: record.questions.map((question) => ({ id: question.id, verdict: question.verdict })),
+    conversation: conversationJson(record.conversation),
   };
   return `${JSON.stringify(line)}\n`;
 }
@@ -118,6 +136,7 @@ function readRecordLine(raw: JsonRecord): CheckRecord | undefined {
     outcome,
     reason,
     questions: questionsOf(raw),
+    conversation: conversationOf(recordField(raw, "conversation")),
   };
 }
 

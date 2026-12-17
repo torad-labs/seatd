@@ -78,6 +78,21 @@ function appendRecord(root: string, record: CheckRecord): string {
   return file;
 }
 
+/** Where a check started by a session (`--trigger agentChange`) appends its output, and its errors. */
+function triggerLogsOf(root: string, harness: string): { readonly output: string; readonly errors: string } {
+  const logs = `${root}/${RECORDS_FOLDER}/${harness}-agentChange`;
+  return { output: `${logs}.log`, errors: `${logs}-errors.log` };
+}
+
+/** The errors log of a check a session started, when it holds anything; undefined when it is empty or absent. */
+function triggerErrorsIn(root: string, harness: string): string | undefined {
+  const { errors } = triggerLogsOf(root, harness);
+  if ((fileIdentitySync(errors)?.size ?? 0) === 0) {
+    return undefined;
+  }
+  return errors;
+}
+
 function attemptFileOf(root: string, harness: string): string {
   return `${root}/${RECORDS_FOLDER}/${harness}.attempt`;
 }
@@ -133,5 +148,7 @@ export {
   recordsFileOf,
   runningPipes,
   thisBuild,
+  triggerErrorsIn,
+  triggerLogsOf,
   writeAttempt,
 };

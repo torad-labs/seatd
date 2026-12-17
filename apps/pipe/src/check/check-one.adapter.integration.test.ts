@@ -1,8 +1,6 @@
 import { expect, test } from "bun:test";
 import { isMirroredWorkspace } from "../acp/agy-mirror-workspace.adapter.ts";
-import { rowsOf, writeSummariesIndex } from "../adapters/agy-state/_agy-summaries-scene.ts";
 import {
-  fileIdentitySync,
   folderNamesSync,
   makeFolderSync,
   makePrivateFolderSync,
@@ -10,9 +8,7 @@ import {
   removeFolderSync,
   writeExecutableSync,
 } from "../adapters/host-files/check-files.adapter.ts";
-import { conversationDatabaseOf, conversationPathsOf } from "./check-conversation.policy.ts";
-import { readAgentChecks } from "./check-data.policy.ts";
-import builtIn from "./check-defaults.json" with { type: "json" };
+import { readRecords } from "./check-host.adapter.ts";
 
 /*
  * A kept check run, started from source as a person starts it with `--keep`, against a scripted agent whose wire
@@ -20,8 +16,8 @@ import builtIn from "./check-defaults.json" with { type: "json" };
  * a bearer on its stderr. The scripted agent is the edge; the translator, the recorder and the check are this
  * build's own. This protects that nothing a kept run leaves on disk holds a credential, while the line that carried
  * one is still recorded, and that the run's working folder is one the `--sync-agy` mirror never copies. And a run
- * that is not kept, against a scripted agent that opens a conversation: the conversation it created is removed when
- * it ends, its files and its rows in the agent's index of conversations, and nothing else of the agent's is touched.
+ * that is not kept, against a scripted agent that opens a conversation in a store of its own: the check writes
+ * nothing in that store, asks the agent's own delete for the conversation it created, by its id, and records it.
  */
 
 const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
@@ -131,37 +127,49 @@ test(
   TEST_MS,
 );
 
-const SHIPPED = Object.values(readAgentChecks({ builtIn, profiles: undefined }).checks).at(0);
-
-/** The agent's files for conversation `id` under `home`, as the shipped check data names them. */
-function conversationFilesOf(id: string, home: string): readonly string[] {
-  return conversationPathsOf(SHIPPED?.conversationFiles ?? [], { id, home });
+/** The lines of the scripted agent's own delete: it removes only what it wrote for conversation `id`. */
+function deleteLines(): readonly string[] {
+  return [
+    "const words = process.argv.slice(2);",
+    'if (words[0] === "conversations") {',
+    "  await Bun.write(asked, JSON.stringify(words));",
+    "  if (words.at(-1) === id) {",
+    "    rmSync(own);",
+    "    const ids = JSON.parse(await Bun.file(index).text()).filter((each) => each !== id);",
+    "    await Bun.write(index, JSON.stringify(ids));",
+    "  }",
+    "  process.exit(0);",
+    "}",
+  ];
 }
 
-/** The agent's index of conversations under `home`, as the shipped check data names it. */
-function conversationIndexOf(home: string): string {
-  const rows = SHIPPED?.conversationRows;
-  if (rows === undefined) {
-    throw new Error("the shipped check names no index of conversations");
-  }
-  return conversationDatabaseOf(rows, home) ?? "";
+/** The lines of the scripted agent's ACP side: it opens conversation `id` in its store and never answers a prompt. */
+function acpLines(): readonly string[] {
+  return [
+    "for await (const line of console) {",
+    "  const message = JSON.parse(line);",
+    '  if (message.id === undefined || message.method === "session/prompt") continue;',
+    "  let result = {};",
+    '  if (message.method === "initialize") result = { protocolVersion: 1, agentCapabilities: {} };',
+    '  if (message.method === "session/new") {',
+    '    await Bun.write(own, "Seatd check conversation");',
+    "    const ids = JSON.parse(await Bun.file(index).text());",
+    "    await Bun.write(index, JSON.stringify([...ids, id]));",
+    "    result = { sessionId: id };",
+    "  }",
+    '  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }) + "\\n");',
+    "}",
+  ];
 }
 
-/** Makes a conversation's files: the first a folder with a file in it, the rest files. */
-function writeConversation(paths: readonly string[]): readonly Promise<number>[] {
-  return paths.map((path, index) => {
-    let file = path;
-    if (index === 0) {
-      file = `${path}/transcript.jsonl`;
-    }
-    return Bun.write(file, "conversation");
-  });
-}
-
-/** An ACP agent that opens a conversation, keeping its files at `files`, and never answers a prompt. */
+/**
+ * A scripted agy with a store of its own at `store`: a file per conversation and an index of them. Over ACP it opens
+ * conversation `id`, writing its file and its index entry; asked `conversations clean --yes <id>`, it notes what it
+ * was asked in `asked` and deletes that conversation's file and entry, as agy's own delete does.
+ */
 function conversingAgent(
   folder: string,
-  input: { readonly id: string; readonly files: readonly string[] },
+  input: { readonly id: string; readonly store: string; readonly asked: string },
 ): string {
   const bin = `${folder}/agent-bin`;
   makeFolderSync(bin);
@@ -169,46 +177,43 @@ function conversingAgent(
   writeExecutableSync(
     script,
     [
+      'import { rmSync } from "node:fs";',
       `const id = ${JSON.stringify(input.id)};`,
-      `const files = ${JSON.stringify(input.files)};`,
-      "for await (const line of console) {",
-      "  const message = JSON.parse(line);",
-      '  if (message.id === undefined || message.method === "session/prompt") continue;',
-      "  let result = {};",
-      '  if (message.method === "initialize") result = { protocolVersion: 1, agentCapabilities: {} };',
-      '  if (message.method === "session/new") {',
-      '    await Bun.write(files[0] + "/transcript.jsonl", "");',
-      '    for (const file of files.slice(1)) await Bun.write(file, "conversation");',
-      "    result = { sessionId: id };",
-      "  }",
-      '  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }) + "\\n");',
-      "}",
+      `const asked = ${JSON.stringify(input.asked)};`,
+      `const index = ${JSON.stringify(`${input.store}/index.json`)};`,
+      `const own = ${JSON.stringify(`${input.store}/conversations/${input.id}.db`)};`,
+      ...deleteLines(),
+      ...acpLines(),
     ].join("\n"),
   );
-  writeExecutableSync(`${bin}/agy`, `#!/bin/sh\nexec "${process.execPath}" "${script}"\n`);
+  writeExecutableSync(`${bin}/agy`, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
   return bin;
 }
 
+/** Every file of the agent's store under `store`, with its text, in a fixed order. */
+function storeOf(store: string): readonly { readonly path: string; readonly text: string }[] {
+  return filesUnder(store).toSorted((left, right) => left.path.localeCompare(right.path));
+}
+
 test(
-  "a run that is not kept removes the agent conversation it created, and nothing else of the agent's",
+  "a run that is not kept changes nothing in the agent's store but through the agent's own delete of its conversation",
   () =>
     inFolder("seatd-check-forget-test-", async (folder) => {
       const root = `${folder}/root`;
-      const own = conversationFilesOf(crypto.randomUUID(), folder);
-      const id = own[0]?.slice(own[0].lastIndexOf("/") + 1) ?? "";
-      const otherId = crypto.randomUUID();
-      const other = conversationFilesOf(otherId, folder);
-      const index = conversationIndexOf(folder);
+      const store = `${folder}/agent-store`;
+      const asked = `${folder}/asked.json`;
+      const id = crypto.randomUUID();
       makeFolderSync(root);
-      await Promise.all(writeConversation(other));
-      writeSummariesIndex(index, [id, otherId]);
+      await Bun.write(`${store}/conversations/${crypto.randomUUID()}.db`, "another conversation");
+      await Bun.write(`${store}/index.json`, JSON.stringify(["another"]));
       await Bun.write(
         `${root}/harness-profiles.json`,
         JSON.stringify([
           { provider: "claude", pipeHarnessMap: { harnesses: { antigravity: { check: SHORT_TIMES } } } },
         ]),
       );
-      const bin = conversingAgent(folder, { id, files: own });
+      const before = storeOf(store);
+      const bin = conversingAgent(folder, { id, store, asked });
       const check = Bun.spawn([process.execPath, PIPE, "--check", "antigravity", "--root", root], {
         env: Object.fromEntries([
           ["PATH", `${bin}:${Bun.env.PATH ?? ""}`],
@@ -225,14 +230,10 @@ test(
       ]);
       await check.exited;
 
-      expect(own.length).toBeGreaterThan(0);
       expect(output).not.toContain("opened no conversation");
-      expect(own.filter((path) => fileIdentitySync(path) !== undefined)).toEqual([]);
-      expect(other.filter((path) => fileIdentitySync(path) === undefined)).toEqual([]);
-      expect({ own: rowsOf(index, id), other: rowsOf(index, otherId) }).toEqual({
-        own: { summaries: 0, search: 0 },
-        other: { summaries: 1, search: 2 },
-      });
+      expect(JSON.parse(readTextSync(asked) ?? "null")).toEqual(["conversations", "clean", "--yes", id]);
+      expect(readRecords(root, "antigravity").at(-1)?.conversation).toEqual({ id, isRemoved: true });
+      expect(storeOf(store)).toEqual(before);
     }),
   TEST_MS,
 );

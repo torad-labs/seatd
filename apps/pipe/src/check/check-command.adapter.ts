@@ -10,6 +10,7 @@ import {
   readRecords,
   runningPipes,
   thisBuild,
+  triggerErrorsIn,
   writeAttempt,
 } from "./check-host.adapter.ts";
 import { loadChecks, profilesFileIn, selectedChecks } from "./check-load.adapter.ts";
@@ -56,6 +57,7 @@ function statusLines(input: {
       records: readRecords(input.root, check.harness),
       build,
       agentFile: agentFileOn(check.agent, Bun.env.PATH),
+      errorsFile: triggerErrorsIn(input.root, check.harness),
     }),
   );
   return [

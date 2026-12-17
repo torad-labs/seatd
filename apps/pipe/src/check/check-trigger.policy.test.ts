@@ -38,6 +38,7 @@ const RECORD: CheckRecord = {
   outcome: "passed",
   reason: undefined,
   questions: [],
+  conversation: undefined,
 };
 
 test("an install of a build never checked with this agent is due", () => {

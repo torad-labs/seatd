@@ -81,14 +81,19 @@ function outcomeLine(record: CheckRecord): StatusLine {
   };
 }
 
-/** The line for one agent check, from its records, this build, and the agent's file as installed now. */
-function agentCheckLine(input: {
+/** The facts one agent check's line is read from. */
+interface CheckFacts {
   readonly harness: string;
   readonly agent: string;
   readonly records: readonly CheckRecord[];
   readonly build: BuildMark;
   readonly agentFile: FileMark | undefined;
-}): StatusLine {
+  /** The errors log of a check a session started, when it holds anything. */
+  readonly errorsFile: string | undefined;
+}
+
+/** The line its records give, against this build and the agent installed now. */
+function recordedLine(input: CheckFacts): StatusLine {
   if (input.agentFile === undefined) {
     return {
       name: "agent-check",
@@ -117,6 +122,19 @@ function agentCheckLine(input: {
     };
   }
   return outcomeLine(forAgent);
+}
+
+/**
+ * The line for one agent check, from its records, this build, and the agent's file as installed now. A check a
+ * session started runs unseen, so when it wrote errors (something it owns it could not finish, such as asking the
+ * agent to delete its conversation) the line names the file, whatever the outcome.
+ */
+function agentCheckLine(input: CheckFacts): StatusLine {
+  const line = recordedLine(input);
+  if (input.errorsFile === undefined) {
+    return line;
+  }
+  return { ...line, detail: `${line.detail}; a check a session started wrote errors to ${input.errorsFile}` };
 }
 
 /** The running pipes' pids, by what is known of each against the installed file's path. */
