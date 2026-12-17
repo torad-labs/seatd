@@ -16,12 +16,15 @@ const CHUNK_BYTES: number = 4096;
 const CUT_BYTES: number = 2;
 const ENCODER = new TextEncoder();
 
-/** A stream that hands over `chunks` and then stays open, as a pipe a child still holds does. */
-function pipeOf(chunks: readonly Uint8Array[]): ReadableStream<Uint8Array> {
+/** A stream that hands over `chunks` and then stays open, as a pipe a child still holds does, or closes. */
+function pipeOf(chunks: readonly Uint8Array[], isClosed = false): ReadableStream<Uint8Array> {
   return new ReadableStream<Uint8Array>({
     start(controller: ReadableStreamDefaultController<Uint8Array>): void {
       for (const chunk of chunks) {
         controller.enqueue(chunk);
+      }
+      if (isClosed) {
+        controller.close();
       }
     },
   });
@@ -39,11 +42,8 @@ test("stopping flushes what was read, an incomplete UTF-8 tail included, before 
 test("a capture keeps no more than the bound, however much is handed over after it", async () => {
   const chunk = ENCODER.encode("a".repeat(CHUNK_BYTES));
   const chunks = Array.from({ length: (MAX_HOOK_OUTPUT_BYTES / CHUNK_BYTES) * 2 }, () => chunk);
-  const capture = captureOf(pipeOf(chunks));
-  await waitUntil(
-    () => capture.text().length === MAX_HOOK_OUTPUT_BYTES,
-    "the capture to have read its bound",
-  );
-  capture.stop();
+  const capture = captureOf(pipeOf(chunks, true));
+  // Everything is handed over and the stream ends before the length is read, so only the bound can hold it.
+  await capture.ended;
   expect(capture.text().length).toBe(MAX_HOOK_OUTPUT_BYTES);
 });
