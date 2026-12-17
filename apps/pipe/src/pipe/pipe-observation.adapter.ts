@@ -6,6 +6,7 @@ import { childOf, sinkOf } from "./pipe-process.adapter.ts";
 import type { RelaySink } from "./pipe-relay.types.ts";
 import type { ChildExit, PipeChild, PipeRunDeps } from "./pipe-run.types.ts";
 import { readStreamWithDrain } from "./pipe-stream-drain.service.ts";
+import type { PipeTimer } from "./pipe-timer.service.ts";
 
 interface PipeObservation {
   readonly start: PipeRunDeps["start"];
@@ -68,7 +69,11 @@ function observeChild(
 }
 
 /** One identity and sequence space per launcher, one child number per actual spawn, including swaps. */
-function openPipeObservation(directory: string, signals: PipeRunDeps["signals"]): PipeObservation {
+function openPipeObservation(
+  directory: string,
+  signals: PipeRunDeps["signals"],
+  timer: PipeTimer,
+): PipeObservation {
   const server = openPipeEventServer(directory);
   const run = crypto.randomUUID();
   let seq = 0;
@@ -76,11 +81,11 @@ function openPipeObservation(directory: string, signals: PipeRunDeps["signals"])
   const publish = (body: PipeEventBody): void => {
     if (!isClosed) {
       seq += 1;
-      const event: PipeEvent = { v: 1, run, seq, at: Date.now(), ...body };
+      const event: PipeEvent = { v: 1, run, seq, at: timer.now(), ...body };
       server.publish(`${JSON.stringify(event)}\n`);
     }
   };
-  const state: ObservationRun = { signals, publish, pending: new Set(), generation: 0 };
+  const state: ObservationRun = { signals, publish, pending: new Set(), timer, generation: 0 };
   return {
     start: (argv: readonly string[], options: Parameters<PipeRunDeps["start"]>[1]): PipeChild =>
       observeChild(state, argv, options),

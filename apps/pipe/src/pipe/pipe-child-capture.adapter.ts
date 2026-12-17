@@ -13,10 +13,18 @@ import { DEFAULT_DRAIN_GRACE_MS } from "./pipe-open-turn.service.ts";
 import type { RelaySink } from "./pipe-relay.types.ts";
 import type { ChildExit, PipeRunDeps } from "./pipe-run.types.ts";
 import { createDrainTrigger, type DrainTrigger, type TimeoutOutcome } from "./pipe-stream-drain.service.ts";
+import type { PipeTimer } from "./pipe-timer.service.ts";
 
 type Publish = (body: PipeEventBody) => void;
 type Output = "stdout" | "stderr";
-type PipedProcess = Bun.Subprocess<"pipe", "pipe", "pipe">;
+/** What the capture reads of a child: its pid, its two output pipes, and whether it has ended. A `Bun.Subprocess` is one. */
+interface CapturedProcess {
+  readonly pid: number;
+  readonly stdout: ReadableStream<Uint8Array>;
+  readonly stderr: ReadableStream<Uint8Array>;
+  readonly exitCode: number | null;
+  readonly signalCode: number | NodeJS.Signals | null;
+}
 type OutputReader = ReadableStreamDefaultReader<Uint8Array>;
 type OutputRead = Awaited<ReturnType<OutputReader["read"]>>;
 
@@ -24,6 +32,8 @@ interface ObservationRun {
   readonly signals: PipeRunDeps["signals"];
   readonly publish: Publish;
   readonly pending: Set<ChildCapture>;
+  /** The clock every wait after a child's death is counted on. */
+  readonly timer: PipeTimer;
   generation: number;
 }
 
@@ -47,9 +57,9 @@ class ChildCapture {
   #exit: ChildExit | undefined;
   #writes = 0;
   #hasInputExpired = false;
-  #timer: ReturnType<typeof setTimeout> | undefined;
+  #cancelDeadline: (() => void) | undefined;
 
-  constructor(run: ObservationRun, proc: PipedProcess, isStdoutRelayed: boolean) {
+  constructor(run: ObservationRun, proc: CapturedProcess, isStdoutRelayed: boolean) {
     this.#isStdoutRelayed = isStdoutRelayed;
     this.#isAlive = (): boolean => proc.exitCode === null && proc.signalCode === null;
     this.#run = run;
@@ -88,7 +98,7 @@ class ChildCapture {
       return;
     }
     if (this.#run.pending.delete(this)) {
-      clearTimeout(this.#timer);
+      this.#cancelDeadline?.();
       const { code, signal } = this.#exit;
       this.#run.publish({ kind: "exited", child: this.#child, code: code ?? null, signal: signal ?? null });
       this.#finished.resolve();
@@ -113,13 +123,13 @@ class ChildCapture {
     this.#exit = exit;
     this.#death.trigger(0);
     // Only a stdin write that never completes is given up on by the clock.
-    this.#timer = setTimeout(() => {
+    this.#cancelDeadline = this.#run.timer.after(DEFAULT_DRAIN_GRACE_MS, () => {
       if (this.#writes > 0) {
         this.incomplete("stdin");
       }
       this.#hasInputExpired = true;
       this.#settle();
-    }, DEFAULT_DRAIN_GRACE_MS);
+    });
     this.#settle();
   }
 
@@ -192,7 +202,10 @@ class ChildCapture {
     if (alive.kind === "value") {
       return alive;
     }
-    return await readPatiently(pending, patience, DEFAULT_DRAIN_GRACE_MS);
+    return await readPatiently(pending, patience, {
+      graceMs: DEFAULT_DRAIN_GRACE_MS,
+      timer: this.#run.timer,
+    });
   }
 
   async #next(stream: Output): Promise<IteratorResult<Uint8Array>> {
@@ -235,5 +248,5 @@ class ChildCapture {
   }
 }
 
-export type { ObservationRun };
+export type { CapturedProcess, ObservationRun };
 export { ChildCapture };

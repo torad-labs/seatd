@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { createExitPatience, readPatiently } from "./pipe-exit-patience.service.ts";
 import type { TimeoutOutcome } from "./pipe-stream-drain.service.ts";
+import { SYSTEM_TIMER } from "./pipe-timer.service.ts";
 
 const GRACE_MS = 300;
 const HOLD_MS = 800;
@@ -34,7 +35,10 @@ test("input that arrived while the loop was held is delivered even with the grac
     // The grace is spent, and the tick that came due during the hold can run before the input is delivered:
     // giving the read up on that tick alone would lose it.
     const patience = { waitedMs: GRACE_MS, bytes: 0 };
-    const reading = readPatiently(child.stdout.getReader().read(), patience, GRACE_MS);
+    const reading = readPatiently(child.stdout.getReader().read(), patience, {
+      graceMs: GRACE_MS,
+      timer: SYSTEM_TIMER,
+    });
     expect(textOf(await reading)).toBe("waiting");
     await held;
   } finally {
@@ -47,7 +51,10 @@ test("a stream that stays silent is given up once the grace has been waited", as
   const child = pipeOf("sleep 5");
   try {
     const patience = createExitPatience();
-    const outcome = await readPatiently(child.stdout.getReader().read(), patience, GRACE_MS);
+    const outcome = await readPatiently(child.stdout.getReader().read(), patience, {
+      graceMs: GRACE_MS,
+      timer: SYSTEM_TIMER,
+    });
     expect(outcome.kind).toBe("timeout");
     expect(patience.waitedMs).toBeGreaterThanOrEqual(GRACE_MS);
   } finally {
@@ -61,8 +68,12 @@ test("with the grace spent, input that is there is still read, and silence is gi
     const reader = child.stdout.getReader();
     Bun.sleepSync(SETTLE_MS);
     const patience = { waitedMs: GRACE_MS, bytes: 0 };
-    expect(textOf(await readPatiently(reader.read(), patience, GRACE_MS))).toBe("now");
-    expect((await readPatiently(reader.read(), patience, GRACE_MS)).kind).toBe("timeout");
+    expect(
+      textOf(await readPatiently(reader.read(), patience, { graceMs: GRACE_MS, timer: SYSTEM_TIMER })),
+    ).toBe("now");
+    expect(
+      (await readPatiently(reader.read(), patience, { graceMs: GRACE_MS, timer: SYSTEM_TIMER })).kind,
+    ).toBe("timeout");
   } finally {
     child.kill();
   }

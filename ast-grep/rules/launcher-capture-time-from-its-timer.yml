@@ -1,0 +1,30 @@
+id: launcher-capture-time-from-its-timer
+language: TypeScript
+severity: error
+message: The launcher's capture of a dead child's output reads and waits on the PipeTimer it is given, never on real time.
+note: >-
+  Whether a late caller loses bytes depends on what the launcher counts and when it gives up, and its tests move the
+  PipeTimer they hand it (pipe-child-capture.adapter.test.ts). A cut made with setTimeout, Bun.sleep or Date.now in these
+  files runs on the machine's clock instead, and passes the manual-clock tests whatever it cuts. The rule holds the
+  names that wait or read the real clock: setTimeout, setInterval, setImmediate (as a name, a property or a type
+  query), Bun.sleep, Bun.sleepSync, Bun.nanoseconds, Date.now, performance.now and new Date(). The timer port's own
+  after and now are not among them. The three files are the capture, its patience and the observation that stamps
+  its events. pipe-stream-drain.service.ts is not held: Desktop's bounded waits share it, and the observation reaches
+  its timers only when it is given a drain trigger, which it never is. The rule holds names and not data flow, so it
+  does not see time reached under another name (globalThis["setTimeout"], an alias of Date).
+files:
+  - apps/pipe/src/pipe/pipe-child-capture.adapter.ts
+  - apps/pipe/src/pipe/pipe-exit-patience.service.ts
+  - apps/pipe/src/pipe/pipe-observation.adapter.ts
+rule:
+  any:
+    - kind: identifier
+      regex: "^(setTimeout|setInterval|setImmediate)$"
+    - kind: property_identifier
+      regex: "^(setTimeout|setInterval|setImmediate)$"
+    - pattern: Bun.sleep
+    - pattern: Bun.sleepSync
+    - pattern: Bun.nanoseconds
+    - pattern: Date.now
+    - pattern: performance.now
+    - pattern: new Date()
