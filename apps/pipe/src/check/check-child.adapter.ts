@@ -121,6 +121,10 @@ async function runChild(
     readonly stop: AbortSignal;
   },
 ): Promise<ChildEnd> {
+  // A run already stopped starts nothing: a command started now could only be killed before it did its work.
+  if (input.stop.aborted) {
+    return { how: "stopped", code: undefined, said: "" };
+  }
   let child: Bun.Subprocess<"ignore", "pipe", "pipe">;
   try {
     child = Bun.spawn([...command], {

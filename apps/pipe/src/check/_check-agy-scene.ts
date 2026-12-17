@@ -11,6 +11,8 @@ interface DeleteWay {
   readonly isHanging: boolean;
   /** Its ACP side ignores every stop signal and the end of its input, so only a kill ends it. */
   readonly isStubborn?: boolean;
+  /** Its delete notes its pid as `["delete", pid]` in `pids`, then what it was asked, and never ends by itself. */
+  readonly isHeld?: boolean;
 }
 
 /** The lines of the scripted agent's own delete: it removes only what it wrote for conversation `id`. */
@@ -18,6 +20,11 @@ function deleteLines(): readonly string[] {
   return [
     "const words = process.argv.slice(2);",
     'if (words[0] === "conversations") {',
+    "  if (way.isHeld === true) {",
+    '    appendFileSync(pids, JSON.stringify(["delete", process.pid]) + "\\n");',
+    '    appendFileSync(asked, JSON.stringify(words) + "\\n");',
+    "    await new Promise(() => setInterval(() => undefined, 1_000_000));",
+    "  }",
     '  appendFileSync(asked, JSON.stringify(words) + "\\n");',
     '  appendFileSync(envs, JSON.stringify(Object.keys(process.env).toSorted()) + "\\n");',
     "  if (way.isHanging) {",
