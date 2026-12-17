@@ -1,16 +1,11 @@
 import { expect, test } from "bun:test";
 import manifest from "../../package.json" with { type: "json" };
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  type FakeAgy,
-  findControlReply,
-} from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream, type FakeAgy, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { AcpMcpServer, AcpSessionMapping, JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
+import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps, CodexStartOptions } from "./codex.types.ts";
 import { codexMcpLaunchOf } from "./codex-mcp.policy.ts";
 import { CODEX_MODEL_PREFIX, desktopCodexModelOf, upstreamCodexModelOf } from "./codex-protocol.policy.ts";
@@ -87,7 +82,7 @@ function createCodexHarness(options: {
 }
 
 function createFakeCodexServer(): FakeAgy {
-  return createFakeAgy((method, _params, self) => {
+  return createFakeCodex((method, _params, self) => {
     if (method === "initialize") {
       return { kind: "result", result: { userAgent: "codex/0.170.0" } };
     }

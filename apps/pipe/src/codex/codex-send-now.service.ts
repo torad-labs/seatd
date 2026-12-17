@@ -3,6 +3,7 @@ import { unsupportedReplyOf } from "../acp/acp-desktop-commands.policy.ts";
 import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
 import { stringField } from "../acp/acp-json.policy.ts";
 import type { CodexAsked, CodexState } from "./codex.types.ts";
+import { stopForSentNow } from "./codex-interrupt.service.ts";
 import { codexRequestNameOf } from "./codex-request-decisions.policy.ts";
 import {
   type SendNowDecision,
@@ -10,7 +11,6 @@ import {
   type SendNowPosition,
   sendNowDecisionOf,
 } from "./codex-send-now.policy.ts";
-import { sendOwedStop } from "./codex-session-controls.service.ts";
 
 /*
  * Desktop's Send now on a message it already handed to a Codex session (`update_queued_message` with `message_uuid`
@@ -103,7 +103,7 @@ const CARRY_OUT = readerOf<SendNowDecision, (state: CodexState, uuid: string) =>
       (state: CodexState, uuid: string): string => {
         moveAheadOfMessages(state, uuid);
         state.inFlight?.sentNowAhead.add(uuid);
-        sendOwedStop(state);
+        stopForSentNow(state);
         return APPLIED;
       },
     ],

@@ -4,6 +4,7 @@ import { describeError } from "../acp/acp-error.policy.ts";
 import { isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexState, LiveCodex } from "./codex.types.ts";
 import { detachDeadCodexSession, dropApprovals } from "./codex-events.service.ts";
+import { sendOwedStop } from "./codex-interrupt.service.ts";
 import { STOPPED_MARK } from "./codex-owed.policy.ts";
 import {
   approvalPolicyOf,
@@ -13,7 +14,6 @@ import {
 } from "./codex-permission.policy.ts";
 import { upstreamCodexModelOf } from "./codex-protocol.policy.ts";
 import type { TurnOutcome } from "./codex-running-turn.policy.ts";
-import { interruptCodexTurn, sendOwedStop } from "./codex-session-controls.service.ts";
 import { beginTurn, nameStartedTurn } from "./codex-turn-completion.service.ts";
 import { turnEndOf } from "./codex-turn-outcomes.policy.ts";
 import { contextTokensOf } from "./codex-usage.policy.ts";
@@ -73,7 +73,7 @@ async function sandboxMoveOf(
 
 /**
  * The message being given to Codex starts its own turn (a silent handoff is not its own): a stop a Send now owes it is
- * sent as soon as Codex names the turn (`sendOwedStop`), never to the handoff before it.
+ * sent once Codex has started the turn (`sendOwedStop`), never to the handoff before it.
  */
 function startOwnTurn(state: CodexState, isSilent: boolean): CodexState["inFlight"] {
   const { inFlight } = state;
@@ -141,16 +141,15 @@ async function runTurnOnCodex(
     live.sandbox = sandbox;
     if (state.activeTurnDone === done) {
       nameStartedTurn(state, stringField(recordField(started.result, "turn"), "id"));
-      sendOwedStop(state);
-      if (state.isInterruptAsked) {
-        interruptCodexTurn(state);
-      }
+      // A stop owed to the turn goes now if Codex already said it started; else on its `turn/started`.
+      sendOwedStop(state, live);
     }
     return await done.ended;
   } finally {
     if (state.activeTurnDone === done) {
       state.activeTurnDone = undefined;
       state.activeTurnId = undefined;
+      state.activeTurnStarted = undefined;
       state.isInterruptAsked = false;
     }
     state.isTurnRunning = false;

@@ -1,7 +1,7 @@
-import type { AcpConnection, JsonRecord } from "../acp/acp.types.ts";
+import type { JsonRecord } from "../acp/acp.types.ts";
 import { EMPTY_USAGE } from "../acp/acp-control.policy.ts";
 import { controlCancelRequest, mcpMessageRequest } from "../acp/acp-control-frames.policy.ts";
-import type { CodexState } from "./codex.types.ts";
+import type { CodexConnection, CodexState } from "./codex.types.ts";
 import { endTurnAsLost } from "./codex-turn-completion.service.ts";
 
 /*
@@ -79,7 +79,7 @@ function settlePendingMcp(state: CodexState): void {
  * Lets go of a dead `codex app-server`: fails its running turn, refuses its open approvals and MCP calls,
  * forgets the live thread, and always closes the connection so no child process is leaked.
  */
-function detachDeadCodexSession(state: CodexState, connection: AcpConnection): void {
+function detachDeadCodexSession(state: CodexState, connection: CodexConnection): void {
   try {
     if (state.live?.connection !== connection) {
       return;
