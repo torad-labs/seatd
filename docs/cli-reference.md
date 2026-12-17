@@ -479,7 +479,7 @@ exits 2; fields the daemon refuses as malformed exit 4.
 | `cols`, `rows` | Initial grid size; supply both or neither. |
 | `remainOnExit` | Keep the ended seat and its final screen. |
 | `outputLog`, `outputLogMaxBytes` | Absolute append-only log file, outside the daemon's root folder; optional byte bound (non-negative, requires `outputLog`). |
-| `detached` | Accepted for compatibility; it changes nothing. A seat never depends on the connection that spawned it: it ends when its program ends or someone stops it. After that connection closes the seat stays listed and its episode open, and the next daemon takes it over. The CLI sends `true` unless you set it. |
+| `detached` | Accepted for compatibility; it changes nothing. A seat never depends on the connection that spawned it: it ends when its program ends or someone stops it. After that connection closes the seat stays listed and its episode open, and the next daemon takes it over where a terminal holder keeps the seats; without one a daemon restart ends them, as it ends every seat. The CLI sends `true` unless you set it. |
 
 **respawn** takes `seat` and optionally a replacement `argv`, `workDir`, `env` (replaces, not merges) and the shared
 options (`cols`, `rows`, `unsetEnv`, `remainOnExit`, `outputLog`, `outputLogMaxBytes`, `detached`). When the prior

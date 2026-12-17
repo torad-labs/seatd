@@ -119,7 +119,8 @@ export interface ServerSeats {
   delegateTerminalReplies(seat: SeatName): (() => void) | undefined;
   /**
    * With `external`, a pipe seat, whose caller starts its process (32-pipe-seats.md). The seat never depends on the
-   * calling connection: it ends when its program ends or someone stops it, and the next daemon takes it over.
+   * calling connection: it ends when its program ends or someone stops it. Its launcher keeps the program while the
+   * daemon is away and registers it again if the next daemon admits it.
    */
   spawn(request: SpawnRequest, external?: ExternalLaunch): Promise<Result<SpawnedSeat, SpawnFailure>>;
   /** Pipe seats' launches, and what their callers report of the processes they started. */

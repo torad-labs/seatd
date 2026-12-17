@@ -57,7 +57,8 @@ export const SPAWN_GRID_CAPABILITY = "spawn-grid";
 /**
  * Offered when `spawn` and `respawn` accept `detached`. It is kept for compatibility and changes nothing: a seat's
  * life never depends on the connection that spawned it. A seat ends when its program ends or someone stops it; after
- * its caller's connection closes it stays an ordinary live seat, its episode open, and the next daemon takes it over.
+ * its caller's connection closes it stays an ordinary live seat, its episode open, and the next daemon takes it over
+ * where a terminal holder keeps the seats; without one a daemon restart ends them, as it ends every seat.
  */
 export const SPAWN_DETACHED_CAPABILITY = "spawn-detached";
 
