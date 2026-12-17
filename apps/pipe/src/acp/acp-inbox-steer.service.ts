@@ -50,7 +50,10 @@ function requeueInSendOrder(state: AcpSessionState, entry: QueuedUserAction): vo
   }
 }
 
-/** During a self-turn, skip held prompts for other controls, never for a later mode change. */
+/**
+ * During a self-turn, skip held prompts for other controls, never for a later mode change. While a card is open no
+ * message starts a turn, as none is steered (`steerableHead`): `agy` would refuse it, waiting on its own question.
+ */
 function nextRunnableActionIndex(state: AcpSessionState): number {
   const selfTurn = state.wakeup?.isSelfTurnActive() === true;
   for (const [index, action] of state.queuedActions.entries()) {
@@ -62,6 +65,9 @@ function nextRunnableActionIndex(state: AcpSessionState): number {
     }
     const held = selfTurn && isHeldByHooks(state.hookState, action.line);
     if (!(held || state.cancellingMessageUuids.has(action.uuid))) {
+      if (state.pendingPermissions.size > 0) {
+        return -1;
+      }
       return index;
     }
   }

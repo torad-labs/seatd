@@ -74,4 +74,20 @@ function servedChangeOf(state: AcpSessionState): Promise<void> | undefined {
   return undefined;
 }
 
-export { isHeldWhileServed, releaseServedChange, servedChangeOf, serveQueuedControl };
+/**
+ * Moves the changes on their way to `agy` that wait in the queue from `at` up to `sentAt` to `at`, in their order, and
+ * returns the place right behind them: a message sent now that goes to `at` still reaches `agy` only after the changes
+ * it was written after, and what was queued before those changes waits for them too, as they go to `agy` at once.
+ */
+function carryServedChanges(state: AcpSessionState, at: number, sentAt: number): number {
+  const carried = state.queuedActions
+    .slice(at, sentAt)
+    .filter((action) => action.kind === "control" && action.serving !== undefined);
+  for (const action of carried) {
+    state.queuedActions.splice(state.queuedActions.indexOf(action), 1);
+  }
+  state.queuedActions.splice(at, 0, ...carried);
+  return at + carried.length;
+}
+
+export { carryServedChanges, isHeldWhileServed, releaseServedChange, servedChangeOf, serveQueuedControl };

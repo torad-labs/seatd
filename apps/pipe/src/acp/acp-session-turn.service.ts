@@ -1,6 +1,6 @@
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { prepareTurnDelivery } from "./acp-delivery.service.ts";
-import { closeOpenCardsForHuman } from "./acp-elicitation.service.ts";
+import { closeOpenCardsForHuman, waitsForCard } from "./acp-elicitation.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { isHeldByHooks } from "./acp-hook-admission.policy.ts";
 import { admittedVerdictOf, answerBlockedPrompt } from "./acp-hook-admission.service.ts";
@@ -60,7 +60,8 @@ async function resolveLiveAfterCancel(
     state.isClosed ||
     !stillAdmitted(state, pending) ||
     isAnsweredAsStopped(state, entry) ||
-    yieldToWaitingNow(state, entry, pending)
+    yieldToWaitingNow(state, entry, pending) ||
+    waitsForCard(state, entry, pending)
   ) {
     return undefined;
   }
@@ -262,7 +263,9 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
   const uuid = stringField(parsed, "uuid") ?? state.deps.uuid();
   const origin = queuedOriginOf(parsed);
   const isBusy = isTurnInProgress(state);
-  if (!isHeldByHooks(state.hookState, parsed)) {
+  // Typed in place of an answer, it closes the open cards as it comes, unless a hook may still block it. One waiting
+  // only for a mode change closes them now: that change may wait behind a message an open card holds.
+  if (state.hookState.admissions.get(parsed)?.hasPromptHooks !== true) {
     closeOpenCardsForHuman(state, parsed);
   }
   const isPeerOrigin = origin !== undefined && origin.kind === "peer";

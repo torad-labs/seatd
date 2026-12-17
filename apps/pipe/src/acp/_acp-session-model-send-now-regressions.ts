@@ -31,9 +31,10 @@ const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
  * The tenth (seeds 2048233306, 875441550, -2110606834 and -1943763133): Send now on a message behind a mode change,
  * while the message sent before that change opened `agy`, was `applied` and stopped nothing, where a moment later it
  * stops the turn at once. The eleventh (seeds 1141072416, -1282484260, -65263938, -685282721, -1098086430 and
- * 1639332840): `agy` refused a turn's opening message after a steer was sent, which the session drops (#89), and the
- * checker took the dropped message for one waiting to be given again, so Send now's `too_late` on it was called
- * wrong. The twelfth (seed 2076434425): that stop was made as the taken message's turn started, `agy` was then lost
+ * 1639332840): `agy` refused a turn's opening message after a steer was sent, which the session then dropped (#89),
+ * and the checker took the dropped message for one waiting to be given again, so Send now's `too_late` on it was
+ * called wrong; the message now waits for the card that made `agy` refuse it. The twelfth (seed 2076434425): that
+ * stop was made as the taken message's turn started, `agy` was then lost
  * holding it, and the turn's result said stopped, which the stop ledger heard only from a Send now pressed while a
  * turn was open; on main that stop was not made at all (seed 1737689556, the same with no effort chosen). The thirteenth (seed 638058072): `too_late` on a turn's opening message `agy` refused, pressed while
  * `agy` was opened again to be given it as that turn, was right, and the checker took the message as waiting. The
@@ -171,7 +172,7 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
     flags: { model: NEON_NAME, effort: "low" },
   },
   {
-    name: "Send now on an opening message agy refused after a steer, which is not given again, is too late",
+    name: "Send now on a message sent later, which opened its turn once a message typed after it closed the card, is too late",
     ops: [
       { kind: "control", subtype: "mcp_reconnect" },
       { kind: "ask", method: "session/request_permission", isIdReused: false },
@@ -259,6 +260,35 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
       { kind: "send_now", pick: 0 },
     ],
     flags: { model: NEON_NAME, effort: "low" },
+  },
+  {
+    name: "Send now behind a mode change sent after a Stop leaves the message before it to run, given again once agy loses it",
+    // Seed 1842747408, from main's sweep: answered `applied`, the message before it was lost and reported stopped.
+    ops: [
+      USER,
+      STOP,
+      USER,
+      { kind: "mode", mode: "default" },
+      USER,
+      { kind: "send_now", pick: 0 },
+      END_TURN,
+      { kind: "exit", isPromptFirst: false },
+    ],
+    flags: { model: NEON_NAME, effort: "low" },
+  },
+  {
+    name: "Send now as the message before it is given to an agy already gone stops that message's turn all the same",
+    // Seed 841997077: the stop made with no `agy` to hear it, which the stop ledger heard only from a cancel.
+    ops: [
+      { kind: "initialize" },
+      SLOW_OPEN,
+      { kind: "control", subtype: "mcp_set_servers" },
+      USER,
+      USER,
+      { kind: "send_now", pick: 0 },
+      { kind: "exit", isPromptFirst: false },
+    ],
+    flags: { model: NEON_NAME, effort: undefined },
   },
 ];
 

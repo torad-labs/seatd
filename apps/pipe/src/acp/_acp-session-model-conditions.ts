@@ -120,14 +120,35 @@ function messageResultOf(
 }
 
 /**
- * Message `uuid` opened a turn whose prompt `agy` refused at the door, a refusal the translator read only after it had
- * steered another message into the turn, and the turn ended as a success (#89). The prompt judged is the message's
- * last, the one that opened the turn its result ends; an earlier one may have been refused and given again.
+ * When prompt `given` went to launch `launch`, that `agy` had asked a question the translator had not read: neither
+ * answered it nor showed Desktop anything it asked since. No card was open, so nothing held the message back.
  */
-function isOpenerRefusedAfterSteer(trace: Trace, uuid: string | undefined): boolean {
+function isQuestionUnreadWhenGiven(trace: Trace, given: number, launch: number): boolean {
+  return trace.slice(0, given).some((asked, at) => {
+    if (asked.kind !== "ask" || asked.launch !== launch) {
+      return false;
+    }
+    return !trace
+      .slice(at + 1, given)
+      .some(
+        (event) =>
+          (event.kind === "reply" && event.launch === launch && event.id === asked.id) ||
+          (event.kind === "frame" && stringField(event.line, "type") === "control_request"),
+      );
+  });
+}
+
+/**
+ * Message `uuid` opened a turn whose prompt `agy` refused at the door because it had asked a question the translator
+ * had not read yet, a refusal the translator read only after it had steered another message into the turn, and the
+ * turn ended as a success (#89). The prompt judged is the message's last, the one that opened the turn its result
+ * ends; an earlier one may have been refused and given again. With the question read, a card is open and no message
+ * starts a turn, so the refusal does not happen.
+ */
+function isOpenerRefusedOverUnreadQuestion(trace: Trace, uuid: string | undefined): boolean {
   const given = trace.findLastIndex((event) => event.kind === "prompt" && event.message === uuid);
   const opener = trace[given];
-  if (opener?.kind !== "prompt") {
+  if (opener?.kind !== "prompt" || !isQuestionUnreadWhenGiven(trace, given, opener.launch)) {
     return false;
   }
   const refusedAt = trace.findIndex(
@@ -166,7 +187,7 @@ function isSentNowAhead(trace: Trace, uuid: string | undefined): boolean {
 
 export {
   isCancelledAsSuccess,
-  isOpenerRefusedAfterSteer,
+  isOpenerRefusedOverUnreadQuestion,
   isOpenerResentAfterRead,
   isReadSteerLostToRelaunch,
   isSentNowAhead,

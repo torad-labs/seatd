@@ -1,3 +1,4 @@
+import { answerDrains } from "./acp-action-drain.service.ts";
 import { controlError } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { describeError } from "./acp-error.policy.ts";
@@ -57,6 +58,13 @@ async function drainBeforeClose(
 ): Promise<void> {
   if (state.isClosed) {
     return;
+  }
+  // Desktop's input is closed, so no one can answer a card now: one left open between turns, which no turn's end will
+  // close, holds no message waiting behind it (`nextRunnableActionIndex`), nor a mode change waiting behind that
+  // message, which an admission may wait for; `agy` is told no, as the close would.
+  if (!state.isTurnRunning) {
+    dropPendingPermissions(state);
+    state.kickActions();
   }
   const { admitting } = state.hookState;
   await admitting.catch((error: unknown): void => {
@@ -137,6 +145,8 @@ async function closeAcpSession(
 ): Promise<void> {
   const { log } = state.deps;
   runCloseStep(log, "draw withheld lines", (): void => options.wakeup.drawWithheld());
+  // Nothing runs after the close, so a drain the launcher is waiting on is answered now, whatever was still running.
+  runCloseStep(log, "answer drains", (): void => answerDrains(state));
   state.isClosed = true;
   runCloseStep(log, "inbox beginShutdown", (): void => options.inbox?.beginShutdown());
   runCloseStep(log, "wakeup close", (): void => options.wakeup.close());

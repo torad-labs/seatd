@@ -60,6 +60,8 @@ interface TurnStops {
   readonly stoppedForNow: Set<string>;
   /** A Send now answered `applied` with no turn open, owing the next turn's start a stop, until a turn ends. */
   isNowBeforeTurn: boolean;
+  /** The launches of `agy` that exited or were closed, which hear no stop. */
+  readonly gone: Set<number>;
 }
 
 function createTurnStops(stopped: Set<string>): TurnStops {
@@ -79,6 +81,7 @@ function createTurnStops(stopped: Set<string>): TurnStops {
     sendNows: new Set(),
     stoppedForNow: new Set(),
     isNowBeforeTurn: false,
+    gone: new Set(),
   };
 }
 
@@ -197,6 +200,20 @@ function noteSendNow(turns: TurnStops, event: TraceEvent, opener: string | undef
   if (event.kind === "cancel" && opener !== undefined && turns.isNowBeforeTurn) {
     turns.isNowBeforeTurn = false;
     turns.stoppedForNow.add(opener);
+  }
+  if (event.kind === "exited" || event.kind === "closed") {
+    turns.gone.add(event.launch);
+  }
+  // Given to an `agy` already gone, the turn's prompt reaches no one to hear the stop it is owed: the stop is made all
+  // the same, kept for the turn, and the turn's result says so.
+  if (
+    event.kind === "prompt" &&
+    event.message !== undefined &&
+    turns.isNowBeforeTurn &&
+    turns.gone.has(event.launch)
+  ) {
+    turns.isNowBeforeTurn = false;
+    turns.stoppedForNow.add(opener ?? event.message);
   }
   if (event.kind !== "frame") {
     return;

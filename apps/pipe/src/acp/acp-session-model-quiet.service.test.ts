@@ -27,7 +27,7 @@ import {
   WORDS_WHILE_A_CALL_RUNS,
 } from "./_acp-session-quiet-cases.ts";
 import { desktopViewOf } from "./_acp-session-quiet-checks.ts";
-import { QUIET_EXCEPTIONS } from "./_acp-session-quiet-drains.ts";
+import { QUIET_EXCEPTIONS } from "./_acp-session-quiet-exceptions.ts";
 import { runQuietModel } from "./_acp-session-quiet-model.ts";
 import { type QuietOp, quietOpArb } from "./_acp-session-quiet-ops.ts";
 
@@ -36,7 +36,7 @@ import { type QuietOp, quietOpArb } from "./_acp-session-quiet-ops.ts";
  * cards, a Stop, `agy` exiting, a mode change, a start-session approval, the launcher's drain, Desktop closing its
  * input mid-run, and `agy`'s transcript), Desktop is never told `idle` while a person's turn is open, shows
  * `requires_action` exactly while a card is open, sees every text `agy` streams drawn once and in order, has every
- * request answered but the known drain (#86, excused by name), and once `agy`'s transcript replied, every prompt it
+ * request answered, and once `agy`'s transcript replied, every prompt it
  * was given is read, no card is open and only ACP lines, answers and settled cards follow, and any turn of `agy`'s own
  * since has ended, is told the turn ended within two settle waits; with no transcript watched, once `agy` holds no
  * prompt and no card is open, it is not left told `running`. A failure is shrunk to its shortest sequence and printed

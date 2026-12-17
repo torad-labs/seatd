@@ -204,6 +204,23 @@ const REGRESSIONS: readonly Regression[] = [
     ],
     flags: { model: NEON_NAME, effort: "low" },
   },
+  {
+    name: "#86: the launcher's drain, held by a turn agy began itself, is answered when Desktop's input closes",
+    ops: [
+      { kind: "initialize" },
+      { kind: "update", update: "agent_message_chunk" },
+      { kind: "drain", canInterrupt: false },
+    ],
+  },
+  {
+    name: "#86: the launcher's drain, held by a turn agy began itself, is answered when agy exits",
+    ops: [
+      { kind: "initialize" },
+      { kind: "update", update: "agent_message_chunk" },
+      { kind: "drain", canInterrupt: false },
+      { kind: "exit" },
+    ],
+  },
 ];
 
 export type { Regression };
