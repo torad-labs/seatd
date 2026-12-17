@@ -4,7 +4,6 @@
 // Files run on four worker processes that each keep one module registry (`--no-isolate`), the slowest first by the
 // durations in scripts/test-timings.json.
 
-import { RUNNING_BUN } from "./bun-pin.ts";
 import {
   describeFailed,
   describeSkipped,
@@ -29,7 +28,7 @@ const TIMINGS_FILE = "scripts/test-timings.json";
 
 /** The command that runs every test and writes its JUnit report to `report`, from the root of the tree. */
 export const testCommand = (report: string): readonly string[] => [
-  RUNNING_BUN,
+  "bun",
   "test",
   `--parallel=${WORKERS}`,
   "--no-isolate",

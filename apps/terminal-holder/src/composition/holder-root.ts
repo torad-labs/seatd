@@ -91,7 +91,7 @@ async function _started(base: Base, config: HolderConfig): Promise<Result<Runnin
     return err(lease.error.detail);
   }
   const token = base.ids.token(TOKEN_BYTES);
-  const written = writeHolderToken({ path: config.tokenPath, token, ids: base.ids });
+  const written = writeHolderToken({ path: config.tokenPath, token, ids: base.ids, logger: base.logger });
   if (!written.ok) {
     await lease.value[Symbol.asyncDispose]();
     return err(`${written.error.path} cannot be written: ${written.error.reason}`);

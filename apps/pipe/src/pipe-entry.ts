@@ -1,5 +1,9 @@
 import { ownBuildIdentity, starterMismatch } from "@seatd/protocol/build-identity";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { runCheckCommand } from "./check/check-command.adapter.ts";
+import { CHECK_RECORD_FLAG } from "./check/check-launch.policy.ts";
+import { runCheckRecorder } from "./check/check-recorder.adapter.ts";
+import { startCheckOnAgentChange } from "./check/check-trigger.adapter.ts";
 import { pipeBindings } from "./composition/pipe-bindings.ts";
 import { pipeEscape, pipeHost } from "./composition/platform.ts";
 import {
@@ -15,6 +19,7 @@ const SUBSCRIBE_ARGUMENTS = 2;
 const USAGE_EXIT = 2;
 const CODEX_MODE_FLAG = "--codex";
 const SYNC_AGY_FLAG = "--sync-agy";
+const CHECK_FLAG = "--check";
 
 /** The modes another seatd program starts `seatd-pipe` in: a translator, and the hook and start an agent runs. */
 const STARTED_MODES: ReadonlySet<string> = new Set([
@@ -53,6 +58,12 @@ async function runPipeCommand(args: readonly string[]): Promise<number> {
     }
     return await subscribeToPipe(args[1]);
   }
+  if (args[0] === CHECK_FLAG) {
+    return await runCheckCommand(args.slice(1));
+  }
+  if (args[0] === CHECK_RECORD_FLAG) {
+    return await runCheckRecorder(args.slice(1));
+  }
   if (args[0] === ACP_LAUNCH_HOOK_FLAG) {
     return await pipeBindings.runAcpLaunchHook(args.slice(1));
   }
@@ -64,6 +75,7 @@ async function runPipeCommand(args: readonly string[]): Promise<number> {
     return escaped;
   }
   if (args[0] === ACP_MODE_FLAG) {
+    startCheckOnAgentChange(args.slice(1));
     return await pipeBindings.runAcp(args.slice(1));
   }
   if (args[0] === CODEX_MODE_FLAG) {

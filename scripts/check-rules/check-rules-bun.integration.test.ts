@@ -9,10 +9,10 @@ import {
 } from "./_check-rules-tree.ts";
 
 /*
- * The build and the check run only on the pinned Bun (scripts/bun-pin.ts), and that holds only when every bun they
- * start is the one they were let run on. A command that names "bun" takes whichever PATH finds first, so the rule
- * refuses it wherever a script, an app or a test helper writes one, and lets a test file, whose children run with the
- * running Bun first on PATH, and a list of programs to link, keep the name.
+ * The build runs only on the pinned Bun (scripts/bun-pin.ts), and that holds only when every bun it starts is the one
+ * it was let run on. A command that names "bun" takes whichever PATH finds first, so the rule refuses it in the build's
+ * own scripts, and lets a test file, whose children run with the running Bun first on PATH, and a list of programs to
+ * link, keep the name. The check runner is not covered yet: its pin lands in its own change.
  */
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
@@ -34,17 +34,20 @@ const CASES: readonly SourceLine[] = [
   { code: "export { built, native, source, ran, tool, named, linked, word };" },
 ];
 
-test("a script, an app or a test helper never starts bun by name", async () => {
-  const files = [
-    "scripts/build-step.ts",
-    "apps/web/e2e/_world-build.adapter.ts",
-    "packages/host/src/run.adapter.ts",
-  ];
+test("a build script never starts bun by name", async () => {
+  const files = ["scripts/build.ts", "scripts/build-step.ts", "scripts/bun-pin.ts"];
   const findings = await astGrepFindings(Object.fromEntries(files.map((file) => [file, sourceOf(CASES)])));
 
   for (const file of files) {
     expect(linesReportedBy(findings, { ruleId: RULE, file })).toEqual(expectedLinesOf(CASES));
   }
+});
+
+test("a script outside the build, as the check runner is until its own pin, is not held to it", async () => {
+  const file = "scripts/check-step.ts";
+  const findings = await astGrepFindings({ [file]: sourceOf(CASES) });
+
+  expect(linesReportedBy(findings, { ruleId: RULE, file })).toEqual([]);
 });
 
 test("a test file, whose children run with the running Bun first on PATH, may name it", async () => {

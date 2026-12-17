@@ -46,6 +46,7 @@ This is the complete reference for seatd's command-line programs. For a guided f
   - [seatd-web](#seatd-web)
 - [Pipe seats: seatd-pipe](#pipe-seats-seatd-pipe)
   - [set-model and answer](#set-model-and-answer)
+  - [Agent checks: seatd-pipe --check](#agent-checks-seatd-pipe---check)
 - [Maintenance](#maintenance)
   - [doctor](#doctor) · [version](#version) · [upgrade](#upgrade) · [logOutput](#logoutput) · [legacy](#legacy)
   - [seatd-daemon and seatd-holder](#seatd-daemon-and-seatd-holder)
@@ -1628,7 +1629,7 @@ plan can wrap the command or add arguments.
 | 127 | Program not found, or could not be spawned unseated |
 
 A leading `--acp` or `--codex` selects a Desktop bridge mode instead; a leading `--sync-agy [--watch]` mirrors
-transcripts without launching a pipe seat. See the [Desktop Pipe Seats](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats) wiki page.
+transcripts without launching a pipe seat, leaving out conversations held in an agent check's own folder. See the [Desktop Pipe Seats](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats) wiki page.
 
 ### set-model and answer
 
@@ -1677,6 +1678,124 @@ reason. Direct protocol 1 clients that can decode `status: "uncertain"` opt in w
 keep the original failure response for requests that omit it. `seat` is the seat a daemon's answer names; if no
 result was returned, it is the seat as typed. A failure exits 4, or 3 for a seat that is not running.
 
+### Agent checks: seatd-pipe --check
+
+```
+seatd-pipe --check [HARNESS|AGENT] [--json] [--keep DIR] [--root DIR] [--trigger install|agentChange]
+seatd-pipe --check --status [--json] [--root DIR]
+seatd-pipe --check --answer KEPT_RUN [--json] [--root DIR]
+```
+
+Plays the person's questions about a Desktop bridge against the real agent, through this build's own translator,
+and says which pass. It starts the translator as Desktop starts it, with the agent on `PATH` and a recorder in its
+place that passes every byte through and keeps a timeline, then sends each scenario's messages as Desktop sends
+them. The questions, for `antigravity` (`agy`):
+
+| Question | Asks |
+|---|---|
+| `turn-ends-at-reply` | After a reply with a background command still running, is Desktop told the turn ended, and is the next message read promptly? |
+| `parallel-commands` | With several commands started in one step, one in the background, does the turn end at the reply? |
+| `mid-turn-foreground` | Is a message sent mid-turn given to the agent and read promptly, with no background command? |
+| `mid-turn-background` | The same while a background command runs. |
+| `mid-turn-waiting` | The same while the agent waits on its background command. |
+| `send-now` | Is Send now on a message already handed over answered at once, and is a later message given without waiting for the turn to end? |
+
+Each question prints one line: `PASS`, `FAIL` or `UNANSWERED` (the agent did not do what the scenario needed, so the
+question asked nothing), then each measure with its time and bound; a failed measure ends with what the message was
+waiting behind when its bound ran out. `--json` prints the same as one JSON line.
+
+Giving a message to the agent is seatd's part, measured from Desktop sending it. Reading it is the agent's: an agent
+reads a message that arrives mid-turn when the step it is in ends, before its next model step. So a mid-turn read is
+measured from the end of the step the agent was in when the message was given (`read after the agent's "sleep 45"
+ended`), against `afterStepMs`, and it must also come before the agent went on without it: before it started a step
+after that one ended, before the turn's reply, and before the turn's end. A read that comes only after one of these
+fails, saying which came first, whatever its time. The time from the send is printed beside it as information and
+never judged, so a long command of the agent's own never fails a question. A message given while the agent was in
+no step is measured from when it was given. The agent writes its transcript in batches at a step's boundary, so a
+read seen within `times.sameMomentMs` of a step started at that boundary counts as the same moment. No such allowance
+holds against the reply and the turn's end: an idle agent reads a message handed to it at the turn's end a fraction
+of a second later, so there the transcript cannot tell the two apart. There what Desktop shows decides: a read that
+comes after the reply or the turn's end passes only when the later message's answer was shown before the turn's
+result, that is, within the turn.
+
+A run takes one agent conversation, about eleven prompts and ten minutes; the agent runs only `sleep` commands. It
+runs in a private folder of its own, with its own Claude config folder. When it ends, that folder, its lock and every
+process it started are removed, unless `--keep DIR` keeps the folder: the timeline, the recorder's wire record, the
+translator's stderr and the scenario runs (`runs.json`). Every line is scrubbed of credentials as it is written (a
+header, field or environment entry named as one, a `Bearer` or `Basic` value, a token in a URL); the bytes between the
+translator and the agent pass unchanged.
+
+**Each run leaves one conversation in agy's own history** until agy deletes it. The check never writes agy's files or
+its index of conversations; only agy knows which of them a conversation is. A run that is not kept asks agy itself,
+with the command the check data's `forget` names (for agy, `agy conversations clean --yes <id>`, with the id agy gave
+the run's `session/new`), and agy removes the conversation's file, its annotations and its index rows together; agy
+itself keeps the conversation's `brain/<id>` folder and its cached metadata. The delete is asked once per run, however
+many stop signals arrive, and has an end the check controls: it is ended after `times.forgetMs`, and a process it
+leaves holding its output never holds the run. A first stop signal lets the run end in order and write its record; a
+second ends it at once, ending the delete, and the record says the conversation may still be there. A kept run asks nothing, so its conversation stays, and so does a run a process of which
+outlived its end, since agy may still be writing that conversation. The run's record (`conversation` in `<root>/agent-checks/<harness>.jsonl`) and its report name
+that conversation and say whether agy deleted it, and why not; when the delete fails, agy's words go to the run's
+stderr. Every
+prompt's first line begins `Seatd check`, so the conversation is recognizable in agy's list. To remove one yourself:
+
+```
+agy conversations clean <id>
+```
+
+**A kept run is private.** Only credentials are scrubbed. It holds your home path and folders, the agent's whole
+conversation, and the context the agent loaded (such as its list of skills), and the translator's stderr is kept as
+text. Keep it on the machine that made it to read or answer again; do not publish it, attach it to an issue, or use
+it as a test fixture.
+
+The folder the agent works in holds a `.seatd-agent-check` mark, and `seatd-pipe --sync-agy` copies no conversation
+from a marked folder, so a check's conversation never joins the person's project list. Every process the run started
+is ended when it ends: those under the translator by pid and command line, read every two seconds, and on Linux
+also those the system gave to another parent, by the run's own environment mark, `SEATD_AGENT_CHECK_RUN`. So on
+Linux only a process that both clears its environment and leaves the translator's tree within two seconds of
+starting can outlive a run. macOS shows no other process's environment, so there any process that leaves the tree
+within two seconds of starting (a background command whose shell exits at once) can. A process of the agent's own
+program that the run's recorder did not start is never ended: an agent may start a server of its own that other
+sessions then share, which carries the mark. The outcome is appended
+to `<root>/agent-checks/<harness>.jsonl` with the agent's version and file and this build's version, commit and
+file. One run of a check holds its lock at a time. A lock is put in place already holding its holder's pid, and one
+whose holder has died is taken over by exactly one run; a run that died while taking one over is taken over the same
+way, so no run is refused for good by one that is gone. A lock is written under a draft named for its writer's
+pid first; a draft whose writer died before putting it in place is removed by the next run.
+
+`--answer KEPT_RUN` starts no agent: it answers a kept run's questions again from its timeline with the check data in
+force now, so a changed bound or rule can be judged against what was once measured. Its exit is a run's.
+
+The scenarios, prompts, what counts as read (a transcript record rule) and every bound are data: the built-in check
+in the pipe, overridden by `pipeHarnessMap.harnesses.<id>.check` in `<root>/harness-profiles.json`
+([harness-profiles.md](harness-profiles.md)).
+
+`--status` runs nothing: it reads the records and says, for each check, whether the agent as installed passed on
+this build and when, failed (naming the questions), changed since its check, or was never checked on this build. An
+agent that is not installed is an ordinary line, not a warning: most people never run one. Check data that does not
+read (a malformed override, or a profiles file the daemon would refuse) is a `check-data` warning saying what is wrong,
+since a check it names is not run, by a person or a trigger. On Linux it also says which running `seatd-pipe`
+processes run the installed file as it was before it was replaced on disk (`/proc/<pid>/exe` shows it deleted), and
+counts apart those that run an install at another path or whose file cannot be read, such as another user's.
+[`seatd doctor`](#doctor) shows these lines.
+
+Two starts are automatic, each on unless its switch in the check's data is `false`:
+
+- `--trigger install` (`onInstall`): an installer runs it after putting a build in place; it runs only when this
+  build was never checked with the agent installed now.
+- `--trigger agentChange` (`onAgentChange`): a translator starting for a session starts it, detached, when the agent's
+  file changed since its latest check and no run was started for that file yet. A root with no record is left to
+  the person or the install, so a session never starts the first check. Its output is appended to
+  `<root>/agent-checks/<harness>-agentChange.log` (and `-agentChange-errors.log`), so a second start never cuts
+  the first's. Such a run is unseen, so when its errors log changed after the check's latest run began, the check's
+  `doctor` line names that file (such as a conversation agy could not delete); a later run of the check clears it.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Every question passed, or the start was not due |
+| 1 | A question failed or went unanswered |
+| 2 | Bad invocation or no root |
+| 3 | The agent could not be run, another run holds the lock, or a process outlived the run |
+
 ## Maintenance
 
 ### doctor
@@ -1685,7 +1804,7 @@ result was returned, it is the seat as typed. A failure exits 4, or 3 for a seat
 seatd doctor
 ```
 
-Runs eight checks in order and lists all failures:
+Runs eight checks in order, then, for an installed `seatd`, the agent lines below, and lists all failures:
 
 | Check | What it verifies |
 |---|---|
@@ -1697,6 +1816,7 @@ Runs eight checks in order and lists all failures:
 | `holder` | The terminal holder answers at `<root>/holder.sock`. It fails when neither it nor the daemon is running, and warns when the daemon answers without one (`SEATD_TERMINAL_HOLDER=off`). |
 | `systemd` | On Linux, this shell reaches the user's systemd, through which every seat's scope starts. An unreachable bus or a missing `systemd-run` warns; a Mac needs none. |
 | `build` | The daemon is this seatd's build, as its `builds` verb names it. An install replaces files, not running programs, so a daemon a restart missed, or one older than build identities, warns with the command that restarts it (no seat ends while the holder runs). The holder's build is said on the same line and never warned of: it keeps its build across daemon upgrades by design, and the daemon refuses a holder of another holder protocol at its welcome, so the holder it names always serves it. Builds run from source are not compared. |
+| `agent-check`, `pipe-builds` | Only for an installed `seatd` with `seatd-pipe` beside it: what that pipe's [agent checks](#agent-checks-seatd-pipe---check) found for the agent and build installed now, and whether running pipe sessions run a build replaced on disk. These lines only warn. |
 
 A check that depends on a failed one is `skipped`; a warning does not fail `doctor`. Each failing or warning check
 carries a `remediation` that names what to run on this host, and the result lists the `startOrder`. A start command
@@ -1709,7 +1829,8 @@ something answers on the socket with a reply that is not seatd's hello, `hello` 
 seatd answers on this root's socket, naming the root and the socket, and the step is to give seatd a root of its own
 or retire that program, then install or start the seatd service. When a seatd daemon answers with another protocol
 version, `hello` keeps `PROTOCOL: unsupported protocol version: N` and says to install the CLI and the daemon from the
-same release. `doctor` does not reload profiles or start a test program.
+same release. `doctor` does not reload profiles or start a test program; it asks `seatd-pipe --check --status`, which
+reads records and runs no agent.
 
 ```json
 {"ok":false,"command":"doctor","error":"DOCTOR_FAILED","reason":"3 of 8 checks failed: socket, token, holder","result":{"checks":[{"name":"socket","status":"fail","detail":"no socket at .../seatd.sock; is the daemon running?","remediation":"start the daemon, holder first: ..."},{"name":"token","status":"fail","detail":"no host token at .../host.token","remediation":"start the daemon, which writes host.token; ..."},{"name":"hello","status":"skipped","detail":"needs the socket","remediation":null},{"name":"capabilities","status":"skipped","detail":"needs the hello","remediation":null},{"name":"profiles","status":"ok","detail":"built-in profiles (no harness-profiles.json) (read here: no daemon answered to judge them)","remediation":null},{"name":"holder","status":"fail","detail":"no holder at .../holder.sock; seatd-holder starts first, then seatd-daemon","remediation":"start the terminal holder before the daemon: ..."},{"name":"systemd","status":"ok","detail":"not needed: seats here run in session containment","remediation":null},{"name":"build","status":"skipped","detail":"needs the hello","remediation":null}],"startOrder":["seatd-holder","seatd-daemon"]}}

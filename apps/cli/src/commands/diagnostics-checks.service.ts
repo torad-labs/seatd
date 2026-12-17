@@ -22,12 +22,14 @@ import { findToken } from "../cli/fleet-connection.adapter.ts";
 import { hostPlatform } from "../composition/platform.ts";
 import { daemonBuildsOf } from "./daemon-builds.service.ts";
 import { holderAnswers, installedServices, userBus } from "./diagnostics-host.adapter.ts";
+import { agentCheckLines } from "./doctor-agents.adapter.ts";
 import { daemonProfilesCheck, offlineProfilesCheck } from "./doctor-profiles.service.ts";
 
 /*
  * `seatd doctor`'s checks, in order: socket, token, hello, capabilities and profiles, then the terminal holder and the
- * user's systemd, which a seat needs to start, then whether the daemon and its holder are the builds they should be. A check that needs an earlier one that failed is skipped, and each
- * check that failed or warned carries what a new user does about it (doctor-remediation.policy.ts).
+ * user's systemd, which a seat needs to start, then what the `seatd-pipe` installed beside `seatd` knows of its agent
+ * checks. Whether the daemon is this seatd's build comes before the agent lines. A check that needs an earlier one that failed is skipped, and
+ * each check that failed or warned carries what a new user does about it (doctor-remediation.policy.ts).
  */
 
 /** The terminal holder's socket in the root (20-terminal-holder.md section 4). */
@@ -259,6 +261,7 @@ export async function runChecks(input: {
   checks.push(
     buildCheck({ own: CLI_BUILD, builds: handshake.builds, restart: restartDaemonCommand(platform) }),
   );
+  checks.push(...(await agentCheckLines(input.env, root)));
   const installed = await installedFor(input.env, checks);
   return checks.map((entry) => withRemediation(entry, platform, { installed }));
 }

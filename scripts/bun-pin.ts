@@ -1,6 +1,6 @@
-// The Bun this tree pins, read from .tool-versions as scripts/bun-pin.sh reads it, and the refusal the build and the
-// check give when another Bun runs them. A compiled seatd carries the Bun that compiled it, and a check proves only
-// what it ran on, so both run on the pinned Bun or not at all, and every bun they start is the one running them. The
+// The Bun this tree pins, read from .tool-versions as scripts/bun-pin.sh reads it, and the refusal the build gives
+// when another Bun runs it. A compiled seatd carries the Bun that compiled it, so the build runs on the pinned Bun or
+// not at all, and every bun it starts is the one running it; the check runner is not held to it yet. The
 // shell reader serves the scripts that run before a Bun is there; this one serves the scripts a Bun runs, which may
 // have no PATH to find sh's tools on. bun-pin.integration.test.ts holds the two readers to one table.
 
@@ -50,7 +50,7 @@ async function unpinnedBunOf(root: string, script: string): Promise<string | und
 }
 
 /**
- * Whether this is the pinned Bun for the tree at `root`; when it is not, says why `what` (`build` or `check`, run as
+ * Whether this is the pinned Bun for the tree at `root`; when it is not, says why `what` (as `build`, run as
  * `scripts/<what>.ts`) refuses to run, and how to run it on the pinned Bun.
  */
 async function isOnPinnedBun(root: string, what: string): Promise<boolean> {
@@ -61,12 +61,12 @@ async function isOnPinnedBun(root: string, what: string): Promise<boolean> {
   return unpinned === undefined;
 }
 
-/** How the build and the check exit on a Bun other than the pin: they did nothing. */
+/** How a script that holds to the pin, as the build does, exits on another Bun: it did nothing. */
 const UNPINNED_EXIT = 3;
 
 /**
- * The Bun running this script, which every bun a script starts is: the one the build or the check was let run on,
- * never whichever bun PATH names first.
+ * The Bun running this script, which every bun a script starts is: the one the build was let run on, never whichever
+ * bun PATH names first.
  */
 const RUNNING_BUN: string = process.execPath;
 

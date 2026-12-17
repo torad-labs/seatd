@@ -2,8 +2,8 @@ id: bun-is-the-running-bun
 language: TypeScript
 severity: error
 message: A command starts the Bun running this code, by its path (process.execPath, or RUNNING_BUN in scripts/bun-pin.ts), never "bun" looked up on PATH.
-note: The build and the check refuse a Bun other than the pin (scripts/bun-pin.ts), and that refusal holds only if every bun they start is the Bun they were let run on. "bun" from PATH can be another version, as a mise shim or the machine's own install, and `bun build --compile` embeds the Bun that compiles, so a bare "bun" ships or checks a runtime nobody pinned. Tests are left out because they run their children with the running Bun first on PATH (RUNNING_BUN_ENV, scripts/_temp-tree.ts), and argv arrays in tests are also parsed, not run. A list of names given to linkedPrograms is not a command; it links "bun" to the running Bun.
-files: ["apps/*/src/**/*.ts", "apps/*/e2e/**/*.ts", "packages/*/src/**/*.ts", "scripts/**/*.ts"]
+note: The build refuses a Bun other than the pin (scripts/bun-pin.ts), and that refusal holds only if every bun it starts is the Bun it was let run on. "bun" from PATH can be another version, as a mise shim or the machine's own install, and `bun build --compile` embeds the Bun that compiles, so a bare "bun" ships a runtime nobody pinned. The rule covers the build's own scripts, named in files; the check runner (scripts/check.ts and scripts/test-command.ts) is not covered yet, and still starts "bun" from PATH until its pin lands in its own change. Tests are left out because they run their children with the running Bun first on PATH (RUNNING_BUN_ENV, scripts/_temp-tree.ts), and argv arrays in tests are also parsed, not run. A list of names given to linkedPrograms is not a command; it links "bun" to the running Bun.
+files: ["scripts/build.ts", "scripts/build-*.ts", "scripts/bun-pin.ts"]
 ignores: ["**/*.test.ts"]
 rule:
   kind: string

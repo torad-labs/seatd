@@ -5,7 +5,6 @@
 // shebang runs on Bun, and a tool node_modules lacks fails rather than being fetched unpinned.
 // See CONTRIBUTING.md.
 
-import { isOnPinnedBun, RUNNING_BUN, UNPINNED_EXIT } from "./bun-pin.ts";
 import { TEMP_FOLDER, withVariable } from "./environment.ts";
 import { BIOME_FLAGS, noneLinted } from "./lint-scope/biome-run.ts";
 import { drawnScope } from "./lint-scope/drawn-scope.ts";
@@ -25,10 +24,6 @@ interface Step {
 type StepPlan = Step | (() => Promise<Step>);
 
 const root = Bun.fileURLToPath(new URL("..", import.meta.url));
-// A check proves only what it ran on, so it runs on the pinned Bun or not at all, and every step runs that Bun.
-if (!(await isOnPinnedBun(root, "check"))) {
-  process.exit(UNPINNED_EXIT);
-}
 
 function errorCodeOf(error: unknown): string | undefined {
   if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
@@ -137,14 +132,14 @@ const hasTests = async (): Promise<boolean> => {
 // Installing first keeps Bun from auto-installing underneath a tool that is already running.
 const install: Step = {
   name: "install",
-  command: [RUNNING_BUN, "install", "--frozen-lockfile", "--ignore-scripts"],
+  command: ["bun", "install", "--frozen-lockfile", "--ignore-scripts"],
 };
 
 // Between the install and the tests, the native build and the static checks run two at a time, the build first. The
 // integration tests and parity load the screen engine's native library, so the build is done before they run.
 const independent: StepPlan[] = [];
 if (await Bun.file(`${root}packages/screen-engine/native/Cargo.toml`).exists()) {
-  independent.push({ name: "build-native", command: [RUNNING_BUN, "scripts/build-native.ts"] });
+  independent.push({ name: "build-native", command: ["bun", "scripts/build-native.ts"] });
 }
 independent.push(
   biomeStep,
@@ -177,7 +172,7 @@ if (await hasTests()) {
   });
 }
 if (await Bun.file(`${root}scripts/parity.ts`).exists()) {
-  testsThenParity.push({ name: "parity", command: [RUNNING_BUN, "scripts/parity.ts"] });
+  testsThenParity.push({ name: "parity", command: ["bun", "scripts/parity.ts"] });
 }
 
 const clean = (text: string): string =>

@@ -167,9 +167,8 @@ describe("the single-file build's daemon", () => {
   testsOn(SEATED_PLATFORMS, () => {
     test("builds a daemon that starts from a clean environment and answers seatd doctor", async () => {
       const doctor = await doctorOfCleanStart();
-
-      // A clean environment names no locale, so the CLI marks its verdict in ASCII.
-      expect(doctor.stdout).toContain("+ all 8 checks passed");
+      // ASCII marks: a clean environment names no locale. No agent is on its PATH, and no warning is counted.
+      expect(doctor.stdout).toEndWith("\n+ all 10 checks passed\n");
       expect(doctor.exitCode).toBe(0);
     });
   });
@@ -180,7 +179,7 @@ test("compiled seatd-pipe answers its help without a caller environment, includi
   expect(help.exitCode).toBe(0);
   expect(help.stdout).toBe("");
   expect(help.stderr).toBe(
-    "usage: seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--root PATH] [--record DIR] [--events NEW_DIR] [--harness-map FILE] [--extra-settings PATH]... [--agy-reads=session|off] [--] COMMAND [ARGUMENT ...] | seatd-pipe --subscribe DIR | seatd-pipe --version|-V\n",
+    "usage: seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--root PATH] [--record DIR] [--events NEW_DIR] [--harness-map FILE] [--extra-settings PATH]... [--agy-reads=session|off] [--] COMMAND [ARGUMENT ...] | seatd-pipe --subscribe DIR | seatd-pipe --version|-V | seatd-pipe --check [HARNESS|AGENT] [--json] [--keep DIR] [--root DIR] | seatd-pipe --check --status [--json] [--root DIR] | seatd-pipe --check --answer KEPT_RUN [--json] [--root DIR]\n",
   );
   const isolated = `${root}/multicall-pipe-alone`;
   await Bun.write(`${isolated}/seatd-pipe`, Bun.file(`${out}/seatd`));

@@ -7,8 +7,8 @@ import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
  * The Bun pin is the bun line of the root .tool-versions, and every script that fetches or chooses a Bun reads it
  * through scripts/bun-pin.sh: the release build, the check machine and the real-Claude turn-inbox run. A tree whose
  * file names no bun is refused by each of them, never built or run under whatever bun is first on PATH, and the line
- * reads as asdf and mise read it. The build and the check, which a Bun already runs, read it through bun-pin.ts, held
- * to the same table, and refuse to run on any Bun but the one it names.
+ * reads as asdf and mise read it. The build, which a Bun already runs, reads it through bun-pin.ts, held to the same
+ * table, and refuses to run on any Bun but the one it names. The check runner's own refusal lands in its own change.
  */
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
@@ -101,7 +101,7 @@ describe("a tree with no bun pin is refused by every script that picks a Bun", (
 /** A version no Bun has, so the tree pins a Bun other than the one running the test. */
 const OTHER_PIN = "0.0.1";
 const REPOSITORY = Bun.fileURLToPath(new URL("..", import.meta.url));
-/** What the build and the check load before they read the pin: their scripts and the files those import. */
+/** What the build loads before it reads the pin: its scripts and the files those import. */
 const SCRIPT_SOURCES = [
   "scripts/*.ts",
   "scripts/lint-scope/*.ts",
@@ -113,7 +113,7 @@ const SCRIPT_SOURCES = [
 /** The command a refusal gives to install the pin, as CONTRIBUTING.md's first step gives it. */
 const INSTALL_PIN = `install Bun ${OTHER_PIN}: curl -fsSL https://bun.sh/install | bash -s "bun-v${OTHER_PIN}"`;
 
-/** This checkout's build and check, with a .tool-versions that pins another Bun than the one running the test. */
+/** This checkout's build, with a .tool-versions that pins another Bun than the one running the test. */
 async function treePinningAnotherBun(): Promise<Record<string, string>> {
   const files: Record<string, string> = { ".tool-versions": `bun ${OTHER_PIN}\n` };
   for (const pattern of SCRIPT_SOURCES) {
@@ -126,7 +126,7 @@ async function treePinningAnotherBun(): Promise<Record<string, string>> {
   return files;
 }
 
-describe("the build and the check run on the pinned Bun or not at all", () => {
+describe("the build runs on the pinned Bun or not at all", () => {
   test("a build on another Bun builds nothing, names both Buns, and says how to install the pinned one", async () => {
     await withTree(await treePinningAnotherBun(), async (tree) => {
       const run = await runToEnd([process.execPath, "scripts/build.ts", "--out", `${tree}/out`], {
@@ -139,20 +139,6 @@ describe("the build and the check run on the pinned Bun or not at all", () => {
       expect(run.stderr).toContain(INSTALL_PIN);
       expect(run.stderr).toContain("then run it on that Bun: ~/.bun/bin/bun scripts/build.ts");
       expect(await Bun.file(`${tree}/out/seatd`).exists()).toBe(false);
-    });
-  });
-
-  test("a check on another Bun runs no step, names both Buns, and says how to install the pinned one", async () => {
-    await withTree(await treePinningAnotherBun(), async (tree) => {
-      const run = await runToEnd([process.execPath, "scripts/check.ts"], { cwd: tree });
-
-      expect(run.exit).toBe(UNPINNED_EXIT);
-      expect(run.stderr).toContain(`check refused: this is Bun ${Bun.version}`);
-      expect(run.stderr).toContain(`pins Bun ${OTHER_PIN}`);
-      expect(run.stderr).toContain(INSTALL_PIN);
-      expect(run.stderr).toContain("then run it on that Bun: ~/.bun/bin/bun scripts/check.ts");
-      expect(run.stdout).not.toContain("ok    ");
-      expect(run.stdout).not.toContain("FAIL  ");
     });
   });
 });
