@@ -33,11 +33,14 @@ interface OwnTurn {
    * this turn's own words is sure to end it.
    */
   hasOwnTurnWords: boolean;
-  /** Whether words were said that no step has recorded yet. */
+  /**
+   * Whether words were said that the translator still awaits a record of: a turn's words, until a step read with no
+   * person's turn open or the next person's message. It awaits them even when a step in the turn recorded them.
+   */
   hasUnrecordedWords: boolean;
   /**
-   * Whether the turn began with words of an ended turn still unrecorded: its reply may then repeat them and be read as
-   * their record, which the translator passes over, so the reply is not sure to end it.
+   * Whether the turn began while such words were awaited: its reply may then repeat them and be read as their record,
+   * which the translator passes over, so the reply is not sure to end it.
    */
   isAfterUnrecordedWords: boolean;
 }
@@ -93,8 +96,9 @@ function noteOwnTurn(quiet: QuietRun & OwnTurn, op: QuietOp): void {
     quiet.isAfterUnrecordedWords = quiet.hasUnrecordedWords;
   }
   noteOwnWords(quiet, op, isOwnLine && isTextOp(op));
-  quiet.hasUnrecordedWords =
-    (quiet.hasUnrecordedWords && op.kind !== "work" && op.kind !== "reply") || isTextOp(op);
+  const isStepAtRest = (op.kind === "work" || op.kind === "reply") && view.personTurn === undefined;
+  const isRecorded = isStepAtRest || op.kind === "user";
+  quiet.hasUnrecordedWords = (quiet.hasUnrecordedWords && !isRecorded) || isTextOp(op);
 }
 
 /** Whether the turn of `agy`'s own said text since its last call, and words a step will record. */

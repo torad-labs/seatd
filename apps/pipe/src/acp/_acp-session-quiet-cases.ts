@@ -206,11 +206,11 @@ const AN_OLDER_ANSWER_WHILE_A_COPY_IS_OWED: readonly QuietOp[] = [
 ];
 
 /**
- * The model's find (`ACP_QUIET_SEED=-2071641368`): a person's turn says words and ends at `agy`'s answer before any step
- * records them; `agy` then begins a call over ACP it never finishes, says the same words, and the transcript records
- * a reply of them. That reply is read as the record of the ended turn's words and passed over, so the turn of `agy`'s
- * own stays open while its call does: Desktop shows it running until `agy`'s next reply, a person's message, a Stop or
- * an exit.
+ * The model's find (`ACP_QUIET_SEED=-2071641368`): a person's turn says words and ends at `agy`'s answer, the
+ * translator awaiting a record of them (as it does even when a step in the turn recorded them); `agy` then begins a
+ * call over ACP it never finishes, says the same words, and the transcript records a reply of them. That reply is read
+ * as the record of the ended turn's words and passed over, so the turn of `agy`'s own stays open while its call does:
+ * Desktop shows it running until `agy`'s next reply, a person's message, a Stop or an exit.
  */
 const A_REPLY_THAT_REPEATS_UNRECORDED_WORDS: readonly QuietOp[] = [
   { kind: "user" },
