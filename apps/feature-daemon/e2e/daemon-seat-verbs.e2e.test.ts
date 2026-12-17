@@ -60,7 +60,7 @@ describe("seat verbs: the plain verbs", () => {
     const env = Object.fromEntries([
       ["PATH", daemon.home.providerBinDir],
       ["PYTHONPATH", "/work/python"],
-      ["CLAUDE_CONFIG_DIR", "/home/tester/.claude-head"],
+      ["CLAUDE_CONFIG_DIR", `${daemon.home.dir}/.claude-head`],
       ["SEATD_ROOT", "/private"],
     ]);
     unwrap(await daemon.host.spawn({ seat: "path-command", provider: "claudex", extraArgs, env }));
@@ -88,7 +88,7 @@ describe("seat verbs: the plain verbs", () => {
     expect<string>(relative.executable).toBe(`${daemon.home.providerBinDir}/./claudex`);
     expect(relative.args).toEqual(extraArgs);
     expect(relative.env.CLAUDE_CONFIG_DIR).toBe(env.CLAUDE_CONFIG_DIR);
-    expect(relative.env.HOME).toBe("/home/tester");
+    expect(relative.env.HOME).toBe(daemon.root.config.seatEnv.HOME);
     expect(relative.env.LANG).toBe("C");
     unwrap(
       await daemon.host.declare({
