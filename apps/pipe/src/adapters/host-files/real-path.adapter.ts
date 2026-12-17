@@ -1,10 +1,9 @@
-import { realpathSync } from "node:fs";
+import { promises } from "node:fs";
 
 /*
  * The real path of a file, every symlink resolved. Bun has no `realpath` of its own (11-bun-native-policy.md); the
  * bridge needs it to keep an import a project's memory file makes inside the session's folder, whatever links lead
- * out of it. It is read through `realpathSync`, since `node:fs`'s `promises` also writes files and is not imported
- * outside the one whole-file write (`one-atomic-replace`).
+ * out of it.
  */
 
 const UNRESOLVABLE_PATH_CODES: ReadonlySet<string> = new Set([
@@ -26,14 +25,14 @@ function isUnresolvablePathError(error: unknown): boolean {
 }
 
 /** The path with every symlink resolved; `undefined` when it does not exist or cannot be resolved. */
-function realPathOf(path: string): Promise<string | undefined> {
+async function realPathOf(path: string): Promise<string | undefined> {
   try {
-    return Promise.resolve(realpathSync(path));
+    return await promises.realpath(path);
   } catch (error: unknown) {
     if (isUnresolvablePathError(error)) {
-      return Promise.resolve(undefined);
+      return undefined;
     }
-    return Promise.reject(error);
+    throw error;
   }
 }
 

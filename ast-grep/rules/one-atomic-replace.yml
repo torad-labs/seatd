@@ -7,17 +7,18 @@ note: >-
   content or the new, never empty, half-written, or written through a link placed at its temporary name, after a crash
   or a power cut too. One module holds that. The rule is held at the import, since call shapes always leak: no file
   imports a name of `node:fs` or `node:fs/promises` that writes, appends, renames, copies, truncates or streams to a
-  file, or `promises`, and neither module is imported as a namespace or a default or re-exported, so nothing hides
-  behind `fs.` (`no-runtime-load` already refuses `require` and `import()`). Bun's own forms are refused too:
-  `Bun.write` to a path, `Bun.file(...)` written or given a writer, directly or through the name it is bound to. What
-  still passes: a `Bun.file` reached other than by a `const` bound in the same file (a parameter, a field);
-  `open`/`openSync` in a file that may open (`one-atomic-replace-open`), which `one-atomic-replace-flags` holds to no
-  truncating flag written in the call, though a flag held in a variable passes; and anything in the named exceptions
-  below. The named exceptions are other primitives. The CLI's upgrade swap moves whole builds and folders by rename,
-  flushes them with macOS's F_FULLFSYNC from its composition, and holds its journal rename back until the database
-  check, so it cannot be one write-and-rename call (build-swap.adapter.integration.test.ts proves it at each cut
-  point). The appenders add lines with O_APPEND to records other processes share, and never write one whole. The fleet
-  reader appends one alternates line per store to a scratch repository it alone made.
+  file, or `open`, whose handle writes, and neither module is imported as a namespace or a default or re-exported, so
+  nothing hides behind `fs.` (`no-runtime-load` already refuses `require` and `import()`). `promises` is refused by
+  `one-atomic-replace-promises`. Bun's own forms are refused too: `Bun.write` to a path, `Bun.file(...)` written or
+  given a writer, directly or through the name it is bound to. What still passes: a `Bun.file` reached other than by a
+  `const` bound in the same file (a parameter, a field); `openSync` in a file that may use it (`one-atomic-replace-
+  open`), which `one-atomic-replace-flags` holds to no truncating flag written in the call, though a flag held in a
+  variable passes; and anything in the named exceptions below. The named exceptions are other primitives. The CLI's
+  upgrade swap moves whole builds and folders by rename, flushes them with macOS's F_FULLFSYNC from its composition,
+  and holds its journal rename back until the database check, so it cannot be one write-and-rename call (build-
+  swap.adapter.integration.test.ts proves it at each cut point). The appenders add lines with O_APPEND to records
+  other processes share, and never write one whole. The fleet reader appends one alternates line per store to a
+  scratch repository it alone made.
 files: ["apps/**/*.ts", "packages/**/*.ts"]
 ignores:
   - "**/*.test.ts"
@@ -57,7 +58,7 @@ rule:
     - kind: import_specifier
       has:
         field: name
-        regex: ^(write|writeSync|writev|writevSync|writeFile|writeFileSync|appendFile|appendFileSync|rename|renameSync|copyFile|copyFileSync|cp|cpSync|truncate|truncateSync|ftruncate|ftruncateSync|createWriteStream|promises)$
+        regex: ^(write|writeSync|writev|writevSync|writeFile|writeFileSync|appendFile|appendFileSync|rename|renameSync|copyFile|copyFileSync|cp|cpSync|truncate|truncateSync|ftruncate|ftruncateSync|createWriteStream|open)$
       matches: from-fs
     - kind: namespace_import
       matches: from-fs
@@ -88,11 +89,13 @@ rule:
 id: one-atomic-replace-open
 language: TypeScript
 severity: error
-message: Only a file that reads, creates a file exclusively or appends may import `open` or `openSync`; a whole-file write goes through `@seatd/host/files/private-file`.
+message: Only a file that reads, creates a file exclusively or appends may import `openSync`; a whole-file write goes through `@seatd/host/files/private-file`.
 note: >-
-  An open with a writing flag truncates or overwrites in place, so `open` and `openSync` are imported only by the
-  files listed here, each of which opens to read, to create a file exclusively (empty, or a lock), to append, or to
-  sync what it wrote; `one-atomic-replace-flags` holds every one of them to no truncating flag.
+  An open with a writing flag truncates or overwrites in place, so `openSync` is imported only by the files listed
+  here, each of which opens to read, to create a file exclusively (empty, or a lock), to append, or to sync what it
+  wrote; `one-atomic-replace-flags` holds every one of them to no truncating flag. The asynchronous `open` is refused
+  everywhere by `one-atomic-replace`: its handle writes with `writeFile` and `write`, whatever flag a variable holds,
+  and no file needs it.
 files: ["apps/**/*.ts", "packages/**/*.ts"]
 ignores:
   - "**/*.test.ts"
@@ -124,7 +127,7 @@ ignores:
   - "apps/pipe/src/adapters/host-files/private-record.adapter.ts"
 rule:
   kind: import_specifier
-  has: { field: name, regex: ^(open|openSync)$ }
+  has: { field: name, regex: ^openSync$ }
   inside:
     kind: import_statement
     stopBy: end
@@ -157,3 +160,65 @@ rule:
           any:
             - regex: ^["'](w|w[+]|r[+])["']$
             - regex: O_TRUNC
+---
+id: one-atomic-replace-promises
+language: TypeScript
+severity: error
+message: Only the two files that read through it import `promises` from `node:fs`; a whole-file write goes through `@seatd/host/files/private-file`.
+note: >-
+  `node:fs`'s `promises` holds every write (`writeFile`, `rename`, `appendFile`, `copyFile`, `cp`, `truncate`,
+  `open`), so it is refused as `one-atomic-replace` refuses them. Two files read through it: the pipe's real path,
+  which resolves every project folder per session and per command and must not block the event loop on a hung or
+  unplugged network mount, and the web control path's `lstat` and `chmod`, kept the same way. `node:fs/promises`
+  itself is not open to them (dependency-cruiser's node-fs-only-in-fs-adapters lets only `fs` in), so they import
+  `promises`, and `one-atomic-replace-promises-reads` holds them to its reads.
+files: ["apps/**/*.ts", "packages/**/*.ts"]
+ignores:
+  - "**/*.test.ts"
+  - "**/_*.ts"
+  - "packages/host/src/files/private-file.ts"
+  # The upgrade swap.
+  - "apps/cli/src/adapters/host-files/build-swap.adapter.ts"
+  - "apps/cli/src/adapters/host-files/swap-steps.adapter.ts"
+  - "apps/cli/src/adapters/host-files/release-unpack.adapter.ts"
+  # The appenders.
+  - "apps/cli/src/adapters/host-files/fleet-changes.adapter.ts"
+  - "apps/feature-daemon/src/adapters/host-files/output-log.adapter.ts"
+  - "apps/feature-daemon/src/adapters/transcripts/session-name-lines.adapter.ts"
+  - "apps/pipe/src/adapters/host-files/append-file.adapter.ts"
+  - "apps/pipe/src/adapters/host-files/private-record.adapter.ts"
+  # The two that read through `promises`, held to its reads by one-atomic-replace-promises-reads.
+  - "apps/pipe/src/adapters/host-files/real-path.adapter.ts"
+  - "apps/web/src/adapters/host-files/control-path.adapter.ts"
+rule:
+  kind: import_specifier
+  has: { field: name, regex: ^promises$ }
+  inside:
+    kind: import_statement
+    stopBy: end
+    has:
+      field: source
+      regex: ^["'](node:)?fs(/promises)?["']$
+---
+id: one-atomic-replace-promises-reads
+language: TypeScript
+severity: error
+message: Here `promises` is used only for its reads (`promises.realpath`, `promises.lstat`, `promises.chmod`); a whole-file write goes through `@seatd/host/files/private-file`.
+note: >-
+  In the two files that import `promises` from `node:fs`, it is used only as `promises.realpath`, `promises.lstat` and
+  `promises.chmod`. Any other use is refused, a write-capable member (`writeFile`, `rename`, `appendFile`, `copyFile`,
+  `cp`, `truncate`, `open`), a member read by a computed key, a destructuring or a name it is given, so nothing writes
+  through it.
+files:
+  - "apps/pipe/src/adapters/host-files/real-path.adapter.ts"
+  - "apps/web/src/adapters/host-files/control-path.adapter.ts"
+rule:
+  kind: identifier
+  regex: ^promises$
+  not:
+    any:
+      - inside: { kind: import_specifier }
+      - inside:
+          kind: member_expression
+          field: object
+          has: { field: property, regex: ^(realpath|lstat|chmod)$ }
