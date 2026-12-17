@@ -1,3 +1,4 @@
+import type { Delivery } from "@seatd/host/process-signals.port";
 import type { SeatIsolation } from "#features/seats/seat-isolation.port.ts";
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
@@ -17,6 +18,7 @@ import {
   killSeat,
   resizeSeat,
   signalSeat,
+  signalSeatLeader,
 } from "./seat-control.service.ts";
 import { createSeatCore, type SeatCore } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
@@ -161,6 +163,8 @@ export interface SeatService {
   delegateTerminalReplies(seat: SeatName): (() => void) | undefined;
   resize(seat: SeatName, size: GridSize): Result<void, SeatGone>;
   signal(seat: SeatName, signal: SeatSignal): Result<void, SeatGone>;
+  /** Sends `signal` to a live seat's leader by its recorded life, never its pid alone, and says what became of it. */
+  signalLeader(seat: SeatName, signal: string): Result<Delivery, SeatGone>;
   /**
    * Resolves once the kill is issued and, for a scoped seat, its first scope stop has answered.
    *
@@ -326,6 +330,7 @@ export function createSeatService(deps: SeatServiceDeps): SeatService {
     delegateTerminalReplies: (seat: SeatName) => delegateTerminalReplies(core, seat),
     resize: (seat: SeatName, size: GridSize) => resizeSeat(core, { seat, size }),
     signal: (seat: SeatName, signal: SeatSignal) => signalSeat(core, { seat, signal }),
+    signalLeader: (seat: SeatName, signal: string) => signalSeatLeader(core, { seat, signal }),
     kill: (seat: SeatName, episodeLabel?: string) => killSeat(core, { seat, episodeLabel }),
     killEpisode: (episode: EpisodeId) => killEpisode(core, episode),
     awaitSpawns: (seat: SeatName) => awaitSpawns(core, seat),

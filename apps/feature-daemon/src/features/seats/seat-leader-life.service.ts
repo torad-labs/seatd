@@ -1,5 +1,5 @@
 import type { Membership } from "@seatd/host/containment-membership.port";
-import type { ExactProcess } from "@seatd/host/process-signals.port";
+import type { Delivery, ExactProcess } from "@seatd/host/process-signals.port";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatCore, SeatRuntime } from "./seat-core.service.ts";
 import { provesLeaderGone } from "./seat-membership.service.ts";
@@ -82,17 +82,33 @@ function isLeaderLifeEnded(owner: LeaderOwner, pid: number): boolean {
 }
 
 /**
- * Sends SIGKILL to the leader's recorded life, and to nothing else: never to a pid alone, and nothing where its life
- * was never read. True where the system took the signal.
+ * Sends `signal` to the leader's recorded life, and to nothing else: never to a pid alone. Where its life was never
+ * read, or the host keeps no signals, the answer is `unknown` and nothing is sent.
  */
-function killLeaderLife(owner: LeaderOwner, pid: number): boolean {
-  const life = leaderLifeOf(owner.runtime, pid);
+function signalLeaderLife(
+  owner: LeaderOwner,
+  request: { readonly pid: number; readonly signal: string },
+): Delivery {
+  const life = leaderLifeOf(owner.runtime, request.pid);
   const signals = owner.core.deps.lives;
   if (life === undefined || signals === undefined) {
-    return false;
+    return "unknown";
   }
-  return signals.signal(life, "SIGKILL") === "sent";
+  return signals.signal(life, request.signal);
+}
+
+/** Sends SIGKILL to the leader's recorded life, and to nothing else. True where the system took the signal. */
+function killLeaderLife(owner: LeaderOwner, pid: number): boolean {
+  return signalLeaderLife(owner, { pid, signal: "SIGKILL" }) === "sent";
 }
 
 export type { LeaderPlace };
-export { isLeaderGone, isLeaderLifeEnded, killLeaderLife, leaderLifeOf, placeOfLeader, recordLeader };
+export {
+  isLeaderGone,
+  isLeaderLifeEnded,
+  killLeaderLife,
+  leaderLifeOf,
+  placeOfLeader,
+  recordLeader,
+  signalLeaderLife,
+};

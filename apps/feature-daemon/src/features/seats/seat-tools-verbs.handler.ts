@@ -7,6 +7,7 @@ import type { LogOutputArguments } from "@seatd/protocol/verb-output-log";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import type { RespawnArguments } from "@seatd/protocol/verb-respawn";
 import type { SeatProcessCheckArguments } from "@seatd/protocol/verb-seat-process-check";
+import type { SignalLeaderArguments } from "@seatd/protocol/verb-signal-leader";
 import type { SeatArguments } from "@seatd/protocol/verbs-seat-or-nothing";
 import { invalidSeatNameFailure, seatUnknownFailure } from "@seatd/protocol/wire-refusals";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
@@ -21,7 +22,7 @@ import type { SeatService } from "./seat.service.ts";
 import { initialGridOf, spawnFailureOf } from "./seat-refusals.handler.ts";
 
 interface SeatToolsPorts {
-  readonly seats: Pick<SeatService, "info" | "processCheck" | "respawn" | "logOutput">;
+  readonly seats: Pick<SeatService, "info" | "processCheck" | "respawn" | "logOutput" | "signalLeader">;
   readonly events: { viewerCount(seat: SeatName): number };
   /** Where a seat's turn-inbox socket is under a name it answers to; a daemon with none gives no `inboxOf`. */
   inboxOf?(name: SeatName): string | undefined;
@@ -109,6 +110,25 @@ async function runSeatProcessCheck(context: Context, args: SeatProcessCheckArgum
       isForeground: checked.isForeground ?? null,
     },
   };
+}
+
+/**
+ * One signal to the seat's leader. A seat that is not running is an unknown seat, as for every seat verb; a leader whose
+ * life cannot be confirmed is an answer, `unknown`, with nothing sent, so a caller never takes silence for delivery.
+ */
+function runSignalLeader(context: Context, args: SignalLeaderArguments): Promise<VerbReply> {
+  const seat = parseSeatName(args.seat);
+  if (!seat.ok) {
+    return Promise.resolve({ kind: "refused", failure: invalidSeatNameFailure(args.seat) });
+  }
+  const signaled = context.features.seats.signalLeader(seat.value, args.signal);
+  if (!signaled.ok) {
+    return Promise.resolve({ kind: "refused", failure: seatUnknownFailure(args.seat) });
+  }
+  return Promise.resolve({
+    kind: "reply",
+    result: { seat: seat.value, signal: args.signal, delivery: signaled.value },
+  });
 }
 
 function outputLogReply(context: Context, args: LogOutputArguments): VerbReply {
@@ -203,6 +223,7 @@ interface SeatToolsVerbs {
   readonly seatInfo: VerbHandler<SeatArguments, VerbReply>;
   readonly seatProcessCheck: VerbHandler<SeatProcessCheckArguments, VerbReply>;
   readonly logOutput: VerbHandler<LogOutputArguments, VerbReply>;
+  readonly signalLeader: VerbHandler<SignalLeaderArguments, VerbReply>;
   readonly respawn: VerbHandler<RespawnArguments, RespawnAnswer>;
 }
 
@@ -211,6 +232,7 @@ export function seatToolsVerbs(features: SeatToolsPorts): SeatToolsVerbs {
     seatInfo: handlerOf(features, { run: runSeatInfo }),
     seatProcessCheck: handlerOf(features, { run: runSeatProcessCheck }),
     logOutput: handlerOf(features, { run: runLogOutput }),
+    signalLeader: handlerOf(features, { run: runSignalLeader }),
     respawn: handlerOf(features, { run: runRespawn, isSeatLaunch: true }),
   };
 }
