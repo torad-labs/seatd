@@ -34,12 +34,17 @@ export interface SubmitReceipt {
  * Mirrors SubmitService + the shell wall probe; the verbatim signature builders on both sides code to.
  */
 export interface SubmitPort {
-  /** `sent.at` is when the message was enqueued: a pipe seat takes a turn only from after its session started. */
+  /** `sent.session` is the session the message was sent to (`sessionOf`): a pipe seat takes only its session's turns. */
   submit(
     seat: SeatName,
     text: string,
-    sent?: { readonly at: number; isCurrent?(): boolean },
+    sent?: { readonly session: EpisodeId | undefined; isCurrent?(): boolean },
   ): Promise<Result<SubmitReceipt, SubmitFailure>>;
+  /**
+   * The session a pipe seat's process runs, which a message sent to it now is sent to, fixed on its row when the
+   * daemon takes it. Undefined while none runs, and for a seat that is no pipe seat. Absent means none runs.
+   */
+  sessionOf?(seat: SeatName): EpisodeId | undefined;
   /** A pinned delivery needs positive evidence that its episode still owns this input. */
   isReconnecting?(seat: SeatName, episode: EpisodeId): boolean;
   liveRun?(seat: SeatName): EpisodeId | undefined;

@@ -22,7 +22,7 @@ interface MessageChannelDeps {
   readonly homeDir: string;
   readonly observer: ProcessObserver;
   readonly sessions: Pick<SessionIdentity, "sessionTarget">;
-  readonly pipeInputs?: Pick<PipeInputs, "offer" | "isReady"> | undefined;
+  readonly pipeInputs?: Pick<PipeInputs, "offer" | "isReady" | "sessionOf"> | undefined;
   harnessOf(seat: SeatName): HarnessProfile | undefined;
   isPipeSeat(seat: SeatName): boolean;
   processOf(seat: SeatName): ProcessOwner | undefined;
@@ -224,10 +224,7 @@ function readyChannelMessage(
       used = true;
       let outcome: MessageChannelOutcome;
       if (selected.kind === "pipe" && deps.pipeInputs !== undefined) {
-        outcome = await sendOverPipeInput(deps.pipeInputs, context.recipient, {
-          fallback: selected,
-          reservedAt: context.reservedAt,
-        });
+        outcome = await sendOverPipeInput(deps.pipeInputs, context.recipient, { fallback: selected });
       } else if (selected.kind === "selected") {
         outcome = await context.sender.send(selected.request);
       } else {

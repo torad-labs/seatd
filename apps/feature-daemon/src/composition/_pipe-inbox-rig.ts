@@ -202,7 +202,6 @@ function pipeInboxOf(
       seats: next.seats,
       harnessOf: () => CLAUDE,
       transcripts: rig.transcripts,
-      clock: next.clock,
       newId: (): string => MESSAGE_UUID,
     }),
     clock: next.clock,

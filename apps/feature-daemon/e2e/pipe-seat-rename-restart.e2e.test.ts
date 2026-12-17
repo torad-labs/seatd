@@ -26,8 +26,6 @@ const SESSION = "5e55a0f0-0000-4000-8000-000000000001";
 /** What the launcher says once a seatd answered its registration again, and once one refused it for good. */
 const REGISTERED_AGAIN = `seat ${LAUNCHED} registered again`;
 const REFUSED_FOR_GOOD = "would not register";
-/** One tick past adoption on the manual clock, so a turn sent after the restart is strictly after `startedAt`. */
-const AFTER_START_MS = 1;
 /** How long a wait that must not move the daemon's clock waits in real time, and how often it looks. */
 const REAL_WAIT_MS = 20_000;
 const REAL_LOOK_MS = 20;
@@ -154,7 +152,6 @@ test(
     expect(await first.stop()).toBe(0);
     const second = await rig.bootOver(home, holder, bootOptions(home));
     expect(await deskRow(second, RENAMED)).toMatchObject({ launchedAs: LAUNCHED, pid: before.pid });
-    second.root.clock.advance(AFTER_START_MS);
     expect(["actuated", "confirmed"]).toContain(
       await turnTo(second, { seat: RENAMED, words: "after the restart" }),
     );
@@ -211,7 +208,6 @@ test(
     expect(await first.stop()).toBe(0);
     const second = await rig.bootOver(home, holder, bootOptions(home));
     expect(await deskRow(second, RENAMED)).toMatchObject({ launchedAs: LAUNCHED, pid: before.pid });
-    second.root.clock.advance(AFTER_START_MS);
     expect(["actuated", "confirmed"]).toContain(
       await turnTo(second, { seat: RENAMED, words: "after the stop" }),
     );

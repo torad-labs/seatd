@@ -50,6 +50,7 @@ export function createMessagingSubmitBridge(deps: MessagingSubmitBridgeDeps): Su
       const address = parseSeatName(formatSeatId(episode));
       return address.ok && address.value !== seat && seats.seatOf(address.value) === seat;
     },
+    sessionOf: (seat: SeatName): EpisodeId | undefined => seats.pipes.inputs.sessionOf(seat),
     liveRun: seats.liveRun,
     seatOf: seats.seatOf,
     isShellSeat: (seat: SeatName): boolean => seats.isShellSeat(seat),

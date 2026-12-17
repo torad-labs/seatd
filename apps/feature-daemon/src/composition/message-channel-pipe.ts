@@ -6,6 +6,7 @@ import type { PipeTurn } from "#features/harnesses/pipe-turn.policy.ts";
 import { pipeTurnLine } from "#features/harnesses/pipe-turn.policy.ts";
 import type { ChannelMessage, MessageChannelOutcome } from "#features/messaging/message-channel.port.ts";
 import type { PipeInputs } from "#features/seats/seat-pipe-input.service.ts";
+import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
 /*
@@ -23,6 +24,8 @@ interface PipeFallback {
   readonly kind: "pipe";
   readonly key: string;
   readonly sessionId: string;
+  /** The session of the seat's process the line was selected for, which alone may take it. */
+  readonly session: EpisodeId | undefined;
   readonly line: string;
   isCurrent(): boolean;
 }
@@ -34,7 +37,7 @@ type PipeFallbackSelection =
 interface PipeFallbackContext {
   readonly observer: ProcessObserver;
   readonly pidDomain: string | undefined;
-  readonly pipeInputs: Pick<PipeInputs, "offer" | "isReady"> | undefined;
+  readonly pipeInputs: Pick<PipeInputs, "offer" | "isReady" | "sessionOf"> | undefined;
   readonly isPipeSeat: boolean;
   readonly pipeTurn: PipeTurn | undefined;
   readonly owner: ProcessOwner;
@@ -106,6 +109,7 @@ function selectPipeBridgeFallback(
     kind: "pipe",
     key: JSON.stringify([context.recordsDir, bridge.sessionId]),
     sessionId: bridge.sessionId,
+    session: context.pipeInputs.sessionOf(message.recipient),
     line: built.line,
     isCurrent: (): boolean => context.isOwnerCurrent(bridge.sessionId, bridge.isCurrent),
   };
@@ -115,7 +119,7 @@ function selectPipeBridgeFallback(
 async function sendOverPipeInput(
   pipeInputs: Pick<PipeInputs, "offer">,
   seat: SeatName,
-  options: { readonly fallback: PipeFallback; readonly reservedAt: number },
+  options: { readonly fallback: PipeFallback },
 ): Promise<MessageChannelOutcome> {
   if (!options.fallback.isCurrent()) {
     return {
@@ -124,7 +128,7 @@ async function sendOverPipeInput(
       retryable: true,
     };
   }
-  const offered = await pipeInputs.offer(seat, options.fallback.line, { at: options.reservedAt });
+  const offered = await pipeInputs.offer(seat, options.fallback.line, { session: options.fallback.session });
   if (offered.kind === "written") {
     return { kind: "sent" };
   }

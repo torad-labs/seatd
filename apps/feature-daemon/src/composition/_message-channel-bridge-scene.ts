@@ -9,6 +9,7 @@ import { createSessionBindingRepositoryMemory } from "#features/sessions/session
 import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { claudeStartForms } from "./_message-channel-fixtures.ts";
+import { episodeId } from "./_seats-fixtures.ts";
 import { createMessageChannels } from "./message-channels.ts";
 
 /*
@@ -17,6 +18,8 @@ import { createMessageChannels } from "./message-channels.ts";
  */
 
 const STARTED_AT_MS = 1000;
+/** The session the seat's process runs. */
+const SESSION = episodeId(1);
 /** Past the wait a new daemon keeps before its first native reservation. */
 const COLD_START_ADVANCE_MS = 60_000;
 const TOKEN_DIGITS = 64;
@@ -66,7 +69,7 @@ function buildBridgeScene(options: {
     clock,
     runningOf: (name: SeatName) => {
       if (name === options.seat) {
-        return { token: SEAT_TOKEN, startedAt: STARTED_AT_MS };
+        return { token: SEAT_TOKEN, session: SESSION };
       }
     },
   });

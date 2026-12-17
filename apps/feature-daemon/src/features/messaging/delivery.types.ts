@@ -51,6 +51,11 @@ export interface StoredDelivery {
   readonly recipientEpisode?: EpisodeId | undefined;
   /** Daemon-managed and caller-selected keys cannot claim one another's receipts. */
   readonly isManaged?: boolean | undefined;
+  /**
+   * The session the recipient's pipe process ran when the daemon took the message (`SubmitPort.sessionOf`), the one
+   * session its turn may reach. Undefined when none ran, or the recipient is no pipe seat.
+   */
+  readonly recipientSession?: EpisodeId | undefined;
   /** The stamped text `${sender}: ${collapsed}` (15-fleet-commands.md §4.3). */
   readonly text: string;
   /** Terminal: normalized stamped text or hash. Native: daemon-generated frame id, matched against peer origin metadata. */

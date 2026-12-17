@@ -80,8 +80,15 @@ interface OutputLogOptions {
 function pipeLaunchesOf(core: SeatCore): PipeLaunches {
   const { deps } = core;
   return createPipeLaunches({
-    // Input belongs to the continuous episode, not the daemon that most recently adopted it.
-    startedAtOf: (seat: SeatName): number | undefined => deps.registry.get(seat)?.run,
+    // Input belongs to the process's session, not to the daemon that most recently adopted it: the episode it
+    // began in, which every episode a registration again opens after a restart names as its `pipeOrigin`.
+    sessionOf: (seat: SeatName): EpisodeId | undefined => {
+      const episode = deps.registry.get(seat)?.episode;
+      if (episode === undefined) {
+        return undefined;
+      }
+      return deps.episodes.get(episode)?.pipeOrigin ?? episode;
+    },
     clock: deps.clock,
     logger: deps.logger,
     membership: deps.membership,
