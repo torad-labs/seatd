@@ -31,7 +31,6 @@ interface Killer {
 /** A child a test started, ended if it is still running then. */
 interface OwnedChild {
   readonly pid: number;
-  readonly exited: Promise<unknown>;
   readonly exitCode: number | null;
   readonly signalCode: number | NodeJS.Signals | null;
   kill(signal: NodeJS.Signals): void;
@@ -65,21 +64,27 @@ function startKeeper(): Bun.Subprocess<"pipe", "ignore", "ignore"> | undefined {
 }
 
 const keeper = startKeeper();
-const heldAtExit = new Set<Held>();
+/** What the keeper is to end, each with how to tell that it already ended by itself. */
+const heldAtExit = new Map<Held, () => boolean>();
 
 function tellKeeper(): void {
   try {
-    keeper?.stdin.write(`${JSON.stringify([...heldAtExit])}\n`);
+    const held = [...heldAtExit].filter(([, isOver]) => !isOver()).map(([entry]) => entry);
+    keeper?.stdin.write(`${JSON.stringify(held)}\n`);
     keeper?.stdin.flush();
   } catch (error: unknown) {
     reportError(error);
   }
 }
 
-/** Has the keeper end this when the process does, unless the returned release is called first. */
-function holdAtExit(held: Held): End {
+/**
+ * Has the keeper end this when the process does, unless the returned release is called first, or `isOver` says it
+ * ended by itself by the time what is held changes next (a child that exited is not held: its number is the system's to
+ * give to another, and is never signalled).
+ */
+function holdAtExit(held: Held, isOver: () => boolean = (): boolean => false): End {
   const entry = { ...held };
-  heldAtExit.add(entry);
+  heldAtExit.set(entry, isOver);
   tellKeeper();
   return (): void => {
     if (heldAtExit.delete(entry)) {
@@ -160,12 +165,10 @@ function startSweeping(): void {
 
 /**
  * Registers `child` to be ended if it is still running when its end runs, or when the process does (the keeper kills
- * it); a child that has exited is no longer held there, so its number is never signalled once the system gives it to
- * another.
+ * it).
  */
 function ownChild(child: OwnedChild): End {
   const release = holdAtExit({ kind: "child", target: String(child.pid) });
-  void child.exited.then(release, release);
   return own(() => {
     if (child.exitCode === null && child.signalCode === null) {
       child.kill("SIGKILL");
