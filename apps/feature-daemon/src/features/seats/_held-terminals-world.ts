@@ -40,7 +40,6 @@ interface Heard {
   readonly answers: boolean[];
 }
 
-/** The pid the memory holder's first life names itself by. */
 /** What a world's memory holder says in its welcome. */
 interface WorldOptions {
   /** The pid its welcome names it by, `HOLDER_PID` unless a test names another. */
@@ -49,6 +48,7 @@ interface WorldOptions {
   readonly build?: BuildIdentity;
 }
 
+/** The pid the memory holder's first life names itself by. */
 export const HOLDER_PID = 500;
 export const encoder = new TextEncoder();
 export const decoder = new TextDecoder();
