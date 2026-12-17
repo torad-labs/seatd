@@ -1,10 +1,19 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { SHUTDOWN_DEADLINE_MS } from "../apps/feature-daemon/src/features/daemon/daemon.types.ts";
 import { withDaemon } from "./bench-fleet-daemon.ts";
+import { TEMP_FOLDER } from "./environment.ts";
+
+/*
+ * What the benchmark's daemon helper does when the daemon will not stop or will not start. A helper that waits on an
+ * event that never comes fails these tests by the runner's own limit and not by an assertion (nothing in a run that
+ * waits says it is waiting), and its stand-ins are ended by their pids in afterAll: no bound of this file's own is
+ * added, since a healthy run on a loaded machine can pass it.
+ */
 
 const STAND_IN = Bun.fileURLToPath(new URL("./_bench-fleet-stand-in.ts", import.meta.url));
 const GRACE_MS = 400;
 const STARTUP_MS = 1500;
+const REGISTRY = `${TEMP_FOLDER}/bench-stand-ins-${crypto.randomUUID()}`;
 const PID_NAMED = /pid (?<pid>\d+)/u;
 const ENDED_ONE_WAY_OR_THE_OTHER = /published no host token|did not exit within its/u;
 
@@ -13,7 +22,7 @@ function measureNothing(): Promise<string> {
 }
 
 function standIn(behavior: "deaf" | "silent" | "stuck" | "dies"): readonly string[] {
-  return [process.execPath, "--no-env-file", STAND_IN, behavior];
+  return [process.execPath, "--no-env-file", STAND_IN, behavior, REGISTRY];
 }
 
 async function failureOf(run: Promise<unknown>): Promise<Error> {
@@ -40,6 +49,27 @@ function isGone(pid: number): boolean {
     return error instanceof Error && "code" in error && error.code === "ESRCH";
   }
 }
+
+async function commandOf(pid: number): Promise<string> {
+  const shown = Bun.spawn(["ps", "-ww", "-o", "args=", "-p", String(pid)], {
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  const [text] = await Promise.all([new Response(shown.stdout).text(), shown.exited]);
+  return text;
+}
+
+// The stand-ins are this file's: each wrote its pid into REGISTRY, and whatever a run left, whether it failed, hung
+// or timed out, is ended here by that pid, once it is confirmed to be a stand-in still.
+afterAll(async () => {
+  for await (const name of new Bun.Glob("*").scan({ cwd: REGISTRY })) {
+    const pid = Number(name);
+    if (!isGone(pid) && (await commandOf(pid)).includes(STAND_IN)) {
+      process.kill(pid, "SIGKILL");
+    }
+  }
+  await Bun.spawn(["/bin/rm", "-rf", "--", REGISTRY]).exited;
+});
 
 test("a daemon that ignores TERM is killed after its grace, the run fails naming it, and the process is gone", async () => {
   const { signal } = new AbortController();

@@ -22,6 +22,13 @@ function rootOver(stack: AsyncDisposableStack, clock: ManualClock, hasPassed = f
   };
 }
 
+/** One turn of the event loop, which is all a settled promise needs to run what follows it. */
+function oneTurn(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    setImmediate(resolve);
+  });
+}
+
 function neverFinishes(): Promise<void> {
   return new Promise<void>(() => undefined);
 }
@@ -46,11 +53,24 @@ test("a step that never finishes ends at the deadline with a failure and one lin
   deferStep(stack, "the server", neverFinishes);
   deferStep(stack, "the seat reader", () => reached.push("the seat reader"));
   const said: string[] = [];
-  const ending = finishDaemon(rootOver(stack, clock), EXIT_OK, (line) => said.push(line));
-  await Bun.sleep(1);
+  let answer: number | undefined;
+  let failure: unknown;
+  void finishDaemon(rootOver(stack, clock), EXIT_OK, (line) => said.push(line)).then(
+    (code) => {
+      answer = code;
+    },
+    (error: unknown) => {
+      failure = error;
+    },
+  );
+  await oneTurn();
+  expect(answer).toBeUndefined();
   expect(said).toEqual([]);
   clock.advance(DEADLINE_MS);
-  expect(await ending).toBe(EXIT_FAILED);
+  await oneTurn();
+  // A finish that waited on the disposal alone would have no answer here, which is the daemon that does not exit.
+  expect(answer).toBe(EXIT_FAILED);
+  expect(failure).toBeUndefined();
   expect(said).toHaveLength(1);
   expect(said[0]).toContain("in step: the server; not reached: the database");
   expect(reached).toEqual(["the seat reader"]);

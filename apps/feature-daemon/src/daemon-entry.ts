@@ -7,7 +7,7 @@ import { createProcessObserver } from "#adapters/transcripts/process-observation
 import { runSeatReader, SEAT_READER_FLAG } from "#adapters/transcripts/seat-reader-child.adapter.ts";
 import { loadDaemonConfig } from "#composition/daemon-config.ts";
 import { finishDaemon } from "#composition/daemon-finish.ts";
-import { createDaemonRoot } from "#composition/daemon-root.ts";
+import { createDaemonRoot, type DaemonRootParts } from "#composition/daemon-root.ts";
 import { DAEMON_BUILD } from "#composition/own-build.ts";
 import { platformHost, seatReaderHost } from "#composition/platform.ts";
 
@@ -18,7 +18,10 @@ function messageOf(error: unknown): string {
   return String(error);
 }
 
-async function runDaemon(): Promise<never> {
+/** The edges a caller may give in place of the daemon's own, as the root takes them: all but the host the entry reads. */
+type EntryParts = Omit<DaemonRootParts, "host">;
+
+async function runDaemon(parts: EntryParts): Promise<never> {
   let config: ReturnType<typeof loadDaemonConfig>;
   const uid = process.getuid?.();
 
@@ -55,7 +58,7 @@ async function runDaemon(): Promise<never> {
 
   let root: Awaited<ReturnType<typeof createDaemonRoot>>;
   try {
-    root = await createDaemonRoot(config, { host: { ...host, service } });
+    root = await createDaemonRoot(config, { ...parts, host: { ...host, service } });
   } catch (buildError) {
     console.error(`seatd: ${messageOf(buildError)}`);
     process.exit(1);
@@ -90,7 +93,7 @@ function usageExitOf(words: readonly string[]): typeof HELP_EXIT | typeof USAGE_
   return USAGE_EXIT;
 }
 
-async function runDaemonEntry(words: readonly string[]): Promise<void> {
+async function runDaemonEntry(words: readonly string[], parts: EntryParts = {}): Promise<void> {
   if (words[0] === SEAT_READER_FLAG) {
     // An install replaces the executable a running daemon starts its seat readers from, so the reader can be the
     // new build while the daemon is the old one: its log says so.
@@ -106,7 +109,7 @@ async function runDaemonEntry(words: readonly string[]): Promise<void> {
     return;
   }
   if (words.length === 0) {
-    await runDaemon();
+    await runDaemon(parts);
     return;
   }
   if (isVersionAsked(words)) {
