@@ -31,7 +31,7 @@ import {
 import { settleFailedSwap } from "./pipe-model-switch-span.service.ts";
 import { executeModelSwap } from "./pipe-model-switch-swap.service.ts";
 import type { ChildStartedOptions, SwitchOpenTurn, SwitchState } from "./pipe-model-switch-swap.types.ts";
-import { afterQueuedTurns, behindSwap } from "./pipe-model-switch-wait.service.ts";
+import { afterQueuedTurns, behindSwap, stopHeldMessages } from "./pipe-model-switch-wait.service.ts";
 import { USER_LINE_PREFIX } from "./pipe-open-turn.service.ts";
 import type { ControlDecision, RelayOptions, SwapResult } from "./pipe-relay.types.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
@@ -149,7 +149,7 @@ function decideControl(state: SwitchState, line: string): ControlDecision {
   const model = modelOfControlLine(line);
   if (model === undefined) {
     state.openTurn?.onControlLine(line, true);
-    return "pass";
+    return stopHeldMessages(state, line) ?? "pass";
   }
   const waiting = behindSwap(state, line);
   if (waiting !== undefined) {

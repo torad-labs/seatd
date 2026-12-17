@@ -11,7 +11,9 @@ import { describeError } from "./pipe-relay-framing.policy.ts";
  * replacement runs in the seat once it starts, but the switch stands only once it accepts the line. Until it answers,
  * the session's messages and other switches wait while Desktop's other requests and answers go on to it. A refusal, or
  * the replacement ending before it answers, takes the seat back to the program the switch replaced, as a replacement
- * that cannot start does, so Desktop, told once that the switch failed, and the program that runs agree.
+ * that cannot start does, so Desktop, told once that the switch failed, and the program that runs agree. A Stop while
+ * no turn runs answers the person's messages held meanwhile as stopped, and they run nowhere
+ * (`pipe-model-switch-wait.service.ts`, #119).
  */
 
 const ANSWER_FIRST =
