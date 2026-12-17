@@ -6,9 +6,10 @@ import { createSeatWorld, type SeatWorld, seatNamed, spawnRequest } from "./_sea
 
 /*
  * A Stop of a pipe seat's child by its episode (32-pipe-seats.md). A child in a scope is stopped through its scope,
- * which is bound to it: the Stop is true only when the scope reports `stopped`. A child in no scope is held only by
+ * which is bound to it: the Stop is true only when the scope reports `stopped`, and a scope that finds no unit while
+ * the child still runs in it is answered at the child's end. A child in no scope is held only by
  * its pid, to which no signal can be bound when it is sent, so its Stop is refused before anything is dispatched.
- * The host here is in memory, its scopes and pids made to answer as a failing host does; no process is signalled.
+ * The host here is in memory, its scopes and pids made to answer as a failing host does; no real process is signalled.
  */
 
 const OTHER_SEAT = seatNamed("desk-2");
@@ -86,11 +87,28 @@ describe("a Stop of a pipe seat's child that runs in a scope", () => {
     expect(world.scopes.stops).toHaveLength(1);
   });
 
-  test.each(["gone", "failed"] as const)("is false when its scope reports %s", async (outcome) => {
+  test("is false when its scope reports failed", async () => {
     const world = createSeatWorld({ isCapping: true });
     const { spawned } = await started(world);
-    world.scopes.stop = (): Promise<ScopeStopOutcome> => Promise.resolve(outcome);
+    world.scopes.stop = (): Promise<ScopeStopOutcome> => Promise.resolve("failed");
 
     expect((await world.seats.killEpisode(episodeOf(spawned))).isStopped).toBe(false);
+  });
+
+  test("whose scope reports no unit while its child still runs there sends the child SIGKILL and is false at its exit", async () => {
+    const world = createSeatWorld({ isCapping: true });
+    const { spawned, scope } = await started(world);
+    world.scopes.stop = (): Promise<ScopeStopOutcome> => Promise.resolve("gone");
+
+    const stopping = world.seats.killEpisode(episodeOf(spawned));
+    await lookOnce(world);
+    expect(world.pids.signals).toEqual([{ pid: CALLER_PID, signal: "SIGKILL" }]);
+    // The child ends, and with it its place in the scope.
+    world.pids.end(CALLER_PID);
+    world.scopes.loseLeader(scope);
+    await lookOnce(world);
+
+    expect((await stopping).isStopped).toBe(false);
+    expect(world.seats.isAlive(SEAT)).toBe(false);
   });
 });

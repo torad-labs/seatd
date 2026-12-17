@@ -1,3 +1,4 @@
+import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
 /** A completed native write still needs transcript confirmation; ambiguous writes are never replayed. */
@@ -18,6 +19,8 @@ export interface ChannelMessage {
   readonly sender: string;
   readonly messageId: string;
   readonly text: string;
+  /** The session the message was sent to (`StoredDelivery.recipientSession`): a pipe seat's input takes no other's. */
+  readonly session: EpisodeId | undefined;
 }
 
 /** The peer session whose transcript is authoritative for this prepared native write. */
