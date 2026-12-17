@@ -62,10 +62,8 @@ interface OpenTool {
 
 type BackgroundedStep = Extract<WakeupTranscriptStep, { readonly kind: "tool_result" }>;
 
-/** The turn's commands `agy` sent to the background whose call is not tied to them (`acp-background-calls.policy.ts`). */
-interface BackgroundCalls {
-  /** Tasks `agy` reports running in the background that no call is tied to: each is one of the turn's commands. */
-  readonly untied: Set<string>;
+/** What ties a command `agy` sent to the background to its call (`acp-turn-background.service.ts`). */
+interface BackgroundTies {
   /** Tasks the launch witness ties to a call `agy` has not announced yet, by that call's id, with their result. */
   readonly awaited: Map<string, BackgroundedStep>;
   /** The calls `agy` announced over ACP in the turn. */
@@ -77,8 +75,8 @@ interface BackgroundCalls {
 interface TurnSteerState {
   /** Tool calls of the running turn that have not finished or been backgrounded, each with its command. */
   readonly openForegroundTools: Map<string, OpenTool>;
-  /** The turn's commands `agy` sent to the background whose call is not tied to them. */
-  readonly background: BackgroundCalls;
+  /** What ties a command of the turn `agy` sent to the background to its call. */
+  readonly background: BackgroundTies;
   /** Messages already steered into `agy` that Desktop is shown once no foreground tool awaits its result. */
   readonly unshown: QueuedUserAction[];
   readonly inboxPrompts: Map<string, InboxPrompt>;
@@ -110,8 +108,8 @@ interface TurnSteerState {
 
 export type {
   ActivePrompt,
-  BackgroundCalls,
   BackgroundedStep,
+  BackgroundTies,
   InboxPrompt,
   OpenTool,
   QueuedOrigin,

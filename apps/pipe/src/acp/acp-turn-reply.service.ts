@@ -87,12 +87,28 @@ function scheduleReplySettle(state: WakeupState, _live: LiveSession): void {
   }, delayMs);
 }
 
+/**
+ * True when a pending reply ends the turn with no settle wait: background work holds `session/prompt` open, or the
+ * person has a message waiting. Either way only once `agy`'s ACP stream has answered every call its step made, since
+ * an answer that lags the transcript would otherwise be drawn as a call the turn left running.
+ */
+function isReplyDueNow(state: WakeupState): boolean {
+  if (isReplyTheTurnsEnd(state.session)) {
+    return true;
+  }
+  return (
+    state.isMessageWaiting &&
+    isReplyReadyToEnd(state.session) &&
+    state.session.steer.openForegroundTools.size === 0
+  );
+}
+
 /** Ends the Desktop turn immediately if a reply step already arrived and the last foreground tool or read just settled. */
 function finishPendingReplyIfReady(state: WakeupState): void {
   if (state.pendingReplyContent === undefined) {
     return;
   }
-  if (state.isMessageWaiting || isReplyTheTurnsEnd(state.session)) {
+  if (isReplyDueNow(state)) {
     settlePendingReply(state);
     return;
   }
@@ -221,7 +237,7 @@ function flushUserTurnPlannerStep(
   }
   state.pendingReplyContent = step.content;
   state.pendingReplyDrawn = drawnSoFar;
-  if (state.isMessageWaiting && isReplyReadyToEnd(state.session)) {
+  if (isReplyDueNow(state)) {
     settlePendingReply(state);
     return;
   }

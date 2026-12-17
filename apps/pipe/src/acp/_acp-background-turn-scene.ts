@@ -11,7 +11,7 @@ import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
  * transcript, in lines of the shape it writes (`step_index`, `source`, `type`, `status`, and for a command it sent to
  * the background the task id, `Task Description:` and `Task logs are available at:` lines), and its ACP stream. The
  * two come in any order: the transcript may say a command went to the background seconds before the ACP `tool_call`
- * announces it. The commands are made up.
+ * announces it. The commands are made up, and so are the words of a backgrounding result the translator has never seen.
  */
 
 const CONVERSATION = "5b0e9d7a-3c1f-4e62-9a8d-7f2c6b1e4a90";
@@ -34,30 +34,74 @@ interface TranscriptLines {
   nextTask(): string;
   /** `agy` read the person's message, whose text is `content`. */
   read(content: string): string;
-  /** A step that calls `commands`. */
-  plan(commands: readonly string[]): string;
+  /** A step that calls `commands`, with the text `agy` wrote before its calls, if any. */
+  plan(commands: readonly string[], text?: string): string;
+  /** A step that sets a schedule whose prompt is `prompt`, recurring when `cron` is given. */
+  planSchedule(prompt: string, cron?: string): string;
+  /** A step that makes `calls` (`commandCall`, `scheduleCall`), with the text `agy` wrote before them. */
+  planCalls(calls: readonly JsonRecord[], text: string): string;
   /** The result of a command `agy` sent to the background: it is still running. */
   background(command: string): string;
+  /** The result of a schedule `agy` set, in the words its scheduler uses (`Timer: ...` or `Cron: ...`). */
+  scheduled(words: string): string;
+  /** A result that says a command still runs, in words the translator has never seen. */
+  detached(command: string): string;
   /** The result of a command that ran in the foreground and finished with `output`. */
   finish(output: string): string;
   /** `agy`'s reply: a step with no calls. */
   reply(text: string): string;
 }
 
-function planLine(step: number, commands: readonly string[]): string {
-  const calls = commands.map((command) =>
-    wireObject([
-      ["name", "run_command"],
-      ["args", wireObject([["CommandLine", command]])],
-    ]),
-  );
+function plannerLine(step: number, calls: readonly JsonRecord[], text: string): string {
   return lineOf(step, [
     ["source", "MODEL"],
     ["type", "PLANNER_RESPONSE"],
     ["status", "DONE"],
     ["thinking", "Running the commands."],
-    ["content", ""],
+    ["content", text],
     ["tool_calls", calls],
+  ]);
+}
+
+/** A `run_command` call of `command`, as a step lists it. */
+function commandCall(command: string): JsonRecord {
+  return wireObject([
+    ["name", "run_command"],
+    ["args", wireObject([["CommandLine", command]])],
+  ]);
+}
+
+/** A `schedule` call whose prompt is `prompt`, as a step lists it: a timer, or a cron when `cron` is given. */
+function scheduleCall(prompt: string, cron?: string): JsonRecord {
+  return wireObject([
+    ["name", "schedule"],
+    ["args", scheduleArgs(prompt, cron)],
+  ]);
+}
+
+function planLine(step: number, commands: readonly string[], text: string): string {
+  return plannerLine(step, commands.map(commandCall), text);
+}
+
+function scheduleArgs(prompt: string, cron: string | undefined): JsonRecord {
+  if (cron === undefined) {
+    return wireObject([
+      ["Prompt", prompt],
+      ["DurationSeconds", "240"],
+    ]);
+  }
+  return wireObject([
+    ["Prompt", prompt],
+    ["CronExpression", cron],
+  ]);
+}
+
+function runningLine(step: number, content: string): string {
+  return lineOf(step, [
+    ["source", "MODEL"],
+    ["type", "GENERIC"],
+    ["status", "RUNNING"],
+    ["content", content],
   ]);
 }
 
@@ -70,12 +114,12 @@ function backgroundLine(step: number, command: string): string {
     "YOU MUST TAKE ONE OF THE FOLLOWING TWO ACTIONS: A) either proceed to other relevant work (if any) " +
       "or, B) simply update the user with a short message and end the turn.",
   ].join("\n");
-  return lineOf(step, [
-    ["source", "MODEL"],
-    ["type", "GENERIC"],
-    ["status", "RUNNING"],
-    ["content", content],
-  ]);
+  return runningLine(step, content);
+}
+
+/** A command still running, told in words no `agy` version this translator knows has used. */
+function detachedLine(step: number, command: string): string {
+  return runningLine(step, `Detached \`${command}\` as job ${step}; it keeps going after this step.`);
 }
 
 /** A line of one of `agy`'s own kinds, done, that says `content`. */
@@ -102,8 +146,13 @@ function transcriptLines(): TranscriptLines {
     nextTask: (): string => taskOf(steps.last + 1),
     read: (content: string): string =>
       doneLine(next(), { source: "USER_EXPLICIT", type: "USER_INPUT" }, content),
-    plan: (commands: readonly string[]): string => planLine(next(), commands),
+    plan: (commands: readonly string[], text = ""): string => planLine(next(), commands, text),
+    planSchedule: (prompt: string, cron?: string): string =>
+      plannerLine(next(), [scheduleCall(prompt, cron)], ""),
+    planCalls: (calls: readonly JsonRecord[], text: string): string => plannerLine(next(), calls, text),
     background: (command: string): string => backgroundLine(next(), command),
+    scheduled: (words: string): string => backgroundLine(next(), words),
+    detached: (command: string): string => detachedLine(next(), command),
     finish: (output: string): string => doneLine(next(), { source: "MODEL", type: "GENERIC" }, output),
     reply: (text: string): string => doneLine(next(), { source: "MODEL", type: "PLANNER_RESPONSE" }, text),
   };
@@ -144,6 +193,18 @@ function answer(callId: string, output: string): JsonRecord {
   });
 }
 
+/** `agy` announces a `schedule` call over ACP whose prompt is `prompt`, recurring when `cron` is given. */
+function scheduleAnnouncement(callId: string, prompt: string, cron?: string): JsonRecord {
+  return updateEnvelope({
+    sessionUpdate: "tool_call",
+    toolCallId: callId,
+    name: "schedule",
+    title: "schedule",
+    kind: "other",
+    rawInput: scheduleArgs(prompt, cron),
+  });
+}
+
 /** `agy` announces a command over ACP, and Desktop is shown its card. */
 async function announced(world: SteerWorld, callId: string, command: string): Promise<void> {
   world.agy.emit(announcement(callId, command));
@@ -181,8 +242,11 @@ export {
   answered,
   answersTo,
   CONVERSATION,
+  commandCall,
   replied,
   resultsOf,
+  scheduleAnnouncement,
+  scheduleCall,
   transcriptLines,
   written,
 };

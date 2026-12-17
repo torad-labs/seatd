@@ -1,29 +1,29 @@
 import type { WakeupTranscriptStep } from "./acp.types.ts";
-import { isEveryCallAnnounced, isOnlyBackgroundOpen } from "./acp-background-calls.policy.ts";
 import { backgroundedToolOf, firstLineOf, isScheduleDescription } from "./acp-open-tools.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { showSteered } from "./acp-turn-prompt.service.ts";
-import type { BackgroundedStep } from "./acp-turn-steer.types.ts";
+import type { BackgroundedStep, BackgroundTies } from "./acp-turn-steer.types.ts";
 import { toolResultUpdateOf } from "./acp-wakeup.policy.ts";
 
 /*
- * The commands of a person's turn that `agy` sends to the background, as its transcript and its ACP stream tell them
- * in whatever order they arrive (`acp-background-calls.policy.ts`). A result's call is settled only when it is known:
- * the call the task is tied to, or the one command open once no call of the turn is still to be announced. A task
- * the launch witness ties to a call not yet announced settles that call as it is announced. Any other is counted, so
- * the turn still ends at `agy`'s reply when only such tasks hold its prompt open (`acp-turn-end.service.ts`).
+ * Which call of a person's turn a command `agy` sent to the background is, so that its card is answered as such and
+ * its task's row is named by the call and stopped through it. The turn's end does not depend on any of this: `agy`
+ * ends it with its reply (`acp-turn-end.service.ts`).
+ *
+ * `agy`'s transcript names the task, never the call, and can say a command went to the background before the ACP
+ * `tool_call` announces it, while another command of its step is the one open. So a result settles a call only when
+ * its task is known to be of it: the call the launch witness names, settled as that call is announced, or the one
+ * command open once every call the transcript says the turn made is announced. Any other task is tied to no call.
  */
 
-/** True when everything still open in the running turn is a command `agy` reports as a running background task. */
-function isTurnOnlyBackground(state: AcpSessionState): boolean {
-  return isOnlyBackgroundOpen(state.steer.openForegroundTools, state.steer.background);
+function createBackgroundTies(): BackgroundTies {
+  return { awaited: new Map(), announced: new Set(), callsMade: 0 };
 }
 
-/** The turn may end at `agy`'s reply now: the reply, if it was given, is looked at again. */
-function noteIfOnlyBackground(state: AcpSessionState): void {
-  if (isTurnOnlyBackground(state)) {
-    state.wakeup?.onTurnReadyToEnd();
-  }
+function clearBackgroundTies(ties: BackgroundTies): void {
+  ties.awaited.clear();
+  ties.announced.clear();
+  ties.callsMade = 0;
 }
 
 /** The call the launch witness ties a task to, while `agy` has not announced that call in the turn. */
@@ -52,7 +52,8 @@ function backgroundedCallOf(state: AcpSessionState, step: BackgroundedStep): str
   }
   const bound = live.drawer.callOfTask(name);
   const isSchedule = isScheduleDescription(firstLineOf(step.backgroundDescription ?? ""));
-  if (bound === undefined && !isSchedule && !isEveryCallAnnounced(steer.background)) {
+  const isEveryCallAnnounced = steer.background.announced.size >= steer.background.callsMade;
+  if (bound === undefined && !isSchedule && !isEveryCallAnnounced) {
     return undefined;
   }
   return backgroundedToolOf(steer.openForegroundTools, step.backgroundDescription, bound);
@@ -60,7 +61,7 @@ function backgroundedCallOf(state: AcpSessionState, step: BackgroundedStep): str
 
 /**
  * `agy`'s transcript says a command of the turn went to the background. Its call, when known and open, is answered
- * so; a call the witness names that is not announced yet waits for its announcement; any other task is counted.
+ * so; a call the witness names that is not announced yet is answered so as it is announced.
  */
 function observeToolBackgrounded(
   state: AcpSessionState,
@@ -75,11 +76,9 @@ function observeToolBackgrounded(
     live?.drawer.onUpdate(toolResultUpdateOf(taskCall, step));
   } else if (awaited !== undefined) {
     steer.background.awaited.set(awaited, step);
-  } else if (taskCall === undefined) {
-    steer.background.untied.add(name);
   }
   showSteered(state);
-  noteIfOnlyBackground(state);
+  state.wakeup?.onTurnReadyToEnd();
 }
 
 /** `agy` announced a call. One the witness tied a task already in the background to is answered so at once. */
@@ -105,22 +104,10 @@ function observeStepCalls(
   }
 }
 
-/** `agy` reported a task's end: it holds no call of the turn open any more. */
-function forgetEndedTask(state: AcpSessionState, taskName: string): void {
-  const { background } = state.steer;
-  background.untied.delete(taskName);
-  for (const [callId, step] of background.awaited) {
-    if (step.backgroundTaskId === taskName) {
-      background.awaited.delete(callId);
-    }
-  }
-}
-
 export {
   backgroundedCallOf,
-  forgetEndedTask,
-  isTurnOnlyBackground,
-  noteIfOnlyBackground,
+  clearBackgroundTies,
+  createBackgroundTies,
   observeCallAnnounced,
   observeStepCalls,
   observeToolBackgrounded,

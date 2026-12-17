@@ -17,6 +17,7 @@ import {
   transcriptLines,
   written,
 } from "./_acp-background-turn-scene.ts";
+import { SHORT_SETTLE_MS, STILL_RUNNING } from "./_acp-background-turn-world.ts";
 import {
   controlLine,
   createFakeAgy,
@@ -49,7 +50,9 @@ import { createWakeupWatchPort } from "./acp-wakeup-watch.adapter.ts";
  * that tie it together: the connection's launch witness as a real folder, written as the hook writes it, and `agy`'s
  * transcript as a real file the session's own watcher reads (`acp-wakeup-watch.adapter.ts`). In each, `agy`'s
  * transcript says a command went to the background before its ACP `tool_call` announces it, the order seen with
- * agy 1.5.32. What is checked is what Desktop is shown and what `agy` is given.
+ * agy 1.5.32. What is checked is what Desktop is shown and what `agy` is given. With the witness the backgrounded
+ * call is answered as such and nothing is open at the reply, so the reply ends the turn at once; without it, read
+ * from the file, the call stays open and the turn ends once the reply's short settle wait passes.
  */
 
 const NEVER_SETTLES_MS = 600_000;
@@ -221,7 +224,7 @@ test("read from agy's transcript file: two commands of one step, one sent to the
   const lines = transcriptLines();
   await world.write(lines.reply("An earlier reply."));
   const stdin = createLineStream();
-  const deps = { ...harness.deps, canSteerTurns: true, replySettleMs: NEVER_SETTLES_MS };
+  const deps = { ...harness.deps, canSteerTurns: true, replySettleMs: SHORT_SETTLE_MS };
   const running = runAcpSession(deps, stdin.iterable);
   try {
     stdin.push(controlLine("init-1", { subtype: "initialize" }));
@@ -245,6 +248,7 @@ test("read from agy's transcript file: two commands of one step, one sent to the
     stdin.push({ type: "user", uuid: "u-2", message: { role: "user", content: "And then?" } });
     await waitUntil(() => world.prompts() === PROMPTS_WITH_NEXT, "the next message given to agy");
     expect(answersTo(harness.emitted, "call-fg")).toEqual([expect.stringContaining(CLEAN)]);
+    expect(answersTo(harness.emitted, "call-bg")).toEqual([expect.stringContaining(STILL_RUNNING)]);
   } finally {
     held.resolve({ kind: "result", result: { stopReason: "end_turn" } });
     await Bun.sleep(SETTLE_MS);

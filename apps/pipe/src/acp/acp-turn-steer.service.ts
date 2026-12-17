@@ -1,5 +1,4 @@
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
-import { clearBackgroundCalls, createBackgroundCalls } from "./acp-background-calls.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { recordInboxOutcome, watchInboxPrompt } from "./acp-inbox-cancel.service.ts";
 import { retireSteer, settleInboxSteer } from "./acp-inbox-steer.service.ts";
@@ -10,7 +9,11 @@ import type { PeerDelivery } from "./acp-peer.types.ts";
 import { markPeerRead, takenOf } from "./acp-peer-marks.service.ts";
 import { createPromptReads } from "./acp-prompt-reads.policy.ts";
 import { type AcpSessionState, releaseReadyModes } from "./acp-session-mcp.service.ts";
-import { noteIfOnlyBackground, observeCallAnnounced } from "./acp-turn-background.service.ts";
+import {
+  clearBackgroundTies,
+  createBackgroundTies,
+  observeCallAnnounced,
+} from "./acp-turn-background.service.ts";
 import { isPromptOfTurn } from "./acp-turn-end.service.ts";
 import {
   presentUserEntry,
@@ -33,7 +36,7 @@ const inFlightPeerSteers = new WeakSet<QueuedUserAction>();
 function createTurnSteerState(): TurnSteerState {
   return {
     openForegroundTools: new Map(),
-    background: createBackgroundCalls(),
+    background: createBackgroundTies(),
     unshown: [],
     inboxPrompts: new Map(),
     activePrompt: undefined,
@@ -192,8 +195,8 @@ function steerAtStepEnd(state: AcpSessionState): void {
 }
 
 /**
- * Tracks the running turn's foreground tool calls, whose results a steered message is shown after, and tells the turn
- * when everything still open is work `agy` sent to the background (`acp-turn-background.service.ts`).
+ * Tracks the running turn's open tool calls, whose results a steered message is shown after. A reply waiting to end
+ * the turn is looked at again: once ACP has caught up with the transcript it ends at once (`acp-turn-end.service.ts`).
  */
 function observeTurnUpdate(state: AcpSessionState, update: JsonRecord): void {
   const kind = stringField(update, "sessionUpdate") ?? "";
@@ -209,7 +212,7 @@ function observeTurnUpdate(state: AcpSessionState, update: JsonRecord): void {
     state.steer.openForegroundTools.delete(toolCallId);
   }
   showSteered(state);
-  noteIfOnlyBackground(state);
+  state.wakeup?.onTurnReadyToEnd();
 }
 
 function observeInputRead(state: AcpSessionState, named: string | undefined): void {
@@ -235,13 +238,13 @@ function beginSteerableTurn(state: AcpSessionState, answer: Promise<AcpAnswer>, 
   endSteerableTurn(state);
   state.steer.activePrompt = { uuid, answer, previous: undefined };
   state.steer.unreadPrompts = [uuid];
-  clearBackgroundCalls(state.steer.background);
+  clearBackgroundTies(state.steer.background);
   state.steer.replied = Promise.withResolvers<void>();
 }
 
 function endSteerableTurn(state: AcpSessionState): void {
   state.steer.openForegroundTools.clear();
-  clearBackgroundCalls(state.steer.background);
+  clearBackgroundTies(state.steer.background);
   showSteered(state);
   state.steer.activePrompt = undefined;
   state.steer.unreadPrompts = [];

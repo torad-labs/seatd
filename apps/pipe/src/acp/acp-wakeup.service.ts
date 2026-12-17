@@ -7,7 +7,6 @@ import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
 import {
   backgroundedCallOf,
-  forgetEndedTask,
   observeStepCalls,
   observeToolBackgrounded,
 } from "./acp-turn-background.service.ts";
@@ -135,9 +134,6 @@ function handleTranscriptToolResult(state: WakeupState, reports: TaskReports, st
 function handleWakeupMessage(state: WakeupState, reports: TaskReports, step: WakeupMessageStep): void {
   if (noteReport(state.session, reports, step) === "quarantined") {
     return;
-  }
-  if (step.taskId !== undefined && step.status !== "running") {
-    forgetEndedTask(state.session, step.taskId);
   }
   clearReplySettleTimer(state);
   const isAtRest = !(state.session.isTurnRunning || state.isResumingTurn);

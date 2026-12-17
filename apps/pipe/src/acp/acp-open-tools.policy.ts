@@ -73,11 +73,6 @@ function scheduledToolOf(open: ReadonlyMap<string, OpenTool>, description: strin
   return undefined;
 }
 
-/** True for a call a background task can be of: a command, or a `schedule` call. */
-function canBeTaskCall(tool: OpenTool): boolean {
-  return tool.kind === COMMAND_KIND || tool.name === SCHEDULE_TOOL_NAME;
-}
-
 /**
  * The open call that went to the background. `bound` is the call the task is known to be of, when that is known:
  * it is the answer if it is open, and nothing else is. With none known, a scheduled task can only settle a `schedule`
@@ -106,4 +101,4 @@ function backgroundedToolOf(
   return undefined;
 }
 
-export { backgroundedToolOf, canBeTaskCall, firstLineOf, isScheduleDescription, openToolOf };
+export { backgroundedToolOf, firstLineOf, isScheduleDescription, openToolOf };
