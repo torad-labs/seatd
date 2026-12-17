@@ -52,8 +52,8 @@ function steerableHead(state: AcpSessionState, isFreshOnly = false): QueuedUserA
 
 /**
  * What a queued action means for steering the messages from it on: `steer` it now, `hold` it and everything after
- * it, or `pass` it by (a request that only waits for the turn to end, a message being withdrawn, or one whose
- * hooks have not admitted it yet).
+ * it, or `pass` it by (a request that only waits for the turn to end, a message being withdrawn, one `agy` already
+ * holds, or one whose hooks have not admitted it yet).
  */
 function steerVerdictOf(
   state: AcpSessionState,
@@ -66,7 +66,8 @@ function steerVerdictOf(
     }
     return "pass";
   }
-  if (state.cancellingMessageUuids.has(action.uuid)) {
+  // One `agy` kept unread at a Stop reaches it with the turn's prompt; it waits for that read, or its own turn.
+  if (state.cancellingMessageUuids.has(action.uuid) || action.isHeldByAgy === true) {
     return "pass";
   }
   const isIneligible =

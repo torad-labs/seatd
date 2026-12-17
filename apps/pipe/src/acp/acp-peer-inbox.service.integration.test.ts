@@ -200,7 +200,7 @@ test("a busy transcript queues a peer entry that Desktop can cancel before it re
   expect(world.agy.calls.filter((call) => call.method === "session/prompt")).toHaveLength(1);
 });
 
-test("an idle step on a running turn can steer an authenticated peer message without a second replay", async () => {
+test("an idle step on a running turn can steer an authenticated peer message, shown once agy has it, without a second replay", async () => {
   const firstPrompt = Promise.withResolvers<AcpAnswer>();
   const world = await startSession({ firstPrompt: firstPrompt.promise, canSteer: true });
   const sender = await receivePeerReceipt(world.root);
@@ -215,6 +215,10 @@ test("an idle step on a running turn can steer an authenticated peer message wit
       ]),
     );
     expect(world.agy.calls.filter((call) => call.method === "session/prompt")).toHaveLength(2);
+    // `agy` answers the prompt the message was steered into, and finishes the turn it was given in, its word that it
+    // read it: it is shown then, once.
+    firstPrompt.resolve(TURN_END);
+    await waitUntil(() => world.harness.emitted.some((line) => line.type === "result"));
     expect(world.harness.emitted.filter((line) => line.type === "user")).toHaveLength(2);
   } finally {
     sender.close();

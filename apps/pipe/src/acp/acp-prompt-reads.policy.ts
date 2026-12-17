@@ -77,13 +77,24 @@ function bodyOfRead(step: {
   return content.slice(OPEN.length, end);
 }
 
-/** `agy` is being given this prompt. A message given again takes the place of its earlier attempt. */
+/** `agy` is being given this prompt again, in place of an earlier attempt it turned away. */
 function withPromptSent(reads: PromptReads, uuid: string, prompt: readonly JsonRecord[]): PromptReads {
   const others = reads.sent.filter((sent) => sent.uuid !== uuid);
   return { sent: [...others, { uuid, body: bodyOfPrompt(prompt) }].slice(-MAX_SENT) };
 }
 
-/** The transcript shows a read: the uuid of the prompt it is the read of, when it is exactly one prompt's. */
+/**
+ * `agy` is being given this prompt. A copy of the message it was given before and has not read stays: `agy` holds
+ * both and reads both, and each read of the text is this message's.
+ */
+function withPromptCopy(reads: PromptReads, uuid: string, prompt: readonly JsonRecord[]): PromptReads {
+  return { sent: [...reads.sent, { uuid, body: bodyOfPrompt(prompt) }].slice(-MAX_SENT) };
+}
+
+/**
+ * The transcript shows a read: the uuid of the prompt it is the read of, when it is exactly one message's (the first of
+ * its copies).
+ */
 function withRead(
   reads: PromptReads,
   step: { readonly content?: string | undefined; readonly isTruncated?: boolean | undefined },
@@ -91,10 +102,38 @@ function withRead(
   const body = bodyOfRead(step);
   const matches = reads.sent.filter((sent) => sent.body === body);
   const [match] = matches;
-  if (match === undefined || matches.length > 1) {
+  if (match === undefined || matches.some((other) => other.uuid !== match.uuid)) {
     return { reads, read: undefined };
   }
   return { reads: { sent: reads.sent.filter((sent) => sent !== match) }, read: match.uuid };
+}
+
+/** The start of the prompt text a `USER_INPUT` step `agy` cut short holds, or nothing for any other step. */
+function cutBodyOfRead(step: {
+  readonly content?: string | undefined;
+  readonly isTruncated?: boolean | undefined;
+}): string | undefined {
+  const { content } = step;
+  if (content === undefined || !content.startsWith(OPEN) || bodyOfRead(step) !== undefined) {
+    return undefined;
+  }
+  return content.slice(OPEN.length);
+}
+
+/**
+ * A read `agy` cut short (`cut`, the start of the text it holds): the read of the first copy, in the order `agy` was
+ * given them and reads them, whose text starts so, and of none when none does. A copy of a message whose turn is over
+ * counts too: `agy` still reads it, and a later message whose text starts the same is not read by it.
+ */
+function withCutRead(
+  reads: PromptReads,
+  cut: string | undefined,
+): { readonly reads: PromptReads; readonly read: string | undefined } {
+  const candidate = reads.sent.find((sent) => cut !== undefined && cut !== "" && sent.body.startsWith(cut));
+  if (candidate === undefined) {
+    return { reads, read: undefined };
+  }
+  return { reads: { sent: reads.sent.filter((sent) => sent !== candidate) }, read: candidate.uuid };
 }
 
 /** True while no read has been matched to the prompt: `agy`'s transcript has not shown that it has it. */
@@ -103,4 +142,14 @@ function isAwaitingRead(reads: PromptReads, uuid: string): boolean {
 }
 
 export type { PromptReads };
-export { bodyOfPrompt, bodyOfRead, createPromptReads, isAwaitingRead, withPromptSent, withRead };
+export {
+  bodyOfPrompt,
+  bodyOfRead,
+  createPromptReads,
+  cutBodyOfRead,
+  isAwaitingRead,
+  withCutRead,
+  withPromptCopy,
+  withPromptSent,
+  withRead,
+};

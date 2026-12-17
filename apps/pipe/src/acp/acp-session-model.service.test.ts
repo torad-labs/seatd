@@ -5,6 +5,7 @@ import { EXCEPTIONS, nameOf, runModel, unexcused } from "./_acp-session-model-ex
 import { launchFlagsArb, type ModelOp, modelOpArb } from "./_acp-session-model-ops.ts";
 import { REGRESSIONS } from "./_acp-session-model-regressions.ts";
 import { SEND_NOW_REGRESSIONS } from "./_acp-session-model-send-now-regressions.ts";
+import { READ_REGRESSIONS } from "./_acp-session-read-regressions.ts";
 
 /*
  * The generated session model: random orderings of what Desktop and `agy` can do, from a drawn launch, driven
@@ -28,10 +29,10 @@ import { SEND_NOW_REGRESSIONS } from "./_acp-session-model-send-now-regressions.
  * - an immediate reply that never lands holding shutdown (`finishImmediateControls`, a fixed second);
  * - a peer inbox message's read (acp-inbox-cancel.service.ts, `readSettleMs`; the model has no peer inbox).
  * The tunable durations are set far past a run, so none fires inside one; the fixed grace is reached only at the end,
- * when a reply has not landed. Nor is `agy`'s transcript, which the model has no watcher for (no `wakeupWatch`): the
- * reads of steered prompts, attempts `agy` throws away, and a turn ended at `agy`'s reply while background work holds
- * its prompt (`endTurnAtReply`), the one turn whose result may come while `agy` still holds a prompt of it. That turn
- * has a generated model of its own, with a transcript, in `acp-turn-background-model.service.test.ts`.
+ * when a reply has not landed. `agy`'s transcript holds only its reads of the prompts it took (`_acp-model-reads.ts`):
+ * not the attempts `agy` throws away, nor a turn ended at `agy`'s reply while background work holds its prompt
+ * (`endTurnAtReply`), the one turn whose result may come while `agy` still holds a prompt of it. That turn has a
+ * generated model of its own, with a transcript, in `acp-turn-background-model.service.test.ts`.
  */
 
 const MAX_OPS = 40;
@@ -148,7 +149,7 @@ test("each named exception still happens, so the table never outlives the behavi
   expect(shown).toEqual(EXCEPTIONS.map(nameOf));
 });
 
-test.each(REGRESSIONS.map((regression) => [regression.name, regression] as const))(
+test.each([...REGRESSIONS, ...READ_REGRESSIONS].map((regression) => [regression.name, regression] as const))(
   "%s: the sequence that showed it holds every invariant",
   async (_name, regression) => {
     // No exception may excuse what these show: every invariant holds, not only the ones nothing excuses.

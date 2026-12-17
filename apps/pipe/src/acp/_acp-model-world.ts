@@ -20,6 +20,7 @@ import {
   type LaunchWorld,
   startAgyIn,
 } from "./_acp-model-launch.ts";
+import { createModelReads, keepUnread } from "./_acp-model-reads.ts";
 import type { TraceEvent } from "./_acp-model-trace.ts";
 import type { AcpAnswer, AcpSessionDeps, JsonRecord } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
@@ -73,7 +74,14 @@ function startModelSession(
   flags: LaunchFlags = DEFAULT_FLAGS,
   decide?: AcpSessionDeps["sendNowDecisionOf"],
 ): ModelWorld {
-  const core: LaunchWorld = { launches: [], trace: [], promptCount: 0, canStart: true, isOpenSlow: false };
+  const core: LaunchWorld = {
+    launches: [],
+    trace: [],
+    promptCount: 0,
+    canStart: true,
+    isOpenSlow: false,
+    reads: createModelReads(),
+  };
   const logs: string[] = [];
   // The harness's own `agy` is never launched: each launch below is an `agy` of its own, as a relaunch is.
   const harness = createSessionHarness({
@@ -81,6 +89,7 @@ function startModelSession(
     agy: createFakeAgy((): AcpAnswer => ENDED),
     unsolicitedIdleMs: NEVER_MS,
     readSettleMs: 0,
+    wakeupWatch: core.reads.port,
   });
   const stdin = createLineStream();
   const running = runAcpSession(
@@ -137,6 +146,7 @@ function exitAgent(world: ModelWorld, isPromptFirst = false): void {
   }
   launch.hasExited = true;
   world.trace.push({ kind: "exited", launch: launch.index });
+  keepUnread(world.reads, launch.index);
   const changes = launch.changing.splice(0);
   endOpens(launch);
   const endHeldChanges = (): void => {

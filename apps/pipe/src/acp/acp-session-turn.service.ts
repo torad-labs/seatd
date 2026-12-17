@@ -33,6 +33,7 @@ import {
   savedPromptContextOf,
   stoppedAnswerOf,
 } from "./acp-session-turn-finish.service.ts";
+import { showAtRead } from "./acp-steer-read.service.ts";
 import { forgetStop, isAnsweredAsStopped } from "./acp-stop-unsent.service.ts";
 import { isPromptHeld, turnAnswer } from "./acp-turn-end.service.ts";
 import { isTurnInProgress } from "./acp-turn-progress.service.ts";
@@ -103,7 +104,10 @@ async function dispatchTurnPrompt(
     return { answered: sent.answer, inboxAnswered: undefined };
   }
   if (pending === undefined) {
-    await presentUserEntry(state, live, entry);
+    // One `agy` already holds is shown at `agy`'s read of it (`acp-steer-read.service.ts`).
+    if (entry.isHeldByAgy !== true) {
+      await presentUserEntry(state, live, entry);
+    }
   } else {
     pending.onTaken = (): void => recordInboxOutcome(live, entry.uuid, "inbox_entered");
     void presentUserEntry(state, live, { ...entry, isProvisional: true }).catch((error: unknown): void => {
@@ -122,8 +126,15 @@ async function dispatchTurnPrompt(
     inboxAnswered = Promise.withResolvers<AcpAnswer>();
     watchInboxResult(state, pending, { live, answered: inboxAnswered.promise });
   }
+  if (entry.isHeldByAgy === true) {
+    showAtRead(state, entry);
+  }
   // Begin the turn synchronously after sendUserPrompt so updates emitted in the same microtask land in-turn.
   beginPromptTurn(state, live, { answered, uuid: entry.uuid, isResent: false });
+  if (entry.isHeldByAgy === true) {
+    // It goes on the turn `agy` let go of: a message that turn's `agy` refused is given again in it, not after it.
+    steerQueuedUser(state);
+  }
   return { answered, inboxAnswered };
 }
 

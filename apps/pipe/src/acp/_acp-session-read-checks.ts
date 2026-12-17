@@ -1,0 +1,192 @@
+import { type PromptEnding, resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
+import type { Violation } from "./_acp-session-invariants.ts";
+import type { JsonRecord } from "./acp.types.ts";
+import { stringField } from "./acp-json.policy.ts";
+
+/*
+ * From Desktop's side: a person's message given to `agy` while a turn runs is shown as taken in (its echo, the
+ * `isReplay` user line with the message's uuid) only once `agy` has read it, and before that turn's result. Desktop
+ * keeps the message in its waiting band ("reads this message at its next step") until the echo, so an echo before the
+ * read tells the person `agy` has what it has not read, and a result with the message unshown has Desktop hold the
+ * session running for it and then let it go unread. `agy`'s read is its transcript's step for a prompt carrying the
+ * message, or its finishing a turn (`done` on the newest prompt of the turn), which it does only once it has read
+ * every prompt it took, on this launch or, kept unread, on one before it on the conversation. A turn `agy` stopped or was lost in before reading the message, or one whose prompt carrying
+ * it `agy` was lost holding (the turn's opening message then given to the next `agy`), ends without showing it; it is
+ * then given again, which the outcome rules hold. The echo of a message no prompt `agy` took carried yet, the one that
+ * opens a turn, is not about a read.
+ */
+
+const INVARIANT =
+  "a person's steered message is echoed to Desktop only after agy's read of it, and before the turn's result";
+/** Endings that leave a message `agy` had not read unread: it was stopped, or lost. */
+const UNREAD_ENDINGS: ReadonlySet<PromptEnding | undefined> = new Set(["cancelled", "ended"]);
+
+interface OpenTurn {
+  readonly opener: string;
+  /** The prompts given while the turn ran, in order, the opening one first. */
+  readonly prompts: number[];
+}
+
+interface ReadWalk {
+  readonly messageOf: Map<number, string>;
+  readonly launchOf: Map<number, number>;
+  readonly endings: Map<number, PromptEnding>;
+  /** The order the prompts ended in, and the `agy`s that exited. */
+  readonly endOrder: Map<number, number>;
+  readonly exited: Set<number>;
+  /** The `agy`s that exited or were closed, and the prompts given to one of them after it was gone, which no `agy` took. */
+  readonly gone: Set<number>;
+  readonly lost: Set<number>;
+  /** Messages `agy` has read. */
+  readonly read: Set<string>;
+  readonly echoed: Set<string>;
+  open: OpenTurn | undefined;
+  readonly found: Violation[];
+}
+
+function echoOf(line: JsonRecord): string | undefined {
+  if (line.type !== "user" || line.isReplay !== true) {
+    return undefined;
+  }
+  return stringField(line, "uuid");
+}
+
+/** Whether `agy` took a prompt carrying `message`: one it did not turn away at the door. */
+function isTaken(walk: ReadWalk, message: string, prompts: readonly number[]): boolean {
+  return prompts.some(
+    (prompt) => walk.messageOf.get(prompt) === message && walk.endings.get(prompt) !== "refused",
+  );
+}
+
+/**
+ * `agy` finished the newest prompt of the turn: every prompt it took is read, those an `agy` before it on the
+ * conversation kept unread among them.
+ */
+function onDone(walk: ReadWalk, prompt: number): void {
+  const taken = walk.open?.prompts.filter((given) => walk.endings.get(given) !== "refused") ?? [];
+  if (taken.at(-1) !== prompt) {
+    return;
+  }
+  for (const [given, message] of walk.messageOf) {
+    if (walk.endings.get(given) !== "refused" && !walk.lost.has(given)) {
+      walk.read.add(message);
+    }
+  }
+}
+
+/** `agy` answered `own` as a later prompt of the turn came, and then failed that one: it still holds `own` unread. */
+function isHeldPastFailure(walk: ReadWalk, turn: OpenTurn, own: number): boolean {
+  const endedAt = walk.endOrder.get(own) ?? Number.POSITIVE_INFINITY;
+  return turn.prompts.some(
+    (later) =>
+      later > own &&
+      walk.launchOf.get(later) === walk.launchOf.get(own) &&
+      walk.endings.get(later) === "refused" &&
+      (walk.endOrder.get(later) ?? -1) > endedAt,
+  );
+}
+
+function onEcho(walk: ReadWalk, message: string): void {
+  walk.echoed.add(message);
+  const given = [...walk.messageOf.keys()];
+  if (isTaken(walk, message, given) && !walk.read.has(message)) {
+    walk.found.push({ invariant: INVARIANT, subject: "an echo before agy read the message", about: message });
+  }
+}
+
+/**
+ * The turn's result: each message steered into it `agy` took is shown, unless `agy` stopped or lost it unread (the
+ * turn's last prompt or the message's own ending so, or its `agy` exited), or still holds it unread past a later
+ * prompt it failed; such a message is shown at its read in a later turn.
+ */
+function onResult(walk: ReadWalk, turn: OpenTurn): void {
+  const taken = turn.prompts.filter((prompt) => walk.endings.get(prompt) !== "refused");
+  const isCut = (prompt: number | undefined): boolean => UNREAD_ENDINGS.has(walk.endings.get(prompt ?? -1));
+  const isTurnCut = isCut(taken.at(-1));
+  const steered = new Set(
+    taken.map((prompt) => walk.messageOf.get(prompt) ?? "").filter((m) => m !== turn.opener),
+  );
+  const isUnshown = (message: string): boolean => {
+    const own = taken.findLast((prompt) => walk.messageOf.get(prompt) === message) ?? -1;
+    const isLost = walk.exited.has(walk.launchOf.get(own) ?? -1);
+    const isLetGo = isTurnCut || isCut(own) || isLost || isHeldPastFailure(walk, turn, own);
+    const isLeftUnread = isLetGo && !walk.read.has(message);
+    return !(walk.echoed.has(message) || isLeftUnread);
+  };
+  for (const message of [...steered].filter(isUnshown)) {
+    walk.found.push({
+      invariant: INVARIANT,
+      subject: "a result while a steered message was not shown",
+      about: message,
+    });
+  }
+}
+
+function onPrompt(walk: ReadWalk, event: Extract<TraceEvent, { readonly kind: "prompt" }>): void {
+  if (event.message === undefined) {
+    return;
+  }
+  walk.messageOf.set(event.prompt, event.message);
+  walk.launchOf.set(event.prompt, event.launch);
+  if (walk.gone.has(event.launch)) {
+    walk.lost.add(event.prompt);
+  }
+  walk.open ??= { opener: event.message, prompts: [] };
+  walk.open.prompts.push(event.prompt);
+}
+
+function onFrame(walk: ReadWalk, line: JsonRecord): void {
+  const echoed = echoOf(line);
+  if (echoed !== undefined) {
+    onEcho(walk, echoed);
+  }
+  const result = resultOf(line);
+  if (walk.open !== undefined && result?.uuid === walk.open.opener) {
+    onResult(walk, walk.open);
+    walk.open = undefined;
+  }
+}
+
+function onEvent(walk: ReadWalk, event: TraceEvent): void {
+  if (event.kind === "prompt") {
+    onPrompt(walk, event);
+  } else if (event.kind === "prompt_end") {
+    walk.endings.set(event.prompt, event.ending);
+    walk.endOrder.set(event.prompt, walk.endOrder.size);
+    if (event.ending === "done") {
+      onDone(walk, event.prompt);
+    }
+  } else if (event.kind === "exited" || event.kind === "closed") {
+    walk.gone.add(event.launch);
+    if (event.kind === "exited") {
+      walk.exited.add(event.launch);
+    }
+  } else if (event.kind === "read") {
+    walk.read.add(walk.messageOf.get(event.prompt) ?? "");
+  } else if (event.kind === "frame") {
+    onFrame(walk, event.line);
+  }
+}
+
+/** Every steered message echoed before `agy` read it, and every turn's result written while one was unshown. */
+function readViolations(trace: Trace): readonly Violation[] {
+  const walk: ReadWalk = {
+    messageOf: new Map(),
+    launchOf: new Map(),
+    endings: new Map(),
+    endOrder: new Map(),
+    exited: new Set(),
+    gone: new Set(),
+    lost: new Set(),
+    read: new Set(),
+    echoed: new Set(),
+    open: undefined,
+    found: [],
+  };
+  for (const event of trace) {
+    onEvent(walk, event);
+  }
+  return walk.found;
+}
+
+export { readViolations };

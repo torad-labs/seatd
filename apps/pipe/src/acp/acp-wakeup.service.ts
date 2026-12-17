@@ -1,6 +1,7 @@
 import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
+import { cutBodyOfRead } from "./acp-prompt-reads.policy.ts";
 import { forgetContextSize } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
@@ -71,6 +72,14 @@ function handleWakeupMessage(state: WakeupState, reports: TaskReports, step: Wak
   }
 }
 
+/** The start of the text a read `agy` cut short holds. */
+function cutOf(step: WakeupTranscriptStep): string | undefined {
+  if (step.kind !== "user_input") {
+    return undefined;
+  }
+  return cutBodyOfRead(step);
+}
+
 function handleUserTurnStep(
   state: WakeupState,
   reports: TaskReports,
@@ -85,7 +94,7 @@ function handleUserTurnStep(
   } else if (step.kind === "user_input" || isChatQuestionStep(step)) {
     clearReplySettleTimer(state);
     noteMessageRead(state, state.session.steer.unreadPrompts[0]);
-    observeInputRead(state.session, undefined);
+    observeInputRead(state.session, undefined, { cut: cutOf(step) });
   }
   if (step.kind === "tool_result" && live !== undefined && !isQuarantinedResult(state.session, step)) {
     let origin: string | undefined;

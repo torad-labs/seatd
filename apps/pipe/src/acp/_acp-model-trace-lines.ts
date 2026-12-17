@@ -1,11 +1,18 @@
-import type { TraceEvent } from "./_acp-model-trace.ts";
+import { messageText, type TraceEvent } from "./_acp-model-trace.ts";
 import type { JsonRecord } from "./acp.types.ts";
+import { userReplayFrame } from "./acp-frames.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
 
 /* The lines a hand-built session-model trace is made of, for testing the checker without the translator. */
 
 function frame(line: JsonRecord): TraceEvent {
   return { kind: "frame", line };
+}
+
+/** Desktop is shown message `uuid` as taken in: its echo. */
+function echo(uuid: string): TraceEvent {
+  const line = { type: "user", message: { role: "user", content: messageText(uuid) } };
+  return frame(userReplayFrame("session-1", line, { uuid }));
 }
 
 function answer(id: string, body: JsonRecord = {}): TraceEvent {
@@ -84,4 +91,4 @@ function withdrawal(id: string, uuid: string): readonly TraceEvent[] {
   return [{ kind: "control", id, request }, answer(id, body)];
 }
 
-export { answer, card, drawn, frame, refusal, result, stop, stoppedResult, withdrawal };
+export { answer, card, drawn, echo, frame, refusal, result, stop, stoppedResult, withdrawal };

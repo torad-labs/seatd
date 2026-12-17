@@ -1,5 +1,5 @@
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
-import { isPersonsMessage } from "./acp-stop-unsent.service.ts";
+import { isStoppable } from "./acp-stop-unsent.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 /*
@@ -8,7 +8,8 @@ import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
  * one steered before the Stop that `agy` refused, back in the queue (`retireRefusedSteer`) before the Stop or after
  * it, is answered once as stopped in its place in the queue, in the order sent, and never given to `agy`, with the
  * marks a Stop leaves on a message `agy` has not been given (`acp-stop-unsent.service.ts`). A steered message `agy`
- * took is the turn's and ends with it; a peer's or an inbox delivery's is not the person's, and is given again.
+ * read is the turn's and ends with it. One `agy` took and had not read is not stopped: `agy` keeps it, and it runs
+ * next (`acp-steer-read.service.ts`). A peer's or an inbox delivery's is not the person's, and is given again.
  */
 
 type TurnStop = NonNullable<AcpSessionState["promptStop"]>;
@@ -21,7 +22,7 @@ function isStoppedSteer(turn: TurnStop, entry: QueuedUserAction): boolean {
     order !== undefined &&
     order > turn.steersFrom &&
     order <= turn.steersUntil &&
-    isPersonsMessage(entry)
+    isStoppable(entry)
   );
 }
 

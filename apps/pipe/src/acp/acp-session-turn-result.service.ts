@@ -11,6 +11,7 @@ import { describeError } from "./acp-error.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { contextUsedOf, noteStepUsage } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { settleSteersAtTurnEnd } from "./acp-steer-read.service.ts";
 
 /* A Desktop turn's result: its usage, and the result line that ends the turn for Desktop. */
 
@@ -47,6 +48,8 @@ async function endPromptTurn(
   options: { readonly answer: AcpAnswer; readonly uuid: string; readonly durationMs: number },
 ): Promise<void> {
   const { answer, durationMs } = options;
+  // What was given in the turn is shown, or run next, before the result says the turn ended.
+  settleSteersAtTurnEnd(state, live, answer);
   const window = state.contextWindowOverride ?? live.roster.contextWindow;
   if (answer.kind === "result") {
     live.drawer.endTurn({

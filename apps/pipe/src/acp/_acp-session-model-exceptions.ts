@@ -9,9 +9,10 @@ import { violationsOf } from "./_acp-session-model-checks.ts";
 import {
   isCancelledAsSuccess,
   isOpenerRefusedAfterSteer,
-  isOpenerResentOverSteer,
+  isOpenerResentAfterRead,
+  isReadSteerLostToRelaunch,
   isSentNowAhead,
-  isSteerLostToRelaunch,
+  isSteerHeldPastFailure,
 } from "./_acp-session-model-conditions.ts";
 import type { ModelOp } from "./_acp-session-model-ops.ts";
 import type { AcpSessionDeps } from "./acp.types.ts";
@@ -25,7 +26,7 @@ import type { AcpSessionDeps } from "./acp.types.ts";
  * excused here only so the model can keep checking everything else.
  */
 
-const REVIVE_CITE = "executePromptTurn, canReviveEndedPrompt, reviveAndResendPrompt, submitSteer";
+const REVIVE_CITE = "executePromptTurn, canReviveEndedPrompt, reviveAndResendPrompt";
 
 const EXCEPTIONS: readonly Exception[] = [
   {
@@ -33,25 +34,31 @@ const EXCEPTIONS: readonly Exception[] = [
     subject: "a steered message agy lost, in a turn that ended as a success",
     verdict: "defect",
     why:
-      "When agy ends before answering a turn that drew nothing, the translator sends the turn's opening message to " +
-      "the next agy (reviveAndResendPrompt) but not the messages steered into that turn (steerQueuedUser), whose " +
-      "prompts ended with the old agy. Desktop was shown them, and the turn ends with a success result: they are " +
-      "dropped without a word. #87.",
+      "The same revive, when agy had read a message steered into the turn before it ended: the translator gives the " +
+      "turn's opening message to the next agy (reviveAndResendPrompt), and the turn ends with a success, while the " +
+      "steered message agy read, and may not have acted on, is neither given again nor reported. #87.",
     cite: REVIVE_CITE,
-    holdsFor: isSteerLostToRelaunch,
-    minimal: [{ kind: "user" }, { kind: "user" }, { kind: "exit" }],
+    holdsFor: isReadSteerLostToRelaunch,
+    minimal: [
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "read", isCut: false },
+      { kind: "exit", isPromptFirst: false },
+    ],
   },
   {
-    invariant: "a message reaches agy again only after agy refused or lost it",
+    invariant:
+      "a message reaches agy again only after agy refused or lost it, or was stopped before reading it",
     subject: "after agy took its earlier prompt",
     verdict: "defect",
     why:
-      "The same revive, when agy had already answered the turn's opening message and only a steered prompt was " +
-      "open when it ended: the opening message is given to the next agy a second time, so agy runs it twice, while " +
-      "the steered message it never answered is dropped. #87.",
+      "When agy ends before a turn drew anything, the translator gives the turn's opening message to the next agy. " +
+      "When agy had read that message and answered its prompt as a message was steered in, it is given a second " +
+      "time, so agy runs it twice; the steered message it had not read goes to the next agy after it. #87.",
     cite: REVIVE_CITE,
-    holdsFor: isOpenerResentOverSteer,
-    minimal: [{ kind: "user" }, { kind: "user" }, { kind: "exit" }],
+    holdsFor: isOpenerResentAfterRead,
+    minimal: [{ kind: "user" }, { kind: "read", isCut: false }, { kind: "user" }, { kind: "exit" }],
   },
   {
     invariant: "a Desktop control request is answered by the end",
@@ -125,6 +132,45 @@ const EXCEPTIONS: readonly Exception[] = [
       { kind: "answer", pick: 0, isAllowed: false },
     ],
     flags: { model: OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL, effort: "low" },
+  },
+  {
+    invariant: "a message agy refused or lost is given to it again, or its turn's result is an error",
+    subject: "a steered message agy refused, in a turn that ended as a success",
+    verdict: "defect",
+    why:
+      "When a steered message's request fails after agy took it (an internal error rather than a refusal at the " +
+      "door) and agy's transcript shows it read the message, the translator does not give it again, since agy has " +
+      "it (retireSteer, withdrawReadSteer), and the turn ends on the answer to the prompt before it, a success: the " +
+      "person is not told the message failed. Found by the model's read operation; reported with the steered-message " +
+      "read change.",
+    cite: "retireSteer, settledPromptAnswer, endPromptTurn",
+    holdsFor: isSteerHeldPastFailure,
+    minimal: [
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "read", isCut: false },
+      { kind: "finish", end: "failed" },
+    ],
+  },
+  {
+    invariant:
+      "a steered message agy refused in a turn a Stop ended is answered once as stopped and never given to agy again",
+    subject: "a refused steer of a stopped turn, never answered as stopped",
+    verdict: "defect",
+    why:
+      "The same message, failed and read, in a turn the person stopped: the translator takes it as one agy has " +
+      "(retireSteer, withdrawReadSteer), so it gets no answer saying it was stopped.",
+    cite: "retireSteer, settledPromptAnswer, endPromptTurn",
+    holdsFor: isSteerHeldPastFailure,
+    minimal: [
+      { kind: "user", priority: "later" },
+      { kind: "user" },
+      { kind: "interrupt" },
+      { kind: "read", isCut: true },
+      { kind: "read", isCut: false },
+      { kind: "finish", end: "failed" },
+    ],
   },
   {
     invariant: "messages first reach agy in the order Desktop sent them",

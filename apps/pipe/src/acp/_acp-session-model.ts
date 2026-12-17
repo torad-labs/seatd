@@ -4,6 +4,7 @@ import { requestBodyForSubtype } from "./_acp-conformance-helpers.ts";
 import { controlLine } from "./_acp-fake.ts";
 import { type LaunchFlags, OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
 import { END_TURN } from "./_acp-model-launch.ts";
+import { readNext } from "./_acp-model-reads.ts";
 import { cardIdOf, framesOf, messageText } from "./_acp-model-trace.ts";
 import {
   closeInput,
@@ -261,6 +262,8 @@ function applyAgent(run: ModelRun, op: ModelOp): void {
     exitAgent(run.world, op.isPromptFirst);
   } else if (op.kind === "deliver") {
     deliverAnswers(run.world);
+  } else if (launch !== undefined && op.kind === "read") {
+    readNext(run.world.reads, run.world.trace, { launch: launch.index, isCut: op.isCut });
   } else if (op.kind === "start") {
     run.world.canStart = op.canStart;
   } else if (op.kind === "slow_open") {
@@ -281,6 +284,7 @@ function applyAgent(run: ModelRun, op: ModelOp): void {
 
 const AGENT_OPS: ReadonlySet<ModelOp["kind"]> = new Set([
   "update",
+  "read",
   "ask",
   "finish",
   "deliver",

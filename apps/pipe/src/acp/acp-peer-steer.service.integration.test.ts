@@ -1,8 +1,10 @@
 import { afterAll, expect, test } from "bun:test";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
 import { controlLine, findControlReply, updateEnvelope } from "./_acp-fake.ts";
+import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
 import { type SceneOptions, startPeerSession, TURN_END } from "./_acp-peer-session-scene.ts";
+import { readStepOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, wireObject } from "./acp-json.policy.ts";
@@ -59,11 +61,13 @@ function foregroundBuild(): JsonRecord {
   });
 }
 
-test("a peer steers immediately but stays behind the foreground tool result on Desktop and disk", async () => {
+test("a peer steers immediately but stays behind the foreground tool result and agy's read, on Desktop and disk", async () => {
   const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const transcript = createFakeWakeupWatch();
   const world = await startSession({
     firstPrompt: firstPrompt.promise,
     canSteer: true,
+    wakeupWatch: transcript.port,
   });
   const sender = await receivePeerReceipt(world.root);
   try {
@@ -89,6 +93,9 @@ test("a peer steers immediately but stays behind the foreground tool result on D
     world.agy.emit(
       updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId: TOOL_ID, status: "completed" }),
     );
+    await waitUntil(() => toolAndPeerOrder(world.harness.emitted).includes("tool_result"));
+    expect(toolAndPeerOrder(world.harness.emitted)).not.toContain("peer");
+    transcript.emit(readStepOf(world.agy, 2));
     await waitUntil(() => toolAndPeerOrder(world.harness.emitted).includes("peer"));
     expect(toolAndPeerOrder(world.harness.emitted)).toEqual(TOOL_ORDER);
   } finally {

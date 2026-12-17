@@ -3,6 +3,7 @@ import { observePromptRead } from "./acp-inbox-cancel.service.ts";
 import { withdrawReadSteer } from "./acp-inbox-steer.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { createPromptReads } from "./acp-prompt-reads.policy.ts";
+import { noteSteerRead } from "./acp-steer-read.service.ts";
 import { chatQuestionReadOf } from "./acp-wakeup.policy.ts";
 import {
   clearAcpIdleTimer,
@@ -32,10 +33,12 @@ function watchConversation(
     // Counted against the old conversation's steps, every early step of this one would look already seen.
     state.lastSeenStepIndex = undefined;
     state.watchedConversation = live.acpSessionId;
+    // Only this conversation's prompts can be read. An `agy` that resumes the same one still holds, on disk, what the
+    // one before it was given and had not read, and reads it with its next prompt (agy 1.5.32), so that is kept.
+    state.session.steer.reads = createPromptReads();
+    state.session.steer.parked = [];
   }
   watchedGenerations.set(state, live.connection.generation);
-  // A prompt given to an `agy` that is gone will not be read: only this conversation's prompts can be.
-  state.session.steer.reads = createPromptReads();
   state.watcher = state.session.deps.wakeupWatch?.watch({ agySessionId: live.acpSessionId, onStep });
 }
 
@@ -99,6 +102,7 @@ function observeStepRead(state: WakeupState, step: WakeupTranscriptStep): string
   }
   if (readPrompt !== undefined) {
     withdrawReadSteer(state.session, readPrompt);
+    noteSteerRead(state.session, readPrompt);
   }
   return readPrompt;
 }

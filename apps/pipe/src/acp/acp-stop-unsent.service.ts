@@ -27,6 +27,14 @@ function isPersonsMessage(entry: QueuedUserAction): boolean {
   return entry.peerDelivery === undefined && !isInboxEntry(entry) && isTypedTurn(entry);
 }
 
+/**
+ * True for a message a Stop can reach before `agy` has it: the person's, unless `agy` already holds it unread
+ * (`isHeldByAgy`), which no Stop takes back from `agy`.
+ */
+function isStoppable(entry: QueuedUserAction): boolean {
+  return isPersonsMessage(entry) && entry.isHeldByAgy !== true;
+}
+
 /** Desktop's `interrupt` while no turn runs: marks the person's messages `agy` has not been given as stopped. */
 function stopUnsentMessages(state: AcpSessionState): void {
   if (isTurnInProgress(state)) {
@@ -41,7 +49,7 @@ function stopUnsentMessages(state: AcpSessionState): void {
       waiting.push(action);
     }
   }
-  for (const entry of waiting.filter(isPersonsMessage)) {
+  for (const entry of waiting.filter(isStoppable)) {
     state.stoppedMessages ??= new Set();
     state.stoppedMessages.add(entry.uuid);
   }
@@ -140,6 +148,7 @@ export {
   isAnsweredAsStopped,
   isMessageAhead,
   isPersonsMessage,
+  isStoppable,
   priorityNowPlaceOf,
   sendNowBarrierOf,
   stopUnsentMessages,

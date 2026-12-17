@@ -16,6 +16,8 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * A `too_late` answer moves nothing, which the order the messages reach `agy` in already holds; it is the wrong answer
  * on the message that is the next to run, waiting for no message before it, while a turn is open or while `agy` is open
  * with no request unanswered, so nothing can have taken it: there, nothing stood in the way of `applied`. A message
+ * given to `agy` that Desktop was not yet shown as taken in (its echo, at `agy`'s read) is still before it: `agy` has
+ * not read it, and a Stop for the message sent now makes it the next turn (`settleSteersAtTurnEnd`). A message
  * whose hooks were heard from is left out, since they may hold it behind a change (the generated model runs none).
  */
 
@@ -48,6 +50,8 @@ interface SendNowWalk {
   isAgyOpen: boolean;
   /** Messages whose UserPromptSubmit hooks were heard from. */
   readonly hooked: Set<string>;
+  /** Messages Desktop was shown as taken in: their echo, the `isReplay` user line. */
+  readonly shown: Set<string>;
   open: OpenTurn | undefined;
   /** Messages whose UserPromptSubmit hooks are deciding. */
   readonly deciding: Set<string>;
@@ -76,7 +80,9 @@ function isWaiting(walk: SendNowWalk, message: string): boolean {
 
 /** A `too_late` on the next message to run, which nothing can have taken (see the header). */
 function onTooLate(walk: SendNowWalk, uuid: string): void {
-  const isNext = walk.sent.find((message) => isWaiting(walk, message)) === uuid;
+  const isAhead = (message: string): boolean =>
+    !(walk.shown.has(message) || walk.settled.has(message) || message === walk.open?.opener);
+  const isNext = isWaiting(walk, uuid) && walk.sent.find(isAhead) === uuid;
   const canBeTaken = walk.open === undefined && (!walk.isAgyOpen || walk.unanswered.size > 0);
   if (isNext && !canBeTaken && !walk.hooked.has(uuid)) {
     report(walk, "it was answered too late while it was the next message to run", uuid);
@@ -105,6 +111,9 @@ function onResult(walk: SendNowWalk, result: NonNullable<ReturnType<typeof resul
 }
 
 function onFrame(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind: "frame" }>): void {
+  if (event.line.type === "user" && event.line.isReplay === true) {
+    walk.shown.add(stringField(event.line, "uuid") ?? "");
+  }
   const result = resultOf(event.line);
   if (result !== undefined) {
     walk.settled.add(result.uuid ?? "");
@@ -218,6 +227,7 @@ function sendNowViolations(trace: Trace): readonly Violation[] {
     unanswered: new Set(),
     isAgyOpen: false,
     hooked: new Set(),
+    shown: new Set(),
     open: undefined,
     deciding: new Set(),
     asked: new Map(),

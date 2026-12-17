@@ -37,6 +37,12 @@ interface QueuedUserAction {
    * the person's message whose turn was running (none for work `agy` began itself). A later turn is not stopped.
    */
   readonly stopsFor?: { readonly work: QueuedUserAction | undefined } | undefined;
+  /**
+   * Set on a person's message `agy` was given and had not read when its turn was stopped or `agy` exited. `agy` keeps
+   * such a message and delivers it with the next prompt of its conversation (agy 1.5.32), so it is given again as the
+   * next turn, shown at `agy`'s read (`acp-steer-read.service.ts`), and never stopped, withdrawn or sent now.
+   */
+  readonly isHeldByAgy?: true | undefined;
 }
 
 /**
@@ -82,8 +88,31 @@ interface TurnSteerState {
   readonly openForegroundTools: Map<string, OpenTool>;
   /** What ties a command of the turn `agy` sent to the background to its call. */
   readonly background: BackgroundTies;
-  /** Messages already steered into `agy` that Desktop is shown once no foreground tool awaits its result. */
+  /**
+   * Messages given to `agy` in the running turn that Desktop has not been shown, in the order given. Each is shown once
+   * `agy` has read it and no foreground tool awaits its result, never ahead of an earlier one (`showSteered`).
+   */
   readonly unshown: QueuedUserAction[];
+  /** The messages of `unshown` `agy` has read: its transcript showed the read, or its finished turn says so. */
+  readonly readSteers: Set<string>;
+  /**
+   * True once `agy` finished the turn: it answered the turn's newest prompt `end_turn`, which it does only once it has
+   * read every prompt it was given. An `end_turn` on a prompt a newer one had replaced is `agy` making way for that
+   * one, not a finish, and says nothing of the reads.
+   */
+  isFinishedByAgy: boolean;
+  /**
+   * The turn's prompts the `agy` holding them was gone before answering (`ended`). It parked what it had not read of
+   * them on disk, for the `agy` resuming its conversation; a steered message among them is given again even when the
+   * turn went on with such an `agy` and failed a later prompt.
+   */
+  readonly endedPrompts: Set<string>;
+  /**
+   * The messages whose last prompt `agy` turned away, saying it never took it (`isPromptNotAdmitted`). Every other
+   * prompt `agy` keeps in its queue until it reads it, through a failure, a Stop and an exit too, so a message given
+   * again is a second copy unless its last one was turned away (`sendUserPrompt`).
+   */
+  readonly turnedAway: Set<string>;
   readonly inboxPrompts: Map<string, InboxPrompt>;
   activePrompt: ActivePrompt | undefined;
   /**
@@ -95,6 +124,12 @@ interface TurnSteerState {
    * request failed any other way stays, since `agy` may yet read it, though the turn no longer waits for that.
    */
   unreadPrompts: string[];
+  /**
+   * The prompts `agy` had not read when the last turn ended without its finish (stopped, past a failed prompt, or
+   * exited). `agy` keeps them and reads them first with the next prompt of its conversation, also after it is resumed
+   * (agy 1.5.32), so the next turn waits on them too.
+   */
+  parked: string[];
   /**
    * The prompts given to this `agy` conversation whose read its transcript has not shown, each with the text that read
    * will hold (`acp-prompt-reads.policy.ts`), by which a read is matched to its prompt. It outlives the turn, so a read

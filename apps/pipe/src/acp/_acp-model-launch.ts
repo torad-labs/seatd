@@ -1,5 +1,6 @@
 import { createFakeAgy, type FakeAgy } from "./_acp-fake.ts";
 import { answerConfig, type Held, MODEL_ROSTER, startingHeld } from "./_acp-model-config.ts";
+import { forgetUnread, keepUnread, type ModelReads, noteTaken } from "./_acp-model-reads.ts";
 import { endingOf, messageOfPrompt, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import type { AcpAnswer, AcpConnection, AcpSessionDeps, JsonRecord, JsonValue } from "./acp.types.ts";
 
@@ -81,6 +82,8 @@ interface LaunchWorld {
   canStart: boolean;
   /** Whether `agy` holds its answer to an open or a change of settings until the model delivers it. */
   isOpenSlow: boolean;
+  /** What `agy` has read of the prompts it took, and its transcript (`_acp-model-reads.ts`). */
+  readonly reads: ModelReads;
 }
 
 function endPrompt(world: Pick<LaunchWorld, "trace">, open: OpenPrompt, answer: AcpAnswer): void {
@@ -113,8 +116,17 @@ function deliver(world: Pick<LaunchWorld, "trace">, launch: Launch): void {
   }
 }
 
-/** `agy` ends the running prompt with `answer`, and the translator reads it and all written before it. */
-function finishRunning(world: Pick<LaunchWorld, "trace">, launch: Launch, answer: AcpAnswer): void {
+/**
+ * `agy` ends the running prompt with `answer`, and the translator reads it and all written before it. Stopped, it keeps
+ * what it had not read; done, it has read all.
+ */
+function finishRunning(world: Pick<LaunchWorld, "trace" | "reads">, launch: Launch, answer: AcpAnswer): void {
+  const ending = endingOf(answer);
+  if (ending === "cancelled") {
+    keepUnread(world.reads, launch.index);
+  } else if (ending === "done") {
+    forgetUnread(world.reads, launch.index);
+  }
   for (const open of launch.running.splice(0)) {
     launch.written.push({ open, answer });
   }
@@ -159,6 +171,7 @@ function takePrompt(world: LaunchWorld, launch: Launch, params: JsonRecord): Pro
   for (const steeredInto of launch.running.splice(0)) {
     launch.written.push({ open: steeredInto, answer: END_TURN });
   }
+  noteTaken(world.reads, launch.index, { prompt: open.prompt, params });
   launch.running.push(open);
   return open.answer.promise;
 }
@@ -262,6 +275,7 @@ function launchAgy(world: LaunchWorld): FakeAgy {
       },
       close: (): void => {
         launch.isClosed = true;
+        keepUnread(world.reads, index);
         world.trace.push({ kind: "closed", launch: index });
         const held = [...launch.written.splice(0).map(({ open }) => open), ...launch.running.splice(0)];
         for (const open of held) {

@@ -6,6 +6,7 @@ import { isInboxEntry, notePromptSent } from "./acp-inbox-cancel.service.ts";
 import { recordField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { bridgeGuidanceBlockOf, promptBlocksOf } from "./acp-prompt-blocks.policy.ts";
+import { withPromptCopy } from "./acp-prompt-reads.policy.ts";
 import { noteFirstPrompt } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { expandedContentOf, hasExpandableSkillInvocation } from "./acp-skill-invocation.policy.ts";
@@ -16,7 +17,8 @@ import { isTypedTurn } from "./acp-typed-turn.policy.ts";
 
 /*
  * Turns one queued Desktop user message into what `agy` and Desktop see: the queue `dequeue` record, the user
- * replay frame and transcript line (once per message, even when a refused steer re-queues it), and the
+ * replay frame and transcript line (once per message, even when a refused steer re-queues it; for a message steered
+ * into a running turn, once `agy` has read it, `acp-steer-read.service.ts`), and the
  * `session/prompt` blocks with the bridge's one-shot guidance and cross-model handoff context prepended, and a
  * typed Claude skill given as its body (`acp-skill-invocation.policy.ts`): what was typed expands, decided on
  * Desktop's content as sent and only when the user typed it (`acp-typed-turn.policy.ts`), before the content is
@@ -164,8 +166,15 @@ function sendUserPrompt(
   if (state.dispatching?.entry === entry) {
     state.dispatching.phase = "given";
   }
-  // Before it goes: `agy` may write that it read the prompt at any moment after.
-  notePromptSent(state, entry.uuid, prompt);
+  // Before it goes: `agy` may write that it read the prompt at any moment after. A message given again whose earlier
+  // copy `agy` has not read is read twice: `agy` keeps a prompt it took until it reads it, through a Stop and an exit
+  // (agy 1.5.32), and is taken to keep one it failed, since nothing says it let it go. Only one it turned away, saying
+  // it never took it, is not in its queue.
+  if (state.steer.turnedAway.delete(entry.uuid)) {
+    notePromptSent(state, entry.uuid, prompt);
+  } else {
+    state.steer.reads = withPromptCopy(state.steer.reads, entry.uuid, prompt);
+  }
   const answered = live.connection.request("session/prompt", { sessionId: live.acpSessionId, prompt });
   void answered.then(
     (answer: AcpAnswer): void => settleRosterAt(state, answer),
@@ -204,17 +213,30 @@ function takeUnshownSteer(steer: TurnSteerState, entry: QueuedUserAction): boole
   return true;
 }
 
-/** Keep confirmed and displayed distinct: a foreground tool's result must precede its steered peer user line. */
-function showSteered(state: AcpSessionState): void {
-  const { live } = state;
-  if (live === undefined || state.steer.openForegroundTools.size > 0) {
+/** True once `entry` may be shown: `agy` read it, or Desktop was already shown it. */
+function isReadSteer(steer: TurnSteerState, entry: QueuedUserAction): boolean {
+  return steer.readSteers.has(entry.uuid) || wasPresented(entry);
+}
+
+/**
+ * Shows Desktop each message given to `agy` that `agy` has read, in the order given: its `dequeue` record and its echo,
+ * after the text `agy` said before it. None is shown ahead of an earlier one `agy` has not read, nor while a foreground
+ * tool's result, which comes first, is still to be drawn.
+ */
+function showSteered(state: AcpSessionState, live: LiveSession | undefined = state.live): void {
+  const { steer } = state;
+  if (live === undefined || steer.openForegroundTools.size > 0) {
     return;
   }
-  for (const entry of state.steer.unshown.splice(0)) {
+  let [next] = steer.unshown;
+  while (next !== undefined && isReadSteer(steer, next)) {
+    steer.unshown.shift();
+    steer.readSteers.delete(next.uuid);
     live.drawer.flushOpenMessage("end_turn");
-    presentUserEntry(state, live, entry).catch((error: unknown): void =>
+    presentUserEntry(state, live, next).catch((error: unknown): void =>
       state.deps.log(`seatd-pipe: could not write a steered user message's line: ${describeError(error)}`),
     );
+    [next] = steer.unshown;
   }
 }
 

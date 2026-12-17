@@ -10,6 +10,7 @@ import {
   withdrawnOf,
 } from "./_acp-model-trace.ts";
 import { CONFIG_SITUATIONS, configSituationsOf } from "./_acp-session-config-coverage.ts";
+import { READ_SITUATIONS, readSituationsOf } from "./_acp-session-read-coverage.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
@@ -17,7 +18,7 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * The situations the generated model must reach to be worth its runs, each read from a run's trace: the interleavings
  * where an ordering bug would live. The coverage test counts, over a fixed seed, how many runs reach each one. Each
  * is counted only in the state the invariant it feeds is about. The model picker's are in
- * `_acp-session-config-coverage.ts`.
+ * `_acp-session-config-coverage.ts`, and a steered message's read's in `_acp-session-read-coverage.ts`.
  */
 
 const SITUATIONS = [
@@ -44,6 +45,7 @@ const SITUATIONS = [
   "a Desktop request id used twice",
   "an agy request id used twice",
   ...CONFIG_SITUATIONS,
+  ...READ_SITUATIONS,
 ] as const;
 type Situation = (typeof SITUATIONS)[number];
 
@@ -260,7 +262,7 @@ function situationsOf(trace: Trace): ReadonlySet<Situation> {
   for (const event of trace) {
     onEvent(walk, event);
   }
-  for (const situation of configSituationsOf(trace)) {
+  for (const situation of [...configSituationsOf(trace), ...readSituationsOf(trace)]) {
     walk.reached.add(situation);
   }
   return walk.reached;

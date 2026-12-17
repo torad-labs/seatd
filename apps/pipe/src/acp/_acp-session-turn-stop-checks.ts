@@ -9,7 +9,9 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  *   (`reviveAndResendPrompt`);
  * - the turn's result says it was stopped (stop reason `cancelled`, not an error) when `agy` was lost holding its last
  *   prompt; when `agy` answered that prompt itself, whether it finished or stopped is its word, which the outcome rules
- *   judge. A stopped result tells Desktop the turn's messages `agy` was lost holding were stopped, steered ones too;
+ *   judge. A stopped result tells Desktop the turn's messages `agy` was lost holding were stopped, steered ones it had
+ *   read too; a steered one it had not read is not stopped but given to `agy` again, as the next turn
+ *   (`settleSteersAtTurnEnd`);
  * - each message steered into the turn before the Stop that `agy` refused is the person's, shown inside the turn: it
  *   gets one result of its own saying it was stopped and is never given to `agy` again, wherever its refusal came.
  * Send now answered `applied` while a turn is open stops that turn too, to run its message next: when `agy` was lost
@@ -30,6 +32,9 @@ interface TurnStops {
   readonly lastOfTurn: Map<string, number>;
   readonly lastPrompt: Map<string, number>;
   readonly endings: Map<number, PromptEnding>;
+  /** The message each prompt carried, and the messages `agy`'s transcript showed it read. */
+  readonly messageOf: Map<number, string>;
+  readonly read: Set<string>;
   /** Steered messages `agy` refused in a turn a Stop ended, each owed a stopped answer of its own. */
   readonly owedSteers: Set<string>;
   readonly stopped: Set<string>;
@@ -46,6 +51,8 @@ function createTurnStops(stopped: Set<string>): TurnStops {
     lastOfTurn: new Map(),
     lastPrompt: new Map(),
     endings: new Map(),
+    messageOf: new Map(),
+    read: new Set(),
     owedSteers: new Set(),
     stopped,
     sendNows: new Set(),
@@ -72,6 +79,7 @@ function onPrompt(
   turns.members.set(turn, new Set([...(turns.members.get(turn) ?? []), event.message]));
   turns.lastOfTurn.set(turn, event.prompt);
   turns.lastPrompt.set(event.message, event.prompt);
+  turns.messageOf.set(event.prompt, event.message);
 }
 
 /** The result of a turn a Stop ended: what it owes its refused steers, and what it must say when `agy` was lost. */
@@ -104,9 +112,10 @@ function onResult(turns: TurnStops, event: TraceEvent, opener: string): void {
   });
 }
 
-/** The messages of `opener`'s turn `agy` was lost holding, told stopped by a result saying so. */
+/** The messages of `opener`'s turn `agy` was lost holding, told stopped by a result saying so, but steered unread ones. */
 function tellLost(turns: TurnStops, opener: string): void {
-  const isLost = (message: string): boolean => endingOf(turns, turns.lastPrompt.get(message)) === "ended";
+  const isLost = (message: string): boolean =>
+    endingOf(turns, turns.lastPrompt.get(message)) === "ended" && turns.read.has(message);
   for (const message of [opener, ...[...(turns.members.get(opener) ?? [])].filter(isLost)]) {
     turns.stopped.add(message);
   }
@@ -140,6 +149,8 @@ function noteTurnStop(turns: TurnStops, event: TraceEvent, opener: string | unde
     onPrompt(turns, event, opener);
   } else if (event.kind === "prompt_end") {
     turns.endings.set(event.prompt, event.ending);
+  } else if (event.kind === "read") {
+    turns.read.add(turns.messageOf.get(event.prompt) ?? "");
   } else if (opener !== undefined && event.kind === "control" && event.request.subtype === "interrupt") {
     turns.ended.set(opener, new Set(turns.members.get(opener)));
   } else if (opener !== undefined) {

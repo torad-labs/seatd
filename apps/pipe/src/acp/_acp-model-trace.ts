@@ -35,6 +35,8 @@ type TraceEvent =
       readonly message: string | undefined;
     }
   | { readonly kind: "prompt_end"; readonly prompt: number; readonly ending: PromptEnding }
+  /** `agy`'s transcript shows it read prompt number `prompt`, in a step it cut short (`isCut`) or whole. */
+  | { readonly kind: "read"; readonly launch: number; readonly prompt: number; readonly isCut: boolean }
   /** `agy` sent a request. */
   | { readonly kind: "ask"; readonly launch: number; readonly id: number; readonly method: string }
   /** The translator answered a request of `agy`, on that launch's connection. */

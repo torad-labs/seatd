@@ -16,7 +16,8 @@ import {
  * one sent "later", which waits unsteered for the running turn's end, withdrawing one and Send now on one, answers to question cards, junk lines, interrupts and closing its input; the
  * model picker's requests (a model the roster offers or one it does not, a thinking level, which the model then holding
  * may not offer, and a read of the settings); `agy`'s updates of every kind, its requests (some under an id it already
- * used), ending the prompt it runs, the translator reading what `agy` wrote, exiting on its own, failing to start when
+ * used), ending the prompt it runs, the translator reading what `agy` wrote, `agy` reading a prompt it took (its
+ * transcript's step, whole or cut short), exiting on its own, failing to start when
  * the session next starts it, and being slow to answer an open or a change of settings. Each run also draws what
  * Desktop launched the session with: a model the roster offers or not, and no effort or one the model may not offer.
  */
@@ -68,6 +69,8 @@ type ModelOp =
   | { readonly kind: "finish"; readonly end: PromptEnd }
   /** The translator reads the answers `agy` wrote and it has not read yet: refusals at the door and steered-into prompts. */
   | { readonly kind: "deliver" }
+  /** `agy` reads the next prompt it took, its transcript showing the read whole or cut short (`_acp-model-reads.ts`). */
+  | { readonly kind: "read"; readonly isCut: boolean }
   /**
    * `agy` exits on its own. A real exit ends every request it held at once, in no order the translator can rely on:
    * `isPromptFirst` ends the running prompt before a change of settings in flight, so either can revive `agy` first.
@@ -158,6 +161,16 @@ const modelOpArb: fc.Arbitrary<ModelOp> = fc.oneof(
     arbitrary: fc.record({ kind: fc.constant("finish" as const), end: fc.constantFrom(...PROMPT_ENDS) }),
   },
   { weight: SOMETIMES, arbitrary: plain("deliver") },
+  {
+    weight: OFTEN,
+    arbitrary: fc.record({
+      kind: fc.constant("read" as const),
+      isCut: fc.oneof(
+        { weight: OFTEN, arbitrary: fc.constant(false) },
+        { weight: 1, arbitrary: fc.constant(true) },
+      ),
+    }),
+  },
   {
     weight: 1,
     arbitrary: fc.record({ kind: fc.constant("exit" as const), isPromptFirst: fc.boolean() }),

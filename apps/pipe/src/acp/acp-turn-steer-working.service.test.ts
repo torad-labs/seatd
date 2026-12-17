@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { updateEnvelope } from "./_acp-fake.ts";
 import {
+  agyReads,
   countOf,
   createSteerableAgy,
   isReplayOf,
@@ -14,10 +15,10 @@ import type { AcpAnswer } from "./acp.types.ts";
 
 /*
  * A peer message sent while `agy` is in the middle of a command goes to `agy` at once, and Desktop is shown it after
- * that command's result, where `agy` reads it too: never between the call and its result.
+ * that command's result, once `agy` reads it: never between the call and its result, nor before the read.
  */
 
-test("a message sent while a command runs reaches agy at once and is shown after that command's result", async () => {
+test("a message sent while a command runs reaches agy at once and is shown after that command's result and agy's read", async () => {
   const firstPrompt = Promise.withResolvers<AcpAnswer>();
   const secondPrompt = Promise.withResolvers<AcpAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => {
@@ -45,6 +46,9 @@ test("a message sent while a command runs reaches agy at once and is shown after
       rawOutput: "ok",
     }),
   );
+  await waitUntil(() => JSON.stringify(world.harness.emitted).includes('"tool_use_id":"cmd-1"'));
+  const shownBeforeTheRead = countOf(world.harness.emitted, isReplayOf("u-2"));
+  agyReads(world, 2);
   await waitUntil(() => countOf(world.harness.emitted, isReplayOf("u-2")) === 1);
   secondPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
   await waitUntil(() => world.harness.emitted.some((line) => line.type === "result"));
@@ -61,6 +65,7 @@ test("a message sent while a command runs reaches agy at once and is shown after
   const followUpAt = records.findIndex((line) => line.uuid === "u-2");
   expect(JSON.stringify(promptCalls(agy)[1]?.prompt)).toContain("Also check linux");
   expect(shownWhileRunning).toBe(0);
+  expect(shownBeforeTheRead).toBe(0);
   expect(callAt).toBeGreaterThanOrEqual(0);
   expect(resultAt).toBe(callAt + 1);
   expect(followUpAt).toBeGreaterThan(resultAt);

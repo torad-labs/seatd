@@ -12,50 +12,87 @@ interface PromptGiven {
   readonly message: string | undefined;
 }
 
-/**
- * The turns `agy` exited in before answering a message steered into them, whose opening message was sent to a later
- * `agy` while the steered one never was: each as its steered and its opening message.
- */
-function steersLostToRelaunch(
-  trace: Trace,
-): readonly { readonly steered: string | undefined; readonly opener: string | undefined }[] {
+/** What a run's trace says of `agy`'s prompts: each given, how each ended, which were read, and which `agy`s exited. */
+interface PromptFacts {
+  readonly prompts: readonly PromptGiven[];
+  readonly endings: ReadonlyMap<number, string>;
+  /** Each prompt read, with the launch whose `agy` read it: one kept unread is read by a later `agy`. */
+  readonly read: ReadonlyMap<number, number>;
+  readonly exited: ReadonlySet<number>;
+}
+
+function promptFactsOf(trace: Trace): PromptFacts {
   const exited = new Set<number>();
+  const read = new Map<number, number>();
   const endings = new Map<number, string>();
   const prompts: PromptGiven[] = [];
   for (const event of trace) {
     if (event.kind === "exited") {
       exited.add(event.launch);
+    } else if (event.kind === "read") {
+      read.set(event.prompt, event.launch);
     } else if (event.kind === "prompt_end") {
       endings.set(event.prompt, event.ending);
     } else if (event.kind === "prompt") {
       prompts.push(event);
     }
   }
-  const isGivenLater = (given: PromptGiven): boolean =>
-    prompts.some((later) => later.message === given.message && later.prompt > given.prompt);
-  const lost = prompts.filter(
-    (given) => exited.has(given.launch) && endings.get(given.prompt) === "ended" && !isGivenLater(given),
-  );
-  return lost.flatMap((steered) =>
-    prompts
-      .filter(
-        (opener) =>
-          opener.launch === steered.launch &&
-          opener.prompt < steered.prompt &&
-          prompts.some((resent) => resent.message === opener.message && resent.launch > steered.launch),
-      )
-      .map((opener) => ({ steered: steered.message, opener: opener.message })),
+  return { prompts, endings, read, exited };
+}
+
+/** Whether `agy` on `launch` read a prompt carrying `message`, given to it or kept from the `agy` before it. */
+function isReadOn(facts: PromptFacts, launch: number, message: string | undefined): boolean {
+  return facts.prompts.some((given) => given.message === message && facts.read.get(given.prompt) === launch);
+}
+
+/**
+ * Message `uuid` opened a turn on an `agy` that read it, answered its prompt as a message was steered in after it, and
+ * exited before the turn drew anything; and it was then given to a later `agy` again (#87).
+ */
+function isOpenerResentAfterRead(trace: Trace, uuid: string | undefined): boolean {
+  const facts = promptFactsOf(trace);
+  const mine = facts.prompts.filter((given) => given.message === uuid);
+  return mine.some(
+    (opener) =>
+      facts.exited.has(opener.launch) &&
+      isReadOn(facts, opener.launch, uuid) &&
+      facts.endings.get(opener.prompt) === "done" &&
+      facts.prompts.some((steered) => steered.launch === opener.launch && steered.prompt > opener.prompt) &&
+      mine.some((resent) => resent.launch > opener.launch),
   );
 }
 
-/** Message `uuid` was steered into a turn `agy` exited in, and only the turn's opening message went to the next `agy`. */
-function isSteerLostToRelaunch(trace: Trace, uuid: string | undefined): boolean {
-  return steersLostToRelaunch(trace).some((lost) => lost.steered === uuid);
+/**
+ * Message `uuid` was steered into a turn on an `agy` that read it and exited holding its prompt, and only the turn's
+ * opening message went to the next `agy` (#87).
+ */
+function isReadSteerLostToRelaunch(trace: Trace, uuid: string | undefined): boolean {
+  const facts = promptFactsOf(trace);
+  const isOpenerResent = (steered: PromptGiven): boolean =>
+    facts.prompts.some(
+      (opener) =>
+        opener.launch === steered.launch &&
+        opener.prompt < steered.prompt &&
+        facts.prompts.some((resent) => resent.message === opener.message && resent.launch > steered.launch),
+    );
+  return facts.prompts.some(
+    (steered) =>
+      steered.message === uuid &&
+      facts.exited.has(steered.launch) &&
+      facts.endings.get(steered.prompt) === "ended" &&
+      isReadOn(facts, steered.launch, uuid) &&
+      !facts.prompts.some((later) => later.message === uuid && later.prompt > steered.prompt) &&
+      isOpenerResent(steered),
+  );
 }
 
-/** Message `uuid` opened a turn `agy` exited in, and went to the next `agy` while a message steered into it did not. */
-function isOpenerResentOverSteer(trace: Trace, uuid: string | undefined): boolean {
-  return steersLostToRelaunch(trace).some((lost) => lost.opener === uuid);
+/** A prompt carrying message `uuid` failed after `agy` took it: its request failed, and `agy` read it. */
+function isSteerHeldPastFailure(trace: Trace, uuid: string | undefined): boolean {
+  const facts = promptFactsOf(trace);
+  return facts.prompts.some(
+    (given) =>
+      given.message === uuid && facts.endings.get(given.prompt) === "refused" && facts.read.has(given.prompt),
+  );
 }
 
 /** The result naming message `uuid` is a success that gives `agy`'s `cancelled` as its stop reason. */
@@ -130,7 +167,8 @@ function isSentNowAhead(trace: Trace, uuid: string | undefined): boolean {
 export {
   isCancelledAsSuccess,
   isOpenerRefusedAfterSteer,
-  isOpenerResentOverSteer,
+  isOpenerResentAfterRead,
+  isReadSteerLostToRelaunch,
   isSentNowAhead,
-  isSteerLostToRelaunch,
+  isSteerHeldPastFailure,
 };

@@ -87,6 +87,12 @@ async function cancelQueuedMessage(
   const matchIndex = state.queuedActions.findIndex(
     (entry) => entry.kind === "user" && entry.uuid === messageUuid,
   );
+  const held = state.queuedActions[matchIndex];
+  // `agy` already holds it, unread, and nothing takes it back: Desktop withdrawing it would send it again.
+  if (held?.kind === "user" && held.isHeldByAgy === true) {
+    state.deps.writeLine(controlOk(requestId, { cancelled: false }));
+    return;
+  }
   if (matchIndex === -1) {
     if (!((await cancelInboxPrompt(state, messageUuid, requestId)) || state.isClosed)) {
       state.deps.writeLine(controlOk(requestId, { cancelled: false }));

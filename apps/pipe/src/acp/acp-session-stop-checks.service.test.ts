@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
-import { frame, result, stop, stoppedResult } from "./_acp-model-trace-lines.ts";
+import { echo, frame, result, stop, stoppedResult } from "./_acp-model-trace-lines.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
 
 /*
@@ -122,19 +122,35 @@ test("a turn a Stop ended after agy was lost holding it says stopped; an error o
   ).toEqual([[], [TURN_STOP], [TURN_STOP, LOST_AS_SUCCESS]]);
 });
 
-test("a stopped result of a turn a Stop ended tells Desktop of the steered message agy was lost holding too", () => {
-  const trace: Trace = [
+/** A turn with a steered message, stopped while `agy`, lost after the Stop, held its prompt; `read` (and shown) or not. */
+function steeredThenLost(read: readonly TraceEvent[]): TraceEvent[] {
+  return [
     USER_1,
     USER_2,
     { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
     { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
     { kind: "prompt_end", prompt: 1, ending: "done" },
+    ...read,
     ...stop("d-3"),
     { kind: "prompt_end", prompt: 2, ending: "ended" },
     stoppedResult("user-1"),
+  ];
+}
+
+test("a stopped result tells Desktop of a steered message agy read and was lost holding; one it had not read is given to agy again", () => {
+  const read = [
+    ...steeredThenLost([{ kind: "read", launch: 0, prompt: 2, isCut: false }, echo("user-2")]),
     SETTLED,
   ];
-  expect(brokenBy(trace)).toEqual([]);
+  const givenAgain: Trace = [
+    ...steeredThenLost([]),
+    { kind: "prompt", launch: 1, prompt: 3, message: "user-2" },
+    { kind: "prompt_end", prompt: 3, ending: "done" },
+    result("user-2"),
+    SETTLED,
+  ];
+  const leftUnread = [...steeredThenLost([]), SETTLED];
+  expect([read, givenAgain, leftUnread].map(brokenBy)).toEqual([[], [], [LOST_AS_SUCCESS]]);
 });
 
 test("a turn a Stop reached while agy still held its prompt ends as agy answered it", () => {

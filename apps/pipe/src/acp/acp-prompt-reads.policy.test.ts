@@ -6,6 +6,7 @@ import {
   createPromptReads,
   isAwaitingRead,
   type PromptReads,
+  withCutRead,
   withPromptSent,
   withRead,
 } from "./acp-prompt-reads.policy.ts";
@@ -130,4 +131,14 @@ test("only the newest prompts are kept, and a read of one let go is no prompt's"
   expect(reads.sent).toHaveLength(KEPT);
   expect(seen.read).toBeUndefined();
   expect(isAwaitingRead(reads, "oldest")).toBe(false);
+});
+
+test("a read agy cut short is the read of the first copy given whose text starts so, of a turn over or not", () => {
+  const reads = sent(sent(createPromptReads(), "earlier", "message 1"), "later", "message 10");
+
+  const first = withCutRead(reads, "message 1");
+  const second = withCutRead(first.reads, "message 1");
+
+  expect([first.read, second.read]).toEqual(["earlier", "later"]);
+  expect(withCutRead(reads, "").read).toBeUndefined();
 });
