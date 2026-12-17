@@ -161,4 +161,4 @@ function releaseLock(root: string, input: { readonly harness: string; readonly m
 }
 
 export type { LockHolder };
-export { releaseLock, takeLock };
+export { isRunning, releaseLock, takeLock };

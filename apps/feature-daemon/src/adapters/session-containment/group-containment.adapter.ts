@@ -27,9 +27,8 @@ const NO_CAPS: HeldCaps = {
   cpuWeight: undefined,
   ioWeight: undefined,
 };
-/** A group's sweep of each of its scopes: more processes than one seat holds, within a look's time. */
+/** A group's sweep of each of its scopes: more processes than one seat holds. */
 const SWEEP_PROCESSES = 4096;
-const SWEEP_MS = 2000;
 
 interface SessionGroupsDeps {
   readonly facts: ProcessFacts;
@@ -69,7 +68,7 @@ function readGroup(deps: SessionGroupsDeps, group: SeatGroup): Result<GroupReadi
   const scopes = scopesIn(placements.value, group);
   let use = NOTHING;
   for (const { scope } of scopes) {
-    const budget = { processes: SWEEP_PROCESSES, until: Date.now() + SWEEP_MS };
+    const budget = { processes: SWEEP_PROCESSES };
     const pids = sweep({ facts: deps.facts }, { id: scope, placements: placements.value, budget });
     if (pids.kind === "known") {
       use = add(use, summedUseOf(deps.facts, pids.value));

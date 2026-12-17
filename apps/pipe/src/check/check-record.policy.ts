@@ -33,13 +33,21 @@ function conversationJson(conversation: ConversationMark | undefined): JsonValue
   if (conversation === undefined) {
     return null;
   }
-  return { id: conversation.id, isRemoved: conversation.isRemoved, reason: conversation.reason ?? null };
+  return {
+    id: conversation.id ?? null,
+    isRemoved: conversation.isRemoved,
+    reason: conversation.reason ?? null,
+  };
 }
 
 function conversationOf(raw: JsonRecord | undefined): ConversationMark | undefined {
   const id = stringField(raw, "id");
   const isRemoved = raw?.isRemoved;
-  if (id === undefined || typeof isRemoved !== "boolean") {
+  if (typeof isRemoved !== "boolean") {
+    return undefined;
+  }
+  // A conversation never named was never deleted: a mark that says otherwise is not read.
+  if (id === undefined && isRemoved === true) {
     return undefined;
   }
   return { id, isRemoved, reason: stringField(raw, "reason") };

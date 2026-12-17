@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { controlLine, findControlReply, updateEnvelope } from "./_acp-fake.ts";
-import { peerMessage, readyWithin, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
+import { endOwned } from "./_acp-owned-processes.ts";
+import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
 import { startPeerSession, TURN_END } from "./_acp-peer-session-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer } from "./acp.types.ts";
@@ -14,6 +15,7 @@ import { isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
 const SETTLE_MS = 50;
 const roots: string[] = [];
 afterAll(async () => {
+  endOwned();
   await Promise.all(roots.map((root) => Bun.$`rm -rf ${root}`.quiet()));
 });
 
@@ -43,7 +45,7 @@ test("a peer's message that arrives while agy works on its own leaves the record
         content: { type: "text", text: "The build finished; reading its output." },
       }),
     );
-    await readyWithin(async () => (await statusIn(world.recordPath)) === "busy", "agy's own turn on record");
+    await waitUntil(async () => (await statusIn(world.recordPath)) === "busy", "agy's own turn on record");
 
     await sendPeerLines(world.socketPath, [
       world.auth,
@@ -62,7 +64,7 @@ test("a peer's message that arrives while agy works on its own leaves the record
     expect(await statusIn(world.recordPath)).toBe("busy");
 
     answer.resolve(TURN_END);
-    await readyWithin(
+    await waitUntil(
       async () => (await statusIn(world.recordPath)) === "idle",
       "the answered message on record",
     );

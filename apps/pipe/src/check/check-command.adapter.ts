@@ -3,6 +3,8 @@ import { answerKeptRun } from "./check-answer.adapter.ts";
 import { type CheckArgs, parseCheckArgs } from "./check-args.policy.ts";
 import type { AgentChecks } from "./check-data.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
+import { type StopSignals, stopSignals } from "./check-end.adapter.ts";
+import { checkEnvOf } from "./check-env.policy.ts";
 import {
   agentFileOn,
   installedPath,
@@ -17,7 +19,7 @@ import { loadChecks, profilesFileIn, selectedChecks } from "./check-load.adapter
 import { releaseLock, takeLock } from "./check-lock.adapter.ts";
 import { verdictOf } from "./check-measure.policy.ts";
 import { runOne } from "./check-one.adapter.ts";
-import type { CheckOutcome } from "./check-record.types.ts";
+import type { CheckOutcome, FileMark } from "./check-record.types.ts";
 import { answeredAgainLines, reportJson, reportLines } from "./check-report.policy.ts";
 import { agentCheckLine, checkDataLines, pipeBuildsLine, type StatusLine } from "./check-status.policy.ts";
 import { dueAt } from "./check-trigger.policy.ts";
@@ -32,6 +34,8 @@ import { dueAt } from "./check-trigger.policy.ts";
 const USAGE_EXIT = 2;
 const FAILED_EXIT = 1;
 const NOT_RUN_EXIT = 3;
+/** A run a stop signal ended, as a shell reports a program ended by SIGINT. */
+const INTERRUPTED_EXIT = 130;
 /** Each outcome's exit: every question passed, one failed or went unanswered, or the check could not run. */
 const EXITS: Readonly<Record<CheckOutcome, number>> = {
   passed: 0,
@@ -83,7 +87,11 @@ function printStatus(lines: readonly StatusLine[], args: CheckArgs): void {
 function exitOf(facts: {
   readonly record: { readonly outcome: CheckOutcome };
   readonly left: readonly unknown[];
+  readonly isInterrupted: boolean;
 }): number {
+  if (facts.isInterrupted) {
+    return INTERRUPTED_EXIT;
+  }
   if (facts.left.length > 0) {
     return EXITS.notRun;
   }
@@ -108,19 +116,41 @@ async function runCheck(
     write(`check ${check.harness}: not run at ${args.trigger}: ${due.why}`);
     return EXITS.passed;
   }
+  // The run's ending owns stop signals before the lock is taken, so no moment holding the lock is left to a
+  // signal's default action, which would end the process with the lock still held.
+  const signals = stopSignals();
+  try {
+    return await runLocked(root, { args, check, realAgent, agentFile, signals });
+  } finally {
+    signals.release();
+  }
+}
+
+/** Takes the check's lock, runs it and reports, and gives the lock back however the run ends. */
+async function runLocked(
+  root: string,
+  input: {
+    readonly args: CheckArgs;
+    readonly check: AgentCheck;
+    readonly realAgent: string;
+    readonly agentFile: FileMark;
+    readonly signals: StopSignals;
+  },
+): Promise<number> {
+  const { args, check } = input;
   const me = { pid: process.pid, token: crypto.randomUUID() };
   const busy = takeLock(root, { harness: check.harness, me });
   if (busy !== undefined) {
     write(`check ${check.harness}: not run: ${busy}`);
     return NOT_RUN_EXIT;
   }
-  if (args.trigger !== "command") {
-    writeAttempt(root, { harness: check.harness, agentFile });
-  }
   try {
+    if (args.trigger !== "command") {
+      writeAttempt(root, { harness: check.harness, agentFile: input.agentFile });
+    }
     const facts = await runOne(
-      { check, root, env: Bun.env, keep: args.keep, trigger: args.trigger },
-      realAgent,
+      { check, root, env: checkEnvOf(Bun.env), keep: args.keep, trigger: args.trigger },
+      { realAgent: input.realAgent, signals: input.signals },
     );
     if (args.isJson) {
       write(reportJson(facts));
@@ -143,6 +173,9 @@ async function runChecks(
     return EXITS.passed;
   }
   const code = await runCheck(root, { args: input.args, check });
+  if (code === INTERRUPTED_EXIT) {
+    return code;
+  }
   const after = await runChecks(root, { args: input.args, checks: rest });
   return Math.max(code, after);
 }

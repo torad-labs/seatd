@@ -24,6 +24,7 @@ import type { DaemonConfig } from "./daemon-config.ts";
 import { createDaemonRoot, type DaemonRoot, type DaemonRootParts } from "./daemon-root.ts";
 import { harnessCatalogFrom } from "./harness-profile-config.ts";
 import { platformHost } from "./platform.ts";
+import { testHomeOf } from "./test-root-home.ts";
 import { TEST_ROOT_REACH, testRootGroupCapCeilings, testRootSeatLimits } from "./test-root-limits.ts";
 import { rootStorageFor, type TestStorage } from "./test-root-storage.ts";
 
@@ -112,14 +113,14 @@ function configFor(options: TestRootOptions, storage: TestStorage, harnesses: Ha
       localHarnessOverride: undefined,
       providerBinDirOverride: options.providerBinDir,
       daemonExecutableDir: undefined,
-      homeDir: "/home/tester",
+      homeDir: testHomeOf(rootDir),
     },
     harnesses,
     harnessProfilesPath: joinPath(rootDir, HARNESS_PROFILES_FILE),
     harnessProfilesVariable: harnessProfilesVariableOf(options),
     resumeAfterDrain: options.resumeAfterDrain ?? DECLARATIONS_SETTINGS.resumeAfterDrain.defaultValue,
     seatEnv: Object.fromEntries([
-      ["HOME", options.transcriptHomeDir ?? "/home/tester"],
+      ["HOME", options.transcriptHomeDir ?? testHomeOf(rootDir)],
       ["SHELL", "/bin/bash"],
       ["PATH", searchPath],
     ]),
@@ -285,7 +286,7 @@ export interface TestRootOptions extends Pick<DaemonConfig, "pasteConfirmWindowM
   readonly providerBinDir?: AbsolutePath;
   /**
    * Where the transcript lookup reads the harnesses' transcript folders from. Absent, it is the
-   * config's home, `/home/tester`, where nothing exists, so every delivery is unverifiable. A test
+   * root's own home (`testHomeOf`), where nothing exists, so every delivery is unverifiable. A test
    * that wants a confirmed delivery makes a folder, writes the harness's transcript under it, and
    * names it here.
    */
