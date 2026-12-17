@@ -203,6 +203,12 @@ async function goneBy(
   await goneBy(stop, request);
 }
 
+/** Lets the hold go of every process the stop found that is gone, however it ended. */
+function releaseFoundGone(stop: Stop): void {
+  const gone = [...stop.found.keys()].filter((pid) => !isStillFound(stop, pid));
+  releaseGone(stop.deps.hold, identitiesOf(stop, gone));
+}
+
 /** One round: freeze, kill each, and wait for each to be gone. Whether anything was left to kill. */
 async function killRound(stop: Stop): Promise<Read<boolean>> {
   const frozen = await freeze(stop, { left: FREEZE_LOOKS, before: "" });
@@ -214,8 +220,7 @@ async function killRound(stop: Stop): Promise<Read<boolean>> {
   }
   await signalAll(stop, { pids: frozen.value, signals: ["SIGKILL"] });
   await goneBy(stop, { pids: frozen.value, until: performance.now() + KILL_WAIT_MS });
-  const gone = [...stop.found.keys()].filter((pid) => !isStillFound(stop, pid));
-  releaseGone(stop.deps.hold, identitiesOf(stop, gone));
+  releaseFoundGone(stop);
   return { kind: "known", value: true };
 }
 
@@ -239,15 +244,12 @@ async function killRounds(stop: Stop, left: number): Promise<ScopeStopOutcome> {
   return await killRounds(stop, left - 1);
 }
 
-/** Ends every process of `scope`: `gone` when none was found, `failed` when a look failed or something outlived it. */
-async function stopScope(
-  deps: StopDeps,
-  request: { readonly scope: ScopeName; readonly leader: number | undefined },
-): Promise<ScopeStopOutcome> {
-  const stop: Stop = { deps, ...request, found: new Map() };
+/** Hangs up on everything of the stop's scope, waits, then freezes and kills what is left: what the stop answers. */
+async function endAllOf(stop: Stop): Promise<ScopeStopOutcome> {
+  const { deps } = stop;
   const first = await look(stop);
   if (first.kind !== "known") {
-    deps.logger.warn("scope stop failed: its processes could not be listed", { scope: request.scope, first });
+    deps.logger.warn("scope stop failed: its processes could not be listed", { scope: stop.scope, first });
     return "failed";
   }
   if (first.value.length === 0) {
@@ -258,6 +260,20 @@ async function stopScope(
     return "stopped";
   }
   return await killRounds(stop, STOP_ROUNDS);
+}
+
+/**
+ * Ends every process of `scope`: `gone` when none was found, `failed` when a look failed or something outlived it. At
+ * its end the hold lets go of whatever it froze that is gone, a round cut short by a failed look included.
+ */
+async function stopScope(
+  deps: StopDeps,
+  request: { readonly scope: ScopeName; readonly leader: number | undefined },
+): Promise<ScopeStopOutcome> {
+  const stop: Stop = { deps, ...request, found: new Map() };
+  const outcome = await endAllOf(stop);
+  releaseFoundGone(stop);
+  return outcome;
 }
 
 export type { StopDeps };
