@@ -1,6 +1,6 @@
 import { isJsonRecord, recordField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
-import { isForgetCommand } from "./check-conversation.policy.ts";
+import { isForgetCommand, wideningFlagsOf } from "./check-conversation.policy.ts";
 import type {
   AgentCheck,
   Anchor,
@@ -203,11 +203,40 @@ function timesAndBoundsOf(reader: FieldReader): Pick<AgentCheck, "times" | "boun
   };
 }
 
+/** What is wrong with a check's delete command: not one conversation by its id, or a flag the built-in one lacks. */
+function forgetProblems(
+  at: string,
+  input: { readonly forget: readonly string[]; readonly shipped: readonly string[] },
+): readonly string[] {
+  if (input.forget.length === 0) {
+    return [];
+  }
+  if (!isForgetCommand(input.forget)) {
+    return [
+      `${at}.forget must be empty, or give the agent's delete command with {session} as one whole argument, once`,
+    ];
+  }
+  return wideningFlagsOf(input.forget, input.shipped).map(
+    (flag) =>
+      `${at}.forget adds ${flag}, which the built-in delete command does not hold and which could delete more than the run's conversation; give [] or only the built-in command's flags`,
+  );
+}
+
+/** The delete command the built-in data gives `harness`, which an override may not widen. */
+function shippedForgetOf(builtIn: unknown, harness: string): readonly string[] {
+  const raw = builtInRaws(builtIn).get(harness);
+  if (raw === undefined) {
+    return [];
+  }
+  return textListOf({ at: harness, record: raw, problems: [] }, "forget");
+}
+
 /** One harness's check, or what is wrong with it. */
 function readAgentCheck(
   harness: string,
-  raw: JsonRecord,
+  input: { readonly raw: JsonRecord; readonly shippedForget: readonly string[] },
 ): { check: AgentCheck; problems: readonly string[] } {
+  const { raw } = input;
   const reader: FieldReader = { at: `pipeHarnessMap.harnesses.${harness}.check`, record: raw, problems: [] };
   const check: AgentCheck = {
     harness,
@@ -229,11 +258,7 @@ function readAgentCheck(
   if (!check.transcript.includes("{session}")) {
     reader.problems.push(`${reader.at}.transcript must hold {session}, the agent's conversation id`);
   }
-  if (check.forget.length > 0 && !isForgetCommand(check.forget)) {
-    reader.problems.push(
-      `${reader.at}.forget must be empty, or give the agent's delete command with {session} as one whole argument, once`,
-    );
-  }
+  reader.problems.push(...forgetProblems(reader.at, { forget: check.forget, shipped: input.shippedForget }));
   return { check, problems: reader.problems };
 }
 
@@ -251,7 +276,7 @@ function readAgentChecks(input: { readonly builtIn: unknown; readonly profiles: 
   const checks: Record<string, AgentCheck> = {};
   const problems: string[] = [...accepted.problems];
   for (const [harness, raw] of raws) {
-    const read = readAgentCheck(harness, raw);
+    const read = readAgentCheck(harness, { raw, shippedForget: shippedForgetOf(input.builtIn, harness) });
     problems.push(...read.problems);
     if (read.problems.length === 0) {
       checks[harness] = read.check;
