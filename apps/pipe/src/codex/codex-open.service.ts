@@ -1,10 +1,4 @@
-import type {
-  AcpConnection,
-  AgyRoster,
-  JsonRecord,
-  ParsedMcpServers,
-  TranscriptStore,
-} from "../acp/acp.types.ts";
+import type { AgyRoster, JsonRecord, ParsedMcpServers, TranscriptStore } from "../acp/acp.types.ts";
 import { bridgeClientInfoOf } from "../acp/acp-client-info.policy.ts";
 import { systemInitFrame } from "../acp/acp-frames.policy.ts";
 import { gatewayModelsNoteForServer } from "../acp/acp-gateway-models.policy.ts";
@@ -14,7 +8,7 @@ import type { AppliedMcpServer } from "../acp/acp-mcp-status.types.ts";
 import { appendUserSessionTitle, lastUserSessionTitle } from "../acp/acp-session-title.service.ts";
 import { lastUuidOfTranscript } from "../acp/acp-transcript.policy.ts";
 import { createTurnDrawer } from "../acp/acp-turn.service.ts";
-import type { CodexState, LiveCodex } from "./codex.types.ts";
+import type { CodexConnection, CodexState, LiveCodex } from "./codex.types.ts";
 import { forwardSdkToDesktop } from "./codex-events.service.ts";
 import { drainCodexIncoming } from "./codex-incoming.service.ts";
 import { codexBridgeReshapeOf } from "./codex-mcp-reshape.policy.ts";
@@ -33,7 +27,7 @@ import {
 
 async function openCodexThread(
   state: CodexState,
-  connection: AcpConnection,
+  connection: CodexConnection,
   options: { readonly model: string | undefined; readonly resumeThreadId: string | undefined },
 ): Promise<{
   readonly threadId: string | undefined;
@@ -99,7 +93,7 @@ async function publishCodexRecord(
 async function finalizeLiveCodex(
   state: CodexState,
   options: {
-    readonly connection: AcpConnection;
+    readonly connection: CodexConnection;
     readonly threadId: string;
     readonly isResumed: boolean;
     readonly lastSyncedUuid: string | null | undefined;
@@ -204,7 +198,7 @@ function resolveCodexModel(state: CodexState, roster: AgyRoster): string | undef
   return upstreamCodexModelOf(state.currentModel, roster, state.deps.prefix);
 }
 
-function failOpen(state: CodexState, connection: AcpConnection, reason: string): undefined {
+function failOpen(state: CodexState, connection: CodexConnection, reason: string): undefined {
   state.unusableReason = reason;
   connection.close();
 }
@@ -269,7 +263,7 @@ async function ensureLiveCodex(
   }
 }
 
-async function codexRosterFrom(connection: AcpConnection): Promise<AgyRoster> {
+async function codexRosterFrom(connection: CodexConnection): Promise<AgyRoster> {
   const listed = await connection.request("model/list", {});
   if (listed.kind === "result") {
     return codexRosterOf(listed.result);

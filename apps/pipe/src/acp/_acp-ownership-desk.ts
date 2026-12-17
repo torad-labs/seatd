@@ -65,9 +65,9 @@ interface DeskWorld {
   isOver: boolean;
 }
 
-/** What a transcript watch of the stage does when it is paused or stopped. */
+/** What a transcript watch of the stage does when it is stopped. */
 function nothing(): void {
-  // The test is the transcript: there is nothing to pause or stop.
+  // The test is the transcript: there is nothing to stop.
 }
 
 /**
@@ -135,7 +135,7 @@ async function deskOver(made: DeskWorld, translator: StageTranslator): Promise<D
     argv: ["--model=claude-antigravity--gem-4-neon"],
     agy: createFakeAgy(() => ({ kind: "result", result: {} })),
     wakeupWatch: {
-      watch: (): WakeupWatcher => ({ pause: nothing, resumeFromEnd: () => Promise.resolve(), stop: nothing }),
+      watch: (): WakeupWatcher => ({ resumeFromEnd: () => Promise.resolve(), stop: nothing }),
     },
   });
   const stdin = createLineStream();

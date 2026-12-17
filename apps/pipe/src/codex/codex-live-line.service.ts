@@ -1,14 +1,16 @@
-import type { AcpConnection, JsonRecord, JsonValue } from "../acp/acp.types.ts";
+import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
 import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
-import type { CodexState, LiveCodex } from "./codex.types.ts";
+import type { CodexConnection, CodexState, LiveCodex } from "./codex.types.ts";
 import { JSON_RPC_INTERNAL_ERROR } from "./codex-events.service.ts";
+import { loggedNoticeLineOf, noticeDecisionOf } from "./codex-notifications.policy.ts";
 
 /*
  * A line `codex app-server` sent, taken as the session's: a `LiveLine` carries the Codex that sent it, and only
  * `liveLineOf` makes one, when that Codex is the session's, so whatever handles the line acts on the Codex it came
  * from and no other. A line from a Codex still being started, or one the session has let go, is dropped; a request on
- * it is refused on its own connection, saying which.
+ * it is refused on its own connection, saying which, and a notice the session logs (a warning) is still logged with
+ * what Codex said, since logging it acts on no Codex: a starting Codex warns as it opens its thread.
  */
 
 const CHECKED: unique symbol = Symbol("a line from the Codex the session is using");
@@ -45,8 +47,16 @@ const NOT_LIVE_REFUSALS = readerOf<NotLive["kind"], string>(
   ]),
 );
 
+/** A notice from a Codex the session does not take lines from: logged as it would be, when it is one that is logged. */
+function logNotLiveNotice(state: CodexState, message: JsonRecord, method: string): void {
+  const decision = noticeDecisionOf(method);
+  if (message.id === undefined && decision.kind === "logged") {
+    state.deps.log(loggedNoticeLineOf(method, decision.why, recordField(message, "params") ?? {}));
+  }
+}
+
 /** A line the session does not handle: a request on it is refused there, saying why, and nothing else happens. */
-function dropNotLiveLine(connection: AcpConnection, message: JsonRecord, notLive: NotLive): undefined {
+function dropNotLiveLine(connection: CodexConnection, message: JsonRecord, notLive: NotLive): undefined {
   if (message.id !== undefined && stringField(message, "method") !== undefined) {
     connection.refuse(message.id, {
       code: JSON_RPC_INTERNAL_ERROR,
@@ -62,7 +72,7 @@ function dropNotLiveLine(connection: AcpConnection, message: JsonRecord, notLive
  */
 function liveLineOf(
   state: CodexState,
-  from: { readonly connection: AcpConnection; readonly hasBeenLive: boolean },
+  from: { readonly connection: CodexConnection; readonly hasBeenLive: boolean },
   message: JsonRecord,
 ): LiveLine | undefined {
   const { live } = state;
@@ -71,9 +81,11 @@ function liveLineOf(
     return dropNotLiveLine(from.connection, message, UNNAMED);
   }
   if (live === undefined && !from.hasBeenLive) {
+    logNotLiveNotice(state, message, method);
     return dropNotLiveLine(from.connection, message, STARTING);
   }
   if (live?.connection !== from.connection) {
+    logNotLiveNotice(state, message, method);
     return dropNotLiveLine(from.connection, message, LET_GO);
   }
   return {

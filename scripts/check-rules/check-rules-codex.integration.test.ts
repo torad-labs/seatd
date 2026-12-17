@@ -131,6 +131,31 @@ const TURN_END_CASES: readonly SourceLine[] = [
   { code: "state.activeTurnDone ??= done;", reports: 1 },
 ];
 
+const INTERRUPT_CASES: readonly SourceLine[] = [
+  {
+    code: 'function interruptStartedTurn(state, live, turn) { void live.connection.request("turn/interrupt", { turnId: turn.id }); }',
+  },
+  { code: 'state.deps.log("seatd-pipe --codex: turn/interrupt for the turn was refused");' },
+  { code: 'const subtype = "interrupt";' },
+  { code: 'void state.live.connection.request("turn/interrupt", { threadId, turnId });', reports: 1 },
+  { code: "void live.connection.request('turn/interrupt', params);", reports: 1 },
+  { code: "const method = `turn/interrupt`;", reports: 1 },
+  {
+    code: 'function requestCodexInterrupt(state) { void state.live.connection.request("turn/interrupt", {}); }',
+    reports: 1,
+  },
+  {
+    code: 'const interruptStartedTurn = (live) => live.connection.request("turn/interrupt", {});',
+    reports: 1,
+  },
+  { code: 'const read = await live.connection.request("thread/read", { threadId });' },
+  { code: 'type CodexClientMethod = "turn/start" | "turn/interrupt";' },
+  { code: "void live.connection.request(method, params);", reports: 1 },
+  { code: 'void live.connection.request(["turn", "interrupt"].join("/"), params);', reports: 1 },
+  { code: 'void live.connection.request("turn/" + part, params);', reports: 1 },
+  { code: "void connection.post(METHODS.stop, params);", reports: 1 },
+];
+
 const CONNECTION_CASES: readonly SourceLine[] = [
   { code: "const live = line.live;" },
   { code: "line.live.drawer.onUpdate(update);" },
@@ -187,6 +212,16 @@ test("codex-turn-ends-in-one-place lets only the completion service name and end
     cases: TURN_END_CASES,
     covered: [`${CODEX}/sample-cases.service.ts`],
     left: [...OUTSIDE_CODEX_FILES, `${CODEX}/codex-turn-completion.service.ts`],
+  };
+  expect(await linesReportedIn(scope)).toEqual(linesExpectedIn(scope));
+});
+
+test("codex-interrupts-a-started-turn lets only interruptStartedTurn send turn/interrupt, named where sent", async () => {
+  const scope: RuleScope = {
+    ruleId: "codex-interrupts-a-started-turn",
+    cases: INTERRUPT_CASES,
+    covered: [`${CODEX}/sample-cases.service.ts`, `${CODEX}/codex-interrupt.service.ts`],
+    left: OUTSIDE_CODEX_FILES,
   };
   expect(await linesReportedIn(scope)).toEqual(linesExpectedIn(scope));
 });

@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { createFakeAgy, type FakeAgy } from "../acp/_acp-fake.ts";
+import type { FakeAgy } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
 import { notifyFrom, openCodexWorld, resultsOf, userLine } from "./_codex-events-world.ts";
+import { createFakeCodex } from "./_codex-fake-server.ts";
 
 /*
  * What a person sees of what Codex does that this session has no special drawing for: a step of a type it does not
@@ -17,7 +18,7 @@ const TURN = "turn-1";
 
 /** Codex's app-server, whose turn runs until the test ends it. */
 function fakeCodex(): FakeAgy {
-  return createFakeAgy((method) => {
+  return createFakeCodex((method) => {
     if (method === "thread/start") {
       return { kind: "result", result: { thread: { id: THREAD } } };
     }
@@ -84,4 +85,30 @@ test("a notice the session does not know is logged once for each method, so a st
   expect(unknownLogs).toHaveLength(2);
   expect(unknownLogs.filter((line) => line.includes("turn/hologram/updated"))).toHaveLength(1);
   expect(unknownLogs.filter((line) => line.includes("turn/echo/updated"))).toHaveLength(1);
+});
+
+test("a warning from Codex is logged with what it said, also one sent as Codex opens its thread", async () => {
+  const server = createFakeCodex((method, _params, self) => {
+    if (method === "thread/start") {
+      // Codex 0.170.0 warns in the same moment it answers `thread/start`, while the session is still starting it.
+      notifyFrom(self, "warning", { threadId: null, message: "Under-development features enabled: goals" });
+      return { kind: "result", result: { thread: { id: THREAD } } };
+    }
+    if (method === "turn/start") {
+      return { kind: "result", result: { turn: { id: TURN, status: "inProgress" } } };
+    }
+    return { kind: "result", result: {} };
+  });
+  const world = await openCodexWorld([server]);
+  world.stdin.push(userLine("u-1", "Warn me"));
+  await waitUntil(() => server.calls.some((call) => call.method === "turn/start"), "the turn started");
+  notifyFrom(server, "configWarning", { summary: "unknown key in config", details: "line 4: `goals`" });
+  notifyFrom(server, "turn/completed", { threadId: THREAD, turn: { id: TURN, status: "completed" } });
+  await waitUntil(() => resultsOf(world).length === 1, "the turn's result");
+  world.stdin.end();
+  await world.running;
+
+  const warnings = world.logs.filter((line) => line.includes("Warning") || line.includes("warning"));
+  expect(warnings.some((line) => line.includes("Under-development features enabled: goals"))).toBe(true);
+  expect(warnings.some((line) => line.includes("unknown key in config line 4: `goals`"))).toBe(true);
 });
