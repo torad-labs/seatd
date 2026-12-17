@@ -26,11 +26,17 @@ const LINUX: StartCommands = {
   log: "journalctl --user -u seatd",
 };
 
+/** The files each platform's service manager starts the holder and the daemon from, which doctor looks for. */
+const SERVICE_FILES = {
+  linux: { holder: "seatd-holder.service", daemon: "seatd.service" },
+  darwin: { holder: "ai.torad.seatd-holder.plist", daemon: "ai.torad.seatd.plist" },
+} as const;
+
 const DARWIN: StartCommands = {
-  holder: `${BOOTSTRAP} ${LAUNCH_AGENTS}/ai.torad.seatd-holder.plist`,
+  holder: `${BOOTSTRAP} ${LAUNCH_AGENTS}/${SERVICE_FILES.darwin.holder}`,
   both:
-    `${BOOTSTRAP} ${LAUNCH_AGENTS}/ai.torad.seatd-holder.plist && ` +
-    `${BOOTSTRAP} ${LAUNCH_AGENTS}/ai.torad.seatd.plist`,
+    `${BOOTSTRAP} ${LAUNCH_AGENTS}/${SERVICE_FILES.darwin.holder} && ` +
+    `${BOOTSTRAP} ${LAUNCH_AGENTS}/${SERVICE_FILES.darwin.daemon}`,
   reload: "launchctl kill HUP gui/$(id -u)/ai.torad.seatd",
   log: "daemon.log in its root folder",
 };
@@ -52,8 +58,41 @@ function commandsOf(platform: HostPlatform | undefined): StartCommands {
   return BY_HAND;
 }
 
+/**
+ * Which of the two services doctor found installed for the service manager: the holder's and the daemon's unit on
+ * Linux, launch agent on a Mac. Undefined where doctor could not tell, which leaves the start commands as they are.
+ */
+interface InstalledServices {
+  readonly isHolderInstalled: boolean;
+  readonly isDaemonInstalled: boolean;
+}
+
+/** The services the start commands need that are not installed, by the names `seatd doctor` reports. */
+function missingServices(installed: InstalledServices | undefined): readonly string[] {
+  const missing: string[] = [];
+  if (installed?.isHolderInstalled === false) {
+    missing.push("seatd-holder");
+  }
+  if (installed?.isDaemonInstalled === false) {
+    missing.push("seatd");
+  }
+  return missing;
+}
+
+/** Said in place of a start command that would name a unit or agent that is not there. */
+function notInstalled(missing: readonly string[]): string {
+  return `the seatd service is not installed here (missing: ${missing.join(", ")}); install it as docs/deployment.md says`;
+}
+
 /** What to do about a failed check, by its name. */
-function failRemediation(name: DoctorCheck["name"], start: StartCommands): string {
+function failRemediation(
+  name: DoctorCheck["name"],
+  start: StartCommands,
+  missing: readonly string[],
+): string {
+  if (missing.length > 0 && (name === "socket" || name === "holder")) {
+    return `${notInstalled(missing)}, holder first; or pass --root the folder a running daemon uses`;
+  }
   switch (name) {
     case "socket":
       return `start the daemon, holder first: ${start.both ?? "run seatd-holder, then seatd-daemon"}; or pass --root the folder it runs in`;
@@ -80,12 +119,14 @@ const USER_BUS_REMEDIATION =
   "SEATD_ALLOW_UNCAPPED=1 for seats without caps";
 
 /** What to do about a check that passed with a warning. Only the holder and systemd warn. */
-function warnRemediation(check: DoctorCheck, start: StartCommands): string {
+function warnRemediation(check: DoctorCheck, start: StartCommands, missing: readonly string[]): string {
   if (check.name === "holder") {
-    return (
-      "without its holder the daemon stops within 10 s unless it runs with SEATD_TERMINAL_HOLDER=off; " +
-      `start it so seats survive a daemon restart: ${start.holder}`
-    );
+    const unstarted =
+      "without its holder the daemon stops within 10 s unless it runs with SEATD_TERMINAL_HOLDER=off; ";
+    if (missing.includes("seatd-holder")) {
+      return `${unstarted}so seats survive a daemon restart, ${notInstalled(["seatd-holder"])}`;
+    }
+    return `${unstarted}start it so seats survive a daemon restart: ${start.holder}`;
   }
   if (check.detail.startsWith("systemd-run is not installed")) {
     return "install systemd-run (the systemd package), or run the daemon with SEATD_ALLOW_UNCAPPED=1 for seats without caps";
@@ -93,16 +134,46 @@ function warnRemediation(check: DoctorCheck, start: StartCommands): string {
   return USER_BUS_REMEDIATION;
 }
 
-/** The check with what a new user does about it on `platform`, when it failed or warned. */
-export function withRemediation(check: DoctorCheck, platform: HostPlatform | undefined): DoctorCheck {
+/**
+ * The check with what a new user does about it on `platform`, when it failed or warned. A start command is given
+ * only for a service `options.installed` does not say is missing, so no command names a unit or an agent that is not
+ * there. A check that already carries its next step keeps it.
+ */
+export function withRemediation(
+  check: DoctorCheck,
+  platform: HostPlatform | undefined,
+  options: { readonly installed?: InstalledServices | undefined } = {},
+): DoctorCheck {
   const start = commandsOf(platform);
+  const missing = missingServices(options.installed);
   if (check.status === "fail") {
-    return { ...check, remediation: failRemediation(check.name, start) };
+    return { ...check, remediation: check.remediation ?? failRemediation(check.name, start, missing) };
   }
   if (check.status === "warn") {
-    return { ...check, remediation: warnRemediation(check, start) };
+    return { ...check, remediation: check.remediation ?? warnRemediation(check, start, missing) };
   }
   return check;
+}
+
+/**
+ * The hello when what answers on the root's socket is not a seatd daemon speaking protocol 1: it answered, but not
+ * with seatd's hello. Starting seatd's service on this root would not help, since its daemon refuses a socket another
+ * program answers on, so the step names a root of seatd's own as the way past it.
+ */
+export function notSeatdHello(input: {
+  readonly root: string;
+  readonly socketPath: string;
+  readonly reason: string;
+}): DoctorCheck {
+  return {
+    name: "hello",
+    status: "fail",
+    detail: `a daemon that is not seatd (or not one speaking protocol 1) answers on this root's socket, ${input.socketPath} in ${input.root}: ${input.reason}`,
+    remediation:
+      "seatd cannot use this root while another program answers on its socket: give seatd a root of its own " +
+      "(set SEATD_ROOT alike for the services and your shell), or retire that program; then install or start the " +
+      "seatd service as docs/deployment.md says",
+  };
 }
 
 /**
@@ -116,3 +187,6 @@ export function startDaemonHint(platform: HostPlatform | undefined): string {
   }
   return `start seatd-holder, then seatd-daemon (${both}), or run 'seatd doctor' to see what is missing`;
 }
+
+export type { InstalledServices };
+export { SERVICE_FILES };

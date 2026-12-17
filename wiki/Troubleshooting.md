@@ -40,7 +40,7 @@ A check that depends on a failed one is **skipped** (`○`), not failed: fix the
 |---|---|---|---|
 | `socket` | The root can be found and `<root>/seatd.sock` exists and is a socket. | `no socket at …; is the daemon running?`: the daemon isn't running, or it runs on a different root. `… exists but is not a socket`: a stray file. A root error (e.g. `NO_ROOT`, a relative `SEATD_ROOT`, an unreadable `client.json`) also lands here. | Start the daemon, or point the CLI at its root (`--root`, `SEATD_ROOT`). See [different roots](#cli-and-daemon-use-different-roots). |
 | `token` | The credential the CLI would use exists and is readable. It names the source (`$SEATD_SEAT_TOKEN` or the `host.token` path), never the token. | `no host token at …`: the daemon hasn't written one there (not running, or another root). Unreadable: you're a different user. Both `SEATD_SEAT_TOKEN` and `TORAD_SEAT_TOKEN` set differently: conflict. | Run as the daemon's user, or set `SEATD_SEAT_TOKEN`. Unset the conflicting variable. |
-| `hello` | Connects and authenticates with protocol 1. | `PRINCIPAL_DENIED`: the token is stale or belongs to another daemon. `host.token` is rewritten at every daemon start; a surviving seat keeps its seat token through takeover, but a token copied from an ended seat no longer works. A transport error: the socket is dead or not seatd's. | Re-run; if a stale `SEATD_SEAT_TOKEN` is exported in your shell, unset it. Check the daemon log. |
+| `hello` | Connects and authenticates with protocol 1. | `PRINCIPAL_DENIED`: the token is stale or belongs to another daemon. `host.token` is rewritten at every daemon start; a surviving seat keeps its seat token through takeover, but a token copied from an ended seat no longer works. A transport error: the socket is dead or not seatd's. `a daemon that is not seatd (or not one speaking protocol 1) answers on this root's socket, …`: another program holds this root's socket, often an older daemon in a root such as `~/.torad` that the CLI picks because a `host.token` is there. | Re-run; if a stale `SEATD_SEAT_TOKEN` is exported in your shell, unset it. Check the daemon log. For a daemon that is not seatd: give seatd a root of its own (`SEATD_ROOT`, set alike for the services and your shell), or retire that program, then install or start the seatd service ([deployment.md](../docs/deployment.md)). A seatd daemon started on that root refuses to start. |
 | `capabilities` | The daemon advertises every capability this CLI needs. | `missing …`: the daemon is older than the CLI. | Restart the daemon on the new build (`systemctl --user restart seatd`, or `launchctl kickstart -k gui/$(id -u)/ai.torad.seatd`). |
 | `profiles` | `harness-profiles.json` (and `SEATD_HARNESS_PROFILES`) would load. Asks the daemon when possible; otherwise reads them locally and says `read here: no daemon answered`. | The file is invalid JSON or a field is wrong; the detail names it. | Fix the file, then reload: `systemctl --user reload seatd` or `launchctl kill SIGHUP gui/$(id -u)/ai.torad.seatd`. A missing file is fine. |
 
@@ -55,7 +55,7 @@ failed (`seatd attach` exits 1 on setup failure). Start with the `socket`, `toke
 
 | Cause | Fix |
 |---|---|
-| The daemon isn't running. | Linux: `systemctl --user status seatd`, then `systemctl --user enable --now seatd-holder seatd`. macOS: `launchctl print gui/$(id -u)/ai.torad.seatd`; bootstrap it if missing (see [Quickstart](Quickstart)). |
+| The daemon isn't running. | Linux: `systemctl --user status seatd`, then `systemctl --user enable --now seatd-holder seatd`. macOS: `launchctl print gui/$(id -u)/ai.torad.seatd`; bootstrap it if missing (see [Quickstart](Quickstart)). If `doctor` says the seatd service is not installed, install the units or launch agents first ([deployment.md](../docs/deployment.md)). |
 | It's crash-looping. | Read the log. Common startup refusals are below. |
 | The daemon and CLI use different roots. | See [next section](#cli-and-daemon-use-different-roots). |
 | You're a different Unix user (or `sudo`). | The root is mode 0700 and tokens are 0600: only the daemon's user can connect. Run as that user. |
@@ -72,6 +72,7 @@ failed (`seatd attach` exits 1 on setup failure). Start with the `socket`, `toke
 | It can't open the screen library | `libseatd_screen.so` (`.dylib` on macOS) must sit beside `seatd-daemon` in `~/.local/lib/seatd/`, or `SEATD_SCREEN_ENGINE_LIBRARY` must name it. Reinstall both together. |
 | A bad `harness-profiles.json` | At start, a bad file refuses the start, naming the file and the profile. Fix or move it. (On reload, a bad file is ignored and the last good profiles stay.) |
 | The socket path is too long | Socket paths are limited to 107 bytes (Linux) / 103 (macOS). Use a shorter root. |
+| `a live program that is not seatd answers at …/seatd.sock` | Another program holds this root's socket. Nothing was removed. Give seatd a root of its own (`SEATD_ROOT`), or retire that program first. |
 | `seatd-holder.service is not running` (Linux) / `ai.torad.seatd-holder is not loaded` (macOS) | See [Holder problems](#holder-problems). |
 
 ## CLI and daemon use different roots

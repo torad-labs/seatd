@@ -25,6 +25,10 @@ const CAPABILITIES = [
 const TOKEN_LENGTH = 64;
 const TOKEN = "t".repeat(TOKEN_LENGTH);
 const ROOT_TAG_LENGTH = 8;
+/** What a daemon that is not seatd answers a token with: authenticated, with no protocolVersion. */
+const OTHER_HELLO = { ok: true, result: { authenticated: true, capabilities: [] } };
+/** The two launch agents a Mac's install puts in ~/Library/LaunchAgents (docs/deployment.md). */
+const LAUNCH_AGENTS = ["ai.torad.seatd-holder.plist", "ai.torad.seatd.plist"];
 /** A program that listens on the path it is given and says so, until it is killed. */
 const LISTENER = `Bun.listen({ unix: process.argv[1], socket: { data() {} } }); console.log("listening");`;
 
@@ -164,6 +168,97 @@ testsOn("linux", () => {
 
       expect(named(viaRuntime.checks, "systemd")?.status).toBe("warn");
       expect(named(viaBus.checks, "systemd")?.status).toBe("warn");
+    });
+  });
+});
+
+describe("doctor with a daemon that is not seatd on the root's socket", () => {
+  test("the hello says so, names the root and its socket, and points at the install steps", async () => {
+    const root = await newRoot();
+    const other = startDaemon({ ok: true, result: [] }, { root, hello: OTHER_HELLO });
+    try {
+      const run = await doctorJson(root, Object.fromEntries([["SEATD_SEAT_TOKEN", TOKEN]]));
+
+      expect(run.exitCode).toBe(DOCTOR_FAILED_EXIT);
+      expect(named(run.checks, "socket")?.status).toBe("ok");
+      const hello = named(run.checks, "hello");
+      expect(hello?.status).toBe("fail");
+      expect(hello?.detail).toContain("a daemon that is not seatd");
+      expect(hello?.detail).toContain(`${root}/seatd.sock in ${root}`);
+      expect(hello?.detail).toContain("reply has no protocolVersion");
+      expect(hello?.remediation).toContain("docs/deployment.md");
+      expect(named(run.checks, "capabilities")?.status).toBe("skipped");
+    } finally {
+      other.stop();
+    }
+  });
+});
+
+testsOn("darwin", () => {
+  describe("doctor on a Mac names a launch agent only when it is installed", () => {
+    test("with no launch agents, the socket and the holder say the service is not installed", async () => {
+      const root = await newRoot();
+      const home = await newRoot();
+
+      const run = await doctorJson(root, Object.fromEntries([["HOME", home]]));
+
+      for (const name of ["socket", "holder"]) {
+        const remediation = named(run.checks, name)?.remediation;
+        expect(remediation).toContain(
+          "the seatd service is not installed here (missing: seatd-holder, seatd)",
+        );
+        expect(remediation).not.toContain("launchctl");
+      }
+    });
+
+    test("with both installed, the socket's step bootstraps them, holder first", async () => {
+      const root = await newRoot();
+      const home = await newRoot();
+      await Promise.all(LAUNCH_AGENTS.map((name) => Bun.write(`${home}/Library/LaunchAgents/${name}`, "")));
+
+      const run = await doctorJson(root, Object.fromEntries([["HOME", home]]));
+
+      expect(named(run.checks, "socket")?.remediation).toContain(
+        "launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai.torad.seatd-holder.plist && ",
+      );
+    });
+  });
+});
+
+testsOn("linux", () => {
+  describe("doctor on Linux names a user unit only when the user manager knows it", () => {
+    /** A folder holding a stand-in systemctl that answers every LoadState with `state`. */
+    async function systemctlAnswering(state: string): Promise<string> {
+      const bin = await newRoot();
+      await Bun.write(`${bin}/systemctl`, `#!/bin/sh\necho ${state}\n`);
+      await Bun.spawn(["chmod", "755", `${bin}/systemctl`]).exited;
+      return bin;
+    }
+
+    test("with neither unit, the socket and the holder say the service is not installed", async () => {
+      const root = await newRoot();
+      const bin = await systemctlAnswering("not-found");
+
+      const run = await doctorJson(root, Object.fromEntries([["PATH", bin]]));
+
+      for (const name of ["socket", "holder"]) {
+        const remediation = named(run.checks, name)?.remediation;
+        expect(remediation).toContain(
+          "the seatd service is not installed here (missing: seatd-holder, seatd)",
+        );
+        expect(remediation).not.toContain("systemctl");
+      }
+    });
+
+    test("with both loaded, the socket's step enables them, holder first", async () => {
+      const root = await newRoot();
+      const bin = await systemctlAnswering("loaded");
+
+      const run = await doctorJson(root, Object.fromEntries([["PATH", bin]]));
+
+      expect(named(run.checks, "socket")?.remediation).toContain(
+        "systemctl --user enable --now seatd-holder seatd",
+      );
     });
   });
 });

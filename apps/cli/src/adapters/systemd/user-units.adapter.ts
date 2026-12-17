@@ -202,8 +202,27 @@ async function restartUnit(
   return saidOf(run);
 }
 
+/**
+ * Whether the user manager knows a unit file for `unit`, as `seatd doctor` asks before it names the unit in a command:
+ * false only when the manager answered `not-found`, undefined when it could not be asked.
+ */
+async function isUnitInstalled(
+  program: string,
+  input: { readonly unit: string; readonly env: Env },
+): Promise<boolean | undefined> {
+  const run = await systemctl(program, {
+    words: ["show", input.unit, "--property=LoadState", "--value"],
+    env: input.env,
+  });
+  if (run.exitCode !== 0 || run.stdout === "") {
+    return undefined;
+  }
+  return run.stdout !== "not-found";
+}
+
 export type { UnitState };
 export {
+  isUnitInstalled,
   restartUnit,
   SYSTEMD_BOOTED,
   systemctlFolders,
