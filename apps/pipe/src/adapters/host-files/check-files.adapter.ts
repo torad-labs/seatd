@@ -49,7 +49,10 @@ function makeFolderSync(path: string): void {
  * step; a folder that could not be synced after the file was written is no failure, as the file is there.
  */
 function writeNewSync(path: string, input: { readonly text: string; readonly mode: number }): void {
-  const written = writePrivateFile(path, encoder.encode(input.text), { mode: input.mode });
+  const written = writePrivateFile(path, encoder.encode(input.text), {
+    mode: input.mode,
+    unique: crypto.randomUUID(),
+  });
   if (!written.ok) {
     const { step, cause, leftover } = written.error;
     let left = "";

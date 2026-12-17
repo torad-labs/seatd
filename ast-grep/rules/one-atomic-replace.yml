@@ -222,3 +222,23 @@ rule:
           kind: member_expression
           field: object
           has: { field: property, regex: ^(realpath|lstat|chmod)$ }
+---
+id: private-file-opens-only-temporaries
+language: TypeScript
+severity: error
+message: In the private-file module, a file is opened to be written only at its temporary name (`openSync(temporaryOf(...), CREATE_NEW, ...)`); the target takes its name by link or rename.
+note: >-
+  A file opened at its own name to be written is there, empty or in part, until its last byte, for a reader to find
+  and for a crash or a power cut to leave behind for good. So every open in the module is one of two: an exclusive
+  create whose name is derived, in the call itself, by `temporaryOf`, which always adds a unique part and `.tmp`; or
+  the folder, opened read-only to sync it. A new file then takes its name by link(2), a replacement by rename(2), each
+  once the temporary is whole and synced.
+files: ["packages/host/src/files/private-file.ts"]
+rule:
+  all:
+    - kind: call_expression
+    - pattern: openSync($$$)
+    - not:
+        any:
+          - pattern: openSync(temporaryOf($$$), CREATE_NEW, $$$)
+          - pattern: openSync($FOLDER, OPEN_FOLDER)

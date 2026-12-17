@@ -12,11 +12,12 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { replacePrivateFile, writePrivateFile } from "./private-file.ts";
+import { type PrivateWrite, replacePrivateFile, writePrivateFile } from "./private-file.ts";
 
 /*
  * The one whole-file write, on a real folder: what a reader can find at the file's place is the old content or the
- * new, nothing at the temporary name is opened or followed, and nothing of the write is left behind when it fails.
+ * new, and for a new file nothing or all of it, even while it is written or after its writer dies part way; nothing at
+ * the temporary name is opened or followed, and nothing of the write is left behind when it fails.
  * That the file and its folder reach the disk cannot be seen from a test; it is held by this being the one
  * implementation, and by ast-grep's one-atomic-replace refusing any other.
  */
@@ -31,8 +32,15 @@ const WRITE_ONLY_FOLDER = 0o300;
 const OWNER_FOLDER = 0o700;
 /** More than a file-size limit of one block lets through, so the write stops part way. */
 const LARGER_THAN_THE_LIMIT = 65_536;
+/** A new file large enough that writing it takes a reader many looks at its name. */
+const LARGE = 67_108_864;
 const CHILD = `${import.meta.dir}/_private-file-child.ts`;
+/** A save's own temporary beside `ready`, as `writePrivateFile` names it from a random UUID. */
+const READY_TEMPORARY = /^ready\.[0-9a-f-]{36}\.tmp$/u;
 const encoder = new TextEncoder();
+const OWN: PrivateWrite = { mode: OWNER_ONLY, unique: UNIQUE };
+/** A watching process: told nothing, and saying on its error stream when it is looking. */
+const WATCHING = { stdin: "ignore", stderr: "pipe" } as const;
 const folders: string[] = [];
 
 afterAll(() => {
@@ -51,18 +59,24 @@ function modeOf(path: string): number {
   return lstatSync(path).mode % PERMISSION_BITS;
 }
 
+/** What a watching process says on its error stream once it is looking: it is started before what it watches. */
+async function watchingOf(watcher: { readonly stderr: ReadableStream<Uint8Array> }): Promise<string> {
+  return new TextDecoder().decode((await watcher.stderr.getReader().read()).value);
+}
+
 describe("writePrivateFile", () => {
   test("makes a new file whole at the mode asked", () => {
     const dir = scratchFolder();
 
-    expect(writePrivateFile(`${dir}/shim`, encoder.encode("#!/bin/sh\n"), { mode: OWNER_RUNS }).ok).toBe(
-      true,
-    );
-    expect(writePrivateFile(`${dir}/hooks.json`, encoder.encode("{}"), { mode: OWNER_ONLY }).ok).toBe(true);
+    const shim = writePrivateFile(`${dir}/shim`, encoder.encode("#!/bin/sh\n"), { ...OWN, mode: OWNER_RUNS });
+    const hooks = writePrivateFile(`${dir}/hooks.json`, encoder.encode("{}"), OWN);
 
+    const confirmed = { ok: true, value: { folderSync: "confirmed" } } as const;
+    expect([shim, hooks]).toEqual([confirmed, confirmed]);
     expect(readFileSync(`${dir}/shim`, "utf8")).toBe("#!/bin/sh\n");
     expect(modeOf(`${dir}/shim`)).toBe(OWNER_RUNS);
     expect(modeOf(`${dir}/hooks.json`)).toBe(OWNER_ONLY);
+    expect(readdirSync(dir).sort()).toEqual(["hooks.json", "shim"]);
   });
 
   test("never opens what is already there: a file is left as it was, and a link is not followed", () => {
@@ -71,13 +85,30 @@ describe("writePrivateFile", () => {
     writeFileSync(`${dir}/decoy`, "untouched");
     symlinkSync(`${dir}/decoy`, `${dir}/linked`);
 
-    const onFile = writePrivateFile(`${dir}/taken`, encoder.encode("mine"), { mode: OWNER_ONLY });
-    const onLink = writePrivateFile(`${dir}/linked`, encoder.encode("mine"), { mode: OWNER_ONLY });
+    const onFile = writePrivateFile(`${dir}/taken`, encoder.encode("mine"), OWN);
+    const onLink = writePrivateFile(`${dir}/linked`, encoder.encode("mine"), OWN);
 
-    expect(onFile).toMatchObject({ ok: false, error: { step: "write", leftover: undefined } });
-    expect(onLink).toMatchObject({ ok: false, error: { step: "write", leftover: undefined } });
+    const taken = { ok: false, error: { step: "write", cause: { code: "EEXIST" }, leftover: undefined } };
+    expect([onFile, onLink]).toMatchObject([taken, taken]);
     expect(readFileSync(`${dir}/taken`, "utf8")).toBe("someone else's");
     expect(readFileSync(`${dir}/decoy`, "utf8")).toBe("untouched");
+    expect(readdirSync(dir).sort()).toEqual(["decoy", "linked", "taken"]);
+  });
+
+  test("a reader looking at a new file's name while it is written finds nothing there, then all of it", async () => {
+    const dir = scratchFolder();
+    const path = `${dir}/large`;
+    const watcher = Bun.spawn([process.execPath, CHILD, path, `${LARGE}`, "watch"], WATCHING);
+    expect(await watchingOf(watcher)).toBe("watching\n");
+
+    const written = writePrivateFile(path, new Uint8Array(LARGE).fill(1), OWN);
+    if (!written.ok) {
+      watcher.kill();
+    }
+    const [sizes] = await Promise.all([new Response(watcher.stdout).text(), watcher.exited]);
+
+    expect(written.ok).toBe(true);
+    expect(JSON.parse(sizes)).toEqual([LARGE]);
   });
 });
 
@@ -207,7 +238,7 @@ describe("written, with the folder's sync not confirmed", () => {
     chmodSync(dir, WRITE_ONLY_FOLDER);
 
     const replaced = replacePrivateFile(path, encoder.encode("new"), { mode: OWNER_ONLY, unique: UNIQUE });
-    const written = writePrivateFile(`${dir}/hooks.json`, encoder.encode("{}"), { mode: OWNER_ONLY });
+    const written = writePrivateFile(`${dir}/hooks.json`, encoder.encode("{}"), OWN);
     const contents = readFileSync(path, "utf8");
     chmodSync(dir, OWNER_FOLDER);
 
@@ -247,5 +278,23 @@ describe("a write that fails part way", () => {
     expect(JSON.parse(said)).toEqual({ isReplaced: false, step: "write", code: "EFBIG", leftover: null });
     expect(readFileSync(path, "utf8")).toBe("old");
     expect(readdirSync(dir)).toEqual(["ready"]);
+  });
+
+  test("a new file whose writer dies part way is not there, and the next write makes it whole", async () => {
+    const dir = scratchFolder();
+    const path = `${dir}/ready`;
+    const writer = Bun.spawn([process.execPath, CHILD, path, `${LARGE}`, "new"], { stdin: "pipe" });
+    const cutter = Bun.spawn([process.execPath, CHILD, dir, `${writer.pid}`, "cut"], WATCHING);
+    expect(await watchingOf(cutter)).toBe("watching\n");
+    await writer.stdin.end();
+    await writer.exited;
+    cutter.kill();
+    await cutter.exited;
+
+    expect(writer.signalCode).toBe("SIGKILL");
+    expect(readdirSync(dir)).toEqual([expect.stringMatching(READY_TEMPORARY)]);
+    expect(lstatSync(path, { throwIfNoEntry: false })).toBeUndefined();
+    expect(writePrivateFile(path, encoder.encode("whole"), OWN).ok).toBe(true);
+    expect(readFileSync(path, "utf8")).toBe("whole");
   });
 });

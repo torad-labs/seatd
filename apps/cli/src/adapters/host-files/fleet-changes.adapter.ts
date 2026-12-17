@@ -92,7 +92,10 @@ function commonFolder(repo: string): string {
 
 /** Writes a file of the scratch reader this call just made; throws when it cannot. */
 function writeNew(path: string, text: string): void {
-  const written = writePrivateFile(path, new TextEncoder().encode(text), { mode: OWNER_ONLY });
+  const written = writePrivateFile(path, new TextEncoder().encode(text), {
+    mode: OWNER_ONLY,
+    unique: crypto.randomUUID(),
+  });
   if (!written.ok) {
     throw written.error.cause;
   }

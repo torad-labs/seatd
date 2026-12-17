@@ -106,7 +106,10 @@ function stands(failure: PrivateFileFailure): boolean {
 
 /** Writes the hand-off file that carries the forwarded environment: new, owner-only, never replacing one there. */
 function writeHandoffSync(path: string, contents: string): boolean {
-  const written = writePrivateFile(path, new TextEncoder().encode(contents), { mode: OWNER_ONLY });
+  const written = writePrivateFile(path, new TextEncoder().encode(contents), {
+    mode: OWNER_ONLY,
+    unique: crypto.randomUUID(),
+  });
   if (written.ok) {
     noteWritten(path, written.value);
     return true;
